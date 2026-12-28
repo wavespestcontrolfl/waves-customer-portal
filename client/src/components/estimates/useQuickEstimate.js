@@ -12,14 +12,17 @@ const hasLawnSize = (tool) => Number(tool.form.lotSqFt) > 0 || tool.lawnSqFt > 0
 
 // Priced from their own inputs when they are the only service (lib/estimate-footprint.js). Everything else needs the
 // home or the lot: Generate refuses without one of them, also when the lawn was measured.
-const PRICED_ALONE = new Set(['svcBedbug', 'svcPreslab', 'svcBoracare', 'svcFoamRecurring', 'svcMisting', 'svcFireAnt', 'svcTickControl']);
-const needsFootprint = (services) => services.length > 1 || (services.length === 1 && !PRICED_ALONE.has(services[0].key));
+const PRICED_ALONE = new Set(['svcBedbug', 'svcPreslab', 'svcBoracare', 'svcFoamRecurring', 'svcMisting', 'svcFireAnt', 'svcTickControl', 'svcPlugging']);
+// A vehicle's cockroach treatment is one flat price; a home's reads the home.
+const isVehicle = (tool, service) => service.key === 'svcRoach' && tool.form.roachPlace === 'VEHICLE' && !tool.commercial;
+const pricedAlone = (tool, service) => PRICED_ALONE.has(service.key) || isVehicle(tool, service);
+const needsFootprint = (tool, services) => services.length > 1 || (services.length === 1 && !pricedAlone(tool, services[0]));
 
 function sizeQuestion(tool, services) {
   if (tool.lookupStatus.type === 'loading' || tool.lookupStatus.type === '') return null;
-  if (services.some((service) => service.size === 'home') && !hasHomeSize(tool.form)) return { field: 'homeSqFt', label: `How many sq ft is the ${tool.commercial ? 'building' : 'home'}?`, number: true, size: true };
-  if (needsFootprint(services) && !hasHomeSize(tool.form) && !(Number(tool.form.lotSqFt) > 0)) return { field: 'lotSqFt', label: 'How many sq ft is the lot?', number: true, size: true };
-  if (services.some((service) => service.size === 'lawn') && !hasLawnSize(tool)) return { field: 'measuredTurfSf', label: 'How many sq ft is the lawn?', number: true, size: true };
+  if (services.some((service) => service.size === 'home' && !isVehicle(tool, service)) && !hasHomeSize(tool.form)) return { field: 'homeSqFt', label: `How many sq ft is the ${tool.commercial ? 'building' : 'home'}?`, number: true };
+  if (needsFootprint(tool, services) && !hasHomeSize(tool.form) && !(Number(tool.form.lotSqFt) > 0)) return { field: 'lotSqFt', label: 'How many sq ft is the lot?', number: true };
+  if (services.some((service) => service.size === 'lawn') && !hasLawnSize(tool)) return { field: 'measuredTurfSf', label: 'How many sq ft is the lawn?', number: true };
   return null;
 }
 

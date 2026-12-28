@@ -41,7 +41,7 @@ describe("MobileListFilters", () => {
     const search = screen.getByRole("searchbox", { name: "Search reviews" });
     const toggle = screen.getByRole("button", { name: "Filters" });
 
-    expect(search).not.toHaveAttribute("placeholder");
+    expect(search).toHaveAttribute("placeholder", "Search");
     expect(search.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(search.parentElement.querySelector('[data-icon="waves-face"]')).toBeInTheDocument();
     expect(toggle).toHaveAttribute("aria-expanded", "false");

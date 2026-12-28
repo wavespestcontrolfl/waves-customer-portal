@@ -58,7 +58,7 @@ describe("Referrals page: one Overview", () => {
       }[key] || {});
     }));
     const { container } = renderPage("/admin/referrals?tab=analytics");
-    expect(await screen.findByText("3 referrals in December, the most of these 2 months")).toBeInTheDocument();
+    expect(await screen.findByText("December brought the most referrals, 3 of 4")).toBeInTheDocument();
     expect(screen.getByText("25% of referrals become customers")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Overview" })).toHaveAttribute("aria-current", "page");
     expect(screen.queryByRole("button", { name: "Analytics" })).toBeNull();
@@ -106,6 +106,7 @@ describe("Referrals page: promoters past the first page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Load" }));
     expect(await screen.findByText("Example Promoter 51")).toBeInTheDocument();
     expect(promoterCalls.at(-1)).toContain("page=2");
+    expect(screen.getByRole("searchbox", { name: "Search promoters" })).toHaveAttribute("placeholder", "Search");
     fireEvent.change(screen.getByRole("searchbox", { name: "Search promoters" }), { target: { value: "Promoter 60" } });
     await waitFor(() => expect(screen.getByText("Example Promoter 60")).toBeInTheDocument(), { timeout: 3000 });
     expect(promoterCalls.at(-1)).toContain("search=Promoter+60");

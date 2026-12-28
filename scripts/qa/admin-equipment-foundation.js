@@ -787,7 +787,7 @@ async function geometry(page, state, surface) {
     // The 44px target for a checkbox or radio comes from its .ui-choice-label
     // wrapper (ui-workspace.css), never from the 16px input, and the controls
     // sweep above deliberately excludes checkbox inputs — so without this the
-    // Record Maintenance choices have no size or labelling check at all.
+    // Record maintenance choices have no size or labelling check at all.
     const choices = [...root.querySelectorAll(".ui-choice-label")]
       .filter(visible)
       .map((n) => {
@@ -1025,7 +1025,7 @@ async function fleetDetail(page) {
     .getByRole("button", { name: new RegExp("^Expand .*" + equipment.name) })
     .click();
   await page
-    .getByRole("button", { name: "Record Maintenance", exact: true })
+    .getByRole("button", { name: "Record maintenance", exact: true })
     .waitFor();
 }
 async function capture(page, state, report, device, key, target) {
@@ -1117,7 +1117,7 @@ async function views(page, server, state, report, device) {
   }
   await section(page, "Assets", null, "assets");
   for (const [label, key] of [
-    ["Add Equipment", "new-equipment"],
+    ["Add equipment", "new-equipment"],
     ["Edit", "edit-equipment"],
   ]) {
     const opener = page.getByRole("button", { name: label, exact: true });
@@ -1141,16 +1141,16 @@ async function views(page, server, state, report, device) {
   await page.getByText("Cost/Mile", { exact: true }).waitFor();
   state.checks.push("Expanded detail renders the Cost/Mile tile");
   await capture(page, state, report, device, "maintenance-detail",
-    page.getByRole("button", { name: "Record Maintenance", exact: true }));
+    page.getByRole("button", { name: "Record maintenance", exact: true }));
   for (const [label, key] of [
-    ["Record Maintenance", "record-maintenance"],
+    ["Record maintenance", "record-maintenance"],
     ["Log Mileage", "log-mileage"],
   ]) {
     await page.getByRole("button", { name: label, exact: true }).click();
     await capture(page, state, report, device, key,
       page.getByRole("heading", { name: label, exact: true }));
-    if (label === "Record Maintenance") {
-      // Record Maintenance is the only surface in this runner with choice
+    if (label === "Record maintenance") {
+      // Record maintenance is the only surface in this runner with choice
       // controls, so without this pin the geometry sweep's choice checks would
       // pass on every screen by measuring nothing at all.
       const measured = state.geometry
@@ -1163,14 +1163,14 @@ async function views(page, server, state, report, device) {
               names.includes("Follow-up needed") &&
               names.includes("Warranty claim"),
           ),
-        `Record Maintenance choice targets measured: ${JSON.stringify(measured)}`,
+        `Record maintenance choice targets measured: ${JSON.stringify(measured)}`,
       );
       state.checks.push(
         "Follow-up needed and Warranty claim meet the choice target size at every width",
       );
     }
     await shot(page, report, device + "-" + key + "-actions",
-      page.getByRole("button", { name: label === "Record Maintenance" ? "Save Record" : "Save Mileage", exact: true }));
+      page.getByRole("button", { name: label === "Record maintenance" ? "Save Record" : "Save Mileage", exact: true }));
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
   }
   await section(page, "Maintenance", "Calibrations", "calibrations");
@@ -1218,7 +1218,7 @@ async function writes(page, server, state, report, device) {
     "No empty toast",
   );
   await page
-    .getByRole("button", { name: "Add Equipment", exact: true })
+    .getByRole("button", { name: "Add equipment", exact: true })
     .click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
@@ -1331,7 +1331,7 @@ async function writes(page, server, state, report, device) {
   );
   await fleetDetail(page);
   await page
-    .getByRole("button", { name: "Record Maintenance", exact: true })
+    .getByRole("button", { name: "Record maintenance", exact: true })
     .click();
   assert.equal(
     await page
@@ -1343,10 +1343,10 @@ async function writes(page, server, state, report, device) {
     .getByLabel("Schedule (optional)", { exact: true })
     .selectOption(schedule.id);
   await fillFields(page, {
-    "Performed By": "Fixture operator",
-    "Miles at Service": "12010",
-    "Parts Cost": "12.50",
-    "Labor Cost": "0",
+    "Done by": "Fixture operator",
+    "Miles at service": "12010",
+    "Parts ($)": "12.50",
+    "Labor ($)": "0",
   });
   const maintenance = await retryWrite(
     page,
@@ -1355,11 +1355,11 @@ async function writes(page, server, state, report, device) {
     page.getByRole("button", { name: "Save", exact: true }),
     async () => {
       assert.equal(
-        await page.getByLabel("Task Name *", { exact: true }).inputValue(),
+        await page.getByLabel("Task *", { exact: true }).inputValue(),
         schedule.task_name,
       );
       assert.equal(
-        await page.getByLabel("Parts Cost", { exact: true }).inputValue(),
+        await page.getByLabel("Parts ($)", { exact: true }).inputValue(),
         "12.50",
       );
       await shot(page, report, device + "-failed-maintenance-save",
@@ -1918,7 +1918,7 @@ async function readsAndNavigation(page, server, state, report, device) {
   await page.waitForTimeout(250);
   assert.equal(
     await page
-      .getByRole("button", { name: "Record Maintenance", exact: true })
+      .getByRole("button", { name: "Record maintenance", exact: true })
       .count(),
     0,
     "Failed detail read renders no detail block",
@@ -1933,7 +1933,7 @@ async function readsAndNavigation(page, server, state, report, device) {
   await cardToggle.click();
   await cardToggle.click();
   await page
-    .getByRole("button", { name: "Record Maintenance", exact: true })
+    .getByRole("button", { name: "Record maintenance", exact: true })
     .waitFor();
   state.checks.push("Fleet detail read failure and re-expansion recovery");
 

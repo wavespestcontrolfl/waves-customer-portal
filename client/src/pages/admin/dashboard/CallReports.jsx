@@ -1,9 +1,9 @@
 // admin-ui-standard: v1
 import LeadSourceCell from "../../../components/admin/LeadSourceCell";
+import { ChartCard } from "../../../components/dashboard/chartPrimitives";
 import { UiSurface } from "../../../components/ui";
 import { formatETDateOnly } from "../../../lib/timezone";
 import DashboardFeed from "./DashboardFeed";
-import FoldCard from "./FoldCard";
 
 const count = (value) => Number(value) || 0;
 
@@ -43,6 +43,7 @@ export function CallsThisMonth({ reports = {}, feed }) {
 }
 
 function Facts({ title, facts }) {
+  if (!facts.length) return null;
   return (
     <section>
       <h4 className="m-0 pb-2 text-14 font-medium text-ink-primary">{title}</h4>
@@ -63,43 +64,27 @@ function pipelineFacts(stats) {
   const oldest = stats.oldestUnfinishedMinutes;
   const typical = stats.p50PassMs7d;
   return [
-    ["Processing now", count(stats.processing)],
-    ["Stuck", count(stats.stalledClaims), count(stats.stalledClaims) > 0],
-    ["Failed", failed > 0 ? `${failed} (${count(stats.retrying)} retrying)` : 0, failed > 0],
-    ["In review", count(stats.reviewOpen)],
-    ["Recordings set aside", count(stats.parkedRecordings)],
+    count(stats.processing) > 0 && ["Processing now", count(stats.processing)],
+    count(stats.stalledClaims) > 0 && ["Stuck", count(stats.stalledClaims), true],
+    failed > 0 && ["Failed", `${failed} (${count(stats.retrying)} retrying)`, true],
+    count(stats.reviewOpen) > 0 && ["In review", count(stats.reviewOpen)],
+    count(stats.parkedRecordings) > 0 && ["Recordings set aside", count(stats.parkedRecordings)],
     oldest != null && ["Oldest unfinished", `${Math.round(oldest)} min`, oldest > 30],
     typical != null && ["Typical time, last 7 days", `${Math.round(typical / 1000)} sec`],
   ].filter(Boolean);
 }
 
-function routingFacts(report) {
-  const wrong = count(report.denied);
-  const actions = report.byAction.slice(0, 6).map((row) => {
-    const name = String(row.key || "pending review").replace(/_/g, " ");
-    return [name[0].toUpperCase() + name.slice(1), `${count(row.denied)} wrong of ${count(row.total)}`];
-  });
-  return [
-    ["Reviewed", count(report.total)],
-    ["Right", count(report.accepted)],
-    ["Wrong", wrong > 0 ? `${wrong} (${Math.round(count(report.denyRate) * 100)}%)` : 0],
-    ...actions,
-  ];
-}
-
-// How the call system itself is doing: recordings being written up, and how often staff marked the AI's routing wrong.
+// How the call system itself is doing: recordings being written up.
 export function CallProcessingCard({ reports = {}, feed }) {
-  const { callPipeline, routeCalibration } = reports;
+  const { callPipeline } = reports;
+  if (callPipeline && !pipelineFacts(callPipeline).length) return null;
   return (
-    <FoldCard title="Call processing" folded>
+    <ChartCard title="Call processing" className="mb-4">
       <div className="space-y-5">
         <DashboardFeed {...feed("callPipeline", callPipeline, "call recordings")}>
           {callPipeline && <Facts title="Recordings" facts={pipelineFacts(callPipeline)} />}
         </DashboardFeed>
-        <DashboardFeed {...feed("routeCalibration", routeCalibration, "AI routing reviews")}>
-          {routeCalibration && <Facts title={`AI routing, last ${routeCalibration.windowDays || 30} days`} facts={routingFacts(routeCalibration)} />}
-        </DashboardFeed>
       </div>
-    </FoldCard>
+    </ChartCard>
   );
 }

@@ -92,11 +92,7 @@ async function lookUp() {
   await screen.findByRole("region", { name: "Property lookup results" });
 }
 
-async function openGroup() {
-  const group = await screen.findByTestId("area-addons-group");
-  if (!within(group).queryByRole("checkbox")) fireEvent.click(within(group).getByRole("button", { name: "Show" }));
-  return group;
-}
+const openGroup = () => screen.findByTestId("area-addons-group");
 
 const box = (name) => screen.getByRole("checkbox", { name });
 async function generate() {

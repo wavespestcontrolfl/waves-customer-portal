@@ -13,6 +13,7 @@ vi.mock('../../lib/service-photo-recovery', async (original) => ({
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { isOnVisit, openLine, pickProduct, searchProducts } from './productLinesTestKit';
 import FastCompleteLawnReserviceSheet from './FastCompleteLawnReserviceSheet';
+import { keepVisitPick, keepVisitRates, visitPicks } from '../../lib/visit-rates';
 
 // Each test mounts the whole sheet and taps through it: slow on a busy runner.
 vi.setConfig({ testTimeout: 30000 });
@@ -20,6 +21,7 @@ vi.setConfig({ testTimeout: 30000 });
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   vi.restoreAllMocks();
 });
 
@@ -119,6 +121,18 @@ async function readyVisit(request) {
 }
 
 describe('products', () => {
+  test('a suggestion picked with Use in Diagnose starts on and is sent; tapped off, it is forgotten', async () => {
+    keepVisitPick('svc-lawn', 'lawn', 'celsius');
+    const request = await openSheet();
+    await waitFor(() => expect(isOnVisit('Celsius WG')).toBe(true));
+    expect(isOnVisit('Talak 7.9%')).toBe(false);
+    fireEvent.click(tile('Celsius WG'));
+    expect(isOnVisit('Celsius WG')).toBe(false);
+    expect(visitPicks('svc-lawn', 'lawn')).toEqual([]);
+    fireEvent.click(tile('Celsius WG'));
+    expect((await completeBody(request)).products).toMatchObject([{ productId: 'celsius' }]);
+  });
+
   test('the last lawn visit\'s products are suggestions that start off, and nothing is assumed applied', async () => {
     await openSheet();
     for (const name of ['Celsius WG', 'Talak 7.9%', 'Headway G']) {
@@ -133,8 +147,8 @@ describe('products', () => {
     await openSheet();
     fireEvent.click(tile('Celsius WG'));
     const celsius = editorFor('Celsius WG');
-    expect(within(celsius).getByLabelText('How much?').value).toBe('42.52');
-    expect(within(celsius).getByText('g')).toBeTruthy();
+    expect(within(celsius).getByLabelText('How much?').value).toBe('1.5');
+    expect(within(celsius).getByText('oz')).toBeTruthy();
     expect(within(celsius).queryByRole('group', { name: 'Unit' })).toBeNull();
     expect(within(celsius).getByText('last time')).toBeTruthy();
     // The recorded method is preselected; a spot row asks for no area.
@@ -319,7 +333,7 @@ describe('application method and area', () => {
     expect(completeButton().disabled).toBe(false);
     const body = await completeBody(request);
     expect(body.products[0]).toEqual({
-      productId: 'celsius', applicationMethod: 'broadcast_spray', totalAmount: 42.52, amountUnit: 'g', targets: [], areaValue: 3200, areaUnit: 'sqft',
+      productId: 'celsius', applicationMethod: 'broadcast_spray', totalAmount: 1.5, amountUnit: 'oz', targets: [], areaValue: 3200, areaUnit: 'sqft',
     });
   });
 
@@ -357,7 +371,7 @@ describe('application method and area', () => {
     expect(areaInput('Celsius WG').value).toBe('6400');
     fireEvent.click(within(howGroup('Celsius WG')).getByRole('button', { name: 'Spot treatment' }));
     const body = await completeBody(request);
-    expect(body.products[0]).toEqual({ productId: 'celsius', applicationMethod: 'spot_treatment', totalAmount: 42.52, amountUnit: 'g', targets: [] });
+    expect(body.products[0]).toEqual({ productId: 'celsius', applicationMethod: 'spot_treatment', totalAmount: 1.5, amountUnit: 'oz', targets: [] });
   });
 
   test('a context with no methods cannot complete a product (nothing is guessed)', async () => {
@@ -377,6 +391,13 @@ describe('rate (mirrors the pest sheet)', () => {
   ];
   const withLast = (products, extra = {}) => ({ ...CONTEXT, products: RATED, ...extra, lastVisit: { ...CONTEXT.lastVisit, products } });
 
+  test('the rate a product was mixed at on this visit comes before last time\'s and the label\'s', async () => {
+    keepVisitRates(VISIT.id, { ['celsius']: { label: 'Low', amount: 2, unit: 'g', per: '1000', carrier: 2 } }, true);
+    await openSheet();
+    fireEvent.click(tile('Celsius WG'));
+    expect(within(editorFor('Celsius WG')).getByText('0.035 oz per gallon')).toBeTruthy();
+  });
+
   test('a last-visit rate shows, labeled "last time", and goes out with its unit', async () => {
     const request = makeRequest({ context: withLast([
       { productId: 'celsius', name: 'Celsius WG', totalAmount: 1.5, amountUnit: 'oz', method: 'spot_treatment', areaValue: null, areaUnit: null, applicationRate: 0.25, rateUnit: 'oz/1000sf' },
@@ -385,6 +406,17 @@ describe('rate (mirrors the pest sheet)', () => {
     expect(within(editorFor('Celsius WG')).getByText('0.25 oz/1000sf, last time')).toBeTruthy();
     const body = await completeBody(request);
     expect(body.products[0]).toMatchObject({ productId: 'celsius', rate: 0.25, rateUnit: 'oz/1000sf' });
+  });
+
+  test('on a phone a rate over the label maximum stays in sight with its card shut', async () => {
+    window.innerWidth = 390;
+    try {
+      const last = { totalAmount: 1.5, amountUnit: 'oz', method: 'spot_treatment', areaValue: null, areaUnit: null, applicationRate: 0.25, rateUnit: 'oz/1000sf' };
+      await readyVisit(makeRequest({ context: withLast([{ ...last, productId: 'celsius', name: 'Celsius WG' }, { ...last, productId: 'talak', name: 'Talak 7.9%' }]) }));
+      fireEvent.click(tile('Talak 7.9%'));
+      expect(tile('Celsius WG').getAttribute('aria-expanded')).toBe('false');
+      expect(screen.getByText('Celsius WG: > label max 0.1')).toBeTruthy();
+    } finally { window.innerWidth = 1024; }
   });
 
   test('the last rate applies only at the method it was recorded at; changing the method drops it', async () => {
@@ -470,6 +502,16 @@ describe('required taps', () => {
 });
 
 describe('the /complete body', () => {
+  test('Customer is one line, as on every other service, and the answer tapped is the one sent', async () => {
+    const request = makeRequest();
+    await readyVisit(request);
+    const line = screen.getByRole('group', { name: 'Customer' });
+    expect(line.textContent).toBe('CustomerHome, spoke with them');
+    fireEvent.click(within(line).getByRole('button'));
+    fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
+    expect((await completeBody(request)).customerInteraction).toBe('not_home_full_access');
+  });
+
   test('is typed one_time_lawn_treatment findings with each row\'s own method (and sqft where needed) and the full form\'s customer-text defaults', async () => {
     const request = makeRequest();
     await readyVisit(request);
@@ -486,7 +528,7 @@ describe('the /complete body', () => {
         scheduledDate: '2026-10-04', address: { line1: '123 Main St' },
       },
       products: [
-        { productId: 'celsius', applicationMethod: 'spot_treatment', totalAmount: 42.52, amountUnit: 'g', targets: [] },
+        { productId: 'celsius', applicationMethod: 'spot_treatment', totalAmount: 1.5, amountUnit: 'oz', targets: [] },
         { productId: 'talak', applicationMethod: 'broadcast_spray', totalAmount: 4, amountUnit: 'fl_oz', targets: [], areaValue: 5200, areaUnit: 'sqft' },
       ],
       structuredFindings: {
@@ -494,6 +536,7 @@ describe('the /complete body', () => {
         values: {},
       },
       technicianNotes: 'Spot-treated the driveway edge.',
+      customerInteraction: 'tech_home_spoke_with_them',
       sendCompletionSms: true,
       requestReview: false,
       includePayLink: true,
@@ -520,7 +563,7 @@ describe('the /complete body', () => {
     await openSheet(request, { onCompleted });
     fireEvent.click(tile('Celsius WG'));
     fireEvent.click(completeButton());
-    expect(await screen.findByRole('heading', { name: 'Lawn re-service complete' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Service complete' })).toBeTruthy();
     expect(screen.queryByText('Celsius WG · Dollarweed')).toBeNull();
     await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole('button', { name: 'Next stop' })).toBeNull();
@@ -619,14 +662,6 @@ describe('a visit already invoiced from the payment flow', () => {
 });
 
 describe('the finished screen', () => {
-  test('lists the server\'s completion advisories', async () => {
-    const advisory = 'Oxadiazon (Ronstar) is not meant for a home lawn. It was recorded and the office will review it.';
-    const request = makeRequest({ completeResponse: { success: true, completionAdvisories: [advisory] } });
-    await readyVisit(request);
-    await completeBody(request);
-    expect(await screen.findByText(advisory)).toBeTruthy();
-  }, 20000);
-
   test('a completion with none shows no warning lines', async () => {
     const request = makeRequest();
     await readyVisit(request);
@@ -704,7 +739,7 @@ describe('the Weed spots card', () => {
     expect(within(ask).getAllByRole('button').filter((b) => b.getAttribute('aria-pressed') === 'true')).toEqual([]);
     expect(completeButton().disabled).toBe(true);
     tap('4');
-    expect(within(cards()[0]).getByText('4.8 g Celsius · 1.28 fl oz surfactant')).toBeTruthy();
+    expect(within(cards()[0]).getByText('0.17 oz Celsius · 1.28 fl oz surfactant')).toBeTruthy();
     await waitFor(() => expect(completeButton().disabled).toBe(false));
     const sent = (await completeBody(request)).products;
     expect(sent).toHaveLength(2);
@@ -718,8 +753,61 @@ describe('the Weed spots card', () => {
     await open(MIXES);
     tap('4', cards()[0]);
     tap('½', cards()[1]);
-    expect(within(cards()[0]).getByText(/^4\.8 g Celsius/)).toBeTruthy();
+    expect(within(cards()[0]).getByText(/^0\.17 oz Celsius/)).toBeTruthy();
     expect(within(cards()[1]).getByText('2.1 g Blindside')).toBeTruthy();
     expect(within(cards()[1]).getByText(MIXES[1].note)).toBeTruthy();
+  });
+});
+
+// Every other spray whose water is on file is entered in gallons too (owner 2026-12-26).
+describe('a spray entered in gallons', () => {
+  const SPRAYS = [{ productId: 'velista', name: 'Velista', ratePer1000: 0.5, rateUnit: 'oz', carrierGalPer1000: 2 }];
+  const products = [...CATALOG, { id: 'velista', name: 'Velista', category: 'fungicide', formulation: 'WDG' }, { id: 'tank', name: 'Tank Spray', category: 'insecticide', formulation: 'SC', default_rate_per_1000: 0.5, rate_unit: 'fl oz/gal', default_unit: 'fl oz/gal' }];
+  const last = (rows) => ({ ...CONTEXT.lastVisit, products: rows });
+  const recorded = (productId, name, extra = {}) => ({ productId, name, totalAmount: 1, amountUnit: 'oz', method: 'spot_treatment', areaValue: null, areaUnit: null, ...extra });
+  const open = async (rows, weedMix = { mixes: [], sprays: SPRAYS }) => {
+    const request = makeRequest({ context: { ...CONTEXT, products, weedMix, lastVisit: last(rows) } });
+    render(<FastCompleteLawnReserviceSheet service={SERVICE} request={request} onClose={() => {}} />);
+    await screen.findByRole('button', { name: new RegExp(`^${rows[0].name}`) });
+    return request;
+  };
+  const gallons = (name) => within(screen.getByRole('group', { name: `Gallons of ${name} sprayed` }));
+
+  test('a program spot spray shows its rate per gallon; the gallons replace last time\'s amount and go on the record with the program\'s rate', async () => {
+    const request = await open([recorded('velista', 'Velista')]);
+    fireEvent.click(tile('Velista'));
+    const editor = editorFor('Velista');
+    expect(within(editor).getByText('7.09 g per gallon')).toBeTruthy();
+    expect(within(editor).getByText('last time')).toBeTruthy();
+    expect(within(editor).queryByRole('spinbutton')).toBeNull();
+    fireEvent.click(gallons('Velista').getByRole('button', { name: '4' }));
+    expect(within(editor).queryByText('last time')).toBeNull();
+    expect(within(editor).getByText('4 gal · 28.4 g')).toBeTruthy();
+    const [sent] = (await completeBody(request)).products;
+    expect(sent).toMatchObject({ productId: 'velista', applicationMethod: 'spot_treatment', sprayedGallons: 4, totalAmount: 28.35, amountUnit: 'g', rate: 0.5, rateUnit: 'oz' });
+    expect(sent.areaValue ?? null).toBeNull();
+  });
+
+  test('a program spray with no rate of its own goes by the catalog\'s rate in the program\'s water', async () => {
+    const labeled = products.map((product) => (product.id === 'velista' ? { ...product, default_rate_per_1000: 0.5, rate_unit: 'oz' } : product));
+    const request = makeRequest({ context: { ...CONTEXT, products: labeled, weedMix: { mixes: [], sprays: [{ productId: 'velista', name: 'Velista', carrierGalPer1000: 2 }] }, lastVisit: last([recorded('velista', 'Velista')]) } });
+    render(<FastCompleteLawnReserviceSheet service={SERVICE} request={request} onClose={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Velista/ }));
+    expect(within(editorFor('Velista')).getByText('7.09 g per gallon')).toBeTruthy();
+  });
+
+  test('a product kept by the gallon is entered in gallons, and Complete asks for them', async () => {
+    const request = await open([recorded('tank', 'Tank Spray', { totalAmount: null, amountUnit: null })]);
+    fireEvent.click(tile('Tank Spray'));
+    await waitFor(() => expect(screen.getByText('Pick how many gallons of Tank Spray you sprayed.')).toBeTruthy());
+    fireEvent.click(gallons('Tank Spray').getByRole('button', { name: '2' }));
+    expect((await completeBody(request)).products[0]).toMatchObject({ sprayedGallons: 2, totalAmount: 1, amountUnit: 'fl_oz', rate: 0.5, rateUnit: 'fl_oz/gal' });
+  });
+
+  test('no water on file: the amount box stays, and no gallons are guessed', async () => {
+    await open([recorded('velista', 'Velista')], null);
+    fireEvent.click(tile('Velista'));
+    expect(within(editorFor('Velista')).getByRole('spinbutton')).toBeTruthy();
+    expect(screen.queryByRole('group', { name: /^Gallons of/ })).toBeNull();
   });
 });

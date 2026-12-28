@@ -34,9 +34,14 @@
 // /admin/dispatch/:id/lawn-reservice/fast-context (404 {enabled:false} when the
 // gate is off, 409 when the visit is no longer a lawn re-service: this visit
 // then needs the full form).
+import { atVisitRate, visitRateIn } from '../../lib/visit-rates';
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CustomerContact } from './FastCompleteLawnSheet';
+import useVisitPicks from './useVisitPicks';
+import { useQuiet } from '../ProductWarnings';
+import { mixingOnly, withoutLimit } from '../../lib/quiet-notes';
 import { customerMessagesFromContext } from './CustomerMessages';
+import VisitCapture from './VisitCapture';
 import VisitPhotoReview from './VisitPhotoReview';
 import useIsMobile from '../../hooks/useIsMobile';
 import useModalFocus from '../../hooks/useModalFocus';
@@ -56,7 +61,9 @@ import {
 import { submittedAmount } from '../../lib/measure-units';
 import { prefillRateCeiling, resolveRatePrefill } from '../../lib/product-rate-prefill';
 import { recordedDimension } from '../../lib/fast-complete-products';
-import { inUsageUnit, lawnAmountText } from '../../lib/lawn-sheet-rows';
+import { inUsageUnit, lawnAmountText, spotAmountText } from '../../lib/lawn-sheet-rows';
+import { areaRateOf, atSprayedGallons, sprayAsk, tankRateOf } from '../../lib/spray-gallons';
+import SprayGallons from './SprayGallons';
 import { gallonsDose, gallonsOf, mixKeyOf, weedSpotAsk } from '../../lib/lawn-weed-gallons';
 import WeedMixCard from './WeedMixCard';
 import {
@@ -65,9 +72,13 @@ import {
   SEND_LABEL,
 } from './FastCompleteParts';
 import LawnProductLine from './LawnProductLine';
+import { DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
+import { initialCustomerHomeOf } from './SameDrivewayParts';
+import { VisitCustomer } from './TalkVisitLines';
+import { ProductSlides } from './ProductList';
 import ProductsHead from './ProductsHead';
 import {
-  NoteProductsFill, ProductHeardLines, VoiceFillReview, useLawnVoiceFill, useNoteClip,
+  NoteProductsFill, VoiceFillReview, useLawnVoiceFill, useNoteClip,
 } from './FastCompleteVoiceFill';
 import { useDictationOutcome } from '../../lib/dictationOutcome';
 import {
@@ -128,7 +139,8 @@ function productRow(product, { last = null, added = false, ctx }) {
 // A weed mix's row (the server's `weedMix`, the month's program): measured in gallons sprayed on its one card (WeedMixCard), starting
 // empty, never from the last visit. A typed amount (Different mix) stands. Moved off spot treatment, it is an ordinary row again.
 const isMixRow = (row) => !!row.weedGroup && row.method === 'spot_treatment';
-function mixRow(item, mix, ctx) {
+function mixRow(planned, mix, ctx) {
+  const item = atVisitRate(planned, ctx.visit?.id, planned.productId);
   const product = ctx.products.find((other) => String(other.id) === String(item.productId)) || { id: item.productId, name: item.name };
   return {
     ...productRow(product, { added: true, ctx }),
@@ -136,8 +148,24 @@ function mixRow(item, mix, ctx) {
     plannedRatePer1000: item.ratePer1000, plannedRateUnit: item.rateUnit, plannedConcentrationPct: item.concentrationPct, plannedCarrierGalPer1000: item.carrierGalPer1000,
   };
 }
-function withGallonsDose(row) {
-  if (!isMixRow(row) || row.amountEntered) return row;
+// Every other spray whose strength per gallon is on file is entered in gallons too (owner 2026-12-26): the month's program rate and
+// water for a spot product, else the strength it was mixed or is kept at per gallon. Neither known: the amount box, never a guess.
+const GALLON_METHODS = new Set(['', 'spot_treatment', 'broadcast_spray', 'foliar_spray']);
+function gallonRateOf(row, ctx) {
+  if (!GALLON_METHODS.has(row.method)) return null;
+  const program = row.method !== 'broadcast_spray' && ctx.sprays.find((item) => String(item.productId) === String(row.productId));
+  // A program line that names no rate goes down at the catalog's.
+  const source = program && (program.ratePer1000 ? { rate: program.ratePer1000, rateUnit: program.rateUnit } : resolveRatePrefill(row.product, { applicationMethod: row.method, serviceLine: 'lawn' }));
+  const listed = source && areaRateOf(source);
+  const planned = listed?.rate > 0 && atVisitRate({ ratePer1000: listed.rate, rateUnit: listed.base, carrierGalPer1000: program.carrierGalPer1000 }, ctx.visit?.id, row.productId);
+  const unit = planned && measureUnit(planned.rateUnit, row.dimension);
+  if (!unit || unit === 'lb') return tankRateOf(row.product, { visitId: ctx.visit?.id, serviceLine: 'lawn', method: row.method, dimension: row.dimension });
+  return { amount: planned.ratePer1000 / planned.carrierGalPer1000, unit, rate: { rate: planned.ratePer1000, unit: planned.rateUnit } };
+}
+
+function withGallonsDose(row, ctx) {
+  if (!isMixRow(row)) return atSprayedGallons({ ...row, gallonRate: gallonRateOf(row, ctx) });
+  if (row.amountEntered) return row;
   const dose = gallonsDose(row);
   return { ...row, totalAmount: dose ? dose.amount : '', amountUnit: dose ? dose.unit : row.amountUnit };
 }
@@ -167,8 +195,25 @@ function rowRate(row) {
   return { rate: row.rateInput ?? prefill, rateUnit, max, from: row.rateInput == null ? from : '' };
 }
 
-// Gallons say nothing about the area covered, so a weed mix records no rate per 1,000 sq ft.
-const rateOf = (row) => (isMixRow(row) ? { rate: '', rateUnit: '', max: null, from: '' } : rowRate(row));
+// The rate the product was mixed at on this visit, which comes before last time's and the label's, or null.
+function mixedRate(row, visit) {
+  const resolved = resolveRatePrefill(row.product, { applicationMethod: row.method, serviceLine: 'lawn' });
+  const mixed = visitRateIn(visit?.id, row.productId, resolved.rateUnit);
+  return mixed ? { rate: row.rateInput ?? String(mixed), rateUnit: resolved.rateUnit, max: prefillRateCeiling(resolved, row.product), from: '' } : null;
+}
+
+// Gallons say nothing about the area covered, so a weed mix records no rate per 1,000 sq ft. Any other spray records the rate its
+// gallons were worked out at.
+function rateOf(row, visit) {
+  if (isMixRow(row)) return { rate: '', rateUnit: '', max: null, from: '' };
+  if (!row.gallonRate || !gallonsOf(row)) return mixedRate(row, visit) || rowRate(row);
+  const { amount, unit, rate } = row.gallonRate;
+  // Mixed at a rate per 1,000 sq ft on this visit: that is the rate on the record.
+  const mixed = !rate && mixedRate(row, visit);
+  if (mixed) return mixed;
+  const recorded = rate || { rate: amount, unit: `${unit}/gal` };
+  return { rate: String(recorded.rate), rateUnit: isSendableRateUnit(recorded.unit) ? recorded.unit : '', max: null, from: '' };
+}
 
 // A row whose method needs square feet and has none yet starts from a fact:
 // what the product recorded last time, else the property's lawn size. Nothing
@@ -209,7 +254,7 @@ function lastVisitRows(products, lastVisit, ctx) {
 const RETRYABLE_REASONS = new Set(['catalog_unavailable', 'profile_unavailable']);
 
 const EMPTY_CONTEXT = {
-  loading: true, loadError: '', blockedReason: '', rows: [], products: [], methods: [], weedMixes: [], lawnSqft: null, stockAdvisory: false, oneTap: false, lastVisit: null, customerRequest: null,
+  loading: true, loadError: '', blockedReason: '', rows: [], products: [], methods: [], weedMixes: [], sprays: [], lawnSqft: null, stockAdvisory: false, oneTap: false, lastVisit: null, customerRequest: null,
   visitIdentity: null, visit: null, wrapUp: false, fastCompletePhase1: false, lastTechHandoff: null, undoSend: null, grassProductWarnings: null,
 };
 
@@ -243,9 +288,9 @@ function contextFrom(data, service) {
     return { ...EMPTY_CONTEXT, loading: false, loadError: 'Couldn’t load this visit’s products. Try again.' };
   }
   const products = (Array.isArray(data?.products) ? data.products : []).filter(Boolean);
-  const weedMixes = data?.weedMix?.mixes || [];
+  const { mixes: weedMixes, sprays } = { mixes: [], sprays: [], ...data?.weedMix };
   const lastVisit = lastVisitOf(data, weedMixes);
-  const base = { ...methodContext(data), weedMixes };
+  const base = { ...methodContext(data), weedMixes, sprays };
   return {
     loading: false,
     loadError: '',
@@ -312,10 +357,15 @@ function useProductRows(ctx) {
         ...patch,
         // An amount the tech changed is no longer last time's; an area the
         // tech typed is no longer a fact the sheet filled in.
-        ...('totalAmount' in patch || 'amountUnit' in patch ? { fromLast: false } : {}),
+        ...('totalAmount' in patch || 'amountUnit' in patch ? { fromLast: false, amountByHand: true } : {}),
         ...('area' in patch ? { areaFrom: '' } : {}),
+        ...('method' in patch ? { methodPicked: true } : {}),
       };
-      if ('totalAmount' in patch) next.amountEntered = patch.totalAmount !== '' && patch.totalAmount != null;
+      if ('totalAmount' in patch) {
+        next.amountFilled = '';
+        next.amountEntered = patch.totalAmount !== '' && patch.totalAmount != null;
+        if (next.amountEntered && !isMixRow(row)) next.sprayedGallons = '';
+      }
       else if ('amountUnit' in patch) next.unitPicked = true;
       // A rate typed for one method doesn't carry to another.
       if ('method' in patch && patch.method !== row.method) next.rateInput = null;
@@ -326,7 +376,7 @@ function useProductRows(ctx) {
     setRows((prev) => prev.map((row) => (row.productId === productId ? { ...row, active: true } : row)));
   }, []);
   const addProduct = useCallback((product) => {
-    setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev : [
+    setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev.map((row) => (row.productId === product.id ? { ...row, active: true } : row)) : [
       ...prev,
       {
         ...productRow(product, { last: lastAmounts[String(product.id)] || null, added: true, ctx }),
@@ -335,6 +385,9 @@ function useProductRows(ctx) {
     ]));
   }, [lastAmounts, ctx]);
   const removeRow = useCallback((productId) => setRows((prev) => prev.filter((row) => row.productId !== productId)), []);
+  // A product the note takes back: an added one leaves, a tile turns off and keeps nothing the note filled.
+  const takeBack = useCallback((row) => (row.added ? removeRow(row.productId) : updateRow(row.productId, { active: false, totalAmount: '' })), [removeRow, updateRow]);
+  useVisitPicks(ctx.visit?.id, 'lawn', ctx.products, rows, addProduct, removeRow);
   const addMix = useCallback((mix, patch) => setRows((prev) => [...prev, ...mix.items.map((item) => ({ ...mixRow(item, mix, ctx), ...patch }))]), [ctx]);
   // Voice fill: a row built the way "+ Other product" builds it, and the read's
   // rows and patches landed the way the tech's own taps land (a way
@@ -347,7 +400,7 @@ function useProductRows(ctx) {
     setRows((prev) => {
       const known = new Set(prev.map((row) => String(row.productId)));
       const land = (row, patch) => {
-        const next = { ...row, ...patch, ...('totalAmount' in patch ? { amountEntered: true } : {}) };
+        const next = { ...row, ...patch, ...('totalAmount' in patch ? { amountEntered: true, sprayedGallons: isMixRow(row) ? row.sprayedGallons : '' } : {}) };
         if ('method' in patch && patch.method !== row.method) next.rateInput = null;
         return withAreaSeed(next, ctx);
       };
@@ -364,14 +417,11 @@ function useProductRows(ctx) {
       return latest ? { ...row, product: { ...row.product, inventory_on_hand: latest.inventory_on_hand, inventory_unit: latest.inventory_unit } } : row;
     }));
   }, []);
-  const shown = useMemo(() => rows.map(withGallonsDose), [rows]);
-  return { rows: shown, updateRow, activate, addProduct, addMix, removeRow, applyStock, makeRow, applyVoiceFill };
+  const shown = useMemo(() => rows.map((row) => withGallonsDose(row, ctx)), [rows, ctx]);
+  return { rows: shown, updateRow, activate, addProduct, addMix, removeRow, applyStock, makeRow, applyVoiceFill, takeBack };
 }
 
-const amountAskOf = (row) => {
-  const amountAsk = `Enter the amount for ${row.name}.`;
-  return isMixRow(row) ? weedSpotAsk(row, amountAsk) : amountAsk;
-};
+const amountAskOf = (row) => (isMixRow(row) ? weedSpotAsk(row, `Enter the amount for ${row.name}.`) : sprayAsk(row));
 
 function missingRequirement({ rows, ctx, dictationPending, voice = null }) {
   const active = rows.filter((row) => row.active);
@@ -392,7 +442,6 @@ function missingRequirement({ rows, ctx, dictationPending, voice = null }) {
     // Voice fill: the note is still being read, a product it set waits on the
     // tech's ✓, or something it could not settle is still open.
     [voice?.filling, 'Reading your note…'],
-    [voice?.confirms > 0, 'Confirm the products I filled.'],
     [voice?.checks > 0, 'Check what I couldn\'t fill.'],
   ].find(([missing]) => missing) || [];
   return reason;
@@ -404,7 +453,7 @@ function completionBody({ form, rows, ctx, customerText }) {
     ...(ctx.visitIdentity ? { expectedVisit: ctx.visitIdentity } : {}),
     products: rows.filter((row) => row.active).map((row) => {
       const { totalAmount, amountUnit } = submittedAmount(row.totalAmount, row.amountUnit);
-      const { rate, rateUnit } = rateOf(row);
+      const { rate, rateUnit } = rateOf(row, ctx.visit);
       return {
         productId: row.productId,
         applicationMethod: row.method,
@@ -413,8 +462,8 @@ function completionBody({ form, rows, ctx, customerText }) {
         // Only a rate the tech can see and /complete accepts.
         ...(Number(rate) > 0 && rateUnit ? { rate: Number(rate), rateUnit } : {}),
         targets: [],
-        // What the tech measured on a weed spot.
-        ...(isMixRow(row) && gallonsOf(row) ? { sprayedGallons: gallonsOf(row) } : {}),
+        // What the tech measured.
+        ...((isMixRow(row) || row.gallonRate) && gallonsOf(row) ? { sprayedGallons: gallonsOf(row) } : {}),
         // Only a method /complete needs an area for sends one.
         ...(needsSqft(ctx, row) ? { areaValue: Number(row.area), areaUnit: 'sqft' } : {}),
       };
@@ -424,6 +473,7 @@ function completionBody({ form, rows, ctx, customerText }) {
       values: {},
     },
     technicianNotes: form.note.trim(),
+    customerInteraction: form.customerHome,
     ...customerText,
   };
 }
@@ -468,7 +518,7 @@ export default function FastCompleteLawnReserviceSheet({ service, request, opera
 
   return (
     <FastCompleteFrame isMobile={isMobile} details={{ open: detailsHandler(ctx, onViewDetails, done), disabled: locked || dictationPending }} dialogRef={dialogRef} titleId={titleId} onDismiss={close} suspended={suspended} {...frameProps}>
-      <SheetHeader bodyContact titleId={titleId} title={done ? 'Lawn re-service complete' : 'Complete lawn re-service'} service={service} visit={ctx.visit} done={!!done} locked={locked} dictationPending={dictationPending} submitting={submitting || wrapChecking} onFullForm={onFullForm} fullFormOffered={offersFullForm(ctx)} onClose={close} />
+      <SheetHeader bodyContact titleId={titleId} service={service} visit={ctx.visit} done={!!done} locked={locked} dictationPending={dictationPending} submitting={submitting || wrapChecking} onFullForm={onFullForm} fullFormOffered={offersFullForm(ctx)} onClose={close} />
       <SheetBody service={service} request={request} ctx={ctx} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={setDictationPending} onCompleted={onCompleted} onFullForm={onFullForm} isMobile={isMobile} voiceFillEnabled={voiceFillEnabled === true} onWrapChecking={setWrapChecking} />
     </FastCompleteFrame>
   );
@@ -487,7 +537,7 @@ function SheetBody({ service, request, ctx, submission, locked, dictationPending
       <div className="tech-visit-body">
         <ActionFeedback error className="tech-visit-feedback tech-visit-loading">{ctx.loadError}</ActionFeedback>
         <div className="tech-visit-actions">
-          <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={ctx.retry}>Retry</Button>
+          <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" onClick={ctx.retry}>Retry</Button>
         </div>
       </div>
     );
@@ -505,12 +555,10 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
   const { rows } = products;
   // GATE_RESERVICE_ASKS (the schedule row's reserviceAsksEnabled): "They told us" at the top of the sheet. Off, it reads and sends nothing.
   const asks = useReserviceAsks({ service, request, rows });
-  const [form, setForm] = useState({ note: '' });
+  const [form, setForm] = useState({ note: '', customerHome: initialCustomerHomeOf(service, DEFAULT_CUSTOMER_HOME) });
   const setField = useCallback((key, value) => setForm((prev) => ({ ...prev, [key]: value })), []);
   // Each dictated chunk joins what is already in the box.
-  const appendNote = useCallback((text) => {
-    setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text }));
-  }, []);
+  const appendNote = useCallback((text) => setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text })), []);
   // Voice fill (GATE_FAST_COMPLETE_VOICE_FILL, the `voiceFillEnabled` prop): the
   // note's mic goes to our own transcriber, and one tap reads the products out of
   // the note onto the rows, each to confirm. Off, the sheet is as it was.
@@ -536,7 +584,7 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
   const previewGuard = usePreviewGuardCheck(ctx, locked);
   const missingReason = previewGuard.missingReason(withAsksHold(missingRequirement({
     rows, ctx, dictationPending,
-    voice: voice.enabled ? { filling: voice.filling, confirms: voice.confirms.length, checks: voice.checks.length } : null,
+    voice: voice.enabled ? { filling: voice.filling, checks: voice.checks.length } : null,
   }), asks));
   // "Update inventory, then tap Check stock": the tech re-reads the stock here
   // instead of closing the sheet and losing the note and taps.
@@ -579,10 +627,11 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
           {/* The "They told us" block, when it shows items, already leads with the booking words. */}
           {!asks.shows && <CustomerRequest request={ctx.customerRequest} />}
           <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={noteClip.onDictated} onDictationPending={onDictationPending} serviceId={service?.id} locked={locked || voice.filling} onClip={noteClip.onClip} noteClip={noteClip} micInside />
-          <VisitPhotoReview visit={service} locked={locked} />
+          <VisitCapture service={service} request={request} work="lawn" onNote={appendNote} locked={locked} /><VisitPhotoReview visit={service} locked={locked} />
           <NoteProductsFill voice={voice} note={form.note} locked={locked} busy={dictationPending} />
           <VoiceFillReview voice={voice} locked={locked} />
-          <ProductsSection ctx={ctx} products={products} locked={locked || voice.filling} fullForm={{ open: onFullForm, disabled: dictationPending }} other={picker.button} popover={picker.popover} search={picker.inlineSearch} heardLines={<ProductHeardLines voice={voice} rows={rows.filter((row) => row.active)} />} />
+          <ProductsSection ctx={ctx} products={products} locked={locked || voice.filling} fullForm={{ open: onFullForm, disabled: dictationPending }} other={picker.button} popover={picker.popover} search={picker.inlineSearch} />
+          <VisitCustomer value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
           <CloseoutExtras wrapUp={wrapUp} clip={{ service, request, locked }} />
         </fieldset>
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
@@ -597,7 +646,7 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
         coverProps={picker.coverProps}
       >
         {stockRow && !locked && (
-          <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" loading={checkingStock} onClick={checkStock}>Check stock</Button>
+          <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" loading={checkingStock} onClick={checkStock}>Check stock</Button>
         )}
       </CompleteFooter>
       {picker.sheet}
@@ -621,28 +670,33 @@ function CustomerRequest({ request }) {
   );
 }
 
+const activeText = (row) => {
+  if (!row.active) return 'Tap if applied';
+  return row.gallonRate ? spotAmountText(inUsageUnit(row)) : lawnAmountText(row);
+};
+
 // The last lawn visit's products as suggestions, then anything the tech adds.
-function ProductsSection({ ctx, products, locked, fullForm, other, popover, search, heardLines = null }) {
+function ProductsSection({ ctx, products, locked, fullForm, other, popover, search }) {
   const { rows, updateRow, activate } = products;
-  const warningsOf = (row) => grassWarningsForProduct(ctx.grassProductWarnings, row.name);
+  const grassOf = useQuiet(mixingOnly);
+  const warningsOf = (row) => grassWarningsForProduct(ctx.grassProductWarnings, row.name).map(grassOf).filter(Boolean);
   const plainLine = (row) => (
     <LawnProductLine
-      key={row.productId} row={row} state={row.active ? 'on' : 'waiting'} detail={row.active ? lawnAmountText(row) : 'Tap if applied'} locked={locked}
-      onTap={() => (row.active ? updateRow(row.productId, { active: false }) : activate(row.productId))}
+      key={row.productId} row={row} state={row.active ? 'on' : 'waiting'} detail={activeText(row)} locked={locked}
+      onTap={() => (row.active ? updateRow(row.productId, { active: false }) : activate(row.productId))} notes={row.active ? warningsOf(row) : []}
+      warning={row.active && !row.gallonRate ? overLabelText(rateOf(row, ctx.visit)) : null}
     >
-      {row.active && <ProductEditor row={row} methods={ctx.methods} sqft={needsSqft(ctx, row)} rate={rateOf(row)} locked={locked} onChange={(patch) => updateRow(row.productId, patch)} fullForm={fullForm} />}
-      {row.active && warningsOf(row).map((text) => <p key={text} className="tech-visit-muted" role="status">{text}</p>)}
+      {row.active && <ProductEditor row={row} methods={ctx.methods} sqft={needsSqft(ctx, row)} rate={rateOf(row, ctx.visit)} locked={locked} onChange={(patch) => updateRow(row.productId, patch)} fullForm={fullForm} />}
     </LawnProductLine>
   );
   return (
     <section className="tech-visit-choice-section">
       <ProductsHead search={search} />
       {!rows.length && !ctx.weedMixes.length && <p className="tech-visit-muted">No earlier lawn visit products on record. Add what you applied.</p>}
-      <div className="tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines tech-pest-lines">
+      <ProductSlides rows={[...ctx.weedMixes.map((mix) => ({ productId: mixKeyOf(mix.items), active: false })), ...rows.filter((row) => !isMixRow(row))]}>
         {ctx.weedMixes.map((mix) => <WeedMixLine key={mixKeyOf(mix.items)} mix={mix} ctx={ctx} products={products} locked={locked} warningsOf={warningsOf} />)}
         {rows.filter((row) => !isMixRow(row)).map(plainLine)}
-      </div>
-      {heardLines}
+      </ProductSlides>
       {!search && <OtherProductButton {...other} popover={popover} />}
     </section>
   );
@@ -651,13 +705,14 @@ function ProductsSection({ ctx, products, locked, fullForm, other, popover, sear
 // The month's weed mix: the gallons put it on the visit, a tap on its line takes it off.
 function WeedMixLine({ mix, ctx, products, locked, warningsOf }) {
   const { rows, updateRow, addMix, removeRow } = products;
+  const noteOf = useQuiet(withoutLimit);
   const key = mixKeyOf(mix.items);
   const mine = rows.filter((row) => row.weedGroup === key && isMixRow(row));
   // One of its products was added on its own: one product, one row.
   if (!mine.length && rows.some((row) => mix.items.some((item) => String(item.productId) === String(row.productId)))) return null;
   const on = mine.length > 0;
   const shown = on ? mine : mix.items.map((item) => mixRow(item, mix, ctx));
-  const notes = [mix.note, ...mine.flatMap(warningsOf)].filter(Boolean);
+  const notes = [noteOf(mix.note), ...mine.flatMap(warningsOf)].filter(Boolean);
   return (
     <WeedMixCard
       rows={shown} on={on} notes={[...new Set(notes)]} locked={locked}
@@ -677,25 +732,21 @@ function ProductEditor({ row, methods, sqft, rate, locked, onChange, fullForm })
   const part = { row, locked, onChange };
   return (
     <>
-      <AmountEntry id={amountId} row={row} locked={locked} oneUnit onChange={onChange} />
+      {row.gallonRate ? <SprayGallons {...part} /> : <AmountEntry id={amountId} row={row} locked={locked} oneUnit onChange={onChange} />}
       {row.fromLast && <p className="tech-visit-muted">last time</p>}
-      <RateLine rate={rate} />
+      {!row.gallonRate && <RateLine rate={rate} />}
       {(ways.length > 1 || !row.method) && <MethodSection {...part} methods={ways} footnote={<>Perimeter spray? <button type="button" className="tech-visit-header-link" disabled={locked || fullForm.disabled} onClick={fullForm.open}>Full form</button></>} />}
       {sqft && <SqftSection {...part} />}
     </>
   );
 }
 
+const overLabelText = (rate) => (rate.rateUnit && rate.max != null && parseFloat(rate.rate) > rate.max ? `> label max ${rate.max}` : null);
+
 // The rate that goes on the record, when one is known.
 function RateLine({ rate }) {
   if (!rate.rateUnit || !(Number(rate.rate) > 0)) return null;
-  const overLabel = rate.max != null && parseFloat(rate.rate) > rate.max;
-  return (
-    <>
-      <p className="tech-visit-muted">{`${rate.rate} ${String(rate.rateUnit).replace(/_/g, ' ')}${rate.from ? `, ${rate.from}` : ''}`}</p>
-      {overLabel && <p className="tech-visit-warning" role="status">&gt; label max {rate.max}</p>}
-    </>
-  );
+  return <p className="tech-visit-muted">{`${rate.rate} ${String(rate.rateUnit).replace(/_/g, ' ')}${rate.from ? `, ${rate.from}` : ''}`}</p>;
 }
 
 function SqftSection({ row, locked, onChange }) {

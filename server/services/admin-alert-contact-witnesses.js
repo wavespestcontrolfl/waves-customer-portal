@@ -24,9 +24,9 @@
  *     passed in as `bookedVisits`;
  *   - an email a person answered: a Gmail SENT row in the customer's thread
  *     (personSentFilter + emailCustomerLink, email-customer-link.js);
- *   - a visit that ran after a voicemail (voice items only): the voicemail's customer,
- *     by customer id and never by phone, has a visit in a status that ran with
- *     completed_at after the call's start on the same Eastern day.
+ *   - a visit that moved after a voicemail (visitsMovedAfter, owner 2026-12-27 "en route should
+ *     clear voicemail alerts too"): the voicemail's customer, by customer id and never by phone,
+ *     had En route pressed, or was arrived at or completed, after the call's start on the same Eastern day.
  *   - a visit done after a text-note bell (text_note_checked class, customer items): the
  *     customer's own visit (by customer id, never by phone) with completed_at after the bell,
  *     in a status that ran, on ANY Eastern day (visitsCompletedAfterBell, which shares the
@@ -57,7 +57,7 @@ const { callStartedAt } = require('../utils/call-timeline');
 const { etDateString } = require('../utils/datetime-et');
 const { VISIT_NEVER_RAN_STATUSES } = require('./invoice-helpers');
 const { phoneIdentitySql } = require('./sms-response-policy');
-const { operatorReplySql, smsDeliveredSql, personCallBackSql } = require('./staff-contact');
+const { operatorReplySql, smsDeliveredSql, personCallBackSql, personPortalMessages } = require('./staff-contact');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { personSentFilter, emailCustomerLink, extractEmailAddresses } = require('./email/email-customer-link');
@@ -318,6 +318,14 @@ async function personWitnesses(conn, { customerIds, peers, since, withAi }) {
   return { textRows, backRows, inRows, aiInRows };
 }
 
+// The newest message a person wrote in each customer's portal thread after `since`: Map(customer id -> time).
+async function portalMessagesSince(conn, customerIds, since) {
+  if (!customerIds.length) return new Map();
+  const rows = await personPortalMessages(conn).whereIn('pc.customer_id', customerIds).where('pm.created_at', '>', since)
+    .groupBy('pc.customer_id').select('pc.customer_id').max('pm.created_at as at');
+  return new Map(rows.map((r) => [String(r.customer_id), r.at]));
+}
+
 // A quote handed off to the customer after the event: the promise lane's own
 // witness. One small query per item, only for the text, call and email bells and
 // only while nothing cheaper has settled the item. An estimate sent only by email
@@ -332,22 +340,29 @@ async function quoteHandedOff(conn, ident, bundle) {
   return !!(await whereEstimateCustomerOwnership(handedOffWithin(conn('estimates'), since), customerId).first('estimates.id'));
 }
 
-// A visit that ran after a voicemail: the call customer's own visit (by customer id
-// only) that completed after the call started, on the same Eastern day, in a status
-// that is not one that never ran. Not the missed-call lane's invoice-paid clause, and
-// not a top-level booking test: a tech who completed any of their visits that day came.
-// Newest qualifying completion per voice item, by notification id.
-async function visitsThatRan(conn, voiceIdents) {
-  const ran = new Map();
-  const withCustomer = voiceIdents.filter((i) => i.customerId);
-  if (!withCustomer.length) return ran;
-  const rows = await completedVisitRows(conn, withCustomer);
-  for (const ident of withCustomer) {
-    const day = etDateString(ident.anchor);
-    const best = latestCompletion(rows, ident, (at) => etDateString(at) === day);
-    if (best) ran.set(String(ident.item.id), best);
+// The customer's own visit moved after an event, on the same Eastern day: a technician pressed En route, arrived or
+// completed it (owner 2026-12-27: "they can ask, hey, how long do you get here? We can press en route, and then that
+// could count"). The missed-call bell's own rule (missed-call-bell.js VISIT_UNDERWAY_SQL) for a batch, by customer id
+// only, and never a visit in a status that never ran (cancelled, no-show, skipped): that bell stays. Voicemail,
+// "called back, we still owe" and the one-hour follow-up list read it.
+// Items: { id, customerId, anchor }; answers Map(item id -> the first such time).
+const VISIT_MOVED_COLUMNS = ['en_route_at', 'arrived_at', 'completed_at'];
+async function visitsMovedAfter(conn, items) {
+  const moved = new Map();
+  const owners = items.filter((i) => i.customerId && i.anchor);
+  if (!owners.length) return moved;
+  const since = new Date(Math.min(...owners.map((i) => i.anchor.getTime())));
+  const rows = await conn('scheduled_services').whereIn('customer_id', unique(owners.map((i) => String(i.customerId))))
+    .where((w) => VISIT_MOVED_COLUMNS.forEach((col) => w.orWhere(col, '>', since)))
+    .where((w) => w.whereNull('status').orWhereNotIn('status', VISIT_NEVER_RAN_STATUSES))
+    .select('customer_id', ...VISIT_MOVED_COLUMNS);
+  for (const { id, customerId, anchor } of owners) {
+    const times = rows.filter((r) => String(r.customer_id) === String(customerId))
+      .flatMap((r) => VISIT_MOVED_COLUMNS.map((col) => asDate(r[col])))
+      .filter((at) => at && at > anchor && etDateString(at) === etDateString(anchor));
+    if (times.length) moved.set(id, new Date(Math.min(...times)));
   }
-  return ran;
+  return moved;
 }
 
 // The visits that ran (completed_at set, a status that is not one that never ran) for these
@@ -361,21 +376,10 @@ async function completedVisitRows(conn, withCustomer) {
     .select('ss.customer_id', 'ss.completed_at');
 }
 
-// The newest (or, with `newest` false, the earliest) completion after an ident's anchor that `keep` accepts.
-function latestCompletion(rows, ident, keep, newest = true) {
-  let best = null;
-  for (const row of rows) {
-    const at = asDate(row.completed_at);
-    if (!at || String(row.customer_id) !== ident.customerId || at.getTime() <= ident.anchor.getTime() || !keep(at)) continue;
-    best = best == null ? at : (newest ? later(best, at) : (at.getTime() < best.getTime() ? at : best));
-  }
-  return best;
-}
-
 // A visit done after a bell (the text_note_checked class): the customer's own visit (by customer
 // id only) that completed after the bell, in a status that ran, on ANY Eastern day (no same-day
 // rule: the text note is about the property, and the next visit may be days away). The same
-// predicate as visitsThatRan, read-only. Items are { id, customerId, bellAt }; answers
+// statuses as visitsMovedAfter, read-only. Items are { id, customerId, bellAt }; answers
 // Map(notification id -> the earliest such completed_at). One query for the batch; an item with
 // no customer id or no bell time has none.
 async function visitsCompletedAfterBell(conn, items) {
@@ -386,8 +390,8 @@ async function visitsCompletedAfterBell(conn, items) {
   if (!idents.length) return done;
   const rows = await completedVisitRows(conn, idents);
   for (const ident of idents) {
-    const first = latestCompletion(rows, ident, () => true, false);
-    if (first) done.set(String(ident.item.id), first);
+    const times = rows.filter((row) => String(row.customer_id) === ident.customerId).map((row) => asDate(row.completed_at)).filter((at) => at > ident.anchor);
+    if (times.length) done.set(String(ident.item.id), new Date(Math.min(...times)));
   }
   return done;
 }
@@ -593,6 +597,9 @@ async function attachPersonEmails(conn, idents, bundles) {
   }
 }
 
+// How far before the alert's newest text an unanswered question of theirs still counts.
+const EARLIER_ASK_MS = 48 * 3600000;
+
 /**
  * @param {Array<{id, kind: 'sms'|'voice'|'email'|'lead'|'customer', bellAt: Date|null, refs: object}>} items
  *   refs by kind: sms {sid, customerId}; voice {callLogId, customerId, phone};
@@ -600,8 +607,9 @@ async function attachPersonEmails(conn, idents, bundles) {
  *   phone only for a visitor with no customer id). keptAt (any kind): when a person last put the bell back, if ever.
  * @param {{conn, bookedVisits: (customerIds: string[]) => Promise<Map>}} deps
  * @returns {Promise<Map<string, object>>} notification id -> bundle
- *   { anchor, shared (sms), pending (sms), textAt, backAt, inAt, aiInAt (voice: a call in the AI answered),
- *     voicemailDoneAt (voice: Mark done in the Voicemail tab), visitAt, quote, replyAt, visitRanAt,
+ *   { anchor, shared (sms), pending (sms), textAt, portalAt (a person's message in the customer's portal), backAt, inAt, aiInAt (voice: a call in the AI answered),
+ *     voicemailDoneAt (voice: Mark done in the Voicemail tab), visitAt, quote, replyAt,
+ *     visitMovedAt (voice, or refs.visitMoves: visitsMovedAfter),
  *     staffActionAt, staffActionKind (sms) };
  *   an item whose subject cannot be identified is absent (never judged).
  */
@@ -637,16 +645,20 @@ async function loadContactBundles(items, { conn, bookedVisits }) {
   if (smsIdents.length) {
     const { loadPendingSmsConversations } = require('./sms-pending-conversations');
     const sinceSms = new Date(Math.min(...smsIdents.map((i) => (i.pendingAt || i.anchor).getTime())) - 1000);
-    const pending = await loadPendingSmsConversations({ includeLegacyOnly: true, since: sinceSms.toISOString() });
-    pendingPeers = new Set(pending.map((row) => row.peer));
+    const waiting = { includeLegacyOnly: true, since: sinceSms.toISOString() };
+    pendingPeers = await require('./sms-closed-thread').peersStillWaiting(await loadPendingSmsConversations(waiting),
+      (everyTextOf) => loadPendingSmsConversations({ ...waiting, since: new Date(sinceSms.getTime() - EARLIER_ASK_MS).toISOString(), everyTextOf }));
   }
 
   const withAi = idents.some((i) => i.item.kind === 'voice');
   const { textRows, backRows, inRows, aiInRows } = await personWitnesses(conn, { customerIds, peers, since, withAi });
   const shared = smsIdents.length ? await sharedPhoneItems(conn, smsIdents, since) : new Set();
   const replyRows = shared.size ? await ownReplyRows(conn, { customerIds, peers, since }) : [];
+  const portalAt = await portalMessagesSince(conn, customerIds, since);
   const visits = await bookedVisits(customerIds);
-  const ranVisits = await visitsThatRan(conn, idents.filter((i) => i.item.kind === 'voice'));
+  // Voicemails, and an item whose class counts it (refs.visitMoves: the "called back, we still owe" bell).
+  const movedVisits = await visitsMovedAfter(conn, idents.filter((i) => i.item.kind === 'voice' || i.item.refs.visitMoves)
+    .map((i) => ({ id: String(i.item.id), customerId: i.customerId, anchor: i.since })));
   const staffActed = await staffActionsAfterTexts(conn, smsIdents);
   for (const ident of idents) {
     const { item, customerId } = ident;
@@ -655,9 +667,11 @@ async function loadContactBundles(items, { conn, bookedVisits }) {
     const matches = own ? ownMatch : (ident.exclusive ? exclusiveMatch : namesItem);
     const bundle = {
       anchor: ident.anchor,
+      customerId,
       shared: item.kind === 'sms' ? own : null,
       pending: item.kind === 'sms' ? [...ident.peers].some((peer) => pendingPeers.has(peer)) : null,
       textAt: own ? latestFor(replyRows, ident, ownMatch) : latestFor(textRows, ident, matches),
+      portalAt: asDate(portalAt.get(customerId)),
       backAt: latestFor(backRows, ident, matches),
       inAt: latestFor(inRows, ident, matches),
       aiInAt: latestFor(aiInRows, ident, matches),
@@ -665,7 +679,7 @@ async function loadContactBundles(items, { conn, bookedVisits }) {
       visitAt: customerId ? asDate(visits.get(customerId)) : null,
       quote: false,
       replyAt: null,
-      visitRanAt: ranVisits.get(String(item.id)) || null,
+      visitMovedAt: movedVisits.get(String(item.id)),
       ...staffActionFields(staffActed, item),
     };
     bundle.quote = await quoteHandedOff(conn, ident, bundle);
@@ -676,4 +690,4 @@ async function loadContactBundles(items, { conn, bookedVisits }) {
   return bundles;
 }
 
-module.exports = { loadContactBundles, personEmailsAfter, loadAutoSentGmailIds, visitsCompletedAfterBell, HOLD_VOICEMAIL_AT_SQL, sharedPhoneItems };
+module.exports = { loadContactBundles, personEmailsAfter, visitsMovedAfter, loadAutoSentGmailIds, visitsCompletedAfterBell, HOLD_VOICEMAIL_AT_SQL, sharedPhoneItems };

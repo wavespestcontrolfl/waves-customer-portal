@@ -2750,7 +2750,7 @@ async function buildPlanForService(serviceId, options = {}) {
     const mix = plannedProduct && !item.fieldHold && (!line || line.state === 'calculate') && !(applyAloneBlocks.length && item.selected) ? calculateProductAmount({
       product: plannedProduct,
       lawnSqft,
-      // The catch-up is a hose pass at its own row's carrier (1 gal per 1,000 sq ft), whatever rig the round's spreader visit names.
+      // The catch-up, and a product applied alone, go out at their own row's carrier (2 gal per 1,000 sq ft), whatever the rig.
       carrierGalPer1000: roundsCatchUp.carrierFor(item, line?.row, carrier),
       areaFactor: effectiveAreaFactor(line?.row?.gates?.sunnyTurfOnly ? { ...item, sunnyTurfOnly: true } : item, areaContext),
       ...nutrientTargets,
@@ -3108,6 +3108,7 @@ module.exports = {
   v13ProtocolRows,
   v13RateOptions,
   loadV13RowsForMonth,
+  getProducts,
   lawnV13PlanBlock,
   v13GateNotes,
   v13ItemFields,

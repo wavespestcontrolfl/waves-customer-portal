@@ -1,10 +1,11 @@
 // admin-ui-standard: v1
 // Rounded columns. A column is { key, label, text, value, sub, bars }: `text` is the short figure over it, and tapping it
 // shows `value` and `sub` in the card. A bar is { from, to, color, lane }: `from` lifts it off the floor, and `lane` 0 or 1
-// puts two bars side by side.
+// puts two bars side by side. `text` names the lane 1 bar when there is one, and sits over that bar.
 import { cn } from "../ui";
 
 const LANES = [{ left: 0, right: "52%" }, { left: "52%", right: 0 }];
+const beside = (column) => column.bars.find((bar) => bar.lane === 1);
 const topOf = (column) => Math.max(0, ...column.bars.flatMap((bar) => [bar.from, bar.to]));
 
 // Every column names its figure while they fit. A longer run names its last, its highest and its first, where there is room.
@@ -44,8 +45,8 @@ export default function RoundedColumns({ columns, floor = 0, label, picked, onPi
                   bottom: `${at(Math.min(bar.from, bar.to))}%`, height: `max(${bar.from === bar.to ? 0 : 5}px, ${(Math.abs(bar.to - bar.from) / span) * 86}%)` }} />
             ))}
             {named.includes(i) && (
-              <span className={cn("u-nums absolute whitespace-nowrap pb-1 font-medium text-zinc-900", side(i, "left-0", "right-0", "left-1/2 -translate-x-1/2"))}
-                style={{ bottom: `${at(clear(i))}%` }}>{column.text}</span>
+              <span className={cn("u-nums absolute whitespace-nowrap pb-1 font-medium text-zinc-900", beside(column) ? "left-[76%] -translate-x-1/2" : side(i, "left-0", "right-0", "left-1/2 -translate-x-1/2"))}
+                style={{ bottom: `${at(beside(column) ? topOf({ bars: [beside(column)] }) : clear(i))}%` }}>{column.text}</span>
             )}
           </span>
           <span className={cn("mt-1.5 flex h-5 whitespace-nowrap", column.label.length > 1 ? side(i, "justify-start", "justify-end", "justify-center") : "justify-center")}>{column.label}</span>

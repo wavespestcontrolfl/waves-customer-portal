@@ -1,12 +1,11 @@
+// admin-ui-standard: v1
 // Small modal for recording that a visit was paid in advance (cash, Zelle,
 // phone CC, etc.). On submit → POST /admin/schedule/:id/prepaid. Once set,
 // the completion handler will skip auto-invoicing and send a "thanks for
 // your payment" SMS instead of a pay-link SMS.
-//
-// Mobile-first layout — stays inside the admin V2 system (Tailwind zinc ramp).
 
 import { useRef, useState } from 'react';
-import { Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter } from '../ui';
+import { Button, Checkbox, Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter, Field, Input, UiSurface } from '../ui';
 import { useFeatureFlag } from '../../hooks/useFeatureFlag';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
 
@@ -37,6 +36,9 @@ function adminFetch(path, options = {}) {
     return r.json();
   });
 }
+
+// The Schedule's selected-pill blue (waves-pill-selected), which does not reach into a dialog.
+const PICKED = '!bg-[var(--waves-ice)] !border-[var(--waves-ice-border)] !text-[var(--waves-ocean)]';
 
 const METHODS = [
   { value: 'cash', label: 'Cash' },
@@ -252,187 +254,72 @@ export default function MarkPrepaidModal({ service, onClose, onSaved }) {
   }
 
   return (
-    <Dialog open onClose={dismiss} layer={1200}>
-        <DialogHeader className="flex items-start justify-between gap-3">
-          <div>
-            <DialogTitle>
-              {isExistingPrepayment ? 'Edit prepayment' : 'Mark prepaid'}
-            </DialogTitle>
-            <div
-              className="text-ink-secondary"
-              style={{ fontSize: 13, marginTop: 2 }}
-            >
-              {service.customerName} — {serviceDisplayName(service)}
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={dismiss}
-            disabled={saving}
-            aria-label="Close"
-            className="flex items-center justify-center rounded-full bg-white border border-hairline border-zinc-200 u-focus-ring disabled:opacity-50"
-            style={{ width: 44, height: 44, flexShrink: 0, fontSize: 18, lineHeight: 1 }}
-          >
-            ×
-          </button>
+    <UiSurface density="touch">
+      <Dialog open onClose={dismiss} layer={1200}>
+        <DialogHeader onClose={dismiss} closeDisabled={saving}>
+          <DialogTitle>{isExistingPrepayment ? 'Edit prepayment' : 'Mark prepaid'}</DialogTitle>
+          <div className="text-14 text-ink-secondary">{service.customerName} — {serviceDisplayName(service)}</div>
         </DialogHeader>
-        <DialogBody className="flex-1">
-        {isSeries && (
-          <label
-            className="flex items-start gap-3 border border-hairline border-zinc-200 rounded-lg bg-zinc-50 cursor-pointer"
-            style={{ padding: 12, marginBottom: 14 }}
-          >
-            <input
-              type="checkbox"
+        <DialogBody className="flex-1 grid content-start gap-4">
+          {isSeries && (
+            <Checkbox
+              id="prepaid-series"
               checked={applyToSeries}
               onChange={(e) => toggleApplyToSeries(e.target.checked)}
-              className="mt-1"
-              style={{ width: 16, height: 16, accentColor: '#18181B' }}
+              label={`Apply to entire ${patternLabel(service?.recurringPattern || service?.recurring_pattern)}`}
             />
-            <div className="flex-1 min-w-0">
-              <div className="text-zinc-900 font-medium" style={{ fontSize: 14 }}>
-                Apply to entire {patternLabel(service?.recurringPattern || service?.recurring_pattern)}
-              </div>
-              <div className="text-ink-secondary" style={{ fontSize: 12, marginTop: 2 }}>
-                {applyToSeries
-                  ? `Splits the total evenly across every upcoming visit in this series so future appointments show "paid in full."`
-                  : `Only marks this visit as prepaid.`}
-              </div>
+          )}
+          <Field label={applyToSeries ? 'Total received for the plan ($)' : 'Amount received ($)'}>
+            <Input
+              type="number"
+              inputMode="decimal"
+              step="0.01"
+              min="0"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+            />
+          </Field>
+          {applyToSeries && previewPerVisit > 0 && (
+            <div className="-mt-2 text-14 text-ink-secondary">
+              About ${previewPerVisit.toFixed(2)} a visit if {previewVisits} are left
             </div>
-          </label>
-        )}
-
-        <label
-          className="block uppercase tracking-label text-ink-secondary font-medium"
-          style={{ fontSize: 11, marginBottom: 6 }}
-        >
-          {applyToSeries ? 'Total received for the plan' : 'Amount received'}
-        </label>
-        <div
-          className="flex items-center border border-hairline border-zinc-200 rounded-lg"
-          style={{ padding: '0 12px', marginBottom: 14 }}
-        >
-          <span className="text-ink-secondary" style={{ fontSize: 15 }}>$</span>
-          <input
-            type="number"
-            inputMode="decimal"
-            step="0.01"
-            min="0"
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-            className="flex-1 u-nums text-zinc-900 outline-none"
-            style={{ padding: '12px 8px', fontSize: 15, border: 'none', background: 'transparent' }}
-            placeholder="0.00"
-          />
-        </div>
-        {applyToSeries && previewPerVisit > 0 && (
-          <div
-            className="text-ink-secondary"
-            style={{ fontSize: 12, marginTop: -6, marginBottom: 14 }}
-          >
-            Splits to about ${previewPerVisit.toFixed(2)} per visit. Actual visit
-            count is read from the recurring series when you save.
+          )}
+          <div role="group" aria-labelledby="prepaid-method" className="ui-field">
+            <span id="prepaid-method" className="ui-label">Method</span>
+            <div className="flex flex-wrap gap-2">
+              {METHODS.map((m) => (
+                <Button
+                  key={m.value}
+                  variant="row"
+                  aria-pressed={method === m.value}
+                  onClick={() => setMethod(m.value)}
+                  className={method === m.value ? PICKED : undefined}
+                >
+                  {m.label}
+                </Button>
+              ))}
+            </div>
           </div>
-        )}
-
-        <label
-          className="block uppercase tracking-label text-ink-secondary font-medium"
-          style={{ fontSize: 11, marginBottom: 6 }}
-        >
-          Method
-        </label>
-        <div
-          className="flex flex-wrap"
-          style={{ gap: 6, marginBottom: 14 }}
-        >
-          {METHODS.map((m) => (
-            <button
-              key={m.value}
-              type="button"
-              onClick={() => setMethod(m.value)}
-              className={
-                'rounded-full u-focus-ring ' +
-                (method === m.value
-                  ? 'bg-zinc-900 text-white'
-                  : 'bg-white text-zinc-900 border border-hairline border-zinc-200')
-              }
-              style={{ padding: '8px 14px', fontSize: 13, fontWeight: 500 }}
-            >
-              {m.label}
-            </button>
-          ))}
-        </div>
-
-        <label
-          className="block uppercase tracking-label text-ink-secondary font-medium"
-          style={{ fontSize: 11, marginBottom: 6 }}
-        >
-          Note (optional)
-        </label>
-        <input
-          type="text"
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-          className="w-full border border-hairline border-zinc-200 rounded-lg text-zinc-900 outline-none"
-          style={{ padding: '12px', fontSize: 14, marginBottom: 18 }}
-          placeholder="Check #, who took it, etc."
-        />
-
-        {receiptFlag && !applyToSeries && (
-          <label
-            className="flex items-start gap-3 border border-hairline border-zinc-200 rounded-lg bg-zinc-50 cursor-pointer"
-            style={{ padding: 12, marginBottom: 14 }}
-          >
-            <input
-              type="checkbox"
+          <Field label="Note">
+            <Input value={note} onChange={(e) => setNote(e.target.value)} />
+          </Field>
+          {receiptFlag && !applyToSeries && (
+            <Checkbox
+              id="prepaid-receipt"
               checked={emailReceipt}
               onChange={(e) => setEmailReceipt(e.target.checked)}
-              className="mt-1"
-              style={{ width: 16, height: 16, accentColor: '#18181B' }}
+              label="Email and text a receipt if this covers the visit"
             />
-            <div className="flex-1 min-w-0">
-              <div className="text-zinc-900 font-medium" style={{ fontSize: 14 }}>
-                Email a paid receipt to the customer
-              </div>
-              <div className="text-ink-secondary" style={{ fontSize: 12, marginTop: 2 }}>
-                Emails and texts a receipt once the prepayment covers this visit in full.
-              </div>
-            </div>
-          </label>
-        )}
-
+          )}
         </DialogBody>
         <DialogFooter className="flex-col items-stretch">
-        {receiptNote && (
-          <div
-            className="border border-hairline border-zinc-200 rounded-lg bg-zinc-50 text-ink-secondary"
-            style={{ fontSize: 13, padding: 12, marginBottom: 12 }}
-          >
-            {receiptNote}
-          </div>
-        )}
-
-        {error && (
-          <div
-            role="alert"
-            className="text-alert-fg"
-            style={{ fontSize: 13, marginBottom: 12 }}
-          >
-            {error}
-          </div>
-        )}
-
-
-        <button
-          type="button"
-          onClick={savedWithNote ? dismiss : handleSave}
-          disabled={saving}
-          className="w-full rounded-full bg-zinc-900 text-white font-medium u-focus-ring"
-          style={{ padding: '14px 20px', fontSize: 15, opacity: saving ? 0.6 : 1 }}
-        >
-          {saving ? 'Saving…' : savedWithNote ? 'Done' : isExistingPrepayment ? 'Save' : 'Save prepayment'}
-        </button>
+          {receiptNote && <div role="status" className="text-14 text-ink-primary">{receiptNote}</div>}
+          {error && <div role="alert" className="text-14 text-alert-fg">{error}</div>}
+          <Button onClick={savedWithNote ? dismiss : handleSave} loading={saving} className="w-full">
+            {saving ? 'Saving…' : savedWithNote ? 'Done' : 'Save'}
+          </Button>
         </DialogFooter>
-    </Dialog>
+      </Dialog>
+    </UiSurface>
   );
 }

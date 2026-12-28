@@ -128,6 +128,20 @@ postgres('every reader of the amount owed subtracts amount_paid', () => {
     expect(PayCombined.amountDueCents(inv) + PayCombined.amountDueCents(other)).toBe(Math.round(summary.total * 100));
   });
 
+  test('the unpaid list names the payer frozen on the bill, else the payer record, and nobody for a self-pay bill', async () => {
+    const { executeDashboardTool } = require('../services/intelligence-bar/dashboard-tools');
+    const [{ id: payerId }] = await trx('payers').insert({ display_name: 'Synthetic payer today' }).returning('id');
+    const frozen = await seedInvoice({ total: 300 });
+    const live = await seedInvoice({ total: 200 });
+    const own = await seedInvoice({ total: 100 });
+    await trx('invoices').where({ id: frozen.id }).update({ payer_id: payerId, payer_snapshot: JSON.stringify({ display_name: 'Synthetic payer then' }) });
+    await trx('invoices').where({ id: live.id }).update({ payer_id: payerId });
+    const { error, top_balances: rows } = await executeDashboardTool('get_outstanding_balances', { list_all: true });
+    expect(error).toBeUndefined();
+    const payerOf = (invoice) => rows.find((row) => row.invoice_id === invoice.id).payer;
+    expect([frozen, live, own].map(payerOf)).toEqual(['Synthetic payer then', 'Synthetic payer today', null]);
+  });
+
   test('AR aging and the visit balance facts say 100', async () => {
     const { executeTaxTool } = require('../services/intelligence-bar/tax-tools');
     const { openInvoiceFacts } = require('../services/visit-context/balance');

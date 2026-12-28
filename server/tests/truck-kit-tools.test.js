@@ -33,8 +33,8 @@ const { TRUCK_KIT_TOOLS, executeTruckKitTool } = require('../services/intelligen
 
 beforeEach(() => { jest.clearAllMocks(); techs.rows = []; });
 
-test('two read tools, no write', async () => {
-  expect(TRUCK_KIT_TOOLS.map((t) => t.name)).toEqual(['get_truck_kit', 'get_tool_issues']);
+test('three read tools, no write', async () => {
+  expect(TRUCK_KIT_TOOLS.map((t) => t.name)).toEqual(['get_truck_kit', 'get_tool_issues', 'get_equipment']);
   expect(await executeTruckKitTool('set_truck_kit', {})).toEqual({ error: 'Unknown truck kit read' });
 });
 

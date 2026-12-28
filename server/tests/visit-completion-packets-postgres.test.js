@@ -305,6 +305,7 @@ postgres('visit completion packet records on PostgreSQL', () => {
   beforeAll(async () => {
     process.env.DATA_HYGIENE_VAULT_KEY = 'synthetic-visit-summary-test-key';
     process.env.GATE_VISIT_CLOSEOUT = 'true';
+    process.env.GATE_TECH_ALERTS = 'true'; // the alerts here go to the fixture technician
     const url = new URL(connection);
     const privateQa = /^\/waves_qa_[a-f0-9]{32}$/.test(url.pathname);
     const ciTest = process.env.CI === 'true' && ['localhost', '127.0.0.1'].includes(url.hostname)
@@ -1948,6 +1949,8 @@ postgres('visit completion packet records on PostgreSQL', () => {
       const result = await completeScheduledService({ serviceId: childId, idempotencyKey: randomUUID(), actor: submission().actor, body });
       expect(result.status).toBe(200);
       expect(result.body.completionAdvisories).toEqual([expect.stringMatching(/Recognition Post Emergent Herbicide: cumulative 0\.150 oz\/1000sf\/year.*approaching\/exceeding max 0\.1437/)]);
+      // The office hears of it once (owner 2026-12-26: an admin notification, nothing on the technician's screen).
+      expect(await mockPg('notifications').where({ recipient_type: 'admin' }).whereRaw("metadata->>'scheduledServiceId' = ? AND metadata->>'limitType' = 'bermuda_yearly_rate'", [childId])).toHaveLength(1);
       expect(await mockPg('scheduled_services').where({ id: childId }).first('status')).toMatchObject({ status: 'completed' });
     } finally {
       if (savedGate === undefined) delete process.env.GATE_LAWN_BERMUDA_REMOVAL; else process.env.GATE_LAWN_BERMUDA_REMOVAL = savedGate;

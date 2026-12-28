@@ -825,6 +825,26 @@ describe('audit round 4: carrier volume, negation, field context, same-as-last, 
       expect(checksBesidesOmitted(out)).toEqual([{ heard, reason: 'negated_product' }]);
     });
 
+    test.each([
+      ['Did not use Taurus.', ['p-taurus']],
+      ['Did not use Taurus at all, just the Talstar', ['p-taurus']],
+      ['Taurus was not used this time.', ['p-taurus']],
+      ['Did not use Taurus on this visit', ['p-taurus']],
+      ['Ran out of Taurus', ['p-taurus']],
+      ['Used Talstar in the kitchen and did not use Taurus', ['p-taurus']],
+      ['Did not use Taurus, just the Talstar in the back yard', ['p-taurus']],
+      ['No Taurus in the back yard', []],
+      ['Taurus was not used in the back yard', []],
+      ['Last time I used Taurus', []],
+      ['Did not use Taurus last time', []],
+      ['In the back yard we did not use Taurus', []],
+      ['In the back yard, no Taurus', []],
+      ['Did not use Taurus today around the pool', []],
+      ['Used Taurus out front. No Taurus this side.', []],
+    ])('"%s" takes back %j', (transcript, ids) => {
+      expect(run([], transcript).notUsed || []).toEqual(ids);
+    });
+
     test('the product used in the next clause is still applied', () => {
       const out = run([row('p-talak', 4, 'fl_oz', 'just the Talstar, four ounces')], 'Did not use Taurus this time, just the Talstar, four ounces');
       expect(out.products[0]).toMatchObject({ productId: 'p-talak', amount: 4 });
@@ -1004,6 +1024,20 @@ describe('Codex #5580 round 3', () => {
     const out = validateFill(answer({ customerNote: 'Treated the perimeter. Found a severe interior infestation.' }), ctx, 'Treated the perimeter.');
     expect(out.customerNote).toBe('Treated the perimeter.');
     expect(out.unclear.map((u) => u.reason)).toContain('note_not_heard');
+  });
+});
+
+describe('small words inside a product name', () => {
+  const named = (name) => ({ ...ctx, products: [...ctx.products, { id: 'p-small', name, fullName: name, aliases: [], measure: 'liquid', units: ['fl_oz'] }] });
+  const omitted = (name, transcript) => validateFill(answer({}), named(name), transcript).unclear.filter((u) => u.reason === 'product_said_not_filled');
+
+  test.each(['Acme Spray for the Home', 'Acme with Barrier'])('"the", "for" and "with" said in a note are not %s', (name) => {
+    expect(omitted(name, 'Sprayed the outside of the home for ants with a repellent solution.').filter((u) => /^(the|for|with)$/i.test(u.heard))).toEqual([]);
+  });
+
+  test('two small words do not name a product, and its own name still does', () => {
+    expect(omitted('Zorvex for the Yard', 'Sprayed the lanai for ants.')).toEqual([]);
+    expect(omitted('Zorvex for the Yard', 'Used Zorvex for the yard.')).toEqual([{ heard: 'Zorvex for the yard', reason: 'product_said_not_filled' }]);
   });
 });
 

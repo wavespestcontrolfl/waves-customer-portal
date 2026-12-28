@@ -6,7 +6,7 @@
 // Crosscheck tank (pest-tanks.js; Taurus SC stamped 0.4 fl oz/gal = 0.03%, Crosscheck Plus
 // 0.625 fl oz/gal), and Mosquito / Fire Ant / Tick open
 // pre-filled from verified/estimated treatable area while failing closed on
-// TopChoice EPA 432-1217 1x/12-month cap and never auto-filling bait station
+// TopChoice 1x/12-month cap and never auto-filling bait station
 // cartridges. Every pre-filled input stays 1-tap editable.
 
 import { flOzAmount } from '@taurus-concentration';
@@ -33,7 +33,7 @@ const HOUSE_MIX_SPECS = [
 export const houseMixKey = (name) => HOUSE_MIX_SPECS.find((spec) => spec.match.test(String(name || '').trim()))?.key || null;
 
 const TOPCHOICE_NAME_RE = /\btop\s*choice\b/i;
-const TOPCHOICE_EPA_RE = /(?:^|[^0-9])432-1217(?:[^0-9]|$)/;
+const TOPCHOICE_EPA_RE = /(?:^|[^0-9])(?:432-1217|101563-36)(?:[^0-9]|$)/;
 
 // A barrier product's dose in this visit's mix, or null when the mix does not hold it.
 function mosquitoDose(name, dosageHints, { carrierOf, amountOf }) {
@@ -73,27 +73,23 @@ function fireAntAutofillDose(row, dosageHints) {
   return { amount: String(amount), unit: 'lb', label: `2 lb/1k · ${fmtSqft(sqft)}${est}` };
 }
 
-function tickSuggestedDose(name, dosageHints) {
+// The tick card's one tank, at 1 gallon per 1,000 sq ft (server/config/protocols.json, pest visit 4; owner 2026-12-27).
+const TICK_FL_OZ_PER_GALLON = [[/cross-?check\s*plus/i, 0.5], [/tekko\s*pro/i, 0.66]];
+
+function tickDose(name, dosageHints, carrierOf) {
   const sqft = Number(dosageHints?.lawnSqft);
-  if (!(sqft > 0)) return null;
-  const gal = roundQuarter(sqft / 1000);
-  const est = dosageHints?.lawnSqftEstimated ? ' (Estimated)' : '';
-  const suffix = `~${gal} gal · ${fmtSqft(sqft)}${est}`;
-  if (/cross-?check\s*plus|tekko\s*pro/i.test(name)) {
-    return { amount: fmtNum(gal * 1.0), unit: 'fl_oz', label: suffix };
-  }
-  return null;
+  const rate = TICK_FL_OZ_PER_GALLON.find(([product]) => product.test(name))?.[1];
+  const gal = sqft > 0 && rate ? carrierOf(sqft / 1000) : 0;
+  // Rounded down, so the tank is never stronger than the card.
+  const amount = Math.floor(gal * rate * 100 + 1e-9) / 100;
+  if (!(amount > 0)) return null;
+  const est = dosageHints.lawnSqftEstimated ? ' (Estimated)' : '';
+  return { amount: String(amount), unit: 'fl_oz', label: `~${gal} gal · ${fmtSqft(sqft)}${est}` };
 }
 
-function tickAutofillDose(name, dosageHints) {
-  const sqft = Number(dosageHints?.lawnSqft);
-  if (!(sqft > 0) || !/cross-?check\s*plus|tekko\s*pro/i.test(name)) return null;
-  // Floor carrier volume & product amount together to 0.1 so displayed mix never exceeds 1.0 fl oz / gal.
-  const gal = Math.floor((sqft / 1000) * 10 + 1e-9) / 10;
-  if (!(gal > 0)) return null;
-  const est = dosageHints?.lawnSqftEstimated ? ' (Estimated)' : '';
-  return { amount: String(gal), unit: 'fl_oz', label: `~${gal} gal · ${fmtSqft(sqft)}${est}` };
-}
+const tickSuggestedDose = (name, dosageHints) => tickDose(name, dosageHints, roundQuarter);
+// The water is rounded down too, so a small lawn never gets more than its share.
+const tickAutofillDose = (name, dosageHints) => tickDose(name, dosageHints, (gallons) => Math.floor(gallons * 10 + 1e-9) / 10);
 
 function fireAntDoseFor(row, { dosageHints, topchoiceYearly, propertySizedAutofill }) {
   if (!isTopchoiceProduct(row)) return null;
@@ -177,8 +173,9 @@ export function suggestedTreeShrubDose(row, { bedSqft, palmCount, palmLarge, las
   if (!name) return null;
   if (/\bsnapshot\b/i.test(name) && Number(bedSqft) > 0) {
     const sqft = Number(bedSqft);
-    const amount = Math.max(0.1, round1((sqft / 1000) * 3.45));
-    return { amount: fmtNum(amount), unit: 'lb', label: `3.45 lb/1k · ${fmtSqft(sqft)} bed` };
+    // The program rate on the visit card (tree-shrub-dose-plan.js), rounded down like the card so four rounds stay under the label's year.
+    const amount = Math.max(0.1, Math.floor((sqft / 1000) * 3.4 * 10 + 1e-9) / 10);
+    return { amount: fmtNum(amount), unit: 'lb', label: `1 cup/100 sq ft · ${fmtSqft(sqft)} bed` };
   }
   if (/\b13-0-13\b/i.test(name)) {
     const sqft = Number(row?.areaValue) > 0 ? Number(row.areaValue) : Number(bedSqft);
@@ -379,7 +376,7 @@ export function topchoiceLimitNote(topchoiceYearly, rows = [], { programKey = nu
   if (!relevant) return null;
   if (topchoiceYearly && topchoiceYearly.eligible === false) {
     const when = topchoiceYearly.lastAppliedDate ? ` on ${topchoiceYearly.lastAppliedDate}` : '';
-    return `TopChoice auto-fill skipped: already applied at this home${when} (EPA 432-1217 allows 1x per 12 months).`;
+    return `TopChoice auto-fill skipped: already applied at this home${when} (EPA 101563-36 allows 1x per 12 months).`;
   }
   if (!topchoiceYearly || typeof topchoiceYearly.eligible !== 'boolean') {
     return 'TopChoice auto-fill skipped: 12-month history is unavailable. Confirm label eligibility before applying.';

@@ -78,7 +78,7 @@ describe('the LinkedIn article card', () => {
     });
     const refused = (await publish(WEB_LINE_CARD)).platforms;
     expect(refused).toEqual([refusedForPhone]);
-    expect(refused[0].platform).toBe('linkedin');
+    expect(refused[0]).toMatchObject({ platform: 'linkedin', linkCard: true });
     // The number may be a customer's: the log line names the issue, never the number.
     const logged = logger.warn.mock.calls.map(([line]) => String(line)).join('\n');
     expect(logged).toContain('Content validation failed for linkedin: Unknown phone number: [phone]');

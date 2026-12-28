@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { Link } from "react-router-dom";
 import { Badge } from "../../components/ui";
 
@@ -16,12 +17,12 @@ export default function BidWorkflowBanners({ bid }) {
   const proposalHref = bid.estimate_id ? `/admin/estimates/${bid.estimate_id}/proposal` : "/admin/estimates";
 
   return (
-    <div className="mb-4 grid gap-2" data-bid-workflow-banners>
+    <div className="mt-4 grid gap-2 border-t-hairline border-zinc-200 pt-3" data-bid-workflow-banners>
       {showSca && (
         <div
           role="note"
           data-testid="bid-sca-reminder"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-2 text-ui-body"
+          className="flex flex-wrap items-center justify-between gap-2 text-ui-body"
         >
           <div className="min-w-0">
             <Badge tone="neutral" className="mr-2">Federal wage floor</Badge>
@@ -30,7 +31,7 @@ export default function BidWorkflowBanners({ bid }) {
             </span>
           </div>
           <a
-            className="shrink-0 underline"
+            className="shrink-0 text-[var(--waves-ocean)] underline"
             href={SCA_URL}
             target="_blank"
             rel="noopener noreferrer"
@@ -43,18 +44,15 @@ export default function BidWorkflowBanners({ bid }) {
       {showWonHandoff && (
         <div
           data-testid="bid-won-handoff"
-          className="rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-2.5 text-ui-body"
+          className="text-ui-body"
         >
-          <div className="mb-1 flex flex-wrap items-center gap-2">
-            <Badge tone="strong">Won</Badge>
-            <span className="font-medium text-zinc-900">Next steps: customer and service schedule</span>
-          </div>
+          <h3 className="mb-1 font-medium text-zinc-900">Next steps</h3>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-            <Link className="underline" to={proposalHref}>
+            <Link className="text-[var(--waves-ocean)] underline" to={proposalHref}>
               {bid.estimate_id ? "Open linked proposal" : "Open Estimates"}
             </Link>
-            <Link className="underline" to="/admin/customers">Open Customers</Link>
-            <Link className="underline" to="/admin/schedule">Open Schedule</Link>
+            <Link className="text-[var(--waves-ocean)] underline" to="/admin/customers">Open Customers</Link>
+            <Link className="text-[var(--waves-ocean)] underline" to="/admin/schedule">Open Schedule</Link>
           </div>
         </div>
       )}

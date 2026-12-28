@@ -1107,7 +1107,7 @@ const BOOKING_SERVICE_RULES = Object.freeze([
 ]);
 const BOOKING_SERVICE_BY_CATALOG_KEY = Object.freeze({
   cockroach_control: { id: 'cockroach_control', label: 'Cockroach Treatment Service' }, german_roach: { id: 'german_roach', label: 'German Roach Cleanout Service' },
-  vehicle_german_roach: { id: 'vehicle_german_roach', label: 'Vehicle German Roach Treatment' }, flea_tick: { id: 'flea_tick', label: 'Flea & Tick Treatment Service' },
+  vehicle_german_roach: { id: 'vehicle_german_roach', label: 'Cockroach Treatment Service (Vehicle)' }, flea_tick: { id: 'flea_tick', label: 'Flea & Tick Treatment Service' },
   lawn_care_one_time: { id: 'lawn_care', label: 'Lawn Care' },
   ...Object.fromEntries(BOOKING_SERVICE_RULES.map(([, svc]) => [svc.id, svc])),
 });
@@ -2980,8 +2980,8 @@ const SERVICE_COPY = {
   pre_slab_termiticide: {
     headline: "Hey {first}, here's your pre-slab termite treatment quote.",
     aiEyebrow: 'Waves AI',
-    aiTitle: 'Waves AI reviewed the slab area before pricing this estimate',
-    aiBody: 'We priced the pre-slab soil treatment from the measured slab area, selected product, and warranty option.',
+    aiTitle: 'Waves AI reviewed the treatment area before pricing this estimate',
+    aiBody: 'We priced the pre-slab soil treatment from the measured treatment area, selected product, and warranty option.',
     askChips: [],
     priceWording: {
       dayLine: "That's about {amount}/day for this quote.",
@@ -4381,7 +4381,7 @@ function preSlabCustomerCopy(items = []) {
   // warranty assurance so they don't print the same sentence twice (the
   // German-roach one-time follows the same note + guarantee shape).
   return {
-    note: 'Includes pre-slab soil treatment for the measured slab area. Certificate/termite-treatment documentation is provided when required.',
+    note: 'Includes pre-slab soil treatment for the measured treatment area. Certificate/termite-treatment documentation is provided when required.',
     warranty: 'Warranty terms depend on the selected warranty option.'
       + (hasExtendedWarranty ? '' : ' No extended warranty selected.'),
   };
@@ -25426,7 +25426,7 @@ function inferCategoriesFromEngineInputs(estData = {}) {
 // {selected:false} object blocks glass, which is the safe direction.
 const SCOPE_IN_SCOPE_ENGINE_FLAGS = [
   ['oneTimePest', 'pest_control'], ['pestInitialRoach', 'pest_control'],
-  ['germanRoach', 'pest_control'], ['germanRoachInitial', 'pest_control'],
+  ['germanRoach', 'pest_control'], ['germanRoachInitial', 'pest_control'], ['vehicleRoach', 'pest_control'],
   ['bedBug', 'pest_control'], ['flea', 'pest_control'], ['fleaExterior', 'pest_control'],
   // Quote-wizard flag; its priced rows key as lawn_pest_* which
   // recurringServiceKey resolves to pest_control (the 'pest' substring wins),

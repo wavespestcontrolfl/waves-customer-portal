@@ -4,7 +4,9 @@
 // withhold rules (blocked plan, no rig carrier rate, unverified label, spray-check hold). A protocol line
 // shows its server `description` (the Job tab's line-text rule: no rate, no price), never `raw`.
 import { AlertTriangle, Camera, ClipboardList, Leaf, RefreshCw } from 'lucide-react';
+import { moaText } from '../../lib/moa-text';
 import { Button, Badge, cn } from '../ui';
+import { isPlanProblem, useProductWarnings } from '../ProductWarnings';
 
 function fmtNumber(value, suffix = '') {
   if (value == null || value === '') return '—';
@@ -16,7 +18,7 @@ function fmtNumber(value, suffix = '') {
 function Field({ label, value }) {
   return (
     <div className="min-w-0">
-      <div className="u-label text-ink-tertiary mb-0.5">{label}</div>
+      <div className="text-14 font-medium text-ink-tertiary mb-0.5">{label}</div>
       <div className="text-14 text-zinc-900 break-words">{value || '—'}</div>
     </div>
   );
@@ -74,7 +76,7 @@ function ProtocolLine({ item }) {
           {product.groups?.frac && <span>FRAC {product.groups.frac}</span>}
           {product.groups?.irac && <span>IRAC {product.groups.irac}</span>}
           {product.groups?.hrac && <span>HRAC {product.groups.hrac}</span>}
-          {product.groups?.moa && <span>MOA {product.groups.moa}</span>}
+          {product.groups?.moa && <span>MOA {moaText(product.groups.moa)}</span>}
         </div>
       )}
     </div>
@@ -111,7 +113,7 @@ function LawnFacts({ plan, onRefresh }) {
         <div className="grid grid-cols-3 gap-2 mt-4">
           {[['N / 1K', nutrients.nPer1000], ['P / 1K', nutrients.pPer1000], ['K / 1K', nutrients.kPer1000]].map(([label, value]) => (
             <div key={label} className="border-hairline border-zinc-200 rounded-sm p-3">
-              <div className="u-label text-ink-tertiary">{label}</div>
+              <div className="text-14 font-medium text-ink-tertiary">{label}</div>
               <div className="u-nums text-16 font-medium text-zinc-900">{fmtNumber(value)}</div>
             </div>
           ))}
@@ -127,6 +129,11 @@ const AMOUNTS_NOTE = {
   true: 'Amounts show on the Job tab.',
   false: 'The Job tab is off. Mix amounts show on the Lawn tab.',
 };
+
+function PlanNotices({ items, ...props }) {
+  const shown = useProductWarnings();
+  return <NoticeList {...props} items={items.filter((item) => shown || isPlanProblem(item))} />;
+}
 
 export default function LawnPlanTab({ plan, loading, error, onRefresh, jobTab }) {
   if (error) {
@@ -149,8 +156,8 @@ export default function LawnPlanTab({ plan, loading, error, onRefresh, jobTab })
     <div className="space-y-4">
       <LawnFacts plan={plan} onRefresh={onRefresh} />
       {/* A NoticeList with no items renders nothing. */}
-      <NoticeList title="Blocks" tone="alert" items={blocks} />
-      <NoticeList title="Warnings" tone="warning" items={warnings} />
+      <PlanNotices title="Blocks" tone="alert" items={blocks} />
+      <PlanNotices title="Warnings" tone="warning" items={warnings} />
       <PlanCard icon={ClipboardList} title="Protocol lines">
         <div className="text-14 text-ink-secondary leading-snug mb-3">{plan.protocol?.objectiveDescription || 'No protocol objective available.'}</div>
         <div className="space-y-2">

@@ -1,9 +1,9 @@
 // admin-ui-standard: v1
 // The stop menu (More) with the field tools of the signed-in person's own stop: Photos, Zone, Flag and Estimate, plus the
-// photo check on a lawn stop and the fertilizer map on a lawn or tree stop (owner 2026-12-24), and the visit's SOP. On site it adds
+// photo check on a lawn stop and the fertilizer map on a lawn or tree stop (owner 2026-12-24). On site it adds
 // visual notes, recap clips and Treat today (owner 2026-12-25). A technician also has No-show, which only tells the office (owner 2026-12-26). Tapping the stop opens its report, so that has no row here.
 import { Suspense, useCallback, useRef, useState } from 'react';
-import { CalendarPlus, Camera, ClipboardList, FileText, Flag, Map as MapIcon, UserRound } from 'lucide-react';
+import { CalendarPlus, Camera, FileText, Flag, Map as MapIcon, UserRound } from 'lucide-react';
 import { lazyPanel } from '../LazyPanel';
 import TechServicePhotosModal from '../tech/TechServicePhotosModal';
 import { FieldPortalClassContext } from '../tech/fieldPortal';
@@ -22,7 +22,6 @@ const FieldLeadModal = lazyPanel(() => import('../tech/FieldLeadModal'), { dialo
 const TechEstimateSheet = lazyPanel(() => import('../tech/TechEstimateSheet'), { dialog: 'Estimate' });
 const LawnPhotoCheckSheet = lazyPanel(() => import('../tech/LawnPhotoCheckSheet'), { dialog: 'Photo check' });
 const FertilizerMapDialog = lazyPanel(() => import('../tech/PropertyFertilizerMap').then((m) => m && { default: m.FertilizerMapDialog }), { dialog: 'Fertilizer map' });
-const VisitSopSheet = lazyPanel(() => import('../protocols/VisitSop').then((m) => m && { default: m.VisitSopSheet }), { dialog: 'SOP' });
 const stopToolSheet = (name, dialog) => lazyPanel(() => import('./StopToolSheets').then((m) => m && { default: m[name] }), { dialog });
 const VisualNotesSheet = stopToolSheet('VisualNotesSheet', 'Visual notes');
 const ClipsSheet = stopToolSheet('ClipsSheet', 'Clips');
@@ -58,7 +57,6 @@ function toolsFor(visit, setup, flags, open) {
     ['lawn', 'tree'].includes(kind) && !DEAD_ASSIGNMENT_STATUSES.has(visit.status) && ['Fertilizer', MapIcon],
     ['Flag', Flag],
     setup && !DEAD_ASSIGNMENT_STATUSES.has(visit.status) && ['Estimate', FileText],
-    ['SOP', ClipboardList],
     ...onSiteTools(visit, flags),
     flags.book && visit.customerId && !DEAD_ASSIGNMENT_STATUSES.has(visit.status) && ['Book', CalendarPlus],
     flags.plan && visit.isRecurring && !DEAD_ASSIGNMENT_STATUSES.has(visit.status) && ['Plan', CalendarPlus],
@@ -66,7 +64,7 @@ function toolsFor(visit, setup, flags, open) {
   ].filter(Boolean).map(([label, Icon]) => ({ label, Icon, onOpen: () => open({ name: label, service: visit }) }));
 }
 
-const SCREENS = { SOP: ({ service, onClose }) => <VisitSopSheet visit={service} onClose={onClose} />, 'Visual notes': VisualNotesSheet, Clips: ClipsSheet, 'Treat today': TreatTodaySheet, Book: BookVisitSheet, Plan: PlanSheet, 'No-show': NoShowSheet };
+const SCREENS = { 'Visual notes': VisualNotesSheet, Clips: ClipsSheet, 'Treat today': TreatTodaySheet, Book: BookVisitSheet, Plan: PlanSheet, 'No-show': NoShowSheet };
 
 function ToolScreen({ tool, setup, onOpen, onClose, ...shared }) {
   const { name, service, prospect, onChanged } = tool;

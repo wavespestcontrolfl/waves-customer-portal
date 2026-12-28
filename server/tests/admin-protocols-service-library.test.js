@@ -228,7 +228,7 @@ describe('service identity and label evidence', () => {
 
   test('withholds rates for unreviewed, duplicate or mismatched products and rejects script URLs', async () => {
     const match = { name: 'Tekko Pro IGR', epa_reg_number: '53883-335', label_url: 'https://example.test/label.pdf',
-      sds_url: 'javascript:alert(1)', default_rate: 9876, base_price: 200 };
+      sds_url: 'javascript:alert(1)', default_rate: 9876, base_price: 200, tech_selectable: true };
     for (const rows of [[match], [match, match], [{ ...match, epa_reg_number: '123-999' }]]) {
       stubDb([SVC_MOSQ_BARRIER], rows);
       const res = await callPrograms({ serviceId: SVC_MOSQ_BARRIER.id });

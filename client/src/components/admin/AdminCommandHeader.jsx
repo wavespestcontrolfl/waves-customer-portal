@@ -287,7 +287,7 @@ export default function AdminCommandHeader(rawProps) {
                     // "ghost" way out differs (phone-first standard, rule 2).
                     variant={item.variant === "ghost" ? "ghost" : "primary"}
                     className={cn("ui-command-action", item.className)}
-                    onClick={item.onClick}
+                    aria-label={item["aria-label"]} onClick={item.onClick}
                     disabled={item.disabled}
                     aria-disabled={item.disabled || undefined}
                   >

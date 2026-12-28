@@ -4,6 +4,7 @@
  * Dispatch workspaces, rendered as one centered pill:
  *   - "Board"        — today's roster and map (owner-only)
  *   - "Schedule"     — DispatchPageV2's schedule grid
+ *   - "Follow-ups"   — what the office still has to settle, with how many (owner-only)
  *   - "Truck"        — what each truck needs today
  *   - "SOPs"         — every service's SOP, by All, Lawn, Tree & Shrub and Pest
  *   - "Gate codes"   — neighborhood gate code directory (owner-only)
@@ -22,23 +23,25 @@ import React, {
   useState,
   useCallback,
 } from "react";
+import { VisitScreens } from "../../components/ProductWarnings";
 import { lazyPanel } from "../../components/LazyPanel";
-import { useOutletContext, useSearchParams } from "react-router-dom";
+import { Navigate, useOutletContext, useSearchParams } from "react-router-dom";
 import {
   CalendarDays,
-  CalendarPlus,
+  Plus,
 } from "lucide-react";
 import { MobileActionScope } from "../../components/admin/AdminMobileActionSlot";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import PageSwipe from "../../components/admin/PageSwipe";
 import { UiSurface } from "../../components/ui";
-import useIsMobile from "../../hooks/useIsMobile";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import useTechScoreboardAvailability from "../../hooks/useTechScoreboardAvailability";
 import { getAdminUser } from "../../lib/adminAuth";
+import fastCompleteOperatorOf from "../../lib/fastCompleteOperator";
 import { useTechNavigationLock } from "../../components/tech/TechNavigationLock";
 import AdminTabRedirect from "../../components/admin/AdminTabRedirect";
 import { SOP_LINK_PARAMS } from "../../components/protocols/sopGroups";
+import useFollowUps from "./followUps/useFollowUps";
 
 const DispatchBoardPage = lazyPanel(() => import("./DispatchBoardPage"));
 const ReportArchivePanel = lazyPanel(() => import("./ReportArchivePanel"));
@@ -59,6 +62,7 @@ const TABS = {
   PROTOCOLS: "protocols",
   GATE_CODES: "gate-codes",
   REPORTS: "reports",
+  FOLLOW_UPS: "follow-ups",
   SCOREBOARD: "scoreboard",
 };
 const TAB_LIST = [
@@ -66,11 +70,13 @@ const TAB_LIST = [
   // tab too (codex #5683 r1).
   { key: TABS.BOARD, label: "Board", adminOnly: true },
   { key: TABS.SCHEDULE, label: "Schedule" },
+  // The office's lists (owner 2026-12-26), or a technician's own visits (owner 2026-12-27).
+  { key: TABS.FOLLOW_UPS, label: "Follow-ups" },
   // What each truck needs today: a technician sees their own, the office every one (owner 2026-12-24).
   { key: TABS.TRUCK, label: "Truck" },
   { key: TABS.PROTOCOLS, label: "SOPs" },
-  // The gate code directory (GET /admin/neighborhood-access) is requireAdmin.
-  { key: TABS.GATE_CODES, label: "Gates", adminOnly: true },
+  // The office sees every neighborhood, a technician the ones on their own route now (owner 2026-12-27).
+  { key: TABS.GATE_CODES, label: "Gates" },
   // Past service reports for every customer, for admins and technicians (owner 2026-12-20).
   { key: TABS.REPORTS, label: "Reports" },
   // Scoreboard left the phone header (owner 2026-12-21).
@@ -92,14 +98,17 @@ const HUB_PAGES = {
 function DispatchTabContent({ calendarRef, onToday, tab, followUps, setOpenCreateHandler, renderHeader, isAdmin }) {
   const HubPage = HUB_PAGES[tab];
   if (HubPage) return <HubPage renderHubHeader={renderHeader} isAdmin={isAdmin} />;
-  if (followUps) return <FollowUpsPage />;
+  if (tab === TABS.FOLLOW_UPS) return <FollowUpsPage followUps={followUps} />;
   if (tab === TABS.REPORTS) return <UiSurface density="comfortable" className="min-h-full text-14 text-zinc-900 pb-36 md:pb-6"><ReportArchivePanel /></UiSurface>;
   return (
+    <VisitScreens>
     <DispatchPageV2
       calendarRef={calendarRef}
       setOpenCreateHandler={setOpenCreateHandler}
       onToday={onToday}
+      onCloseoutPutAway={followUps.refresh}
     />
+    </VisitScreens>
   );
 }
 
@@ -108,6 +117,9 @@ function movedTo(params, isAdmin) {
   const tab = params.get(TAB_KEY);
   if (tab === "resources") return <AdminTabRedirect to="/admin/dispatch" tab={TABS.PROTOCOLS} />;
   if (isAdmin && tab === "automation") return <AdminTabRedirect to="/admin/agents" tab="dispatch" />;
+  // Follow-ups was a view of Schedule until 2026-12-26. Notifications already sent still link to it there.
+  const oldView = ["follow-ups", "on-hold"].includes(params.get("view")) && [null, TABS.SCHEDULE].includes(tab);
+  if (oldView) return <Navigate to={`/admin/dispatch?${TAB_KEY}=${TABS.FOLLOW_UPS}`} replace />;
   return null;
 }
 
@@ -115,40 +127,18 @@ function movedTo(params, isAdmin) {
 function withoutLink(params) {
   const next = new URLSearchParams(params);
   for (const key of ["customer", "book", "chooseTime", "windowStart", "propertyId", "techId",
-    "appointment", "moveVisit", "completeService", "completeSheet", "onSiteMinutes", "neighborhood", "tech", ...SOP_LINK_PARAMS]) next.delete(key);
+    "appointment", "moveVisit", "completeService", "savedCloseout", "completeSheet", "onSiteMinutes", "neighborhood", "tech", ...SOP_LINK_PARAMS]) next.delete(key);
   return next;
-}
-
-// Schedule's second row, for the office: the calendar (on a phone, one day) and what still has to be settled. Older links say `on-hold`.
-function useScheduleViews(shown) {
-  const [params, setParams] = useSearchParams();
-  const phone = useIsMobile();
-  if (!shown) return {};
-  const followUps = ["follow-ups", "on-hold"].includes(params.get("view"));
-  const onSecondaryChange = (key) => {
-    const next = withoutLink(params);
-    if (key === "follow-ups") next.set("view", key);
-    setParams(next, { replace: true });
-  };
-  return {
-    followUps,
-    header: {
-      secondarySections: [{ key: "calendar", label: phone ? "Day" : "Calendar" }, { key: "follow-ups", label: "Follow-ups" }],
-      secondaryActiveKey: followUps ? "follow-ups" : "calendar",
-      secondaryAriaLabel: "Schedule view",
-      onSecondaryChange,
-      ...(followUps && { actions: [] }),
-    },
-  };
 }
 
 // The header of every Schedule tab. Creating an appointment is office-only on the server; a technician adds a reminder here instead.
 function ScheduleHeader({ isAdmin, activeKey, openCreate, actions, ...own }) {
-  const create = { label: isAdmin ? "Add Appointment" : "Add Reminder", icon: CalendarPlus, onClick: openCreate, disabled: !openCreate };
+  const makes = isAdmin ? "Appointment" : "Reminder";
+  const create = { label: makes, "aria-label": `Add ${makes}`, icon: Plus, onClick: openCreate, disabled: !openCreate };
   return (
     <div className="shrink-0">
       <AdminCommandHeader swipe title="Schedule" icon={CalendarDays} activeKey={activeKey} ariaLabel="Schedule section"
-        navGridClassName={isAdmin ? "grid-cols-7" : "grid-cols-5"} {...own}
+        navGridClassName={isAdmin ? "grid-cols-8" : "grid-cols-7"} {...own}
         actions={actions || (activeKey === TABS.SCHEDULE ? [create] : [])} />{" "}
     </div>
   );
@@ -182,6 +172,11 @@ function useScheduleTabs(isAdmin, searchParams) {
   return { tabList, tab };
 }
 
+// How many follow-ups there are, on their tab. None says nothing.
+const withCount = (tabs, count) => tabs.map((item) => (
+  item.key === TABS.FOLLOW_UPS && count ? { ...item, label: <>Follow-ups <span className="u-nums">{count}</span></> } : item
+));
+
 // Today's visits, for the time clock above the route. A failed read keeps what is known, and so
 // does one that began (`readAt`) before the newest update: it would undo a stop just started or finished.
 function useTodaysVisits() {
@@ -197,10 +192,11 @@ function useTodaysVisits() {
 
 export default function AdminDispatchPage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const verifiedRole = useOutletContext()?.user?.role || getAdminUser()?.role;
+  const outlet = useOutletContext();
+  const verifiedRole = outlet?.user?.role || getAdminUser()?.role;
   const isAdmin = verifiedRole === "admin";
   const { tabList, tab } = useScheduleTabs(isAdmin, searchParams);
-  const { followUps, header } = useScheduleViews(isAdmin && tab === TABS.SCHEDULE);
+  const followUps = useFollowUps({ enabled: isAdmin, own: verifiedRole === "technician", operatorId: fastCompleteOperatorOf(outlet), open: tab === TABS.FOLLOW_UPS });
   const calendarRef = useRef(null);
   const fieldBusy = Boolean(useTechNavigationLock()?.navigationBusy);
   const [visitMoves, setVisitMoves] = useState(0);
@@ -234,8 +230,8 @@ export default function AdminDispatchPage() {
   const destination = movedTo(searchParams, isAdmin);
   if (destination) return destination;
 
-  const renderHeader = (own = header) => (
-    <ScheduleHeader isAdmin={isAdmin} sections={tabList} activeKey={tab} onSectionChange={setTab} openCreate={openCreate} {...own} />
+  const renderHeader = (own) => (
+    <ScheduleHeader isAdmin={isAdmin} sections={withCount(tabList, followUps.count)} activeKey={tab} onSectionChange={setTab} openCreate={openCreate} {...own} />
   );
   const ownsHeader = !HUB_PAGES[tab];
 
@@ -244,7 +240,7 @@ export default function AdminDispatchPage() {
       className="flex flex-col max-w-[1300px] mx-auto min-h-full"
     ><MobileActionScope>
       {ownsHeader && renderHeader()}{" "}
-      <AboveTab role={verifiedRole} tab={followUps ? null : tab} today={today} onToday={onToday} onVisitMoved={() => setVisitMoves((n) => n + 1)} />
+      <AboveTab role={verifiedRole} tab={tab} today={today} onToday={onToday} onVisitMoved={() => setVisitMoves((n) => n + 1)} />
       <div
         aria-label="Schedule content"
         className="flex-1 min-h-0 flex flex-col"

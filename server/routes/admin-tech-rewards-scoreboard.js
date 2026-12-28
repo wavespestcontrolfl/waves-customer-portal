@@ -12,6 +12,8 @@
  * GET  /:technicianId?month=YYYY-MM             { scoreboard } (Scoreboard v2, same service & numbers as tech view)
  * PUT  /:technicianId/season-prize-choice       set Cash ($500) vs 2 paid days off for busy-season top prize (owner-only)
  * POST /:technicianId/perks { title }           send a perk; it pops up on the technician's scoreboard (owner-only)
+ * PUT  /:technicianId/truck-care { letter, signedOn }  the signed letter that puts truck care in their score (owner-only)
+ * POST /:technicianId/truck-care/excuse { task }        take one missed truck task out of the score (owner-only)
  * GET  /:technicianId/year-statement?year=YYYY  { statement } (yearly pay statement)
  *
  * Owner monthly rating was removed per owner 2026-11-27 ruling. No-store.
@@ -29,6 +31,7 @@ const truckPhotoCheck = require('../services/tech-truck-photo-check');
 const { sendPerk } = require('../services/tech-scoreboard-game');
 const { listSales, checkSale } = require('../services/commission-sales-check');
 const { getLadderStart, saveLadderStart } = require('../services/sales-ladder-start');
+const { saveTerms, excuseTask } = require('../services/tech-truck-care');
 const { getYearStatement } = require('../services/tech-rewards-year-statement');
 
 const router = express.Router();
@@ -129,6 +132,18 @@ router.put('/:technicianId/safety-cap', requireFullAccess, async (req, res) => {
     });
     res.json(result);
   } catch (err) { fail(res, err, 'update the monthly safety cap'); }
+});
+
+router.put('/:technicianId/truck-care', requireFullAccess, async (req, res) => {
+  try {
+    res.json({ truckCare: await saveTerms(req.params.technicianId, req.body, { actorId: req.technicianId || null }) });
+  } catch (err) { fail(res, err, 'save the signed letter'); }
+});
+
+router.post('/:technicianId/truck-care/excuse', requireFullAccess, async (req, res) => {
+  try {
+    res.json(await excuseTask(req.params.technicianId, req.body?.task, { actorId: req.technicianId || null }));
+  } catch (err) { fail(res, err, 'excuse the truck task'); }
 });
 
 router.get('/:technicianId', async (req, res) => {

@@ -44,13 +44,15 @@ const names = (sop) => sop.gear.map((item) => item.name);
 describe('the equipment on a SOP', () => {
   test('is the gear of the visit the SOP describes, with a stock picture where there is one', async () => {
     const sop = await openSop(ROACH);
-    expect(names(sop)).toEqual(['B&G sprayer', 'Hoover vacuum', 'Glue boards (optional)', 'Flashlight']);
+    expect(names(sop)).toEqual(['B&G sprayer', 'Pro-Trade 1 gal sprayer', 'Antapex cup (10, 20, 30 g)', 'Gloves', 'P100 respirator', 'Safety glasses', 'Hoover vacuum', 'AlorAir fan', 'Glue boards', 'Flashlight']);
     expect(sop.gear[0].photo).toMatch(/^data:image\/webp;base64,/);
-    expect(sop.gear.find((item) => item.key === 'vacuum').photo).toBeNull();
+    const unknown = [{ service_line: 'tree_shrub', checklist_items: [{ category: 'Tools', items: [{ item: 'Sample tool', required: true, kit_key: 'sample_tool' }] }] }];
+    const tree = await openSop(TREE, { checklists: unknown });
+    expect(tree.gear.find((item) => item.key === 'sample_tool').photo).toBeNull();
   });
 
   test('a general pest SOP brings the tools of its checklist', async () => {
-    expect(names(await load(PEST))).toEqual(['B&G sprayer', 'FlowZone backpack', 'Webster duster', 'Flashlight', 'FlowZone battery']);
+    expect(names(await load(PEST))).toEqual(['B&G sprayer', 'FlowZone backpack', 'Webster duster', 'Flashlight', 'Extension pole', 'FlowZone battery']);
   });
 
   test('a granule brings the spreader and leaves the soil tools to a lawn visit', async () => {

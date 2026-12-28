@@ -17,7 +17,7 @@ const products = [product("snap", "Snapshot 2.5TG"), product("palm", "LESCO 8-0-
 const dose = (productId, basis, extra) => ({ productId, basis, ifNeeded: false, skip: null, ...extra });
 const PLAN = {
   beds: { sqft: 1200, confirmed: true }, palms: { small: 1, medium: 2, large: 1 }, palmsOnFile: null, palmSizes,
-  doses: [dose("snap", "beds", { lb: 4.1, scoops: 4 }), dose("palm", "palms", { lb: 4.5, scoops: 4.5 }), dose("f13013", "beds", { ifNeeded: true, lb: 9, scoops: 9 })],
+  doses: [dose("snap", "beds", { cups: "1 cup per 100 sq ft", lb: 4.1, scoops: 4 }), dose("palm", "palms", { lb: 4.5, scoops: 4.5 }), dose("f13013", "beds", { ifNeeded: true, lb: 9, scoops: 9 })],
 };
 const show = (plan, props = {}) => render(
   <TreeShrubMixSheet colors={{}} card={{ serviceId: "visit-1", products, protocol: { procedure: { fieldGuide: { products: {}, mixRates } }, addons: [] }, treeShrubPlan: plan && { ...PLAN, ...plan } }} {...props}><p>Full cards</p></TreeShrubMixSheet>,
@@ -34,9 +34,10 @@ describe("the tree & shrub mix sheet", () => {
   it("orders scoops of what is due, in place of the full cards", () => {
     show({});
     const put = within(section("Put down"));
-    expect(put.getByText("4 scoops")).toBeInTheDocument();
+    expect(put.getByText("Spread 4 scoops")).toBeInTheDocument();
     expect(put.getByText("4.1 lb")).toBeInTheDocument();
-    expect(put.getByText("4½ scoops")).toBeInTheDocument();
+    expect(put.getByText("Spread 1 cup per 100 sq ft over all the beds, then water in.")).toBeInTheDocument();
+    expect(put.getByText("Spread 4½ scoops")).toBeInTheDocument();
     expect(put.getByText("2 medium").nextSibling).toHaveTextContent("1 scoop each");
     expect(put.queryByText("LESCO 13-0-13")).toBeNull();
     expect(screen.queryByText("Full cards")).toBeNull();
@@ -44,23 +45,25 @@ describe("the tree & shrub mix sheet", () => {
 
   it("reads pounds, not a pile of scoops, for a big bed", () => {
     show({ doses: [dose("snap", "beds", { lb: 34.5, scoops: 34.5 })] });
-    expect(within(section("Put down")).getByText("34.5 lb")).toBeInTheDocument();
+    expect(within(section("Put down")).getByText("Spread 34.5 lb")).toBeInTheDocument();
     expect(screen.queryByText(/34½ scoops/)).toBeNull();
   });
 
   it("says why a product is skipped and gives no amount for it", () => {
     show({ doses: [dose("palm", "palms", { lb: 4.5, scoops: 4.5, skip: "The last palm feeding was less than three months ago." })] });
     expect(within(section("Skip today")).getByText(/less than three months/)).toBeInTheDocument();
-    expect(screen.queryByText("4½ scoops")).toBeNull();
+    expect(screen.queryByText(/4½ scoops/)).toBeNull();
   });
 
   it("mixes a spot treatment for the picked tank only, and keeps its warnings in sight", () => {
     show({});
     const seen = within(section("Only if you see it"));
-    expect(seen.getByText("4 – 8 tsp in 4 gal")).toBeInTheDocument();
-    fireEvent.click(seen.getByRole("button", { name: "110 gal" }));
-    expect(seen.getByText("8.8 oz – 17.6 oz in 110 gal")).toBeInTheDocument();
-    expect(seen.queryByText(/in 4 gal/)).toBeNull();
+    expect(seen.getByText("Add 4 tsp in 4 gal")).toBeInTheDocument();
+    fireEvent.change(seen.getByRole("slider"), { target: { value: "2" } });
+    expect(seen.getByText("Add 8 tsp in 4 gal")).toBeInTheDocument();
+    fireEvent.click(seen.getByRole("button", { name: "1 gal" }));
+    expect(seen.getByText("Add 2 tsp in 1 gal")).toBeInTheDocument();
+    expect(seen.queryByRole("button", { name: "110 gal" })).toBeNull(); // no tank on shrubs (owner 2026-12-26)
     expect(seen.getByText("9 scoops · 9 lb")).toBeInTheDocument();
     expect(seen.getAllByRole("alert").map((el) => el.textContent).join(" ")).toMatch(/never put in 110-gal Tank/);
   });

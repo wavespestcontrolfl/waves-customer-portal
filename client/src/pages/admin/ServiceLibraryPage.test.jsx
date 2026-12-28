@@ -305,19 +305,19 @@ describe("ServiceLibraryPage hub", () => {
     renderServices("/admin/service-library?source=settings");
     const headerAction = (name) => screen.queryByRole("button", { name });
     const link = () => screen.getByTestId("location-search").textContent;
-    expect(headerAction("Add Service")).toHaveAttribute("data-header-action", "true");
+    expect(headerAction("Service")).toHaveAttribute("data-header-action", "true");
 
     fireEvent.click(screen.getByRole("button", { name: "Discounts" }));
     expect(await screen.findByRole("searchbox", { name: "Search discounts" })).toBeInTheDocument();
-    expect(headerAction("Add Discount")).toHaveAttribute("data-header-action", "true");
-    expect(headerAction("Add Service")).not.toBeInTheDocument();
+    expect(headerAction("Discount")).toHaveAttribute("data-header-action", "true");
+    expect(headerAction("Service")).not.toBeInTheDocument();
     expect(link()).toBe("?source=settings&tab=discounts");
 
-    fireEvent.click(headerAction("Add Discount"));
+    fireEvent.click(headerAction("Discount"));
     expect(await screen.findByText("New Discount")).toBeInTheDocument();
     expect(link()).toBe("?source=settings&tab=discounts&discount=new");
     // An open discount has Back, not a second way to add one.
-    expect(headerAction("Add Discount")).not.toBeInTheDocument();
+    expect(headerAction("Discount")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Discounts" }));
     expect(await screen.findByRole("searchbox", { name: "Search discounts" })).toBeInTheDocument();
@@ -325,7 +325,7 @@ describe("ServiceLibraryPage hub", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Mixing" }));
     expect(await screen.findByText("Mixing screen")).toBeInTheDocument();
-    expect(headerAction("Add Discount")).not.toBeInTheDocument();
+    expect(headerAction("Discount")).not.toBeInTheDocument();
     expect(link()).toBe("?source=settings&tab=mixing");
   });
 
@@ -334,31 +334,31 @@ describe("ServiceLibraryPage hub", () => {
     const headerAction = (name) => screen.queryByRole("button", { name });
     const link = () => screen.getByTestId("location-search").textContent;
     expect(await screen.findByText("Mix safety screen")).toBeInTheDocument();
-    expect(headerAction("Add Rule")).toHaveAttribute("data-header-action", "true");
+    expect(headerAction("Rule")).toHaveAttribute("data-header-action", "true");
 
-    fireEvent.click(headerAction("Add Rule"));
+    fireEvent.click(headerAction("Rule"));
     expect(await screen.findByText("Mix safety screen, rule new")).toBeInTheDocument();
     expect(link()).toBe("?source=settings&tab=mix-safety&rule=new");
     // An open rule has Back, not a second way to add one.
-    expect(headerAction("Add Rule")).not.toBeInTheDocument();
+    expect(headerAction("Rule")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Safety" }));
     expect(await screen.findByText("Mix safety screen")).toBeInTheDocument();
     expect(link()).toBe("?source=settings&tab=mix-safety");
 
     // Another tab takes the open rule out of the link.
-    fireEvent.click(headerAction("Add Rule"));
+    fireEvent.click(headerAction("Rule"));
     await screen.findByText("Mix safety screen, rule new");
     fireEvent.click(screen.getByRole("button", { name: "Cards" }));
     expect(await screen.findByText("Truck cards screen")).toBeInTheDocument();
-    expect(headerAction("Add Rule")).not.toBeInTheDocument();
+    expect(headerAction("Rule")).not.toBeInTheDocument();
     expect(link()).toBe("?source=settings&tab=truck-cards");
   });
 
   it("holds the page while a rule saves, and shows Mix safety's answer", async () => {
     renderServices("/admin/service-library?tab=mix-safety");
     fireEvent.click(await screen.findByRole("button", { name: "Save in Mix safety" }));
-    expect(screen.getByRole("button", { name: "Add Rule" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Rule" })).toBeDisabled();
     expect(await screen.findByText("Rule saved")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Catalog" }));
     expect(screen.getByTestId("location-search").textContent).toBe("?tab=mix-safety");

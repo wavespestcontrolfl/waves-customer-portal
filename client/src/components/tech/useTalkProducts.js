@@ -1,9 +1,9 @@
 // client/src/components/tech/useTalkProducts.js
 //
-// The talk-first pest Complete sheet (owner 2026-12-26). `useTalkSheet` opens the sheet with no products and keeps the
-// house mix ready for the words; `useNoteProductRead` reads the note as soon as the technician stops talking or leaves the box.
+// The talk-first pest Complete sheet (owner 2026-12-26). `useTalkSheet` opens the sheet on the usual mix, sized for
+// the home, and keeps the house mix ready for the words; `useNoteProductRead` reads the note as soon as the technician stops talking or leaves the box.
 // It runs only on the one-tap report with voice fill on (GATE_ONE_TAP_REPORT, GATE_FAST_COMPLETE_VOICE_FILL): with either
-// off the sheet opens on the house mix, as before.
+// off the sheet opens on the house mix and the note is not read for products.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { sheetRowsOf } from './FastCompleteBothVisits';
 import { NO_TALK, pickedRows, sizedHouseMix, withTalkRules } from '../../lib/talk-products';
@@ -18,12 +18,13 @@ export function useTalkSheet({ ctx, service, enabled, makeRow }) {
     // The indoor spray waits on the sheet elsewhere; here it comes when it is said or picked, at its own rate.
     const inside = ctx.rows.filter((row) => row.waiting).map((row) => ({ ...row, active: true, waiting: false }));
     const mix = () => sizedHouseMix(ctx, makeRow);
+    // On the sheet without a tap, so a corrected note can take it back off. One picked from the search is the technician's.
+    const fromMix = () => mix().map((row) => ({ ...row, fromMix: true }));
     return {
-      ctx: { ...ctx, rows: [] },
+      ctx: { ...ctx, rows: fromMix().filter((row) => usualIds.has(String(row.productId))) },
       talk: {
         on: true,
-        usual: () => mix().filter((row) => usualIds.has(String(row.productId))),
-        rowFor: (product) => [...mix(), ...inside].find((row) => String(row.productId) === String(product.id)) || null,
+        rowFor: (product) => [...fromMix(), ...inside].find((row) => String(row.productId) === String(product.id)) || null,
         pick: (product) => pickedRows([...mix(), ...inside], product),
         rules: (fill, note, rows) => withTalkRules(fill, { note, usualIds, mix: mix(), rows }),
         planCtx: (sheetCtx) => ({ ...sheetCtx, rows: mix() }),

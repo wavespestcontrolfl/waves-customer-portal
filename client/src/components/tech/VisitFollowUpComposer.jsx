@@ -312,7 +312,7 @@ function ComposerStatusCard({ isAdmin, previewStatus, onRetryPreview, disabled }
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
             <p className="tech-visit-muted" style={{ margin: 0 }}>Could not load custom review and follow-up options.</p>
             {typeof onRetryPreview === 'function' && (
-              <Button type="button" variant="secondary" className="tech-visit-action" disabled={disabled} onClick={onRetryPreview}>
+              <Button type="button" variant="primary" className="tech-visit-action" disabled={disabled} onClick={onRetryPreview}>
                 Retry
               </Button>
             )}
@@ -362,7 +362,7 @@ function FollowUpSectionCard({ meta, state, visit, disabled }) {
       ))}
       {canAddSecond && (
         <div>
-          <Button type="button" variant="secondary" className="tech-visit-action tech-followup-add" onClick={state.addFollowup}>
+          <Button type="button" variant="primary" className="tech-visit-action tech-followup-add" onClick={state.addFollowup}>
             + Add 2nd follow-up text
           </Button>
         </div>

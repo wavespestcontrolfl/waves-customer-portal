@@ -1,7 +1,7 @@
 // client/src/components/tech/PestProductLines.jsx
 //
-// The products on a general pest visit, a pest re-service and a cockroach visit (owner 2026-12-26): a tap on the product takes it off or puts it back, and
-// each spray shows its rate and its gallons, with nothing to open.
+// The products on a general pest visit, a pest re-service and the visits of protocol-sheet-rows.js (owner 2026-12-26): a tap on the product takes it off or puts it back, and
+// each spray shows its rate and its gallons, with nothing to open. On a phone they slide (ProductSlides).
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Input } from '../ui';
 import { houseMixKey, pestTankPatches } from '../../lib/fast-complete-dosage';
@@ -10,9 +10,11 @@ import { isChemicalAreaAddOnKey } from '../../lib/areaAddOns';
 import { typedPatch } from '../../lib/fast-complete-voice-plan';
 import { gallonsOf } from '../../lib/lawn-weed-gallons';
 import { pestHomeSize, pickedFeetByStop, shownFeetByStop } from '../../lib/pest-tanks';
-import { LEVEL_NAMES, PEST_GALLON_CHOICES, crosscheckWarning, eachGallon, gallonsPatches, levelPatches, pestAmountText, pestTankOf, rateText, sharesGallons, tapPatches, visitFeet } from '../../lib/pest-sheet-rows';
+import { LEVEL_NAMES, crosscheckWarning, eachGallon, gallonsPatches, levelPatches, pestAmountText, pestTankOf, rateText, sharesGallons, tapPatches, visitFeet } from '../../lib/pest-sheet-rows';
 import { needsLabel } from '../../lib/spray-gallons';
 import AmountTile, { useAmountTap } from './AmountTile';
+import { ProductWarning } from '../ProductWarnings';
+import { ProductNote, ProductSlides } from './ProductList';
 import { AmountEntry, Chip } from './FastCompleteParts';
 import GallonsPicker from './GallonsPicker';
 import SlideRow from './SlideRow';
@@ -78,13 +80,16 @@ function SprayLine({ row, rows, each, editing, locked, onChange, onScale }) {
       {!sharesGallons(rows, row) && (
         <>
           {row.levels && <LevelPicker row={row} rows={rows} each={each} locked={locked} onScale={onScale} />}
-          <GallonsPicker quiet row={row} ask="Gallons sprayed" options={row.gallonChoices || PEST_GALLON_CHOICES} planned={row.plannedGallons || null} showPlan locked={locked} onChange={pick} />
+          <GallonsPicker quiet row={row} ask="Gallons sprayed" options={row.gallonChoices} planned={row.plannedGallons || null} showPlan locked={locked} onChange={pick} />
         </>
       )}
       {(editing || row.amountTyped) && <AmountEntry id={id} row={row} locked={locked} oneUnit onChange={({ totalAmount }) => onChange(typedPatch(row, totalAmount))} />}
     </>
   );
 }
+
+// A suggested amount, until it is the one entered.
+const doseLeft = (row, dose) => (dose && Number(row.totalAmount) === Number(dose.amount) && row.amountUnit === dose.unit ? null : dose);
 
 const sharedLabel = (row) => (row.sharedTank ? 'Same tank' : 'With Crosscheck');
 
@@ -97,26 +102,26 @@ function PestProductLine({ row, rows, method, waits, locked, warning, how, onRow
   const each = eachGallon(row, method);
   const shown = row.active || waits;
   const change = (patch) => onRow(row.productId, { ...patch, ...ON });
-  const { groupRef, editing, tap, shut } = useAmountTap();
+  const { groupRef, open, editing, tap, shut } = useAmountTap(row.productId);
   const measured = shown && !isChemicalAreaAddOnKey(row.lane);
   return (
     <div ref={groupRef} role="group" aria-label={row.name} className="tech-product-line">
       <AmountTile
-        row={row} detail={lineDetail(rows, row, shown)} off={!shown} added={row.active} disabled={locked}
+        productId={row.productId} row={row} detail={lineDetail(rows, row, shown)} off={!shown} added={row.active} disabled={locked}
         ariaProps={{ 'aria-pressed': row.active, 'aria-label': shown ? undefined : `${row.name} — not used` }}
         onClick={() => { shut(); onScale(tapPatches(rows, row)); }}
         onAmount={measured ? tap : undefined}
       />
       {/* An area add-on's total follows its area and rate (AreaAddOnAmounts), so its line has no amount of its own. */}
-      {measured && (
+      {measured && open && (
         <div className="tech-product-line-editor">
           {!each && row.rateNote && <p className="tech-visit-muted">{row.rateNote}</p>}
           {each ? <SprayLine row={row} rows={rows} each={each} editing={editing} locked={locked} onChange={change} onScale={onScale} /> : <OneAmount row={row} locked={locked} onChange={change} {...amount} />}
-          {!each && needsLabel(row, method) && <p className="tech-visit-warning">Check the label for the amount.</p>}
-          {warning && <p className="tech-visit-warning" role="status">{warning}</p>}
           {how}
         </div>
       )}
+      {measured && !each && needsLabel(row, method) && <ProductNote name={row.name} warning>Check the label for the amount.</ProductNote>}
+      {measured && warning && <ProductWarning><ProductNote name={row.name} warning>{warning}</ProductNote></ProductWarning>}
     </div>
   );
 }
@@ -127,14 +132,14 @@ export default function PestProductLines({ rows, dosageCtx, editingId, methodOf,
   return (
     <>
       {showsHomeFeet(dosageCtx, rows) && <HomeFeetField rows={rows} dosageCtx={dosageCtx} locked={rest.locked} onScale={rest.onScale} />}
-      <div className="tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines tech-pest-lines">
+      <ProductSlides rows={rows}>
         {rows.map((row) => (
           <PestProductLine
             key={row.productId} row={row} rows={rows} method={methodOf(row)} justAdded={row.added && row.productId === editingId} waits={dosageCtx.blankStart && !!row.waiting && !row.active}
-            suggestedDose={doseOf(row)} warning={houseMixKey(row.name) === 'crosscheck' ? over : null} how={row.added ? how(row) : null} {...rest}
+            suggestedDose={doseLeft(row, doseOf(row))} warning={houseMixKey(row.name) === 'crosscheck' ? over : null} how={row.added ? how(row) : null} {...rest}
           />
         ))}
-      </div>
+      </ProductSlides>
     </>
   );
 }

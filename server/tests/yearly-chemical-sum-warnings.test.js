@@ -384,6 +384,8 @@ describe('yearly-chemical-sum-warnings (strictly warn-only, never blocking)', ()
   test.each([
     ['Tenacity Herbicide', '100-1267', 'Torocity Herbicide', '91234-75', 0.184, 'fl_oz'],
     ['Heritage WDG', '100-1093', 'Azoxy 50WDG Select', '89442-35', 1.9, 'oz'],
+    ['Heritage WDG', '100-1093', 'Strobe 50WG', '53883-343', 1.9, 'oz'],
+    ['Sedgehammer Halosulfuron-methyl 75% Post Emergent Soluble Herbicide', '81880-1-10163', 'Empero Herbicide', '91234-31', 1.8, 'g'],
     ['Medallion SC', '100-1448', 'Fludioxonil SC Fungicide', '42750-255', 3.1, 'fl_oz'],
     ['Sedgehammer Halosulfuron-methyl 75% Post Emergent Soluble Herbicide', '81880-1-10163', 'Halo 75WDG Select', '89442-34', 1.8, 'g'],
     ['Acelepryn Insecticide', '100-1489', 'Asenra Insecticide', '91234-365', 0.46, 'fl_oz'],
@@ -409,7 +411,7 @@ describe('yearly-chemical-sum-warnings (strictly warn-only, never blocking)', ()
     expect(over.warnings[0].message).toContain('THIS APPLICATION WOULD EXCEED IT');
     // The names alone find the same pair; a neighbour with another label does not.
     expect(matchChemicalSumFamily({ name: brand })?.family.key).toBe(matchChemicalSumFamily({ name: generic })?.family.key);
-    for (const name of ['Heritage G', 'Artavia 2 SC (Azoxy)', 'Sedgehammer Plus Halosulfuron-Methyl 5% Post Emergent Soluble Herbicide']) expect(matchChemicalSumFamily({ name })).toBeNull();
+    for (const name of ['Heritage G', 'Quali-Pro Strobe Pro SC', 'Empero Q-Pak', 'Artavia 2 SC (Azoxy)', 'Sedgehammer Plus Halosulfuron-Methyl 5% Post Emergent Soluble Herbicide']) expect(matchChemicalSumFamily({ name })).toBeNull();
   });
 
   test('a December sulfentrazone spray still counts in January, and a Merit 2F shrub drench never counts against the lawn', async () => {
@@ -482,6 +484,101 @@ describe('yearly-chemical-sum-warnings (strictly warn-only, never blocking)', ()
     });
   });
 
+  // Owner 2026-12-26: Arena 0.25G and Arena 50 WDG on one lawn passed the label's 0.4 lb of clothianidin a year and nothing said so.
+  describe('clothianidin: Arena 50 WDG, Arena 0.25G and Aloft LC G on one lawn in 365 days', () => {
+    const arena50 = { id: 'p-a50', name: 'Arena 50 WDG', epa_reg_number: '59639-152', category: 'insecticide', moa_group: null };
+    const lawn = { property_id: 'prop-1', application_method: 'broadcast_spray', ss_service_type: 'Every 6 Weeks Lawn Care Service' };
+    const granular = (extra = {}) => ({ ...lawn, service_record_id: 'rec-nov', application_date: '2026-11-19', application_rate: '1.84', rate_unit: 'lb/1000sf', name: 'Nufarm Arena 0.25G Clothianidin 0.25 Systemic Granular Insecticide', epa_reg_number: '59639-157', ...extra });
+    const spray = (extra = {}) => ({ ...lawn, service_record_id: 'rec-dec', application_date: '2026-12-26', application_rate: '0.22', rate_unit: 'oz/1000sf', name: 'Arena 50 WDG', epa_reg_number: '59639-152', ...extra });
+    const closeout = { recordId: 'rec-dec', day: '2026-12-26' };
+    const sum = async (familyHistory, opts = { propertyId: 'prop-1', closeout }) => {
+      mockCheckDb({ product: arena50, familyHistory });
+      const res = await applicationLimits.checkLimits('cust-1', arena50.id, new Date('2026-12-26T16:00:00Z'), db, opts);
+      expect(res).toMatchObject({ allowed: true, blocks: [] });
+      return res.warnings.filter((w) => w.type === 'yearly_chemical_sum');
+    };
+
+    test('the granules in November and the spray in December are about 125% of the year; either alone is under it', async () => {
+      const [warning] = await sum([granular(), spray()]);
+      expect(warning).toMatchObject({ severity: 'warning', matchValue: 'clothianidin', current: 124.9 });
+      expect(extractYearlySumAdvisoryLines([warning])[0]).toMatchObject({ over: true, productName: 'Arena 50 WDG' });
+      expect((await sum([granular()], { propertyId: 'prop-1', closeout: { recordId: 'rec-nov', day: '2026-11-19' } })).filter((w) => w.severity === 'warning')).toEqual([]);
+      expect((await sum([spray()])).filter((w) => w.severity === 'warning')).toEqual([]);
+    });
+
+    test('a full label year in one pass is at the maximum, not over it', async () => {
+      const [warning] = await sum([{ ...spray(), application_rate: '3.6', rate_unit: 'lb/1000sf', name: 'ALOFT LC G INSECTICIDE', epa_reg_number: '59639-215' }]);
+      expect(warning.current).toBe(100);
+      expect(extractYearlySumAdvisoryLines([warning])[0].over).toBe(false);
+    });
+
+    test('two different places are not added together; a row with no place counts at both', async () => {
+      expect((await sum([granular({ treated_places: ['front'] }), spray({ treated_places: ['back'] })])).filter((w) => w.severity === 'warning')).toEqual([]);
+      expect(await sum([granular({ treated_places: ['front', 'back'] }), spray({ treated_place: 'back' })])).toMatchObject([{ current: 124.9 }]);
+      expect(await sum([granular({ treated_places: ['front'] }), spray()])).toMatchObject([{ current: 124.9 }]);
+    });
+
+    test('only the part of the lawn this visit treated is judged, and only when it treated the lawn', async () => {
+      const front = [granular({ application_date: '2026-10-01', treated_places: ['front'] }), granular({ treated_places: ['front'], application_rate: '3.0' })];
+      const over = async (rows, opts) => (await sum(rows, opts)).filter((w) => w.severity === 'warning');
+      expect(await over([...front, spray({ treated_places: ['back'] })])).toEqual([]);
+      expect(await over([...front, spray({ treated_places: ['front'] })])).toHaveLength(1);
+      expect(await over([...front, spray({ ss_service_type: 'Tree & Shrub Care' })])).toEqual([]);
+    });
+
+    test('an overdue visit is judged on the day it was recorded, and another visit that day is not taken for it', async () => {
+      const overdue = { propertyId: 'prop-1', closeout: { recordId: 'rec-dec', day: '2026-12-29' } };
+      expect(await sum([granular(), spray({ application_date: '2026-12-29' })], overdue)).toMatchObject([{ current: 124.9 }]);
+      const other = [granular({ treated_places: ['front'] }), spray({ service_record_id: 'rec-other', treated_places: ['front'] })];
+      expect((await sum([...other, spray({ application_rate: '0.01', treated_places: ['back'] })])).filter((w) => w.severity === 'warning')).toEqual([]);
+    });
+
+    test('with no property on the visit, another home of the customer is not counted', async () => {
+      const opts = { closeout };
+      const rows = (home) => [granular({ property_id: home, application_rate: '3.6' }), spray()];
+      expect((await sum(rows('prop-2'), opts)).filter((w) => w.severity === 'warning')).toEqual([]);
+      expect((await sum(rows('prop-1'), opts)).filter((w) => w.severity === 'warning')).toHaveLength(1);
+    });
+
+    test('an earlier Arena 50 with no readable amount counts as its old full-year rate', async () => {
+      const unreadable = spray({ service_record_id: 'rec-old', application_date: '2026-08-01', application_rate: null, rate_unit: null });
+      expect(await sum([unreadable, granular({ service_record_id: 'rec-dec', application_date: '2026-12-26' })])).toMatchObject([{ severity: 'warning', current: 148.7 }]);
+    });
+
+    test('a lawn add-on on a pest visit counts as the lawn', async () => {
+      const addOn = spray({ ss_service_type: 'Quarterly Pest Control', area_addon_key: 'area_addon_lawn_insect_spot' });
+      const opts = { propertyId: 'prop-1', closeout, serviceType: 'Quarterly Pest Control' };
+      expect(await sum([granular(), addOn], opts)).toMatchObject([{ severity: 'warning', current: 124.9 }]);
+      expect(await sum([granular(), { ...addOn, area_addon_key: null }], opts)).toEqual([]);
+    });
+
+    test('a full year of Arena 50 at its own maximum is not over', async () => {
+      const [warning] = await sum([spray({ application_rate: '0.294' })]);
+      expect(extractYearlySumAdvisoryLines([warning])[0].over).toBe(false);
+    });
+
+    test('a visit entered late is judged with the sprays after it, and never with ones over 365 days apart', async () => {
+      const over = async (rows, day) => (await sum(rows, { propertyId: 'prop-1', closeout: { recordId: 'rec-nov', day } })).filter((w) => w.current > 100);
+      expect(await over([granular(), spray()], '2026-11-19')).toMatchObject([{ current: 124.9 }]);
+      const mid = granular({ application_date: '2026-06-01', application_rate: '0.5' });
+      expect(await over([granular({ service_record_id: 'rec-old', application_date: '2025-12-01' }), mid, spray()], '2026-06-01')).toEqual([]);
+    });
+
+    test('a shrub drench is not counted, and the screens before spraying are unchanged', async () => {
+      expect((await sum([granular(), spray({ ss_service_type: 'Tree & Shrub Care' })])).filter((w) => w.severity === 'warning')).toEqual([]);
+      expect(await sum([granular(), spray()], { propertyId: 'prop-1' })).toEqual([]);
+    });
+
+    test('every catalog name and EPA number reads as its own product, and the indoor Crossfire as none', () => {
+      const member = (product) => matchChemicalSumFamily(product)?.member.key;
+      expect(['Arena 50 WDG', 'Arena S.E. 50 WDG', 'Arena 50%'].map((name) => member({ name }))).toEqual(['arena_50_wdg', 'arena_50_wdg', 'arena_50_wdg']);
+      expect(member({ name: 'Nufarm Arena 0.25G Clothianidin 0.25 Systemic Granular Insecticide' })).toBe('arena_025_g');
+      expect(member({ epa_reg_number: '66330-70-59639' })).toBe('arena_025_g');
+      expect(member({ name: 'ALOFT LC G INSECTICIDE' })).toBe('aloft_lc_g');
+      expect(matchChemicalSumFamily({ name: 'MGK Crossfire Bed Bug Concentrate' })).toBeNull();
+    });
+  });
+
   test('matches EPA numbers even if product display name changed, and dedupes completion advisories', () => {
     expect(matchChemicalSumFamily({ name: 'Renamed Bifen', epa_reg_number: '10404-120' })?.family.key).toBe('turf_bifenthrin');
     expect(matchChemicalSumFamily({ name: 'Renamed Sulf', epa_reg_number: '101563-315' })?.member.key).toBe('dismiss_nxt');
@@ -491,10 +588,10 @@ describe('yearly-chemical-sum-warnings (strictly warn-only, never blocking)', ()
     const seen = new Set();
     const first = extractYearlySumAdvisoryLines([
       { type: 'yearly_chemical_sum', severity: 'info', matchValue: 'sulfentrazone', message: 'approaching' },
-      { type: 'yearly_chemical_sum', severity: 'warning', matchValue: 'snapshot_2_5tg', message: 'over cap' },
+      { type: 'yearly_chemical_sum', severity: 'warning', matchValue: 'snapshot_2_5tg', message: 'over cap', productName: 'Snapshot 2.5TG', current: 104 },
       { type: 'yearly_chemical_sum', severity: 'warning', matchValue: 'snapshot_2_5tg', message: 'duplicate' },
     ], seen);
-    expect(first).toEqual([{ code: 'application_limit_yearly_chemical_sum', message: 'over cap' }]);
+    expect(first).toEqual([{ code: 'application_limit_yearly_chemical_sum', message: 'over cap', family: 'snapshot_2_5tg', productName: 'Snapshot 2.5TG', over: true }]);
     expect(extractYearlySumAdvisoryLines([
       { type: 'yearly_chemical_sum', severity: 'warning', matchValue: 'snapshot_2_5tg', message: 'repeat' },
     ], seen)).toEqual([]);

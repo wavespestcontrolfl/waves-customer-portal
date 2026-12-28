@@ -16,6 +16,12 @@ test.each([
   [{ name: 'Renamed vendor', website: 'gemplers.com' }, '/brands/gemplers.png'],
   [{ name: 'solutions pest & lawn' }, '/brands/solutions-pest-lawn.ico'],
   [{ name: 'Walmart Business', website: null }, '/brands/walmart.ico'],
+  [{ name: 'Home Depot', website: 'https://www.homedepot.com' }, '/brands/home-depot.ico'],
+  [{ name: 'Costco', website: 'https://www.costco.com' }, '/brands/costco.svg'],
+  [{ name: 'MyPestWarehouse', website: 'https://mypestwarehouse.com' }, '/brands/mypestwarehouse.jpg'],
+  [{ name: 'Ninja Patches', website: 'https://ninjapatches.com' }, '/brands/ninja-patches.png'],
+  [{ name: 'Ninja Transfers', website: 'https://ninjatransfers.com' }, '/brands/ninja-transfers.png'],
+  [{ name: 'Jiffy', website: 'https://www.jiffy.com' }, '/brands/jiffy.jpg'],
 ])('finds the logo for %o', (vendor, file) => expect(brandLogo(vendor)).toBe(file));
 
 test.each([
@@ -85,14 +91,31 @@ test.each([
   ['OHP', '/brands/ohp.ico'],
   ['Valent', '/brands/valent.png'],
   ['Valentine Supply', null],
-  ['Drexel Chemical', null],
+  ['Drexel Chemical', '/brands/drexel.png'],
+  ['Prime Source, a division of Albaugh, LLC', '/brands/albaugh.ico'],
+  ['J.T. Eaton & Co., Inc.', '/brands/jt-eaton.png'],
+  ['Bayer / Roundup', '/brands/roundup.png'],
+  ['Kirkland Signature', '/brands/costco.svg'],
+  ['Quest for Green', null],
+  ['Sparta', '/brands/carlisle.png'],
+  ['Echo', '/brands/echo.png'],
+  ['Echo backpack blower replacement straps', null],
+  ["Grandpa Gus's", '/brands/grandpa-gus.png'],
+  ['Red Devil', '/brands/red-devil.png'],
+  ['Swan', null],
+  ['TCP Global', '/brands/tcp-global.png'],
+  ['Utopia Bedding', '/brands/utopia.png'],
+  ['WORKPRO', '/brands/workpro.png'],
+  ['Zoecon', '/brands/zoecon.svg'],
+  ['Red Wolf', null],
+  ['Vulcan', null],
   [undefined, null],
 ])('finds the maker of %s', (text, logo) => expect(makerLogo(text)).toBe(logo));
 
 test('a maker without a logo gets its first letter', () => {
-  const { container, rerender } = render(<MakerName of="Drexel Chemical">Drexel 100</MakerName>);
-  expect(container.querySelector('.waves-brand-logo')).toHaveTextContent('D');
-  expect(container).toHaveTextContent('Drexel 100');
+  const { container, rerender } = render(<MakerName of="Vulcan">Vulcan gloves</MakerName>);
+  expect(container.querySelector('.waves-brand-logo')).toHaveTextContent('V');
+  expect(container).toHaveTextContent('Vulcan gloves');
   rerender(<MakerName of="Ford">Ford Transit</MakerName>);
   expect(container.querySelector('img')).toHaveAttribute('src', '/brands/ford.svg');
 });

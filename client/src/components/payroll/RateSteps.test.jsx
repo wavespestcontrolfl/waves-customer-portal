@@ -42,7 +42,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 async function openDialog() {
-  render(<PayrollSettings />);
+  render(<PayrollSettings view="employees" />);
   await screen.findByText('Sample Alpha');
   fireEvent.click(screen.getByRole('button', { name: 'Pay rate change' }));
   return screen.findByRole('dialog');
@@ -51,7 +51,7 @@ const listIn = async dialog => within(await within(dialog).findByRole('list', { 
 
 describe('Pay rate changes', () => {
   it('fetches nothing for a row until the dialog opens', async () => {
-    render(<PayrollSettings />);
+    render(<PayrollSettings view="employees" />);
     await screen.findByText('Sample Alpha');
     expect(adminFetch.mock.calls.some(([path]) => path.includes('rate-steps'))).toBe(false);
   });
@@ -88,7 +88,7 @@ describe('Pay rate changes', () => {
     suggested = '2020-04-06';
     const dialog = await openDialog();
     expect(within(dialog).getByLabelText(/First pay week/)).toHaveValue('');
-    expect(within(dialog).getByText('Must be a Monday after today.')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText(/a Monday after today/)).toBeInTheDocument();
   });
 
   it('posts the typed rate, date and note, then reloads the list and the row', async () => {

@@ -65,7 +65,7 @@ describe('the refund bell', () => {
   it('writes copy that passes the admin notification rule and names no customer, amount or id', () => {
     for (const def of Object.values(KINDS)) {
       const composed = composeAdminAlert({
-        area: 'Billing', action: def.action, why: def.why, severity: 'needs-you', link: '/admin/timetracking?tab=payroll',
+        area: 'Billing', action: def.action, why: def.why, severity: 'needs-you', link: '/admin/timetracking?tab=payroll-share',
         subject: { type: 'visit', id: 'v1' }, doneWhen: def.doneWhen, who: 'person',
       });
       expect(`${composed.headline} ${composed.why}`).not.toMatch(/\$|[0-9a-f]{8}-/);

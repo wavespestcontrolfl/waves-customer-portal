@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import TerritoryReadoutCard from "./TerritoryReadoutCard";
 
@@ -28,14 +28,18 @@ describe("TerritoryReadoutCard", () => {
     expect(screen.getByText("No area (ZIP outside the map)")).toBeTruthy();
     // Adam's total: (48 + 2) / 4 booked a week.
     expect(screen.getByText("12.5")).toBeTruthy();
-    // Each technician heads its own rows, unassigned last, and each group ends in its total.
+    // Each technician heads its own rows, unassigned last, and a group of more than one area ends in its total.
     expect(screen.getAllByRole("rowheader").map((h) => h.textContent)).toEqual(["Adam", "No technician"]);
-    expect(screen.getAllByText("Total")).toHaveLength(2);
+    expect(screen.getAllByText("Total")).toHaveLength(1);
   });
 
-  it("says when the read-out could not be loaded", async () => {
+  it("says when the read-out could not be loaded, and Retry reads it again", async () => {
     fetch.mockResolvedValue({ ok: false, status: 500, json: async () => ({}) });
     render(<TerritoryReadoutCard />);
     expect(await screen.findByRole("alert")).toBeTruthy();
+    fetch.mockResolvedValue({ ok: true, json: async () => ({ weeks: 4, rows: [] }) });
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("No stops in these weeks.")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

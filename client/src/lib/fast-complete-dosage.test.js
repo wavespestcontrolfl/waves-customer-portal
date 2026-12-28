@@ -32,7 +32,7 @@ describe('suggestedSpecialtyDose', () => {
       .toBeNull();
   });
 
-  it('computes standalone Fire Ant Topchoice (2 lb/1,000 sf, min 0.5 lb) and Tick (Crosscheck 1.0 + Tekko 1.0)', () => {
+  it('computes standalone Fire Ant Topchoice (2 lb/1,000 sf, min 0.5 lb) and Tick (Crosscheck 0.5 + Tekko 0.66)', () => {
     expect(suggestedSpecialtyDose(
       { name: 'Topchoice Granular Insecticide' },
       { programKey: 'pest', visitReason: 'fire_ant_service', dosageHints: { lawnSqft: 6200, lawnSqftEstimated: false } },
@@ -46,14 +46,18 @@ describe('suggestedSpecialtyDose', () => {
     expect(suggestedSpecialtyDose(
       { name: 'LESCO Crosscheck Plus' },
       { programKey: 'pest', visitReason: 'tick_service', dosageHints: { lawnSqft: 2500, lawnSqftEstimated: false } },
-    )).toEqual({ amount: '2.5', unit: 'fl_oz', label: '~2.5 gal · 2,500 sq ft' });
+    )).toEqual({ amount: '1.25', unit: 'fl_oz', label: '~2.5 gal · 2,500 sq ft' });
+    expect(suggestedSpecialtyDose(
+      { name: 'Tekko Pro IGR' },
+      { programKey: 'pest', visitReason: 'tick_service', dosageHints: { lawnSqft: 2500, lawnSqftEstimated: false }, propertySizedAutofill: true },
+    )).toEqual({ amount: '1.65', unit: 'fl_oz', label: '~2.5 gal · 2,500 sq ft' });
   });
 });
 
 describe('suggestedTreeShrubDose & bait dosage', () => {
-  it('computes Snapshot 3.45 lb/1k, 13-0-13 0.75 lb/100 sf max cap, and Palm 1.5/3.0 lb helper', () => {
+  it('computes Snapshot 1 cup/100 sq ft, 13-0-13 0.75 lb/100 sf max cap, and Palm 1.5/3.0 lb helper', () => {
     expect(suggestedTreeShrubDose({ name: 'Snapshot 2.5 TG' }, { bedSqft: 2000 }))
-      .toEqual({ amount: '6.9', unit: 'lb', label: '3.45 lb/1k · 2,000 sq ft bed' });
+      .toEqual({ amount: '6.8', unit: 'lb', label: '1 cup/100 sq ft · 2,000 sq ft bed' });
 
     expect(suggestedTreeShrubDose({ name: 'LESCO 13-0-13 60% PolyPlus', areaValue: '800' }, { bedSqft: 2000 }))
       .toEqual({ amount: '6', unit: 'lb', label: '0.75 lb/100 sq ft max · 800 sq ft' });

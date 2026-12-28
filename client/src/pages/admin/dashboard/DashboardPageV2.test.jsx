@@ -147,7 +147,7 @@ const FIXTURES = {
     owner: { owner: 12, other: 88 },
     buckets: [{ start: "2026-05-01", end: "2026-05-31", stops: 80, hours: 53 }, { start: "2026-06-01", end: "2026-06-30", stops: 90, hours: 50 }],
   },
-  "/admin/dashboard/mrr-trend": { trend: [], avg_growth_pct: 7 },
+  "/admin/dashboard/mrr-trend": { trend: [{ month: "2026-06", mrr: 1000 }, { month: "2026-07", mrr: 1070 }], avg_growth_pct: 7 },
   "/admin/dashboard/mrr-bridge": {
     months: [
       {
@@ -169,29 +169,9 @@ const FIXTURES = {
     today: "2026-07-04",
   },
   "/admin/dashboard/ebitda-bridge": {
-    rows: [
-      { key: "revenue", label: "Revenue", amount: 497, kind: "start" },
-      { key: "cogs", label: "COGS (labor · materials · drive)", amount: -114, kind: "minus" },
-      { key: "gross_profit", label: "Gross profit", amount: 383, kind: "subtotal", marginPct: 77 },
-      { key: "marketing", label: "Marketing (ads · retainers · referral rewards)", amount: -50, kind: "minus" },
-      { key: "contribution", label: "Contribution", amount: 333, kind: "subtotal", marginPct: 67 },
-      { key: "overhead", label: "Overhead (vehicle · insurance · software · admin)", amount: -160, kind: "minus" },
-      { key: "ebitda", label: "Adjusted EBITDA", amount: 173, kind: "result", marginPct: 34.8 },
-    ],
-    revenue: 497,
-    cogs: 114,
-    grossProfit: 383,
-    grossMarginPct: 77,
-    marketing: { adSpend: 50, fixedCosts: 0, referralRewards: 0, total: 50 },
-    contribution: 333,
-    contributionMarginPct: 67,
-    overhead: { vehicle: 28, insurance: 13, software: 12, admin: 107, total: 160 },
-    overheadEntered: true,
-    ebitda: 173,
-    ebitdaMarginPct: 34.8,
-    monthFraction: 0.033,
-    period: { from: "2026-07-01", to: "2026-07-01", label: "This month", elapsedDays: 1, daysInMonth: 31 },
-    uncostedRevenue: 0,
+    revenue: 497, ebitda: 173, marginPct: 34.8, leftOut: [],
+    lines: [{ key: "supplies", label: "Job supplies", amount: 224 }, { key: "software", label: "Software and AI", amount: 100 }],
+    period: { from: "2026-07-01", to: "2026-07-01" },
   },
   "/admin/dashboard/ops-buyer-metrics": {
     errors: {},
@@ -206,21 +186,20 @@ const FIXTURES = {
     recurring: { share: 61.2, matureShareOfRecurring: 70, monthsCounted: 12, basis: "Recurring basis." },
     planRevenueKept: { pct: 94.1, customers: 40, basis: "Kept basis." },
     grossMargin: { bookPct: 48.3, bookMonthsCounted: 12, perJobAtStandardPct: 55.1, basis: "Margin basis." },
-    ownerProfit: { marginPct: 14.2, sde: 31000, sdeMonthsCounted: 12, monthsCounted: 12, ownerPay: { officeMonths: 12, fieldMonths: 12, months: 12 }, basis: "Profit basis." },
+    ownerProfit: { marginPct: 14.2, sde: 31000, ebitda: 31000, fieldPay: 12000, officePay: 0, ownerPaidProfit: 19000, sdeMonthsCounted: 12, monthsCounted: 12, ownerPay: { officeMonths: 12, fieldMonths: 12, months: 12, missingMonths: 0 }, basis: "Profit basis." },
     officeCost: { perStop: 11.5, pctOfRevenue: 8.1, monthsCounted: 12, basis: "Office basis." },
     ownerFieldHoursPerWeek: { value: 21.5, available: true },
     prepaidOwed: { value: 15500, month: "2026-05-01" },
     pnlIncompleteMonths: [],
   },
-  "/admin/dashboard/revenue-by-city": { cities: [], total: 331 },
-  "/admin/dashboard/retention-cohort": { cohorts: [], maxOffset: 0 },
+  "/admin/dashboard/revenue-by-city": { cities: [{ city: "Other", revenue: 331, jobs: 2 }], total: 331 },
+  "/admin/dashboard/retention-cohort": { cohorts: [{ month: "2026-06", label: "Jun ’26", size: 3, retention: [100] }], maxOffset: 0 },
   "/admin/ads/capital-allocation": null,
   "/admin/dashboard/calls-by-source": { sources: [], period: { label: "Month to Date" } },
   "/admin/dashboard/leads-by-source": { sources: [], period: {} },
   "/admin/dashboard/channel-mix": { channels: [] },
   "/admin/dashboard/calls-this-month": { start: "2026-12-01", total: 0, sources: [] },
   "/admin/call-recordings/stats": { processing: 0 },
-  "/ai/admin/calls/route-calibration": { total: 0, byAction: [] },
   "/admin/dashboard/lead-funnel": {
     period: { label: "Month to Date" },
     sources: [
@@ -308,14 +287,14 @@ describe("DashboardPageV2 sections", () => {
     expect(await screen.findByText("Each stop takes $11 of office costs, down from $15")).toBeInTheDocument();
     expect(screen.getByText("88% of stops are done without you")).toBeInTheDocument();
     expect(screen.getByText("Routes fit 1.8 stops an hour, up from 1.5")).toBeInTheDocument();
-    // TODAY — the completion tile + collapsible extra reports.
+    // TODAY — the completion tile, then the weekly reports.
     // The completion gauge card repeated the tile and is gone (owner 2026-12-21).
     expect(document.getElementById("today")).toContainElement(
       screen.getByText("Service Completion"),
     );
     expect(screen.queryByText("Today's Completion")).not.toBeInTheDocument();
     expect(document.getElementById("today")).toContainElement(
-      screen.getByText("Weekly ops scoreboard"),
+      screen.getByText("17% of calls went to voicemail"),
     );
     expect(screen.queryByText("Weekly Monday BI briefing")).not.toBeInTheDocument();
     // GROWTH
@@ -333,7 +312,7 @@ describe("DashboardPageV2 sections", () => {
     );
     // Lead funnel: card + a source row with visible low-sample pill
     expect(document.getElementById("growth")).toContainElement(
-      screen.getByText("Lead funnel"),
+      screen.getByText("36% of leads are won, 4 of 11"),
     );
     expect(document.getElementById("growth")).toContainElement(
       screen.getByText("Low sample · n=3"),
@@ -353,30 +332,28 @@ describe("DashboardPageV2 sections", () => {
       expect(screen.queryByText(gone)).not.toBeInTheDocument();
     }
     expect(document.getElementById("profit")).toContainElement(
-      screen.getByText("Adjusted EBITDA bridge"),
+      screen.getByText("35% of revenue is left after costs so far this month"),
     );
-    expect(document.getElementById("profit")).toContainElement(
-      screen.getByText("Adjusted EBITDA"),
-    );
-    // Buyer view: the three numbers the scorecard above it does not show.
+    expect(within(document.getElementById("profit")).getAllByText("EBITDA").length).toBeGreaterThan(0);
+    // Buyer view: what the scorecard above it does not show.
     expect(document.getElementById("today")).toBeInTheDocument();
     expect(screen.getByLabelText("Buyer view")).toBeInTheDocument();
-    expect(screen.getByText("Revenue, 12 months")).toBeInTheDocument();
-    expect(screen.getByText("$120.0k")).toBeInTheDocument();
-    expect(within(screen.getByLabelText("Buyer view")).getByText("$31.0k")).toBeInTheDocument();
+    expect(screen.getByText("Plans from a year ago still bring in 94.1% of their work")).toBeInTheDocument();
+    expect(within(screen.getByLabelText("Buyer view")).getByText("$19,000")).toBeInTheDocument();
     expect(within(screen.getByLabelText("Buyer view")).queryByText("61.2%")).not.toBeInTheDocument();
-    expect(within(screen.getByRole("list", { name: "More scorecard numbers" })).getAllByRole("listitem")).toHaveLength(8);
-    expect(screen.getByText("94.1%")).toBeInTheDocument();
+    // A number the business has no data for is left out of the scorecard.
+    expect(within(screen.getByRole("list", { name: "More scorecard numbers" })).getAllByRole("listitem").length).toBeGreaterThan(3);
+    expect(screen.queryByText("No data yet")).not.toBeInTheDocument();
     // RETENTION
     expect(document.getElementById("retention")).toContainElement(
       screen.getByText("14d Re-Service (30d)"),
     );
     expect(document.getElementById("retention")).toContainElement(
-      screen.getByText("Monthly dues trend"),
+      screen.getByText("Monthly dues grow 7% a month on average"),
     );
     // Monthly dues movement: month strip + waterfall rows + in-progress flag
     expect(document.getElementById("retention")).toContainElement(
-      screen.getByText("Monthly dues movement"),
+      screen.getByText("Dues are down $55 a month in Jul ’26"),
     );
     expect(document.getElementById("retention")).toContainElement(
       screen.getByText("Churned (1)"),

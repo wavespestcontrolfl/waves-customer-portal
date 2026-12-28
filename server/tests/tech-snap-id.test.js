@@ -211,9 +211,9 @@ describe('tech-snap-id — deterministic protocols.json grounding', () => {
     expect(roach.safetyRules.length).toBeGreaterThan(0);
 
     const bedBug = lookupWavesProtocol('bed_bug');
-    const bedBugAntapex = bedBug.approvedProducts.find((p) => p.name === 'Atticus Antapex WSG');
-    expect(bedBugAntapex).toBeDefined();
-    expect(bedBugAntapex.limit).toMatch(/never on a mattress/i);
+    // Crossfire is the only spray, and dust stays off the mattress (owner 2026-12-28).
+    expect(bedBug.approvedProducts.map((p) => p.name)).toEqual(['MGK Crossfire Bed Bug Concentrate', 'CimeXa Insecticide Dust']);
+    expect(bedBug.safetyRules.join(' ')).toMatch(/never on (a|the) mattress/i);
 
     const rodent = lookupWavesProtocol('rodent');
     expect(rodent.approvedProducts.length).toBeGreaterThan(0);
@@ -497,12 +497,12 @@ describe('/api/tech/snap-id routes', () => {
     const app = buildApp();
     const dark = await requestJson(app, 'GET', '/api/tech/snap-id');
     expect(dark.status).toBe(200);
-    expect(dark.body).toEqual({ enabled: false, modes: SNAP_ID_MODE_LIST, canSaveExample: false });
+    expect(dark.body).toEqual({ enabled: false, modes: SNAP_ID_MODE_LIST, canSaveExample: false, diagnose: false });
 
     process.env.GATE_TECH_SNAP_ID = 'true';
     const live = await requestJson(app, 'GET', '/api/tech/snap-id');
     expect(live.status).toBe(200);
-    expect(live.body).toEqual({ enabled: true, modes: SNAP_ID_MODE_LIST, canSaveExample: false });
+    expect(live.body).toEqual({ enabled: true, modes: SNAP_ID_MODE_LIST, canSaveExample: false, diagnose: false });
   });
 
   test.each([
@@ -515,6 +515,7 @@ describe('/api/tech/snap-id routes', () => {
     try {
       const res = await requestJson(buildApp(), 'GET', '/api/tech/snap-id');
       expect(res.body.canSaveExample).toBe(allowed);
+      expect(res.body.diagnose).toBe(allowed);
     } finally {
       mockStaff = { role: 'technician' };
       if (savedList === undefined) delete process.env.IB_FULL_ACCESS_EMAILS;

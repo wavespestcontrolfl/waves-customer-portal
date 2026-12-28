@@ -22,9 +22,10 @@ const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { isSmsReaction } = require('./sms-intent');
 const { parseETDateTime, etDateString, addETDays } = require('../utils/datetime-et');
 const { verifyThreadCompletion, BASIS: THREAD_BASIS } = require('./sms-commitment-thread-close');
-const { loadSmsFulfillmentEvidence, verifySmsFulfillment, revalidateSmsFulfillment, admissibleWitness, replyFulfillment, withExtendedEvidence, fulfillmentFingerprint, SYSTEM_EVENT_TYPES, PROVIDER_RETRY_MS, WITNESS_TRANSITION_STATUSES, LOGGED_MOVE_SQL, PAYMENT_WITNESS_KINDS, paymentEvidenceRow } = require('./sms-commitment-fulfillment');
+const { customerDidIt, loadSmsFulfillmentEvidence, verifySmsFulfillment, revalidateSmsFulfillment, admissibleWitness, replyFulfillment, withExtendedEvidence, fulfillmentFingerprint, SYSTEM_EVENT_TYPES, PROVIDER_RETRY_MS, WITNESS_TRANSITION_STATUSES, LOGGED_MOVE_SQL, PAYMENT_WITNESS_KINDS, paymentEvidenceRow } = require('./sms-commitment-fulfillment');
 const { witnessChangeSignature, recordHardProofShadow } = require('./sms-hard-proof-shadow');
 const { dismissObsoleteSmsCommitment } = require('./commitment-obsolete-check');
+const textCalendar = require('./text-promise-calendar');
 
 const { hashSensitiveValue } = require('./data-hygiene/sensitive-vault');
 const REPLAY_VERSION = `${VERSION}:replay`;
@@ -427,20 +428,28 @@ async function appliedSmsProfileFields(conn, message) {
 // follow-ups should have different timeframes"). Applied only when the
 // extractor could not resolve an explicit stated due_at (groundExtraction
 // keeps a bare "this morning"/"mid Oct" undated on purpose). Quick
-// request/response asks get a same-day window; deliverables that take real
-// work get a day or two; a technician follow-up gets the longest window.
+// request/response asks get a same-day window; everything else, paperwork,
+// reports and a technician follow-up included, gets a day (owner 2026-12-28,
+// "I think paperwork should be 24 hours", and the same for the technician).
+// The deadline is stamped when the item is written, so an open item keeps the
+// one it has.
 // send_reschedule_link sits with schedule_visit: both ask Waves to move a
 // booking, one by hand and one by texting the self-serve link.
 const DEFAULT_DEADLINE_HOURS = Object.freeze({
   callback: 4, send_appointment_confirmation: 4,
   schedule_visit: 24, send_reschedule_link: 24, send_estimate: 24, other: 24,
-  send_report: 48, send_paperwork: 48,
-  technician_follow_up: 72,
+  send_report: 24, send_paperwork: 24, technician_follow_up: 24,
 });
 // Owner ruling 2026-09-24 (late): a promise Adam made himself is the ask
 // most likely to embarrass him if it slips, so it always gets the tighter
 // 48h window — overriding the per-kind table above, regardless of kind.
 const PROMISE_DEFAULT_DEADLINE_HOURS = 48;
+// The kinds whose own 24 hours (owner 2026-12-28) hold for a promise too keep them. Every kind a Waves promise
+// can carry is in the per-kind table (the extractor's promiseKind).
+const PROMISE_DEADLINE_HOURS = Object.freeze({
+  ...Object.fromEntries(Object.keys(DEFAULT_DEADLINE_HOURS).map((kind) => [kind, PROMISE_DEFAULT_DEADLINE_HOURS])),
+  send_report: 24, send_paperwork: 24, technician_follow_up: 24,
+});
 
 // due_basis: 'stated' when the extractor grounded an explicit deadline in
 // the source text; 'default_kind' when either this per-kind/basis table or
@@ -526,7 +535,7 @@ function resolveDueDeadline(item, messageCreatedAt) {
     const messageDate = new Date(messageCreatedAt);
     return { due_at: endOfBusinessDay(etDateString(messageDate), messageDate).toISOString(), due_basis: 'default_kind' };
   }
-  const hours = item.basis === 'promise' ? PROMISE_DEFAULT_DEADLINE_HOURS : DEFAULT_DEADLINE_HOURS[item.kind];
+  const hours = (item.basis === 'promise' ? PROMISE_DEADLINE_HOURS : DEFAULT_DEADLINE_HOURS)[item.kind];
   if (hours == null) return { due_at: null, due_basis: null };
   return { due_at: new Date(new Date(messageCreatedAt).getTime() + hours * 3600000).toISOString(), due_basis: 'default_kind' };
 }
@@ -636,6 +645,22 @@ async function withTextNoteSources(rows, { role } = {}, conn = db) {
   });
 }
 
+// Each obligation with its property, its deadline and, for a visit, a move or a cancellation staff promised, what the
+// calendar must show (text-promise-calendar.js).
+async function planObligations(trx, { obligations, message, properties, history, customerId }) {
+  const previous = (history || []).findLast((row) => row.direction === 'inbound') || null;
+  const plans = [];
+  for (const item of obligations) {
+    const propertyId = properties.length === 1 && properties[0].id === item.property_id ? item.property_id : null;
+    const promised = await textCalendar.intakePromise(trx, { item, message, previous, customerId, propertyId });
+    // With several homes a visit at one says nothing about a promise for another; a day cleared at all of them does.
+    const calendar = properties.length > 1 && promised?.type !== 'remove' ? null : promised;
+    plans.push({ item, propertyId, calendar: calendar ? { calendar } : {},
+      deadline: calendar ? { due_at: textCalendar.promiseDueAt(message), due_basis: 'default_kind' } : resolveDueDeadline(item, message.created_at) });
+  }
+  return plans;
+}
+
 async function recordMessageOperations(conn, message, extracted, matchedContext) {
   const replay = matchedContext.replay === true;
   if (replay && message.direction !== 'inbound') return { skipped: 'source_changed' };
@@ -682,9 +707,8 @@ async function recordMessageOperations(conn, message, extracted, matchedContext)
     const additional = !replay && matchedContext.captureAdditionalProperties
       ? await require('./sms-additional-properties').stageAdditionalProperties({ trx, message: live, proposals: extracted.additional_properties })
       : null;
-    if (obligations.length) await trx('call_commitments').insert(obligations.map((item) => {
-      const propertyId = properties.length === 1 && properties.some((p) => p.id === item.property_id) ? item.property_id : null;
-      const { due_at: dueAt, due_basis: dueBasis } = resolveDueDeadline(item, message.created_at);
+    const plans = await planObligations(trx, { obligations, message, properties, history: matchedContext.history, customerId: customer.id });
+    if (obligations.length) await trx('call_commitments').insert(plans.map(({ item, propertyId, calendar, deadline: { due_at: dueAt, due_basis: dueBasis } }) => {
       return {
         sms_log_id: message.id, commitment_key: keyOf({ ...item, property_id: propertyId }), party: item.party, kind: item.kind,
         description: item.description, channel: 'sms', due_at: dueAt,
@@ -705,7 +729,8 @@ async function recordMessageOperations(conn, message, extracted, matchedContext)
           ...(PAYMENT_WITNESS_KINDS.includes(item.kind) ? { money_answerable: item.answered_by_payment === true } : {}),
           // The day a staff promise named (groundExtraction checked it): the
           // completion check reads it, since due_at alone is a UTC instant.
-          ...(item.basis === 'promise' && item.due_date ? { due_date: item.due_date } : {}) },
+          ...(item.basis === 'promise' && item.due_date ? { due_date: item.due_date } : {}),
+          ...calendar },
       };
     })).onConflict(['sms_log_id', 'commitment_key']).ignore();
     // The existing notifier writes only through trx. Preview rolls this back
@@ -1514,7 +1539,7 @@ function bellParts({ row, message, group, names, closing, state }) {
   const rawQuote = obligationWords(row, message);
   const quote = names.redactedWords(rawQuote);
   if (!group) {
-    const alert = KIND_ALERT[row.kind] || KIND_ALERT.other;
+    const alert = textCalendar.calendarAlert(row.sms_context?.calendar) || KIND_ALERT[row.kind] || KIND_ALERT.other;
     return { alert, billing: aboutCardDetails(row, message), promised: row.sms_context?.basis === 'promise', quoteLine: quote ? `“${quote.slice(0, 600)}”` : null,
       closingLine: closing, openStatus: alert.open, headline: quote && headlineWords(quote, rawQuote, row.description, names.redactedWords) };
   }
@@ -1773,6 +1798,8 @@ const onTrackWindowEnd = (visit) => {
 async function findOnTrackVisit(conn, commitment, message, now) {
   const mode = promiseRecordMode();
   if (mode === 'off' || commitment.party !== 'waves' || !ON_TRACK_KINDS.includes(commitment.kind)) return null;
+  // The calendar itself is the proof of these: a visit still to come never holds "we'll take you off tomorrow".
+  if (commitment.sms_context?.calendar) return null;
   // Only an overdue ring is held: a row not yet due rings nothing to hold.
   if (commitment.due_at == null || new Date(commitment.due_at) > now) return null;
   try {
@@ -1900,11 +1927,67 @@ async function prepareSmsCommitmentForRefresh(conn, row, now) {
   return { message, current };
 }
 
+async function followAlertOwner(trx, commitmentId, customerId) {
+  await lockCustomerAlert(trx, customerId);
+  await trx('notifications').where({ recipient_type: 'admin' })
+    .whereRaw(CUSTOMER_ALERT_LISTS_SQL, [[commitmentId], [commitmentId]]).update({
+      link: customerCommsLink(customerId),
+      metadata: trx.raw("jsonb_set(metadata, '{customerId}', to_jsonb(?::text), true)", [customerId]),
+    });
+}
+
+// Closed without a model: the calendar shows what we promised, or the customer wrote that they did it themselves.
+async function closeOnRecord(trx, { row, source, verdict, resolution, now }) {
+  await trx('call_commitments').where({ id: row.id }).update({ status: 'fulfilled', fulfillment: verdict, fulfilled_at: now, updated_at: now });
+  await closeSmsCommitmentAlerts(trx, { commitmentId: row.id, smsLogId: source.id, now },
+    require('./notification-service')._private.doneColumns({ by: 'sms-commitments', resolution, at: now, keepExisting: true, conn: trx }));
+}
+
+// A promise only the calendar can keep (sms_context.calendar): no text, no thread and no model speaks for it.
+async function refreshCalendarPromise(conn, { row, current, message, now }) {
+  let outcome = { outcome: 'deferred' };
+  await conn.transaction(async (trx) => {
+    const locked = await lockLiveCommitment(trx, row, message);
+    if (!locked) return;
+    const { source, live } = locked;
+    if (live.sms_context.customer_id !== source.customer_id) await followAlertOwner(trx, row.id, source.customer_id);
+    const shown = await textCalendar.calendarShows(trx, current, source.customer_id);
+    const verdict = { verdict: shown ? 'fulfilled' : 'open', basis: 'calendar', extractor_version: VERSION };
+    outcome = { outcome: 'verified', verdict, closed: shown };
+    // Done late is still done: nothing is left for the office, so it closes without ringing (owner 2026-12-27).
+    if (shown) return closeOnRecord(trx, { row, source, verdict, resolution: 'The calendar shows it', now });
+    await trx('call_commitments').where({ id: row.id }).update({ sms_context: { ...current.sms_context, fulfillment_check: verdict } });
+    if (row.due_at != null && new Date(row.due_at) <= now) await ringSmsCustomerBell(trx, { row, message, verdict, now });
+  });
+  return outcome;
+}
+
+async function closeSelfDone(conn, { row, message, now }) {
+  let closed = false;
+  await conn.transaction(async (trx) => {
+    const locked = await lockLiveCommitment(trx, row, message);
+    // Read again under the lock: a "still not working" may have landed since.
+    if (!locked || !await customerDidIt(trx, locked.live, message)) return;
+    await closeOnRecord(trx, { row, source: locked.source, now, resolution: 'The customer wrote that they did it',
+      verdict: { verdict: 'fulfilled', basis: 'customer_did_it', extractor_version: VERSION } });
+    closed = true;
+  });
+  return closed ? { outcome: 'verified', verdict: { verdict: 'fulfilled' }, closed } : { outcome: 'deferred' };
+}
+
+// What needs no model: a row already out of the running, a calendar promise, a thing the customer did themselves.
+async function settleOnRecord(conn, row, { early, message, current }, now) {
+  if (early) return early;
+  if (current.sms_context.calendar) return refreshCalendarPromise(conn, { row, current, message, now });
+  return await customerDidIt(conn, current, message) ? closeSelfDone(conn, { row, message, now }) : null;
+}
+
 // One open row: skip, verify, and close or bell. Returns what happened so
 // the caller can count it.
 async function refreshSmsCommitment(conn, row, now, verify, verifyThread = verifyThreadCompletion, shadowBudget = { left: SHADOW_MODEL_CALLS_PER_RUN }) {
   const prep = await prepareSmsCommitmentForRefresh(conn, row, now);
-  if (prep.early) return prep.early;
+  const settled = await settleOnRecord(conn, row, prep, now);
+  if (settled) return settled;
   const { message, current } = prep;
   const evidence = await loadSmsFulfillmentEvidence(conn, current, message, now);
   // An outcome reached while a source query failed outright (truncation is
@@ -1961,12 +2044,7 @@ async function refreshSmsCommitment(conn, row, now, verify, verifyThread = verif
       // follow a merge or undo instead of opening the retired account: a
       // customer's alert (open or closed) by the promise it lists. The alert's
       // lock comes before its rows.
-      await lockCustomerAlert(trx, source.customer_id);
-      await trx('notifications').where({ recipient_type: 'admin' })
-        .whereRaw(CUSTOMER_ALERT_LISTS_SQL, [[row.id], [row.id]]).update({
-          link: customerCommsLink(source.customer_id),
-          metadata: trx.raw("jsonb_set(metadata, '{customerId}', to_jsonb(?::text), true)", [source.customer_id]),
-        });
+      await followAlertOwner(trx, row.id, source.customer_id);
     }
     await trx('call_commitments').where({ id: row.id }).update({
       sms_context: { ...current.sms_context, fulfillment_check: verdict },

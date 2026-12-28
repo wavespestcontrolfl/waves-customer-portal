@@ -11,7 +11,6 @@ jest.mock('../services/equipment-maintenance', () => ({
   getFleetOverview: jest.fn(),
   costOfOwnership: jest.fn(),
   recordMaintenance: jest.fn(),
-  logMileage: jest.fn(),
 }));
 
 const express = require('express');
@@ -89,7 +88,7 @@ function query(table) {
   const q = {};
   for (const method of ['leftJoin', 'join', 'select', 'orderBy', 'orderByRaw', 'limit', 'offset',
     'groupBy', 'whereIn', 'whereNot', 'whereNotIn', 'whereILike', 'whereNull', 'whereNotNull', 'whereRaw',
-    'count', 'orWhereILike']) {
+    'count', 'orWhereILike', 'modify', 'groupByRaw', 'joinRaw']) {
     q[method] = jest.fn(() => q);
   }
   q.where = jest.fn((value) => { if (value && typeof value === 'object') where = value; return q; });
@@ -171,6 +170,8 @@ describe('equipment-maintenance reads', () => {
     expect(tech.body.equipment[0].name).toBe('Synthetic sprayer');
     const admin = await get('/equipment-maintenance', 'admin');
     present(admin.body.equipment[0], ['purchase_price', 'book_value', 'avg_maintenance_cost']);
+    // Both roles get the item's stock picture, or null: this name has none.
+    for (const { body } of [tech, admin]) expect(body.equipment[0]).toHaveProperty('photoUrl', null);
   });
 
   test('a technician reads alerts without the estimated cost; an admin keeps it', async () => {

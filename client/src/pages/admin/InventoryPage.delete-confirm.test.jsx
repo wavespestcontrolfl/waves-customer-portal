@@ -50,6 +50,7 @@ function mount(tab) {
 }
 async function askToDeleteProduct() {
   mount('products');
+  fireEvent.click(await screen.findByRole('button', { name: 'Synthetic Herbicide' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
   return screen.getByRole('dialog', { name: 'Delete Synthetic Herbicide?' });
 }

@@ -1065,14 +1065,16 @@ describe('codex #6046 round 7', () => {
     const jsPath = path.join(__dirname, '../services/prompts/call-extraction-v1.js');
     const edited = src.replace('AGENT-PROPOSED SLOT (NEW bookings only;', 'AGENT-PROPOSED SLOT (EDITED NEW bookings only;');
     expect(edited).not.toBe(src);
-    const tmp = path.join(path.dirname(jsPath), '_round7_edit_tmp.js');
-    fs.writeFileSync(tmp, edited);
+    // Outside the source tree: suites that read every server file run at the same time.
+    const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'prompt-edit-'));
+    const tmp = path.join(dir, 'edited.js');
+    fs.writeFileSync(tmp, edited.replace(/require\('(\.[^']+)'\)/g, (_all, file) => `require(${JSON.stringify(path.resolve(path.dirname(jsPath), file))})`));
     try {
       const changed = require(tmp);
       expect(changed.APS_PROMPT_HASH).not.toBe(APS_PROMPT_HASH);
       expect(changed.PROMPT_HASH).toBe(PROMPT_HASH); // gate-off hash untouched by a gated-only edit
     } finally {
-      fs.unlinkSync(tmp);
+      fs.rmSync(dir, { recursive: true });
     }
     expect(PROMPT_HASH).toMatch(/^v\d{2}-[0-9a-f]{12}$/);
     expect(APS_PROMPT_HASH.length).toBe(PROMPT_HASH.length + 1);

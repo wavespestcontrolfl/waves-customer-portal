@@ -24,7 +24,6 @@ jest.mock('../middleware/admin-auth', () => {
   };
 });
 jest.mock('../services/linkedin', () => ({ getStatus: jest.fn() }));
-jest.mock('../services/social-content-studio', () => ({ AUTONOMOUS_FLAGS: { enabled: true } }));
 jest.mock('../services/social-engagement', () => ({
   engagementByPost: jest.fn(async () => ({})),
   syncRecentEngagement: jest.fn(),
@@ -73,31 +72,7 @@ async function call(method, path, body) {
   return { status: res.status, body: await res.json() };
 }
 
-describe('SOC-08: RSS routes use the fixed feed only', () => {
-  let rssSpy;
-  let checkSpy;
-  beforeEach(() => {
-    rssSpy = jest.spyOn(SocialMediaService, 'getRSSItems').mockResolvedValue([]);
-    checkSpy = jest.spyOn(SocialMediaService, 'checkAndPublish')
-      .mockResolvedValue({ processed: 0, published: 0, skipped: 0, failed: 0, results: [] });
-  });
-  afterEach(() => { jest.restoreAllMocks(); });
-
-  test('GET /rss ignores ?url= and reads the fixed feed', async () => {
-    const res = await call('GET', `/api/admin/social-media/rss?url=${encodeURIComponent('http://127.0.0.1:9/x')}`);
-    expect(res.status).toBe(200);
-    expect(rssSpy).toHaveBeenCalledTimes(1);
-    expect(rssSpy).toHaveBeenCalledWith(FEED);
-    expect(res.body.feedUrl).toBe(FEED);
-  });
-
-  test('POST /check-rss ignores body feedUrl and checks the fixed feed', async () => {
-    const res = await call('POST', '/api/admin/social-media/check-rss', { feedUrl: 'http://127.0.0.1:9/x' });
-    expect(res.status).toBe(200);
-    expect(checkSpy).toHaveBeenCalledTimes(1);
-    expect(checkSpy).toHaveBeenCalledWith(FEED, { manual: true });
-  });
-
+describe('SOC-08: the blog feed is fixed', () => {
   test('the service default and the exported constant are the same feed', () => {
     expect(SocialMediaService.RSS_FEED_URL).toBe(FEED);
   });

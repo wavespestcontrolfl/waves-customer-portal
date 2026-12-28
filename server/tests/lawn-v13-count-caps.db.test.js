@@ -24,8 +24,7 @@ const GATES = ['GATE_LAWN_V13', 'GATE_LAWN_COMPLETION_DEFAULTS', 'GATE_LAWN_PROP
 describe('the recipe text (no database)', () => {
   test('every track states the Arena, Celsius + Certainty and Blindside counts', () => {
     for (const track of Object.values(v13Recipe)) {
-      expect(track.notes.join('\n')).toContain('Arena: 0.147 oz per 1,000 sq ft (6.4 oz per acre, the low end of the label\'s turf range; about 1.4 level teaspoons), up to 2 applications per lawn per year at least 8 weeks (56 days) apart (app-enforced). Two applications reach the label\'s yearly limit of 12.8 oz per acre (0.4 lb clothianidin per acre); after that, use bifenthrin, which is not a neonicotinoid.');
-      expect(track.notes.join('\n')).toContain('Florida 2(ee) recommendation for southern chinch bug (EPA Reg. No. 59639-152; expires December 31, 2028)');
+      expect(track.notes.join('\n')).toContain('Arena: 6.2 g per 1,000 sq ft (up to 8.3 g for heavy bugs), 1 application per lawn per year (app-enforced)');
       expect(track.notes.join('\n')).not.toContain('never treat the same area twice');
       const safety = track.safety_rules.join('\n');
       expect(safety).toContain('Celsius and Certainty: up to 2 applications per lawn per year each; Blindside: 1 application per lawn per year');
@@ -494,7 +493,8 @@ describeDb('v13 count caps through PostgreSQL', () => {
       };
 
       // Blindside is held to ONE application a year (effectiveCap 1, v13 final pass: the label's 0.23 oz yearly amount at the 0.149 oz program rate).
-      const countOf = (name) => (name === BLINDSIDE ? 1 : 2);
+      // Arena too (owner 2026-12-26).
+      const countOf = (name) => ([BLINDSIDE, ARENA].includes(name) ? 1 : 2);
       const countBlocks = (result) => result.blocks.filter((b) => b.type === 'annual_max_apps');
 
       test.each(NEW_CAPS)('%s: gate off, the 3rd application is allowed (nothing is stored); gate on, it is blocked at the yearly count', async (name) => {
@@ -535,15 +535,18 @@ describeDb('v13 count caps through PostgreSQL', () => {
           const [out] = await attachProductFacts([card], { catalog: [catalog[name]], labelSources: {}, limitsOf: () => ({}), serviceId: visit.id, dbh: knex });
           return out.yearUse;
         };
-        expect(await read(ARENA)).toMatchObject({ text: '0 of 2 used this year', alert: null });
+        expect(await read(ARENA)).toMatchObject({ text: '0 of 1 used this year', alert: null });
         await apply(ARENA, '2026-02-02');
         await apply(ARENA, '2026-06-10', { service: visit });
         await apply(ARENA, '2026-03-16', { property_id: other.id });
-        expect(await read(ARENA)).toMatchObject({ text: '1 of 2 used this year', alert: null, details: expect.arrayContaining(['At least 56 days between treatments']) });
+        // Once a year: the days between two treatments are no longer said.
+        const used = await read(ARENA);
+        expect(used).toMatchObject({ text: '1 of 1 used', alert: 'Yearly limit reached.' });
+        expect(used.details.join(' ')).not.toContain('days between');
         await apply(CERTAINTY, '2026-05-20', { rate: 0.0286 });
         expect(await read(CERTAINTY)).toMatchObject({ text: '1 of 2 used', alert: 'Next allowed June 17.' });
         await apply(ARENA, '2026-05-01');
-        expect(await read(ARENA)).toMatchObject({ text: '2 of 2 used', alert: 'Yearly limit reached.' });
+        expect(await read(ARENA)).toMatchObject({ text: '2 of 1 used', alert: 'Yearly limit reached.' });
         delete process.env.GATE_LAWN_V13;
         expect(await read(ARENA)).toBeUndefined();
       });
@@ -555,7 +558,7 @@ describeDb('v13 count caps through PostgreSQL', () => {
         expect(on.blocks).toEqual([expect.objectContaining({ max: 1 })]);
         await knex('product_limits').where({ product_id: catalog[ARENA].id }).update({ limit_value: 9 });
         const two = await history(ARENA, ['2026-02-02', '2026-03-16']);
-        expect((await check(two.customerId, ARENA, true)).blocks).toEqual([expect.objectContaining({ max: 2 })]);
+        expect((await check(two.customerId, ARENA, true)).blocks).toEqual([expect.objectContaining({ max: 1 })]);
         expect((await check(two.customerId, ARENA, false)).blocks).toEqual([]);
       });
     });
@@ -626,7 +629,7 @@ describeDb('v13 count caps through PostgreSQL', () => {
       await knex('products_catalog').where({ id: catalog[ARENA].id }).update({ name: 'Arena WDG (renamed)' });
       resetV13CapIdentity();
       const f = await twoApplications(ARENA);
-      expect((await check(f.customerId, ARENA)).blocks).toEqual([expect.objectContaining({ type: 'annual_max_apps', max: 2 })]);
+      expect((await check(f.customerId, ARENA)).blocks).toEqual([expect.objectContaining({ type: 'annual_max_apps', max: 1 })]);
     });
 
     test('a rename keeps the cap, cached or after a restart (the staged row holds the product id); an exact alias carries it too (Celsius, stored 3)', async () => {
@@ -677,7 +680,7 @@ describeDb('v13 count caps through PostgreSQL', () => {
         const trx = await knex.transaction();
         try {
           const result = await within(savepointRead(trx, (k) => applicationLimits.checkLimits(f.customerId, catalog[ARENA].id, new Date('2026-06-10T16:00:00Z'), k, {})));
-          expect(result.blocks).toEqual([expect.objectContaining({ type: 'annual_max_apps', max: 2 })]);
+          expect(result.blocks).toEqual([expect.objectContaining({ type: 'annual_max_apps', max: 1 })]);
           await expect(trx.raw('SELECT 1 AS ok')).resolves.toBeTruthy();
         } finally { await trx.rollback(); }
       });
@@ -817,8 +820,8 @@ describeDb('v13 count caps through PostgreSQL', () => {
         const capped = summary.products.filter((p) => NAMES.includes(p.protocolProductName));
         expect(capped.map((p) => p.protocolProductName).sort()).toEqual([...NAMES].sort());
         for (const product of capped) {
-          // The plan and visit brief read these through withEntryCapMetadata: Blindside shows 1 (effectiveCap), the rest 2.
-          const shown = product.protocolProductName === BLINDSIDE ? 1 : 2;
+          // The plan and visit brief read these through withEntryCapMetadata: Blindside and Arena show 1 (effectiveCap), the rest 2.
+          const shown = [BLINDSIDE, ARENA].includes(product.protocolProductName) ? 1 : 2;
           expect(product.gates.annualMaxApps).toBe(shown);
           expect(product.annualCounter.maxApplications).toBe(shown);
         }
@@ -1210,7 +1213,7 @@ describeDb('v13 count caps through PostgreSQL', () => {
     test.each([CELSIUS, CERTAINTY, BLINDSIDE, ARENA])('%s: a 3rd application in the year at the same property is flagged; at another property it is not', async (name) => {
       const { visitA, visitB } = await setup(name, ['2026-02-02', '2026-03-16']);
       const countFindings = async (visit) => (await check(visit, name)).filter((f) => f.limitType === 'annual_max_apps');
-      expect(await countFindings(visitA)).toEqual([expect.objectContaining({ code: 'application_limit_exceeded', productId: catalog[name].id, productName: name, limitType: 'annual_max_apps', current: 2, max: name === BLINDSIDE ? 1 : 2 })]);
+      expect(await countFindings(visitA)).toEqual([expect.objectContaining({ code: 'application_limit_exceeded', productId: catalog[name].id, productName: name, limitType: 'annual_max_apps', current: 2, max: [BLINDSIDE, ARENA].includes(name) ? 1 : 2 })]);
       expect(await check(visitB, name)).toEqual([]);
     });
 
@@ -1259,12 +1262,15 @@ describeDb('v13 count caps through PostgreSQL', () => {
       });
     });
 
-    test('Arena closeout: a second application 55 days after the first is flagged as too soon (min 56), 56 days is not', async () => {
+    test('Arena closeout: a second application in the year is flagged, and 55 days after the first it is too soon as well (min 56)', async () => {
+      const second = expect.objectContaining({ code: 'application_limit_exceeded', productName: ARENA, limitType: 'annual_max_apps', current: 1, max: 1 });
       const soon = await setup(ARENA, ['2026-03-18']);
-      expect(await check(soon.visitA, ARENA)).toEqual([expect.objectContaining({ code: 'application_limit_exceeded', productName: ARENA, limitType: 'min_interval_days', current: 55, max: 56 })]);
+      const found = await check(soon.visitA, ARENA);
+      expect(found).toHaveLength(2);
+      expect(found).toEqual(expect.arrayContaining([second, expect.objectContaining({ code: 'application_limit_exceeded', productName: ARENA, limitType: 'min_interval_days', current: 55, max: 56 })]));
       expect(await check(soon.visitB, ARENA)).toEqual([]);
       const ok = await setup(ARENA, ['2026-03-17']);
-      expect(await check(ok.visitA, ARENA)).toEqual([]);
+      expect(await check(ok.visitA, ARENA)).toEqual([second]);
     });
 
     test('an unreadable history (a SQL error inside a transaction) is an unavailable finding, never a throw; the savepoint keeps the transaction usable', async () => {
@@ -1327,6 +1333,7 @@ describeDb('v13 count caps through PostgreSQL', () => {
     // The yearly COUNT block alone: Arena's staged dose (0.147) also makes a 3rd pass an amount block, which has its own tests.
     // Celsius counts the last 365 days (yearWindow 'rolling365'); Arena the calendar year.
     const yearWords = (name) => (name === CELSIUS ? 'in the last 365 days' : 'this year');
+    const yearCount = (name) => (name === ARENA ? 1 : 2);
     const countBlocks = (result) => limitBlocks(result).filter((b) => /applications (this year|in the last 365 days)/.test(b.message));
 
     test.each([CELSIUS, ARENA])('%s: a third application in the year at the same property is blocked; one at another property is not', async (name) => {
@@ -1334,7 +1341,7 @@ describeDb('v13 count caps through PostgreSQL', () => {
       const resultA = await plan(visitA, name);
       expect(countBlocks(resultA)).toHaveLength(1);
       expect(countBlocks(resultA)[0]).toMatchObject({ productName: name });
-      expect(countBlocks(resultA)[0].message).toContain(`2/2 applications ${yearWords(name)} — LIMIT REACHED`);
+      expect(countBlocks(resultA)[0].message).toContain(`2/${yearCount(name)} applications ${yearWords(name)} — LIMIT REACHED`);
       expect(resultA.status).toBe('blocked');
       const resultB = await plan(visitB, name);
       expect(limitBlocks(resultB)).toEqual([]);
@@ -1360,7 +1367,7 @@ describeDb('v13 count caps through PostgreSQL', () => {
         const two = await twoProperties(name, ['2026-02-02', '2026-03-16']);
         const blocked = countBlocks(await plan(two.visitA, name));
         expect(blocked).toHaveLength(1);
-        expect(blocked[0].message).toContain(`2/2 applications ${yearWords(name)} — LIMIT REACHED`);
+        expect(blocked[0].message).toContain(`2/${yearCount(name)} applications ${yearWords(name)} — LIMIT REACHED`);
         expect(limitBlocks(await plan(two.visitB, name))).toEqual([]);
         delete process.env.GATE_LAWN_V13;
         const off = await buildPlanForService(two.visitA.id, { db: knex, selectedConditionalProductNames: [name] });
@@ -1370,26 +1377,27 @@ describeDb('v13 count caps through PostgreSQL', () => {
       }
     });
 
-    // Arena at the Florida half rate (0.147 oz, owner 2026-10-08): two passes fit the label's yearly limit only
-    // with 8 weeks between them. The visit is 2026-05-12, so 2026-03-18 is 55 days before it and 2026-03-17 is 56.
+    // Arena is once a calendar year (owner 2026-12-26); the 56 days still hold two passes either side of New Year. The visit is 2026-05-12, so 2026-03-18 is 55 days before it and 2026-03-17 is 56.
     describe('Arena minimum interval of 56 days (v13 only, by product id)', () => {
       const intervalBlocks = (result) => limitBlocks(result).filter((b) => /days since last app/.test(b.message));
 
-      test('a second application 55 days after the first is blocked, 56 days is allowed; another property is not held', async () => {
+      test('a second application 55 days after the first is too soon, 56 days is held by the yearly count alone; another property is not held', async () => {
         const tooSoon = await twoProperties(ARENA, ['2026-03-18']);
         const blocked = intervalBlocks(await plan(tooSoon.visitA, ARENA));
         expect(blocked).toHaveLength(1);
         expect(blocked[0].message).toMatch(/only 55 days since last app \(min 56\)/);
         expect(limitBlocks(await plan(tooSoon.visitB, ARENA))).toEqual([]);
         const ok = await twoProperties(ARENA, ['2026-03-17']);
-        expect(limitBlocks(await plan(ok.visitA, ARENA))).toEqual([]);
+        const later = await plan(ok.visitA, ARENA);
+        expect(intervalBlocks(later)).toEqual([]);
+        expect(countBlocks(later)).toHaveLength(1);
       });
 
       test('a third in the year is blocked by the count even when the gap is long enough', async () => {
         const { visitA } = await twoProperties(ARENA, ['2026-01-05', '2026-03-17']);
         const blocks = countBlocks(await plan(visitA, ARENA));
         expect(blocks).toHaveLength(1);
-        expect(blocks[0].message).toMatch(/2\/2 applications this year — LIMIT REACHED/);
+        expect(blocks[0].message).toMatch(/2\/1 applications this year — LIMIT REACHED/);
       });
 
       test('the gap spans the new year: an application on 2025-12-30 holds a 2026-01-20 application (21 days), though the yearly count starts over', async () => {
@@ -1446,21 +1454,23 @@ describeDb('v13 count caps through PostgreSQL', () => {
       beforeAll(async () => { await knex('lawn_protocol_products').where({ product_name: ARENA }).update({ rate_per_1000: 0.147, rate_unit: 'oz' }); });
       afterAll(async () => { await knex('lawn_protocol_products').where({ product_name: ARENA }).update({ rate_per_1000: 0.147, rate_unit: 'oz' }); });
 
-      test('a prior 0.29 oz application blocks a second at 60 days (0.147 more would pass the yearly amount), though the count and the gap allow it', async () => {
+      test('a prior 0.29 oz application blocks a second at 60 days (0.147 more would pass the yearly amount), beside the yearly count', async () => {
         const { visitA, visitB } = await twoProperties(ARENA, ['2026-03-13'], [0.29]);
-        const blocks = limitBlocks(await plan(visitA, ARENA));
+        const blocks = amountBlocks(await plan(visitA, ARENA));
         expect(blocks).toHaveLength(1);
         expect(blocks[0].message).toMatch(/total 98\.6% of the yearly label amount.*brings it to 148\.6% — THIS APPLICATION WOULD EXCEED IT/);
         expect(limitBlocks(await plan(visitB, ARENA))).toEqual([]);
       });
 
-      test('a prior 0.147 application allows one more at 0.147 after 56 days (total 0.294), and a third is blocked', async () => {
+      test('a prior 0.147 application leaves room in the amount for one more at 0.147 (total 0.294), held by the yearly count alone; a third passes the amount too', async () => {
         const { visitA } = await twoProperties(ARENA, ['2026-03-17'], [0.147]);
-        expect(limitBlocks(await plan(visitA, ARENA))).toEqual([]);
+        const second = await plan(visitA, ARENA);
+        expect(amountBlocks(second)).toEqual([]);
+        expect(countBlocks(second)).toHaveLength(1);
         const full = await twoProperties(ARENA, ['2026-01-05', '2026-03-17'], [0.147, 0.147]);
         const blocks = limitBlocks(await plan(full.visitA, ARENA));
         expect(amountBlocks(await plan(full.visitA, ARENA)).map((b) => b.message)).toEqual([expect.stringMatching(/LIMIT REACHED/)]);
-        expect(blocks.some((b) => /2\/2 applications this year/.test(b.message))).toBe(true);
+        expect(blocks.some((b) => /2\/1 applications this year/.test(b.message))).toBe(true);
       });
 
       test('an earlier application whose rate cannot be read counts as the old 0.29 oz', async () => {
@@ -1550,11 +1560,11 @@ describeDb('v13 count caps through PostgreSQL', () => {
             return found.capped.get(String(catalog[ARENA].id)) || [];
           };
           const blocked = await october([0.29], ['2026-07-05']);
-          expect(blocked).toHaveLength(1);
-          expect(blocked[0]).toMatchObject({ type: 'annual_max_rate', productName: ARENA });
-          expect(blocked[0].message).toMatch(/total 98\.6%.*brings it to 148\.6% — THIS APPLICATION WOULD EXCEED IT/);
-          // 0.147 sixty days earlier: 50% + the staged 0.147 = 100%, past the 56-day gap: allowed.
-          expect(await october([0.147], ['2026-08-09'])).toEqual([]);
+          expect(blocked.map((b) => b.type).sort()).toEqual(['annual_max_apps', 'annual_max_rate']);
+          expect(blocked.find((b) => b.type === 'annual_max_rate')).toMatchObject({ productName: ARENA });
+          expect(blocked.find((b) => b.type === 'annual_max_rate').message).toMatch(/total 98\.6%.*brings it to 148\.6% — THIS APPLICATION WOULD EXCEED IT/);
+          // 0.147 sixty days earlier: 50% + the staged 0.147 = 100%, past the 56-day gap: only the yearly count holds it.
+          expect((await october([0.147], ['2026-08-09'])).map((b) => b.type)).toEqual(['annual_max_apps']);
           // Two full 0.147 passes this year: blocked whatever the window says.
           expect((await october([0.147, 0.147], ['2026-03-01', '2026-08-09'])).map((block) => block.type).sort()).toEqual(['annual_max_apps', 'annual_max_rate']);
           // No staged rate anywhere: the fixed 0.29 is the dose.
@@ -1606,11 +1616,11 @@ describeDb('v13 count caps through PostgreSQL', () => {
         expect(amountBlocks(await plan(visitA, ARENA))).toEqual([]);
       });
 
-      test('the gap and the amount are separate reasons: 0.147 then 0.147 at 55 days is blocked by the interval alone', async () => {
+      test('the gap and the amount are separate reasons: 0.147 then 0.147 at 55 days is blocked by the interval and the count, not the amount', async () => {
         const { visitA } = await twoProperties(ARENA, ['2026-03-18'], [0.147]);
         const blocks = limitBlocks(await plan(visitA, ARENA));
-        expect(blocks).toHaveLength(1);
-        expect(blocks[0].message).toMatch(/only 55 days since last app \(min 56\)/);
+        expect(blocks).toHaveLength(2);
+        expect(blocks.map((b) => b.message)).toEqual(expect.arrayContaining([expect.stringMatching(/only 55 days since last app \(min 56\)/), expect.stringMatching(/1\/1 applications this year/)]));
       });
 
       test('gate off: no amount cap', async () => {

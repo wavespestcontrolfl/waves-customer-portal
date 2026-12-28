@@ -1,13 +1,12 @@
 // admin-ui-standard: v1
 import { useEffect, useMemo } from "react";
 import { ChevronRight } from "lucide-react";
-import { Badge, Card, SearchInput } from "../../../components/ui";
-import { categoryLabel, cleanName, serviceSummary } from "./catalogLabels";
-import { categoryOf, groupCatalog, searchCatalog, serviceStatus } from "./catalogSearch";
+import { WaveGuardMark } from "../../../components/admin/TierShield";
+import { Card, SearchInput } from "../../../components/ui";
+import { cleanName } from "./catalogLabels";
+import { groupCatalog, searchCatalog } from "./catalogSearch";
 
 function CatalogRow({ service, onOpen }) {
-  // A switched-off or archived service is listed apart from its category, so its row names it.
-  const category = serviceStatus(service) === "active" ? "" : `${categoryLabel(categoryOf(service))}, `;
   return (
     <button
       type="button"
@@ -15,16 +14,8 @@ function CatalogRow({ service, onOpen }) {
       onClick={() => onOpen(service.id)}
       className="flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left hover:bg-[var(--surface-hover)] u-focus-ring"
     >
-      <span className="min-w-0 flex-1">
-        <span className="flex flex-wrap items-center gap-2 text-16 font-medium text-ink-primary">
-          {cleanName(service)}
-          {service.is_waveguard && <Badge tone="accent">WaveGuard</Badge>}
-        </span>
-        <span className="u-nums mt-1 block text-14 text-ink-secondary">
-          {category}
-          {serviceSummary(service)}
-        </span>
-      </span>
+      <span className="min-w-0 flex-1 text-16 font-medium text-ink-primary">{cleanName(service)}</span>
+      {service.is_waveguard && <WaveGuardMark />}
       <ChevronRight size={20} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-ink-secondary" />
     </button>
   );

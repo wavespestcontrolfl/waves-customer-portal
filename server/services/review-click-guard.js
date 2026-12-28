@@ -234,4 +234,13 @@ async function touchSuppressedByClick(customerId, { serviceRecordId = null, sche
 
 const REVIEW_LINK_CLICKED_REASON = 'This customer already tapped their Google review link, or probably already left a review, so no further review request is sent.';
 
-module.exports = { reviewLinkClickedSince, probableReviewer, tapPauseActive, tapPauseForRequest, tapPauseForRequestId, customerAskedForLink, REVIEW_TAP_PAUSE_DAYS, askSuppressedByClick, askIdSuppressedByClick, touchSuppressedByClick, visitAnchor, newestCompletedVisitAnchor, REVIEW_LINK_CLICKED_REASON };
+/**
+ * True when this ask was made after the customer was marked as having left a review: a staff member chose to ask
+ * again (owner 2026-12-26). An ask older than the mark, or a mark with no date, stays finished.
+ */
+function askNewerThanReviewMark(request, customer) {
+  return Boolean(request?.created_at && customer?.review_marked_at)
+    && new Date(request.created_at) > new Date(customer.review_marked_at);
+}
+
+module.exports = { askNewerThanReviewMark, reviewLinkClickedSince, probableReviewer, tapPauseActive, tapPauseForRequest, tapPauseForRequestId, customerAskedForLink, REVIEW_TAP_PAUSE_DAYS, askSuppressedByClick, askIdSuppressedByClick, touchSuppressedByClick, visitAnchor, newestCompletedVisitAnchor, REVIEW_LINK_CLICKED_REASON };

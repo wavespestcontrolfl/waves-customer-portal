@@ -40,6 +40,7 @@ const {
   normalizeProtocolKey,
 } = require('../protocol-reader');
 const { isSellableTreeShrubTier } = require('../pricing-engine/retired-sale-catalog');
+const { normalizeRoachType } = require('../pricing-engine/service-pricing');
 const { withNewTermiteBaitOffer, soldQuarterlyBait } = require('../pricing-engine/new-termite-bait-offer');
 const { agentEstimatePreviewFingerprint, agentEngineResultDigest } = require('../agent-estimate-preview');
 const { clearEstimatePricingCache } = require('../estimate-pricing-cache');
@@ -117,7 +118,7 @@ Use for: every standard residential quote (pest, lawn, mosquito, tree & shrub, t
         operatorPriceAdjustment: OPERATOR_PRICE_ADJUSTMENT_SCHEMA,
         services: {
           type: 'object',
-              description: 'Only services requested in this quote. The server selects the approved React presentation from priced line items. Recurring keys: pest, lawn, mosquito, treeShrub, termiteBait, rodentBait. One-time/specialty keys: oneTimePest, oneTimeLawn, lawnPestControl, oneTimeMosquito, germanRoach (multi-visit cleanout), pestInitialRoach (standalone cockroach treatment), flea, bedBug, stinging, rodentTrapping, trenching, boraCare, preSlabTermiticide. Never substitute generic pest for a specifically requested one-time or cockroach program.',
+              description: 'Only services requested in this quote. The server selects the approved React presentation from priced line items. Recurring keys: pest, lawn, mosquito, treeShrub, termiteBait, rodentBait. One-time/specialty keys: oneTimePest, oneTimeLawn, lawnPestControl, oneTimeMosquito, germanRoach (multi-visit cleanout), pestInitialRoach (standalone cockroach treatment), vehicleRoach (cockroach treatment for a car, truck or van), flea, bedBug, stinging, rodentTrapping, boraCare, preSlabTermiticide. Never substitute generic pest for a specifically requested one-time or cockroach program.',
           properties: {
             pest: { type: 'object' },
             lawn: { type: 'object' },
@@ -125,7 +126,6 @@ Use for: every standard residential quote (pest, lawn, mosquito, tree & shrub, t
             treeShrub: { type: 'object' },
             termite: { type: 'object' },
             termiteBait: { type: 'object' },
-            trenching: { type: 'object' },
             boraCare: { type: 'object' },
             preSlabTermiticide: { type: 'object' },
             preSlabTermidor: { type: 'object' },
@@ -136,6 +136,7 @@ Use for: every standard residential quote (pest, lawn, mosquito, tree & shrub, t
             oneTimeMosquito: { type: 'object' },
             germanRoach: { type: 'object' },
             pestInitialRoach: { type: 'object' },
+            vehicleRoach: { type: 'object' },
             flea: { type: 'object' },
             bedBug: { type: 'object' },
             stinging: { type: 'object' },
@@ -1256,9 +1257,11 @@ const APPROVED_REACT_SERVICE_TEMPLATES = Object.freeze({
   lawnPestControl: 'lawn_pest_knockdown',
   oneTimeMosquito: 'one_time_mosquito',
   one_time_mosquito: 'one_time_mosquito',
-  germanRoach: 'german_roach_cleanout',
+  germanRoach: 'cockroach_control',
   german_roach: 'german_roach_cleanout',
   pestInitialRoach: 'cockroach_control',
+  vehicleRoach: 'vehicle_german_roach',
+  vehicle_german_roach: 'vehicle_german_roach',
   pest_initial_roach: 'cockroach_control',
   flea: 'flea_control',
   flea_package: 'flea_control',
@@ -1308,6 +1311,8 @@ function agentCoverageServiceKey(rawKey) {
     commercial_mosquito: 'mosquito',
     commercial_termite_bait: 'termite_bait',
     commercial_rodent_bait: 'rodent_bait',
+    // A saved or restaurant cleanout still prices on its own row.
+    german_roach_cleanout: 'cockroach_control',
   })[key] || key;
 }
 
@@ -1450,14 +1455,26 @@ function duplicateCurrentServices(services = {}, activeServices = [], quoteAddre
 // services make a recurring customer). Never merge this into the
 // echoed/stored engineInputs — a persisted copy would be rejected by the
 // guard on the next revision round-trip.
+// A home is sold one cockroach treatment for any roach (owner 2026-12-27). Asked for by German type, the stand-alone line would
+// price as the one-visit fee of a pest plan. A draft already quoted that fee ('german') or the old cleanout ('cleanout') stays
+// on it, whichever of the two names the request uses. null: settled before.
+const asksForGermanRoach = (services) => normalizeRoachType(services?.pestInitialRoach?.roachType).roachType === 'german';
+function withRoachTreatment(services, soldRoach) {
+  const { germanRoach, pestInitialRoach, ...rest } = services || {};
+  if (soldRoach === null || !(germanRoach || pestInitialRoach)) return services;
+  if (soldRoach === 'cleanout') return { ...rest, germanRoach: germanRoach || {} };
+  if (soldRoach === 'german') return { ...rest, pestInitialRoach: { ...pestInitialRoach, roachType: 'german' } };
+  return asksForGermanRoach(services) ? { ...services, pestInitialRoach: { roachType: 'regular' } } : services;
+}
+
 // compute_estimate builds engine_input from a fixed field list that never carries livingAreaSqFt, so a draft that carries one
 // holds an area nothing verified. Both entry points drop it through this one function (pricing and the persisted inputs),
 // so the two cannot price the same measurements differently. Home termite bait with no plan named gets today's plan in
 // the same place; a plan the office asked for by name stays, and `termitePlan` holds a revised draft to the one it sold.
-function normalizeAgentEngineInputs(engineInputs, { termitePlan = null, quotedRules } = {}) {
+function normalizeAgentEngineInputs(engineInputs, { termitePlan = null, quotedRules, soldRoach } = {}) {
   if (!engineInputs || typeof engineInputs !== 'object' || Array.isArray(engineInputs)) return engineInputs;
   const { livingAreaSqFt: _unverified, ...rest } = engineInputs;
-  return { ...rest, ...quotedRules, services: withNewTermiteBaitOffer(rest.services, { keepPlan: true, isCommercial: rest.isCommercial, plan: termitePlan }) };
+  return { ...rest, ...quotedRules, services: withNewTermiteBaitOffer(withRoachTreatment(rest.services, soldRoach), { keepPlan: true, isCommercial: rest.isCommercial, plan: termitePlan }) };
 }
 
 // A draft keeps the mosquito and sealing prices it was quoted on. One sold on the quarterly program stays on it through every revision; a new quote sells the yearly plan.
@@ -1471,10 +1488,12 @@ async function termsSoldOnDraft(input, lead) {
   const saved = parseStoredJson(draft.estimate_data);
   const replay = require('../estimate-floor-signal-replay');
   const trusted = require('../estimate-tree-shrub-knob-replay').storedRowTrustedForRevisionReuse(draft);
+  const cleanoutTerms = trusted ? require('../estimate-german-roach-replay').germanRoachReplayOverrides(saved) : {};
   return {
     termitePlan: soldQuarterlyBait(saved) ? 'quarterly' : null,
-    quotedRules: { ...replay.quotedMosquitoRule(saved), ...replay.quotedSealRule(saved) },
-    cleanoutTerms: trusted ? require('../estimate-german-roach-replay').germanRoachReplayOverrides(saved) : {},
+    soldRoach: cleanoutTerms.germanRoachReplay ? 'cleanout' : (asksForGermanRoach(saved.engineInputs?.services) && 'german') || undefined,
+    quotedRules: { ...replay.quotedMosquitoRule(saved), ...replay.quotedSealRule(saved), ...replay.quotedOneTimeMinimums(saved) },
+    cleanoutTerms,
   };
 }
 
@@ -1493,7 +1512,8 @@ async function resolveAgentActivePlanMembership(accountPricing) {
 }
 
 function buildAgentPricingInput(rawEngineInput, accountPricing) {
-  const engineInput = { ...normalizeAgentEngineInputs(rawEngineInput) };
+  // The roach treatment was settled when these inputs were first normalized.
+  const engineInput = { ...normalizeAgentEngineInputs(rawEngineInput, { soldRoach: null }) };
   const priorQualifyingServices = accountPricing.priorQualifyingServices || [];
   if (priorQualifyingServices.length) engineInput.priorQualifyingServices = priorQualifyingServices;
   const isMember = priorQualifyingServices.length > 0
@@ -1511,10 +1531,10 @@ function buildAgentPricingInput(rawEngineInput, accountPricing) {
 // "rodent") would pass the zero-total check, appear in service_interest and
 // the confirmation card, and never show up or charge on the customer estimate.
 const AGENT_ALLOWED_SERVICE_KEYS = new Set([
-  'pest', 'lawn', 'mosquito', 'treeShrub', 'termite', 'termiteBait', 'trenching',
+  'pest', 'lawn', 'mosquito', 'treeShrub', 'termite', 'termiteBait',
   'boraCare', 'preSlabTermiticide', 'preSlabTermidor', 'rodentBait', 'oneTimePest',
   'oneTimeLawn', 'lawnPestControl', 'oneTimeMosquito', 'germanRoach',
-  'pestInitialRoach', 'flea', 'bedBug', 'stinging',
+  'pestInitialRoach', 'vehicleRoach', 'flea', 'bedBug', 'stinging',
   'rodentTrapping', 'palm',
 ]);
 
@@ -1522,7 +1542,11 @@ function unknownServiceKeysError(services = {}) {
   // Retired (owner 2026-10-25): the legacy $100 three-visit German roach
   // initial series. Name the live program so the model re-quotes.
   if (Object.keys(services).includes('germanRoachInitial')) {
-    return 'germanRoachInitial is retired and cannot be quoted. Quote germanRoach (the German roach cleanout, one price for two visits) instead.';
+    return 'germanRoachInitial is retired and cannot be quoted. Quote pestInitialRoach (Cockroach Treatment, one price for two visits) instead.';
+  }
+  // The quote form holds one place, so a reopened quote with both would lose one of the two prices.
+  if (services.vehicleRoach && (services.pestInitialRoach || services.germanRoach)) {
+    return 'A home and a vehicle cockroach treatment go on separate quotes. Make one quote for the home and one for the vehicle.';
   }
   const unknown = Object.keys(services).filter((key) => !AGENT_ALLOWED_SERVICE_KEYS.has(key));
   if (!unknown.length) return null;
@@ -1560,6 +1584,14 @@ function optionalBoundedNumber(value, { min = 0, max = Number.MAX_SAFE_INTEGER }
   return number;
 }
 
+// Every price reads the home or building except a vehicle's cockroach treatment, which is one flat price.
+function homeSizeMissing(homeSqFt, services) {
+  return !homeSqFt && Object.keys(services || {}).join() !== 'vehicleRoach';
+}
+
+// A lot nobody supplied is taken as 4 times the home; with no home size there is no lot either.
+const assumedLotSqFt = (homeSqFt) => (homeSqFt ? Math.min(10000000, homeSqFt * 4) : undefined);
+
 function validateAgentEngineInput(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return 'engineInputs must be an object';
   if (!input.services || typeof input.services !== 'object' || Array.isArray(input.services)
@@ -1572,7 +1604,7 @@ function validateAgentEngineInput(input) {
   if (treeShrubTierError) return treeShrubTierError;
   const home = optionalBoundedNumber(input.homeSqFt, { min: 500, max: 10000000 });
   const building = optionalBoundedNumber(input.buildingSqFt, { min: 500, max: 10000000 });
-  if (home === null || building === null || (home === undefined && building === undefined)) {
+  if (home === null || building === null || homeSizeMissing(home ?? building, input.services)) {
     return 'engineInputs requires homeSqFt or buildingSqFt between 500 and 10000000';
   }
   const lot = optionalBoundedNumber(input.lotSqFt, { min: 500, max: 10000000 });
@@ -1716,11 +1748,11 @@ async function computeEstimate(rawInput, { includeRawEngineResult = false } = {}
   const rawHomeSqFt = optionalBoundedNumber(input.homeSqFt, { min: 500, max: 10000000 });
   if (rawHomeSqFt === null) return { error: 'homeSqFt must be 500-10000000 when provided' };
   const homeSqFt = rawHomeSqFt ?? rawBuildingSqFt;
-  if (!homeSqFt) return { error: 'homeSqFt or buildingSqFt is required and must be at least 500' };
+  if (homeSizeMissing(homeSqFt, input.services)) return { error: 'homeSqFt or buildingSqFt is required and must be at least 500' };
 
   const suppliedLotSqFt = optionalBoundedNumber(input.lotSqFt, { min: 500, max: 10000000 });
   if (suppliedLotSqFt === null) return { error: 'lotSqFt must be 500-10000000 when provided' };
-  const lotSqFt = suppliedLotSqFt ?? Math.min(10000000, homeSqFt * 4);
+  const lotSqFt = suppliedLotSqFt ?? assumedLotSqFt(homeSqFt);
   // Assert lot provenance: true only when a REAL lot was supplied, false when we
   // synthesized homeSqFt*4. Commercial mosquito reads this and stays a manual
   // quote rather than auto-pricing off the synthetic default.
@@ -2918,10 +2950,6 @@ async function computeAgentDraftPreview(input, accountPricing = accountPricingFr
   if (serviceKeys.some((key) => /mosquito/i.test(key))
     && !verifiedFactKeys.some((key) => /lot|outdoor|treatable|lawn|turf/i.test(key))) {
     laneReasons.push('mosquito treatable outdoor area was not verified');
-  }
-  if (serviceKeys.some((key) => /trench/i.test(key))
-    && !verifiedFactKeys.some((key) => /perimeter|concrete|dirt|linear/i.test(key))) {
-    laneReasons.push('trenching perimeter and concrete/dirt measurements were not verified');
   }
   if (serviceKeys.some((key) => /termite|bait/i.test(key))
     && !verifiedFactKeys.some((key) => /perimeter|footprint|building/i.test(key))) {

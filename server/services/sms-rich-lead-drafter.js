@@ -15,12 +15,12 @@ const { etDateString, parseETDateTime } = require('../utils/datetime-et');
 const { loadSuppressionState, checkSuppression } = require('./messaging/validators/suppression');
 const { buildRichSmsContext, classifyActiveLine } = require('./sms-rich-context');
 const { draftRichSmsReply } = require('./sms-rich-drafter');
-const { lockSuggestThread, supersedeStaleDecision } = require('./sms-suggest-mode');
+const { lockSuggestThread, supersedeStaleDecision, threadHasLiveAnswer } = require('./sms-suggest-mode');
 
 const WORKFLOW = 'sms_rich_lead_draft';
 const AGENT_NAME = 'sms_rich_lead_drafter';
 const DECISION_VERSION = 'v1';
-const PROMPT_VERSION = 'sms_rich_lead_v1';
+const PROMPT_VERSION = 'sms_rich_lead_v2';
 const CAP_LOCK_NS = 'sms-rich-lead-cap';
 const DEFAULT_DEBOUNCE_MS = 90_000;
 const DEFAULT_DAILY_CAP = 25;
@@ -425,6 +425,12 @@ function formatAgentDraftRow(row, parseJson) {
 async function resolveVisibleAgentDraft({ row, phone, customerId, pendingDrafts, parseJson, dbi = db }) {
   const visible = await filterConvertedLeadDraft(row, { phone, customerId, dbi });
   if (!visible) return { draft: null, pendingDrafts };
+  // A card is for the customer's latest unanswered text. A staff reply or a newer text ends it here, for every
+  // drafting lane; the row itself stays pending because reply training still pairs it with the staff reply.
+  if (visible.sms_log_id && await threadHasLiveAnswer(dbi, {
+    threadLast10: String(visible.inbound_from_phone || '').replace(/\D/g, '').slice(-10) || null,
+    customerId: visible.customer_id, inboundSmsLogId: visible.sms_log_id,
+  })) return { draft: null, pendingDrafts };
   const draft = formatAgentDraftRow(visible, parseJson);
   return { draft, pendingDrafts: suppressOverlappingEstimateClarify(pendingDrafts, draft) };
 }

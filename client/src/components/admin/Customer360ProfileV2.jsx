@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import { onStationPhoto, photoOf, stationsOnPhotos } from "../../lib/station-checks";
 import AdminLink from "./AdminLink";
+import VisitDiagnoses from "../VisitDiagnoses";
 import { useCanHandleBilling, useIsStaffAdmin } from "../../hooks/useStaffRole";
 /**
  * The customer record. One layout (`CustomerRecordLayout`) in two frames (`CustomerRecordFrame`):
@@ -27,6 +28,7 @@ import {
   Link2,
   PenLine,
   ShieldCheck,
+  X,
 } from "lucide-react";
 import { customerEstimateHref } from "./StickyActionBar";
 import { ActiveCodeRow, AddCodeForm, FoundCodeCard, phoneLabel } from "./AccessCodePanels";
@@ -57,7 +59,7 @@ import { Textarea,
   Card,
   CardBody,
   Badge,
-  Button,
+  Button, CloseButton,
   Checkbox,
   buttonStyles,
   UiSurface,
@@ -121,6 +123,7 @@ import {
   isChurnReasonMissing,
 } from "./ChurnReasonPicker";
 import RemovePaymentMethodDialog from "./RemovePaymentMethodDialog";
+import AutopayDetails from "./AutopayDetails";
 import { CONTACT_ROLE_OPTIONS, contactRoleLabel, contactRoleTitle } from "../../lib/contact-roles";
 const ZoneMarkingStep = lazyPanel(() => import("../../pages/admin/SchedulePage").then((module) => ({ default: module.ZoneMarkingStep })));
 import Customer360OutlinesSection from "./Customer360OutlinesSection";
@@ -1300,17 +1303,14 @@ function ElectronicAuthorizationContractV2({
                   {auditContract?.title || "Contract"} · {auditLoading ? "Loading events" : `${auditEvents.length} event${auditEvents.length === 1 ? "" : "s"}`}
                 </div>
               </div>
-              <Button
-                variant="ghost"
+              <CloseButton
                 onClick={() => {
                   setAuditContractId("");
                   setAuditContract(null);
                   setAuditEvents([]);
                   setAuditErr("");
                 }}
-              >
-                Close
-              </Button>
+              />
             </div>
             {auditErr && (
               <div className="mb-3 rounded-md border-hairline border-zinc-200 bg-alert-bg px-3 py-2 text-14 text-alert-fg">
@@ -1998,14 +1998,13 @@ function ServiceRowV2({ service: s, initiallyExpanded = false }) {
             </div>
           )}
           {s.notes && <div className="text-ink-primary">{s.notes}</div>}
+          <VisitDiagnoses diagnoses={s.diagnoses} />
           {s.products_used && (
             <div className="text-ink-secondary">
               Products: {s.products_used}
             </div>
           )}
-          {s.areas_treated && (
-            <div className="text-ink-secondary">Areas: {s.areas_treated}</div>
-          )}
+          {s.areas_treated && <div className="text-ink-secondary">Areas: {s.areas_treated}</div>}
           {s.technician_name && (
             <div className="text-ink-secondary">Tech: {s.technician_name}</div>
           )}
@@ -3162,13 +3161,9 @@ function AdminAutopayPanelV2({
   // Three distinct states: still reading, could not read (retry offered), and
   // the status the server returned. "unknown" is only for a 200 with no state.
   // A failed re-read (e.g. after Charge now) keeps the last status, flagged.
-  const readFailed = loadError && !state;
-  const stateLabel = readFailed
-    ? "Could not read"
-    : state
-      ? state.state || "unknown"
-      : "Loading…";
-  const isAlertState = stateLabel === "paused" || stateLabel === "failed";
+  const unreadLabel = loadError ? "Could not read" : "Loading…";
+  const stateLabel = state ? state.state || "unknown" : unreadLabel;
+  const isAlertState = ["paused", "failed"].includes(stateLabel);
 
   return (
       <Card className="mb-4">
@@ -3193,16 +3188,8 @@ function AdminAutopayPanelV2({
                   </Button>
               </div>
             )}
-            {state && (
-                <div className="text-14 text-ink-secondary mt-2 leading-relaxed">
-                {state.next_charge_date && <>Next charge {fmtDateOnly(state.next_charge_date)}</>}
-                {state.paused_until && (
-                  <>
-                    {" · "}Paused until {fmtDate(state.paused_until)}
-                  </>
-                )}
-              </div>
-            )}
+            <AutopayDetails state={state} canTurnOff={canCharge && !loadError} fmtDate={fmtDate} fmtDateOnly={fmtDateOnly}
+              customerId={customerId} customerName={customerName} onDone={() => { load(); return onCharged(); }} />
           </div>
           {canCharge && (
               <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto">
@@ -4598,7 +4585,7 @@ export function CancelSignupModal({ customer, onClose, onDone }) {
       size="md"
       aria-label="Cancel signup and refund deposit"
     >
-      <DialogHeader>
+      <DialogHeader onClose={onClose} closeDisabled={running}>
         <DialogTitle>Cancel signup &amp; refund deposit</DialogTitle>
       </DialogHeader>
       <DialogBody className="text-14 text-ink-primary">
@@ -4695,16 +4682,16 @@ export function CancelSignupModal({ customer, onClose, onDone }) {
           <div className="mt-3 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">{runErr}</div>
           )}
       </DialogBody>
-      <DialogFooter>
-        <Button variant="ghost" onClick={onClose} disabled={running}>
-            {result ? "Close" : "Close without cancelling"}
-          </Button>
-          {preview?.eligible && !result && (
-          <Button onClick={confirm} disabled={running}>
+      {!result && (
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose} disabled={running}>Close without cancelling</Button>
+          {preview?.eligible && (
+            <Button onClick={confirm} disabled={running}>
               {running ? "Working…" : `Cancel & refund ${fmtCurrency(preview.refundTotal)} now`}
             </Button>
           )}
-      </DialogFooter>
+        </DialogFooter>
+      )}
     </Dialog>
   );
 }
@@ -4843,7 +4830,7 @@ export function RefundPaymentModal({ customer, payment, onClose, onDone }) {
 
   return (
     <Dialog open onClose={() => !running && onClose?.()} size="md">
-      <DialogHeader>
+      <DialogHeader onClose={onClose} closeDisabled={running}>
         <DialogTitle>Refund payment</DialogTitle>
       </DialogHeader>
       <DialogBody className="text-14 text-ink-primary">
@@ -4926,23 +4913,14 @@ export function RefundPaymentModal({ customer, payment, onClose, onDone }) {
             </div>
           )}
       </DialogBody>
-      <DialogFooter>
-        <Button variant="ghost" onClick={onClose} disabled={running}>
-            {done ? "Close" : "Cancel"}
+      {!done && (
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose} disabled={running}>Cancel</Button>
+          <Button onClick={confirm} disabled={running || !amountValid}>
+            {running ? "Refunding…" : amountValid ? `Refund ${fmtCurrency(enteredCents / 100)}` : "Refund"}
           </Button>
-          {!done && (
-            <Button
-              onClick={confirm}
-              disabled={running || !amountValid}
-            >
-              {running
-                ? "Refunding…"
-                : amountValid
-                  ? `Refund ${fmtCurrency(enteredCents / 100)}`
-                  : "Refund"}
-            </Button>
-          )}
-      </DialogFooter>
+        </DialogFooter>
+      )}
     </Dialog>
   );
 }
@@ -8018,17 +7996,13 @@ function CustomerContactNotificationChoices({ customerId, isAdmin, refreshKey })
   }, [customerId, refreshKey]);
   const contacts = state.data?.contacts || [];
   if (!state.loading && !state.error && !contacts.length) return null;
-  const save = async (slot, patch, contactPhone = "") => {
+  const save = async (path, body) => {
     if (!isAdmin || saving) return;
     const seq = seqRef.current;
     setSaving(true);
     setSaveErr("");
     try {
-      const payload = contactPhone ? { ...patch, expectedPhoneKey: contactPhone } : patch;
-      const response = await adminFetch(`/admin/customers/${customerId}/contact-notification-prefs/${slot}`, {
-        method: "PUT",
-        body: JSON.stringify(payload),
-      });
+      const response = await adminFetch(`/admin/customers/${customerId}/${path}`, { method: "PUT", body: JSON.stringify(body) });
       if (seqRef.current === seq && response?.contacts) setState({ loading: false, error: "", data: response });
     } catch (err) {
       if (seqRef.current === seq) setSaveErr(err.message || "Could not save this contact's notification choices");
@@ -8060,7 +8034,9 @@ function CustomerContactNotificationChoices({ customerId, isAdmin, refreshKey })
       )}
       {contacts.map((contact) => {
         const open = openSlot === contact.slot;
-        const [way, look] = open ? ["Close", "ghost"] : ["Edit", "primary"];
+        const who = contact.name || `contact ${contact.slot}`;
+        const choose = (patch) => save(`contact-notification-prefs/${contact.slot}`, { ...patch, expectedPhoneKey: contact.phone });
+        const [way, look, face] = open ? ["Close", "ghost", <X key="x" size={20} aria-hidden />] : ["Edit", "primary", "Edit"];
         return (
           <div key={contact.slot} className="px-3 py-2 bg-surface-sunken border-hairline border-zinc-200 rounded-md mb-2">
             <div className="flex items-start justify-between gap-2">
@@ -8070,31 +8046,32 @@ function CustomerContactNotificationChoices({ customerId, isAdmin, refreshKey })
                 </div>
                 <div className="text-14 text-ink-secondary [overflow-wrap:anywhere]">{[phoneLabel(contact.phone), contact.email].filter(Boolean).join(" · ")}</div>
                 <div className="text-14 text-ink-secondary">{summaryFor(contact)}</div>
-                {contact.reportsWithheld && (
-                  <div className="text-14 text-ink-secondary">Service reports are withheld from this contact (tenant, real estate agent, seller, or managed-account rule).</div>
+                {contact.reportsWithheld && !contact.tenantPerson && (
+                  <div className="text-14 text-ink-secondary">Service reports are withheld from this contact (real estate agent, seller, or managed-account rule).</div>
                 )}
                 {!contact.phone && (
                   <div className="text-14 text-ink-secondary">Email-only contact: choices are kept by phone number, so there is nothing to set here.</div>
                 )}
               </div>
               {isAdmin && contact.phone && (
-                <Button variant={look} onClick={() => { setSaveErr(""); setOpenSlot(open ? null : contact.slot); }} aria-label={`${way} notification choices for ${contact.name || `contact ${contact.slot}`}`}>{way}</Button>
+                <Button variant={look} onClick={() => { setSaveErr(""); setOpenSlot(open ? null : contact.slot); }} aria-label={`${way} notification choices for ${who}`}>{face}</Button>
               )}
             </div>
+            {contact.tenantPerson && (
+              <div className="flex items-center justify-between gap-2 py-1">
+                <span className="text-14 text-ink-secondary min-w-0">Customer said yes to service reports</span>
+                <Switch aria-label={`Customer said yes to service reports for contact ${contact.slot}`} checked={!contact.reportsWithheld} disabled={!isAdmin || saving}
+                  onChange={(next) => save(`contacts/${contact.slot}/tenant-reports`, { ok: !!next, expectedPerson: contact.tenantPerson })} />
+              </div>
+            )}
             {open && (
               <div className="mt-2 border-t border-hairline border-zinc-200 pt-2">
-                <div className="flex items-center justify-between py-1">
-                  <span className="text-14 text-ink-secondary">Text messages</span>
-                  <Switch aria-label={`Text messages for ${contact.name || `contact ${contact.slot}`}`} checked={contact.preferences?.smsEnabled !== false} disabled={saving}
-                    onChange={(next) => save(contact.slot, { smsEnabled: !!next }, contact.phone)} />
-                </div>
-                {contact.emailAvailable && (
-                  <div className="flex items-center justify-between py-1">
-                    <span className="text-14 text-ink-secondary">Email messages</span>
-                    <Switch aria-label={`Email messages for ${contact.name || `contact ${contact.slot}`}`} checked={contact.preferences?.emailEnabled !== false} disabled={saving}
-                      onChange={(next) => save(contact.slot, { emailEnabled: !!next }, contact.phone)} />
+                {[["Text messages", "smsEnabled"], ["Email messages", "emailEnabled"]].filter(([, key]) => key === "smsEnabled" || contact.emailAvailable).map(([label, key]) => (
+                  <div key={key} className="flex items-center justify-between py-1">
+                    <span className="text-14 text-ink-secondary">{label}</span>
+                    <Switch aria-label={`${label} for ${who}`} checked={contact.preferences?.[key] !== false} disabled={saving} onChange={(next) => choose({ [key]: !!next })} />
                   </div>
-                )}
+                ))}
                 {CONTACT_CHOICE_ROWS.filter((row) => row.key !== "serviceCompleted" || !contact.reportsWithheld).map((row) => {
                   const holderOff = contact.accountOff?.[row.key] === true;
                   const on = !holderOff && contact.preferences?.[row.key] !== false;
@@ -8106,13 +8083,13 @@ function CustomerContactNotificationChoices({ customerId, isAdmin, refreshKey })
                         {holderOff && <span className="block text-14 text-ink-secondary">Off at account level</span>}
                       </span>
                       <div className="flex items-center gap-2 shrink-0">
-                        <Select className="!w-auto" aria-label={`Delivery for ${row.label} (${contact.name || `contact ${contact.slot}`})`}
+                        <Select className="!w-auto" aria-label={`Delivery for ${row.label} (${who})`}
                           value={contact.preferences?.[row.channelKey] || "both"} disabled={saving || holderOff || !on}
-                          onChange={(e) => save(contact.slot, { [row.channelKey]: e.target.value }, contact.phone)}>
+                          onChange={(e) => choose({ [row.channelKey]: e.target.value })}>
                           {channels.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                         </Select>
-                        <Switch aria-label={`${row.label} for ${contact.name || `contact ${contact.slot}`}`} checked={on} disabled={saving || holderOff}
-                          onChange={(next) => save(contact.slot, { [row.key]: !!next }, contact.phone)} />
+                        <Switch aria-label={`${row.label} for ${who}`} checked={on} disabled={saving || holderOff}
+                          onChange={(next) => choose({ [row.key]: !!next })} />
                       </div>
                     </div>
                   );
@@ -8126,6 +8103,7 @@ function CustomerContactNotificationChoices({ customerId, isAdmin, refreshKey })
           </div>
         );
       })}
+      {saveErr && openSlot === null && <div className="text-14 text-alert-fg">{saveErr}</div>}
     </div>
   );
 }

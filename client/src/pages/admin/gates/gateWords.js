@@ -36,8 +36,14 @@ export function bodyOf({ gateLabel, accessType, code, instructions, gateLocation
   };
 }
 
+/** What a technician sends: a keypad code and its name. `shown` is the code they corrected. */
+export const ownBodyOf = ({ gateLabel, code, unconfirmed }, shown) => ({ gateLabel, code, ...(shown && { shown }), ...(unconfirmed && { unconfirmed: true }) });
+
 /** Whether something was typed: `form` as it is now, `had` as it opened. */
 export const isChanged = (form, had) => Boolean(form) && JSON.stringify(bodyOf(form)) !== JSON.stringify(bodyOf(had));
+
+// The directory, or only the neighborhoods on a technician's own route now (owner 2026-12-27).
+export const gatesPath = (own) => `/admin/neighborhood-access${own ? '/mine' : ''}`;
 
 export const reason = (error) => (error.status ? error.message : 'Check your connection and try again.');
 

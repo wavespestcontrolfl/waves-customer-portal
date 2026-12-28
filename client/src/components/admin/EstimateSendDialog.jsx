@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ActionFeedback, Button, Checkbox, Field, Input, Radio, Select, UiSurface } from "../ui";
+import { ActionFeedback, Button, CloseButton, Checkbox, Field, Input, Radio, Select, UiSurface } from "../ui";
 import useModalFocus from "../../hooks/useModalFocus";
 import { etDatetimeLocalToISO } from "../../lib/timezone";
 import { formatPhone } from "../../lib/formatPhone";
@@ -463,7 +463,7 @@ export default function EstimateSendDialog({ request, onClose }) {
       <section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="estimate-send-title" className="w-full max-w-2xl max-h-full overflow-y-auto bg-white text-ink-primary rounded-sm shadow-xl p-5 sm:p-6 text-16">
         <div className="flex items-start justify-between gap-4">
           <h2 id="estimate-send-title" className="ui-dialog-title text-18 font-medium">Review and send</h2>
-          <Button variant="ghost" disabled={busy} onClick={() => onClose(closeResult())}>Close</Button>
+          <CloseButton disabled={busy} onClick={() => onClose(closeResult())} />
         </div>
         {!preview && !error && <ActionFeedback className="py-6">Loading saved recipient and message…</ActionFeedback>}
         {error && <ActionFeedback error className="my-4">
@@ -478,8 +478,8 @@ export default function EstimateSendDialog({ request, onClose }) {
             <p className="text-14 text-ink-secondary">{preview.address || "No service address"}</p>
             <a className="inline-flex items-center min-h-11 text-ink-primary underline u-focus-ring" href={preview.previewPath} target="_blank" rel="noopener noreferrer">Preview</a>
           </div>
-          {preview.smsBlockReason && <ActionFeedback error>{preview.smsBlockReason}</ActionFeedback>}
-          {(blocked || stale) && <ActionFeedback error>{stale ? "This offer changed since the editor loaded. Reopen it and review the current version." : preview.blockReason}</ActionFeedback>}
+          {preview.needsPhotos && <ActionFeedback>No photos yet</ActionFeedback>}
+          {[preview.smsBlockReason, stale ? "This offer changed since the editor loaded. Reopen it and review the current version." : blocked && preview.blockReason].filter(Boolean).map((text) => <ActionFeedback key={text} error>{text}</ActionFeedback>)}
           <FieldFindingSendSection estimateId={request.id} preview={preview} expectedEditVersion={resolveExpectedEditVersion(syncedEdit, request, preview)} locked={locked} scheduledAt={scheduledAt} onInitSchedule={(val) => setScheduledAt((prev) => prev || val)} onSendNow={() => setScheduledAt("")} onResetSchedule={(val) => { setScheduledAt(val); setOfferTreatToday(false); }} onMutating={(m) => { inFlight.current = m; sendingLabel.current = "Saving…"; setBusy(m); setPreviewReady(!m); }} onUpdated={(res) => { inFlight.current = false; setBusy(false); setSmsEdited(false); setSyncedEdit((prev) => nextSyncedEdit(prev, request.id, res)); setPreviewRetryKey((k) => k + 1); }} />
           <fieldset disabled={locked} className="border-0 p-0 min-w-0">
             <legend className="font-medium mb-2">Send by</legend>

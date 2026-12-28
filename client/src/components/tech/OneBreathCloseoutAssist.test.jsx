@@ -118,7 +118,7 @@ describe('OneBreathCloseoutAssist (Phase 2 Regular Pest)', () => {
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Fill closeout' })); });
     expect(screen.queryByTestId('one-breath-estimate-prompt')).toBeNull();
-    expect(screen.getByTestId('office-field')).toHaveTextContent('Heard estimate request: Rodent Control');
+    expect(screen.getByTestId('office-field')).toHaveTextContent('Estimate request: Rodent Control');
     expect(screen.getByTestId('one-breath-gap-prompts')).toHaveTextContent('How much Taurus SC did you apply?');
 
     // Speak gap answer -> deterministic $0 patch without calling readImpl again.

@@ -27,6 +27,8 @@ jest.mock('../services/equipment-crons', () => ({ initEquipmentCrons: jest.fn() 
 jest.mock('../services/bouncie-mileage-crons', () => ({ initBouncieMileageCrons: jest.fn() }));
 jest.mock('../services/analytics/ga4-crons', () => ({ initGA4Crons: jest.fn() }));
 
+// The same tick also removes year-old Diagnose reads (scheduler-dictation-pilot-purge-cron.test.js covers it).
+jest.mock('../services/diagnose-reads', () => ({ purgeOldReads: jest.fn(async () => 0) }));
 jest.mock('../services/consultation-outcomes', () => ({ reconcileOpenConsultationOutcomes: jest.fn() }));
 
 const cron = require('../utils/scheduled-cron');
@@ -95,7 +97,7 @@ test('Codex #4710 r15 P2 :733: errors > 0 rejects the runExclusive task — job_
   // wrapper) must itself reject — that's what makes runExclusive/job_health
   // see a failure instead of a resolved tick.
   await handler();
-  const [, capturedTask] = runExclusive.mock.calls[runExclusive.mock.calls.length - 1];
+  const [, capturedTask] = runExclusive.mock.calls.find(([key]) => key === 'consultation-outcome-reconcile');
   expect(capturedTask).toEqual(expect.any(Function));
   await expect(capturedTask()).rejects.toThrow(/errors=2/);
 

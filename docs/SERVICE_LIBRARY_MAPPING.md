@@ -76,7 +76,6 @@
 
 | Square Catalog Item | service_key | frequency | visits/yr |
 |---|---|---|---|
-| Every 6 Weeks Tree & Shrub Care Service \| 9 Applications Per Year | `tree_shrub_6week` | every_6_weeks | 9 |
 | Bi-Monthly Tree & Shrub Care Service \| 6 Applications Per Year | `tree_shrub_program` | bimonthly | 6 |
 
 ### WaveGuard Membership

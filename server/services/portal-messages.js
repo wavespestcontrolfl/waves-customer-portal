@@ -808,15 +808,7 @@ async function customerPost({ customer, body, clientRequestId = null, files = []
   requireLive();
   const text = checkedBody(body, { withPhotos: files.length > 0 });
   const media = await storePhotos(customer.id, files);
-  const contactSender = contactActor
-    ? {
-      slot: contactActor.slot || null,
-      firstName: String(contactActor.name || '').trim().split(/\s+/)[0] || 'Added contact',
-      phoneFingerprint: contactActor.phoneKey
-        ? require('./service-contact-events').phoneFingerprint(contactActor.phoneKey)
-        : null,
-    }
-    : null;
+  const contactSender = require('./service-contact-events').contactSenderOf(contactActor);
   const saved = await db.transaction(async (trx) => {
     const thread = await threadWith(trx, customer.id);
     const prior = await priorSend(trx, thread.id, 'inbound', clientRequestId);

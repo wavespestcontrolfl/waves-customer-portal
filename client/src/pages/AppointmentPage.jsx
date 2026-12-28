@@ -28,6 +28,7 @@ import { CUSTOMER_SURFACE } from '../theme-customer';
 import { WavesShell, CustomerColumn, PublicStateCard } from '../components/brand';
 import Icon from '../components/Icon';
 import VisitPrepPhotoForm from '../components/visit-prep/VisitPrepPhotoForm';
+import NestAddon from '../components/nest-addon/NestAddon';
 import { LAWN_PREP_COPY, LAWN_PREP_PETS_HREF } from '../components/visit-prep/lawnPrepCopy';
 import { useGlassSurface } from '../glass/glass-engine';
 import { useNoIndexMeta, usePageTitle } from '../hooks/useNoIndexMeta';
@@ -114,6 +115,18 @@ function Page({ children }) {
       </CustomerColumn>
     </WavesShell>
   );
+}
+
+// Mud dauber nests: the server sends `nests` only while this visit can take them.
+function VisitNests({ data, token, onChanged }) {
+  const save = async (count, was) => {
+    const res = await fetch(apptUrl(token, '/nests'), {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ count, was }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw Object.assign(new Error(body.error || ''), { status: res.status });
+  };
+  return <NestAddon nests={data.nests} date={data.appointment.date} isRecurring={!!data.plan?.isRecurring} onSave={save} onChanged={onChanged} />;
 }
 
 function Card({ children, style, ...rest }) {
@@ -657,12 +670,12 @@ function AppointmentPageInner({ token }) {
             Add to calendar
           </a>
         ) : null}
+        <VisitNests data={data} token={token} onChanged={load} />
       </Card>
 
       <DayVisitsCard data={data} />
 
-      {/* GATE_VISIT_PREP_PHOTOS: key absent (gate off) or eligible:false
-          renders nothing — the page is byte-identical to before this lane. */}
+      {/* GATE_VISIT_PREP_PHOTOS: key absent (gate off) or eligible:false renders nothing. */}
       {data.prepPhotos?.eligible ? (
         <Card data-testid="visit-prep-card">
           <VisitPrepPhotoForm

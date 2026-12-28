@@ -141,7 +141,7 @@ export function PhotoStripSection({ photos, locked, onOpen, quiet = false }) {
           ))}
         </ul>
       )}
-      <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={onOpen} disabled={locked}>
+      <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" onClick={onOpen} disabled={locked}>
         Photos
       </Button>
     </section>
@@ -237,7 +237,7 @@ function TechNoteBoxPhotoFooter({ readFailed, removing, error, disabled, onRetry
         <div className="tech-note-photo-confirm">
           <ActionFeedback error className="tech-visit-feedback">Couldn’t read the visit’s photos. Check the connection.</ActionFeedback>
           <div className="tech-note-photo-confirm-actions">
-            <Button type="button" variant="secondary" className="tech-visit-action" onClick={onRetry} disabled={disabled}>Retry</Button>
+            <Button type="button" variant="primary" className="tech-visit-action" onClick={onRetry} disabled={disabled}>Retry</Button>
           </div>
         </div>
       )}
@@ -470,7 +470,7 @@ function TraceOffer({ trace, locked, onTrace, optional, outlineReuse }) {
         onEdit={onTrace}
       />
       <p className="tech-visit-muted">Drag along where you sprayed on the satellite photo of the home. The line shows on the customer’s report.</p>
-      <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" disabled={locked} onClick={onTrace}>
+      <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" disabled={locked} onClick={onTrace}>
         {trace.zone ? 'Retrace' : 'Trace'}
       </Button>
     </>
@@ -534,11 +534,10 @@ function withLine(photoCount, traced) {
 
 // Lane voice fill (GATE_LANE_VOICE_FILL, Fast Complete step 2): a specialty
 // visit's own record, its places and one value per finding group, as the note
-// filled it and the tech confirmed it. A read fills only what is still empty
-// and nobody picked; Change is the tech's own pick and the words it came from
-// no longer show beside it. The report and the completion are written from
+// filled it. A read fills only what is still empty
+// and nobody picked; Change is the tech's own pick. The report and the completion are written from
 // this record.
-export const EMPTY_LANE_RECORD = Object.freeze({ areas: [], values: {}, actions: [], heard: { areas: {}, values: {}, actions: {} }, picked: [] });
+export const EMPTY_LANE_RECORD = Object.freeze({ areas: [], values: {}, actions: [], picked: [] });
 const LANE_TITLES = {
   bed_bug_treatment: 'Bed bug',
   fire_ant: 'Fire ant',
@@ -576,9 +575,8 @@ export function laneWorkHold(preset, record, productCount) {
 // A list on the record (the places, the work done) after a read: what the
 // lane offers of what was heard, only while nothing is on it and nobody picked.
 function heardList(record, key, entries, entryKey, offered) {
-  if (record[key].length || record.picked.includes(key)) return [record[key], record.heard[key]];
-  const kept = entries.filter((entry) => offered.includes(entry[entryKey]));
-  return [kept.map((entry) => entry[entryKey]), Object.fromEntries(kept.map((entry) => [entry[entryKey], entry.quote]))];
+  if (record[key].length || record.picked.includes(key)) return record[key];
+  return entries.map((entry) => entry[entryKey]).filter((item) => offered.includes(item));
 }
 
 // The record after a read (the lane reader's answer): the places and the work while none
@@ -588,10 +586,9 @@ function heardList(record, key, entries, entryKey, offered) {
 export function mergeLaneRecord(record, facts, preset) {
   if (facts?.status !== 'read' || !preset) return record;
   const picked = new Set(record.picked);
-  const [areas, heardAreas] = heardList(record, 'areas', facts.areas, 'area', preset.areas);
-  const [actions, heardActions] = heardList(record, 'actions', facts.actions || [], 'action', workActions(preset).map((action) => action.label));
+  const areas = heardList(record, 'areas', facts.areas, 'area', preset.areas);
+  const actions = heardList(record, 'actions', facts.actions || [], 'action', workActions(preset).map((action) => action.label));
   const values = { ...record.values };
-  const heardValues = { ...record.heard.values };
   for (const finding of facts.findings) {
     const group = preset.findingGroups.find((item) => (
       item.key === finding.group && item.options.some((option) => option.value === finding.value)
@@ -600,54 +597,42 @@ export function mergeLaneRecord(record, facts, preset) {
     const chosen = Object.values(values);
     if (chosen.every((value) => reconcileDependentFindingSelections(preset, chosen, group, finding.value).includes(value))) {
       values[group.key] = finding.value;
-      heardValues[group.key] = { value: finding.value, quote: finding.quote };
     }
   }
-  return { ...record, areas, actions, values, heard: { areas: heardAreas, actions: heardActions, values: heardValues } };
+  return { ...record, areas, actions, values };
 }
 
 // The tech's own pick: a place toggled, or a group's value set (or cleared,
 // ''), the tap's rule dropping a value it excludes.
-// The tech's own pick drops the words a fill stood on: a toggled place's,
-// the edited group's, and those of a value the pick reconciled away, so
-// picking the filled value again shows no quote as if the note had just said
-// it (Codex P2 r3 on #5632, the typed record's rule).
 export function changeLaneRecord(record, key, value, preset) {
   const picked = [...new Set([...record.picked, key])];
   if (key === 'areas' || key === 'actions') {
     const list = record[key].includes(value) ? record[key].filter((item) => item !== value) : [...record[key], value];
-    const heardList = Object.fromEntries(Object.entries(record.heard[key]).filter(([item]) => item !== value));
-    return { ...record, [key]: list, picked, heard: { ...record.heard, [key]: heardList } };
+    return { ...record, [key]: list, picked };
   }
   const group = preset.findingGroups.find((item) => item.key === key);
   const kept = reconcileDependentFindingSelections(preset, Object.values(record.values), group, value);
   const values = Object.fromEntries(preset.findingGroups
     .map((item) => [item.key, item.options.find((option) => kept.includes(option.value))?.value || ''])
     .filter(([, chosen]) => chosen));
-  const heardValues = Object.fromEntries(Object.entries(record.heard.values)
-    .filter(([groupKey, entry]) => groupKey !== key && values[groupKey] === entry.value));
-  return { ...record, values, picked, heard: { ...record.heard, values: heardValues } };
+  return { ...record, values, picked };
 }
 
-// "<Lane> record heard from you": each field with what was heard and a
-// Change; a group the note left unclear asks to be picked.
+// The lane's record: each field with a Change; a group the note left unclear asks to be picked.
 export function LaneRecordCard({ lane, preset, record, unclear = [], readFailed = false, locked, onChange }) {
   const [open, setOpen] = useState(null);
   const titleId = useId();
   const listRow = (key, label, options) => ({
     key, label, options, multi: true, value: record[key].join(' · '),
-    quotes: [...new Set(record[key].map((item) => record.heard[key][item]).filter(Boolean))],
   });
   const rows = [
     listRow('areas', 'Where', preset.areas),
     listRow('actions', 'Work done', workActions(preset).map((action) => action.label)),
     ...preset.findingGroups.map((group) => {
-      const heard = record.heard.values[group.key];
       return {
         key: group.key,
         label: group.label,
         value: record.values[group.key] || '',
-        quotes: heard && heard.value === record.values[group.key] ? [heard.quote] : [],
         options: group.options.map((option) => option.value),
       };
     }),
@@ -674,10 +659,9 @@ export function LaneRecordCard({ lane, preset, record, unclear = [], readFailed 
           </div>
           {row.value ? <p className="tech-lane-value">{row.value}</p> : (
             <p className={cn('tech-lane-value tech-lane-value--empty', unclear.includes(row.key) && 'tech-visit-status--warn')}>
-              {unclear.includes(row.key) ? 'Not clear from your note. Pick one.' : (readFailed ? 'Not picked' : 'Not said')}
+              {unclear.includes(row.key) ? 'Pick one.' : (readFailed ? 'Not picked' : 'Not said')}
             </p>
           )}
-          {row.quotes.length > 0 && <p className="tech-visit-muted">{row.quotes.map((quote) => `“${quote}”`).join(' · ')}</p>}
           {open === row.key && (
             <div className="tech-visit-tile-grid" role="group" aria-label={row.label}>
               {row.options.map((option) => (
@@ -703,12 +687,11 @@ export function LaneRecordCard({ lane, preset, record, unclear = [], readFailed 
 }
 
 // Typed voice fill (GATE_TYPED_VOICE_FILL, Fast Complete step 3): a typed
-// visit's own record, its typed form's values as the note filled them and
-// the tech confirmed them, with the activity score for a form whose score
+// visit's own record, its typed form's values as the note filled them, with the activity score for a form whose score
 // the tech sets. A read fills only a field still empty that nobody picked
 // (the server judged each fill beside the record's values); Change is the
-// tech's own pick and the words it came from no longer show beside it.
-export const EMPTY_TYPED_RECORD = Object.freeze({ values: {}, heard: {}, picked: [], score: null, heardScore: null });
+// tech's own pick.
+export const EMPTY_TYPED_RECORD = Object.freeze({ values: {}, picked: [], score: null });
 
 // The fields the card shows, as the office form shows them: never one
 // filled from the products (autoFilled) or a companion's. A pesticide
@@ -723,34 +706,25 @@ export function mergeTypedRecord(record, facts) {
   if (facts?.status !== 'read') return record;
   const picked = new Set(record.picked);
   const values = { ...record.values };
-  const heard = { ...record.heard };
   for (const [key, value] of Object.entries(facts.values || {})) {
     if (typeof value !== 'string' || !value || picked.has(key) || String(values[key] ?? '').trim()) continue;
     values[key] = value;
-    // One quote per words heard: two values said in the same words show them once.
-    heard[key] = { value, quotes: [...new Set((facts.heard?.[key] || []).map((entry) => entry?.quote).filter(Boolean))] };
   }
   // The technician's own rating, heard on a form whose score they set
   // (step 4), fills only while they have set none.
-  const heardScore = Number.isInteger(facts.score?.value) && record.score == null && !picked.has('score')
-    ? { value: facts.score.value, quote: facts.score.quote }
-    : null;
-  return { ...record, values, heard, ...(heardScore ? { score: heardScore.value, heardScore } : {}) };
+  const fillsScore = Number.isInteger(facts.score?.value) && record.score == null && !picked.has('score');
+  return { ...record, values, ...(fillsScore ? { score: facts.score.value } : {}) };
 }
 
-// The tech's own rating (or none): the words a heard rating stood on go.
-export const scoreTypedRecord = (record, score) => ({ ...record, score, heardScore: null, picked: [...new Set([...record.picked, 'score'])] });
+// The tech's own rating (or none).
+export const scoreTypedRecord = (record, score) => ({ ...record, score, picked: [...new Set([...record.picked, 'score'])] });
 
-// The tech's own pick: a field set, or cleared (''). The words a fill stood
-// on go with it, even when the filled value is picked again (Codex P2 r3 on
-// #5632, the office form's same rule).
+// The tech's own pick: a field set, or cleared ('').
 export function changeTypedRecord(record, key, value) {
   const values = { ...record.values };
   if (value === '' || value == null) delete values[key];
   else values[key] = value;
-  const heard = { ...record.heard };
-  delete heard[key];
-  return { ...record, values, heard, picked: [...new Set([...record.picked, key])] };
+  return { ...record, values, picked: [...new Set([...record.picked, key])] };
 }
 
 // A chips field's value is its picked options joined ", " in the form's own
@@ -765,11 +739,8 @@ function toggleChip(field, current, option) {
 function TypedRecordRow({ schemaType, field, record, unclear, emptyLabel = 'Not said', locked, open, onOpen, onChange }) {
   const value = record.values[field.key] ?? '';
   const required = typedFieldRequiredNow(field, record.values);
-  const heard = record.heard[field.key];
-  const quotes = heard && heard.value === value ? heard.quotes : [];
   const name = typedFieldLabel(schemaType, field, record.values);
   const label = `${name}${required ? ' (required)' : ''}`;
-  const heardLine = quotes.length > 0 && <p className="tech-visit-muted">{quotes.map((quote) => `“${quote}”`).join(' · ')}</p>;
   if (field.type === 'text' || field.type === 'count') {
     return (
       <div className="tech-lane-row">
@@ -782,12 +753,11 @@ function TypedRecordRow({ schemaType, field, record, unclear, emptyLabel = 'Not 
             onChange={(event) => onChange(field.key, field.type === 'count' ? event.target.value.replace(/\D/g, '').slice(0, 4) : event.target.value)}
           />
         </Field>
-        {!value && unclear.includes(field.key) && <p className="tech-visit-muted tech-visit-status--warn">Not clear from your note. Enter the number.</p>}
-        {heardLine}
+        {!value && unclear.includes(field.key) && <p className="tech-visit-muted tech-visit-status--warn">Enter the number.</p>}
       </div>
     );
   }
-  const ask = field.type === 'chips' ? 'Not clear from your note. Pick what applies.' : 'Not clear from your note. Pick one.';
+  const ask = field.type === 'chips' ? 'Pick what applies.' : 'Pick one.';
   let shown = <p className="tech-lane-value tech-lane-value--empty">{emptyLabel}</p>;
   if (value) shown = <p className="tech-lane-value">{value}</p>;
   else if (unclear.includes(field.key)) shown = <p className="tech-lane-value tech-lane-value--empty tech-visit-status--warn">{ask}</p>;
@@ -800,7 +770,6 @@ function TypedRecordRow({ schemaType, field, record, unclear, emptyLabel = 'Not 
         </Button>
       </div>
       {shown}
-      {heardLine}
       {open && (
         <div className="tech-visit-tile-grid" role="group" aria-label={field.label}>
           {field.options.map((option) => {
@@ -831,8 +800,7 @@ function TrapCountOutBanner({ schema, record, priorTrapsSet = null }) {
 
 const typedEmptyLabel = (readFailed, preDraft) => (readFailed || preDraft ? 'Not picked' : 'Not said');
 
-// "<Form> record heard from you": the typed form's fields with what was
-// heard, a Change (or a box for a count or free text), the optional ones
+// The typed form's record: its fields, a Change (or a box for a count or free text), the optional ones
 // behind "More detail" unless they hold a value, are required now or the
 // note left them unclear, and the activity score when it is the tech's.
 export function TypedRecordCard({ schema, record, unclear = [], scoreUnclear = false, readFailed = false, preDraft, locked, onChange, onScore, priorTrapsSet = null }) {
@@ -886,8 +854,7 @@ export function TypedRecordCard({ schema, record, unclear = [], scoreUnclear = f
               />
             ))}
           </div>
-          {record.score == null && scoreUnclear && <p className="tech-visit-muted tech-visit-status--warn">Not clear from your note. Pick one.</p>}
-          {record.heardScore && record.heardScore.value === record.score && <p className="tech-visit-muted">{`“${record.heardScore.quote}”`}</p>}
+          {record.score == null && scoreUnclear && <p className="tech-visit-muted tech-visit-status--warn">Pick one.</p>}
         </div>
       )}
     </section>
@@ -1152,7 +1119,7 @@ export function FollowupBooking({ suggestion, base, request }) {
         : (
           <>
             {state.status === 'failed' && <p className="tech-visit-muted tech-visit-status--warn" role="status">{state.message}</p>}
-            <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" loading={state.status === 'booking'} onClick={book}>
+            <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" loading={state.status === 'booking'} onClick={book}>
               Book the follow-up
             </Button>
           </>
@@ -1213,7 +1180,7 @@ export function CollectPayment({ result, service = null, onCollected = null, onP
   return (
     <div data-testid="fast-complete-collect">
       <p className="tech-visit-muted">The pay link did not reach the customer. They can pay by card now, or the office follows up.</p>
-      <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={() => setSheetOpen(true)}>
+      <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" onClick={() => setSheetOpen(true)}>
         Take payment now ({money(bill.amount)})
       </Button>
       {sheetOpen && (

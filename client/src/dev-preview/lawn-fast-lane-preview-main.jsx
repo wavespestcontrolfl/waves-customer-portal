@@ -13,7 +13,8 @@
  *   empty-products  a visit whose plan lists no products
  *   sod             new sod, day 5, whole lawn: the banner, the fertilizer and weed killer lines held
  *   sod-rooted      new sod, day 31: the "Sod mowed twice and does not lift" tick (the fake server saves it)
- *   gallons         photos confirmed, an October plan and the month's weed mix: tap the gallons (&places=1 asks where it went)
+ *   gallons         photos confirmed, an October plan and the month's weed mix: tap the gallons
+ *   spots           December: known trouble areas on every side, and what can be added before any photo
  *   reservice       a lawn re-service: the same weed mix, and the last visit's products waiting for a tap
  *   one-time        a one-time lawn on a satellite-estimated size: photos optional, no condition, sprinklers or mowing day
  *
@@ -29,22 +30,26 @@
 import '../index.css';
 import '../styles/brand-tokens.css';
 import '../styles/admin-waves.css';
+import '../styles/admin-dark.css';
+import { withVisitCapture } from './visit-capture-preview';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { AdminPortalShellContext } from '../components/tech/fieldPortal';
 import FastCompleteLawnSheet from '../components/tech/FastCompleteLawnSheet';
 import FastCompleteLawnReserviceSheet from '../components/tech/FastCompleteLawnReserviceSheet';
+import { servePictures } from './sample-product-pictures';
 
 document.documentElement.classList.add('admin-app');
 document.body.style.margin = '0';
 document.body.style.background = '#fafafa';
 
-const STATES = ['start', 'first-visit', 'photos', 'confirmed', 'empty-products', 'sod', 'sod-rooted', 'one-time', 'gallons', 'reservice'];
+const STATES = ['start', 'first-visit', 'photos', 'confirmed', 'empty-products', 'sod', 'sod-rooted', 'one-time', 'gallons', 'spots', 'reservice'];
 const requested = new URLSearchParams(window.location.search).get('state');
 const STATE = STATES.includes(requested) ? requested : 'start';
 const ONE_TIME = STATE === 'one-time';
 const CONFIRMED = STATE === 'confirmed' || STATE === 'gallons';
-const PLACES = new URLSearchParams(window.location.search).has('places');
+const SPOTS = STATE === 'spots';
+const PLACES = SPOTS || new URLSearchParams(window.location.search).has('places');
 
 // ── synthetic data ──────────────────────────────────────────────────────────
 const IDS = {
@@ -60,7 +65,7 @@ const IDS = {
 };
 const CATALOG = [
   { id: IDS.celsius, name: 'Celsius WG', category: 'herbicide', formulation: 'WG', inventory_on_hand: '120.0000', inventory_unit: 'oz' },
-  { id: IDS.headway, name: 'Headway G', category: 'fungicide', formulation: 'granular', inventory_on_hand: '300.0000', inventory_unit: 'lb' },
+  { id: IDS.headway, name: 'Headway G', category: 'fungicide', formulation: 'granular', dial_rates: [{ lbPer1000: 3, dial: '9½', walkFt: null }], inventory_on_hand: '300.0000', inventory_unit: 'lb' },
   { id: IDS.primo, name: 'Primo Maxx', category: 'pgr', formulation: 'SC', inventory_on_hand: '90.0000', inventory_unit: 'fl_oz' },
   { id: IDS.prodiamine, name: 'Prodiamine 65 WDG', category: 'pre-emergent', formulation: 'WDG', inventory_on_hand: '200.0000', inventory_unit: 'oz' },
   { id: IDS.dismiss, name: 'Dismiss NXT', category: 'herbicide', formulation: 'SC', inventory_on_hand: '60.0000', inventory_unit: 'fl_oz' },
@@ -87,7 +92,7 @@ const PLANNED = [
 const SOD_BAG = { productId: IDS.bag, name: 'LESCO 24-0-11 75% PolyPlus OPTI', applicationMethod: 'granular_broadcast', amount: 14.4, amountUnit: 'lb', treatedSqft: LAWN_SQFT, areaUnit: 'sqft', ratePer1000: 2.5, rateUnit: 'lb' };
 const OCTOBER = [
   { ...SOD_BAG, amount: 17.97, ratePer1000: 3.125 },
-  { productId: IDS.torque, name: 'Torque SC', applicationMethod: 'broadcast_spray', amount: 5.75, amountUnit: 'fl_oz', treatedSqft: LAWN_SQFT, areaUnit: 'sqft', ratePer1000: 1, rateUnit: 'fl_oz' },
+  { productId: IDS.torque, name: 'Torque SC', applicationMethod: 'broadcast_spray', amount: 5.75, amountUnit: 'fl_oz', treatedSqft: LAWN_SQFT, areaUnit: 'sqft', ratePer1000: 1, rateUnit: 'fl_oz', carrierGalPer1000: 2 },
 ];
 const WEED_ITEMS = [
   { productId: IDS.celsius, name: 'Celsius WG', applicationMethod: 'spot_treatment', amount: null, amountUnit: 'oz', ratePer1000: 0.085, rateUnit: 'oz', carrierGalPer1000: 2, gateNotes: [] },
@@ -98,10 +103,18 @@ const PLACE_LIST = [['front', 'Front'], ['back', 'Back'], ['left_side', 'Left si
 const WEED_IDS = WEED_ITEMS.map((item) => item.productId);
 const WEED_MIX = {
   mode: 'lead', productIds: WEED_IDS, groupProductIds: WEED_IDS, replacementProductId: null, note: null, surfactant: null, noAreaProductIds: [IDS.surfactant], tempF: 82,
-  ...(PLACES ? { byPlace: Object.fromEntries(PLACE_LIST.map(({ id }) => [id, { mode: 'lead', productIds: WEED_IDS, note: null }])) } : {}),
 };
+const KNOWN_AREAS = SPOTS
+  ? [['front', 'chinch'], ['front', 'weeds'], ['back', 'weeds'], ['left_side', 'weeds'], ['right_side', 'weeds']].map(([place, type]) => ({
+    id: `${place}-${type}`, place, placeLabel: PLACE_LIST.find(({ id }) => id === place).label, type, typeLabel: { chinch: 'Chinch bugs', weeds: 'Weeds' }[type], lastTreatedOn: '2026-11-22',
+  }))
+  : [];
+const FUNGUS_ITEMS = [['77777777-7777-4777-8777-000000000004', 'Velista', 0.5, 'oz'], ['77777777-7777-4777-8777-000000000003', 'Artavia 2 SC (Azoxy)', 0.77, 'fl_oz']]
+  .map(([productId, name, ratePer1000, rateUnit]) => ({ productId, name, applicationMethod: 'spot_treatment', amount: null, amountUnit: rateUnit, ratePer1000, rateUnit, carrierGalPer1000: 2, gateNotes: [] }));
+const ARENA = { productId: '77777777-7777-4777-8777-000000000001', name: 'Arena 50 WDG', applicationMethod: 'spot_treatment', amount: null, amountUnit: 'oz', ratePer1000: 0.147, rateUnit: 'oz', carrierGalPer1000: 4, gateNotes: [] };
+const CHINCH = { item: ARENA, note: null, rungIds: [ARENA.productId] };
 const plannedItems = () => {
-  if (STATE === 'gallons') return OCTOBER;
+  if (STATE === 'gallons' || SPOTS) return OCTOBER;
   if (STATE === 'empty-products' || ONE_TIME) return [];
   return STATE === 'sod' || STATE === 'sod-rooted' ? [...PLANNED, SOD_BAG] : PLANNED;
 };
@@ -194,10 +207,10 @@ const context = () => ({
   findingsType: ONE_TIME ? 'one_time_lawn_treatment' : null,
   service: VISIT,
   visitDate: '2026-10-05',
-  turfHeightCapture: false,
+  turfHeightCapture: SPOTS,
   mowDayCapture: true,
-  plannedProducts: { source: 'plan', items: plannedItems(), ...(STATE === 'gallons' ? { addOns: WEED_ITEMS, month: 10, weedMix: WEED_MIX } : {}) },
-  ...(STATE === 'gallons' ? { spotRules: true, ...(PLACES ? { troubleAreas: { v: 1, places: PLACE_LIST, known: [], blocked: {} } } : {}) } : {}),
+  plannedProducts: { source: 'plan', items: plannedItems(), ...(STATE === 'gallons' ? { addOns: WEED_ITEMS, month: 10, weedMix: WEED_MIX } : {}), ...(SPOTS ? { addOns: [...WEED_ITEMS, ...FUNGUS_ITEMS], month: 12, weedMix: WEED_MIX, chinch: CHINCH } : {}) },
+  ...(SPOTS ? { treatmentGuide: true } : {}), ...(STATE === 'gallons' || SPOTS ? { spotRules: true, ...(PLACES ? { troubleAreas: { v: 1, places: [], known: KNOWN_AREAS, limitWarned: {} } } : {}) } : {}),
   plannedProductsUnavailable: null,
   methods: [
     { value: 'spot_treatment', label: 'Spot treatment', common: true, requiresSqft: false },
@@ -269,6 +282,7 @@ async function request(path, options = {}) {
   }
   return {};
 }
+const captureRequest = withVisitCapture(request, { note: 'Chinch bug damage along the driveway. Thin near the oak.', slots: ['front', 'close_up', 'trouble'] });
 
 // ── photos: placeholder pictures instead of the file picker ─────────────────
 const SHOT_COLORS = ['#a3b18a', '#8fa876', '#b7c9a0', '#7f9c68', '#a9bd93'];
@@ -309,7 +323,7 @@ function typeInto(el, value) {
 }
 
 async function arrange() {
-  if (['start', 'empty-products', 'gallons', 'reservice'].includes(STATE)) return;
+  if (['start', 'empty-products', 'gallons', 'spots', 'reservice'].includes(STATE)) return;
   if (STATE === 'photos') {
     for (const shot of ['Front', 'Close-up', 'Problem spot']) {
       const add = await until(() => { const b = buttonLabeled(`Add photo for ${shot}`); return b && !b.disabled ? b : null; });
@@ -331,6 +345,7 @@ async function arrange() {
     post?.click();
   }
 }
+servePictures(CATALOG);
 
 function Preview() {
   const [closed, setClosed] = React.useState(null);
@@ -347,7 +362,7 @@ function Preview() {
   return (
     <Sheet
       service={STATE === 'reservice' ? { ...SERVICE, serviceType: 'Lawn Re-Service' } : SERVICE}
-      request={request}
+      request={captureRequest}
       catalog={CATALOG}
       onClose={() => setClosed('Closed without completing.')}
       onCompleted={() => setClosed('Visit completed (preview: nothing was saved).')}

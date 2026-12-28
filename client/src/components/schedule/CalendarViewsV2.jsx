@@ -4,6 +4,8 @@ import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import { statusBlockClasses, statusBlockFill } from './visitBlockColors';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Button, Card, CardBody, cn } from '../ui';
+import { BarRows, Exhibit } from '../dashboard/exhibits';
+import { workloadHeadline } from '../../lib/teamHeadlines';
 import {
   DndContext,
   PointerSensor,
@@ -373,6 +375,11 @@ function MonthDayCell({ day, di, onDateClick, onViewCustomer }) {
   );
 }
 
+function TechWorkload({ summary, month }) {
+  const rows = Object.entries(summary.byTech).sort(([, a], [, b]) => b - a).map(([tech, count]) => ({ key: tech, label: tech, amount: count, value: `${count}` }));
+  return <Exhibit className="mt-4" headline={workloadHeadline(rows, month)}><BarRows rows={rows} max={summary.totalServices} /></Exhibit>;
+}
+
 export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -616,42 +623,7 @@ export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 
 
       {/* Tech workload for the month */}
       {Object.keys(summary.byTech || {}).length > 0 && (
-        <Card className="mt-4">
-          <CardBody className="p-4">
-            <div className="text-14 font-medium text-[color:var(--text-secondary)] mb-3">
-              Tech Workload — {viewData.monthName}
-            </div>
-            <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
-              {Object.entries(summary.byTech)
-                .sort(([, a], [, b]) => b - a)
-                .map(([tech, count]) => {
-                  const pct = summary.totalServices
-                    ? Math.round((count / summary.totalServices) * 100)
-                    : 0;
-                  return (
-                    <div
-                      key={tech}
-                      className="rounded-sm bg-[var(--surface-primary)] p-3"
-                      style={{ border: '1px solid var(--border-default)' }}
-                    >
-                      <div className="flex items-baseline justify-between">
-                        <div className="text-14 font-medium text-[color:var(--text-primary)]">{tech}</div>
-                        <span className="u-nums text-14 font-medium text-[color:var(--text-primary)]">
-                          {count}
-                        </span>
-                      </div>
-                      <div className="mt-2 h-1.5 waves-progress-track overflow-hidden">
-                        <div
-                          className="h-full waves-progress-fill transition-all"
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-            </div>
-          </CardBody>
-        </Card>
+        <TechWorkload summary={summary} month={viewData.monthName} />
       )}
     </div>
   );

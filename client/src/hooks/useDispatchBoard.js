@@ -5,7 +5,7 @@
  *   - dispatch:tech_status → patches techs map (status/lat/lng/job)
  *   - dispatch:job_update  → patches jobs array (status/tech/window)
  *   - dispatch:alert, dispatch:alert_resolved → only for the parked count of
- *     an open technician pop-up (TECH_OUT_ALERTS_EVENT)
+ *     an open technician (TECH_OUT_ALERTS_EVENT)
  *
  * Internal state for techs is a Map keyed by tech.id so updates are
  * O(1) and don't recreate the array. The exposed `techs` value is a
@@ -169,7 +169,6 @@ function nextTechsMapForJobChange(prevMap, prevJob, nextJob) {
 
 export function useDispatchBoard() {
   const [{ techsMap, jobs }, setBoardState] = useState(() => ({ techsMap: new Map(), jobs: [] }));
-  const [selectedTechId, setSelectedTechId] = useState(null);
   const [selectedJobId, setSelectedJobId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -581,8 +580,6 @@ export function useDispatchBoard() {
     techs,
     jobs,
     jobsById,
-    selectedTechId,
-    setSelectedTechId,
     selectedJobId,
     setSelectedJobId,
     loading,

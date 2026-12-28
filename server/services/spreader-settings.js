@@ -92,6 +92,11 @@ function spreaderInfoForProduct(productName) {
   };
 }
 
+// What a Complete sheet shows under a granule: each rate on file with its dial number, and how far apart to walk when it is not the usual. A number for another spreader is left out.
+const dialRatesFor = (name) => rowsFor([name]).filter((row) => !row.spreaderModel || row.spreaderModel === config.spreaderModel).map(({ lbPer1000, setting, swathFt }) => ({
+  lbPer1000, dial: settingText(setting), walkFt: swathFt && swathFt !== config.swathFt ? swathFt : null,
+}));
+
 function spreaderForMixRow(row) {
   if (!row || row.perGallon || !row.product) return null;
   const info = spreaderInfoForProduct(row.product);
@@ -130,18 +135,18 @@ function spreaderSetting({ names, lbPer1000 }) {
 }
 
 const lineProductName = (raw) => String(raw || '').split(' — ')[0].trim();
-const handShaker = (raw) => /hand\s*shaker/i.test(String(raw || ''));
+const byHandSpreader = (raw) => /hand\s*spreader/i.test(String(raw || ''));
 const isLb = (unit) => /^lbs?$/i.test(String(unit || '').trim());
 
 /**
- * The spreader field for one granular line, or null when it does not go on with the spreader (a hand-shaker bait, a
+ * The spreader field for one granular line, or null when it does not go on with the spreader (a hand-spreader bait, a
  * product on the no-number list). `rate`/`rateUnit`: the rate the plan puts down; else the line's own lb rate. A
  * `substituted` line (an approved swap: the recipe text names the original bag) matches only the bag applied, at the rate
  * passed, never the recipe's name or rate.
  */
 function spreaderForLine({ productName, raw, rate, rateUnit, substituted = false }) {
   const names = substituted ? [productName] : [productName, lineProductName(raw)];
-  if (handShaker(raw) || rowsFor(names, config.noNumber).length) return null;
+  if (byHandSpreader(raw) || rowsFor(names, config.noNumber).length) return null;
   const planned = isLb(rateUnit) && Number(rate) > 0 ? Number(rate) : null;
   return spreaderSetting({ names, lbPer1000: planned ?? (substituted ? null : lineLbPer1000(raw)) });
 }
@@ -150,6 +155,7 @@ module.exports = {
   spreaderSetting,
   spreaderForLine,
   spreaderForMixRow,
+  dialRatesFor,
   spreaderInfoForProduct,
   spreaderCatalog,
   bagWeightForProduct,

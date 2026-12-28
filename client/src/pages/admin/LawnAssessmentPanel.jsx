@@ -171,7 +171,7 @@ function CustomerSearch({ value, onChange, onSecondaryNav }) {
     if (!onSecondaryNav) return undefined;
     onSecondaryNav({
       actions: [
-        { key: "new-assessment", label: "New Assessment", icon: Plus, onClick: () => searchRef.current?.focus() },
+        { key: "new-assessment", label: "Assessment", "aria-label": "New Assessment", icon: Plus, onClick: () => searchRef.current?.focus() },
       ],
     });
     return () => onSecondaryNav(null);
@@ -591,8 +591,8 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
                   className="max-w-full shrink-0"
                   actions={[
                     { key: "assess", label: "Assess", onClick: () => startAssessment(c) },
-                    { key: "profile", label: "Profile", onClick: () => { setSelectedCustomer(c); loadTurfProfile(c.id); } },
-                    { key: "history", label: "History", onClick: () => { setSelectedCustomer(c); loadHistory(c.id); } },
+                    { key: "profile", label: "Profile", variant: "row", onClick: () => { setSelectedCustomer(c); loadTurfProfile(c.id); } },
+                    { key: "history", label: "History", variant: "row", onClick: () => { setSelectedCustomer(c); loadHistory(c.id); } },
                   ]}
                 />
               </Card>

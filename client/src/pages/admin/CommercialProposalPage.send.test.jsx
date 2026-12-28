@@ -130,7 +130,7 @@ it('hides bid controls while disabled and omits fields that an older editor cann
   mount(); await screen.findByDisplayValue('Synthetic proposal');
   expect(screen.queryByLabelText('Quantity unit')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Add project cost' })).toBeNull();
-  expect(screen.queryByLabelText(/Valid through \(Eastern time\)/)).toBeNull();
+  expect(screen.queryByLabelText(/Valid through/)).toBeNull();
   fireEvent.change(screen.getByDisplayValue('Synthetic proposal'), { target: { value: 'Ordinary edit' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await screen.findByRole('button', { name: 'Saved' });
@@ -146,7 +146,7 @@ it('preserves decimal quantities, units, unit rates, validity and private cost i
   fireEvent.change(screen.getByLabelText('Quantity', { exact: true }), { target: { value: '25.8' } });
   fireEvent.change(screen.getByLabelText('Quantity unit'), { target: { value: 'acre' } });
   fireEvent.change(screen.getByLabelText('Unit price', { exact: true }), { target: { value: '0.0755' } });
-  fireEvent.change(screen.getByLabelText(/Valid through \(Eastern time\)/), { target: { value: '2026-12-21' } });
+  fireEvent.change(screen.getByLabelText(/Valid through/), { target: { value: '2026-12-21' } });
   fireEvent.click(screen.getByRole('button', { name: 'Add project cost' }));
   fireEvent.change(screen.getByLabelText('Cost description'), { target: { value: 'Private crew hours' } });
   fireEvent.change(screen.getByLabelText('Cost quantity', { exact: true }), { target: { value: '40' } });
@@ -170,7 +170,7 @@ it('keeps saved bid details visible but read-only after the gate is disabled', a
   mount(); await screen.findByDisplayValue('Synthetic proposal');
   expect(screen.getByLabelText('Quantity unit')).toBeDisabled();
   expect(screen.getByLabelText('Quantity unit')).toHaveValue('acre');
-  expect(screen.getByLabelText(/Valid through \(Eastern time\)/)).toBeDisabled();
+  expect(screen.getByLabelText(/Valid through/)).toBeDisabled();
   expect(screen.getByLabelText('Cost description')).toBeDisabled();
   fireEvent.change(screen.getByDisplayValue('Synthetic proposal'), { target: { value: 'Ordinary bid title edit' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -289,8 +289,8 @@ it('offers neither Review and send nor Mark won while the saved fixed date has p
   expect(screen.getByText(/The bid validity date has passed/)).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Review and send' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Won' })).not.toBeInTheDocument();
-  expect(screen.getByLabelText(/Valid through \(Eastern time\)/)).toBeEnabled();
-  fireEvent.change(screen.getByLabelText(/Valid through \(Eastern time\)/), { target: { value: '2099-12-21' } });
+  expect(screen.getByLabelText(/Valid through/)).toBeEnabled();
+  fireEvent.change(screen.getByLabelText(/Valid through/), { target: { value: '2099-12-21' } });
   // Not yet saved: the server still holds the old date.
   expect(screen.queryByRole('button', { name: 'Review and send' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));

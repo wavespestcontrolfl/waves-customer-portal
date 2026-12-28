@@ -30,6 +30,7 @@ const STATUS = {
   voided: { tone: 'neutral', label: 'Voided' },
 };
 const WEEK_CHOICES = 12;
+const RECENT_RUNS = 4;
 const NO_W4_NOTE = 'No W-4 on file: withheld as single, no adjustments (IRS default)';
 
 function StatusChip({ status }) {
@@ -132,7 +133,7 @@ export function StubDialog({ call, check, onClose }) {
   }, [call, check.id]);
 
   return <Dialog open onClose={onClose} size="lg" className="pay-stub-dialog">
-    <DialogHeader className="waves-field-no-print"><DialogTitle>Pay stub for {check.name}</DialogTitle></DialogHeader>
+    <DialogHeader className="waves-field-no-print" onClose={onClose}><DialogTitle>Pay stub for {check.name}</DialogTitle></DialogHeader>
     <DialogBody className="pay-stub-dialog-body">
       {error && <p role="alert" className="text-ui-caption text-alert-fg">{error}</p>}
       {!stub && !error && <p role="status">Loading…</p>}
@@ -209,7 +210,6 @@ export function StubDialog({ call, check, onClose }) {
     </DialogBody>
     <DialogFooter className="waves-field-no-print">
       <div className="pay-stub-actions flex gap-2">
-        <Button type="button" variant="ghost" onClick={onClose}>Close</Button>
         <Button type="button" disabled={!stub} onClick={() => window.print()}>Print</Button>
       </div>
     </DialogFooter>
@@ -248,7 +248,7 @@ function WaitingBonuses({ notes = [] }) {
   if (!notes.length) return null;
   return <div>
     <h4 className="m-0 mb-1 text-ui-body font-medium">Bonuses waiting</h4>
-    <p className="m-0 mb-1 text-ui-caption text-ink-secondary">These are not on this pay run. Each line gives the last pay date that can add it. A draft also says what the bonus waited for when this pay run was last worked out. Press Recompute to check again.</p>
+    <p className="m-0 mb-1 text-ui-caption text-ink-secondary">These are not on this pay run. Press Recompute to check again.</p>
     <ul className="m-0 grid list-none gap-1 p-0" aria-label="Bonuses waiting">
       {notes.map(note => <li key={note} className="rounded-sm border-hairline border-zinc-200 p-2 text-ui-caption">{note}</li>)}
     </ul>
@@ -566,7 +566,7 @@ function SendToMercury({ call, run, onChanged, onMessage }) {
 
   return <div className="grid gap-2">
     {info.missingRecipient.length > 0 && <p className="m-0 text-ui-caption text-ink-secondary">
-      No Mercury recipient id yet for {info.missingRecipient.join(', ')}. Add it in the employee table above.
+      No Mercury recipient id yet for {info.missingRecipient.join(', ')}. Add it in Employees, Settings.
     </p>}
     {step === 'idle' && info.canSend && <div>
       <Button disabled={busy} onClick={openConfirm}>Send to Mercury</Button>
@@ -761,7 +761,39 @@ export function RunDetail({ call, run, unverified, onChanged, onMessage, onRunsC
 // What the owner asked for while a new pay run is being made: no run id exists yet.
 const NEW_RUN = Symbol('new pay run');
 
-export default function PayRuns({ call, onRunsChanged, bankKey = '', settingsKey = 0 }) {
+// The newest pay runs, and the older ones with Load.
+function RunsList({ runs, onOpen }) {
+  const [shownRuns, setShownRuns] = useState(RECENT_RUNS);
+  if (runs.length === 0) return null;
+  return <Card className="overflow-hidden">
+    <Table aria-label="Pay runs list" layout="records">
+      <THead><TR>
+        <TH>Week</TH><TH>Pay date</TH><TH>Status</TH><TH align="right">Gross</TH><TH align="right">Net</TH><TH aria-label="Actions" />
+      </TR></THead>
+      <TBody>
+        {runs.slice(0, shownRuns).map(item => <TR key={item.id}>
+          <TD data-label="Week">{weekLabel(item.weekStart)}</TD>
+          <TD data-label="Pay date">{dayLabel(item.payDate)}</TD>
+          <TD data-label="Status"><StatusChip status={item.status} /></TD>
+          <TD nums align="right" data-label="Gross">{centsToDollars(item.totals.grossCents)}</TD>
+          <TD nums align="right" data-label="Net">{centsToDollars(item.totals.netCents)}</TD>
+          <TD><Button onClick={() => onOpen(item.id)} aria-label={`Open pay run for ${weekLabel(item.weekStart)}`}>Open</Button></TD>
+        </TR>)}
+      </TBody>
+    </Table>
+    {runs.length > shownRuns && <div className="p-4"><Button aria-label="Load more pay runs" onClick={() => setShownRuns(count => count + 12)}>Load</Button></div>}
+  </Card>;
+}
+
+// The Leave page. Its week follows the pay run on screen, or the week picked for a new one, until the owner picks
+// another; picking a run or a week in Runs brings it back.
+function Leave({ runWeek, weeks, ...panel }) {
+  const [picked, setPicked] = useState(null);
+  useEffect(() => { setPicked(null); }, [runWeek]);
+  return <TimeOffPanel {...panel} weekStart={picked || runWeek} weeks={weeks.includes(runWeek) ? weeks : [runWeek, ...weeks]} onWeek={setPicked} />;
+}
+
+export default function PayRuns({ call, view = 'runs', onRunsChanged, bankKey = '', settingsKey = 0 }) {
   const weeks = useMemo(() => {
     const last = lastFinishedWeekStart();
     return Array.from({ length: WEEK_CHOICES }, (_, n) => addStaffCalendarDays(last, -7 * n));
@@ -776,12 +808,23 @@ export default function PayRuns({ call, onRunsChanged, bankKey = '', settingsKey
   // The last read of the run on screen failed. The list reload clears `error`, so this stays apart from it:
   // the run keeps a line that says so, and Finalize waits until a read of it succeeds.
   const [unverified, setUnverified] = useState(false);
+  const [listAnswered, setListAnswered] = useState(false);
+  const runWeek = run ? run.weekStart : week;
+  // A run opened from the list shows above it: go up to it.
+  const runBox = useRef(null);
+  const goToRun = useRef(false);
+  useEffect(() => {
+    if (!run || !goToRun.current) return;
+    goToRun.current = false;
+    runBox.current?.scrollIntoView?.({ block: 'start', behavior: 'instant' });
+  }, [run]);
 
   const loadList = useCallback(async () => {
     try {
       const data = await call('/runs');
       setRuns(data.runs || []); setError('');
     } catch (failure) { setError(failure.message); }
+    setListAnswered(true);
   }, [call]);
   useEffect(() => { loadList(); }, [loadList]);
 
@@ -898,8 +941,8 @@ export default function PayRuns({ call, onRunsChanged, bankKey = '', settingsKey
     setBusy(false);
   }
 
-  return <section className="grid grid-cols-[minmax(0,1fr)] gap-3" aria-label="Pay runs">
-    <h2 className="m-0 text-18 font-medium tracking-tight text-zinc-900">Pay runs</h2>
+  return <>
+  <section hidden={view !== 'runs'} aria-label="Pay runs"><div className="grid grid-cols-[minmax(0,1fr)] gap-4">
     {message && <p role="status" className="m-0 text-ui-caption text-zinc-900">{message}</p>}
     {error && <p role="alert" className="m-0 text-ui-caption text-alert-fg">{error}</p>}
 
@@ -910,50 +953,37 @@ export default function PayRuns({ call, onRunsChanged, bankKey = '', settingsKey
             {weeks.map(start_ => <option key={start_} value={start_}>{weekLabel(start_)}</option>)}
           </Select>
         </Field>
-        <Field label="Pay date" help="The Friday after the week.">
+        <Field label="Pay date">
           <Input type="date" min={addStaffCalendarDays(week, 7)} value={payDate} onChange={event => setPayDate(event.target.value)} />
         </Field>
         <div><Button type="submit" disabled={busy || !week || !payDate}>{busy ? 'Working…' : 'New pay run'}</Button></div>
       </form>
     </Card>
 
-    {run && <RunDetail
+    {run && <div ref={runBox} className="scroll-mt-4"><RunDetail
       key={run.id} call={call} run={run} unverified={unverified}
       onChanged={changed} onMessage={setMessage} onRunsChanged={onRunsChanged}
-    />}
+    /></div>}
 
-    <TimeOffPanel
-      call={call} weekStart={run ? run.weekStart : week}
+    <RunsList runs={runs || []} onOpen={id => { setMessage(''); goToRun.current = true; open(id); }} />
+
+    {/* After the list, once it has answered, so it never moves down under a finger. */}
+    {listAnswered && <PayLinesPanel
+      call={call} weekStart={runWeek}
+      // A finalize pays the open lines and a void reopens them: reload when the run's status changes, and
+      // when a finalize or a void of another run ends (settledElsewhere).
+      refreshKey={`${run ? `${run.id}:${run.status}` : ''}|${settledElsewhere}`}
+      onChanged={refresh}
+    />}
+  </div></section>
+  <div hidden={view !== 'leave'}>
+    <Leave
+      call={call} runWeek={runWeek} weeks={weeks}
       // A finalize adds to and takes from the time-off banks, a void undoes that, and a yearly-hours setting
       // (bankKey, from the settings table) turns a bank on or off: reload the balances on each.
       refreshKey={`${run ? `${run.id}:${run.status}` : ''}|${bankKey}|${settledElsewhere}`}
       onChanged={refresh}
     />
-
-    <PayLinesPanel
-      call={call} weekStart={run ? run.weekStart : week}
-      // A finalize pays the open lines and a void reopens them: reload when the run's status changes, and
-      // when a finalize or a void of another run ends (settledElsewhere).
-      refreshKey={`${run ? `${run.id}:${run.status}` : ''}|${settledElsewhere}`}
-      onChanged={refresh}
-    />
-
-    {runs && runs.length > 0 && <Card className="overflow-hidden">
-      <Table aria-label="Pay runs list" layout="records">
-        <THead><TR>
-          <TH>Week</TH><TH>Pay date</TH><TH>Status</TH><TH align="right">Gross</TH><TH align="right">Net</TH><TH aria-label="Actions" />
-        </TR></THead>
-        <TBody>
-          {runs.map(item => <TR key={item.id}>
-            <TD data-label="Week">{weekLabel(item.weekStart)}</TD>
-            <TD data-label="Pay date">{dayLabel(item.payDate)}</TD>
-            <TD data-label="Status"><StatusChip status={item.status} /></TD>
-            <TD nums align="right" data-label="Gross">{centsToDollars(item.totals.grossCents)}</TD>
-            <TD nums align="right" data-label="Net">{centsToDollars(item.totals.netCents)}</TD>
-            <TD><Button onClick={() => { setMessage(''); open(item.id); }} aria-label={`Open pay run for ${weekLabel(item.weekStart)}`}>Open</Button></TD>
-          </TR>)}
-        </TBody>
-      </Table>
-    </Card>}
-  </section>;
+  </div>
+  </>;
 }

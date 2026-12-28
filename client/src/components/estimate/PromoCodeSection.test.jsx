@@ -27,9 +27,6 @@ afterEach(() => {
 const open = { canEnter: true, applied: null };
 const applied = (credited = false) => ({ canEnter: false, applied: { code: 'SAVE25', creditAmount: 25, credited } });
 
-// The section starts as a link; the field opens on tap.
-const openField = () => fireEvent.click(screen.getByRole('button', { name: /^Add a / }));
-
 const typeAndApply = (value) => {
   fireEvent.change(screen.getByLabelText('Promo code'), { target: { value } });
   fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
@@ -53,7 +50,6 @@ describe('PromoCodeSection', () => {
         nextStep={{ label: 'Pick your first visit', onClick: onNext }}
       />,
     );
-    openField();
     const input = screen.getByLabelText('Promo code');
     input.focus();
     expect(document.activeElement).toBe(input);
@@ -82,7 +78,6 @@ describe('PromoCodeSection', () => {
     mockFireGlassConfetti.mockImplementation(() => { throw new Error('animation unsupported'); });
     const submitCode = vi.fn(async () => ({ ok: true, promoCode: applied() }));
     render(<PromoCodeSection promoCode={open} submitCode={submitCode} />);
-    openField();
     typeAndApply('SAVE25');
     await waitFor(() => expect(screen.getByText('Promo code SAVE25')).toBeInTheDocument());
     expect(mockFireGlassConfetti).toHaveBeenCalledTimes(1);
@@ -93,7 +88,6 @@ describe('PromoCodeSection', () => {
       .mockResolvedValueOnce({ ok: false, error: 'invalid_code' })
       .mockRejectedValueOnce(new Error('offline'));
     render(<PromoCodeSection promoCode={open} submitCode={submitCode} />);
-    openField();
     typeAndApply('NOPE');
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('That code isn’t valid for this estimate.'));
     expect(mockFireGlassConfetti).not.toHaveBeenCalled();
@@ -107,11 +101,11 @@ describe('PromoCodeSection', () => {
     const referral = { canEnter: false, applied: { code: 'WAVES-JANE', referral: true, note: 'You’ll get a $25.00 account credit after your first recurring service.' } };
     const submitCode = vi.fn(async () => ({ ok: true, promoCode: referral }));
     const { unmount } = render(<PromoCodeSection promoCode={{ ...open, acceptsReferral: true, acceptsPromo: false }} submitCode={submitCode} />);
-    expect(screen.getByRole('button', { name: 'Add a referral code' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Have a referral code?' })).toBeInTheDocument();
     unmount();
 
     render(<PromoCodeSection promoCode={{ ...open, acceptsReferral: true }} submitCode={submitCode} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Add a promo or referral code' }));
+    expect(screen.getByRole('heading', { name: 'Have a promo or referral code?' })).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Promo or referral code'), { target: { value: 'waves-jane' } });
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
     await waitFor(() => expect(screen.getByText('Referral code WAVES-JANE')).toBeInTheDocument());
@@ -129,7 +123,6 @@ describe('PromoCodeSection', () => {
         nextStep={{ label: 'Pick your first visit', onClick: vi.fn() }}
       />,
     );
-    openField();
     expect(screen.getByLabelText('Promo code')).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
     fireEvent.submit(screen.getByLabelText('Promo code').closest('form'));

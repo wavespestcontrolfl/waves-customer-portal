@@ -3,6 +3,10 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const closest = vi.hoisted(() => ({ now: {} }));
+vi.mock('./closest', () => ({ useClosest: () => closest.now }));
+
 import BoardRoster from './BoardRoster';
 
 const NOW = new Date('2026-12-25T15:00:00Z');
@@ -10,19 +14,22 @@ const ago = (minutes) => new Date(NOW - minutes * 60000).toISOString();
 const tech = (patch) => ({ id: 't1', name: 'Tech One', status: 'idle', current_job_id: null, eta_minutes: null, location_updated_at: ago(1), out_today: false, off_today: false, ...patch });
 const job = (patch) => ({ id: 'j1', technician_id: null, customer_name: 'Sample A.', address: '123 Sample St, Bradenton, FL 34203', status: 'confirmed', window_start: '15:00', window_end: '17:00', ...patch });
 
-const roster = (techs, jobs = [], more = {}) => (
+// `next` is the stop each of them goes to now.
+const roster = (techs, jobs = [], { next, ...more } = {}) => (
   <MemoryRouter>
-    <BoardRoster techs={techs} jobs={jobs} jobsById={new Map(jobs.map((row) => [row.id, row]))} onOpenTech={vi.fn()} onOpenJob={vi.fn()} {...more} />
+    <BoardRoster routes={techs.map((row) => ({ tech: row, name: row.name, color: 'navy', stops: [], next }))} jobs={jobs} jobsById={new Map(jobs.map((row) => [row.id, row]))}
+      onOpenTech={vi.fn()} onOpenJob={vi.fn()} {...more} />
   </MemoryRouter>
 );
 const rows = (title) => within(screen.getByRole('region', { name: title })).getAllByRole('listitem');
+const techRow = () => screen.getAllByRole('listitem')[0].querySelector('.flex-1');
 // Each row's name, and the line under it.
 const texts = (title) => rows(title).map((row) => [...row.querySelector('.flex-1').childNodes].map((part) => part.textContent));
 
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(NOW); });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
-describe('where each technician is', () => {
+describe('where a technician with no stop ahead is', () => {
   const at = job({ technician_id: 't1' });
   it.each([
     ['on site', { status: 'on_site', current_job_id: 'j1' }, 'On site, 123 Sample St'],
@@ -38,7 +45,7 @@ describe('where each technician is', () => {
     ['out and finishing a stop', { out_today: true, status: 'on_site', current_job_id: 'j1' }, 'Out, still at 123 Sample St'],
   ])('%s', (_name, patch, words) => {
     render(roster([tech(patch)], [at]));
-    expect(rows('Technicians')[0]).toHaveTextContent(new RegExp(`^Tech One${words}$`));
+    expect(techRow()).toHaveTextContent(new RegExp(`^Tech One${words}$`));
   });
 
   it('says a position is old only while its minutes matter, and it ages while the page is open', () => {
@@ -60,6 +67,31 @@ describe('where each technician is', () => {
     render(roster([tech({ out_today: true })], [], { onOpenTech }));
     fireEvent.click(screen.getByRole('button', { name: /Tech One/ }));
     expect(onOpenTech).toHaveBeenCalledWith('t1');
+  });
+});
+
+describe('the next stop of a technician', () => {
+  const ahead = (patch) => ({ job: job({ id: 'n', customer_name: 'Sample N.', window_start: '13:00' }), at: false, arrival: 785, late: false, ...patch });
+
+  it('says whose it is, the time they were given, and when it is reached', () => {
+    render(roster([tech({ status: 'en_route', current_job_id: 'n' })], [], { next: ahead() }));
+    expect(techRow()).toHaveTextContent(/^Tech One1:00 Sample N\.$/);
+    expect(screen.getByText('Arrives 1:05')).not.toHaveClass('text-alert-fg');
+  });
+
+  it('is red when it is late', () => {
+    render(roster([tech({})], [], { next: ahead({ arrival: 910, late: true }) }));
+    expect(screen.getByText('Late, 3:10')).toHaveClass('text-alert-fg');
+  });
+
+  it.each([
+    ['at another stop', { status: 'on_site', current_job_id: 'j1' }, 'On site, 123 Sample St'],
+    ['on a break', { status: 'break' }, 'On break'],
+    ['off today', { off_today: true }, 'Off'],
+    ['out', { out_today: true }, 'Out'],
+  ])('comes after where they are when they are %s', (_name, patch, words) => {
+    render(roster([tech(patch)], [job({ technician_id: 't1' })], { next: ahead() }));
+    expect([...techRow().querySelector('.text-14').childNodes].map((part) => part.textContent)).toEqual([words, '1:00 Sample N.']);
   });
 });
 
@@ -91,7 +123,6 @@ describe('visits nobody has', () => {
     expect(texts('Unassigned')).toEqual([['Sample C.', '9:00–10:00 AM'], ['Sample B.', '3:00–5:00 PM'], ['123 Sample St', 'Any time']]);
     fireEvent.click(screen.getByRole('button', { name: 'Assign Sample B.' }));
     expect(onOpenJob).toHaveBeenCalledWith('late');
-    expect(screen.queryByRole('region', { name: 'Technicians' })).toBeNull();
   });
 
   it('leaves an empty section out, and says so when both are empty', () => {
@@ -100,4 +131,23 @@ describe('visits nobody has', () => {
     rerender(roster([]));
     expect(screen.getByRole('status')).toHaveTextContent('No technicians and no unassigned visits.');
   });
+});
+
+it('an open report is said once by its customer, however many services are there, and not that they are still there', () => {
+  const visit = job({ technician_id: 't1' });
+  const on = tech({ status: 'on_site', current_job_id: 'j1' });
+  render(
+    <MemoryRouter>
+      <BoardRoster routes={[{ tech: on, name: 'Tech One', color: 'navy', stops: [{ job: visit, left: true }, { job: { ...visit, id: 'j2' }, left: true }], next: undefined }]} jobs={[visit]} jobsById={new Map([['j1', visit]])} onOpenTech={vi.fn()} onOpenJob={vi.fn()} />
+    </MemoryRouter>,
+  );
+  expect(techRow()).toHaveTextContent(/^Tech OneReport open: Sample A\.$/);
+  expect(screen.getByText('Report open: Sample A.')).toHaveClass('text-alert-fg');
+});
+
+it('a visit nobody has names who would take it', () => {
+  closest.now = { j1: 'Tech, 9 min more' };
+  render(roster([], [job()]));
+  expect(rows('Unassigned')[0]).toHaveTextContent('Tech, 9 min more');
+  closest.now = {};
 });

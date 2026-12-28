@@ -17,9 +17,8 @@ describe("routeFillSlides", () => {
     expect(routeFillSlides({ portfolio: { ...SPEND, monthSpend: 4600, tripped: true } })[0]).toMatchObject({ tone: "bad", say: "Ads used 102% of this month's $4,500 cap" });
   });
 
-  it("never draws spend that could not be read as zero, and leaves openings out when each line has its own crews", () => {
+  it("draws no chart for spend that could not be read, and leaves openings out when each line has its own crews", () => {
     const slides = routeFillSlides({ capacityPool: { sharedPool: false }, portfolio: { status: "unavailable", monthSpend: null, error: "down" } });
-    expect(slides).toHaveLength(1);
-    expect(slides[0]).toMatchObject({ name: "Spend", state: "unavailable" });
+    expect(slides).toEqual([]);
   });
 });

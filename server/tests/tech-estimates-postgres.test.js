@@ -699,26 +699,13 @@ postgres('the technician estimate tool (migrated PostgreSQL)', () => {
       expect((await auditRows('tech_estimate.sent'))[0].metadata).toEqual(expect.objectContaining({ new_person: true }));
     });
 
-    test('outside 8 AM to 8 PM ET: 409 outside_hours, nothing sent or claimed, and the same draft sends inside the window', async () => {
+    test('the text goes at any hour: a technician sends it by hand (owner 2026-12-26)', async () => {
       const id = await draft();
       sendTool._private.clock.now = () => OUTSIDE;
-      expect(await send(id)).toEqual({ status: 409, body: { error: 'Texts go out between 8 AM and 8 PM. Send it then, or ask the office.', code: 'outside_hours' } });
-      expect(sendCustomerMessage).not.toHaveBeenCalled();
-      expect((await estimateRow(id)).status).toBe('draft');
-      expect((await read(`/${id}`)).body.canSend).toBe(true);
       // A visit's estimate has a customer: no text-request confirmation is asked for.
       expect((await read(`/${id}`)).body.needsTextRequest).toBe(false);
-      sendTool._private.clock.now = () => INSIDE;
       expect((await send(id)).status).toBe(200);
-    });
-
-    test('the window holding the text at its edge puts the draft back, still his to send', async () => {
-      const id = await draft();
-      sendCustomerMessage.mockResolvedValueOnce({ sent: false, code: 'QUIET_HOURS_HOLD', reason: 'Automated SMS is limited to 8:00 AM-8:00 PM ET', retryable: true, deferred: true });
-      expect((await send(id)).body.code).toBe('outside_hours');
-      expect((await estimateRow(id)).status).toBe('draft');
-      expect(await bells(id)).toEqual([]);
-      expect((await send(id)).status).toBe(200);
+      expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
     });
 
     test('a rule refused the text (opt-out): office_sends, parked as send_failed, ONE bell the sweep keeps open, never retried from the phone', async () => {

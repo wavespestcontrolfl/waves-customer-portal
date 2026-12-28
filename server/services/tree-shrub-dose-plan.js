@@ -10,19 +10,20 @@ const palmSizes = require('../../shared/palm-feed-sizes.json');
 const { reviewedAreas, resolveVisitPropertyId, savedPalmSizes } = require('./property-service-areas');
 const { sizingFromPropertyRow } = require('./property-sizing-sync');
 const { inferTreeShrubOrdinanceZone } = require('./tree-shrub-closeout');
-const { filterTreeShrubDefaults } = require('./tree-shrub-completion-defaults');
+const { SNAPSHOT_PROGRAM_LB_PER_1000, filterTreeShrubDefaults } = require('./tree-shrub-completion-defaults');
 const { dueKeyFor, lastPalmCount } = require('./tree-shrub-fast-context');
 
-// lb per 1,000 sq ft of bed: Snapshot's middle label rate (the rate the bed pre-emergent add-on is sold at) and the
-// 13-0-13 Waves rate, which is the county nitrogen limit.
-const BED_LB_PER_1000 = { snapshot: 3.45, f13013: 7.5 };
+// lb per 1,000 sq ft of bed: Snapshot's program rate and the 13-0-13 Waves rate, which is the county nitrogen limit.
+const BED_LB_PER_1000 = { snapshot: SNAPSHOT_PROGRAM_LB_PER_1000, f13013: 7.5 };
+// How a technician measures it: the Snapshot label's 1 lb is 3 cups, so a cup per 100 sq ft is just under the rate (owner 2026-12-28).
+const BED_CUPS = { snapshot: '1 cup per 100 sq ft' };
 const floorTo = (value, step) => Math.floor(value / step + 1e-9) * step;
 // A tiny bed keeps its hundredths: a tenth of a pound would round it to nothing.
 const amountOf = (lb) => ({ lb: Number(floorTo(lb, lb < 0.1 ? 0.01 : 0.1).toFixed(2)), scoops: floorTo(lb, 0.5) });
 
 function doseFor(key, bedSqft, palms) {
   const rate = BED_LB_PER_1000[key];
-  if (rate) return { basis: 'beds', ...(bedSqft ? amountOf((bedSqft / 1000) * rate) : {}) };
+  if (rate) return { basis: 'beds', ...(BED_CUPS[key] && { cups: BED_CUPS[key] }), ...(bedSqft ? amountOf((bedSqft / 1000) * rate) : {}) };
   const total = palms && palmSizes.reduce((sum, size) => sum + size.lb * palms[size.key], 0);
   return { basis: 'palms', ...(total ? amountOf(total) : {}) };
 }
@@ -67,4 +68,4 @@ async function dosePlanForCard(facts, cards, dbh = db) {
   }
 }
 
-module.exports = { dosePlanForCard };
+module.exports = { dosePlanForCard, BED_CUPS };

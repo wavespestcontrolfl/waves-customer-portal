@@ -2,30 +2,30 @@
  * procurement/tech-cart.js — what the taps in the carts do (owner 2026-12-23): two taps, then one store order.
  *   1. Order (the office) or Ask (a technician) prices the lines on our numbers and asks the store for its own total
  *      (cart-quote.js). Nothing is bought. From a store the portal cannot order from there is no such check: the office buys by hand.
- *   2. Buy, always the office's, approves exactly that total: the lines go to order-dispatch.js (source `cart_order`) as
- *      one order (cart-order-dispatch.js). A technician sees no prices, so cannot give this tap.
+ *   2. Buy, the office's, approves exactly that total: the lines go to order-dispatch.js (source `cart_order`) as one order
+ *      (cart-order-dispatch.js). A technician sees no prices, so cannot give this tap; for one the owner lets buy on their
+ *      own, tech-auto-buy.js gives it, and the office only gets what is over a limit or cannot be ordered.
  *
  * A line is a product_restock_requests row. metadata.cart carries what was decided:
  *   (none)                still in the cart
- *   state 'asked'         a technician's, waiting for the office, with `why`
- *   state 'approved'      counts toward the technician's week from `at`; `maxCents` is its share of the approved total
+ *   state 'asked'         a technician's, waiting for the office, with `why`; with `auto`, on its way without the office
+ *   state 'approved'      `maxCents` is its share of the approved total; `by` who gave it, or with `bySetting` who turned the setting on
  * Approved from a store the portal cannot order from: the line joins the office's own cart, to be bought there.
- * `office: true` is the office's own order: never part of a technician's week.
+ * `office: true` is the office's own order: never part of what a technician spent.
  */
 const db = require('../../models/db');
 const { techCartOrdersLive, officeCartOrdersLive } = require('../../config/feature-gates');
 const { etWeekStart } = require('../../utils/datetime-et');
 const { restockMeta } = require('../inventory-restock-queue');
-const { SOURCE_CART_ORDER, CART_APPROVAL_MS, canAutoOrder, cartAdapters, isMaybePlaced, orderStillLiveSql, caps, monthlySpentCents } = require('./order-dispatch');
+const { SOURCE_CART_ORDER, CART_APPROVAL_MS, canAutoOrder, cartAdapters, isMaybePlaced, orderStillLiveSql, weeklyCapRefusal } = require('./order-dispatch');
 const { LIVE_RESTOCK_STATUSES, SOURCE_TECH_CART, exceptDrafts } = require('./live-restock-request');
 const { readCartLines, siteLink, officeOpen } = require('./order-cart');
 const { siteoneBranches, branchName, usualBranch } = require('./siteone-branches');
-const { newOrder, shareOut, isTestRun } = require('./cart-order-dispatch');
+const { newOrder, shareOut, isTestRun, limitRefusal } = require('./cart-order-dispatch');
 const { whyWords, closeStoppedAlerts } = require('./cart-stop');
+const { buyingAllowedBy, aloneStop, onTheirOwn } = require('./tech-auto-buy');
 const { askedQuote, liveQuote, quoteView } = require('./cart-quote');
 const { MAX_LINES } = require('./adapters/siteone-cdp-args');
-
-const WEEK_LIMIT_CENTS = 50000; // owner 2026-12-23: "do the limit of 500"
 
 // A tap tells the Mac at once (scripts/siteone-mac-listener.js), which stamps LISTENER_JOB in job_health every minute.
 const ORDER_CHANNEL = 'siteone_cart_order';
@@ -40,17 +40,16 @@ const notOffice = (query) => query.whereRaw("prr.metadata->'cart'->>'office' IS 
 const notAsked = (query) => query.whereRaw("prr.metadata->'cart'->>'state' IS NULL");
 
 /**
- * What each technician has committed this week (Monday to Sunday, Eastern): the store's total once placed, until then what
+ * What each technician bought this week (Monday to Sunday, Eastern): the store's total once placed, until then what
  * the office approved.
  */
-async function spentThisWeek(conn, { techId = null, now = new Date() } = {}) {
+async function spentThisWeek(conn, now) {
   const query = notOffice(requests(conn)).leftJoin('vendor_orders as vo', 'vo.restock_request_id', 'prr.id')
     .whereRaw(`(prr.status <> 'cancelled' OR ${orderStillLiveSql('vo')})`)
     .whereRaw("prr.metadata->'cart'->>'state' = 'approved'")
-    .whereRaw("(prr.metadata->'cart'->>'at')::timestamptz >= (?::date)::timestamp at time zone 'America/New_York'", [etWeekStart(now)])
+    .whereRaw("coalesce(vo.created_at, (prr.metadata->'cart'->>'at')::timestamptz) >= (?::date)::timestamp at time zone 'America/New_York'", [etWeekStart(now)])
     .groupBy('prr.created_by')
     .select('prr.created_by as techId', conn.raw("sum(case when vo.placed_at is not null and vo.amount_cents is not null then vo.amount_cents else (prr.metadata->'cart'->>'maxCents')::int end)::int as cents"));
-  if (techId) query.where('prr.created_by', techId);
   return new Map((await query).map(({ techId: id, cents }) => [String(id), cents]));
 }
 
@@ -58,24 +57,28 @@ const isBuyable = (line) => line.costCents > 0 && !line.plusShipping && Boolean(
 const total = (lines) => lines.reduce((sum, line) => sum + (line.costCents || 0), 0);
 
 // What the office should know before it buys, or null when there is nothing special.
-function whyAsk({ lines, spent, storeOrders, coming }) {
+function whyAsk({ lines, overWeek, storeOrders, coming }) {
   if (lines.some((line) => coming.has(line.productId))) return 'on_order';
   if (!lines.every(isBuyable)) return 'no_price';
-  if (spent + total(lines) > WEEK_LIMIT_CENTS) return 'over_limit';
+  if (overWeek) return 'over_limit';
   return storeOrders ? null : 'store_by_hand';
 }
+
+// On our own prices, before the store has said its total. No limit set is not this: the store's total is then refused.
+const overWeek = async (conn, lines, now) => (await weeklyCapRefusal(conn, { cents: total(lines), now }))?.reason === 'over_weekly_cap';
 
 // `order` ties the lines of one tap together; `before` is where a line goes back to if the store order is stopped.
 function decided(line, row, { cart, source, branchStoreId, order }) {
   const { stop: _answered, quote: _bought, ...was } = restockMeta(row.metadata);
-  const sent = source === SOURCE_CART_ORDER ? { order, before: { source: row.source, cart: was.cart || null } } : {};
+  const { auto: _once, ...from } = was.cart || {}; // back from a stopped order, it is the office's to decide
+  const sent = source === SOURCE_CART_ORDER ? { order, before: { source: row.source, cart: was.cart ? from : null } } : {};
   const metadata = { ...was, ...(branchStoreId ? { branchStoreId } : {}), cart: { cents: line.costCents, ...cart, ...sent } };
   // `technicianId`: whose purchase the store's receipt is counted as (purchase-receipts/siteone-tech-attribution.js).
   if (source !== SOURCE_TECH_CART && !cart.office) metadata.technicianId = row.created_by;
   if (source === SOURCE_CART_ORDER) metadata.vendorId = line.store.id;
   return { metadata: JSON.stringify(metadata), source, updated_at: new Date() };
 }
-const approvedCart = (by, maxCents) => ({ state: 'approved', at: new Date().toISOString(), by, maxCents, testRun: isTestRun(process.env) });
+const approvedCart = (by, maxCents) => ({ state: 'approved', at: new Date().toISOString(), by, maxCents, test: isTestRun(process.env) });
 
 // Read before the transaction too: trying a store login's older key fails inside one and would end it. The dispatcher checks
 // the store again before it orders.
@@ -137,14 +140,16 @@ async function save(trx, { lines, rowOf }, cartFor, source, branchStoreId = null
 }
 const tellMac = (trx) => trx.raw('SELECT pg_notify(?, ?)', [ORDER_CHANNEL, '']); // sent when the tap commits
 
-// The first tap: the store is asked for its total for exactly these lines, and nothing else about them changes.
-async function askStore(trx, { lines }, branchStoreId) {
+// The first tap: the store is asked for its total for exactly these lines, and nothing else about them changes. `onOwn`: the
+// technician's own tap buys it (tech-auto-buy.js); asked by the office, it never does.
+async function askStore(trx, { lines }, branchStoreId, onOwn = null) {
   fitsOneOrder(lines);
   const ids = lines.map((line) => line.requestId);
   const rows = await trx('product_restock_requests').whereIn('id', ids).orderBy('id').select('id', 'requested_quantity', 'metadata');
   const quote = askedQuote(rows, { vendorId: lines[0].store.id, branchStoreId });
   for (const row of rows) {
     const { stop: _answered, ...metadata } = restockMeta(row.metadata);
+    if (metadata.cart) { delete metadata.cart.auto; if (onOwn) metadata.cart.auto = { test: isTestRun(process.env), ...onOwn }; }
     await trx('product_restock_requests').where({ id: row.id }).update({ metadata: JSON.stringify({ ...metadata, quote: quote(row) }), updated_at: new Date() });
   }
   await closeStoppedAlerts(trx, ids);
@@ -168,33 +173,48 @@ async function macTrouble(now) {
   return job.last_status === 'failed' ? 'failing' : null;
 }
 
-async function tellOffice(trx, { lines, techName, why }) {
+const ASK_WHY = { over_limit: 'over the weekly limit', no_price: 'a product has no price', on_order: 'someone already asked for one of these', store_by_hand: 'the portal cannot order from this store', quote_changed: 'the cart changed', switched_off: 'ordering was switched off', approval_expired: 'the store did not answer in time' };
+const reasonFor = (why) => (why ? ASK_WHY[why] || whyWords(why).replace(/^./, (first) => first.toLowerCase()) : 'the cart shows the store total to buy at');
+async function tellOffice(trx, { lines, techName, why, cents = total(lines) }) {
   const { raiseAdminAlert, cutAtWord, MAX_HEADLINE_CHARS, MAX_WHY_CHARS } = require('../admin-alert-compose');
   const who = String(techName || '').trim().split(/\s+/)[0] || 'A tech';
-  const amount = `$${Math.round(total(lines) / 100)}`;
+  const amount = `$${Math.round(cents / 100)}`;
   const key = `tech-cart:${lines.map((line) => line.requestId).sort()[0]}`;
-  const reason = { over_limit: 'over the weekly limit', no_price: 'a product has no price', on_order: 'someone already asked for one of these', store_by_hand: 'the portal cannot order from this store' }[why] || 'the cart shows the store total to buy at';
   await raiseAdminAlert('alert', {
     area: 'Inventory', action: cutAtWord(`${who} asked to buy ${lines.length === 1 ? lines[0].name : `${lines.length} products`}`, MAX_HEADLINE_CHARS - 'Inventory — '.length),
-    why: cutAtWord(`${amount} from ${lines[0].store?.name || 'no store'}, ${reason}.`, MAX_WHY_CHARS), severity: 'needs-you', who: 'person',
+    why: cutAtWord(`${amount} from ${lines[0].store?.name || 'no store'}, ${reasonFor(why)}.`, MAX_WHY_CHARS), severity: 'needs-you', who: 'person',
     subject: { type: 'check', id: key }, link: '/admin/schedule?cart=1', doneWhen: 'restock_request_closed',
   }, { bell: true, dedupeKey: key, trx, metadata: { dedupeKey: key, restockRequestIds: lines.map((line) => line.requestId) } });
 }
 
-/** The technician's Ask: the office is told, and where the portal can order, the store is asked for its total. Returns { state, why }. */
-async function orderCart({ requestIds, techId, techName, branchId = null, now = new Date() }) {
+// May this technician's tap buy by itself now? Not while the Mac is in trouble: the office hears about it instead.
+async function buysOnOwn(techId, now) {
+  const allowed = await buyingAllowedBy(db, techId);
+  return allowed && !(await macTrouble(now)) ? allowed : null;
+}
+// `buy` is what the screen showed when the button said Order: the store and each line's amount. Nobody looks at it again.
+const asSeen = (lines, { storeId, quantities }) => lines.every((line) => line.store?.id === storeId && line.quantity === quantities?.[line.requestId]);
+
+/**
+ * The technician's tap. Order, for one who buys on their own with nothing to ask: the store is asked and tech-auto-buy.js does
+ * the rest. Else Ask: the office is told, and where the portal can order, the store is asked too. Without `buy` it is always
+ * an Ask, so a page that said Ask never buys. Returns { state, why }.
+ */
+async function orderCart({ requestIds, techId, techName, branchId = null, buy = null, now = new Date() }) {
   const scope = (query) => notAsked(inCart(query)).where('prr.created_by', techId);
   const lines = await priceShown({ ids: [...new Set(requestIds)], scope, now });
+  if (buy && !asSeen(lines, buy)) throw refuse('The cart changed. Check it and try again.', 'cart_changed');
   const storeOrders = await portalOrders(lines);
   const branch = storeOrders || branchId ? await pickedBranch(lines, branchId) : null;
+  const buys = buy && await buysOnOwn(techId, now);
   return db.transaction(async (trx) => {
     const shown = await lockShown(trx, { lines, scope });
     await lockProducts(trx, lines);
-    const spent = (await spentThisWeek(trx, { techId, now })).get(String(techId)) || 0;
-    const why = whyAsk({ lines: shown.lines, spent, storeOrders, coming: await comingFrom(trx, shown.lines) });
+    const why = whyAsk({ lines: shown.lines, overWeek: await overWeek(trx, lines, now), storeOrders, coming: await comingFrom(trx, shown.lines) });
+    const onOwn = why ? null : buys;
     await save(trx, shown, () => ({ state: 'asked', at: now.toISOString(), why }), SOURCE_TECH_CART, branch);
-    if (storeOrders && lines.every(isBuyable)) await askStore(trx, shown, branch);
-    await tellOffice(trx, { lines: shown.lines, techName, why });
+    if (storeOrders && lines.every(isBuyable)) await askStore(trx, shown, branch, onOwn);
+    if (!onOwn) await tellOffice(trx, { lines: shown.lines, techName, why });
     return { state: 'asked', why };
   });
 }
@@ -215,16 +235,22 @@ async function orderOfficeCart({ requestIds, shownCents, branchId = null, now = 
   });
 }
 
+/** Of the Inventory list's requests, the ones Order in the office's cart would send to the store: it says Order on them. Never what an invoice already brought. */
+async function portalOrderIds(listed, { now = new Date() } = {}) {
+  const ids = listed.filter((request) => request.status === 'open' && !request.cameIn?.enough).map((request) => request.id);
+  if (!ids.length) return [];
+  // A technician is buying it alone, approved by the setting or about to be: nobody should buy it by hand meanwhile.
+  const underWay = await requests(db).whereIn('prr.id', ids).whereRaw("(prr.metadata->'cart'->'auto' IS NOT NULL OR prr.metadata->'cart'->'bySetting' IS NOT NULL)").pluck('prr.id');
+  if (!officeCartOrdersLive()) return underWay;
+  const lines = (await readCartLines(officeOpen(requests(db)).whereIn('prr.id', ids), { now })).filter(isBuyable);
+  const storeIds = [...new Set(lines.map((line) => line.store.id))];
+  const able = await Promise.all(storeIds.map((id) => canAutoOrder({ vendorId: id, adapters: cartAdapters() })));
+  return [...underWay, ...lines.filter((line) => able[storeIds.indexOf(line.store.id)]).map((line) => line.requestId)];
+}
+
 // The lines one quote covers, still in the office's cart or still asked for by a technician.
 const quotedLines = (quoteId) => (query) => query.whereRaw("prr.metadata->'quote'->>'id' = ?", [quoteId])
   .where((q) => q.where((own) => officeOpen(own)).orWhere((theirs) => asked(inCart(theirs))));
-// `limits` and `spentCents`: the caps the dispatcher itself checks again before the click.
-const overLimit = ({ perOrder, monthly }, spentCents) => (cents) => {
-  if (perOrder == null || monthly == null) return 'caps_unconfigured';
-  if (cents > perOrder) return 'over_per_order_cap';
-  return spentCents + cents > monthly ? 'over_monthly_cap' : null;
-};
-
 // Another product of this store came into the office's cart since the price: the screen shows no Buy, and an old tab gets none.
 async function joinedSince(lines, now) {
   const ids = new Set(lines.map((line) => line.requestId));
@@ -232,9 +258,22 @@ async function joinedSince(lines, now) {
   return cart.some((line) => ids.has(line.requestId)) && cart.length !== lines.length;
 }
 
-/** Buy, the second tap and the office's only: approves the store's own total, exactly as it was on the button. */
-async function buyQuote({ quoteId, totalCents, adminId, now = new Date() }) {
-  const scope = quotedLines(quoteId);
+// Who gives the approval: the office person who tapped, or, for a technician who buys on their own, who turned that on.
+async function approver(trx, rows, { adminId, bySetting }) {
+  if (!bySetting) return { by: adminId };
+  const { at, auto: { by, since } } = restockMeta(rows[0].metadata).cart;
+  const why = await aloneStop(trx, rows, since);
+  if (why) throw refuse(`${whyWords(why)}.`, why);
+  return { at, by, bySetting: { since } }; // `at`: the two hours run from the technician's tap
+}
+
+/**
+ * Buy, the second tap: approves the store's own total and `payCard`, the way to pay, exactly as they were shown. The office's,
+ * or with `bySetting` (tech-auto-buy.js) the tap of a technician who buys on their own, on the same checks.
+ */
+async function buyQuote({ quoteId, totalCents, payCard = null, adminId, bySetting = false, now = new Date() }) {
+  const quoted = quotedLines(quoteId);
+  const scope = bySetting ? (query) => onTheirOwn(quoted(query)) : quoted;
   const lines = await priceShown({ ids: await scope(requests(db)).pluck('prr.id'), scope, now });
   if (!lines.every(isBuyable) || !(await portalOrders(lines))) throw refuse('The portal cannot order this now. Buy it at the store.', 'store_by_hand');
   if (await joinedSince(lines, now)) throw refuse('The cart changed. Tap Order again.', 'quote_changed');
@@ -243,16 +282,19 @@ async function buyQuote({ quoteId, totalCents, adminId, now = new Date() }) {
     const rows = [...shown.rowOf.values()];
     const quote = liveQuote(rows, now);
     if (quote?.state !== 'ready' || quote.totalCents !== totalCents || String(quote.vendorId) !== lines[0].store.id) throw refuse('The price is too old or changed. Tap Order again.', 'quote_changed');
+    // A page from before cards were shown sends none: it said Pay at Branch.
+    if ((quote.payCard || null) !== (payCard || null)) throw refuse('The way to pay changed. Reload and check the cart.', 'quote_changed');
     const theirs = rows.some((row) => row.source === SOURCE_TECH_CART);
     if (!(theirs ? techCartOrdersLive() : officeCartOrdersLive())) throw refuse('Ordering is switched off.', 'switched_off');
-    const over = overLimit(caps(), await monthlySpentCents(trx, { now }))(totalCents);
-    if (over) throw refuse(`${whyWords(over)}. Buy it at the store.`, over);
+    const given = await approver(trx, rows, { adminId, bySetting });
+    const over = await limitRefusal(trx, { cents: totalCents, now });
+    if (over) throw refuse(`${whyWords(over.reason)}. Buy it at the store.`, over.reason);
     await lockProducts(trx, lines);
     if ((await comingFrom(trx, shown.lines, { decidedOnly: true })).size) throw refuse('One of these is already on order.', 'on_order');
     const shares = new Map(shareOut(totalCents, lines.map((line) => line.costCents)).map((cents, i) => [lines[i].requestId, cents]));
-    // A line approved for a technician stays in their week.
+    // A line approved for a technician stays theirs.
     const ofTech = (line) => theirs || restockMeta(shown.rowOf.get(line.requestId).metadata).cart?.state === 'approved';
-    await save(trx, shown, (line) => ({ ...approvedCart(adminId, shares.get(line.requestId)), item: restockMeta(shown.rowOf.get(line.requestId).metadata).quote.item, ...(ofTech(line) ? {} : { office: true }) }), SOURCE_CART_ORDER, quote.branchStoreId);
+    await save(trx, shown, (line) => ({ ...approvedCart(given.by, shares.get(line.requestId)), ...given, item: restockMeta(shown.rowOf.get(line.requestId).metadata).quote.item, payCard: quote.payCard || null, ...(ofTech(line) ? {} : { office: true }) }), SOURCE_CART_ORDER, quote.branchStoreId);
     const ids = lines.map((line) => line.requestId);
     await closeDecidedAlerts(trx, ids, 'Approved');
     await tellMac(trx);
@@ -284,10 +326,15 @@ function sentStore(line, row) {
 // The store's answer for each store's lines in the office's cart, by store: `rows` are those Order would send.
 async function readQuotes({ groups, now }) {
   if (!groups.length) return [];
-  const [rows, spentCents] = await Promise.all([db('product_restock_requests').whereIn('id', groups.flatMap(({ lines }) => lines.map((line) => line.requestId))).select('id', 'requested_quantity', 'metadata'), monthlySpentCents(db, { now })]);
+  const rows = await db('product_restock_requests').whereIn('id', groups.flatMap(({ lines }) => lines.map((line) => line.requestId))).select('id', 'requested_quantity', 'metadata');
   const byId = new Map(rows.map((row) => [row.id, row]));
-  const blocked = overLimit(caps(), spentCents);
-  return groups.map(({ key, lines }) => [key, quoteView(lines.map((line) => byId.get(line.requestId)).filter(Boolean), { names: new Map(lines.map((line) => [line.requestId, line.name])), blocked, now })]).filter(([, quote]) => quote);
+  const views = await Promise.all(groups.map(async ({ key, lines }) => {
+    const own = lines.map((line) => byId.get(line.requestId)).filter(Boolean);
+    const quote = liveQuote(own, now);
+    const over = quote?.state === 'ready' ? (await limitRefusal(db, { cents: quote.totalCents, now }))?.reason : null; // the dispatcher checks again before the click
+    return [key, quoteView(own, { names: new Map(lines.map((line) => [line.requestId, line.name])), over, now })];
+  }));
+  return views.filter(([, quote]) => quote);
 }
 const groupedBy = (lines, keyOf) => [...new Set(lines.map(keyOf))].map((key) => ({ key, lines: lines.filter((line) => keyOf(line) === key) }));
 
@@ -361,57 +408,58 @@ async function decideCart({ requestIds, approve, adminId, now = new Date() }) {
   });
 }
 
-const withState = (lines, rows) => {
+// On its way without the office. Past two hours nobody will buy it any more, and the office has it back.
+const isAuto = ({ auto, at }, now) => Boolean(auto) && now.getTime() - new Date(at).getTime() <= CART_APPROVAL_MS;
+const withState = (lines, rows, now) => {
   const byId = new Map(rows.map((row) => [row.id, row]));
   return lines.map((line) => {
     const row = byId.get(line.requestId);
     const state = (mayHaveIt(row) && 'check') || (row.status === 'ordered' && 'ordered') || restockMeta(row.metadata).cart?.state || null;
-    return { ...line, state, branch: branchOf(row), techId: String(row.created_by || ''), techName: row.created_by_name, askKey: restockMeta(row.metadata).quote?.id || null, askedAt: restockMeta(row.metadata).cart?.at || null };
+    return { ...line, state, auto: isAuto(restockMeta(row.metadata).cart || {}, now), branch: branchOf(row), techId: String(row.created_by || ''), techName: row.created_by_name, askKey: restockMeta(row.metadata).quote?.id || null, askedAt: restockMeta(row.metadata).cart?.at || null };
   });
 };
 
 // What a technician sees of a line: never a price, a total or what is left, because costs stay with the office.
-const forTech = ({ requestId, productId, name, order, store, amountText, state, branch }) => ({ requestId, productId, name, order, store: store && { id: store.id, name: store.name, website: store.website }, amountText, state, branch });
+const forTech = ({ requestId, productId, name, order, store, amountText, state, auto, branch }) => ({ requestId, productId, name, order, store: store && { id: store.id, name: store.name, website: store.website }, amountText, state: auto ? 'approved' : state, branch });
 
-/** The technician's own cart. On a line not sent yet, `why` is the reason its store's button says Ask (null: Order). */
+/** The technician's own cart. `buys`: their button says Order, but on a line not sent yet with a `why` it says Ask. */
 async function readTechCart({ techId, now = new Date() }) {
   const mine = () => notOffice(requests(db)).where('prr.created_by', techId).whereIn('prr.status', LIVE_RESTOCK_STATUSES)
     // Approved and bought by the office (tech_order_ask with a cart decision) stays in view until it arrives.
     .whereRaw("(prr.source IN (?, ?) OR prr.metadata->'cart'->>'state' = 'approved')", [SOURCE_TECH_CART, SOURCE_CART_ORDER]);
   const viewer = { isAdmin: false, actorId: techId };
-  const [lines, rows, spent] = await Promise.all([readCartLines(mine(), { now, viewer }), mine().leftJoin('vendor_orders as vo', 'vo.restock_request_id', 'prr.id').select('prr.*', 'vo.status as vo_status', 'vo.error as vo_error', 'vo.placed_at'), spentThisWeek(db, { techId, now })]);
+  const [lines, rows, buys] = await Promise.all([readCartLines(mine(), { now, viewer }), mine().leftJoin('vendor_orders as vo', 'vo.restock_request_id', 'prr.id').select('prr.*', 'vo.status as vo_status', 'vo.error as vo_error', 'vo.placed_at'), buysOnOwn(techId, now)]);
   const known = new Set(rows.map((row) => row.id));
-  const mineNow = withState(lines.filter((line) => known.has(line.requestId)), rows);
+  const mineNow = withState(lines.filter((line) => known.has(line.requestId)), rows, now);
   const storeIds = [...new Set(lines.map((line) => line.store?.id).filter(Boolean))];
   const orders = new Map(await Promise.all(storeIds.map(async (id) => [id, await canAutoOrder({ vendorId: id, adapters: cartAdapters() })])));
   const coming = await comingFrom(db, mineNow);
+  const whyOf = new Map(await Promise.all(groupedBy(mineNow.filter((line) => !line.state), (line) => line.store?.id).map(async ({ key, lines: group }) => [key, whyAsk({ lines: group, overWeek: await overWeek(db, group, now), storeOrders: orders.get(key) === true, coming })])));
   const tech = await db('technicians').where({ id: techId }).first('supply_store');
   return {
     readAt: now.toISOString(),
+    buys: Boolean(buys),
     pickup: await readPickup(storeIds.filter((id) => orders.get(id)), { supplyStore: tech?.supply_store }),
-    lines: mineNow.map((line) => {
-      const group = mineNow.filter((other) => !other.state && other.store?.id === line.store?.id);
-      return { ...forTech(line), why: line.state ? null : whyAsk({ lines: group, spent: spent.get(String(techId)) || 0, storeOrders: orders.get(line.store?.id) === true, coming }) };
-    }),
+    lines: mineNow.map((line) => ({ ...forTech(line), why: line.state ? null : whyOf.get(line.store?.id) })),
   };
 }
 
 /** What waits for the office, and what each technician spent this week. `coming`: the product is already being bought for someone. */
 async function readOfficeApprovals({ now = new Date() } = {}) {
   const waiting = () => asked(inCart(requests(db)));
-  const [lines, rows, spent] = await Promise.all([readCartLines(waiting(), { now }), waiting().select('prr.*'), spentThisWeek(db, { now })]);
+  const [lines, rows, spent] = await Promise.all([readCartLines(waiting(), { now }), waiting().select('prr.*'), spentThisWeek(db, now)]);
   const coming = await comingFrom(db, lines, { decidedOnly: true });
   const names = spent.size ? await db('technicians').whereIn('id', [...spent.keys()]).select('id', 'name') : [];
   const known = new Set(rows.map((row) => row.id));
   const storeIds = [...new Set(lines.map((line) => line.store?.id).filter(Boolean))];
   const able = new Map(await Promise.all(storeIds.map(async (id) => [id, await canAutoOrder({ vendorId: id, adapters: cartAdapters() })])));
-  const all = withState(lines.filter((line) => known.has(line.requestId)), rows).map((line) => ({ ...line, coming: coming.has(line.productId) }));
+  const all = withState(lines.filter((line) => known.has(line.requestId)), rows, now).map((line) => ({ ...line, coming: coming.has(line.productId) }));
   // Where the portal cannot order (any more), or one product of the ask is already being bought, Buy would be refused: the
   // whole ask gets Approve instead, and the office buys by hand.
   const refused = new Set(all.filter((line) => line.coming || !able.get(line.store?.id)).map((line) => line.askKey));
   const waits = all.map((line) => ({ ...line, askKey: refused.has(line.askKey) ? null : line.askKey }));
   return {
-    limitCents: WEEK_LIMIT_CENTS, asked: waits,
+    asked: waits,
     // By `askKey`: each Ask is its own store order.
     quotes: Object.fromEntries(await readQuotes({ groups: groupedBy(waits.filter((line) => line.askKey), (line) => line.askKey), now })),
     spent: names.map((tech) => ({ techId: String(tech.id), name: tech.name, cents: spent.get(String(tech.id)) })).sort((a, b) => b.cents - a.cents),
@@ -435,4 +483,4 @@ async function changeTechLine({ requestId, techId, count, sizeKey, expectedQuant
 
 const anyCartOrdersLive = () => officeCartOrdersLive() || techCartOrdersLive();
 
-module.exports = { anyCartOrdersLive, SOURCE_TECH_CART, WEEK_LIMIT_CENTS, techCartOrdersLive, officeCartOrdersLive, orderCart, orderOfficeCart, buyQuote, readOfficeOrders, waitingCartOrders, ORDER_CHANNEL, LISTENER_JOB, decideCart, readTechCart, readOfficeApprovals, changeTechLine, whyAsk };
+module.exports = { anyCartOrdersLive, SOURCE_TECH_CART, techCartOrdersLive, officeCartOrdersLive, orderCart, orderOfficeCart, buyQuote, portalOrderIds, readOfficeOrders, waitingCartOrders, ORDER_CHANNEL, LISTENER_JOB, decideCart, readTechCart, readOfficeApprovals, changeTechLine, tellOffice, macTrouble };

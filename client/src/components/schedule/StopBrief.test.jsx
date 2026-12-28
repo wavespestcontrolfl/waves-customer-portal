@@ -7,7 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 const adminFetch = vi.hoisted(() => vi.fn());
 vi.mock('../../utils/admin-fetch', () => ({ adminFetch }));
-import StopBriefSheet, { StopBrief } from './StopBrief';
+import { StopBrief, membersOf } from './StopBrief';
 
 const VISIT = { id: 'v1', customerId: 'c1', propertyId: 'home-1', address: '12 Palm Ave, Parrish, FL' };
 const brief = (item) => ({ facts: { customer_asked: { items: [{ kind: 'portal_message', at: '2026-12-20T15:00:00Z', ...item }] } } });
@@ -24,7 +24,7 @@ it('shows the warnings before the server answers, says the rest is loading, then
       { type: 'chemical', text: 'Asthma in the home' }, { type: 'service_pref', text: 'Exterior only' }, { type: 'special', text: 'Do not spray: herb bed' },
     ],
   }));
-  const rest = ['Side gate sticks', 'Dog in backyard', 'Skip the back yard', /Treated lanai/, /#4812/, /\$45/];
+  const rest = ['Side gate sticks', 'Dog in backyard', 'Skip the back yard', /Treated lanai/, /\$45/];
   const warnings = ['Asthma in the home', 'Exterior only', 'herb bed'];
   warnings.forEach((text) => expect(screen.getByText(text)).toBeVisible());
   expect(screen.getByRole('status')).toHaveTextContent('Loading the rest…');
@@ -193,14 +193,16 @@ it('shows what to be careful of in red, hazards first, and leaves out a warning 
   ]);
 });
 
-it("shows the customer's photos once, marks them seen once they show, and has one button", async () => {
+it("shows the customer's photos once, marks them seen once opened, and has Details", async () => {
   const flagged = [{ id: 'p1', photoIds: ['a', 'b'], note: 'Nest by the garage' }];
   adminFetch.mockImplementation(async (path) => (path.endsWith('/visit-prep-photos')
     ? { photos: [{ id: 'a', url: 'https://example.test/a.jpg' }] } : { facts: { customerFlagged: flagged } }));
   const onOpenDetails = vi.fn();
   render(<MemoryRouter><StopBrief services={[VISIT, { ...VISIT, id: 'v2' }]} onOpenDetails={onOpenDetails} /></MemoryRouter>);
   await act(async () => {});
-  expect(adminFetch.mock.calls[0][0]).toMatch(/\?peek=1$/);
+  expect(adminFetch.mock.calls[0][0]).toMatch(/\?peek=1&price=1$/);
+  expect(adminFetch).not.toHaveBeenCalledWith('/admin/schedule/v1/visit-brief');
+  fireEvent.click(screen.getByRole('button', { name: /Customer photos/ }));
   await act(async () => {});
   expect(adminFetch).toHaveBeenCalledWith('/admin/schedule/v1/visit-brief');
   expect(adminFetch).not.toHaveBeenCalledWith('/admin/schedule/v2/visit-brief');
@@ -218,6 +220,7 @@ it('says when the photos did not load, keeps the note, and loads them on a retry
   let answer = async () => { throw new Error('offline'); };
   adminFetch.mockImplementation(async (path) => (path.endsWith('/visit-prep-photos') ? answer() : { facts: { customerFlagged: [{ id: 'p1', photoIds: ['a'], note: 'Nest by the garage' }] } }));
   render(show(VISIT));
+  fireEvent.click(await screen.findByRole('button', { name: /Customer photos/ }));
   expect(await screen.findByText('Photos did not load.')).toBeInTheDocument();
   expect(screen.getByText('Nest by the garage')).toBeInTheDocument();
   answer = async () => ({ photos: [{ id: 'a', url: 'https://example.test/a.jpg' }] });
@@ -235,7 +238,7 @@ it('keeps each note with its own spot and photos when the customer sent more tha
   adminFetch.mockImplementation(async (path) => (path.endsWith('/visit-prep-photos')
     ? { photos: ['a', 'b', 'c'].map((id) => ({ id, url: `https://example.test/${id}.jpg` })) } : { facts: { customerFlagged: flagged } }));
   render(show(VISIT));
-  await act(async () => {});
+  fireEvent.click(await screen.findByRole('button', { name: /Customer photos/ }));
   await act(async () => {});
   const sent = [...document.querySelectorAll('.stop-brief-sent')].map((el) => [el.textContent, ...[...el.querySelectorAll('img')].map((img) => img.getAttribute('src'))]);
   expect(sent).toEqual([
@@ -280,27 +283,59 @@ it('shows no Do on site block on an ordinary visit', async () => {
   expect(screen.queryByText('Do on site')).toBeNull();
 });
 
-it('adds a note about the home from the brief, and a half-typed one stops a pull down from closing it', async () => {
+it('shows the sensitivity and pets the job card just read over what the schedule loaded this morning', () => {
+  adminFetch.mockResolvedValue({ facts: {} });
+  const visit = { ...VISIT, propertyAlerts: [{ type: 'chemical', text: 'Old allergy' }, { type: 'pet', text: 'Old dog' }, { type: 'service_pref', text: 'Skip eave/cobweb sweep' }] };
+  const card = { serviceId: VISIT.id, notes: { chemicalSensitivity: 'Asthma in the home', pets: null, petsSecured: 'Cat in the garage' } };
+  const rowsWith = (read) => { render(<MemoryRouter><StopBrief services={[visit]} card={read} onOpenDetails={vi.fn()} /></MemoryRouter>);
+    const rows = [...document.querySelectorAll('.stop-brief-row')].map((el) => el.textContent); cleanup(); return rows; };
+  expect(rowsWith(card)).toEqual(['SensitivityAsthma in the home', 'ServiceSkip eave/cobweb sweep', 'PetsCat in the garage', 'PetsOld dog']);
+  expect(rowsWith({ ...card, serviceId: 'another' })).toEqual(['SensitivityOld allergy', 'ServiceSkip eave/cobweb sweep', 'PetsOld dog']);
+});
+
+it('adds a note about the home', async () => {
   adminFetch.mockImplementation(async (path, options) => (options?.method === 'PUT'
     ? { note: { id: 'n1', revision: 1, body: 'Key under the pot' } } : { facts: {}, homeNote: { customerId: 'c1', note: null } }));
-  const onClose = vi.fn();
-  render(<MemoryRouter><StopBriefSheet visit={VISIT} dayServices={[VISIT]} onOpenDetails={vi.fn()} onClose={onClose} /></MemoryRouter>);
-  const pull = () => {
-    const panel = screen.getByRole('dialog').lastChild;
-    fireEvent.touchStart(panel, { touches: [{ clientX: 10, clientY: 10 }] });
-    fireEvent.touchMove(panel, { touches: [{ clientX: 10, clientY: 400 }] });
-    fireEvent.touchEnd(panel, { changedTouches: [{ clientX: 10, clientY: 400 }] });
-  };
+  render(show(VISIT));
   const bar = await screen.findByRole('textbox', { name: 'About this home' });
   fireEvent.change(bar, { target: { value: 'Key under the pot' } });
-  pull();
-  expect(onClose).not.toHaveBeenCalled();
   await act(async () => { fireEvent.keyDown(bar, { key: 'Enter' }); });
   const [path, options] = adminFetch.mock.calls.find(([, opts]) => opts?.method === 'PUT');
   expect(path).toBe('/admin/schedule/v1/home-note');
   expect(JSON.parse(options.body)).toMatchObject({ body: 'Key under the pot', expectedCustomerId: 'c1' });
-  pull();
-  expect(onClose).toHaveBeenCalled();
+});
+
+it('puts the way in and what to know ahead of the products, and the rest after them', async () => {
+  adminFetch.mockResolvedValue(brief({ text: 'Skip the back yard' }));
+  render(<MemoryRouter><StopBrief services={[{ ...VISIT, propertyAlerts: [{ type: 'chemical', text: 'Asthma in the home' }] }]} access={<p>Gate 4812</p>} onOpenDetails={vi.fn()}><p>Products here</p></StopBrief></MemoryRouter>);
+  await act(async () => {});
+  const words = document.body.textContent;
+  const at = ['Gate 4812', 'Asthma in the home', 'Products here', 'Skip the back yard', 'Details'].map((text) => words.indexOf(text));
+  expect(at).not.toContain(-1);
+  expect(at).toEqual([...at].sort((a, b) => a - b));
+});
+
+it.each([['Lawn Care', 'Sprinklers, pets, second contact'], ['Tree & Shrub Care', 'Sprinklers, pets, second contact'], ['Cockroach Treatment', 'Pets, second contact']])('a %s visit offers "%s"', async (serviceType, label) => {
+  adminFetch.mockImplementation(async (path) => (path.includes('visit-customer-info')
+    ? { info: { customerId: 'c1', editable: true, sprinklers: { wateringDays: [] }, pets: { pets: [] } } } : { facts: {} }));
+  render(show({ ...VISIT, serviceType }));
+  fireEvent.click(await screen.findByRole('button', { name: label }));
+  expect(await screen.findByRole('region', { name: 'Pets' })).toBeInTheDocument();
+  expect(Boolean(screen.queryByRole('region', { name: 'Sprinklers' }))).toBe(label.startsWith('Sprinklers'));
+});
+
+vi.mock('../protocols/VisitSop', () => ({ VisitSopSheet: ({ visit }) => <div role="dialog" aria-label={`SOP ${visit.id}`} /> }));
+it('opens the SOP of each service, where it is opened, downloaded and shared', async () => {
+  adminFetch.mockResolvedValue({ facts: {} });
+  render(<MemoryRouter><StopBrief onOpenDetails={vi.fn()} services={[{ ...VISIT, serviceType: 'Pest Control' }, { ...VISIT, id: 'v2', serviceType: 'Lawn Care' }]} /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: /^SOP: Lawn Care/ }));
+  expect(await screen.findByRole('dialog', { name: 'SOP v2' })).toBeInTheDocument();
+});
+
+it('shows the whole stop, the tapped visit first, without a finished one', () => {
+  const at = (id, status) => ({ ...VISIT, id, status, visit: { id: 'stop-1' } });
+  const day = [at('a', 'confirmed'), at('b', 'confirmed'), at('c', 'completed')];
+  expect(membersOf(day[1], day).map(({ id }) => id)).toEqual(['b', 'a']);
 });
 
 it("lists the AI's notes for a WDO inspection, and leaves out a question with no answer", async () => {
@@ -319,4 +354,27 @@ it('names the plan to offer when the home has none', async () => {
   render(show(VISIT));
   expect(await screen.findByText('No Lawn Care plan on file')).toBeVisible();
   expect(screen.getByText('Offer')).toBeVisible();
+});
+
+it('shows the price of every visit on the stop, what makes it up, what to collect, and a shared price list once', async () => {
+  const groups = [{ title: 'Trapping', rows: [{ label: 'Each extra check', price: '$95' }] }];
+  const prices = {
+    v1: { name: 'Rodent Sanitation', amount: '$790', rows: [{ label: 'Up to 750 sq ft', price: '$695' }], groups },
+    v2: { name: 'Rodent Trapping', amount: null, rows: [], groups },
+  };
+  adminFetch.mockImplementation(async (url) => ({ price: prices[url.split('/')[3]] }));
+  const { container } = render(<MemoryRouter><StopBrief onOpenDetails={vi.fn()} services={[{ ...VISIT, billingLane: { openBalance: 45 } }, { ...VISIT, id: 'v2' }]} /></MemoryRouter>);
+  await act(async () => {});
+  const price = screen.getByRole('region', { name: 'Price' });
+  expect([...price.querySelectorAll('.stop-price-row')].map((row) => row.textContent)).toEqual([
+    'Rodent Sanitation$790', 'Up to 750 sq ft$695', expect.stringMatching(/^Collect.*\$45/), 'Each extra check$95',
+  ]);
+  expect(container.textContent.match(/Collect/g)).toHaveLength(1);
+});
+
+it('has no Price section when the server sends no price and nothing is owed', async () => {
+  adminFetch.mockResolvedValue(brief({ text: 'Skip the back yard' }));
+  render(show(VISIT));
+  await act(async () => {});
+  expect(screen.queryByRole('region', { name: 'Price' })).toBeNull();
 });

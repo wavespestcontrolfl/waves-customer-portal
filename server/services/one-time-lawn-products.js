@@ -3,7 +3,8 @@
  * could use; this visit sold one treatment, so the card keeps that treatment's lines. What a product is for is read from the
  * staged program rows (their role), never from a name or a rate typed here. With no staged rows the plan's lines stay as they are.
  *
- *   weed        the month's weed mix (lawn-weed-mix.js) as the visit's own products, the other weed sprays as "if needed"
+ *   weed        the month's weed mix (lawn-weed-mix.js) as the visit's own products: Celsius and the surfactant, with Certainty an add-on
+ *               the technician may take (owner 2026-12-26); the other weed sprays as "if needed"
  *   fertilizer  the month's feeding, as the plan sized it
  *   pest        the month's insecticides, each "if needed": what is found on site picks one
  *   fungicide   the month's fungicides, the same way
@@ -30,10 +31,14 @@ const programRows = (structured) => {
 function weedSpray(rows) {
   const spot = rows.filter((row) => row.applicationMode === 'spot' && ROLES.weed.includes(row.role));
   const group = weedMixGroup(spot.map((row) => ({ product: { id: row.productId, name: row.productName }, gates: row.gates })));
-  if (group) return [group.lead, ...group.members].map((item) => idOf(item.product.id));
+  const extra = weedAddOns(rows);
+  if (group) return [group.lead, ...group.members.filter((item) => !extra.has(idOf(item.product.id)))].map((item) => idOf(item.product.id));
   const alone = spot.filter((row) => !row.gates?.trigger);
   return alone.length === 1 ? [idOf(alone[0].productId)] : [];
 }
+
+// What the program mixes in with it that is not the surfactant: offered beside the mix, never part of it.
+const weedAddOns = (rows) => new Set(rows.filter((row) => row.applicationMode === 'spot' && row.role === 'post_emergent_spot' && row.gates?.tankMixWith).map((row) => idOf(row.productId)));
 
 const lineId = (line) => idOf(line.selectionId || line.product.id);
 
@@ -53,11 +58,13 @@ function treatmentLines(oneTimeLawn, resolved) {
   if (!rows.length) return resolved;
   const kept = new Set(rows.filter((row) => ROLES[oneTimeLawn.treatment].includes(row.role)).map((row) => idOf(row.productId)));
   const spray = new Set(oneTimeLawn.treatment === 'weed' ? weedSpray(rows) : []);
+  const addOns = oneTimeLawn.treatment === 'weed' ? weedAddOns(rows) : new Set();
   // The plan holds herbicides until the turf is known: a held mix stays as the plan left it, never offered as the visit's work.
   const held = resolved.lines.some((line) => line.fieldHold && spray.has(lineId(line)));
   const lines = resolved.lines.filter((line) => !line.bermudaStep && kept.has(lineId(line)))
     // The weed mix is what this visit does, not an option to tick.
-    .map((line) => (!held && spray.has(lineId(line)) ? { ...line, role: 'base', selected: true, planOption: false, visitMix: true } : line));
+    .map((line) => (!held && spray.has(lineId(line)) ? { ...line, role: 'base', selected: true, planOption: false, visitMix: true } : line))
+    .map((line) => (!held && !line.visitMix && addOns.has(lineId(line)) ? { ...line, visitAddOn: true } : line));
   return { ...resolved, lines, blocks: ownBlocks(resolved.blocks, lines, oneTimeLawn.treatment), bermudaMixingOrder: [], bermudaRequired: [], ...(lines.length ? {} : { note: 'No product for this treatment this month' }) };
 }
 

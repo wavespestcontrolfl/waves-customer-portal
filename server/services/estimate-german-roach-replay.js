@@ -8,6 +8,9 @@
  *  - an estimate that kept only its inputs replays the retired severity level those inputs name;
  *  - a restaurant / commercial row, an unpriced row or no cleanout at all injects nothing.
  * The key is set on every replay (undefined when empty), so a copy inside the browser-controlled inputs never prices.
+ *
+ * The stand-alone cockroach treatment follows the same rule (owner 2026-12-27: a NEW home quote is $350, 2 visits; it was priced by
+ * home size before): a stored row replays the price it was made at, and an estimate that kept only its inputs replays the size scale.
  */
 const { storedRows } = require('./estimate-flea-size-replay');
 const { rowVisits } = require('./estimate-one-time-copy');
@@ -77,7 +80,37 @@ function germanRoachSoldTerms(estData) {
   return row ? { price: soldPriceOf(row), visits: provenVisitsOf(row) || SPECIALTY.germanRoach.visits, severity: legacyLevelOf(row.severity) } : null;
 }
 
-const germanRoachReplayOverrides = (estData) => ({ germanRoachReplay: germanRoachSoldTerms(estData) || undefined });
+// A stand-alone treatment's row, or one saved with no marker (then only the estimate's own request tells it from the first-visit fee
+// a pest plan adds).
+const isTreatmentRow = (row) => !!row && row.service === 'pest_initial_roach' && String(row.roachType || 'regular').toLowerCase() === 'regular'
+  && row.autoFiredFromRecurringPest !== true;
+
+function asksForTreatment(data) {
+  const o = data.engineRequest?.options || {};
+  if (o.standaloneRoachTreatment) return true;
+  if ([].concat(data.engineRequest?.selectedServices).includes('ROACH')) return !germanRequestOptions(data.engineRequest);
+  return [data.engineInputs, data.engineInput, data.inputs].some((one) => one?.services?.pestInitialRoach);
+}
+
+// { price } a stored estimate sold its stand-alone cockroach treatment at, or null when it sold none. `sized` marks one sold by home
+// size, whose row carries the footprint it read: it keeps that size's review, and its scale prices it when it kept no price.
+function cockroachSoldTerms(estData) {
+  const data = parsed(estData) || {};
+  const row = storedRows(data, isTreatmentRow)
+    .find((one) => !one.quoteRequired && !one.requiresCustomQuote && (one.standalone === true || asksForTreatment(data)));
+  if (!row) return !resultDecides(data) && asksForTreatment(data) ? { sized: true } : null;
+  const price = positive(row.bracketPrice) || (!row.priceOverridden && soldPriceOf(row));
+  return !price || positive(row.footprintUsed) ? { ...(price ? { price } : {}), sized: true } : { price };
+}
+
+// Whether a quote sold a German roach cleanout, a home's or a restaurant's, so its visits still book as sold. An estimate that kept
+// only its inputs counts when they name a retired level; without one it prices as the Cockroach Treatment.
+const soldGermanCleanout = (estData) => storedRows(estData, isCleanoutRow).length > 0 || !!legacyTermsFromInputs(estData);
+
+const germanRoachReplayOverrides = (estData) => ({
+  germanRoachReplay: germanRoachSoldTerms(estData) || undefined,
+  cockroachReplay: cockroachSoldTerms(estData) || undefined,
+});
 
 async function atCommercialProperty(conn, visit, data) {
   const { isCommercialProperty, normalizePropertyType } = require('./pricing-engine/commercial-helpers');
@@ -101,4 +134,4 @@ async function soldAsTwoVisitCleanout(conn, visit) {
   return !(await atCommercialProperty(conn, visit, data));
 }
 
-module.exports = { germanRoachSoldTerms, germanRoachReplayOverrides, soldAsTwoVisitCleanout };
+module.exports = { cockroachSoldTerms, germanRoachSoldTerms, germanRoachReplayOverrides, soldGermanCleanout, soldAsTwoVisitCleanout };

@@ -1,8 +1,6 @@
 // admin-ui-standard: v1
 import { Badge, Tab, TabList, Tabs, UiSurface } from "../../../components/ui";
 import { CHART_PRIMARY, CHART_SUCCESS, EmptyState, fmtInt, fmtMoneyCompact } from "../../../components/dashboard/charts";
-import Verdict from "./Verdict";
-import { leadFunnelVerdict } from "./scorecard-metrics";
 import SampleBadge from "./SampleBadge";
 
 // Lead funnel (/admin/dashboard/lead-funnel): how far each channel's leads get. Source names are plain labels, not
@@ -96,10 +94,9 @@ export default function FunnelBySource({ data, view, onView }) {
       </ul>
       {rest > 0 && (
         <div className="mt-3 text-14 text-ink-secondary">
-          +{rest} smaller group{rest === 1 ? "" : "s"} not shown — every lead still counts in the totals.
+          +{rest} smaller group{rest === 1 ? "" : "s"}
         </div>
       )}
-      <Verdict verdict={leadFunnelVerdict(data)} />
     </UiSurface>
   );
 }

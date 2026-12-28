@@ -50,11 +50,13 @@ export const NO_STATION_GATE = Object.freeze({ generate: '', complete: '' });
 
 // The map on the visit step of a visit with no stations: none, and nothing to say
 // about how the visit ended.
-export const NO_STATION_MAP = Object.freeze({ stationMapOpen: false, inspectionOnly: false, visitOutcome: 'completed', textFields: {}, planCard: () => null, mapCard: () => null });
+export const NO_STATION_MAP = Object.freeze({ stationMapOpen: false, capture: null, inspectionOnly: false, visitOutcome: 'completed', textFields: {}, planCard: () => null, mapCard: () => null });
 // The map as the sheet uses it: whether it is open with edits to save (the sheet
 // waits, as for the tracer), and its card on the visit step under how the visit ended.
 export const stationMapOf = (checks, service) => ({
   stationMapOpen: checks.active && checks.map.open,
+  // A first visit's stations can be filmed onto the map (VisitCapture): once some are on record or planned, only what changed is worth a photo.
+  capture: checks.active && checks.state === 'ready' && !checks.planned && !checks.pinned.length ? { work: `${checks.program}_stations`, onPlaces: checks.map.addFound } : null,
   inspectionOnly: checks.inspectionOnly,
   visitOutcome: checks.outcome.id,
   textFields: checks.outcome.textFields,
@@ -224,9 +226,6 @@ function FlaggedStations({ checks, flagged, locked }) {
           />
         ))}
       </div>
-      {flagged.filter((station) => marks.quotes[station.id]).map((station) => (
-        <p key={station.id} className="tech-visit-muted">{`Station ${station.number}: “${marks.quotes[station.id]}”`}</p>
-      ))}
       <p className="tech-visit-muted">
         {`Tap a chip to change it: ${stationStatusLabel('activity', program)}, Serviced, No access, then back to OK.`}
       </p>
@@ -268,7 +267,7 @@ function ReadActions({ checks, view, locked }) {
         <p className="tech-visit-muted">Tap Try again below to read your note again. Or mark each station that needs it, then confirm.</p>
       )}
       {view.handButton && (
-        <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" disabled={locked} onClick={checks.confirmByHand}>
+        <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" disabled={locked} onClick={checks.confirmByHand}>
           Stations checked by hand
         </Button>
       )}

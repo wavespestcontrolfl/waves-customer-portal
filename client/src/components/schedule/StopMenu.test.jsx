@@ -18,7 +18,6 @@ vi.mock('../tech/TechEstimateSheet', () => ({ default: ({ service, onHandOff }) 
 vi.mock('../../hooks/useLinkLibrary', () => ({ default: () => ({}) }));
 const flags = vi.hoisted(() => new Set());
 vi.mock('../../hooks/useFeatureFlag', async (original) => ({ ...(await original()), useFeatureFlag: (name) => flags.has(name) }));
-vi.mock('../protocols/VisitSop', () => ({ VisitSopSheet: ({ visit }) => <div role="dialog" aria-label={`SOP ${visit.id}`} /> }));
 vi.mock('../tech/VisualNotesPanel', () => ({ default: ({ service, onBusyChange }) => <><p>Notes for {service.id}</p><button type="button" onClick={() => onBusyChange(true)}>Save</button></> }));
 vi.mock('../../pages/tech/TechRecapCapture', () => ({ default: ({ service, staffId, recoveryStore }) => <p>Clips for {service.id} by {staffId}, {recoveryStore.failedDrafts.size} failed</p> }));
 const adminFetch = vi.hoisted(() => vi.fn());
@@ -26,7 +25,7 @@ vi.mock('../../utils/admin-fetch', () => ({ adminFetch }));
 import StopMenu from './StopMenu';
 
 const VISIT = { id: 'v1', customerId: 'c1', customerName: 'Dana Sample', status: 'confirmed', technicianId: 't1', propertyId: 'h1', serviceType: 'Lawn care' };
-const TOOLS = ['Photos', 'Photo check', 'Zone', 'Fertilizer', 'Flag', 'Estimate', 'SOP'];
+const TOOLS = ['Photos', 'Photo check', 'Zone', 'Fertilizer', 'Flag', 'Estimate'];
 const ON_SITE_TOOLS = ['Visual notes', 'Clips', 'Treat today'];
 const menu = (visit, more = {}) => (
   <MemoryRouter><StopMenu staffId="t1" service={visit} onClose={vi.fn()} dayActions={visit && { visit, technicians: [], onRefresh: vi.fn() }} {...more} /></MemoryRouter>
@@ -40,11 +39,11 @@ afterEach(cleanup);
 it.each([
   ['an own stop', VISIT, TOOLS],
   ['an own stop on site', { ...VISIT, status: 'on_site' }, TOOLS],
-  ['a visit with nothing to trace', { ...VISIT, traceEligible: false }, ['Photos', 'Photo check', 'Fertilizer', 'Flag', 'Estimate', 'SOP']],
-  ['a tree visit', { ...VISIT, serviceType: 'Tree & Shrub Care' }, ['Photos', 'Zone', 'Fertilizer', 'Flag', 'Estimate', 'SOP']],
-  ['a pest visit', { ...VISIT, serviceType: 'Pest Control' }, ['Photos', 'Zone', 'Flag', 'Estimate', 'SOP']],
-  ['a finished lawn visit', { ...VISIT, status: 'completed' }, ['Photos', 'Zone', 'Fertilizer', 'Flag', 'Estimate', 'SOP']],
-  ['a skipped visit', { ...VISIT, status: 'skipped' }, ['Photos', 'Zone', 'Flag', 'SOP']],
+  ['a visit with nothing to trace', { ...VISIT, traceEligible: false }, ['Photos', 'Photo check', 'Fertilizer', 'Flag', 'Estimate']],
+  ['a tree visit', { ...VISIT, serviceType: 'Tree & Shrub Care' }, ['Photos', 'Zone', 'Fertilizer', 'Flag', 'Estimate']],
+  ['a pest visit', { ...VISIT, serviceType: 'Pest Control' }, ['Photos', 'Zone', 'Flag', 'Estimate']],
+  ['a finished lawn visit', { ...VISIT, status: 'completed' }, ['Photos', 'Zone', 'Fertilizer', 'Flag', 'Estimate']],
+  ['a skipped visit', { ...VISIT, status: 'skipped' }, ['Photos', 'Zone', 'Flag']],
   ["someone else's stop", { ...VISIT, technicianId: 't2' }, []],
 ])('offers the tools of %s', (_, visit, tools) => {
   render(menu(visit));
@@ -72,7 +71,7 @@ it('keeps an open menu when the saved copy gives way to the day', () => {
   expect(shown()).toEqual(TOOLS);
 });
 
-it.each([['Photos', 'Photos v1'], ['Zone', 'Zone v1 true h1'], ['Flag', 'Flag v1'], ['SOP', 'SOP v1']])('opens %s for the stop, and it stays when the menu closes', async (name, dialog) => {
+it.each([['Photos', 'Photos v1'], ['Zone', 'Zone v1 true h1'], ['Flag', 'Flag v1']])('opens %s for the stop, and it stays when the menu closes', async (name, dialog) => {
   const onClose = vi.fn();
   const { rerender } = render(menu(VISIT, { onClose }));
   tap(name);

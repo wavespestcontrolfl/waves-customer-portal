@@ -7,6 +7,7 @@
  * (intelligence-bar/tech-tools.js). No prices, and no access codes or customer notes: only the fields named below are read.
  */
 const jobCard = require('./job-card');
+const PLAN_PROBLEMS = require('../../shared/lawn-plan-problem-codes.json');
 
 const ON_JOB_TAB = 'Tank amounts for this home are on the stop\'s Job tab.';
 const NO_AMOUNT = 'No amount on the sheet. Check the Job tab and the label.';
@@ -22,7 +23,12 @@ function amountText(amount, unit) {
   return `${Math.floor(value * 10000 + 1e-6) / 10000} ${ml ? 'fl oz' : String(unit || '').replace(/_/g, ' ')}`.trim();
 }
 
-function rowAmount({ perGallon, dose }) {
+// A row with its own amounts for each tank says them tank by tank: its gallon rate times the gallons is not what goes in.
+const tankAmounts = (tankSteps, unit) => Object.entries(tankSteps)
+  .map(([gallons, steps]) => `${amountText(steps[0], unit)} to ${amountText(steps.at(-1), unit)} in ${gallons} gal`).join(', ');
+
+function rowAmount({ perGallon, dose, tankSteps }) {
+  if (tankSteps) return tankAmounts(tankSteps, perGallon.unit);
   const low = perGallon && amountText(perGallon.amount, perGallon.unit);
   if (!low) return dose || null;
   const high = perGallon.amountMax > perGallon.amount ? amountText(perGallon.amountMax, perGallon.unit) : null;
@@ -76,35 +82,41 @@ const skipReason = (card, product, dose) => dose?.skip || palmSkip(card.treeShru
 
 // What may go down and how often, beside the amount: the same words the Job tab shows.
 // With several rows, each line names the place it is for.
-const rowLimits = (rows) => rows.flatMap((row) => [row.condition, row.sprayVolume, row.note, row.limit].filter(Boolean).map((text) => (rows.length > 1 && row.where ? `${row.where}: ${text}` : text)));
+// A product that is one of several for the job (`oneOf`) says so, and what goes in the tank with another names it (`mixedWith`).
+// `shown` false (tech-alerts.js): a yearly count on the high rate is a product warning, and when High may be used is not.
+const choiceNotes = ({ oneOf, mixedWith, highNote }, shown) => [mixedWith ? `Goes only with ${mixedWith}` : oneOf && 'Use only one of the products for this job, never mixed', highNote && (shown || !/\byear/i.test(highNote)) && `High: ${highNote}`];
+const rowLimits = (rows, shown) => rows.flatMap((row) => [...choiceNotes(row, shown), row.condition, row.sprayVolume, row.note, row.limit].filter(Boolean).map((text) => (rows.length > 1 && row.where ? `${row.where}: ${text}` : text)));
 // An add-on's own card: what was sold, its area, its limit, how often this home has had it, and its safety line, as on the Job tab.
 const addOnFacts = (governed) => ['sold', 'grass', 'area', 'limit', 'use', 'safety'].map((field) => governed?.[field]);
-const limitsOf = ({ governed, yearUse }, rows) => [...new Set([...addOnFacts(governed), ...rowLimits(rows), yearUse?.text, ...(yearUse?.details || [])].filter(Boolean))];
+const limitsOf = ({ governed, yearUse }, rows, shown) => [...new Set([...addOnFacts(governed), ...rowLimits(rows, shown), yearUse?.text, ...(yearUse?.details || [])].filter(Boolean))];
 
-const warningsOf = (product, rows) => [...new Set([
-  product.yearUse?.alert,
-  product.amountNote,
-  product.governed?.rateNote,
+// A limit whose history did not load is not a product warning (the client's lib/quiet-notes.js).
+// Nor are the weather and a number that is not on file.
+const isUnread = (text) => /could not be|unavailable|(?:limit|rate) on file|not yet verified|spray check|is not on this visit/i.test(text || '');
+const unreadOf = (text) => (text || '').split(/(?<=\.)\s+| · /).filter(isUnread);
+// `shown` false (tech-alerts.js): how the label says to use it and the weather, and no product warning.
+const warningsOf = (product, rows, shown) => [...new Set([
+  ...(shown ? [product.yearUse?.alert, product.amountNote, product.governed?.rateNote] : [product.yearUse?.alert, product.amountNote, product.governed?.rateNote].flatMap(unreadOf)),
   ...['required', 'conditions', 'notes'].flatMap((kind) => product.lawnDose?.[kind] || []),
   ['hold', 'caution'].includes(product.verdict) && product.verdictReason,
   product.verdictAction,
-  ...rows.flatMap((row) => [row.labelRateMissing && 'Label rate not on file', row.labelWarning, ...(row.calibrationWarnings || [])]),
+  ...rows.flatMap((row) => [row.labelRateMissing && 'Label rate not on file', shown && row.labelWarning, ...(row.calibrationWarnings || [])]),
 ].filter(Boolean))];
 
-function productLine(card, product) {
+function productLine(card, product, shown) {
   const rows = rowsFor(card.protocol, product);
   const dose = product.addOnKey ? null : card.treeShrubPlan?.doses?.find((item) => item.productId === String(product.id));
   // A product the sheet leaves out today shows the reason in place of an amount.
   const skip = skipReason(card, product, dose);
-  const amounts = skip ? [`Skip today. ${skip[0].toUpperCase()}${skip.slice(1)}`] : amountsOf(product, rows, dose);
+  const amounts = skip ? [shown || isUnread(skip) ? `Skip today. ${skip[0].toUpperCase()}${skip.slice(1)}` : 'Not in today\'s mix'] : amountsOf(product, rows, dose);
   return {
     product: product.name,
     // A tree and shrub dose that is due goes down today, though its line is written "if needed".
     only_if_needed: Boolean(dose ? dose.ifNeeded : product.conditional),
     amounts: amounts.length ? amounts : [NO_AMOUNT],
-    limits: limitsOf(product, rows),
+    limits: limitsOf(product, rows, shown),
     spreader: product.spreader?.text || null,
-    warnings: warningsOf(product, rows),
+    warnings: warningsOf(product, rows, shown),
     // When this home last had the same kind of product. In the data only: the quick answer does not read it out.
     last_same_kind: product.rotation || null,
   };
@@ -115,16 +127,16 @@ function noteFor(products) {
   return products.some((row) => row.amounts.some((text) => /per gallon/.test(text))) ? ON_JOB_TAB : null;
 }
 
-/** The sheet as data; `null` when the visit is gone. */
-async function stopMixSheet(serviceId, { dbh } = {}) {
+/** The sheet as data; `null` when the visit is gone. `productWarnings` false: without them, as the visit screens show it. */
+async function stopMixSheet(serviceId, { dbh, productWarnings = true } = {}) {
   if (!jobCard.jobCardEnabled()) return { products: [], note: SHEET_OFF };
   // A read here leaves no trace: the Job tab alone records what its spray check showed.
   const card = await jobCard.buildJobCard(serviceId, { ...(dbh ? { dbh } : {}), includePricing: false, deps: { recordSprayRainShadow: async () => {} } });
   if (!card) return null;
-  const products = (card.products || []).map((product) => productLine(card, product));
+  const products = (card.products || []).map((product) => productLine(card, product, productWarnings));
   return {
     products,
-    plan_warnings: (card.planBlocks || []).map((block) => block.message).filter(Boolean),
+    plan_warnings: (card.planBlocks || []).filter(({ code, message }) => productWarnings || PLAN_PROBLEMS.includes(code) || /could not be read/i.test(message)).map((block) => block.message).filter(Boolean),
     note: noteFor(products),
   };
 }

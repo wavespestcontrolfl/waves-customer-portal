@@ -44,6 +44,8 @@
  * N/P fertilizer is held June 1 - Sept 30 (fertilizer-blackout.js): listed, not bought.
  */
 const db = require('../../models/db');
+const logger = require('../logger');
+const { savepointRead } = require('../../utils/savepoint-read');
 const { manualCostsEnabled, manualTotal, vendorTotal } = require('../inventory-manual-price');
 const { etParts, etWeekStart, etDateString, addETDays } = require('../../utils/datetime-et');
 const { dateOnlyString } = require('../../utils/date-only');
@@ -523,33 +525,24 @@ function findActiveDeal({ pricing = [], unit = null, dealEmail = null } = {}) {
   return null;
 }
 
-async function readRecentDealEmails(knex, productNames, now) {
-  if (!productNames.length || !knex?.schema?.hasTable) return new Map();
+// The live deal email to show beside each product, Map(product id -> deal): the shared reader's (siteone-deals-digest.js), one that
+// names the product before a store's offer on any order. In a savepoint, so a failed read never costs the list.
+async function readRecentDealEmails(knex, items, now) {
+  if (!items.length) return new Map();
   try {
-    if (!(await knex.schema.hasTable('emails'))) return new Map();
-    const { candidateEmailQuery, isDealEmail, matchProducts, extractOfferEndDate } = require('./siteone-deals-digest');
-    const since = new Date(now.getTime() - 14 * 86400e3);
-    const rows = await candidateEmailQuery(knex, since, now);
-    const today = etDateString(now);
-    const byName = new Map();
-    for (const row of rows || []) {
-      if (!isDealEmail(row)) continue;
-      const body = row.body_text || String(row.body_html || '').replace(/<[^>]*>/g, ' ');
-      const text = `${row.subject || ''}\n${body}`;
-      const endsAt = extractOfferEndDate(text, row.received_at);
-      if (endsAt && endsAt < today) continue;
-      for (const name of matchProducts(text, productNames, { limit: null })) {
-        if (!byName.has(name)) {
-          byName.set(name, {
-            vendorName: row.from_name || 'Vendor email',
-            subject: row.subject || 'Promo email',
-            endsAt: endsAt || null,
-          });
-        }
-      }
-    }
-    return byName;
-  } catch {
+    const { readLiveDeals, dealsOn } = require('./siteone-deals-digest');
+    const { live, catalog } = await savepointRead(knex, async (conn) => {
+      const found = await readLiveDeals({ conn, now });
+      return { live: found, catalog: found.length ? (await conn('products_catalog').where('active', true).select('name')).map((r) => r.name) : [] };
+    });
+    const best = (item) => {
+      const deals = dealsOn(live, { names: [item.name], stores: item.stores, catalog });
+      return deals.find((deal) => deal.namesItem) || deals[0];
+    };
+    return new Map(items.map((item) => [String(item.id), best(item)]).filter(([, deal]) => deal)
+      .map(([id, deal]) => [id, { vendorName: deal.store, subject: deal.subject || null, endsAt: deal.endsOn }]));
+  } catch (err) {
+    logger.warn(`[weekly-buy] deal emails not read, the list has none: ${err.message}`);
     return new Map();
   }
 }
@@ -618,7 +611,7 @@ function weekVisits(knex, { fromDate, weekEnd }) {
     // a pending booking has a customer or no stamp. Same rule as scheduling/occupancy.js (includeHolds: false).
     .where((q) => q.whereNotNull('ss.customer_id').orWhereNull('ss.reservation_expires_at'))
     .select('ss.id', 'ss.technician_id', 'ss.service_type', 'ss.scheduled_date', 'ss.is_callback', 'ss.service_key_snapshot', 'ss.service_id', 'ss.is_recurring', 'ss.customer_id', 'ss.property_id', 'ss.window_start',
-      'ss.followup_source_service_id', 'ss.recurring_parent_id', 'ss.recurring_ongoing', 'ss.service_category_snapshot', 'ss.customer_request', 'ss.customer_request_pests', 'ss.notes');
+      'ss.followup_source_service_id', 'ss.recurring_parent_id', 'ss.recurring_ongoing', 'ss.service_category_snapshot', 'ss.customer_request', 'ss.customer_request_pests', 'ss.notes', 'ss.roach_kind');
 }
 
 // What each visit's close-out will be, read the way the close-out reads it (its completion profile): an
@@ -744,15 +737,15 @@ async function readCatalog(knex, { ids, mixRows, now }) {
       'vendor_pricing.source_type', 'vendor_pricing.vendor_product_url', 'vendor_pricing.expires_at',
       'pv.name as vendor_name', 'pv.code as vendor_code')
     : [];
-  const dealEmails = await readRecentDealEmails(knex, rows.map((r) => r.name).filter(Boolean), now);
+  const pricingOf = (id) => pricing.filter((p) => String(p.product_id) === String(id));
+  const dealEmails = await readRecentDealEmails(knex, rows.map(({ id, name }) => ({ id, name, stores: pricingOf(id).map((p) => p.vendor_name).filter(Boolean) })), now);
   const onOrderProblems = new Set();
   const onOrderUnsettled = new Set();
   const onOrder = onOrderByProduct(await readOnOrder(knex, ids), new Map(rows.map((r) => [String(r.id), r.inventory_unit])), onOrderProblems, onOrderUnsettled);
   const floorKeyOf = new Map(mixRows.matched.map((m) => [String(m.product.id), m.entry.key]));
   const products = new Map(rows.map((row) => [String(row.id), toPlanProduct({
     row, now, floorKey: floorKeyOf.get(String(row.id)) || null, onOrder: onOrder.get(String(row.id)) || 0,
-    pricing: pricing.filter((p) => String(p.product_id) === String(row.id)),
-    dealEmail: dealEmails.get(row.name) || null,
+    pricing: pricingOf(row.id), dealEmail: dealEmails.get(String(row.id)) || null,
   })]));
   return { products, onOrderProblems, onOrderUnsettled };
 }
@@ -841,12 +834,9 @@ async function readWeek(conn, { now, fromDate, weekEnd }) {
   return { groups, techs, kit, demandIds, taurusFailed, lawnCapped: (forecast.serviceCount || 0) >= FORECAST_VISIT_LIMIT, ...catalog };
 }
 
-/**
- * What the visits booked from `fromDate` to `toDate` take, company-wide: Map(product id -> { demand, onHand, onOrder }) in the
- * product's stock unit (stock-outlook.js), all from one database snapshot. A demand that does not convert to it is left out, never guessed.
- */
-async function readUpcomingDemand({ knex = db, now = new Date(), fromDate, toDate }) {
-  const { groups, products } = await inSnapshot(knex, (conn) => readWeek(conn, { now, fromDate, weekEnd: toDate }));
+const readDays = ({ knex, now, fromDate, toDate }) => inSnapshot(knex, (conn) => readWeek(conn, { now, fromDate, weekEnd: toDate }));
+
+function demandOf({ groups, products }) {
   const out = new Map();
   for (const { demand } of groups.values()) {
     for (const [id, { qty, unit }] of demand) {
@@ -858,6 +848,29 @@ async function readUpcomingDemand({ knex = db, now = new Date(), fromDate, toDat
   return out;
 }
 
+/**
+ * What the visits booked from `fromDate` to `toDate` take, company-wide: Map(product id -> { demand, onHand, onOrder }) in the
+ * product's stock unit (stock-outlook.js), all from one database snapshot. A demand that does not convert to it is left out, never guessed.
+ */
+async function readUpcomingDemand({ knex = db, now = new Date(), fromDate, toDate }) {
+  return demandOf(await readDays({ knex, now, fromDate, toDate }));
+}
+
+/**
+ * The same amounts for telling staff they need not buy: Map(product id -> amount). Throws when a booked lawn visit's need is not fully
+ * known; a product with an amount that does not convert counts as needed without limit. A visit with no set amounts is not
+ * caught here: only recent use speaks for it.
+ */
+async function readFullDemand({ knex = db, now = new Date(), fromDate, toDate }) {
+  const week = await readDays({ knex, now, fromDate, toDate });
+  const groups = [...week.groups.values()];
+  const partial = groups.some((g) => g.lawnNoPlan || g.lawnNoUsable || g.lawnPartial || g.lawnMismatch.size);
+  if (partial || week.lawnCapped || week.taurusFailed) throw new Error('booked needs are not fully known');
+  const converts = (id, { qty, unit }) => convertInventoryQuantity(qty, unit, week.products.get(id)?.unit) != null;
+  const unknown = groups.flatMap((g) => [...g.unitProblems, ...[...g.demand].filter(([id, need]) => !converts(id, need)).map(([id]) => id)]);
+  return new Map([...[...demandOf(week)].map(([id, { demand }]) => [id, demand]), ...unknown.map((id) => [id, Infinity])]);
+}
+
 module.exports = {
-  buildWeeklyBuyList, readUpcomingDemand, readPlanProducts, lowItem, totalsOf, weekBounds, deriveDemand, planGroups, toPlanProduct, findActiveDeal, readRecentDealEmails, withCompletionKind, UNASSIGNED, FORECAST_VISIT_LIMIT,
+  buildWeeklyBuyList, readUpcomingDemand, readFullDemand, readPlanProducts, lowItem, totalsOf, weekBounds, deriveDemand, planGroups, toPlanProduct, findActiveDeal, readRecentDealEmails, withCompletionKind, UNASSIGNED, FORECAST_VISIT_LIMIT,
 };

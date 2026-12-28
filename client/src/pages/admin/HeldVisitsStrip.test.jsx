@@ -24,8 +24,8 @@ const dayOnly = {
 describe('HeldVisitsStrip', () => {
   it('renders each caller with the promised time and service', () => {
     render(<HeldVisitsStrip heldVisits={[timed]} onBook={() => {}} />);
-    expect(screen.getByRole('heading', { name: 'Unbooked' })).toBeInTheDocument();
-    expect(screen.getByText('Promised 11:00 AM')).toBeInTheDocument();
+    expect(screen.getByText('Unbooked')).toBeInTheDocument();
+    expect(screen.getByText('Promised 11 AM')).toBeInTheDocument();
     expect(screen.getByText('Pat Sample')).toBeInTheDocument();
     expect(screen.getByText('General Pest Control')).toBeInTheDocument();
   });
@@ -59,7 +59,7 @@ describe('HeldVisitsStrip', () => {
   it('marks a day that passed unbooked as overdue, and Book opens on today with no time picked', () => {
     const late = { ...timed, overdue: true };
     render(<HeldVisitsStrip heldVisits={[late, { ...dayOnly, overdue: true, daypart: 'morning' }]} onBook={() => {}} />);
-    expect(screen.getByText('Overdue, promised Wed, Oct 14, 11:00 AM')).toBeInTheDocument();
+    expect(screen.getByText('Overdue, promised Wed, Oct 14, 11 AM')).toBeInTheDocument();
     expect(screen.getByText('Overdue, asked for Wed, Oct 14, morning')).toBeInTheDocument();
     const form = heldVisitFormDefaults(late);
     expect(form).toMatchObject({ date: etDateString(), windowStart: undefined, requireTimeChoice: true });
@@ -209,6 +209,11 @@ describe('heldVisitFormDefaults (what Book it opens the form on)', () => {
       date: '2026-10-14', windowStart: '11:00', requireTimeChoice: false,
       internalNotes: 'Booked from a phone call. Call ID: call-1. Address stated on the call: 12 Test Lane, Bradenton, 34205.',
     });
+  });
+
+  it('names the service only when the call named one', () => {
+    expect(heldVisitFormDefaults({ ...timed, service_name: 'Cockroach Treatment Service' }).serviceName).toBe('Cockroach Treatment Service');
+    expect(heldVisitFormDefaults({ ...timed, service_name: null })).not.toHaveProperty('serviceName');
   });
 
   it('an off-hour slot or a day-only row: no time, a required choice, and what the call said in the notes', () => {

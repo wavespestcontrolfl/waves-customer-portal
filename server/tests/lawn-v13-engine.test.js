@@ -814,12 +814,12 @@ describe('the material-cost audit reads the gate-aware program', () => {
     const monthOf = (tier, m) => report.rows.find((r) => r.track === 'st_augustine' && r.tier === tier).visits.find((v) => v.month === m);
     const selected = (result) => result.items.filter((i) => i.selected && i.product).map((i) => i.product.name);
     expect(selected(monthOf('enhanced', 'Apr'))).toEqual([DIM]);
-    expect(monthOf('enhanced', 'Apr').items.find((i) => i.product?.name === DIM).mix.ratePer1000).toBeCloseTo(2.7778, 3);
+    expect(monthOf('enhanced', 'Apr').items.find((i) => i.product?.name === DIM).mix.ratePer1000).toBeCloseTo(4.0556, 2);
     expect(selected(monthOf('premium', 'Apr'))).toEqual([migration.NAMES.F24]);
     expect(selected(monthOf('standard', 'Apr'))).toEqual([migration.NAMES.F24]);
     expect(monthOf('premium', 'Apr').items.find((i) => i.product?.name === migration.NAMES.F24).mix).toMatchObject({ rateSource: 'target_n_analysis', targetNPer1000: 0.75 });
     expect(monthOf('premium', 'Apr').items.find((i) => i.product?.name === migration.NAMES.F24).mix.ratePer1000).toBeCloseTo(3.125, 3);
-    expect(monthOf('enhanced', 'Apr').items.find((i) => i.product?.name === DIM).mix.targetNPer1000).toBe(0.5);
+    expect(monthOf('enhanced', 'Apr').items.find((i) => i.product?.name === DIM).mix.targetNPer1000).toBe(0.73);
     expect(selected(monthOf('premium', 'May'))).toEqual([F44_0_0]);
     expect(monthOf('premium', 'May').items.find((i) => i.product?.name === F44_0_0).mix).toMatchObject({ rateSource: 'target_n_analysis', targetNPer1000: 1, materialCost: null });
     expect(monthOf('premium', 'May').items.find((i) => i.product?.name === F44_0_0).mix.ratePer1000).toBeCloseTo(2.2727, 3);
@@ -901,17 +901,17 @@ describe('lb_n nutrition rows derive from the visit target (v13)', () => {
     expect(result.amount).toBeCloseTo(lb, 3);
   });
 
-  test('May LESCO 44-0-0 polymer bag derives 2.2727 lb per 1,000 sq ft from the 1.0 lb N target; April 9x Dimension stays 2.78 lb from 0.5 lb N', () => {
+  test('May LESCO 44-0-0 polymer bag derives 2.2727 lb per 1,000 sq ft from the 1.0 lb N target; April 9x Dimension is 4.06 lb from 0.73 lb N where no row states 4.04', () => {
     const f44 = { id: 'f44', name: F44_0_0, analysis_n: 44, analysis_p: 0, analysis_k: 0, slow_release_n_pct: 100, default_rate_per_1000: 2.27, rate_unit: 'lb' };
     const row = { ratePer1000: null, rateUnit: 'lb_n' };
     const result = amountFor(f44, 5, row);
     expect(result).toMatchObject({ rateSource: 'target_n_analysis', rateUnit: 'lb', targetNPer1000: 1 });
     expect(result.amount).toBeCloseTo(2.2727, 3);
     expect(2.27 * 0.44).toBeCloseTo(1, 2);
-    // The 9x plan reads its April variant's own notes (0.5 lb N): Dimension 18-0-10 at 2.78 lb.
+    // The 9x plan reads its April variant's own notes (0.73 lb N).
     const nine = visitForCadence(visitFor(4), 9).visit;
     const dim = engine.calculateProductAmount({ product: dim18, lawnSqft: 1000, areaFactor: 1, ...engine.parseVisitNutrientTargets(nine.notes), ...engine.v13RateOptions(row) });
-    expect(dim.amount).toBeCloseTo(2.7778, 3);
+    expect(dim.amount).toBeCloseTo(4.0556, 2);
   });
 
   test('November and December state 0 lb N (Nutra-TECH 6 fl oz micronutrients, no winter nitrogen bag)', () => {
@@ -984,7 +984,7 @@ describe('Blindside in the recipe', () => {
   test('February is Celsius alone for weeds: no Certainty, no surfactant, no Blindside, and the line says so (then the Velista large patch spring pass)', () => {
     expect(lines(visitFor(2).secondary)).toEqual([
       'Celsius WG — light weed spots only during green-up, 0.085 oz per 1,000 sq ft, alone: no Certainty and no surfactant this month',
-      'Velista — mapped large patch, spring prevention pass at 2 gal per 1,000 sq ft, one pass in February on areas mapped for large patch this winter, only when the lawn\'s last large patch product was Artavia (never Velista twice in a row)',
+      'Velista — mapped large patch, 0.5 to 0.7 oz per 1,000 sq ft, spring prevention pass at 2 gal per 1,000 sq ft, one pass in February on areas mapped for large patch this winter, only when the lawn\'s last large patch product was Artavia (never Velista twice in a row)',
     ]);
     const [parsed] = engine.parseProtocolLines(lines(visitFor(2).secondary)[0], 'conditional', { exactName: true });
     expect(parsed).toMatchObject({ scope: 'SPOT_ALLOWANCE', conditional: true });
@@ -1018,11 +1018,11 @@ describe('chinch bug trigger wording (owner 2026-10-08: the edge of a damaged pa
   test('no chinch line in the recipe states a count per square foot; the staged trigger key keeps its name', () => {
     expect(JSON.stringify(v13)).not.toMatch(/20 to 25|20-25/);
     for (const grass of V13_GRASSES) {
-      expect(v13[grass].notes.join('\n')).toMatch(/Where chinch bugs are found at the edge of a damaged patch \(4 gal per 1,000 sq ft into the thatch\): Tetrino in May/);
+      expect(v13[grass].notes.join('\n')).toMatch(/Where chinch bugs are found at the edge of a damaged patch \(into the thatch: Tetrino in 2 gal per 1,000 sq ft, the sprays after it in 4 gal\): Tetrino in May/);
       expect(v13[grass].notes.join('\n')).not.toMatch(/float test/);
     }
     const chinch = ['Apr', 'May', 'Jun'].map((m) => lines(v13.st_augustine.visits.find((v) => v.month === m).secondary).find((l) => l.startsWith('Arena 50 WDG')));
-    const tail = ', 0.147 oz per 1,000 sq ft (6.4 oz per acre) in 4 gal per 1,000 sq ft into the thatch, recheck at 5 and 12 days; a second application no sooner than 8 weeks later (SiteOne: Arena S.E., Florida only)';
+    const tail = ', 6.2 g per 1,000 sq ft in 4 gal per 1,000 sq ft into the thatch, recheck at 5 and 12 days; one application per lawn per year (SiteOne: Arena S.E., Florida only)';
     expect(chinch).toEqual([
       `Arena 50 WDG — chinch bugs found at the edge of a damaged patch (count first)${tail}`,
       `Arena 50 WDG — chinch bugs outside the sunny turf, found at the edge of a damaged patch (count first)${tail}`,
@@ -1042,17 +1042,16 @@ describe('chinch count line and sugarcane mosaic virus line (owner 2026-10-22)',
     expect(require('../config/lawn-chinch-count').chinchCardCheck()).toBe('Check first: at the sunny edge of the damaged patch, push a bottomless can 3 in into the soil at 4 spots, fill with water and count for 5 minutes. Do not count big-eyed bugs (wide head, bulging eyes). Write the count in the notes.');
   });
 
-  test.each(V13_GRASSES)('%s: the chinch note opens with the count line, keeps the Arena and 2(ee) text, and the virus line is its own note once', (grass) => {
+  test.each(V13_GRASSES)('%s: the chinch note opens with the count line, keeps the Arena text, and the virus line is its own note once', (grass) => {
     const notes = v13[grass].notes;
     const chinch = notes.filter((n) => n.startsWith('Chinch bugs'));
     expect(chinch).toHaveLength(1);
     expect(chinch[0].startsWith(`${COUNT} Where chinch bugs are found`)).toBe(true);
-    expect(chinch[0]).toContain('Arena: 0.147 oz per 1,000 sq ft (6.4 oz per acre');
+    expect(chinch[0]).toContain('Arena: 6.2 g per 1,000 sq ft (up to 8.3 g for heavy bugs)');
     // The recheck sits on the Arena chinch lines the way the caterpillar line carries "recheck in 7 days".
     const arenaLines = v13[grass].visits.flatMap((visit) => lines(visit.secondary)).filter((l) => l.startsWith('Arena 50 WDG \u2014 chinch'));
     expect(arenaLines).toHaveLength(3);
-    for (const line of arenaLines) expect(line).toContain('into the thatch, recheck at 5 and 12 days; a second application');
-    expect(chinch[0]).toContain('Florida 2(ee) recommendation for southern chinch bug');
+    for (const line of arenaLines) expect(line).toContain('into the thatch, recheck at 5 and 12 days; one application per lawn per year');
     expect(notes.filter((n) => n === VIRUS)).toHaveLength(1);
     expect(notes.indexOf(VIRUS)).toBe(notes.indexOf(chinch[0]) + 1);
   });
@@ -1090,17 +1089,16 @@ describe('nematode lab note (owner 2026-11-01, YouTube lawn-problems read, chang
   });
 });
 
-describe('Arena at the label\'s low turf rate (owner 2026-10-08)', () => {
-  test('every Arena line states 0.147 oz (6.4 oz per acre) and the 8-week repeat; the program note says so once, cites the label and names the current Florida 2(ee) sheet', () => {
+describe('Arena once a year at 6.2 g (owner 2026-12-26)', () => {
+  test('every Arena line states 6.2 g and once a year, and so does the program note, with the yearly limit in grams', () => {
     const arena = Array.from(new Set([4, 5, 6].flatMap((m) => lines(visitFor(m).secondary).filter((l) => l.startsWith('Arena 50 WDG')))));
     expect(arena).toHaveLength(2);
-    for (const line of arena) expect(line).toMatch(/0\.147 oz per 1,000 sq ft \(6\.4 oz per acre\) in 4 gal per 1,000 sq ft into the thatch, recheck at 5 and 12 days; a second application no sooner than 8 weeks later/);
+    for (const line of arena) expect(line).toContain('6.2 g per 1,000 sq ft in 4 gal per 1,000 sq ft into the thatch, recheck at 5 and 12 days; one application per lawn per year');
     for (const grass of V13_GRASSES) {
       const note = v13[grass].notes.find((n) => n.startsWith('Chinch bugs'));
-      expect(note).toContain('Tetrino in May, then Arena, then bifenthrin, then Dylox 6.2 G. Arena: 0.147 oz per 1,000 sq ft (6.4 oz per acre, the low end of the label\'s turf range; about 1.4 level teaspoons)');
-      expect(note).toContain('up to 2 applications per lawn per year at least 8 weeks (56 days) apart (app-enforced)');
-      // The owner holds the current sheet (2026-10-08): the note gives its expiry and says to carry it.
-      expect(note).toContain("Valent's Florida 2(ee) recommendation for southern chinch bug (EPA Reg. No. 59639-152; expires December 31, 2028): keep a copy on the truck.");
+      expect(note).toContain('Tetrino in May, then Arena, then bifenthrin, then Dylox 6.2 G. Arena: 6.2 g per 1,000 sq ft (up to 8.3 g for heavy bugs), 1 application per lawn per year (app-enforced)');
+      expect(note).toContain('yearly limit of 8.3 g per 1,000 sq ft (12.8 oz per acre)');
+      expect(note).not.toContain('2(ee)');
       expect(note).not.toMatch(/never treat the same area twice/);
     }
   });

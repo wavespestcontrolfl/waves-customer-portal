@@ -23,7 +23,7 @@ test('Talus and Headway are not in the reference; TriStar carries the verified C
   expect(reference.products.talus).toBeUndefined();
   expect(reference.products.headway).toBeUndefined();
   expect(JSON.stringify(reference)).not.toMatch(/talus|headway/i);
-  expect(reference.products.tristar).toMatchObject({ name: 'TriStar 8.5 SL', equipment: ['bg', 'flowzone', 'rig'] });
+  expect(reference.products.tristar).toMatchObject({ name: 'TriStar 8.5 SL', equipment: ['bg', 'flowzone'] });
   // One rate row per label pest group (EPA 8033-106 ornamental table; Codex r3 #6185).
   expect(reference.products.tristar.rates).toEqual([
     ['4.0 fl oz / 100 gal', 'Aphids.'],
@@ -79,6 +79,20 @@ test('Zylam carries the soil-drench dose by plant height, kept out of the per-ga
   expect(zylam.mixes).toBeUndefined();
 });
 
+test('Safari is the backup for Zylam: dosed in grams by plant size, on the cards that carry Zylam', () => {
+  const { safari } = require('../config/tree-shrub-field-guide.json').products;
+  expect(safari.mix).toBeUndefined();
+  expect(safari.mixRates.map(({ dose }) => dose)).toEqual([
+    '3 to 6 g per foot of height, or 1¼ to 2½ level tsp (a sago from the soil to the frond tip).',
+    'Trunks under 24 in DBH: 3 to 12 g per inch DBH, or 1¼ to 5 level tsp. Trunks 24 in DBH or larger: 6 to 12 g per inch DBH, or 2½ to 5 level tsp (multi-stem: sum all stems).',
+    '7 to 28 g per foot of hedge height, for each 100 ft of hedge.',
+  ]);
+  for (const { limit } of safari.mixRates) expect(limit).toMatch(/^Max 28\.1 g per 1,000 sq ft of bed area a year, shared with Zylam\./);
+  for (const { month, secondary } of program.visits) {
+    expect([month, /^Safari 20 SG is the backup/m.test(secondary)]).toEqual([month, /^Zylam/m.test(secondary)]);
+  }
+});
+
 const application = (product_name, date, overrides = {}) => ({ product_name, application_date: date, property_id: 'property-a', rate_unit: 'lb', application_rate: 2.3, ...overrides });
 test('Snapshot respects property, recent applications, rolling limits and unknown history units', () => {
   const due = rows => treeShrubDueReason('snapshot', rows, '2028-07-01', 'property-a');
@@ -90,7 +104,10 @@ test('Snapshot respects property, recent applications, rolling limits and unknow
   expect(due([application('Quali-Pro Mefenoxam 2 AQ', '2028-06-01')])).toBeNull();
   expect(due([application('Snapshot 2.5TG', '2028-04-01', { property_id: null })])).toMatch(/unconfirmed property/);
   expect(due([application('Snapshot 2.5TG', '2028-04-01', { rate_unit: 'oz' })])).toMatch(/prior Snapshot rates/);
-  expect(due(['2027-10-01', '2028-01-01', '2028-04-01'].map(date => application('Snapshot 2.5TG', date, { application_rate: 3.45 })))).toMatch(/annual limit/);
+  // Three rounds at the program rate, or at the 3.45 lb used before it, leave room for the fourth; three at the label's highest do not.
+  const year = rate => due(['2027-10-01', '2028-01-01', '2028-04-01'].map(date => application('Snapshot 2.5TG', date, { application_rate: rate })));
+  expect([year(3.4), year(3.45)]).toEqual([null, null]);
+  expect(year(4.6)).toMatch(/12-month limit/);
   expect(due([application('Snapshot 2.5TG', '2028-07-01')])).toMatch(/already recorded/);
   for (const date of [null, '', 'invalid', new Date(NaN)]) {
     expect(due([application('Snapshot 2.5TG', date)])).toMatch(/unconfirmed property or date/);
@@ -226,8 +243,9 @@ test('Fast Complete Snapshot rows (total, no rate) count toward the annual limit
   const fast = (date, overrides = {}) => application('Snapshot 2.5TG', date, { application_rate: null, rate_unit: null, total_amount: 25.5, amount_unit: 'lb', ...overrides });
   // One earlier-quarter row with no area reserves the label max (4.6) and leaves room.
   expect(due([fast('2028-04-01')])).toBeNull();
-  // Two reserved rows plus the next max-rate pass exceed the rolling limit.
-  expect(due([fast('2027-10-01'), fast('2028-01-01')])).toMatch(/annual limit/);
+  // Two reserved rows leave room for one more round at the program rate; three do not.
+  expect(due([fast('2027-10-01'), fast('2028-01-01')])).toBeNull();
+  expect(due([fast('2027-10-01'), fast('2028-01-01'), fast('2028-04-01')])).toMatch(/12-month limit/);
   // With the bed area recorded, the rate is derived: 25.5 lb over 11,000 sq ft = 2.32.
   expect(due([fast('2027-10-01', { area_value: 11000, area_unit: 'sqft' }), fast('2028-01-01', { area_value: 11000, area_unit: 'sqft' })])).toBeNull();
   // Neither a rate nor an amount: still unreviewable.

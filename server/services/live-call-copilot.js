@@ -309,12 +309,12 @@ const FREQUENCY_ONLY_PEST_RE = /\b(?:one[- ]?time|single\s+treatment|just\s+once
 
 function rodentKeysForText(cleaned) {
   if (RODENT_EXCLUSION_CUE_RE.test(cleaned)) {
-    return { keys: ['rodent_exclusion', 'rodent_inspection', 'rodent_control', 'rodent_trapping'], line: 'exclusion' };
+    return { keys: ['rodent_exclusion_only', 'rodent_inspection', 'rodent_control', 'rodent_trapping'], line: 'exclusion' };
   }
   if (RODENT_TRAP_CUE_RE.test(cleaned)) {
     return { keys: ['rodent_trapping', 'rodent_bait_station_program', 'rodent_control'], line: 'rodent' };
   }
-  return { keys: ['rodent_inspection', 'rodent_control', 'rodent_exclusion', 'rodent_trapping'], line: 'exclusion' };
+  return { keys: ['rodent_inspection', 'rodent_control', 'rodent_exclusion_only', 'rodent_trapping'], line: 'exclusion' };
 }
 
 const FIRE_ANT_RE = /\b(?:fire\s*ants?|ant\s*mounds?)\b/gi;
@@ -334,7 +334,7 @@ const CATALOG_CUES = Object.freeze([
   { term: 'wasp(?:s|\\s*nest)?|hornets?|yellow\\s*jackets?|bee\\s*nest|beehives?|stinging\\s+insects?', keys: ['bee_wasp_nest_removal', 'stinging_insect'], nameRe: /\b(?:wasp|bee|hornet|nest)\b/i, funnelKey: 'pest_control', serviceLine: 'general' },
   { term: 'bed\\s*bugs?', keys: ['bed_bug_treatment', 'bed_bug'], nameRe: /\bbed\s*bug/i, funnelKey: 'pest_control', serviceLine: 'general' },
   { term: 'fleas?|ticks?', keys: ['flea_treatment', 'flea_tick'], nameRe: /\bflea/i, funnelKey: 'pest_control', serviceLine: 'general' },
-  { term: 'rats?|mice|mouse|rodents?|trapping|attic\\s+(?:droppings?|noise|rats?|mice)', keys: ['rodent_exclusion', 'rodent_inspection', 'rodent_control', 'rodent_trapping'], nameRe: /\brodent/i, funnelKey: 'rodent', serviceLine: 'exclusion', resolveRodent: true },
+  { term: 'rats?|mice|mouse|rodents?|trapping|attic\\s+(?:droppings?|noise|rats?|mice)', keys: ['rodent_exclusion_only', 'rodent_inspection', 'rodent_control', 'rodent_trapping'], nameRe: /\brodent/i, funnelKey: 'rodent', serviceLine: 'exclusion', resolveRodent: true },
   { term: 'bora[\\s-]?care', keys: ['bora_care'], nameRe: /\bbora[\s-]?care\b/i, funnelKey: 'bora_care', serviceLine: 'termite' },
   { term: 'termites?|sentricon|swarmers?|mud\\s*tubes?|frass', keys: ['termite_bait', 'sentricon', 'lawn_inspection'], nameRe: /\b(?:termite|sentricon|assessment)\b/i, funnelKey: 'termite', serviceLine: 'termite' },
   { term: 'mosquito(?:es)?|no[- ]?see[- ]?ums?|misting', keys: ['mosquito_control', 'mosquito'], nameRe: /\bmosquito/i, funnelKey: 'mosquito', serviceLine: 'mosquito' },

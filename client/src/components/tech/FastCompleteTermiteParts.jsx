@@ -12,17 +12,20 @@ import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import { CustomerContact } from './FastCompleteLawnSheet';
+import { CaptureButtons } from './VisitCapture';
+import useVisitCapture from '../../hooks/useVisitCapture';
 import VisitPhotoReview from './VisitPhotoReview';
 import { customerMessagesFromContext } from './CustomerMessages';
 import {
   CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, RecoveredCompletion, SavedView, SheetHeader, TimeOnSite,
-  VisitBody, VisitNote, detailsHandler, refusalWithoutContext, offersFullForm, submissionHolds, toggleInSet, useDictationSources,
+  VisitBody, VisitNote, detailsHandler, refusalWithoutContext, offersFullForm, submissionHolds, useDictationSources,
   useFastCompleteCloseGuard, visitChangedSinceSchedule,
   SEND_LABEL,
 } from './FastCompleteParts';
 import VisitTipAndPost, { useTipAndPost } from './VisitTipAndPost';
-import { GuidedQueueClearer, PhotoSlot, VisitPhotoIdentityContext, buildVisitPhotoIdentity, usePhotoSlotState } from './FastCompletePhotoSlots';
-import { CollectPayment, CustomerHomeSection, DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
+import { GuidedQueueClearer, PhotoSlot, VisitPhotoIdentityContext, buildVisitPhotoIdentity, slotsToShow, usePhotoSlotState } from './FastCompletePhotoSlots';
+import { CollectPayment, DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
+import { VisitCustomer } from './TalkVisitLines';
 import { WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
 import CloseoutExtras from './CloseoutExtras';
 import {
@@ -89,12 +92,11 @@ function useTermiteContext({ path, request, service, extra }) {
 }
 
 /**
- * The sheet around one form. `work` names it ("termite treatment"), `contextPath`
- * is its fast-context route segment, `contextExtra` (a module-level function) reads
+ * The sheet around one form. `contextPath` is its fast-context route segment, `contextExtra` (a module-level function) reads
  * its own context fields, `serviceLine` files a staged completion, `savedAs` tags a saved attempt whose body does not name its sheet,
  * and `form` is the form component.
  */
-export function TermiteSheet({ work, contextPath, contextExtra, serviceLine = 'termite', savedAs, form, service, request, operatorId, onClose, onCompleted, onFullForm, onViewDetails, suspended = false, collectOnSheet = false }) {
+export function TermiteSheet({ contextPath, contextExtra, serviceLine = 'termite', savedAs, form, service, request, operatorId, onClose, onCompleted, onFullForm, onViewDetails, suspended = false, collectOnSheet = false }) {
   const isMobile = useIsMobile();
   const closeRef = useRef(null);
   const [paymentOpen, setPaymentOpen] = useState(false);
@@ -129,7 +131,7 @@ export function TermiteSheet({ work, contextPath, contextExtra, serviceLine = 't
 
   return (
     <FastCompleteFrame isMobile={isMobile} details={{ open: detailsHandler(ctx, onViewDetails, done), disabled: [locked, dictationPending, mapOpen].some(Boolean) }} dialogRef={dialogRef} titleId={titleId} onDismiss={close} suspended={sheetSuspended} dialogClassName="tech-lawn-sheet" {...frameProps}>
-      <SheetHeader titleId={titleId} title={done ? `${work[0].toUpperCase()}${work.slice(1)} complete` : `Complete ${work}`} service={service} visit={ctx.visit} done={!!done} locked={locked} dictationPending={dictationPending} submitting={[submitting, wrapChecking, mapOpen].some(Boolean)} onFullForm={onFullForm} fullFormOffered={offersFullForm(ctx)} onClose={close} bodyContact />
+      <SheetHeader titleId={titleId} service={service} visit={ctx.visit} done={!!done} locked={locked} dictationPending={dictationPending} submitting={[submitting, wrapChecking, mapOpen].some(Boolean)} onFullForm={onFullForm} fullFormOffered={offersFullForm(ctx)} onClose={close} bodyContact />
       {done ? (
         <SavedView collects={collectOnSheet} service={service} notice={done.notice} response={done.response} onCompleted={() => onCompleted?.(done.response || null)}>
           <GuidedQueueClearer serviceId={service?.id} response={done.response} />
@@ -153,7 +155,7 @@ function SheetBody({ form: Form, operatorId, ...props }) {
       <div className="tech-visit-body">
         <ActionFeedback error className="tech-visit-feedback tech-visit-loading">{ctx.loadError}</ActionFeedback>
         <div className="tech-visit-actions">
-          <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={ctx.retry}>Retry</Button>
+          <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" onClick={ctx.retry}>Retry</Button>
         </div>
       </div>
     );
@@ -169,19 +171,16 @@ function SheetBody({ form: Form, operatorId, ...props }) {
   );
 }
 
-/** The form's answers (`initial` are the sheet's own) and what `readNote(note, off)` finds in the note. */
+/** The form's answers (`initial` are the sheet's own) and what `readNote(note)` finds in the note. */
 export function useTermiteForm({ service, initial, readNote }) {
   const [form, setForm] = useState(() => ({ note: '', tipId: '', customTip: '', blogPost: null, customerHome: service?.initialCustomerHome || DEFAULT_CUSTOMER_HOME, ...initial }));
   const setField = useCallback((key, value) => setForm((prev) => ({ ...prev, [key]: value })), []);
   const appendNote = useCallback((text) => {
     setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text }));
   }, []);
-  // What the note plainly says, less anything the tech tapped off.
-  const [off, setOff] = useState(() => new Set());
-  const said = useMemo(() => readNote(form.note), [readNote, form.note]);
-  const heard = useMemo(() => readNote(form.note, off), [readNote, form.note, off]);
-  const toggleHeard = useCallback((name) => setOff((prev) => toggleInSet(prev, name)), []);
-  return { form, setForm, setField, appendNote, said, heard, off, toggleHeard };
+  // What the note plainly says goes on the record as said, with nothing to confirm (owner 2026-12-28).
+  const heard = useMemo(() => readNote(form.note), [readNote, form.note]);
+  return { form, setForm, setField, appendNote, heard };
 }
 
 function completionPhotosOf(slots, list) {
@@ -198,11 +197,34 @@ function completionPhotosOf(slots, list) {
   });
 }
 
+// The sheet's own save that has to land before the visit is sent (`saveFirst`: the trap map): saves, waits for the sheet to
+// read what was saved, then runs `next`. `save()` answers whether it saved; `version` changes with each new read; a read that
+// failed (`ready` false) stops there, with the sheet's own Retry.
+function useSaveFirst(saveFirst, next) {
+  const [saved, setSaved] = useState(null); // the read the save was made from, while waiting for a newer one
+  const nextRef = useRef(next);
+  nextRef.current = next;
+  const { version, loading, ready } = saveFirst || {};
+  useEffect(() => {
+    if (!saved || loading || version === saved) return;
+    setSaved(null);
+    if (ready) nextRef.current({ afterSave: true });
+  }, [saved, version, loading, ready]);
+  return { waiting: !!saved, save: async () => { if (await saveFirst.save()) setSaved(version); } };
+}
+
 // What Complete waits for, and what it sends: the sheet's own `missing` hold and
 // `record()` fields, joined to the photos, wrap-up, add-ons and preview check.
-function useTermiteCompletion({ service, request, ctx, submission, locked, dictationPending, onWrapChecking, slots, form, missing, record, summary, visitOutcome = 'completed', applicationsRecorded = false, tipAndPost }) {
+function useTermiteCompletion({ service, request, ctx, submission, locked, dictationPending, onWrapChecking, slots, form, missing, record, summary, visitOutcome = 'completed', applicationsRecorded = false, tipAndPost, saveFirst, slotRef }) {
   const base = `/admin/dispatch/${service?.id}`;
   const photos = usePhotoSlotState({ base, slots });
+  // An empty named photo takes a picture found in the video or photos.
+  const takeSlot = (key, file) => {
+    if (photos.slots[key] || !slots.some((slot) => slot.key === key)) return false;
+    photos.addPhoto(key, file);
+    return true;
+  };
+  if (slotRef) slotRef.current = takeSlot;
   const previewGuard = usePreviewGuardCheck(ctx, locked);
   const addonCheck = useTreatmentAddonsCheck(ctx.treatmentAddons, ctx.treatmentAddonsUnavailable);
   // The first thing Complete still waits for, or ''.
@@ -214,8 +236,10 @@ function useTermiteCompletion({ service, request, ctx, submission, locked, dicta
     gate: ctx.wrapUp, submission, service, request, base, visitOutcome, applicationsRecorded, spotFlagEnabled: ctx.fastCompletePhase1 === true,
     fieldFindingContext: ctx.fieldFindingContext, onChecking: onWrapChecking,
   });
-  const submit = async () => {
+  const submit = async ({ afterSave = false } = {}) => {
+    if (first.waiting && !afterSave) return;
     if (missingReason && !submission.hasPendingBody()) return;
+    if (saveFirst?.needed && !submission.hasPendingBody()) { await first.save(); return; }
     // A stored attempt replays its body unchanged, so it skips the review checks.
     if (wrapUp.needsCheck() && !(await wrapUp.check())) return;
     submission.submit(
@@ -233,23 +257,24 @@ function useTermiteCompletion({ service, request, ctx, submission, locked, dicta
       summary,
     );
   };
-  return { photos, previewGuard, addonCheck, wrapUp, missingReason, submit };
+  const first = useSaveFirst(saveFirst, submit);
+  return { photos, takeSlot, previewGuard, addonCheck, wrapUp, missingReason, submit };
 }
 
 /**
  * The form every one of these sheets shows, with the sheet's own questions as `children` between
- * the photos and the customer. `state` is useTermiteForm's, `heardNames` the chips
- * read from the note, `reportLines` the sentences the report quotes from it, `missing` the sheet's own hold ('' when none), `reminder` a
+ * the photos and the customer. `state` is useTermiteForm's, `missing` the sheet's own hold ('' when none), `reminder` a
  * line that never holds, `visitOutcome` how it ended (completed unless the sheet asks), `record()` its /complete fields and `picker` its product
- * search, if any.
+ * search, if any. `capture` names what its Video and Photos read (visit-capture/work.js); a sheet with those buttons on a card of its own
+ * leaves it out and says when they show (`captureElsewhere`).
  */
-export function TermiteVisitForm({ placeholder, state, heardNames, reportLines, reminder, picker = null, children, ...props }) {
+export function TermiteVisitForm({ placeholder, state, reminder, picker = null, capture, captureElsewhere, children, ...props }) {
   const { service, request, ctx, submission, locked, dictationPending, slots } = props;
   const phase1 = ctx.fastCompletePhase1 === true;
-  const { form, setField, off, toggleHeard } = state;
+  const { form, setField } = state;
   const dictating = useDictationSources(props.onDictationPending);
   const tipAndPost = useTipAndPost({ service, request, form, setForm: state.setForm });
-  const { photos, previewGuard, addonCheck, wrapUp, missingReason, submit } = useTermiteCompletion({ ...props, form, tipAndPost });
+  const { photos, takeSlot, previewGuard, addonCheck, wrapUp, missingReason, submit } = useTermiteCompletion({ ...props, form, tipAndPost });
 
   return (
     <div className="tech-visit-form-area">
@@ -259,13 +284,11 @@ export function TermiteVisitForm({ placeholder, state, heardNames, reportLines, 
           <HandoffAndMessages enabled={phase1} ctx={ctx} />
           <CustomerRequestStrip enabled={phase1} request={ctx.customerRequest} />
           <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={state.appendNote} onDictationPending={dictating.note} serviceId={service?.id} locked={locked} micInside placeholder={placeholder} />
-          <HeardSection title="From your note" names={heardNames} off={off} locked={locked} onToggle={toggleHeard} />
-          <HeardSection title="The report will say" columns={1} names={reportLines} off={off} locked={locked} onToggle={toggleHeard} />
           <VisitPhotoReview visit={service} locked={locked} />
-          <PhotosSection slots={slots} photos={photos} locked={locked || dictationPending} />
+          <PhotosSection slots={slots} photos={photos} captureFor={{ service, request, work: capture, onNote: state.appendNote, onSlot: takeSlot }} captureElsewhere={captureElsewhere} locked={locked} busy={dictationPending} />
           {children}
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
-          <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
+          <VisitCustomer value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
           <CloseoutExtras wrapUp={wrapUp} optional={tipAndPost.optional} clip={{ service, request, locked }}>
             <VisitTipAndPost offer={tipAndPost} serviceId={service?.id} locked={locked} onDictationPending={dictating.tip} />
           </CloseoutExtras>
@@ -297,32 +320,27 @@ export function ChoiceChips({ title, columns, choices, value, locked, onPick }) 
   );
 }
 
-// What the record will say from the note, so a wrong read can be tapped off.
-function HeardSection({ title, columns, names = [], off, locked, onToggle }) {
-  if (!names.length) return null;
-  return (
-    <ChoiceSection title={title} columns={columns}>
-      {names.map((name) => <Chip key={name} label={name} disabled={locked} pressed={!off.has(name)} onClick={() => onToggle(name)} />)}
-    </ChoiceSection>
-  );
-}
-
-function PhotosSection({ slots, photos, locked }) {
+function PhotosSection({ slots, photos, captureFor: { service, ...work }, captureElsewhere, locked, busy }) {
+  const capture = useVisitCapture({ serviceId: service?.id, ...work });
+  const buttons = capture.enabled && <CaptureButtons capture={capture} locked={locked} />;
+  const shown = slotsToShow(slots, photos, capture.enabled || captureElsewhere);
+  if (!shown.length) return buttons && <section className="tech-visit-choice-section">{buttons}</section>;
   return (
     <section className="tech-visit-choice-section">
       <div className="tech-visit-section-head">
         <h3 className="tech-visit-section-title">Photos</h3>
-        <span className="tech-visit-muted">{`${photos.list.length} added`}</span>
+        {photos.list.length > 0 && <span className="tech-visit-muted">{`${photos.list.length} added`}</span>}
       </div>
-      <div className="tech-ts-slots">
-        {slots.map((slot) => (
+      {buttons}
+      <div className="tech-ts-slots u-scroll-strip" role="group" aria-label="Photos">
+        {shown.map((slot) => (
           <PhotoSlot
             key={slot.key}
             slot={slot}
             photo={photos.slots[slot.key]}
             busy={photos.busyKeys.has(slot.key)}
             error={photos.errors[slot.key]}
-            locked={locked}
+            locked={locked || busy}
             onFile={(file) => photos.addPhoto(slot.key, file)}
             onClear={() => photos.clearPhoto(slot.key)}
           />

@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActionFeedback } from '../ui/ActionFeedback';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
 import { Checkbox } from '../ui/Checkbox';
@@ -22,7 +23,8 @@ import { RateStepsButton } from './RateSteps';
 import { SimpleIraButton, SimpleSummary } from './SimpleIra';
 import './payroll-records.css';
 
-// Staff page, Payroll tab (owner 2026-10-25, basic payroll layer 1b-2a). An admin
+// Staff page, Pay: Runs, Employees, Leave, Share and Forms (owner 2026-10-25, basic payroll layer 1b-2a;
+// one page for each since 2026-12-27). An admin
 // types the W-4 elections from the signed PAPER form and records how each W-2
 // technician is paid. No SSN and no bank account number are asked for here.
 
@@ -97,8 +99,8 @@ export function W4Dialog({ technician, onClose, onSaved }) {
     }
   }
 
-  const money = (key, label, help) => (
-    <Field label={label} help={help}>
+  const money = (key, label) => (
+    <Field label={label}>
       <Input inputMode="decimal" autoComplete="off" placeholder="0.00" value={form[key]} onChange={set(key)} />
     </Field>
   );
@@ -107,7 +109,7 @@ export function W4Dialog({ technician, onClose, onSaved }) {
     <form onSubmit={submit} className="flex min-h-0 flex-col">
       <DialogHeader>
         <DialogTitle>Enter W-4 for {technician.name}</DialogTitle>
-        <p className="mt-1 text-ui-caption text-ink-secondary">Type the elections from the signed paper W-4. Keep the paper form for 4 years. The SSN stays on the paper.</p>
+        <p className="mt-1 text-ui-caption text-ink-secondary">Keep the signed paper W-4 for 4 years. The SSN stays on the paper.</p>
       </DialogHeader>
       <DialogBody className="grid gap-4 sm:grid-cols-2">
         <Field label="Form year" required>
@@ -127,7 +129,7 @@ export function W4Dialog({ technician, onClose, onSaved }) {
         <Field label="Date the employee signed" required>
           <Input type="date" max={etDateString(new Date())} value={form.signedOn} onChange={set('signedOn')} />
         </Field>
-        <Field label="First pay date it applies to" help="Leave blank to use the date signed.">
+        <Field label="First pay date (blank: date signed)">
           <Input type="date" min={form.signedOn || undefined} value={form.effectiveOn} onChange={set('effectiveOn')} />
         </Field>
         <Field label="Note" className="sm:col-span-2">
@@ -203,7 +205,7 @@ export function W4HistoryDialog({ technician, onClose }) {
   }, [technician.id]);
 
   return <Dialog open onClose={onClose} size="lg">
-    <DialogHeader><DialogTitle>W-4 history for {technician.name}</DialogTitle></DialogHeader>
+    <DialogHeader onClose={onClose}><DialogTitle>W-4 history for {technician.name}</DialogTitle></DialogHeader>
     <DialogBody>
       {error && <p role="alert" className="text-ui-caption text-alert-fg">{error}</p>}
       {!rows && !error && <p role="status">Loading…</p>}
@@ -221,7 +223,6 @@ export function W4HistoryDialog({ technician, onClose }) {
         </li>)}
       </ol>}
     </DialogBody>
-    <DialogFooter><Button type="button" variant="ghost" onClick={onClose}>Close</Button></DialogFooter>
   </Dialog>;
 }
 
@@ -483,7 +484,7 @@ const settingsFor = (settings, tech) => settings.filter(setting => !(setting.w2O
 function SettingsDialog({ technician, settings, onClose, onSaved }) {
   const [done, setDone] = useState(null);
   return <Dialog open onClose={onClose} size="lg">
-    <DialogHeader><DialogTitle>Pay settings for {technician.name}</DialogTitle></DialogHeader>
+    <DialogHeader onClose={onClose}><DialogTitle>Pay settings for {technician.name}</DialogTitle></DialogHeader>
     <DialogBody>
       <div className="grid gap-4">
         {settingsFor(settings, technician).map(({ label, words, Editor }) => <div key={label} className="grid gap-1">
@@ -494,14 +495,72 @@ function SettingsDialog({ technician, settings, onClose, onSaved }) {
         </div>)}
       </div>
     </DialogBody>
-    <DialogFooter><Button type="button" variant="ghost" onClick={onClose}>Close</Button></DialogFooter>
   </Dialog>;
 }
 
 // The dialog each button of an employee card opens. Each takes what it needs of the same props.
 const DIALOGS = { w4: W4Dialog, pay: PayMethodDialog, history: W4HistoryDialog, settings: SettingsDialog };
 
-export default function PayrollSettings() {
+// One page of Payroll. It loads on its first visit, then stays loaded out of sight, so what was typed is kept.
+function Page({ open, children }) {
+  const visited = useRef(false);
+  if (open) visited.current = true;
+  if (!visited.current) return null;
+  return <div hidden={!open}><div className="grid grid-cols-[minmax(0,1fr)] gap-4">{children}</div></div>;
+}
+
+// A card for each employee, with every pay setting and what can be done.
+function EmployeesTable({ technicians, settings, onOpen, onSaved }) {
+  if (technicians.length === 0) return <p>No W-2 employees yet.</p>;
+  return <Card className="overflow-hidden">
+    <Table aria-label="W-2 employees" layout="records" containerClassName="payroll-employee-records">
+      <THead><TR>
+        <TH>Employee</TH><TH>Pay rate</TH><TH>Pay method</TH><TH>Current W-4</TH><TH>SIMPLE IRA</TH>
+        {settings.map(setting => <TH key={setting.label}>{setting.label}</TH>)}
+        <TH aria-label="Actions" />
+      </TR></THead>
+      <TBody>
+        {technicians.map(tech => <TR key={tech.id}>
+          <TD className="font-medium">
+            {tech.name}
+            {tech.employmentStatus === 'prospective' && <span className="block text-ui-caption text-ink-secondary">Not started</span>}
+            {/* Listed while a minimum paid week is set, so it can be cleared after the last week is paid. */}
+            {tech.notW2
+              ? <span className="block text-ui-caption text-ink-secondary">Not W-2 now: clear the minimum in Settings</span>
+              : tech.employmentStatus === 'inactive' && (
+                <span className="block text-ui-caption text-ink-secondary">
+                  {tech.paidWeekMinimumHours != null && !tech.paidWeekMinimumLastDay ? 'Left: type the last day in Settings' : 'Left'}
+                </span>
+              )}
+          </TD>
+          <TD nums data-label="Pay rate">{tech.payRate != null ? `${dollars(tech.payRate)}/hr` : 'Not set'}</TD>
+          <TD data-label="Pay method">{payMethodLabel(tech)}</TD>
+          <TD data-label="Current W-4"><W4Summary w4={tech.currentW4} /></TD>
+          <TD data-label="SIMPLE IRA"><SimpleSummary election={tech.currentSimple} /></TD>
+          {/* A person who is not W-2 now is listed only to clear a minimum: no other setting or action on the card. */}
+          {settings.map(setting => <TD key={setting.label} data-label={setting.label}>
+            {setting.w2Only && tech.notW2 ? null : setting.words(tech)}
+          </TD>)}
+          <TD>
+            {/* Three or more buttons stay on one row and swipe sideways only when it is too narrow. Settings is first, so it stays in view on a phone. */}
+            <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
+              {settingsFor(settings, tech).length > 0 && <Button aria-label={`Pay settings for ${tech.name}`} onClick={() => onOpen({ kind: 'settings', tech })}>Settings</Button>}
+              {!tech.notW2 && <>
+                <Button onClick={() => onOpen({ kind: 'w4', tech })}>Enter W-4</Button>
+                <Button onClick={() => onOpen({ kind: 'history', tech })}>History</Button>
+                <SimpleIraButton call={call} technician={tech} onSaved={onSaved} />
+                <RateStepsButton call={call} technician={tech} onSaved={onSaved} />
+                <Button onClick={() => onOpen({ kind: 'pay', tech })}>Pay method</Button>
+              </>}
+            </div>
+          </TD>
+        </TR>)}
+      </TBody>
+    </Table>
+  </Card>;
+}
+
+export default function PayrollSettings({ view = 'runs' }) {
   const [technicians, setTechnicians] = useState(null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -544,61 +603,18 @@ export default function PayrollSettings() {
 
   const OpenDialog = dialog && DIALOGS[dialog.kind];
 
-  return <UiSurface density="touch" className="grid grid-cols-[minmax(0,1fr)] gap-4">
+  return <UiSurface density="touch">
+    {error && <ActionFeedback error onRetry={load} className="mb-4">{error}</ActionFeedback>}
+    <Page open={view === 'employees'}>
     {message && !dialog && <p role="status" className="m-0 text-ui-caption text-zinc-900">{message}</p>}
-    {error && <p role="alert" className="m-0 text-ui-caption text-alert-fg">{error}</p>}
     {!technicians && !error && <p role="status">Loading payroll settings…</p>}
-    {technicians && technicians.length === 0 && <p>No W-2 employees yet.</p>}
-    {technicians && technicians.length > 0 && <Card className="overflow-hidden">
-      <Table aria-label="W-2 employees" layout="records" containerClassName="payroll-employee-records">
-        <THead><TR>
-          <TH>Employee</TH><TH>Pay rate</TH><TH>Pay method</TH><TH>Current W-4</TH><TH>SIMPLE IRA</TH>
-          {settings.map(setting => <TH key={setting.label}>{setting.label}</TH>)}
-          <TH aria-label="Actions" />
-        </TR></THead>
-        <TBody>
-          {technicians.map(tech => <TR key={tech.id}>
-            <TD className="font-medium">
-              {tech.name}
-              {tech.employmentStatus === 'prospective' && <span className="block text-ui-caption text-ink-secondary">Not started</span>}
-              {/* Listed while a minimum paid week is set, so it can be cleared after the last week is paid. */}
-              {tech.notW2
-                ? <span className="block text-ui-caption text-ink-secondary">Not W-2 now: clear the minimum in Settings</span>
-                : tech.employmentStatus === 'inactive' && (
-                  <span className="block text-ui-caption text-ink-secondary">
-                    {tech.paidWeekMinimumHours != null && !tech.paidWeekMinimumLastDay ? 'Left: type the last day in Settings' : 'Left'}
-                  </span>
-                )}
-            </TD>
-            <TD nums data-label="Pay rate">{tech.payRate != null ? `${dollars(tech.payRate)}/hr` : 'Not set'}</TD>
-            <TD data-label="Pay method">{payMethodLabel(tech)}</TD>
-            <TD data-label="Current W-4"><W4Summary w4={tech.currentW4} /></TD>
-            <TD data-label="SIMPLE IRA"><SimpleSummary election={tech.currentSimple} /></TD>
-            {/* A person who is not W-2 now is listed only to clear a minimum: no other setting or action on the card. */}
-            {settings.map(setting => <TD key={setting.label} data-label={setting.label}>
-              {setting.w2Only && tech.notW2 ? null : setting.words(tech)}
-            </TD>)}
-            <TD>
-              {/* Three or more buttons stay on one row and swipe sideways only when it is too narrow. Settings is first, so it stays in view on a phone. */}
-              <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
-                {settingsFor(settings, tech).length > 0 && <Button aria-label={`Pay settings for ${tech.name}`} onClick={() => setDialog({ kind: 'settings', tech })}>Settings</Button>}
-                {!tech.notW2 && <>
-                  <Button onClick={() => setDialog({ kind: 'w4', tech })}>Enter W-4</Button>
-                  <Button onClick={() => setDialog({ kind: 'history', tech })}>History</Button>
-                  <SimpleIraButton call={call} technician={tech} onSaved={saved} />
-                  <RateStepsButton call={call} technician={tech} onSaved={saved} />
-                  <Button onClick={() => setDialog({ kind: 'pay', tech })}>Pay method</Button>
-                </>}
-              </div>
-            </TD>
-          </TR>)}
-        </TBody>
-      </Table>
-    </Card>}
-    <ProductionSharePanel call={call} technicians={technicians} />
-    <PrintSlotsPanel call={call} />
-    <PayRuns call={call} bankKey={bankKey} settingsKey={settingsVersion} onRunsChanged={() => setFormsVersion(v => v + 1)} />
-    <PayrollForms call={call} refreshKey={formsVersion} />
+    {technicians && <EmployeesTable technicians={technicians} settings={settings} onOpen={setDialog} onSaved={saved} />}
+    {/* After the employees, so it never moves down under a finger. */}
+    {(technicians || error) && <PrintSlotsPanel call={call} />}
+    </Page>
+    <Page open={view === 'share'}><ProductionSharePanel call={call} technicians={technicians} /></Page>
+    <Page open={view === 'runs' || view === 'leave'}><PayRuns call={call} view={view} bankKey={bankKey} settingsKey={settingsVersion} onRunsChanged={() => setFormsVersion(v => v + 1)} /></Page>
+    <Page open={view === 'forms'}><PayrollForms call={call} refreshKey={formsVersion} /></Page>
     {OpenDialog && <OpenDialog technician={dialog.tech} settings={settings} onClose={close} onSaved={saved} />}
   </UiSurface>;
 }

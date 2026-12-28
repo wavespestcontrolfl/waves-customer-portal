@@ -148,3 +148,20 @@ it('a technician\'s bell has no filters, no Later and reads no inbox', async () 
   expect(screen.queryByRole('button', { name: 'Later' })).toBeNull();
   expect(did('GET', '/inbox')).toEqual([]);
 });
+
+it('an alert shows what the owner already decided about that customer', async () => {
+  feed.all[0].ownerSaid = ['Dec 24, owner said about invoice A-1: "hold these for now" (do not charge)'];
+  await show();
+  expect(screen.getAllByText(/hold these for now/)).toHaveLength(1);
+});
+
+it('an SOS that says where the phone was has a Map button, and no other alert has', async () => {
+  feed.all = [
+    row('a', 'Alert one', { metadata: { place: { lat: 27.3364, lng: -82.5307, accuracy: 8 } } }),
+    row('b', 'Alert two', { metadata: { place: { lat: 'javascript:x', lng: 1 } } }),
+  ];
+  await show();
+  const map = screen.getByRole('link', { name: 'Map' });
+  expect(map).toHaveAttribute('href', 'https://www.google.com/maps/search/?api=1&query=27.3364,-82.5307');
+  expect(map).toHaveAttribute('target', '_blank');
+});

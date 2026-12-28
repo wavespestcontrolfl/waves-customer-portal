@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, Field, Input, Select, Textarea } from '../ui';
+import { Button, Field, Input, Select, Textarea, buttonStyles, useConfirmDialog } from '../ui';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -43,9 +43,9 @@ function PhotoThumbControls({ photo, title, index, total, busy, onMove, onToggle
         <div className="w-full h-24 rounded-xs border-hairline border-zinc-200 bg-zinc-100 flex items-center justify-center text-14 text-zinc-500">Photo</div>
       )}
       <div className="flex items-center gap-1 mt-2">
-        <Button type="button" size="sm" variant="secondary" disabled={busy || index === 0} onClick={() => onMove(index, -1)} aria-label="Move photo up">↑</Button>
-        <Button type="button" size="sm" variant="secondary" disabled={busy || index === total - 1} onClick={() => onMove(index, 1)} aria-label="Move photo down">↓</Button>
-        <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => onToggleVisible(photo)}>
+        <Button type="button" size="sm" variant="row" disabled={busy || index === 0} onClick={() => onMove(index, -1)} aria-label="Move photo up">↑</Button>
+        <Button type="button" size="sm" variant="row" disabled={busy || index === total - 1} onClick={() => onMove(index, 1)} aria-label="Move photo down">↓</Button>
+        <Button type="button" size="sm" variant="row" disabled={busy} onClick={() => onToggleVisible(photo)}>
           {photo.visibleToCustomer ? 'Hide' : 'Show'}
         </Button>
       </div>
@@ -68,7 +68,7 @@ function PhotoStatusBar({ unreviewedAi, visibleToCustomer, busy, onDelete }) {
           </span>
         ) : null}
       </div>
-      <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={onDelete}>Delete</Button>
+      <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onDelete}>Delete</Button>
     </div>
   );
 }
@@ -145,7 +145,7 @@ function PhotoEditorRow({ photo, index, total, busy, onSave, onToggleVisible, on
               {saving ? 'Saving…' : 'Save'}
             </Button>
             {unreviewedAi ? (
-              <Button type="button" size="sm" variant="secondary" disabled={busy || saving} onClick={() => onMarkReviewed(photo.id)}>
+              <Button type="button" size="sm" variant="row" disabled={busy || saving} onClick={() => onMarkReviewed(photo.id)}>
                 Done
               </Button>
             ) : null}
@@ -165,17 +165,17 @@ function WalkthroughPanelHeader({ count, maxPhotos, publishedCount, canPublish, 
       </div>
       <div className="flex flex-wrap items-center gap-2">
         {aiEnabled && count > 0 ? (
-          <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={onDraftCaptions}>
+          <Button type="button" size="sm" disabled={busy} onClick={onDraftCaptions}>
             Draft captions
           </Button>
         ) : null}
         {canPublish ? (
-          <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={onPublish}>
+          <Button type="button" size="sm" disabled={busy} onClick={onPublish}>
             Publish photos, no text sent
           </Button>
         ) : null}
         {previewHref ? (
-          <a href={previewHref} target="_blank" rel="noopener noreferrer" className="inline-flex items-center rounded-xs border-hairline border-zinc-300 bg-white px-2.5 py-1.5 text-14 font-medium text-zinc-900 no-underline hover:bg-zinc-100">
+          <a href={previewHref} target="_blank" rel="noopener noreferrer" className={buttonStyles({ density: 'comfortable', className: 'no-underline' })}>
             Preview Estimate Glass
           </a>
         ) : null}
@@ -321,12 +321,16 @@ export default function EstimateWalkthroughPhotosPanel(props) {
   const data = scopedData || { photos: [], maxPhotos: 6, publishedCount: 0, canPublish: false };
   const photos = Array.isArray(data.photos) ? data.photos : [];
   const actions = useWalkthroughActions(estimateId, photos, { isCurrent, setState, setBusy, setError, setNotice, load });
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const askDelete = async (photoId) => {
+    if (await confirm('Delete this photo?', { confirmLabel: 'Delete' })) actions.deletePhoto(photoId);
+  };
 
   if (!estimateId) {
     return <div data-testid="walkthrough-photos-unsaved" className="mt-4 rounded-xs border-hairline border-zinc-200 bg-zinc-50 px-3 py-2.5 text-14 text-zinc-600">Save the estimate to attach site walkthrough photos.</div>;
   }
   if (state.status === 'error' && state.estimateId === estimateId) {
-    return <div data-testid="walkthrough-photos-error" role="alert" className="mt-4 flex items-center justify-between gap-2 rounded-xs border-hairline border-zinc-200 bg-zinc-50 px-3 py-2.5 text-14 text-alert-fg"><span>{error || 'Could not load walkthrough photos.'}</span><Button type="button" size="sm" variant="secondary" onClick={load}>Retry</Button></div>;
+    return <div data-testid="walkthrough-photos-error" role="alert" className="mt-4 flex items-center justify-between gap-2 rounded-xs border-hairline border-zinc-200 bg-zinc-50 px-3 py-2.5 text-14 text-alert-fg"><span>{error || 'Could not load walkthrough photos.'}</span><Button type="button" size="sm" onClick={load}>Retry</Button></div>;
   }
   if (state.status !== 'ready' || state.estimateId !== estimateId) return null;
 
@@ -336,13 +340,14 @@ export default function EstimateWalkthroughPhotosPanel(props) {
 
   return (
     <div data-testid="walkthrough-photos-panel" className="mt-4 rounded-xs border-hairline border-zinc-200 bg-zinc-50/70 p-3 space-y-3">
+      {confirmDialog}
       <WalkthroughPanelHeader count={photos.length} maxPhotos={maxPhotos} publishedCount={Number(data.publishedCount || 0)} canPublish={Boolean(data.canPublish)} aiEnabled={Boolean(data.aiEnabled)} previewHref={previewHref} busy={busy} onDraftCaptions={actions.draftCaptions} onPublish={actions.publishPhotos} />
       <UploadControls uploadServiceKey={uploadServiceKey} setUploadServiceKey={setUploadServiceKey} busy={busy} remaining={remaining} onFile={(f) => actions.uploadFile(f, uploadServiceKey)} />
       {error ? <div role="alert" className="text-14 text-alert-fg">{error}</div> : null}
       {notice ? <div className="text-14 text-zinc-700">{notice}</div> : null}
       <div className="space-y-2.5">
         {photos.map((photo, index) => (
-          <PhotoEditorRow key={photo.id} photo={photo} index={index} total={photos.length} busy={busy} onSave={actions.patchPhoto} onToggleVisible={actions.toggleVisible} onMarkReviewed={actions.markReviewed} onMove={actions.movePhoto} onDelete={actions.deletePhoto} />
+          <PhotoEditorRow key={photo.id} photo={photo} index={index} total={photos.length} busy={busy} onSave={actions.patchPhoto} onToggleVisible={actions.toggleVisible} onMarkReviewed={actions.markReviewed} onMove={actions.movePhoto} onDelete={askDelete} />
         ))}
       </div>
     </div>

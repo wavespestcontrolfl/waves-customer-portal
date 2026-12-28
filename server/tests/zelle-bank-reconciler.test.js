@@ -55,6 +55,8 @@ jest.mock('../services/invoice-manual-payment', () => ({
   recordManualPayment: jest.fn(async (id) => ({ invoice: { id, invoice_number: 'WPC-2026-0600', customer_id: 'cust-1', status: 'paid' }, receipt: { queued: true } })),
 }));
 jest.mock('../services/notification-service', () => ({ notifyAdmin: jest.fn(async () => undefined) }));
+// Real SQL in zelle-recorded-link-postgres.test.js.
+jest.mock('../services/zelle-recorded-link', () => ({ linkRecordedTransfers: jest.fn(async () => 0) }));
 
 const db = require('../models/db');
 const OpenBalance = require('../services/open-balance');

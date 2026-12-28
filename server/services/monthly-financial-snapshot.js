@@ -21,13 +21,13 @@ const { dateOnlyString } = require('../utils/date-only');
 const { pnlPayRunWagesLive } = require('../config/feature-gates');
 const { buildPnlReport } = require('./pnl-report');
 const { leaveOutPayRunCategory } = require('./pay-run-books');
-const { timeAllowance, buyerColumns, profitColumns } = require('./monthly-snapshot-buyer-columns');
+const { timeAllowance, buyerColumns, profitColumns, SHARED_WITH_HOME } = require('./monthly-snapshot-buyer-columns');
 const { crossSellColumns } = require('./cross-sell-rate');
 const logger = require('./logger');
 
 // Office categories, by expense_categories.name. Insurance, vehicle, ads, card fees,
 // interest, taxes, supplies and depreciation are left out on purpose: field or non-office
-// costs. Card fees are not an expenses-ledger category at all (they come from the synced
+// costs, and Home Office is the owner's home (NOT_IN_EBITDA). Card fees are not an expenses-ledger category at all (they come from the synced
 // Stripe ledger), so they cannot leak in here.
 const OFFICE_CATEGORIES = [
   'Legal & Professional',
@@ -35,7 +35,6 @@ const OFFICE_CATEGORIES = [
   'Utilities',
   'Software & Technology',
   'AI Tools',
-  'Home Office',
 ];
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -83,14 +82,17 @@ function officeCostPerStop(officeCost, paidStops) {
   return round2(num(officeCost) / stops);
 }
 
-/** Ledger expenses in the office categories for [startDate, endDate]; the pay-run category stays out when its gate is on. */
+/** Ledger expenses in the office categories for [startDate, endDate], without the owner's home share of shared bills; the pay-run category stays out when its gate is on. */
 async function officeLedgerCost(db, startDate, endDate) {
   const query = db('expenses')
     .leftJoin('expense_categories', 'expenses.category_id', 'expense_categories.id')
     .whereBetween('expenses.expense_date', [startDate, endDate])
     .whereIn('expense_categories.name', OFFICE_CATEGORIES);
   const row = await (payRunWagesOn() ? leaveOutPayRunCategory(query) : query)
-    .select(db.raw("COALESCE(SUM(expenses.amount)::text, '0') as total"))
+    .select(db.raw(
+      "COALESCE(SUM(CASE WHEN expense_categories.name = ? THEN LEAST(expenses.amount, GREATEST(0, COALESCE(expenses.tax_deductible_amount, expenses.amount))) ELSE expenses.amount END)::text, '0') as total",
+      [SHARED_WITH_HOME],
+    ))
     .first();
   return round2(row && row.total);
 }
@@ -299,9 +301,9 @@ async function runMonthlyFinancialSnapshots({ now = new Date(), catchUp = false,
   return { skipped: null, months: written };
 }
 
-// How far back a late or edited expense still changes a stored month: the last three closed months. Older rows stay as
+// How far back a late, moved or edited expense still changes a stored month: the twelve closed months the buyer view reads. Older rows stay as
 // they are (backfill-monthly-financial-snapshots.js re-writes them by hand).
-const BOOKS_REFRESH_MONTHS = 3;
+const BOOKS_REFRESH_MONTHS = 12;
 
 const sameFigure = (a, b) => (a == null || b == null ? a == b : Number(a) === Number(b));
 

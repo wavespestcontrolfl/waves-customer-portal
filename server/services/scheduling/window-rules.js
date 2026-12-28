@@ -89,7 +89,8 @@ function assertAdminAppointmentWindow({ windowStart, windowEnd, durationMinutes 
     const dur = Number.parseInt(durationMinutes, 10);
     // The row keeps the one-hour promise in both modes (owner 2026-10-30): capacity mode used to
     // write 30 here (the 2026-10-05 failure); only the PLAN uses minutes (planning-minutes.js).
-    endMin = startMin + (Number.isInteger(dur) && dur > 0 ? dur : DEFAULT_DURATION_MINUTES);
+    // A short job holds the full hour too (owner 2026-12-27): 45 minutes of work is a one-hour slot.
+    endMin = startMin + Math.max(Number.isInteger(dur) ? dur : 0, DEFAULT_DURATION_MINUTES);
   }
   if (endMin <= startMin) {
     throw invalidWindow(`Appointment end must be after its start — got ${minutesToHHMM(startMin)}-${minutesToHHMM(endMin)}`);

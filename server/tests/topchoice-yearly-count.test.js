@@ -65,6 +65,13 @@ describe('topchoiceYearlyCount (EPA 432-1217 1x/12-month cap)', () => {
     expect(knex.raw).toHaveBeenCalledTimes(2);
   });
 
+  test('counts applications recorded under the old or the current EPA number, and no other', async () => {
+    const knex = fakeKnex([]);
+    await topchoiceYearlyCount({ id: 'v5', customer_id: 'c1' }, { knex });
+    const pattern = new RegExp(knex.raw.mock.calls[0][1].epaPattern);
+    expect(['432-1217', '101563-36', '432-1433', '101563-363'].map((epa) => pattern.test(epa))).toEqual([true, true, false, false]);
+  });
+
   test('fails closed (returns null) when customer_id is missing or ledger query fails', async () => {
     expect(await topchoiceYearlyCount({ id: 'v4' }, { knex: fakeKnex([]) })).toBeNull();
     expect(await topchoiceYearlyCount(null, { knex: fakeKnex([]) })).toBeNull();

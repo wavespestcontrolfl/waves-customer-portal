@@ -21,11 +21,11 @@ export const TECH_OFFLINE_ONSITE_KEY = 'waves_tech_offline_onsite';
 export const STAFF_OFFLINE_PASS_KEY = 'waves_tech_offline_pass';
 // Ask (Intelligence Bar) prompt text saved on the device: the retired palette's
 // recent prompts (`${ASK_RECENTS_KEY}:<staff id>`, and the older key shared by
-// every login; no longer written) and the page bar's per-page recents (utils/ibStorage.js). A prompt
+// every login) and the page bar's per-page recents (ib.recents.*). None is written any more. A prompt
 // can name a customer or a private business question. The staff id is gone
 // by the time a session ends, so every login's prompts go, by key prefix.
-// Pinned prompts are deliberate saves kept per login (ib.pinned.<staff id>.*)
-// and stay; the older pinned lists shared by every login (ib.favorites.*) go.
+// Prompts staff pinned (ib.pinned.<staff id>.*) stay, though nothing shows them
+// since the pins were removed; the older pinned lists shared by every login (ib.favorites.*) go.
 // Today + tomorrow cached schedule stops & per-stop gate codes only
 // (adminOfflineCore.js), wiped on every sign-out / 401 / MFA hold.
 export const ADMIN_OFFLINE_SCHEDULE_CACHE_KEY = 'waves_admin_offline_schedule';
@@ -37,6 +37,8 @@ export const ADMIN_OFFLINE_QUOTE_NOTES_PREFIX = 'waves_admin_offline_quote_notes
 export const WALKUP_INTAKE_DRAFT_PREFIX = 'waves_walkup_intake_draft_v1:';
 export const WALKUP_INTAKE_DRAFT_LEGACY_KEY = 'waves_walkup_intake_draft_v1';
 export const ASK_RECENTS_KEY = 'admin_ib_recents';
+// Which photo tools this login has (IdentifySheet.jsx), so Diagnose still opens with no signal.
+export const PHOTO_TOOLS_KEY = 'waves_photo_tools';
 const STAFF_DEVICE_KEY_PREFIXES = [
   ASK_RECENTS_KEY,
   'ib.recents.',
@@ -64,6 +66,7 @@ export function clearStaffDeviceData() {
     ADMIN_OFFLINE_SCHEDULE_CACHE_KEY,
     WALKUP_INTAKE_DRAFT_LEGACY_KEY,
     VISIT_RATES_KEY,
+    PHOTO_TOOLS_KEY,
   ]) {
     try { localStorage.removeItem(key); } catch { /* storage unavailable */ }
   }

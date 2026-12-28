@@ -58,6 +58,10 @@ const FULL_ACCESS_TWO_STEP_TOOL_NAMES = new Set([
   'unlink_customer_family',
   // Capture-only owner Field Dev Inbox (Waves Vision Wave 2C): owner login only, always behind a confirmation card.
   'save_field_dev_note',
+  // What the owner decided about a customer (owner 2026-12-26): only his login may write "the owner said", always a card.
+  'remember_customer_decision',
+  // A new draft of a staff document (owner "Yes." 2026-12-28): owner login only, always a card; he issues it himself.
+  'draft_staff_document',
   // Money actions from the bar (owner ruling 2026-12-24): owner login only, always behind a confirmation card.
   'refund_payment',
   'charge_saved_card',
@@ -77,6 +81,8 @@ const FULL_ACCESS_TWO_STEP_TOOL_NAMES = new Set([
   'publish_blog_post',
   // Posting to our own social pages (owner ruling 2026-12-24): owner login only, always behind a confirmation card.
   'post_to_social',
+  // Stopping a waiting social post (owner "Yes." 2026-12-28): owner login only, always behind a confirmation card.
+  'unschedule_social_post',
 ]);
 
 // General admin reads (owner ruling 2026-10-12, GATE_IB_GENERAL_READ):
@@ -85,7 +91,7 @@ const FULL_ACCESS_TWO_STEP_TOOL_NAMES = new Set([
 // named here beside FULL_ACCESS_TWO_STEP_TOOL_NAMES because they use the same
 // one predicate (ibFullAccess). action-registry.js allowed() refuses them
 // without fullAccess, so no tool list offers them to another login.
-const FULL_ACCESS_READ_TOOL_NAMES = new Set(['find_admin_reads', 'read_admin_data', 'find_admin_edits', 'list_field_dev_notes']);
+const FULL_ACCESS_READ_TOOL_NAMES = new Set(['find_admin_reads', 'read_admin_data', 'find_admin_edits', 'list_field_dev_notes', 'read_staff_document']);
 
 // Writes with a structural preview→confirmed two-step in their executor.
 // Their no-confirmed call produces the rich preview shown to the operator.
@@ -104,6 +110,17 @@ const WRITE_TWO_STEP_TOOL_NAMES = new Set([
   'create_customer',
   'update_property_access',
   'add_house_note',
+  // message_office (owner 2026-12-28): a technician's message to the office, technician logins only (tech-action-tools.js).
+  'message_office',
+  // add_customer (owner 2026-12-28): New customer as a technician has it, technician logins only (tech-action-tools.js).
+  'add_customer',
+  // book_visit (owner 2026-12-28): Book on a stop, technician logins only (tech-book-action.js).
+  'book_visit',
+  // The technician's own cart on Schedule (owner 2026-12-28), technician logins only (tech-cart-action.js).
+  'change_my_cart',
+  'order_my_cart',
+  'remember_customer_decision',
+  'draft_staff_document',
   'optimize_all_routes',
   'optimize_tech_route',
   'assign_technician',
@@ -164,6 +181,8 @@ const WRITE_TWO_STEP_TOOL_NAMES = new Set([
   'publish_blog_post',
   // Posting to our own social pages (owner ruling 2026-12-24): owner login only, always behind a confirmation card.
   'post_to_social',
+  // Stopping a waiting social post (owner "Yes." 2026-12-28): owner login only, always behind a confirmation card.
+  'unschedule_social_post',
   // switch_visit_to_annual_prepay (owner request 2026-11-05): the Schedule on-site switch's own
   // one-transaction switch (runPrepaySwitch), in process behind a card; voids the per-application
   // draft and mints an UNPAID prepay invoice. Sends nothing, charges nothing.
@@ -175,6 +194,8 @@ const WRITE_TWO_STEP_TOOL_NAMES = new Set([
   'mark_en_route',
   // split_visit (owner ruling 2026-12-24): the day board's Separate button behind a card on every login; it can't be put back.
   'split_visit',
+  // label_visit_photo (owner 2026-12-28): the photo list's description box behind a card on every login; the customer reads it on the report.
+  'label_visit_photo',
   // complete_visit (owner ruling 2026-12-24): the pest Complete sheet behind a card on every login; it messages and can bill.
   'complete_visit',
   // place_call (owner ruling 2026-12-24): the Call button behind a card on every login; it rings a staff phone, then the customer.

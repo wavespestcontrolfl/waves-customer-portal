@@ -75,11 +75,8 @@ const SERVICE = {
   reportFlow: true, traceEligible: true, lat: 27.4, lng: -82.5, technicianName: 'Adam',
 };
 
-// With voice fill on, a one-tap visit opens with no products (talk-first): the usual mix goes on with its button.
+// A one-tap visit opens on the usual mix, sized for the home.
 async function usualMixOn() {
-  await screen.findByRole('button', { name: /^(Usual mix|Taurus SC.*)$/ });
-  const usual = screen.queryByRole('button', { name: 'Usual mix' });
-  if (usual) fireEvent.click(usual);
   await screen.findByText('¾ gal · 0.3 fl oz');
 }
 async function openSheet(request, props = {}) {
@@ -401,7 +398,7 @@ describe('one-tap: not a plain recurring pest report', () => {
     const request = makeRequest({ service: CLEANOUT });
     render(<FastCompleteSheet service={{ ...SERVICE, serviceType: 'Initial Pest Cleanout' }} request={request} onClose={() => {}} onCompleted={() => {}} voiceFillEnabled />);
     await screen.findByRole('button', { name: 'Generate AI report' });
-    expect(document.querySelectorAll('.tech-product-line')).toHaveLength(0);
+    expect(document.querySelectorAll('.tech-product-line:not([aria-label="Customer"])')).toHaveLength(0);
     writeNote();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));

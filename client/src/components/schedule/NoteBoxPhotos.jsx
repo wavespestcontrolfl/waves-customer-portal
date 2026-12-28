@@ -104,7 +104,7 @@ function InlinePhotoCard({ photo, index, disabled, palette, button, captionPrese
     }
   };
   return (
-    <div style={{ position: 'relative', width: 'calc(50% - 5px)', minWidth: 140, display: 'grid', gap: 6 }}>
+    <div style={{ position: 'relative', flex: '0 0 160px', display: 'grid', gap: 6 }}>
       <button
         type="button"
         onClick={onZoom}
@@ -143,7 +143,7 @@ function InlinePhotoCard({ photo, index, disabled, palette, button, captionPrese
 function PhotoListGrid({ photos, inlineCaptions, disabled, savingKeys, palette, button, captionPresets, onOpen, onZoom, onCaption, onRemove, onInlineDirty }) {
   if (!photos.length) return null;
   return (
-    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+    <div className="u-scroll-strip" style={{ display: 'flex', gap: 14, padding: '8px 8px 0 0' }}>
       {photos.map((photo, index) => {
         const key = String(photoKey(photo) ?? index);
         const cardDisabled = disabled || Boolean(savingKeys && savingKeys[key]);

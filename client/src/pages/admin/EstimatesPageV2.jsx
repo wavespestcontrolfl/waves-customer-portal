@@ -42,6 +42,7 @@ import { LeadsSection } from "./LeadsTabs";
 import { useKeepLastList } from "../../hooks/usePhoneListReturn";
 import { readLastList } from "../../lib/adminReadCache";
 import RowActionsMenu from "../../components/admin/RowActionsMenu";
+import { TierMark } from "../../components/admin/TierShield";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { MobileActionScope } from "../../components/admin/AdminMobileActionSlot";
 const EstimateToolViewV2 = lazyPanel(() => import("./EstimateToolViewV2"));
@@ -173,7 +174,9 @@ function isPipelineVisibleQuote(e) {
 
 function estimatePipelineFetchPaths(filter, selectedQuote) {
   if (selectedQuote) return [`/admin/estimates?selectedQuote=${encodeURIComponent(selectedQuote)}&archived=all&limit=1&pricingRisk=1`];
-  // limit=all → server-side ESTIMATE_LIST_LIMIT cap. The Open chart
+  // Only a sent or viewed estimate can be open, and that chart shows no pricing risk.
+  if (filter === "open") return ["sentOnly=1", "status=viewed"].map((which) => `/admin/estimates?${which}&limit=all`);
+  // limit=all → server-side ESTIMATE_LIST_LIMIT cap. Leads
   // counts every open estimate from this list, so a numeric page-size here would
   // silently undercount once the table outgrows it.
   const base = `limit=all&pricingRisk=1`;
@@ -204,7 +207,7 @@ async function fetchEstimatePipelineRows(filter, selectedQuote) {
   };
 }
 
-// The rows Leads and the Open chart on the Dashboard tab count: the open pipeline plus archived wins (won = won forever).
+// The rows Leads counts: the open pipeline plus archived wins (won = won forever).
 async function fetchEstimateAnalyticsRows() {
   const [pipeline, archivedAccepted = {}] = await Promise.all([
     fetchEstimatePipelineRows("all"),
@@ -215,6 +218,9 @@ async function fetchEstimateAnalyticsRows() {
     truncated: !!pipeline.truncated || !!archivedAccepted.truncated,
   };
 }
+
+// The rows the Open chart on the Dashboard tab counts.
+const fetchOpenEstimateRows = () => fetchEstimatePipelineRows("open");
 
 // The estimate a link asks for, archived or not, with every live one: its person may have another out.
 async function fetchLinkedEstimateRows(id) {
@@ -869,7 +875,7 @@ function EstimatePricingAuditModal({
               />{" "}
               <CompactStatItem
                 label="WaveGuard"
-                value={audit.estimate.waveguardTier || "—"}
+                value={audit.estimate.waveguardTier ? <TierMark tier={audit.estimate.waveguardTier} /> : "—"}
                 sub={audit.estimate.pricingVersion || "saved result"}
               />{" "}
             </CompactStatSummary>
@@ -878,7 +884,7 @@ function EstimatePricingAuditModal({
                 {" "}
                 <Card className="p-4">
                   {" "}
-                  <div className="text-ui-body uppercase tracking-label text-ink-tertiary mb-2">
+                  <div className="text-ui-body text-ink-tertiary mb-2">
                     Sent Snapshot
                   </div>{" "}
                   <div className="grid grid-cols-3 gap-3">
@@ -914,7 +920,7 @@ function EstimatePricingAuditModal({
                 </Card>{" "}
                 <Card className="p-4">
                   {" "}
-                  <div className="text-ui-body uppercase tracking-label text-ink-tertiary mb-2">
+                  <div className="text-ui-body text-ink-tertiary mb-2">
                     Current Audit
                   </div>{" "}
                   <div className="grid grid-cols-3 gap-3">
@@ -991,7 +997,7 @@ function EstimatePricingAuditModal({
             </div>{" "}
             <div className="border-hairline border-zinc-200 rounded-md overflow-hidden">
               {" "}
-              <div className="hidden md:grid grid-cols-[1.1fr_0.85fr_0.75fr_0.65fr_0.75fr_1fr_0.65fr] gap-3 px-3 py-2 bg-zinc-50 text-ui-body uppercase tracking-label text-ink-tertiary font-medium">
+              <div className="hidden md:grid grid-cols-[1.1fr_0.85fr_0.75fr_0.65fr_0.75fr_1fr_0.65fr] gap-3 px-3 py-2 bg-zinc-50 text-ui-body text-ink-tertiary font-medium">
                 {" "}
                 <div>Line</div> <div>Price Source</div> <div>Protocol</div>{" "}
                 <div>Revenue</div> <div>COGS</div> <div>Margin / Warnings</div>{" "}
@@ -1271,7 +1277,7 @@ export function EngineReviewModal({ estimate, onClose }) {
         </Badge>
         {(engine.laneReasons || []).length > 0 && (
           <div>
-            <div className="text-ui-body uppercase tracking-label text-ink-tertiary mb-2">
+            <div className="text-ui-body text-ink-tertiary mb-2">
               Review reasons
             </div>
             <ul className="list-disc pl-5 space-y-1 text-ui-body text-zinc-800">
@@ -1283,7 +1289,7 @@ export function EngineReviewModal({ estimate, onClose }) {
         )}
         {engine.reviewNotes && (
           <div>
-            <div className="text-ui-body uppercase tracking-label text-ink-tertiary mb-2">
+            <div className="text-ui-body text-ink-tertiary mb-2">
               Engine notes and evidence
             </div>
             <pre className="whitespace-pre-wrap font-sans text-ui-body text-zinc-800 bg-zinc-50 border-hairline border-zinc-200 rounded-xs p-3">
@@ -1293,7 +1299,7 @@ export function EngineReviewModal({ estimate, onClose }) {
         )}
         {(engine.marginWarnings || []).length > 0 && (
           <div>
-            <div className="text-ui-body uppercase tracking-label text-ink-tertiary mb-2">
+            <div className="text-ui-body text-ink-tertiary mb-2">
               Margin review (report-only — nothing moved the price)
             </div>
             <ul className="list-disc pl-5 space-y-1 text-ui-body text-zinc-800">
@@ -1310,7 +1316,7 @@ export function EngineReviewModal({ estimate, onClose }) {
         )}
         {agentReview?.reasoning && (
           <div>
-            <div className="text-ui-body uppercase tracking-label text-ink-tertiary mb-2">
+            <div className="text-ui-body text-ink-tertiary mb-2">
               Agent reasoning
             </div>
             <pre className="whitespace-pre-wrap font-sans text-ui-body text-zinc-800 bg-zinc-50 border-hairline border-zinc-200 rounded-xs p-3">
@@ -1328,7 +1334,7 @@ export function EngineReviewModal({ estimate, onClose }) {
         )}
         {(agentReview?.assumptions || []).length > 0 && (
           <div>
-            <div className="text-ui-body uppercase tracking-label text-ink-tertiary mb-2">
+            <div className="text-ui-body text-ink-tertiary mb-2">
               Assumptions made
             </div>
             <ul className="list-disc pl-5 space-y-1 text-ui-body text-zinc-800">
@@ -1340,7 +1346,7 @@ export function EngineReviewModal({ estimate, onClose }) {
         )}
         {(agentReview?.uncertainty || []).length > 0 && (
           <div>
-            <div className="text-ui-body uppercase tracking-label text-ink-tertiary mb-2">
+            <div className="text-ui-body text-ink-tertiary mb-2">
               Uncertainty flags
             </div>
             <ul className="list-disc pl-5 space-y-1 text-ui-body text-zinc-800">
@@ -1352,7 +1358,7 @@ export function EngineReviewModal({ estimate, onClose }) {
         )}
         {(agentReview?.belowTargetServices || []).length > 0 && (
           <div>
-            <div className="text-ui-body uppercase tracking-label text-ink-tertiary mb-2">
+            <div className="text-ui-body text-ink-tertiary mb-2">
               Below margin target
             </div>
             <ul className="list-disc pl-5 space-y-1 text-ui-body text-zinc-800">
@@ -1978,7 +1984,6 @@ function useEstimateDesk({ search, selectedId }) {
     source: (e) => <EstimateSource source={e?.source} />,
     problem: (e) => (e && isOpenEstimate(e) ? estimateProblems(e, on)[0] : null),
     buttons: (e) => estimateButtons(e, on, actionLocks, filter),
-    openHistory: show("customer"),
     renderEstimate: (e, lead) => <EstimateLine key={e.id} estimate={e} on={{ ...on, lost: (row) => on.lost(row, lead) }} toggles={toggles} onSoldByChanged={refreshEstimates} />,
     outcomes: (e, lead) => filter === "call_today" && e && (
       <CallOutcomeButtons estimate={e} onPick={(row, outcome) => callOutcomes.save(row, outcome, lead)} saving={callOutcomes.saving.has(e.id)} className="mt-2" />
@@ -2185,7 +2190,7 @@ function EstimatesWorkspace() {
       {activeTab === "leads" && !hasIncoming && (
         <LeadsTab newLeadRequest={newLeadRequest} />
       )}
-      {activeTab === "dashboard" && <QuotesDashboard readEstimates={fetchEstimateAnalyticsRows} onList={openList} onLead={(id) => setSearchParams({ lead: id })} />}
+      {activeTab === "dashboard" && <QuotesDashboard readEstimates={fetchOpenEstimateRows} onList={openList} onLead={(id) => setSearchParams({ lead: id })} />}
       {activeTab === "new" && (
         <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading estimator…</div>}>
           <EstimateSendProvider onSent={() => selectTab("leads")}><EstimateToolViewV2 sayIt

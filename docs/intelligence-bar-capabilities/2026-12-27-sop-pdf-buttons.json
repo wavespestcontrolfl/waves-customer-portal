@@ -1,0 +1,3 @@
+[
+  {"id":"d8f4fed3939fe1b805c02e10","module":"shared admin","ui":{"file":"client/src/components/PdfActions.jsx","line":13,"handler":"fetchPdf"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_exception","reviewedFingerprint":"1xxoJH3vCuR9TWEy58mH24yU4bUaEcuW7_jTU9I-P58","exception":{"review":"docs/design/decisions/2026-12-27-sop-open-download-share.md; client/src/components/PdfActions.test.jsx; client/src/components/protocols/SopLibrary.test.jsx","reason":"Reads the PDF of an SOP so staff can open, download or share the file from their own device. It sends nothing itself, charges nothing and calls no AI. No Intelligence Bar tool is granted and this surface remains unsupported/unverified in the capability denominator."}}
+]

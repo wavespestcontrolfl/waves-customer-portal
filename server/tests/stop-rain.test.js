@@ -53,6 +53,14 @@ describe('zoneHourlyOutlooks', () => {
     expect(boundedHourlyRain).toHaveBeenCalledTimes(2);
   });
 
+  it('asks the paid backup unless told not to', async () => {
+    boundedHourlyRain.mockClear();
+    boundedHourlyRain.mockResolvedValue(hours);
+    await zoneHourlyOutlooks(['venice'], { venice: { lat: 1, lng: 2 } });
+    await zoneHourlyOutlooks(['venice'], { venice: { lat: 1, lng: 2 } }, { nwsOnly: true });
+    expect(boundedHourlyRain.mock.calls.map((call) => call[3])).toEqual([{ nwsOnly: false }, { nwsOnly: true }]);
+  });
+
   it('reads a rejected lookup as no outlook', async () => {
     boundedHourlyRain.mockRejectedValue(new Error('nws down'));
     await expect(zoneHourlyOutlooks(['venice'], { venice: { lat: 1, lng: 2 } })).resolves.toEqual({ venice: null });

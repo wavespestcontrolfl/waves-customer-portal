@@ -1,22 +1,12 @@
 /**
- * Who may hear from a website-only line.
+ * Has this person called or texted a website-only line?
  *
  * A call to a website-only line (config/shared-phone-lines) proves a website
- * visit: the Calls and Leads screens list it as Website. So a staff text or
- * call goes out from one only to a person who already called or texted that
- * line. Anyone else would learn the number outside the website, and a later
- * call from them would be counted as a website lead.
- *
- * Every staff route that sends a text from a line the sender picks checks it
- * here: the Communications composer (the Intelligence Bar and like-text sends
- * run through it), the lead composer, the draft approve and revise sends, and
- * the scheduled-text route. The scheduled-text dispatcher checks it again at
- * send time (scheduled-sms-delivery.js), because the contact fan-out can move
- * a queued text to a new phone. Replies pass: a text to someone who called or
- * texted that line. In the year to 2026-11-19 every text and call sent from a
- * website-only line was one. A staff call needs no check: its caller ID is
- * the home line or the main line (admin-communications.js callHandler,
- * home-line.js homeLineCallerId), whatever line the screen picked.
+ * visit: the Calls and Leads screens list it as Website. The one user is the
+ * automatic booking text after a call (call-booking-link-text.js
+ * bookingTextLine): it picks a shared line instead when the person never
+ * reached Waves on the website-only one, and still sends. Nothing is refused:
+ * staff may text anyone from any line (owner 2026-12-26).
  *
  * Read-only. Phone identity is the full E.164 number, never a bare last-10
  * suffix: phoneMatchDigits on our side, storedE164Sql on the stored side. A
@@ -32,7 +22,7 @@ const { websiteOnlyLines } = require('../config/shared-phone-lines');
 const { phoneMatchDigits } = require('../utils/phone');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 
-const WEBSITE_LINE_REFUSAL = 'That line is shown only on a Waves website. Use it only for someone who already called or texted it, or pick another line.';
+const WEBSITE_LINE_REFUSAL = 'website_line_no_contact';
 
 // A number's E.164 identity, or null: phoneMatchDigits gives its full digits first.
 const e164Of = (number) => {
@@ -57,7 +47,7 @@ function websiteOnlyLineE164(number) {
 }
 
 /**
- * WEBSITE_LINE_REFUSAL when a staff text or call from `fromNumber` to `to`
+ * WEBSITE_LINE_REFUSAL when a text from `fromNumber` to `to`
  * would give a website-only line to a person who never called or texted it;
  * otherwise null (any other line, or a reply on that line).
  */

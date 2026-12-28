@@ -569,6 +569,11 @@ export class ApiClient {
     return this.request(`/schedule/${id}/confirm`, { method: 'POST', body: JSON.stringify(shown || {}) });
   }
 
+  // Mud dauber nests on an upcoming pest visit (GATE_MUD_DAUBER_ADDON). `was` = the count the card showed.
+  setVisitNests(id, count, was) {
+    return this.request(`/schedule/${id}/nests`, { method: 'PUT', body: JSON.stringify({ count, was }) });
+  }
+
   // Visit prep photos, app entry (GATE_VISIT_PREP_PHOTOS): posts the SAME
   // multipart FormData VisitPrepPhotoForm builds for the public appointment
   // page, to the customer-authenticated twin of that route. Goes through

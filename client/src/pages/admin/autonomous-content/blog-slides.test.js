@@ -11,7 +11,7 @@ const slides = (feed) => blogSlides({ value: { ...FEED, ...feed } });
 
 describe("blogSlides", () => {
   it("adds up the clicks and names the best month", () => {
-    expect(slides()[0].say).toBe("2,000 clicks, the most in November");
+    expect(slides()[0].say).toBe("November brought the most clicks, 1,200 of 2,000");
   });
 
   // The stored verdict weighs position and clicks together: a page can earn "improved" on clicks while its position fell.

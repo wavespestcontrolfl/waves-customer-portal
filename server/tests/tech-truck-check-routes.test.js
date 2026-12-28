@@ -12,15 +12,21 @@ jest.mock('../services/truck-kit', () => ({
   recordTruckCheck: jest.fn(),
 }));
 
+jest.mock('../services/truck-photos', () => ({ saveTruckPhotos: jest.fn(), truckPhotosDue: jest.fn(async () => true) }));
+
+jest.mock('../services/equipment-maintenance', () => ({ servicesDueOn: jest.fn(async () => [{ task: 'Oil change', unit: 'miles', left: 400 }]) }));
+
 const truckKit = require('../services/truck-kit');
+const { saveTruckPhotos, truckPhotosDue } = require('../services/truck-photos');
+const { servicesDueOn } = require('../services/equipment-maintenance');
 const router = require('../routes/tech-truck-check');
 
 function layerFor(method, path) {
   return router.stack.find((l) => l.route && l.route.path === path && l.route.methods[method]);
 }
 
-async function run(method, { body = {} } = {}) {
-  const layer = layerFor(method, '/');
+async function run(method, { body = {}, path = '/', checkPhotos } = {}) {
+  const layer = layerFor(method, path);
   if (!layer) throw new Error(`route not found: ${method.toUpperCase()} /`);
   const handler = layer.route.stack[layer.route.stack.length - 1].handle;
   const res = {
@@ -30,7 +36,7 @@ async function run(method, { body = {} } = {}) {
     set(k, v) { this.headers[k] = v; return this; },
   };
   let nextErr;
-  await handler({ body, technicianId: 'tech-1', techRole: 'technician' }, res, (err) => { nextErr = err; });
+  await handler({ body, checkPhotos, technicianId: 'tech-1', techRole: 'technician' }, res, (err) => { nextErr = err; });
   if (nextErr) throw nextErr;
   return res;
 }
@@ -52,6 +58,34 @@ test('GET gives each item the stock picture Equipment shows, and null where ther
   expect(kit[1]).toEqual({ id: 'e2', name: 'Sample hose reel', open_issue: 'missing', photoUrl: null });
 });
 
+test('GET says whether the truck photos are due, and never for a login without a truck', async () => {
+  truckKit.truckKitStatus.mockResolvedValue({ truck: { id: 'v1' }, kit: [] });
+  expect((await run('get')).body.photosDue).toBe(true);
+  expect(truckPhotosDue).toHaveBeenCalledWith('v1');
+  truckKit.truckKitStatus.mockResolvedValue({ truck: null, kit: [] });
+  expect((await run('get')).body.photosDue).toBe(false);
+});
+
+test('GET lists the service the truck is due for, and none for a login without a truck', async () => {
+  truckKit.truckKitStatus.mockResolvedValue({ truck: { id: 'v1' }, kit: [] });
+  expect((await run('get')).body.services).toEqual([{ task: 'Oil change', unit: 'miles', left: 400 }]);
+  expect(servicesDueOn).toHaveBeenCalledWith('v1');
+  truckKit.truckKitStatus.mockResolvedValue({ truck: null, kit: [] });
+  expect((await run('get')).body.services).toEqual([]);
+});
+
+test('POST /photos saves a set for the signed-in technician, and a refusal keeps its status', async () => {
+  const checkPhotos = new Map([['front', [{}]]]);
+  const send = () => run('post', { path: '/photos', body: { vehicleId: 'v1', clientKey: 'page-key-0001', technicianId: 'someone-else' }, checkPhotos });
+  saveTruckPhotos.mockResolvedValue({ id: 's1' });
+  expect(await send()).toMatchObject({ statusCode: 201, body: { set: { id: 's1' } } });
+  expect(saveTruckPhotos).toHaveBeenCalledWith({ technicianId: 'tech-1', vehicleId: 'v1', clientKey: 'page-key-0001', files: checkPhotos });
+  saveTruckPhotos.mockRejectedValue(Object.assign(new Error('Open it again.'), { code: 'kit_changed' }));
+  expect(await send()).toMatchObject({ statusCode: 409, body: { error: 'Open it again.', code: 'kit_changed' } });
+  saveTruckPhotos.mockRejectedValue(Object.assign(new Error('Only JPG'), { statusCode: 415 }));
+  expect((await send()).statusCode).toBe(415);
+});
+
 test('POST passes the page\'s idempotency key through', async () => {
   await run('post', { body: { results: [], clientKey: 'page-key-0001' } });
   expect(truckKit.recordTruckCheck).toHaveBeenCalledWith(expect.objectContaining({ clientKey: 'page-key-0001' }));
@@ -60,10 +94,10 @@ test('POST passes the page\'s idempotency key through', async () => {
 test('POST records a check for the signed-in technician and answers 201', async () => {
   truckKit.recordTruckCheck.mockResolvedValue({ check: { id: 'k1' } });
   const results = [{ equipmentId: 'e1', state: 'present' }];
-  const res = await run('post', { body: { results } });
+  const res = await run('post', { body: { vehicleId: 'v1', results } });
   expect(res.statusCode).toBe(201);
   expect(res.body).toEqual({ check: { id: 'k1' } });
-  expect(truckKit.recordTruckCheck).toHaveBeenCalledWith({ technicianId: 'tech-1', results, clientKey: null });
+  expect(truckKit.recordTruckCheck).toHaveBeenCalledWith({ technicianId: 'tech-1', vehicleId: 'v1', results, clientKey: null });
 });
 
 test('POST maps the service errors: no truck 404, bad results 400, changed kit 409 with the kit', async () => {

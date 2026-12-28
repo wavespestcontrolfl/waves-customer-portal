@@ -144,7 +144,7 @@ describe("AdminInvoicesPage CreateInvoice service-record date handling (B-56c)",
       </MemoryRouter>,
     );
 
-    fireEvent.click(await screen.findByRole("button", { name: "Create invoice", exact: true }));
+    fireEvent.click(await screen.findByRole("button", { name: "Invoice", exact: true }));
     const searchInput = await screen.findByLabelText("Find customer");
     fireEvent.change(searchInput, { target: { value: "Pat" } });
     fireEvent.click(await screen.findByRole("button", { name: /Pat Sample/ }));
@@ -289,7 +289,7 @@ describe("AdminInvoicesPage ET day grouping, receipt warning, Tap-to-Pay latch, 
     fireEvent.click(await screen.findByRole("button", { name: /First Invoice.*WPC-001/ }));
     fireEvent.click(screen.getByRole("button", { name: /Second Invoice.*WPC-002/ }));
 
-    expect(await screen.findByText(/Touches sent:/)).toHaveTextContent("Touches sent: 1 of 4");
+    expect(await screen.findByText(/Reminders sent:/)).toHaveTextContent("Reminders sent: 1 of 4");
     expect(screen.getByText(/Next:/)).toHaveTextContent(/Next: Day 3 on 7\/22\/2026, 10:00:00 AM ET/);
 
     // Late inv-1 response must not overwrite inv-2's FollowupPanel.
@@ -304,6 +304,6 @@ describe("AdminInvoicesPage ET day grouping, receipt warning, Tap-to-Pay latch, 
     });
 
     expect(screen.queryByText(/Stale invoice 1/)).not.toBeInTheDocument();
-    expect(screen.getByText(/Touches sent:/)).toHaveTextContent("Touches sent: 1 of 4");
+    expect(screen.getByText(/Reminders sent:/)).toHaveTextContent("Reminders sent: 1 of 4");
   });
 });

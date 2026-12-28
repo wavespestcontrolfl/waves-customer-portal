@@ -205,7 +205,7 @@ describe("finding 3: payment plan uses what is still owed", () => {
     expect(dialog.getByLabelText("Payment amount")).toHaveValue(16.67);
 
     fireEvent.click(
-      dialog.getByRole("button", { name: "Create plan", exact: true }),
+      dialog.getByRole("button", { name: "Create & email plan", exact: true }),
     );
     await waitFor(() =>
       expect(
@@ -234,7 +234,7 @@ describe("finding 3: payment plan uses what is still owed", () => {
     const amount = dialog.getByLabelText("Payment amount");
     expect(amount).toHaveValue(6.67);
     const create = dialog.getByRole("button", {
-      name: "Create plan",
+      name: "Create & email plan",
       exact: true,
     });
     expect(create).toBeEnabled();

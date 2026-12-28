@@ -499,25 +499,21 @@ it.each(['after generation', 'during generation', 'with a recorded measurement']
   if (!measured) expect(screen.getByText(/the draft\s+was cleared/)).toBeTruthy();
 }, 15000);
 
-it('prefills the engine mix and submits findings and inspection actions once, with edited quantities', async () => {
+it('prefills the engine mix and submits inspection actions once, with no finding box, with edited quantities', async () => {
   mount();
   await waitFor(() => expect(screen.getByPlaceholderText('Total').value).toBe('15'));
   expect(screen.getByPlaceholderText('Sq ft').value).toBe('5000');
   expect(screen.queryByText('Add lawn length photo')).toBeNull();
   fireEvent.change(screen.getByPlaceholderText('Sq ft'), { target: { value: '4000' } });
   expect(screen.getByPlaceholderText('Total').value).toBe('12');
-  const statement = 'Leaf spotting consistent with gray leaf spot was observed.';
-  fireEvent.change(screen.getByLabelText('Finding', { exact: true }), { target: { value: statement } });
-  fireEvent.change(screen.getByLabelText('Location', { exact: true }), { target: { value: 'Back yard' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Add finding to report' }));
+  expect(screen.queryByText('Add an issue or improvement')).toBeNull();
   fireEvent.change(screen.getByText('Add protocol action...').parentElement, { target: { value: 'lawn-field-3' } });
   fireEvent.click(screen.getByRole('button', { name: /complete & send recap/i }));
   await waitFor(() => expect(submit).toHaveBeenCalledOnce());
   const body = submit.mock.calls[0][1];
   expect(body.products).toHaveLength(1);
   expect(body.products[0]).toMatchObject({ productId: 'test-k', rate: 3, totalAmount: 12, areaValue: '4000', applicationArea: 'Front yard, Back yard, Side yards' });
-  expect(body.observations).toEqual([`${statement} Location: Back yard.`]);
-  expect(body.structuredObservations).toEqual(body.observations);
+  expect(body.observations).toEqual([]);
   expect(body.protocolActionsCompleted).toEqual(['Tested irrigation coverage']);
   expect(body).not.toHaveProperty('gaugePhoto');
 });
@@ -529,7 +525,6 @@ it('keeps the existing defaults when the server flag is disabled, even with a qu
   mount();
   await screen.findByText('Photos confirmed');
   expect(screen.queryByPlaceholderText('Total')).toBeNull();
-  expect(screen.queryByRole('group', { name: 'Lawn findings' })).toBeNull();
 });
 
 it('preserves an intentionally empty product list restored before the plan arrives', async () => {
@@ -574,7 +569,7 @@ it('prunes an out-of-line tip restored after the current lawn library has loaded
     selectedTipIds: ['moisture_ac_drip', 'lawn_water_morning'], areasServiced: ['Front yard'],
   }));
   mount();
-  await waitFor(() => { const box = screen.getByLabelText('Search tips'); if (box.placeholder) throw new Error('tips still loading'); return box; });
+  await waitFor(() => { const box = screen.getByLabelText('Search tips'); if (/loading/i.test(box.placeholder)) throw new Error('tips still loading'); return box; });
   fireEvent.click(await screen.findByRole('button', { name: 'Restore', exact: true }));
   await screen.findByText('Photos confirmed');
   fireEvent.click(screen.getByRole('button', { name: /complete & send recap/i }));

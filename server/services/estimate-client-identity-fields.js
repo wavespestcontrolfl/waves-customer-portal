@@ -34,6 +34,8 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'fleaSizeBasisReplay',
   // The price and visits a saved German roach cleanout was sold with (estimate-german-roach-replay).
   'germanRoachReplay',
+  // The price a saved stand-alone cockroach treatment was sold at (same module).
+  'cockroachReplay',
   // Route-set flea inputs of the public website quote (the server lookup's measured home beside the substituted 2,000 default).
   'fleaMeasuredHomeSqFt',
   'homeSqFtIsDefault',
@@ -120,6 +122,8 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'legacyMosquitoPlanPrices',
   // Spot sealing at $175 (new quotes only, owner 2026-12-25): server-derived from its own stamp, same rule.
   'legacySealSpotPrice',
+  // The plan customer's $149 one-time minimum (new quotes only, owner 2026-12-28): server-derived from their own stamps, same rule.
+  ...require('./pricing-engine/one-time-minimum').STAMPS,
   // Lawn Plugging V2 replay state (GATE_TURF_PRICING_V2, owner 2026-12-02): server-derived from stored rows only.
   'pluggingV2Replay',
   'pluggingPricingKnobs',

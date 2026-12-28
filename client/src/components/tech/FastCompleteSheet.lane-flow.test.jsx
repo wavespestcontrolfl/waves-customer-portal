@@ -125,11 +125,11 @@ describe('the swept eaves and webs box on a lane visit', () => {
 });
 
 describe('the lane record on the sheet', () => {
-  test('reads the visit\'s own record from the note, shows each field with its words, and writes the report and the completion from it', async () => {
+  test('reads the visit\'s own record from the note, shows each field, and writes the report and the completion from it', async () => {
     const request = makeRequest();
     await openSheet(request);
     // Never the pest house mix.
-    expect(document.querySelectorAll('.tech-product-line')).toHaveLength(0);
+    expect(document.querySelectorAll('.tech-product-line:not([aria-label="Customer"])')).toHaveLength(0);
     addProduct('Temprid FX', '1');
     await generate();
     expect(request.bodies('/lane-facts')).toEqual([{ note: NOTE }]);
@@ -141,9 +141,9 @@ describe('the lane record on the sheet', () => {
     expect(written.products[0]).not.toHaveProperty('applicationArea');
 
     expect(within(fieldRow('Where')).getByText('Primary bedroom · Furniture / upholstery')).toBeTruthy();
-    expect(within(fieldRow('Where')).getByText('“treated the master bedroom” · “the living room couch”')).toBeTruthy();
     expect(within(fieldRow('Evidence observed')).getByText('Live adults')).toBeTruthy();
-    expect(within(fieldRow('Evidence observed')).getByText('“live ones on the couch seams”')).toBeTruthy();
+    // The tech is trusted (owner 2026-12-28): the words a value came from are never shown.
+    expect(recordCard().textContent).not.toMatch(/[“”]|Heard/);
     // No pest facts line, no trace step.
     expect(screen.queryByTestId('fast-complete-heard')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Trace' })).toBeNull();
@@ -186,8 +186,6 @@ describe('the lane record on the sheet', () => {
     // The pick is the answer: the choices close.
     expect(within(recordCard()).queryByRole('group', { name: 'Evidence observed' })).toBeNull();
     expect(within(fieldRow('Evidence observed')).getByText('Live nymphs')).toBeTruthy();
-    // The words heard were for another value.
-    expect(within(fieldRow('Evidence observed')).queryByText('“live ones on the couch seams”')).toBeNull();
     expect(screen.getByText(/You changed the visit after this report was written/)).toBeTruthy();
     // A stale report is written again before it can be sent.
     expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeNull();
@@ -201,34 +199,6 @@ describe('the lane record on the sheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     expect(request.bodies('/complete')[0].structuredObservations).toEqual(['Scheduled follow-up treatment', 'Live nymphs', 'Preparation complete']);
-  });
-
-  test('a pick drops the words a fill stood on, even when the filled value is picked again', async () => {
-    const request = makeRequest();
-    await openSheet(request);
-    addProduct('Temprid FX', '1');
-    await generate();
-    fireEvent.click(within(recordCard()).getByRole('button', { name: 'Change Evidence observed' }));
-    fireEvent.click(within(within(recordCard()).getByRole('group', { name: 'Evidence observed' })).getByRole('button', { name: 'Live nymphs' }));
-    fireEvent.click(within(recordCard()).getByRole('button', { name: 'Change Evidence observed' }));
-    fireEvent.click(within(within(recordCard()).getByRole('group', { name: 'Evidence observed' })).getByRole('button', { name: 'Live adults' }));
-    expect(within(fieldRow('Evidence observed')).getByText('Live adults')).toBeTruthy();
-    expect(within(fieldRow('Evidence observed')).queryByText('“live ones on the couch seams”')).toBeNull();
-    // A group nobody touched keeps its words.
-    expect(within(fieldRow('Preparation status')).getByText('“they had everything bagged”')).toBeTruthy();
-  });
-
-  test('a place unticked and ticked again by hand shows no words for it', async () => {
-    const request = makeRequest();
-    await openSheet(request);
-    addProduct('Temprid FX', '1');
-    await generate();
-    fireEvent.click(within(recordCard()).getByRole('button', { name: 'Change Where' }));
-    const where = () => within(within(recordCard()).getByRole('group', { name: 'Where' }));
-    fireEvent.click(where().getByRole('button', { name: 'Primary bedroom' }));
-    fireEvent.click(where().getByRole('button', { name: 'Primary bedroom' }));
-    expect(within(fieldRow('Where')).getByText('“the living room couch”')).toBeTruthy();
-    expect(within(fieldRow('Where')).queryByText(/treated the master bedroom/)).toBeNull();
   });
 
   test('a place toggled by hand stays the tech\'s: a later read never refills the places', async () => {
@@ -252,7 +222,7 @@ describe('the lane record on the sheet', () => {
     await openSheet(request);
     addProduct('Temprid FX', '1');
     await generate();
-    expect(within(fieldRow('Preparation status')).getByText('Not clear from your note. Pick one.')).toBeTruthy();
+    expect(within(fieldRow('Preparation status')).getByText('Pick one.')).toBeTruthy();
     expect(request.bodies('generate-report')[0].observations).toEqual(['Scheduled follow-up treatment', 'Live adults']);
   });
 
@@ -653,7 +623,7 @@ describe('the visit the tech tapped', () => {
     const visit = { ...VISIT, serviceType: 'Mud Dauber Removal', serviceKey: 'mud_dauber_removal', isCallback: true };
     const request = makeRequest({ visit, lane: 'mud_dauber_removal' });
     await openSheet(request, { ...SERVICE, serviceType: 'Mud Dauber Removal', laneKey: 'mud_dauber_removal' });
-    expect(document.querySelectorAll('.tech-product-line')).toHaveLength(0);
+    expect(document.querySelectorAll('.tech-product-line:not([aria-label="Customer"])')).toHaveLength(0);
     expect(screen.queryByText(/Taurus SC/)).toBeNull();
   });
 });
@@ -719,7 +689,6 @@ describe('the record\'s rules', () => {
     const picked = changeLaneRecord(EMPTY_LANE_RECORD, 'bed_bug_evidence', 'Eggs', bedBug);
     const filled = mergeLaneRecord(picked, facts({ areas: READ.areas, findings: READ.findings }), bedBug);
     expect(filled.values).toEqual({ bed_bug_evidence: 'Eggs', bed_bug_visit_stage: 'Scheduled follow-up treatment', bed_bug_prep: 'Preparation complete' });
-    expect(filled.heard.values.bed_bug_evidence).toBeUndefined();
     expect(filled.areas).toEqual(['Primary bedroom', 'Furniture / upholstery']);
     const again = mergeLaneRecord(filled, facts({ areas: [{ area: 'Closets', quote: 'closets' }], findings: [{ group: 'bed_bug_prep', value: 'Preparation not completed', quote: 'nothing bagged' }] }), bedBug);
     expect(again.areas).toEqual(['Primary bedroom', 'Furniture / upholstery']);

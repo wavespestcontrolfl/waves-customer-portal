@@ -279,7 +279,7 @@ describe("Lane sheet", () => {
     await renderTab("/admin/agents?tab=overview&area=sms");
     fireEvent.click(await screen.findByRole("button", { name: /^SMS draft/ }));
     const sheet = await screen.findByRole("dialog");
-    expect(within(sheet).getByRole("heading", { name: "1K tokens used" })).toBeInTheDocument();
+    expect(within(sheet).getByRole("heading", { name: "Token use" })).toBeInTheDocument();
     expect(within(sheet).queryByText(GRAY.Cost)).toBeNull();
   });
 });

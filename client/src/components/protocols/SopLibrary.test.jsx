@@ -14,6 +14,11 @@ vi.mock("../tech/PestPhotos", () => ({
   PestPhotoStrip: ({ photos }) => <div data-testid="pictures">{photos.map(({ id }) => id).join(", ")}</div>,
 }));
 
+// The viewer has its own test (admin/StopDocument.test.jsx): here it says what it was asked to open.
+vi.mock("../admin/StopDocument", () => ({
+  DocumentSheet: ({ title, url, page, onClose }) => <div><p data-testid="label">{title} {url} {page}</p><button type="button" onClick={onClose}>Close the label</button></div>,
+}));
+
 const SERVICES = [
   { id: "one", serviceKey: "mosquito_monthly", name: "Monthly Mosquito Service", category: "mosquito", programKey: "mosquito", available: true },
   { id: "two", serviceKey: "german_roach", name: "German Roach Service", category: "pest_control", programKey: "cockroach", available: true },
@@ -192,10 +197,11 @@ it("opens a product over its SOP, and Escape closes only the product", async () 
   expect(within(product).queryByText("Reviewed passage")).toBeNull();
   fireEvent.click(within(product).getByRole("button", { name: "Turf · Ants · Backpack" }));
   // The label's own table heading, the rate, then what limits it, each with its page.
-  expect(within(product).getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")])).toEqual(expect.arrayContaining([
-    ["Table heading · Page 1", `${URL_A}#page=1`], ["Label · Page 2", `${URL_A}#page=2`], ["Restriction · Page 8", `${URL_A}#page=8`],
-    ["ApplicationsPage 5", `${URL_A}#page=5`],
-  ]));
+  for (const [name, page] of [["Table heading · Page 1", 1], ["Label · Page 2", 2], ["Restriction · Page 8", 8], [/^Applications/, 5]]) {
+    fireEvent.click(within(product).getByRole("button", { name }));
+    expect(screen.getByTestId("label")).toHaveTextContent(new RegExp(`^Training A: label ${URL_A}(#page=${page})? ${page}$`));
+    fireEvent.click(screen.getByRole("button", { name: "Close the label" }));
+  }
   expect(within(product).queryByText("Other use")).toBeNull();
   expect(asked("productId")).toHaveLength(0);
   fireEvent.keyDown(document, { key: "Escape" });
@@ -291,7 +297,7 @@ it("says how to use a product safely before its rates, also without signal", asy
   expect(await product.findByRole("region", { name: "Safety" })).toBeVisible();
   expect(lines(product, "Safety")).toEqual(["Keep off when hot.", "Restricted Use Pesticide (RUP) — check license and label before applying.", "Office only — hidden from residential technician pickers.",
     "Signal word: Caution", "Keep pets off until dry.", "Re-entry: 12 hours", "Rain-free: 1 hour", "Wind: at most 15 mph", "Toxic to bees."]);
-  expect(lines(product, "Active ingredient")).toEqual(["Bifenthrin", "MOA Group 3A"]);
+  expect(lines(product, "Active ingredient")).toEqual(["Bifenthrin", "MOA 3A"]);
   expect(product.getAllByRole("region").map((region) => region.getAttribute("aria-label"))).toEqual(["Safety", "Active ingredient", "Rates", "Label pages"]);
   fireEvent.click(product.getByRole("button", { name: "Close" }));
   answers.facts = () => { throw new TypeError("Failed to fetch"); };
@@ -312,8 +318,9 @@ it("opens a label on file from its EPA number with no product lookup", async () 
   type("EPA 99-1");
   fireEvent.click(await row(/Example Dust/));
   const product = screen.getByRole("dialog", { name: "Example Dust" });
-  expect(within(product).getByRole("link", { name: "Archived label" })).toHaveAttribute("href", REFERENCE.labelUrl);
-  expect(within(product).getByRole("link", { name: "SDS" })).toHaveAttribute("href", REFERENCE.sdsUrl);
+  fireEvent.click(within(product).getByRole("button", { name: "Archived label" }));
+  expect(screen.getByTestId("label")).toHaveTextContent(`Example Dust: label ${REFERENCE.labelUrl}`);
+  expect(within(product).getByRole("button", { name: "SDS" })).toBeVisible();
   expect(asked("productId")).toHaveLength(0);
 });
 
@@ -496,4 +503,16 @@ it("keeps the SOPs and the guides when the scripts do not load, and asks for the
   expect(screen.queryByText("Could not load the guides, scripts and checklists.")).toBeNull();
   expect(asked("section=articles")).toHaveLength(1);
   expect(asked("services=1")).toHaveLength(1);
+});
+
+it("opens Tree & Shrub on the year of each plan, and asks for a month's card once one is picked", async () => {
+  catalog = [...SERVICES, { id: "tree", serviceKey: "tree_shrub_program", name: "Tree & Shrub Care", category: "tree_shrub", programKey: "tree_shrub", isMonthly: true, available: true }];
+  show();
+  fireEvent.click(await row(/Tree & Shrub Care/));
+  expect(screen.getByRole("tab", { name: "6 a year" })).toHaveAttribute("aria-selected", "true");
+  expect(asked("serviceId=tree")).toHaveLength(0);
+  fireEvent.click(screen.getByRole("button", { name: /May/ }));
+  await waitFor(() => expect(asked("serviceId=tree&month=May")).toHaveLength(1));
+  fireEvent.change(screen.getByLabelText("Month"), { target: { value: "" } });
+  expect(screen.getByRole("tab", { name: "4 a year" })).toBeInTheDocument();
 });

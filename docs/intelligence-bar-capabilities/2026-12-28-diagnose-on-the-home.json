@@ -1,0 +1,22 @@
+[
+  {
+    "id": "670ac5ade458e773a6eb0290",
+    "module": "shared admin",
+    "ui": {
+      "file": "client/src/components/VisitDiagnoses.jsx",
+      "line": 15,
+      "handler": "useReadPhoto"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": null,
+      "resolution": "unresolved"
+    },
+    "status": "reviewed_exception",
+    "reviewedFingerprint": "lscglEiCXL0Cs3peVNKczUBt5zRLAJ0TmWby0i_-FLM",
+    "exception": {
+      "review": "client/src/components/VisitDiagnoses.test.jsx; docs/design/decisions/2026-12-28-diagnose-on-the-home.md",
+      "reason": "Shows the photos already kept with a past visit's diagnosis. It only reads a picture for the screen and changes nothing."
+    }
+  }
+]

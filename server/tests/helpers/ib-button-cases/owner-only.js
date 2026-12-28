@@ -8,7 +8,7 @@ const noPayout = async (cast) => { cast.onRetire(async (db) => { await db('strip
 const payOut = (method) => ({ seed: noPayout, params: () => ({ amount: 250 }), stripe: () => [`payouts.create 25000 ${method}`], read: payouts, expect: () => ({ payouts: [{ status: 'pending', amount: 250, method }] }) });
 
 // One priced SiteOne line in the office's cart; `priced` is the store's own total, already answered.
-const cartEnv = { GATE_OFFICE_CART_ORDERS: 'true', GATE_AUTO_ORDER: 'true', GATE_AUTO_ORDER_SITEONE: 'true', SITEONE_ORDER_RUNNER: 'mac', AUTO_ORDER_MAX_PER_ORDER_CENTS: '70000', AUTO_ORDER_MAX_MONTHLY_CENTS: '9000000' };
+const cartEnv = { GATE_OFFICE_CART_ORDERS: 'true', GATE_AUTO_ORDER: 'true', GATE_AUTO_ORDER_SITEONE: 'true', SITEONE_ORDER_RUNNER: 'mac', AUTO_ORDER_MAX_PER_ORDER_CENTS: '70000', AUTO_ORDER_MAX_WEEKLY_CENTS: '9000000' };
 const storeOrder = ({ priced = null, expected }) => ({
   gates: ['GATE_IB_STORE_ORDERS'], env: cartEnv,
   seed: async (cast) => {
@@ -70,6 +70,20 @@ module.exports = {
   },
   price_store_order: { ...storeOrder({ expected: { source: 'admin_order_screen', quote: 'asked', maxCents: null } }), ask: () => 'Ask SiteOne what the cart costs', input: () => ({ store: 'SiteOne' }) },
   buy_store_order: { ...storeOrder({ priced: 21400, expected: { source: 'cart_order', quote: null, maxCents: 21400 } }), ask: () => 'Buy the SiteOne order', input: () => ({ store: 'SiteOne' }) },
+  // The draft is saved beside the issued version; nothing is issued.
+  draft_staff_document: {
+    gates: ['GATE_CONTROLLED_STAFF_DOCUMENTS'],
+    seed: async (cast) => {
+      const s = { id: uuid(), title: `Fixture policy ${uuid().slice(0, 8)}` };
+      cast.onRetire((db) => db('document_templates').where({ id: s.id }).del());
+      await cast.db('document_templates').insert({ id: s.id, template_key: `staff.fixture-${s.id}`, name: s.title, category: 'staff', document_type: 'procedure', audience: 'staff', staff_kind: 'procedure', staff_access: 'staff', status: 'draft' });
+      await cast.db('document_template_versions').insert({ template_id: s.id, version_number: 1, title: s.title, body: '## Phones {#phones}\n\nHands free.', staff_metadata: JSON.stringify({ owner_role: null, review_on: null, citations: [], fields: [] }) });
+      return s;
+    },
+    ask: (s) => `In ${s.title} make it hands free only`, input: (s) => ({ document: s.title, edits: [{ old_text: 'Hands free.', new_text: 'Hands free only.' }] }),
+    read: (h, s) => h.db('document_template_versions').where({ template_id: s.id }).orderBy('version_number').select('version_number', 'body', 'published_at'),
+    expect: () => [{ version_number: 1, body: '## Phones {#phones}\n\nHands free.', published_at: null }, { version_number: 2, body: '## Phones {#phones}\n\nHands free only.', published_at: null }],
+  },
   hold_newsletter: {
     gates: ['GATE_IB_NEWSLETTER_HOLD'], ask: () => 'Hold the newsletter', input: (s) => ({ subject: s.send.subject }),
     seed: async (cast) => {
@@ -118,6 +132,18 @@ module.exports = {
     },
     read: async (h, s) => ({ posts: await h.db('social_media_posts').where({ title: s.text }).select('status', 'published_content') }),
     expect: (s) => ({ posts: [{ status: 'published', published_content: { facebook: s.text } }] }),
+  },
+  unschedule_social_post: {
+    ask: (s) => `Unschedule the post ${s.post.title}`, input: (s) => ({ post: s.post.title }),
+    seed: async (cast) => {
+      const id = uuid();
+      const s = { post: { id, title: `fixture-post-${id.slice(0, 8)}`, source_type: 'series', status: 'scheduled', publish_status: 'pending', scheduled_for: new Date(Date.now() + 7 * 86400000), platforms_posted: JSON.stringify(['gbp']) } };
+      await cast.db('social_media_posts').insert(s.post);
+      cast.onRetire((db) => db('social_media_posts').where({ id }).del());
+      return s;
+    },
+    read: (h, s) => h.db('social_media_posts').where({ id: s.post.id }).first('status', 'publish_status', 'scheduled_for'),
+    expect: () => ({ status: 'draft', publish_status: null, scheduled_for: null }),
   },
   cancel_pending_payout: {
     seed: async (cast) => { await noPayout(cast); await cast.db('stripe_payouts').insert({ stripe_payout_id: 'po_test_new', amount: 250, currency: 'usd', status: 'pending', method: 'standard' }); return {}; },

@@ -89,7 +89,7 @@ async function openPage(path) {
 }
 
 const section = (name) => fireEvent.click(screen.getByRole("button", { name, exact: true }));
-const loadMore = () => screen.getByRole("button", { name: /^Load more/ });
+const loadMore = () => screen.getByRole("button", { name: "Load" });
 const latest = () => invoiceRequests().at(-1).url.searchParams;
 
 describe("invoice list paging", () => {
@@ -99,7 +99,7 @@ describe("invoice list paging", () => {
       return json({ invoices: [invoice(page)], total: 101, page });
     };
     await openPage("/admin/invoices");
-    fireEvent.click(screen.getByRole("button", { name: "Load more (1 of 101)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
     await screen.findByRole("button", { name: /Customer 2.*INV-2/ });
     expect(screen.getByText("#INV-1")).toBeInTheDocument();
     expect([latest().get("page"), latest().get("limit")]).toEqual(["2", "100"]);
@@ -136,7 +136,7 @@ describe("invoice list paging", () => {
     expect(
       await screen.findByRole("button", { name: /Customer deep.*INV-deep/ }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Load more (1 of 125)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Load" })).toBeInTheDocument();
   });
 
   it("reads each section by its own name and puts a search on top of it", async () => {
@@ -190,5 +190,34 @@ describe("invoice list paging", () => {
     expect(screen.queryByText(/outstanding/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Select", exact: true })).not.toBeInTheDocument();
     expect(requests.some((request) => request.url.pathname.endsWith("/stats"))).toBe(false);
+  });
+});
+
+describe("money waiting for a person", () => {
+  const notice = { id: "n1", payer_name: "Pat Example", amount_cents: 52000, park_reason: "no_match", source: "bank_feed", received_at: "2026-12-24T17:00:00Z", candidates: [] };
+  const showWith = async (notices) => {
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn((input, options) => (String(input).includes("/payment-notices") ? Promise.resolve(json({ notices })) : base(input, options))));
+    await openPage("/admin/invoices");
+  };
+
+  it("shows Zelle payments to review on All only, and keeps Record check on every section", async () => {
+    await showWith([notice]);
+    expect(await screen.findByText("Zelle payments to review (1)")).toBeInTheDocument();
+    for (const name of ["Overdue", "Unpaid", "Drafts", "Receipts", "Paid", "Prepaid", "Archived", "Dashboard"]) {
+      section(name);
+      expect(screen.queryByTestId("zelle-notices-card")).not.toBeInTheDocument();
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Record check" }));
+    expect(await screen.findByRole("dialog", { name: "Record check" })).toBeInTheDocument();
+  });
+
+  it("offers only Ignore when no invoice can take the payment, and Apply once there is one", async () => {
+    await showWith([notice]);
+    expect(await screen.findByRole("button", { name: "Ignore" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Apply/ })).not.toBeInTheDocument();
+    cleanup();
+    await showWith([{ ...notice, candidates: [{ invoice_id: "i1", invoice_number: "INV-9", customer_name: "Pat Example", exact_amount: true }] }]);
+    expect(await screen.findByRole("button", { name: "Apply & send receipt" })).toBeDisabled();
   });
 });

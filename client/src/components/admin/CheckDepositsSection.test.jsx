@@ -91,13 +91,11 @@ describe("CheckDepositsSection & RecordCheckDepositModal", () => {
     const adminUpload = vi.fn(async () => ({ ok: true, check: { id: "chk-new", invoices: [{ invoiceId: "inv-open-1" }] } }));
     const showToast = vi.fn();
 
-    render(<CheckDepositsSection adminFetch={adminFetch} adminUpload={adminUpload} showToast={showToast} isMobile={false} />);
+    const at = (section) => <CheckDepositsSection section={section} adminFetch={adminFetch} adminUpload={adminUpload} showToast={showToast} isMobile={false} />;
+    const { rerender } = render(at("all"));
 
     await waitFor(() => expect(screen.getByTestId("orphan-check-deposits-card")).toBeInTheDocument());
-    // The list of recorded checks stays closed until it is asked for.
-    expect(screen.queryByText("Voided")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /^Paper checks \(3\)/ }));
-    expect(screen.getByText("Voided")).toBeInTheDocument();
+    expect(screen.queryByText("Paper checks (3)")).not.toBeInTheDocument();
     const select = screen.getByLabelText(/Select invoice for \$175\.00 bank deposit/i);
     expect(select.value).toBe("");
     const recordBtn = screen.getByRole("button", { name: /^Record check$/i });
@@ -116,10 +114,15 @@ describe("CheckDepositsSection & RecordCheckDepositModal", () => {
     expect(adminUpload.mock.calls[0][1].get("orphanId")).toBe("orp-1");
     expect(adminUpload.mock.calls[0][1].get("customerId")).toBe("cust-3");
 
+    // Recorded checks are open on Paid, and the deposits waiting for a person stay on All.
+    rerender(at("paid"));
+    expect(screen.queryByTestId("orphan-check-deposits-card")).not.toBeInTheDocument();
+    expect(screen.getByText("Voided")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /View photo/i }));
     await waitFor(() => expect(screen.getByAltText(/Front of check 1042/i)).toHaveAttribute("src", "https://signed.example.invalid/check.jpg"));
     fireEvent.click(screen.getByRole("button", { name: /^Close$/i }));
 
+    rerender(at("all"));
     const dismiss = () => fireEvent.click(screen.getByRole("button", { name: /^Dismiss$/i }));
     const question = () => within(screen.getByRole("dialog", { name: "Confirmation" }));
     dismiss();
@@ -132,13 +135,29 @@ describe("CheckDepositsSection & RecordCheckDepositModal", () => {
     await waitFor(() => expect(adminFetch).toHaveBeenCalledWith(DISMISS, { method: "POST", body: JSON.stringify({ checkDepositIds: [] }) }));
   });
 
+  test("Paid shows the newest three checks and any still awaiting deposit; Load shows the rest; other sections show neither card", async () => {
+    const check = (n, status) => ({ ...sampleChecks[1], id: `c${n}`, customer_name: `Check ${n}`, status });
+    const checks = [check(1, "deposited"), check(2, "deposited"), check(3, "deposited"), check(4, "deposited"), check(5, "received")];
+    const adminFetch = vi.fn(async () => ({ checks, orphans: sampleOrphans }));
+    const at = (section) => <CheckDepositsSection section={section} adminFetch={adminFetch} adminUpload={vi.fn()} isMobile={true} />;
+    const { rerender } = render(at("paid"));
+    await screen.findByText("Paper checks (5)");
+    const names = () => screen.getAllByText(/^Check \d/).map((el) => el.textContent.slice(0, 7));
+    expect(names()).toEqual(["Check 1", "Check 2", "Check 3", "Check 5"]);
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
+    expect(names()).toHaveLength(5);
+    rerender(at("overdue"));
+    expect(screen.queryByTestId("recent-check-deposits-card")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("orphan-check-deposits-card")).not.toBeInTheDocument();
+  });
+
   test("a deposit that fits two paid-by-check bills asks which one: nothing preselected, Match sends the picked check", async () => {
     const MATCH = "/admin/invoices/check-deposits/orphans/orp-2/match";
     const candidate = (id, name) => ({ check_deposit_ids: [id], invoice_number: `WPC-TEST-${id}`, customer_id: `cust-${id}`, customer_name: name, check_number: id === "a" ? "1042" : null, received_date: "2026-12-20", amount_due_cents: 11700 });
     const question = { id: "orp-2", txn_date: "2026-12-21", amount_cents: 11700, description: "Mobile Deposit", candidates: [candidate("a", "Avery Example"), candidate("b", "Jordan Example")] };
     const adminFetch = vi.fn(async (url) => (url.startsWith("/admin/invoices/check-deposits?") ? { checks: [], orphans: [question] } : { ok: true }));
     const showToast = vi.fn();
-    render(<CheckDepositsSection adminFetch={adminFetch} adminUpload={vi.fn()} showToast={showToast} isMobile={true} />);
+    render(<CheckDepositsSection section="all" adminFetch={adminFetch} adminUpload={vi.fn()} showToast={showToast} isMobile={true} />);
     const select = await screen.findByLabelText("Select check for $117.00 bank deposit");
     expect(select.value).toBe("");
     expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual(["Which check is this?", "WPC-TEST-a — Avery Example, #1042, Dec 20", "WPC-TEST-b — Jordan Example, Dec 20"]);
@@ -179,7 +198,7 @@ describe("CheckDepositsSection & RecordCheckDepositModal", () => {
     const showToast = vi.fn();
     const onCloseModal = vi.fn();
 
-    render(<CheckDepositsSection adminFetch={adminFetch} adminUpload={adminUpload} showToast={showToast} modalOpen={true} onCloseModal={onCloseModal} isMobile={false} />);
+    render(<CheckDepositsSection section="all" adminFetch={adminFetch} adminUpload={adminUpload} showToast={showToast} modalOpen={true} onCloseModal={onCloseModal} isMobile={false} />);
 
     fireEvent.change(screen.getByLabelText(/^Customer$/i), { target: { value: "Avery" } });
     await waitFor(() => expect(screen.getByText("Avery Example")).toBeInTheDocument());

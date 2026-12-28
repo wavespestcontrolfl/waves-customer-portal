@@ -476,10 +476,12 @@ function assemblePnl({
   let nonDeductibleExpenses = round2(Number(cogsNonDeductible) || 0);
   for (const row of opexRows) {
     const name = row.category || 'Uncategorized';
-    const prev = byCategory.get(name) || { name, irsLine: row.irs_line || null, amount: 0 };
+    const prev = byCategory.get(name) || { name, irsLine: row.irs_line || null, amount: 0, nonDeductible: 0 };
     prev.amount = round2(prev.amount + (parseFloat(row.total) || 0));
+    const nonDeductible = parseFloat(row.non_deductible) || 0;
+    prev.nonDeductible = round2(prev.nonDeductible + nonDeductible);
     byCategory.set(name, prev);
-    nonDeductibleExpenses = round2(nonDeductibleExpenses + (parseFloat(row.non_deductible) || 0));
+    nonDeductibleExpenses = round2(nonDeductibleExpenses + nonDeductible);
   }
   // Merchant processing fees from the synced Stripe ledger — revenue above is
   // gross charges (incl. card surcharges), so without this line netIncome
@@ -1436,9 +1438,9 @@ async function buildPnlReport(db, startDate, endDate) {
     && etDateString(lastBalanceSyncAt) > endDate);
   let coverageNote = null;
   if (!lastBalanceSyncAt) {
-    coverageNote = 'Refund/dispute/fee ledger has never been synced — outflows and processing fees are NOT reflected in these figures. Run Banking → Sync, then regenerate.';
+    coverageNote = 'Refunds and card fees are missing from these figures. Sync them in Banking.';
   } else if (!syncedPastWindow) {
-    coverageNote = `Refund/dispute/fee ledger last synced ${etDateString(lastBalanceSyncAt)} (ET) — a sync after ${endDate} is needed before outflow and fee figures for this window are final. Run Banking → Sync, then regenerate.`;
+    coverageNote = `Refunds and card fees were last synced ${etDateString(lastBalanceSyncAt)}. Sync them in Banking after ${endDate} for final figures.`;
   }
   report.coverage = {
     lastBalanceSyncAt: lastBalanceSyncAt ? lastBalanceSyncAt.toISOString() : null,

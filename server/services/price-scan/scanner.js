@@ -2,7 +2,7 @@
 // vendor it drives that vendor's adapter to fetch a candidate price, verifies
 // the candidate against the product spec (verifyMatch trust gate), ranks the
 // verified candidates against the SiteOne baseline (compare.findOpportunity),
-// and shapes them into /report items (integrations-vendor-price-worker contract).
+// and shapes them into the items keep-prices.js stores.
 //
 // The Playwright I/O lives in the adapters and is injected here as
 // `deps.fetchCandidate`, so this orchestration — and the proof-of-price gating —
@@ -148,14 +148,6 @@ async function scanProduct(product, vendors, deps = {}) {
   return { product: product.name || product.productName || null, verified, skipped, opportunity };
 }
 
-// Turn a scan result into /report items — only the verified, proof-bearing
-// candidates. PURE. The caller POSTs these to integrations-vendor-price-worker.
-function reportItemsFromScan(product, scan) {
-  return (scan && scan.verified ? scan.verified : [])
-    .map((c) => buildReportItem(product, c))
-    .filter(Boolean);
-}
-
 // A desktop Chrome user agent whose version MATCHES the launched Chromium. A fixed stale
 // "Chrome/124" string against a newer Chromium sends mismatched client hints (sec-ch-ua),
 // and Solutions Pest & Lawn's WAF answers every search with 403 Forbidden for that mix
@@ -244,6 +236,5 @@ module.exports = {
   desktopUserAgent,
   buildReportItem,
   scanProduct,
-  reportItemsFromScan,
   runScan,
 };

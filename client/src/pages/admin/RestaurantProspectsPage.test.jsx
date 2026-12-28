@@ -8,7 +8,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const { adminFetch } = vi.hoisted(() => ({ adminFetch: vi.fn() }));
 vi.mock("../../lib/adminFetch", () => ({ adminFetch }));
 
-import RestaurantProspectsPage, { headlineText, statusText, summaryText } from "./RestaurantProspectsPage";
+import BidsPage from "./BidsPage";
+import { headlineText, statusText, summaryText } from "./RestaurantProspectsPage";
 
 const reply = (body, { ok = true, status = 200 } = {}) => Promise.resolve({ ok, status, json: async () => body });
 
@@ -36,7 +37,7 @@ function route(handlers) {
     return handler ? handler() : reply({ error: `unexpected ${path}` }, { ok: false, status: 500 });
   });
 }
-const renderPage = () => render(<MemoryRouter><RestaurantProspectsPage embedded /></MemoryRouter>);
+const renderPage = () => render(<MemoryRouter initialEntries={["/admin/bids?tab=restaurants"]}><BidsPage /></MemoryRouter>);
 const rowOf = (table, name) => within(table).getByText(name).closest("tr");
 
 beforeEach(() => adminFetch.mockReset());
@@ -46,11 +47,10 @@ it("opens on the last 30 days with the summary, the read day and one row per res
   route({ "/admin/prospects/restaurants?days=30": () => reply(LIST30) });
   renderPage();
   // The line gives no pest count; the pest row shows in the list.
-  expect(await screen.findByText("The weekly reads through Nov 16, 2026 have collected 1 new restaurant and 1 new owner dated Oct 21 to Nov 19.")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Last 30 days" })).toHaveAttribute("aria-pressed", "true");
+  expect(await screen.findByText("1 new restaurant and 1 new owner found from Oct 21 to Nov 19. Last checked Nov 16, 2026.")).toBeInTheDocument();
 
   const table = screen.getByRole("table", { name: "Restaurants" });
-  expect(within(table).getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual(["Date", "Restaurant", "Why", "Address", "Phone", "Seats"]);
+  expect(within(table).getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual(["Restaurant", "Why", "Date", "Address", "Phone", "Seats"]);
   const grill = rowOf(table, "SAMPLE GRILL");
   expect(within(grill).getByText("New")).toBeInTheDocument();
   expect(within(grill).getByText("New restaurant")).toBeInTheDocument();
@@ -76,11 +76,11 @@ it("switching to the last 90 days loads that list", async () => {
   });
   renderPage();
   await screen.findByText("SAMPLE GRILL");
-  fireEvent.click(screen.getByRole("button", { name: "Last 90 days" }));
+  fireEvent.click(screen.getByRole("button", { name: "90 days" }));
   expect(await screen.findByText("SAMPLE TAVERN")).toBeInTheDocument();
-  expect(screen.getByText("The weekly reads through Nov 16, 2026 have collected 1 new restaurant and 0 new owners dated Aug 22 to Nov 19.")).toBeInTheDocument();
+  expect(screen.getByText("1 new restaurant and 0 new owners found from Aug 22 to Nov 19. Last checked Nov 16, 2026.")).toBeInTheDocument();
   expect(screen.queryByText("SAMPLE GRILL")).toBeNull();
-  expect(screen.getByRole("button", { name: "Last 90 days" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "90 days" })).toHaveAttribute("aria-current", "page");
 });
 
 it("shows a plain error with Try again when the list fails, and recovers", async () => {
@@ -160,7 +160,7 @@ it("a read with nothing in the window shows the zero counts and an empty message
   renderPage();
   // The message speaks of the list, not the period: the counts are what the reads collected.
   expect(await screen.findByText("No restaurants to show for the last 30 days.")).toBeInTheDocument();
-  expect(screen.getByText("The weekly reads through Nov 16, 2026 have collected 0 new restaurants and 0 new owners dated Oct 21 to Nov 19.")).toBeInTheDocument();
+  expect(screen.getByText("0 new restaurants and 0 new owners found from Oct 21 to Nov 19. Last checked Nov 16, 2026.")).toBeInTheDocument();
   expect(screen.queryByRole("table")).toBeNull();
 });
 
@@ -187,7 +187,7 @@ it("a late answer for the period the owner left never replaces the list shown no
     "/admin/prospects/restaurants?days=90": () => reply(LIST90),
   });
   renderPage();
-  fireEvent.click(screen.getByRole("button", { name: "Last 90 days" })); // the 30-day read stays in flight
+  fireEvent.click(screen.getByRole("button", { name: "90 days" })); // the 30-day read stays in flight
   expect(await screen.findByText("SAMPLE TAVERN")).toBeInTheDocument();
   await act(async () => {
     answer30({ ok: true, status: 200, json: async () => LIST30 }); // the 30-day answer arrives last
@@ -200,7 +200,7 @@ it("a late answer for the period the owner left never replaces the list shown no
 it("summaryText says one or many per reason and names the Eastern day of the read", () => {
   // 11:30 PM on Nov 16 Eastern is already Nov 17 in UTC: the day named is Nov 16.
   expect(summaryText({ from: "2026-10-21", through: "2026-11-19", readAt: "2026-11-17T04:30:00.000Z", counts: { new_restaurant: 2, new_owner: 1, pest_finding: 1 } }))
-    .toBe("The weekly reads through Nov 16, 2026 have collected 2 new restaurants and 1 new owner dated Oct 21 to Nov 19.");
+    .toBe("2 new restaurants and 1 new owner found from Oct 21 to Nov 19. Last checked Nov 16, 2026.");
 });
 
 it("statusText lets the counts show only after a full read that reached the period, with no unfinished or failed run after it", () => {
@@ -229,9 +229,9 @@ it("headlineText shows the counts only when statusText allows, and says in every
   expect(headlineText({ ...window, readAt: null }))
     .toBe("State files not read yet. Restaurants may be missing.");
   expect(headlineText({ ...window, readAt: "2026-11-17T04:30:00.000Z" }))
-    .toBe("The weekly reads through Nov 16, 2026 have collected 2 new restaurants and 0 new owners dated Oct 21 to Nov 19.");
+    .toBe("2 new restaurants and 0 new owners found from Oct 21 to Nov 19. Last checked Nov 16, 2026.");
   expect(headlineText({ ...window, counts: { new_restaurant: 1500, new_owner: 2, pest_finding: 1 }, readAt: "2026-11-17T04:30:00.000Z" }))
-    .toBe("The weekly reads through Nov 16, 2026 have collected 1,500 new restaurants and 2 new owners dated Oct 21 to Nov 19. The list shows the newest 2.");
+    .toBe("1,500 new restaurants and 2 new owners found from Oct 21 to Nov 19. Last checked Nov 16, 2026. The list shows the newest 2.");
   // After a failed run: no counts, but the cut line still says the list on screen stops short.
   expect(headlineText({ ...window, counts: { new_restaurant: 1500, new_owner: 2, pest_finding: 1 }, readAt: "2026-11-17T04:30:00.000Z", readFailedAt: "2026-11-24T04:30:00.000Z" }))
     .toBe("The weekly read on Nov 23, 2026 failed, so this list may be missing restaurants. The state files were last read in full on Nov 16, 2026. The list shows the newest 2.");

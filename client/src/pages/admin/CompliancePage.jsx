@@ -242,7 +242,7 @@ function TrainingLogDialog({ token, technician, onClose }) {
   const removeDay = (day) => send(`${url}/${day.id}`, { method: "DELETE" }, "Couldn't remove the day");
   const summary = data?.summary;
   return <Dialog open onClose={close} size="lg">
-    <DialogHeader><DialogTitle>Training log</DialogTitle></DialogHeader>
+    <DialogHeader onClose={close} closeDisabled={saving}><DialogTitle>Training log</DialogTitle></DialogHeader>
     <DialogBody className="space-y-4">
       <p className="text-ui-body font-medium text-zinc-900">{technician.name}</p>
       {error ? <ErrorState onRetry={reload}>Couldn't load the training log: {error}</ErrorState>
@@ -276,7 +276,6 @@ function TrainingLogDialog({ token, technician, onClose }) {
         <Button type="submit" loading={saving}>Add day</Button>
       </form>
     </DialogBody>
-    <DialogFooter><Button variant="ghost" onClick={close} disabled={saving}>Close</Button></DialogFooter>
   </Dialog>;
 }
 
@@ -320,7 +319,7 @@ function TrainingRecordDialog({ token, technician, onClose }) {
     win.print();
   };
   return <Dialog open onClose={onClose} size="lg">
-    <DialogHeader><DialogTitle>Print record</DialogTitle></DialogHeader>
+    <DialogHeader onClose={onClose}><DialogTitle>Print record</DialogTitle></DialogHeader>
     <DialogBody className="space-y-4">
       {error ? <ErrorState onRetry={reload}>Couldn't load the record: {error}</ErrorState>
         : loading || !data ? <ActionFeedback>Loading…</ActionFeedback>
@@ -334,7 +333,7 @@ function TrainingRecordDialog({ token, technician, onClose }) {
             {printError && <ActionFeedback error>{printError}</ActionFeedback>}
           </>}
     </DialogBody>
-    <DialogFooter><Button variant="ghost" onClick={onClose}>Close</Button><Button onClick={print} disabled={!data}>Print</Button></DialogFooter>
+    <DialogFooter><Button onClick={print} disabled={!data}>Print</Button></DialogFooter>
   </Dialog>;
 }
 
@@ -369,11 +368,11 @@ function PersonCard({ token, technician, onEdit, onOpen }) {
     </div>
     <ActionSlider label={`Actions for ${technician.name}`} actions={[
       { key: "edit", label: "Edit license", onClick: (event) => onEdit(event, technician) },
-      { key: "application", label: "ID application", loading: applying, onClick: downloadApplication },
-      { key: "certificates", label: "Certificates", onClick: (event) => onOpen(event, { Dialog: CertificatesDialog, technician }) },
-      { key: "courses", label: "Course hours", onClick: (event) => onOpen(event, { Dialog: CourseHoursDialog, technician }) },
-      technician.idCard && { key: "log", label: "Training log", onClick: (event) => onOpen(event, { Dialog: TrainingLogDialog, technician }) },
-      technician.idCard && { key: "record", label: "Print record", onClick: (event) => onOpen(event, { Dialog: TrainingRecordDialog, technician }) },
+      { key: "application", label: "ID application", variant: "row", loading: applying, onClick: downloadApplication },
+      { key: "certificates", label: "Certificates", variant: "row", onClick: (event) => onOpen(event, { Dialog: CertificatesDialog, technician }) },
+      { key: "courses", label: "Course hours", variant: "row", onClick: (event) => onOpen(event, { Dialog: CourseHoursDialog, technician }) },
+      technician.idCard && { key: "log", label: "Training log", variant: "row", onClick: (event) => onOpen(event, { Dialog: TrainingLogDialog, technician }) },
+      technician.idCard && { key: "record", label: "Print record", variant: "row", onClick: (event) => onOpen(event, { Dialog: TrainingRecordDialog, technician }) },
     ]} />
     {applyError && <ActionFeedback error>{applyError}</ActionFeedback>}
   </CardBody></Card>;

@@ -28,7 +28,7 @@ jest.mock('../services/intelligence-bar/circuit-breaker', () => ({
   })),
 }));
 jest.mock('../services/intelligence-bar/tool-events', () => ({ recordToolEvent: jest.fn() }));
-jest.mock('../config/models', () => ({ FLAGSHIP: 'test-model' }));
+jest.mock('../config/models', () => ({ FLAGSHIP: 'test-model', anthropicThinkingAlwaysOn: () => false }));
 jest.mock('../services/agent-gap-reports', () => ({
   gapReportPromptLine: jest.fn(() => ''),
   createGapCollector: jest.fn(() => ({ flush: jest.fn(async () => {}), discovery: jest.fn(), toolResult: jest.fn() })),
@@ -132,9 +132,29 @@ describe('base prompt on /query', () => {
     expect(system).toContain('TECH FIELD PORTAL CONTEXT');
     expect(system).not.toContain('create_customer');
     expect(system).not.toContain('contact@wavespestcontrol.com');
+    expect(system).toContain('Search the staff documents the technician can open');
+    expect(system).toContain('When a lookup returns choices, ask the question in its message');
     expect(system).not.toContain('get_call_log');
     expect(system).not.toContain('create_customer_link');
     expect(system).not.toContain('command center');
+  });
+
+  test.each([['true', true], ['false', false]])('with Message office %s, a technician is offered it: %s (and always the rules for cards)', async (gate, offered) => {
+    process.env.GATE_OFFICE_CHAT = gate;
+    try {
+      scriptModelReply('ok');
+      await withServer((baseUrl) => postQuery(baseUrl, { prompt: 'tell the office the sprayer is leaking', context: 'tech' }, 'tech'));
+    } finally { delete process.env.GATE_OFFICE_CHAT; }
+    const { tools } = mockMessagesCreate.mock.calls[0][0];
+    expect(tools.some((tool) => tool.name === 'message_office')).toBe(offered);
+    expect(systemOf()).toContain('WRITE CONFIRMATION');
+  });
+
+  test.each([['dispatch', 'admin'], ['tech', 'tech']])('on %s, a product that is not on the open card is looked up, never swapped for one that is', async (context, token) => {
+    scriptModelReply('ok');
+    await withServer((baseUrl) => postQuery(baseUrl, { prompt: 'arena in half a gallon', context }, token));
+    expect(systemOf()).toContain('call get_product_info before answering');
+    expect(systemOf()).toContain('Never put a product from the card in place of the name they said');
   });
 
   test('an admin on an ordinary page still gets the owner prompt', async () => {

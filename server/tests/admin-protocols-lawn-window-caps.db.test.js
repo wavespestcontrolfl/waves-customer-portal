@@ -30,15 +30,15 @@ describeDb('GET /lawn/window carries the v13 count caps', () => {
     return res;
   }
 
-  test.each(['2026-02-10', '2026-05-12', '2026-06-16'])('%s: every capped product in the window carries annualMaxApps and maxApplications 2 (Blindside 1)', async (date) => {
+  test.each(['2026-02-10', '2026-05-12', '2026-06-16'])('%s: every capped product in the window carries annualMaxApps and maxApplications 2 (Blindside and Arena 1)', async (date) => {
     process.env.GATE_LAWN_V13 = 'true';
     const res = await windowFor(date, 'st_augustine');
     expect(res.statusCode).toBe(200);
     const products = res.body.context.products.filter((p) => CAPPED.includes(p.protocolProductName));
     expect(products.length).toBeGreaterThan(0);
     for (const product of products) {
-      // Blindside is held to one application a year (effectiveCap 1, v13 final pass); Celsius, Certainty and Arena stay at 2.
-      const shown = product.protocolProductName === 'Blindside Herbicide' ? 1 : 2;
+      // Blindside and Arena are held to one application a year (effectiveCap 1); Celsius and Certainty stay at 2.
+      const shown = ['Blindside Herbicide', 'Arena 50 WDG'].includes(product.protocolProductName) ? 1 : 2;
       expect(product.gates.annualMaxApps).toBe(shown);
       expect(product.annualCounter.maxApplications).toBe(shown);
     }

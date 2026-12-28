@@ -44,7 +44,7 @@ describe('Leads search', () => {
   it('looks for a typed word at every stage, and goes back to open leads when the box is cleared', async () => {
     mount();
     await screen.findByRole('button', { name: 'QA Prospect' });
-    expect(screen.getByRole('searchbox', { name: 'Search' })).not.toHaveAttribute('placeholder');
+    expect(screen.getByRole('searchbox', { name: 'Search' })).toHaveAttribute('placeholder', 'Search');
     expect(lastRequest().get('status')).toBe('open');
     type('estimate sent');
     await waitFor(() => expect(lastRequest().get('search')).toBe('estimate sent'));

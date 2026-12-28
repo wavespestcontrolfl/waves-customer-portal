@@ -7,7 +7,7 @@
 // window so a 3rd Problem spot photo or slot tweak is included cleanly.
 // Serializes /assess requests so an obsolete comparison never races a newer
 // photo set or Confirm.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
 
 export const AUTO_COMPARE_DELAY_MS = 8000;
 
@@ -22,17 +22,14 @@ function isValidAssessResponse(response) {
   return Boolean(response && response.success !== false && response.assessment && response.assessment.id);
 }
 
-function executeSerializedAssess(priorPromise, expectedSig, latestRef, mountedRef, currentSigRef, setStatus) {
+function executeSerializedAssess(priorPromise, expectedSig, latestRef, mountedRef, currentSigRef) {
   const run = () => {
     const fresh = latestRef.current;
     if (!mountedRef.current || !fresh.enabled || currentSigRef.current !== expectedSig) return Promise.resolve(null);
     const captured = [...fresh.photos];
     return fresh.postAssess(captured, { preSpray: true }).then((response) => {
       const valid = isValidAssessResponse(response);
-      if (mountedRef.current && currentSigRef.current === expectedSig) {
-        if (valid) { fresh.onResolved?.(response, captured); setStatus("idle"); }
-        else setStatus("failed");
-      }
+      if (valid && mountedRef.current && currentSigRef.current === expectedSig) fresh.onResolved?.(response, captured);
       return valid ? { response, captured } : null;
     });
   };
@@ -41,7 +38,6 @@ function executeSerializedAssess(priorPromise, expectedSig, latestRef, mountedRe
 
 export default function useAutoLawnComparison({ active, service, photos, postAssess, onResolved }) {
   const enabled = Boolean(active?.compact && !active?.hasResult && !active?.confirmed && active?.photosReady && !active?.confirming && !active?.disabled);
-  const [status, setStatus] = useState("idle"); // idle | pending | running | failed
   const timerRef = useRef(null);
   const inFlightRef = useRef(null);
   const attemptedSigRef = useRef("");
@@ -58,11 +54,6 @@ export default function useAutoLawnComparison({ active, service, photos, postAss
     if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
   }, []);
 
-  const cancelPending = useCallback(() => {
-    clearTimer();
-    setStatus((prev) => (prev === "pending" ? "idle" : prev));
-  }, [clearTimer]);
-
   const startComparison = useCallback((expectedSig) => {
     clearTimer();
     const snap = latestRef.current;
@@ -70,12 +61,8 @@ export default function useAutoLawnComparison({ active, service, photos, postAss
     if (inFlightRef.current?.sig === expectedSig) return inFlightRef.current.promise;
     const priorPromise = inFlightRef.current?.promise || null;
     attemptedSigRef.current = expectedSig;
-    setStatus("running");
-    const promise = executeSerializedAssess(priorPromise, expectedSig, latestRef, mountedRef, currentSigRef, setStatus)
-      .catch(() => {
-        if (mountedRef.current && currentSigRef.current === expectedSig) setStatus("failed");
-        return null;
-      })
+    const promise = executeSerializedAssess(priorPromise, expectedSig, latestRef, mountedRef, currentSigRef)
+      .catch(() => null)
       .finally(() => { if (inFlightRef.current?.promise === promise) inFlightRef.current = null; });
     inFlightRef.current = { sig: expectedSig, promise };
     return promise;
@@ -90,19 +77,16 @@ export default function useAutoLawnComparison({ active, service, photos, postAss
     attemptedSigRef.current = "";
     inFlightRef.current = null;
     clearTimer();
-    setStatus("idle");
   }, [service?.id, clearTimer]);
 
   useEffect(() => {
     clearTimer();
-    if (!enabled || !sig) { if (!inFlightRef.current) setStatus("idle"); return undefined; }
+    if (!enabled || !sig) return undefined;
     if (attemptedSigRef.current === sig || inFlightRef.current?.sig === sig) return undefined;
-    setStatus("pending");
     timerRef.current = setTimeout(() => { timerRef.current = null; void startComparison(sig); }, AUTO_COMPARE_DELAY_MS);
     return clearTimer;
   }, [enabled, sig, clearTimer, startComparison]);
 
-  const runNow = useCallback(() => { if (enabled && sig) void startComparison(sig); }, [enabled, sig, startComparison]);
   const awaitMatchingInFlight = useCallback(async () => {
     clearTimer();
     const activeCall = inFlightRef.current;
@@ -111,5 +95,5 @@ export default function useAutoLawnComparison({ active, service, photos, postAss
     return activeCall.sig === currentSigRef.current ? outcome : null;
   }, [clearTimer]);
 
-  return { status, runNow, cancelPending, awaitMatchingInFlight };
+  return { cancelPending: clearTimer, awaitMatchingInFlight };
 }

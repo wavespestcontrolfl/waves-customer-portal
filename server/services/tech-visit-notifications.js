@@ -51,7 +51,7 @@ const { isAssignable } = require('./technician-eligibility');
 const { parseETDateTime, TZ, etParts, etDateString, addETDays } = require('../utils/datetime-et');
 const { VOICE_AGENT_BOOKING_SOURCE_ACTION } = require('./call-booking-source-actions');
 const { awaitingCustomerPick } = require('./scheduling/self-serve-notice');
-const { NOTICES_URL, visitAlertUrl } = require('./field-links');
+const { NOTICES_URL, noticesUrl, visitAlertUrl } = require('./field-links');
 
 const GATE = 'GATE_TECH_VISIT_NOTIFICATIONS';
 // Auto-dispatch moves many visits in one nightly run. Its cards are written
@@ -308,7 +308,7 @@ function trackingPushUrl(visitId, promisedWindow = null) {
 }
 // A visit still on the route opens on its day. One moved off or cancelled has nothing to open: its card says what happened.
 function visitPushUrl(kind, visitId, parts) {
-  return ON_ROUTE_KINDS.has(kind) ? visitAlertUrl(visitId, parts?.date) : NOTICES_URL;
+  return ON_ROUTE_KINDS.has(kind) ? visitAlertUrl(visitId, parts?.date) : noticesUrl();
 }
 
 // A push's detail lines stay well inside the providers' 4 KB payload (APNs,
@@ -370,12 +370,27 @@ const namedDevices = async (id, conn) => deviceMap(await namedDeviceRows(id, con
 // same route data the sender sends by; any other, the first line only. A
 // verified device gets `push` itself, so a recheck that clears its second
 // line still reaches it.
-const forDevice = (push, verifiedNow, fallback = null) => (_adminUserId, sub) => {
-  const seen = sub && sub.platform === 'ios' && sub.device_token ? verifiedNow().get(String(sub.id)) : null;
-  return seen && seen.token === sub.device_token && seen.data === routeData(sub.subscription_data)
-    ? push
-    : fallback || { ...push, body: '' };
+const isNamed = (devices, sub) => {
+  const seen = sub && sub.platform === 'ios' && sub.device_token ? devices.get(String(sub.id)) : null;
+  return Boolean(seen && seen.token === sub.device_token && seen.data === routeData(sub.subscription_data));
 };
+const forDevice = (push, verifiedNow, fallback = null) => (_adminUserId, sub) => (
+  isNamed(verifiedNow(), sub) ? push : fallback || { ...push, body: '' });
+
+/** The devices above whose sign-in nobody has ended: signing out revokes the session, not the token version. */
+const signedInDeviceRows = (technicianId, conn) => namedDeviceRows(technicianId, conn)
+  .whereRaw("ps.subscription_data::jsonb->>'session_jti' IS NOT NULL")
+  .whereRaw("NOT EXISTS (SELECT 1 FROM staff_revoked_tokens WHERE jti IN (ps.subscription_data::jsonb->>'session_jti', ps.subscription_data::jsonb->>'session_sid'))");
+
+/** May this device show a visit's details, read right now? A read that fails is a no. */
+async function onNamedDevice(sub) {
+  try {
+    return isNamed(deviceMap(await signedInDeviceRows(sub.admin_user_id, db)), sub);
+  } catch (err) {
+    logger.warn(`[tech-visit-notifications] device check failed (${errorTag(err)}); details left out`);
+    return false;
+  }
+}
 
 /**
  * Compose the card's headline / message / payload for one kind. Pure.
@@ -665,8 +680,20 @@ function visitAlertKind(kind, payloads) {
   return payloads.some(soon) ? `tech_visit_${kind}` : 'tech_visit_later';
 }
 
+// Technician alerts are off: the office hears of it instead (tech-alerts.js).
+async function tellOfficeOfCard(notice, checkCurrent) {
+  const office = require('./tech-alerts');
+  if (!notice.kind) return void await office.tellOfficeOfLateStop(notice, checkCurrent);
+  // A recheck that errors tells, as it does for a banner: a missed alert is worse.
+  if (checkCurrent && (await checkCurrent(db).catch(() => null)) === false) return;
+  const change = { visitId: notice.visitId, kind: notice.kind, parts: partsFromCard(notice.card || {}, notice.kind), url: notice.url };
+  const changes = await office.realVisits([change]);
+  if (changes.length) await office.tellOfficeOfVisits(notice.technicianId, changes, { key: office.keyOfCards([notice.cardId]), detail: notice.pushBody });
+}
+
 async function pushCard(notice, { checkCurrent = null, liveBody = null, failClosedOnError = false } = {}) {
   try {
+    if (!require('./tech-alerts').techAlertsOn()) return void await tellOfficeOfCard(notice, checkCurrent);
     const PushService = require('./push-notifications');
     let stale = false;
     const push = {
@@ -921,7 +948,7 @@ async function claimHeld({ mark, runId = null, technicianId = null, leaseMs, at,
       payload: db.raw("payload || jsonb_build_object('push_claimed_at', ?::text, 'push_claim', ?::text)", [at.toISOString(), token]),
       updated_at: at,
     })
-    .returning(['id', 'technician_id', 'payload', 'created_at']);
+    .returning(['id', 'technician_id', 'type', 'payload', 'created_at']);
   return rows.filter((row) => row && row.technician_id).map(parsedPayload);
 }
 
@@ -980,6 +1007,26 @@ function heldPushDelivered(result) {
   return total > 0;
 }
 
+// The run summary while technician alerts are off: one admin notification for each run that held cards (a recovery may pick
+// up several).
+async function tellOfficeOfHeldRuns(claimed, token) {
+  const runOf = (row) => String(row.payload.push_held_run || row.id);
+  for (const run of new Set(claimed.map(runOf))) await tellOfficeOfHeldRun(claimed.filter((row) => runOf(row) === run), token);
+  return { pushed: 0 };
+}
+
+async function tellOfficeOfHeldRun(rows, token) {
+  const office = require('./tech-alerts');
+  // One line per visit: a visit moved between two technicians has two cards, and the new route's says where it is.
+  const newRouteLast = [...rows].sort((a, b) => (b.type === TYPE_BY_KIND.unassigned) - (a.type === TYPE_BY_KIND.unassigned));
+  const byVisit = new Map(newRouteLast.map((row) => [String(row.payload.visit_id), { visitId: row.payload.visit_id, technicianId: row.technician_id, parts: partsFromCard(row.payload, 'rescheduled') }]));
+  const visits = await office.realVisits([...byVisit.values()]);
+  const ids = rows.map((row) => row.id);
+  const told = !visits.length || await office.tellOfficeOfRun(visits, { key: office.keyOfCards(ids), detail: fitBody(visits.map(({ parts }) => pushDetail(parts)).join('\n')) });
+  if (told) await clearAfterPush(ids, token, 'run', 'the office');
+  else await settleHeld(ids, token, { mark: 'run', done: false }).catch((err) => logger.warn(`[tech-visit-notifications] held claim release failed (${errorTag(err)}); it expires on its own`));
+}
+
 // The run summary: claim the held cards (all of them, or one run's) and send
 // each tech one push counting theirs. The held marker stays until that tech's
 // push is handed off; a failed send releases the claim, and a crash leaves it
@@ -993,6 +1040,7 @@ async function flushHeldAutoDispatchPushes({ runId = null, tag }) {
   }
   const token = require('crypto').randomUUID();
   const claimed = await claimHeld({ mark: 'run', runId, leaseMs: HELD_CLAIM_LEASE_MS, at: new Date(), token });
+  if (!require('./tech-alerts').techAlertsOn()) return tellOfficeOfHeldRuns(claimed, token);
   const byTech = new Map();
   for (const row of claimed) {
     const key = String(row.technician_id);
@@ -1083,6 +1131,8 @@ const sharedAlert = (alerts) => alerts.find((alert) => alert !== 'tech_visit_lat
 // The kinds in this bundle whose banner the technician turned down: their cards stay in the feed, and no push names them.
 async function quietKinds(technicianId, rows) {
   const quiet = new Set();
+  // His own choices are about his banners; with those off, the office hears of every change.
+  if (!require('./tech-alerts').techAlertsOn()) return quiet;
   for (const alert of new Set(rows.map(heldAlert))) {
     if (await require('./alert-choice-scope').turnedDown(technicianId, alert)) quiet.add(alert);
   }
@@ -1265,6 +1315,22 @@ async function stillAssignable(technicianId, conn) {
   return isAssignable(await conn('technicians').where({ id: technicianId }).first('id', 'employment_status', 'field_dispatchable'));
 }
 
+// The bundle while technician alerts are off: one admin notification, with a banner unless every change is after tomorrow.
+// Not on record = thrown, so the cards are released for a retry.
+async function tellOfficeOfBundle(technicianId, bundle) {
+  if (!(await stillAssignable(technicianId, db))) return false;
+  const office = require('./tech-alerts');
+  const plan = await office.realVisits(bundle);
+  if (!plan.length) return false;
+  // A visit whose recheck failed is told without its details, as on the banner.
+  const changes = plan.map(({ visitId, customerId, kind, parts, unverified }) => ({ visitId, customerId, kind, parts: unverified ? {} : parts, url: visitPushUrl(kind, visitId, parts) }));
+  const told = await office.tellOfficeOfVisits(technicianId, changes, {
+    key: office.keyOfCards(plan.flatMap((notice) => notice.cardIds)), detail: bundlePush(plan).body, banner: plan.some((notice) => notice.alert !== 'tech_visit_later'),
+  });
+  if (!told) throw new Error('the admin notification was not saved');
+  return true;
+}
+
 // ONE push for one tech's claimed cards. Resolves true when a device got it,
 // false when nothing is left to say (the bundle closes). Throws when it must
 // be tried again: the provider failed, every device refused, or the bundle
@@ -1284,6 +1350,12 @@ async function sendBundle(technicianId, rows, token, { pastLongestWait }) {
   const plan = await bundlePlan(technicianId, rows, db);
   if (!plan.length) return false;
   const ids = rows.map((row) => row.id);
+  if (!require('./tech-alerts').techAlertsOn()) {
+    // The banner's own rules: only the sweep that holds the cards tells, and a change that landed meanwhile goes with them.
+    if (!(await renewHeld(ids, token))) throw new BundleLost('a later sweep took the cards over');
+    if (!pastLongestWait && await heldOutsideBundle(technicianId, ids)) throw new BundleChanged('the bundle changed before the office was told');
+    return tellOfficeOfBundle(technicianId, plan);
+  }
   // A mixed bundle is a change to the route: its soonest-written card's kind stands for it, one that touches today or tomorrow first.
   const push = { ...bundlePush(plan), techAlert: sharedAlert(plan.map((notice) => notice.alert)), alertRef: require('./shown-alerts').alertRef('card', plan.flatMap((notice) => notice.cardIds)) };
   const copy = pushCopy(plan);
@@ -1407,9 +1479,11 @@ function trackingNoticeMeta({ row, technicianId, visitId, stage, payload }) {
     technicianId, visitId, stage, promisedWindow,
     promisedStartAt: promisedWindow ? promisedWindow.start_at || null : null,
     pushTitle: trackingPushTitle(promisedWindow),
+    customer: p.customer_full_name || null,
     pushBody: trackingPushBody({ name: p.customer_full_name || null, service: p.service_type || null, when: p.when || null }),
     url: trackingPushUrl(visitId, promisedWindow),
     cardId: (typeof row === 'object' ? row.id : row) || null,
+    revivedAt: row.created_at || null,
   };
 }
 
@@ -1447,7 +1521,7 @@ async function recordTrackingNotice(trx, { visitId, technicianId, stage, dedupeK
       // created_at, so a revived notice must not sit in the stale bucket
       // wearing its first occurrence's timestamp.
       .update({ technician_id: technicianId, message, payload, read: false, dismissed_at: null, created_at: revivedAt, updated_at: revivedAt })
-      .returning('id');
+      .returning(['id', 'created_at']);
     row = revived;
   }
   return trackingNoticeMeta({ row, technicianId, visitId, stage, payload });
@@ -1758,7 +1832,7 @@ async function refreshVisitCards(rows, conn = db) {
 }
 
 module.exports = {
-  namedDeviceRows, deviceMap, forDevice,
+  namedDeviceRows, signedInDeviceRows, deviceMap, forDevice, onNamedDevice,
   // The per-visit ordering chain, shared with visit-prep-tech-alert.js so a
   // photo alert and a move/cancel notice for the same visit deliver in
   // commit order (one queue, not two).

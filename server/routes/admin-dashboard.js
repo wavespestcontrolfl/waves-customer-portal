@@ -4,7 +4,7 @@ const db = require('../models/db');
 const { paymentNetSql } = require('../services/customer-lifetime-revenue');
 const logger = require('../services/logger');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
-const { requireFullAccess } = require('../services/intelligence-bar/ib-access');
+const { requireFullAccess, ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const { etDateString, etMonthStart, etMonthEnd, etQuarterStart, etYearStart, etWeekStart, addETDays, formatETDateWithYear, parseETDateTime, validCalendarDate } = require('../utils/datetime-et');
 const { cacheRoute } = require('../utils/route-cache');
 const { sendCharts } = require('../services/chart-window');
@@ -13,6 +13,7 @@ const { applyAssignable, normalizeWorkDays } = require('../services/technician-e
 const { whereNotSandboxCall } = require('../services/voice-agent/relay-protocol');
 const { computeOpsScoreboard } = require('../services/ops-scoreboard');
 const { whereNotInternalTestCustomer } = require('../services/internal-test-customers');
+const { excludeHeld } = require('../services/visit-hold');
 const { classifyServiceLine } = require('../services/service-line');
 const {
   executeDashboardTool,
@@ -38,13 +39,6 @@ const DASHBOARD_QUERY_CONCURRENCY = 4;
 const callbackSourceTechLive = () => {
   const gates = require('../config/feature-gates');
   return typeof gates.callbackSourceTechLive === 'function' && gates.callbackSourceTechLive();
-};
-
-// GATE_TECH_OPEN_TIME and GATE_TECH_COST_RATES (L11b), same call-time lookup and missing-reader-is-off rule.
-const openTimeBridgeLive = () => {
-  const gates = require('../config/feature-gates');
-  return typeof gates.techOpenTimeLive === 'function' && gates.techOpenTimeLive() === true
-    && typeof gates.techCostRatesLive === 'function' && gates.techCostRatesLive() === true;
 };
 
 // Pinned charts are for a person whose chart feature is on, here as in the Waves AI bar that makes them.
@@ -744,7 +738,7 @@ async function computeCoreKpis(period = 'mtd', range = null) {
     // 4-slot pool (exact same SQL, error logging, and fallbacks as before).
     const [svcAgg, cbAgg, csatRow, srFin, techState, leadMetrics, arState] = await runBoundedPool(DASHBOARD_QUERY_CONCURRENCY, [
       // Service completion rate — scheduled_services in window
-      () => db('scheduled_services')
+      () => db('scheduled_services').modify(whereNotInternalTestCustomer, 'scheduled_services.customer_id')
         .where('scheduled_date', '>=', start).where('scheduled_date', '<=', endDate)
         .select(
           db.raw("COUNT(*) as total"),
@@ -1132,115 +1126,12 @@ router.get('/buyer-view', dashboardCache, async (req, res, next) => {
 });
 
 // GET /api/admin/dashboard/ebitda-bridge
-// Month-to-date adjusted-EBITDA waterfall: revenue → gross profit → contribution
-// (after marketing actuals) → adjusted EBITDA (after owner-entered overhead
-// assumptions, prorated to the elapsed month). Company-level profitability,
-// deliberately SEPARATE from the job-level gross-margin tile — see
-// services/ebitda-bridge.js for the formula and the "adjusted" caveats.
-const safeFloat = (v) => parseFloat(v) || 0;
-
-async function queryEbitdaOverhead() {
-  const finRow = await db('company_financials').orderBy('effective_date', 'desc').first();
-  if (!finRow) return null;
-  const c = await db('customers').where({ active: true }).whereNull('deleted_at')
-    .modify(whereRealCustomer).count('* as count').first();
-  const activeCustomers = parseInt(c?.count || 0, 10);
-  const { hasAllOverheadEntered } = require('../services/ebitda-bridge');
-  const hasEntered = hasAllOverheadEntered(finRow);
-  return hasEntered
-    ? {
-      basis: 'entered',
-      enteredAt: finRow.overhead_entered_at,
-      components: {
-        payroll: safeFloat(finRow.ovh_office_payroll),
-        rent: safeFloat(finRow.ovh_rent),
-        insurance: safeFloat(finRow.ovh_insurance),
-        software: safeFloat(finRow.ovh_software),
-        vehicle: safeFloat(finRow.ovh_vehicle_fixed),
-        other: safeFloat(finRow.ovh_other_ga),
-      },
-    }
-    : {
-      basis: 'pricing_defaults',
-      components: {
-        vehicle: safeFloat(finRow.vehicle_cost_per_month),
-        insurance: safeFloat(finRow.insurance_cost_per_month),
-        software: safeFloat(finRow.software_cost_per_month),
-        admin: (safeFloat(finRow.admin_cost_per_customer_year) * activeCustomers) / 12,
-      },
-    };
-}
-
-async function queryEbitdaReferralRewards(monthStart) {
-  const { getLiveSettings, getSettings, referralAcquisitionCost } = require('../services/referral-engine');
-  // getSettings() answers a failed read with default amounts; only a missing row may use them.
-  const settings = await getLiveSettings() || await getSettings();
-  const perConversion = (safeFloat(settings?.referrer_reward_cents) + safeFloat(settings?.referee_discount_cents)) / 100;
-  const ids = (await db('ad_service_attribution')
-    .where({ lead_source: 'referral', funnel_stage: 'completed' })
-    .where('lead_date', '>=', monthStart)
-    .distinct('customer_id')).map((r) => r.customer_id).filter(Boolean);
-  return referralAcquisitionCost(db, ids, perConversion);
-}
-
-async function queryEbitdaOpenTime(now, monthStart, today) {
-  if (!openTimeBridgeLive()) return null;
-  const yesterday = etDateString(addETDays(now, -1));
-  if (yesterday < monthStart) return null;
-  const { computeOpenTime } = require('../services/open-time');
-  const ot = await computeOpenTime(db, { from: monthStart, to: yesterday, today });
-  return {
-    amount: Math.round(ot.totals.openCostCents) / 100,
-    days: ot.totals.days,
-    openMinutes: ot.totals.openMinutes,
-  };
-}
-
+// This month's EBITDA from the books, and the cost lines that lead to it (services/book-costs.js). Company profit,
+// apart from the job-level gross-margin tile. A failed read fails the card, never raises the profit.
 router.get('/ebitda-bridge', dashboardCache, async (req, res, next) => {
   try {
-    const { buildEbitdaBridge } = require('../services/ebitda-bridge');
-    const now = new Date();
-    const monthStart = etMonthStart(now);
-    const today = etDateString(now);
-    const elapsedDays = Number(today.slice(8, 10));
-    const daysInMonth = Number(etMonthEnd(now).slice(8, 10));
-    const monthFraction = elapsedDays / daysInMonth;
-
-    // No fallback on any read here: a cost that cannot be read must fail the card, never raise the profit.
-    const [fin, adSpend, fixedCosts, referralRewards, overhead, cogs, vehicleFixed, openTime] = await runBoundedPool(DASHBOARD_QUERY_CONCURRENCY, [
-      () => db('service_records').modify(whereNotInternalTestCustomer, 'service_records.customer_id')
-        .where('service_date', '>=', monthStart).where('service_date', '<=', today).whereNotNull('revenue')
-        .select(db.raw('SUM(revenue) as rev'), db.raw('COALESCE(SUM(gross_profit), 0) as gp'), db.raw('SUM(revenue) FILTER (WHERE gross_margin_pct IS NULL) as uncosted'), db.raw('COUNT(*) as jobs')).first(),
-      () => db('ad_performance_daily').where('date', '>=', monthStart).sum({ c: 'cost' }).first(),
-      () => db('channel_fixed_costs').sum({ c: 'monthly_amount' }).first(),
-      () => queryEbitdaReferralRewards(monthStart),
-      () => queryEbitdaOverhead(),
-      () => db('job_costs as jc').join('scheduled_services as ss', 'ss.id', 'jc.scheduled_service_id')
-        .modify(whereNotInternalTestCustomer, 'ss.customer_id')
-        .where('ss.status', 'completed').where('jc.service_date', '>=', monthStart).where('jc.service_date', '<=', today)
-        .select(db.raw('SUM(jc.labor_cost) as labor'), db.raw('SUM(jc.products_cost) as materials'), db.raw('SUM(COALESCE(jc.drive_cost, 0) + COALESCE(jc.equipment_cost, 0)) as drive')).first(),
-      () => db('service_records').modify(whereNotInternalTestCustomer, 'service_records.customer_id')
-        .where('service_date', '>=', monthStart).where('service_date', '<=', today).whereNotNull('revenue').sum({ v: 'vehicle_fixed_cost' }).first(),
-      () => queryEbitdaOpenTime(now, monthStart, today),
-    ]);
-
-    const bridge = buildEbitdaBridge({
-      revenue: safeFloat(fin.rev),
-      grossProfit: safeFloat(fin.gp),
-      marketing: { adSpend: safeFloat(adSpend.c), fixedCosts: safeFloat(fixedCosts.c) * monthFraction, referralRewards },
-      overhead,
-      cogsSplit: { labor: safeFloat(cogs.labor), materials: safeFloat(cogs.materials), drive: safeFloat(cogs.drive) },
-      monthFraction,
-      allocated: { vehicle: safeFloat(vehicleFixed.v) },
-      ...(openTime ? { openTime: openTime.amount } : {}),
-    });
-    res.json({
-      ...bridge,
-      ...(openTime ? { openTime } : {}),
-      period: { from: monthStart, to: today, label: 'Month to date', elapsedDays, daysInMonth },
-      jobs: safeFloat(fin.jobs),
-      uncostedRevenue: Math.round(safeFloat(fin.uncosted) * 100) / 100,
-    });
+    const { getBookEbitda } = require('../services/book-costs');
+    res.json(await getBookEbitda(db));
   } catch (err) { next(err); }
 });
 
@@ -1707,10 +1598,12 @@ router.get('/today-completion', dashboardCache, async (req, res, next) => {
     const today = etDateString();
     const row = await db('scheduled_services')
       .where({ scheduled_date: today })
+      .modify(excludeHeld)
+      .modify(whereNotInternalTestCustomer, 'scheduled_services.customer_id')
       .select(
-        // The Schedule's day: cancelled visits and visits parked for a new date
-        // ('rescheduled') are off it, and a skipped or missed stop is not left to do.
-        db.raw("COUNT(*) FILTER (WHERE status NOT IN ('cancelled','rescheduled')) as total"),
+        // The day's stops that were done or still can be (owner 2026-12-27): not a cancelled, skipped or missed
+        // one, nor one parked for a new date ('rescheduled').
+        db.raw("COUNT(*) FILTER (WHERE status NOT IN ('cancelled','rescheduled','no_show','skipped')) as total"),
         db.raw("COUNT(*) FILTER (WHERE status = 'completed') as completed"),
         db.raw("COUNT(*) FILTER (WHERE status = 'cancelled') as cancelled"),
         db.raw("COUNT(*) FILTER (WHERE status = 'no_show') as no_show"),
@@ -2292,6 +2185,16 @@ router.get('/cash-runway', requireFullAccess, cacheRoute(600), async (_req, res,
       week_ends: (forecast.weeks || []).map((week) => ({ week_start: week.week_start, booked: week.end_booked, expected: week.end_expected })),
       months_of_cash: monthsOfCash(forecast, cardPartial),
     });
+  } catch (err) { next(err); }
+});
+
+// GET /api/admin/dashboard/chart-headlines
+// The first screen's chart headlines a model wrote this morning (services/dashboard-reader.js), each with the numbers it was written
+// from. The page uses one only while its chart still shows those numbers. Empty with GATE_DASHBOARD_READER off.
+router.get('/chart-headlines', async (req, res, next) => {
+  try {
+    const { writtenHeadlines } = require('../services/dashboard-reader');
+    res.json({ headlines: await writtenHeadlines({ owner: ibFullAccess(req) }) });
   } catch (err) { next(err); }
 });
 

@@ -8,6 +8,7 @@
 
 const crypto = require('crypto');
 const db = require('../../models/db');
+const { atLeast } = require('./matching-totals');
 const logger = require('../logger');
 const MODELS = require('../../config/models');
 const { anthropicMaxTokens, anthropicEffortConfig } = require('../llm/anthropic-wire');
@@ -933,14 +934,19 @@ async function getUnansweredThreads(input) {
       });
     }
 
-    if (unanswered.length >= limit) break;
+    if (unanswered.length > limit) break; // one past the page shows there are more
   }
 
+  const hasMore = unanswered.length > limit;
+  const shown = unanswered.slice(0, limit);
+
   return {
-    unanswered_threads: unanswered,
-    total: unanswered.length,
+    unanswered_threads: shown,
+    total: atLeast(shown.length, hasMore),
+    returned_count: shown.length,
+    has_more: hasMore,
     hours_checked: hours_back,
-    urgent: unanswered.filter(t => t.waiting_minutes > 120).length,
+    urgent: atLeast(shown.filter(t => t.waiting_minutes > 120).length, hasMore),
   };
 }
 
@@ -1266,26 +1272,34 @@ async function getOpenCommitments(input) {
     customerLabel = [customer.first_name, customer.last_name].filter(Boolean).join(' ');
   }
   const limit = Math.min(Math.max(Number(input.limit) || 25, 1), 100);
-  const rows = await listOpenCommitments(db, { party, customerId, limit, includeHints: true });
-  const chosen = input.overdue_only ? selectOverdue(rows) : rows;
+  // 200 is the most one read returns; the 201st row only says there are more.
+  const read = await listOpenCommitments(db, { party, customerId, limit: 201, includeHints: true });
+  const rows = read.slice(0, 200);
+  const overdue = selectOverdue(rows);
+  const chosen = input.overdue_only ? overdue : rows;
+  const shown = chosen.slice(0, limit);
   return {
     enabled: isEnabled('callCommitments'),
     party: party || 'all',
     customer: customerLabel,
     // The implicit-deadline rules the queue applies when no time was stated
-    // (Codex #3733 P2): estimates use elapsed hours, callbacks use the active
+    // (Codex #3733 P2): estimates, reports and paperwork use elapsed hours, callbacks use the active
     // callback policy, and other prompts use OVERDUE_IMPLICIT_DAYS.
     // Each row also carries its own effective_due_at below.
     implicit_due_rules: {
       send_estimate: `${OVERDUE_IMPLICIT_ESTIMATE_HOURS} hours after the call`,
+      send_report: `${OVERDUE_IMPLICIT_ESTIMATE_HOURS} hours after the call`,
+      send_paperwork: `${OVERDUE_IMPLICIT_ESTIMATE_HOURS} hours after the call`,
       callback: require('../callback-cards').enabled()
         ? 'four staffed hours after the call, using office hours and blackout dates'
         : "the end of the call's day (Eastern)",
       other_prompts: `${OVERDUE_IMPLICIT_DAYS} days after the call`,
     },
-    total_open: rows.length,
-    overdue: selectOverdue(rows).length,
-    commitments: chosen.map((r) => ({
+    total_open: atLeast(rows.length, read.length > rows.length),
+    overdue: overdue.length,
+    returned_count: shown.length,
+    has_more: chosen.length > shown.length || read.length > rows.length,
+    commitments: shown.map((r) => ({
       id: r.id,
       party: r.party,
       kind: r.kind,

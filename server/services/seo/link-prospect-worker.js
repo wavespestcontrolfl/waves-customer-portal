@@ -1,9 +1,9 @@
 /**
  * Link Prospect Worker contract (Backlink Manager M3a)
  *
- * The machine-to-machine boundary the Hermes (Docker) acquisition agent uses.
- * Hermes is "the hands" — it claims unworked prospects, executes the signup/
- * outreach, and reports back. It NEVER writes canonical truth: a report only
+ * The claim and report steps the in-process signup runner and outreach drafter
+ * use: claim unworked prospects, do the signup or outreach, report back. A
+ * report NEVER writes canonical truth: it only
  * moves a prospect to `placed`; the nightly verifier + indexer confirm and
  * promote to `live`/`indexed` ("verify, don't trust").
  */

@@ -113,6 +113,30 @@ function isSeparateServiceCadence(frequency = {}) {
     && !!frequency.label;
 }
 
+function periodLabelFor(billingKey, wording) {
+  const own = wording?.periodLabelByKey?.[billingKey];
+  return own || { quarterly: '/quarter', bi_monthly: '/bi-monthly' }[billingKey] || '/mo';
+}
+
+// The comparison lines ("less than a gas-station drink") turn false at a high per-day price,
+// so above this the section's own line prints instead.
+const DAY_LINE_COMPARISON_MAX = 4;
+
+// The plan's true daily rate (a year's cost over 365 days). A card that hides its total must
+// not print this: the day rate would give the hidden number away (codex #3128 r1).
+function DayLine({ frequency, billingKey, wording }) {
+  const perDay = Math.round((Number(frequency.monthly) * 12 / 365) * 100) / 100;
+  if (!perDay || frequency.quoteRequired === true) return null;
+  const line = (perDay <= DAY_LINE_COMPARISON_MAX && wording?.dayLineByKey?.[billingKey])
+    || wording?.dayLine
+    || "That's just {amount}/day for complete home protection.";
+  return (
+    <div style={{ fontSize: 15, color: CUSTOMER_SURFACE.muted, marginTop: 8, lineHeight: 1.5 }}>
+      {line.replace('{amount}', fmtMoney(perDay))}
+    </div>
+  );
+}
+
 // Pre-discount anchor for a frequency entry, expressed in the displayed
 // billing period. Pest entries carry a per-visit anchor (pest bills one visit
 // per interval, so per-visit == per-interval); non-pest entries (own-cadence
@@ -278,7 +302,7 @@ function lawnMinimumPerApplication(frequency, treatmentRows, perAppNet, quoteReq
   return Number.isFinite(amount) && amount > 0 ? amount : 0;
 }
 
-export default function PriceCard({ frequency, waveGuardTier, waveGuardDiscountPct = null, memberPerApplicationSavings = null, showSavings = true, glassSetupBullet = false, preferPerApplicationPrice = false, perApplicationNoun = 'application', showTierBadge = true, suppressCombinedTotal = false, measuredBasis = null, onMeasurementChallenge = null, commercialInteriorSelected = null, noGuarantee = false, guaranteeScope: guaranteeScopeProp = null, monthlyAverageLine = null, monthlyAverageContext = null, refill = null }) {
+export default function PriceCard({ frequency, waveGuardTier, waveGuardDiscountPct = null, memberPerApplicationSavings = null, wording, showSavings = true, glassSetupBullet = false, preferPerApplicationPrice = false, perApplicationNoun = 'application', showTierBadge = true, suppressCombinedTotal = false, measuredBasis = null, onMeasurementChallenge = null, commercialInteriorSelected = null, noGuarantee = false, guaranteeScope: guaranteeScopeProp = null, monthlyAverageLine = null, monthlyAverageContext = null, refill = null }) {
   // The estimate's guarantee scope; older callers pass the noGuarantee boolean.
   const inclusionScope = guaranteeScopeProp || (noGuarantee ? 'none' : 'all');
   if (!frequency) return null;
@@ -293,7 +317,7 @@ export default function PriceCard({ frequency, waveGuardTier, waveGuardDiscountP
   const quoteReason = quoteRequired ? quoteRequiredReasonText(frequency) : '';
   const billingKey = billingKeyForFrequency(frequency);
   const intervalMonths = billingKey === 'quarterly' ? 3 : billingKey === 'bi_monthly' ? 2 : 1;
-  const periodLabel = billingKey === 'quarterly' ? '/quarter' : billingKey === 'bi_monthly' ? '/bi-monthly' : '/mo';
+  const periodLabel = periodLabelFor(billingKey, wording);
   const cadencePrice = quoteRequired || monthly == null ? null : Math.round(Number(monthly) * intervalMonths * 100) / 100;
   const anchorPrice = anchorPeriodPrice(frequency, intervalMonths);
   // cadencePrice round-trips through the rounded monthly figure (e.g. a $94
@@ -690,9 +714,7 @@ export default function PriceCard({ frequency, waveGuardTier, waveGuardDiscountP
       ) : null}
 
       {quoteRequired && quoteReason ? (
-        <div style={{ fontSize: 15, color: W.noticeText, marginTop: 12, lineHeight: 1.5, fontWeight: 700 }}>
-          {quoteReason}
-        </div>
+        <div style={{ fontSize: 15, color: W.noticeText, marginTop: 12, lineHeight: 1.5, fontWeight: 700 }}>{quoteReason}</div>
       ) : null}
 
       {/* The standalone row is the fallback for cards the savings stack can't
@@ -735,6 +757,7 @@ export default function PriceCard({ frequency, waveGuardTier, waveGuardDiscountP
         </div>
       ) : null}
 
+      {suppressCombinedTotal || showLowConfidenceRange ? null : <DayLine frequency={frequency} billingKey={billingKey} wording={wording} />}
       {/* The misting plan's refill line (owner 2026-10-30, item D): the refill price is billed per fill, beside the plan, so it
           states itself under the price. Null for every other service, so their cards are unchanged. */}
       {mistingRefillLine(refill) ? (

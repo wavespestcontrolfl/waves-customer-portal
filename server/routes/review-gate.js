@@ -45,6 +45,11 @@ const directLinkLimiter = rateLimit({
   },
 });
 const { isBotUserAgent } = require('../utils/bot-ua');
+const { askNewerThanReviewMark } = require('../services/review-click-guard');
+
+// A customer marked as having left a review is not asked again by a link that is older than the mark. A link made
+// after it is a staff member's own new ask (owner 2026-12-26) and still opens Google.
+const reviewFinished = (request, customer) => customer?.has_left_google_review === true && !askNewerThanReviewMark(request, customer);
 
 // Live review_requests tokens are 32-64 char url-safe (prod-verified
 // 2026-08-07, all 68 rows incl. one legacy 32-char). Malformed tokens get
@@ -132,7 +137,7 @@ router.get('/:token/go', directLinkLimiter, async (req, res) => {
       // link. Customers already marked as reviewers stay on the fallback.
       try {
         const expiredCustomer = await db('customers').where({ id: request.customer_id }).first();
-        if (expiredCustomer?.has_left_google_review === true) {
+        if (reviewFinished(request, expiredCustomer)) {
           return res.redirect(302, ratePageFallback);
         }
         const expiredLoc = resolveReviewLocation(request, expiredCustomer);
@@ -147,7 +152,7 @@ router.get('/:token/go', directLinkLimiter, async (req, res) => {
     // Same finality rule for the customer-level flag: once Adam marks
     // "Left Google review", no live /go link re-solicits — the rate page's
     // states handle the visit instead.
-    if (customer?.has_left_google_review === true) {
+    if (reviewFinished(request, customer)) {
       return res.redirect(302, ratePageFallback);
     }
     const loc = resolveReviewLocation(request, customer);
@@ -377,9 +382,10 @@ router.get('/:token', reviewPageLimiter, async (req, res, next) => {
     // the 1-10 rating is retired). The button ALWAYS points at the tracked /go
     // redirect (stamps the click, stops the cadence, sends the referral invite),
     // whatever GATE_REVIEW_DIRECT_LINK says. A customer already marked as a
-    // reviewer gets no button (same finality /go enforces).
+    // reviewer gets no button (same finality /go enforces), unless this link
+    // was made after the mark: staff chose to ask again (owner 2026-12-26).
     const { publicPortalUrl } = require('../utils/portal-url');
-    const reviewUrl = customer?.has_left_google_review === true
+    const reviewUrl = reviewFinished(request, customer)
       ? null
       : `${publicPortalUrl()}/api/rate/${encodeURIComponent(request.token)}/go`;
 

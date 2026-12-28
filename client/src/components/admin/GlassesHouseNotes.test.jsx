@@ -265,14 +265,14 @@ describe('the glasses panel', () => {
   };
   it('asks for the microphone once, and only in an app that takes notes', async () => {
     open({ noteMicrophone: 'denied' });
-    expect(screen.queryByText(/hold the glasses’ button/)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Allow notes by voice' }));
+    expect(screen.queryByText('Hold')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Allow notes' }));
     await waitFor(() => expect(posted.map((msg) => msg.type)).toContain('glassesAllowNotes'));
     act(() => { send({ event: 'deviceState', noteMicrophone: 'granted' }); });
-    expect(screen.queryByRole('button', { name: 'Allow notes by voice' })).toBeNull();
-    expect(screen.getByText(/hold the glasses’ button, let go/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Allow notes' })).toBeNull();
+    expect(screen.getByText('Hold')).toBeInTheDocument();
     cleanup();
     open({});
-    expect(screen.queryByText(/hold the glasses’ button/)).toBeNull();
+    expect(screen.queryByText('Hold')).toBeNull();
   });
 });

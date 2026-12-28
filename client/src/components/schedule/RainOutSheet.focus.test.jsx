@@ -86,20 +86,20 @@ describe('Quick Move sheet keyboard focus', () => {
     expect(opener).toHaveFocus();
   });
 
-  it('gives the Custom time date and start inputs accessible names', async () => {
+  it('gives the Other time date and start inputs accessible names', async () => {
     const { dialog } = await openSheet();
-    fireEvent.click(within(dialog).getByRole('button', { name: /Custom time/ }));
-    const date = within(dialog).getByLabelText('DATE');
-    const start = within(dialog).getByLabelText('START (ON THE HOUR)');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Other time' }));
+    const date = within(dialog).getByLabelText('Date');
+    const start = within(dialog).getByLabelText('Start time');
     expect(date).toHaveAttribute('type', 'date');
     expect(date).toHaveValue('2099-01-02');
-    expect(start).toHaveAttribute('type', 'time');
+    expect(start).toHaveValue('09:00');
     expect(date.id).not.toBe(start.id);
   });
 
   it('shows the dialog’s own notices and labels at 14px or larger', async () => {
     const { dialog } = await openSheet();
-    fireEvent.click(within(dialog).getByRole('button', { name: /Custom time/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Other time' }));
     const small = [...dialog.querySelectorAll('[style]')]
       .filter((el) => /font-size:\s*(1[0-3]|[0-9])px/.test(el.getAttribute('style')));
     expect(small.map((el) => el.textContent)).toEqual([]);

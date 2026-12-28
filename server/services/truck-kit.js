@@ -19,6 +19,10 @@
  * item's status (marking a tool lost or retired stays an office action on the
  * alert, routes/admin-equipment-maintenance.js) and nothing contacts a
  * customer.
+ *
+ * The check also covers the truck itself (tires, lights, leaks, warning
+ * lights; truck-check-extras.js): a problem is an alert on the truck's own
+ * row and rings, and clears, the same bell.
  */
 const db = require('../models/db');
 const logger = require('./logger');
@@ -33,6 +37,7 @@ const { isMistingDesignConsultation } = require('../utils/mosquito-misting-syste
 const { matchServiceProtocol, MATCH_RULES } = require('./protocol-matcher');
 const { resolveTraceEligibility } = require('./service-report/trace-eligibility');
 const PROTOCOLS = require('../config/protocols.json');
+const { TRUCK_PARTS, PART_ALERT_TYPES, readPartResults, storeCheckPhotos, discardCheckPhotos } = require('./truck-check-extras');
 
 // A truck check is due this many days after the last one (owner decision 2,
 // docs/tool-inventory-tracker-scope.md: weekly plus ad hoc).
@@ -209,6 +214,8 @@ const PROMOTED_KITS = [
   // termite_spot_treatment resolves through the foam_drill protocol
   // (protocol-matcher.js; engine key termite_foam): same kit.
   { line: 'termite', keys: ['foam_drill_kit'], key: /foam|drill|termite_spot/i, name: /\b(foam|drill|termite\s*spot)\b/i },
+  // The soil probe and thermometer stay home on lawn care (owner 2026-12-26); the lawn assessment still measures with them.
+  { line: 'lawn', keys: ['soil_probe', 'soil_thermometer'], key: /^lawn_inspection$/i, name: /\blawn\s*(health\s*)?(assessment|inspection)\b/i },
 ];
 function promotedKeysFor(serviceType, serviceKey, lines = [], match = null) {
   const out = [];
@@ -296,6 +303,17 @@ async function kitForTruck(vehicleId, conn = db) {
     .select('equipment_id', 'alert_type');
   const issueFor = new Map(open.map((a) => [a.equipment_id, a.alert_type === ALERT_TYPE.missing ? 'missing' : 'damaged']));
   return rows.map((r) => ({ ...r, open_issue: issueFor.get(r.id) || null }));
+}
+
+// The truck's own parts, each with whether an earlier check's problem is still open.
+async function partsForTruck(vehicleId, conn = db) {
+  const open = await conn('maintenance_alerts')
+    .where({ equipment_id: vehicleId })
+    .whereIn('alert_type', PART_ALERT_TYPES)
+    .whereIn('status', OPEN_ALERT_STATUSES)
+    .select('alert_type');
+  const types = new Set(open.map((alert) => alert.alert_type));
+  return TRUCK_PARTS.map(({ part, label, alertType }) => ({ part, label, open_issue: types.has(alertType) }));
 }
 
 // Every open tool alert across the fleet with its item, truck and technician
@@ -551,12 +569,12 @@ async function toolGapsForToday(technicianId, truck, { date = etDateString(), co
 // a check is due (only when there is something on the list) and today's gaps.
 async function truckKitStatus(technicianId, { now = new Date(), conn = db } = {}) {
   const truck = await truckForTechnician(technicianId, conn);
-  if (!truck) return { enabled: true, truck: null, kit: [], lastCheck: null, due: false, intervalDays: CHECK_INTERVAL_DAYS, gaps: [] };
-  const [kit, lastCheck, gaps] = await Promise.all([
-    kitForTruck(truck.id, conn), lastCheckForTruck(truck.id, conn), toolGapsForToday(technicianId, truck, { date: etDateString(now), conn }),
+  if (!truck) return { enabled: true, truck: null, truckParts: [], kit: [], lastCheck: null, due: false, intervalDays: CHECK_INTERVAL_DAYS, gaps: [] };
+  const [truckParts, kit, lastCheck, gaps] = await Promise.all([
+    partsForTruck(truck.id, conn), kitForTruck(truck.id, conn), lastCheckForTruck(truck.id, conn), toolGapsForToday(technicianId, truck, { date: etDateString(now), conn }),
   ]);
   return {
-    enabled: true, truck, kit, lastCheck,
+    enabled: true, truck, truckParts, kit, lastCheck,
     due: kit.length > 0 && checkDue(lastCheck?.checked_at, now),
     intervalDays: CHECK_INTERVAL_DAYS,
     gaps,
@@ -584,19 +602,22 @@ const firstName = (name) => String(name || '').trim().split(/\s+/)[0] || '';
 const plainName = (name) => tidyName(name).replace(/\.\s+/g, ' ');
 const itemList = (lines) => lines.map((line) => plainName(line.name)).join(', ');
 
-function bellSpec({ truck, technician, missing, damaged }) {
-  const count = missing.length + damaged.length;
-  const tools = count === 1 ? 'tool' : 'tools';
+function bellActions(tools, problems) {
+  const toolWord = tools === 1 ? 'tool' : 'tools';
+  if (!problems.length) return [(t) => `find or replace ${tools} ${toolWord} on ${t}`, (t) => `${tools} ${toolWord} to replace on ${t}`];
+  if (!tools && problems.length === 1) return [(t) => `check the ${problems[0].name.toLowerCase()} on ${t}`];
+  return [(t) => `${tools + problems.length} problems to fix on ${t}`];
+}
+
+function bellSpec({ truck, technician, missing, damaged, problems = [] }) {
   const who = firstName(technician?.name) || 'The truck check';
   const parts = [];
+  if (problems.length) parts.push(`a problem with the ${itemList(problems).toLowerCase()}`);
   if (missing.length) parts.push(`missing ${itemList(missing)}`);
   if (damaged.length) parts.push(`damaged ${itemList(damaged)}`);
   return {
     area: 'Inventory',
-    action: fitAction('Inventory', truck.asset_tag || truck.name, [
-      (t) => `find or replace ${count} ${tools} on ${t}`,
-      (t) => `${count} ${tools} to replace on ${t}`,
-    ]),
+    action: fitAction('Inventory', truck.asset_tag || truck.name, bellActions(missing.length + damaged.length, problems)),
     why: truncateAtWord(`${who} found ${parts.join(' and ')} on the truck check`, 110),
     severity: 'needs-you',
     link: LINK,
@@ -606,10 +627,17 @@ function bellSpec({ truck, technician, missing, damaged }) {
   };
 }
 
-const issueWord = (state) => (state === 'missing' ? 'Missing' : 'Damaged');
+const ISSUE_WORD = { missing: 'Missing', damaged: 'Damaged', problem: 'Problem' };
+const issueWord = (state) => ISSUE_WORD[state];
 
-async function openToolAlert({ line, technician, now, conn }) {
-  const alertType = ALERT_TYPE[line.state];
+// New pictures replace the ones on the alert; a repeat report without any keeps them.
+async function keepAlertPhotos(alertId, photos, conn) {
+  if (photos?.length) await conn('maintenance_alerts').where({ id: alertId }).update({ photos: JSON.stringify(photos) });
+  return alertId;
+}
+
+async function openCheckAlert({ line, technician, now, conn }) {
+  const { alertType } = line;
   const who = technician?.name || 'a technician';
   const description = `${issueWord(line.state)} at the ${etDateString(now)} truck check by ${who}${line.note ? `: ${line.note}` : ''}`;
   const open = await conn('maintenance_alerts')
@@ -629,7 +657,7 @@ async function openToolAlert({ line, technician, now, conn }) {
     // A repeat report with no new note keeps the earlier description: the
     // first report may say where the tool was last seen.
     await conn('maintenance_alerts').where({ id: open.id }).update(line.note ? { description, updated_at: now } : { updated_at: now });
-    return open.id;
+    return keepAlertPhotos(open.id, line.photos, conn);
   }
   const alert = await reportEquipmentIssue({
     equipmentId: line.equipmentId,
@@ -643,28 +671,28 @@ async function openToolAlert({ line, technician, now, conn }) {
     adjustCondition: line.state === 'damaged',
     conn,
   });
-  return alert.id;
+  return keepAlertPhotos(alert.id, line.photos, conn);
 }
 
 // A tool marked present on this check that still had an open alert was found
 // (or repaired): the emitter clears its own alert.
-async function closeFoundAlerts({ present, technician, now, conn }) {
-  if (!present.length) return 0;
+async function closeFoundAlerts({ equipmentIds, alertTypes, technician, now, conn }) {
+  if (!equipmentIds.length || !alertTypes.length) return 0;
   return conn('maintenance_alerts')
-    .whereIn('equipment_id', present.map((line) => line.equipmentId))
-    .whereIn('alert_type', TOOL_ALERT_TYPES)
+    .whereIn('equipment_id', equipmentIds)
+    .whereIn('alert_type', alertTypes)
     .whereIn('status', OPEN_ALERT_STATUSES)
     .update({ status: 'resolved', resolved_at: now, resolved_by: `truck check by ${technician?.name || 'technician'}`, updated_at: now });
 }
 
-async function raiseTruckBell({ truck, technician, missing, damaged, check, trx }) {
+async function raiseTruckBell({ truck, technician, missing, damaged, problems, check, trx }) {
   // Item names and tags only: a technician's free-text note never rides in
   // the bell (the owner's assistant reads bell detail; the note stays on the
   // maintenance alert, where the office reads it as text).
-  const detail = [...missing, ...damaged]
+  const detail = [...problems, ...missing, ...damaged]
     .map((line) => `${issueWord(line.state)}: ${line.name}${line.assetTag ? ` (${line.assetTag})` : ''}`)
     .join('\n');
-  return raiseAdminAlert(CATEGORY, bellSpec({ truck, technician, missing, damaged }), {
+  return raiseAdminAlert(CATEGORY, bellSpec({ truck, technician, missing, damaged, problems }), {
     dedupeKey: bellKey(truck.id),
     // A closed (done) row never hides a new ring; a standing open row is
     // rewritten with the newest check and rung again.
@@ -678,11 +706,11 @@ async function raiseTruckBell({ truck, technician, missing, damaged, check, trx 
     bellDefault: true,
     trx,
     detail,
-    metadata: { vehicleId: truck.id, checkId: check.id, missing: missing.length, damaged: damaged.length },
+    metadata: { vehicleId: truck.id, checkId: check.id, missing: missing.length, damaged: damaged.length, problems: problems.length },
   });
 }
 
-// The truck's bell is done once no tool alert on it is open: after a check
+// The truck's bell is done once no alert of its checks is open: after a check
 // that found everything, or after the office resolves the last alert.
 async function closeTruckBellIfClear(vehicleId, now = new Date(), conn = db) {
   const open = await conn('maintenance_alerts as a')
@@ -690,10 +718,12 @@ async function closeTruckBellIfClear(vehicleId, now = new Date(), conn = db) {
     .where('e.assigned_vehicle_id', vehicleId)
     .whereIn('a.alert_type', TOOL_ALERT_TYPES)
     .whereIn('a.status', OPEN_ALERT_STATUSES)
-    .first('a.id');
+    .first('a.id')
+    || await conn('maintenance_alerts').where({ equipment_id: vehicleId })
+      .whereIn('alert_type', PART_ALERT_TYPES).whereIn('status', OPEN_ALERT_STATUSES).first('id');
   if (open) return false;
   const episodes = require('./admin-alert-episodes');
-  await episodes.closeAdminAlertKeys(conn, [bellKey(vehicleId)], 'tool_alerts_resolved', { now, resolution: 'Every tool on the truck is accounted for' });
+  await episodes.closeAdminAlertKeys(conn, [bellKey(vehicleId)], 'tool_alerts_resolved', { now, resolution: 'Nothing the truck check reported is still open' });
   return true;
 }
 
@@ -702,10 +732,36 @@ async function closeTruckBellIfClear(vehicleId, now = new Date(), conn = db) {
 // transaction, serialized per truck by an advisory lock, so two devices (or a
 // retry after a timeout) can never open the same item's alert twice.
 const CLIENT_KEY_RE = /^[A-Za-z0-9_-]{8,64}$/;
-async function recordTruckCheck({ technicianId, results, clientKey = null, now: nowOverride = null }) {
+// Pictures go up first, so no lock waits on them. A check that was refused, or already saved, takes them back out; any other
+// failure may still have been saved, and its pictures stay.
+async function recordTruckCheck({ photos: files = new Map(), ...check }) {
+  readCheck(check); // refused before anything is uploaded
+  const photos = await storeCheckPhotos(check.technicianId, files);
+  try {
+    const saved = await saveTruckCheck({ ...check, photos });
+    if (saved.replayed) await discardCheckPhotos(photos);
+    return saved;
+  } catch (err) {
+    if (err instanceof TruckCheckError) await discardCheckPhotos(photos);
+    throw err;
+  }
+}
+
+function readCheck({ results, truck, clientKey = null }) {
   const wanted = normalizeResults(results);
   const key = clientKey == null || clientKey === '' ? null : String(clientKey);
   if (key !== null && !CLIENT_KEY_RE.test(key)) throw new TruckCheckError('invalid_results', 'clientKey must be 8 to 64 url-safe characters');
+  return { wanted, key, parts: readPartResults(truck, (message) => new TruckCheckError('invalid_results', message)) };
+}
+
+// The truck's own parts as lines of the check, on the truck's own equipment row.
+const partLines = (parts, truck, photos) => (parts || []).map(({ part, label, alertType, state, note }) => ({
+  part, equipmentId: truck.id, name: label, assetTag: truck.asset_tag || truck.name, alertType, state, note, photos: photos.get(part) || [],
+}));
+
+// `vehicleId` is the truck the page showed. It only refuses a check meant for another truck; the login still picks the truck.
+async function saveTruckCheck({ technicianId, vehicleId = null, results, truck: truckAnswers, clientKey, photos, now: nowOverride = null }) {
+  const { wanted, key, parts } = readCheck({ results, truck: truckAnswers, clientKey });
   return db.transaction(async (trx) => {
     const found = await truckForTechnician(technicianId, trx);
     if (!found) throw new TruckCheckError('no_truck', 'No truck is assigned to you');
@@ -723,17 +779,20 @@ async function recordTruckCheck({ technicianId, results, clientKey = null, now: 
     // under the same lock (routes/admin-equipment.js), so a check that
     // started on a truck the technician no longer has writes nothing.
     const truck = await truckForTechnician(technicianId, trx);
-    if (!truck || truck.id !== found.id) throw new TruckCheckError('kit_changed', 'The truck list changed since it was loaded', { kit: [] });
+    if (!truck || truck.id !== found.id || (vehicleId && truck.id !== vehicleId)) throw new TruckCheckError('kit_changed', 'The truck list changed since it was loaded', { kit: [] });
     const kit = await kitForTruck(truck.id, trx);
     const kitIds = new Set(kit.map((item) => item.id));
     if (wanted.size !== kit.length || [...wanted.keys()].some((id) => !kitIds.has(id))) {
       throw new TruckCheckError('kit_changed', 'The truck list changed since it was loaded', { kit });
     }
     const technician = await trx('technicians').where({ id: technicianId }).first('id', 'name');
-    const lines = kit.map((item) => ({ ...wanted.get(item.id), name: item.name, assetTag: item.asset_tag, kitKey: item.kit_key || null }));
+    const lines = kit.map((item) => ({ ...wanted.get(item.id), name: item.name, assetTag: item.asset_tag, kitKey: item.kit_key || null, alertType: ALERT_TYPE[wanted.get(item.id).state], photos: photos.get(item.id) || [] }));
     const missing = lines.filter((line) => line.state === 'missing');
     const damaged = lines.filter((line) => line.state === 'damaged');
     const present = lines.filter((line) => line.state === 'present');
+
+    const checkedParts = partLines(parts, truck, photos);
+    const problems = checkedParts.filter((line) => line.state === 'problem');
 
     const [check] = await trx('equipment_checks').insert({
       vehicle_id: truck.id,
@@ -742,19 +801,21 @@ async function recordTruckCheck({ technicianId, results, clientKey = null, now: 
       // A JS array into a jsonb column is stringified (waves-db skill 5d).
       // The key each item carried AT the check rides in the row, so the
       // truck's configured state is history, not a re-read of a mutable row.
-      results: JSON.stringify(lines.map(({ equipmentId, state, note, kitKey }) => ({ equipment_id: equipmentId, state, note, kit_key: kitKey || null }))),
+      results: JSON.stringify(lines.map(({ equipmentId, state, note, kitKey, photos: shots }) => ({ equipment_id: equipmentId, state, note, kit_key: kitKey || null, ...(shots.length ? { photos: shots } : {}) }))),
+      truck_results: parts && JSON.stringify(checkedParts.map(({ part, state, note, photos: shots }) => ({ part, state, note, photos: shots }))),
       item_count: lines.length,
       missing_count: missing.length,
       damaged_count: damaged.length,
       client_key: key,
     }).returning('*');
 
-    for (const line of [...missing, ...damaged]) await openToolAlert({ line, technician, now, conn: trx });
-    await closeFoundAlerts({ present, technician, now, conn: trx });
-    if (missing.length + damaged.length > 0) await raiseTruckBell({ truck, technician, missing, damaged, check, trx });
+    for (const line of [...missing, ...damaged, ...problems]) await openCheckAlert({ line, technician, now, conn: trx });
+    await closeFoundAlerts({ equipmentIds: present.map((line) => line.equipmentId), alertTypes: TOOL_ALERT_TYPES, technician, now, conn: trx });
+    await closeFoundAlerts({ equipmentIds: [truck.id], alertTypes: checkedParts.filter((line) => line.state === 'ok').map((line) => line.alertType), technician, now, conn: trx });
+    if (missing.length + damaged.length + problems.length > 0) await raiseTruckBell({ truck, technician, missing, damaged, problems, check, trx });
     else await closeTruckBellIfClear(truck.id, now, trx);
 
-    logger.info(`[truck-kit] check on ${truck.name}: ${lines.length} items, ${missing.length} missing, ${damaged.length} damaged`);
+    logger.info(`[truck-kit] check on ${truck.name}: ${lines.length} items, ${missing.length} missing, ${damaged.length} damaged, ${problems.length} truck problems`);
     return {
       check: { id: check.id, checked_at: check.checked_at, item_count: lines.length, missing_count: missing.length, damaged_count: damaged.length },
     };

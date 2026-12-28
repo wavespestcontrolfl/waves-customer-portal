@@ -1,7 +1,7 @@
 // The starter pictures: a catalog name gets its own product's picture or none, never another formulation's.
 const fs = require('fs');
 const path = require('path');
-const { largeProductPicture, productThumb } = require('../services/product-thumbs');
+const { buyListPicture, largeProductPicture, productThumb } = require('../services/product-thumbs');
 
 const DIR = path.join(__dirname, '..', 'assets', 'product-thumbs');
 const LARGE_DIR = path.join(__dirname, '..', 'assets', 'product-pictures-large');
@@ -49,6 +49,21 @@ test.each([
   ['LESCO 8-2-12 100% Poly Plus OPTI Kieserite 4% Mg 9.26% S 0.15% B Palm & Tropical Ornamental Granular Fertilizer',
     'lesco-8-2-12-100-poly-plus-opti-kieserite'],
 ])('%s shows its own picture', (name, id) => { expect(productThumb(name)).toBe(link(id)); });
+
+// Added 2026-12-27, the day they joined the catalog.
+test.each([
+  ['PT Wasp-Freeze II', 'pt-wasp-freeze-ii'], ['CimeXa Insecticide Dust', 'cimexa'], ['Extinguish Plus', 'extinguish-plus'],
+  ['Maxforce Complete Granular Insect Bait', 'maxforce-complete'], ['PT Alpine Fly Bait', 'pt-alpine-fly-bait'],
+  ['Xonerate 2SC Herbicide', 'xonerate-2sc'], ['DYNOMYCO Mycorrhizae (granular)', 'dynomyco'],
+])('%s shows its own picture', (name, id) => { expect(productThumb(name)).toBe(link(id)); });
+
+// Owner 2026-12-27: "everything with a product needs to have the picture".
+test('every product a protocol names has a picture', () => {
+  const named = new Set();
+  JSON.stringify(require('../config/protocols.json'), (key, value) => { if (key === 'product' && typeof value === 'string') named.add(value); return value; });
+  expect(named.size).toBeGreaterThan(20);
+  expect([...named].filter((name) => !productThumb(name))).toEqual([]);
+});
 
 // The second pass over every product that had no picture (owner 2026-12-23).
 test.each([
@@ -195,6 +210,7 @@ test.each([
   ['Adjustable wrench (gray and orange grip)', 'adjustable-wrench-gray-and-orange-grip'],
   ['Adjustable wrench (red grip)', 'adjustable-wrench-red-grip'],
   ['Airofog Airo Pro 1 gal sprayer (18 in)', 'airofog-airo-pro-1-gal-sprayer'],
+  ['Airofog ULV 120 Flex cold fogger', 'airofog-ulv-120-flex-cold-fogger'],
   ['Anvil 47 in post hole digger', 'anvil-47-in-post-hole-digger'],
   ['Anvil smooth rod caulk gun 10 oz (orange)', 'anvil-smooth-rod-caulk-gun-10-oz-orange'],
   ['B&G Bulb Dust-R hand duster', 'b-g-bulb-dust-r-hand-duster'],
@@ -256,6 +272,7 @@ test.each([
   ['Milwaukee M18 CP1.5 battery #1', 'milwaukee-m18-cp1-5-battery'],
   ['Milwaukee M18 CP1.5 battery #2', 'milwaukee-m18-cp1-5-battery'],
   ['Milwaukee M18 High Output battery kit (two 6.0 Ah + charger)', 'milwaukee-m18-high-output-battery-kit'],
+  ['Milwaukee M18 High Output battery kit (one 6.0 Ah + charger)', 'milwaukee-m18-high-output-battery-kit'], ['Trelona bait station key #2', 'trelona-bait-station-key'],
   ['Milwaukee M18 drill driver', 'milwaukee-m18-drill-driver'],
   ['Milwaukee M18 impact driver', 'milwaukee-m18-impact-driver'],
   ['Milwaukee M18 leaf blower', 'milwaukee-m18-leaf-blower'],
@@ -287,10 +304,69 @@ test.each([
   ['Zircon stud finder', 'zircon-stud-finder'],
 ])('%s shows its shelf or tool picture', (name, id) => { expect(productThumb(name)).toBe(link(id)); });
 
-// No honest shop photo yet: none has an exact match.
-test.each(['LENOX oscillating multi-tool blades (pack)', 'Black+Decker 10 ft tape measure',
-  'Shovel (blue handle, orange blade)', 'Sskzchh trailer ladder rack, steel side mount (pair, 400 lb)', 'Termite protection notice sticker 5.5x4',
-])('%s stays blank', (name) => { expect(productThumb(name)).toBeNull(); });
+// The last blanks (owner 2026-12-26).
+test.each([
+  ['Trelona bait station key', 'trelona-bait-station-key'], ['Trelona', 'trelona'], ['LESCO 6-0-0 Liquid', 'lesco-6-0-0-liquid'],
+  ['LESCO Chelated AM + Micros Turf & Ornamental Liquid Micronutrient', 'lesco-chelated-am'],
+  ['LENOX oscillating multi-tool blades (pack)', 'oscillating-multi-tool-blades'], ['Black+Decker 10 ft tape measure', 'black-decker-10-ft-tape-measure'],
+  ['Shovel (blue handle, orange blade)', 'kobalt-trenching-spade'],
+  ['Chelated Liquid Iron (brand TBD)', 'southern-ag-chelated-liquid-iron'], ['LESCO Chelated Iron Plus', 'lesco-chelated-iron-plus'],
+  ['Sskzchh trailer ladder rack, steel side mount (pair, 400 lb)', 'sskzchh-trailer-ladder-rack'],
+  ['Termite protection notice sticker 5.5x4', 'termite-protection-notice-sticker'],
+])('%s shows its picture and no other', (name, id) => { expect(productThumb(name)).toBe(link(id)); });
+
+// The tools, spare parts and shop supplies added from the owner's orders (owner 2026-12-27: "add pcitures"). Each shows its own listing's photo.
+test.each([
+  ['7-in-1 soil test meter', '7-in-1-soil-test-meter'], ['ACCUPOUR measuring pitcher 8 oz', 'accupour-measuring-pitcher-8-oz'],
+  ['Bezall measuring spoons (1 to 15 g)', 'bezall-measuring-spoons-1-to-15-g'],
+  ['Briidea 12V wireless sprayer remote', 'briidea-12v-wireless-sprayer-remote'],
+  ['DC Cargo E-track rail kit 3 ft (2-pack)', 'dc-cargo-e-track-rail-kit-3-ft-2-pack'],
+  ['ePackageSupply 5 gal bucket with screw-on lid', 'epackagesupply-5-gal-bucket-with-screw-on-lid'],
+  ['JUKMO tactical work belt (blue, medium)', 'jukmo-tactical-work-belt-blue-medium'],
+  ['KURUI metal wall hooks (6-pack)', 'kurui-metal-wall-hooks-6-pack'],
+  ['Master Magnetics magnetic tool bar 24 in', 'master-magnetics-magnetic-tool-bar-24-in'],
+  ['MOCA ratchet tie-down straps (blue)', 'moca-ratchet-tie-down-straps-blue'],
+  ['MorScan E-track J hooks (6-pack)', 'morscan-e-track-j-hooks-6-pack'],
+  ['RoadHero collapsible safety cones 18 in (set of 4)', 'roadhero-collapsible-safety-cones-18-in-set-of-4'],
+  ['SEAFLO accumulator tank (125 PSI)', 'seaflo-accumulator-tank-125-psi'],
+  ['tatoko DC motor speed controller 40A #1', 'tatoko-dc-motor-speed-controller-40a'],
+  ['tatoko DC motor speed controller 40A #2', 'tatoko-dc-motor-speed-controller-40a'],
+  ['TGFTGF Torx impact bit set (31-piece)', 'tgftgf-torx-impact-bit-set-31-piece'],
+  ['WORKPRO nail and center punch set (4-piece)', 'workpro-nail-and-center-punch-set-4-piece'],
+  ['YunTuo safety goggles (2-pack)', 'yuntuo-safety-goggles-2-pack'], ['YUWANTING stainless broom holder', 'yuwanting-stainless-broom-holder'],
+  ['Backpack sprayer replacement straps', 'backpack-sprayer-replacement-straps'],
+  ['Battery post cable terminals, 3 way', 'battery-post-cable-terminals-3-way'],
+  ['BFXM SAE extension cable 10 AWG', 'bfxm-sae-extension-cable-10-awg'], ['B&G K-Seal tank gasket P-268', 'b-g-k-seal-tank-gasket-p-268'],
+  ['Bobibbi 3/16 x 1-1/4 in concrete screws', 'bobibbi-3-16-x-1-1-4-in-concrete-screws'],
+  ['BOJACK 60A midi fuse holders', 'bojack-60a-midi-fuse-holders'], ['Bussmann CB185 50A circuit breaker', 'bussmann-cb185-50a-circuit-breaker'],
+  ['Cole Hersee solenoid 24059, 85A', 'cole-hersee-solenoid-24059-85a'],
+  ['Echo backpack blower replacement straps', 'echo-backpack-blower-replacement-straps'],
+  ['Echo Power Blend 50:1 oil mix', 'echo-power-blend-50-1-oil-mix'],
+  ['FOXBC 7-1/4 in metal cutting saw blade, 48 teeth', 'foxbc-7-1-4-in-metal-cutting-saw-blade-48-teeth'],
+  ["Grandpa Gus's large snap trap", 'grandpa-gus-s-large-snap-trap'],
+  ['Heat shrink butt connectors, 12-10 AWG', 'heat-shrink-butt-connectors-12-10-awg'],
+  ['Hitituto shoe covers, disposable', 'hitituto-shoe-covers-disposable'],
+  ['HKS ring terminals 5/16 in, 12-10 AWG', 'hks-ring-terminals-5-16-in-12-10-awg'], ['HP 67XL black ink cartridge', 'hp-67xl-black-ink-cartridge'],
+  ['LOKMAN cable clamps 1/2 in', 'lokman-cable-clamps-1-2-in'], ['LOKMAN cable clamps 1 in', 'lokman-cable-clamps-1-in'],
+  ['Marine wire 10 AWG duplex', 'marine-wire-10-awg-duplex'], ['Midi fuse 50A', 'midi-fuse-50a'], ['NewTest soil test kit', 'newtest-soil-test-kit'],
+  ['Outpost rat bait station', 'outpost-rat-bait-station'], ['Red Devil duct sealant, gray', 'red-devil-duct-sealant-gray'],
+  ['RED WOLF 40A circuit breaker', 'red-wolf-40a-circuit-breaker'], ['Rrina #10 x 1 in roofing screws', 'rrina-10-x-1-in-roofing-screws'],
+  ['Ruibapa battery tie-down straps', 'ruibapa-battery-tie-down-straps'],
+  ['Rust-Oleum self etching primer spray', 'rust-oleum-self-etching-primer-spray'],
+  ['Rust-Oleum truck bed coating spray, black', 'rust-oleum-truck-bed-coating-spray-black'],
+  ['RVBOATPAT 12V toggle switch', 'rvboatpat-12v-toggle-switch'], ['RVMARINEPAT 12V bus bar 250A', 'rvmarinepat-12v-bus-bar-250a'],
+  ['Shirbly battery cable 4 AWG, red and black', 'shirbly-battery-cable-4-awg-red-and-black'],
+  ['Shirbly battery cable 8 AWG, red and black', 'shirbly-battery-cable-8-awg-red-and-black'],
+  ['SOCAR odor neutralizer refill', 'socar-odor-neutralizer-refill'], ['Sparta round duster head 9 in, blue', 'sparta-round-duster-head-9-in-blue'],
+  ['Steelbinder metal roofing stitch screws #14 x 7/8 in', 'steelbinder-metal-roofing-stitch-screws-14-x-7-8-in'],
+  ['Super Glue gel, clear', 'super-glue-gel-clear'], ['SYINE disposable coverall with hood, XL', 'syine-disposable-coverall-with-hood-xl'],
+  ['TCP Global painters spray socks', 'tcp-global-painters-spray-socks'], ['Utopia mattress encasement, king', 'utopia-mattress-encasement-king'],
+  ['Utopia mattress encasement, queen', 'utopia-mattress-encasement-queen'], ['Viton O-ring #330, 2-1/8 in', 'viton-o-ring-330-2-1-8-in'],
+  ["VOTMELL plumber's thread tape", 'votmell-plumber-s-thread-tape'], ['WATERWICH 12V winch relay', 'waterwich-12v-winch-relay'],
+  ['Weasch 12V 40A relay kit', 'weasch-12v-40a-relay-kit'], ['White truss head wood screws #8', 'white-truss-head-wood-screws'],
+  ['WINL stainless hose clamps', 'winl-stainless-hose-clamps'], ['WORKPRO utility knife blades', 'workpro-utility-knife-blades'],
+  ['Zozen orange marking flags', 'zozen-orange-marking-flags'], ['Zulu Supply bed bug interceptors', 'zulu-supply-bed-bug-interceptors'],
+])('%s shows the picture of what we bought', (name, id) => { expect(productThumb(name)).toBe(link(id)); });
 
 // LESCO prints one bag for a whole line: only a name seen in a shop in that bag shows it.
 test.each([
@@ -327,7 +403,7 @@ test.each(['Udor KAPPA-55/GR8', 'Arborjet QUIK-jet', 'Ford Transit 350', 'FlowZo
 
 // Sister products: another formulation, analysis or brand that must stay blank until it has its own picture.
 test.each([
-  'LESCO 6-0-0 Liquid', 'Aloft LC SC', 'Aloft GC G', 'Artavia Xcel', 'Atticus Talak G', 'Talak 25.1 XTS', 'Bifen L/P', 'Cyper WSP', 'Conserve Naturalyte',
+  'Aloft LC SC', 'Aloft GC G', 'Artavia Xcel', 'Atticus Talak G', 'Talak 25.1 XTS', 'Bifen L/P', 'Cyper WSP', 'Conserve Naturalyte',
   'Dylox', 'Endurant Premium', 'Endurant Fairway', 'Provoke Mouse Attractant', 'Imidacloprid 2F Select', 'Roundup QuikPro',
   'Snapshot DG', 'Talstar EZ', 'Thuricide', 'Tomcat All-Weather Bait Chunx', 'Crossfire Aerosol', 'Mini T-Rex Mouse Trap', 'Trapper T-Rex iQ',
   'The Andersons 17-0-3 Fertilizer', 'LESCO 24-0-11',
@@ -344,6 +420,23 @@ test.each([
   'LESCO Spectator Ultra', 'LESCO Prosecutor',
   'TriStar 30 SG', 'AzProp G Select', 'Azoxy D Select', 'Surf-AC 820', 'Turflon Ester', 'Alligare Triclopyr 3', 'DiPel DF', 'Vulcan Black Nitrile Gloves (box)',
 ])('%s stays without a picture', (name) => { expect(productThumb(name)).toBeNull(); });
+
+// What was still blank in Equipment and Inventory (owner 2026-12-27: "ok lets get pictures").
+test.each([
+  ['NOCO battery box (truck)', 'noco-battery-box-truck'], ['Battery disconnect switch, red (truck)', 'battery-disconnect-switch-red-truck'],
+  ['LivTee auto trim removal tools (set of 5)', 'livtee-auto-trim-removal-tools-set-of-5'],
+  ['Advance termite station spider access tool', 'advance-termite-station-spider-access-tool'],
+  ['TotalMount remote holders, white (set of 2)', 'totalmount-remote-holders-white-set-of-2'],
+  ['Wireless UP/DOWN remotes, blue (set of 2)', 'wireless-up-down-remotes-blue-set-of-2'], ['Summit Mosquito Bits', 'summit-mosquito-bits'],
+  ['4X Surfactant + Spray Pattern Indicator', '4x-surfactant-spray-pattern-indicator'],
+  ['Salmut hardware cloth, 1/4 in mesh', 'salmut-hardware-cloth-1-4-in-mesh'],
+  ['YAGJIA copper mesh for rodent exclusion', 'yagjia-copper-mesh-for-rodent-exclusion'],
+  ['Self-tapping screw assortment', 'self-tapping-screw-assortment'], ['Rhodes American steel wool, grade #2', 'rhodes-american-steel-wool-grade-2'],
+  ['Rubber-backed sealing washers', 'rubber-backed-sealing-washers'],
+  ['Milwaukee INKZALL marker, black, fine point', 'milwaukee-inkzall-marker-black-fine-point'],
+  ['Ferroxx Slug & Snail Bait', 'ferroxx-slug-snail-bait'], ['Avenue South Broadleaf Herbicide', 'avenue-south-broadleaf-herbicide'],
+ 
+])('%s has its own picture', (name, id) => { expect(productThumb(name)).toBe(link(id)); });
 
 test.each(['Acelepryn G', 'Dismiss South', 'Termidor HE', '', null])('%s has no picture', (name) => {
   expect(productThumb(name)).toBeNull();
@@ -375,4 +468,14 @@ test('every large picture belongs to a small one and stays under 150 KB', () => 
     expect(fs.existsSync(path.join(DIR, file))).toBe(true);
     expect(fs.statSync(path.join(LARGE_DIR, file)).size).toBeLessThan(150_000);
   }
+});
+
+// Owner 2026-12-28, on the Buy list: "they'll need to have pictures".
+test('every line loaded on the Buy list has a picture', () => {
+  const file = path.join(__dirname, '..', 'models', 'migrations', '20261228100100_buy_list_from_past_work.js');
+  const names = [...fs.readFileSync(file, 'utf8').matchAll(/ name: '([^']+)'/g)].map((match) => match[1]);
+  expect(names).toHaveLength(34);
+  expect(names.filter((name) => !buyListPicture(name))).toEqual([]);
+  // A stand-in is for that list alone: the catalog shows a product's own picture or none.
+  expect(productThumb('Rain jacket')).toBeNull();
 });

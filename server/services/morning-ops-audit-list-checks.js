@@ -14,10 +14,13 @@ const { adResults } = require('./ads/ad-results');
 const { lsaSpend, costPerWon } = require('./ads/lsa-summary');
 const { retriesOverSql } = require('./retry-collectibility');
 const { whereNeedsRealReply } = require('./review-reply/draft-prefix');
+const { buildReplyGrounding, loadAccountFacts, loadActiveTechFirstNames, groundingCustomerId } = require('./review-reply/grounding');
+const { verifyReplyDetailed, FEEDBACK_FOR } = require('./review-reply/drafter');
 
 const HOUR_MS = 3600 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 const REVIEW_WAIT_DAYS = 7;
+const REPLY_WORDING_DAYS = 7;
 const PAID_LEAD_WAIT_HOURS = 24;
 const AI_SPEND_MIN_USD = 15;
 const AI_SPEND_MULTIPLE = 2;
@@ -139,6 +142,53 @@ async function checkReviewWaits(conn, nowDate) {
   };
 }
 
+// The account facts the reply was written from: a second visit since then does not make "first visit" wrong.
+async function accountWhenPosted(conn, row) {
+  const snapshot = row.auto_reply_grounding;
+  const saved = snapshot?.account || null;
+  // Before 2026-12-26 a saved long_term also covered two years and more: ask for the tenure again.
+  if (snapshot && saved?.tenure !== 'long_term') return saved;
+  const customerId = groundingCustomerId(row);
+  if (!customerId) return saved;
+  const now = await loadAccountFacts(customerId, conn).catch(() => null);
+  if (!now) throw didNotReport();
+  return saved ? { ...saved, tenure: now.tenure } : now;
+}
+
+// Automatic replies still live as we wrote them, judged by TODAY's wording rules (owner 2026-12-26: "how can we make
+// sure" a wrong reply does not come back). A reply a person reworded is theirs and is left out.
+async function checkReviewReplyWording(conn, nowDate) {
+  const rows = await conn('google_reviews')
+    .where({ auto_reply_status: 'posted' })
+    .where('auto_reply_published_at', '>=', new Date(nowDate.getTime() - REPLY_WORDING_DAYS * DAY_MS))
+    .whereNull('missing_since')
+    .whereRaw('TRIM(review_reply) = TRIM(auto_reply_draft)')
+    .orderBy('auto_reply_published_at', 'desc')
+    .select('*');
+  if (!rows.length) return { items: [] };
+  const techFirstNames = await loadActiveTechFirstNames(conn);
+  const failed = [];
+  for (const row of rows) {
+    const grounding = await buildReplyGrounding(row, { conn, techFirstNames, account: await accountWhenPosted(conn, row) });
+    // A reviewer who renamed their profile has its own alert: judge the words after the name.
+    const text = row.review_reply.replace(/^\s*Hi [^,\n]{1,60},/, 'Hello there,');
+    const verdict = verifyReplyDetailed(text, grounding, { mode: row.auto_reply_mode || undefined });
+    if (verdict) failed.push({ id: row.id, code: verdict.code });
+  }
+  if (!failed.length) return { items: [] };
+  return {
+    items: [{
+      ...groupOf('review-reply-wording', failed.map((r) => r.id)),
+      bucket: 'adam',
+      title: `${plural(failed.length, 'automatic Google reply breaks', 'automatic Google replies break')} our wording rules (last ${REPLY_WORDING_DAYS} days)`,
+      detail: `Newest: ${FEEDBACK_FOR[failed[0].code] || failed[0].code}`,
+      dollarImpact: 0,
+      urgent48h: false,
+      link: '/admin/reviews',
+    }],
+  };
+}
+
 async function checkPaidLeadWaits(conn, nowDate, loadCallbacks = paidCallbacks) {
   // With the gate off paidCallbacks() returns [], which would read as "nobody waits".
   if (!isEnabled('callCommitments')) throw didNotReport();
@@ -186,6 +236,7 @@ module.exports = {
   checkDeclinedCards,
   checkAiSpend,
   checkReviewWaits,
+  checkReviewReplyWording,
   checkPaidLeadWaits,
   fridayAdLine,
 };

@@ -1,8 +1,9 @@
-import { Button, Field, Select, Badge, Card, ActionFeedback, Table, THead, TBody, TR, TH, TD, Input, Checkbox, useConfirmDialog } from "../../components/ui";
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import useIsMobile from "../../hooks/useIsMobile";
-import { Truck, Wrench, Droplets, Cog, RotateCw, Syringe, Leaf, ShieldCheck } from "lucide-react";
-import { CompactStatDisclosure } from "../../components/admin/CompactStatSummary";
+import { Button, Field, Select, Badge, Card, ActionFeedback, Table, THead, TBody, TR, TH, TD, Input, Checkbox, cn, useConfirmDialog } from "../../components/ui";
+import { Fragment, useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { ChevronRight, Truck, Wrench, Droplets, Cog, RotateCw, Syringe, Leaf, ShieldCheck } from "lucide-react";
+import EquipmentPicture from "../../components/EquipmentPicture";
+import { StaffChatPhotos } from "../../components/admin/StaffChat";
+import { CompactStatSummary } from "../../components/admin/CompactStatSummary";
 import { etDateString, formatETDate, formatETDateOnly } from "../../lib/timezone";
 import EquipmentListFilters, { matchesEquipmentSearch } from "./EquipmentListFilters";
 // admin-ui-standard: v1
@@ -59,48 +60,9 @@ function EquipmentCategoryIcon({
   const Icon = CAT_ICONS[category] || Wrench;
   return <Icon size={size} role="img" aria-label={category || "equipment"} className="inline-block shrink-0 align-middle" />;
 }
-const FLEET_SEARCH_FIELDS = ["name", "make", "model", "asset_tag", "serial_number", "category", "status"];
+const FLEET_SEARCH_FIELDS = ["name", "make", "model", "asset_tag", "serial_number", "license_plate", "category", "status"];
 // A stored value as words: "in_service" reads "In service".
 const plainWords = value => String(value).replace(/_/g, " ").replace(/^./, c => c.toUpperCase());
-function ConditionBar({
-  rating
-}) {
-  // Nobody has rated this asset: a made-up 5/10 would read as a rating.
-  if (rating == null) return <span className="text-14 text-ink-tertiary">Not rated</span>;
-  const r = rating;
-  const color = r >= 8 ? "var(--text-primary)" : r >= 5 ? "var(--text-secondary)" : "var(--waves-ring-alert)";
-  return <div style={{
-    display: "flex",
-    alignItems: "center",
-    gap: 6
-  }}>
-      {" "}
-      <div style={{
-      flex: 1,
-      height: 6,
-      background: "var(--surface-hover)",
-      borderRadius: 3,
-      overflow: "hidden",
-      minWidth: 60
-    }}>
-        {" "}
-        <div style={{
-        width: `${r * 10}%`,
-        height: "100%",
-        background: color,
-        borderRadius: 3
-      }} />{" "}
-      </div>{" "}
-      <span style={{
-      fontSize: 14,
-      color,
-      fontWeight: 500,
-      minWidth: 20
-    }}>
-        {r}/10
-      </span>{" "}
-    </div>;
-}
 
 // ═══════════════════════════════════════════════════════════════════
 // MAIN COMPONENT
@@ -135,6 +97,8 @@ const TOOL_ALERT_OUTCOMES = {
     sets: "retired"
   }]
 };
+// The truck's own parts (server/services/truck-check-extras.js) are fixed.
+for (const type of ["truck_tires", "truck_lights", "truck_leaks", "truck_warning_lights"]) TOOL_ALERT_OUTCOMES[type] = [{ label: "Fixed", outcome: "repaired" }];
 const DISMISS_ONLY = [{
   label: "Dismiss",
   outcome: null
@@ -234,8 +198,6 @@ export default function EquipmentMaintenancePage({
     if (filterStatus) list = list.filter(e => e.status === filterStatus);
     list.sort((a, b) => {
       if (sortBy === "name") return (a.name || "").localeCompare(b.name || "");
-      // Worst first; an asset nobody has rated goes last.
-      if (sortBy === "condition") return (a.condition_rating ?? 11) - (b.condition_rating ?? 11);
       if (sortBy === "cost") return (b.avg_maintenance_cost || 0) - (a.avg_maintenance_cost || 0);
       return 0;
     });
@@ -332,8 +294,8 @@ export default function EquipmentMaintenancePage({
 // Open alerts. The text sits above its actions, so three buttons never
 // squeeze it on a phone. Lost and Retired change the item's status on the
 // server: both ask first. Only the pressed button shows busy.
-// The job an alert is about: its stored title without the state in front, which AlertNote says.
-const alertJob = (alert) => alert.title.replace(/^(OVERDUE|DUE SOON|Follow-up Due): /, "").replace(" — ", ", ");
+// The job an alert is about: its stored title without the state in front and who checked the truck, which AlertNote says.
+const alertJob = (alert) => alert.title.replace(/^(OVERDUE|DUE SOON|Follow-up Due): /, "").replace(/ \(truck check by .*\)$/, "").replace(" — ", ", ");
 
 // Why it is overdue: the days since a date that has passed, and any mileage or hours limit. Otherwise the stored text.
 function overdueNote(description) {
@@ -367,10 +329,11 @@ function FleetAlerts({ alerts, onResolve, resolving, readOnly }) {
         {alerts.length} need{alerts.length > 1 ? "" : "s"} work
       </div>
       {(showAll ? alerts : alerts.slice(0, 5)).map(a => <div key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-zinc-200 py-2 last:border-b-0">
-          <span className="min-w-0 flex-1 text-14 text-ink-primary">
+          <div className="min-w-0 flex-1 basis-60 text-14 text-ink-primary">
             {alertJob(a)}
             <AlertNote alert={a} />
-          </span>
+            <StaffChatPhotos photos={a.photos} />
+          </div>
           {!readOnly && <div className="flex shrink-0 flex-wrap gap-2">
               {(TOOL_ALERT_OUTCOMES[a.alert_type] || DISMISS_ONLY).map(option => <Button key={option.label} onClick={() => resolve(a, option)} disabled={!!resolving} loading={resolving === `${a.id}:${option.outcome}`} type="button" variant={option.outcome == null || option.sets ? "ghost" : "primary"} className="min-w-11">
                   {option.label}
@@ -413,16 +376,6 @@ function FleetTab({
   return <>
       <FleetAlerts alerts={alerts} onResolve={dismissAlert} resolving={resolvingAlert} readOnly={readOnly} />
 
-      {/* Stats */}
-      {overview && <div className="mb-4">
-        <CompactStatDisclosure label="Year-to-date totals" items={[
-          !readOnly && { label: "YTD Maintenance", value: fmt(overview.ytd_maintenance_spend) },
-          { label: "YTD Mileage", value: fmtN(Math.round(overview.ytd_total_miles)), sub: "miles" },
-          !readOnly && { label: "YTD Fuel", value: fmt(overview.ytd_fuel_cost) },
-          !readOnly && { label: "YTD IRS Deduction", value: fmt(overview.ytd_irs_deduction) },
-        ]} />
-      </div>}
-
       <EquipmentListFilters search={search} onSearch={setSearch} activeCount={[filterCat, filterStatus].filter(Boolean).length} onClear={() => { setFilterCat(""); setFilterStatus(""); }}>
         <Select aria-label="Category" value={filterCat} onChange={e => setFilterCat(e.target.value)} className="sm:!w-auto sm:min-w-[140px]">
           <option value="">All Categories</option>
@@ -434,746 +387,225 @@ function FleetTab({
         </Select>
         <Select aria-label="Sort by" value={sortBy} onChange={e => setSortBy(e.target.value)} className="sm:!w-auto sm:min-w-[130px]">
           <option value="name">Sort: Name</option>
-          <option value="condition">Sort: Condition</option>
           {!readOnly && <option value="cost">Sort: Cost</option>}
         </Select>
       </EquipmentListFilters>
-      {/* One column on a phone; cards of at least 340 px on a wide screen. */}
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-[repeat(auto-fill,minmax(340px,1fr))]">
-        {filtered.map(eq => <EquipmentCard key={eq.id} eq={eq} isExpanded={expandedId === eq.id} onToggle={() => setExpandedId(expandedId === eq.id ? null : eq.id)} showToast={showToast} loadFleet={loadFleet} readOnly={readOnly} />)}
-      </div>
-      {filtered.length === 0 && <div style={{
-      color: "var(--text-tertiary)",
-      textAlign: "center",
-      padding: 40
-    }}>
-          No equipment found
-        </div>}
+      {filtered.length === 0 ? <Card className="p-6 text-ink-secondary">No equipment found</Card> : <Card className="overflow-hidden">
+          <ul className="m-0 list-none p-0">
+            {filtered.map(eq => <EquipmentRow key={eq.id} eq={eq} isExpanded={expandedId === eq.id} onToggle={() => setExpandedId(expandedId === eq.id ? null : eq.id)} showToast={showToast} loadFleet={loadFleet} readOnly={readOnly} />)}
+          </ul>
+        </Card>}
+      {overview && <CompactStatSummary className="mt-4" items={[
+        !readOnly && { label: "Maintenance this year", value: money(overview.ytd_maintenance_spend) },
+        { label: "Miles this year", value: count(overview.ytd_total_miles) },
+        !readOnly && { label: "Fuel this year", value: money(overview.ytd_fuel_cost) },
+        !readOnly && { label: "IRS deduction this year", value: money(overview.ytd_irs_deduction) },
+      ].filter(item => item && item.value)} />}
     </>;
 }
 
-// ═══════════════════════════════════════════════════════════════════
-// EQUIPMENT CARD + EXPANDED DETAIL
-// ═══════════════════════════════════════════════════════════════════
-// ═══════════════════════════════════════════════════════════════════
-// EQUIPMENT CARD + EXPANDED DETAIL
-// ═══════════════════════════════════════════════════════════════════
 function EquipmentFormButton({ open, onClick, disabled, children }) {
   return (
-    <Button type="button" variant={open ? "ghost" : "primary"} className="min-w-11" onClick={onClick} disabled={disabled}>
+    <Button type="button" variant={open ? "ghost" : "primary"} onClick={onClick} disabled={disabled}>
       {open ? "Cancel" : children}
     </Button>
   );
 }
 
+// Reads `path` while `on`, once. A reply that lands after the row closed or after a newer read started is ignored.
+function useRowRead(path, on) {
+  const [state, setState] = useState({ value: null, error: null });
+  const [turn, setTurn] = useState(0);
+  const { value } = state;
+  useEffect(() => {
+    if (!on || value) return undefined;
+    let stale = false;
+    setState({ value: null, error: null });
+    af(path).then(next => {
+      if (!stale) setState({ value: next, error: null });
+    }).catch(err => {
+      if (!stale) setState({ value: null, error: err?.message || "Request failed" });
+    });
+    return () => {
+      stale = true;
+    };
+  }, [path, on, value, turn]);
+  const reload = () => {
+    setState({ value: null, error: null });
+    setTurn(n => n + 1);
+  };
+  return { ...state, reload };
+}
+
+const Heading = ({ children }) => <h3 className="mb-2 mt-5 text-14 font-medium text-ink-primary">{children}</h3>;
+// Name and value lines. One with no value is left out.
+function Facts({ items }) {
+  const shown = items.filter(item => item && item[1]);
+  if (!shown.length) return null;
+  return <dl className="m-0 mt-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-14 md:grid-cols-[auto_1fr_auto_1fr]">
+      {shown.map(([label, value]) => <Fragment key={label}>
+          <dt className="text-ink-secondary">{label}</dt>
+          <dd className="m-0 min-w-0 text-ink-primary [overflow-wrap:anywhere]">{value}</dd>
+        </Fragment>)}
+    </dl>;
+}
+const money = n => Number(n) > 0 && fmt(n);
+const count = (n, unit = "") => Number(n) > 0 && `${fmtN(Math.round(n))}${unit}`;
+const model = eq => [eq.make, eq.model, eq.year && `(${eq.year})`].filter(Boolean).join(" ");
+const intervalText = s => [
+  s.interval_miles && `${fmtN(s.interval_miles)} mi`,
+  s.interval_hours && `${s.interval_hours} hrs`,
+  s.interval_days && `${s.interval_days} days`,
+  s.interval_months && `${s.interval_months} mo`,
+].filter(Boolean).join(" / ");
+const dueText = s => [
+  s.next_due_at && formatETDateOnly(s.next_due_at),
+  s.next_due_miles && `${fmtN(s.next_due_miles)} mi`,
+  s.next_due_hours && `${s.next_due_hours} hrs`,
+].filter(Boolean).join(" / ");
+// One job, visit or trip: what it was and its details on the left, the date or money on the right.
+function Line({ title, sub, right, alert }) {
+  return <li className="flex items-start justify-between gap-3 border-t border-zinc-200 py-2 text-14 first:border-t-0">
+      <span className="min-w-0 text-ink-primary [overflow-wrap:anywhere]">
+        {title}
+        {sub.some(Boolean) && <span className="flex flex-wrap items-center gap-x-3 text-ink-secondary">{sub.filter(Boolean).map((part, index) => <span key={index}>{part}</span>)}</span>}
+      </span>
+      {right && <span className={cn("shrink-0 text-right u-nums", alert ? "font-medium text-alert-fg" : "text-ink-primary")}>{right}</span>}
+    </li>;
+}
+const URGENT = ["critical", "high"];
+function Schedules({ schedules, readOnly }) {
+  if (!schedules.length) return null;
+  return <>
+      <Heading>Maintenance Schedules</Heading>
+      <ul className="m-0 list-none p-0">
+        {schedules.map(s => <Line key={s.id} title={s.task_name} alert={s.is_overdue} right={[s.is_overdue && "Overdue", dueText(s)].filter(Boolean).join(" ")} sub={[
+          intervalText(s) && `Every ${intervalText(s)}`,
+          !readOnly && Number(s.estimated_cost) > 0 && `about ${fmt(s.estimated_cost)}`,
+          URGENT.includes(s.priority) && <Badge tone={SEVERITY_TONES[s.priority]}>{plainWords(s.priority)}</Badge>,
+        ]} />)}
+      </ul>
+    </>;
+}
+
+function History({ records, readOnly }) {
+  if (!records.length) return null;
+  return <>
+      <Heading>Maintenance History</Heading>
+      <ul className="m-0 list-none p-0">
+        {records.slice(0, 10).map(r => <Line key={r.id} title={r.task_name} right={!readOnly && r.total_cost != null && fmt(r.total_cost)} sub={[
+          formatETDate(r.performed_at), r.performed_by || r.vendor_name, r.maintenance_type && r.maintenance_type !== "scheduled" && plainWords(r.maintenance_type),
+        ]} />)}
+      </ul>
+    </>;
+}
+
+function OwnershipCost({ cost }) {
+  if (!cost) return null;
+  return <>
+      <Heading>Cost of Ownership</Heading>
+      <Facts items={[
+        ["Purchase", money(cost.purchase_price)], ["Maintenance", money(cost.total_maintenance)], ["Fuel", money(cost.total_fuel)],
+        ["Total", money(cost.total_cost)], ["Monthly", money(cost.monthly_cost)], ["Per mile", money(cost.cost_per_mile)],
+        ["IRS deduction", money(cost.total_irs_deduction)], ["Age", count(cost.age_months, " months")],
+      ]} />
+    </>;
+}
+
+function MileageLog({ mileage }) {
+  if (!mileage?.logs?.length) return null;
+  const { summary = {}, logs } = mileage;
+  return <>
+      <Heading>Mileage Log</Heading>
+      <Facts items={[
+        ["Miles", count(summary.total_miles)], ["Business miles", count(summary.business_miles)], ["Fuel", money(summary.total_fuel_cost)],
+        ["IRS deduction", money(summary.total_irs_deduction)], ["Miles per gallon", summary.avg_mpg],
+      ]} />
+      <ul className="m-0 mt-3 max-h-[420px] list-none overflow-y-auto p-0">
+        {logs.slice(0, 30).map(l => <Line key={l.id} title={formatETDateOnly(l.log_date)} right={count(l.total_miles, " miles")} sub={[
+          l.business_pct != null && `${Math.round(l.business_pct)}% business`, count(l.jobs_serviced, l.jobs_serviced === 1 ? " job" : " jobs"),
+          l.fuel_gallons > 0 && `${Number(l.fuel_gallons).toFixed(1)} gallons`, money(l.irs_deduction_amount) && `IRS ${fmt(l.irs_deduction_amount)}`,
+        ]} />)}
+      </ul>
+    </>;
+}
+
+// The office's button and the form it opens.
+function MaintenanceActions({ eq, schedules, busy, onBusy, onSaved }) {
+  const [open, setOpen] = useState(false);
+  const saved = () => {
+    setOpen(false);
+    onSaved("Maintenance recorded");
+  };
+  return <>
+      <div className="flex gap-2 [&>*]:flex-1 md:[&>*]:flex-none">
+        <EquipmentFormButton onClick={() => setOpen(!open)} open={open} disabled={busy}>Record maintenance</EquipmentFormButton>
+      </div>
+      {open && <MaintenanceForm equipmentId={eq.id} schedules={schedules} onDone={saved} onPendingChange={onBusy} />}
+    </>;
+}
+
+function EquipmentDetail({ detail, readOnly, actions, mileage }) {
+  const { equipment, costOfOwnership } = detail;
+  const schedules = detail.schedules || [];
+  return <>
+      {!readOnly && actions(schedules)}
+      <ReadRetry what="mileage" error={mileage.error} onRetry={mileage.reload} className="mt-4" />
+      <Facts items={[
+        ["Tag", equipment.asset_tag], ["Model", model(equipment)], ["Serial", equipment.serial_number], ["VIN", equipment.vin], ["Plate", equipment.license_plate],
+        ["Bought", formatETDateOnly(equipment.purchase_date)], !readOnly && ["Price", money(equipment.purchase_price)],
+        ["Warranty until", formatETDateOnly(equipment.warranty_expiration)], ["Engine", equipment.engine_type], ["Kept", equipment.location && plainWords(equipment.location)],
+        !readOnly && ["Depreciation", equipment.depreciation_method && plainWords(equipment.depreciation_method)],
+      ]} />
+      <Schedules schedules={schedules} readOnly={readOnly} />
+      <History records={detail.recentRecords || []} readOnly={readOnly} />
+      {!readOnly && <OwnershipCost cost={costOfOwnership} />}
+      {!readOnly && <MileageLog mileage={mileage.value} />}
+    </>;
+}
+
 const EQUIPMENT_TONES = { lost: "alert" };
-function EquipmentCard({
-  eq,
-  isExpanded,
-  onToggle,
-  showToast,
-  loadFleet,
-  readOnly = false
-}) {
-  const [formBusy, setFormBusy] = useState(false);
-  const isMobile = useIsMobile(768);
-  const [detail, setDetail] = useState(null);
-  const [mileage, setMileage] = useState(null);
-  const [openForm, setOpenForm] = useState(null);
-  const recordForm = openForm === "record";
-  const mileageForm = openForm === "mileage";
-  const toggleForm = name => setOpenForm(current => current === name ? null : name);
-  const [detailError, setDetailError] = useState(null);
-  const [mileageError, setMileageError] = useState(null);
-  // Retry bumps a counter in the effect's deps; a reply that lands after the
-  // card collapsed or after a newer read started is ignored.
-  const [detailReload, setDetailReload] = useState(0);
-  const [mileageReload, setMileageReload] = useState(0);
-  useEffect(() => {
-    if (!isExpanded || detail) return undefined;
-    let stale = false;
-    setDetailError(null);
-    af(`/admin/equipment-maintenance/${eq.id}`).then(d => {
-      if (!stale) setDetail(d);
-    }).catch(err => {
-      if (!stale) setDetailError(err?.message || "Request failed");
-    });
-    return () => {
-      stale = true;
-    };
-  }, [isExpanded, eq.id, detail, detailReload]);
-  useEffect(() => {
-    // The mileage log (personal miles, fuel cost, IRS deduction) is the
-    // office's: a technician never asks for it.
-    if (!isExpanded || eq.category !== "vehicle" || readOnly || mileage) return undefined;
-    let stale = false;
-    setMileageError(null);
-    af(`/admin/equipment-maintenance/${eq.id}/mileage?limit=30`).then(m => {
-      if (!stale) setMileage(m);
-    }).catch(err => {
-      if (!stale) setMileageError(err?.message || "Request failed");
-    });
-    return () => {
-      stale = true;
-    };
-  }, [isExpanded, eq.id, eq.category, readOnly, mileage, mileageReload]);
-  const nm = eq.next_maintenance;
-  const overdue = nm && nm.is_overdue;
-  return <Card style={{
-    cursor: "pointer",
-    transition: "border-color 0.2s",
-    borderColor: overdue ? "var(--waves-ring-alert)" : isExpanded ? "var(--text-primary)" : "var(--border-default)",
-    gridColumn: isExpanded ? "1 / -1" : undefined
-  }} className="min-w-0 p-4 mb-3">
-      {/* Card Header */}
-      <Button onClick={onToggle} style={{
-      display: "flex",
-      gap: 12,
-      alignItems: "flex-start"
-    }} className="!h-auto w-full text-left whitespace-normal" aria-expanded={isExpanded} aria-controls={`equipment-detail-${eq.id}`} disabled={formBusy}>
-        <span className="sr-only">{isExpanded ? "Collapse" : "Expand"} </span>
-        <div style={{
-        fontSize: 28,
-        lineHeight: 1
-      }}>
-          <EquipmentCategoryIcon category={eq.category} size={24} />
-        </div>{" "}
-        <div style={{
-        flex: 1,
-        minWidth: 0
-      }}>
-          {" "}
-          <div style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 8,
-          flexWrap: "wrap"
-        }}>
-            {" "}
-            <span style={{
-            fontSize: 16,
-            fontWeight: 500,
-            color: "var(--text-primary)"
-          }}>
-              {eq.name}
-            </span>{" "}
-            {eq.status !== "active" && <Badge tone={EQUIPMENT_TONES[eq.status]}>{plainWords(eq.status)}</Badge>}{" "}
-          </div>{" "}
-          <div style={{
-          fontSize: 14,
-          color: "var(--text-tertiary)",
-          marginTop: 2
-        }}>
-            {eq.asset_tag && <span style={{
-            marginRight: 12
-          }}>
-                {eq.asset_tag}
-              </span>}
-            {eq.make && <span style={{
-            marginRight: 12
-          }}>
-                {eq.make} {eq.model}
-              </span>}
-            {eq.year && <span>({eq.year})</span>}
-          </div>{" "}
-          <div style={{
-          display: "flex",
-          gap: 12,
-          marginTop: 8,
-          alignItems: "center",
-          flexWrap: "wrap"
-        }}>
-            {" "}
-            <div style={{
-            flex: "1 1 100px",
-            minWidth: 80
-          }}>
-              {" "}
-              <ConditionBar rating={eq.condition_rating} />{" "}
-            </div>
-            {nm && <div style={{
-            fontSize: 14,
-            color: overdue ? "var(--waves-ring-alert)" : "var(--text-tertiary)"
-          }}>
-                {overdue ? "OVERDUE: " : "Next: "}
-                {nm.task_name}
-                {nm.next_due_at && <span> ({formatETDateOnly(nm.next_due_at)})</span>}
-              </div>}
-          </div>{" "}
-          <div style={{
-          display: "flex",
-          gap: 12,
-          marginTop: 4,
-          fontSize: 14,
-          color: "var(--text-tertiary)"
-        }}>
-            {eq.assigned_tech_name !== "Unassigned" && <span>Assigned: {eq.assigned_tech_name}</span>}
-            {eq.current_miles > 0 && <span>{fmtN(eq.current_miles)} mi</span>}
-            {parseFloat(eq.current_hours) > 0 && <span>{fmtN(eq.current_hours)} hrs</span>}
-          </div>{" "}
-        </div>{" "}
-      </Button>
-      {/* Expanded Detail */}
-      {isExpanded && (detail ? <div style={{
-      marginTop: 16,
-      borderTop: "1px solid var(--border-default)",
-      paddingTop: 16
-    }} id={`equipment-detail-${eq.id}`}>
-          {/* Equipment Info Grid */}
-          <div style={{
-        display: "grid",
-        gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr",
-        gap: 12,
-        marginBottom: 16
-      }}>
-            {" "}
-            <InfoRow label="Serial" value={detail.equipment.serial_number} />{" "}
-            <InfoRow label="VIN" value={detail.equipment.vin} />{" "}
-            <InfoRow label="Purchase Date" value={detail.equipment.purchase_date ? formatETDateOnly(detail.equipment.purchase_date) : null} />{" "}
-            {!readOnly && <InfoRow label="Purchase Price" value={detail.equipment.purchase_price ? fmt(detail.equipment.purchase_price) : null} />}{" "}
-            <InfoRow label="Warranty" value={detail.equipment.warranty_expiration ? `Expires ${formatETDateOnly(detail.equipment.warranty_expiration)}` : null} />{" "}
-            <InfoRow label="Engine" value={detail.equipment.engine_type} />{" "}
-            <InfoRow label="Location" value={detail.equipment.location} />{" "}
-            {!readOnly && <InfoRow label="Depreciation" value={detail.equipment.depreciation_method} />}{" "}
-          </div>
-          {/* Maintenance Schedules */}
-          <div style={{
-        marginBottom: 16
-      }}>
-            {" "}
-            <div style={{
-          fontSize: 14,
-          fontWeight: 500,
-          color: "var(--text-primary)",
-          marginBottom: 8
-        }}>
-              Maintenance Schedules
-            </div>{" "}
-              <Table layout="records">
-                <THead>
-                  <TR style={{
-                borderBottom: "1px solid var(--border-default)"
-              }}>
-                    <TH style={{
-                  textAlign: "left",
-                  color: "var(--text-tertiary)"
-                }}>
-                      Task
-                    </TH>
-                    <TH style={{
-                  textAlign: "left",
-                  color: "var(--text-tertiary)"
-                }}>
-                      Interval
-                    </TH>
-                    <TH style={{
-                  textAlign: "left",
-                  color: "var(--text-tertiary)"
-                }}>
-                      Next Due
-                    </TH>
-                    <TH style={{
-                  textAlign: "left",
-                  color: "var(--text-tertiary)"
-                }}>
-                      Priority
-                    </TH>
-                    {!readOnly && <TH style={{
-                  textAlign: "right",
-                  color: "var(--text-tertiary)"
-                }}>
-                      Est Cost
-                    </TH>}
-                  </TR>
-                </THead>
-                <TBody>
-                  {(detail.schedules || []).map(s => {
-                const intervals = [];
-                if (s.interval_miles) intervals.push(`${fmtN(s.interval_miles)} mi`);
-                if (s.interval_hours) intervals.push(`${s.interval_hours} hrs`);
-                if (s.interval_days) intervals.push(`${s.interval_days} days`);
-                if (s.interval_months) intervals.push(`${s.interval_months} mo`);
-                return <TR key={s.id} style={{
-                  borderBottom: "1px solid var(--border-default)",
-                  background: s.is_overdue ? "var(--waves-tint-alert-bg)" : "transparent"
-                }}>
-                        <TD style={{
-                    color: "var(--text-primary)"
-                  }}>
-                          {s.task_name}
-                        </TD>
-                        <TD data-label="Interval" style={{
-                    color: "var(--text-tertiary)"
-                  }}>
-                          {intervals.join(" / ") || "--"}
-                        </TD>
-                        <TD data-label="Next due" className="sm:whitespace-nowrap" style={{
-                    color: s.is_overdue ? "var(--waves-ring-alert)" : "var(--text-primary)"
-                  }}>
-                          {s.is_overdue && "OVERDUE "}
-                          {s.next_due_at ? formatETDateOnly(s.next_due_at) : ""}
-                          {s.next_due_miles ? ` / ${fmtN(s.next_due_miles)} mi` : ""}
-                          {s.next_due_hours ? ` / ${s.next_due_hours} hrs` : ""}
-                        </TD>
-                        <TD data-label="Priority">
-                          <Badge className="justify-self-start" tone={SEVERITY_TONES[s.priority] || "neutral"}>{s.priority}</Badge>
-                        </TD>
-                        {!readOnly && <TD data-label="Est. cost" align="right" className="whitespace-nowrap" style={{
-                    color: "var(--text-primary)"
-                  }}>
-                          {s.estimated_cost ? fmt(s.estimated_cost) : "--"}
-                        </TD>}
-                      </TR>;
-              })}
-                </TBody>
-              </Table>
-          </div>
-          {/* Action Buttons */}
-          {!readOnly && <div style={{
-        display: "flex",
-        gap: 8,
-        marginBottom: 16,
-        flexWrap: "wrap"
-      }}>
-            {" "}
-            <EquipmentFormButton onClick={() => toggleForm("record")} open={recordForm} disabled={formBusy}>
-              Record Maintenance
-            </EquipmentFormButton>
-            {eq.category === "vehicle" && <EquipmentFormButton onClick={() => toggleForm("mileage")} open={mileageForm} disabled={formBusy}>
-                Log Mileage
-              </EquipmentFormButton>}
-          </div>}
-          <ReadRetry what="mileage" error={mileageError} onRetry={() => setMileageReload(n => n + 1)} className="mb-4" />
-          {/* Record Maintenance Form */}
-          {recordForm && <MaintenanceForm equipmentId={eq.id} schedules={detail.schedules || []} onDone={() => {
-        setOpenForm(null);
-        setDetail(null);
-        loadFleet();
-        showToast("Maintenance recorded");
-      }} onPendingChange={setFormBusy} />}
+// What a closed row says: how far it has run, who has it, and its next job.
+function RowFacts({ eq }) {
+  const next = eq.next_maintenance;
+  const run = eq.category === "vehicle" ? count(eq.current_miles, " miles") : count(eq.current_hours, " hours");
+  return <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-14 text-ink-secondary">
+      {eq.status !== "active" && <Badge tone={EQUIPMENT_TONES[eq.status]}>{plainWords(eq.status)}</Badge>}
+      {run && <span className="u-nums">{run}</span>}
+      {eq.assigned_tech_name && eq.assigned_tech_name !== "Unassigned" && <span>{eq.assigned_tech_name}</span>}
+      {next && <span className={cn("w-full", next.is_overdue && "font-medium text-alert-fg")}>
+          {next.is_overdue ? "Overdue: " : "Next: "}{[next.task_name, formatETDateOnly(next.next_due_at)].filter(Boolean).join(", ")}
+        </span>}
+    </span>;
+}
 
-          {/* Log Mileage Form */}
-          {mileageForm && <MileageForm vehicleId={eq.id} currentMiles={eq.current_miles} onDone={() => {
-        setOpenForm(null);
-        setMileage(null);
-        setMileageReload(n => n + 1);
-        setDetail(null);
-        loadFleet();
-        showToast("Mileage logged");
-      }} onPendingChange={setFormBusy} />}
-
-          {/* Recent Maintenance History */}
-          {(detail.recentRecords || []).length > 0 && <div style={{
-        marginBottom: 16
-      }}>
-              {" "}
-              <div style={{
-          fontSize: 14,
-          fontWeight: 500,
-          color: "var(--text-primary)",
-          marginBottom: 8
-        }}>
-                Maintenance History
-              </div>{" "}
-                <Table layout="records">
-                  <THead>
-                    <TR style={{
-                borderBottom: "1px solid var(--border-default)"
-              }}>
-                      <TH style={{
-                  textAlign: "left",
-                  color: "var(--text-tertiary)"
-                }}>
-                        Date
-                      </TH>
-                      <TH style={{
-                  textAlign: "left",
-                  color: "var(--text-tertiary)"
-                }}>
-                        Task
-                      </TH>
-                      <TH style={{
-                  textAlign: "left",
-                  color: "var(--text-tertiary)"
-                }}>
-                        Type
-                      </TH>
-                      <TH style={{
-                  textAlign: "left",
-                  color: "var(--text-tertiary)"
-                }}>
-                        By
-                      </TH>
-                      {!readOnly && <TH style={{
-                  textAlign: "right",
-                  color: "var(--text-tertiary)"
-                }}>
-                        Cost
-                      </TH>}
-                    </TR>
-                  </THead>
-                  <TBody>
-                    {detail.recentRecords.slice(0, 10).map(r => <TR key={r.id} style={{
-                borderBottom: "1px solid var(--border-default)"
-              }}>
-                        <TD className="whitespace-nowrap" style={{
-                  color: "var(--text-primary)"
-                }}>
-                          {formatETDate(r.performed_at)}
-                        </TD>
-                        <TD data-label="Task" style={{
-                  color: "var(--text-primary)"
-                }}>
-                          {r.task_name}
-                        </TD>
-                        <TD data-label="Type">
-                          <Badge className="justify-self-start" tone="neutral">{r.maintenance_type}</Badge>
-                        </TD>
-                        <TD data-label="By" style={{
-                  color: "var(--text-tertiary)"
-                }}>
-                          {r.performed_by || r.vendor_name || "--"}
-                        </TD>
-                        {!readOnly && <TD data-label="Cost" align="right" className="whitespace-nowrap" style={{
-                  color: "var(--text-primary)"
-                }}>
-                          {fmt(r.total_cost)}
-                        </TD>}
-                      </TR>)}
-                  </TBody>
-                </Table>
-            </div>}
-
-          {/* Cost of Ownership */}
-          {!readOnly && detail.costOfOwnership && <Card className="p-4 mb-3">
-              {" "}
-              <div style={{
-          fontSize: 14,
-          fontWeight: 500,
-          color: "var(--text-primary)",
-          marginBottom: 12
-        }}>
-                Cost of Ownership
-              </div>{" "}
-              <div style={{
-          display: "grid",
-          gridTemplateColumns: isMobile ? "1fr 1fr" : "repeat(4, 1fr)",
-          gap: 12,
-          fontSize: 14
-        }}>
-                {" "}
-                <div>
-                  <div style={{
-              color: "var(--text-tertiary)"
-            }}>
-                    Purchase
-                  </div>
-                  <div style={{
-              color: "var(--text-primary)",
-              fontWeight: 500
-            }}>
-                    {fmt(detail.costOfOwnership.purchase_price)}
-                  </div>
-                </div>{" "}
-                <div>
-                  <div style={{
-              color: "var(--text-tertiary)"
-            }}>
-                    Total Maintenance
-                  </div>
-                  <div style={{
-              color: "var(--text-primary)",
-              fontWeight: 500
-            }}>
-                    {fmt(detail.costOfOwnership.total_maintenance)}
-                  </div>
-                </div>{" "}
-                <div>
-                  <div style={{
-              color: "var(--text-tertiary)"
-            }}>
-                    Total Fuel
-                  </div>
-                  <div style={{
-              color: "var(--text-primary)",
-              fontWeight: 500
-            }}>
-                    {fmt(detail.costOfOwnership.total_fuel)}
-                  </div>
-                </div>{" "}
-                <div>
-                  <div style={{
-              color: "var(--text-tertiary)"
-            }}>
-                    Total Cost
-                  </div>
-                  <div style={{
-              color: "var(--text-secondary)",
-              fontWeight: 500
-            }}>
-                    {fmt(detail.costOfOwnership.total_cost)}
-                  </div>
-                </div>{" "}
-                <div>
-                  <div style={{
-              color: "var(--text-tertiary)"
-            }}>
-                    Monthly Cost
-                  </div>
-                  <div style={{
-              color: "var(--text-primary)",
-              fontWeight: 500
-            }}>
-                    {fmt(detail.costOfOwnership.monthly_cost)}
-                  </div>
-                </div>{" "}
-                <div>
-                  <div style={{
-              color: "var(--text-tertiary)"
-            }}>
-                    Age
-                  </div>
-                  <div style={{
-              color: "var(--text-primary)",
-              fontWeight: 500
-            }}>
-                    {detail.costOfOwnership.age_months} months
-                  </div>
-                </div>
-                {detail.costOfOwnership.cost_per_mile && <div>
-                    <div style={{
-              color: "var(--text-tertiary)"
-            }}>
-                      Cost/Mile
-                    </div>
-                    <div style={{
-              color: "var(--text-primary)",
-              fontWeight: 500
-            }}>
-                      {fmt(detail.costOfOwnership.cost_per_mile)}
-                    </div>
-                  </div>}
-                {detail.costOfOwnership.total_irs_deduction > 0 && <div>
-                    <div style={{
-              color: "var(--text-tertiary)"
-            }}>
-                      IRS Deduction
-                    </div>
-                    <div style={{
-              color: "var(--text-primary)",
-              fontWeight: 500
-            }}>
-                      {fmt(detail.costOfOwnership.total_irs_deduction)}
-                    </div>
-                  </div>}
-              </div>{" "}
-            </Card>}
-
-          {/* Vehicle Mileage Section */}
-          {!readOnly && mileage && mileage.logs && mileage.logs.length > 0 && <div style={{
-        marginTop: 12
-      }}>
-              {" "}
-              <div style={{
-          fontSize: 14,
-          fontWeight: 500,
-          color: "var(--text-primary)",
-          marginBottom: 8
-        }}>
-                Mileage Log
-              </div>{" "}
-              <div style={{
-          display: "grid",
-          gridTemplateColumns: isMobile ? "1fr 1fr" : "repeat(4, 1fr)",
-          gap: 12,
-          marginBottom: 12
-        }}>
-                {" "}
-                <Card style={{
-            padding: 12,
-            textAlign: "center"
-          }} className="p-4 mb-3">
-                  {" "}
-                  <div style={{
-              fontSize: 14,
-              color: "var(--text-tertiary)"
-            }}>
-                    Total Miles
-                  </div>{" "}
-                  <div style={{
-              fontSize: 16,
-              fontWeight: 500,
-              color: "var(--text-primary)"
-            }}>
-                    {fmtN(Math.round(mileage.summary.total_miles))}
-                  </div>{" "}
-                </Card>{" "}
-                <Card style={{
-            padding: 12,
-            textAlign: "center"
-          }} className="p-4 mb-3">
-                  {" "}
-                  <div style={{
-              fontSize: 14,
-              color: "var(--text-tertiary)"
-            }}>
-                    Business Miles
-                  </div>{" "}
-                  <div style={{
-              fontSize: 16,
-              fontWeight: 500,
-              color: "var(--text-primary)"
-            }}>
-                    {fmtN(Math.round(mileage.summary.business_miles))}
-                  </div>{" "}
-                </Card>{" "}
-                <Card style={{
-            padding: 12,
-            textAlign: "center"
-          }} className="p-4 mb-3">
-                  {" "}
-                  <div style={{
-              fontSize: 14,
-              color: "var(--text-tertiary)"
-            }}>
-                    Fuel Cost
-                  </div>{" "}
-                  <div style={{
-              fontSize: 16,
-              fontWeight: 500,
-              color: "var(--text-secondary)"
-            }}>
-                    {fmt(mileage.summary.total_fuel_cost)}
-                  </div>{" "}
-                </Card>{" "}
-                <Card style={{
-            padding: 12,
-            textAlign: "center"
-          }} className="p-4 mb-3">
-                  {" "}
-                  <div style={{
-              fontSize: 14,
-              color: "var(--text-tertiary)"
-            }}>
-                    IRS Deduction
-                  </div>{" "}
-                  <div style={{
-              fontSize: 16,
-              fontWeight: 500,
-              color: "var(--text-primary)"
-            }}>
-                    {fmt(mileage.summary.total_irs_deduction)}
-                  </div>{" "}
-                </Card>{" "}
-              </div>
-              {mileage.summary.avg_mpg && <div style={{
-          fontSize: 14,
-          color: "var(--text-tertiary)",
-          marginBottom: 8
-        }}>
-                  Avg MPG: {mileage.summary.avg_mpg}
-                </div>}
-              <div style={{
-          maxHeight: 420,
-          overflowY: "auto"
-        }}>
-                {" "}
-                <Table layout="records">
-                  <THead>
-                    <TR style={{
-                borderBottom: "1px solid var(--border-default)",
-                position: "sticky",
-                top: 0,
-                background: "var(--surface-primary)"
-              }}>
-                      <TH style={{
-                  textAlign: "left",
-                  color: "var(--text-tertiary)"
-                }}>
-                        Date
-                      </TH>
-                      <TH style={{
-                  textAlign: "right",
-                  color: "var(--text-tertiary)"
-                }}>
-                        Miles
-                      </TH>
-                      <TH style={{
-                  textAlign: "right",
-                  color: "var(--text-tertiary)"
-                }}>
-                        Biz %
-                      </TH>
-                      <TH style={{
-                  textAlign: "right",
-                  color: "var(--text-tertiary)"
-                }}>
-                        Fuel
-                      </TH>
-                      <TH style={{
-                  textAlign: "right",
-                  color: "var(--text-tertiary)"
-                }}>
-                        IRS Ded.
-                      </TH>
-                      <TH style={{
-                  textAlign: "right",
-                  color: "var(--text-tertiary)"
-                }}>
-                        Jobs
-                      </TH>
-                    </TR>
-                  </THead>
-                  <TBody>
-                    {mileage.logs.slice(0, 30).map(l => <TR key={l.id} style={{
-                borderBottom: "1px solid var(--border-default)"
-              }}>
-                        <TD className="whitespace-nowrap" style={{
-                  color: "var(--text-primary)"
-                }}>
-                          {formatETDateOnly(l.log_date)}
-                        </TD>
-                        <TD data-label="Miles" align="right" style={{
-                  color: "var(--text-primary)"
-                }}>
-                          {l.total_miles}
-                        </TD>
-                        <TD data-label="Biz %" align="right" style={{
-                  color: "var(--text-tertiary)"
-                }}>
-                          {l.business_pct}%
-                        </TD>
-                        <TD data-label="Fuel" align="right" className="whitespace-nowrap" style={{
-                  color: "var(--text-primary)"
-                }}>
-                          {l.fuel_cost ? fmt(l.fuel_cost) : "--"}
-                        </TD>
-                        <TD data-label="IRS ded." align="right" className="whitespace-nowrap" style={{
-                  color: "var(--text-primary)"
-                }}>
-                          {fmt(l.irs_deduction_amount)}
-                        </TD>
-                        <TD data-label="Jobs" align="right" style={{
-                  color: "var(--text-tertiary)"
-                }}>
-                          {l.jobs_serviced || "--"}
-                        </TD>
-                      </TR>)}
-                  </TBody>
-                </Table>{" "}
-              </div>{" "}
-            </div>}
-        </div> : <div style={{
-      marginTop: 16,
-      borderTop: "1px solid var(--border-default)",
-      paddingTop: 16
-    }} id={`equipment-detail-${eq.id}`}>
-          <ReadRetry what="equipment details" error={detailError} onRetry={() => setDetailReload(n => n + 1)} pending={<div style={{
-        fontSize: 14,
-        color: "var(--text-tertiary)"
-      }}>Loading equipment details…</div>} />
-        </div>)}
-    </Card>;
+// One line per item, as on Assets; a tap opens the rest in place.
+function EquipmentRow({ eq, isExpanded, onToggle, showToast, loadFleet, readOnly }) {
+  const [busy, setBusy] = useState(false);
+  const detail = useRowRead(`/admin/equipment-maintenance/${eq.id}`, isExpanded);
+  // The mileage log (personal miles, fuel cost, IRS deduction) is the office's: a technician never asks for it.
+  const mileage = useRowRead(`/admin/equipment-maintenance/${eq.id}/mileage?limit=30`, isExpanded && eq.category === "vehicle" && !readOnly);
+  const onSaved = message => {
+    detail.reload();
+    loadFleet();
+    showToast(message);
+  };
+  const actions = schedules => <MaintenanceActions eq={eq} schedules={schedules} busy={busy} onBusy={setBusy} onSaved={onSaved} />;
+  return <li className="border-t border-zinc-200 first:border-t-0">
+      <button type="button" aria-expanded={isExpanded} aria-controls={`equipment-detail-${eq.id}`} disabled={busy} onClick={onToggle} className="u-focus-ring flex min-h-[88px] w-full items-center gap-3 border-0 bg-transparent px-3 py-3 text-left">
+        <EquipmentPicture item={eq} />
+        <span className="min-w-0 flex-1">
+          <span className="line-clamp-2 text-16 font-semibold text-ink-primary [overflow-wrap:anywhere]">{eq.name}</span>
+          <RowFacts eq={eq} />
+        </span>
+        <ChevronRight size={16} aria-hidden="true" className={cn("shrink-0 text-ink-tertiary transition-transform", isExpanded && "rotate-90")} />
+      </button>
+      {isExpanded && <div id={`equipment-detail-${eq.id}`} className="px-3 pb-4">
+          {detail.value
+            ? <EquipmentDetail detail={detail.value} readOnly={readOnly} actions={actions} mileage={mileage} />
+            : <ReadRetry what="equipment details" error={detail.error} onRetry={detail.reload} pending={<div className="text-14 text-ink-secondary">Loading equipment details…</div>} />}
+        </div>}
+    </li>;
 }
 // A failed read shows its error and Retry, never a blank panel; until a read
 // fails it shows `pending` (or nothing).
@@ -1192,34 +624,23 @@ function ReadRetry({
       </Button>
     </ActionFeedback>;
 }
-function InfoRow({
-  label,
-  value
-}) {
-  if (!value) return null;
-  return <div style={{
-    fontSize: 14
-  }}>
-      {" "}
-      <span style={{
-      color: "var(--text-tertiary)"
-    }}>
-        {label}:{" "}
-      </span>{" "}
-      <span style={{
-      color: "var(--text-primary)"
-    }}>
-        {value}
-      </span>{" "}
-    </div>;
-}
-
 // ═══════════════════════════════════════════════════════════════════
 // RECORD MAINTENANCE FORM
 // ═══════════════════════════════════════════════════════════════════
 // ═══════════════════════════════════════════════════════════════════
 // RECORD MAINTENANCE FORM
 // ═══════════════════════════════════════════════════════════════════
+const MAINTENANCE_TYPES = [
+  ["scheduled", "Scheduled"], ["reactive", "Breakdown"], ["inspection", "Inspection"],
+  ["repair", "Repair"], ["upgrade", "Upgrade"], ["recall", "Recall"],
+];
+const DOLLARS = { type: "number", step: "0.01" };
+const MAINTENANCE_FIELDS = [
+  ["performedBy", "Done by"], ["vendorName", "Vendor"],
+  ["milesAtService", "Miles at service", { type: "number" }], ["hoursAtService", "Hours at service", { type: "number", step: "0.1" }],
+  ["partsCost", "Parts ($)", DOLLARS], ["laborCost", "Labor ($)", DOLLARS], ["vendorCost", "Vendor bill ($)", DOLLARS],
+  ["downtimeHours", "Hours out of use", { type: "number", step: "0.5" }],
+];
 export function MaintenanceForm({
   equipmentId,
   schedules,
@@ -1228,7 +649,6 @@ export function MaintenanceForm({
 }) {
   const actionRef = useRef(false);
   const [actionError, setActionError] = useState("");
-  const isMobile = useIsMobile(768);
   const [form, setForm] = useState({
     scheduleId: "",
     maintenanceType: "scheduled",
@@ -1239,8 +659,6 @@ export function MaintenanceForm({
     vendorName: "",
     milesAtService: "",
     hoursAtService: "",
-    conditionBefore: "",
-    conditionAfter: "",
     partsCost: "0",
     laborCost: "0",
     vendorCost: "0",
@@ -1284,8 +702,6 @@ export function MaintenanceForm({
             vendorName: form.vendorName || null,
             milesAtService: form.milesAtService ? parseInt(form.milesAtService) : null,
             hoursAtService: form.hoursAtService ? parseFloat(form.hoursAtService) : null,
-            conditionBefore: form.conditionBefore ? parseInt(form.conditionBefore) : null,
-            conditionAfter: form.conditionAfter ? parseInt(form.conditionAfter) : null,
             partsCost: parseFloat(form.partsCost) || 0,
             laborCost: parseFloat(form.laborCost) || 0,
             vendorCost: parseFloat(form.vendorCost) || 0,
@@ -1305,351 +721,53 @@ export function MaintenanceForm({
       actionRef.current = false;
     }
   };
-  return <Card {...swipeHold(true)} style={{
-    marginBottom: 16
-  }} className="p-4 mb-3">
-      {actionError && <ActionFeedback error className="mb-4">
-          {actionError}
-        </ActionFeedback>}{" "}
-      <h2 style={{
-      fontSize: 18,
-      fontWeight: 500,
-      color: "var(--text-primary)",
-      marginBottom: 12
-    }}>
-        Record Maintenance
-      </h2>{" "}
-      <div style={{
-      display: "grid",
-      gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr",
-      gap: 10
-    }}>
-        {" "}
-        <div>
-          {" "}
-          <Field label="Schedule (optional)" className="min-w-0">
-            <Select value={form.scheduleId} onChange={e => selectSchedule(e.target.value)} disabled={saving}>
-              {" "}
-              <option value="">-- Select schedule --</option>
-              {schedules.map(s => <option key={s.id} value={s.id}>
-                  {s.task_name}
-                  {s.is_overdue ? " (OVERDUE)" : ""}
-                </option>)}
-            </Select>
-          </Field>{" "}
-        </div>{" "}
-        <div>
-          {" "}
-          <Field label="Type" className="min-w-0">
-            <Select value={form.maintenanceType} onChange={e => set("maintenanceType", e.target.value)} disabled={saving}>
-              {["scheduled", "reactive", "inspection", "repair", "upgrade", "recall"].map(t => <option key={t} value={t}>
-                  {t}
-                </option>)}
-            </Select>
-          </Field>{" "}
-        </div>{" "}
-        <div style={{
-        gridColumn: isMobile ? undefined : "1 / -1"
-      }}>
-          {" "}
-          <Field label="Task Name *" className="min-w-0">
-            <Input value={form.taskName} onChange={e => set("taskName", e.target.value)} placeholder="e.g. Oil Change" disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-        <Field label="Date Done" className="min-w-0">
+  return <div {...swipeHold(true)} className="mt-4">
+      {actionError && <ActionFeedback error className="mb-4">{actionError}</ActionFeedback>}
+      <h2 className="mb-3 text-18 font-medium text-ink-primary">Record maintenance</h2>
+      <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+        <Field label="Schedule (optional)" className="min-w-0">
+          <Select value={form.scheduleId} onChange={e => selectSchedule(e.target.value)} disabled={saving}>
+            <option value="">None</option>
+            {schedules.map(s => <option key={s.id} value={s.id}>{s.is_overdue ? `${s.task_name}, overdue` : s.task_name}</option>)}
+          </Select>
+        </Field>
+        <Field label="Type" className="min-w-0">
+          <Select value={form.maintenanceType} onChange={e => set("maintenanceType", e.target.value)} disabled={saving}>
+            {MAINTENANCE_TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </Select>
+        </Field>
+        <Field label="Task" required className="min-w-0 md:col-span-2">
+          <Input value={form.taskName} onChange={e => set("taskName", e.target.value)} disabled={saving} />
+        </Field>
+        <Field label="Date done" className="min-w-0">
           <Input type="date" max={etDateString()} value={form.performedAt} onChange={e => set("performedAt", e.target.value)} disabled={saving} />
         </Field>
-        <Field label="Performed By" className="min-w-0">
-          <Input value={form.performedBy} onChange={e => set("performedBy", e.target.value)} disabled={saving} />
-        </Field>
-        <Field label="Vendor" className="min-w-0">
-          <Input value={form.vendorName} onChange={e => set("vendorName", e.target.value)} disabled={saving} />
-        </Field>
-        <div>
-          {" "}
-          <Field label="Miles at Service" className="min-w-0">
-            <Input type="number" value={form.milesAtService} onChange={e => set("milesAtService", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-        <div>
-          {" "}
-          <Field label="Hours at Service" className="min-w-0">
-            <Input type="number" step="0.1" value={form.hoursAtService} onChange={e => set("hoursAtService", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-        <div>
-          {" "}
-          <Field label="Condition Before (1-10)" className="min-w-0">
-            <Input type="number" min="1" max="10" value={form.conditionBefore} onChange={e => set("conditionBefore", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-        <div>
-          {" "}
-          <Field label="Condition After (1-10)" className="min-w-0">
-            <Input type="number" min="1" max="10" value={form.conditionAfter} onChange={e => set("conditionAfter", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-        <div>
-          {" "}
-          <Field label="Parts Cost" className="min-w-0">
-            <Input type="number" step="0.01" value={form.partsCost} onChange={e => set("partsCost", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-        <div>
-          {" "}
-          <Field label="Labor Cost" className="min-w-0">
-            <Input type="number" step="0.01" value={form.laborCost} onChange={e => set("laborCost", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-        <div>
-          {" "}
-          <Field label="Vendor Cost" className="min-w-0">
-            <Input type="number" step="0.01" value={form.vendorCost} onChange={e => set("vendorCost", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-        <div>
-          {" "}
-          <Field label="Downtime Hours" className="min-w-0">
-            <Input type="number" step="0.5" value={form.downtimeHours} onChange={e => set("downtimeHours", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-        <div style={{
-        display: "flex",
-        gap: 16,
-        alignItems: "center",
-        gridColumn: isMobile ? undefined : "1 / -1"
-      }}>
-          {" "}
-          <label style={{
-          fontSize: 14,
-          color: "var(--text-tertiary)",
-          display: "flex",
-          alignItems: "center",
-          gap: 4
-        }} className="ui-choice-label">
-            {" "}
+        {MAINTENANCE_FIELDS.map(([key, label, number]) => <Field key={key} label={label} className="min-w-0">
+          <Input {...number} value={form[key]} onChange={e => set(key, e.target.value)} disabled={saving} />
+        </Field>)}
+        <div className="flex flex-wrap items-center gap-4 md:col-span-2">
+          <label className="ui-choice-label flex items-center gap-1 text-14 text-ink-primary">
             <Checkbox type="checkbox" checked={form.followUpNeeded} onChange={e => set("followUpNeeded", e.target.checked)} disabled={saving} />
             Follow-up needed
-          </label>{" "}
-          <label style={{
-          fontSize: 14,
-          color: "var(--text-tertiary)",
-          display: "flex",
-          alignItems: "center",
-          gap: 4
-        }} className="ui-choice-label">
-            {" "}
+          </label>
+          <label className="ui-choice-label flex items-center gap-1 text-14 text-ink-primary">
             <Checkbox type="checkbox" checked={form.warrantyClaim} onChange={e => set("warrantyClaim", e.target.checked)} disabled={saving} />
             Warranty claim
-          </label>{" "}
+          </label>
         </div>
         {form.followUpNeeded && <>
-            {" "}
-            <div>
-              {" "}
-              <Field label="Follow-up Date" className="min-w-0" error={form.followUpDate ? undefined : "Needed for the reminder"}>
-                <Input type="date" value={form.followUpDate} onChange={e => set("followUpDate", e.target.value)} disabled={saving} />
-              </Field>{" "}
-            </div>{" "}
-            <div>
-              {" "}
-              <Field label="Follow-up Notes" className="min-w-0">
-                <Input value={form.followUpNotes} onChange={e => set("followUpNotes", e.target.value)} disabled={saving} />
-              </Field>{" "}
-            </div>{" "}
-          </>}
-      </div>{" "}
-      <div style={{
-      marginTop: 12,
-      display: "flex",
-      gap: 8
-    }}>
-        {" "}
-        <Button onClick={submit} disabled={saving || !form.taskName.trim() || (form.followUpNeeded && !form.followUpDate)} type="button" variant="primary" loading={saving} className="min-w-11">
-          Save
-        </Button>{" "}
-      </div>{" "}
-    </Card>;
-}
-
-// ═══════════════════════════════════════════════════════════════════
-// LOG MILEAGE FORM
-// ═══════════════════════════════════════════════════════════════════
-// ═══════════════════════════════════════════════════════════════════
-// LOG MILEAGE FORM
-// ═══════════════════════════════════════════════════════════════════
-// The trip a mileage form describes, and what is wrong with it per field.
-function mileageTrip(form) {
-  const hasStart = String(form.odometerStart) !== "";
-  const totalMiles = (parseInt(form.odometerEnd) || 0) - (parseInt(form.odometerStart) || 0);
-  const personalMiles = parseFloat(form.personalMiles || 0);
-  // A blank start would save with no start reading and the whole end reading as the trip.
-  const startError = !hasStart && form.odometerEnd !== "" ? "Enter the start reading" : undefined;
-  const endError = hasStart && form.odometerEnd !== "" && totalMiles <= 0 ? "Must be above the start reading" : undefined;
-  // Personal miles outside the trip would log negative business miles.
-  const personalError = totalMiles > 0 && !(personalMiles >= 0 && personalMiles <= totalMiles) ? "Must be between 0 and the trip's miles" : undefined;
-  return { totalMiles, personalMiles, startError, endError, personalError, valid: hasStart && totalMiles > 0 && !personalError };
-}
-export function MileageForm({
-  vehicleId,
-  currentMiles,
-  onDone,
-  onPendingChange
-}) {
-  const actionRef = useRef(false);
-  const [actionError, setActionError] = useState("");
-  const isMobile = useIsMobile(768);
-  const today = etDateString();
-  const [form, setForm] = useState({
-    logDate: today,
-    odometerStart: currentMiles ?? "",
-    odometerEnd: "",
-    personalMiles: "0",
-    fuelGallons: "",
-    fuelCost: "",
-    jobsServiced: "",
-    loggedBy: "",
-    notes: ""
-  });
-  const [saving, setSaving] = useState(false);
-  useEffect(() => {
-    onPendingChange?.(saving);
-    return () => onPendingChange?.(false);
-  }, [saving, onPendingChange]);
-  const set = (k, v) => setForm(p => ({
-    ...p,
-    [k]: v
-  }));
-  const { totalMiles, personalMiles, startError, endError, personalError, valid } = mileageTrip(form);
-  const irsDeduction = ((totalMiles - personalMiles) * 0.7).toFixed(2);
-  const submit = async () => {
-    if (actionRef.current) return;
-    actionRef.current = true;
-    setActionError("");
-    try {
-      if (!valid) return;
-      setSaving(true);
-      try {
-        await af(`/admin/equipment-maintenance/${vehicleId}/mileage`, {
-          method: "POST",
-          body: JSON.stringify({
-            logDate: form.logDate,
-            odometerStart: parseInt(form.odometerStart),
-            odometerEnd: parseInt(form.odometerEnd),
-            personalMiles: parseFloat(form.personalMiles) || 0,
-            fuelGallons: form.fuelGallons ? parseFloat(form.fuelGallons) : null,
-            fuelCost: form.fuelCost ? parseFloat(form.fuelCost) : null,
-            jobsServiced: form.jobsServiced ? parseInt(form.jobsServiced) : null,
-            loggedBy: form.loggedBy || null,
-            notes: form.notes || null,
-            source: "manual"
-          })
-        });
-        onDone();
-      } catch (e) {
-        setActionError(`Save failed: ${e.message || "Request failed"}`);
-      }
-      setSaving(false);
-    } finally {
-      actionRef.current = false;
-    }
-  };
-  return <Card {...swipeHold(true)} style={{
-    marginBottom: 16
-  }} className="p-4 mb-3">
-      {actionError && <ActionFeedback error className="mb-4">
-          {actionError}
-        </ActionFeedback>}{" "}
-      <h2 style={{
-      fontSize: 18,
-      fontWeight: 500,
-      color: "var(--text-primary)",
-      marginBottom: 12
-    }}>
-        Log Mileage
-      </h2>{" "}
-      <div style={{
-      display: "grid",
-      gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr 1fr",
-      gap: 10
-    }}>
-        {" "}
-        <div>
-          {" "}
-          <Field label="Date" className="min-w-0">
-            <Input type="date" value={form.logDate} onChange={e => set("logDate", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-        <div>
-          {" "}
-          <Field label="Odometer Start" className="min-w-0" error={startError}>
-            <Input type="number" value={form.odometerStart} onChange={e => set("odometerStart", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-        <div>
-          {" "}
-          <Field label="Odometer End" className="min-w-0" error={endError}>
-            <Input type="number" value={form.odometerEnd} onChange={e => set("odometerEnd", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-        <div>
-          {" "}
-          <Field label="Personal Miles" className="min-w-0" error={personalError}>
-            <Input type="number" step="0.1" value={form.personalMiles} onChange={e => set("personalMiles", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-        <div>
-          {" "}
-          <Field label="Fuel Gallons" className="min-w-0">
-            <Input type="number" step="0.01" value={form.fuelGallons} onChange={e => set("fuelGallons", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-        <div>
-          {" "}
-          <Field label="Fuel Cost ($)" className="min-w-0">
-            <Input type="number" step="0.01" value={form.fuelCost} onChange={e => set("fuelCost", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-        <div>
-          {" "}
-          <Field label="Jobs Serviced" className="min-w-0">
-            <Input type="number" value={form.jobsServiced} onChange={e => set("jobsServiced", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-        <div>
-          {" "}
-          <Field label="Logged By" className="min-w-0">
-            <Input value={form.loggedBy} onChange={e => set("loggedBy", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-        <div>
-          {" "}
-          <Field label="Notes" className="min-w-0">
-            <Input value={form.notes} onChange={e => set("notes", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
+          <Field label="Follow-up date" className="min-w-0" error={form.followUpDate ? undefined : "Needed for the reminder"}>
+            <Input type="date" value={form.followUpDate} onChange={e => set("followUpDate", e.target.value)} disabled={saving} />
+          </Field>
+          <Field label="Follow-up notes" className="min-w-0">
+            <Input value={form.followUpNotes} onChange={e => set("followUpNotes", e.target.value)} disabled={saving} />
+          </Field>
+        </>}
       </div>
-      {valid && <div style={{
-      marginTop: 10,
-      fontSize: 14,
-      color: "var(--text-tertiary)"
-    }}>
-          Total: {totalMiles} miles | Business:{" "}
-          {totalMiles - personalMiles} miles | IRS
-          Deduction:{" "}
-          <span style={{
-        color: "var(--text-primary)",
-        fontWeight: 500
-      }}>
-            ${irsDeduction}
-          </span>{" "}
-        </div>}
-      <div className="mt-3">
-        <Button onClick={submit} disabled={saving || !valid} type="button" variant="primary" loading={saving} className="min-w-11">
-          {"Save Mileage"}
-        </Button>
-      </div>
-    </Card>;
+      <Button onClick={submit} disabled={saving || !form.taskName.trim() || (form.followUpNeeded && !form.followUpDate)} type="button" variant="primary" loading={saving} className="mt-3 w-full md:w-auto">
+        Save
+      </Button>
+    </div>;
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -1721,12 +839,6 @@ function AnalyticsTab({
               }}>
                   Monthly
                 </TH>
-                <TH style={{
-                textAlign: "center",
-                color: "var(--text-tertiary)"
-              }}>
-                  Condition
-                </TH>
               </TR>
             </THead>
             <TBody>
@@ -1775,9 +887,6 @@ function AnalyticsTab({
               }}>
                     {fmt(c.monthly_cost)}
                   </TD>
-                  <TD>
-                    <ConditionBar rating={c.condition_rating} />
-                  </TD>
                 </TR>)}
             </TBody>
             {costs.length > 0 && <tfoot>
@@ -1807,7 +916,6 @@ function AnalyticsTab({
               }}>
                     {fmt(costs.reduce((s, c) => s + c.monthly_cost, 0))}
                   </TD>
-                  <TD />
                 </TR>
               </tfoot>}
           </Table>
@@ -2043,7 +1151,7 @@ function AnalyticsTab({
                     <TD style={{
                 color: s.is_overdue ? "var(--waves-ring-alert)" : "var(--text-primary)"
               }}>
-                      {s.is_overdue && <Badge tone="neutral">OVERDUE</Badge>}
+                      {s.is_overdue && "Overdue "}
                       {s.next_due_at ? formatETDateOnly(s.next_due_at) : "--"}
                     </TD>
                     <TD>

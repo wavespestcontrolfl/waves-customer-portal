@@ -111,6 +111,7 @@ async function applyCardHoldChargeOutcome(invoice, holdCharge) {
   return null;
 }
 const lawnProhibited = require('./lawn-prohibited-products');
+const officeFindings = require('./completion-office-findings');
 const { detectServiceLine, getServiceLineConfig, getAdvisoryDefaults, isSprayApplicationMethod, isNonBaitPesticideProduct, isTermiteNoReentryServiceType } = require('../services/service-report/service-line-configs');
 const {
   FIRST_VISIT_DEFAULT_RATING, confirmFirstVisitUnderLock, firstVisitDefaultRating,
@@ -1506,24 +1507,24 @@ function freezeReportProductFacts({ productIds, submitted = [], catalogById, pla
   return facts;
 }
 
-async function actualProductBlackoutBlocks(svc, submittedProducts = [], database = db) {
+// `read`: how a query that fails is answered: with the fallback, or (savepointRead) with the error.
+async function actualProductBlackoutBlocks(svc, submittedProducts = [], database = db, read = failSoftRead) {
   const productIds = [...new Set((submittedProducts || []).map((p) => p.productId).filter(Boolean))];
   if (!productIds.length) return [];
 
   // Sequential: savepoints on one transaction connection cannot interleave.
-  const profile = await failSoftRead(database, (k) => k('customer_turf_profiles')
+  const profile = await read(database, (k) => k('customer_turf_profiles')
     .where({ customer_id: svc.customer_id, active: true })
     .first(), null);
-  const catalogProducts = await failSoftRead(database, (k) => k('products_catalog')
+  const catalogProducts = await read(database, (k) => k('products_catalog')
     .whereIn('id', productIds)
     .select('id', 'name', 'analysis_n', 'analysis_p'), []);
-  if (!profile) return [];
 
   // Same jurisdiction resolution as the plan (stamped visit address outranks
-  // the profile; a county-less profile falls back to the treated address's
+  // the profile, and stands alone for a lawn with none; a county-less profile falls back to the treated address's
   // county via address-county).
   const jurisdiction = resolveOrdinanceJurisdiction(svc, profile);
-  const ordinances = await failSoftRead(database, (k) => getApplicableOrdinances(k, jurisdiction), []);
+  const ordinances = await read(database, (k) => getApplicableOrdinances(k, jurisdiction), []);
   if (!ordinances.length) return [];
 
   const productById = new Map(catalogProducts.map((product) => [String(product.id), product]));
@@ -2481,12 +2482,11 @@ async function productLimitFindings({ svc, productId, productName, serviceDate, 
 }
 
 // Every finding for the products a closeout recorded (ids from its ledger rows or its submitted
-// list). Never throws: a failed batch read is one 'unavailable' finding. A lawn visit under GATE_LAWN_V13 audits every product it
-// is given. Any other visit (a Tree & Shrub or pest host, or a lawn visit with the gate off) is audited ONLY when the caller says
-// a row of the closeout is tagged to an area add-on (`addOnRows: true`), and then for the products it is given, which are the
-// tagged rows' products (recordedProductLimitFindings): a host with no add-on row reads nothing, as before.
+// list). Never throws: a failed batch read is one 'unavailable' finding. Every product it is given is audited, except on a lawn
+// visit with GATE_LAWN_V13 off: that one is audited ONLY when the caller says a row of the closeout is tagged to an area add-on
+// (`addOnRows: true`), for the tagged rows' products (recordedProductLimitFindings).
 async function submittedProductLimitFindings({ svc, productIds = [], serviceDate = null, database = db, places = null, addOnRows } = {}) {
-  if (!svc || (!lawnHostAudited(svc) && addOnRows !== true)) return [];
+  if (!svc || (!hostAudited(svc) && addOnRows !== true)) return [];
   const ids = [...new Set((productIds || []).filter(Boolean).map(String))].filter((id) => UUID_SHAPE.test(id));
   if (!ids.length) return [];
   let limited;
@@ -2504,8 +2504,9 @@ async function submittedProductLimitFindings({ svc, productIds = [], serviceDate
   return findings;
 }
 
-// The hard-limit audit has always covered lawn visits under GATE_LAWN_V13.
-const lawnHostAudited = (svc) => require('../config/feature-gates').lawnV13Live?.() === true && detectServiceLine(svc.service_type) === 'lawn';
+// The hard-limit audit covers every visit's products (owner 2026-12-26: technicians are not warned, so the office is told),
+// a lawn visit's under GATE_LAWN_V13.
+const hostAudited = (svc) => detectServiceLine(svc.service_type) !== 'lawn' || require('../config/feature-gates').lawnV13Live?.() === true;
 
 // Product id -> every place its recorded rows name (a row names a list of places; a row with none is left out: it is judged lawn-wide).
 function placesByProduct(rows) {
@@ -2518,21 +2519,21 @@ function placesByProduct(rows) {
 }
 
 // The findings for the products a committed closeout recorded, read from its ledger rows (so a
-// resume re-derives them). Lawn visits under GATE_LAWN_V13, and, whatever the host's line or the gate, the products of the rows
-// tagged to an area add-on (`addOnRows: true`). Never throws: ANY failure on the
+// resume re-derives them): every visit's, and on a lawn visit with GATE_LAWN_V13 off only the products of the rows tagged to an
+// area add-on (`addOnRows: true`). Never throws: ANY failure on the
 // way (the ledger lookup included) is one 'unavailable' finding, so the closeout still carries the
 // flag and the office still hears about it.
 async function recordedProductLimitFindings({ svc, record, database = db, addOnRows } = {}) {
   if (!svc || !record?.id) return [];
-  const lawnHost = lawnHostAudited(svc);
-  if (!lawnHost && addOnRows !== true) return [];
+  const wholeVisit = hostAudited(svc);
+  if (!wholeVisit && addOnRows !== true) return [];
   try {
     // GATE_LAWN_TROUBLE_AREAS: the place each spot application was recorded at, so the audit judges it there.
     const placed = require('../config/feature-gates').lawnTroubleAreasLive();
     const recorded = await savepointRead(database, (k) => k('property_application_history')
       .where({ service_record_id: record.id }).whereNull('retracted_at').whereNotNull('product_id').distinct(...(placed ? ['product_id', 'treated_place', 'treated_places'] : ['product_id'])));
-    // Not a lawn host under the gate: only the add-on rows' products.
-    const tagged = lawnHost ? null : await savepointRead(database, (k) => areaAddOnGovernedRate.taggedProductIds(k, record.id));
+    // A lawn visit with the gate off: only the add-on rows' products.
+    const tagged = wholeVisit ? null : await savepointRead(database, (k) => areaAddOnGovernedRate.taggedProductIds(k, record.id));
     const rows = (recorded || []).filter((row) => !tagged || tagged.has(String(row.product_id)));
     return await submittedProductLimitFindings({
       svc,
@@ -2694,6 +2695,9 @@ const FINDING_ACTION = {
   [areaAddOnGovernedRate.APPLICATION_REQUIRED_CODE]: () => 'review unrecorded chemical add-on',
   [tsFertilizerEvidence.NUTRIROOT_REVIEW_LIMIT_TYPE]: () => 'review NutriRoot application',
 };
+Object.assign(FINDING_ACTION, officeFindings.ACTION);
+Object.assign(FINDING_WHY, officeFindings.WHY);
+Object.assign(FINDING_DETAIL, officeFindings.DETAIL);
 FINDING_WHY[lawnProhibited.LIMIT_TYPE] = (name) => `${name} was recorded on a home lawn, and its label prohibits residential use.`;
 FINDING_WHY[BERMUDA_STEP_LIMIT_TYPE] = () => 'Bermuda removal was recorded past its yearly or 42-day limit.';
 FINDING_WHY[BERMUDA_PAIR_TYPE] = () => 'Bermuda removal was recorded without both required paired products.';
@@ -2721,7 +2725,16 @@ const NAME_KEYED_LIMIT_TYPES = new Set([
   areaAddOnGovernedRate.ACTUALS_CODE,
   areaAddOnGovernedRate.APPLICATION_REQUIRED_CODE,
 ]);
-const limitFindingDedupeKey = (record, finding) => `application-limit-finding:${record.id}:${finding.code}:${finding.productId || (NAME_KEYED_LIMIT_TYPES.has(finding.limitType) && finding.productName) || 'all'}:${finding.limitType || 'all'}`;
+const limitFindingDedupeKey = (record, finding) => `application-limit-finding:${record.id}:${finding.code}:${finding.dedupeId || finding.productId || (NAME_KEYED_LIMIT_TYPES.has(finding.limitType) && finding.productName) || 'all'}:${finding.limitType || 'all'}`;
+
+// What the yearly limit reads of a recorded visit look at.
+const closeoutLimitOpts = (svc, record) => ({
+  propertyId: svc.property_id || null,
+  serviceType: svc.service_type || null,
+  serviceKey: svc.service_key_snapshot || null,
+  serviceCategory: svc.service_category_snapshot || null,
+  closeout: { recordId: record.id, day: record.service_date || svc.scheduled_date }, // the day the ledger rows carry
+});
 
 async function notifyOfficeOfLimitFindings({ svc, record, findings }) {
   const { raiseAdminAlert } = require('../services/admin-alert-compose');
@@ -2779,6 +2792,19 @@ async function notifyOfficeOfLimitFindings({ svc, record, findings }) {
       logger.error(`[dispatch] application-limit finding notification failed (non-blocking): ${err.message}`);
     }
   }
+}
+
+// The yearly amounts, the rule warnings the completion saved, and the label limits of what the visit recorded: one alert each.
+async function notifyOfficeOfRuleFindings({ svc, record, yearlyFindings, saved }) {
+  const approved = officeFindings.approvedHighRates(saved.manager);
+  const labelFindings = (await require('./completion-label-audit').recordedLabelFindings({
+    svc, record, database: db,
+    // A saved check of the plan alone does not say what was put down.
+    bansOn: saved.blackout?.blocks?.some(({ code }) => /^actual_/.test(code)) ? null : (k, visit, ids) => actualProductBlackoutBlocks(visit, ids.map((productId) => ({ productId })), k, savepointRead),
+  }))
+    .filter((finding) => finding.code !== 'high_rate_warning' || !approved.has(String(finding.productId)));
+  const ruleFindings = officeFindings.savedRuleFindings(saved);
+  await notifyOfficeOfLimitFindings({ svc, record, findings: officeFindings.oneEach([...yearlyFindings, ...ruleFindings, ...labelFindings]) });
 }
 
 // What one flagged deduction says it entered: the combined amount and each contributing line when the product's lines are over
@@ -4816,10 +4842,9 @@ async function completeScheduledService(completionInput, packetContext = null, l
     // job_complete notification — the same two suppressions the
     // issued-invoice closeout gets. In-process callers only; strictly `true`.
     const systemQuietCloseout = completionInput.systemQuietCloseout === true;
-    // "This mode never mints" for both invoice deciders below: a formless
-    // closeout (the issued-invoice closeout, whose invoice IS the visit's, or a
-    // no-treatment closeout), a bait station inspection only and a system quiet closeout (nobody's bill).
-    const { findingsWaived, formlessCloseout, neverMints } = require('./closeout-waivers').closeoutWaivers({ body: completionInput.body, visitOutcome, issuedInvoiceCloseout, systemQuietCloseout, completionProfile });
+    // neverMints holds for both invoice deciders below: a formless closeout (issued-invoice or no-treatment),
+    // a bait station inspection only and a system quiet closeout (nobody's bill).
+    const { findingsWaived, formOwed, bannedReportWords, formlessCloseout, neverMints, customerWords, unsentReport } = require('./closeout-waivers').closeoutWaivers({ body: completionInput.body, visitOutcome, issuedInvoiceCloseout, systemQuietCloseout, completionProfile, serviceType: svc.service_type });
     const quietCloseoutActivity = !!issuedInvoiceCloseout || systemQuietCloseout;
     const typedFindingsType = issuedInvoiceCloseout ? null : (completionProfile?.findingsType || null);
     const typedIndicator = typedFindingsType
@@ -4852,7 +4877,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
       // assessment on customer-copy rules would strand valid internal
       // notes — same reasoning as the caption gate's fresh-consultation
       // skip below.
-      if (!typedFindingsType && !isIncompleteVisit && !isInternalOnlyCompletion) {
+      if (!formOwed && !isIncompleteVisit && !isInternalOnlyCompletion) {
         const untypedCopySources = [
           ...(Array.isArray(observations) ? observations : []),
           ...(Array.isArray(recommendations) ? recommendations : []),
@@ -4872,7 +4897,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
             : []),
         ];
         const untypedViolations = [...new Set(
-          untypedCopySources.flatMap((entry) => ActivityIndicators.findBannedCustomerCopy(entry)),
+          untypedCopySources.flatMap((entry) => bannedReportWords(entry)),
         )];
         if (untypedViolations.length) {
           return {
@@ -4942,7 +4967,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
           },
         };
       }
-      if (typedFindingsType && !findingsWaived && structuredFindings == null) {
+      if (formOwed && structuredFindings == null) {
         return {
           status: 422,
           body: {
@@ -6803,7 +6828,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
           const used = Number(annualN?.used || 0);
           if (Number.isFinite(limit) && limit > 0 && actualVisitN > 0 && used + actualVisitN > limit) {
             actualAnnualNBlocks.push({
-              code: 'actual_annual_n_budget_exceeded',
+              code: 'actual_annual_n_budget_exceeded', pounds: { added: actualVisitN.toFixed(2), total: (used + actualVisitN).toFixed(2), limit },
               message: `Applied products add ${actualVisitN.toFixed(2)} lb N/1k (${(used + actualVisitN).toFixed(2)} of ${limit} lb N/1k for the year) — actuals exceed the annual N budget.`,
             });
           }
@@ -6820,10 +6845,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
       const combinedAnnualNBlocks = [...annualNBlocks, ...actualAnnualNBlocks];
       // Advisory, not a lockout (same rules as the blackout gate above).
       if (combinedAnnualNBlocks.length) {
-        const mappedNBlocks = combinedAnnualNBlocks.map((block) => ({
-          code: block.code,
-          message: block.message,
-        }));
+        const mappedNBlocks = combinedAnnualNBlocks.map(({ code, message, pounds }) => ({ code, message, ...(pounds && { pounds }) }));
         waveguardNLimitApproval = (normalizedNLimitApproval && completionInput.actor.techRole === 'admin')
           ? {
             ...normalizedNLimitApproval,
@@ -7191,7 +7213,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
         // — on timeout (or error) we fall back to the deterministic recap.
         // A frozen report note is the customer copy: the recap (and its text)
         // is that screened note, so no model reads the raw note for a recap.
-        let effectiveCustomerRecap = reportNotePick ? reportNotePick.text : customerRecap;
+        let effectiveCustomerRecap = reportNotePick ? reportNotePick.text : customerWords;
         // An invoice-issued closeout has no form, no products and no
         // application evidence behind it, and renders no report — a
         // generated recap would spend an LLM call (plus its six-second
@@ -8153,7 +8175,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
             customerRequestedReview: (isIncompleteVisit || isInternalOnlyCompletion || (isBackfillCompletion && !lateCloseReviewKept)) ? null : (customerRequestedReview || null),
             incompleteReason,
             customerConcernText: concernText || null,
-            customerRecap: effectiveCustomerRecap || null,
+            customerRecap: effectiveCustomerRecap || null, ...unsentReport,
             timeOnSite: packetDurationAllocation ? packetDurationAllocation.allocatedMinutes : (effectiveTimeOnSite || null),
             ...(packetDurationAllocation ? {
               visitDurationAllocation: {
@@ -9124,13 +9146,13 @@ async function completeScheduledService(completionInput, packetContext = null, l
         // old (customer_id, technician_id, service_date) soft-join
         // collided on same-day same-customer-same-tech double visits.
         [record] = await trx('service_records').insert(recordInsert).returning('*');
+        await require('./corrects-visit').linkIfReservice(trx, svc);
         // "Already left a review" (GATE_REVIEW_ALREADY_REVIEWED): the tech's off reason for a first review ask
         // marks the customer as reviewed in this transaction, beside the record that says why, so every later
         // ask skips them (already_reviewed). An existing mark keeps its own date.
         if (reviewFirstAskLock?.optOutReason
           && reviewFirstAskLock.optOutReason === require('./review-request').ALREADY_LEFT_REVIEW_REASON) {
-          await trx('customers')
-            .where({ id: svc.customer_id })
+          await trx('customers').where({ id: svc.customer_id })
             .where((q) => q.whereNull('has_left_google_review').orWhere('has_left_google_review', false))
             .update({ has_left_google_review: true, review_marked_at: new Date(), updated_at: new Date() });
         }
@@ -10832,6 +10854,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
     // wrote (not the request body). The advisory is rebuilt from the computed
     // violation every time, so a retry response still carries it; the dispatch alert
     // is deduped durably per job and ingredient. Never blocks, never messages a customer.
+    let yearlyFindings = []; // for the office, raised below once the limit findings are known
     if (record?.id) {
       const reportSharedCap = async (trx = null) => {
         const connection = trx || db;
@@ -10841,7 +10864,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
           if (!item) throw new Error('Visit member completion record changed');
         }
         const ledgered = await connection('property_application_history')
-          .where({ service_record_id: record.id }).whereNull('retracted_at').whereNotNull('product_id').distinct('product_id');
+          .where({ service_record_id: record.id }).whereNull('retracted_at').whereNotNull('product_id').distinct('product_id').orderBy('product_id');
         if (!ledgered.length) return;
         const LimitChecker = require('../services/application-limits');
         const { createAlert } = require('../services/dispatch-alerts');
@@ -10849,20 +10872,17 @@ async function completeScheduledService(completionInput, packetContext = null, l
         // The bermuda removal label-rate warning (Recognition's yearly maximum), read after the
         // spray is ledgered: an advisory line in the same list, never a block.
         const bermudaRate = await require('./lawn-bermuda-removal').rateAdvisories(connection, svc.id, ledgered.map((row) => row.product_id));
-        applicationLimitAdvisory = withLimitAdvisoryBlocks(applicationLimitAdvisory, bermudaRate.map((message) => ({ code: 'application_limit_bermuda_annual_rate', message })));
+        applicationLimitAdvisory = withLimitAdvisoryBlocks(applicationLimitAdvisory, bermudaRate.map(({ message }) => ({ code: 'application_limit_bermuda_annual_rate', message })));
+        yearlyFindings.push(...officeFindings.bermudaRateFindings(bermudaRate));
         const reported = new Set();
         const reportedSums = new Set();
         const { extractYearlySumAdvisoryLines } = require('./yearly-chemical-sum-warnings');
-        const checkOpts = {
-          propertyId: svc.property_id || null,
-          serviceType: svc.service_type || null,
-          serviceKey: svc.service_key_snapshot || null,
-          serviceCategory: svc.service_category_snapshot || null,
-        };
+        const checkOpts = closeoutLimitOpts(svc, record);
         for (const { product_id: productId } of ledgered) {
           const { blocks, warnings } = await LimitChecker.checkLimits(svc.customer_id, productId, capDate, connection, checkOpts);
           const sumLines = extractYearlySumAdvisoryLines(warnings, reportedSums);
-          if (sumLines.length) applicationLimitAdvisory = withLimitAdvisoryBlocks(applicationLimitAdvisory, sumLines);
+          if (sumLines.length) applicationLimitAdvisory = withLimitAdvisoryBlocks(applicationLimitAdvisory, sumLines.map(({ code, message }) => ({ code, message })));
+          yearlyFindings.push(...officeFindings.yearlySumFindings(extractYearlySumAdvisoryLines(warnings), productId));
           for (const v of blocks.filter((b) => b.type === 'annual_max_rate' && b.matchType === 'active_ingredient')) {
             if (reported.has(v.matchValue)) continue;
             reported.add(v.matchValue);
@@ -10906,13 +10926,19 @@ async function completeScheduledService(completionInput, packetContext = null, l
       if (limitFindings.length) {
         applicationLimitAdvisory = withLimitAdvisoryBlocks(applicationLimitAdvisory, limitFindings.map((finding) => ({ code: finding.code, message: finding.message, productId: finding.productId })));
         await notifyOfficeOfLimitFindings({ svc, record, findings: limitFindings });
+        yearlyFindings = officeFindings.notAlreadyRung(yearlyFindings, limitFindings);
       }
     }
 
     // The office alert for each product this pest, lawn or tree & shrub visit took below zero. Never blocks. Decided
     // from the committed record (notifyOfficeOfStockShortfalls picks the visit's line), so a resume (or a packet's
     // effects phase) still alerts the office.
-    if (record?.id) await notifyOfficeOfStockShortfalls({ svc, record });
+    // Then the yearly amounts and the saved rule warnings (a ban, bees, a label rate, the yearly nitrogen): the office only
+    // (owner 2026-12-26), one alert each for a record. From the ledger and the saved record, so a retry or a resume rings once.
+    if (record?.id) {
+      await notifyOfficeOfStockShortfalls({ svc, record });
+      await notifyOfficeOfRuleFindings({ svc, record, yearlyFindings, saved: { blackout: waveguardBlackoutApproval, nLimit: waveguardNLimitApproval, manager: waveguardManagerApproval, treeShrub: treeShrubCloseoutWarnings } });
+    }
 
     // An area add-on row recorded above the add-on's governed rate (protocols.json area_addon): the same
     // flag and office notification, and the same rule: the work is done, so it never blocks.

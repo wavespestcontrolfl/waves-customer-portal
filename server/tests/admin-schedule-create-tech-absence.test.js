@@ -338,12 +338,17 @@ describe('POST / — admin create — technician shift line (office paths warn, 
 
   test('gate on, the visit\'s own length is what the shift must hold', async () => {
     process.env.GATE_TECH_SHIFT_HOURS = 'true';
-    // 10:00 for 45 minutes ends at 10:45: a shift to 10:45 holds it, one to 10:44 does not.
-    const timed = { ...recurringBody, estimatedDuration: 45 };
-    techShift = ['08:00:00', '10:45:00'];
+    // 10:00 for 75 minutes ends at 11:15: a shift to 11:15 holds it, one to 11:14 does not.
+    const timed = { ...recurringBody, estimatedDuration: 75 };
+    techShift = ['08:00:00', '11:15:00'];
     expect(dayLines((await post(timed)).body)).toEqual([]);
-    techShift = ['08:00:00', '10:44:00'];
-    expect(dayLines((await post(timed)).body)).toEqual(["Test Tech's shift is 8:00 AM to 10:44 AM. This visit is outside those hours."]);
+    techShift = ['08:00:00', '11:14:00'];
+    expect(dayLines((await post(timed)).body)).toEqual(["Test Tech's shift is 8:00 AM to 11:14 AM. This visit is outside those hours."]);
+    // A 45-minute job is booked for the full hour, so the shift must hold the hour.
+    techShift = ['08:00:00', '11:00:00'];
+    expect(dayLines((await post({ ...recurringBody, estimatedDuration: 45 })).body)).toEqual([]);
+    techShift = ['08:00:00', '10:59:00'];
+    expect(dayLines((await post({ ...recurringBody, estimatedDuration: 45 })).body)).toHaveLength(1);
   });
 
   test('gate off: the set hours are ignored, no line', async () => {

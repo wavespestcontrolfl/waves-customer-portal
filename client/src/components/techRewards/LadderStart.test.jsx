@@ -24,7 +24,7 @@ describe('LadderStart', () => {
     expect(await screen.findByText('No start date yet.')).toBeInTheDocument();
     await open('Set the sales ladder start');
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
-    type('Start date', '2027-01-11'); type('Letter', 'Offer letter v12'); type('Given on', '2026-12-28');
+    type('Start date', '2027-01-11'); type('Letter name and version', 'Offer letter v12'); type('Letter given on', '2026-12-28');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('Starts Jan 11, 2027')).toBeInTheDocument();
     expect(screen.getByText('Offer letter v12, given Dec 28, 2026')).toBeInTheDocument();
@@ -49,10 +49,10 @@ describe('LadderStart', () => {
     adminFetch.mockReturnValueOnce(reply(SAVED)).mockReturnValueOnce(reply({ error: 'The letter has to be given on or before the start date.' }, false));
     render(<LadderStart />);
     await open('Edit the sales ladder start');
-    type('Given on', '2027-01-12');
+    type('Letter given on', '2027-01-12');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('on or before the start date');
-    expect(screen.getByLabelText('Given on')).toHaveValue('2027-01-12');
+    expect(screen.getByLabelText('Letter given on')).toHaveValue('2027-01-12');
   });
 
   it('holds the start date once a sale is recorded from then on', async () => {

@@ -27,6 +27,11 @@ jest.mock('../services/admin-alert-contact-witnesses', () => ({
 // The quiet request & chat resolves the portal item classes run after a close (their SQL runs in the Postgres suite).
 const mockResolveRequest = jest.fn(async () => 1);
 const mockResolveChat = jest.fn(async () => 1);
+// Our own texts that only promised something, by notification id (admin-alert-open-promises.js; its SQL is in the -db suite).
+let mockOpenPromises = new Map();
+jest.mock('../services/admin-alert-open-promises', () => ({
+  ...jest.requireActual('../services/admin-alert-open-promises'), loadOpenTextPromises: async () => mockOpenPromises,
+}));
 jest.mock('../services/portal-inbox', () => ({
   resolveRequestQuietly: (...args) => mockResolveRequest(...args),
   resolveChatQuietly: (...args) => mockResolveChat(...args),
@@ -214,7 +219,10 @@ async function reasonFor(row) {
   const cls = classify(row);
   if (!cls) return { cls: null, reason: null };
   const data = await loadSubjects([row]);
-  return { cls: cls.key, reason: cls.rule(subjectFor(row, data, TODAY)) || null };
+  const subject = subjectFor(row, data, TODAY);
+  // The repeat-form alert closes on contact too, so it is judged as the sweep does (its contact bundle is the -db suite's).
+  if (cls.key === 'lead_repeat_form') subject.contact = { anchor: new Date(row.created_at) };
+  return { cls: cls.key, reason: (cls.key === 'lead_repeat_form' ? judge(cls, subject).reason : cls.rule(subject)) || null };
 }
 
 const staleNote = (id, over = {}) => note({ id, category: 'alert', metadata: { dedupeKey: `stale-visit:${id}`, scheduled_service_id: VISIT, customer_id: CUST, ...over } });
@@ -836,6 +844,12 @@ describe('class rules', () => {
     // never does (a later form re-rings the row and moves its time).
     mockTables.sms_log = [{ customer_id: CUST, direction: 'outbound', message_type: 'manual', latest_created_at: AFTER_BELL }];
     expect((await reasonFor(repeat())).reason).toBe('Lead was contacted');
+    const promised = repeat();
+    const seen = subjectFor(promised, await loadSubjects([promised]), TODAY);
+    const verdict = (over) => judge(classify(promised), { ...seen, contact: { anchor: new Date(promised.created_at) }, ...over }).reason;
+    expect(verdict({ openPromise: { quoteAt: new Date(AFTER_BELL) } })).toBeNull(); // that text only promised a quote
+    expect(verdict({ contact: null })).toBeNull(); // the contact read failed
+    expect(verdict({ meta: { ...seen.meta, keptOpenAt: new Date(new Date(AFTER_BELL).getTime() + 1000).toISOString() } })).toBeNull(); // put back since
     expect((await reasonFor({ ...repeat(), created_at: new Date('2026-09-27T16:00:00Z') })).reason).toBeNull();
     // An automated text, or another customer's staff text, never counts.
     mockTables.sms_log = [
@@ -1598,6 +1612,40 @@ describe('customer-contact classes', () => {
     return { cls: cls?.key ?? null, ...judge(cls, subjectFor(row, data, TODAY)) };
   };
 
+  // Owner 2026-12-27: a text that only promises keeps the alert open until it is done.
+  describe('our text only promised something', () => {
+    const { waitsOnPromise } = require('../services/admin-alert-open-promises');
+    afterEach(() => { mockOpenPromises = new Map(); });
+    const promised = (row, promise) => { mockOpenPromises = new Map([[String(row.id), promise]]); };
+
+    test('an answered text waits for the calendar, and closes once the promise is done', async () => {
+      const row = smsThread();
+      expect((await verdictFor(row, { pending: false, textAt: at(10) })).reason).toBeTruthy();
+      promised(row, { calendarAt: at(10) });
+      expect((await verdictFor(row, { pending: false, textAt: at(10) })).reason ?? null).toBeNull();
+    });
+
+    test('a call-back ask still clears on any contact (owner 2026-12-26)', async () => {
+      const row = voicemail();
+      promised(row, { calendarAt: at(10) });
+      expect((await verdictFor(row, { textAt: at(10) })).reason).toBeTruthy();
+    });
+
+    test('an urgent caller reached is reached, whatever else we still owe them', () => {
+      const cls = { key: 'relay_hot_lead', contactRule: () => 'Called back' };
+      expect(judge(cls, { openPromise: { quoteAt: at(10) } }).reason).toBe('Called back');
+      expect(judge({ ...cls, key: 'inbound_sms' }, { openPromise: { quoteAt: at(10) } }).reason).toBeNull();
+    });
+
+    test('a later promise never reopens an earlier close, and an unread text holds only an open alert', () => {
+      expect(waitsOnPromise({ quoteAt: at(10) })).toBe(true);
+      expect(waitsOnPromise({ calendarAt: at(10) }, at(20))).toBe(true);
+      expect(waitsOnPromise({ calendarAt: at(30) }, at(20))).toBe(false);
+      expect(waitsOnPromise({ unreadAt: at(10) }, at(20))).toBe(false);
+      expect(waitsOnPromise({ unreadAt: at(10) })).toBe(true);
+    });
+  });
+
   test('the classes match by the emitter\'s trigger (a missed-call bell has no class here: missed-call-bell.js owns it; the promise chaser keeps its own)', () => {
     const rows = { sms: smsThread(), voicemail: voicemail(), email: email(), tracking: trackingText() };
     expect(Object.fromEntries(Object.entries(rows).map(([k, row]) => [k, classify(row)?.key])))
@@ -1665,6 +1713,21 @@ describe('customer-contact classes', () => {
     // Contact from before the bell, or nothing at all, leaves it open.
     expect((await verdictFor(holdVoicemail(), { backAt: at(-10), inAt: at(-10) })).reason).toBeNull();
     expect((await verdictFor(holdVoicemail(), {})).reason).toBeNull();
+  });
+
+  test('a "called back, we still owe" bell closes on a person\'s contact or the visit moving after it, never on a booking or an estimate alone (owner 2026-12-27)', async () => {
+    const chaser = (over = {}) => note({ category: 'missed_call', metadata: { triggerKey: 'promise_chaser', dedupeKey: 'promise_chaser:p:0:2026-12-27', payload: { callLogId: CALL, customerId: CUST, phone: '+15555550101' }, ...over } });
+    mockBundles = new Map();
+    await loadSubjects([chaser()]);
+    expect(mockLoadContactBundles.mock.calls.at(-1)[0].map((i) => [i.kind, i.refs])).toEqual([['customer', { customerId: CUST, phone: '+15555550101', visitMoves: true }]]);
+    expect((await verdictFor(chaser(), { backAt: at(10) })).reason).toBe('A person called back');
+    expect((await verdictFor(chaser(), { inAt: at(10) })).reason).toBe('A person answered their call');
+    expect((await verdictFor(chaser(), { textAt: at(10) })).reason).toBe('Answered by text');
+    expect((await verdictFor(chaser(), { replyAt: at(10) })).reason).toBe('Answered by email');
+    expect(await verdictFor(chaser(), { visitMovedAt: at(10) })).toMatchObject({ reason: "The customer's visit went ahead after the call", undo: true });
+    expect((await verdictFor(chaser(), { textAt: at(-10), visitMovedAt: at(-10), visitAt: at(10), quote: true })).reason).toBeNull();
+    // Put back by a person: only contact after that closes it again.
+    expect((await verdictFor(chaser({ keptOpenAt: at(20) }), { visitMovedAt: at(10), textAt: at(10) })).reason).toBeNull();
   });
 
   test('a complaint-call bell (call-complaint:<call id>) is its own contact-only class, read by its customer id, and closes only on a person reaching that customer after the bell', async () => {
@@ -1903,7 +1966,7 @@ describe('customer-contact classes', () => {
     };
 
     describe('voicemail: the visit went ahead', () => {
-      const ran = { visitRanAt: at(30) };
+      const ran = { visitMovedAt: at(30) };
 
       test('it closes with the missed-call lane\'s wording', async () => {
         expect(await judged(voicemail(), ran)).toMatchObject({ cls: 'voicemail_callback', reason: VISIT_RESOLUTION });
@@ -1912,15 +1975,15 @@ describe('customer-contact classes', () => {
 
       test('it applies only when no contact witness does, and only after the call (a visit before it, or no visit, closes nothing)', async () => {
         for (const [over, reason] of [
-          [{ backAt: at(20), visitRanAt: at(30) }, 'A person called back'],
-          [{ inAt: at(20), visitRanAt: at(30) }, 'A person answered their call'],
-          [{ textAt: at(20), visitRanAt: at(30) }, 'Answered by text'],
-          [{ visitAt: at(20), visitRanAt: at(30) }, 'A visit was booked'],
-          [{ quote: true, visitRanAt: at(30) }, 'Estimate was sent'],
-          [{ visitRanAt: at(30) }, VISIT_RESOLUTION],
-          [{ visitRanAt: at(-5) }, null],
-          [{ visitRanAt: T0 }, null],
-          [{ visitRanAt: null }, null],
+          [{ backAt: at(20), visitMovedAt: at(30) }, 'A person called back'],
+          [{ inAt: at(20), visitMovedAt: at(30) }, 'A person answered their call'],
+          [{ textAt: at(20), visitMovedAt: at(30) }, 'Answered by text'],
+          [{ visitAt: at(20), visitMovedAt: at(30) }, 'A visit was booked'],
+          [{ quote: true, visitMovedAt: at(30) }, 'Estimate was sent'],
+          [{ visitMovedAt: at(30) }, VISIT_RESOLUTION],
+          [{ visitMovedAt: at(-5) }, null],
+          [{ visitMovedAt: T0 }, null],
+          [{ visitMovedAt: null }, null],
         ]) expect((await judged(voicemail(), over)).reason).toBe(reason);
       });
 
@@ -2617,7 +2680,7 @@ describe('customer-contact classes', () => {
         expect(await noted(textNote(), { textAt: at(20) }, at(-30))).toMatchObject({ reason: null });
         expect(await noted(textNote(), { textAt: at(20) }, T0)).toMatchObject({ reason: null });
         // a booking, a quote and a bare call are not answers
-        expect(await noted(textNote(), { visitAt: at(20), quote: true, visitRanAt: at(20), staffActionAt: at(20) }, at(30))).toMatchObject({ reason: null });
+        expect(await noted(textNote(), { visitAt: at(20), quote: true, visitMovedAt: at(20), staffActionAt: at(20) }, at(30))).toMatchObject({ reason: null });
       });
 
       test('a visit witness that fails to load is no verdict: the bell stays open and the re-arm pass leaves a closed one alone', async () => {
@@ -2677,6 +2740,23 @@ describe('customer-contact classes', () => {
         mockTables.scheduled_services = [];
         mockTables.estimates = [{ id: EST, customer_id: CUST }];
         expect(await reasonFor(nextStepRow)).toEqual({ cls: 'live_call_next_step', reason: 'Estimate was sent' });
+      });
+
+      test('live_call_next_step also closes once every promise of the call is kept, never while one is open (owner 2026-12-27)', async () => {
+        const row = note({ category: 'live_call_next_step', metadata: { dedupeKey: `live-call-next-step:${SID}`, callSid: SID, customerId: CUST } });
+        mockTables['call_log as cl'] = [{ twilio_call_sid: SID, customer_id: CUST, started_at: CALL_START }];
+        mockTables.scheduled_services = [];
+        mockTables.estimates = [];
+        mockTables.call_log = [{ id: CALL, twilio_call_sid: SID, status: 'completed' }];
+        const promise = (status) => ({ id: uid(status.length), call_log_id: CALL, party: 'waves', status });
+        mockTables.call_commitments = [promise('fulfilled'), promise('open')];
+        expect((await reasonFor(row)).reason).toBeNull();
+        mockTables.call_commitments = [promise('fulfilled'), promise('dismissed')];
+        expect((await reasonFor(row)).reason).toBeNull();
+        mockTables.call_commitments = [promise('fulfilled')];
+        expect((await reasonFor(row)).reason).toBe('Everything promised on the call was done');
+        mockTables.call_commitments = [];
+        expect((await reasonFor(row)).reason).toBeNull();
       });
 
       test('sms_quote_sent closes on accepted/declined/archived estimate or booked visit and fails closed on shared phones', async () => {

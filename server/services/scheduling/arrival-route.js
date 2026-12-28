@@ -1921,7 +1921,7 @@ module.exports = {
   groupRouteStops, workDuration,
   prepareArrivalCapacity, verifyArrivalCapacity, persistArrivalOrder, persistCapacityAllocation, capacityError,
   placeMovedVisit, INSERTION_MARGIN_MINUTES, hasInsertionIncompatibleRow,
-  blockedIntervalsFor, loadDayScheduleBlocks, loadActiveStop,
+  blockedIntervalsFor, loadDayScheduleBlocks, loadActiveStop, activeStopFreeAt,
   // The Truck page's added stops (truck-stop-plan.js) read a day's rows the same way.
   COLUMNS, CUSTOMER_PREMISE_ALIASES, resolvePlacementOrigin,
   _internals: { clockOrder, storedOrderStale, groupRouteStops, arrivalExceedsGrace, foldVisitUnit, buildPlacementTarget, laterStopTooTight, insertsInClockOrder, staffSaveTravel, pickedShiftEnd, verifyPlacedNeighbours },

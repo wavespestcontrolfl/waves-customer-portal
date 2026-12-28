@@ -116,6 +116,12 @@ describe('unit owed', () => {
   test.each([{ line2: 'Unit 7' }, { line1: '418 Oak St Unit 7' }, { line1: '418 Oak St, Unit 7' }])('is answered by a unit on the address: %j', (unit) => {
     expect(judge(owed, { selected: { ...HOME, ...unit } })).toBeNull();
   });
+  test('a home someone said has no unit is not asked for one, until a caller gives one', () => {
+    const picks = [{ address: HOME, heard: [], noUnit: true }];
+    expect(judge(owed, { picks })).toBeNull();
+    expect(judge(owed, { picks: [{ ...picks[0], noUnit: false }] })).toMatchObject({ kind: 'unit', actions: expect.arrayContaining(['no_unit']) });
+    expect(judge(card('address_unverified', heard('418 Oak St', { street_line_2: 'Unit A' })), { picks })).toMatchObject({ kind: 'unit' });
+  });
   test('shows a unit the caller gave that the address lacks', () => {
     expect(judge(card('address_unverified', heard('418 Oak St', { street_line_2: 'Unit A' })), { belongs: true }))
       .toMatchObject({ kind: 'unit', message: 'Heard on the Dec 23 call: 418 Oak St Unit A. On file: 418 Oak St, Bradenton, 34205, with no unit.' });

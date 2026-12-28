@@ -4,10 +4,13 @@ import { cn } from '../ui';
 
 const SCOPES = [{ id: 'mine', label: 'Mine' }, { id: 'everyone', label: 'Everyone' }];
 const isMine = (service, staffId) => String(service?.technicianId ?? '') === staffId;
+// A stop nobody has yet belongs on every one-person list, or no phone shows it (owner 2026-12-26).
+export const onPersonsDay = (service, staffId) => !service?.technicianId || isMine(service, staffId);
 
-// `onlyTechId` is set while the day shows one person's stops. The choice is offered only on a mixed day.
+// `onlyTechId` is set while the day shows one person's stops, with the unassigned ones. The choice is offered only on a mixed day.
 export function stopScopeOf({ scope, compactDay, isAdminRole, services, staffId }) {
-  const mine = compactDay && isAdminRole && staffId ? services.filter((s) => isMine(s, staffId)) : [];
+  const runsStops = compactDay && isAdminRole && staffId && services.some((s) => isMine(s, staffId));
+  const mine = runsStops ? services.filter((s) => onPersonsDay(s, staffId)) : [];
   const offered = mine.length > 0 && mine.length < services.length;
   const narrowed = offered && scope === 'mine';
   return { offered, services: narrowed ? mine : services, onlyTechId: narrowed ? staffId : null };

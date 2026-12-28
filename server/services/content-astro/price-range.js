@@ -34,13 +34,11 @@ const { COMMERCIAL_RISK_TYPE_TERMS } = require('../pricing-engine/commercial-ris
 const { CITY_TO_LOCATION } = require('../../config/locations');
 const logger = require('../logger');
 
-const TERMITE_STABLE = ['termite_bait_install', 'termite_bait_monitoring', 'termite_trenching'];
 const TERMITE_BAIT = ['termite_bait_install', 'termite_bait_monitoring'];
 const RODENT_FAMILY = ['rodent_bait_program', 'rodent_trapping', 'rodent_exclusion'];
 const GENERAL_PEST = ['general_pest_quarterly', 'one_time_pest'];
 const MOSQUITO = ['mosquito_program', 'one_time_mosquito'];
 const LAWN = ['lawn_care_program', 'one_time_lawn'];
-const GERMAN_ROACH = ['german_roach_cleanout'];
 
 // Canonical service phrase → the feed rows that price exactly that service.
 // Phrases are in normalized form (lowercase, "&" → "and", punctuation and
@@ -53,14 +51,12 @@ const CANONICAL_PRICE_PHRASES = Object.freeze({
   'exterminator': GENERAL_PEST,
   'quarterly pest control': ['general_pest_quarterly'],
   'one time pest control': ['one_time_pest'],
-  'termite treatment': TERMITE_STABLE,
-  'termite control': TERMITE_STABLE,
-  'subterranean termite treatment': TERMITE_STABLE,
+  'termite treatment': TERMITE_BAIT,
+  'termite control': TERMITE_BAIT,
+  'subterranean termite treatment': TERMITE_BAIT,
   'termite bait stations': TERMITE_BAIT,
   'termite bait station': TERMITE_BAIT,
   'termite bait system': TERMITE_BAIT,
-  'termite trenching': ['termite_trenching'],
-  'liquid termite treatment': ['termite_trenching'],
   'pre slab termite treatment': ['pre_slab_termiticide'],
   'bora care treatment': ['bora_care'],
   'wdo inspection': ['wdo_inspection'],
@@ -96,8 +92,8 @@ const CANONICAL_PRICE_PHRASES = Object.freeze({
   'cockroach control': ['cockroach_treatment'],
   'roach control': ['cockroach_treatment'],
   'cockroach treatment': ['cockroach_treatment'],
-  'german roach treatment': GERMAN_ROACH,
-  'german cockroach treatment': GERMAN_ROACH,
+  'german roach treatment': ['cockroach_treatment'],
+  'german cockroach treatment': ['cockroach_treatment'],
   'palm injection': ['palm_injection'],
   'palm tree injection': ['palm_injection'],
 });
@@ -166,8 +162,8 @@ function mappedKeys(frontmatter) {
   return CANONICAL_PRICE_PHRASES[servicePhrase(source)] || [];
 }
 
-// A row whose feed unit is a per-month / per-year plan total (the trap-only
-// retainer; tree & shrub moved to per application 2026-10-30) cannot go on
+// A row whose feed unit is a per-month / per-year plan total (none today: tree
+// & shrub moved to per application, the trap-only plan is retired) cannot go on
 // the card: customer-facing prices are per application or per job, never a combined "$X/mo" or
 // "$X/yr" plan total (AGENTS.md "Per application" price copy). Read from the
 // row's own `unit`, so a row that changes unit is handled without a list.

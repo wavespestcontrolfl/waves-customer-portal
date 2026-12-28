@@ -9,6 +9,9 @@
  * contact_details reads EVERY call transcript and email of the customer for email addresses and phone numbers. Two that
  * differ are both returned with where each was said: the newest is never picked silently, because a later call can be a
  * misheard one. Transcripts themselves stay in get_call_log (call_id). What is owed stays in get_customer_invoices.
+ *
+ * standing (first page only) is where the customer is now, home by home (customer-story.js, owner 2026-12-26: "give all agents
+ * more context, and the intelligence bar"), so an answer about a person never rests on the past rows alone.
  */
 const db = require('../../models/db');
 const logger = require('../logger');
@@ -39,8 +42,8 @@ const MAX_MENTIONS = 5;
 const CUSTOMER_HISTORY_TOOLS = [
   {
     name: 'get_customer_history',
-    description: `One customer's calls, texts, emails, visits, bills and estimates together in date order up to today, newest first, each with a link. Visits still to come are not here. Use it before any one-kind reader when the question is about a person's past or could be answered in more than one place.
-Use for: "what's the history with this customer?", "what did they say about the gate?", "when did we last talk to them?", "what happened last time?", "did we ever treat for ants there?", "what email did they give us?", "which phone number did they say to use?"
+    description: `One customer's calls, texts, emails, visits, bills and estimates together in date order up to today, newest first, each with a link, plus standing: where they are now, home by home (visits to come, open visits, bills, what the owner decided, open promises, records that disagree). Read standing before you say something is owed, missed, unpaid or needs doing: an owner decision there settles it. Use it before any one-kind reader when the question is about a person's past or could be answered in more than one place.
+Use for: "what's the history with this customer?", "what did they say about the gate?", "when did we last talk to them?", "what happened last time?", "did we ever treat for ants there?", "where do things stand with them?", "what did I decide about them?", "what email did they give us?", "which phone number did they say to use?"
 contact_details: true reads every call and email of the customer for the email addresses and phone numbers given. When they differ, tell the operator all of them, where each came from, and that they conflict; never pick the newest yourself.
 Call rows are summaries: for the words themselves use get_call_log with the row's call_id. What is still owed is get_customer_invoices, never these rows. End the answer with its sources as links, e.g. "From: [visit Dec 3](link), [call Nov 20](link)".`,
     input_schema: {
@@ -176,13 +179,15 @@ async function getCustomerHistory(input) {
   if (customer?.error) return customer;
   if (!customer || customer.deleted_at) return { error: 'Customer not found' };
   const kinds = input.include?.length ? input.include : Object.keys(SOURCES);
-  const [page, contacts] = await Promise.all([
+  const [page, contacts, standing] = await Promise.all([
     listCustomerTimeline(db, customer.id, { limit: String(input.limit || DEFAULT_LIMIT), search: input.search, cursor: input.cursor },
       { only: kinds.flatMap(kind => SOURCES[kind]), visitsThrough: etDateString() }),
     input.contact_details ? contactDetails(customer) : null,
+    input.cursor ? null : require('../customer-story').loadCustomerStory(db, customer.id),
   ]);
   return {
     customer: { id: customer.id, name: [customer.first_name, customer.last_name].filter(Boolean).join(' '), link: `/admin/customers?customerId=${customer.id}` },
+    ...(standing ? { standing } : {}),
     rows: page.timeline.map(event => toRow(event, customer.id)),
     returned_count: page.timeline.length, has_more: page.hasMore, next_cursor: page.nextCursor,
     ...(contacts ? { contact_details: contacts } : {}),

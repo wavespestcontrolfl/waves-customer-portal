@@ -123,7 +123,7 @@ describe("OwnerScorecard", () => {
   it("shows the big number, the pair and eight rows as plain numbers, with nothing to open", () => {
     render(<OwnerScorecard feeds={feeds} />);
     expect(screen.getByText("$12,340")).toBeInTheDocument();
-    expect(screen.getByText("up 12% since Oct ’26")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Recurring revenue is up 12% since Oct ’26" })).toBeInTheDocument();
     const pair = screen.getByRole("region", { name: "LTV and cost to win one" });
     expect(within(pair).getByText("$1,417")).toBeInTheDocument();
     expect(within(pair).getByText("first year")).toBeInTheDocument();
@@ -135,6 +135,14 @@ describe("OwnerScorecard", () => {
     // Owner 2026-12-21, "make it clean": no tap-to-open panels and no explanation sentences.
     expect(screen.queryAllByRole("button")).toHaveLength(0);
     expect(screen.queryByText(/brings back|what it means/i)).toBeNull();
+  });
+
+  it("leaves out numbers with no data, and says a failure once", () => {
+    const noHistory = { recurring: { share: null }, grossMargin: { bookPct: null }, ownerProfit: { marginPct: null } };
+    render(<OwnerScorecard feeds={{ ...feeds, buyerView: noHistory, opsMetrics: routeFillFailed, capAlloc: { channels: [] } }} />);
+    for (const gone of ["Gross margin", "Recurring share", "Profit after owner pay", "LTV", "No data yet", "Unavailable"]) expect(screen.queryByText(gone)).not.toBeInTheDocument();
+    expect(screen.getByText("Stops booked").closest("li")).toHaveTextContent("Stops booked—");
+    expect(screen.getByText("Some scorecard numbers could not be loaded.")).toBeInTheDocument();
   });
 
   it("offers a retry when a scorecard feed failed", () => {

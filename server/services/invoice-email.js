@@ -33,6 +33,7 @@ const { billingEmailRefusal } = require('./billing-email-sender');
 const { storedEmailAcceptedAt } = require('./messaging/billing-channel-routing');
 const BillingEmailDetails = require('./billing-email-details');
 const { customerVisibleInvoiceNotes } = require('./invoice-notes');
+const { invoiceServiceName, invoiceServicePhrase } = require('./service-phrase');
 
 function acceptedInvoiceEmailEvidence(result) {
   return result.deduped ? { deduped: true, sentAt: storedEmailAcceptedAt(result.message) } : {};
@@ -496,7 +497,7 @@ async function sendInvoiceEmailCore(invoiceId, options = {}) {
         invoiceNumber: inv.invoice_number,
         // Service names ride the EMAILED PDF only: it reaches the customer's
         // own saved recipient. The public /pay surfaces never carry them.
-        serviceType: inv.service_type || null,
+        serviceType: invoiceServiceName(inv) || null,
         serviceDate: inv.service_date,
         dueDate: inv.due_date,
         pastDue: inv.is_overdue === true,
@@ -525,11 +526,7 @@ async function sendInvoiceEmailCore(invoiceId, options = {}) {
   const extraAttachmentCount = Number(attachmentCountRow?.count || 0);
 
   const first = recipient.name || customer.first_name || 'there';
-  // Phrase the service as "your <type> service" so a concrete type reads
-  // naturally ("take care of your Quarterly Pest Control service", not
-  // "take care of Quarterly Pest Control"); the no-type fallback already
-  // carries its own "your".
-  const svcPhrase = invoice.service_type ? `your ${invoice.service_type} service` : 'your recent service';
+  const svcPhrase = invoiceServicePhrase(invoice);
   const heading = 'Your invoice from Waves';
   const attachmentNote = extraAttachmentCount > 0
     ? ` ${extraAttachmentCount} additional attachment${extraAttachmentCount === 1 ? ' is' : 's are'} available from the online invoice.`
@@ -582,7 +579,7 @@ async function sendInvoiceEmailCore(invoiceId, options = {}) {
   const introWithSummary = `${introHtml}${summaryHtml}${thankYouHtml}${previousBalanceHtml}`;
   const lines = [
     ['Invoice', escapeHtml(invoice.invoice_number)],
-    ['Service', escapeHtml(invoice.service_type || '—')],
+    ['Service', escapeHtml(invoiceServiceName(invoice) || '—')],
     invoice.service_date ? ['Service date', escapeHtml(formatDateOnly(invoice.service_date))] : null,
     invoice.due_date ? ['Due', escapeHtml(formatDateOnly(invoice.due_date))] : null,
     ['Amount due', escapeHtml(currency(amountDue)), true],
@@ -608,7 +605,7 @@ async function sendInvoiceEmailCore(invoiceId, options = {}) {
     previousBalanceNote || null,
     '',
     `Invoice: ${invoice.invoice_number}`,
-    invoice.service_type ? `Service: ${invoice.service_type}` : null,
+    invoiceServiceName(invoice) ? `Service: ${invoiceServiceName(invoice)}` : null,
     invoice.due_date ? `Due: ${formatDateOnly(invoice.due_date)}` : null,
     `Amount due: ${currency(amountDue)}`,
     '',
@@ -799,7 +796,7 @@ async function sendInvoiceEmailCore(invoiceId, options = {}) {
     invoice_number: invoice.invoice_number,
     amount_due: currency(amountDue),
     due_date: invoice.due_date ? formatDateOnly(invoice.due_date) : '',
-    service_label: invoice.service_type || '',
+    service_label: invoiceServiceName(invoice) || '',
     service_date: invoice.service_date ? formatDateOnly(invoice.service_date) : '',
     invoice_summary: summaryNote,
     // The previous-balance sentence rides the existing invoice_message
@@ -1204,7 +1201,7 @@ async function sendReceiptEmail(invoiceId, options = {}) {
       : null;
   const lines = [
     ['Invoice', escapeHtml(invoice.invoice_number)],
-    invoice.service_type ? ['Service', escapeHtml(invoice.service_type)] : null,
+    invoiceServiceName(invoice) ? ['Service', escapeHtml(invoiceServiceName(invoice))] : null,
     ['Paid', escapeHtml(formatDate(invoice.paid_at))],
     cardText ? ['Method', escapeHtml(cardText)] : null,
     ['Amount paid', escapeHtml(currency(amountDue)), true],
@@ -1292,7 +1289,7 @@ async function sendReceiptEmail(invoiceId, options = {}) {
           invoice_number: invoice.invoice_number,
           amount_paid: currency(amountDue),
           paid_at: invoice.paid_at ? formatDate(invoice.paid_at) : '',
-          service_label: invoice.service_type || '',
+          service_label: invoiceServiceName(invoice) || '',
           payment_method: cardText || '',
           memo: memo ? `Note from Waves: ${memo}` : '',
           ...detailPayload,

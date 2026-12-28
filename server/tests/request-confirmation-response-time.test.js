@@ -1,7 +1,6 @@
 /**
- * A portal request's confirmation text and email give the same reply time as the portal chat: one business
- * hour between 8 AM and 8 PM, urgent or routine (owner 2026-11-02, "match"; it was 2 hours urgent, 24 hours
- * routine). The value is account-membership-email.js REQUEST_RESPONSE_TIME.
+ * A portal request's confirmation promises no reply time, like the portal chat, urgent or routine (owner
+ * 2026-12-28; it was one business hour). The value is account-membership-email.js REQUEST_RESPONSE_TIME.
  */
 jest.mock('express-rate-limit', () => () => (_req, _res, next) => next());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
@@ -12,7 +11,7 @@ jest.mock('../services/account-membership-email', () => ({
   sendRequestReceived: jest.fn(async () => ({ sent: false })),
   sendAccountMembershipEmail: jest.fn(),
   scheduleAccountMembershipEmail: jest.fn(),
-  REQUEST_RESPONSE_TIME: 'one business hour (8 AM to 8 PM)',
+  REQUEST_RESPONSE_TIME: 'As soon as we can',
 }));
 jest.mock('../services/cancellation-processor', () => ({ processCancellationRequest: jest.fn(), PORTAL_CANCEL_REASON_PREFIX: 'portal:' }));
 jest.mock('../services/cancellation-confirmations', () => ({ sendCancellationConfirmations: jest.fn() }));
@@ -71,11 +70,11 @@ async function post(body) {
   return { status: res.status };
 }
 
-test.each(['urgent', 'routine'])('a %s request is told one business hour by text and by email', async (urgency) => {
+test.each(['urgent', 'routine'])('a %s request is told "as soon as we can", never a promised time', async (urgency) => {
   const res = await post({ category: 'pest_issue', subject: 'Ants in the kitchen', description: 'Trail along the counter', urgency });
   expect(res.status).toBe(201);
   const [key, vars] = renderRequiredSmsTemplate.mock.calls[0];
   expect(key).toBe('service_request_confirmation');
-  expect(vars.response_time).toBe('one business hour (8 AM to 8 PM)');
-  expect(AccountMembershipEmail.sendRequestReceived).toHaveBeenCalledWith(expect.objectContaining({ responseTime: 'one business hour (8 AM to 8 PM)' }));
+  expect(vars.response_time).toBe('As soon as we can');
+  expect(AccountMembershipEmail.sendRequestReceived).toHaveBeenCalledWith(expect.objectContaining({ responseTime: 'As soon as we can' }));
 });

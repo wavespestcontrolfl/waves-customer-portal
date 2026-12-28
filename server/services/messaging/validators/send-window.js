@@ -19,6 +19,14 @@
  *     confirmation keeps purpose 'appointment' for its trust floor).
  *     Only inbound-reply handlers may set it; an automation/cron passing
  *     it defeats the window and is a review-blocking bug.
+ *   - EVERY text a staff member sends by hand, office or technician, at any
+ *     hour (owner 2026-12-26: "for text we manually send out should be
+ *     completely off").
+ *   - contactState.changeNoticeAfterContact — the notice of a booking, move,
+ *     cancellation or started plan, to a customer who was just in touch by
+ *     text, call, email or the portal (owner 2026-12-26). The shared sender
+ *     reads it from our own records (../recent-engagement.js); no caller may
+ *     pass it. Reminders and other unprompted texts never qualify.
  *   - resolved identity trust 'admin_operator' — an operator clicking send
  *     (manual SMS, estimate sends, IB drafts) chose the moment on purpose;
  *     the owner works nights and the moratorium is for machine-initiated
@@ -51,26 +59,6 @@
 const { isEnabled } = require('../../../config/feature-gates');
 const { resolveTrustLevel } = require('./identity');
 const { isWithinSendWindowET, nextSendWindowOpenET } = require('../send-window');
-const { phoneIdentityKey } = require('../../../utils/phone');
-
-// Narrow any-hour exemption for tech walk-up estimates (owner 2026-12-20):
-// applies ONLY to the FIRST estimate send, within 2 hours of on-device customer
-// consent, to the exact normalized consented phone, never when typed by tech,
-// and never for follow-ups or other entry points. Opt-out / STOP checks still run.
-const WALKUP_CONSENT_EXEMPTION_WINDOW_MS = 2 * 60 * 60 * 1000;
-
-function hasValidWalkupConsentExemption(input, now) {
-  if (input.channel !== 'sms' || input.entryPoint !== 'tech_walkup_estimate_send') return false;
-  const ex = input.walkupConsentExemption;
-  if (!ex || typeof ex !== 'object' || ex.firstSendOnly !== true || ex.typedByTech === true) return false;
-  const consentMs = Date.parse(ex.consentAt);
-  const nowMs = now instanceof Date ? now.getTime() : Date.now();
-  if (!Number.isFinite(consentMs) || !Number.isFinite(nowMs)) return false;
-  if (nowMs < consentMs || nowMs - consentMs > WALKUP_CONSENT_EXEMPTION_WINDOW_MS) return false;
-  const toKey = phoneIdentityKey(input.to);
-  const consentedKey = phoneIdentityKey(ex.consentedPhone);
-  return Boolean(toKey && consentedKey && toKey === consentedKey);
-}
 
 // Operator-clicked send surfaces (admin-authenticated routes where a human
 // chose to send THIS message NOW). Most admin flows pass customer-level
@@ -78,7 +66,8 @@ function hasValidWalkupConsentExemption(input, now) {
 // the authenticated origin signal. Deliberately ABSENT:
 //   - admin_recurring_appointment_created — a side-effect of a booking
 //     save, not a send click; night schedule edits blasting texts is the
-//     incident this window exists to stop.
+//     incident this window exists to stop. It goes at night only to a
+//     customer who was just in touch (../recent-engagement.js).
 //   - every cron/webhook/automation entry point — those are the fence's
 //     subjects. New operator surfaces must opt in here (fail closed).
 //   - scheduled_sms_cron — the queue carries BOTH operator-composed rows
@@ -115,6 +104,7 @@ const OPERATOR_ENTRY_POINTS = new Set([
   'admin_project_report_send',
   'admin_project_report_with_invoice',
   'admin_referral_enrollment',
+  'admin_referral_partner_headsup',
   'ai_assistant_admin_reply',
   'ai_assistant_send_sms_tool',
   'intelligence_bar_comms_send_sms',
@@ -122,6 +112,10 @@ const OPERATOR_ENTRY_POINTS = new Set([
   // The tech portal's "Text from my line" — a technician tapping Send to
   // the customer of a visit on their own route (routes/tech-line.js).
   'tech_line_text',
+  // A technician's own Send (owner 2026-12-26): an estimate from the phone, a walk-up estimate, the quote link.
+  'tech_estimate_send',
+  'tech_walkup_estimate_send',
+  'walkup_link_text',
 ]);
 
 // Customer-action sends (owner rulings 2026-08-29): each of these entry
@@ -195,11 +189,10 @@ const ET_LABEL = new Intl.DateTimeFormat('en-US', {
   month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
 });
 
-function isExemptSendOrigin(input, contactState, now) {
+function isExemptSendOrigin(input, contactState) {
   if (input.conversationalContext === true || input.operatorInitiated === true || input.customerInitiated === true) {
     return true;
   }
-  if (hasValidWalkupConsentExemption(input, now)) return true;
   const ep = String(input.entryPoint || '');
   if (OPERATOR_ENTRY_POINTS.has(ep) || CUSTOMER_ACTION_ENTRY_POINTS.has(ep)) return true;
   return resolveTrustLevel(input, contactState) === 'admin_operator';
@@ -222,7 +215,7 @@ function checkSendWindow(input, policy, contactState, now = new Date()) {
       };
     }
   }
-  if (isExemptSendOrigin(input, contactState, now)) return { ok: true };
+  if (contactState?.changeNoticeAfterContact === true || isExemptSendOrigin(input, contactState)) return { ok: true };
   if (isWithinSendWindowET(now)) return { ok: true };
 
   const nextAllowedAt = nextSendWindowOpenET(now);
@@ -236,4 +229,4 @@ function checkSendWindow(input, policy, contactState, now = new Date()) {
   };
 }
 
-module.exports = { checkSendWindow, hasValidWalkupConsentExemption, WALKUP_CONSENT_EXEMPTION_WINDOW_MS };
+module.exports = { checkSendWindow };

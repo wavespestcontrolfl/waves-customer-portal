@@ -11,7 +11,7 @@ const crypto = require('node:crypto');
 const db = require('../models/db');
 const { isTechnicianRequest, staffPastVisitFilter } = require('./technician-visit-scope');
 const { dateOnly } = require('./visit-groups');
-const { addETDays, formatETDate, formatETTime, parseETDateTime } = require('../utils/datetime-et');
+const { formatETDate, formatETTime, parseETDateTime } = require('../utils/datetime-et');
 
 const REVIEW_TEXT_WINDOW_DAYS = 60;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -76,7 +76,8 @@ async function technicianStop(req, { visit, customer }) {
     return newest?.technician_id === req.technicianId ? 'You have a newer visit with this customer. Send it from that one.'
       : 'Another technician has visited since. The office can send this one.';
   }
-  const asked = await lastAskAt(customer.id, new Date(Math.min(parseETDateTime(`${dateOnly(visit.scheduled_date)}T00:00:00`), addETDays(new Date(), -30))));
+  // One text per visit from a technician. Asks from before this visit do not count: there is no waiting period (owner 2026-12-26).
+  const asked = await lastAskAt(customer.id, parseETDateTime(`${dateOnly(visit.scheduled_date)}T00:00:00`));
   if (asked) return `Not sent. A review text already went out ${askedOn(asked)}.`;
   // The same look back the automatic asks take: a customer who wrote in to cancel or complain hears from the office.
   const friction = await require('./review-ask-drafter').__private.checkRecentFriction(customer);
@@ -85,9 +86,8 @@ async function technicianStop(req, { visit, customer }) {
 
 async function stopReason(req, target, contact) {
   const { customer } = target;
-  if (customer.has_left_google_review) return 'Not sent. This customer already left a review.';
   if (!contact.phone) return 'Not sent. There is no mobile number on file.';
-  const consent = await require('./review-request').reviewSmsAllowedNow(customer.id);
+  const consent = await require('./review-request').reviewSmsAllowedNow(customer.id, { allowReviewed: true });
   if (!consent.allowed) {
     return consent.reason === 'prefs_unavailable'
       ? 'The texting choices for this customer did not load. Try again in a moment.'
@@ -97,8 +97,7 @@ async function stopReason(req, target, contact) {
     const stop = await technicianStop(req, target);
     if (stop) return stop;
   }
-  return require('./messaging/send-window').isWithinSendWindowET()
-    ? null : 'Texts go out from 8 AM to 8 PM. Show the code instead.';
+  return null;
 }
 
 async function loadDraft(req, ids) {
@@ -169,9 +168,7 @@ async function prepare(req, ids) {
 }
 
 const OUTCOME_MESSAGES = {
-  already_reviewed: 'Not sent. This customer already left a review.',
   no_contact: 'Not sent. There is no mobile number on file.',
-  at_cap: 'Not sent. This customer already got 3 review texts in the last 6 months.',
   already_queued: 'Not sent. A review text is already waiting and goes out by itself.',
   in_flight: 'A review text to this customer is being sent right now.',
   concurrent: 'A review text to this customer is being sent right now.',
@@ -185,7 +182,6 @@ async function refuseOutcome(result, customerId) {
   if (result.outcome === 'newer_ask') {
     throw cannotSend(`A review text went out ${askedOn(await lastAskAt(customerId))}. Close this and open it again to send another.`);
   }
-  if (result.outcome === 'cooldown') throw cannotSend(`Not sent. A review text already went out ${askedOn(await lastAskAt(customerId))}.`);
   if (OUTCOME_MESSAGES[result.outcome]) throw cannotSend(OUTCOME_MESSAGES[result.outcome]);
   throw new ReviewTextRefusal(result.outcome === 'blocked' ? 409 : 502, 'The text was not sent. Show the code instead.');
 }
@@ -227,7 +223,7 @@ async function send(req, body) {
     scheduledServiceId: draft.visit?.id || null,
     triggeredBy: 'staff_review_text',
     skipLegacyFollowup: true, // one text; the Day-3 reminder is not part of what the sender agreed to
-    strictChannel: true, staffComposer: !isTechnicianRequest(req), allowActiveSequence: true, manageRetryVia: 'none',
+    strictChannel: true, staffComposer: !isTechnicianRequest(req), allowActiveSequence: true, allowReviewed: true, manageRetryVia: 'none',
     approvedPhone: draft.contact.phone,
     shownAskAt: body.lastAskedAt || null, // a second tap after a slow answer stops here
   });

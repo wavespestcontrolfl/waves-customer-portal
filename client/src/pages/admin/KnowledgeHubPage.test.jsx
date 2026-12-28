@@ -233,15 +233,15 @@ describe("KnowledgeHubPage unified 3-tab workspace", () => {
     renderHub("/admin/knowledge", "admin");
     await screen.findByText("Rodent Guarantee SOP");
 
-    expect(headerActions()).toEqual(["New article", "Ask a question"]);
+    expect(headerActions()).toEqual(["Article", "Ask a question"]);
     const collections = within(screen.getByRole("navigation", { name: "Article collection" })).getAllByRole("button");
     expect(collections.map((button) => button.textContent)).toEqual(["Written", "Lawn", "Rules", "Research"]);
     expect(collections[0]).toHaveAttribute("aria-current", "page");
     // One way in for each: the list below repeats neither.
-    expect(screen.getAllByRole("button", { name: "New article" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Article" })).toHaveLength(1);
     expect(screen.queryByRole("combobox", { name: "Article collection" })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "New article" }));
+    fireEvent.click(screen.getByRole("button", { name: "Article" }));
     expect(screen.getByRole("dialog", { name: "New article" })).toBeInTheDocument();
     cleanup();
 
@@ -256,7 +256,7 @@ describe("KnowledgeHubPage unified 3-tab workspace", () => {
     const state = () => screen.getByTestId("fact-state").textContent;
     const stateButton = (name) => within(screen.getByRole("navigation", { name: "Fact state" })).getByRole("button", { name });
 
-    expect(headerActions()).toEqual(["Add draft", "Ask a question"]);
+    expect(headerActions()).toEqual(["Draft", "Ask a question"]);
     expect(within(screen.getByRole("navigation", { name: "Fact state" })).getAllByRole("button").map((button) => button.textContent))
       .toEqual(["Drafts", "Approved", "Retired"]);
     expect(stateButton("Drafts")).toHaveAttribute("aria-current", "page");
@@ -266,7 +266,7 @@ describe("KnowledgeHubPage unified 3-tab workspace", () => {
     fireEvent.click(stateButton("Approved"));
     expect(state()).toBe("approved");
     expect(stateButton("Approved")).toHaveAttribute("aria-current", "page");
-    fireEvent.click(screen.getByRole("button", { name: "Add draft" }));
+    fireEvent.click(screen.getByRole("button", { name: "Draft" }));
     expect(state()).toBe("approved adding");
 
     // Another section and back: the list starts at Drafts again.
@@ -337,7 +337,7 @@ describe("KnowledgeHubPage unified 3-tab workspace", () => {
   it("asks before Escape drops a New article someone typed in, and lets Cancel close it without a question", async () => {
     renderHub("/admin/knowledge", "admin");
     const popup = () => screen.queryByRole("dialog", { name: "New article" });
-    const open = () => fireEvent.click(screen.getByRole("button", { name: "New article" }));
+    const open = () => fireEvent.click(screen.getByRole("button", { name: "Article" }));
     const escape = () => fireEvent.keyDown(document.activeElement, { key: "Escape" });
 
     // Nothing typed: Escape closes it at once.
@@ -384,6 +384,6 @@ describe("KnowledgeHubPage unified 3-tab workspace", () => {
     renderHub("/admin/knowledge", "technician");
     await screen.findByText("Rodent Guarantee SOP");
     expect(screen.queryByRole("navigation", { name: "Article collection" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "New article" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Article" })).not.toBeInTheDocument();
   });
 });

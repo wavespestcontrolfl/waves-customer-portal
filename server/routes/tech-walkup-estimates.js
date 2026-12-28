@@ -121,6 +121,8 @@ router.post('/intakes/:intakeId/property-lookup', async (req, res, next) => {
       req._onBeforeLiveLookup = () => walkup.consumeDailyPropertyLookupSlot({ technicianId: req.walkupTech.id });
     }
     req.body = { ...req.body, address };
+    // Never a customer the request names: only the one this visit was tied to.
+    if (req.body.savedSizes === true && featureGates.estimateSavedSizesLive()) req._savedSizesCustomerId = (await walkup.resolveIntakeCustomerBinding(intake)).effectiveCustomerId;
     return invokeEstimatorHandler('/property-lookup', req, res, next);
   } catch (err) {
     if (err instanceof walkup.WalkupError) {

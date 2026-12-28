@@ -28,7 +28,7 @@ test('a label opens over the stop at its one page on file, and closing it lets t
   expect(openProductDocument).not.toHaveBeenCalled();
   openLabel();
   expect(await screen.findByText('Page 21 of 33')).toBeInTheDocument();
-  expect(openProductDocument).toHaveBeenCalledWith('p1', 'label', expect.anything());
+  expect(openProductDocument).toHaveBeenCalledWith('p1', 'label', 'https://maker.example/label.pdf', expect.anything());
   await waitFor(() => expect(screen.getByTitle('drawn 21')).toBeInTheDocument());
   fireEvent.click(screen.getByRole('button', { name: 'Next' }));
   expect(screen.getByText('Page 22 of 33')).toBeInTheDocument();
@@ -146,4 +146,25 @@ test('Download saves the copy that is open, and says so when it cannot', async (
   fireEvent.click(screen.getByRole('button', { name: 'Download' }));
   expect(await screen.findByText('The download did not start. Try again.')).toBeInTheDocument();
   click.mockRestore();
+});
+
+test('two fingers enlarge the page and not the app, and the found words stay marked', async () => {
+  findInDocument.mockResolvedValue({ pages: [1], hasText: true });
+  marksOnPage.mockImplementation(async (_pdf, _page, words) => (words ? [{ left: '1%', top: '1%', width: '1%', height: '1%' }] : []));
+  show();
+  openLabel();
+  await screen.findByText('Page 1 of 33');
+  find('grub');
+  const mark = await screen.findByTestId('found-words');
+  const page = screen.getByRole('group', { name: 'Page 1' });
+  const fingers = (gap) => ({ touches: [{ clientX: 100, clientY: 50 }, { clientX: 100 + gap, clientY: 50 }] });
+  fireEvent.touchStart(page, fingers(40));
+  // fireEvent answers false once the browser's own answer to the touch was stopped.
+  expect(fireEvent.touchMove(page, fingers(80))).toBe(false);
+  fireEvent.touchEnd(page, { touches: [] });
+  expect(page.firstChild.style.width).toBe('200%');
+  expect(screen.getByTestId('found-words')).toBe(mark);
+  await waitFor(() => expect(page).toHaveAttribute('aria-busy', 'false'));
+  fireEvent.click(screen.getByRole('button', { name: 'Smaller' }));
+  expect(page.firstChild.style.width).toBe('150%');
 });

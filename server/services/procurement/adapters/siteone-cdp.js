@@ -14,12 +14,13 @@
  *   loginRequired = false    the Chrome profile is the login — no stored one
  *   configured()             true only when SITEONE_CDP_URL AND
  *                            SITEONE_APPROVED_STORE_ID AND SITEONE_APPROVED_PICKUP
- *                            AND SITEONE_APPROVED_ACCOUNT are all set
+ *                            AND SITEONE_APPROVED_ACCOUNT are all set, and
+ *                            SITEONE_SAVED_CARD is unset or a card's name
  *   place({ lines: [{ vendorSku, quantity }], beforeSubmit, dryRun, poNumber }) →
  *     { externalOrderNumber, amountCents, evidence, dryRun }
  *     One SiteOne order for all lines ({ vendorSku, quantity } = one line). A
  *     refusal over one item carries err.vendorSku. beforeSubmit(cents, what).
- *   quoteOrder({ lines, beforeSubmit }) → { totalCents, inStock, short, evidence }
+ *   quoteOrder({ lines, beforeSubmit }) → { totalCents, inStock, short, payCard, evidence }
  *     The same walk up to the review page. It can never click Place order,
  *     whatever the dry-run setting says: only place() sets run.buy. `short`: the
  *     item numbers SiteOne does not show enough of at the branch. They are still
@@ -65,8 +66,11 @@
  *     other branch presses "Make My Branch" on that branch's page, with the
  *     cart proven empty before and after, and stops unless the page then names
  *     that branch.
- *   - Payment is Pay at Branch, proven by a checked radio. The bot never
- *     touches a saved card, "Pay with a New Card" or a card iframe.
+ *   - Payment is Pay at Branch, or the ONE saved card SITEONE_SAVED_CARD names
+ *     (siteone-saved-card.js), each proven by a checked radio and again on the
+ *     review page. Never the other one instead: a card that is not listed, is
+ *     listed twice or asks for a code stops the order. The bot never opens
+ *     "Pay with a New Card" or a card iframe.
  *   - The cap check (beforeSubmit) runs on the cart total and again, bound,
  *     on the review page's total right before the click.
  *   - The bot closes only the page it opened, then browser.close(), which on a
@@ -103,6 +107,7 @@
 const logger = require('../../logger');
 
 const { RefusedError, validateArgs } = require('./siteone-cdp-args');
+const { savedCard, lastFour, namesCard } = require('../siteone-saved-card');
 let chromium;
 try { ({ chromium } = require('playwright')); } catch { chromium = null; }
 
@@ -152,11 +157,23 @@ const SELECTORS = Object.freeze({
   // the bot never opens the card section.)
   paymentBlockers: 'input[autocomplete="cc-number"], input[autocomplete="cc-csc"], input[autocomplete="one-time-code"], input[name*="cardNumber" i], input[name*="card_number" i], input[name*="cvv" i], input[name*="securityCode" i], input[name*="otp" i], input[name*="verificationCode" i]',
   reviewButton: 'input#btnShow.payment-to-branch',
+  // Walked live 12-26 (no card saved yet): the list is shown with only its first entry, the button reads "Review Your
+  // Order" and is disabled until a card is picked, and the new-card form is an iframe the page can show before a pick.
+  cardRadio: '#PAY_ONLINE_WITH_CREDIT_CARD',
+  cardLabel: 'label[for="PAY_ONLINE_WITH_CREDIT_CARD"]',
+  cardList: 'select#cardselectbox',
+  cardOption: 'option',
+  cardChosen: 'option:checked',
+  cardReviewButton: 'input#btnShow.payment-to-online',
+  cardPrompts: 'iframe#myIframe, iframe[src*="merchantware" i], input[autocomplete^="cc-"], input[autocomplete="one-time-code"], input[name*="card" i][type="text"], input[id*="card" i][type="text"], input[name*="cvv" i], input[id*="cvv" i], input[name*="cvc" i], input[id*="cvc" i], input[name*="securityCode" i], input[id*="securityCode" i], input[name*="otp" i], input[name*="verificationCode" i], input[id*="verificationCode" i]',
   // UNVERIFIED: the review page's own tender and pickup fields (the page reads
   // "Payment Method Pay At branch, Lakewood Ranch 238"). Not found, or not
   // exactly one shown each → refuse review_fields_unreadable; the first dry run
   // shows the real DOM.
   reviewTender: '.order-rev-paymt-wrapper .marginBottom10, [data-test="payment-method"], .order-summary__payment-method',
+  // Walked live 12-28 with a saved card: the same box reads "Payment Method MasterCard XXXX-6646", with no inner
+  // .marginBottom10. A card is read from the whole box, so anything else named in it is seen too.
+  reviewCard: '.order-rev-paymt-wrapper',
   reviewPickup: '.pickup-location-wrapper, [data-test="pickup-location"], .order-summary__pickup',
   reviewItemCode: 'div.item__code',
   reviewItemBlock: 'xpath=ancestor::*[.//*[contains(@class,"item__qty") or contains(@class,"item__quantity")]][1]',
@@ -200,6 +217,7 @@ const ACTION_TIMEOUT = 15000;
 const WAIT_STEP = 500;
 const EMPTY_CART_WAIT = 10000; // bounded wait for positive evidence of an empty cart
 const STEP_WAIT = 20000; // bounded wait for the next checkout step
+const CARD_WAIT = 10000; // bounded wait for the saved card to show in the list
 const CONFIRMATION_WAIT = 30000; // bounded wait for the order number after the click
 const SETTLE_MS = 2500;
 // Price check before the buy click (owner 2026-11-27, "build fixes"): a total divided by the package count is
@@ -227,13 +245,15 @@ function configured(env = process.env) {
   return !!String(env.SITEONE_CDP_URL || '').trim()
     && !!String(env.SITEONE_APPROVED_STORE_ID || '').trim()
     && csv(env.SITEONE_APPROVED_PICKUP).length > 0
-    && !!String(env.SITEONE_APPROVED_ACCOUNT || '').trim();
+    && !!String(env.SITEONE_APPROVED_ACCOUNT || '').trim()
+    && (!savedCard(env) || !!lastFour(savedCard(env)));
 }
 // Fail closed: only the exact string 'false' turns the dry run off.
 const isDryRun = (env, dryRun) => dryRun === true || env.SITEONE_BOT_DRY_RUN !== 'false';
 
 // ---- small readers ----------------------------------------------------------
 
+const oneSpaced = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 const normalizeText = (s) => String(s || '').replace(/[\s ]+/g, ' ').trim().toLowerCase();
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const hasToken = (text, token) => new RegExp(`(^|[^a-z0-9])${escapeRegex(normalizeText(token))}($|[^a-z0-9])`).test(normalizeText(text));
@@ -751,21 +771,56 @@ async function fillOrderType(run) {
   await submit.click();
 }
 
-async function assertNoPaymentPrompt(page, evidence) {
-  if ((await shownAll(page, SELECTORS.paymentBlockers)).length) throw new RefusedError('payment_prompt', 'SiteOne checkout shows a card, security code or verification field — the bot never fills one', evidence);
+async function assertNoPaymentPrompt(page, evidence, selector = SELECTORS.paymentBlockers) {
+  if ((await shownAll(page, selector)).length) throw new RefusedError('payment_prompt', 'SiteOne checkout shows a card, security code or verification field — the bot never fills one', evidence);
 }
+
+// The payment step is there once the label of this way to pay is.
+const paymentLabel = (run, selector) => poll(run.page, async () => { await assertSignedIn(run); const s = await shownAll(run.page, selector); return s.length === 1 ? s[0] : null; }, STEP_WAIT);
 
 async function choosePayAtBranch(run) {
   const { page, evidence } = run;
-  const label = await poll(page, async () => { await assertSignedIn(run); const s = await shownAll(page, SELECTORS.payAtBranchLabel); return s.length === 1 ? s[0] : null; }, STEP_WAIT);
+  evidence.payment = 'pay_at_branch';
+  const label = await paymentLabel(run, SELECTORS.payAtBranchLabel);
   if (!label) throw new RefusedError('not_pay_at_branch', 'SiteOne checkout: no Pay at Branch choice appeared', evidence);
   await assertNoPaymentPrompt(page, evidence);
   await label.click();
   const radio = await oneAttached(page, SELECTORS.payAtBranchRadio, 'Pay at Branch radios', evidence);
   if (!(await radio.isChecked().catch(() => false))) throw new RefusedError('not_pay_at_branch', 'SiteOne checkout: Pay at Branch is not selected after the click', evidence);
   await assertNoPaymentPrompt(page, evidence);
-  const review = await oneShown(page, SELECTORS.reviewButton, 'Review Your Order buttons', evidence);
-  await review.click();
+  await (await oneShown(page, SELECTORS.reviewButton, 'Review Your Order buttons', evidence)).click();
+  await reachReview(run);
+}
+
+// The one card SITEONE_SAVED_CARD names, picked from the store's own list and proven picked. It never falls back to Pay at Branch.
+async function chooseSavedCard(run) {
+  const { page, evidence, card } = run;
+  evidence.payment = 'saved_card';
+  const label = await paymentLabel(run, SELECTORS.cardLabel);
+  if (!label) throw new RefusedError('not_saved_card', 'SiteOne checkout: no card choice appeared', evidence);
+  const radio = await oneAttached(page, SELECTORS.cardRadio, 'card radios', evidence);
+  if (!(await radio.isChecked().catch(() => false))) await label.click(); // the login can remember Pay at Branch
+  const list = await oneShown(page, SELECTORS.cardList, 'saved card lists', evidence);
+  let names = []; // the cards can come in after the list itself
+  await poll(page, async () => { names = (await Promise.all((await matches(list, SELECTORS.cardOption)).all.map(textOf))).map(oneSpaced); return names.includes(card); }, CARD_WAIT);
+  const listed = names.filter((name) => name === card).length;
+  evidence.savedCardsListed = listed;
+  if (listed !== 1) throw new RefusedError(listed ? 'card_ambiguous' : 'card_not_listed', `SiteOne checkout lists the approved saved card ${listed} times (expected once)`, evidence);
+  await list.selectOption({ index: names.indexOf(card) });
+  const button = await poll(page, async () => { const s = await shownAll(page, SELECTORS.cardReviewButton); return s.length === 1 && (await s[0].isEnabled()) ? s[0] : null; }, STEP_WAIT);
+  // A button that says anything else could pay right here, before the review page and its checks.
+  if (!button || (await button.getAttribute('value')) !== 'Review Your Order') throw new RefusedError('not_saved_card', 'SiteOne checkout: no Review Your Order button for the card', evidence);
+  // With the card picked and the page at rest: a card form or a code box still shown is one the store wants filled in.
+  await page.waitForTimeout(run.opts.settleMs);
+  await assertNoPaymentPrompt(page, evidence, SELECTORS.cardPrompts);
+  const chosen = await Promise.all((await matches(list, SELECTORS.cardChosen)).all.map(textOf));
+  if (!(await radio.isChecked().catch(() => false)) || chosen.length !== 1 || oneSpaced(chosen[0]) !== card) throw new RefusedError('not_saved_card', 'SiteOne checkout: the approved saved card is not the one selected', evidence);
+  await button.click();
+  await reachReview(run);
+}
+
+async function reachReview(run) {
+  const { page, evidence } = run;
   const reached = await poll(page, async () => { await assertSignedIn(run); return atSiteOne(page, PATHS.review); }, STEP_WAIT);
   if (!reached) { assertAt(run, PATHS.review, 'order review'); throw new RefusedError('page_unrecognized', 'SiteOne did not reach the order review page', evidence); }
   await assertSignedIn(run);
@@ -808,6 +863,15 @@ async function readReviewField(run, selector, what) {
 // "Payment Method Pay At branch, Lakewood Ranch 238": after the label, the
 // tender is the first comma segment and must be exactly "pay at branch".
 const tenderOf = (text) => text.replace(/^payment method\s*:?\s*/, '').split(',')[0].trim();
+// The two ways to pay are drawn differently on the review page.
+const tenderSelector = (run) => (run.card ? SELECTORS.reviewCard : SELECTORS.reviewTender);
+// The review page pays the way this run chose, and no other. A card's page may not ask for a code either.
+async function checkTender({ page, card, evidence }, tender) {
+  if (!card && tenderOf(tender) !== 'pay at branch') throw new RefusedError('not_pay_at_branch', 'SiteOne review: the payment method is not exactly Pay at Branch', evidence);
+  if (!card) return;
+  if (!namesCard(tender, card)) throw new RefusedError('not_saved_card', 'SiteOne review: the payment method is not the approved saved card', evidence);
+  await assertNoPaymentPrompt(page, evidence, SELECTORS.cardPrompts);
+}
 
 async function readPlaceButton(run) {
   const buttons = await shownAll(run.page, SELECTORS.placeOrder);
@@ -821,11 +885,11 @@ async function readPlaceButton(run) {
 // Everything the click is bound to, read from the review page right now.
 async function readReview(run) {
   const { page, storeId, evidence } = run;
-  const tender = await readReviewField(run, SELECTORS.reviewTender, 'payment method');
+  const tender = await readReviewField(run, tenderSelector(run), 'payment method');
   const pickup = await readReviewField(run, SELECTORS.reviewPickup, 'pickup location');
-  evidence.reviewTender = tender.slice(0, 80);
+  evidence.reviewTender = tender.slice(0, 80).replace(/\d{5,}/g, '#'); // never more of a card than its last four
   evidence.reviewPickup = pickup.slice(0, 120);
-  if (tenderOf(tender) !== 'pay at branch') throw new RefusedError('not_pay_at_branch', 'SiteOne review: the payment method is not exactly Pay at Branch', evidence);
+  await checkTender(run, tender);
   if (!hasToken(pickup, storeId)) throw new RefusedError('pickup_not_selected', `SiteOne review: the pickup location does not show store ${storeId}`, evidence);
   const accountNodes = await shownAll(page, SELECTORS.reviewAccount);
   if (accountNodes.length === 1) checkAccountText(run, await textOf(accountNodes[0]), 'review account');
@@ -962,7 +1026,8 @@ async function bindReviewFields(run, first, items) {
     fields.push({ selector, handle, raw, scope, ...(hidden ? { hidden: true } : {}) });
   };
   for (const [key, check] of BOUND_FIELDS) {
-    const nodes = await shownAll(page, SELECTORS[key]);
+    const selector = key === 'reviewTender' ? tenderSelector(run) : SELECTORS[key];
+    const nodes = await shownAll(page, selector);
     if (key === 'reviewAccount' && nodes.length === 0) {
       const hiddenAcct = (await matches(page, 'input#unitUid')).all;
       if (hiddenAcct.length !== 1) throw new RefusedError('review_fields_unreadable', `SiteOne review: ${hiddenAcct.length} unitUid account fields at the click (expected exactly one)`, evidence);
@@ -970,7 +1035,7 @@ async function bindReviewFields(run, first, items) {
       continue;
     }
     if (nodes.length !== 1) throw new RefusedError('review_fields_unreadable', `SiteOne review: ${nodes.length} ${key} fields shown at the click (expected exactly one)`, evidence);
-    await bindOne(nodes[0], SELECTORS[key], (raw) => check(run, raw, first));
+    await bindOne(nodes[0], selector, (raw) => check(run, raw, first));
   }
   // Each item's code and quantity are matched inside its own block, not the whole page.
   for (const { code, qty, node, block, qtyNode } of items) {
@@ -1021,7 +1086,7 @@ async function clickPlaceOrder(run, bound) {
   // text the cap check approved, then the click — nothing can change between the check and the click.
   let fired;
   try {
-    fired = await page.evaluate(([btn, href, placeSel, fields, itemSel, itemCount]) => {
+    fired = await page.evaluate(([btn, href, placeSel, fields, itemSel, itemCount, promptSels]) => {
       const doc = btn.ownerDocument;
       // The ONE shown match of a selector (in a scope) must be this exact node.
       const soleShownIs = (scope, sel, node) => { const shown = [...scope.querySelectorAll(sel)].filter((e) => e.offsetParent !== null); return shown.length === 1 && shown[0] === node; };
@@ -1036,12 +1101,13 @@ async function clickPlaceOrder(run, bound) {
         if (!okMatch) return { clicked: false, why: 'fields' };
       }
       if ([...doc.querySelectorAll(itemSel)].filter((e) => e.offsetParent !== null).length !== itemCount) return { clicked: false, why: 'items' };
+      if (promptSels.some((sel) => [...doc.querySelectorAll(sel)].some((e) => e.offsetParent !== null))) return { clicked: false, why: 'card prompt' };
       if (doc.location.href !== href) return { clicked: false, why: 'url' };
       // Last, right before the click: still the one shown, enabled Place order control.
       if (!btn.isConnected || btn.disabled || !soleShownIs(doc, placeSel, btn)) return { clicked: false, why: 'button' };
       btn.click();
       return { clicked: true };
-    }, [bound.handle, bound.href, SELECTORS.placeOrder, bound.fields.map((f) => ({ node: f.handle, raw: f.raw, selector: f.selector, scope: f.scope || null, hidden: !!f.hidden })), SELECTORS.reviewItemCode, run.lines.length]);
+    }, [bound.handle, bound.href, SELECTORS.placeOrder, bound.fields.map((f) => ({ node: f.handle, raw: f.raw, selector: f.selector, scope: f.scope || null, hidden: !!f.hidden })), SELECTORS.reviewItemCode, run.lines.length, run.card ? [SELECTORS.cardPrompts] : []]);
   } catch (err) {
     // The task may have run the click before it failed: the order may exist.
     run.submitted = true;
@@ -1066,7 +1132,7 @@ async function walkToReview(run) {
   for (const line of run.lines) await addLine(run, line);
   await verifyCartAndGate(run);
   await fillOrderType(run);
-  await choosePayAtBranch(run);
+  await (run.card ? chooseSavedCard : choosePayAtBranch)(run);
   const first = await readReview(run);
   await run.gate(first.totalCents, 'order');
   return first;
@@ -1082,7 +1148,7 @@ async function walk(run) {
 async function walkForQuote(run) {
   const { totalCents } = await walkToReview(run);
   const short = run.lines.filter((line) => !(line.stock >= line.qty)).map((line) => line.sku);
-  return { totalCents, inStock: run.lines.length - short.length, short, evidence: run.evidence };
+  return { totalCents, inStock: run.lines.length - short.length, short, payCard: run.card, evidence: run.evidence };
 }
 
 // ---- place() ----------------------------------------------------------------
@@ -1121,13 +1187,14 @@ async function drive(args, opts, steps, { dryRun }) {
   const env = opts.env || process.env;
   const connect = opts.connect || defaultConnect;
   const { lines, po } = validateArgs(args);
-  if (!configured(env)) throw runLevel('siteone cdp: SITEONE_CDP_URL, SITEONE_APPROVED_STORE_ID, SITEONE_APPROVED_PICKUP and SITEONE_APPROVED_ACCOUNT must all be set');
+  if (!configured(env)) throw runLevel('siteone cdp: SITEONE_CDP_URL, SITEONE_APPROVED_STORE_ID, SITEONE_APPROVED_PICKUP and SITEONE_APPROVED_ACCOUNT must all be set, and SITEONE_SAVED_CARD, when set, must be the card\'s name as SiteOne lists it, ending in its last four digits and no longer number');
   if (typeof args.beforeSubmit !== 'function') throw new RefusedError('no_cap_check', 'no cap check was supplied — the bot never orders without one');
   // SiteOne submits (and removes from) its server-side cart, and a cart shared with the owner's phone
   // app can change where this page cannot see it. Every run — a dry run adds and removes a line too —
   // needs the robot's OWN SiteOne login (a separate web user on the account, signed in only in the
   // robot's Chrome), which the owner confirms with SITEONE_CART_ISOLATED=true.
   if (env.SITEONE_CART_ISOLATED !== 'true') throw runLevel('siteone cdp: SITEONE_CART_ISOLATED=true is required (the robot\'s own SiteOne login, not a cart shared with the phone app) — nothing was added or clicked');
+  const card = savedCard(env);
   const evidence = { adapter: 'siteone-cdp', dryRun };
   // A { ok: false } verdict is an ordinary refusal. The cap check THROWING is
   // the environment's problem (run-level), never a parked order.
@@ -1140,7 +1207,7 @@ async function drive(args, opts, steps, { dryRun }) {
   };
   const { browser, page } = await openPageInOwnerChrome(env, connect);
   const run = {
-    page, lines, poNumber: po, dryRun, buy: !dryRun, evidence, gate, account: String(env.SITEONE_APPROVED_ACCOUNT).trim(), accountMismatch: false, poFilled: false, submitted: false,
+    page, lines, card, poNumber: po, dryRun, buy: !dryRun, evidence, gate, account: String(env.SITEONE_APPROVED_ACCOUNT).trim(), accountMismatch: false, poFilled: false, submitted: false,
     storeId: String(env.SITEONE_APPROVED_STORE_ID).trim(), pickupTokens: csv(env.SITEONE_APPROVED_PICKUP),
     opts: { settleMs: opts.settleMs ?? SETTLE_MS, confirmStep: opts.confirmStep ?? 1000 },
   };

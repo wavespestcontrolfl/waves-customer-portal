@@ -90,7 +90,7 @@ describe("estimate property lookup accuracy", () => {
     expect(home()).toHaveValue(2600);
     expect(lot()).toHaveValue(null);
     const calls = fetchMock.mock.calls.filter(([url]) => url === "/api/admin/estimator/property-lookup");
-    expect(JSON.parse(calls.at(-1)[1].body)).toEqual({ address: ADDRESS, refresh: true });
+    expect(JSON.parse(calls.at(-1)[1].body)).toEqual({ address: ADDRESS, refresh: true, savedSizes: true, customerId: "" });
     fireEvent.click(screen.getByRole("button", { name: /^Verify home living area: 2,600/ }));
     await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url.endsWith("/property-lookup/verify"))).toBe(true));
     const verify = fetchMock.mock.calls.find(([url]) => url.endsWith("/property-lookup/verify"));

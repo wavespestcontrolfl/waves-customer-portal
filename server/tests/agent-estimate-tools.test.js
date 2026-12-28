@@ -835,6 +835,45 @@ describe('Agent Estimate draft tool', () => {
     expect(await terms({ pricing_authority: 'CLIENT_FALLBACK' })).toBeUndefined();
   });
 
+  // The old and new names of the roach treatment, asked for on a revision of what each draft was quoted.
+  const ROACH_ASKS = [{ germanRoach: {} }, { pestInitialRoach: { roachType: 'german' } }, { pestInitialRoach: { roachType: 'regular' } }];
+  const ONE_TREATMENT = [{ germanRoach: {} }, { pestInitialRoach: { roachType: 'regular' } }, { pestInitialRoach: { roachType: 'regular' } }];
+  test.each([
+    ['the old four-visit cleanout', { germanRoach: {} }, { service: 'german_roach', price: 550, total: 550, visits: 4, severity: 'heavy' },
+      Array(3).fill({ germanRoach: {} }), { price: 550, visits: 4, severity: 'heavy' }],
+    ['the stand-alone German fee', { pestInitialRoach: { roachType: 'german' } }, { service: 'pest_initial_roach', roachType: 'german', standalone: true, price: 199, total: 199 },
+      Array(3).fill({ pestInitialRoach: { roachType: 'german' } }), undefined],
+    ['the one treatment', { pestInitialRoach: { roachType: 'regular' } }, { service: 'pest_initial_roach', roachType: 'regular', standalone: true, price: 350, total: 350 },
+      ONE_TREATMENT, undefined],
+    ['nothing yet (a new draft)', null, null, ONE_TREATMENT, undefined],
+  ])('a draft quoted %s stays on it whichever name the request uses', async (_name, services, row, priced, terms) => {
+    const { database } = makeDatabase(services ? { estimate: {
+      id: 'estimate-r', status: 'draft', source: 'estimator_engine', pricing_authority: 'SERVER',
+      estimate_data: JSON.stringify({ lead_id: 'lead-1', estimatorEngine: { origin: 'manual_agent' }, engineInputs: { services }, engineResult: { lineItems: [row] } }),
+    } } : {});
+    mockDb.mockImplementation(database);
+    mockTransactionDb = database;
+    const sent = [];
+    for (const ask of ROACH_ASKS) {
+      await executeEstimateTool('create_agent_estimate_draft', { ...INPUT, ...(services && { estimateId: 'estimate-r' }), engineInputs: { homeSqFt: 2000, lotSqFt: 10000, services: ask } });
+      sent.push(mockGenerateEstimate.mock.calls.at(-1)[0]);
+    }
+    expect(sent.map((input) => input.services)).toEqual(priced);
+    expect(sent.map((input) => input.germanRoachReplay)).toEqual(Array(3).fill(terms));
+  });
+
+  test('a cleanout the engine still prices on its own row counts as the germanRoach that was asked for', async () => {
+    const { database } = makeDatabase();
+    mockDb.mockImplementation(database);
+    mockTransactionDb = database;
+    const preview = async (service) => {
+      mockGenerateEstimate.mockReturnValueOnce({ summary: { oneTimeTotal: 550 }, lineItems: [{ service, price: 550, total: 550, visits: 4 }] });
+      return (await _private.computeAgentDraftPreview({ ...INPUT, engineInputs: { homeSqFt: 2000, lotSqFt: 10000, services: { germanRoach: {} } } })).error;
+    };
+    expect(await preview('german_roach')).toBeUndefined();
+    expect(await preview('flea_package')).toMatch(/emitted no line for: germanRoach/);
+  });
+
   test('will not revise an Agent Estimate draft that belongs to another lead', async () => {
     const existing = {
       id: 'estimate-other',
@@ -1729,7 +1768,7 @@ describe('Agent Estimate compute input boundary', () => {
     const result = await executeEstimateTool('compute_estimate', {
       homeSqFt: 2000,
       services: {
-        trenching: { customPriceOverride: 1, measurements: { perimeterLF: 160 } },
+        boraCare: { customPriceOverride: 1, measurements: { perimeterLF: 160 } },
       },
     });
 
@@ -1878,6 +1917,22 @@ describe('Agent Estimate compute input boundary', () => {
     expect(result.error).toMatch(/priorQualifyingServices/);
     expect(mockGenerateEstimate).not.toHaveBeenCalled();
     expect(writes).toEqual([]);
+  });
+
+  test('prices a vehicle with no home size and invents no home or lot; anything else still needs the size', async () => {
+    const { database } = makeDatabase();
+    mockDb.mockImplementation(database);
+    mockTransactionDb = database;
+
+    await executeEstimateTool('compute_estimate', { services: { vehicleRoach: {} } });
+    expect(mockGenerateEstimate).toHaveBeenCalledTimes(1);
+    const [priced] = mockGenerateEstimate.mock.calls[0];
+    expect(priced).not.toHaveProperty('homeSqFt');
+    expect(priced).not.toHaveProperty('lotSqFt');
+
+    const refused = await executeEstimateTool('compute_estimate', { services: { vehicleRoach: {}, pest: {} } });
+    expect(refused.error).toMatch(/homeSqFt or buildingSqFt/);
+    expect(mockGenerateEstimate).toHaveBeenCalledTimes(1);
   });
 
   test('rejects implausible direct draft measurements before pricing', async () => {
@@ -2196,8 +2251,18 @@ describe('Agent Estimate recurring-customer flag control', () => {
     });
 
     expect(result.error).toMatch(/germanRoachInitial is retired/);
-    expect(result.error).toMatch(/Quote germanRoach/);
+    expect(result.error).toMatch(/Quote pestInitialRoach \(Cockroach Treatment/);
     expect(mockGenerateEstimate).not.toHaveBeenCalled();
+  });
+
+  // By German type the engine prices the stand-alone line as a pest plan's one-visit fee, not the $350 treatment.
+  test.each([['german', 'regular'], ['kitchen', 'regular'], ['regular', 'regular']])('a cockroach treatment asked for as %s is priced as the one treatment', async (roachType, priced) => {
+    await executeEstimateTool('compute_estimate', { homeSqFt: 2000, services: { pestInitialRoach: { roachType } } });
+    expect(mockGenerateEstimate.mock.calls.at(-1)[0].services.pestInitialRoach).toEqual({ roachType: priced });
+  });
+  test("a pest plan's German first-visit fee stays German", async () => {
+    await executeEstimateTool('compute_estimate', { homeSqFt: 2000, services: { pest: { frequency: 'quarterly', roachType: 'german' } } });
+    expect(mockGenerateEstimate.mock.calls.at(-1)[0].services.pest.roachType).toBe('german');
   });
 });
 

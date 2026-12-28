@@ -34,7 +34,7 @@ export function stripCoversRouteWarning(availability) {
 }
 
 export const noticeCardStyle = {
-  borderRadius: 6, padding: 12, lineHeight: 1.5, background: '#FAFAFA', border: '0.5px solid #D4D4D8',
+  borderRadius: 14, padding: 12, lineHeight: 1.5, background: 'var(--waves-tint-warn-bg)', border: '1px solid var(--waves-tint-warn-border)',
 };
 export const noticeDotStyle = { flex: '0 0 auto', width: 6, height: 6, marginTop: 8, borderRadius: '50%' };
 

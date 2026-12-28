@@ -10,6 +10,7 @@
 //   - No score, rating or grade of any kind (owner 2026-12-22).
 //   - Charts hide themselves when their inputs are missing, rather than drawing empty.
 
+import { mowingHeadline, mowingTrendHeadline, rainHeadline, waterGapHeadline, waterWeekHeadline } from '../chartHeadlines';
 import { useRef, useState, useEffect, useContext } from 'react';
 import { outsideSlider } from '../../../lib/lawn-slider';
 import { COLORS, FONTS } from '../../../theme-brand';
@@ -169,6 +170,12 @@ export function CardTitle({ children, sub }) {
       {sub ? <div style={{ fontSize: 14, color: MUTED, marginTop: 3 }}>{sub}</div> : null}
     </div>
   );
+}
+
+// A chart opens with its point; its name moves to the gray line (customer-doc-style-guide.md, "Charts").
+function ChartTitle({ name, say, sub }) {
+  if (!say) return <CardTitle sub={sub}>{name}</CardTitle>;
+  return <CardTitle sub={sub ? `${name} ${sub}` : name}>{say}</CardTitle>;
 }
 
 function inchLabel(v) {
@@ -1131,7 +1138,7 @@ export function WaterIntakeBar({ water = {}, irrigationHref = IRRIGATION_SETUP_H
     ? Number(water.totalInches)
     : (hasRain ? rain : 0) + (hasIrr ? irrigation : 0);
   const hasTarget = known(water.targetInches);
-  const status = water.status || 'unknown';
+  const headline = waterWeekHeadline(water);
   // The bar scales to what it DRAWS: the stacked visible segments count even
   // when the Total row is suppressed, or a lone rain segment clamps to a full
   // bar and misplaces the target marker (codex P2 r10).
@@ -1143,7 +1150,7 @@ export function WaterIntakeBar({ water = {}, irrigationHref = IRRIGATION_SETUP_H
 
   return (
     <Card>
-      <CardTitle>Water This Week</CardTitle>
+      <ChartTitle name="Water This Week" say={headline} />
       <WaterFacts water={water} note={water.targetNote} />
       {/* Stacked bar with a target marker — segments grow on mount. Skipped
           entirely when nothing is measurable (all-missing payload kept alive
@@ -1165,7 +1172,7 @@ export function WaterIntakeBar({ water = {}, irrigationHref = IRRIGATION_SETUP_H
         </div>
       ) : null}
       <div style={{ marginTop: 14, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-        <StatusPill status={status === 'unknown' ? 'tracking' : status} small />
+        {headline ? null : <StatusPill status={water.status} small />}
         {/* When the rain reading is solid and only the schedule is missing,
             "Limited data this week" blamed the rain — name the actual gap.
             hasRain is a strict known() check, so a rain-unknown report keeps
@@ -1275,7 +1282,7 @@ export function RainLast7DaysChart({ days = [], confidence = null, source = null
   const max = Math.max(0.25, ...data.map((d) => Number(d.in)));
   return (
     <CareContainer embedded={embedded}>
-      <CardTitle sub="Why we’re talking about watering. Tap a bar for the day’s total.">Rain in Your Area — Last 7 Days</CardTitle>
+      <ChartTitle name="Rain in Your Area, Last 7 Days" say={rainHeadline(data.map((d) => Number(d.in)))} />
       <div ref={chartRef} style={{ display: 'flex', alignItems: 'flex-end', gap: 8, height: 116, marginTop: 4 }}>
         {data.map((d, i) => {
           const v = Number(d.in);
@@ -1329,6 +1336,9 @@ export function hasMowingContent(mowing) {
   return hasGauge || Boolean(mowing.photoUrl);
 }
 
+// "Ideal" sits under the ideal range, held off the two end labels on a narrow phone.
+const idealLabelLeft = (lo, hi, axisMax) => `${clamp(((lo + hi) / 2 / axisMax) * 100, 32, 68)}%`;
+
 // ── 5. Mowing height gauge ───────────────────────────────────────────────────────
 export function MowingHeightGauge({ mowing = {}, embedded }) {
   if (!mowing) return null; // explicit null bypasses the default — e.g. no turf reading this visit
@@ -1342,12 +1352,12 @@ export function MowingHeightGauge({ mowing = {}, embedded }) {
   // Nothing to show this visit — no numeric reading and no on-site lawn-length photo.
   if (!hasGauge && !photoUrl) return null;
   const axisMin = 0;
-  const axisMax = hasGauge ? Math.max(hi + 1, measured + 0.5) : 0;
+  const axisMax = hasGauge ? Math.max(hi * 1.5, measured + 0.5) : 0;
   const pct = (v) => `${clamp(((v - axisMin) / (axisMax - axisMin)) * 100)}%`;
   const status = hasGauge ? (mowing.status || (measured < lo ? 'too_short' : measured > hi ? 'too_tall' : 'ideal')) : null;
   return (
     <CareContainer embedded={embedded}>
-      <CardTitle>Mowing Height</CardTitle>
+      <ChartTitle name="Mowing Height" say={mowingHeadline(status)} />
       {hasGauge ? (
         <>
           <div className="lawn-fact-list lawn-mowing-facts" role="group" aria-label="Mowing height readings" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 16, fontSize: 14, color: BODY, marginBottom: 16 }}>
@@ -1363,10 +1373,11 @@ export function MowingHeightGauge({ mowing = {}, embedded }) {
               <div style={{ width: 3, height: 26, background: statusMeta(status).color, borderRadius: 2 }} />
             </div>
           </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 14, color: MUTED, marginTop: 4 }}>
-            <span>Too short</span><span>Ideal</span><span>Too tall</span>
+          <div style={{ position: 'relative', display: 'flex', justifyContent: 'space-between', fontSize: 14, color: MUTED, marginTop: 4 }}>
+            <span>Too short</span>
+            <span style={{ position: 'absolute', left: idealLabelLeft(lo, hi, axisMax), transform: 'translateX(-50%)' }}>Ideal</span>
+            <span>Too tall</span>
           </div>
-          <div style={{ marginTop: 12 }}><StatusPill status={status} small /></div>
         </>
       ) : null}
       {photoUrl ? (
@@ -1503,10 +1514,24 @@ export function LawnVisitTimeline({ timeline = {} }) {
   );
 }
 
+// Which visits get a date under them: the last, then as many earlier ones as fit without touching. A tapped visit always gets its own.
+export function trendDateIndices(count, width, active = null) {
+  const room = 68;
+  const at = (i) => (i * width) / (count - 1);
+  const shown = active == null ? [] : [active];
+  for (const i of [count - 1, 0, ...Array.from({ length: count }, (_, n) => count - 1 - n)]) {
+    if (shown.every((s) => Math.abs(at(s) - at(i)) >= room)) shown.push(i);
+  }
+  return shown.sort((a, b) => a - b);
+}
+// The latest figure goes under its point when the line comes down to it, so the line never crosses the figure.
+const latestFigureY = (prevY, y) => (prevY < y - 4 ? y + 17 : y - 9);
+const FIGURE_HALO = { paintOrder: 'stroke', stroke: CARD, strokeWidth: 4, strokeLinejoin: 'round' };
+
 // ── 6. Trends across visits ──────────────────────────────────────────────────────
 // Reusable line chart. points = [{ label, value }]. Needs 2+ readings to draw
 // (a single visit has no trend — matches V1, which hides the trend until 2+ visits).
-export function LawnTrendChart({ title, sub, points = [], domain, unit = '', accent = COLORS.glassNavy, zeroLine = false, band = null, compact = false, footnote = null, explanation = null }) {
+export function LawnTrendChart({ title, sub, points = [], domain, unit = '', accent = COLORS.glassNavy, zeroLine = false, band = null, headline = null, footnote = null, explanation = null }) {
   const { print, instant } = useChartPrintState();
   const [chartRef, mounted] = useInViewOnce(0.25);
   const [active, setActive] = useState(null);
@@ -1516,10 +1541,10 @@ export function LawnTrendChart({ title, sub, points = [], domain, unit = '', acc
   if (pts.length < 2) return null;
 
   const W = 300;
-  const H = compact ? 96 : 132;
+  const H = 144;
   const padX = 12;
   const padTop = 16;
-  const padBottom = 22;
+  const padBottom = 34; // the dates, with room above them for a low latest figure
   const vals = pts.map((p) => p.value);
   let lo = domain ? domain[0] : Math.min(...vals);
   let hi = domain ? domain[1] : Math.max(...vals);
@@ -1539,9 +1564,8 @@ export function LawnTrendChart({ title, sub, points = [], domain, unit = '', acc
   const labelX = (i) => Math.max(padX + 14, Math.min(W - padX - 14, x(i)));
 
   return (
-    <Card style={compact ? { marginBottom: 0, padding: 16 } : undefined}>
-      <CardTitle sub={compact ? undefined : sub}>{title}</CardTitle>
-      {compact ? <div style={{ fontSize: 14, color: MUTED, marginTop: -8, marginBottom: 8 }}>{sub}</div> : null}
+    <Card>
+      <ChartTitle name={title} say={headline} sub={sub} />
       {/* role="group", NOT "img": an img role makes every descendant
           presentational, which would strip the keyboard-focusable point
           buttons back out of the accessibility tree (codex P2 #2824 r2). */}
@@ -1586,12 +1610,12 @@ export function LawnTrendChart({ title, sub, points = [], domain, unit = '', acc
           </g>
         ))}
         {activePt ? (
-          <text x={labelX(active)} y={y(activePt.value) - 11} textAnchor="middle" style={{ fontFamily: FONTS.heading, fontWeight: 700, fill: accent }} fontSize="14">{fmt(activePt.value)}</text>
+          <text x={labelX(active)} y={y(activePt.value) - 11} textAnchor="middle" style={{ ...FIGURE_HALO, fontFamily: FONTS.heading, fontWeight: 700, fill: accent }} fontSize="14">{fmt(activePt.value)}</text>
         ) : (
-          <text x={x(pts.length - 1)} y={y(last.value) - 9} textAnchor="end" style={{ fontFamily: FONTS.heading, fontWeight: 700, fill: accent }} fontSize="14">{fmt(last.value)}</text>
+          <text x={x(pts.length - 1)} y={latestFigureY(y(pts[pts.length - 2].value), y(last.value))} textAnchor="end" style={{ ...FIGURE_HALO, fontFamily: FONTS.heading, fontWeight: 700, fill: accent }} fontSize="14">{fmt(last.value)}</text>
         )}
-        {pts.map((p, i) => (
-          <text key={i} x={x(i)} y={H - 6} textAnchor={i === 0 ? 'start' : i === pts.length - 1 ? 'end' : 'middle'} style={{ fontFamily: FONTS.body, fill: active === i ? TEXT : MUTED, fontWeight: active === i ? 700 : 400 }} fontSize="14">{p.label}</text>
+        {trendDateIndices(pts.length, W - 2 * padX, active).map((i) => (
+          <text key={i} x={x(i)} y={H - 6} textAnchor={i === 0 ? 'start' : i === pts.length - 1 ? 'end' : 'middle'} style={{ fontFamily: FONTS.body, fill: active === i ? TEXT : MUTED, fontWeight: active === i ? 700 : 400 }} fontSize="14">{pts[i].label}</text>
         ))}
       </svg>
       {explanation && <details open={print || undefined} style={{ marginTop: 12, fontSize: 16, color: BODY, lineHeight: 1.5 }}>
@@ -1625,10 +1649,11 @@ export function LawnTrends({ trends = {} }) {
   const mowingBand = (rawBand[0] != null && rawBand[1] != null
     && Number.isFinite(Number(rawBand[0])) && Number.isFinite(Number(rawBand[1]))) ? rawBand : null;
   const minis = [
-    waterGap && { key: 'water', title: 'Water Gap', explanation: 'This compares recorded water with the weekly target. Zero is on target; negative values indicate a shortfall and positive values indicate a surplus.', sub: 'vs. weekly target', points: waterGap, unit: '"', zeroLine: true, accent: gapAccent(lastVal(waterGap)) },
+    waterGap && { key: 'water', title: 'Water Gap', headline: waterGapHeadline(lastVal(waterGap)), explanation: 'This compares recorded water with the weekly target. Zero is on target; negative values indicate a shortfall and positive values indicate a surplus.', sub: 'vs. weekly target', points: waterGap, unit: '"', zeroLine: true, accent: gapAccent(lastVal(waterGap)) },
     mowing && {
       key: 'mow',
       title: 'Mowing Height',
+      headline: mowingTrendHeadline(lastVal(mowing), mowingBand),
       explanation: 'These are the lawn-length readings recorded during service. Compare them with the ideal band for your grass variety.',
       sub: mowingBand ? 'vs. ideal band' : 'recent readings',
       points: mowing,
@@ -1645,7 +1670,7 @@ export function LawnTrends({ trends = {} }) {
   return (
     <div className="lawn-trend-grid" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 16, marginBottom: 16 }}>
       {minis.map((m) => (
-        <LawnTrendChart key={m.key} title={m.title} sub={m.sub} explanation={m.explanation} points={m.points}
+        <LawnTrendChart key={m.key} title={m.title} headline={m.headline} sub={m.sub} explanation={m.explanation} points={m.points}
           unit={m.unit} zeroLine={m.zeroLine} band={m.band} accent={m.accent} />
       ))}
     </div>

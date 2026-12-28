@@ -308,7 +308,7 @@ function MultiSelectInput({ id, name, value, onChange, options = [] }) {
                 onClick={() => toggleOption(option)}
                 className={cn(MENU_ROW, 'flex items-center gap-3', checked && 'font-medium')}
               >
-                <span aria-hidden="true" className={cn('flex h-5 w-5 shrink-0 items-center justify-center rounded-xs border border-solid', checked ? CHIP_ON : CHIP_OFF)}>
+                <span aria-hidden="true" className={cn('flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border border-solid', checked ? CHIP_ON : CHIP_OFF)}>
                   {checked && '✓'}
                 </span>
                 <span>{option}</span>

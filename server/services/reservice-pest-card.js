@@ -18,9 +18,9 @@ const CARD_KEYS = Object.freeze({
   ants: 'pest_re_service_ants',
 });
 
-// Fire ants are yard work and Pharaoh ants must not be sprayed with the ant card's products: neither is the ant card, and
-// naming one beats a plain "ants" pick, so both are OTHER_PESTS too.
-const EXCLUDED_ANT = 'fire|phar[aoh]+(?:\\ss)?';
+// Pharaoh ants must not be sprayed with the ant card's products: they are not the ant card, and naming them beats a plain
+// "ants" pick, so they are in OTHER_PESTS too. Fire ants are the ant card's own (owner 2026-12-26): it has their mound drench.
+const EXCLUDED_ANT = 'phar[aoh]+(?:\\ss)?';
 const PESTS = [
   ['german_roach', /\bgerman\s+(?:cock)?roach(?:es)?\b/g],
   ['spiders', /\bspiders?\b/g],
@@ -73,7 +73,7 @@ function cardKeyFor(visit, serviceKey) {
   return CARD_KEYS[named[0][0]];
 }
 
-/** The columns cardKeyFor reads, beside service_type. */
-const CARD_COLUMNS = ['customer_request', 'customer_request_pests', 'notes', 'is_callback'];
+/** The columns cardKeyFor reads, beside service_type, and the picked roach (roach-kind.js). */
+const CARD_COLUMNS = ['customer_request', 'customer_request_pests', 'notes', 'is_callback', 'roach_kind'];
 
 module.exports = { CARD_KEYS, CARD_COLUMNS, cardKeyFor };

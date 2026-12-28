@@ -48,6 +48,16 @@ function phoneFingerprint(phone) {
   if (digits.length !== 10 || !secret) return null;
   return require('crypto').createHmac('sha256', secret).update(`service-contact-phone:${digits}`).digest('hex');
 }
+// Who wrote in the portal when it was an added contact, not the account holder: stored as metadata.contactSender on
+// what they sent. The number is kept only as its fingerprint. Undefined for the holder's own session.
+function contactSenderOf(session) {
+  if (!session) return undefined;
+  return {
+    slot: session.slot || null,
+    firstName: String(session.name || '').trim().split(/\s+/)[0] || 'Added contact',
+    phoneFingerprint: session.phoneKey ? phoneFingerprint(session.phoneKey) : null,
+  };
+}
 const maskPhone = (v) => {
   const key = phoneKey(v);
   return key ? `…${key.slice(-4)}` : '';
@@ -288,4 +298,5 @@ module.exports = {
   recordServiceContactChanges,
   diffServiceContacts,
   phoneFingerprint,
+  contactSenderOf,
 };

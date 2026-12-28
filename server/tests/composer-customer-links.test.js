@@ -430,13 +430,6 @@ describe('buildReviewRequestLink', () => {
     } finally { guard.touchSuppressedByClick.mockReset().mockResolvedValue(false); }
   });
 
-  test('already-reviewed customers short-circuit before any mint', async () => {
-    mockBuilders = { customers: chainBuilder({ firstRow: { id: 'c1', has_left_google_review: true } }) };
-    const r = await buildReviewRequestLink('c1');
-    expect(r.url).toBeNull();
-    expect(ReviewService.createInline).not.toHaveBeenCalled();
-  });
-
   test('a successful inline mint returns the url, clause, and requestId', async () => {
     mockBuilders = { customers: chainBuilder({ firstRow: { id: 'c1', has_left_google_review: false } }) };
     ReviewService.createInline.mockResolvedValue({
@@ -445,7 +438,7 @@ describe('buildReviewRequestLink', () => {
       token: 'tok',
     });
     const r = await buildReviewRequestLink('c1');
-    // The staff composer skips the cadence block and 30-day cooldown only.
+    // The staff composer skips the cadence block only.
     expect(ReviewService.checkUnscheduledAskGates).toHaveBeenCalledWith('c1', { staffComposer: true });
     expect(r.url).toContain('/l/rv123');
     expect(r.requestId).toBe('rr-1');
@@ -454,10 +447,10 @@ describe('buildReviewRequestLink', () => {
 
   test('a gate-blocked customer gets the reason, not a mint', async () => {
     mockBuilders = { customers: chainBuilder({ firstRow: { id: 'c1', has_left_google_review: false } }) };
-    ReviewService.checkUnscheduledAskGates.mockResolvedValueOnce({ allowed: false, outcome: 'at_cap' });
+    ReviewService.checkUnscheduledAskGates.mockResolvedValueOnce({ allowed: false, outcome: 'in_flight' });
     const r = await buildReviewRequestLink('c1');
     expect(r.url).toBeNull();
-    expect(r.reason).toMatch(/3 review requests/);
+    expect(r.reason).toMatch(/being sent/);
     expect(ReviewService.createInline).not.toHaveBeenCalled();
   });
 
@@ -472,12 +465,12 @@ describe('buildReviewRequestLink', () => {
   });
 
   test('mints WITHOUT arming the safety net — the composer send is the only delivery', async () => {
-    mockBuilders = { customers: chainBuilder({ firstRow: { id: 'c1', has_left_google_review: false } }) };
+    mockBuilders = { customers: chainBuilder({ firstRow: { id: 'c1', has_left_google_review: true } }) };
     ReviewService.createInline.mockResolvedValue({ url: 'https://x/l/rv1', requestId: 'rr-1', token: 't' });
 
     const r = await buildReviewRequestLink('c1');
     expect(r.requestId).toBe('rr-1');
-    expect(ReviewService.createInline).toHaveBeenCalledWith({ customerId: 'c1', armSafetyNet: false });
+    expect(ReviewService.createInline).toHaveBeenCalledWith({ customerId: 'c1', armSafetyNet: false, allowReviewed: true });
   });
 });
 

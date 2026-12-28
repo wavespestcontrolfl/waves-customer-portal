@@ -1334,13 +1334,11 @@ describe('POST /api/tech/estimates/:id/send', () => {
       expect(senderSpy).not.toHaveBeenCalled();
     });
 
-    test('outside 8 AM to 8 PM ET: 409 outside_hours, nothing claimed, nothing sent, the office not bothered', async () => {
+    test('the text goes at any hour: a technician sends it by hand (owner 2026-12-26)', async () => {
       sendTool._private.clock.now = () => OUTSIDE;
-      const calls = script(sendRow());
-      expect(await send()).toEqual({ status: 409, body: { error: 'Texts go out between 8 AM and 8 PM. Send it then, or ask the office.', code: 'outside_hours' } });
-      expect(senderSpy).not.toHaveBeenCalled();
-      expect(claimWrites(calls)).toEqual([]);
-      expect(bellSpy).not.toHaveBeenCalled();
+      script(sendRow());
+      expect((await send()).status).toBe(200);
+      expect(senderSpy).toHaveBeenCalledTimes(1);
     });
 
     test('a second tap that loses the claim to the first answers already_sent and never reaches the sender', async () => {
@@ -1425,17 +1423,6 @@ describe('POST /api/tech/estimates/:id/send', () => {
       expect(JSON.stringify(fields)).not.toMatch(/9415550142|\(941\)|\$|secret-token/);
       expect(bellSpy).not.toHaveBeenCalled();
       expect(mockState.updates).toEqual([]);
-    });
-
-    test('held by the window at its edge: 409 outside_hours, the draft goes back, the office is not told', async () => {
-      script(sendRow());
-      senderSpy.mockResolvedValue({ sent: false, channels: { sms: { ok: false, code: 'QUIET_HOURS_HOLD', error: 'x' } }, sentChannels: [], failedChannels: ['sms'] });
-      const res = await send();
-      expect(res).toEqual({ status: 409, body: { error: 'Texts go out between 8 AM and 8 PM. Send it then, or ask the office.', code: 'outside_hours' } });
-      expect(mockState.updates).toEqual([{ table: 'estimates', where: { id: ESTIMATE_ID, status: 'sending' }, patch: expect.objectContaining({ status: 'draft', send_method: null }) }]);
-      expect(bellSpy).not.toHaveBeenCalled();
-      expect(auditSpy).not.toHaveBeenCalled();
-      expect(ownerSpy).not.toHaveBeenCalled();
     });
 
     test.each([

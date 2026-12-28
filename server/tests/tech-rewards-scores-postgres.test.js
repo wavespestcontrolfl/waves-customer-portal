@@ -108,6 +108,25 @@ describe('tech rewards scores input checks', () => {
       t.uuid('service_id');
       t.text('service_type');
       t.timestamp('completed_at', { useTz: true });
+      t.text('status').defaultTo('completed');
+      t.boolean('is_callback').defaultTo(false);
+      t.uuid('property_id');
+      t.text('service_address_line1');
+      t.text('service_address_line2');
+      t.text('service_address_zip');
+      t.text('service_address_city');
+      t.uuid('corrects_visit_id');
+      t.text('corrects_visit_set_by');
+    });
+    await db.schema.withSchema(mockSchema).createTable('customer_properties', (t) => {
+      t.uuid('id').primary().defaultTo(db.raw('gen_random_uuid()'));
+      t.uuid('customer_id');
+      t.text('address_line1');
+      t.text('address_line2');
+      t.text('zip');
+      t.text('city');
+      t.boolean('is_primary');
+      t.boolean('active');
     });
     await db.schema.withSchema(mockSchema).createTable('customers', (t) => {
       t.uuid('id').primary();

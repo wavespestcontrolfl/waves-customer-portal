@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useState } from 'react';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
@@ -6,11 +7,9 @@ import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '../
 import { Field } from '../ui/Field';
 import { Input } from '../ui/Input';
 import { adminFetch } from '../../lib/adminFetch';
-import { dayLabel } from '../payroll/payrollFormat';
-import './scoreboard-game.css';
 
-// The game half of the scoreboard (owner 2026-12-22): level, weekly challenge and perks. The cards are the owner's preview;
-// the technician's own are pages/admin/scoreboard. Points are for levels only, never pay, so no dollar figure appears here.
+// The game half of the scoreboard (owner 2026-12-22): the next win and perks. The level and the weekly challenge are
+// in pages/admin/scoreboard. Points are for levels only, never pay, so no dollar figure appears here.
 
 async function post(path, body) {
   const response = await adminFetch(path, { method: 'POST', body });
@@ -23,7 +22,7 @@ const target = (challenge, value) => (challenge.unit === 'percent' ? `${value}%`
 // For the technician's own board, pages/admin/scoreboard. `postScoreboard` throws in words that can be shown.
 export { post as postScoreboard, target as challengeTarget };
 
-const plural = (n, word) => `${n} ${n === 1 ? word : `${word}s`}`;
+const plural = (n, word) => `${n.toLocaleString()} ${n === 1 ? word : `${word}s`}`;
 
 // The closest prize, by how much of the way there is done. Percent challenges are held, not reached, so they never lead.
 export function nextWin(game, ladder) {
@@ -36,63 +35,6 @@ export function nextWin(game, ladder) {
   const step = challenge?.unit === 'count' && [challenge.goal, challenge.stretch].find((mark) => challenge.progress < mark);
   if (step) wins.push({ share: challenge.progress / step, text: `${plural(step - challenge.progress, 'review')} to ${step === challenge.goal ? 'your weekly goal' : 'your stretch goal'}` });
   return wins.reduce((best, win) => (win.share > best.share ? win : best)).text;
-}
-
-function LevelCard({ game, ladder }) {
-  const { pointValues: values } = game;
-  return <Card className="grid gap-3 p-4" aria-label="Level">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <h3 className="m-0 text-ui-title font-semibold waves-heading">Level {game.level}</h3>
-      <span className="text-ink-secondary">{game.intoLevel.toLocaleString()} of {game.levelPoints.toLocaleString()} points</span>
-    </div>
-    <div className="h-2.5 w-full overflow-hidden waves-progress-track" role="progressbar" aria-label="Progress to the next level"
-      aria-valuenow={game.intoLevel} aria-valuemin={0} aria-valuemax={game.levelPoints}>
-      <div className="h-full waves-progress-fill" style={{ width: `${(game.intoLevel / game.levelPoints) * 100}%` }} />
-    </div>
-    <strong className="game-next">Next win: {nextWin(game, ladder)}</strong>
-    <span className="text-ink-secondary">Review {values.review} · Recurring plan {values.plan}. Points are for levels, not pay.</span>
-  </Card>;
-}
-
-// A percent can still slip before the week ends, so it reads "On track" rather than "Hit".
-function Step({ label, points, challenge, mark }) {
-  const hit = challenge.progress != null && challenge.progress >= mark;
-  const hitWord = challenge.unit === 'percent' ? 'On track' : 'Hit';
-  return <div className="game-step" data-hit={hit}>
-    <span>{label} · {target(challenge, mark)}</span><strong>{hit && `${hitWord} · `}+{points}</strong>
-  </div>;
-}
-
-function progressWords({ challenge, minMeasured }) {
-  if (challenge.progress == null) return `Starts counting after ${minMeasured} stops.`;
-  return `${target(challenge, challenge.progress)} so far`;
-}
-
-function PickedChallenge({ game }) {
-  const { challenge, pointValues: values } = game;
-  return <>
-    <strong className="text-ui-title">{challenge.label}</strong>
-    <span>{progressWords(game)}</span>
-    <Step label="Goal" challenge={challenge} mark={challenge.goal} points={values.goal} />
-    <Step label="Stretch" challenge={challenge} mark={challenge.stretch} points={values.stretch} />
-    <span className="text-ink-secondary">Points land after {dayLabel(game.weekEnd)}.</span>
-  </>;
-}
-
-function ChallengeCard({ game }) {
-  return <Card className="grid gap-3 p-4" aria-label="Weekly challenge">
-    <h3 className="m-0 text-ui-title font-semibold waves-heading">Weekly challenge</h3>
-    {game.challenge ? <PickedChallenge game={game} /> : <span>Not picked yet.</span>}
-    {game.lastWeek && <span className="game-last">Last week · {game.lastWeek.label} · {game.lastWeek.points > 0 ? `+${game.lastWeek.points}` : 'Missed'}</span>}
-  </Card>;
-}
-
-export function GameCards({ game, ladder }) {
-  if (!game) return null;
-  return <div className="game-cards grid items-start gap-3 lg:grid-cols-2">
-    <LevelCard game={game} ladder={ladder} />
-    <ChallengeCard game={game} />
-  </div>;
 }
 
 export function PerkPopup({ perk, onClosed }) {
@@ -131,7 +73,7 @@ export function SendPerk({ technician, perks, onSent }) {
   return <Card className="grid gap-3 p-4" aria-label="Perks">
     <h3 className="m-0 text-ui-title font-semibold waves-heading">Perks</h3>
     <form className="grid gap-3" onSubmit={send}>
-      <Field label="Perk" error={error} help="Pops up on their scoreboard. Cash and gift cards count as pay, so send those through payroll.">
+      <Field label="Perk" error={error} help="Cash and gift cards count as pay. Send those through payroll.">
         <Input value={title} maxLength={80} placeholder="Lunch is on Waves" onChange={(event) => setTitle(event.target.value)} />
       </Field>
       <Button type="submit" variant="primary" className="w-full" disabled={busy || !title.trim()}>Send</Button>

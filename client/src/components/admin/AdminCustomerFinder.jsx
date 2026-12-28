@@ -59,7 +59,7 @@ const records = {
   customers: { title: 'Customers', icon: User, result: (row) => ({
     title: customerTitle(row), details: customerDetails(row), to: `/admin/customers?customerId=${encodeURIComponent(row.id)}`,
   }) },
-  services: { title: 'Visits', icon: Calendar, result: visitResult },
+  services: { title: 'Upcoming visits', icon: Calendar, result: visitResult },
   estimates: { title: 'Quotes', icon: FileText, result: quoteResult },
 };
 
@@ -111,8 +111,7 @@ export default function AdminCustomerFinder({ query, onSelect, recent, scope = '
   const { status, items, total } = useCustomerSearch(trimmed, retryNonce, scope, recent);
   const { title, icon: Icon } = records[scope];
   const noun = title.toLowerCase();
-  if (trimmed.length < 2) return scope === 'customers' ? null :
-    <p role="status" className="px-2 py-2 text-14 text-ink-secondary">Enter at least two characters to find {noun}.</p>;
+  if (trimmed.length < 2) return null;
 
   return <section aria-label={title} className="peer pt-2">
     <h2 className="admin-nav-section-label m-0 px-2 pb-1 text-14 font-medium">{title}</h2>
@@ -121,7 +120,7 @@ export default function AdminCustomerFinder({ query, onSelect, recent, scope = '
       <span>Couldn’t search {noun}.</span>
       <Button variant="primary" className="min-h-11 shrink-0 !px-3" onClick={() => setRetryNonce((n) => n + 1)}>Retry</Button>
     </div>}
-    {status === 'ready' && items.length === 0 && <p role="status" className="px-2 py-1 text-14 text-zinc-500">No matching {noun}.</p>}
+    {status === 'ready' && items.length === 0 && <p role="status" className="px-2 py-1 text-14 text-zinc-500">No matching {noun}.{scope === 'estimates' && ' Archived quotes are not searched.'}</p>}
     {status === 'ready' && items.length > 0 && <>
       <ul aria-label={title} className="m-0 list-none p-0">
         {items.map((item) => {

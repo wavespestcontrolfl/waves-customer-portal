@@ -83,7 +83,6 @@ const staticGets = (user) => ({
   '/api/tech/notifications': { notifications: [], cards: [], unread: 0 },
   '/api/tech/timetracking/status': { status: 'clocked_out', clockedIn: false, shift: null, entries: [], todayMinutes: 0 },
   '/api/tech/timetracking/pending-signoff': { pending: [], entries: [] },
-  '/api/admin/intelligence-bar/quick-actions': { actions: [] },
   '/api/tech/answers': { kinds: [] },
   '/api/tech/snap-id': { enabled: false, modes: [] },
   '/api/admin/leads/sources': { sources: [] },

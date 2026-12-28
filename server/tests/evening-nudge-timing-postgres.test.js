@@ -2,6 +2,9 @@
  * When the evening "visits still open" reminder may go out (owner 2026-12-23), on real PostgreSQL. DB-gated: skips
  * without DATABASE_URL, runs in CI. Every row is synthetic and removed afterwards; nothing is sent.
  */
+// These are the alerts as a technician gets them; tech-alerts-off*.test.js covers the switch off.
+process.env.GATE_TECH_ALERTS = 'true';
+
 const SKIP = !process.env.DATABASE_URL;
 const describeDb = SKIP ? describe.skip : describe;
 

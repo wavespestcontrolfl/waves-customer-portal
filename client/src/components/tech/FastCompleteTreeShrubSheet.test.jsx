@@ -6,11 +6,16 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { isOnVisit, openLine } from './productLinesTestKit';
+import { keepVisitPick, visitPicks } from '../../lib/visit-rates';
 import FastCompleteTreeShrubSheet from './FastCompleteTreeShrubSheet';
+import { ProductWarningsProvider } from '../ProductWarnings';
 import { prepareCompletionPhoto } from '../../lib/completion-photo';
 import { clearGuidedPhotoQueue, saveGuidedPhoto } from '../../lib/photo-local-queue';
 import { DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
 import serverSlots from '../../../../server/config/tree-shrub-photo-slots.js';
+
+const openCustomer = () => fireEvent.click(within(screen.getByRole('group', { name: 'Customer' })).getAllByRole('button')[0]);
+const pickCustomer = (name) => { openCustomer(); fireEvent.click(screen.getByRole('button', { name })); };
 
 // The canvas downscale needs a browser; the slot only needs what it returns.
 vi.mock('../../lib/completion-photo', () => ({
@@ -156,16 +161,37 @@ async function readyVisit(request) {
 }
 
 describe('products', () => {
-  test('this month\'s products are suggestions that start off, and nothing is assumed applied', async () => {
+  test('a month product picked with Use in Diagnose starts on; taken off, it is forgotten', async () => {
+    keepVisitPick('svc-ts', 'tree_shrub', 'merit');
+    await openSheet();
+    await waitFor(() => expect(isOnVisit('Merit 2F')).toBe(true));
+    expect(isOnVisit('Heritage G')).toBe(false);
+    fireEvent.click(within(editorFor('Merit 2F')).getByRole('button', { name: /Didn.t use/ }));
+    expect(isOnVisit('Merit 2F')).toBe(false);
+    expect(visitPicks('svc-ts', 'tree_shrub')).toEqual([]);
+  });
+
+  test('a month product with last time\'s amount starts on; one with a warning, a blackout or no amount starts off', async () => {
     const request = await openSheet();
-    for (const name of ['Merit 2F', 'Heritage G', 'Chelated Iron Plus']) {
-      expect(isOnVisit(name)).toBe(false);
-    }
+    expect(isOnVisit('Chelated Iron Plus')).toBe(true);
+    for (const name of ['Merit 2F', 'Heritage G', 'Palm Special 8-2-12']) expect(isOnVisit(name)).toBe(false);
     expect(screen.queryByLabelText('How much?')).toBeNull();
-    // Nothing on the sheet means an inspection-only visit: no products sent.
     await addBothPhotos();
-    const body = await completeBody(request);
-    expect(body.products).toEqual([]);
+    expect((await completeBody(request)).products).toMatchObject([{ productId: 'iron', totalAmount: 1, amountUnit: 'fl_oz' }]);
+  });
+
+  test('a product that starts on comes off with Didn\'t use, and nothing is sent for it', async () => {
+    const request = await openSheet();
+    fireEvent.click(tile('Chelated Iron Plus'));
+    fireEvent.click(within(editorFor('Chelated Iron Plus')).getByRole('button', { name: /Didn.t use/ }));
+    expect(isOnVisit('Chelated Iron Plus')).toBe(false);
+    await addBothPhotos();
+    expect((await completeBody(request)).products).toEqual([]);
+  });
+
+  test('every month product starts off when the application history could not be read', async () => {
+    await openSheet(makeRequest({ context: { ...CONTEXT, warnings: [], warningsUnavailable: true } }));
+    for (const name of ['Merit 2F', 'Chelated Iron Plus']) expect(isOnVisit(name)).toBe(false);
   });
 
   test('an amount fills only from last time, labeled; everything else is blank and required', async () => {
@@ -208,7 +234,7 @@ describe('products', () => {
     await readyVisit(request);
     fireEvent.change(screen.getByLabelText('Search products'), { target: { value: 'nutriroot' } });
     fireEvent.click(within(screen.getByRole('group', { name: 'Matching products' })).getByRole('button', { name: /NUTRIROOT/ }));
-    expect(tile('Arborjet NUTRIROOT').textContent).toMatch(/Held:.*soil test documenting phosphorus-deficient soil/);
+    expect(tile('Arborjet NUTRIROOT').parentElement.textContent).toMatch(/Held:.*soil test documenting phosphorus-deficient soil/);
     fireEvent.click(tile('Arborjet NUTRIROOT'));
     enterAmount('Arborjet NUTRIROOT 1 gal', 3);
     expect(screen.queryByRole('button', { name: /soil test|office review/ })).toBeNull();
@@ -270,11 +296,11 @@ describe('products', () => {
     await readyVisit(request);
     const blackout = tile('Palm Special 8-2-12');
     expect(blackout.disabled).toBe(false);
-    expect(within(blackout).getByText('N/P blackout warning (Jun 1–Sep 30) — recorded on visit')).toBeTruthy();
+    expect(blackout.textContent).toContain('Tap if applied');
+    expect(screen.getByText('N/P blackout, Jun 1 to Sep 30')).toBeTruthy();
     fireEvent.click(blackout);
     expect(blackout.getAttribute('aria-expanded')).toBe('true');
-    const editor = editorFor('Palm Special 8-2-12');
-    expect(within(editor).getByText('N/P blackout warning (Jun 1–Sep 30) — recorded on visit')).toBeTruthy();
+    expect(screen.getByText('N/P blackout, Jun 1 to Sep 30')).toBeTruthy();
     enterAmount('Palm Special 8-2-12', 4);
     expect(completeButton().disabled).toBe(false);
     const body = await completeBody(request);
@@ -295,6 +321,14 @@ describe('products', () => {
     await addBothPhotos();
     expect(completeButton().disabled).toBe(false);
   });
+});
+
+test('with product warnings off a blackout, a rotation and a held product say nothing, and each can still go on', async () => {
+  render(<ProductWarningsProvider value={false}><FastCompleteTreeShrubSheet service={SERVICE} request={makeRequest()} onClose={() => {}} /></ProductWarningsProvider>);
+  await screen.findByRole('button', { name: /^Merit 2F/ });
+  expect(within(tile('Palm Special 8-2-12')).getByText('Tap if applied')).toBeTruthy();
+  for (const name of ['Merit 2F', 'Palm Special 8-2-12']) { fireEvent.click(tile(name)); expect(editorFor(name)).toBeTruthy(); }
+  expect(document.body.textContent).not.toMatch(/blackout|went down 20 days ago|Rotate to another group/);
 });
 
 describe('recoverable states', () => {
@@ -638,6 +672,7 @@ describe('findings and the body', () => {
     });
     expect(body.products).toEqual([
       { productId: 'merit', applicationMethod: 'foliar_spray', totalAmount: 2, amountUnit: 'fl_oz', applicationArea: '', targets: [] },
+      { productId: 'iron', applicationMethod: 'foliar_spray', totalAmount: 1, amountUnit: 'fl_oz', applicationArea: '', targets: [] },
     ]);
     expect(body.structuredFindings).toEqual({
       type: 'tree_shrub',
@@ -646,7 +681,7 @@ describe('findings and the body', () => {
     const text = JSON.stringify(body);
     expect(text).not.toContain('treatments_completed');
     for (const key of ['observed_conditions', 'palms_serviced', 'palm_condition', 'injection_recommended']) expect(text).not.toContain(key);
-    expect(await screen.findByText('Tree & shrub complete')).toBeTruthy();
+    expect(await screen.findByText('Service complete')).toBeTruthy();
   });
 });
 
@@ -708,8 +743,8 @@ describe('the lawn screen rulings', () => {
   test('Customer is preset to the shared default (home, spoke with them: owner 2026-10-04, #5889) and rides /complete as customerInteraction', async () => {
     const request = makeRequest();
     await readyVisit(request);
-    expect(screen.getByRole('button', { name: 'Home — spoke with them' }).getAttribute('aria-pressed')).toBe('true');
-    fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
+    expect(screen.getByRole('group', { name: 'Customer' }).textContent).toBe('CustomerHome, spoke with them');
+    pickCustomer('Not home — full access');
     const body = await completeBody(request);
     expect(body.customerInteraction).toBe('not_home_full_access');
   });
@@ -773,7 +808,7 @@ describe('suspended behind the appointment details sheet', () => {
     const { rerender } = render(<FastCompleteTreeShrubSheet service={SERVICE} request={request} onClose={() => {}} onViewDetails={() => {}} />);
     await screen.findByRole('button', { name: /^Merit 2F/ });
     const NOTE = 'Treated the front hedge for scale.';
-    fireEvent.change(screen.getByPlaceholderText('What you treated and saw'), { target: { value: NOTE } });
+    fireEvent.change(screen.getByPlaceholderText('What did you do?'), { target: { value: NOTE } });
     fireEvent.click(tile('Merit 2F'));
     const usedBefore = isOnVisit('Merit 2F');
 
@@ -785,7 +820,7 @@ describe('suspended behind the appointment details sheet', () => {
 
     rerender(<FastCompleteTreeShrubSheet service={SERVICE} request={request} onClose={() => {}} onViewDetails={() => {}} />);
     expect(document.querySelector('.tech-visit-overlay').style.display).toBe('');
-    expect(screen.getByPlaceholderText('What you treated and saw').value).toBe(NOTE);
+    expect(screen.getByPlaceholderText('What did you do?').value).toBe(NOTE);
     expect(isOnVisit('Merit 2F')).toBe(usedBefore);
   });
 });
@@ -847,6 +882,15 @@ describe('13-0-13 treated square feet (the county cap needs an area)', () => {
     expect(completeButton().disabled).toBe(false);
     const body = await completeBody(request);
     expect(body.products.find((p) => p.productId === 'orn')).toMatchObject({ areaValue: 1000, areaUnit: 'sqft' });
+  });
+
+  test('with product warnings off an amount over the county limit says nothing', async () => {
+    const orn = 'LESCO 13-0-13 60% PolyPlus Landscape';
+    render(<ProductWarningsProvider value={false}><FastCompleteTreeShrubSheet service={SERVICE} request={makeRequest({ context: withOrn(1200) })} onClose={() => {}} /></ProductWarningsProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: /^LESCO 13-0-13/ }));
+    enterAmount(orn, 12);
+    expect(within(editorFor(orn)).getByText(/^County limit: 0.75 lb/)).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/over the county limit/);
   });
 
   test('an amount over the county limit shows a quiet line near the row and never blocks Complete', async () => {
@@ -913,17 +957,6 @@ describe('13-0-13 treated square feet (the county cap needs an area)', () => {
     expect(body.products.find((p) => p.productId === 'orn')).toMatchObject({ totalAmount: 9, areaValue: 1200 });
   });
 
-  test('the saved view lists the server\'s completion advisories', async () => {
-    const orn = 'LESCO 13-0-13 60% PolyPlus Landscape';
-    const advisory = `${orn} rate 10 lb/1k is over the county limit of 7.5 lb/1k (0.75 lb per 100 sq ft). It will be recorded and the office will review it.`;
-    const request = makeRequest({ context: withOrn(1200), completeResponse: { success: true, completionAdvisories: [advisory] } });
-    await readyVisit(request);
-    fireEvent.click(tile('LESCO 13-0-13'));
-    enterAmount(orn, 12);
-    fireEvent.click(completeButton());
-    expect(await screen.findByText(advisory)).toBeTruthy();
-  });
-
   test('the 13-0-13 amount starts blank even when last time recorded one', async () => {
     const context = { ...withOrn(1200), lastVisit: { ...CONTEXT.lastVisit, products: [{ productId: 'orn', productName: 'LESCO 13-0-13 60% PolyPlus Landscape', totalAmount: 9, amountUnit: 'lb' }] } };
     await ready(context);
@@ -952,13 +985,15 @@ describe('one-tap product helpers', () => {
     const request = makeRequest({ context: { ...CONTEXT, fastCompletePhase1: true } });
     await readyVisit(request);
     const applyBtn = screen.getByRole('button', { name: /Apply this month’s mix:/ });
-    expect(applyBtn.textContent).toContain('Chelated Iron Plus');
+    // The iron is already on: only what is still off is named.
+    expect(applyBtn.textContent).not.toContain('Chelated Iron Plus');
+    expect(applyBtn.textContent).toContain('Heritage G');
     fireEvent.click(applyBtn);
     expect(screen.queryByRole('button', { name: /Apply this month’s mix:/ })).toBeNull();
-    expect(isOnVisit('Chelated Iron Plus')).toBe(true);
+    expect(isOnVisit('Heritage G')).toBe(true);
   });
 
-  test('Snapshot 3.45 lb/1k, 13-0-13 live 0.75 lb/100 sf cap, and Palm 1/2 lb chips fill only on tap', async () => {
+  test('Snapshot 1 cup/100 sq ft, 13-0-13 live 0.75 lb/100 sf cap, and Palm 1/2 lb chips fill only on tap', async () => {
     await readyVisit(makeRequest({
       context: {
         ...CONTEXT,
@@ -975,8 +1010,8 @@ describe('one-tap product helpers', () => {
     fireEvent.click(tile('Snapshot 2.5 TG'));
     const snapGroup = screen.getByRole('group', { name: 'Snapshot 2.5 TG' });
     expect(within(snapGroup).getByLabelText('How much?').value).toBe('');
-    fireEvent.click(within(snapGroup).getByRole('button', { name: 'Use 6.9 lb · 3.45 lb/1k · 2,000 sq ft bed' }));
-    expect(within(snapGroup).getByLabelText('How much?').value).toBe('6.9');
+    fireEvent.click(within(snapGroup).getByRole('button', { name: 'Use 6.8 lb · 1 cup/100 sq ft · 2,000 sq ft bed' }));
+    expect(within(snapGroup).getByLabelText('How much?').value).toBe('6.8');
 
     fireEvent.click(tile('LESCO 13-0-13 60% PolyPlus Landscape'));
     const ornGroup = screen.getByRole('group', { name: 'LESCO 13-0-13 60% PolyPlus Landscape' });
@@ -999,5 +1034,42 @@ describe('one-tap product helpers', () => {
     const palmJetGroup = screen.getByRole('group', { name: 'Arborjet Palm-Jet Palm Nutrition' });
     expect(within(palmJetGroup).queryByLabelText('Palm dose total count')).toBeNull();
     expect(within(palmJetGroup).queryByRole('button', { name: /Use 7 lb/ })).toBeNull();
+  });
+});
+
+// Owner 2026-12-26: a spray kept by the gallon is entered in the gallons used; any other keeps its amount box.
+describe('a spray entered in gallons', () => {
+  const TANK = { id: 'tank', name: 'Tank Spray', category: 'insecticide', formulation: 'SC', default_rate_per_1000: 0.5, rate_unit: 'fl oz/gal', default_unit: 'fl oz/gal', tsFlags: {} };
+  const open = async (lastAmount = null) => {
+    const request = makeRequest({ context: { ...CONTEXT, products: [...CATALOG, TANK], monthProducts: [...CONTEXT.monthProducts, { productId: 'tank', method: 'foliar_spray', lastAmount }] } });
+    await readyVisit(request);
+    fireEvent.click(tile('Tank Spray'));
+    return request;
+  };
+  const pick = (label) => fireEvent.click(within(screen.getByRole('group', { name: 'Gallons of Tank Spray sprayed' })).getByRole('button', { name: label }));
+
+  test('the rate reads per gallon, the gallons work out the amount, and both go on the record', async () => {
+    const request = await open();
+    const editor = editorFor('Tank Spray');
+    expect(within(editor).getByText(/per gallon$/)).toBeTruthy();
+    expect(within(editor).queryByLabelText('How much?')).toBeNull();
+    expect(screen.getByText('Pick how many gallons of Tank Spray you sprayed.')).toBeTruthy();
+    pick('4');
+    const sent = (await completeBody(request)).products.find((row) => row.productId === 'tank');
+    expect(sent).toMatchObject({ productId: 'tank', applicationMethod: 'foliar_spray', sprayedGallons: 4, totalAmount: 2, amountUnit: 'fl_oz' });
+  });
+
+  test('last time\'s amount stands until gallons are picked', async () => {
+    const request = await open({ totalAmount: 3, amountUnit: 'fl_oz', serviceDate: '2026-09-01' });
+    pick('2');
+    expect((await completeBody(request)).products.find((row) => row.productId === 'tank')).toMatchObject({ sprayedGallons: 2, totalAmount: 1 });
+  });
+
+  test('a product with no rate per gallon keeps its amount box and sends no gallons', async () => {
+    const request = makeRequest();
+    await readyVisit(request);
+    fireEvent.click(tile('Merit 2F'));
+    expect(within(editorFor('Merit 2F')).getByLabelText('How much?')).toBeTruthy();
+    expect((await completeBody(request)).products[0]).not.toHaveProperty('sprayedGallons');
   });
 });

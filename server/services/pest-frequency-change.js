@@ -90,8 +90,12 @@ async function visitsHoldMoney(conn, visits) {
   return (await findBillingCoveredVisits(conn, visits, { liveInvoice: true })).size > 0;
 }
 
-async function hasAddonLines(conn, visitIds) {
-  return !!(await conn('scheduled_service_addons').whereIn('scheduled_service_id', visitIds).first('id'));
+// A nest removal on the plan's first visit was that visit's own; it never carries into the plan.
+async function hasAddonLines(conn, rootId, visitIds) {
+  const rootOnly = visitIds.includes(rootId) ? null : require('./nest-addon').NEST_KEY;
+  const lines = await conn('scheduled_service_addons').whereIn('scheduled_service_id', [rootId, ...visitIds])
+    .select('scheduled_service_id', 'service_key_snapshot');
+  return lines.some((line) => line.scheduled_service_id !== rootId || line.service_key_snapshot !== rootOnly || !rootOnly);
 }
 
 // A price change the customer was told about and that is not applied yet (the yearly rate review) names the
@@ -199,7 +203,7 @@ async function readPlanRows(conn, customerId, catalog, { propertyScope = null } 
   const booster = await conn('scheduled_services').where({ recurring_parent_id: root.id, is_recurring: false })
     .whereIn('status', UPCOMING_STATUSES).where('scheduled_date', '>=', today).first('id');
   const linkedFollowUp = await conn('scheduled_services').whereIn('parent_service_id', visitIds).whereIn('status', UPCOMING_STATUSES).first('id');
-  if (booster || linkedFollowUp || await hasAddonLines(conn, [root.id, ...visitIds])) return { reason: 'plan_shape' };
+  if (booster || linkedFollowUp || await hasAddonLines(conn, root.id, visitIds)) return { reason: 'plan_shape' };
   const prices = [...new Set(visits.map((visit) => cents(visit.estimated_price)))];
   if (prices.length !== 1 || !(prices[0] > 0)) return { reason: 'visit_prices' };
   return { root, visits, service, frequency, perVisit: prices[0] / 100 };

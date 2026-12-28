@@ -164,6 +164,13 @@ describe("the week detail", () => {
     expect(within(entries).queryByRole("button", { name: /^Dispute admin time/ })).not.toBeInTheDocument();
   });
 
+  it("says when a signed week approved itself", async () => {
+    stub({ weekly: week({ status: "approved", approval_notes: "Approved automatically" }), entries: [], dailies: [] });
+    render(<ApprovalsTab showToast={() => {}} />);
+    expect(await screen.findByText("Approved automatically")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Unlock" })).toBeInTheDocument();
+  });
+
   it("lists only the entries still to act on once the week is approved, with no Dispute button", async () => {
     const entries = await open("approved");
     expect(within(entries).getAllByRole("row")).toHaveLength(3);

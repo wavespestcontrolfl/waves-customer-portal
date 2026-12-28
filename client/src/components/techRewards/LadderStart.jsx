@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useCallback, useEffect, useState } from 'react';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
@@ -30,17 +31,16 @@ function StartDialog({ saved, onClose, onSaved }) {
   }
 
   return <Dialog open onClose={onClose}>
-    <DialogHeader><DialogTitle>Sales ladder</DialogTitle></DialogHeader>
+    <DialogHeader onClose={onClose} closeDisabled={busy}><DialogTitle>Sales ladder</DialogTitle></DialogHeader>
     <DialogBody className="grid gap-4">
       <Field label="Start date" help="Sales accepted before this day stay at 5%."><Input type="date" min="2027-01-01" disabled={saved.locked} value={form.startsOn} onChange={set('startsOn')} /></Field>
       {saved.locked && <p className="m-0">The start date cannot change. A sale from then on is already recorded.</p>}
-      <Field label="Letter" help="Its name and version, such as Offer letter v12."><Input maxLength={60} autoComplete="off" value={form.letter} onChange={set('letter')} /></Field>
-      <Field label="Given on" help="The day you gave the technician the letter."><Input type="date" value={form.givenOn} onChange={set('givenOn')} /></Field>
+      <Field label="Letter name and version"><Input maxLength={60} autoComplete="off" value={form.letter} onChange={set('letter')} /></Field>
+      <Field label="Letter given on"><Input type="date" value={form.givenOn} onChange={set('givenOn')} /></Field>
       <p className="m-0">Saving does not switch the ladder on.</p>
       {error && <p role="alert" className="m-0 text-alert-fg">{error}</p>}
     </DialogBody>
     <DialogFooter>
-      <Button variant="ghost" disabled={busy} onClick={onClose}>Close</Button>
       <Button variant="primary" disabled={busy || !form.startsOn || !form.letter.trim() || !form.givenOn} onClick={save}>Save</Button>
     </DialogFooter>
   </Dialog>;

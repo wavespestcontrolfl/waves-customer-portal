@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Button, Sheet, SheetBody, SheetHeader } from '../ui';
+import { Button, CloseButton, Sheet, SheetBody, SheetHeader } from '../ui';
 import { adminFetch } from '../../utils/admin-fetch';
 import LinkCode from '../admin/LinkCode';
 import { usePaidByTap } from '../../lib/tap-paid-visits';
@@ -42,8 +42,8 @@ function ReviewCode({ visitId, url, texting, setTexting }) {
   }
   return (
     <div className="flex flex-col gap-3 [&_h2]:!text-inherit [&_p]:!text-inherit">
-      <LinkCode name="Scan to leave a Google review" getUrl={() => url} branded />
-      {canText && <Button variant="secondary" className="tech-visit-action tech-visit-wide" onClick={() => setTexting(true)}>Text the link</Button>}
+      <LinkCode name="Scan to leave a Google review" getUrl={() => url} />
+      {canText && <Button variant="primary" className="tech-visit-action tech-visit-wide" onClick={() => setTexting(true)}>Text the link</Button>}
     </div>
   );
 }
@@ -57,7 +57,7 @@ export function TapPaidReviewCode({ visit, onClose }) {
   if (!url) return null;
   return (
     <Sheet open onClose={onClose} ariaLabel="Review code">
-      <SheetHeader><Button variant="ghost" className="min-h-11" onClick={onClose}>Close</Button></SheetHeader>
+      <SheetHeader><CloseButton className="ml-auto" onClick={onClose} /></SheetHeader>
       <SheetBody><ReviewCode visitId={visit.id} url={url} texting={texting} setTexting={setTexting} /></SheetBody>
     </Sheet>
   );

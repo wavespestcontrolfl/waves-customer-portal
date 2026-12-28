@@ -21,6 +21,7 @@ afterEach(() => {
   setGlassDefault(false);
 });
 
+const ASK_LINK = 'Questions about this estimate? Ask Waves';
 const firstVisitLine = (container) => container.querySelector('[data-first-visit-line]');
 
 describe('PriceFollowUps', () => {
@@ -32,13 +33,20 @@ describe('PriceFollowUps', () => {
       .toBe('First visit: $216.00 ($117.00 application + $99.00 one-time setup). Each visit after that: $117.00.');
   });
 
-  it('renders nothing without a first visit to explain', () => {
-    const { container } = render(<PriceFollowUps />);
-    expect(container).toBeEmptyDOMElement();
+  it('the link calls onAsk; without onAsk there is no link, and with neither part nothing renders', () => {
+    const onAsk = vi.fn();
+    const { container, rerender } = render(<PriceFollowUps onAsk={onAsk} />);
+    expect(firstVisitLine(container)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: ASK_LINK }));
+    expect(onAsk).toHaveBeenCalledTimes(1);
+    rerender(<PriceFollowUps firstVisit={firstVisit} />);
+    expect(screen.queryByRole('button', { name: ASK_LINK })).toBeNull();
+    rerender(<PriceFollowUps />);
+    expect(container.querySelector('[data-price-follow-ups]')).toBeNull();
   });
 });
 
-describe('estimate page: first-visit line under the price', () => {
+describe('estimate page: first-visit line and Ask Waves link under the price', () => {
   const base = (glass = true) => ({
     glassDefault: glass,
     estimate: {
@@ -117,10 +125,10 @@ describe('estimate page: first-visit line under the price', () => {
     await waitFor(() => expect(view.container.querySelector('#estimate-price-section')).not.toBeNull());
     return view;
   };
-  // The page has settled (its last card is up) and shows no first-visit line.
+  // The page has settled (the link is up) and shows no first-visit line.
   const expectNoLine = async (payload) => {
     const { container } = await renderPage(payload);
-    await waitFor(() => expect(container.querySelector('#estimate-ask-section')).not.toBeNull());
+    await waitFor(() => expect(screen.getByRole('button', { name: ASK_LINK })).toBeInTheDocument());
     expect(firstVisitLine(container)).toBeNull();
   };
 
@@ -203,7 +211,6 @@ describe('estimate page: first-visit line under the price', () => {
     })));
     const { container } = render(<EstimateViewPage />);
     await waitFor(() => expect(firstVisitLine(container)).not.toBeNull());
-    fireEvent.click(screen.getByRole('button', { name: 'Add a promo or referral code' }));
     fireEvent.change(screen.getByLabelText('Promo or referral code'), { target: { value: 'NEIGHBOR' } });
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
     await waitFor(() => expect(firstVisitLine(container)).toBeNull());
@@ -211,5 +218,25 @@ describe('estimate page: first-visit line under the price', () => {
 
   it('the plan row and the price card disagree: no line (the box amount is not the card price)', async () => {
     await expectNoLine(single({ planFrequency: pestFrequency(120, 4, 39) }));
+  });
+
+  it('the link scrolls to the Ask Waves box at the end of the page and moves keyboard focus onto it', async () => {
+    const scrollIntoView = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoView;
+    try {
+      const { container } = await renderPage(single());
+      const link = await screen.findByRole('button', { name: ASK_LINK });
+      const askBox = container.querySelector('#estimate-ask-section');
+      expect(askBox).not.toBeNull();
+      scrollIntoView.mockClear();
+      fireEvent.click(link);
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      expect(scrollIntoView.mock.instances[0]).toBe(askBox);
+      // Focus is on the box, so the next Tab reaches the question field, not the booking controls.
+      expect(document.activeElement).toBe(askBox);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
   });
 });

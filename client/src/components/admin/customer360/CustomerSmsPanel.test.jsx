@@ -741,11 +741,11 @@ describe("CustomerSmsPanel", () => {
     });
   });
 
-  it("carries fromNumber + #tab=sms on phone-only Open full conversation and keeps draft on WEBSITE_LINE_FIRST_CONTACT refusal", async () => {
+  it("carries fromNumber + #tab=sms on phone-only Open full conversation and keeps the draft when the server refuses the send", async () => {
     adminFetch.mockImplementation(async (path) => {
       if (path.includes("/log")) return { messages: [] };
       if (path === "/admin/communications/sms") {
-        throw new Error("That line is shown only on a Waves website. Use it only for someone who already called or texted it, or pick another line.");
+        throw new Error("fromNumber must be a Waves Twilio number");
       }
       return {};
     });
@@ -766,7 +766,7 @@ describe("CustomerSmsPanel", () => {
     const box = screen.getByLabelText("Message to Customer");
     fireEvent.change(box, { target: { value: "Missed your call" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    expect(await screen.findByText(/shown only on a Waves website/)).toBeInTheDocument();
+    expect(await screen.findByText(/must be a Waves Twilio number/)).toBeInTheDocument();
     expect(box).toHaveValue("Missed your call");
   });
 });

@@ -83,6 +83,9 @@ jest.mock('../services/away-watch', () => ({
   awayWatchCardLines: (...args) => mockAwayWatchCardLines(...args),
 }));
 
+const mockVisitPrice = jest.fn();
+jest.mock('../services/visit-price', () => ({ visitPrice: (...args) => mockVisitPrice(...args) }));
+
 const express = require('express');
 const db = require('../models/db');
 const router = require('../routes/admin-schedule');
@@ -152,6 +155,32 @@ beforeEach(() => {
     last_visit: { date: '2026-08-01', type: 'Pest Control Service', products: [{ name: 'Talstar P' }] },
   });
   mockGenerateVisitBrief.mockResolvedValue({ generated: true });
+});
+
+describe('GET /:id/visit-brief?price=1', () => {
+  const read = async (path = '?price=1', headers = {}) => {
+    let body;
+    await withServer(async (base) => { body = await (await fetch(`${base}/admin/schedule/svc-1/visit-brief${path}`, { headers })).json(); });
+    return body;
+  };
+  const PRICE = { name: 'Pest Control Service', amount: '$117', rows: [], groups: [] };
+  beforeEach(() => { mockVisitPrice.mockReset().mockResolvedValue(PRICE); stubTables({ scheduled_services: VISIT_BRIEF_ROW }); });
+
+  test('carries the price for the office and the assigned technician, and only when asked', async () => {
+    expect((await read()).price).toEqual(PRICE);
+    expect((await read('?price=1', { 'x-test-role': 'technician' })).price).toEqual(PRICE);
+    expect(await read('')).not.toHaveProperty('price');
+  });
+
+  test('a visit that went to another technician meanwhile answers with no price', async () => {
+    stubTables({ scheduled_services: VISIT_BRIEF_ROW }, { recheckOwns: false });
+    expect(await read('?price=1', { 'x-test-role': 'technician' })).not.toHaveProperty('price');
+  });
+
+  test('a price that cannot be read never breaks the Brief', async () => {
+    mockVisitPrice.mockRejectedValue(new Error('down'));
+    expect(await read()).toMatchObject({ brief: null });
+  });
 });
 
 describe('GET /:id/visit-brief (+ /wdo-brief alias)', () => {

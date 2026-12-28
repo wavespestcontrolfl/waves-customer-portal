@@ -19,20 +19,32 @@ const mount = (activeTechs, extra = {}) => render(
   </MemoryRouter>,
 );
 
+it("shows a loss before the month's first revenue, names the five biggest costs, and no card when nothing came in or went out", () => {
+  const books = (amounts) => ({ revenue: 0, ebitda: -amounts.reduce((a, b) => a + b, 0), lines: amounts.map((amount, i) => ({ key: `k${i}`, label: `Cost ${i}`, amount })) });
+  const show = (ebitda) => render(<MemoryRouter><ProfitSection kpis={{ financial: {} }} ebitda={ebitda} /></MemoryRouter>);
+  show(books([100, 80, 60, 40, 20, 10, 5]));
+  expect(screen.getByText("Costs are $315 more than revenue so far this month")).toBeInTheDocument();
+  expect(screen.getByText("Other costs").closest("li")).toHaveTextContent("−$15");
+  expect(screen.queryByText("Cost 5")).not.toBeInTheDocument();
+  cleanup();
+  show(books([]));
+  expect(screen.queryByText(/EBITDA/)).not.toBeInTheDocument();
+});
+
 // Owner 2026-12-21: no tech leaderboard until the 3rd technician is hired (the owner is tech 1).
 it("hides the tech leaderboard until 3 technicians can be sent on visits", () => {
   for (const activeTechs of [null, 1, 2]) {
     mount(activeTechs);
-    expect(screen.queryByText("Tech leaderboard")).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Tech leaderboard/)).not.toBeInTheDocument();
     cleanup();
   }
   mount(3);
-  expect(screen.getByText("Tech leaderboard")).toBeInTheDocument();
+  expect(screen.getByText(/^Tech leaderboard/)).toBeInTheDocument();
 });
 
 it("keeps the leaderboard off with 3 technicians when no visit is complete yet", () => {
   mount(3, { leaderboard: [] });
-  expect(screen.queryByText("Tech leaderboard")).not.toBeInTheDocument();
+  expect(screen.queryByText(/^Tech leaderboard/)).not.toBeInTheDocument();
 });
 
 it("names the job-by-job margin apart from the books' gross margin", () => {

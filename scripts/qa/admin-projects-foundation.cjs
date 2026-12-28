@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { previewServer, launchBrowser, waitForFonts, evidence } = require('./browser');
+const { PHONE_TAB_PRELOADS, previewServer, launchBrowser, waitForFonts, evidence } = require('./browser');
 
 const root = path.resolve(__dirname, '../..');
 const output = path.join(root, '.tmp/admin-projects-foundation');
@@ -46,7 +46,7 @@ function fixture(api, method, body) {
   if (api === '/admin/projects/project-1/send-portal-invite') return { success: true };
   if (api === '/admin/projects/project-1/send-prep-guide') return { template_key: 'pest-inspection-prep' };
   if (api === '/admin/projects/project-1/close') return { serviceCompleted: false, portalAttached: false };
-  return null;
+  return PHONE_TAB_PRELOADS[api] || null;
 }
 
 async function main() {
@@ -87,7 +87,7 @@ async function main() {
     return page;
   }
 
-  // The list as the phone-first standard wants it: one blank search, no filters, readable plain-case text.
+  // The list as the phone-first standard wants it: one search, no filters, readable plain-case text.
   async function assertTokenPass(page) {
     const result = await page.evaluate(() => {
       const heading = Array.from(document.querySelectorAll('h1')).find((element) => element.textContent.trim() === 'Documents');
@@ -109,7 +109,7 @@ async function main() {
     });
     assert.equal(result.error, undefined, result.error);
     assert.equal(result.filters, 0, 'search took the place of the filters');
-    assert.equal(result.placeholder, null, 'the search box is blank');
+    assert.equal(result.placeholder, 'Search', 'the search box says Search');
     assert.ok(result.search.size >= 16 && result.search.height >= 44, `search must be easy to tap and must not zoom: ${JSON.stringify(result.search)}`);
     assert.deepEqual(result.hard, [], `small or uppercase list text: ${JSON.stringify(result.hard)}`);
   }
@@ -201,8 +201,8 @@ async function main() {
       await mobile.getByRole('button', { name: 'Preview report', exact: true }).waitFor();
       assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
       await mobile.getByRole('button', { name: 'Close', exact: true }).click();
-      await mobile.getByRole('heading', { name: 'Documents', level: 1 }).waitFor();
-      await mobile.getByText('Synthetic customer', { exact: true }).waitFor();
+      await mobile.getByRole('button', { name: 'Preview report', exact: true }).waitFor({ state: 'detached' });
+      await mobile.getByRole('button', { name: /Synthetic customer/ }).waitFor();
       await assertTokenPass(mobile);
       await shot(mobile, 'projects-mobile-390');
     });

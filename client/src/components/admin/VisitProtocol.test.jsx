@@ -11,67 +11,41 @@ const D = { card: '#fff', heading: '#18181b', muted: '#71717a', border: '#e4e4e7
 const procedure = { name: 'Synthetic procedure', source: 'Service template', title: 'Visit 9 · Sep', objective: 'Document conditions.', visitNotes: ['Do not enter the marked-off area.'], steps: ['Inspect the marked area.'], conditional: ['Take a detail photo if needed.'], notes: ['Reference note for this procedure.'] };
 const card = { strip: { program: 'Synthetic booked service' }, planBlocks: [{ message: 'Fixture block remains unresolved.' }], protocol: { procedure, addons: [{ name: 'Unmatched add-on', procedure: null, note: 'No protocol matched this add-on' }] } };
 beforeEach(() => { vi.stubGlobal('scrollTo', vi.fn()); });
-// The steps, safety and amounts are in the SOP, one tap from Products (owner 2026-12-26).
-const openSop = (which = 0) => { fireEvent.click(screen.getAllByRole('button', { name: 'SOP' })[which]); return within(screen.getByRole('dialog', { name: 'Service SOP' })); };
+const steps = (which = 0) => within(screen.getAllByRole('region', { name: /^Steps/ })[which]);
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-it('keeps safety rules visible on the technician field guide and notes reachable in the SOP', () => {
+it('keeps safety rules visible beside the field guide, and the protocol notes one tap away', () => {
   const guide = { ...protocols.tree_shrub.visits[0].fieldGuide, ...reference, month: 'Jan' };
   const guided = { ...procedure, fieldGuide: guide, safetyRules: protocols.tree_shrub.safety_rules };
   render(<VisitProtocol card={{ ...card, protocol: { procedure: guided, addons: [] } }} D={D} />);
-  const sop = openSop();
-  for (const rule of guided.safetyRules) expect(sop.getByText(rule)).toBeVisible();
-  fireEvent.click(sop.getByText('All steps'));
-  expect(sop.getByText(procedure.notes[0])).toBeVisible();
+  for (const rule of guided.safetyRules) expect(screen.getByText(rule)).toBeVisible();
+  expect(steps().getByText(procedure.notes[0])).not.toBeVisible();
+  steps().getByText('Protocol notes').closest('details').open = true;
+  expect(steps().getByText(procedure.notes[0])).toBeVisible();
 });
 
-it('reads the selected procedure in place, leaves the blocks to the top of the screen, and restores focus after Escape', () => {
+it('shows the steps in place, folds what is only if needed, and leaves the blocks to the top of the screen', () => {
   render(<VisitProtocol card={card} D={D} />);
-  expect(screen.queryByText('Do not enter the marked-off area.')).not.toBeInTheDocument();
   expect(screen.getByText('No protocol matched this add-on')).toBeVisible();
   expect(screen.queryByText('Fixture block remains unresolved.')).not.toBeInTheDocument();
-  const opener = screen.getByRole('button', { name: 'SOP' });
-  opener.focus();
-  fireEvent.click(opener);
-  const sheet = screen.getByRole('dialog', { name: 'Service SOP' });
-  expect(within(sheet).getByText('Reference note for this procedure.')).toBeVisible();
-  expect(within(sheet).getByText('Do not enter the marked-off area.')).toBeVisible();
-  expect(sheet).toHaveFocus();
-  fireEvent.keyDown(document, { key: 'Escape' });
-  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  expect(opener).toHaveFocus();
+  expect(steps().getByText('Do not enter the marked-off area.')).toBeVisible();
+  expect(steps().getByText('Inspect the marked area.')).toBeVisible();
+  expect(steps().getByText('Reference note for this procedure.')).not.toBeVisible();
 });
 
-it('does not offer a readable SOP for a missing published procedure', () => {
+it('shows no steps for a missing published procedure', () => {
   render(<VisitProtocol card={{ ...card, lineNote: 'No protocol matched this service', protocol: { procedure: null, addons: [] } }} D={D} />);
   expect(screen.getByText('No protocol matched this service')).toBeVisible();
-  expect(screen.queryByRole('button', { name: 'SOP' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: 'Steps' })).not.toBeInTheDocument();
 });
 
-it('shows a procedure Safety section in the SOP, and writes it into the text download (misting rules, no field guide)', async () => {
+it('shows a procedure Safety section (misting rules, no field guide)', () => {
   const safety = protocols.mosquito_misting.safety_rules;
-  const misting = { ...procedure, name: 'Mosquito Misting System Protocol', safety };
-  render(<VisitProtocol card={{ ...card, protocol: { procedure: misting, addons: [] } }} D={D} />);
-  fireEvent.click(screen.getByRole('button', { name: 'SOP' }));
-  const sheet = screen.getByRole('dialog', { name: 'Service SOP' });
-  expect(within(sheet).getByText('Safety')).toBeVisible();
-  for (const rule of safety) expect(within(sheet).getByText(rule)).toBeVisible();
-  let blob = null;
-  vi.stubGlobal('URL', { createObjectURL: (value) => { blob = value; return 'blob:test'; }, revokeObjectURL: () => {} });
-  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-  fireEvent.click(within(sheet).getByRole('button', { name: 'Download text' }));
-  const text = await new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = reject;
-    reader.readAsText(blob);
-  });
-  expect(text).toContain('Safety');
-  for (const rule of safety) expect(text).toContain(rule);
-  vi.restoreAllMocks();
+  render(<VisitProtocol card={{ ...card, protocol: { procedure: { ...procedure, safety }, addons: [] } }} D={D} />);
+  for (const rule of safety) expect(within(screen.getByRole('region', { name: 'Safety' })).getByText(rule)).toBeVisible();
 });
 
-it('shows mix amounts in the SOP when the stop screen has none', () => {
+it('shows mix amounts under the steps when the stop screen has none', () => {
   const withMix = {
     ...procedure,
     mixRates: [
@@ -79,7 +53,6 @@ it('shows mix amounts in the SOP when the stop screen has none', () => {
     ],
   };
   render(<VisitProtocol card={{ ...card, protocol: { procedure: withMix, addons: [] } }} D={D} />);
-  openSop();
   expect(screen.getByText('Mix Amounts')).toBeVisible();
   expect(screen.getByText('Atticus Antapex WSG')).toBeVisible();
   expect(screen.getByText('10 g')).toBeVisible();
@@ -144,7 +117,6 @@ it('keeps mix amounts visible and shows matching spray check warnings for primar
     },
   };
   render(<VisitProtocol card={withSprayWarnings} D={D} />);
-  openSop();
   expect(screen.getByText('4.4 fl oz')).toBeVisible();
   expect(screen.getByText(/Wind 18 mph exceeds 15 mph PolyZone limit/)).toBeVisible();
   expect(screen.getByText(/0\.4 fl oz/)).toBeVisible();
@@ -152,14 +124,33 @@ it('keeps mix amounts visible and shows matching spray check warnings for primar
   expect(screen.getByText(/Product check unavailable on this Job Card/)).toBeVisible();
   expect(screen.getByText(/Assigned sprayer puts out 2 gal per 1,000 sq ft/)).toBeVisible();
   // Topchoice's dose and label warning are on its Job tab card.
-  fireEvent.keyDown(document, { key: 'Escape' });
-  openSop(1);
   expect(screen.queryByText('2 lb per 1,000 sq ft')).not.toBeInTheDocument();
+});
+
+it('shows a flea visit as its card, which has the safety rules on the steps they belong to', () => {
+  const piece = { name: 'Fixture piece', photo: null };
+  const flea = { visit: 1, homeSqft: null, nextDay: null, products: [], gear: { bg_sprayer: { ...piece, name: 'B&G sprayer' }, flashlight: piece, gloves: piece, respirator: piece, safety_glasses: piece } };
+  const procedure = { programKey: 'flea', name: 'Flea Treatment 1', visitNotes: [], safety: ['Fixture safety rule.'], steps: ['Fixture written step'], conditional: [], notes: [], flea };
+  render(<VisitProtocol card={{ protocol: { procedure, addons: [] } }} D={{}} />);
+  expect(screen.getByRole('tab', { name: 'Bring' })).toBeTruthy();
+  expect(screen.queryByText('Fixture safety rule.')).toBeNull();
+  expect(screen.queryByText('Fixture written step')).toBeNull();
+});
+
+it('shows a bee and wasp visit as its card, which has the safety rules on the steps they belong to', () => {
+  const piece = { name: 'Fixture piece', photo: null };
+  const product = (name, amount, unit) => ({ name, amount, unit, picture: null });
+  const beeWasp = { visit: 2, sealant: null, products: { crosscheck: product('LESCO Crosscheck Plus', 1, 'fl oz'), surfactant: product('LESCO 90/10 Nonionic Surfactant', 0.0625, 'fl oz'), antapex: product('Atticus Antapex WSG', 30, 'g') },
+    gear: Object.fromEntries(['bee_suit', 'boot_tape', 'gloves', 'safety_glasses', 'respirator', 'bg_sprayer', 'backpack_sprayer', 'antapex_cup', 'ladder', 'scraper', 'bags'].map((key) => [key, piece])) };
+  const nest = { programKey: 'bee_wasp', name: 'Nest follow-up', visitNotes: [], safety: ['Fixture safety rule.'], steps: ['Fixture written step'], conditional: [], notes: [], beeWasp };
+  render(<VisitProtocol card={{ ...card, protocol: { procedure: nest, addons: [] } }} D={D} />);
+  expect(screen.getByRole('tab', { name: 'Bring' })).toBeVisible();
+  expect(screen.queryByText('Fixture written step')).toBeNull();
+  expect(screen.queryByText('Fixture safety rule.')).toBeNull();
 });
 
 it('a procedure without safety rules renders no Safety section', () => {
   render(<VisitProtocol card={card} D={D} />);
-  openSop();
   expect(screen.queryByText('Safety')).not.toBeInTheDocument();
 });
 
@@ -185,7 +176,6 @@ it('shows assigned-sprayer calibration and spray warnings on Tree & Shrub field-
     protocol: { procedure: guided, addons: [] },
   };
   render(<VisitProtocol card={liveCard} D={D} />);
-  openSop();
   expect(screen.getByText(/exceeding the 0\.37 fl oz per 1,000 sq ft one-spray limit/)).toBeVisible();
   expect(screen.getByText(/Rain forecast within 48 hours/)).toBeVisible();
 });
@@ -195,7 +185,6 @@ const mixRow = (product, productId, extra) => ({ product, productId, where: `${p
 it('leaves amounts to the Job tab, and keeps the amount and warnings of a product the Job tab does not have', () => {
   const mixRates = [mixRow('Taurus SC', 'taurus'), mixRow('Unmatched mix', null, { labelWarning: 'Label rate not yet verified' })];
   render(<VisitProtocol card={{ ...card, products: [{ id: 'taurus', name: 'Taurus SC', verdict: 'ok' }], protocol: { procedure: { ...procedure, mixRates }, addons: [] } }} D={D} />);
-  openSop();
   expect(screen.queryByText('Taurus SC')).not.toBeInTheDocument();
   expect(screen.getByText('Unmatched mix')).toBeVisible();
   expect(screen.getByText('1.6 fl oz')).toBeVisible();
@@ -203,7 +192,6 @@ it('leaves amounts to the Job tab, and keeps the amount and warnings of a produc
   expect(screen.getByText('Inspect the marked area.')).toBeVisible();
   cleanup();
   render(<VisitProtocol card={{ ...card, products: [{ id: 'taurus', name: 'Taurus SC', verdict: 'ok' }], protocol: { procedure: { ...procedure, mixRates: mixRates.slice(0, 1) }, addons: [] } }} D={D} />);
-  openSop();
   expect(screen.queryByText('Mix Amounts')).not.toBeInTheDocument();
 });
 
@@ -211,12 +199,12 @@ it('lists a tree & shrub product by name and place, with its warning but not its
   const guide = { ...reference, month: 'Mar', title: 'Visit', routine: [], conditional: [{ key: 'acelepryn', where: 'Leaf-feeding caterpillars' }], dont: ['Do not spray blooms.'], palmChart: [] };
   const product = reference.products.acelepryn;
   const row = mixRow(product.name, 'ace', { labelWarning: 'Label rate not yet verified', sprayers: ['bg', 'flowzone'] });
-  const show = (products) => render(<VisitProtocol card={{ ...card, products, protocol: { procedure: { ...procedure, fieldGuide: { ...guide, mixRates: [row] }, safetyRules: ['Wear gloves.'] }, addons: [] } }} D={D} />) && openSop();
+  const show = (products) => render(<VisitProtocol card={{ ...card, products, protocol: { procedure: { ...procedure, fieldGuide: { ...guide, mixRates: [row] }, safetyRules: ['Wear gloves.'] }, addons: [] } }} D={D} />);
   show([{ id: 'ace', name: product.name, verdict: 'ok' }]);
   expect(screen.getByText('Leaf-feeding caterpillars')).toBeVisible();
   expect(screen.getByText(/Label rate not yet verified/)).toBeVisible();
   expect(within(screen.getByRole('region', { name: 'Safety' })).getByText('Do not spray blooms.')).toBeVisible();
-  expect(within(screen.getByRole('dialog', { name: 'Service SOP' })).getByText('Wear gloves.')).toBeVisible();
+  expect(within(screen.getByRole('region', { name: 'Safety' })).getByText('Wear gloves.')).toBeVisible();
   expect(screen.queryByText(/fl oz|tsp/)).not.toBeInTheDocument();
   expect(screen.queryByLabelText('Mix size')).not.toBeInTheDocument();
   cleanup();
@@ -229,10 +217,9 @@ it('keeps the mix size picker for a per-gallon product left on the tab', () => {
   expect(product.mix).toBeUndefined();
   const guide = { ...reference, month: 'Mar', title: 'Visit', routine: [], conditional: [{ key: 'dipel', where: 'Young caterpillars' }], dont: [], palmChart: [], mixRates: [mixRow(product.name, null, { sprayers: ['bg', 'flowzone'] })] };
   render(<VisitProtocol card={{ ...card, products: [], protocol: { procedure: { ...procedure, fieldGuide: guide }, addons: [] } }} D={D} />);
-  openSop();
   expect(screen.getByText('1.6 fl oz')).toBeVisible();
-  fireEvent.change(screen.getByLabelText('Mix size'), { target: { value: 'rig' } });
-  expect(screen.getByText('44 fl oz')).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Mix size'), { target: { value: 'bg' } });
+  expect(screen.getByText('2⅜ tsp')).toBeVisible();
 });
 
 it('keeps every service\'s safety lines on the stop itself, each once', () => {
@@ -244,11 +231,11 @@ it('keeps every service\'s safety lines on the stop itself, each once', () => {
   expect(lines).toEqual(['Cover fish tanks.', sign, 'Use the deflector shield.', 'Keep a 10 ft band from water.']);
 });
 
-it("shows the month's own prohibitions of a tree & shrub visit without opening the SOP", () => {
+it("shows the month's own prohibitions of a tree & shrub visit in Safety", () => {
   const months = protocols.tree_shrub.visits.filter((visit) => visit.fieldGuide?.dont?.length);
   expect(months.length).toBeGreaterThan(5);
   for (const { fieldGuide } of months) {
-    render(<VisitProtocol card={{ ...card, products: [], protocol: { procedure: { ...procedure, fieldGuide }, addons: [] } }} D={D} />);
+    render(<VisitProtocol card={{ ...card, products: [], protocol: { procedure: { ...procedure, fieldGuide: { ...fieldGuide, ...reference } }, addons: [] } }} D={D} />);
     const safety = screen.getByRole('region', { name: 'Safety' });
     for (const line of fieldGuide.dont) expect(within(safety).getByText(line)).toBeInTheDocument();
     cleanup();

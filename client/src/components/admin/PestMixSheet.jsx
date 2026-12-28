@@ -5,11 +5,11 @@ import { fillAmounts, pestTankPlan } from "../../lib/pest-tank-plan";
 import { gallonsText, pickedFeetByStop, pickerFeet, shownFeetByStop, tankFills } from "../../lib/pest-tanks";
 import useHomeFeetSave from "../../hooks/useHomeFeetSave";
 import { adminFetch } from "../../utils/admin-fetch";
-import { RateSlider } from "./MixParts";
+import { MUTED, RED, RateSlider, Row, Section, SoldRow, TankPicker, colorsFrom } from "./MixParts";
 import useVisitRate from "./useVisitRate";
 import ProductName from "./ProductName";
 import { IfSeenRow, SeenList } from "./SeenProducts";
-import { MUTED, RED, Row, Section, SoldRow, TankPicker, colorsFrom } from "./TreeShrubMixSheet";
+import { ProductWarning, useRateWarning, useStepNote, useWarned } from "../ProductWarnings";
 // A general pest stop as orders, like the tree & shrub one. A product's name opens its sheet; `children` are the cards of a stop with no tank plan.
 const SPOT_TANKS = [1, 4];
 
@@ -25,7 +25,9 @@ function fillText(gallons) {
 function TankRow({ row, product, protocol, gallons }) {
   const amounts = fillAmounts(row, gallons);
   const first = amounts[0], last = amounts[amounts.length - 1];
-  const warnings = product ? [product.amountNote, ...visitProductRates(protocol, product).map((rate) => rate.warning)].filter(Boolean) : [];
+  const noted = useWarned()([product?.amountNote]);
+  const warningOf = useRateWarning();
+  const warnings = product ? [...noted, ...visitProductRates(protocol, product).map(warningOf)].filter(Boolean) : [];
   return (
     <Row>
       <ProductName product={product || { name: row.product }} amount={`Add ${first}`} />
@@ -71,6 +73,7 @@ function TankStep({ title, tank, card, aside, above }) {
     ratesAt: (at) => ({ [leadId]: { label: tank.steps[at].label, amount: tank.steps[at].perGal, unit: "fl_oz", per: "gallon" } }),
   });
   const picked = tank.steps?.[step];
+  const stepNote = useStepNote();
   const dosed = (row) => (picked && row.product === tank.lead ? { ...row, perGallon: { ...row.perGallon, amount: picked.perGal } } : row);
   return (
     <Section title={title} aside={aside} above={above}>
@@ -79,7 +82,7 @@ function TankStep({ title, tank, card, aside, above }) {
         <div style={{ fontWeight: 500 }}>{fillText(tank.gallons)}</div>
         {tank.note && <div style={MUTED}>{tank.note}</div>}
         {tank.steps && <RateSlider steps={tank.steps} step={step} onStep={setStep} name={tank.name} />}
-        {picked?.note && <div role="alert" style={RED}>{picked.note}</div>}
+        {stepNote(picked?.note) && <div role="alert" style={RED}>{stepNote(picked.note)}</div>}
       </Row>
       {tank.products.map((row) => (
         <TankRow key={row.product} row={dosed(row)} product={card.products.find((product) => !product.addOnKey && String(product.id) === String(row.productId))} protocol={card.protocol} gallons={tank.gallons} />
@@ -117,7 +120,7 @@ export default function PestMixSheet({ card, colors, picked = null, onPick, kept
       ))}
       {plan.skip.length > 0 && (
         <Section title="Skip today">
-          {plan.skip.map(({ name, reason }) => <Row key={name}><ProductName product={card.products.find((product) => product.name === name) || { name }} /><div style={MUTED}>{reason}</div></Row>)}
+          {plan.skip.map(({ name, reason }) => <Row key={name}><ProductName product={card.products.find((product) => product.name === name) || { name }} /><ProductWarning of={reason}><div style={MUTED}>{reason}</div></ProductWarning></Row>)}
         </Section>
       )}
       {added.length + sold.length > 0 && (

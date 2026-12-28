@@ -4,8 +4,8 @@
  * The queue (Communications → Owed) is where the office works promises; this
  * is the pager for the ones that slipped. A Waves promise is overdue when
  * its stated due time has passed, or, for the kinds that imply a prompt
- * action, when its implicit deadline has (24 hours for an estimate, the end
- * of the call's ET day for a callback, OVERDUE_IMPLICIT_DAYS for the rest —
+ * action, when its implicit deadline has (24 hours for an estimate, a report or
+ * paperwork, the end of the call's ET day for a callback, OVERDUE_IMPLICIT_DAYS for the rest —
  * `implicitDueAt` in call-commitments). Customer promises never ring — the
  * office cannot act on the customer's side.
  *

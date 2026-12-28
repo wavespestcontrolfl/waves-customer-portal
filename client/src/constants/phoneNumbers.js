@@ -171,9 +171,8 @@ const ALL_NUMBERS = [
 ];
 
 // Waves lines no sender picker offers: the main site's web-only line
-// (server/config/twilio-numbers.js). It answers only a person who reached
-// Waves on it (server/services/website-line-contact.js), so it is never a
-// choice in a "From" list. It is still ours: labels, the Calls callback
+// (server/config/twilio-numbers.js). It answers people who reached Waves on
+// it, from their own thread, so it is never a choice in a "From" list. It is still ours: labels, the Calls callback
 // target and the callback line count it.
 const REPLY_LINE_NUMBERS = [
   {

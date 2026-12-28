@@ -64,9 +64,8 @@ describe('lawnTroubleAreasLive: strict, and only with the spot rules, the v13 pr
 });
 
 describe('the closed lists', () => {
-  test('four places, the sheet draws no place of its own', () => {
+  test('four places', () => {
     expect(areas.PLACES.map((p) => p.id)).toEqual(['front', 'back', 'left_side', 'right_side']);
-    expect(areas.placeChoices()).toEqual([{ id: 'front', label: 'Front' }, { id: 'back', label: 'Back' }, { id: 'left_side', label: 'Left side' }, { id: 'right_side', label: 'Right side' }]);
     expect(areas.isPlace('back')).toBe(true);
     for (const bad of ['roof', '', null, undefined, 3, 'Back']) expect(areas.isPlace(bad)).toBe(false);
   });
@@ -124,14 +123,6 @@ describe('blocksAtPlace: a place keeps only what /complete would refuse there, a
     expect(areas.blocksAtPlace(undefined)).toEqual([]);
   });
 
-  test('blockedMap and blockedTypeMap list only the refusing block of a product, the same predicate as the preflight', () => {
-    const SHARED = [{ type: 'annual_max_rate', matchType: 'active_ingredient', message: 'shared' }];
-    const COUNT = [{ type: 'annual_max_apps', message: 'count' }];
-    const wide = new Map([[P_CEL, SHARED], [uuid(2), [...SHARED, ...COUNT]]]);
-    const byPlace = { front: new Map([[P_CEL, SHARED], [uuid(2), [...SHARED, ...COUNT]]]), back: new Map(), left_side: new Map(), right_side: new Map() };
-    expect(areas.blockedMap({ wide, byPlace })).toEqual({ [uuid(2)]: { front: 'count' } });
-    expect(areas.blockedTypeMap({ wide, byPlace })).toEqual({ [uuid(2)]: { front: 'annual_max_apps' } });
-  });
 });
 
 describe('propertyOf: the property the places work on (the shared visit-property resolver)', () => {
@@ -264,53 +255,26 @@ describe('what a completion stores', () => {
   });
 });
 
-describe('blockedMap: the products a TYPED limit closes at a place', () => {
-  const CAP = [{ type: 'annual_max_apps', message: 'Celsius: 2/2 — LIMIT REACHED.' }];
-  const none = new Map();
-  test('lists the closed places by product; an open place, an unreadable limit and a product open everywhere are not listed', () => {
-    const wide = new Map([[P_CEL, CAP], [uuid(2), CAP], [uuid(3), [{ message: 'could not be read' }]]]);
-    const byPlace = {
-      front: new Map([[P_CEL, CAP], [uuid(2), CAP], [uuid(3), [{ message: 'could not be read' }]]]),
-      back: none, left_side: none, right_side: new Map([[P_CEL, [{ type: 'min_interval_days', message: 'wait' }]]]),
-    };
-    expect(areas.blockedMap({ wide, byPlace })).toEqual({
-      [P_CEL]: { front: 'Celsius: 2/2 — LIMIT REACHED.', right_side: 'wait' },
-      [uuid(2)]: { front: 'Celsius: 2/2 — LIMIT REACHED.' },
-    });
-  });
+describe('limitWarnings: the yearly-limit words, read once for the whole lawn', () => {
+  const read = (capped, products = [{ id: P_CEL, name: 'Celsius' }]) => {
+    engine.v13VisitLimits.mockResolvedValue({ capped: new Map(Object.entries(capped)), warnings: [], blocks: [] });
+    return areas.limitWarnings({ knex: {}, svc, products, rows: new Map() });
+  };
 
-  test('blockedTypeMap carries the limit type of each listed entry (same keys), so the sheet can tell a dose-dependent amount from a count', () => {
-    const amount = [{ type: 'annual_max_rate', matchType: 'v13_amount', message: 'amount' }];
-    const wide = new Map([[P_CEL, CAP], [uuid(2), amount], [uuid(3), [{ message: 'could not be read' }]]]);
-    const byPlace = { front: new Map([[P_CEL, CAP], [uuid(2), amount], [uuid(3), [{ message: 'could not be read' }]]]), back: none, left_side: none, right_side: new Map([[P_CEL, [{ type: 'min_interval_days', message: 'wait' }]]]) };
-    expect(areas.blockedTypeMap({ wide, byPlace })).toEqual({
-      [P_CEL]: { front: 'annual_max_apps', right_side: 'min_interval_days' },
-      [uuid(2)]: { front: 'annual_max_rate' },
+  test('a typed limit of the product gives its words; an unreadable or shared-ingredient block gives none; no place is ever named', async () => {
+    const words = await read({
+      [P_CEL]: [{ type: 'annual_max_apps', matchType: 'product', message: 'Celsius: 2/2 this year.' }],
+      [uuid(2)]: [{ message: 'application limits could not be read.' }],
+      [uuid(3)]: [{ type: 'annual_max_rate', matchType: 'active_ingredient', message: 'shared' }],
     });
-  });
-});
-
-describe('cappedByPlace: the plan\'s own limit reader, once for the lawn and again only for what is capped', () => {
-  const CAP = [{ type: 'annual_max_apps', message: 'x' }];
-  const products = [{ id: P_CEL, name: 'Celsius WG' }, { id: uuid(2), name: 'Other' }];
-  test('nothing capped: one read; every place is the lawn-wide answer', async () => {
-    engine.v13VisitLimits.mockResolvedValue({ capped: new Map(), warnings: [], blocks: [] });
-    const result = await areas.cappedByPlace({ knex: {}, svc, products, rows: new Map() });
+    expect(words).toEqual({ [P_CEL]: 'Celsius: 2/2 this year.' });
     expect(engine.v13VisitLimits).toHaveBeenCalledTimes(1);
-    expect(Object.keys(result.byPlace)).toEqual(areas.PLACE_IDS);
+    expect(engine.v13VisitLimits.mock.calls[0]).toHaveLength(5);
   });
 
-  test('something capped: each place re-reads only the capped products, with the place as the sixth argument', async () => {
-    engine.v13VisitLimits.mockImplementation(async (knex, service, items, rows, targets, options) => ({
-      capped: new Map(!options?.place || options.place === 'front' ? [[P_CEL, CAP]] : []), warnings: [], blocks: [],
-    }));
-    const result = await areas.cappedByPlace({ knex: {}, svc, products: [...products, products[0]], rows: new Map() });
-    const calls = engine.v13VisitLimits.mock.calls;
-    expect(calls).toHaveLength(5);
-    expect(calls[0][2].map((line) => line.product.id)).toEqual([P_CEL, uuid(2)]);
-    for (const call of calls.slice(1)) expect(call[2].map((line) => line.product.id)).toEqual([P_CEL]);
-    expect(calls.slice(1).map((call) => call[5])).toEqual(areas.PLACE_IDS.map((place) => ({ place })));
-    expect(areas.blockedMap(result)).toEqual({ [P_CEL]: { front: 'x' } });
+  test('no products: nothing is read', async () => {
+    expect(await read({}, [])).toEqual({});
+    expect(engine.v13VisitLimits).not.toHaveBeenCalled();
   });
 });
 
@@ -330,26 +294,26 @@ describe('preflightPlaces: the /complete check of the places', () => {
 
   test('the method is resolved as the completion resolves it: a missing method on a spot-default product, and the `method` alias, are spot rows; an explicit non-spot method on a spot-default product is not', async () => {
     catalogRows = [{ id: P_CEL, category: 'herbicide' }];
-    // No method, herbicide default (spot): a place is required, and a bad one is refused.
-    expect(await run([{ productId: P_CEL, name: 'Celsius WG' }])).toMatchObject({ status: 400, payload: { code: 'lawn_place_required' } });
+    // No method, herbicide default (spot): a bad place is refused.
     expect(await run([{ productId: P_CEL, name: 'Celsius WG', areaPlace: 'roof' }])).toMatchObject({ status: 400, payload: { code: 'lawn_place_invalid' } });
     // The `method` alias.
-    expect(await run([{ productId: P_CEL, name: 'Celsius WG', method: 'Spot treatment' }])).toMatchObject({ status: 400, payload: { code: 'lawn_place_required' } });
+    expect(await run([{ productId: P_CEL, name: 'Celsius WG', method: 'Spot treatment', areaPlace: 'roof' }])).toMatchObject({ status: 400, payload: { code: 'lawn_place_invalid' } });
     // A spot row with a place passes, whatever the yearly limits say (owner 2026-10-30: warnings, not blocks).
     limits.checkLimits.mockResolvedValue({ allowed: false, blocks: [{ type: 'annual_max_apps', matchType: 'product', message: 'closed' }], warnings: [] });
     expect(await run([{ productId: P_CEL, name: 'Celsius WG', areaPlace: 'front' }])).toBeNull();
-    // An explicit non-spot method on the spot-default product is not a spot row: no place is asked.
+    // An explicit non-spot method on the spot-default product is not a spot row: its place is not looked at.
     limits.checkLimits.mockClear();
-    expect(await run([{ productId: P_CEL, name: 'Celsius WG', applicationMethod: 'broadcast_spray' }, { productId: P_CEL, method: 'Granular broadcast' }])).toBeNull();
+    expect(await run([{ productId: P_CEL, name: 'Celsius WG', applicationMethod: 'broadcast_spray', areaPlace: 'roof' }, { productId: P_CEL, method: 'Granular broadcast' }])).toBeNull();
     expect(limits.checkLimits).not.toHaveBeenCalled();
     // A non-herbicide with no method is a broadcast by default.
     catalogRows = [{ id: P_CEL, category: 'fertilizer' }];
     expect(await run([{ productId: P_CEL, name: 'Feed' }])).toBeNull();
   });
 
-  test('a spot row needs a place on the list', async () => {
-    expect(await run([spot()])).toMatchObject({ status: 400, payload: { code: 'lawn_place_required', error: 'Pick where on the lawn Celsius WG went.' } });
-    expect(await run([spot({ areaPlace: '  ' })])).toMatchObject({ status: 400, payload: { code: 'lawn_place_required' } });
+  // Owner 2026-12-26: a spray names no side of the lawn.
+  test('a spot row with no place passes; one it still names must be on the list', async () => {
+    expect(await run([spot()])).toBeNull();
+    expect(await run([spot({ areaPlace: '  ' })])).toBeNull();
     expect(await run([spot({ areaPlace: 'roof' })])).toMatchObject({ status: 400, payload: { code: 'lawn_place_invalid' } });
     expect(limits.checkLimits).not.toHaveBeenCalled();
   });
@@ -399,11 +363,6 @@ describe('preflightPlaces: the /complete check of the places', () => {
     limits.checkLimits.mockResolvedValue({ allowed: false, blocks: [block], warnings: [] });
     expect(await run([spot({ areaPlace: 'front' })])).toBeNull();
   });
-
-  test('the place refusals that are not limits stay: a missing place stays required whatever the limits say', async () => {
-    limits.checkLimits.mockResolvedValue({ allowed: false, blocks: [{ type: 'annual_max_apps', matchType: 'product', message: 'closed' }], warnings: [] });
-    expect(await run([spot({ areaPlace: 'front' }), spot({ productId: uuid(2) })])).toMatchObject({ status: 400, payload: { code: 'lawn_place_required' } });
-  });
 });
 
 describe('buildContextBlock', () => {
@@ -413,13 +372,12 @@ describe('buildContextBlock', () => {
     expect(await areas.buildContextBlock({ knex: jest.fn(), svc, products: [], rows: new Map(), readFailures: failures() })).toEqual({});
   });
 
-  test('a failed read of the limits is named and sends no closed place (the sheet\'s own unreadable handling stands); the places still show', async () => {
+  test('a failed read of the limits is named and sends no limit words (the sheet\'s own unreadable handling stands); the known areas still show', async () => {
     engine.v13VisitLimits.mockRejectedValue(new Error('db down'));
     const knex = Object.assign(jest.fn(() => { const q = {}; for (const m of ['where', 'orderByRaw']) q[m] = () => q; q.select = async () => []; return q; }), {});
     const readFailures = failures();
     const { troubleAreas } = await areas.buildContextBlock({ knex, svc, products: [{ id: P_CEL, name: 'x' }], rows: new Map(), readFailures });
-    expect(troubleAreas).toMatchObject({ v: 1, known: [], knownUnavailable: false, blocked: {} });
-    expect(troubleAreas.places).toHaveLength(4);
+    expect(troubleAreas).toMatchObject({ v: 1, known: [], knownUnavailable: false, limitWarned: {}, places: [] });
     expect([...readFailures]).toEqual(['trouble_area_limits']);
   });
 });

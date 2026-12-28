@@ -223,9 +223,49 @@ describe('EstimateTalkPanel', () => {
     expect(calls.generate.mock.calls[0][0].lotSqFt).toBe('9000');
   });
 
+  it('takes 0 as the answer when a sanitation job has no debris', async () => {
+    render(<Screen form={{ svcRodentSanitation: true, sanitationArea: '400', sanitationDebris: '' }} />);
+    const box = await screen.findByRole('textbox', { name: /debris to haul away/ });
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    fireEvent.change(box, { target: { value: '0' } });
+    expect(calls.generate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(calls.generate).toHaveBeenCalled());
+    expect(calls.generate.mock.calls[0][0].sanitationDebris).toBe('0');
+  });
+
   it('needs no lot for a service priced from its own size', async () => {
     render(<Screen form={{ homeSqFt: '', lotSqFt: '', svcPreslab: true, preslabSqft: '2000' }} over={{ lookupStatus: { type: 'err' }, hasProfile: false, lawnSqFt: 0 }} />);
     await waitFor(() => expect(calls.generate).toHaveBeenCalled());
+  });
+
+  it('asks no size for a vehicle cockroach treatment, and still asks for a home', async () => {
+    const unknown = { lookupStatus: { type: 'err' }, hasProfile: false, lawnSqFt: 0 };
+    const { unmount } = render(<Screen form={{ homeSqFt: '', lotSqFt: '', svcRoach: true, roachPlace: 'VEHICLE' }} over={unknown} />);
+    await waitFor(() => expect(calls.generate).toHaveBeenCalledTimes(1));
+    unmount();
+    render(<Screen form={{ homeSqFt: '', lotSqFt: '', svcRoach: true, roachPlace: 'HOME' }} over={unknown} />);
+    expect(await screen.findByRole('textbox', { name: 'How many sq ft is the home?' })).toBeInTheDocument();
+    expect(calls.generate).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the lawn size with the plugging question, and says where it came from', async () => {
+    const plug = { svcPlugging: true };
+    const { rerender } = render(<Screen form={plug} over={{ lawnSqFt: 4321, lawnSource: 'on file' }} />);
+    expect(await screen.findByText('Lawn: 4,321 sq ft, on file')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'How many sq ft to plug?' })).toHaveValue('');
+    rerender(<Screen form={plug} over={{ lawnSqFt: 4321, lawnSource: 'estimate' }} />);
+    expect(screen.getByText('Lawn: 4,321 sq ft, estimate')).toBeInTheDocument();
+    rerender(<Screen form={plug} over={{ lawnSqFt: 0 }} />);
+    expect(screen.queryByText(/^Lawn:/)).toBeNull();
+  });
+
+  it('prices plugging alone with no lot, and says that the lookup failed', async () => {
+    render(<Screen form={{ homeSqFt: '', lotSqFt: '', svcPlugging: true, plugArea: '200' }} over={{ lookupStatus: { type: 'err' }, hasProfile: false, lawnSqFt: 0 }} />);
+    await waitFor(() => expect(calls.generate).toHaveBeenCalled());
+    expect(screen.getByRole('alert')).toHaveTextContent('Property lookup failed');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(calls.lookup).toHaveBeenCalledTimes(1);
   });
 
   it('drops a Send that an edit overtook, so a later save cannot open it', async () => {

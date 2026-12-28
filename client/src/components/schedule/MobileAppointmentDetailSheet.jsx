@@ -21,6 +21,7 @@
 //                      pre-filled (defaultCustomer prop).
 // Note save          → PATCH /admin/dispatch/:id/note (new endpoint).
 
+import { X } from 'lucide-react';
 import { useAdminDialogs } from '../../hooks/useAdminDialogs';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -43,6 +44,7 @@ import EstimateProvenanceCard from './EstimateProvenanceCard';
 import BillingLaneCard from './BillingLaneCard';
 import PrepaidYearBox from './PrepaidYearBox';
 import SameDayJobs from './SameDayJobs';
+import ReserviceFor from './ReserviceFor';
 import VisitAgreementBanner from './VisitAgreementBanner';
 import ConsultationOutcomeSheet from '../ConsultationOutcomeSheet';
 import { canRecordConsultationOutcome } from '../../lib/consultationVisit';
@@ -236,9 +238,9 @@ function VisitSheetHeader({ canEdit, onEdit, onClose, savingNote, openAfterSave 
         disabled={savingNote}
         aria-label="Close"
         className={buttonStyles({ density: 'comfortable', variant: 'ghost' })}
-        style={{ height: 44, padding: '0 18px', fontSize: 14 }}
+        style={{ height: 44, width: 44, padding: 0 }}
       >
-        Close
+        <X size={20} aria-hidden />
       </button>
       {canEdit && (
         <button
@@ -1010,14 +1012,13 @@ export default function MobileAppointmentDetailSheet({
                   <span className="u-nums text-ink-secondary" style={{ fontSize: 14 }}>−${visitInvoice.creditApplied.toFixed(2)}</span>
                 </div>
               )}
-              <div className="text-ink-secondary" style={{ fontSize: 14, marginTop: 6 }}>
-                {visitInvoiceStatusNote(visitInvoice)}
-              </div>
+              <div className="text-ink-secondary" style={{ fontSize: 14, marginTop: 6 }}>{visitInvoiceStatusNote(visitInvoice)}</div>
             </div>
           )}
         </section>
 
         <SameDayJobs visitId={service.id} onChanged={() => onAccessChanged?.()} onLinkedJobs={setLinkedJobs} />
+        <ReserviceFor visit={service} office={adminActions} />
 
         {/* Estimate provenance — quoted vs current, plus the exact payment
             posture (annual prepay / setup fee / deposit) from the estimate.
@@ -1237,7 +1238,6 @@ export default function MobileAppointmentDetailSheet({
           serviceId={service.id}
           customerName={service.customerName}
           request={adminFetch}
-          theme="light"
           onClose={() => setShowOutcome(false)}
           onSaved={() => setShowOutcome(false)}
         />

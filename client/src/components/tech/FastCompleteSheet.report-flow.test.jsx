@@ -8,7 +8,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { pickProduct, productLine, sprayBothTanks, tapGallons } from './productLinesTestKit';
+import { pickProduct, productLine, sprayBothTanks, typeGallons } from './productLinesTestKit';
 import { IDBFactory } from 'fake-indexeddb';
 
 vi.mock('./TechTreatmentZoneModal', () => ({
@@ -31,6 +31,9 @@ import FastCompleteSheet from './FastCompleteSheet';
 import { perimeterFeetOf, reportParts } from './FastCompleteReport';
 import { getFastCompletionAttempt } from '../../lib/completion-resume-store';
 import { keepExtrasOpen } from './openExtrasInTests';
+
+const openCustomer = () => fireEvent.click(within(screen.getByRole('group', { name: 'Customer' })).getAllByRole('button')[0]);
+const pickCustomer = (name) => { openCustomer(); fireEvent.click(screen.getByRole('button', { name })); };
 
 keepExtrasOpen();
 
@@ -190,6 +193,7 @@ describe('the visit step', () => {
     for (const gone of ['Ants', 'Outside', 'Inside', 'Spot treatment', 'Perimeter spray', 'Light']) {
       expect(screen.queryByRole('button', { name: gone })).toBeNull();
     }
+    openCustomer();
     expect(screen.getByRole('button', { name: 'Home — spoke with them' }).getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByRole('button', { name: 'Not home — full access' }).getAttribute('aria-pressed')).toBe('false');
     expect(screen.getByRole('button', { name: 'Not home — partial access' }).getAttribute('aria-pressed')).toBe('false');
@@ -322,7 +326,7 @@ describe('generate and read', () => {
   test('the report request carries the note and the taps; the note\'s facts are read beside it', async () => {
     const request = makeRequest();
     await openSheet(request);
-    fireEvent.click(screen.getByRole('button', { name: 'Not home — partial access' }));
+    pickCustomer('Not home — partial access');
     await generate();
     const [payload] = request.bodies('/generate-report');
     // The note is read first, and the report is written from exactly what
@@ -487,7 +491,7 @@ describe('generate and read', () => {
     await openSheet(request);
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
+    pickCustomer('Not home — full access');
     fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('/generate-report')).toHaveLength(2));
     expect(request.bodies('/generate-report')[1]).toMatchObject({ customerInteraction: 'Customer not home — full access', fresh: true });
@@ -509,7 +513,7 @@ describe('generate and read', () => {
     await openSheet(request);
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    tapGallons('LESCO Crosscheck Plus', '8');
+    typeGallons('LESCO Crosscheck Plus', '8');
     expect(screen.getByRole('button', { name: 'Back to the report' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Back to the report' }));
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
@@ -608,8 +612,8 @@ describe('generate and read', () => {
     expect(screen.getByRole('button', { name: /Text, Dec 16.*Saw ants near the garage door seal/ })).toBeTruthy();
 
     // 4th customer option: Home — didn't speak with them.
-    fireEvent.click(screen.getByRole('button', { name: "Home — didn't speak with them" }));
-    expect(screen.getByRole('button', { name: "Home — didn't speak with them" }).getAttribute('aria-pressed')).toBe('true');
+    pickCustomer("Home — didn't speak with them");
+    expect(screen.getByRole('group', { name: 'Customer' }).textContent).toBe("CustomerHome, didn't speak with them");
 
     // Search-only Tips shows zero quick-pick chips before typing; search pick shows full copy and auto-pairs linked Waves blog post.
     expect(screen.queryByRole('button', { name: 'Write your own' })).toBeNull();
@@ -845,7 +849,7 @@ describe('complete and send', () => {
       complete: [{ success: true, completionSmsStatus: 'sent', invoiceId: 'inv-1', invoiceTotal: 95, invoiceStatus: 'sent' }],
     });
     await openSheet(request);
-    fireEvent.click(screen.getByRole('button', { name: 'Not home — partial access' }));
+    pickCustomer('Not home — partial access');
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
@@ -874,16 +878,6 @@ describe('complete and send', () => {
     expect(screen.getByRole('heading', { name: 'Service complete' })).toBeTruthy();
     expect(screen.queryByText(/report went to the customer/)).toBeNull(); // only what needs someone is said
     expect(screen.getByText('Bill: $95.00 due.')).toBeTruthy();
-  });
-
-  test('the sent view lists the server\'s completion advisories', async () => {
-    const advisory = 'Taurus SC: 1.6 fl oz is over the label ceiling. It was recorded, not taken from stock, and the office will review it.';
-    const request = makeRequest({ complete: [{ success: true, completionAdvisories: [advisory] }] });
-    await openSheet(request);
-    await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
-    await screen.findByTestId('fast-complete-sent');
-    expect(screen.getByText(advisory)).toBeTruthy();
   });
 
   test('a bill to a third-party payer is never shown as the customer\'s balance (Codex #5538)', async () => {
@@ -978,7 +972,7 @@ describe('complete and send', () => {
   test('a re-service sends the report text with no pay link and no review ask', async () => {
     const request = makeRequest({ service: RESERVICE });
     await openSheet(request, { ...SERVICE, serviceType: 'Pest Control Re-Service' });
-    expect(screen.getByRole('heading', { name: 'Complete re-service' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Complete service' })).toBeTruthy();
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
@@ -990,7 +984,7 @@ describe('complete and send', () => {
   test('a callback booked under a regular service key is a re-service: no pay link, no review ask', async () => {
     const request = makeRequest({ service: { ...REGULAR, isCallback: true } });
     await openSheet(request);
-    expect(screen.getByRole('heading', { name: 'Complete re-service' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Complete service' })).toBeTruthy();
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');

@@ -197,6 +197,25 @@ postgres('previsit billing quote authority (PostgreSQL)', () => {
     if (admin) { await admin.schema.dropSchemaIfExists(schema, true); await admin.destroy(); }
   });
 
+  test('one of the day\'s linked jobs is called by their count, any other visit by its own service', async () => {
+    const day = jest.spyOn(require('../services/first-stop-run'), 'linkedDay');
+    const { servicesOfDay } = _test;
+    day.mockResolvedValueOnce({ linked: new Set([visitId, 'b', 'c']) });
+    expect(await servicesOfDay(visit)).toBe('3 services');
+    expect(day.mock.calls[0].slice(1)).toEqual([customerId, visit.scheduled_date]);
+    day.mockResolvedValueOnce({ linked: new Set(['b', 'c']) });
+    expect(await servicesOfDay(visit)).toBe('Pest Control');
+    day.mockRejectedValueOnce(new Error('unreadable'));
+    expect(await servicesOfDay(visit)).toBe('Pest Control');
+    // The body and the email say it; the quote that is checked again before the send keeps the visit's own service.
+    day.mockResolvedValue({ linked: new Set([visitId, 'b', 'c']) });
+    const email = jest.spyOn(require('../services/account-membership-email'), 'sendPrevisitBalanceReminder').mockResolvedValue({ ok: true });
+    await _test.deliverLegacyEmail({ visit, amount: 96.6, fresh: [quotedInvoice], emailLegAvailable: true });
+    expect(email.mock.calls[0][0].serviceType).toBe('3 Waves services');
+    expect(visit.service_type).toBe('Pest Control');
+    email.mockRestore(); day.mockRestore();
+  });
+
   test('provider freeze holds payment, credit, new-debt, dues, and failed-payment writers', async () => {
     let entered;
     let release;

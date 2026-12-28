@@ -191,7 +191,7 @@ async function pastVisitMarks(dbh, svc, viewedDay, recordIds) {
     .leftJoin('services as catalog', 'catalog.id', 'ss.service_id')
     .where('sr.customer_id', svc.customer_id)
     .whereIn('sr.id', recordIds)
-    .select('sr.id', 'sr.is_callback', 'sr.service_data', 'ss.scheduled_date as visit_date',
+    .select('sr.id', 'sr.scheduled_service_id', 'sr.is_callback', 'sr.service_data', 'ss.scheduled_date as visit_date',
       'catalog.service_key', 'ss.service_key_snapshot');
   return new Map(rows.map((r) => [String(r.id), { ...r, viewedDay: (calendarDay(r.visit_date) || '') >= viewedDay }]));
 }
@@ -206,6 +206,7 @@ async function loadPastVisits(dbh, svc) {
     });
     const earlier = (services || []).filter((v) => { const day = calendarDay(v.date); return day && day < viewedDay; });
     const marks = await pastVisitMarks(dbh, svc, viewedDay, earlier.map((v) => v.id));
+    const diagnoses = await require('./diagnose-reads').diagnosesByVisit([...marks.values()].map((mark) => mark.scheduled_service_id), dbh);
     return earlier
       // A record the marks read did not return is not provably this customer's past visit: left out.
       .filter((v) => marks.has(String(v.id)) && !marks.get(String(v.id)).viewedDay)
@@ -220,6 +221,7 @@ async function loadPastVisits(dbh, svc) {
           notes: previewText(pastVisitNoteText(v.notes)),
           products: pastVisitProductNames(v.products),
           callback: pastVisitIsFreeReturn(mark, isReserviceVisit),
+          diagnoses: diagnoses.get(mark.scheduled_service_id) || [],
         };
       });
   } catch (err) {

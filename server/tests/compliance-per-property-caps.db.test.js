@@ -91,7 +91,7 @@ describeDb('compliance summaries: annual_max_apps is per lawn', () => {
     }
   });
 
-  test('getProductLimits follows the gate for the v13-only caps: Arena has no stored row, so it appears (cap 2, exceeded) only with the gate on', async () => {
+  test('getProductLimits follows the gate for the v13-only caps: Arena has no stored row, so it appears (cap 1, exceeded) only with the gate on', async () => {
     const arena = await db('products_catalog').where({ name: 'Arena 50 WDG' }).first();
     expect(await db('product_limits').where({ product_id: arena.id, limit_type: 'annual_max_apps' })).toHaveLength(0);
     const customerId = await customerWithTwoProperties([0, 0], arena);
@@ -101,17 +101,17 @@ describeDb('compliance summaries: annual_max_apps is per lawn', () => {
       delete process.env.GATE_LAWN_V13;
       expect(await forArena()).toBeUndefined();
       process.env.GATE_LAWN_V13 = 'true';
-      expect(await forArena()).toMatchObject({ limitValue: 2, currentUsage: 2, status: 'exceeded', severity: 'hard_block' });
+      expect(await forArena()).toMatchObject({ limitValue: 1, currentUsage: 2, status: 'exceeded', severity: 'hard_block' });
     } finally {
       if (saved === undefined) delete process.env.GATE_LAWN_V13; else process.env.GATE_LAWN_V13 = saved;
     }
   });
 
-  // Arena carries three v13 limits (the count of 2, the 56-day gap, the yearly amount): the summaries report all of them.
+  // Arena carries three v13 limits (the count of 1, the 56-day gap, the yearly amount): the summaries report all of them.
   describe('Arena\'s v13 limits are all reported (count, minimum interval, yearly amount)', () => {
     const shape = (rows) => rows.map((l) => [l.limit_type, l.match_type, Number(l.limit_value), l.severity]);
     const arenaRows = async (hardOnly = false) => (await ComplianceService.limitRowsWithV13Caps({ hardOnly })).filter((l) => l.product_name === 'Arena 50 WDG' || l.product_name === 'Arena S.E. 50 WDG Insecticide 2.5 lb. (Florida Only)');
-    const ALL = [['annual_max_apps', 'product', 2, 'hard_block'], ['min_interval_days', 'product', 56, 'hard_block'], ['annual_max_rate', 'v13_amount', 0.294, 'hard_block']];
+    const ALL = [['annual_max_apps', 'product', 1, 'hard_block'], ['min_interval_days', 'product', 56, 'hard_block'], ['annual_max_rate', 'v13_amount', 0.294, 'hard_block']];
     const sorted = (rows) => rows.sort((a, b) => String(a[0]).localeCompare(b[0]));
     const withGate = async (value, fn) => {
       const saved = process.env.GATE_LAWN_V13;
@@ -204,7 +204,7 @@ describeDb('compliance summaries: annual_max_apps is per lawn', () => {
       });
 
       test('the count row keeps reading the application count', async () => {
-        expect((await arenaCustomer([{ daysAgo: 0, rate: 0.147 }, { daysAgo: 0, rate: 0.147 }])).annual_max_apps).toMatchObject({ usage: 2, status: 'exceeded', limit: 2 });
+        expect((await arenaCustomer([{ daysAgo: 0, rate: 0.147 }, { daysAgo: 0, rate: 0.147 }])).annual_max_apps).toMatchObject({ usage: 2, status: 'exceeded', limit: 1 });
       });
     });
 

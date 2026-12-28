@@ -35,7 +35,7 @@ async function loadVisit(id) {
     .leftJoin('customers as c', 'c.id', 's.customer_id')
     .where('s.id', id)
     .first(
-      's.id', 's.visit_id', 's.technician_id', 's.status', 's.arrived_at', 's.scheduled_date',
+      's.id', 's.visit_id', 's.customer_id', 's.technician_id', 's.status', 's.arrived_at', 's.scheduled_date',
       's.lat as service_lat', 's.lng as service_lng', 's.service_address_line1', 's.service_address_city', 's.service_address_zip',
       'c.address_line1 as customer_address_line1', 'c.city as customer_city', 'c.zip as customer_zip',
       'c.latitude as customer_latitude', 'c.longitude as customer_longitude', 'c.first_name', 'c.last_name',
@@ -148,16 +148,41 @@ async function askOne(card, now) {
   const waiting = db('tech_notifications').where({ id: card.id }).whereRaw(WAITING_SQL);
   if (answer === 'drop') { await waiting.del(); return; }
   const { waiting: _over, ...payload } = card.payload;
-  const asked = await waiting.update({ payload: JSON.stringify({ ...payload, minutes: answer }), created_at: new Date(now), updated_at: new Date(now) });
-  if (asked) {
+  const shown = { payload: JSON.stringify({ ...payload, minutes: answer }), created_at: new Date(now), updated_at: new Date(now) };
+  if (!require('./tech-alerts').techAlertsOn()) return tellOfficeOfLeftStop({ card, visit, waiting, shown, minutes: answer });
+  if (await waiting.update(shown)) {
     await sendPush(card.technician_id, { cardId: card.id, visit, dedupeKey: card.dedupe_key, minutes: answer, date: payload.scheduled_date, headline: card.message });
   }
+}
+
+// Technician alerts are off (tech-alerts.js): the wait ends and the office is told in one write, or the question waits again.
+function tellOfficeOfLeftStop({ card, visit, waiting, shown, minutes }) {
+  return db.transaction(async (trx) => {
+    if (!(await waiting.transacting(trx).update(shown))) return;
+    const told = await require('./tech-alerts').tellOffice({
+      trx, technicianId: card.technician_id, customerId: visit.customer_id, expiresAt: new Date(Date.now() + BANNER_LIFE_MS).toISOString(),
+      customer: require('./admin-alert-names').fullName(visit) || 'a stop', key: card.dedupe_key, subject: { type: 'visit', id: String(visit.id) },
+      say: (who, tech) => `${tech} left ${who} still open`, why: () => `On site ${minutes} min, and the visit is not closed out`,
+      link: closeoutUrl(visit.id, card.payload.scheduled_date, minutes),
+    });
+    if (!told) throw new Error('the admin notification was not saved');
+  });
+}
+
+// The office's notice (tech-alerts.js) goes the way the card does: the stop is closed, moved, arrived at again or someone else's.
+async function closeAnsweredOfficeNotices() {
+  const { LEFT_STOP_CLOSED_SQL } = require('./tech-notice-scope');
+  const over = await db('tech_notifications').where({ type: TYPE }).whereRaw(LEFT_STOP_CLOSED_SQL).whereRaw("created_at > now() - interval '7 days'")
+    .whereRaw(`EXISTS (SELECT 1 FROM notifications o WHERE o.recipient_type = 'admin' AND o.done_at IS NULL AND o.metadata->>'dedupeKey' = tech_notifications.dedupe_key)`)
+    .pluck('dedupe_key');
+  await require('./admin-alert-episodes').closeAdminAlertKeys(db, over, 'left_stop_over', { resolution: 'The stop was closed out, moved or arrived at again' });
 }
 
 /** Every minute (scheduler.js): shows and sends each question whose truck has been gone ASK_AFTER_MS. Never throws. */
 async function askAboutLeftStops({ now = Date.now() } = {}) {
   if (isStaffMaintenanceEnabled()) return;
   try {
+    await closeAnsweredOfficeNotices();
     const cards = await db('tech_notifications').where({ type: TYPE }).whereNull('dismissed_at').whereRaw(WAITING_SQL);
     for (const card of cards) {
       await askOne(card, now).catch((err) => logger.warn(`[truck-left-stop] ask failed for card ${card.id}: ${err.code || err.name || 'error'}`));

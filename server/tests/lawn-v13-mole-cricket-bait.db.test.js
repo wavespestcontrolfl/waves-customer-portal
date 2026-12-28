@@ -35,7 +35,7 @@ describe('recipe: mole cricket nymphs move to June and the July scout visit, wit
   test.each(TRACKS)('%s: June and July carry the Advion line with the label rules; August and the notes no longer send nymphs to Talak', (grass) => {
     for (const month of ['Jun', 'Jul']) {
       const advion = lineFor(visit(grass, month).secondary, NAME);
-      expect(advion).toMatch(/mole cricket nymph spots on the tunnel areas, 3 lb per 1,000 sq ft of treated area by hand shaker \(bait, not a whole-lawn tool\)/);
+      expect(advion).toMatch(/mole cricket nymph spots on the tunnel areas, 3 lb per 1,000 sq ft of treated area by hand spreader \(bait, not a whole-lawn tool\)/);
       expect(advion).toMatch(/soil dry: water the spot lightly before/);
       expect(advion).toMatch(/apply late in the day to dry grass/);
       expect(advion).toMatch(/then no irrigation or rain-dependent watering for 3 days/);
@@ -56,7 +56,7 @@ describe('recipe: mole cricket nymphs move to June and the July scout visit, wit
     expect(lineFor(visit(grass, 'Oct').secondary, N.DYL)).toBe(`${N.DYL} — grubs or mole crickets, spreader visit only, water in`);
     const notes = v13Recipe[grass].notes.join('\n');
     expect(notes).toMatch(/Mole cricket nymphs, June and the July scout visit/);
-    expect(notes).toMatch(/Advion Insect Granule \(indoxacarb, Group 22A\) on the tunnel areas, 3 lb per 1,000 sq ft of treated area by hand shaker/);
+    expect(notes).toMatch(/Advion Insect Granule \(indoxacarb, Group 22A\) on the tunnel areas, 3 lb per 1,000 sq ft of treated area by hand spreader/);
     expect(notes).toMatch(/so the one-tool rule holds/);
     expect(notes).toMatch(/Label yearly maximum: 4\.6 lb per 1,000 sq ft, so Advion goes on a spot once a year, at 3 lb\. The July visit is for new tunnel areas that were not baited in June\./);
     expect(notes).toMatch(/Acelepryn is not a mole cricket product in this program/);
@@ -82,10 +82,10 @@ describe('recipe: Group 11 stacking (Headway label: no more than 2 consecutive Q
   test.each(TRACKS)('%s: October large patch is Velista alone on a take-all lawn; December is Velista; large patch alone keeps Artavia then Velista', (grass) => {
     const oct = visit(grass, 'Oct').secondary;
     expect(lineFor(oct, N.ART)).toMatch(/mapped large patch with Velista at 2 gal per 1,000 sq ft, only on a lawn mapped for large patch alone; a lawn also mapped for take-all had Artavia in September and gets Headway today/);
-    expect(lineFor(oct, N.VEL)).toMatch(/^Velista — mapped large patch at 2 gal per 1,000 sq ft, with Artavia on a lawn mapped for large patch alone, and alone on a lawn also mapped for take-all; fairy ring/);
+    expect(lineFor(oct, N.VEL)).toMatch(/^Velista — mapped large patch, 0\.5 to 0\.7 oz per 1,000 sq ft at 2 gal per 1,000 sq ft, with Artavia on a lawn mapped for large patch alone, and alone on a lawn also mapped for take-all; fairy ring/);
     expect(lineFor(oct, 'Headway Fungicide')).toMatch(/mapped take-all areas, second fall application/);
     const dec = visit(grass, 'Dec').secondary;
-    expect(lineFor(dec, N.VEL)).toMatch(/active large patch, mapped areas, on a lawn also mapped for take-all/);
+    expect(lineFor(dec, N.VEL)).toMatch(/active large patch, 0.5 to 0.7 oz per 1,000 sq ft, mapped areas, on a lawn also mapped for take-all/);
     expect(lineFor(dec, N.ART)).toBe(`${N.ART} — active large patch, mapped areas, on a lawn mapped for large patch alone, and on a lawn also mapped for take-all that took Velista in both October and November (November's Velista ended the Group 11 run)`);
     expect(lines(dec).findIndex((line) => line.startsWith('Velista')) ).toBeLessThan(lines(dec).findIndex((line) => line.startsWith('Artavia')));
     const notes = v13Recipe[grass].notes.join('\n');

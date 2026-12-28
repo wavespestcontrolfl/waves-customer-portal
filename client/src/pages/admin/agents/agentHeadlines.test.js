@@ -23,9 +23,9 @@ describe("change", () => {
 });
 
 describe("the words over a chart", () => {
-  it("say steady when little moved, and the plain total when nothing can be compared", () => {
+  it("say steady when little moved, and the name when nothing can be compared", () => {
     expect(words(week, "usd").say).toBe("Spending held steady");
-    expect(words(usageIn(days(), MONTH), "tokens")).toEqual({ say: "3K tokens used", sub: "3K tokens by day, last 30 days" });
+    expect(words(usageIn(days(), MONTH), "tokens")).toEqual({ say: "Token use", sub: "3K tokens by day, last 30 days" });
     expect(words(usageIn(days((i) => ({ calls: 1, unpricedCalls: i === 29 ? 1 : 0 })), WEEK), "usd").sub).toBe("$7.00 by day, last 7 days, 1 call not priced");
   });
 
@@ -37,7 +37,7 @@ describe("the words over a chart", () => {
     const t = total(week.rows);
     expect(rankWords({ usage: week, measure: "usd", t, kind: "area", top: { name: "Calls", amount: 3.5 } }))
       .toEqual({ say: "50% of the cost goes to Calls", sub: "Cost by area, last 7 days, $7.00 total" });
-    expect(rankWords({ usage: week, measure: "calls", t: total([]), kind: "model" }).say).toBe("0 calls made");
+    expect(rankWords({ usage: week, measure: "calls", t: total([]), kind: "model" }).say).toBe("Calls");
   });
 
   it("name the area that fails most only when one clearly does", () => {
@@ -51,13 +51,13 @@ describe("the words over a chart", () => {
     const say = (lanes) => modelWords({ usage: week, measure: "tokens", rows: week.rows, whole: 1400, lanes }).say;
     expect(say([{ name: "Drafts", amount: 2 }, { name: "Triage", amount: 1 }])).toBe("Drafts uses it most");
     expect(say([{ name: "Drafts", amount: 2 }])).toBe("Only Drafts uses it");
-    expect(say([{ name: "Drafts", amount: 2 }, { name: "Triage", amount: 2 }])).toBe("700 tokens used");
+    expect(say([{ name: "Drafts", amount: 2 }, { name: "Triage", amount: 2 }])).toBe("Token use");
   });
 
   it("never call a lane the only one, or the biggest spender, over calls the chart cannot show", () => {
     const say = (over, measure, lanes) => modelWords({ usage: week, measure, rows: [row(DAYS[29], over)], whole: 100, lanes }).say;
     expect(say({}, "tokens", [{ name: "Drafts", amount: 100 }, { name: "Triage", amount: 0 }])).toBe("Drafts uses it most");
-    expect(say({ unpricedCalls: 3 }, "usd", [{ name: "Drafts", amount: 1 }, { name: "Triage", amount: 0 }])).toBe("$1.00 spent");
+    expect(say({ unpricedCalls: 3 }, "usd", [{ name: "Drafts", amount: 1 }, { name: "Triage", amount: 0 }])).toBe("Spending");
   });
 
   it("lead a lane with its failures", () => {

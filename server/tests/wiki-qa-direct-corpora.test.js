@@ -9,9 +9,9 @@
  *    pricing and product documents both retrieve without needing every question word.
  *  - Selected direct documents hydrate ALL chunks in chunk_index order so multi-chunk
  *    protocols never drop safety rules in later chunks.
- *  - Technician direct-corpus reads live-check products_catalog.label_verified_at,
- *    withholding unverified non-mL rates (fail closed on DB error) as well as mL rates
- *    and vendor prices.
+ *  - Technician direct-corpus reads live-check products_catalog: a product hidden from
+ *    technicians is never named (none is on a DB error), and unverified non-mL rates,
+ *    mL rates and vendor prices are withheld.
  *  - Customer-facing queries read only customer-safe direct corpora.
  *  - Answers that draw on direct:* entries are never filed back into knowledge_base.
  */
@@ -159,9 +159,9 @@ describe('WikiQA mirror exclusion and direct-corpora retrieval', () => {
 
   test('technician query keeps verified non-mL rate, strips mL rate & vendor prices, and withholds unverified ounce rate', async () => {
     mockProductsCatalog = [
-      { id: 42, label_verified_at: '2026-10-01T00:00:00Z' },
-      { id: 43, label_verified_at: null },
-      { id: 44, label_verified_at: '2026-10-01T00:00:00Z' },
+      { id: 42, active: true, tech_selectable: true, label_verified_at: '2026-10-01T00:00:00Z' },
+      { id: 43, active: true, tech_selectable: true, label_verified_at: null },
+      { id: 44, active: true, tech_selectable: true, label_verified_at: '2026-10-01T00:00:00Z' },
     ];
     mockEmbeddingChunks = [
       {
@@ -205,7 +205,7 @@ describe('WikiQA mirror exclusion and direct-corpora retrieval', () => {
     expect(answerPrompt).not.toContain('25 mL');
   });
 
-  test('technician lookup fails closed and withholds product rates if label verification query throws', async () => {
+  test('technician lookup names no product if it cannot check which ones are hidden', async () => {
     mockProductsError = new Error('catalog db unavailable');
     mockEmbeddingChunks = [
       {
@@ -218,9 +218,42 @@ describe('WikiQA mirror exclusion and direct-corpora retrieval', () => {
     ];
 
     const found = await WikiQA.lookup('Talstar P', { source: 'tech_field', audience: 'technician' });
-    expect(found).toContain('Signal Word: Caution');
-    expect(found).not.toContain('Default Rate: 1 oz');
-    expect(found).toContain('rate not label-verified');
+    expect(found).toBeNull();
+  });
+
+  test.each([[{ tech_selectable: false }], [{ tech_selectable: null }], [{ active: false }], [{ active: null }]])('a product hidden from technicians or retired never reaches their answer, and still reaches the office: %o', async (state) => {
+    mockProductsCatalog = [{ id: 9, active: true, tech_selectable: true, label_verified_at: '2026-10-01T00:00:00Z', ...state }];
+    mockEmbeddingChunks = [{ source: 'product_catalog', source_id: '9', chunk_index: 0, title: 'Hidden Bait', content: 'Signal Word: Caution' }];
+    expect(await WikiQA.lookup('Hidden Bait', { source: 'tech_field', audience: 'technician' })).toBeNull();
+    expect(await WikiQA.lookup('Hidden Bait', { source: 'admin_manual', audience: 'admin' })).toContain('Signal Word: Caution');
+  });
+
+  test('asking for a hidden product never answers with another one and its rate', async () => {
+    mockProductsCatalog = [
+      { id: 9, active: true, tech_selectable: false, label_verified_at: null },
+      { id: 10, active: true, tech_selectable: true, label_verified_at: '2026-10-01T00:00:00Z' },
+      { id: 11, active: true, tech_selectable: true, label_verified_at: '2026-10-01T00:00:00Z' },
+    ];
+    mockEmbeddingChunks = [
+      { source: 'product_catalog', source_id: '9', chunk_index: 0, title: 'PT Alpine Fly Bait', content: 'Signal Word: Caution' },
+      { source: 'product_catalog', source_id: '10', chunk_index: 0, title: 'Advion Fire Ant Bait', content: 'Default Rate: 1.5 lb' },
+      { source: 'product_catalog', source_id: '11', chunk_index: 0, title: 'Alpine WSG', content: 'Default Rate: 10 g' },
+    ];
+    const tech = { source: 'tech_field', audience: 'technician' };
+    expect(await WikiQA.lookup('PT Alpine Fly Bait', tech)).toBeNull();
+    for (const asked of ['PT Alpine Fly Bait', 'Alpine Fly Bait', 'PT  Alpine Fly Bait']) expect(await WikiQA.lookup(`What is the rate for ${asked}?`, tech)).toBeNull();
+    expect(await WikiQA.lookup('What is the rate for Advion Fire Ant Bait?', tech)).toContain('1.5 lb');
+    expect(await WikiQA.lookup('Advion Fire Ant Bait', tech)).toContain('1.5 lb');
+    mockProductsCatalog.push({ id: 12, active: true, tech_selectable: false }, { id: 13, active: true, tech_selectable: true, label_verified_at: '2026-10-01T00:00:00Z' });
+    mockEmbeddingChunks.push(
+      { source: 'product_catalog', source_id: '12', chunk_index: 0, title: 'Kieserite', content: 'Category: fertilizer' },
+      { source: 'product_catalog', source_id: '13', chunk_index: 0, title: 'LESCO 8-2-12 Kieserite Palm Fertilizer', content: 'Default Rate: 1.5 lb' },
+    );
+    expect(await WikiQA.lookup('Kieserite', tech)).toBeNull();
+    // Its brand alone, or a general question, is not asking for it.
+    expect(await WikiQA.lookup('Alpine', tech)).toContain('10 g');
+    expect(await WikiQA.lookup('Which bait kills fire ants?', tech)).toContain('1.5 lb');
+    expect(await WikiQA.lookup('Alpine WSG', tech)).toContain('10 g');
   });
 
   test('customer-facing query reads only customer-safe direct corpora (company_facts, service, prep_guide)', async () => {

@@ -3,8 +3,8 @@ import { Badge, UiSurface, buttonStyles } from "../../../components/ui";
 import { BarRow, CHART_SUCCESS, fmtInt } from "../../../components/dashboard/chartPrimitives";
 import { RowLink } from "./RowLink";
 
-// What will not bill by itself, and how much of the book is on autopay (/admin/billing-health). Every recurring plan
-// and the monthly-dues lane are two separate counts.
+// What will not bill by itself, and how much of the monthly dues is on autopay (/admin/billing-health). The share of every
+// recurring plan is the card's headline.
 const ATTENTION = [
   ["no_payment_method", "No card"],
   ["autopay_unchargeable", "Can't charge"],
@@ -16,12 +16,11 @@ const ATTENTION = [
 ];
 
 function Coverage({ label, chargeable, total }) {
-  const pct = total > 0 ? Math.round((chargeable / total) * 100) : 0;
+  const pct = Math.round((chargeable / total) * 100);
   return <BarRow label={label} value={`${fmtInt(chargeable)} of ${fmtInt(total)} · ${pct}%`} share={pct} color={CHART_SUCCESS} />;
 }
 
 export default function BillingHealthPanel({ summary }) {
-  const plans = summary.recurring_plans;
   const attention = ATTENTION.filter(([key]) => summary[key] > 0);
   return (
     <UiSurface className="space-y-4">
@@ -35,10 +34,7 @@ export default function BillingHealthPanel({ summary }) {
         ))}
         {attention.length === 0 && <Badge tone="neutral">Healthy</Badge>}
       </div>
-      <div className="space-y-3">
-        {plans && <Coverage label="All recurring plans autopay" chargeable={plans.autopay_chargeable} total={plans.total} />}
-        <Coverage label="Monthly dues autopay (MRR lane)" chargeable={summary.autopay_chargeable} total={summary.total_billable} />
-      </div>
+      {summary.total_billable > 0 && <Coverage label="Monthly dues on autopay" chargeable={summary.autopay_chargeable} total={summary.total_billable} />}
       <RowLink href="/admin/billing-recovery?tab=at-risk" className={buttonStyles({ density: "comfortable", className: "w-full no-underline md:w-auto" })}>
         Open billing recovery
       </RowLink>

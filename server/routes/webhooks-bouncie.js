@@ -27,6 +27,7 @@ const mileageService = require('../services/bouncie-mileage');
 const gpsArrivalDetector = require('../services/gps-arrival-detector');
 const truckClockIn = require('../services/truck-clock-in');
 const truckLeftStop = require('../services/truck-left-stop');
+const checkEngineAlert = require('../services/check-engine-alert');
 const { pingTechLocation, readTechStatus } = require('../services/tech-status');
 const { FUTURE_TIMESTAMP_TOLERANCE_MS } = require('../services/customer-tracking-eta');
 const {
@@ -401,6 +402,8 @@ async function processTrackingEvent({ logId, eventType, payload, verified = fals
   try {
     const normalizedEventType = normalizeEventType(eventType);
     const imei = extractImei(payload);
+    // Before the technician lookup: a vehicle nobody is assigned to can have its light on too. Never waited for.
+    if (verified) void checkEngineAlert.noteCheckEngineLight({ eventType: normalizedEventType, payload });
     const tech = await resolveTechnician(imei);
     if (!tech) {
       logger.warn(`[webhooks-bouncie] unknown IMEI ${imei || '(missing)'} for event ${normalizedEventType}`);
@@ -504,8 +507,11 @@ router.post('/', async (req, res) => {
   // Answer fast; process in the background so Bouncie never sees a slow 2xx.
   res.status(200).json({ ok: true });
 
+  const verified = verify.matched === true && verify.mode === 'enforce';
   if (duplicate) {
     logger.info(`[webhooks-bouncie] duplicate ${eventType} imei=${imei || '(missing)'} skipped`);
+    // Safe to repeat (it reads the log, rings once): a redelivery raises a bell that failed the first time.
+    if (verified) void checkEngineAlert.noteCheckEngineLight({ eventType, payload });
     return;
   }
 
@@ -513,7 +519,7 @@ router.post('/', async (req, res) => {
     logId,
     eventType,
     payload,
-    verified: verify.matched === true && verify.mode === 'enforce',
+    verified,
   }).catch((err) => {
     logger.error(`[webhooks-bouncie] setImmediate error: ${err.message}`);
   }));

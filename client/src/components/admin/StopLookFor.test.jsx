@@ -29,6 +29,16 @@ it('lists the first five for the month, and says how many there are in all', () 
   expect(screen.queryByRole('button', { name: /Show all/ })).not.toBeInTheDocument();
 });
 
+it('lists palms apart from shrubs, each with its own five', () => {
+  const rows = (section, from, to) => Array.from({ length: to - from + 1 }, (_, i) => ({ ...problem(from + i), section }));
+  show({ lookFor: [...rows('Palms', 1, 8), ...rows('Shrubs and hedges', 9, 11)] });
+  const palms = screen.getByRole('list', { name: 'Palms' });
+  expect(within(palms).getAllByRole('listitem')).toHaveLength(5);
+  expect(within(screen.getByRole('list', { name: 'Shrubs and hedges' })).getAllByRole('listitem')).toHaveLength(3);
+  fireEvent.click(screen.getByRole('button', { name: 'Show all 8 for palms' }));
+  expect(within(palms).getAllByRole('listitem')).toHaveLength(8);
+});
+
 it('opens a problem over the stop, and tries again when it does not load', async () => {
   const request = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ entry });
   show({}, request);
@@ -47,7 +57,7 @@ it('opens a problem over the stop, and tries again when it does not load', async
 it('shows what was used last time, by short name', () => {
   show({ lookFor: [], lastProducts: { date: '2026-11-20', callback: true, products: [{ name: 'LESCO 90/10 Nonionic Surfactant', amount: '1.28 fl oz' }, { name: 'Celsius WG', amount: null }] } });
   expect(screen.getByRole('heading', { name: 'Used last time, November 20 (callback)' })).toBeInTheDocument();
-  expect(screen.getAllByRole('listitem').map((row) => row.textContent)).toEqual(['90/10 Surfactant1.28 fl oz', 'Celsius WG']);
+  expect(screen.getAllByRole('listitem').map((row) => row.textContent)).toEqual(['90/10 Surfactant1.28 fl oz', 'Celsius']);
 });
 
 it('says so when last time could not be checked, and shows nothing when there is nothing', () => {

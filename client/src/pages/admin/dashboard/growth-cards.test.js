@@ -1,3 +1,4 @@
+import { CHART_ALERT } from "../../../components/dashboard/chartPrimitives";
 import { describe, expect, it } from "vitest";
 import { customerSlides, profitSlides } from "./growth-cards";
 
@@ -18,19 +19,19 @@ const rows = (slide) => slide.rows.map((row) => [row.label, row.value]);
 describe("customers won", () => {
   it("ranks channels by profit, and says how many are too small to judge", () => {
     const { Profit, LTV } = customers(capAlloc);
-    expect(Profit).toMatchObject({ say: "Google Business leads", note: "1 channel under 5 customers left out" });
+    expect(Profit).toMatchObject({ say: "Google Business makes the most profit, $2,500", note: "1 channel under 5 customers left out" });
     expect(rows(Profit)).toEqual([["Google Business (25)", "$2,500"], ["Google Ads (9)", "$900"]]);
-    expect(LTV.say).toBe("$540 a paid customer, 8.6x the cost");
+    expect(LTV.say).toBe("A paid customer is worth $540, 8.6x the cost");
   });
 
   it("leads the costs with money that won nobody, and marks a cost that is not all recorded", () => {
     const { Cost } = customers(capAlloc);
-    expect(Cost.say).toBe("$63 to win a customer");
+    expect(Cost.say).toBe("It costs $63 to win a customer");
     expect(rows(Cost)).toEqual([["Facebook ads (0)", "$300 spent, none won"], ["Google Ads (9)", "$112"], ["Google Business (25)", "At least $4"]]);
   });
 
   it("counts every new customer, small channels included", () => {
-    expect(customers(capAlloc).New).toMatchObject({ say: "36 plan customers won" });
+    expect(customers(capAlloc).New).toMatchObject({ say: "Google Business won the most plan customers, 25 of 36" });
     expect(customers(capAlloc).New.rows).toHaveLength(3);
   });
 
@@ -66,6 +67,7 @@ describe("profit", () => {
     expect(Costs.note).toBe("Your pay is not fully counted yet");
     expect(rows(Costs).at(-1)[0]).toBe("Profit before your pay");
     expect(profit([month(11, -4)]).Month).toMatchObject({ say: "You lost 4% after your pay", tone: "bad" });
+    expect(profit([{ ...month(11, -4), spend: { ...spend, profit: -400 } }]).Costs.rows.at(-1)).toMatchObject({ value: "−$4", amount: 400, color: CHART_ALERT });
     expect(profit([{ ...month(11, 14), spend: null }]).Costs.say).toBe("Breakdown unavailable");
     expect(profit([]).Month.say).toBe("No data yet");
   });

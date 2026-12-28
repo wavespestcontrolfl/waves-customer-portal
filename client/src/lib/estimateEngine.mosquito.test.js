@@ -59,11 +59,12 @@ describe("mosquito +5% reprice — client mirror pins", () => {
     expect(oneTimeMosquitoLadderPrice(65000)).toBe(309 + 3 * 26);
   });
 
-  it("a recurring customer's one-time mosquito never goes under the $199 minimum", () => {
-    const line = (lotSqFt) => calculateEstimate(mosquitoInput({ lotSqFt, svcMosquito: false, svcOnetimeMosquito: true, isRecurringCustomer: true }))
+  it("a plan customer's one-time mosquito gets the full 15% off; anyone else pays $199 or more", () => {
+    const line = (lotSqFt, isRecurringCustomer = true) => calculateEstimate(mosquitoInput({ lotSqFt, svcMosquito: false, svcOnetimeMosquito: true, isRecurringCustomer }))
       .oneTime.items.find((item) => item.name === "OT Mosquito");
     expect(ONE_TIME_MOSQUITO_FLOOR).toBe(199);
-    expect(line(7000).price).toBe(199);
+    expect(line(7000).price).toBe(169);
+    expect(line(7000, false).price).toBe(199);
   });
 
   it("adds $85/added acre above 2 acres except at the 200,000 sq ft record cap (server parity)", () => {

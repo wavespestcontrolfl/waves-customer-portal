@@ -1,5 +1,7 @@
 'use strict';
 
+const { verticalGalPerFtPerFtDepth } = require('./termite-pretreat-rates.json');
+
 const TERMITE_SCOPE = Object.freeze({
   WDO: 'wdo_inspection',
   PRE_SLAB: 'pre_slab_termiticide',
@@ -42,4 +44,16 @@ function classifyTermiteScope(value) {
   return null;
 }
 
-module.exports = { TERMITE_SCOPE, classifyTermiteScope };
+// A pre-treat of footers only, no slab (owner 2026-12-28): its feet, depth and sides, and the gallons the labels call for
+// (4 gal per 10 ft for each ft of depth, each side). Null until all three are known, so a missing one is never priced.
+function footerJob({ linearFt, depthFt, sides } = {}) {
+  const job = { linearFt: Number(linearFt), depthFt: Number(depthFt), sides: Number(sides) };
+  if (!(job.linearFt > 0 && job.depthFt > 0 && Number.isFinite(job.linearFt * job.depthFt)) || ![1, 2].includes(job.sides)) return null;
+  return {
+    ...job,
+    gallons: Math.round(job.linearFt * verticalGalPerFtPerFtDepth * job.depthFt * job.sides * 10) / 10,
+    text: `${job.linearFt.toLocaleString('en-US')} ft of footer, ${job.depthFt} ft deep, ${job.sides === 2 ? 'both sides' : 'one side'}`,
+  };
+}
+
+module.exports = { TERMITE_SCOPE, classifyTermiteScope, footerJob };

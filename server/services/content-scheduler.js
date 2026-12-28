@@ -11,9 +11,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const MODELS = require('../config/models');
 const { dispatchWithFallback } = require('./llm/call');
-const { parseETDateTime, etDateString, addETDays } = require('../utils/datetime-et');
-
-const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+const { parseETDateTime } = require('../utils/datetime-et');
 
 // Astro states the scheduled-publish consumer (processScheduledPosts) skips:
 // a row in one of them, or carrying PR/branch markers, would be accepted and
@@ -58,20 +56,9 @@ function httpUrlOrNull(value) {
 // A weekly series post from the intake route (routes/social-series-ingest.js).
 const SERIES_SOURCE_TYPE = 'series';
 
-// A saved Social Studio campaign draft (Campaign Builder > Save Draft, SOC-01)
-// waits at status 'draft' with no time until the Calendar gives it one.
+// A saved campaign draft from the retired Campaign Builder that was given a time
+// before it closed still posts with its own image, or goes back to a draft.
 const SAVED_DRAFT = { source_type: 'campaign_builder', status: 'draft', publish_status: 'pending' };
-
-// An autonomous Studio run also saves its draft through saveCampaignDraft
-// (social_content_studio_runs.social_media_post_id), but that draft posts only
-// through its own guarded approval (approveAutonomousRun: review liveness,
-// milestone, season and location checks, one shared claim). Never list or
-// schedule it here, or an approval could post it a second time.
-function notAutonomousRunDraft(query) {
-  return query.whereNotIn('id', db('social_content_studio_runs')
-    .whereNotNull('social_media_post_id')
-    .select('social_media_post_id'));
-}
 
 // Pre-publish, platforms_posted holds the REQUESTED channel list (strings, or
 // {platform} objects once publishToAll has written results).
@@ -104,7 +91,7 @@ function storedList(value) {
 // channels in platforms_posted with results, and the next tick reads them; it
 // records like a typed scheduled post instead. A saved draft takes no GBP image
 // (GBP takes only an approved card), so it posts to GBP text-only. Every other
-// scheduled row gets none and publishes exactly as before.
+// scheduled row reuses the image an earlier try saved on it, so a retry never pays for a new one.
 function storedPostOptions(social, { dryRun = false } = {}) {
   const postId = dryRun ? {} : { postId: social.id };
   if (social.source_type === SERIES_SOURCE_TYPE) {
@@ -124,36 +111,9 @@ function storedPostOptions(social, { dryRun = false } = {}) {
       ...postId,
     };
   }
-  if (social.source_type !== SAVED_DRAFT.source_type) return {};
   const imageUrl = httpUrlOrNull(social.image_url);
-  return { ...(imageUrl ? { imageUrl } : {}), noAiImage: true, ...postId };
-}
-
-function parseCalendarStart(value) {
-  const text = String(value || '').trim();
-  return parseScheduledTime(DATE_ONLY.test(text) ? `${text}T00:00` : text, 'startDate');
-}
-
-function parseCalendarEnd(value) {
-  const text = String(value || '').trim();
-  if (!DATE_ONLY.test(text)) return parseScheduledTime(text, 'endDate');
-  const nextDay = etDateString(addETDays(parseETDateTime(`${text}T12:00`), 1));
-  return parseScheduledTime(`${nextDay}T00:00`, 'endDate');
-}
-
-function normalizeCalendarRange(startDate, endDate) {
-  const start = parseCalendarStart(startDate);
-  const end = parseCalendarEnd(endDate);
-  if (end <= start) throw new Error('endDate must be after startDate');
-  return { start, end };
-}
-
-function dateColumnKey(value) {
-  if (!value) return value;
-  if (value instanceof Date) return value.toISOString().slice(0, 10);
-  const text = String(value);
-  const match = /^(\d{4}-\d{2}-\d{2})/.exec(text);
-  return match ? match[1] : text;
+  const image = imageUrl ? { imageUrl } : {};
+  return social.source_type === SAVED_DRAFT.source_type ? { ...image, noAiImage: true, ...postId } : { ...image, ...postId };
 }
 
 async function sharePublishedBlog(blog) {
@@ -459,64 +419,6 @@ async function sharePublishedNewsletter(send) {
 const ContentScheduler = {
 
   /**
-   * Get all scheduled content in a date range (blog + social merged).
-   */
-  async getCalendar(startDate, endDate) {
-    const range = normalizeCalendarRange(startDate, endDate);
-    const blogs = await db('blog_posts')
-      .where(function () {
-        this.where(function () {
-          this.where('scheduled_publish_at', '>=', range.start)
-            .where('scheduled_publish_at', '<', range.end);
-        }).orWhere(function () {
-          this.where('publish_date', '>=', range.start)
-            .where('publish_date', '<', range.end);
-        });
-      })
-      .select('id', 'title', 'status', 'publish_status', 'astro_status', 'scheduled_publish_at', 'publish_date', 'tag', 'city');
-
-    const socials = await db('social_media_posts')
-      .where('scheduled_for', '>=', range.start)
-      .where('scheduled_for', '<', range.end)
-      .select('id', 'title', 'status', 'publish_status', 'scheduled_for', 'platforms_posted', 'source_type');
-
-    const calendar = [];
-
-    for (const b of blogs) {
-      calendar.push({
-        id: b.id,
-        type: 'blog',
-        title: b.title,
-        scheduledDate: b.scheduled_publish_at || dateColumnKey(b.publish_date),
-        status: b.publish_status || b.status,
-        astroStatus: b.astro_status || null,
-        platforms: ['blog'],
-        tag: b.tag,
-        city: b.city,
-      });
-    }
-
-    for (const s of socials) {
-      const platforms = Array.isArray(s.platforms_posted)
-        ? s.platforms_posted.map(p => typeof p === 'string' ? p : p.platform)
-        : [];
-      calendar.push({
-        id: s.id,
-        type: 'social',
-        title: s.title,
-        scheduledDate: s.scheduled_for,
-        status: s.publish_status || s.status,
-        platforms,
-      });
-    }
-
-    // Sort by date ascending
-    calendar.sort((a, b) => new Date(a.scheduledDate) - new Date(b.scheduledDate));
-
-    return calendar;
-  },
-
-  /**
    * Schedule a blog post to open its Astro preview PR at a specific time. The
    * post goes live when an admin approves that PR (Approve & Go Live).
    * Refuses rows the consumer would skip, so success always means the
@@ -571,41 +473,6 @@ const ContentScheduler = {
       .returning('*');
 
     logger.info(`[content-scheduler] Scheduled social post "${title}" for ${scheduledFor}`);
-    return post;
-  },
-
-  /**
-   * Saved campaign drafts the Calendar can still schedule: no time, not
-   * published, not already queued.
-   */
-  async listSavedSocialDrafts() {
-    const rows = await db('social_media_posts')
-      .where(SAVED_DRAFT)
-      .whereNull('scheduled_for')
-      .modify(notAutonomousRunDraft)
-      .orderBy('created_at', 'desc')
-      .limit(100)
-      .select('id', 'title', 'platforms_posted');
-    return rows.map((r) => ({ id: r.id, title: r.title, channels: storedChannels(r.platforms_posted) }));
-  },
-
-  /**
-   * Give a saved campaign draft its time. The same row posts later, with its
-   * own copy, image, channels, title and link. The WHERE is the whole check:
-   * a row that published, is queued, or is not a campaign draft updates
-   * nothing and reads as a conflict.
-   */
-  async scheduleSavedSocialDraft(postId, scheduledFor) {
-    const scheduledAt = parseScheduledTime(scheduledFor, 'scheduledFor');
-    const [post] = await db('social_media_posts')
-      .where({ id: postId, ...SAVED_DRAFT })
-      .whereNull('scheduled_for')
-      .modify(notAutonomousRunDraft)
-      .update({ scheduled_for: scheduledAt, status: 'scheduled' })
-      .returning('*');
-    if (!post) throw scheduleConflict('This draft is no longer available to schedule. Reload and pick again.');
-
-    logger.info(`[content-scheduler] Scheduled saved social draft "${post.title}" for ${scheduledFor}`);
     return post;
   },
 
@@ -905,7 +772,9 @@ const ContentScheduler = {
         // results afterwards). Pass it through so a post scheduled for a
         // narrower set (e.g. Facebook-only) never fans out to platforms the
         // admin didn't select. Empty/missing → publishToAll's default set.
-        const requestedChannels = storedChannels(social.platforms_posted);
+        // A fixed post also keeps the results of sites it is already on: never sent again.
+        const priorResults = require('./social-post-queue').postedResults(social);
+        const requestedChannels = storedChannels(social.platforms_posted).filter((site) => !priorResults.some(({ platform }) => platform === site));
 
         const result = await SocialMediaService.publishToAll({
           title: social.title,
@@ -915,38 +784,15 @@ const ContentScheduler = {
           source: 'scheduled',
           channels: requestedChannels.length ? requestedChannels : undefined,
           customContent,
+          ...(priorResults.length ? { priorResults } : {}),
           ...storedPostOptions(social, { dryRun: SocialMediaService.SOCIAL_FLAGS?.dryRun === true }),
         });
 
-        const complianceRejected = !result?.dryRun && !result?.success
-          && Array.isArray(result?.platforms)
-          && result.platforms.some((e) => String(e?.error || '').startsWith('Compliance judge'));
         if (result?.dryRun) {
           await db('social_media_posts').where('id', social.id).update({ publish_status: 'dry_run', status: 'dry_run' });
           logger.info(`[content-scheduler] Dry-run social: "${social.title}" — marked dry_run`);
-        } else if (complianceRejected) {
-          // Exception-based handling: a judge-rejected scheduled post PARKS
-          // for review instead of being silently consumed as "published"
-          // (nothing actually posted). The status change stops the retry
-          // loop; the notification surfaces it.
-          const reasons = result.platforms
-            .map((e) => e?.error).filter((e) => String(e || '').startsWith('Compliance judge'));
-          await db('social_media_posts').where('id', social.id).update({
-            publish_status: 'compliance_rejected',
-            status: 'compliance_rejected',
-          });
-          try {
-            // Through NotificationService (not a raw insert) so the
-            // GATE_ADMIN_BELL_POLICY chokepoint covers this category.
-            await require('./notification-service').notifyAdmin(
-              'social_compliance_rejected',
-              'Scheduled social post rejected by compliance judge',
-              `"${String(social.title || '').slice(0, 120)}" was not published: ${[...new Set(reasons)].join('; ').slice(0, 400)}. Edit the copy and reschedule from Social Studio.`,
-            );
-          } catch (err) {
-            logger.error(`[content-scheduler] compliance-rejection notification failed: ${err.message}`);
-          }
-          logger.warn(`[content-scheduler] Compliance judge rejected scheduled social: "${social.title}" — parked for review`);
+        } else if (!result?.success) {
+          await require('./social-post-queue').parkUnposted(social, result);
         } else {
           await db('social_media_posts').where('id', social.id).update({
             publish_status: 'published',
@@ -965,7 +811,7 @@ const ContentScheduler = {
           await db('social_media_posts')
             .where('id', social.id)
             .where('publish_status', 'publishing')
-            .update({ publish_status: 'failed' })
+            .update({ publish_status: 'failed', status: 'failed' })
             .catch(() => {});
         }
         logger.error(`[content-scheduler] Failed to publish social "${social.title}": ${err.message}`);
@@ -1104,18 +950,9 @@ const ContentScheduler = {
     return { candidates: stranded.length, retried };
   },
 
-  /**
-   * Get upcoming scheduled content for the next N days.
-   */
-  async getUpcoming(days = 7) {
-    const now = new Date();
-    const end = new Date(now.getTime() + days * 86400000);
-    return this.getCalendar(now.toISOString(), end.toISOString());
-  },
 };
 
 module.exports = ContentScheduler;
-module.exports.normalizeCalendarRange = normalizeCalendarRange;
 module.exports.sharePublishedNewsletter = sharePublishedNewsletter;
 module.exports.gbpFallbackByLocation = gbpFallbackByLocation;
 module.exports.normalizeGbpByLocation = normalizeGbpByLocation;

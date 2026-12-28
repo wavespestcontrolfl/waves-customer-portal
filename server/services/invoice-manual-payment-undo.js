@@ -4,12 +4,14 @@
  *
  *   undoManualPayment(invoiceId, { reason, paymentId, undoneBy, undoneByTechnicianId })
  *     paymentId = the payment the caller was shown (describeManualPaymentUndo's payment.id); a different payment on the invoice now → 409
- *     → { invoice, payment: { id, amount, method }, remindersRearmed }
+ *     → { invoice, payment: { id, amount, method }, remindersRearmed, correction }
+ *     correction = the text the office may send the customer, who was already told of the payment (payment-undo-correction.js), or null
  *   describeManualPaymentUndo(invoiceId)
  *     → { eligible, code, message, payment } — the same rules, read without a lock, for the Invoices page
  *
- * Owner rule (2026-10-29): "Undo works on cash, check and Zelle entries on the same day, before any reminder or receipt goes
- * out." Every manual tender counts (cash, check, zelle, venmo, paypal, other). The Zelle reconciler's settlements
+ * Owner rule (2026-12-28, replaces the same-day rule of 2026-10-29): a wrongly recorded payment can be undone on a later day and after a
+ * receipt or reminder went out, with a typed reason and an admin notification every time (the route rings it). Money that really arrived
+ * (the bank matched the check or the Zelle transfer) is refunded, never undone. Every manual tender counts (cash, check, zelle, venmo, paypal, other). The Zelle reconciler's settlements
  * (`automated`) and Stripe payments are never undone here.
  *
  * What it works from: recordManualPayment writes a marker (audit_log, MANUAL_PAYMENT_RECORDED_ACTION) in the payment's own
@@ -33,8 +35,9 @@
  *   payments row                         kept as history, status 'canceled' + the undo note (every revenue reader counts 'paid')
  *   follow-up sequence completed         re-armed after commit (resumeSequenceIfSystemResumable + scheduleForInvoice)
  *   payment-failed admin bells closed    reopened
- *   receipt (inline or queued)           refused when any exists; Undo and every receipt claim take the per-invoice claim lock
- *                                        (lockInvoiceReceiptClaim), and a claiming sender re-reads 'paid' under it (requirePaid)
+ *   receipt (inline or queued)           a queued one is dropped, a sent one's stamps are cleared, one being sent right now refuses. Undo and
+ *                                        every receipt claim take the per-invoice claim lock (lockInvoiceReceiptClaim), and a claiming
+ *                                        sender re-reads 'paid' under it (requirePaid)
  *   review ask enrolled                  refused when one exists
  *   visit closed out                     refused when one was
  *   billing pause auto-cleared           refused when it was
@@ -44,10 +47,12 @@
  */
 const db = require('../models/db');
 const logger = require('./logger');
-const { etDateString } = require('../utils/datetime-et');
 const { recordAuditEvent } = require('./audit-log');
 const { undoManualPaymentLive } = require('../config/feature-gates');
+const { PAYMENT_UNDONE_ACTION } = require('./receipt-round');
+const { customerToldSince, correctionDraft } = require('./payment-undo-correction');
 const { lockInvoiceReceiptClaim } = require('./receipt-delivery-queue');
+const { receiptSendInProgress } = require('./receipt-send-lock');
 const { INVOICE_UNCOLLECTIBLE_STATUSES } = require('./invoice-helpers');
 const { voidAutomaticCheck } = require('./check-deposit-auto');
 const {
@@ -55,44 +60,35 @@ const {
 } = require('./invoice-manual-payment');
 
 const UNDO_NOTE_KEY = 'manualPaymentUndo';
-const TOO_LATE = 'This payment can only be undone on the day it was recorded, before any receipt or reminder.';
-
-// A send the messaging pipeline refused for good never left: no provider saw it and nothing waits to retry it (an opt-out, a
-// suppression, no consent, a channel the customer turned off). Such a row does not block Undo. A hold that can still send later
-// (quiet hours, a lookup that failed, an in-flight leg) and any row a provider saw still refuse.
-const DEFINITIVE_NON_SEND_CODES = Object.freeze([
-  'SMS_OPTED_OUT', 'PURPOSE_OPTED_OUT', 'EMAIL_OPTED_OUT', 'CONTACT_DECLINED',
-  'SUPPRESSED_OPT_OUT', 'SUPPRESSED_WRONG_NUMBER', 'SUPPRESSED_NON_MOBILE', 'SUPPRESSED_DEAD_NUMBER', 'SUPPRESSED_MANUAL_DNC', 'SUPPRESSED_OTHER', 'DNC_SUPPRESSED',
-  'NO_CONSENT_RECORD', 'NO_MARKETING_CONSENT', 'NON_MOBILE_SMS_RECIPIENT', 'REASSIGNED_NUMBER_RISK',
-  'CHANNEL_NOT_SELECTED', 'CHANNEL_EMAIL_ONLY', 'IDENTITY_TRUST_TOO_LOW', 'MISSING_REQUIRED_IDS', 'EMOJI_FOR_CUSTOMER',
-]);
+const RECEIPT_SENDING = 'The receipt is being sent right now. Try again in a minute.';
 
 // Things that must NOT have happened since the payment (:since) or must not exist at all. One row from the query = refused.
 // Each probe names the side effect of recordManualPayment, or of what followed it, that Undo cannot take back.
 const AFTER_PAYMENT_PROBES = [
-  // A check from the Record check window (it may cover several invoices), or this payment's own automatic check once the bank matched it.
-  // An automatic check still waiting for the bank does not block: the writer voids it (voidAutomaticCheck).
+  // This payment's own check, already matched to a bank deposit: the money really arrived. An automatic check still waiting for the bank
+  // does not block: the writer voids it (voidAutomaticCheck).
   {
     code: 'check_deposit_linked',
-    message: 'This check was entered with Record check or already matched to a bank deposit, so it cannot be undone here.',
+    message: 'The bank already received this check, so it cannot be undone. Refund it instead.',
+    sql: `SELECT 1 FROM check_deposit_invoices l JOIN check_deposits cd ON cd.id = l.check_deposit_id
+          WHERE l.invoice_id = :invoiceId AND cd.status = 'deposited'
+            AND CAST(cd.id AS text) = (SELECT metadata->>'check_deposit_id' FROM payments WHERE id = :paymentId)`,
+  },
+  // A check from the Record check window (it may cover several invoices), or an automatic check already voided.
+  {
+    code: 'check_deposit_linked',
+    message: 'This check was entered with Record check, so it cannot be undone here.',
     sql: `SELECT 1 FROM check_deposit_invoices l JOIN check_deposits cd ON cd.id = l.check_deposit_id
           WHERE l.invoice_id = :invoiceId AND (cd.source <> 'invoice_payment'
             OR (cd.status <> 'received' AND CAST(cd.id AS text) = (SELECT metadata->>'check_deposit_id' FROM payments WHERE id = :paymentId)))`,
   },
-  // The invoice's own receipt stamps (email, text), and a receipt queued for delivery that has not gone out yet.
+  // The bank's Zelle transfer was matched to this invoice (zelle-recorded-link.js): the money really arrived.
   {
-    code: 'receipt',
-    message: TOO_LATE,
-    sql: `SELECT 1 FROM invoices WHERE id = :invoiceId AND (receipt_sent_at IS NOT NULL OR receipt_sms_sent_at IS NOT NULL)
-          UNION ALL SELECT 1 FROM receipt_delivery_jobs WHERE invoice_id = :invoiceId`,
+    code: 'zelle_received',
+    message: 'The bank already received this Zelle payment, so it cannot be undone. Refund it instead.',
+    sql: "SELECT 1 FROM inbound_payment_notices WHERE matched_invoice_id = :invoiceId AND status IN ('processing', 'auto_applied', 'applied')",
   },
-  // Every text or email about the invoice since the payment, except one the pipeline refused for good (DEFINITIVE_NON_SEND_CODES).
-  {
-    code: 'customer_message',
-    message: TOO_LATE,
-    sql: `SELECT 1 FROM messaging_audit_log WHERE invoice_id = CAST(:invoiceId AS text) AND created_at >= :since
-            AND NOT (COALESCE(blocked_code, '') = ANY(CAST(:definitiveNonSendCodes AS text[])) AND provider IS NULL AND provider_message_id IS NULL AND sent_at IS NULL)`,
-  },
+  { code: 'receipt_sending', message: RECEIPT_SENDING, sql: "SELECT 1 FROM receipt_delivery_jobs WHERE invoice_id = :invoiceId AND status = 'running'" },
   {
     code: 'review_ask',
     message: 'A review request was already started by this payment, so it cannot be undone here.',
@@ -176,6 +172,22 @@ async function markerFor(conn, invoice) {
   return match ? match.metadata : null;
 }
 
+// True when something other than a receipt touched the invoice after the payment (an edit, or a later part payment that was undone). The
+// visit summary text stamps the receipt and the edit time in one write (visit-completion-summary.js), so that moment is not an edit.
+function changedSincePayment(invoice, sinceMs) {
+  const updated = ms(invoice.updated_at);
+  return updated > sinceMs && updated !== ms(invoice.receipt_sms_sent_at) && updated !== ms(invoice.receipt_sent_at);
+}
+
+// The full payment's receipt goes with it: one still queued is never sent for the reopened invoice, and the stamps of one already sent are
+// cleared, so the payment that replaces it gets its own (receipt-round.js). Only a receipt being sent meanwhile stops the Undo: a job that
+// started, or a person's send of an already delivered receipt, which holds no job row, only its send lock.
+async function withdrawReceipt(trx, invoiceId) {
+  await trx('receipt_delivery_jobs').where({ invoice_id: invoiceId }).whereNot({ status: 'running' }).del();
+  if (await trx('receipt_delivery_jobs').where({ invoice_id: invoiceId }).first('id') || await receiptSendInProgress(trx, invoiceId)) throw refusal(409, RECEIPT_SENDING, { code: 'receipt_sending' });
+  return { receipt_sent_at: null, receipt_sms_sent_at: null };
+}
+
 // Why this invoice's payment cannot be undone, or null. `conn` is the pool (describe) or the transaction holding the invoice lock
 // (the writer). Returns { refusal: { code, message } | null, marker, payment }.
 async function manualPaymentUndoRefusal(conn, invoice) {
@@ -214,8 +226,8 @@ async function manualPaymentUndoRefusal(conn, invoice) {
     .first('id');
   if (!effectsDone) return notEligible('still_finishing', 'This payment is still finishing; try again in a minute.');
   const sinceMs = ms(invoice.payment_recorded_at);
-  if (etDateString(new Date(sinceMs)) !== etDateString() || ms(invoice.updated_at) > sinceMs) {
-    return notEligible('too_late', TOO_LATE);
+  if (changedSincePayment(invoice, sinceMs)) {
+    return notEligible('invoice_changed', 'This invoice was changed after the payment was recorded, so it cannot be undone here.');
   }
   // The ledger row the marker names: still paid, never refunded, an off-gateway row written by this same transaction.
   const payment = await conn('payments')
@@ -233,7 +245,6 @@ async function manualPaymentUndoRefusal(conn, invoice) {
     paymentId: payment.id,
     since: new Date(sinceMs),
     descriptionPrefix: `Invoice ${invoice.invoice_number} — `,
-    definitiveNonSendCodes: [...DEFINITIVE_NON_SEND_CODES],
   };
   for (const probe of isPart ? [...AFTER_PAYMENT_PROBES, PART_PAYMENT_PLAN_PROBE] : AFTER_PAYMENT_PROBES) {
     const { rows } = await conn.raw(probe.sql, bindings);
@@ -317,16 +328,13 @@ async function undoManualPayment(invoiceId, { reason, paymentId, undoneBy = 'adm
   if (!unlocked) throw refusal(404, 'Invoice not found');
 
   const done = await db.transaction(async (trx) => {
-    // The payment writer's lock order: the per-customer combined-session lock first (re-read until the owner is stable), then the invoice
-    // (with the receipt-claim lock between them, below).
+    // The payment writer's lock order: the per-customer combined-session lock (re-read until the owner is stable), then the invoice.
     await require('./pay-combined').lockCombinedCustomerStable(trx, invoiceId, unlocked.customer_id);
-    // Then the receipt-claim lock: a sender claiming a receipt either committed before this point (the receipt probe below sees its claim row)
-    // or waits here and re-reads the invoice after this commit (see lockInvoiceReceiptClaim in receipt-delivery-queue.js).
+    // Between them the receipt-claim lock: a receipt claim committed before this point is seen, a later one waits (receipt-delivery-queue.js).
     await lockInvoiceReceiptClaim(trx, invoiceId);
     const locked = await trx('invoices').where({ id: invoiceId }).forUpdate().first();
     if (!locked) throw refusal(404, 'Invoice not found');
-    // Lock any project bound to this invoice (after invoices, matching armReportHold / release lock order)
-    // so the 60s WDO hold-release sweep cannot start sending the held report while this undo commits.
+    // Then any project bound to it (armReportHold's lock order), so the 60s WDO sweep cannot start sending the held report meanwhile.
     await require('./project-report-hold').findWdoReportHoldStateForInvoice(trx, invoiceId, { lock: true });
     const { refusal: refused, marker, payment, isPart } = await manualPaymentUndoRefusal(trx, locked);
     if (refused) throw refusal(409, refused.message, { code: refused.code });
@@ -338,7 +346,7 @@ async function undoManualPayment(invoiceId, { reason, paymentId, undoneBy = 'adm
     await voidAutomaticCheck(trx, payment);
     const undone = {
       at: new Date().toISOString(), by: undoneBy, reason: cleanReason, method: isPart ? marker.method : locked.payment_method, amount: Number(payment.amount),
-      ...(isPart ? { part: true } : {}),
+      ...(isPart ? { part: true } : { receiptSentAt: locked.receipt_sent_at, receiptTextedAt: locked.receipt_sms_sent_at }),
     };
     let restored;
     if (isPart) {
@@ -348,8 +356,7 @@ async function undoManualPayment(invoiceId, { reason, paymentId, undoneBy = 'adm
       [restored] = await trx('invoices').where({ id: invoiceId, status: locked.status })
         .update({
           ...Object.fromEntries(PART_FIELDS.map((field) => [field, marker.previous?.[field] ?? null])),
-          amount_paid: remainingPaidCents / 100,
-          updated_at: trx.fn.now(),
+          amount_paid: remainingPaidCents / 100, updated_at: trx.fn.now(),
         })
         .returning('*');
     } else {
@@ -357,6 +364,7 @@ async function undoManualPayment(invoiceId, { reason, paymentId, undoneBy = 'adm
       [restored] = await trx('invoices').where({ id: invoiceId, status: 'paid' })
         .update({
           ...Object.fromEntries(PAID_FIELDS.map((field) => [field, marker.previous?.[field] ?? (field === 'amount_paid' ? 0 : null)])),
+          ...(await withdrawReceipt(trx, invoiceId)),
           updated_at: trx.fn.now(),
         })
         .returning('*');
@@ -380,14 +388,14 @@ async function undoManualPayment(invoiceId, { reason, paymentId, undoneBy = 'adm
     await recordAuditEvent({
       actor_type: undoneByTechnicianId ? 'admin' : 'system',
       actor_id: undoneByTechnicianId,
-      action: 'invoice.manual_payment_undone',
+      action: PAYMENT_UNDONE_ACTION,
       resource_type: 'invoices',
       resource_id: invoiceId,
       metadata: { paymentId: payment.id, ...undone },
       critical: true,
       trx,
     });
-    return { restored, payment, undone, isPart };
+    return { restored, payment, undone, isPart, told: await customerToldSince(trx, locked, new Date(ms(locked.payment_recorded_at))) };
   });
 
   // Reminders resume on the normal schedule. After commit: resumeSequence reads the invoice and stops on a terminal one, so it must see
@@ -407,7 +415,7 @@ async function undoManualPayment(invoiceId, { reason, paymentId, undoneBy = 'adm
   return {
     invoice: await db('invoices').where({ id: invoiceId }).first(),
     payment: { id: done.payment.id, amount: done.undone.amount, method: done.undone.method },
-    remindersRearmed,
+    remindersRearmed, correction: await correctionDraft({ invoice: done.restored, amount: done.undone.amount, told: done.told }),
   };
 }
 

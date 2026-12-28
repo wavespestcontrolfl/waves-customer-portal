@@ -851,7 +851,7 @@ function preSlabSignature(raw, isRow, property) {
     normalizePreSlabWarranty,
     normalizePreSlabJobContext,
   } = require('./pricing-engine/service-pricing');
-  const sqFt = isRow ? Number(raw.slabSqFt) : resolvePreSlabSqFt(property, raw).value;
+  const sqFt = isRow ? Number(raw.footers ? raw.footers.gallons * 10 : raw.slabSqFt) : resolvePreSlabSqFt(property, raw).value;
   const prod = normalizePreSlabTermiticideProduct(
     isRow ? (raw.productKey || 'termidor_sc') : firstDefinedProp(raw, ['productKey', 'preslabProductKey']),
     isRow ? { legacyPayload: true } : { allowIngredientAliases: true },
@@ -1121,11 +1121,13 @@ function applyUnchangedPestGateKnobs(v1Input, services, storedEstimateData) {
   }
 }
 
-// Mosquito or spot sealing kept on a revised quote stays on the price list it was quoted from (owner 2026-12-25: new prices are for new
-// quotes); either one added to a quote without it takes today's.
+// Mosquito, spot sealing or a one-time visit kept on a revised quote stays on the prices it was quoted from (owner 2026-12-25: new prices are for new
+// quotes); one added to a quote without it takes today's.
 function applySavedPriceLists(v1Input, services, storedEstimateData) {
   delete v1Input.legacyMosquitoPlanPrices;
   delete v1Input.legacySealSpotPrice;
+  for (const stamp of require('./pricing-engine/one-time-minimum').STAMPS) delete v1Input[stamp];
+  Object.assign(v1Input, require('./estimate-floor-signal-replay').quotedOneTimeMinimums(storedEstimateData));
   if (services.exclusion) Object.assign(v1Input, require('./estimate-floor-signal-replay').quotedSealRule(storedEstimateData));
   if (services.mosquito) Object.assign(v1Input, require('./estimate-floor-signal-replay').quotedMosquitoRule(storedEstimateData));
 }
@@ -1148,6 +1150,7 @@ function applyUnchangedRevisionPricingKnobs(v1Input, storedEstimateData, storedE
     v1Input.foamRecurringPricingKnobs = undefined;
     v1Input.trenchingRenewalReplay = undefined;
     v1Input.germanRoachReplay = undefined;
+    v1Input.cockroachReplay = undefined;
     clearPalmRevisionReplaySignals(v1Input);
   }
   if (!v1Input || typeof v1Input !== 'object' || !storedEstimateData) return v1Input;

@@ -51,7 +51,7 @@ describe('PressureHistoryChart', () => {
     expect(chart).toBeInTheDocument();
     expect(screen.getAllByTestId('history-point')).toHaveLength(2);
     expect(screen.getByText("Jul '26")).toHaveStyle({ fontSize: '14px' });
-    expect(screen.getByText('Last 2 quarterly visits')).toBeInTheDocument();
+    expect(screen.getByText('Score history, last 2 quarterly visits')).toBeInTheDocument();
     expect(screen.getByText(/service cadence — quarterly\./i)).toBeInTheDocument();
   });
 

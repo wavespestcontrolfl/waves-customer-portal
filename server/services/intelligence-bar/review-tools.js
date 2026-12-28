@@ -7,6 +7,7 @@
  */
 
 const db = require('../../models/db');
+const { matchingTotals } = require('./matching-totals');
 const logger = require('../logger');
 const { etDateString, addETDays, startOfETMonth, etMonthStart, parseETDateTime } = require('../../utils/datetime-et');
 
@@ -253,7 +254,7 @@ async function getUnrespondedReviews(input) {
       matched_customer: r.cust_first ? `${r.cust_first} ${r.cust_last}` : null,
       customer_tier: r.waveguard_tier,
     })),
-    total: reviews.length,
+    ...await matchingTotals(query, { returned: reviews.length, limit }),
     priority_note: max_rating ? `Showing reviews rated ${max_rating} stars or below` : 'Sorted by rating (lowest first)',
   };
 }
@@ -426,7 +427,7 @@ async function getOutreachCandidates(input) {
       tier: c.waveguard_tier,
       already_asked: sentMap[c.id] || null,
     })),
-    total: customers.length,
+    ...await matchingTotals(query, { returned: customers.length, limit }),
   };
 }
 
@@ -458,24 +459,6 @@ async function triggerReviewRequest(input) {
   // enforced here before ReviewService.create.
   if (input._pinned_phone && String(target.phone) !== String(input._pinned_phone)) {
     return { error: 'The review-request recipient changed after the card was shown — nothing was sent. Ask again for a fresh card.', preview_changed: true };
-  }
-
-  // Check if already sent recently. "Last 30 days" is a rolling DURATION, not a
-  // calendar boundary, so compare created_at (a UTC timestamp) against the exact
-  // instant 30×24h ago — both sides are UTC instants, so there's no ET leak. A
-  // bare ET date string here would be read as midnight in the session tz and
-  // wrongly block a request sent early on the cutoff date (Codex #1378 P2).
-  const recent = await db('review_requests')
-    .where({ customer_id: customer.id })
-    .where('created_at', '>=', new Date(Date.now() - 30 * 86400000).toISOString())
-    .first();
-  if (recent) {
-    // A card-confirmed run promised a send: suppression here is a failed
-    // effect, never a silent Done (the route also re-checks before commit).
-    if (input._pinned_phone) {
-      return { error: 'A review request was already sent to this customer in the last 30 days — nothing was sent. Ask again after the cooldown.', preview_changed: true, already_sent: true };
-    }
-    return { already_sent: true, status: recent.status, sent_at: recent.created_at, note: 'Already sent a review request in the last 30 days' };
   }
 
   // Create request
@@ -558,7 +541,7 @@ async function searchReviews(input) {
       date: r.review_created_at,
       customer: r.cust_first ? `${r.cust_first} ${r.cust_last}` : null,
     })),
-    total: reviews.length,
+    ...await matchingTotals(query, { returned: reviews.length, limit }),
   };
 }
 
@@ -631,20 +614,16 @@ async function loadReviewRecipient(customerId) {
 // The FULL outreach gate stack ReviewService.create enforces (GH r17 P1),
 // run at proposal AND at the confirm preflight so a card can never promise
 // a send create() deterministically rejects: archived customer,
-// already-reviewed flag, then checkUnscheduledAskGates (30-day cooldown,
-// 3-in-180-days cap, active cadence, already-queued ask). Returns null when
+// then checkUnscheduledAskGates (active cadence, already-queued ask). Returns null when
 // the ask may proceed, else the operator-facing reason.
 async function reviewAskBlockedReason(customer) {
   if (!customer) return 'Customer not found';
   if (customer.deleted_at) return 'This customer is archived — review outreach is not sent to archived customers.';
-  if (customer.has_left_google_review) return 'This customer is marked as already having left a Google review.';
   const ReviewService = require('../review-request');
   const gate = await ReviewService.checkUnscheduledAskGates(customer.id);
   if (gate && gate.allowed === false) {
     const messages = {
       in_cadence: 'Customer is in an active review cadence — manage outreach from the cadence instead of a one-off send.',
-      at_cap: 'Customer has already received 3 review requests in the last 6 months.',
-      cooldown: 'Customer received a review request in the last 30 days.',
       already_queued: 'A review request to this customer is already queued and will send automatically.',
     };
     return messages[gate.outcome] || 'Review request blocked by the outreach gates.';

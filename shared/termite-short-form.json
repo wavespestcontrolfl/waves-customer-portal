@@ -5,5 +5,18 @@
     "termite_spot_treatment": "spot",
     "foam_drill": "foam",
     "foam_recurring": "foam"
-  }
+  },
+  "work": [
+    { "value": "trench", "label": "Trench", "method": "Trenching", "application": "soil_drench", "soilRun": true },
+    { "value": "rod", "label": "Rod", "method": "Rodding", "application": "soil_drench", "soilRun": true },
+    { "value": "drill", "label": "Drill", "method": "Drill-and-inject", "application": "spot_treatment" },
+    { "value": "foam", "label": "Foam", "method": "Foam / void injection", "application": "foam" },
+    { "value": "spot", "label": "Spot treatment", "method": "Spot treatment", "application": "spot_treatment" },
+    { "value": "wood", "label": "Wood treatment", "method": "Wood treatment", "application": "wood_spray" }
+  ],
+  "soilMixes": [
+    { "strength": "0.06%", "ozPerGal": 0.8 },
+    { "strength": "0.09%", "ozPerGal": 1.2 },
+    { "strength": "0.125%", "ozPerGal": 1.6 }
+  ]
 }

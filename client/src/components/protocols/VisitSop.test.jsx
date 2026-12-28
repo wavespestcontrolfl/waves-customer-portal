@@ -3,7 +3,7 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import VisitSopButtons from "./VisitSop";
+import VisitSopButtons, { VisitSopSheet } from "./VisitSop";
 import SopStepReports from "./SopStepReports";
 import { forgetProductPhotos } from "../../lib/productPhotos";
 
@@ -31,19 +31,26 @@ describe("SOP on the visit", () => {
     expect(calls(fetchMock).filter(([url]) => !url.includes("/photos"))).toEqual([["/admin/protocols/visit-sop/v1", "GET"]]);
   });
 
+  it("lists the service's prices when the SOP has them", async () => {
+    open(async () => answer({ ...sop, priceList: [{ title: "Trapping", rows: [{ label: "Each extra check", price: "$95" }] }] }));
+    expect(within(await screen.findByRole("region", { name: "Trapping" })).getByRole("listitem")).toHaveTextContent("Each extra check$95");
+  });
+
   it("shows each product and tool with its picture, and its label and SDS or that none is on file", async () => {
     forgetProductPhotos();
     const products = [{ id: "p1", product: "Fixture Bait", epa: "123-456", labelUrl: "https://example.test/label.pdf", sdsUrl: "https://example.test/sds.pdf" }, { id: "p2", product: "Fixture Dust" }];
-    const gear = [{ key: "bg_sprayer", name: "B&G sprayer", photo: "data:image/webp;base64,gear" }, { key: "flashlight", name: "Flashlight", photo: null }];
+    const gear = [{ key: "bg_sprayer", name: "B&G sprayer", photo: "data:image/webp;base64,gear", flow: "Pin stream 8.9 oz/min" }, { key: "flashlight", name: "Flashlight", photo: null }];
     open(async (url) => answer(String(url).endsWith("/inventory/photos") ? { photos: { p1: "data:image/webp;base64,bait" } } : { ...sop, products, gear }));
     const [bait, dust] = within(await screen.findByRole("list", { name: "Products" })).getAllByRole("listitem");
     await waitFor(() => expect(bait.querySelector("img")).toHaveAttribute("src", "data:image/webp;base64,bait"));
     expect(bait).toHaveTextContent("Fixture BaitEPA 123-456LabelSDS");
-    expect(within(bait).getByRole("link", { name: "Label" })).toHaveAttribute("href", "https://example.test/label.pdf");
+    fireEvent.click(within(bait).getByRole("button", { name: "Label" }));
+    expect(screen.getByRole("dialog", { name: "Fixture Bait: label" })).toBeVisible();
     expect(dust.querySelector("img")).toBeNull();
     expect(dust).toHaveTextContent("Fixture DustNo label on fileNo SDS on file");
     const [sprayer, light] = within(screen.getByRole("list", { name: "Equipment" })).getAllByRole("listitem");
     expect(sprayer.querySelector("img")).toHaveAttribute("src", "data:image/webp;base64,gear");
+    expect(sprayer).toHaveTextContent("B&G sprayerPin stream 8.9 oz/min");
     expect(light.querySelector("img")).toBeNull();
     expect(light).toHaveTextContent("Flashlight");
   });
@@ -52,6 +59,22 @@ describe("SOP on the visit", () => {
     open(async () => answer(sop), photos);
     expect(await screen.findByText("Photos did not load.")).toBeInTheDocument();
     expect(screen.getByText("Treat the outside")).toBeInTheDocument();
+  });
+
+  it("over a visit's panel, what it opens is over it: its PDF and its photos", async () => {
+    const card = { id: "ph1", name: "Fixture Roach", caption: "Adult", photoUrl: "data:image/webp;base64,x", looksLike: [], confusedWith: [] };
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      if (String(url).includes("/protocols/photos")) return answer({ photos: [card] });
+      if (!String(url).includes("pdf=1")) return answer(sop);
+      return { ...answer({}), blob: async () => new Blob(), headers: new Headers({ "Content-Type": "application/pdf", "Content-Disposition": 'attachment; filename="sop.pdf"' }) };
+    }));
+    render(<VisitSopSheet visit={{ id: "v1", serviceType: "Fixture Pest Service" }} layer={1100} onClose={() => {}} />);
+    const layerOf = (name) => Number(screen.getByRole("dialog", { name }).closest('[style*="z-index"]').style.zIndex);
+    fireEvent.click(await screen.findByRole("button", { name: /^Fixture Roach/ }));
+    expect(layerOf("Fixture Roach")).toBeGreaterThanOrEqual(1100);
+    fireEvent.click(screen.getByRole("button", { name: "Open", hidden: true }));
+    await screen.findByRole("dialog", { name: "Fixture Pest Service" });
+    expect(layerOf("Fixture Pest Service")).toBeGreaterThan(1100);
   });
 
   it("names each service when a stop has several", () => {
@@ -63,6 +86,19 @@ describe("SOP on the visit", () => {
     open(async () => answer({ available: false, unavailableReason: "No grass type is on file." }));
     expect(await screen.findByText("No grass type is on file.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "This step is wrong" })).not.toBeInTheDocument();
+  });
+
+  it("offers the steps of the card on the screen, not the written ones it took the place of", async () => {
+    const treeShrub = { parts: ["Bring", "Spread: Snapshot 2.5TG", "Finish"], home: null, spread: [], finds: [], palmSizes: [], pictures: {} };
+    open(async () => answer({ ...sop, treeShrub }));
+    fireEvent.click(await screen.findByRole("button", { name: "This step is wrong" }));
+    expect([...screen.getByLabelText("Step").options].map(({ text }) => text)).toEqual(["Choose a step", ...treeShrub.parts]);
+    cleanup();
+    const piece = { name: "Fixture piece", photo: null };
+    const flea = { parts: ["Bring", "Check", "Finish"], visit: 2, products: [], gear: Object.fromEntries(["bg_sprayer", "flashlight", "gloves", "respirator", "safety_glasses"].map((key) => [key, piece])) };
+    open(async () => answer({ ...sop, flea }));
+    fireEvent.click(await screen.findByRole("button", { name: "This step is wrong" }));
+    expect([...screen.getByLabelText("Step").options].map(({ text }) => text)).toEqual(["Choose a step", ...flea.parts]);
   });
 
   it("reports one step with its revision, and keeps the words when the send fails", async () => {

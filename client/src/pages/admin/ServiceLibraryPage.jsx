@@ -5,6 +5,7 @@ import { swipeHold } from "../../components/admin/PageSwipe";
 import { lazyPanel } from "../../components/LazyPanel";
 import { useOutletContext, useSearchParams } from "react-router-dom";
 import { Library, Plus } from "lucide-react";
+import { WaveGuardMark } from "../../components/admin/TierShield";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import {
   ActionFeedback,
@@ -26,15 +27,7 @@ import { confirmLeaveIfGuarded } from "../../lib/navigation-guard";
 import { DiscountsSection } from "./DiscountsTabs";
 import CatalogTab from "./service-library/CatalogTab";
 import ServicesDashboard from "./service-library/ServicesDashboard";
-import {
-  billingLabel,
-  categoryLabel,
-  cleanName,
-  frequencyLabel,
-  priceLabel,
-  stillUsedBy,
-  variablePriceSuffix,
-} from "./service-library/catalogLabels";
+import { categoryLabel, cleanName, stillUsedBy } from "./service-library/catalogLabels";
 import { request } from "./service-library/request";
 import SaveActions from "./service-library/SaveActions";
 import { assertWholeCents } from "./service-library/servicePrices";
@@ -542,35 +535,6 @@ function DetailPane({
 
   const products = parseProducts(svc);
   const closeoutRequirements = closeoutRequirementLabels(svc);
-  const headlineFacts = [
-    {
-      key: "billing",
-      visible: true,
-      value: [billingLabel(svc.billing_type), frequencyLabel(svc.frequency)]
-        .filter(Boolean)
-        .join(" · "),
-    },
-    {
-      key: "price",
-      visible: true,
-      value: [priceLabel(svc), variablePriceSuffix(svc)]
-        .filter(Boolean)
-        .join(" · "),
-    },
-    {
-      key: "duration",
-      visible: svc.default_duration_minutes > 0,
-      value: `${svc.default_duration_minutes} min`,
-    },
-    {
-      key: "visits",
-      visible: svc.visits_per_year > 0,
-      value: `${svc.visits_per_year} visits/yr`,
-    },
-  ]
-    .filter((fact) => fact.visible)
-    .map((fact) => fact.value)
-    .join(" · ");
   const requirementItems = [
     {
       key: "license",
@@ -700,9 +664,9 @@ function DetailPane({
             .join(" · ")}
         </div>
         <div className="mt-1 flex flex-wrap items-start justify-between gap-3">
-          <h2 className="m-0 flex flex-wrap items-center gap-2 text-22 font-medium leading-[1.3] text-zinc-950">
+          <h2 className="m-0 flex items-center gap-2 text-22 font-medium leading-[1.3] text-zinc-950">
             {cleanName(svc)}
-            {svc.is_waveguard && <Badge tone="strong">WaveGuard</Badge>}
+            {svc.is_waveguard && <WaveGuardMark size={28} />}
           </h2>
           {svc.is_archived ? (
             <Badge>Archived</Badge>
@@ -715,9 +679,6 @@ function DetailPane({
               {svc.is_active ? "● Active" : "○ Inactive"}
             </Button>
           )}
-        </div>
-        <div className="u-nums mt-3 text-ui-body font-medium text-ink-primary">
-          {headlineFacts}
         </div>
         {failure?.place === "status" && <ActionFeedback error className="mt-2">{failure.text}</ActionFeedback>}
       </div>
@@ -781,7 +742,7 @@ export default function ServiceLibraryPage() {
   useEffect(() => () => clearTimeout(toastTimer.current), []);
 
   // A list has the one way to add a service, a discount or a rule. An open record has Back.
-  const [addLabel, list] = { catalog: ["Add Service", opened], discounts: ["Add Discount", openedDiscount], "mix-safety": ["Add Rule", openedRule] }[tab] ?? [];
+  const [addLabel, list] = { catalog: ["Service", opened], discounts: ["Discount", openedDiscount], "mix-safety": ["Rule", openedRule] }[tab] ?? [];
   const setTab = (nextTab) => {
     if (saving) return;
     // The tab that shows already, tapped beside its open record, is that record's Back.
@@ -802,7 +763,7 @@ export default function ServiceLibraryPage() {
     setToast(message);
     toastTimer.current = setTimeout(() => setToast(""), 3000);
   };
-  const headerAction = list && !list.openId && { label: addLabel, icon: Plus, onClick: () => list.open(NEW), disabled: saving };
+  const headerAction = list && !list.openId && { label: addLabel, "aria-label": `Add ${addLabel}`, icon: Plus, onClick: () => list.open(NEW), disabled: saving };
 
   return (
     <UiSurface

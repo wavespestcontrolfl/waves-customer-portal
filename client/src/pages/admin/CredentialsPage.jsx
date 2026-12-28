@@ -203,7 +203,7 @@ export default function CredentialsPage() {
 
   return <UiSurface density="comfortable" className="space-y-5">
     {/* The tab already says "Credentials". On a phone the button moves above the tabs, and this row goes with it. */}
-    <div className="flex justify-end empty:hidden"><MobileCreateAction onClick={(event) => openForm(event)}>Add credential</MobileCreateAction></div>
+    <div className="flex justify-end empty:hidden"><MobileCreateAction aria-label="Add credential" onClick={(event) => openForm(event)}>+ Credential</MobileCreateAction></div>
     {error && <ActionFeedback error onRetry={load}>{`Couldn't load credentials: ${error}`}</ActionFeedback>}
     {actionError && !showForm && <ActionFeedback error>{actionError}</ActionFeedback>}
     {/* A reload after a save keeps the list, its search and the open row on screen. */}

@@ -313,7 +313,7 @@ const {
   priceOneTimePest, priceOneTimeLawn, priceOneTimeMosquito,
   pricePestControlUnitBand, priceOneTimePestUnitBand, unitBandQuoteRequiredLine,
   priceTrenching, priceBoraCare, pricePreSlabTermiticide, pricePreSlabTermidor, normalizePreSlabTermiticideProduct,
-  priceGermanRoach, priceCommercialGermanRoach, priceGermanRoachInitial,
+  priceGermanRoach, priceVehicleRoach, priceCommercialGermanRoach, priceGermanRoachInitial,
   priceFireAntYardStandalone, priceTickControl, priceBedBugTreatment, priceWDO, priceFlea,
   priceAreaAddOnList, assertAreaAddOnHostVisit,
   pricePlugging, pluggingAreaRequiredLine, priceFoamDrill, priceRecurringFoam, priceStingingInsect, priceExclusion, priceRodentExclusionV2, priceRodentGuarantee, barrelMeasurementHold,
@@ -334,6 +334,7 @@ const {
   COMMERCIAL_SCOPED_ONETIME_SERVICES,
   markCommercialOneTimeLine,
 } = require('./commercial-helpers');
+const { oneTimeMinimumStamps, usesPlanCustomerMinimum, stampOneTimeMinimumOnLine } = require('./one-time-minimum');
 const { resolveCommercialCadence, resolveCommercialPestCadenceOverride, resolveCommercialLawnCadenceOverride } = require('./commercial-risk-type');
 
 function shouldShareFireAntVisitCharges(input) {
@@ -2049,7 +2050,7 @@ function generateEstimate(rawInput, opts) {
     // Termite bait % discount exclusion stamp (owner 2026-11-28): true = priced before the exclusion (receives tier %).
     legacyTermiteBaitPercentDiscount: legacyTermiteBaitPercentDiscount(input),
     // Mosquito flat +10% water rule stamp (owner 2026-12-01): true = priced before flat-10 (graduated water + irrigation).
-    legacyMosquitoWaterFlat: legacyMosquitoWaterFlat(input), legacyMosquitoPlanPrices: legacyMosquitoPlanPrices(input), legacySealSpotPrice: require('./seal-spot-price').legacySealSpotPrice(input),
+    legacyMosquitoWaterFlat: legacyMosquitoWaterFlat(input), legacyMosquitoPlanPrices: legacyMosquitoPlanPrices(input), legacySealSpotPrice: require('./seal-spot-price').legacySealSpotPrice(input), ...oneTimeMinimumStamps(input),
     // Bed bug subcontract 1.25x vendor floor stamp (2026-12-02): true = priced before floor after size modifiers.
     legacyBedBugSubcontractFloor: legacyBedBugSubcontractFloor(input),
     palmPricingV2: resolvePalmPricingV2(input), ...require('./exclusion-pricing-v2').exclusionPricingV2MetadataFields(input),
@@ -2762,7 +2763,7 @@ function generateEstimate(rawInput, opts) {
           // Same incentive clamp anchor as the footprint pricer: the
           // band-priced recurring line's per-visit, when one was priced.
           recurringPerVisit: lineItems.find(l => l.service === 'pest_control' && l.pricingBasis === 'caller_stated_bedroom_count')?.basePrice ?? null,
-          bedroomCount: input.unitBandPricing.bedroomCount,
+          bedroomCount: input.unitBandPricing.bedroomCount, planCustomerMinimum: usesPlanCustomerMinimum(input, 'one_time_pest', isExistingRecurringMember),
         })
         : oneTimeVerdict.status === 'untrusted'
         ? unitBandQuoteRequiredLine('one_time_pest', oneTimeVerdict.reason)
@@ -2794,7 +2795,7 @@ function generateEstimate(rawInput, opts) {
         // Only read when the visit prices its own quarterly baseline (no plan on the quote); with a plan it anchors on the plan line.
         legacyPestAboveTable: legacyPestAboveTable(input),
         pestLargeHomeBrackets: usePestLargeHomeBracketsForOneTime,
-        oneTimePestMemberPerkUnclamped: unclampOneTimePestMemberPerk,
+        oneTimePestMemberPerkUnclamped: unclampOneTimePestMemberPerk, planCustomerMinimum: usesPlanCustomerMinimum(input, 'one_time_pest', isExistingRecurringMember),
       });
       lineItems.push(result);
     }
@@ -2854,7 +2855,7 @@ function generateEstimate(rawInput, opts) {
     const result = priceOneTimeMosquito(property, {
       stationCount: services.oneTimeMosquito.stationCount,
       dunkCount: services.oneTimeMosquito.dunkCount,
-      isRecurringCustomer,
+      isRecurringCustomer, planCustomerMinimum: usesPlanCustomerMinimum(input, 'one_time_mosquito', isExistingRecurringMember),
       // Same caller contract as commercial mosquito: a synthesized lot
       // (public wizard sqft×4, lead automation default) arrives as
       // lotSizeMeasured:false and routes the line to review rather than
@@ -2903,31 +2904,32 @@ function generateEstimate(rawInput, opts) {
       hasActiveCommercialPestPlan: hasMonthlyCommercialPest,
     }));
   } else if (services.germanRoach && !useCommercialManualQuote(services.germanRoach, 'pest_control')) {
-    const result = priceGermanRoach(property, {
-      soldTerms: input.germanRoachReplay,
-      source: 'german_roach_cleanout_selected',
-    });
-    if (recurringPestRoachType === 'german') {
+    // Sold as the one Cockroach Treatment (owner 2026-12-27). A quote already made keeps its cleanout row and its German-only overlap check.
+    const source = 'german_roach_cleanout_selected';
+    const [result, overlappingPlanRoach] = input.germanRoachReplay
+      ? [priceGermanRoach(property, { soldTerms: input.germanRoachReplay, source }), ['german']]
+      : [pricePestInitialRoach(property, { roachType: 'regular', standalone: true, soldTerms: input.cockroachReplay, source }), ['german', 'regular']];
+    if (overlappingPlanRoach.includes(recurringPestRoachType)) {
       const reason = 'german_roach_initial_and_cleanout_both_selected';
-      const warning = 'German initial knockdown and German Roach Cleanout are both selected. Verify this is intentional.';
-      result.requiresManualReview = true;
-      result.manualReviewReasons = uniqueStrings([...(result.manualReviewReasons || []), reason]);
-      result.warnings = uniqueStrings([...(result.warnings || []), warning]);
+      const warning = 'The pest plan already has a roach fee and a Cockroach Treatment is also on this quote. Verify this is intentional.';
+      Object.assign(result, { requiresManualReview: true, manualReviewReasons: uniqueStrings([result.manualReviewReasons, reason].flat()), warnings: uniqueStrings([result.warnings, warning].flat()) });
       addManualReviewReason(reason);
       addRoutingWarning(warning);
     }
     lineItems.push(result);
   }
+  if (services.vehicleRoach && !useCommercialManualQuote(services.vehicleRoach, 'pest_control')) lineItems.push(priceVehicleRoach());
   // Standalone Initial Roach Knockdown — fires when the customer wants the
-  // single-visit knockdown without recurring pest. Priced higher than the
-  // recurring auto-fire above (no future visits to amortize visit-1 burden
-  // across) via the regular_standalone scale in constants.PEST.pestInitialRoach.
+  // cockroach treatment without recurring pest: one price, two visits (owner
+  // 2026-12-27). A saved quote keeps its own price (input.cockroachReplay).
   // Translator skips this when recurring pest already auto-fires the same
   // knockdown via roachModifier, so no double-charge.
   if (services.pestInitialRoach && !useCommercialManualQuote(services.pestInitialRoach, 'pest_control')) {
     const pestInitialRoachOptions = serviceOptions(services.pestInitialRoach);
     const standaloneRoachMeta = normalizeRoachType(pestInitialRoachOptions.roachType || 'regular');
-    if (recurringPestRoachType === 'regular' && standaloneRoachMeta.roachType === 'regular') {
+    if (lineItems.some((line) => line.service === 'pest_initial_roach' && line.standalone)) {
+      addSkippedService({ skippedDuplicateRoachLine: true, skippedService: 'standalone_native_cockroach_treatment', skippedReason: 'cockroach_treatment_already_on_quote' });
+    } else if (recurringPestRoachType === 'regular' && standaloneRoachMeta.roachType === 'regular') {
       addSkippedService({
         skippedDuplicateRoachLine: true,
         skippedService: 'standalone_native_cockroach_treatment',
@@ -2937,9 +2939,8 @@ function generateEstimate(rawInput, opts) {
       const result = pricePestInitialRoach(property, {
         ...pestInitialRoachOptions,
         roachType: standaloneRoachMeta.roachType,
-        standalone: true,
+        standalone: true, soldTerms: input.cockroachReplay,
         buildingSizeMeasured: input.buildingSizeMeasured,
-        source: pestInitialRoachOptions.source || 'standalone_native_cockroach_treatment',
       });
       if (result) lineItems.push(result);
     }
@@ -2948,9 +2949,7 @@ function generateEstimate(rawInput, opts) {
   // the recurring pest auto-fire above (`pest_initial_roach`) and does not
   // inject this line, which prevents duplicate German roach first-visit fees.
   if (services.germanRoachInitial && !useCommercialManualQuote(services.germanRoachInitial, 'pest_control')) {
-    const opts = typeof services.germanRoachInitial === 'object'
-      ? services.germanRoachInitial
-      : {};
+    const opts = serviceOptions(services.germanRoachInitial);
     const result = priceGermanRoachInitial({
       urgency: opts.urgency || 'NONE',
       afterHours: !!opts.afterHours,
@@ -4301,7 +4300,7 @@ function generateEstimate(rawInput, opts) {
     if (line && LAWN_ONE_LANE_SERVICES.has(line.service)) line.legacyLawnOneLane = legacyLawnOneLane(input);
     stampLawnMinRaiseOnLine(line, input);
     stampTermiteBaitRuleOnLine(line, input);
-    stampMosquitoRulesOnLine(line, input);
+    stampMosquitoRulesOnLine(line, input); stampOneTimeMinimumOnLine(line, input);
     if (line && PRICE_RULE_FIX_SERVICES.has(line.service)) line.legacyPricingRules = legacyPricingRules(input, line.service === 'commercial_pest' ? 'pest_control' : null);
   }
 

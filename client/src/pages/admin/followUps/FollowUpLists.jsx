@@ -26,13 +26,13 @@ function WorkRow({ row, name = row.name, to = row.href, note, act, buttons, link
   const failed = act.failed?.id === row.id && act.failed.message;
   return (
     <OpenRow name={name || 'Customer'} to={to} note={note} expanded={Boolean(failed || links.length)}
-      action={(
+      action={buttons.some(Boolean) && (
         <span className="flex w-24 shrink-0 flex-col gap-2">
-          {buttons.filter(Boolean).map(([label, does]) => (typeof does === 'string' ? (
+          {buttons.filter(Boolean).map(([label, does], i) => (typeof does === 'string' ? (
             <Link key={label} to={does} aria-label={`${label} ${name || 'visit'}`}
-              className={buttonStyles({ variant: 'primary', density: 'comfortable', className: 'no-underline' })}>{label}</Link>
+              className={buttonStyles({ variant: i ? 'row' : 'primary', density: 'comfortable', className: 'no-underline' })}>{label}</Link>
           ) : (
-            <Button key={label} aria-label={`${label} ${name || 'visit'}`} loading={act.busy.includes(`${label} ${row.id}`)} onClick={() => does(row)}>{label}</Button>
+            <Button key={label} variant={i ? 'row' : 'primary'} aria-label={`${label} ${name || 'visit'}`} loading={act.busy.includes(`${label} ${row.id}`)} onClick={() => does(row)}>{label}</Button>
           )))}
         </span>
       )}>
@@ -48,6 +48,10 @@ const STARTED = { en_route: 'set out', on_site: 'arrived' };
 const billed = (status) => status && status !== 'none' && `invoice ${status}`;
 const closeLink = ({ id, day }) => `/admin/dispatch?${new URLSearchParams({ tab: 'schedule', date: day, completeService: id })}`;
 
+// The closeout is filled in already: it opens in the sheet it was made in. Over today, the day a phone still has with no signal; the
+// visit's own day may not load then.
+const unsentLink = ({ id }) => `/admin/dispatch?${new URLSearchParams({ tab: 'schedule', date: etDateString(), savedCloseout: id })}`;
+
 // The New appointment form for this customer and property, with the same technician, on the day it is due. For a day that is over: today.
 function bookLink({ customerId, propertyId, due, technicianId }) {
   const today = etDateString();
@@ -57,8 +61,10 @@ function bookLink({ customerId, propertyId, due, technicianId }) {
   })}`;
 }
 
-// Any missed visit gets a new time, which settles it. A no-show is over: it is booked again, and a person says when that is done.
+// A technician closes their own visit; moving it and calling it missed are the office's. Any missed visit gets a new time, which settles it. A no-show is over: it is booked again, and a person says when that is done.
 function visitButtons(row, act, onMove) {
+  if (row.unsent) return [['Open', unsentLink(row)]];
+  if (act.own) return [['Close', closeLink(row)]];
   const undecided = row.flag && !row.missed && ['Missed', act.miss];
   if (row.status === 'no_show') return [['Book', bookLink(row)], undecided, row.flag && ['Done', act.handled]];
   return row.missed ? [['Move', onMove], ['Undo', act.undo]] : [row.arrived === false && !row.flag && ['Move', onMove], ['Close', closeLink(row)], undecided];
@@ -70,7 +76,8 @@ export function VisitsToClose({ title, rows, act, onMove }) {
       {(row) => (
         <WorkRow key={row.id} row={row} act={act} buttons={visitButtons(row, act, onMove)}
           note={<>
-            {lines(row.service, facts(dayOf(row.day), row.technician, STARTED[row.status], row.worth > 0 && usd(row.worth), billed(row.invoice)))}
+            {lines(row.service, facts(dayOf(row.day) || row.savedAt, row.technician, STARTED[row.status], row.worth > 0 && usd(row.worth), billed(row.invoice)))}
+            {row.unsent && <span className="block text-alert-fg">Not sent</span>}
             {(row.missed || row.status === 'no_show') && <span className="block text-alert-fg">{row.status === 'no_show' ? 'No-show' : 'Missed'}</span>}
           </>} />
       )}
@@ -80,13 +87,18 @@ export function VisitsToClose({ title, rows, act, onMove }) {
 
 const when = ({ due, day, unfinished }) => (due || day) && after(unfinished ? 'Not finished' : due ? 'Due' : 'Visit was', dayOf(due || day));
 
+// A technician books in one tap what the closeout offered. Any other day they book from the visit itself, or the office does.
+const bookButtons = (row, act, offer) => (
+  act.own ? [offer && ['Book', act.book]] : [['Book', offer ? act.book : bookLink(row)], ['Done', act.done]]
+);
+
 export function FollowUpsToBook({ rows, act }) {
   const refused = ({ id }) => act.failed?.refused && act.failed.id === id;
   return (
     <Rows title="Follow-ups to book" rows={rows}>
       {(row) => (
         <WorkRow key={row.id} row={row} act={act} note={lines(row.service, facts(when(row), row.technician), row.why, row.note)}
-          buttons={[['Book', row.offered && !refused(row) ? act.book : bookLink(row)], ['Done', act.done]]} />
+          buttons={bookButtons(row, act, Boolean(row.offered) && !refused(row))} />
       )}
     </Rows>
   );
@@ -100,7 +112,7 @@ export function HeldVisits({ rows, act, onMove }) {
   return (
     <Rows title="On hold" rows={rows}>
       {(row) => (
-        <WorkRow key={row.id} row={row} name={row.customerName} act={act} buttons={[['Move', onMove], ahead(row) && ['Release', act.release]]}
+        <WorkRow key={row.id} row={row} name={row.customerName} act={act} buttons={act.own ? [] : [['Move', onMove], ahead(row) && ['Release', act.release]]}
           to={row.customerId ? `/admin/customers?customerId=${encodeURIComponent(row.customerId)}` : undefined}
           note={<>
             {lines(row.serviceType, facts(held(row.daysOnHold), row.scheduledDate && after('was', dayOf(row.scheduledDate))), row.holdNote)}

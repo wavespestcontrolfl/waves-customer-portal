@@ -101,6 +101,7 @@ import NoteBoxPhotos from "../../components/schedule/NoteBoxPhotos";
 import VisitPhotoReview from "../../components/tech/VisitPhotoReview";
 import LawnPlanTab from "../../components/schedule/LawnPlanTab";
 import VisitProtocol from "../../components/admin/VisitProtocol";
+import { StopBrief, membersOf } from "../../components/schedule/StopBrief";
 import { OrderControl } from "../../components/schedule/StockOrderRow";
 import { useStockOrders } from "../../components/schedule/StockOrders";
 import { visitNoteRows } from "../../components/schedule/VisitNotes";
@@ -113,14 +114,23 @@ import { pickedFeetByStop, shownTanks } from "../../lib/pest-tanks";
 import { bandOf, pestBandNote } from "../../lib/spray-gallons";
 import JobCardLawnGrass from "../../components/schedule/JobCardLawnGrass";
 import JobCardLawnTreatment from "../../components/schedule/JobCardLawnTreatment";
+import JobCardRoachKind from "../../components/schedule/JobCardRoachKind";
 import TreeShrubMixSheet from "../../components/admin/TreeShrubMixSheet";
+import MixSheet from "../../components/protocols/MixSheet";
+import VisitDiagnose, { OVER_VISIT } from "../../components/admin/VisitDiagnose";
 import ServiceMixSheet from "../../components/admin/ServiceMixSheet";
+import EquipmentSection from "../../components/schedule/EquipmentSection";
+import { OnSiteContactSection } from "../../components/schedule/OnSiteContactRow";
+import { ScheduleAccessSection } from "../../components/schedule/ScheduleAccess";
 import LawnMixSheet from "../../components/admin/LawnMixSheet";
 import { VisitRatesContext } from "../../components/admin/useVisitRate";
 import { visitRateIn } from "../../lib/visit-rates";
+import { useMissedPicksNote } from "../../components/tech/useCheckedPicks";
 import { ProductFacts } from "../../components/admin/YearUse";
 import StopSheet from "../../components/admin/StopSheet";
 import { OpenProductContext, OrderProductContext, stockProblem } from "../../components/admin/ProductName";
+import { ProductWarning, isPlanProblem, useProductWarnings, useRateWarning, useQuiet, useWarned } from "../../components/ProductWarnings";
+import { unreadOnly } from "../../lib/quiet-notes";
 import { LawnNitrogen, LawnPlanWarnings } from "../../components/schedule/LawnPlanChecks";
 import PestMixSheet, { usePickedHomeFeet } from "../../components/admin/PestMixSheet";
 import HomeNoteSection from "../tech/HomeNoteSection";
@@ -236,7 +246,6 @@ import {
 } from "../../lib/service-completion-presets";
 import { LAWN_DEFAULT_AREAS, LAWN_FIELD_ACTIONS, isLawnFindingSelection, lawnPlanSelections, reconcileLawnPlanSelections, lawnPlanActionOptions, knownLawnArea, withdrawLawnPlanSuggestions } from "../../lib/lawn-completion";
 import { lawnPhotosOptional } from "../../components/lawn/lawnPhotoRequirement";
-import LawnFindingPicker from "../../components/tech/LawnFindingPicker";
 import { useZeroChemPrompt } from "../../lib/closeout-zero-chem-prompt";
 import ZeroChemPromptBanner from "../../components/ZeroChemPromptBanner";
 import CancelVisitDialog from "../../components/schedule/CancelVisitDialog";
@@ -250,6 +259,7 @@ import {
   getCompletionDraft,
   putCompletionDraft,
 } from "../../lib/completion-resume-store";
+import trackSafetyRules from "../../../../shared/lawn-track-safety-rules.json";
 import termiteTreatmentMethods from "../../../../shared/termite-treatment-methods.json";
 import AREA_SCOPES from "../../../../shared/treatment-area-scopes.json";
 import legacyCompletionAreas from "../../../../shared/legacy-completion-areas.json";
@@ -265,7 +275,7 @@ import MoveNotificationSection, {
 } from "../../components/schedule/TimePromiseChoice";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
 import useDictationPending from "../../hooks/dictationPending";
-import { Check } from "lucide-react";
+import { Check, X } from "lucide-react";
 import { MicGlyph } from "../../components/tech/DictationButton";
 import { InlineSearchInput } from "../../components/InlineSearchInput";
 import ProjectFindingFieldInput from "../../components/tech/ProjectFindingFieldInput";
@@ -395,6 +405,8 @@ function softenApprovalWording(text) {
 // Rig-calibration states worth a closeout advisory line. A missing or
 // ambiguous rig is not one (the plan falls back to the protocol's default
 // carrier); only a calibration that exists but is stale or unverified is.
+// Lawn mix lines about the sprayer or an unmatched line: not product warnings (ProductWarnings.jsx).
+const HOW_TO_MIX = /calibration|sprayer|tank|unmatched/;
 const CALIBRATION_ADVISORY_CODES = new Set([
   "expired_calibration",
   "calibration_not_field_verified",
@@ -603,15 +615,10 @@ function markerTexts(notes, tags) {
   return markerLines(notes).filter((entry) => wanted.has(entry.tag)).map((entry) => entry.text);
 }
 // Lane and typed voice fill (GATE_LANE_VOICE_FILL, GATE_TYPED_VOICE_FILL):
-// the words a field was filled from on Generate, shown under the field while
-// it still holds the filled value; or, for a field the notes left unclear
-// and nobody picked, an ask to pick (one, or what applies for a list).
-function LaneHeardLine({ quotes, unclear, color, ask = "Pick one." }) {
-  if (quotes?.length) {
-    return <div style={{ fontSize: 14, color, marginTop: 4 }}>Heard: {quotes.map((quote) => `“${quote}”`).join(" · ")}</div>;
-  }
-  if (unclear) return <div style={{ fontSize: 14, color, marginTop: 4 }}>The notes didn’t make this clear. {ask}</div>;
-  return null;
+// for a field the notes left open and nobody picked, an ask to pick (one, or
+// what applies for a list).
+function LeftOpenLine({ unclear, color, ask = "Pick one." }) {
+  return unclear ? <div style={{ fontSize: 14, color, marginTop: 4 }}>{ask}</div> : null;
 }
 export function labelsPresentInMarkerNotes(notes, labels) {
   const markerValues = new Set(markerLines(notes).map((entry) => entry.text.toLowerCase()));
@@ -1049,7 +1056,7 @@ function fmtProtocolNumber(value, suffix = "") {
 // fl oz) on its own basis: nothing a tech sees is in mL (owner ruling
 // 2026-09-29), whatever unit a protocol product is given.
 function mixQuantityText(amount, unit) {
-  if (!isMlUnit(unit)) return `${fmtProtocolNumber(amount)} ${unit || ""}`;
+  if (!isMlUnit(unit)) return `${fmtProtocolNumber(amount)} ${String(unit || "").replace("_", " ")}`;
   const basis = String(unit).split("/").slice(1).join("/").trim();
   return `${formatMeasuredAmount(amount, "ml") || "— fl oz"}${basis ? `/${basis}` : ""}`;
 }
@@ -1514,20 +1521,15 @@ export function buildPhotoReconcileFailureOutcome(draft, errorCode) {
 // CTA — it dismisses via the Done button. Keep the panel open when a pest
 // recap is pending too — it renders async and the tech approves/sends it
 // from the success overlay (the approve UI is otherwise unreachable once the
-// panel auto-closes). Completion advisories also hold the overlay open
-// (codex P2 r2 on #3179): the 1.2s auto-dismiss isn't enough to read even
-// one shortfall message — the tech dismisses via the Done button instead.
-// Photo work still owed holds it open the same way. Otherwise it
-// auto-closes, later when the SMS status needs a glance.
+// panel auto-closes). Product warnings never hold it: they go to the
+// office's notifications, not this screen (owner 2026-12-26). Photo work
+// still owed holds it open the same way. Otherwise it auto-closes, later
+// when the SMS status needs a glance.
 export function completionAutoCloseDelay(completion, photosOwed, recapEligible) {
   const smsNeedsAttention = ["blocked", "failed"].includes(completion.completionSmsStatus);
-  const advisoriesNeedReading =
-    Array.isArray(completion.completionAdvisories) &&
-    completion.completionAdvisories.length > 0;
   if (
     completion.followupSuggestion?.required ||
     recapEligible ||
-    advisoriesNeedReading ||
     photosOwed
   ) {
     return null;
@@ -1850,7 +1852,6 @@ const EDIT_FALLBACK_SERVICES = [
     items: [
       { name: "Pest Control Service", serviceKey: "one_time_pest_control" },
       { name: "Mosquito Control Service", serviceKey: "mosquito_one_time" },
-      { name: "Tick Control Service", serviceKey: "tick_control" },
       { name: "Wasp Control Service", serviceKey: "bee_wasp_removal" },
       { name: "Quarterly Pest Control Service", serviceKey: "pest_general_quarterly" },
       { name: "Bi-Monthly Pest Control Service", serviceKey: "pest_general_bimonthly" },
@@ -1860,7 +1861,7 @@ const EDIT_FALLBACK_SERVICES = [
   {
     category: "rodent",
     items: [
-      { name: "Rodent Control Service", serviceKey: "rodent_general_one_time" },
+      { name: "Rodent Inspection Service", serviceKey: "rodent_inspection" },
       { name: "Rodent Trapping Service", serviceKey: "rodent_trapping" },
       { name: "Rodent Exclusion Service", serviceKey: "rodent_exclusion_only" },
       { name: "Dead Rodent Removal", serviceKey: "rodent_dead_animal_removal" },
@@ -1880,10 +1881,8 @@ const EDIT_FALLBACK_SERVICES = [
   {
     category: "termite",
     items: [
-      { name: "Termite Monitoring Service", serviceKey: "termite_monitoring" },
       { name: "Quarterly Termite Active Bait Station Service", serviceKey: "termite_active_bait_quarterly" },
       { name: "Termite Spot Treatment Service", serviceKey: "termite_spot_treatment" },
-      { name: "Termite Trenching Service", serviceKey: "termite_trenching" },
     ],
   },
   {
@@ -4624,7 +4623,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 style={{
                   minHeight: 44,
                   padding: "6px 10px",
-                  borderRadius: 4,
+                  borderRadius: 'var(--corner-control, 4px)',
                   background: "transparent",
                   color: D.red,
                   border: `1px solid ${D.alertBorder}`,
@@ -4676,7 +4675,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   maxHeight: 260,
                   overflowY: "auto",
                   border: `1px solid ${D.inputBorder}`,
-                  borderRadius: 4,
+                  borderRadius: 'var(--corner-control, 4px)',
                   padding: 6,
                   background: D.card,
                 }}
@@ -4706,7 +4705,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                           width: "100%",
                           textAlign: "left",
                           padding: "8px 10px",
-                          borderRadius: 4,
+                          borderRadius: 'var(--corner-control, 4px)',
                           background: isOpen ? D.ice : D.card,
                           border: `1px solid ${isOpen ? D.iceBorder : D.border}`,
                           color: D.text,
@@ -4778,7 +4777,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                                 padding: "8px 10px",
                                 background: D.card,
                                 border: `1px solid ${D.border}`,
-                                borderRadius: 4,
+                                borderRadius: 'var(--corner-control, 4px)',
                                 color: D.text,
                                 fontSize: 14,
                                 cursor: "pointer",
@@ -4934,7 +4933,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     className="font-medium"
                     style={{
                       padding: "8px 10px",
-                      borderRadius: 4,
+                      borderRadius: 'var(--corner-control, 4px)',
                       background: "transparent",
                       color: D.red,
                       border: `1px solid ${D.alertBorder}`,
@@ -5045,7 +5044,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   style={{
                     width: 44,
                     height: 44,
-                    borderRadius: 4,
+                    borderRadius: 'var(--corner-control, 4px)',
                     background: "transparent",
                     color: D.text,
                     border: "none",
@@ -5121,7 +5120,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   style={{
                     minHeight: 44,
                     padding: "10px 14px",
-                    borderRadius: 4,
+                    borderRadius: 'var(--corner-control, 4px)',
                     background: "transparent",
                     color: D.red,
                     border: `1px solid ${D.alertBorder}`,
@@ -5167,7 +5166,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 style={{
                   width: 44,
                   height: 44,
-                  borderRadius: 4,
+                  borderRadius: 'var(--corner-control, 4px)',
                   background: "transparent",
                   color: D.muted,
                   border: "none",
@@ -6042,7 +6041,6 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               )}
               {!comboTogether && (
                 <SeriesMoveNotice
-                  tone="inline"
                   preview={seriesPreview.preview}
                   loading={seriesPreview.loading}
                   stale={seriesStale}
@@ -6083,7 +6081,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                         style={{
                           minHeight: 44,
                           padding: "0 12px",
-                          borderRadius: 4,
+                          borderRadius: 'var(--corner-control, 4px)',
                           border: "none",
                           background: "transparent",
                           color: D.muted,
@@ -6569,7 +6567,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                       padding: 12,
                       background: D.subtle,
                       border: `1px solid ${D.border}`,
-                      borderRadius: 4,
+                      borderRadius: 'var(--corner-control, 4px)',
                     }}
                   >
                     <div style={{ fontSize: 14, color: D.heading, fontWeight: 600, marginBottom: 8 }}>
@@ -6648,7 +6646,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                           background: "transparent",
                           color: D.muted,
                           border: "none",
-                          borderRadius: 4,
+                          borderRadius: 'var(--corner-control, 4px)',
                           fontSize: 14,
                           cursor: "pointer",
                           minHeight: 44,
@@ -6723,7 +6721,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                       width: "100%",
                       minHeight: 44,
                       padding: "0 14px",
-                      borderRadius: 4,
+                      borderRadius: 'var(--corner-control, 4px)',
                       background: "transparent",
                       color: D.red,
                       border: `1px solid ${D.alertBorder}`,
@@ -6854,46 +6852,6 @@ function JobCardCollapsible({ title, right, corner, cornerShut, aside, summary, 
   );
 }
 
-function JobCardStrip({ strip, D }) {
-  const [shown, setShown] = useState({});
-  const phoneHref = strip?.phone ? strip.phone.replace(/[^\d+]/g, "") : "";
-  const btn = { ...D.action, flex: 1, boxSizing: "border-box", display: "inline-flex", alignItems: "center", justifyContent: "center", textDecoration: "none" };
-  return (
-    <div style={{ marginBottom: 12 }}>
-      {phoneHref && (
-        <div style={{ display: "flex", gap: 8 }}>
-          <a href={`tel:${phoneHref}`} style={btn}>Call</a>
-          <a href={`sms:${phoneHref}`} style={btn}>Text</a>
-        </div>
-      )}
-      {(strip?.access?.codes || []).length > 0 && (
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
-          {strip.access.codes.map((c) => (
-            <button
-              key={c.label}
-              type="button"
-              onClick={() => setShown((s) => ({ ...s, [c.label]: !s[c.label] }))}
-              style={{
-                minHeight: 48,
-                padding: "0 10px",
-                borderRadius: 8,
-                border: `1px solid ${D.inputBorder}`,
-                background: D.card,
-                color: D.text,
-                fontSize: 13,
-                cursor: "pointer",
-                fontVariantNumeric: "tabular-nums",
-              }}
-            >
-              {c.label}: {shown[c.label] ? c.code : "tap to show"}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 // A card's title: the product, and for a sold add-on's own card the add-on, so two cards of one product read apart.
 const jobCardShortTitle = (p) => jobCardProductTitle({ ...p, name: fieldName(p.name) });
 const jobCardProductTitle = (p) => (p.source ? `${p.name} · ${p.source}` : p.name);
@@ -7013,11 +6971,13 @@ function RestockRequestButton({ productId, name, order, serviceId, corner = fals
 // grass shows its reason as a warning beside the rate; the rate always shows (owner 2026-11-26). `pending`: the card is being read again, so no rate
 // from the old read shows (the card's header says "Checking the amounts…").
 export function JobCardGoverned({ governed, D, pending = false }) {
+  const noteOf = useQuiet(unreadOnly);
   if (!governed) return null;
+  const rateNote = noteOf(governed.rateNote);
   const rate = (
     <>
       <div>Rate: {governed.rate}</div>
-      {governed.rateNote && <div role="alert" style={{ color: D.red }}>Warning: {governed.rateNote}</div>}
+      {rateNote && <div role="alert" style={{ color: D.red }}>Warning: {rateNote}</div>}
     </>
   );
   return (
@@ -7045,15 +7005,42 @@ function JobCardServiceAmount({ row, gallons, rigName, D }) {
   );
 }
 
+// Beside a planned amount. With product warnings off, only the weather and a number that is not on file.
+function AmountNote({ note, D }) {
+  const said = useQuiet(unreadOnly)(note);
+  return said ? <span role="alert" style={{ color: D.red, maxWidth: 220 }}>Warning: {said}</span> : null;
+}
+
+// The lawn mix's own warnings. With product warnings off, the notes, the sprayer, and what is missing or was not read.
+function LawnMixWarnings({ warnings, D }) {
+  const shown = useProductWarnings();
+  const stays = (w) => w.severity === "note" || HOW_TO_MIX.test(w.code) || isPlanProblem(w);
+  return warnings.filter((w) => shown || stays(w)).map((w, index) => (
+    // A standing sprayer number is a note, not an alert.
+    <div key={`${w.code}-${index}`} style={{ fontSize: 14, color: w.severity === "note" ? D.muted : D.red, marginBottom: 6 }}>
+      {" "}
+      <strong>{w.code.replace(/_/g, " ")}:</strong>
+      {w.message}
+    </div>
+  ));
+}
+
+// Why a searched product has no amount. With product warnings off, a product not for this lawn's grass has none and no reason.
+function NoMix({ mix }) {
+  const why = mix?.reason || "No mix available";
+  return <ProductWarning instead={mix?.grassHold ? "No amount for this lawn." : why}>{why}</ProductWarning>;
+}
+
 // What rides beside a searched product's amount (owner 2026-11-26): every check that used to withhold it as a warning (the dose's own, then
 // any chemical-group repeats), and each booked area add-on's rate under its service name in the same layout as the card's area add-on text.
 function JobCardMixNotes({ mix, D }) {
-  const notes = [mix?.warnings, mix?.rotationWarnings].flat().filter(Boolean);
+  const shown = useProductWarnings();
+  const notes = (shown ? [mix?.warnings, mix?.rotationWarnings] : [mix?.useNotes]).flat().filter(Boolean);
   return (
     <>
       {notes.length > 0 && (
         <div role="alert" style={{ fontSize: 14, color: D.red, display: "grid", gap: 4 }}>
-          {notes.map((warning, i) => <div key={i}>Warning: {warning}</div>)}
+          {notes.map((note, i) => <div key={i}>{shown && "Warning: "}{note}</div>)}
         </div>
       )}
       {mix?.governedRates?.map((row) => (
@@ -7119,6 +7106,7 @@ function JobCardSpreader({ spreader, pending, D }) {
 
 // The protocol's rates for a product no plan has sized for this visit (tree & shrub, pest): one line per place it goes.
 function JobCardRates({ rates, pending, D }) {
+  const warningOf = useRateWarning();
   if (pending || rates.length === 0) return null;
   return (
     <div style={{ display: "grid", gap: 6, padding: "0 14px 12px", fontSize: 16, color: D.text }}>
@@ -7126,7 +7114,7 @@ function JobCardRates({ rates, pending, D }) {
         <div key={i}>
           {rates.length > 1 && <div style={{ color: D.muted }}>{rate.where}</div>}
           {rate.amounts.map((amount) => <div key={amount} style={{ fontWeight: 500 }}>{amount}</div>)}
-          {rate.warning && <div role="alert" style={{ color: D.red }}>Warning: {rate.warning}</div>}
+          {warningOf(rate) && <div role="alert" style={{ color: D.red }}>Warning: {warningOf(rate)}</div>}
         </div>
       ))}
     </div>
@@ -7165,7 +7153,7 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, F
       {stock && <span style={{ color: lacking ? D.red : D.muted }}>{stock}</span>}
       {amount && <span style={{ color: D.text, fontVariantNumeric: "tabular-nums" }}>{amount}</span>}
       {/* The warning rides beside the amount wherever the amount shows, collapsed card included (owner 2026-11-26). */}
-      {p.amountNote && !pending && <span role="alert" style={{ color: D.red, maxWidth: 220 }}>Warning: {p.amountNote}</span>}
+      {!pending && <AmountNote note={p.amountNote} D={D} />}
       {pending && <span style={{ color: D.muted }}>Checking the amounts…</span>}
     </>
   );
@@ -7184,7 +7172,7 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, F
         {p.signalWord && <div style={{ color: D.muted }}>Signal word: {p.signalWord}</div>}
         {!pending && p.short && <div style={{ color: D.red }}>{Number(p.onHand) > 0 && `${fmtAmount(p.onHand, p.onHandUnit)} left. `}{need}</div>}
         {p.stockNote && <div style={{ color: D.muted }}>{p.stockNote}</div>}
-        {p.rotation && <div style={{ color: D.muted }}>{p.rotation}</div>}
+        {p.rotation && <ProductWarning of={p.rotation}><div style={{ color: D.muted }}>{p.rotation}</div></ProductWarning>}
         <StopDocuments product={p} D={D} />
       </div>
     </Frame>
@@ -7346,7 +7334,7 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
                 {mix.serviceAmounts.map((row) => <JobCardServiceAmount key={row.service} row={row} gallons={mix.gallons ?? gallons} rigName={mix.rig?.name} D={D} />)}
               </div>
             ) : (
-              <div style={{ fontSize: 13, color: D.red }}>{mix?.reason || "No mix available"}</div>
+              <div style={{ fontSize: 13, color: D.red }}><NoMix mix={mix} /></div>
             )}
             {/* A card's label rate holds only at its own spray volume (Tekko Pro on cockroaches: 1 gal per 1,000 sq ft). */}
             {!busy && mix?.amount != null && mix.sprayVolumeGalPer1000 > 0 && (
@@ -7420,7 +7408,7 @@ function JobCardWeatherSection({ card, products, D }) {
 function JobCardMixSection({ card, lawn, D }) {
   if (lawn?.pending) return <p role="status">Checking the amounts…</p>;
   const ticks = lawn?.ticks || "";
-  const primaryGallons = !card.serviceLine || card.serviceLine === "lawn" || card.serviceLine === "tree_shrub" ? 110 : 4;
+  const primaryGallons = !card.serviceLine || card.serviceLine === "lawn" ? 110 : 4;
   return (
     <>
       {!card.hideTank && (
@@ -7454,8 +7442,10 @@ function tickFor(p, products, lawn) {
   };
 }
 
-// What changes the spraying: the sensitivity, the visit's "do not spray" and service warnings (`careful`, the Brief's own rows) and the pets.
-function JobCardCareful({ notes, careful = [], D }) {
+// What changes the spraying: the sensitivity, the visit's "do not spray" and service warnings and the pets. From the schedule the brief above says them, from this same card.
+function JobCardCareful({ notes, service, dayServices, D }) {
+  if (dayServices) return null;
+  const careful = visitNoteRows(service).filter((row) => row.warn);
   const pets = [notes.pets, notes.petsSecured].filter(Boolean).join(". ");
   const rows = [
     notes.chemicalSensitivity && ["Sensitivity", notes.chemicalSensitivity, true],
@@ -7475,12 +7465,46 @@ function NoProductsNote({ card, products, D }) {
 
 // The stop's one screen (owner 2026-12-23): how to reach them, what to check, amounts, then what to know. A product's name,
 // Tank and SOP open over it.
+// Roach, flea and bed bug visits are pest work.
+const mixLineOf = ({ serviceLine }) => (["lawn", "tree_shrub", "mosquito", "termite", "rodent"].includes(serviceLine) ? serviceLine : "pest");
+
+function VisitSheetButtons({ card, onOpen, D }) {
+  const sheets = [
+    !card.hideTank && ["tank", "Tank"],
+    ["mix", "Other products"],
+  ].filter(Boolean);
+  return sheets.map(([sheet, label]) => <button key={sheet} type="button" onClick={() => onOpen(sheet)} style={{ ...D.action, flex: "1 0 auto", whiteSpace: "nowrap" }}>{label}</button>);
+}
+
+// Right under Ask, where the technician is when they spot something (owner 2026-12-28).
+function DiagnoseButton({ card, D }) {
+  const [open, setOpen] = useState(null);
+  if (!["lawn", "tree_shrub", "pest"].includes(mixLineOf(card))) return null;
+  return (
+    <>
+      <button type="button" onClick={() => setOpen("photo")} style={{ ...D.action, width: "100%", marginTop: 10, fontSize: 16 }}>Diagnose</button>
+      <VisitSheets open={open} onOpen={setOpen} card={card} D={D} />
+    </>
+  );
+}
+
+// What those buttons open, over the visit. The rates set in them are kept for its finish screen.
+function VisitSheets({ open, onOpen, card, lawn, D }) {
+  const onClose = () => onOpen(null);
+  const sheet = {
+    mix: () => <MixSheet layer={OVER_VISIT} lawnGrass={card.lawnGrass} ownIds={(card.products || []).map((p) => p.id)} lines={[card.serviceLine === "palm" ? "tree_shrub" : mixLineOf(card)]} onClose={onClose} />,
+    photo: () => <VisitDiagnose card={card} isAdmin={isAdminLogin()} onOther={() => onOpen("mix")} onClose={onClose} />,
+    tank: () => <StopSheet title="Tank" onClose={onClose} D={D}><JobCardMixSection card={card} lawn={lawn} D={D} /></StopSheet>,
+  }[open];
+  return sheet ? <VisitRatesContext.Provider value={card.serviceId}>{sheet()}</VisitRatesContext.Provider> : null;
+}
+
 // `lawn` (lawn visits): { selectedIds, ticks, pending, onSet(productIds, wanted), plan } from the panel, which holds the
 // "Use" ticks; `plan` is the lawn plan's read ({ data, error, retry }). Only a card the server marks `planOption` (the primary lawn plan's "if needed" line) gets a
 // box; it reads the server's own selection (`!conditional`), or the local tick while a re-read is pending. While
 // `pending` the card's amounts, the mixing orders and the Tank search belong to the old selection, so none shows.
 // `grassBox`: what the grass and size box saves with ({ customerId, turf, onSaved }).
-export function JobCardTab({ card, careful, loading, error, D, lawn = null, pestSize, grassBox, onInfoChanged }) {
+export function JobCardTab({ card, service, dayServices, loading, error, D, lawn = null, pestSize, grassBox, onInfoChanged }) {
   // By row id, so an open product shows the card's newest read.
   const [openSheet, setOpenSheet] = useState(null);
   if (loading) {
@@ -7498,7 +7522,7 @@ export function JobCardTab({ card, careful, loading, error, D, lawn = null, pest
   const openProduct = (product) => setOpenSheet(jobCardRowId(product));
   const orderButton = (p) => <JobCardOrderButton productId={p.id} name={p.name} order={p.order} serviceId={card.serviceId} corner D={D} />;
   const opened = products.find((p) => jobCardRowId(p) === openSheet);
-  const tankButton = !card.hideTank && <button type="button" onClick={() => setOpenSheet("tank")} style={{ ...D.action, flex: 1 }}>Tank</button>;
+  const sheetButtons = <VisitSheetButtons card={card} onOpen={setOpenSheet} D={D} />;
   const productCard = (p, Frame = JobCardCollapsible) => (
     <JobCardProduct key={jobCardRowId(p)} p={p} serviceId={card.serviceId} D={D} use={tickFor(p, products, lawn)} pending={pending} rates={visitProductRates(card.protocol, p)} Frame={Frame} />
   );
@@ -7506,8 +7530,9 @@ export function JobCardTab({ card, careful, loading, error, D, lawn = null, pest
     <div>
       {/* The customer and the home are the Brief's; only what changes the spraying is said here too (owner 2026-12-26). */}
       <JobCardLawnTreatment lawnTreatment={card.lawnTreatment} {...grassBox} serviceId={card.serviceId} request={adminFetch} D={D} />
+      <JobCardRoachKind roach={card.roach} serviceId={card.serviceId} request={adminFetch} onSaved={onInfoChanged} D={D} />
       <JobCardLawnGrass {...grassBox} lawnGrass={card.lawnGrass} request={adminFetch} D={D} />
-      <JobCardCareful notes={notes} careful={careful} D={D} />
+      <JobCardCareful notes={notes} service={service} dayServices={dayServices} D={D} />
       <JobCardWeatherSection card={card} products={products} D={D} />
       {!pending && <LawnPlanWarnings blocks={planBlocks} products={products} plan={lawn && lawn.plan} D={D} />}
       <VisitRatesContext.Provider value={card.serviceId}>
@@ -7534,14 +7559,11 @@ export function JobCardTab({ card, careful, loading, error, D, lawn = null, pest
       </OrderProductContext.Provider>
       </OpenProductContext.Provider>
       </VisitRatesContext.Provider>
+      <div style={{ margin: "18px 0" }}><EquipmentSection gear={card.equipment} layer={OVER_VISIT} /></div>
       {lawn && !pending && <LawnNitrogen plan={lawn.plan} D={D} />}
-      {card.protocol?.enabled && !pending ? <VisitProtocol key={card.serviceId} card={card} D={D} action={tankButton} reference={<StopLookFor card={card} request={adminFetch} D={D} />} /> : tankButton && <div style={{ display: "flex", marginBottom: 20 }}>{tankButton}</div>}
+      {card.protocol?.enabled && !pending ? <VisitProtocol key={card.serviceId} card={card} D={D} action={sheetButtons} reference={<StopLookFor card={card} request={adminFetch} D={D} />} /> : <div className="u-scroll-strip" style={{ display: "flex", gap: 8, marginBottom: 20 }}>{sheetButtons}</div>}
       {opened && <StopSheet title={jobCardProductTitle(opened)} onClose={closeSheet} D={D}>{productCard(opened, ProductSheetBody)}</StopSheet>}
-      {openSheet === "tank" && (
-        <StopSheet title="Tank" onClose={closeSheet} D={D}>
-          <JobCardMixSection card={card} lawn={lawn} D={D} />
-        </StopSheet>
-      )}
+      <VisitSheets open={openSheet} onOpen={setOpenSheet} card={card} lawn={lawn} D={D} />
     </div>
   );
 }
@@ -7566,6 +7588,7 @@ function currentETMonthNumber() {
 }
 
 const NO_TICKS = [];
+const templateMonth = ({ month }) => (month && month !== "Any" ? ` · ${month}` : "");
 
 const PROTOCOL_THEME = {
   bg: "var(--surface-page, #f3f7fa)",
@@ -7593,25 +7616,27 @@ const PROTOCOL_THEME = {
 
 // `initialSection`: the tab to open on ("lawn_plan" from the Plan entry points); lawn visits only.
 // `onLawnSaved`: a grass type or lawn size was saved on the Job tab, so the schedule's bar has to be read again.
-// Brief (the customer and the home) shows on a computer, whose schedule has no Brief button of its own; a phone has it on the visit.
-function ProtocolPanelButtons({ service, onBrief, onClose, D }) {
-  const phone = useIsMobile();
-  const openBrief = () => { onClose(); onBrief(service); };
+// `dayServices` and `onOpenDetails`: from the schedule, whose visit also shows what to know about the stop around its products.
+function ProtocolPanelClose({ onClose, D }) {
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-      {onBrief && !phone && <button type="button" onClick={openBrief} style={D.action}>Brief</button>}
-      <button type="button" onClick={onClose} style={{ minHeight: 48, padding: "8px 12px", border: "none", background: "transparent", color: D.heading, fontSize: 16, fontWeight: 500, cursor: "pointer" }}>Close</button>
-    </div>
+      <button type="button" onClick={onClose} aria-label="Close" style={{ display: "grid", placeItems: "center", flexShrink: 0, width: 48, height: 48, padding: 0, border: "none", background: "transparent", color: D.heading, cursor: "pointer" }}><X size={20} aria-hidden /></button>
   );
 }
 
-export function ProtocolPanel({ service, onClose, onBrief, initialSection = null, onLawnSaved }) {
+function VisitFrame({ service, card, dayServices, onOpenDetails, onClose, children }) {
+  const access = <><OnSiteContactSection service={service} className="mb-3" /><ScheduleAccessSection service={service} variant="card" /></>;
+  if (!dayServices) return <>{access}{children}</>;
+  return <StopBrief services={membersOf(service, dayServices)} card={card} access={access} onOpenDetails={(visit) => { onClose(); onOpenDetails(visit); }}>{children}</StopBrief>;
+}
+
+export function ProtocolPanel({ service, onClose, dayServices, onOpenDetails, initialSection = null, onLawnSaved }) {
   // Reactive (rotation-safe) — the module-level snapshot never recomputes.
   const isMobile = useIsMobile(640);
   const panelRef = useModalFocus(true, onClose);
   useLockBodyScroll();
   const adminShellClass = useAdminPortalShellClass();
   const fieldClass = useFieldPortalClass();
+  const productWarnings = useProductWarnings();
   const D = PROTOCOL_THEME;
   const [lawnProtocol, setLawnProtocol] = useState(null);
   const [lawnMix, setLawnMix] = useState(null);
@@ -7619,7 +7644,6 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
   const [lawnContext, setLawnContext] = useState({ trackKey: null, lawnSqft: null });
   const [serviceProtocol, setServiceProtocol] = useState(null);
   const [matchedProtocolVisit, setMatchedProtocolVisit] = useState(null);
-  const [protocolMatchReason, setProtocolMatchReason] = useState(null);
   const [productLabels, setProductLabels] = useState([]);
   const [loading, setLoading] = useState(true);
   // Job card (GATE_JOB_CARD): { enabled:false } from the server shows the older tabs instead of the one screen.
@@ -7776,7 +7800,6 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
     setLawnContext({ trackKey: null, lawnSqft: null });
     setServiceProtocol(null);
     setMatchedProtocolVisit(null);
-    setProtocolMatchReason(null);
 
     (async () => {
       const failedSections = [];
@@ -7842,7 +7865,6 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
       setLawnContext({ trackKey, lawnSqft, turf: profileResponse });
       setServiceProtocol(sp?.program || null);
       setMatchedProtocolVisit(sp?.matchedVisit || null);
-      setProtocolMatchReason(sp?.reason || null);
       setLoading(false);
     })().catch(() => {
       if (!cancelled) {
@@ -7872,13 +7894,12 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
 
   // Only without a job card (its gate off, or its read failed): the one screen has no tabs.
   const SECTIONS = [
-    ...(isLawn ? [{ id: "lawn_plan", label: "Plan", count: null }] : []),
+    ...(isLawn ? [{ id: "lawn_plan", label: "Plan" }] : []),
     ...(isLawn
       ? [
           {
             id: "lawn_protocol",
             label: "Lawn",
-            count: lawnProtocol?.visits?.length || null,
           },
         ]
       : []),
@@ -7886,10 +7907,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
       ? [
           {
             id: "service_protocol",
-            label: " Protocol",
-            count: matchedProtocolVisit
-              ? 1
-              : serviceProtocol?.visits?.length || null,
+            label: "Protocol",
           },
         ]
       : []),
@@ -7957,16 +7975,14 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
           alignItems: "center",
         }}
       >
-        {" "}
         <div>
-          {" "}
           <h2 style={{ fontSize: 18, fontWeight: 500, color: D.heading, margin: 0 }}>
-            {jobCard?.strip?.name || "Service Protocol"}
+            {jobCard?.strip?.name || service.customerName}
           </h2>{" "}
-          {jobCard?.strip?.program && <div style={{ fontSize: 14, color: D.muted }}>Products for {jobCard.strip.program}</div>}
+          {jobCard?.strip?.program && <div style={{ fontSize: 14, color: D.muted }}>{jobCard.strip.program}</div>}
           {!jobCardEnabled && service && (
             <div style={{ fontSize: 14, color: D.muted, marginTop: 2 }}>
-              {service.serviceType} — {service.customerName}
+              {service.serviceType}
             </div>
           )}
           {!jobCardEnabled && jobCardError && (
@@ -7975,7 +7991,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
             </div>
           )}
         </div>{" "}
-        <ProtocolPanelButtons service={service} onBrief={onBrief} onClose={onClose} D={D} />
+        <ProtocolPanelClose onClose={onClose} D={D} />
       </div>
       {/* One scroll for the whole panel: the ask box and its answer, then the sections. The section row stays in reach. */}
       <div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
@@ -7986,14 +8002,14 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
             key={service.id}
             context="dispatch"
             buildPageData={() => ({
-              appointment_id: service.id, visit_protocol: visitProtocolForAsk(jobCard, cardPending, pestSize.picked),
-              customer_id: service.customerId,
-              serviceType: panelServiceType,
+              appointment_id: service.id, visit_protocol: visitProtocolForAsk(jobCard, cardPending, pestSize.picked, productWarnings),
+              customer_id: service.customerId, serviceType: panelServiceType,
               date: service.scheduledDate || service.date || null,
             })}
             dictationContext={{ customerId: service.customerId }}
             placeholder="Ask about this stop"
           />
+          <DiagnoseButton card={jobCard} D={D} />
         </div>
       )}
       {!jobCardEnabled && !jobCardLoading && <div
@@ -8028,18 +8044,16 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                 fontWeight: active ? 600 : 500,
               }}
             >
-              {s.label.trim()}
-              {s.count !== null ? ` (${s.count})` : ""}
+              {s.label}
             </button>
           );
         })}
       </div>}
-      {/* Content */}
-      <div style={{ padding: "16px 20px" }}>
+      {/* Content, led by who lets them in and the codes, as on Details (owner 2026-12-27). */}
+      <div style={{ padding: "16px 20px" }}><VisitFrame service={service} card={jobCard} dayServices={dayServices} onOpenDetails={onOpenDetails} onClose={onClose}>
         {loadErrors.length > 0 && !jobCardEnabled && !jobCardLoading && activeSection !== "lawn_plan" && (
           <div role="alert" style={{ border: `1px solid ${D.border}`, padding: 12, marginBottom: 16, fontSize: 14, color: D.text }}>
             <div>Could not load: {loadErrors.join(", ")}.</div>
-            <div style={{ marginTop: 4 }}>Available guidance is shown below.</div>
             <button
               type="button"
               onClick={() => { if (jobCardError) rereadCard(); setLoadAttempt((attempt) => attempt + 1); }}
@@ -8051,7 +8065,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
         )}
         {jobCardEnabled || jobCardLoading ? (
           <VisitStock readiness={service.readiness}><JobCardTab
-            card={jobCard} careful={visitNoteRows(service).filter((row) => row.warn)}
+            card={jobCard} service={service} dayServices={dayServices}
             loading={jobCardLoading} error={jobCardError}
             D={D} onInfoChanged={rereadCard} pestSize={pestSize}
             grassBox={{ customerId: service.customerId, turf: lawnContext.turf, onSaved: onLawnGrassSaved }}
@@ -8086,20 +8100,6 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
             {activeSection === "lawn_protocol" && isLawn && (
               <div>
                 {" "}
-                <div
-                  style={{
-                    fontSize: 14,
-                    fontWeight: 500,
-                    color: D.heading,
-                    marginBottom: 4,
-                  }}
-                >
-                  {lawnProtocol?.name || "Lawn Protocol"}
-                </div>{" "}
-                <div style={{ fontSize: 14, color: D.muted, marginBottom: 12 }}>
-                  Current month products, mix math, tank calibration, and full
-                  annual calendar
-                </div>
                 {!lawnContext.trackKey ? (
                   <div
                     style={{
@@ -8214,8 +8214,6 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                                 fontSize: 14,
                                 fontWeight: 500,
                                 color: D.teal,
-                                textTransform: "uppercase",
-                                letterSpacing: 0.6,
                               }}
                             >
                               Visit {lawnMix.visit?.visit} — {lawnMix.month}
@@ -8252,21 +8250,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                               .map((line) => <div key={line}>{line}</div>)}{" "}
                           </div>{" "}
                         </div>
-                        {(lawnMix.warnings || []).map((w, index) => (
-                          <div
-                            key={`${w.code}-${index}`}
-                            style={{
-                              fontSize: 14,
-                              // A standing sprayer number is a note, not an alert.
-                              color: w.severity === "note" ? D.muted : D.red,
-                              marginBottom: 6,
-                            }}
-                          >
-                            {" "}
-                            <strong>{w.code.replace(/_/g, " ")}:</strong>
-                            {w.message}
-                          </div>
-                        ))}
+                        <LawnMixWarnings warnings={lawnMix.warnings || []} D={D} />
                         {(lawnMix.items || []).map((item, i) => {
                           const areaMix = item.jobMix || item.plannedMix;
                           const tankMix = item.fullTankMix || item.plannedFullTankMix;
@@ -8304,7 +8288,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                                   </div>{" "}
                                   <div
                                     style={{
-                                      fontSize: 10,
+                                      fontSize: 14,
                                       color: D.muted,
                                       lineHeight: 1.4,
                                     }}
@@ -8350,12 +8334,10 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                                 fontSize: 14,
                                 fontWeight: 500,
                                 color: D.muted,
-                                textTransform: "uppercase",
-                                letterSpacing: 0.6,
                                 marginBottom: 6,
                               }}
                             >
-                              Mixing Order
+                              Mixing order
                             </div>
                             {lawnMix.mixingOrder.map((step) => (
                               <div
@@ -8395,8 +8377,6 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                                 fontSize: 14,
                                 fontWeight: 500,
                                 color: D.muted,
-                                textTransform: "uppercase",
-                                letterSpacing: 0.6,
                                 marginBottom: 6,
                               }}
                             >
@@ -8438,7 +8418,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                             marginBottom: 8,
                           }}
                         >
-                          Annual Protocol Calendar
+                          Full year
                         </div>
                         {(lawnProtocol.visits || []).map((v) => (
                           <div
@@ -8471,7 +8451,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                                 Visit {v.visit} · {v.month}
                               </div>{" "}
                               <div style={{ fontSize: 14, color: D.muted }}>
-                                Legacy mat: ${v.material_cost || "—"}
+                                {v.material_cost ? `Materials $${v.material_cost}` : null}
                               </div>{" "}
                             </div>{" "}
                             <div
@@ -8500,7 +8480,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                             {stripLegacyBoilerplate(v.notes) && (
                               <div
                                 style={{
-                                  fontSize: 10,
+                                  fontSize: 14,
                                   color: D.muted,
                                   lineHeight: 1.4,
                                   marginTop: 6,
@@ -8531,17 +8511,11 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                       fontSize: 14,
                       fontWeight: 500,
                       color: D.heading,
-                      marginBottom: 4,
+                      marginBottom: 12,
                     }}
                   >
                     {serviceProtocol.name}
                   </div>{" "}
-                  <div
-                    style={{ fontSize: 14, color: D.muted, marginBottom: 12 }}
-                  >
-                    Best matching template first, with the full service-line
-                    protocol available below.
-                  </div>
                   {(serviceProtocol.notes || []).map((note, i) => (
                     <div
                       key={i}
@@ -8583,15 +8557,13 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                           {" "}
                           <div
                             style={{
-                              fontSize: 10,
+                              fontSize: 14,
                               fontWeight: 500,
                               color: D.teal,
-                              textTransform: "uppercase",
-                              letterSpacing: 0.6,
                               marginBottom: 3,
                             }}
                           >
-                            Matched Template
+                            This visit
                           </div>{" "}
                           <div
                             style={{
@@ -8600,47 +8572,24 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                               color: D.heading,
                             }}
                           >
-                            Template {matchedProtocolVisit.visit} ·{" "}
-                            {matchedProtocolVisit.month}
+                            Template {matchedProtocolVisit.visit}{templateMonth(matchedProtocolVisit)}
                           </div>{" "}
                           <div
                             style={{
-                              fontSize: 10,
+                              fontSize: 14,
                               color: D.muted,
                               marginTop: 2,
                             }}
                           >
-                            {matchedProtocolVisit.notes ||
-                              protocolMatchReason ||
-                              "Best match for this service"}
+                            {matchedProtocolVisit.notes}
                           </div>{" "}
                         </div>{" "}
-                        <div
-                          style={{
-                            textAlign: "right",
-                            fontSize: 10,
-                            color: D.muted,
-                            flexShrink: 0,
-                          }}
-                        >
-                          {" "}
-                          <div>
-                            Legacy Mat:{" "}
-                            {matchedProtocolVisit.material_cost || "inventory"}
-                          </div>{" "}
-                          <div>
-                            Labor:{" "}
-                            {matchedProtocolVisit.labor_cost || "standard"}
-                          </div>{" "}
                         </div>{" "}
-                      </div>{" "}
                       <div
                         style={{
                           fontSize: 14,
                           fontWeight: 500,
                           color: D.teal,
-                          textTransform: "uppercase",
-                          letterSpacing: 0.5,
                           marginBottom: 4,
                         }}
                       >
@@ -8664,13 +8613,11 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                               fontSize: 14,
                               fontWeight: 500,
                               color: D.muted,
-                              textTransform: "uppercase",
-                              letterSpacing: 0.5,
                               marginTop: 10,
                               marginBottom: 4,
                             }}
                           >
-                            Conditional / Follow-up
+                            Also
                           </div>{" "}
                           <div
                             style={{
@@ -8691,12 +8638,10 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                       fontSize: 14,
                       fontWeight: 500,
                       color: D.muted,
-                      textTransform: "uppercase",
-                      letterSpacing: 0.6,
                       margin: "12px 0 8px",
                     }}
                   >
-                    Full Program
+                    Full program
                   </div>
                   {(serviceProtocol.visits || [])
                     .filter(
@@ -8733,40 +8678,24 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                                 color: D.heading,
                               }}
                             >
-                              Template {v.visit} · {v.month}
+                              Template {v.visit}{templateMonth(v)}
                             </div>{" "}
                             <div
                               style={{
-                                fontSize: 10,
+                                fontSize: 14,
                                 color: D.muted,
                                 marginTop: 2,
                               }}
                             >
-                              {v.notes || "Standard service workflow"}
+                              {v.notes}
                             </div>{" "}
                           </div>{" "}
-                          <div
-                            style={{
-                              textAlign: "right",
-                              fontSize: 10,
-                              color: D.muted,
-                              flexShrink: 0,
-                            }}
-                          >
-                            {" "}
-                            <div>
-                              Legacy Mat: {v.material_cost || "inventory"}
-                            </div>{" "}
-                            <div>Labor: {v.labor_cost || "standard"}</div>{" "}
                           </div>{" "}
-                        </div>{" "}
                         <div
                           style={{
                             fontSize: 14,
                             fontWeight: 500,
                             color: D.teal,
-                            textTransform: "uppercase",
-                            letterSpacing: 0.5,
                             marginBottom: 4,
                           }}
                         >
@@ -8790,13 +8719,11 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                                 fontSize: 14,
                                 fontWeight: 500,
                                 color: D.muted,
-                                textTransform: "uppercase",
-                                letterSpacing: 0.5,
                                 marginTop: 10,
                                 marginBottom: 4,
                               }}
                             >
-                              Conditional / Follow-up
+                              Also
                             </div>{" "}
                             <div
                               style={{
@@ -8822,7 +8749,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
             )}
           </>
         )}
-      </div>
+      </VisitFrame></div>
       </div>{" "}
       </section>
     </div>,
@@ -9392,7 +9319,7 @@ export function StandardWordingCard({ wording }) {
         gap: 8,
       }}
     >
-      <div style={{ fontSize: 11, fontWeight: 500, letterSpacing: "0.06em", textTransform: "uppercase", color: CP_M.ink4 }}>
+      <div style={{ fontSize: 14, fontWeight: 500, color: CP_M.ink4 }}>
         Report the customer will see · standard wording
       </div>
       {wording.headline && <p style={text}>{wording.headline}</p>}
@@ -9417,14 +9344,9 @@ export function TypedFindingsSection({
   insectEvidencePath: controlledInsectEvidencePath,
   onInsectEvidencePathChange,
   frozen = false,
-  // Typed voice fill (GATE_TYPED_VOICE_FILL): the words each filled field
-  // came from ({ key: { value, quotes } }) and the fields the notes left
-  // unclear (keys). Null off.
-  heard = null,
+  // Typed voice fill (GATE_TYPED_VOICE_FILL): the fields the notes left
+  // unclear (keys, null off), and whether they left the rating unclear.
   unclear = null,
-  // The technician's own rating heard from the notes ({ value, quote }) and
-  // whether the notes left it unclear (step 4). Null off.
-  heardScore = null,
   scoreUnclear = false,
   // Step 5: whether Generate fills this form from the notes (a notice
   // question then says it is always a tap), and the record fields the visit
@@ -9535,7 +9457,6 @@ export function TypedFindingsSection({
   const leftUnclear = (f) => !!unclear?.includes(f.key) && !holdsValue(f);
   const staysPrimary = (f) => !f.detail || typedFieldRequiredNow(f, values) || holdsValue(f) || leftUnclear(f);
   // The words a field was filled from, while it still holds that value.
-  const heardQuotes = (f) => (heard?.[f.key] && heard[f.key].value === values?.[f.key] ? heard[f.key].quotes : null);
   // Where the visit filled a field from (its products or its trace), while it
   // still holds that value.
   const sourceOf = (f) => (sources?.[f.key]?.value && sources[f.key].value === values?.[f.key] ? sources[f.key].source : null);
@@ -9577,8 +9498,7 @@ export function TypedFindingsSection({
         onChange={(value) => onFieldChange(field.key, value)}
         inputStyle={{ width: "100%", boxSizing: "border-box" }}
       />
-      <LaneHeardLine
-        quotes={heardQuotes(field)}
+      <LeftOpenLine
         unclear={leftUnclear(field)}
         color={mutedColor}
         ask={({ chips: "Pick what applies.", count: "Enter the number.", text: "Type it in." })[field.type] || "Pick one."}
@@ -9703,8 +9623,7 @@ export function TypedFindingsSection({
                 ? `Prefills from findings: ${scoreLabels[activityScore] || activityScore} — choose to confirm or change`
                 : "Prefills from findings until you choose"}
           </div>
-          <LaneHeardLine
-            quotes={heardScore && activityScore === heardScore.value ? [heardScore.quote] : []}
+          <LeftOpenLine
             unclear={scoreUnclear && activityScore == null}
             color={mutedColor}
           />
@@ -10265,7 +10184,8 @@ export function treeShrubCloseoutBlocksClient({
 }) {
   if (isIncompleteVisit) return [];
   const blocks = [];
-  const push = (message, field) => blocks.push({ message, field });
+  // `limit`: a product warning, not something missing or wrong on the form (ProductWarnings.jsx).
+  const push = (message, field, limit) => blocks.push({ message, field, ...(limit && { limit }) });
   const bedSqft = treeShrubNumber(closeout.bedSqft);
   const palmCount = treeShrubNumber(closeout.palmCount);
   const palmRootZoneSqft = treeShrubNumber(closeout.palmRootZoneSqft);
@@ -10304,7 +10224,7 @@ export function treeShrubCloseoutBlocksClient({
   if (snapshotYtd === null || snapshotYtd < 0 || !Number.isInteger(snapshotYtd)) {
     push("Record Snapshot applications year-to-date.", "snapshotAppliedYtd");
   } else if (snapshotYtd > 4) {
-    push("Snapshot applications YTD cannot exceed the quarterly program limit.", "snapshotAppliedYtd");
+    push("Snapshot applications YTD cannot exceed the quarterly program limit.", "snapshotAppliedYtd", true);
   }
   if (!String(closeout.fertilizerAppliedYtd || "").trim()) {
     push("Record fertilizer applied YTD or none.", "fertilizerAppliedYtd");
@@ -10323,7 +10243,7 @@ export function treeShrubCloseoutBlocksClient({
   }
   if (productFlags.hasNpFertilizer && (treeShrubDateInBlackout(service, closeout.ordinanceZone)
     || (productFlags.hasNutriRoot && treeShrubDateInBlackout(service, fertilizerContext?.ordinanceZone || "other_unknown")))) {
-    push("N/P fertilizer is blocked for this ordinance zone from June 1 through September 30.", "ordinanceZone");
+    push("N/P fertilizer is blocked for this ordinance zone from June 1 through September 30.", "ordinanceZone", true);
   }
 
   if (closeout.injectionPerformed || productFlags.hasInjectionProduct) {
@@ -10699,19 +10619,6 @@ export function TreeShrubCloseoutBlock({
           {blocks.length > 4 ? ` ${blocks.length - 4} more warning(s).` : ""} Warning only — you can still complete this visit.
         </div>
       )}
-      <div
-        style={{
-          background: colors.card,
-          border: `1px solid ${colors.border}`,
-          borderRadius: 10,
-          padding: 10,
-          color: colors.muted,
-          fontSize: 12,
-          lineHeight: 1.4,
-        }}
-      >
-        Recommended for Tree &amp; Shrub closeout: ordinance, plant inventory, pollinator status, pest/life stage, YTD Snapshot/fertilizer, product actuals, and photos. Missing items warn without blocking closeout.
-      </div>
       <select
         value={value.ordinanceZone || fertilizerContext?.ordinanceZone || "other_unknown"}
         onChange={(e) => setField("ordinanceZone", e.target.value)}
@@ -11194,7 +11101,8 @@ export function StationMarkingStep({
   // counts can never claim a pin the registry will refuse
   maxStations = 80,
   program = "termite", // 'termite' | 'rodent' | 'trapping' — labels only, mechanics shared
-  disabled = false,
+  hint, // the resting instruction, in place of the default
+  disabled,
   dark = false,
   // A declared trap SETUP cannot carry serviced pins (the server rejects
   // the completion) — hide the chip so the conflict can't be created by
@@ -11440,9 +11348,9 @@ export function StationMarkingStep({
           ? "Tap open ground to add pins, or drag any pin to fine-tune its spot."
           : armedMoveKey
             ? `Tap the photo to place ${programUi.noun} ${stations.find((s) => s.key === armedMoveKey)?.number ?? ""}.`
-            : showStatuses
+            : hint ?? (showStatuses
               ? `${programUi.hint} Drag any pin to move it.`
-              : "Drag any pin to move it, tap a pin to nudge or retire, or add more."}
+              : "Drag any pin to move it, tap a pin to nudge or retire, or add more.")}
       </div>
       {moveHint && (
         <div role="status" style={{ fontSize: 12, color: dark ? "#fca5a5" : "#b91c1c", margin: "0 0 6px" }}>
@@ -11451,10 +11359,9 @@ export function StationMarkingStep({
       )}
       {stale.length > 0 && !addMode && !armedMoveKey && (
         <div style={{ fontSize: 11, color: "#f59e0b", fontWeight: 500, margin: "0 0 8px", display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-          <span>
-            The satellite image changed — re-pin {programUi.noun}{stale.length === 1 ? "" : "s"}{" "}
-            {stale.map((station) => station.number).join(", ")}:
-          </span>
+          {/* One with no id is new and was never on a map. */}
+          {stale.some((station) => station.id) && (
+            <span>The satellite image changed — re-pin {stale.map((station) => `#${station.number}`).join(", ")}:</span>)}
           {stale.map((station) => (
             <button
               key={station.key}
@@ -11944,6 +11851,11 @@ function completionOutcomeLine({ typedDeliveryMode, completionSmsStatus: sms, co
   return "SMS + Report sent";
 }
 
+// A full form under the customer's record or Details: out of sight, with everything typed in it kept.
+const waitingBehind = (suspended) => (suspended
+  ? { style: { display: "none" }, inert: "" }
+  : { style: { display: "contents" } });
+
 export function CompletionPanel({
   service,
   products,
@@ -11952,7 +11864,7 @@ export function CompletionPanel({
   // The stop sheet prepares every canonical form before one visit submit.
   onPrepared,
   preparedDraft,
-  onViewDetails,
+  onViewDetails, suspended,
   // Typed specialty completion (PR 4): parent-owned success-screen
   // follow-up CTA (the button only renders when provided).
   onScheduleFollowup,
@@ -12317,7 +12229,7 @@ export function CompletionPanel({
   const [success, setSuccess] = useState(false);
   // Keep nested trace/capture state mounted if the viewport rotates mid-form.
   const [isMobile] = useState(() => window.innerWidth < 640);
-  const panelRef = useModalFocus(true, () => onClose(success));
+  const panelRef = useModalFocus(!suspended, () => onClose(success));
   const successRef = useModalFocus(success, () => onClose(true));
   useLockBodyScroll();
   const [submitError, setSubmitError] = useState("");
@@ -13098,11 +13010,11 @@ export function CompletionPanel({
     observations: selectedObservationLabels,
     recommendations: selectedRecommendationLabels,
   });
-  // Lane voice fill (GATE_LANE_VOICE_FILL): what the last Generate filled
-  // from the notes (each field's words) and the groups it left for a person.
-  const [laneHeard, setLaneHeard] = useState(null);
-  // Typed voice fill: { values: { key: { value, quotes } }, unclear: [keys] }.
-  const [typedHeard, setTypedHeard] = useState(null);
+  // Lane voice fill (GATE_LANE_VOICE_FILL): the groups
+  // the last Generate left for a person.
+  const [laneOpen, setLaneOpen] = useState(null);
+  // Typed voice fill: { unclear: [keys], scoreUnclear }.
+  const [typedOpen, setTypedOpen] = useState(null);
   // The fill's picks land on the next render; Generate then writes the
   // report from them.
   const [generateQueued, setGenerateQueued] = useState(0);
@@ -14072,7 +13984,6 @@ export function CompletionPanel({
     reviewCustomAt,
     preview: reviewSendPreview,
     reviewAwaitsPayment,
-    customerPhone: service?.customerPhone,
   });
   const smsPreview = [
     smsRecapPreview(customerRecap),
@@ -14409,7 +14320,8 @@ export function CompletionPanel({
   // office/N-budget/manager approval ceremonies are gone — each condition is
   // one quiet line the tech can read and move past. The server records the
   // same conditions on the completion for the audit trail.
-  const closeoutAdvisories = [
+  const warned = useWarned(), productWarnings = useProductWarnings(), quietLimit = useQuiet(unreadOnly);
+  const closeoutAdvisories = [...warned([
     ...(blackoutApprovalRequired ? [blackoutHelpText] : []),
     ...offPlanNpAdvisories,
     ...(nLimitApprovalRequired
@@ -14424,7 +14336,7 @@ export function CompletionPanel({
     // shows both); only the label-ceiling rows step aside for the approval text, which already lists them.
     ...(!isIncompleteVisit
       ? treeShrubRateAdvisories({ selectedProducts, highRateSelectedProducts, primaryIsTreeShrub: serviceLineForCloseout === "tree_shrub" && !managerApprovalRequired, treeShrubWork: hasTreeShrubWork })
-      : []),
+      : [])]),
     ...(calibrationRequired && !isIncompleteVisit
       ? treatmentPlanCalibrationBlocks
           .map((block) => block?.message)
@@ -14474,7 +14386,7 @@ export function CompletionPanel({
         customerRecap,
         notes,
         isIncompleteVisit,
-      })
+      }).filter((block) => productWarnings || !block.limit)
     : [];
   const typedPesticideComplianceWarnings = completionPesticideComplianceWarnings({
     isTypedFindings,
@@ -16343,8 +16255,8 @@ export function CompletionPanel({
     if (note && heard?.status !== "read") return;
     if (!heard) {
       // No notes to read leaves no group unclear: the asks were about words
-      // that are gone. Words beside values still standing stay.
-      setLaneHeard((prev) => (prev?.unclear?.length ? { ...prev, unclear: [] } : prev));
+      // that are gone.
+      setLaneOpen(null);
       return;
     }
     // A value fills only an unpicked group and only beside what is chosen:
@@ -16370,13 +16282,7 @@ export function CompletionPanel({
     }
     const areas = areasServiced.length ? [] : heard.areas.filter((entry) => areaOptions.includes(entry.area));
     if (findings.length || areas.length) applyLaneFill(findings, areas);
-    // Words heard earlier stay beside values still standing; a group or
-    // area filled again takes its new words.
-    setLaneHeard((prev) => ({
-      areas: [...(prev?.areas || []).filter((entry) => !areas.some((next) => next.area === entry.area)), ...areas],
-      findings: [...(prev?.findings || []).filter((entry) => !findings.some((next) => next.group === entry.group)), ...findings],
-      unclear: [...unclear],
-    }));
+    setLaneOpen({ unclear: [...unclear] });
   }
   // A fill changes the record an installed report was written from, as a
   // tap does: the report goes and the tech's own notes, with their marker
@@ -16418,7 +16324,7 @@ export function CompletionPanel({
       // or found nothing left to fill) leaves no field unclear: the asks
       // always reflect the latest Generate (pre-push P1). Words beside
       // values still standing stay.
-      setTypedHeard((prev) => (prev?.unclear?.length || prev?.scoreUnclear ? { ...prev, unclear: [], scoreUnclear: false } : prev));
+      setTypedOpen((prev) => (prev?.unclear?.length || prev?.scoreUnclear ? { ...prev, unclear: [], scoreUnclear: false } : prev));
       return;
     }
     const fills = Object.entries(heard.values || {}).filter(([key, value]) => (
@@ -16428,20 +16334,9 @@ export function CompletionPanel({
     // (step 4), fills the gauge only while nobody has set it.
     const activity = typedFindingsSchema?.activity;
     const heardScore = activity && !activity.deriveField && !typedActivityTouched && typedActivityScore == null
-      && Number.isInteger(heard.score?.value) ? heard.score : null;
-    if (fills.length || heardScore) applyTypedFill(fills, heardScore?.value ?? null);
-    // Words heard earlier stay beside values still standing; a field filled
-    // again takes its new words.
-    setTypedHeard((prev) => ({
-      values: {
-        ...(prev?.values || {}),
-        // One quote per words heard: two values said in the same words show them once.
-        ...Object.fromEntries(fills.map(([key, value]) => [key, { value, quotes: [...new Set((heard.heard?.[key] || []).map((entry) => entry.quote))] }])),
-      },
-      unclear: Array.isArray(heard.unclearFields) ? heard.unclearFields : [],
-      score: heardScore ? { value: heardScore.value, quote: heardScore.quote } : prev?.score || null,
-      scoreUnclear: heard.scoreUnclear === true,
-    }));
+      && Number.isInteger(heard.score?.value) ? heard.score.value : null;
+    if (fills.length || heardScore != null) applyTypedFill(fills, heardScore);
+    setTypedOpen({ unclear: Array.isArray(heard.unclearFields) ? heard.unclearFields : [], scoreUnclear: heard.scoreUnclear === true });
   }
   // A fill changes what an installed report was written from, as a typed
   // edit does (the report goes and the notes come back). It writes the
@@ -17324,11 +17219,6 @@ export function CompletionPanel({
     setAreasServiced((prev) =>
       prev.includes(area) ? prev.filter((a) => a !== area) : [...prev, area],
     );
-    // A person's tick is theirs: the words the lane fill heard for this place
-    // go with it.
-    setLaneHeard((prev) => (prev?.areas?.some((entry) => entry.area === area)
-      ? { ...prev, areas: prev.areas.filter((entry) => entry.area !== area) }
-      : prev));
   }
   const maxCompletionPhotos = maxCompletionPhotosFor(treeShrubCloseoutOn);
   async function handlePhotoSelect(e) {
@@ -18733,7 +18623,7 @@ export function CompletionPanel({
     .map((note) => (note.key === "testPatchFirst" ? BERMUDA_TEST_PATCH_LINE : note.text)))];
   // The actions list's own warnings (/completion-actions): why the bermuda removal mix is not
   // offered (an excluded cultivar, a blocked or capped product), one short line each.
-  const protocolActionWarningLines = [...new Set((protocolActionMeta?.warnings || []).map((warning) => warning?.message).filter(Boolean))];
+  const protocolActionWarningLines = [...new Set((protocolActionMeta?.warnings || []).filter((warning) => productWarnings || isPlanProblem(warning)).map((warning) => warning?.message).filter(Boolean))];
   const selectedProtocolActionCount = protocolActionSelectOptions.filter(
     (opt) => opt.selected,
   ).length;
@@ -18847,12 +18737,6 @@ export function CompletionPanel({
       };
     }));
   }
-  function handleLawnFindingAdd(text) {
-    if (generating || photoAnalyzing || activeSelectedLabels(selectedObservationLabels).includes(text)) return;
-    const detached = invalidateGeneratedReportOnTypedEdit();
-    appendUniqueLabel(setSelectedObservationLabels, text);
-    if (!detached) addChipNote("Found", text);
-  }
   function handleSpecialtyFindingChange(group, value) {
     if (generating || photoAnalyzing) return;
     const groupValues = new Set((group?.options || []).map((item) => item.value));
@@ -18897,12 +18781,6 @@ export function CompletionPanel({
         .trim());
     }
     setSelectedObservationLabels(reconciled);
-    // A person's pick is theirs: the edited group's heard words go, and so do
-    // those of a value the pick reconciled away, even when the filled value
-    // is picked again later (Codex P2 r3 on #5632, the typed fill's rule).
-    setLaneHeard((prev) => (prev
-      ? { ...prev, findings: prev.findings.filter((entry) => entry.group !== group?.key && reconciled.includes(entry.value)) }
-      : prev));
   }
   function markTypedFirstFieldTouch() {
     if (!completionTelemetryRef.current.firstFieldTouchedAt) {
@@ -19045,12 +18923,6 @@ export function CompletionPanel({
     invalidateGeneratedReportOnTypedEdit();
     markTypedFirstFieldTouch();
     setFindingsValues((prev) => ({ ...prev, [key]: value }));
-    // A person's edit is theirs: the words a fill stood on no longer show
-    // beside the field, even when the same value is picked again (Codex P2
-    // r3 on #5632).
-    setTypedHeard((prev) => (prev?.values?.[key]
-      ? { ...prev, values: Object.fromEntries(Object.entries(prev.values).filter(([field]) => field !== key)) }
-      : prev));
     // Derived prefill (contract §4): while the picker is untouched, the
     // score recomputes from the derive-field select on every change.
     const activity = typedFindingsSchema?.activity;
@@ -19070,8 +18942,6 @@ export function CompletionPanel({
     // First tap pins technician-set, even when the value doesn't change.
     setTypedActivityTouched(true);
     setTypedActivityScore(n);
-    // A person's pick is theirs: the words a heard rating stood on go.
-    setTypedHeard((prev) => (prev?.score ? { ...prev, score: null } : prev));
   }
   function handleTypedRecommendationsChange(value) {
     // While a Generate request is in flight the snapshot must stay what the
@@ -19207,7 +19077,7 @@ export function CompletionPanel({
   const photoReconcileHandedOff = completionResult?.completionPhotoUpload?.handedOff === true;
   const photoRecoveryNotice = (completionResult?.completionPhotoUpload?.failed > 0 || photoReconcileOwed) && (
     <div role="status" style={{ marginTop: 16, padding: 16, width: "100%", maxWidth: 360, boxSizing: "border-box",
-      color: "#111111", background: "#FFFFFF", border: "1px solid #E5E5E5", borderRadius: 12, fontSize: 14, lineHeight: 1.5 }}>
+      color: CP_M.ink, background: CP_M.card, border: `1px solid ${CP_M.hairline}`, borderRadius: 14, fontSize: 14, lineHeight: 1.5 }}>
       <p style={{ margin: "0 0 12px" }}>
         {photoReconcileHandedOff
           ? "The visit is saved. Report repair was handed to the office because your access changed."
@@ -19219,23 +19089,23 @@ export function CompletionPanel({
       {draftStorageStatus}
       {!photoRetryConflict && !photoReconcileHandedOff && (
         <button type="button" onClick={retryCompletionPhotos} disabled={photoRetrying}
-          style={{ padding: "12px 16px", borderRadius: 24, border: "none", background: "#111111", color: "#FFFFFF", fontSize: 14 }}>
+          style={{ padding: "12px 16px", borderRadius: 10, border: "none", background: CP_M.actionBg, color: CP_M.actionFg, fontSize: 14 }}>
           {photoRetrying ? (photoReconcileOwed ? "Updating report…" : "Uploading photos…") : (photoReconcileOwed ? "Finish report update" : "Retry")}
         </button>
       )}
       {!photoReconcileOwed && (
         <button type="button" onClick={discardRetainedCompletionPhotos} disabled={photoRetrying}
-          style={{ marginLeft: photoRetryConflict ? 0 : 8, padding: "12px 16px", borderRadius: 24, border: "none", background: "#111111", color: "#FFFFFF", fontSize: 14 }}>
+          style={{ marginLeft: photoRetryConflict ? 0 : 8, padding: "12px 16px", borderRadius: 10, border: "none", background: "transparent", color: CP_M.ink, fontSize: 14 }}>
           Discard retained photos
         </button>
       )}
       {photoReconcileHandedOff && (
         <button type="button" onClick={discardRetainedCompletionPhotos}
-          style={{ padding: "12px 16px", borderRadius: 24, border: "none", background: "#111111", color: "#FFFFFF", fontSize: 14 }}>
+          style={{ padding: "12px 16px", borderRadius: 10, border: "none", background: "transparent", color: CP_M.ink, fontSize: 14 }}>
           Dismiss local recovery
         </button>
       )}
-      <button type="button" onClick={() => onClose(true)} style={{ marginLeft: 8, padding: 12, border: "none", background: "transparent", color: "#111111", fontSize: 14 }}>
+      <button type="button" onClick={() => onClose(true)} style={{ marginLeft: 8, padding: 12, border: "none", background: "transparent", color: CP_M.ink, fontSize: 14 }}>
         Later
       </button>
     </div>
@@ -19278,11 +19148,10 @@ export function CompletionPanel({
   );
   // Taurus SC's yearly label limit at this home, shown in both layouts. Warns only, never blocks the save.
   // Subterranean termite visits are governed by the separate termite label section, not the exterior perimeter pest cap.
-  const mixNotes = [taurusYearlyNote(taurusYearly, selectedProducts, {
+  const mixNotes = [quietLimit(taurusYearlyNote(taurusYearly, selectedProducts, {
     mixVisit: isRegularPestVisit && protocolCompletionDefaultsSettled,
-    countChecked: protocolCompletionDefaultsSettled,
-    service,
-  }), termiteMixNote(service, selectedProducts), pestBandNote(selectedProducts, { cardDefaults: protocolCompletionDefaults })].filter(Boolean);
+    countChecked: protocolCompletionDefaultsSettled, service,
+  })), ...warned([termiteMixNote(service, selectedProducts)]), pestBandNote(selectedProducts, { cardDefaults: protocolCompletionDefaults }), useMissedPicksNote(service, products, selectedProducts)].filter(Boolean);
   if (isMobile) {
     const M = CP_M;
     const font = "'Roboto', Arial, sans-serif";
@@ -19364,7 +19233,7 @@ export function CompletionPanel({
     const Chip = CPChip;
 
     return createPortal(
-      <>
+      <div {...waitingBehind(suspended)}>
         {dialog}
         <div
           role="presentation"
@@ -19484,35 +19353,7 @@ export function CompletionPanel({
                           : "Report saved"}{" "}
                 for {service.customerName}
               </div>{" "}
-              {/* Advisories recorded on the completion (inventory shortfall,
-                  blackout, annual-N, …) — surfaced here per owner 2026-08-03,
-                  reversing the 2026-07-29 minimal-success-screen call; they
-                  are also recorded server-side and surface in Customer 360. */}
               {photoRecoveryNotice}
-              {Array.isArray(completionResult?.completionAdvisories) &&
-                completionResult.completionAdvisories.length > 0 && (
-                  <div
-                    style={{
-                      fontFamily: font,
-                      fontSize: 14,
-                      color: M.warn,
-                      background: M.warnBg,
-                      border: `1px solid ${M.warn}`,
-                      borderRadius: 10,
-                      padding: "10px 12px",
-                      marginTop: 10,
-                      maxWidth: "min(100%, 360px)",
-                      textAlign: "left",
-                      lineHeight: 1.4,
-                    }}
-                  >
-                    {completionResult.completionAdvisories.map((msg, i) => (
-                      <div key={i} style={{ marginTop: i ? 6 : 0 }}>
-                        {msg}
-                      </div>
-                    ))}
-                  </div>
-                )}
               {["internal_only", "disabled"].includes(completionResult?.typedDeliveryMode) && (
                 <div
                   style={{
@@ -19533,9 +19374,7 @@ export function CompletionPanel({
                   <PestRecapCard serviceId={service.id} />
                 </div>
               )}
-              {(recapEligible ||
-                (completionResult?.completionAdvisories?.length ?? 0) > 0) &&
-                !completionResult?.followupSuggestion?.required && (
+              {recapEligible && !completionResult?.followupSuggestion?.required && (
                 <button
                   type="button"
                   onClick={() => onClose(true)}
@@ -20114,15 +19953,13 @@ export function CompletionPanel({
                     onChange={(value) => handleSpecialtyFindingChange(group, value)}
                     inputStyle={{ width: "100%", boxSizing: "border-box" }}
                   />
-                  <LaneHeardLine
-                    quotes={laneHeard?.findings.filter((entry) => entry.group === group.key && entry.value === selected).map((entry) => entry.quote)}
-                    unclear={!selected && laneHeard?.unclear.includes(group.key)}
+                  <LeftOpenLine
+                    unclear={!selected && laneOpen?.unclear.includes(group.key)}
                     color={M.ink3}
                   />
                 </Field>
               );
             })}
-            {completionImprovements && isLawn && <LawnFindingPicker disabled={generating || photoAnalyzing} onAdd={handleLawnFindingAdd} />}
             {!isTypedFindings && !hideProtocolActionsField && (
               <details open={!(completionImprovements && isLawn) || undefined}>
                 {completionImprovements && isLawn && <summary style={{ fontSize: 14, cursor: "pointer", padding: "12px 0" }}>Additional work{selectedProtocolActionCount ? ` · ${selectedProtocolActionCount} recorded` : ""}</summary>}
@@ -20662,10 +20499,8 @@ export function CompletionPanel({
                 onActivityTap={handleTypedActivityTap}
                 recommendations={typedRecommendations}
                 onRecommendationsChange={handleTypedRecommendationsChange}
-                heard={typedVoiceFill ? typedHeard?.values : null}
-                unclear={typedVoiceFill ? typedHeard?.unclear : null}
-                heardScore={typedVoiceFill ? typedHeard?.score : null}
-                scoreUnclear={typedVoiceFill && typedHeard?.scoreUnclear === true}
+                unclear={typedVoiceFill ? typedOpen?.unclear : null}
+                scoreUnclear={typedVoiceFill && typedOpen?.scoreUnclear === true}
                 voiceFill={typedVoiceFill}
                 sources={termiteRecord}
                 priorTrapsSet={priorTrapsSet}
@@ -21109,10 +20944,6 @@ export function CompletionPanel({
                     [...added, ...removed].forEach((area) => toggleArea(area));
                   }}
                   inputStyle={{ width: "100%", boxSizing: "border-box" }}
-                />
-                <LaneHeardLine
-                  quotes={[...new Set((laneHeard?.areas || []).filter((entry) => areasServiced.includes(entry.area)).map((entry) => entry.quote))]}
-                  color={M.ink3}
                 />
               </Field>
             )}
@@ -21812,7 +21643,7 @@ export function CompletionPanel({
             </button>{" "}
           </div>{" "}
         </div>{" "}
-      </>,
+      </div>,
       document.body,
     );
   }
@@ -21831,7 +21662,7 @@ export function CompletionPanel({
    
   const inputStyle = CP_DESKTOP_INPUT;
   return createPortal(
-    <>
+    <div {...waitingBehind(suspended)}>
       {dialog}
       <div
         onClick={(event) => { event.stopPropagation(); onClose(false); }}
@@ -21933,36 +21764,9 @@ export function CompletionPanel({
                   : "Customer delivery is off for this service — no report or SMS was sent."}
               </div>
             )}
-            {/* Completion advisories (inventory shortfall, blackout, annual-N,
-                …) — surfaced per owner 2026-08-03; also in Customer 360. */}
             {photoRecoveryNotice}
-            {Array.isArray(completionResult?.completionAdvisories) &&
-              completionResult.completionAdvisories.length > 0 && (
-                <div
-                  style={{
-                    fontSize: 14,
-                    color: D.amber,
-                    background: D.warnBg,
-                    border: `1px solid ${D.amber}`,
-                    borderRadius: 8,
-                    padding: "10px 12px",
-                    marginTop: 12,
-                    maxWidth: 360,
-                    textAlign: "left",
-                    lineHeight: 1.4,
-                  }}
-                >
-                  {completionResult.completionAdvisories.map((msg, i) => (
-                    <div key={i} style={{ marginTop: i ? 6 : 0 }}>
-                      {msg}
-                    </div>
-                  ))}
-                </div>
-              )}
             <DesktopRecapCard eligible={recapEligible} serviceId={service.id} />
-            {(recapEligible ||
-              (completionResult?.completionAdvisories?.length ?? 0) > 0) &&
-              !completionResult?.followupSuggestion?.required && (
+            {recapEligible && !completionResult?.followupSuggestion?.required && (
               <button
                 type="button"
                 onClick={() => onClose(true)}
@@ -22055,8 +21859,6 @@ export function CompletionPanel({
                     fontSize: 10,
                     fontWeight: 500,
                     color: D.teal,
-                    textTransform: "uppercase",
-                    letterSpacing: 0.5,
                   }}
                 >
                   Time on-site
@@ -22541,15 +22343,13 @@ export function CompletionPanel({
                     onChange={(value) => handleSpecialtyFindingChange(group, value)}
                     inputStyle={inputStyle}
                   />
-                  <LaneHeardLine
-                    quotes={laneHeard?.findings.filter((entry) => entry.group === group.key && entry.value === selected).map((entry) => entry.quote)}
-                    unclear={!selected && laneHeard?.unclear.includes(group.key)}
+                  <LeftOpenLine
+                    unclear={!selected && laneOpen?.unclear.includes(group.key)}
                     color={D.muted}
                   />
                 </div>
               );
             })}
-            {completionImprovements && isLawn && <LawnFindingPicker disabled={generating || photoAnalyzing} onAdd={handleLawnFindingAdd} />}
             {!isTypedFindings && !hideProtocolActionsField && (
             <details open={!(completionImprovements && isLawn) || undefined}>
                 {completionImprovements && isLawn && <summary style={{ fontSize: 14, cursor: "pointer", padding: "12px 0" }}>Additional work{selectedProtocolActionCount ? ` · ${selectedProtocolActionCount} recorded` : ""}</summary>}
@@ -22796,7 +22596,7 @@ export function CompletionPanel({
           )}
           {!quickComplete && <StandardWordingCard wording={standardWording} />}
           {!quickComplete && generatedReportCleared && (
-            <div style={{ fontSize: 13, color: "#B45309", marginTop: -14, marginBottom: 18 }}>
+            <div style={{ fontSize: 14, color: CP_M.warn, marginTop: -14, marginBottom: 18 }}>
               Findings changed after the AI report was generated — the draft
               was cleared. Generate again to include the updated findings.
             </div>
@@ -23048,10 +22848,8 @@ export function CompletionPanel({
               onActivityTap={handleTypedActivityTap}
               recommendations={typedRecommendations}
               onRecommendationsChange={handleTypedRecommendationsChange}
-              heard={typedVoiceFill ? typedHeard?.values : null}
-              unclear={typedVoiceFill ? typedHeard?.unclear : null}
-              heardScore={typedVoiceFill ? typedHeard?.score : null}
-              scoreUnclear={typedVoiceFill && typedHeard?.scoreUnclear === true}
+              unclear={typedVoiceFill ? typedOpen?.unclear : null}
+              scoreUnclear={typedVoiceFill && typedOpen?.scoreUnclear === true}
               voiceFill={typedVoiceFill}
               sources={termiteRecord}
               priorTrapsSet={priorTrapsSet}
@@ -23476,10 +23274,6 @@ export function CompletionPanel({
                 }}
                 inputStyle={{ width: "100%", boxSizing: "border-box" }}
               />
-              <LaneHeardLine
-                quotes={[...new Set((laneHeard?.areas || []).filter((entry) => areasServiced.includes(entry.area)).map((entry) => entry.quote))]}
-                color={D.muted}
-              />
             </div>
           )}
           {/* Customer recap + SMS preview removed (desktop) — the report summary is
@@ -23592,11 +23386,11 @@ export function CompletionPanel({
               style={{
                 padding: "10px 12px",
                 marginBottom: 8,
-                background: "#FFF7ED",
-                border: "1px solid #FDBA74",
-                borderRadius: 8,
-                fontSize: 13,
-                color: "#9A3412",
+                background: CP_M.warnBg,
+                border: `1px solid ${CP_M.warn}`,
+                borderRadius: 10,
+                fontSize: 14,
+                color: CP_M.warn,
               }}
             >
               {payerBanner}
@@ -23896,8 +23690,6 @@ export function CompletionPanel({
                   fontSize: 12,
                   fontWeight: 500,
                   color: D.muted,
-                  textTransform: "uppercase",
-                  letterSpacing: 0.5,
                   marginBottom: 6,
                 }}
               >
@@ -24029,7 +23821,7 @@ export function CompletionPanel({
           </button>{" "}
         </div>{" "}
       </div>{" "}
-    </>,
+    </div>,
     document.body,
   );
   }
@@ -24040,8 +23832,6 @@ const labelStyle = {
   fontSize: 12,
   fontWeight: 500,
   color: D.muted,
-  textTransform: "uppercase",
-  letterSpacing: 0.8,
   marginBottom: 8,
 };
 const checkboxRow = {
@@ -24416,7 +24206,7 @@ function ProtocolMixSummary({ protocol, mixItems = [], carrierGalPer1000, invent
       ) : null}
       {rows.length ? (
         <div style={{ marginTop: 10 }}>
-          <div style={{ fontFamily: t.font, fontSize: 11, fontWeight: 500, color: t.muted, textTransform: "uppercase", letterSpacing: 0.3 }}>
+          <div style={{ fontFamily: t.font, fontSize: 14, fontWeight: 500, color: t.muted }}>
             Mix for a {PROTOCOL_TANK_GAL}-gal tank
           </div>
           <div style={{ marginTop: 6, display: "flex", flexDirection: "column", gap: 5 }}>
@@ -24825,10 +24615,8 @@ function TechTipPicker({
                 <div
                   style={{
                     fontFamily: theme.font,
-                    fontSize: 11,
+                    fontSize: 14,
                     fontWeight: 500,
-                    letterSpacing: "0.3px",
-                    textTransform: "uppercase",
                     color: theme.labelColor,
                     padding: "12px 14px 5px",
                     background: theme.groupBg,
@@ -24953,7 +24741,7 @@ const PRODUCT_DESCRIPTIONS = {
   "acelepryn insecticide": "chlorantraniliprole for leaf-feeding caterpillars (IRAC 28)",
   "acelepryn xtra": "prevents chinch bugs, webworms, and grubs for 2-3 months",
   acelepryn: "prevents chinch bugs, webworms, and grubs for 2-3 months",
-  "speedzone southern": "kills broadleaf weeds — NOT for any St. Augustine; 50-85\u00b0F only",
+  "speedzone southern": "kills broadleaf weeds — NOT for St. Augustine unless the variety is confirmed; 50-85\u00b0F only",
   speedzone: "kills broadleaf weeds — NOT for any St. Augustine; 50-85\u00b0F only",
   "celsius wg": "selective weed killer for warm-season grass (max 3x/year)",
   celsius: "selective weed killer for warm-season grass (max 3x/year)",
@@ -24982,8 +24770,8 @@ const PRODUCT_DESCRIPTIONS = {
   "medallion sc":
     "fungicide for large patch — different mode of action (FRAC 12)",
   medallion: "fungicide for large patch — different mode of action (FRAC 12)",
-  "torque sc": "fungicide for fall disease prevention (FRAC 3)",
-  torque: "fungicide for fall disease prevention (FRAC 3)",
+  "armada 50 wdg": "fungicide for fall disease prevention (FRAC 3+11)",
+  armada: "fungicide for fall disease prevention (FRAC 3+11)",
   velista: "fungicide for large patch rescue — SDHI mode of action (FRAC 7)",
   "sedgehammer plus": "kills nutsedge without damaging turf",
   sedgehammer: "kills nutsedge without damaging turf",
@@ -25041,44 +24829,8 @@ const PRODUCT_DESCRIPTIONS = {
   shortstop: "plant growth regulator add-on for healthy established hedges",
 };
 
-/* Safety rules per track */
-const TRACK_SAFETY_RULES = {
-  st_augustine: [
-    "Celsius WG: MAX 3 apps/year/property",
-    "No SpeedZone on any St. Augustine lawn (Waves rule)",
-    "Hold PGR/hot herbicide on stressed turf",
-    "N blackout Jun 1 \u2013 Sep 30",
-  ],
-  A_St_Aug_Sun: [
-    "Celsius WG: MAX 3 apps/year/property",
-    "No SpeedZone on any St. Augustine lawn (Waves rule)",
-    "Hold PGR/hot herbicide on stressed turf",
-    "N blackout Jun 1 \u2013 Sep 30",
-  ],
-  B_St_Aug_Shade: [
-    "Celsius WG: MAX 3 apps/year/property",
-    "No SpeedZone on any St. Augustine lawn (Waves rule)",
-    "Hold PGR/hot herbicide on stressed turf",
-    "N blackout Jun 1 \u2013 Sep 30",
-  ],
-  C1_Bermuda: [
-    "Celsius WG: MAX 3 apps/year/property",
-    "No Atrazine on Bermuda \u2014 EVER",
-    "SpeedZone: apply only 50\u201385\u00b0F",
-    "N blackout Jun 1 \u2013 Sep 30",
-  ],
-  C2_Zoysia: [
-    "Celsius WG: MAX 3 apps/year/property",
-    "No Atrazine on Zoysia \u2014 EVER",
-    "SpeedZone: apply only 50\u201385\u00b0F",
-    "N blackout Jun 1 \u2013 Sep 30",
-  ],
-  D_Bahia: [
-    "Celsius WG: MAX 3 apps/year/property",
-    "SpeedZone: apply only 50\u201385\u00b0F",
-    "N blackout Jun 1 \u2013 Sep 30",
-  ],
-};
+/* Safety rules per track: shared with the mixing sheet's PDF */
+const TRACK_SAFETY_RULES = trackSafetyRules;
 
 /* Overrides for a lawn payload that carries its own safety_rules (the v13 program,
    GATE_LAWN_V13): Celsius is limited to 2 applications a year there. The base list above keeps the

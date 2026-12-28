@@ -39,6 +39,7 @@ const mockPricingConstants = {
   WAVEGUARD: { tiers: { bronze: { discount: 0 }, silver: { discount: 0.05 }, gold: { discount: 0.1 }, platinum: { discount: 0.15 } } },
   LAWN_TIERS: { complete: { label: 'Complete', hidden: false } },
   LAWN_PRICING_V2: { pricingVersion: 'LAWN_PRICING_V2' },
+  SPECIALTY: { germanRoach: { price: 350, visits: 2 } },
 };
 jest.mock('../services/pricing-engine', () => ({
   syncConstantsFromDB: (...args) => mockSyncConstantsFromDB(...args),

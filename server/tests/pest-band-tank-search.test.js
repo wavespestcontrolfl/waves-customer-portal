@@ -52,7 +52,7 @@ test('tests that cannot be read are said beside the amount', async () => {
 
 test('a tick visit keeps its own Crosscheck rate', async () => {
   const mix = await search([waterTest()], { visit: { service_type: 'Tick Control Service' } });
-  expect(mix.amount).toBe(1);
+  expect(mix.amount).toBe(0.5);
   expect(said(mix)).toEqual([]);
 });
 

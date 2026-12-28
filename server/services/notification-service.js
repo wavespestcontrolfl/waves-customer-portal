@@ -48,6 +48,9 @@ const NOTIFICATION_CUSTOMER_ID_SQL = `NULLIF(COALESCE(metadata->>'customerId', m
 // no role (internal jobs, tests) sees the full feed, unchanged.
 function scopeAdminFeedToRole(query, role, technicianId = null) {
   if (!role || role === 'admin') return query;
+  // Technician alerts off (tech-alerts.js): their own bell is empty. A caller that names no technician is clearing the
+  // office's rows (a technician read the text), and still does.
+  if (technicianId && !require('./tech-alerts').techAlertsOn()) return query.whereRaw('1 = 0');
   let keys = [];
   try {
     const { TRIGGER_REGISTRY } = require('./notification-triggers');
@@ -512,9 +515,8 @@ function mergeRefreshMetadataByRing(existingMeta, metadata, shouldRing, { forceA
     // A ringing refresh clears the done fields (below), so a relevance
     // retirement stamp on the row is stale: dropped, or the sweep would never
     // judge this row again (admin-alert-relevance.js candidateQuery).
-    // The same for the quiet fall-off's Reopen hold (rungAt, stamped below, now says when the row last had news)
-    // and lateReRungAt (so a customer follow-up is eligible for a fresh 1-hour re-ring).
-    const { retired: _retired, [QUIET_HOLD_KEY]: _hold, lateReRungAt: _lateReRungAt, forcedActivityOnly: _forced, ...standing } = existingMeta;
+    // The same for the quiet fall-off's Reopen hold (rungAt, stamped below, now says when the row last had news).
+    const { retired: _retired, [QUIET_HOLD_KEY]: _hold, forcedActivityOnly: _forced, ...standing } = existingMeta;
     const merged = { ...standing, ...metadata, rungAt: new Date().toISOString() };
     // A DEFINED non-owner audience only — a caller outside ops-digest.js
     // (most refreshOnDedupe dedupe rows) never sets `audience` at all, and
@@ -1450,6 +1452,9 @@ const NotificationService = {
       .where({ recipient_type: 'admin', category: 'missed_call' })
       .whereRaw("metadata->>'triggerKey' = ?", [triggerKey]), 'supersede')
       .whereRaw("metadata->'payload'->>'callLogId' = ?", [String(callLogId)])
+      // A "we still owe" bell a person put back (Undo) stays theirs: the relevance sweep closes it on contact after that,
+      // or once the promise is closed.
+      .whereRaw("(metadata->>'triggerKey' <> 'promise_chaser' OR metadata->>'keptOpenAt' IS NULL)")
       .update(doneColumns({ by: 'supersede', resolution, keepExisting: true }));
   },
 

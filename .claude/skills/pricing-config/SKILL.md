@@ -74,7 +74,10 @@ environment that carries the row (prod does), **editing
   Every other margin/program floor stays disarmed and report-only: do not
   flag "below floor" outside lawn, and do not add a floor without an owner
   ruling. The owner-set one-time list minimums stay
-  live and re-apply after the 15% recurring-customer perk: one-time mosquito
+  live and re-apply after the 15% recurring-customer perk. **A customer already
+  on a plan stops at $149 instead** on quotes made from 2026-12-28 (a CODE
+  constant in `one-time-minimum.js`, stamps `legacyOneTimePestMin199` and
+  `legacyOneTimeMosquitoMin199`). For everyone else: one-time mosquito
   $199 (`ONE_TIME.mosquito.floor`, owner 2026-10-25) and, for quotes made
   BEFORE 2026-11-26, one-time pest $199 (`ONE_TIME.pest.floor`, the live
   `onetime_pest.floor`). **New one-time pest quotes are the exception**
@@ -99,9 +102,10 @@ environment that carries the row (prod does), **editing
 - **Whole-home sizing** (owner 2026-11-26 "whole home", new quotes only; no
   gate, ships live): the bed bug size step and the rodent guarantee tier read
   the home's TOTAL living area, as flea does, not the ground-floor footprint.
-  The cockroach treatment (`pest_initial_roach`, stand-alone and plan-added)
-  stays on the ground-floor footprint (owner 2026-11-27 "skip the cockroach";
-  two-story 2,800 sq ft: $202.50 stand-alone, $119 beside a plan), as do
+  A stand-alone cockroach treatment is $350 for 2 visits on every new home quote
+  (owner 2026-12-27, `SPECIALTY.germanRoach.price`; a saved quote keeps its price).
+  The first-visit roach fee a pest plan adds stays on the ground-floor footprint
+  (owner 2026-11-27 "skip the cockroach"; two-story 2,800 sq ft: $119), as do
   one-time pest and the recurring pest plan. No Settings row changed: the bed
   bug size modifiers and the guarantee tiers are the same tables read with a
   larger size. Quotes made before it keep the footprint

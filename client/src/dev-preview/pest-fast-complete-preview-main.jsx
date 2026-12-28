@@ -8,10 +8,13 @@
 import '../index.css';
 import '../styles/brand-tokens.css';
 import '../styles/admin-waves.css';
+import '../styles/admin-dark.css';
+import { withVisitCapture } from './visit-capture-preview';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { AdminPortalShellContext } from '../components/tech/fieldPortal';
 import FastCompleteSheet from '../components/tech/FastCompleteSheet';
+import { servePictures } from './sample-product-pictures';
 import { ROACH_CATALOG, ROACH_VISITS } from './roach-visits';
 
 document.documentElement.classList.add('admin-app');
@@ -19,6 +22,14 @@ document.body.style.margin = '0';
 document.body.style.background = '#fafafa';
 const previewRole = new URLSearchParams(window.location.search).get('role') === 'admin' ? 'admin' : 'technician';
 localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'preview-op', role: previewRole }));
+
+// &nests=3: mud dauber nests added to the visit. The count is saved over the network, so its one route is answered here.
+const nestCount = Number(new URLSearchParams(window.location.search).get('nests'));
+const NEST_ADDON = nestCount ? { treatmentAddons: [{ id: 'nest-addon', serviceKey: 'mud_dauber_removal', serviceName: `Mud Dauber Nest Removal (${nestCount} nests)`, nests: { visitId: 'svc-pest-preview', count: nestCount, unitPrice: 10, max: 20 } }] } : {};
+const realFetch = window.fetch.bind(window);
+window.fetch = (input, options) => (String(input).endsWith('/nests')
+  ? Promise.resolve(new Response(JSON.stringify({ nests: {} }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+  : realFetch(input, options));
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const PEST_ID = 'svc-pest-preview';
@@ -42,7 +53,7 @@ const LAWN_VISIT = {
   category: 'lawn_care', serviceKey: 'lawn_care_recurring', isCallback: false, technicianId: null,
 };
 // ?visit=reservice opens the free re-service instead.
-// ?visit=german | palmetto | followup | vehicle opens a cockroach visit.
+// ?visit=german | palmetto | followup | vehicle opens a cockroach visit; fireant | wasp | wasp2 those (&topchoice=used: applied this year).
 const ROACH_VISIT = ROACH_VISITS[new URLSearchParams(window.location.search).get('visit')] || null;
 // ?visit=bora opens a Bora-Care wood treatment; &attic=lookup its attic size from the property record, &attic=none with none on file.
 const BORA = new URLSearchParams(window.location.search).get('visit') === 'bora';
@@ -141,7 +152,7 @@ async function socialClip({ method, body }) {
 if (ROACH_VISIT) {
   Object.assign(EXACT_PREVIEW_ROUTES, {
     [`/admin/dispatch/${PEST_ID}/default-products`]: ROACH_VISIT.defaults,
-    [`/admin/dispatch/${PEST_ID}/pest-recap/context`]: { ok: true, eligible: false, reportFlow: true, typedType: ROACH_VISIT.typedType, propertySizedAutofill: true, dosageHints: { linearFtPerimeter: previewFeet, homeSqft: 2000 }, service: PEST_VISIT, products: ROACH_CATALOG, contact: {} },
+    [`/admin/dispatch/${PEST_ID}/pest-recap/context`]: { ok: true, eligible: false, reportFlow: true, typedType: ROACH_VISIT.typedType, lane: ROACH_VISIT.laneKey, taurusYearly: TAURUS_YEARLY, topchoiceYearly: previewQuery.get('topchoice') === 'used' ? { count: 1, eligible: false, lastAppliedDate: '2026-06-15' } : { count: 0, eligible: true, lastAppliedDate: null }, propertySizedAutofill: true, dosageHints: { linearFtPerimeter: previewFeet, homeSqft: 2000, lawnSqft: 5750 }, service: PEST_VISIT, products: ROACH_CATALOG, contact: {} },
   });
 }
 if (BORA) {
@@ -154,7 +165,7 @@ async function request(path, options = {}) {
   const bare = path.split('?')[0];
   if (EXACT_PREVIEW_ROUTES[bare]) return EXACT_PREVIEW_ROUTES[bare];
   if (bare.endsWith('/lawn-fast/context')) return lawnContext();
-  if (bare.endsWith('/pest-recap/context')) return { ok: true, eligible: true, reportFlow: true, taurusYearly: TAURUS_YEARLY, propertySizedAutofill: true, dosageHints: { linearFtPerimeter: previewFeet }, service: PEST_VISIT, products: CATALOG, contact: { phone: '+19415550100', email: 'jordan.sample@example.com' }, oneTap: true, stockAdvisory: true, wrapUp: true, followupBooking: true };
+  if (bare.endsWith('/pest-recap/context')) return { ok: true, eligible: true, reportFlow: true, taurusYearly: TAURUS_YEARLY, propertySizedAutofill: true, dosageHints: { linearFtPerimeter: previewFeet }, service: PEST_VISIT, products: CATALOG, contact: { phone: '+19415550100', email: 'jordan.sample@example.com' }, ...NEST_ADDON, oneTap: true, stockAdvisory: true, wrapUp: true, followupBooking: true };
   if (bare.endsWith('/tech-rating-allowed')) return { allowed: true, firstVisit: false, scaleLabels: null };
   if (bare.endsWith('/tech-tips')) return { available: true, groups: [{ tips: [{ id: 'light_warm_bulbs', label: 'Warm porch bulbs', copy: 'A warm 2700K bulb draws far fewer insects to the door.' }, { id: 'mulch_back', label: 'Pull mulch back', copy: 'Keep mulch a few inches off the slab.' }] }], more: [] };
   if (bare.includes('/blog-posts')) return { available: true, posts: [{ id: 'b1', title: 'Why ghost ants come inside after rain', url: 'https://www.wavespestcontrol.com/blog/ghost-ants-after-rain/' }] };
@@ -170,7 +181,7 @@ async function request(path, options = {}) {
   return {};
 }
 
-const previewRequest = (path, options = {}) => (path.includes('/social-videos/') ? socialClip(options) : request(path, options));
+const previewRequest = withVisitCapture((path, options = {}) => (path.includes('/social-videos/') ? socialClip(options) : request(path, options)), { note: 'Ant trail at the back slider.' });
 // The container's own reads go through adminFetch (window.fetch); answer them locally.
 const MEMBERS = [
   { id: LAWN_ID, serviceType: 'Every 6 Weeks Lawn Care Service', status: 'confirmed', requiresForm: true },
@@ -185,6 +196,7 @@ window.fetch = async (url, options = {}) => {
   await wait(150);
   return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
 };
+servePictures([...CATALOG, ...ROACH_CATALOG]);
 
 function Preview() {
   const [closed, setClosed] = React.useState(null);
@@ -198,7 +210,7 @@ function Preview() {
   }
   return (
     <FastCompleteSheet
-      service={{ id: PEST_ID, customerName: 'Jordan Sample', serviceType: ROACH_VISIT ? ROACH_VISIT.serviceType : RESERVICE ? 'Pest Control Re-Service' : 'Quarterly Pest Control Service', address: '100 Sample Street, Bradenton', timeLabel: '9:00 AM', reportFlow: true, traceEligible: true, routedCustomerId: 'cust-preview', routedScheduledDate: '2026-10-05', routedPropertyId: 'prop-preview', routedAddress: '100 Sample Street, Bradenton', routedServiceType: null, routedServiceKey: PEST_VISIT.serviceKey, noteBoxPhotosEnabled: true, ...(ROACH_VISIT && { typedFlow: true, typedType: ROACH_VISIT.typedType, typedSchema: ROACH_VISIT.schema, traceEligible: false }), ...(BORA && { serviceType: PEST_VISIT.serviceType, boraCareFlow: true, traceEligible: false }) }}
+      service={{ id: PEST_ID, customerName: 'Jordan Sample', serviceType: ROACH_VISIT ? ROACH_VISIT.serviceType : RESERVICE ? 'Pest Control Re-Service' : 'Quarterly Pest Control Service', address: '100 Sample Street, Bradenton', timeLabel: '9:00 AM', reportFlow: true, traceEligible: true, routedCustomerId: 'cust-preview', routedScheduledDate: '2026-10-05', routedPropertyId: 'prop-preview', routedAddress: '100 Sample Street, Bradenton', routedServiceType: null, routedServiceKey: PEST_VISIT.serviceKey, noteBoxPhotosEnabled: true, ...(ROACH_VISIT && (ROACH_VISIT.laneKey ? { laneFlow: true, laneKey: ROACH_VISIT.laneKey, traceEligible: false } : { typedFlow: true, typedType: ROACH_VISIT.typedType, typedSchema: ROACH_VISIT.schema, traceEligible: false })), ...(BORA && { serviceType: PEST_VISIT.serviceType, boraCareFlow: true, traceEligible: false }) }}
       request={previewRequest}
       operatorId="preview-op"
       voiceFillEnabled

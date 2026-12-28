@@ -15,7 +15,7 @@ describe("sales headlines follow the numbers", () => {
     const rows = (a, b) => [{ name: "Silver", given: a }, { name: "Senior", given: b }];
     expect(discountsHeadline({ rows: rows(4260, 1525), total: 7850 })).toEqual({ say: "Silver is over half of discounts", sub: "Discounts by name, $7,850 given" });
     expect(discountsHeadline({ rows: rows(400, 350), total: 1000 }).say).toBe("Silver costs the most");
-    expect(discountsHeadline({ rows: rows(400, 400), total: 1000 }).say).toBe("$1,000 given");
+    expect(discountsHeadline({ rows: rows(400, 400), total: 1000 }).say).toBe("No one discount leads");
     expect(discountsHeadline({ rows: [], total: 0 }).say).toBe("No discounts given yet");
   });
 });

@@ -42,7 +42,7 @@ it('lists the bills and adds one with the typed values', async () => {
   render(<SharedBillsPanel />);
   expect(await screen.findByText('Phone plan')).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('Bill name'), { target: { value: 'Home internet' } });
-  fireEvent.change(screen.getByLabelText('Bank text'), { target: { value: 'SPECTRUM' } });
+  fireEvent.change(screen.getByLabelText('Bank text (whole words)'), { target: { value: 'SPECTRUM' } });
   fireEvent.change(screen.getByLabelText('Business %'), { target: { value: '60' } });
   fireEvent.click(screen.getByRole('button', { name: 'Add shared bill' }));
   await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
@@ -53,7 +53,7 @@ it('does not post a bill with no percent', async () => {
   render(<SharedBillsPanel />);
   await screen.findByText('Phone plan');
   fireEvent.change(screen.getByLabelText('Bill name'), { target: { value: 'Home internet' } });
-  fireEvent.change(screen.getByLabelText('Bank text'), { target: { value: 'SPECTRUM' } });
+  fireEvent.change(screen.getByLabelText('Bank text (whole words)'), { target: { value: 'SPECTRUM' } });
   fireEvent.click(screen.getByRole('button', { name: 'Add shared bill' }));
   expect(await screen.findByText('Enter the business share, from 0 to 100.')).toBeInTheDocument();
   expect(calls.some((c) => c.method === 'POST')).toBe(false);
@@ -128,7 +128,7 @@ it('previews the home office deduction, caps it at 300 sq ft, and saves it', asy
 it('offers the actual method: no 300 sq ft limit, the year costs over the home share, and saves what was typed', async () => {
   render(<SharedBillsPanel />);
   await screen.findByText('Phone plan');
-  expect(screen.getByText(/timely original return/)).toBeInTheDocument();
+  expect(screen.getByText(/original return filed on time/)).toBeInTheDocument();
   expect(screen.queryByLabelText('Home square feet')).toBeNull();
   fireEvent.change(screen.getByLabelText('Method'), { target: { value: 'actual' } });
   expect(screen.queryByLabelText('Months used')).toBeNull();

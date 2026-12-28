@@ -57,6 +57,8 @@ const BELL_BANNER_KINDS = Object.freeze({
   estimate_accepted: Object.freeze({ nightQuiet: true, nextMorning: true }),
   // A chargeback opened (routes/stripe-webhook.js, owner 2026-12-24): days to answer it, so no banner at night.
   dispute_opened: Object.freeze({ nightQuiet: true }),
+  // What a technician's own phone would have said (tech-alerts.js, owner 2026-12-26): at the hour it happens, as it was.
+  tech_alert_office: Object.freeze({ nightQuiet: true }),
 });
 
 const QUIET_FROM_HOUR = 21;
@@ -141,13 +143,14 @@ async function committedRing({ id, rungAt }) {
 async function sendBanner(ring, triggerKey, caller) {
   try {
     // The hour is judged now, when the banner would go, not when the row was written.
-    if (BELL_BANNER_KINDS[triggerKey].nightQuiet && isNightQuiet(new Date())) return null;
+    // `bannerAnyHour`: the writer's own alert can not wait ("leave now" for a stop due in minutes).
+    if (BELL_BANNER_KINDS[triggerKey].nightQuiet && !caller.bannerAnyHour && isNightQuiet(new Date())) return null;
     const stored = await committedRing(ring);
     if (!stored) return null;
     const { triggerNotification } = require('./notification-triggers');
     // The committed row's own words and link; alertRowId tags the banner per row so a refresh ring replaces it.
     const payload = {
-      alertRowId: stored.id, alertTitle: stored.title, alertBody: stored.body, alertLink: stored.link,
+      alertRowId: stored.id, alertTitle: stored.title, alertBody: stored.body, alertLink: stored.link, expiresAt: caller.bannerExpiresAt,
       ...(caller.customerId || caller.customer_id ? { customerId: caller.customerId || caller.customer_id } : {}),
     };
     // Looked at again just before the send: the row may be read or closed while the push is prepared.

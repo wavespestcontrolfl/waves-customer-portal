@@ -10,6 +10,8 @@ const { randomUUID } = require('crypto');
 
 // Read when the gate map loads, so it is set before any require.
 process.env.GATE_CALL_COMMITMENTS = 'true';
+// What a technician may see once technicians get alerts; off, their bell is empty (tech-alerts-off-postgres.test.js).
+process.env.GATE_TECH_ALERTS = 'true';
 
 const SKIP = !process.env.DATABASE_URL;
 const maybeDescribe = SKIP ? describe.skip : describe;

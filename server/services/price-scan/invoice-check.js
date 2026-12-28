@@ -312,15 +312,17 @@ function summarizeItem(key, lines, { best, product, fromDay, history }) {
   const rise = lowest && latest.unitPrice > lowest.unitPrice * (1 + MIN_RISE_PCT) ? cents(latest.unitPrice - lowest.unitPrice) : 0;
   const paid = (l) => (l ? { price: cents(l.unitPrice), on: l.paidOn } : null);
   const bestPrice = bestUnitPrice(latest, best);
+  const ofBrand = lines.filter((l) => !l.generic).pop(); // a generic of the same size may have been bought since
   return {
     key, productId: product ? product.id : null, name: product ? product.name : latest.title, title: latest.title, generic: latest.generic,
     titles: [...new Set(alike.map((l) => l.title))], uom: latest.uom || null, size: sizeKey(latest),
     latest: paid(latest), previous: paid(before[before.length - 1]), lowest: paid(lowest), first: paid(history.find(isAlike)),
+    lastOfBrand: ofBrand ? { title: ofBrand.title, uom: ofBrand.uom, ounces: ofBrand.ounces, ...paid(ofBrand) } : null,
     boughtInYear: sumOf(alike, (l) => l.quantity),
     boughtInWindow: sumOf(recent, (l) => l.quantity),
     yearlySpend: cents(sumOf(lines, (l) => l.amount)),
     best: bestPrice == null ? null : {
-      price: cents(bestPrice), vendor: best.vendor, generic: best.generic, shipping: best.shipping, url: best.url, checkedOn: best.checkedOn,
+      price: cents(bestPrice), rate: best.rate, per: best.byOunce ? 'oz' : 'each', vendor: best.vendor, generic: best.generic, shipping: best.shipping, url: best.url, checkedOn: best.checkedOn,
       action: actionOn(gapOf(latest, best), best),
     },
     checkItem: recent.some((l) => gapOf(l, best).checkItem),
@@ -427,6 +429,7 @@ async function runInvoiceCheck(options = {}) {
     top, rest: worth.filter((i) => !top.includes(i)),
     checkItems: items.filter((i) => i.checkItem),
     skipped: skipped.filter((s) => s.receivedOn >= fromDay),
+    items,
   };
 }
 
@@ -450,5 +453,5 @@ async function invoiceSpendByProduct(conn = dbModule, { now = new Date() } = {})
 
 module.exports = {
   runInvoiceCheck, loadItems, itemKey, sizesIn, ouncesIn, isOneContainer, invoiceSpendByProduct, loadSiteOneLines, listingKey,
-  PRICE_MAX_AGE_DAYS, loadPrices, loadGenerics, loadListingKeys, productOf, pricesOf, whatToDo, isGenericProduct, beforeTax, // find-prices.js reads prices by the same rules
+  PRICE_MAX_AGE_DAYS, loadPrices, loadGenerics, loadListingKeys, productOf, pricesOf, whatToDo, isGenericProduct, namesBrand, beforeTax, // find-prices.js reads prices by the same rules
 };

@@ -14,7 +14,6 @@ import {
   DialogHeader,
   DialogTitle,
   DialogBody,
-  DialogFooter,
   Button,
   Badge,
   Table,
@@ -27,7 +26,8 @@ import {
 } from "../../components/ui";
 import { adminFetch } from "../../lib/adminFetch";
 import AgingBars from "../../components/admin/AgingBars";
-import { BarList } from "../../components/dashboard/chartPrimitives";
+import { BarRows, Exhibit } from "../../components/dashboard/exhibits";
+import { agingHeadline, termsHeadline } from "../../lib/moneyHeadlines";
 import { AGING_LABELS } from "../../lib/aging-buckets";
 
 const money = (n) =>
@@ -64,11 +64,12 @@ export default function PayerArAgingDialog({ onClose, onSelectPayer }) {
   }, [attempt]);
 
   const buckets = ar?.buckets || {};
-  const terms = ar?.by_terms || {};
+  const ageTotals = Object.fromEntries(AGING_LABELS.map(([key]) => [key, buckets[key]?.total || 0]));
+  const termRows = Object.entries(ar?.by_terms || {}).map(([key, bucket]) => ({ key, label: termLabel(key), amount: bucket?.total || 0, value: bucketText(bucket) }));
 
   return (
     <Dialog open onClose={onClose}>
-      <DialogHeader>
+      <DialogHeader onClose={onClose}>
         <DialogTitle>Unpaid statements</DialogTitle>
       </DialogHeader>
       <DialogBody className="space-y-4">
@@ -89,23 +90,15 @@ export default function PayerArAgingDialog({ onClose, onSelectPayer }) {
             </div>
 
             <div className="grid sm:grid-cols-2 gap-4">
-              <div>
-                <h3 className="text-ui-label font-medium text-ink-secondary mb-2">By age</h3>
+              <Exhibit card={false} headline={agingHeadline(ageTotals)}>
                 <AgingBars
-                  amounts={Object.fromEntries(AGING_LABELS.map(([key]) => [key, buckets[key]?.total]))}
+                  amounts={ageTotals}
                   texts={Object.fromEntries(AGING_LABELS.map(([key]) => [key, bucketText(buckets[key])]))}
                 />
-              </div>
-              <div>
-                <h3 className="text-ui-label font-medium text-ink-secondary mb-2">By terms</h3>
-                {Object.keys(terms).length === 0 ? (
-                  <div className="text-ui-body text-ink-secondary">—</div>
-                ) : (
-                  <BarList label="Money owed by terms" rows={Object.entries(terms).map(([key, bucket]) => (
-                    { key, label: termLabel(key), amount: bucket?.total || 0, value: bucketText(bucket) }
-                  ))} />
-                )}
-              </div>
+              </Exhibit>
+              {termRows.length > 0 && (
+                <Exhibit card={false} headline={termsHeadline(termRows)}><BarRows rows={termRows} /></Exhibit>
+              )}
             </div>
 
             <div>
@@ -159,11 +152,6 @@ export default function PayerArAgingDialog({ onClose, onSelectPayer }) {
           </>
         )}
       </DialogBody>
-      <DialogFooter className="max-md:pb-[140px]">
-        <Button variant="ghost" className="w-full sm:w-auto" onClick={onClose}>
-          Close
-        </Button>
-      </DialogFooter>
     </Dialog>
   );
 }

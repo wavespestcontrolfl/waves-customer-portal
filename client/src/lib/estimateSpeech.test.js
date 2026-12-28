@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readEstimateSpeech, searchServices } from './estimateSpeech';
-import { ESTIMATE_SERVICES, offeredServices, openQuestion, serviceByKey } from './estimateServiceCatalog';
+import { ESTIMATE_SERVICES, offeredServices, openQuestion, serviceAt, serviceByKey } from './estimateServiceCatalog';
 
 const discounts = [{ discount_key: 'senior', name: 'Senior Discount' }, { discount_key: 'military', name: 'Military Discount' }];
 const read = (text, extra) => readEstimateSpeech(text, { discounts, ...extra });
@@ -104,14 +104,20 @@ describe('what the estimate box understands', () => {
 
 describe('the list under the box', () => {
   const names = (text, flags) => searchServices(text, offeredServices(flags)).map((service) => service.label);
-  it('shows every service we offer while the box is empty, and hides the ones that are switched off', () => {
-    expect(names('', { newServices: true, misting: true, deadAnimal: true })).toHaveLength(ESTIMATE_SERVICES.length);
-    expect(names('')).not.toContain('Tick control');
+  it('shows every service we offer while the box is empty, and hides the ones that are switched off or no longer sold', () => {
+    const shown = names('', { misting: true, deadAnimal: true });
+    expect(shown).toHaveLength(ESTIMATE_SERVICES.length - 4);
+    expect(shown).not.toContain('Termite liquid treatment');
+    expect(shown).not.toContain('Trap-only monitoring');
+    expect(names('trap only')).toEqual(['Rodent trapping']);
+    expect(shown).not.toContain('Tick control');
+    expect(shown).not.toContain('Fire ant yard treatment');
+    expect(names('')).not.toContain('Mosquito misting system');
   });
   it('finds a service by its name or by an everyday word', () => {
     expect(names('law')).toContain('Lawn care');
     expect(names('rat')).toEqual(['Rodent bait stations', 'Rodent trapping']);
-    expect(names('ant', { newServices: true })).toEqual(['Fire ant yard treatment', 'Pest control']);
+    expect(names('ant')).toEqual(['Pest control']);
     expect(names('zzz')).toEqual([]);
   });
 });
@@ -139,8 +145,9 @@ describe('what must be answered before a price', () => {
     expect(openQuestion(palms, { palmCount: '4' }, new Set())).toBeNull();
     expect(openQuestion(palms, { palmCount: '' }, new Set()).field).toBe('palmTreatmentCount');
   });
-  it('asks which roach, and nothing more for German roaches', () => {
-    const roach = serviceByKey('svcRoach');
+  it('asks a business which roach, and a home nothing: any roach is the one treatment', () => {
+    expect(openQuestion(serviceByKey('svcRoach'), { roachType: 'REGULAR' }, new Set())).toBeFalsy();
+    const roach = serviceAt(serviceByKey('svcRoach'), true);
     expect(openQuestion(roach, { roachType: 'GERMAN' }, new Set()).field).toBe('roachType');
     expect(openQuestion(roach, { roachType: 'GERMAN' }, new Set(['svcRoach.roachType']))).toBeNull();
   });

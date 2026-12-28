@@ -136,7 +136,7 @@ async function sprayWater(technicianIds, { conn, date }) {
   try {
     const plans = await Promise.all(technicianIds.map((technicianId) => buildRouteMixPlan(conn, { technicianId, date })));
     return Object.fromEntries(plans.map(({ estimatedRigLoads: loads, missingLawnSqftStops }, index) => [technicianIds[index], {
-      gallons: { lawn_spray_gun: loads.tank_110_1.gallons, backpack_sprayer: loads.flowzone_4_gal.gallons, bg_sprayer: loads.bg_1_gal.gallons },
+      gallons: { lawn_gun_tip: loads.tank_110_1.gallons, backpack_sprayer: loads.flowzone_4_gal.gallons, bg_sprayer: loads.bg_1_gal.gallons },
       lawnsNotMeasured: missingLawnSqftStops,
     }]));
   } catch (err) {

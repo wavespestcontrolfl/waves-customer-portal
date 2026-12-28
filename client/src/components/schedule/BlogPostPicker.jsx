@@ -140,7 +140,7 @@ function SearchStatusLines({ status, results, uncovered, phrase, ink, muted }) {
     <>
       {line(`No post covers “${phrase}” yet.`, ink)}
       {results.length > 0 && (
-        <p style={{ margin: "8px 0 0", fontSize: 14, letterSpacing: "0.04em", textTransform: "uppercase", color: muted }}>Closest posts</p>
+        <p style={{ margin: "8px 0 0", fontSize: 14, color: muted }}>Closest posts</p>
       )}
     </>
   );

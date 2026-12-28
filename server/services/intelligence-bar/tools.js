@@ -9,6 +9,7 @@ const { recurringDispatchDuePatch } = require('../scheduling/recurring-dispatch-
  */
 
 const db = require('../../models/db');
+const { matchingTotals } = require('./matching-totals');
 const { LIFETIME_REVENUE_SQL, lifetimeRevenueFor } = require('../customer-lifetime-revenue');
 const { lockCustomerComms, lockSmsPhone } = require('../../utils/customer-comms-lock');
 // Shared admin window rules + gated occupancy probe (scheduling/window-rules.js).
@@ -138,7 +139,7 @@ When a name search (no digits) finds nothing exact on the first page, it falls b
   {
     name: 'find_overdue_customers',
     description: `Find customers who are overdue for service based on their expected frequency.
-service_category: "pest" (quarterly = 90 days), "lawn" (monthly = 30 days), "mosquito" (21 days), "tree_shrub" (per customer: bi-monthly 60 days, every 6 weeks 42 days, grandfathered quarterly 90 days), "termite" (annual).
+service_category: "pest" (quarterly = 90 days), "lawn" (monthly = 30 days), "mosquito" (21 days), "tree_shrub" (per customer: 6 a year = 60 days, 4 a year = 90 days, else the plan's own spacing), "termite" (annual).
 overdue_days: how many days past their expected service date to flag (e.g. 0 = due now, 30 = a month overdue).
 Only returns live customers on a recurring plan for that service who have had a visit for it; a one-time buyer is never overdue. total_found counts them all, also when the list is cut to the limit.`,
     input_schema: {
@@ -347,14 +348,15 @@ service_type examples (catalog names): "Quarterly Pest Control Service", "Bi-Mon
 time_window: "morning" (8-12), "afternoon" (12-5), or specific like "9:00 AM".
 service_type is a catalog name, but the words the user says also work ("pre-slab termite treatment"): one close catalog service books as that service, and when several are close the tool lists them, so ask the user which and propose again with the exact name. A service that is not in the catalog cannot be booked.
 price: the visit price in dollars when the user states one; it rides the resolved catalog service, quote-required services included. Omit price to use the catalog price for service_type (a WaveGuard member's one-off gets the member discount); the confirmation card shows the price either way. A booking with a time sends the customer a booking confirmation (text, email or both per their settings), as the Schedule screen does. When neither exists and the customer's billing needs a price on the visit, the tool asks for one — ask the user and propose again with price. Free visit types (appointment, estimate, re-service, follow-up) never carry a price.
-property_id: a customer with more than one active property needs one — the tool lists their properties (code property_choice_required); ask the user which (offer_choices works) and propose again with that property_id. The card shows the address.`,
+property_id: a customer with more than one active property needs one — the tool lists their properties (code property_choice_required); ask the user which (offer_choices works) and propose again with that property_id. The card shows the address.
+The card also shows the technician, the driving the visit adds to their day, and closer times when it adds a lot. Tell the user those closer times; never change the time yourself.`,
     input_schema: {
       type: 'object',
       properties: {
         customer_id: { type: 'string' },
         scheduled_date: { type: 'string', description: 'YYYY-MM-DD' },
         service_type: { type: 'string' },
-        technician_name: { type: 'string', description: 'Optional tech name' },
+        technician_name: { type: 'string', description: 'Only when the user names someone. "me" when they say to book it for themselves; "unassigned" when they ask to leave it unassigned. Omit otherwise: the server picks the free technician whose route is closest and the card shows who.' },
         technician_id: { type: 'string', format: 'uuid', description: 'Exact technician id — use after an ambiguous name match' },
         time_window: { type: 'string' },
         notes: { type: 'string' },
@@ -884,8 +886,8 @@ async function findOverdueCustomers(input) {
     tree_shrub: 42,  // catalog-key floor only; the SQL prefilter uses the shortest cadence a plan line can run at (below)
     termite: 365,    // annual
   };
-  // T&S runs at the customer's own cadence (6x default, 9x upsell,
-  // grandfathered 4x) — read from their ACTIVE recurring T&S plan, falling
+  // T&S runs at the customer's own cadence (6 a year, 4 a year,
+  // or an older plan's own spacing) — read from their ACTIVE recurring T&S plan, falling
   // back to their latest completed T&S service_type (codex r13: history lags
   // a plan switch until the first new-cadence visit completes).
   // Catalog identity first: engine-converted plans keep the generic
@@ -3130,7 +3132,7 @@ async function getRecentCompletions(input = {}) {
   // completions into a morning query. timestamptz AT TIME ZONE ET → ::date
   // is the house pattern for ET day comparison.
   const cutoffEtDay = etDateString(addETDays(new Date(), -(days - 1)));
-  const rows = await db('scheduled_services as ss')
+  const query = db('scheduled_services as ss')
     .join('customers as c', 'c.id', 'ss.customer_id')
     .leftJoin('technicians as t', 't.id', 'ss.technician_id')
     .where('ss.status', 'completed')
@@ -3144,6 +3146,7 @@ async function getRecentCompletions(input = {}) {
       db.raw(`${CLOSED_OUT_AT_SQL} as closed_out_at`),
       't.name as technician_name',
     );
+  const rows = await query;
   return {
     completions: rows.map(r => ({
       scheduled_service_id: r.id,
@@ -3154,7 +3157,7 @@ async function getRecentCompletions(input = {}) {
       completed_at: r.closed_out_at,
       technician: r.technician_name || null,
     })),
-    total: rows.length,
+    ...await matchingTotals(query, { returned: rows.length, limit }),
     days_searched: days,
   };
 }
@@ -3504,6 +3507,7 @@ async function ibBookingPricing({ customer, serviceType, statedPrice, propertyId
     // with the mosquito ladder's own override above so a tierless recurring
     // customer's one-time mosquito line prices at the member rate too.
     recurringMembershipBooking: !!memberDiscount?.recurringCustomer || mosquitoRecurringOverride,
+    alreadyOnPlan: mosquitoRecurringOverride,
     customer,
     // The WDO table price this pass already has (null = none): the builder never reads it again, so the locked pass
     // below reads no property record inside its transaction.
@@ -3988,7 +3992,7 @@ async function createAppointment(input, actionContext = {}) {
     resolvedTechnicianName = tech.name;
   } else if (technician_name) {
     const tech = await resolveTechnicianByName(technician_name);
-    if (!tech) return { error: 'No technician matches that name — nothing was created. Retry with a corrected name, a technician_id, or omit the technician to leave the visit unassigned.' };
+    if (!tech) return { error: 'No technician matches that name — nothing was created. Retry with a corrected name, a technician_id, or omit the technician.' };
     if (tech.error) return tech;
     technician_id = tech.id;
     resolvedTechnicianName = tech.name;
@@ -4174,7 +4178,7 @@ async function createAppointment(input, actionContext = {}) {
       created_at: new Date(),
       updated_at: new Date(),
     }).returning('*');
-    appointment = created;
+    appointment = await require('../corrects-visit').linkIfReservice(trx, created);
     // Route check (owner 2026-10-29; a no-op when arrival-window routing is
     // off): the booked visit's technician day is numbered first in the
     // order the arrival-window check certifies (inside this transaction), THEN the visit gets the check Edit's
