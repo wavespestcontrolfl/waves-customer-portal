@@ -11,7 +11,8 @@ const MATERIALS = [
   { label: 'Hardware cloth, rolls', name: /hardware cloth/i },
   { label: 'Copper mesh, rolls', name: /copper mesh/i },
   { label: 'Steel wool, bags', name: /steel wool/i },
-  { label: 'Sealant, tubes', name: /sealant|caulk/i },
+  // The one for stucco, block and concrete. Inventory's other sealants are for other work.
+  { label: 'Concrete sealant, tubes', name: /^dap concrete sealant/i },
 ];
 
 /** The materials Inventory carries, in the order above: [{ label, productId }]. One it lists twice has no box: the wrong one could come off. */

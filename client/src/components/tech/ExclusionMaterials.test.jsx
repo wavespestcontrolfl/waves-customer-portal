@@ -6,8 +6,9 @@ import { useExclusionMaterials } from './ExclusionMaterials';
 
 afterEach(cleanup);
 const PRODUCTS = [
-  { id: 'seal', name: 'Exterior sealant for rodent exclusion', category: 'supplies' },
+  { id: 'seal', name: 'DAP Concrete sealant, gray (tube)', category: 'supplies' },
   { id: 'mesh', name: 'YAGJIA copper mesh for rodent exclusion', category: 'supplies' },
+  { id: 'silicone', name: 'ASI 502 silicone sealant (10.2 oz)', category: 'supplies' },
   { id: 'screws', name: 'Self-tapping screw assortment', category: 'supplies' },
   { id: 'spray', name: 'Copper mesh lookalike spray', category: 'insecticide' },
 ];
@@ -23,13 +24,13 @@ it('asks for the materials Inventory carries and sends only what was entered', (
   expect(screen.getAllByRole('spinbutton')).toHaveLength(2);
   expect(sent()).toEqual({});
   fireEvent.change(screen.getByLabelText('Copper mesh, rolls'), { target: { value: '0.5' } });
-  fireEvent.change(screen.getByLabelText('Sealant, tubes'), { target: { value: '0' } });
+  fireEvent.change(screen.getByLabelText('Concrete sealant, tubes'), { target: { value: '0' } });
   expect(sent()).toEqual({ materialsUsed: [{ productId: 'mesh', amount: 0.5 }] });
 });
 
 it('keeps what a visit opened again was sent with', () => {
   render(<Sheet restored={{ materialsUsed: [{ productId: 'seal', amount: 2 }] }} />);
-  expect(screen.getByLabelText('Sealant, tubes').value).toBe('2');
+  expect(screen.getByLabelText('Concrete sealant, tubes').value).toBe('2');
   expect(sent()).toEqual({ materialsUsed: [{ productId: 'seal', amount: 2 }] });
 });
 
@@ -40,7 +41,7 @@ it('shows nothing on another service', () => {
 });
 
 it('leaves out a material Inventory lists more than once', () => {
-  render(<Sheet products={[...PRODUCTS, { id: 'seal2', name: 'DAP Concrete sealant, gray (tube)', category: 'supplies' }]} />);
-  expect(screen.queryByLabelText('Sealant, tubes')).toBeNull();
+  render(<Sheet products={[...PRODUCTS, { id: 'seal2', name: 'DAP Concrete sealant, tan (tube)', category: 'supplies' }]} />);
+  expect(screen.queryByLabelText('Concrete sealant, tubes')).toBeNull();
   expect(screen.getByLabelText('Copper mesh, rolls')).toBeTruthy();
 });
