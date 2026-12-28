@@ -52,6 +52,7 @@ postgres('records looked at once a week (live Postgres)', () => {
     await visit('2003-12-01', { service_type: 'Waves Assessment' }, 0);
     await visit('2003-12-01', { annual_prepay_term_id: await paidYear() }, 0);
     await visit('2003-12-01', { estimated_price: 80 }, 80);
+    await trx('visit_billing_dispositions').insert({ scheduled_service_id: await visit('2003-12-01', { estimated_price: 80 }, 0), disposition: 'intentionally_free' });
     expect(await check('number_free')).toEqual({ off: false, line: 'Visits at $0, 90 days: each one has a reason.' });
     await visit('2003-12-02', { estimated_price: 80 }, 0);
     await visit('2003-12-03', {}, 0);
@@ -71,7 +72,8 @@ postgres('records looked at once a week (live Postgres)', () => {
     expect((await check('number_rates')).off).toBe(false);
     await use({ quantity_applied: 4, quantity_unit: 'fl_oz' });
     await use({ quantity_applied: 4, quantity_unit: 'fl_oz', retracted_at: NOW });
-    expect(await check('number_rates')).toEqual({ off: true, line: 'Treatment records, 7 days: 1 of 3 products logged with no rate (Sample Spray).' });
+    await use({ product_id: null, product_name_snapshot: 'Old Spray', quantity_applied: 4, quantity_unit: 'fl_oz' });
+    expect(await check('number_rates')).toEqual({ off: true, line: 'Treatment records, 7 days: 2 of 4 products logged with no rate (Old Spray, Sample Spray).' });
   });
 
   test('prepaid plans: the first visit counts without a link, and the year booked on it beside the shares is named', async () => {
@@ -83,7 +85,18 @@ postgres('records looked at once a week (live Postgres)', () => {
     expect(await check('number_prepaid')).toEqual({ off: false, line: 'Prepaid plans: all 1 match the visits sold and paid.' });
     await trx('job_costs').where({ scheduled_service_id: first }).update({ revenue: 400 });
     await trx('scheduled_services').where({ id: last }).update({ status: 'cancelled' });
-    expect((await check('number_prepaid')).line).toBe("Prepaid plans: 1 with fewer visits done and booked than were sold (Sample Customer); 1 with $300 too much in the job costs, the year's price and its shares both (Sample Customer).");
+    expect((await check('number_prepaid')).line).toBe("Prepaid plans: 1 with fewer visits done and booked than were sold (Sample Customer); 1 with $300 more in the job costs than their visits' share of the year (Sample Customer).");
+  });
+
+  test('prepaid plans: another service of the same line is not the plan, and a short year booked twice is named', async () => {
+    const lawn = 'Monthly Lawn Care Service';
+    await paidYear({ coverage_visit_count: 2, coverage_service_type: lawn });
+    await visit('2003-07-01', { service_type: lawn }, 200);
+    const second = await visit('2003-08-01', { service_type: lawn }, 200);
+    await visit('2003-09-01', { service_type: 'Lawn Aeration Service' }, 300);
+    expect((await check('number_prepaid')).off).toBe(false);
+    await trx('job_costs').where({ scheduled_service_id: second }).update({ revenue: 400 });
+    expect((await check('number_prepaid')).line).toBe("Prepaid plans: 1 with $200 more in the job costs than their visits' share of the year (Sample Customer).");
   });
 
   test('prepaid plans: work after the paid year with no bill is named, a billed visit is not', async () => {
@@ -109,5 +122,13 @@ postgres('records looked at once a week (live Postgres)', () => {
     const { line } = await check('number_tax');
     expect(line).toContain('1 bill for a commercial property with no tax, about $7 (Sample Customer)');
     expect(line).toContain('1 of 5 bills with no property type on file');
+  });
+
+  test('sales tax: a bill on no visit is judged by its own service or title', async () => {
+    await trx('customers').where({ id: customer_id }).update({ property_type: 'commercial' });
+    await bill({ title: 'Lawn Care Service' });
+    expect((await check('number_tax')).off).toBe(false);
+    await bill({ title: 'Lawn Care Service', service_type: 'Quarterly Pest Control Service' });
+    expect((await check('number_tax')).line).toContain('1 bill for a commercial property with no tax');
   });
 });
