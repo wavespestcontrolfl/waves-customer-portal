@@ -459,6 +459,25 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
       expect(bar()).toBeNull();
     });
 
+    it('on reconnect keeps the property just picked, closes a call the server no longer serves, and rides out an error', async () => {
+      const answer = global.fetch;
+      renderPop();
+      await signal();
+      // The switch is still loading when the socket reconnects.
+      global.fetch = vi.fn((url) => (url.endsWith('/active') ? answer(url) : new Promise(() => {})));
+      fireEvent.click(screen.getByRole('button', { name: 'Rental Condo' }));
+      await act(async () => { socketHandlers.connect(); });
+      expect(global.fetch.mock.lastCall[0]).toContain('propertyId=prop-2');
+
+      const failWith = (status) => vi.fn(async (url) => (url.endsWith('/active') ? answer(url) : { ok: false, status, json: async () => ({ error: 'no' }) }));
+      global.fetch = failWith(500);
+      await act(async () => { socketHandlers.connect(); });
+      expect(bar()).toBeInTheDocument();
+      global.fetch = failWith(404);
+      await act(async () => { socketHandlers.connect(); });
+      expect(bar()).toBeNull();
+    });
+
     it('keeps a long live call open when the reconnect list no longer carries it', async () => {
       renderPop();
       await signal();

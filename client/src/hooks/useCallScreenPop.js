@@ -28,12 +28,13 @@ function saveDismissed(set) {
 
 async function fetchPopJson(path, signal) {
   const token = getAdminAuthToken();
-  if (!token) return null;
+  if (!token) return {};
   const res = await fetch(`${API_BASE}${path}`, {
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     signal,
   });
-  return res.ok ? res.json() : null;
+  if (res.status === 404) return { gone: true };
+  return res.ok ? res.json() : {};
 }
 
 // Counts while the call is live and stops at the call's real length.
@@ -123,11 +124,15 @@ export default function useCallScreenPop(enabled) {
     const controller = new AbortController();
     detailAbortRef.current = controller;
     const seq = ++detailSeqRef.current;
+    propertyIdRef.current = propertyId;
     setLoadingDetail(true);
     try {
       const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
       const json = await fetchPopJson(`/admin/call-screen-pop/${encodeURIComponent(callId)}${qs}`, controller.signal);
-      if (controller.signal.aborted || seq !== detailSeqRef.current || dismissedRef.current.has(callId) || !json?.ok || !json.call) return;
+      if (controller.signal.aborted || seq !== detailSeqRef.current || dismissedRef.current.has(callId)) return;
+      // The server no longer serves this call (a quarantined recording), so its card goes too.
+      if (json.gone) setActiveCall((prev) => (prev?.call_id === callId ? null : prev));
+      if (!json.call) return;
       const c = json.call;
       activeCallIdRef.current = c.call_id;
       propertyIdRef.current = c.selected_property_id;
@@ -143,13 +148,10 @@ export default function useCallScreenPop(enabled) {
     activeAbortRef.current = controller;
     const snapSeq = selectionSeqRef.current;
     fetchPopJson('/admin/call-screen-pop/active', controller.signal).then((json) => {
-      if (controller.signal.aborted || snapSeq !== selectionSeqRef.current || !json?.enabled || !Array.isArray(json.calls)) return;
+      if (controller.signal.aborted || snapSeq !== selectionSeqRef.current || !json.enabled || !Array.isArray(json.calls)) return;
       const next = json.calls.find((c) => c?.call_id && !dismissedRef.current.has(c.call_id));
-      if (!next) {
-        // The list drops a call 15 minutes after hang-up, so a card still open here asks about its own call.
-        if (activeCallIdRef.current) void loadDetail(activeCallIdRef.current, propertyIdRef.current);
-        return;
-      }
+      // The list drops a call 15 minutes after hang-up, so a card still open here asks about its own call.
+      if (!next) { void loadDetail(activeCallIdRef.current, propertyIdRef.current); return; }
       const sameCall = activeCallIdRef.current === next.call_id;
       activeCallIdRef.current = next.call_id;
       setActiveCall(withHangup(next));
