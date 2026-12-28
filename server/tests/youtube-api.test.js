@@ -390,6 +390,11 @@ describe('youtube-api service', () => {
         expect(fetchFn.mock.calls[2][1].body).toEqual(Buffer.from('film'));
       });
 
+      test('takes a headline in title case, which is not a name', async () => {
+        const { sent } = upload([token, init, makeResponse({ json: { id: 'yt1' } })], { title: 'Check Your Weep Holes', description: 'Mud Dauber Nest Removal in Lakewood Ranch.' });
+        await expect(sent).resolves.toBe('yt1');
+      });
+
       test('says whether YouTube was sent anything when it fails', async () => {
         await expect(upload([token, makeResponse({ ok: false, status: 500 })]).sent).rejects.toMatchObject({ uploadStarted: false });
         await expect(upload([], { title: 'Call 941-555-0100' }).sent).rejects.toMatchObject({ uploadStarted: false });

@@ -1,7 +1,7 @@
 'use strict';
-// The office's side of social videos (GATE_SOCIAL_VIDEOS): what is waiting, and Post, Retry and Reject.
+// Posting social videos (GATE_SOCIAL_VIDEOS), and the office's side of them: what is waiting, and Post, Retry and Reject.
 //
-// Posting happens only here and only when a person asks. A site is asked at most once for each ask: its row in
+// A finished video posts by itself to every open site once its visit is completed (owner 2026-12-27). A site is asked at most once for each ask: its row in
 // social_video_posts is claimed first, and an ask whose outcome we never learned becomes `unsure`, never a silent
 // second post. A video stays `posting` until it is on every site picked, or the office is done with it.
 const { S3Client, GetObjectCommand } = require('@aws-sdk/client-s3');
@@ -11,7 +11,7 @@ const config = require('../../config');
 const logger = require('../logger');
 const social = require('../social-media');
 const youtube = require('../youtube-api');
-const { isYouTubeAutoPostLive } = require('../../config/feature-gates');
+const { isYouTubeAutoPostLive, socialVideosLive } = require('../../config/feature-gates');
 const { judgeSocialCopy } = require('../social-compliance-judge');
 const { ClipError } = require('./clips');
 const { runEdits } = require('./edit');
@@ -81,14 +81,20 @@ async function waiting(knex = db) {
   return { videos, platforms: await openSites() };
 }
 
+// Why these words may not be posted, or nothing.
+async function wordsProblem(words, platforms) {
+  const { issues } = social.validateContent(words, platforms.includes('facebook') ? 'facebook' : 'instagram');
+  if (issues.length) return issues[0];
+  const verdict = await judgeSocialCopy(words);
+  return verdict.ok && !verdict.compliant ? verdict.violations[0] || 'This caption makes a claim.' : null;
+}
+
 async function checkAsk({ platforms, caption }) {
   const open = await openSites();
   if (!Array.isArray(platforms) || !platforms.length || !platforms.every((site) => open.includes(site))) throw new ClipError(400, 'Pick where to post.');
   if (typeof caption !== 'string' || !caption.trim()) throw new ClipError(400, 'Write a caption.');
-  const { issues } = social.validateContent(caption, platforms.includes('facebook') ? 'facebook' : 'instagram');
-  if (issues.length) throw new ClipError(400, issues[0]);
-  const verdict = await judgeSocialCopy(caption);
-  if (verdict.ok && !verdict.compliant) throw new ClipError(400, verdict.violations[0] || 'This caption makes a claim.');
+  const problem = await wordsProblem(caption, platforms);
+  if (problem) throw new ClipError(400, problem);
 }
 
 // The sites this ask may post to, claimed. A site that has the video, or is being asked now, is refused.
@@ -137,8 +143,7 @@ async function askSite({ id, platform }, { video, url, caption }, knex) {
 }
 
 // Answers once the sites are claimed; `sent` settles when every site has answered (Instagram takes a minute or two).
-async function post(id, ask, knex = db) {
-  await checkAsk(ask);
+async function start(id, ask, knex) {
   const { video, rows } = await claim(id, ask, knex);
   const caption = ask.caption.trim();
   const sent = (async () => {
@@ -147,6 +152,39 @@ async function post(id, ask, knex = db) {
     await closeDone(knex);
   })().catch((err) => logger.error(`[social-videos] posting ${id} did not finish: ${err.message}`));
   return { sent };
+}
+
+async function post(id, ask, knex = db) {
+  await checkAsk(ask);
+  return start(id, ask, knex);
+}
+
+// Posts each finished video, once, and takes up clips whose edit died with its server. Waits for the visit to be
+// completed: until then the technician can still take the clip off. Words that may not be posted stay with the office.
+async function postFinished(knex = db) {
+  if (!socialVideosLive()) return;
+  await markLost(knex);
+  await closeDone(knex);
+  runEdits(knex);
+  const platforms = await openSites();
+  if (!platforms.length) return;
+  const videos = await knex('social_videos as video').join('scheduled_services as visit', 'visit.id', 'video.scheduled_service_id')
+    .where({ 'video.status': 'ready', 'visit.status': 'completed' }).whereRaw("video.problems = '[]'::jsonb")
+    .orderBy('video.created_at').select('video.id', 'video.headline', 'video.caption');
+  for (const { id, headline, caption } of videos) {
+    // The headline is drawn on the video and is its title on YouTube.
+    const problem = await wordsProblem(`${headline}\n${caption}`, platforms);
+    if (problem) {
+      await knex('social_videos').where({ id, status: 'ready' }).update({ problems: JSON.stringify([{ text: problem }]), updated_at: knex.fn.now() });
+      continue;
+    }
+    try {
+      await (await start(id, { platforms, caption }, knex)).sent;
+    } catch (err) {
+      // Taken off or posted by a person meanwhile.
+      if (!(err instanceof ClipError)) throw err;
+    }
+  }
 }
 
 // A video that was not made goes through again. A held one does not: what was found in it stands.
@@ -166,4 +204,4 @@ const reject = (id, knex = db) => knex.transaction(async (trx) => {
   await trx('social_videos').where({ id }).update({ status: up ? 'posted' : 'rejected', updated_at: trx.fn.now() });
 });
 
-module.exports = { waiting, post, retry, reject };
+module.exports = { waiting, post, postFinished, retry, reject };

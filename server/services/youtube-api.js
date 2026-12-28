@@ -132,7 +132,7 @@ function createValidationError(message, code, statusCode = 400) {
   return err;
 }
 
-function assertNoPiiOrBadBrand(text, fieldName) {
+function assertNoPiiOrBadBrand(text, fieldName, { names = true } = {}) {
   if (!text) return;
   if (BANNED_BRAND_RE.test(text)) {
     throw createValidationError(
@@ -157,6 +157,7 @@ function assertNoPiiOrBadBrand(text, fieldName) {
     );
   }
 
+  if (!names) return;
   // 2. Check customer names across ALL fields (title, description, tags).
   // For Title-Case titles/tags, lowercase explicit pest-control domain words
   // so terms like "Fire Ant Mound Treatment" don't false-positive while real
@@ -202,6 +203,7 @@ function validateClipMetadata({
   mimeType = 'video/mp4',
   privacyStatus = 'unlisted',
   madeForKids = false,
+  names,
 } = {}) {
   if (typeof title !== 'string' || !title.trim()) {
     throw createValidationError('YouTube title is required and must be non-empty', 'METADATA_TITLE_REQUIRED');
@@ -225,8 +227,8 @@ function validateClipMetadata({
     );
   }
 
-  assertNoPiiOrBadBrand(cleanTitle, 'title');
-  assertNoPiiOrBadBrand(cleanDescription, 'description');
+  assertNoPiiOrBadBrand(cleanTitle, 'title', { names });
+  assertNoPiiOrBadBrand(cleanDescription, 'description', { names });
 
   const cleanTags = normalizeTags(tags);
 
@@ -627,7 +629,9 @@ async function uploadSocialVideo({ title, description, buffer, env = process.env
   let clip;
   try {
     if (!isYouTubeAutoPostLive() || !isYouTubeConfigured(env)) throw createValidationError('YouTube is off', 'YOUTUBE_OFF', 409);
-    clip = validateClipMetadata({ title, description, privacyStatus: 'public' });
+    // Names were looked for in what was said (social-videos/check.js). The guess here takes any two capitalized words
+    // for a person, such as "Weep Holes".
+    clip = validateClipMetadata({ title, description, privacyStatus: 'public', names: false });
   } catch (err) {
     throw Object.assign(err, { uploadStarted: false });
   }
