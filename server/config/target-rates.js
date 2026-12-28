@@ -68,8 +68,8 @@ const VELISTA = { ...LAWN, unit: 'g', carrierGalPer1000: 2, start: 'Low', note: 
 const PRIMO = each(['St. Augustine lawn'], [0.1, 0.125, 0.15], { ...HOME_LAWN, way: 'lawn', start: 'Low', note: 'St. Augustine only: other grasses have their own label rates. Texas Common takes the low rate. At most 7 fl oz per 1,000 sq ft a year.' });
 // Chelated Iron Plus 12-0-0 (LESCO label 510979), lawns: 6 to 9 oz in 3 to 5 gal of water.
 const IRON_PLUS = each(['Lawn color'], [6, 7.5, 9], { ...LAWN, unit: 'fl oz', carrierGalPer1000: 3, way: 'lawn', start: 'Low', note: 'Use 3 to 5 gal of water per 1,000 sq ft. No watering for 24 hours after.' });
-// Dimension 0.21% 18-0-10 (EPA 10404-87), Coastal South, high-cut turf. The 9-visit program's round 2 stays at its own 0.5 lb N.
-const DIMENSION_BAG = { ...LAWN, unit: 'lb', note: 'At most 16.38 lb per 1,000 sq ft a year. Round 2 of the 9-visit program is set at 2.78 lb.' };
+// Dimension 0.21% 18-0-10 (EPA 10404-87), Coastal South, high-cut turf.
+const DIMENSION_BAG = { ...LAWN, unit: 'lb', note: 'At most 16.38 lb per 1,000 sq ft a year.' };
 const MEDALLION = { ...HOME_LAWN, note: 'At most 6 fl oz per 1,000 sq ft a year.' };
 const SOUTHERN = { ...HOME_LAWN, note: 'At most 2 whole-lawn sprays a year.' };
 

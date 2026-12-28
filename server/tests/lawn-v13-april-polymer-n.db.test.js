@@ -106,13 +106,13 @@ describe('April 44-0-0 polymer bag: the recipe and the catalog spec (no database
     }
   });
 
-  test('the 9x plan April step stays Dimension 18-0-10 (2.78 lb, 0.5 lb N) while 12x April is 0.75 lb N', () => {
+  test('the 9x plan April step stays Dimension 18-0-10 (4.04 lb, 0.73 lb N) while 12x April is 0.75 lb N', () => {
     for (const grass of Object.keys(v13Recipe)) {
       const april = v13Recipe[grass].visits.find((v) => v.month === 'Apr');
       expect(Object.keys(april.cadenceVariants)).toEqual(['9']);
-      expect(april.cadenceVariants['9'].primary).toBe(`${DIM} — 2.78 lb per 1,000 sq ft (0.5 lb N), spreader`);
+      expect(april.cadenceVariants['9'].primary).toBe(`${DIM} — 4.04 lb per 1,000 sq ft (0.73 lb N, 0.4 lb K2O), spreader`);
       const nine = visitForCadence(april, 9).visit;
-      expect(engine.parseVisitNutrientTargets(nine.notes).targetNPer1000).toBe(0.5);
+      expect(engine.parseVisitNutrientTargets(nine.notes).targetNPer1000).toBe(0.73);
       expect(engine.parseVisitNutrientTargets(visitForCadence(april, 12).visit.notes).targetNPer1000).toBe(0.75);
     }
   });

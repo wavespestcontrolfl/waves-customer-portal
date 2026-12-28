@@ -129,7 +129,7 @@ describe('the pre-emergent plus fertilizer bags keep their rate (the pre-emergen
   const OCT = () => visitOf('Oct');
   const APRIL_9X = () => visitOf('Apr').cadenceVariants[9];
 
-  test.each([['October Stonewall 0.37% 18-0-10 at 4.04 lb', OCT], ['the 9x April Dimension at 2.78 lb', APRIL_9X]])('%s: not halved, the visit is returned as it is, and it says so', async (_label, pick) => {
+  test.each([['October Stonewall 0.37% 18-0-10 at 4.04 lb', OCT], ['the 9x April Dimension at 4.04 lb', APRIL_9X]])('%s: not halved, the visit is returned as it is, and it says so', async (_label, pick) => {
     const knex = REC();
     const visit = pick();
     expect(engine.isPreEmergentBag(visit.primary)).toBe(true); // by the catalog name: "Pre-Emergent Plus Fertilizer" (Dimension) or Stonewall 0.37% 18-0-10

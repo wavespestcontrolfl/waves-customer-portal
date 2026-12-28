@@ -43,7 +43,7 @@ describe('the spreader number for a rate', () => {
   });
   test('the liquid Stonewall and the liquid Dimension never match the granular rows', () => {
     expect(spreaderSetting({ names: ['LESCO Stonewall 4FL Prodiamine 40.7% Pre-Emergent Liquid Herbicide'], lbPer1000: 4.04 }).setting).toBeNull();
-    expect(spreaderSetting({ names: ['Dimension 2EW'], lbPer1000: 2.78 }).setting).toBeNull();
+    expect(spreaderSetting({ names: ['Dimension 2EW'], lbPer1000: 4.04 }).setting).toBeNull();
   });
   test('newly verified fertilizer and pesticide-granule rows resolve cleanly without leaking onto weigh-test products', () => {
     expect(spreaderSetting({ names: ['LESCO 24-0-10 75% PolyPlus OPTI45'], lbPer1000: 4.16 })).toMatchObject({ setting: 11, basis: 'label_minus_4' });
