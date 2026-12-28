@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 // Scoreboard, Sales: the plans that count, the commission rate they earn, and the ladder. No customer or price is shown.
-import SheetRows, { OpenRow, RowCard } from '../../../components/protocols/SheetRows';
+import { OpenRow, RowCard } from '../../../components/protocols/SheetRows';
 import { dayLabel } from '../../../components/payroll/payrollFormat';
 import { CARD } from './words';
 
@@ -10,7 +10,7 @@ function rateNote(ladder) {
   if (!ladder.gateEnabled) return 'The flat rate applies until Waves activates higher tiers.';
   if (ladder.isNewHireGrace) return 'The new-hire grace period covers the quality requirement.';
   if (!ladder.qualityGateMet) return `The base rate applies. The prior month needs a quality score of ${ladder.qualityGateMinScore} or higher.`;
-  return 'Your prior quality score qualifies you for higher rates.';
+  return null;
 }
 
 function Plans({ ladder, current }) {
@@ -48,12 +48,6 @@ export default function Sales({ board }) {
     <div className="lg:columns-2 lg:gap-6">
       <Plans ladder={ladder} current={board.isCurrentMonth} />
       <Ladder ladder={ladder} />
-      <SheetRows title="How commission works" lines={[
-        'Only verified sales you originate qualify. Office, phone, ad and web leads earn no commission.',
-        'Recurring pest, mosquito, termite and rodent plans can earn higher rates. Lawn, tree and shrub, commercial and one-time sales stay at 5%.',
-        'The rate locks at acceptance. You earn half after payment for the second visit. The other half requires an active plan at day 180. Each half requires employment at that milestone.',
-        'One-time jobs pay after completion and payment.',
-      ]} />
     </div>
   );
 }
