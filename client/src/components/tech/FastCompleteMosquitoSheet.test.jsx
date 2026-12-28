@@ -47,7 +47,7 @@ const type = (label, value) => fireEvent.change(screen.getByLabelText(label), { 
 const note = (value) => fireEvent.change(screen.getByPlaceholderText(/What you sprayed/), { target: { value } });
 const footer = () => document.querySelector('.tech-visit-complete');
 const page = () => document.querySelector('.tech-visit-form-area').textContent;
-const finish = async () => { expect(footer().disabled).toBe(false); fireEvent.click(footer()); await screen.findByText('Mosquito visit complete'); };
+const finish = async () => { expect(footer().disabled).toBe(false); fireEvent.click(footer()); await screen.findByText('Service complete'); };
 
 test('a plan visit asks nothing; amounts come from the yard and nothing read is shown', async () => {
   const { body } = await open();

@@ -752,8 +752,6 @@ html.admin-app:has(.admin-shell-v2) .waves-fig-swipe > div:only-child { flex-bas
   --tech-wrapup-chip-border: var(--border-default);
   --tech-wrapup-chip-bg: var(--surface-primary);
   --tech-wrapup-preview-bg: var(--surface-page);
-  --tech-lawn-header-bg: var(--surface-primary);
-  --tech-lawn-header-border: var(--border-default);
   --tech-lawn-card-radius: 14px;
   --tech-lawn-control-radius: 10px;
   --tech-lawn-btn-radius: 10px;

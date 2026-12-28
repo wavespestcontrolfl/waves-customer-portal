@@ -80,7 +80,7 @@ describe('trapping', () => {
     expect(screen.queryByRole('button', { name: 'Save map' })).toBeNull();
 
     fireEvent.click(footer());
-    await screen.findByText('Rodent trapping complete');
+    await screen.findByText('Service complete');
     expect(server.sent('/stations').stations).toMatchObject([
       { label: 'Attic', shape: { cx: 0.5, cy: 0.25, ref: { photo: COUNTY.photo } }, from: { capture: 'c1', place: 0 } },
       { label: 'Garage door', shape: { cx: 0.9, cy: 0.9 }, from: { capture: 'c1', place: 1 } },

@@ -65,7 +65,7 @@ for (const [name, Sheet, reportFlow] of [
       onClose={onClose} onCompleted={vi.fn()} onFullForm={vi.fn()} />);
     expect(await screen.findByText(/Checking for an unfinished completion/)).toBeInTheDocument();
     // The lawn visit sheet's header closes with Back.
-    fireEvent.click(screen.getByRole('button', { name: Sheet === FastCompleteLawnSheet ? 'Back' : 'Close' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(request.mock.calls.filter(([path]) => path.endsWith('/complete'))).toHaveLength(0);
   });

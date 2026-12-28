@@ -257,11 +257,11 @@ describe('while the review send time is being re-checked', () => {
     await confirmAssessment();
     await waitFor(() => expect(previewReads()).toBeGreaterThan(0));
     fireEvent.click(completeButton());
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Back' }).disabled).toBe(true));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Close' }).disabled).toBe(true));
     return request;
   }
 
-  test('the form, Complete, Back and Details are inert, a second tap does nothing, and nothing is posted', async () => {
+  test('the form, Complete, Close and Details are inert, a second tap does nothing, and nothing is posted', async () => {
     const onClose = vi.fn();
     const onViewDetails = vi.fn();
     const request = await startHeldComplete({ onClose, onViewDetails });
@@ -270,7 +270,7 @@ describe('while the review send time is being re-checked', () => {
     expect(completeButton().disabled).toBe(true);
     const before = previewReads();
     fireEvent.click(completeButton());
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     fireEvent.click(screen.getByRole('button', { name: 'Details' }));
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(previewReads()).toBe(before);
