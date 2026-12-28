@@ -309,16 +309,6 @@ router.post('/visits/:visitId/track', requireTechOrAdmin, async (req, res) => {
 // ---- Admin-only management routes --------------------------------------------
 router.use(requireAdmin);
 
-router.get('/coverage', async (req, res) => {
-  try {
-    const days = Number.parseInt(req.query.days, 10);
-    return res.json(await dispatchGateCoverage(db, { days: Number.isFinite(days) ? days : 14 }));
-  } catch (err) {
-    logFailure('coverage', err);
-    return res.status(500).json({ error: 'Could not load gate coverage' });
-  }
-});
-
 async function rankSlowestGuardhouses(gatesByRoot, hoodByRoot, q) {
   const pat = q ? q.toLowerCase() : '';
   const ranked = [];

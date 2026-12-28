@@ -66,12 +66,13 @@ postgres('sales check', () => {
   };
   const CHECK = {
     kind: 'check', evidenceRef: 'call-1042', originationVerified: true, priceListVerified: true,
-    serviceCategory: 'pest', isRecurring: true, isAnnualPrepay: false, firstYearValueCents: 60000,
+    serviceCategory: 'pest', isRecurring: true, isAnnualPrepay: false, firstYearValueCents: 60000, flatValueCents: 0,
   };
   const save = async (estimateId, body = CHECK) => {
     const preview = await checkSale(estimateId, body, { actorId: ADMIN });
     return checkSale(estimateId, { ...body, expectedRateBps: preview.rateBps }, { actorId: ADMIN, apply: true });
   };
+  const paidAhead = (day) => ({ estimated_price: '80.00', prepaid_amount: '80.00', prepaid_method: 'cash', prepaid_at: `${day}T12:00:00Z` });
   const step = (estimateId, dates) => save(estimateId, { kind: 'step', evidenceRef: 'invoice-7', ...dates });
 
   beforeAll(() => {
@@ -100,13 +101,26 @@ postgres('sales check', () => {
     const recurring = await sale(tech, '2027-01-08');
     const oneTime = await sale(tech, '2027-01-09', { accepted_service_mode: 'one_time' });
     const old = await sale(tech, '2026-12-20');
+    const oldOneTime = await sale(tech, '2026-12-21', { accepted_service_mode: 'one_time' });
+    const unknown = await sale(tech, '2026-12-23', { accepted_service_mode: null });
     const scanned = await sale(tech, '2026-12-22', { accepted_service_mode: 'one_time', sold_by_source: 'scan', sold_by_set_by: null });
     await sale(await seller({ employment_type: '1099' }), '2027-01-08');
     const ids = async () => (await list('2027-01-20')).items.map((item) => item.estimateId);
-    expect(await ids()).toEqual([scanned, recurring]);
-    // With a written ladder start, payroll pays no sale from that day on without a check, one-time ones included.
+    // Every sale that is not surely a plan needs a check, whatever its date.
+    expect(await ids()).toEqual([oldOneTime, scanned, unknown, recurring, oneTime]);
+    await trx('commission_sales').insert({
+      estimate_id: unknown, technician_id: tech, customer_id: (await trx('estimates').where({ id: unknown }).first()).customer_id,
+      accepted_on: '2026-12-23', window_end: '2027-12-22', rate_bps: 1000,
+    });
+    expect([(await itemFor('2027-01-20', unknown)).inLedger, (await itemFor('2027-01-20', scanned)).inLedger]).toEqual([true, false]);
+    // The form asks no lawn part of a sale from before 2027.
+    expect([(await itemFor('2027-01-20', unknown)).oneRate, (await itemFor('2027-01-20', recurring)).oneRate]).toEqual([true, false]);
+    // A plan payroll already pays by its invoices is checked without a plan value, at the rate it has.
+    const { firstYearValueCents: _value, flatValueCents: _flat, ...inLedger } = CHECK;
+    expect(await checkSale(unknown, inLedger, { actorId: ADMIN })).toMatchObject({ rateBps: 1000 });
+    // With a written ladder start, plans from that day on need one too.
     await start('2026-12-15');
-    expect(await ids()).toEqual([old, scanned, recurring, oneTime]);
+    expect(await ids()).toEqual([old, oldOneTime, scanned, unknown, recurring, oneTime]);
     expect(await itemFor('2027-01-20', recurring)).toMatchObject({
       customerName: 'Pat Sample', technicianName: 'Sample Seller', step: 'check', due: true, soldOn: '2027-01-08',
       source: 'office', estimateAnnualCents: 60000, tooLate: false,
@@ -142,7 +156,7 @@ postgres('sales check', () => {
     const id = await sale(tech, '2027-01-08');
     await save(id);
     expect(await itemFor('2027-01-20', id)).toMatchObject({ step: 'first', due: false, suggestedOn: null, rateBps: 500 });
-    const first = await visit(id, '2027-01-12');
+    const first = await visit(id, '2027-01-12', paidAhead('2027-01-12'));
     // None of these is a plan visit, so none counts as the second one.
     await visit(id, '2027-01-14', { is_callback: true });
     await visit(id, '2027-01-15', { followup_included: true });
@@ -163,18 +177,20 @@ postgres('sales check', () => {
     setToday('2027-04-20');
     await step(id, { secondPaidOn: '2027-04-16' });
 
-    expect(await itemFor('2027-04-20', id)).toMatchObject({ step: 'day180', due: false, suggestedOn: null, dueOn: '2027-07-07' });
-    expect(await itemFor('2027-07-08', id)).toMatchObject({ step: 'day180', due: true, suggestedOn: '2027-07-08' });
+    expect(await itemFor('2027-04-20', id)).toMatchObject({ step: 'day180', due: false, suggestedOn: null, dueOn: '2027-07-11' });
+    expect(await itemFor('2027-07-10', id)).toMatchObject({ step: 'day180', due: false });
+    expect(await itemFor('2027-07-12', id)).toMatchObject({ step: 'day180', due: true, suggestedOn: '2027-07-12' });
     await expect(step(id, { day180ActiveVerifiedOn: '2027-04-20' })).rejects.toThrow(/Day 180 comes after/);
-    setToday('2027-07-08');
-    await step(id, { day180ActiveVerifiedOn: '2027-07-08' });
-    expect(await itemFor('2027-07-08', id)).toBeUndefined();
+    setToday('2027-07-12');
+    await expect(step(id, { day180ActiveVerifiedOn: '2027-07-10' })).rejects.toThrow(/Day 180 comes after/);
+    await step(id, { day180ActiveVerifiedOn: '2027-07-12' });
+    expect(await itemFor('2027-07-12', id)).toBeUndefined();
   });
 
   it('counts a visit paid ahead in full or on a shared invoice, never a part payment or a yearly stamp', async () => {
     const id = await sale(await seller(), '2027-01-08');
     await save(id);
-    await visit(id, '2027-01-11');
+    await visit(id, '2027-01-11', paidAhead('2027-01-11'));
     const second = await visit(id, '2027-01-14', { estimated_price: '80.00', prepaid_amount: '40.00', prepaid_method: 'cash', prepaid_at: '2027-01-13T16:00:00Z' });
     await step(id, { firstCompletedOn: '2027-01-11' });
     const change = (patch) => trx('scheduled_services').where({ id: second.id }).update(patch);
@@ -213,7 +229,7 @@ postgres('sales check', () => {
   it('waits until every service done on the second visit day is paid', async () => {
     const id = await sale(await seller(), '2027-01-08');
     await save(id);
-    await visit(id, '2027-01-11');
+    await visit(id, '2027-01-11', paidAhead('2027-01-11'));
     await step(id, { firstCompletedOn: '2027-01-11' });
     const bill = async ({ id: serviceId, customerId }, patch) => idOf((await trx('invoices').insert({
       customer_id: customerId, scheduled_service_id: serviceId, invoice_number: `SAMPLE-${serviceId.slice(0, 8)}`, token: randomUUID(),
@@ -266,6 +282,34 @@ postgres('sales check', () => {
     expect(await itemFor('2027-01-20', id)).toMatchObject({ due: true, suggestedOn: '2027-01-14' });
   });
 
+  it('refuses the first half while the dues invoice of the month is open', async () => {
+    setToday('2027-01-25');
+    const id = await sale(await seller(), '2027-01-08');
+    await save(id);
+    await visit(id, '2027-01-11');
+    const { customerId } = await visit(id, '2027-01-14');
+    await step(id, { firstCompletedOn: '2027-01-11' });
+    await trx('customers').where({ id: customerId }).update({ billing_mode: 'monthly_membership', monthly_rate: '50.00' });
+    const invoiceId = idOf((await trx('invoices').insert({
+      customer_id: customerId, invoice_number: 'SAMPLE-SC-8', token: randomUUID(), status: 'sent',
+      subtotal: '50.00', total: '50.00', line_items: JSON.stringify([{ description: 'Dues', membership_dues_month: '2027-01' }]),
+    }).returning('id'))[0]);
+    await expect(step(id, { secondPaidOn: '2027-01-20' })).rejects.toThrow('The first or second visit still has an unpaid bill.');
+    // Nor does a paid invoice of the visit's own hide it.
+    await trx('invoices').insert((await trx('scheduled_services').where({ source_estimate_id: id }).select('id')).map((row, n) => ({
+      customer_id: customerId, scheduled_service_id: row.id, invoice_number: `SAMPLE-SC-9${n}`, token: randomUUID(),
+      status: 'paid', paid_at: '2027-01-15T16:00:00Z', subtotal: '10.00', total: '10.00', line_items: '[]',
+    })));
+    await expect(step(id, { secondPaidOn: '2027-01-20' })).rejects.toThrow('The first or second visit still has an unpaid bill.');
+    // Dues paid for the month do not hide the open bill.
+    await trx('payments').insert({ customer_id: customerId, amount: '50.00', payment_date: '2027-01-16', description: 'WaveGuard Monthly', status: 'paid' });
+    await expect(step(id, { secondPaidOn: '2027-01-20' })).rejects.toThrow('The first or second visit still has an unpaid bill.');
+    await trx('invoices').where({ id: invoiceId }).update({ status: 'paid', paid_at: '2027-01-19T16:00:00Z' });
+    // All cleared: the last one is the day, not the dues payment before it.
+    expect(await itemFor('2027-01-25', id)).toMatchObject({ due: true, suggestedOn: '2027-01-19' });
+    await step(id, { secondPaidOn: '2027-01-19' });
+  });
+
   it('offers the second visit of a plan paid for the year without a visit invoice, and needs a reason to cancel', async () => {
     const id = await sale(await seller(), '2027-01-08');
     await save(id, { ...CHECK, isAnnualPrepay: true });
@@ -274,6 +318,27 @@ postgres('sales check', () => {
     await step(id, { firstCompletedOn: '2027-01-12' });
     expect(await itemFor('2027-01-20', id)).toMatchObject({ step: 'second', due: true, suggestedOn: '2027-01-19' });
     await expect(step(id, { cancelledOn: '2027-01-20', cancelReason: 'nope' })).rejects.toThrow('Choose why they cancelled.');
+  });
+
+  it('reads the visits booked for the yearly term, and waits for its open invoice', async () => {
+    setToday('2027-01-25');
+    const id = await sale(await seller(), '2027-01-08');
+    await save(id, { ...CHECK, isAnnualPrepay: true });
+    const { customer_id: customerId } = await trx('estimates').where({ id }).first('customer_id');
+    const invoiceId = idOf((await trx('invoices').insert({
+      customer_id: customerId, invoice_number: 'SAMPLE-SC-10', token: randomUUID(), status: 'sent', subtotal: '600.00', total: '600.00', line_items: '[]',
+    }).returning('id'))[0]);
+    const termId = idOf((await trx('annual_prepay_terms').insert({
+      customer_id: customerId, source_estimate_id: id, prepay_invoice_id: invoiceId, term_start: '2027-01-11', term_end: '2028-01-10', status: 'payment_pending',
+    }).returning('id'))[0]);
+    const first = await visit(id, '2027-01-12', { source_estimate_id: null, annual_prepay_term_id: termId });
+    await visit(id, '2027-01-19', { source_estimate_id: null, recurring_parent_id: first.id });
+    expect(await itemFor('2027-01-25', id)).toMatchObject({ step: 'first', due: true, suggestedOn: '2027-01-12' });
+    await step(id, { firstCompletedOn: '2027-01-12' });
+    expect(await itemFor('2027-01-25', id)).toMatchObject({ step: 'second', due: false });
+    await expect(step(id, { secondPaidOn: '2027-01-19' })).rejects.toThrow('The first or second visit still has an unpaid bill.');
+    await trx('invoices').where({ id: invoiceId }).update({ status: 'paid', paid_at: '2027-01-21T16:00:00Z' });
+    expect(await itemFor('2027-01-25', id)).toMatchObject({ due: true, suggestedOn: '2027-01-21' });
   });
 
   it('keeps a cancelled plan listed until what it earned first is recorded', async () => {
@@ -301,9 +366,158 @@ postgres('sales check', () => {
     await save(late);
     await step(late, { firstCompletedOn: '2027-01-12', secondPaidOn: '2027-04-13' });
     await step(late, { cancelledOn: '2027-08-01', cancelReason: 'other' });
-    expect(await itemFor('2027-08-10', late)).toMatchObject({ step: 'day180', due: true, suggestedOn: '2027-07-07' });
-    await step(late, { day180ActiveVerifiedOn: '2027-07-07' });
+    expect(await itemFor('2027-08-10', late)).toMatchObject({ step: 'day180', due: true, suggestedOn: '2027-07-11' });
+    await step(late, { day180ActiveVerifiedOn: '2027-07-11' });
     expect(await itemFor('2027-08-10', late)).toBeUndefined();
+  });
+
+  it('waits for the first visit to be paid too, and refuses a day before both were', async () => {
+    setToday('2027-01-25');
+    const id = await sale(await seller(), '2027-01-08');
+    await save(id);
+    const first = await visit(id, '2027-01-11');
+    await visit(id, '2027-01-14', paidAhead('2027-01-14'));
+    await step(id, { firstCompletedOn: '2027-01-11' });
+    expect(await itemFor('2027-01-25', id)).toMatchObject({ step: 'second', due: false, suggestedOn: null, firstUnpaidOn: '2027-01-11' });
+    const invoiceId = idOf((await trx('invoices').insert({
+      customer_id: first.customerId, scheduled_service_id: first.id, invoice_number: 'SAMPLE-SC-4', token: randomUUID(),
+      status: 'sent', subtotal: '80.00', total: '80.00', line_items: '[]',
+    }).returning('id'))[0]);
+    await expect(step(id, { secondPaidOn: '2027-01-14' })).rejects.toThrow('The first or second visit still has an unpaid bill.');
+    await expect(step(id.toUpperCase(), { secondPaidOn: '2027-01-14' })).rejects.toThrow('The first or second visit still has an unpaid bill.');
+    await trx('invoices').where({ id: invoiceId }).update({ status: 'paid', paid_at: '2027-01-20T16:00:00Z' });
+    // The later of the two payments is the day.
+    expect(await itemFor('2027-01-25', id)).toMatchObject({ due: true, suggestedOn: '2027-01-20', firstUnpaidOn: null });
+    await expect(step(id, { secondPaidOn: '2027-01-19' })).rejects.toThrow(/not both done and paid by that day/);
+    await step(id, { secondPaidOn: '2027-01-20' });
+    expect(await trx('commission_plan_events').where({ estimate_id: id }).first(trx.raw("to_char(day_180_on, 'YYYY-MM-DD') AS due")))
+      .toEqual({ due: '2027-07-10' });
+  });
+
+  it('refuses a day before a visit or payment on record, though the other visit shows no payment', async () => {
+    setToday('2027-01-25');
+    const id = await sale(await seller(), '2027-01-08');
+    await save(id);
+    await visit(id, '2027-01-11', paidAhead('2027-01-12'));
+    await visit(id, '2027-01-14');
+    await step(id, { firstCompletedOn: '2027-01-11' });
+    await expect(step(id, { secondPaidOn: '2027-01-13' })).rejects.toThrow(/not both done and paid by that day/);
+    // From there on the office decides: the records only lack a payment.
+    await step(id, { secondPaidOn: '2027-01-15' });
+  });
+
+  it('refuses a day before a payment for one service, though another that day shows none', async () => {
+    setToday('2027-01-25');
+    const id = await sale(await seller(), '2027-01-08');
+    await save(id);
+    await visit(id, '2027-01-11', paidAhead('2027-01-11'));
+    await visit(id, '2027-01-14', paidAhead('2027-01-18'));
+    await visit(id, '2027-01-14');
+    await step(id, { firstCompletedOn: '2027-01-11' });
+    expect(await itemFor('2027-01-25', id)).toMatchObject({ due: false, suggestedOn: null });
+    await expect(step(id, { secondPaidOn: '2027-01-16' })).rejects.toThrow(/not both done and paid by that day/);
+  });
+
+  it('counts only visits that were performed', async () => {
+    const tech = await seller();
+    const id = await sale(tech, '2027-01-08');
+    await save(id);
+    const declined = await visit(id, '2027-01-11');
+    await trx('service_records').insert({
+      customer_id: declined.customerId, technician_id: tech, scheduled_service_id: declined.id, service_date: '2027-01-11',
+      service_type: 'Sample pest control', status: 'completed', structured_notes: JSON.stringify({ visitOutcome: 'customer_declined' }),
+    });
+    expect(await itemFor('2027-01-20', id)).toMatchObject({ step: 'first', due: false });
+    await visit(id, '2027-01-14');
+    expect(await itemFor('2027-01-20', id)).toMatchObject({ step: 'first', due: true, suggestedOn: '2027-01-14' });
+  });
+
+  it('dates a visit with two invoices by the last one paid', async () => {
+    const id = await sale(await seller(), '2027-01-08');
+    await save(id);
+    await visit(id, '2027-01-11', paidAhead('2027-01-11'));
+    const second = await visit(id, '2027-01-14');
+    await step(id, { firstCompletedOn: '2027-01-11' });
+    for (const [n, day] of [[6, '15'], [7, '18']]) {
+      await trx('invoices').insert({
+        customer_id: second.customerId, scheduled_service_id: second.id, invoice_number: `SAMPLE-SC-${n}`, token: randomUUID(),
+        status: 'paid', paid_at: `2027-01-${day}T16:00:00Z`, subtotal: '80.00', total: '80.00', line_items: '[]',
+      });
+    }
+    expect(await itemFor('2027-01-20', id)).toMatchObject({ due: true, suggestedOn: '2027-01-18' });
+  });
+
+  it('refuses the first half while the second visit is still booked with an open bill', async () => {
+    const id = await sale(await seller(), '2027-01-08');
+    await save(id);
+    const first = await visit(id, '2027-01-11', paidAhead('2027-01-11'));
+    await step(id, { firstCompletedOn: '2027-01-11' });
+    const [second, third] = [await visit(id, '2027-01-14', { status: 'confirmed', completed_at: null }),
+      await visit(id, '2027-04-14', { status: 'pending', completed_at: null })];
+    const [invoiceId] = (await trx('invoices').insert({
+      customer_id: first.customerId, scheduled_service_id: second.id, invoice_number: 'SAMPLE-SC-11', token: randomUUID(), status: 'sent',
+      subtotal: '80.00', total: '80.00', line_items: '[]',
+    }).returning('id')).map(idOf);
+    await expect(step(id, { secondPaidOn: '2027-01-14' })).rejects.toThrow('The first or second visit still has an unpaid bill.');
+    // A bill for a visit after the first two does not matter.
+    await trx('invoices').where({ id: invoiceId }).update({ scheduled_service_id: third.id });
+    await step(id, { secondPaidOn: '2027-01-14' });
+  });
+
+  it('counts a first-day visit as billed by the combined first-application invoice on the visit beside it', async () => {
+    const id = await sale(await seller(), '2027-01-08');
+    await save(id);
+    const first = await visit(id, '2027-01-11');
+    const beside = await visit(id, '2027-01-11');
+    await visit(id, '2027-01-14', paidAhead('2027-01-14'));
+    await step(id, { firstCompletedOn: '2027-01-11' });
+    const invoiceId = idOf((await trx('invoices').insert({
+      customer_id: first.customerId, scheduled_service_id: first.id, invoice_number: 'SAMPLE-SC-5', token: randomUUID(), status: 'sent',
+      subtotal: '80.00', total: '80.00', line_items: '[]',
+    }).returning('id'))[0]);
+    await trx('scheduled_services').whereIn('id', [first.id, beside.id]).update({ first_application_invoice_id: invoiceId });
+    expect(await itemFor('2027-01-20', id)).toMatchObject({ due: false });
+    // The bill holds the visit beside it, whatever day its own visit is on now.
+    await trx('scheduled_services').where({ id: first.id }).update({ status: 'cancelled', completed_at: null });
+    await expect(step(id, { secondPaidOn: '2027-01-14' })).rejects.toThrow('The first or second visit still has an unpaid bill.');
+    await trx('invoices').where({ id: invoiceId }).update({ status: 'paid', paid_at: '2027-01-15T16:00:00Z' });
+    expect(await itemFor('2027-01-20', id)).toMatchObject({ due: true, suggestedOn: '2027-01-15' });
+  });
+
+  it('keeps a checked one-time sale listed until its job is finished, in any order', async () => {
+    const tech = await seller();
+    const ONE_TIME = { kind: 'check', evidenceRef: 'call-1042', originationVerified: true, priceListVerified: true,
+      serviceCategory: 'one_time', isRecurring: false, isAnnualPrepay: false };
+    const older = await sale(tech, '2027-01-08', { accepted_service_mode: 'one_time' });
+    const byHand = await sale(tech, '2027-01-09', { accepted_service_mode: 'one_time' });
+    await save(await sale(tech, '2027-01-10'));
+    // A newer checked plan does not lock a one-time sale out.
+    expect(await itemFor('2027-01-20', older)).toMatchObject({ step: 'check', tooLate: false });
+    await save(older, ONE_TIME);
+    await save(byHand, ONE_TIME);
+    expect(await itemFor('2027-01-20', older)).toMatchObject({ step: 'job', due: false, suggestedOn: null });
+    await visit(older, '2027-01-12', { is_recurring: false });
+    expect(await itemFor('2027-01-20', older)).toBeUndefined();
+    // A job with no visit on record: the office enters the day.
+    await step(byHand, { firstCompletedOn: '2027-01-13' });
+    expect(await itemFor('2027-01-20', byHand)).toBeUndefined();
+  });
+
+  it('asks for the lawn and tree and shrub part of a plan that can climb the ladder', async () => {
+    const tech = await seller();
+    const id = await sale(tech, '2027-01-08');
+    await expect(save(id, { ...CHECK, flatValueCents: undefined })).rejects.toThrow(/Enter 0 if none/);
+    await expect(save(id, { ...CHECK, flatValueCents: 60000 })).rejects.toThrow(/must be less than the first-year value/);
+    await save(id, { ...CHECK, flatValueCents: 20000 });
+    // Before 2027 there is one rate for the whole quote.
+    const old = await sale(tech, '2026-12-20', { accepted_service_mode: null });
+    await trx('technicians').where({ id: tech }).update({ hire_date: '2026-01-04' });
+    await trx('commission_plan_events').where({ estimate_id: id }).update({ accepted_on: '2026-12-19' });
+    await save(old, { ...CHECK, flatValueCents: 20000 });
+    const lawn = await sale(tech, '2027-01-09');
+    await save(lawn, { ...CHECK, serviceCategory: 'lawn', flatValueCents: undefined });
+    const flat = async (estimateId) => (await trx('commission_plan_events').where({ estimate_id: estimateId }).first()).flat_value_cents;
+    expect([await flat(id), await flat(old), await flat(lawn)]).toEqual(['20000', '0', '0']);
   });
 
   it('marks an older sale that a newer check locked out, and refuses it in plain words', async () => {

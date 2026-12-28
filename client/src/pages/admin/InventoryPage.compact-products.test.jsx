@@ -40,6 +40,7 @@ const PRODUCTS = [
     name: 'Zero stock bait',
     category: 'Rodent',
     containerSize: '4 lb',
+    labelSourceNote: 'Synthetic label research',
     activeIngredient: 'Synthetic bait',
     moaGroup: '',
     inventoryOnHand: 0,
@@ -138,6 +139,15 @@ describe('Inventory compact layout and products controls', () => {
     await waitFor(() => expect(fetch.mock.calls.some(([u]) => String(u).includes('&stock=in'))).toBe(true));
   });
 
+  it('shows the note on a supply as its specs', async () => {
+    const supply = { ...PRODUCTS[1], name: 'Synthetic shirt', category: 'supplies', labelSourceNote: 'Synthetic fabric' };
+    const answer = fetch.getMockImplementation();
+    fetch.mockImplementation((url, opts) => (String(url).includes('/inventory?') ? Promise.resolve(reply({ products: [supply], total: 1 })) : answer(url, opts)));
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Synthetic shirt' }));
+    expect(screen.getByText('Synthetic fabric').parentElement).toHaveTextContent('Specs: Synthetic fabric');
+  });
+
   it.each([
     ['admin', ['Product', 'Active Ingredient', 'MOA', 'Stock', 'Price', 'Unit Cost', 'Vendor', '']],
     ['technician', ['Product', 'Active Ingredient', 'MOA', 'Stock']],
@@ -148,6 +158,7 @@ describe('Inventory compact layout and products controls', () => {
     expect(screen.queryByText(/Rodent|4 lb/)).not.toBeInTheDocument();
     expect(screen.getAllByRole('columnheader').map((head) => head.textContent)).toEqual(heads);
     fireEvent.click(name);
+    expect(screen.queryByText('Synthetic label research')).not.toBeInTheDocument();
     const details = name.closest('tr').nextElementSibling;
     expect(details.firstElementChild.colSpan).toBe(heads.length);
     expect(details).toHaveTextContent('Category: Rodent');

@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const { adminFetch } = vi.hoisted(() => ({ adminFetch: vi.fn() }));
+const { adminFetch, refresh } = vi.hoisted(() => ({ adminFetch: vi.fn(), refresh: { callback: null } }));
 vi.mock("../../utils/admin-fetch", () => ({ adminFetch }));
-vi.mock("../../hooks/useVisiblePageRefresh", () => ({ default: () => {} }));
+vi.mock("../../hooks/useVisiblePageRefresh", () => ({ default: (callback) => { refresh.callback = callback; } }));
 
 import PriceMatchWeek from "./PriceMatchWeek";
 
@@ -83,8 +83,55 @@ it("shows his list, and keeps it on screen when a save fails", async () => {
   expect(within(row).queryByRole("button", { name: "I asked Mark" })).toBeNull();
   adminFetch.mockRejectedValueOnce(new Error("Could not save"));
   fireEvent.click(within(row).getByRole("button", { name: "Done" }));
-  await screen.findByRole("alert");
+  // Said on the row that was tapped: the top of the page can be screens away.
+  expect(await within(row).findByRole("alert")).toHaveTextContent("Could not save");
   expect(screen.getByRole("heading", { name: "Bait" })).toBeInTheDocument();
+});
+
+it("keeps every button in place, greyed, while a choice saves", async () => {
+  await show(week({ week: [finding()], myList: [{ id: "row-1", key: "p2", name: "Bait", status: "open" }] }));
+  let land;
+  adminFetch.mockImplementationOnce(() => new Promise((resolve) => { land = resolve; }));
+  fireEvent.click(screen.getByRole("button", { name: "Skip" }));
+  for (const name of ["Add to my list for Mark", "Skip", "I asked Mark", "Done", "Remove"]) expect(screen.getByRole("button", { name })).toBeDisabled();
+  land({ ok: true });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Skip" })).toBeEnabled());
+});
+
+it("says on the row when a choice was saved but the list could not be read again", async () => {
+  await show(week({ week: [finding()] }));
+  adminFetch.mockImplementation((path) => (path.endsWith("/week") ? Promise.reject(new Error("Server is down")) : Promise.resolve({ ok: true })));
+  fireEvent.click(screen.getByRole("button", { name: "Skip" }));
+  const row = screen.getByRole("heading", { name: "Zorvex SC, 32 fl oz" }).closest("div").parentElement;
+  expect(await within(row).findByRole("alert")).toHaveTextContent("Saved, but this list did not refresh.");
+  expect(screen.getByText("Server is down")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+});
+
+it("does not put the old week back when a read that started before a save lands after it", async () => {
+  const before = week({ week: [finding()] });
+  await show(before);
+  let landOld;
+  adminFetch.mockImplementationOnce(() => new Promise((resolve) => { landOld = resolve; })); // the five-minute read, still out
+  const old = refresh.callback();
+  adminFetch.mockImplementation((path) => Promise.resolve(path.endsWith("/week") ? week({ myList: [{ id: "row-1", key: "p1", name: "Zorvex SC", status: "open" }] }) : { ok: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Add to my list for Mark" }));
+  expect(await screen.findByRole("button", { name: "I asked Mark" })).toBeInTheDocument();
+  landOld(before);
+  await act(async () => { await old; });
+  expect(screen.getByRole("button", { name: "I asked Mark" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Skip" })).toBeNull();
+});
+
+it("names the SiteOne invoices the totals leave out", async () => {
+  await show(week({ skipped: [{ invoice: "INV-7", reason: "no_tax", receivedOn: "2026-12-03" }, { invoice: "INV-9", reason: "totals", receivedOn: "2026-12-09" }] }));
+  expect(screen.getByText("2 SiteOne invoices are left out of these totals: INV-7 (Dec 3), INV-9 (Dec 9)")).toBeInTheDocument();
+  cleanup();
+  await show(week({ skipped: [{ invoice: "INV-7", reason: "no_tax", receivedOn: "2026-12-03" }] }));
+  expect(screen.getByText("1 SiteOne invoice is left out of these totals: INV-7 (Dec 3)")).toBeInTheDocument();
+  cleanup();
+  await show(week({ skipped: [] }));
+  expect(screen.queryByText(/left out/)).toBeNull();
 });
 
 it("puts a search result on the list as the server names it, says so, and offers it again once it is off", async () => {

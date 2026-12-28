@@ -621,6 +621,16 @@ postgres('neighborhood gate codes from a visit', () => {
     expect(await trx('neighborhood_access').where({ id }).first()).toMatchObject({ gate_label: 'Back gate', status: 'needs_confirm', source: 'office', last_confirmed_at: null });
   });
 
+  test('a correction that sends no name, or an empty one, keeps the name of the entrance', async () => {
+    const n = await neighborhood('Alder Run');
+    const id = await entry(n, { gate_label: 'North gate' });
+    await visit(n);
+    expect((await call('PATCH', `/mine/entries/${id}`, { code: '5678', shown: '1234' })).status).toBe(200);
+    expect((await trx('neighborhood_access').where({ id }).first()).gate_label).toBe('North gate');
+    expect((await call('PATCH', `/mine/entries/${id}`, { code: '6789', gateLabel: '  ', shown: '5678' })).status).toBe(200);
+    expect(await trx('neighborhood_access').where({ id }).first()).toMatchObject({ code: '6789', gate_label: 'North gate' });
+  });
+
   test('a code changed on Gates reaches the other open routes, and one refused does not', async () => {
     const n = await neighborhood('Cedar Run');
     const id = await entry(n);
