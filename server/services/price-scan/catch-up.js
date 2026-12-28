@@ -1,6 +1,6 @@
-// Catch-up rerun for the weekly vendor price scan.
+// Catch-up rerun for the daily vendor price scan.
 //
-// 2026-10-26: a deploy sent SIGTERM two and a half minutes into the Monday scan.
+// 2026-10-26: a deploy sent SIGTERM two and a half minutes into that week's scan.
 // The scan used to record "success" with nothing scanned and nobody reran it, so
 // the week had no draft. Now a scan that a deploy cuts short (or that mostly hit
 // fetch failures) throws inside runExclusive, which writes job_health 'failed'.
@@ -8,7 +8,7 @@
 // request: nothing is held in memory, so a pass that dies leaves it for the next.
 //
 // This module is the pure decision. The cron (scheduler.js) reads the row, calls
-// decidePriceScanCatchUp, and on run:true calls the same body as the weekly cron
+// decidePriceScanCatchUp, and on run:true calls the same body as the daily cron
 // under runExclusive('price-scan-weekly'). The lock already stops overlap.
 
 const JOB_NAME = 'price-scan-weekly';

@@ -1,6 +1,6 @@
-// Keeps every price the weekly check proves, for a known size, with whether it can be bought now (owner plan 2026-12-23), so it can be looked up later instead of being lost with
+// Keeps every price the daily check proves, for a known size, with whether it can be bought now (owner plan 2026-12-23), so it can be looked up later instead of being lost with
 // the run. Each one is a price_snapshots row that still needs approval, and nothing else: no price list row, no approval card,
-// no best price. So it can change no cost and no customer price, and a week's 100 or so prices are not 100 cards to decide.
+// no best price. So it can change no cost and no customer price, and a day's 100 or so prices are not 100 cards to decide.
 const dbModule = require('../../models/db');
 const logger = require('../logger');
 const { addETDays } = require('../../utils/datetime-et');
@@ -8,7 +8,7 @@ const { shippingOfCandidate, isUnavailable } = require('./compare');
 const { buildReportItem } = require('./scanner');
 
 const SOURCE = 'weekly_price_check';
-const REASON = 'Found by the weekly price check. Not used for any cost until a person approves it.';
+const REASON = 'Found by the price check. Not used for any cost until a person approves it.';
 
 function rowOf(product, candidate, now) {
   const item = buildReportItem(product, { ...candidate, availability: 'in_stock' }); // sold out is kept too: it ends the earlier price
@@ -31,7 +31,7 @@ const detailsOf = ({ metadata }) => (typeof metadata === 'string' ? JSON.parse(m
 const listingOf = (row) => [row.product_id, row.vendor_id, row.quantity, row.source_url, detailsOf(row).seller].join('|');
 const sameOffer = (row) => [listingOf(row), Number(row.price), row.availability_status, deliveryOf(row), detailsOf(row).guess].join('|');
 
-/** Saves a run's proven prices. Monday's check run again on Tuesday adds only what changed. Never throws: returns how many. */
+/** Saves a run's proven prices. The same offer read again within two days is not added again. Never throws: returns how many. */
 async function keepPrices(results, { conn = dbModule, now = new Date() } = {}) {
   try {
     const rows = (results || []).flatMap(({ product, scan }) => (scan?.verified || []).map((c) => rowOf(product, c, now))).filter(Boolean);

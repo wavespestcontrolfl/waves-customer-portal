@@ -1,4 +1,4 @@
-// Pure shipping model for the weekly Price Match scan. The scan compares DELIVERED
+// Pure shipping model for the daily Price Match scan. The scan compares DELIVERED
 // prices (sticker price + shipping to the Lakewood Ranch, FL shop) against the SiteOne
 // baseline, so a cheaper sticker price that loses after freight is not an opportunity.
 //

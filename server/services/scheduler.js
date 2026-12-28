@@ -2916,30 +2916,30 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
-  // WEEKLY VENDOR PRICE SCAN (gated: cronJobs AND priceScanWeekly)
-  // Scans the ten top-spend products (all of them on the first Monday of the month) for a cheaper
-  // competitor per-unit price and stages a
+  // DAILY VENDOR PRICE SCAN (gated: cronJobs AND priceScanWeekly)
+  // Scans the ten top-spend products, and a share of the others (all of them over four days), for a
+  // cheaper competitor per-unit price and stages a
   // price-match draft for the SiteOne rep in /admin/price-match. Never auto-sends.
-  // Monday 6:00am ET.
+  // Every day 6:00am ET (owner 2026-12-28; Mondays before). The job keeps its name: job_health rows are read by it.
   // =========================================================================
-  // The lock body, shared by the weekly tick and the catch-up rerun below. A scan a
+  // The lock body, shared by the daily tick and the catch-up rerun below. A scan a
   // deploy interrupted, or that mostly hit fetch failures, throws here so job_health
   // records 'failed' (it used to record 'success' with nothing scanned, 2026-10-26).
   const runPriceScanBody = async () => {
-    const { runWeeklyScan, mondayRun, throwIfScanFailed } = require('./price-scan/weekly-scan');
-    const result = await runWeeklyScan({ monday: mondayRun() });
+    const { runWeeklyScan, scheduledRun, throwIfScanFailed } = require('./price-scan/weekly-scan');
+    const result = await runWeeklyScan(scheduledRun());
     logger.info(`[price-scan] cron run: ${JSON.stringify(result)}`);
     throwIfScanFailed(result);
   };
-  cron.schedule('0 6 * * 1', async () => {
+  cron.schedule('0 6 * * *', async () => {
     if (!isEnabled('priceScanWeekly')) return;
-    logger.info('Running: Weekly vendor price scan');
+    logger.info('Running: Daily vendor price scan');
     try {
       // runExclusive: live scrapes + a single draft insert — a deploy overlap must
       // not double-scan or stage duplicate drafts.
       await runExclusive('price-scan-weekly', runPriceScanBody);
     } catch (err) {
-      logger.error(`Weekly price scan failed: ${err.message}`);
+      logger.error(`Daily price scan failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
 
@@ -2985,7 +2985,7 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
-  // Catch-up: hourly at :20, same gates as the weekly tick. Reruns the scan when the
+  // Catch-up: hourly at :20, same gates as the daily tick. Reruns the scan when the
   // job_health row shows a failed run in the last 24 h, or a run that started 3+ h ago
   // and never finished — at most three failed attempts in a row. The per-match draft
   // dedup keeps a rerun from re-staging an ask already sitting in the queue.

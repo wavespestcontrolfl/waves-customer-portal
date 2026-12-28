@@ -1,4 +1,4 @@
-// Catch-up decision for the weekly price scan: pure, driven by the job_health row.
+// Catch-up decision for the daily price scan: pure, driven by the job_health row.
 const {
   decidePriceScanCatchUp,
   CATCH_UP_WINDOW_MS,
