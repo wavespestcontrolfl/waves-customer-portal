@@ -20,6 +20,7 @@ jest.mock('../models/db', () => {
 });
 jest.mock('../services/bouncie-mileage', () => ({
   computeDailySummary: jest.fn(async () => { mockOrder.push('summary'); }),
+  tagJobReturnTrips: jest.fn(async () => ({ tagged: 0 })),
   autoMatchUnclassifiedTrips: jest.fn(async () => {
     mockOrder.push('autoMatch');
     return { scanned: 2, matched: 1, autoTagged: 1, ratePending: 0, promoted: 0 };
