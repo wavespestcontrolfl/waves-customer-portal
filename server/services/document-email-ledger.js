@@ -3,8 +3,8 @@
 // SendGrid webhook ties a delivery, bounce or spam report to the document instead of only to an address.
 //
 // Written after SendGrid accepts the email, so it never stands for an email that did not go out. The body is left
-// out: the request email carries a live signing link. Both templates' categories are in NO_STORED_COPY_REPLAY
-// (constants/email-replay-exclusions.js), so neither re-send rail picks the row up.
+// out: the request email carries a live signing link. Both templates' categories are listed in
+// constants/email-replay-exclusions.js, so neither re-send rail picks the row up.
 const db = require('../models/db');
 const logger = require('./logger');
 const { isNonCustomerContract } = require('../config/contract-third-party');
