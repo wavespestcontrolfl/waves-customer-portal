@@ -56,9 +56,13 @@ describe("ScheduleBlockModal", () => {
     await waitFor(() => expect(screen.queryByText("Loading blocks...")).toBeNull());
 
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "CareerSource OJT call" } });
+    fireEvent.change(screen.getByLabelText("Notes", { exact: false }), { target: { value: "Room 2" } });
     fireEvent.click(screen.getByRole("button", { name: "Block" }));
 
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    // The page keeps this window mounted: the next block starts empty.
+    expect(screen.getByLabelText("Title").value).toBe("");
+    expect(screen.getByLabelText("Notes", { exact: false }).value).toBe("");
     expect(onChanged).toHaveBeenCalledTimes(1);
     expect(JSON.parse(global.fetch.mock.calls.at(-1)[1].body)).toMatchObject({ title: "CareerSource OJT call", reminder_minutes_before: 15 });
   });

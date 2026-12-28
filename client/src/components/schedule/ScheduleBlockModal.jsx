@@ -177,6 +177,8 @@ export default function ScheduleBlockModal({
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Could not save schedule block.");
       onChanged?.();
+      setTitle("");
+      setNotes("");
       onClose?.();
     } catch (err) {
       setError(err.message);
