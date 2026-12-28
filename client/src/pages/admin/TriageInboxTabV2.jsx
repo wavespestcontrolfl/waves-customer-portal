@@ -1143,7 +1143,6 @@ function HoldConfirmDialog({ item, readBack, onReadBackChange, actioning, onClos
 // (confirm-email 403s non-admin staff) hide for everyone else — hidden when
 // absent/falsy so a caller that forgets it fails closed.
 export default function TriageInboxTabV2({ isAdmin }) {
-  const [mode, setMode] = useState("triage"); // 'triage' | 'auto_routed'
   const [status, setStatus] = useState("open");
   // Terminal tabs only: show just the cards the nightly sweep closed.
   const [autoOnly, setAutoOnly] = useState(false);
@@ -1157,7 +1156,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
   const [lineCanTextFor, setLineCanTextFor] = useState(null); // no-text line card whose "Line can get texts" confirm is open
   const [confirmHoldFor, setConfirmHoldFor] = useState(null); // street-level address hold being confirmed (read-back dialog)
   const [holdReadBack, setHoldReadBack] = useState(false); // "I read this address back to the customer"
-  const [denyFor, setDenyFor] = useState(null); // { item, kind } — field-picker dialog
+  const [denyFor, setDenyFor] = useState(null); // item — field-picker dialog
   const [denyFields, setDenyFields] = useState([]);
   // Email-disagreement confirm form draft, keyed by item id — which
   // candidate (or "other") is selected, and the typed value for "other".
@@ -1166,20 +1165,17 @@ export default function TriageInboxTabV2({ isAdmin }) {
   // so a refreshed card discards prior edits and confirmation state.
   const [smsPropertyDrafts, setSmsPropertyDrafts] = useState({});
   const loadSeqRef = useRef(0);
-  const viewRef = useRef({ mode, status, autoOnly });
-  viewRef.current = { mode, status, autoOnly };
+  const viewRef = useRef({ status, autoOnly });
+  viewRef.current = { status, autoOnly };
   const held = useHeldLines({ onError: setError }); // "Held lines" panel (no-text lines still blocked for texts)
 
-  const load = useCallback((nextMode, nextStatus, nextAutoOnly = false) => {
+  const load = useCallback((nextStatus, nextAutoOnly = false) => {
     const seq = ++loadSeqRef.current;
     setLoading(true);
     setError("");
     setLoadError("");
     const terminal = nextStatus === "resolved" || nextStatus === "dismissed";
-    const url = nextMode === "auto_routed"
-      ? `/admin/triage/auto-routed`
-      : `/admin/triage?status=${nextStatus}${terminal && nextAutoOnly ? "&source=auto" : ""}`;
-    adminFetch(url)
+    adminFetch(`/admin/triage?status=${nextStatus}${terminal && nextAutoOnly ? "&source=auto" : ""}`)
       .then((d) => {
         if (seq !== loadSeqRef.current) return;
         setItems(d.items || []);
@@ -1194,47 +1190,29 @@ export default function TriageInboxTabV2({ isAdmin }) {
   }, []);
 
   useEffect(() => {
-    load(mode, status, autoOnly);
+    load(status, autoOnly);
     return () => { loadSeqRef.current += 1; };
-  }, [mode, status, autoOnly, load]);
+  }, [status, autoOnly, load]);
 
-  // Record a verdict (accept, or deny with fields). kind = 'triage' | 'auto_routed'.
-  const recordVerdict = (item, kind, verdict, wrongFields, note) => {
-    const busyKey = kind === "triage" ? item.id : item.call_log_id;
-    setActioning(busyKey);
-    const url = kind === "triage"
-      ? `/admin/triage/${item.id}/verdict`
-      : `/admin/triage/auto-routed/${item.call_log_id}/verdict`;
-    adminFetch(url, {
+  // Record a verdict (accept, or deny with fields).
+  const recordVerdict = (item, verdict, wrongFields, note) => {
+    setActioning(item.id);
+    adminFetch(`/admin/triage/${item.id}/verdict`, {
       method: "POST",
       // expected_updated_at: version binding (enforced server-side for
       // house-number conflict cards) — a card refreshed since it was
       // rendered answers 409 instead of settling unseen evidence.
       body: JSON.stringify({
         verdict, wrong_fields: wrongFields || [], note: note || null, expected_updated_at: item.updated_at || null,
-        // Auto-routed review: the decision this row DISPLAYS. The server checks it
-        // is still the call's newest decision and answers 409 otherwise, so a
-        // verdict never lands on a decision the reviewer did not see.
-        ...(kind === "auto_routed" && item.route_decision_id
-          ? { route_decision_id: item.route_decision_id, route_decision_revision: item.route_decision_revision || null }
-          : {}),
       }),
     })
       .then(() => {
         setActioning(null);
         setDenyFor(null);
         setDenyFields([]);
-        if (kind === "triage") {
-          // The server decides which call siblings a verdict resolves. Reload
-          // so proposals attached after this render remain visible too.
-          load(mode, status);
-        } else {
-          // Auto-routed list keeps the row; just stamp the verdict locally.
-          setItems((prev) => prev.map((i) =>
-            i.call_log_id === item.call_log_id
-              ? { ...i, feedback_verdict: verdict, feedback_wrong_fields: wrongFields || [] }
-              : i));
-        }
+        // The server decides which call siblings a verdict resolves. Reload
+        // so proposals attached after this render remain visible too.
+        load(status);
       })
       .catch((err) => {
         setActioning(null);
@@ -1245,17 +1223,8 @@ export default function TriageInboxTabV2({ isAdmin }) {
         if (err?.status === 409 && err?.code === 'STALE_CARD_VERSION') {
           setDenyFor(null);
           setDenyFields([]);
-          load(mode, status, autoOnly);
+          load(status, autoOnly);
           setError("This card's evidence changed since it loaded — review the refreshed card before answering.");
-          return;
-        }
-        // The decision under this auto-routed row was refreshed since it loaded
-        // (a reprocess): reload so the reviewer answers the CURRENT decision.
-        if (err?.status === 409 && err?.code === 'STALE_ROUTE_DECISION') {
-          setDenyFor(null);
-          setDenyFields([]);
-          load(mode, status, autoOnly);
-          setError("This call was reprocessed since it loaded — review the refreshed decision before answering.");
           return;
         }
         // Any other 409 (a relinked call, a reschedule proposal on the
@@ -1292,7 +1261,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
         setActioning(null);
         setConfirmHoldFor(null);
         setHoldReadBack(false);
-        load(mode, status, autoOnly);
+        load(status, autoOnly);
       })
       .catch((err) => {
         setActioning(null);
@@ -1332,7 +1301,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
           return;
         }
         if (err?.status === 409) {
-          load(mode, status);
+          load(status);
           setError("This card changed since it loaded — review the refreshed proposals before dismissing.");
           return;
         }
@@ -1358,7 +1327,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
       .catch((err) => {
         setActioning(null);
         if (err?.status === 409) {
-          load(mode, status);
+          load(status);
           setError("This card changed since it loaded — review the refreshed proposals before dismissing.");
           return;
         }
@@ -1391,7 +1360,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
       .catch((err) => {
         setActioning(null);
         if (err?.status === 409) {
-          load(mode, status, autoOnly);
+          load(status, autoOnly);
           setError(conflictText(err));
           return;
         }
@@ -1420,14 +1389,14 @@ export default function TriageInboxTabV2({ isAdmin }) {
       .then((res) => {
         setActioning(null);
         // Reload first: load() clears the error banner, so the deferred message must be set after it.
-        load(mode, status, autoOnly);
+        load(status, autoOnly);
         held.refresh();
         reportDeferred(res);
       })
       .catch((err) => {
         setActioning(null);
         if (err?.status === 409) {
-          load(mode, status, autoOnly);
+          load(status, autoOnly);
           held.refresh();
           // NO_TEXT_LINE_NOT_HELD: someone released that line first; the server's own sentence says so.
           setError(err.code === "NO_TEXT_LINE_NOT_HELD" && err.message ? err.message : "This card changed since it loaded — review the refreshed card first.");
@@ -1465,13 +1434,13 @@ export default function TriageInboxTabV2({ isAdmin }) {
         // Apply was clicked) so switching tabs while Apply is pending never
         // overwrites the new tab with cards from the old one.
         const v = viewRef.current;
-        load(v.mode, v.status, v.autoOnly);
+        load(v.status, v.autoOnly);
       })
       .catch((err) => {
         setActioning(null);
         if (err?.status === 409) {
           const v = viewRef.current;
-          load(v.mode, v.status, v.autoOnly);
+          load(v.status, v.autoOnly);
           setError(err?.message || "This card changed since it loaded — review the refreshed proposals before applying.");
           return;
         }
@@ -1492,11 +1461,11 @@ export default function TriageInboxTabV2({ isAdmin }) {
       method: "POST",
       body: JSON.stringify({ expected_updated_at: item.updated_at }),
     })
-      .then(() => { setActioning(null); load(mode, status); })
+      .then(() => { setActioning(null); load(status); })
       .catch((err) => {
         setActioning(null);
         if (err?.status === 409) {
-          load(mode, status);
+          load(status);
           setError(err.message || "This card changed since it loaded — review it and try again.");
           return;
         }
@@ -1515,7 +1484,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
     })
       .then((res) => {
         setActioning(null);
-        load(mode, status);
+        load(status);
         // New customer closes the card first, then reprocesses the call: say so when the reprocess did not run, or
         // nobody knows the customer was not created.
         if (res?.reprocess && !res.reprocess.customer_created) {
@@ -1525,7 +1494,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
       .catch((err) => {
         setActioning(null);
         if (err?.status === 409 || err?.status === 400) {
-          load(mode, status);
+          load(status);
           setError(err.message || "This card changed since it loaded — review it and try again.");
           return;
         }
@@ -1543,13 +1512,13 @@ export default function TriageInboxTabV2({ isAdmin }) {
     })
       .then((res) => {
         setActioning(null);
-        load(mode, status);
+        load(status);
         if (Array.isArray(res?.warnings) && res.warnings.length) setError(res.warnings.join(" "));
       })
       .catch((err) => {
         setActioning(null);
         if (err?.status === 409 || err?.status === 400) {
-          load(mode, status);
+          load(status);
           setError(err.message || "This card changed since it loaded — review it and try again.");
           return;
         }
@@ -1567,13 +1536,13 @@ export default function TriageInboxTabV2({ isAdmin }) {
     })
       .then((res) => {
         setActioning(null);
-        load(mode, status);
+        load(status);
         if (Array.isArray(res?.warnings) && res.warnings.length) setError(res.warnings.join(" "));
       })
       .catch((err) => {
         setActioning(null);
         if (err?.status === 409 || err?.status === 400) {
-          load(mode, status);
+          load(status);
           setError(err.message || "This card changed since it loaded — review it and try again.");
           return;
         }
@@ -1583,7 +1552,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
   const attachContact = (item, customerId, role) => familyCardAction(item, "attach-contact", { customer_id: customerId, role }, "Attach failed — try again.");
   const newCustomerFromCard = (item) => familyCardAction(item, "new-customer", {}, "New customer failed — try again.");
 
-  const openDeny = (item, kind) => { setDenyFields([]); setDenyFor({ item, kind }); };
+  const openDeny = (item) => { setDenyFields([]); setDenyFor(item); };
   const toggleDenyField = (key) =>
     setDenyFields((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
 
@@ -1610,7 +1579,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
           delete next[item.id];
           return next;
         });
-        load(mode, status, autoOnly);
+        load(status, autoOnly);
       })
       .catch((err) => {
         setActioning(null);
@@ -1618,7 +1587,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
         // every other 409 (LEAD_NOT_RESOLVED, EMAIL_IN_USE, CALL_RELINKED…)
         // carries the server's own instruction, which a reload would bury.
         if (err?.status === 409 && err?.code === "STALE_CARD_VERSION") {
-          load(mode, status, autoOnly);
+          load(status, autoOnly);
           setError("This card changed since it loaded — review the refreshed evidence before confirming.");
           return;
         }
@@ -1634,34 +1603,26 @@ export default function TriageInboxTabV2({ isAdmin }) {
       });
   };
 
-  const isTriage = mode === "triage";
-  const isOpenView = isTriage && (status === "open" || status === "in_progress");
+  const isOpenView = status === "open" || status === "in_progress";
 
   return (
     <div className="flex flex-col gap-4 px-3 md:px-0 pb-10">
-      <div className="u-scroll-strip -m-1 flex gap-2 p-1 pt-4 [&>*]:shrink-0 [&>*]:whitespace-nowrap" role="group" aria-label="Triage views">
-        <Button density="comfortable" aria-pressed={isTriage} onClick={() => setMode("triage")}>Needs review</Button>
-        <Button density="comfortable" aria-pressed={!isTriage} onClick={() => setMode("auto_routed")}>Auto-routed</Button>
+      <div className="u-scroll-strip -m-1 flex gap-2 p-1 pt-4 [&>*]:shrink-0 [&>*]:whitespace-nowrap" role="group" aria-label="Triage status">
+        {STATUS_TABS.map((t) => (
+          <Button key={t.key} density="comfortable" aria-pressed={status === t.key} onClick={() => setStatus(t.key)}>
+            {t.label}<span className="font-mono u-nums">{counts[t.key] ?? 0}</span>
+          </Button>
+        ))}
+        <HeldLinesChip held={held} isAdmin={isAdmin} />
+        {(status === "resolved" || status === "dismissed") && (
+          <Button density="comfortable" aria-pressed={autoOnly} onClick={() => setAutoOnly((v) => !v)}>Auto-closed only</Button>
+        )}
       </div>
 
-      {isTriage && (
-        <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap" role="group" aria-label="Triage status">
-          {STATUS_TABS.map((t) => (
-            <Button key={t.key} density="comfortable" aria-pressed={status === t.key} onClick={() => setStatus(t.key)}>
-              {t.label}<span className="font-mono u-nums">{counts[t.key] ?? 0}</span>
-            </Button>
-          ))}
-          <HeldLinesChip held={held} isAdmin={isAdmin} />
-          {(status === "resolved" || status === "dismissed") && (
-            <Button density="comfortable" aria-pressed={autoOnly} onClick={() => setAutoOnly((v) => !v)}>Auto-closed only</Button>
-          )}
-        </div>
-      )}
-
       {error && <ActionFeedback error>{error}</ActionFeedback>}
-      {loadError && <ActionFeedback error onRetry={() => load(mode, status, autoOnly)}>{loadError}</ActionFeedback>}
+      {loadError && <ActionFeedback error onRetry={() => load(status, autoOnly)}>{loadError}</ActionFeedback>}
 
-      <HeldLinesPanel held={held} isAdmin={isAdmin} triageMode={isTriage} actioning={actioning} onRelease={setLineCanTextFor} />
+      <HeldLinesPanel held={held} isAdmin={isAdmin} actioning={actioning} onRelease={setLineCanTextFor} />
 
       <Card>
         <CardBody>
@@ -1674,7 +1635,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
           ) : items.length === 0 ? (
             <div className="p-10 text-center">
               <div className="text-14 text-ink-secondary">
-                {isTriage ? (status === "open" ? "No calls awaiting review." : "Nothing here.") : "No auto-routed calls yet."}
+                {status === "open" ? "No calls awaiting review." : "Nothing here."}
               </div>
             </div>
           ) : (
@@ -1682,46 +1643,46 @@ export default function TriageInboxTabV2({ isAdmin }) {
               {items.map((item) => {
                 const synopsis = cardSynopsis(item);
                 const recId = item.recording_sid || item.call_log_id;
-                const busyKey = isTriage ? item.id : item.call_log_id;
+                const busyKey = item.id;
                 // Bounce follow-up cards aren't call verdicts — the server
                 // rejects accept/deny on them; they resolve individually.
-                const isBounceCard = isTriage && item.reason_code === "email_bounce_reverify";
+                const isBounceCard = item.reason_code === "email_bounce_reverify";
                 // Property-role cards apply their parked proposals with one
                 // click instead of an accept/deny verdict (the server rejects
                 // verdicts on them, same as bounce cards).
-                const isPropertyRoleCard = isTriage && item.reason_code === "property_role_confirm";
+                const isPropertyRoleCard = item.reason_code === "property_role_confirm";
                 const isCallPropertyRoleCard = isPropertyRoleCard && !isSmsPropertyRoleItem(item);
                 // Parked reschedule-link promises aren't call verdicts either —
                 // the server 400s /verdict on them (settling the underlying
                 // commitment needs the single-card Resolve/Dismiss transition,
                 // same as bounce and property-role cards above).
-                const isPromiseCard = isTriage && item.reason_code === "reschedule_link_promise";
+                const isPromiseCard = item.reason_code === "reschedule_link_promise";
                 // An owed follow-up visit (the primary booked; visit 2 is
                 // booked by hand) — settled by its own Resolve once booked,
                 // never by a call verdict (the server 400s /verdict on it).
                 // Both are settled by their own Resolve (never a call verdict; the server 400s /verdict).
                 // A no-text line's Resolve keeps the calling line blocked for texts; Dismiss releases it.
-                const isFollowUpCard = isTriage && Object.hasOwn(RESOLVE_ONLY_LABELS, item.reason_code);
+                const isFollowUpCard = Object.hasOwn(RESOLVE_ONLY_LABELS, item.reason_code);
                 // Accepting a house-number conflict stores a calibration
                 // `deny · address` on route_feedback; neither the settled
                 // conflict nor the recovery task it files is judged by it.
                 // A missing first name is an owed capture, not a call verdict (the server
                 // 400s /verdict on it): enter the name on the customer record, then Resolve
                 // (or Dismiss). The sweep also closes it once the record carries a name.
-                const isAdminResolveCard = isTriage && ADMIN_RESOLVE_REASONS.has(item.reason_code);
+                const isAdminResolveCard = ADMIN_RESOLVE_REASONS.has(item.reason_code);
                 // The cards above (and the conflict / recovery tasks) are not call verdicts: no verdict badge.
-                const isNoVerdictCard = isTriage && NO_VERDICT_REASONS.has(item.reason_code);
-                const isVisitProposal = isTriage && ["reschedule_proposal", "cancel_proposal"].some((kind) => parsePayload(item.payload)?.[kind]);
+                const isNoVerdictCard = NO_VERDICT_REASONS.has(item.reason_code);
+                const isVisitProposal = ["reschedule_proposal", "cancel_proposal"].some((kind) => parsePayload(item.payload)?.[kind]);
                 // A street-level address hold settles with its visit (confirm,
                 // correct or cancel it) — the server 409s Accept / Deny / Dismiss
                 // on it while the visit is unconfirmed, so no verdict buttons. Dismiss
                 // stays: it is refused with the instruction while the visit is
                 // unconfirmed and closes the card once the visit was cancelled.
-                const isStreetLevelHoldCard = isTriage && item.reason_code === "outbound_booking_review" && !!parsePayload(item.payload)?.street_level_address;
+                const isStreetLevelHoldCard = item.reason_code === "outbound_booking_review" && !!parsePayload(item.payload)?.street_level_address;
                 // V1/V2 email disagreement — Accept/Deny 400/409 on this
                 // card until the confirm-email form below satisfies it.
-                const isEmailDisagreementCard = isTriage && !!parsePayload(item.payload)?.email_disagreement;
-                const isEmailTypedConfirmCard = isTriage && item.email_typed_confirm === true;
+                const isEmailDisagreementCard = !!parsePayload(item.payload)?.email_disagreement;
+                const isEmailTypedConfirmCard = item.email_typed_confirm === true;
                 // While the re-transcription is still running the card is a
                 // placeholder — resolving it would bury the candidates the
                 // worker is about to write (the worker reopens a card closed
@@ -1729,7 +1690,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
                 const isAnalyzing = isBounceCard && !!parsePayload(item.payload)?.analyzing;
                 return (
                   <div
-                    key={isTriage ? item.id : item.route_decision_id}
+                    key={item.id}
                     className={cn(
                       "py-4 first:pt-0 last:pb-0 pl-3 border-l-[3px]",
                       isOpenView && item.severity === "blocking"
@@ -1741,14 +1702,10 @@ export default function TriageInboxTabV2({ isAdmin }) {
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-14 font-medium text-zinc-900 truncate">{callerName(item)}</span>
-                          {isTriage ? (
-                            <Badge tone={item.severity === "blocking" ? "alert" : "neutral"}>
-                              {reasonLabel(item.reason_code)}
-                            </Badge>
-                          ) : (
-                            <Badge tone="neutral">Auto-routed{item.sms_enqueued ? " · SMS sent" : ""}</Badge>
-                          )}
-                          {isTriage && item.resolution_source === "auto" && (
+                          <Badge tone={item.severity === "blocking" ? "alert" : "neutral"}>
+                            {reasonLabel(item.reason_code)}
+                          </Badge>
+                          {item.resolution_source === "auto" && (
                             <Badge tone="neutral">Auto-closed</Badge>
                           )}
                           {/* route_feedback joins by call_log_id, so a verdict
@@ -1765,22 +1722,16 @@ export default function TriageInboxTabV2({ isAdmin }) {
                         </div>
                       </div>
 
-                      {/* Actions: open triage items, or ANY auto-routed call.
-                          Auto-routed rows keep both buttons even after a verdict
-                          so an accidental deny (or a changed mind) can be flipped
-                          back to accept — the verdict badge shows current state. */}
-                      {(isOpenView || !isTriage) && (
+                      {isOpenView && (
                         <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap sm:shrink-0">
-                          {isOpenView && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              disabled={actioning === busyKey}
-                              onClick={() => isVisitProposal ? dismissRescheduleProposal(item) : setDismissFor(item)}
-                            >
-                              Dismiss
-                            </Button>
-                          )}
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={actioning === busyKey}
+                            onClick={() => isVisitProposal ? dismissRescheduleProposal(item) : setDismissFor(item)}
+                          >
+                            Dismiss
+                          </Button>
                           {isVisitProposal ? <Link to="/admin/communications#tab=owed" className={buttonStyles({ density: "comfortable", className: "no-underline" })}>Review in Promises</Link> : isStreetLevelHoldCard ? (
                             isAdmin ? (
                               <Button
@@ -1854,7 +1805,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
                                 size="sm"
                                 variant="primary"
                                 disabled={actioning === busyKey}
-                                onClick={() => openDeny(item, isTriage ? "triage" : "auto_routed")}
+                                onClick={() => openDeny(item)}
                               >
                                 Deny
                               </Button>
@@ -1862,7 +1813,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
                                 size="sm"
                                 variant="primary"
                                 disabled={actioning === busyKey}
-                                onClick={() => recordVerdict(item, isTriage ? "triage" : "auto_routed", "accept")}
+                                onClick={() => recordVerdict(item, "accept")}
                               >
                                 Accept
                               </Button>
@@ -1874,8 +1825,8 @@ export default function TriageInboxTabV2({ isAdmin }) {
 
                     <p className="text-14 text-ink-secondary mt-2 whitespace-pre-wrap line-clamp-6">{synopsis}</p>
 
-                    {isTriage && React.createElement(EVIDENCE_BY_REASON[item.reason_code] || ConfirmEvidence, { payload: item.payload, reasonCode: item.reason_code, openCustomerIds: item.owed_customer_open_ids, livePhone: item.customer_phone, isOpenView, isAdmin, canSave: item.can_save_contact_note === true, canAttach: item.can_attach_contact === true, canNewCustomer: item.can_new_customer === true, busy: actioning === busyKey, onSave: () => saveContactNote(item), onAttach: (customerId, role) => attachContact(item, customerId, role), onNewCustomer: () => newCustomerFromCard(item), onChanged: () => load(mode, status), callPrepay: item.call_prepay || null, onAcceptPrepay: () => acceptCallPrepay(item), tapFor: item, onAcceptPhoneYes: (token) => acceptCallPhoneYes(item, token) })}
-                    {isTriage && <ClosedNoTextAction item={item} onLineCanText={() => setLineCanTextFor(item)} />}
+                    {React.createElement(EVIDENCE_BY_REASON[item.reason_code] || ConfirmEvidence, { payload: item.payload, reasonCode: item.reason_code, openCustomerIds: item.owed_customer_open_ids, livePhone: item.customer_phone, isOpenView, isAdmin, canSave: item.can_save_contact_note === true, canAttach: item.can_attach_contact === true, canNewCustomer: item.can_new_customer === true, busy: actioning === busyKey, onSave: () => saveContactNote(item), onAttach: (customerId, role) => attachContact(item, customerId, role), onNewCustomer: () => newCustomerFromCard(item), onChanged: () => load(status), callPrepay: item.call_prepay || null, onAcceptPrepay: () => acceptCallPrepay(item), tapFor: item, onAcceptPhoneYes: (token) => acceptCallPhoneYes(item, token) })}
+                    {<ClosedNoTextAction item={item} onLineCanText={() => setLineCanTextFor(item)} />}
                     {isPropertyRoleCard && (
                       <PropertyRoleEvidence
                         item={item}
@@ -1943,7 +1894,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
               <DialogTitle>What was wrong?</DialogTitle>
             </DialogHeader>
             <DialogBody>
-              <p className="mb-3 text-14 font-medium text-zinc-900">{callerName(denyFor.item)}</p>
+              <p className="mb-3 text-14 font-medium text-zinc-900">{callerName(denyFor)}</p>
               <div className="mb-3 grid grid-cols-2 gap-2" role="group" aria-label="Wrong parts">
                 {WRONG_FIELD_OPTIONS.map((o) => (
                   <Button key={o.key} className="last:odd:col-span-2" aria-pressed={denyFields.includes(o.key)} onClick={() => toggleDenyField(o.key)}>
@@ -1958,10 +1909,10 @@ export default function TriageInboxTabV2({ isAdmin }) {
               <Button
                 variant="primary"
                 size="sm"
-                disabled={actioning === (denyFor.kind === "triage" ? denyFor.item.id : denyFor.item.call_log_id)}
+                disabled={actioning === denyFor.id}
                 onClick={() => {
                   const note = document.getElementById("deny-note")?.value?.trim() || null;
-                  recordVerdict(denyFor.item, denyFor.kind, "deny", denyFields, note);
+                  recordVerdict(denyFor, "deny", denyFields, note);
                 }}
               >
                 Submit deny

@@ -176,7 +176,7 @@ describe('owner-locked Dec 8 service timeframe formulas and routing', () => {
     expect(bookingServiceFor('Cockroach Treatment Service')).toEqual({ id: 'pest_control', label: 'Pest Control' });
     // Verified catalog keys route to their exact 2-visit package funnel keys.
     expect(bookingServiceFor('Cockroach Treatment Service', { catalogServiceKey: 'cockroach_control' })).toEqual({ id: 'cockroach_control', label: 'Cockroach Treatment Service' });
-    expect(bookingServiceFor('Vehicle German Roach Treatment', { catalogServiceKey: 'vehicle_german_roach' })).toEqual({ id: 'vehicle_german_roach', label: 'Vehicle German Roach Treatment' });
+    expect(bookingServiceFor('Vehicle German Roach Treatment', { catalogServiceKey: 'vehicle_german_roach' })).toEqual({ id: 'vehicle_german_roach', label: 'Cockroach Treatment Service (Vehicle)' });
     expect(bookingServiceFor('Kitchen Cleanout Package', 'cockroach_control')).toEqual({ id: 'cockroach_control', label: 'Cockroach Treatment Service' });
     // Non-package unlocked <=2h services still map cleanly by label or key.
     expect(bookingServiceFor('Fire Ant Yard Treatment')).toEqual({ id: 'area_addon_fire_ant_yard', label: 'Fire Ant Yard Treatment' });

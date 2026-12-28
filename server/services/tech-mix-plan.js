@@ -17,6 +17,7 @@ const { liveStops } = require('./visit-tech-relay');
 const { spreaderSetting, spreaderCatalog, bagWeightForProduct } = require('./spreader-settings');
 const mixRules = require('./product-mix-rules');
 const protocols = require('../config/protocols.json');
+const { NEONIC_CAPS, SQFT_PER_ACRE } = require('../config/tree-shrub-neonic-caps');
 const { surfactantWarning } = require('../../shared/surfactant-rules.cjs');
 
 const DAY_PLAN_ORDER = "COALESCE(scheduled_services.route_order, 999), COALESCE(scheduled_services.window_start, '23:59'), scheduled_services.created_at, scheduled_services.id";
@@ -72,6 +73,8 @@ function resolveFieldLeadContact() {
   };
 }
 
+const SAFARI_CAP = NEONIC_CAPS.flatMap((cap) => cap.products).find((entry) => entry.shortName === 'Safari');
+
 const BED_GRANULAR_PRODUCTS = Object.freeze({
   '13-0-13': { name: 'LESCO 13-0-13', ratePer100Sqft: 0.75, capPer100Sqft: 0.75, unit: 'lb', note: '0.75 lb per 100 sq ft of bed area.' },
   '8-0-12': { name: 'LESCO 8-0-12 Palm & Ornamental', ratePer100Sqft: 1.25, capPer100Sqft: 1.25, unit: 'lb', note: 'Bed cap: 1.25 lb per 100 sq ft.' },
@@ -94,6 +97,19 @@ const SOIL_DRENCH_PRODUCTS = Object.freeze({
     shrubOzPerFtMax: 0.4,
     unit: 'fl oz',
     note: 'Single shrubs and sagos ONLY (never hedges). Dose strictly by plant height (0.18–0.4 fl oz/ft; sago from soil to frond tip) — never by trunk diameter.',
+  },
+  safari: {
+    name: 'Safari 20 SG (Dinotefuran)',
+    basis: 'dbh_or_shrub_height',
+    gramsPerFtMin: 3,
+    gramsPerFtMax: 6,
+    gramsPerDbhInMin: 3,
+    gramsPerDbhInMax: 12,
+    bigTrunkIn: 24,
+    gramsPerBigDbhInMin: 6,
+    gramsPerLevelTsp: 2.4,
+    unit: 'g',
+    note: 'Backup when Zylam is not on hand. Shrubs and sagos: 3–6 g per ft of height (1¼–2½ level tsp). Trees and palms: 3–12 g per inch DBH (1¼–5 level tsp); 24 in DBH or larger: 6–12 g (2½–5 level tsp). Yearly limit 28.1 g per 1,000 sq ft of beds, shared with Zylam.',
   },
   sequestar: {
     name: 'Brandt Sequestar 6% Fe EDDHA',
@@ -300,20 +316,52 @@ function calculateZylamDrench(spec, treeDbhIn, shrubHeightFt) {
 }
 
 /**
- * Tree & Shrub Soil Drench calculator: Merit 2F, Zylam, Sequestar.
+ * Safari 20 SG: grams by trunk (trees, palms) or height (shrubs, sagos). With the bed area given, it
+ * warns when even the lowest dose is over the label's yearly amount for those beds.
  */
-function calculateSoilDrench({ productKey = 'merit_2f', treeDbhIn = 0, shrubHeightFt = 0, bedSqft = 0 } = {}) {
-  const key = typeof productKey === 'string' ? productKey.trim() : '';
-  const spec = Object.hasOwn(SOIL_DRENCH_PRODUCTS, key) ? SOIL_DRENCH_PRODUCTS[key] : null;
-  if (!spec) return { error: 'Pick Merit 2F, Zylam, or Sequestar.' };
-  if (key === 'merit_2f') return calculateMeritDrench(spec, treeDbhIn, shrubHeightFt);
-  if (key === 'zylam') return calculateZylamDrench(spec, treeDbhIn, shrubHeightFt);
+function calculateSafariDrench(spec, { treeDbhIn, shrubHeightFt, bedSqft }) {
+  const dbh = positiveNum(treeDbhIn) || 0;
+  const height = positiveNum(shrubHeightFt) || 0;
+  if (!dbh && !height) return { error: 'Enter tree or palm trunk diameter (DBH in), or shrub or sago height (ft).' };
+  const trunkMin = dbh >= spec.bigTrunkIn ? spec.gramsPerBigDbhInMin : spec.gramsPerDbhInMin;
+  const amount = round(dbh ? dbh * trunkMin : height * spec.gramsPerFtMin, 1);
+  const amountMax = round(dbh ? dbh * spec.gramsPerDbhInMax : height * spec.gramsPerFtMax, 1);
+  const yearly = round((SAFARI_CAP.perAcreYear * (positiveNum(bedSqft) || 0)) / SQFT_PER_ACRE, 1);
+  const warnings = [yearly
+    ? `The label allows ${yearly} g a year on these beds, less any Safari or Zylam already used.`
+    : 'Check the bed area: the label allows 28.1 g per 1,000 sq ft a year, shared with Zylam.'];
+  if (yearly && amount > yearly) warnings.unshift('Do not apply: the lowest dose is over the yearly limit for these beds.');
+  return {
+    productKey: 'safari',
+    product: spec.name,
+    amount,
+    amountMax,
+    unit: spec.unit,
+    teaspoons: [round(amount / spec.gramsPerLevelTsp, 1), round(amountMax / spec.gramsPerLevelTsp, 1)],
+    warnings,
+    note: spec.note,
+  };
+}
 
+function calculateSequestarDrench(spec, treeDbhIn, bedSqft) {
   const dbh = positiveNum(treeDbhIn) || 0;
   const sqft = positiveNum(bedSqft) || 0;
   if (!dbh && !sqft) return { error: 'Enter trunk diameter (in) or bed sq ft for Sequestar.' };
   const amount = dbh ? round(dbh * spec.ozPerDbhIn, 2) : round((sqft / 100) * spec.ozPer100SqftMax, 2);
-  return { productKey: key, product: spec.name, amount, amountMax: amount, unit: spec.unit, warnings: [], note: spec.note };
+  return { productKey: 'sequestar', product: spec.name, amount, amountMax: amount, unit: spec.unit, warnings: [], note: spec.note };
+}
+
+/**
+ * Tree & Shrub Soil Drench calculator: Merit 2F, Zylam, Safari, Sequestar.
+ */
+function calculateSoilDrench({ productKey = 'merit_2f', treeDbhIn = 0, shrubHeightFt = 0, bedSqft = 0 } = {}) {
+  const key = typeof productKey === 'string' ? productKey.trim() : '';
+  const spec = Object.hasOwn(SOIL_DRENCH_PRODUCTS, key) ? SOIL_DRENCH_PRODUCTS[key] : null;
+  if (!spec) return { error: 'Pick Merit 2F, Zylam, Safari, or Sequestar.' };
+  if (key === 'merit_2f') return calculateMeritDrench(spec, treeDbhIn, shrubHeightFt);
+  if (key === 'zylam') return calculateZylamDrench(spec, treeDbhIn, shrubHeightFt);
+  if (key === 'safari') return calculateSafariDrench(spec, { treeDbhIn, shrubHeightFt, bedSqft });
+  return calculateSequestarDrench(spec, treeDbhIn, bedSqft);
 }
 
 function classifyStopKind(serviceType) {

@@ -16,6 +16,17 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC_ROOT = resolve(HERE, '..');
 
 const MIGRATED_ADMIN_FILES = [
+  'components/ConsultationOutcomeSheet.jsx',
+  'components/admin/KnowledgeGapPrompt.jsx',
+  'components/admin/PestProductionDiagnosticsPanel.jsx',
+  'components/schedule/ArrivalAlertHeader.jsx',
+  'components/schedule/AvailabilityStrip.jsx',
+  'components/schedule/BigJobDurationWarning.jsx',
+  'components/schedule/CallBookingConflictNotice.jsx',
+  'components/schedule/CancelCallNotice.jsx',
+  'components/schedule/InlineTechPicker.jsx',
+  'components/schedule/SeriesMoveNotice.jsx',
+  'components/schedule/SlotConflictNotice.jsx',
   'components/tech/TechEmergencySosDrawer.jsx',
   'components/tech/EmergencyContactsView.jsx',
   'components/tech/ClockLine.jsx',

@@ -14,13 +14,13 @@
 // inventory, below zero when some go back (owner 2026-12-24: "do minus on it, -3").
 import React, { useContext, useEffect, useId, useRef } from 'react';
 import {
-  RODENT_TRAPPING_TYPE, countText, countsAsked, countsWithMap, readTrappingNote, trapEntries, trapVisitFor, trappingFindings, trapsUsedLabel, workFor,
+  RODENT_TRAPPING_TYPE, countText, countsAsked, countsWithMap, readTrappingNote, trapEntries, trapVisitFor, trappingFindings, trapsUsedLabel,
   trapsUsedOf, trapsUsedText,
 } from '../../lib/rodent-trapping-short-form';
 import { TRAPPING_OUTCOME_CHOICES } from '../../lib/visit-outcome-choice';
 import useTrapMap from '../../hooks/useTrapMap';
 import { VisitOutcomeChoice } from './FastCompleteStationInspection';
-import TrapMapCard, { TrapCaptureCard } from './FastCompleteTrapMap';
+import TrapMapCard, { TrapCaptureCard, offersCapture } from './FastCompleteTrapMap';
 import useVisitCapture from '../../hooks/useVisitCapture';
 import { TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
 import { SheetEditedContext } from './FastCompleteHeaderParts';
@@ -63,7 +63,7 @@ function TrappingForm(props) {
   const { service, request, ctx, locked, onMapOpen } = props;
   const state = useTermiteForm({ service, initial: NO_ANSWERS, readNote: readTrappingNote });
   const slotRef = useRef(() => false);
-  const { form, setField, said, heard } = state;
+  const { form, setField, heard } = state;
   const traps = useTrapMap({ serviceId: service?.id, request, visitOutcome: form.outcome });
   const trapsUsed = trapsUsedOf(form.counts.used);
   const visit = trapVisitFor({ serviceKey: ctx.visit?.serviceKey, priorTraps: traps.priorTraps, trapsOut: ctx.trapsOut, inspectionOnly: traps.inspectionOnly, trapsUsed });
@@ -97,13 +97,12 @@ function TrappingForm(props) {
     <TermiteVisitForm
       {...props}
       visitOutcome={form.outcome}
-      placeholder="Which rodent, where the traps are, what you saw, what you recommend"
+      placeholder="What did you find?"
       slots={savesMap ? SIGNS_SLOT : PHOTO_SLOTS}
       slotRef={slotRef}
+      captureElsewhere={savesMap && offersCapture(traps)}
       saveFirst={savesMap ? { needed: traps.map.open, save: traps.map.save, version: traps.registry, loading: traps.state === 'loading', ready: traps.state === 'ready' } : undefined}
       state={state}
-      heardNames={[...said.rodents, ...said.evidence, ...workFor(visit, said.work)]}
-      reportLines={[...said.found, ...said.advice]}
       missing={missingAnswer({ visit, counts, traps, savesMap })}
       reminder={reminderFor({ visit, counts, heard, traps })}
       record={record}

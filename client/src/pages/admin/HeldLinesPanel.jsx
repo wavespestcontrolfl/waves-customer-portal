@@ -114,9 +114,9 @@ function HeldLineRow({ group, actioning, onRelease }) {
   );
 }
 
-// Shows only for an admin, only while open, and only in the page's triage mode (the auto-routed mode has no holds to show).
-export default function HeldLinesPanel({ held, isAdmin, triageMode, actioning, onRelease }) {
-  if (!isAdmin || !held.open || !triageMode) return null;
+// Shows only for an admin and only while open.
+export default function HeldLinesPanel({ held, isAdmin, actioning, onRelease }) {
+  if (!isAdmin || !held.open) return null;
   const groups = groupHeldLines(held.lines);
   let body;
   if (held.loading && held.lines === null) body = <div className="p-6 text-center text-ink-tertiary text-14">Loading…</div>;

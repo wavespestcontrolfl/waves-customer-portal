@@ -62,8 +62,7 @@ export default function SocialClipSection({ serviceId, request, locked }) {
   const inputRef = useRef(null);
   if (clip === undefined) return null;
   return (
-    <section className="tech-visit-choice-section">
-      <h3 className="tech-visit-section-title">Social</h3>
+    <section className="tech-visit-choice-section" aria-label="Social">
       {clip ? (
         <figure className="tech-ts-slot-figure tech-social-clip">
           {/* Safari draws no first frame unless a moment is named. */}

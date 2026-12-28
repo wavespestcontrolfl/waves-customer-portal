@@ -237,6 +237,8 @@ CURATED_PREVIEW_TOOL_NAMES.add('remember_customer_decision');
 CURATED_PREVIEW_TOOL_NAMES.add('draft_staff_document');
 // split_visit: its card lines come from its own preview (split-visit-tools.js cardLines). It messages nobody.
 CURATED_PREVIEW_TOOL_NAMES.add('split_visit');
+// label_visit_photo: its card lines come from its own preview (photo-label-tools.js cardLines). It messages nobody.
+CURATED_PREVIEW_TOOL_NAMES.add('label_visit_photo');
 // complete_visit: its card lines come from its own preview (complete-visit-tools.js cardLines).
 CURATED_PREVIEW_TOOL_NAMES.add('complete_visit');
 // place_call: its card lines come from its own preview (place-call-tools.js cardLines).
@@ -373,6 +375,7 @@ const ACTION_LABELS = {
   schedule_sms: 'Schedule a text to a customer',
   mark_en_route: 'Mark a visit En route (messages the customer)',
   split_visit: 'Separate a service into its own visit',
+  label_visit_photo: 'Label a visit photo',
   complete_visit: 'Complete a pest visit',
   place_call: 'Call a customer or lead',
   send_contract: 'Send a document to a customer',
@@ -487,6 +490,8 @@ const OWN_CARD_LINES = {
   save_shelf_counts: (p) => require('./shelf-count-tools').cardLines(p),
   // The service that comes off, what stays, and that it can't be put back.
   split_visit: (p) => require('./split-visit-tools').cardLines(p),
+  // Which photo, its label, what that replaces, and that the customer reads it.
+  label_visit_photo: (p) => require('./photo-label-tools').cardLines(p),
   // Every product and amount, the report word for word, what the customer is sent, and the bill.
   complete_visit: (p) => require('./complete-visit-tools').cardLines(p),
   // Who is called, at which number, and whose phone rings first.

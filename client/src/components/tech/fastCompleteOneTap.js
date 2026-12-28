@@ -192,7 +192,6 @@ export function isOneTapVisitEligible({ ctx, mode, lane, draft, submission, trac
 function extraOneTapHold(trace, voiceHolds) {
   if (trace && trace.loaded === false) return 'Checking for a saved trace…';
   if (trace && trace.failed === true) return 'Couldn’t check for a saved trace. Check the trace again.';
-  if (voiceHolds && voiceHolds.confirms > 0) return 'Confirm the products I filled.';
   if (voiceHolds && voiceHolds.checks > 0) return 'Check what I couldn\'t fill.';
   return '';
 }

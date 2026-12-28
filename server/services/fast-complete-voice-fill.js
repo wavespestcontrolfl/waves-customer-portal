@@ -1627,6 +1627,36 @@ function visitOmissions(visit, ctx, world, unclear) {
   for (const value of missing) pushUnclear(unclear, value, 'visit_said_not_filled');
 }
 
+// The products the words only ever say were not used, so the sheet can take back what an earlier
+// read filled. "No Talstar in the back yard" is about one place, so it takes nothing back.
+const ONE_PLACE = new Set(['in', 'inside', 'outside', 'indoors', 'outdoors', 'on', 'at', 'along', 'around', 'near', 'by', 'under', 'behind', 'back', 'front', 'side', 'yard']);
+const WHOLE_VISIT = /\bat all\b|\b(?:in|on|at|for) (?:this|today s) (?:visit|trip|job|service|time)\b/g;
+// Whether the denial is about one place or another visit: the clause around the name, with a place said just before it ("In the back yard, no Talstar").
+function onlyPartly(mention, world) {
+  const { tokens, breaks, stops } = world;
+  let from = mention.start;
+  while (from > 0 && !breaks[from] && tokens[from - 1] !== 'and') from -= 1;
+  let to = mention.end;
+  while (to < tokens.length && !breaks[to] && tokens[to] !== 'and') to += 1;
+  if (tokens.slice(mention.end, to).some((_, i) => isOtherVisitAt(tokens, mention.end + i))) return true;
+  let lead = from;
+  while (lead > 0 && !stops[from] && (lead === from || !breaks[lead])) lead -= 1;
+  const own = [...tokens.slice(from, mention.start), ...tokens.slice(mention.end, to)].join(' ').replace(WHOLE_VISIT, ' ').split(' ');
+  return own.some((word) => ONE_PLACE.has(word)) || (lead < from && ONE_PLACE.has(tokens[lead]));
+}
+// "Last time I used Talstar" says nothing about today.
+const saysNotUsed = (mention, world) => (negatedBefore(mention, world) || negatedAfter(mention, world))
+  && !fromAnotherVisit(mention, world) && !onlyPartly(mention, world)
+  && !world.mentions.some((other) => other.id !== mention.id && other.start < mention.end && other.end > mention.start);
+function notUsedProducts(ctx, world, products) {
+  const filled = new Set(products.map((row) => row.productId));
+  const notUsed = ctx.products.map((product) => product.id).filter((id) => {
+    const mentions = world.mentions.filter((mention) => mention.id === id);
+    return mentions.length > 0 && !filled.has(id) && mentions.every((mention) => saysNotUsed(mention, world));
+  });
+  return notUsed.length ? { notUsed } : {};
+}
+
 /**
  * The model's answer, checked against the sheet's own choices. Never throws and
  * never trusts: anything off-list, unspoken or malformed becomes an `unclear`
@@ -1646,6 +1676,7 @@ function validateFill(raw, ctx, transcript) {
   }
   return {
     products,
+    ...notUsedProducts(ctx, world, products),
     visit,
     ...splitNotes(input.customerNote, input.officeNote, transcript, unclear),
     unclear: unclear.slice(0, CAPS.unclear),
@@ -1658,15 +1689,16 @@ function validateFill(raw, ctx, transcript) {
 const PRODUCT_UNCLEAR_REASONS = new Set(['ambiguous_product', 'unknown_product', 'unclear_amount', 'unclear_unit']);
 function validateProductFill(raw, ctx, transcript) {
   const input = raw && typeof raw === 'object' ? raw : {};
+  const world = transcriptWorld(ctx, transcript);
   const normTranscript = norm(transcript);
   const unclear = [];
-  const products = validateProducts(input.products, ctx, normTranscript, unclear, transcript, transcriptWorld(ctx, transcript));
+  const products = validateProducts(input.products, ctx, normTranscript, unclear, transcript, world);
   for (const item of Array.isArray(input.unclear) ? input.unclear : []) {
     if (item && typeof item === 'object' && PRODUCT_UNCLEAR_REASONS.has(item.reason) && heardInTranscript(item.heard, normTranscript)) {
       pushUnclear(unclear, item.heard, item.reason);
     }
   }
-  return { products, unclear: unclear.slice(0, CAPS.unclear) };
+  return { products, ...notUsedProducts(ctx, world, products), unclear: unclear.slice(0, CAPS.unclear) };
 }
 
 // The customer/office split, enforced here rather than trusted to the model.

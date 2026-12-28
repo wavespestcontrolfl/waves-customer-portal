@@ -26,17 +26,17 @@ describe('Bouncie REST normalization helpers', () => {
     });
   });
 
-  test('normalizes REST trip distance from meters to miles', () => {
+  test('keeps the REST trip distance in miles, the unit Bouncie sends', () => {
     expect(bouncie._test.normalizeRestTrip({
       transactionId: 'txn-1',
       startTime: '2026-05-05T12:00:00.000Z',
       endTime: '2026-05-05T12:10:00.000Z',
-      distance: 1609.344,
+      distance: 12.5,
     }, 'imei-1')).toMatchObject({
       tripId: 'txn-1',
-      distance: 1609.344,
-      distanceMeters: 1609.344,
-      distanceMiles: 1,
+      distance: 20116.8,
+      distanceMeters: 20116.8,
+      distanceMiles: 12.5,
       durationSeconds: 600,
       durationMinutes: 10,
     });

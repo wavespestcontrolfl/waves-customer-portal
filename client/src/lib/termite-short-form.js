@@ -5,7 +5,7 @@
 // (termite type, evidence, areas treated). The termite inspection's record and
 // areas are at the end. The note is read on the phone with plain phrases, never a
 // paid AI call, and only what the tech plainly wrote is kept: a denied, doubtful
-// or unclear mention stays blank. Everything read is shown and can be tapped off.
+// or unclear mention stays blank. It goes on the record as said.
 import shortForm from '../../../shared/termite-short-form.json';
 import { lookupPretreatProduct, soilRunGallons } from './termitePretreatRates';
 import { submittedAmount } from './measure-units';
@@ -179,7 +179,7 @@ const AREAS = [
 ];
 export const DENIED_BEFORE = /\b(?:no|not|none|never|without|didn['’]?t|haven['’]?t|hasn['’]?t|hadn['’]?t|don['’]?t|doesn['’]?t|isn['’]?t|wasn['’]?t|weren['’]?t|couldn['’]?t|can['’]?t|cannot|unable|possibl[ey]|maybe|might|may|unsure|could|if|except|skipped|instead)\b/i;
 // Work advised, planned or done on another day is not this visit's.
-export const OTHER_DAY = /\b(?:recommend\w*|suggest\w*|advis\w*|should|will|would|going\s+to|gonna|plan(?:s|ned|ning)?|needs?|needed|wants?|asked|schedul\w*|quot\w*|next|later|to\s+be|previous(?:ly)?|prior|last|ago|already)\b/i;
+export const OTHER_DAY = /\b(?:recommend\w*|suggest\w*|advis\w*|should|will|would|going\s+to|gonna|plan(?:s|ned|ning)?|needs?|needed|wants?|asked|schedul\w*|quot\w*|next|later|to\s+be|previous(?:ly)?|prior|last|ago|already|yesterday|tomorrow|earlier|(?:mon|tues|wednes|thurs|fri|satur|sun)day|january|february|april|june|july|august|september|october|november|december|(?:in|since)\s+(?:march|may))\b/i;
 const LOOKED_FOR = /\b(?:check\w*|look\w*|watch\w*|monitor\w*|inspect\w*|explain\w*|discuss\w*|report\w*|concern\w*)\b/i;
 const DENIED_AFTER = /\b(?:not|ruled\s+out|weren['’]?t|wasn['’]?t|couldn['’]?t|can['’]?t|skipped|next\s+(?:visit|time))\b/i;
 // Past tense only: "treating the attic" may be advice.
@@ -198,7 +198,8 @@ const WORK_DONE = [
 
 export const sentencesOf = (note) => String(note || '').split(/[.;!?\n]+(?=\s|$)/);
 // A clause that opens with its own verb starts a new statement, so an earlier "no" does not reach it.
-const NEW_STATEMENT = /^\s*(?:(?:and|then|also|i|we)\s+)*(?:treated|trenched|rodded|drilled|foamed|injected|sprayed|applied|saw|found|noted|noticed|prevent)/i;
+// So does "only": "no live termites, old damage only" found old damage.
+const NEW_STATEMENT = /^\s*(?:(?:and|then|also|i|we)\s+)*(?:treated|trenched|rodded|drilled|foamed|injected|sprayed|applied|saw|found|noted|noticed|prevent|only|just)|\bonly\s*$/i;
 
 // "No live termites, frass, or wood damage" denies all three: a denial carries
 // along the commas until "but" or a new statement. A doubtful one stays blank.
@@ -261,35 +262,30 @@ function termiteTypeIn(note, clauses) {
 const onlyOne = (names) => (names.length === 1 ? names[0] : '');
 
 /** `{ termite, evidence, areas, work }` as the note plainly states them; `off` holds what the tech tapped off. */
-export function readTermiteNote(note, off = new Set()) {
+export function readTermiteNote(note) {
   const text = String(note || '');
   const clauses = sentencesOf(text).flatMap(clausesOf);
   const evidence = namesStated(clauses, EVIDENCE);
   if (!evidence.length && PREVENTIVE.test(text) && /\bno\s+(?:live\s+|active\s+|signs?\s+of\s+)?(?:termites?|activity)\b/i.test(text)) evidence.push(PREVENTIVE_EVIDENCE);
   const termite = termiteTypeIn(text, clauses);
   return {
-    termite: off.has(termite) ? '' : termite,
-    evidence: evidence.filter((name) => !off.has(name)),
+    termite,
+    evidence,
     work: onlyOne(namesStated(clauses, WORK_DONE)),
-    areas: namesStated(placeClauses(text, { did: TREATED, other: OBSERVED, areas: AREAS }), AREAS).filter((name) => !off.has(name)),
+    areas: namesStated(placeClauses(text, { did: TREATED, other: OBSERVED, areas: AREAS }), AREAS),
   };
 }
 
 // ── the inspection ──────────────────────────────────────────────────────────
-// The tech's words, and what the typed termite_inspection record calls them.
-export const INSPECTION_RESULTS = [
-  { value: 'No activity', label: 'Nothing' },
-  { value: 'Old / inactive damage', label: 'Old damage' },
-  { value: 'Active infestation', label: 'Active' },
-];
-const NOTHING_FOUND = INSPECTION_RESULTS[0].value;
+const NOTHING_FOUND = 'No activity';
+const OLD_DAMAGE = 'Old / inactive damage';
+const ACTIVE = 'Active infestation';
 export const foundTermites = (result) => !!result && result !== NOTHING_FOUND;
-export const INSPECTION_TERMITES = [
-  { value: 'Eastern subterranean', label: 'Subterranean' },
-  { value: 'Formosan', label: 'Formosan' },
-  { value: 'Drywood', label: 'Drywood' },
-  { value: 'Dampwood', label: 'Dampwood' },
-  { value: 'Unknown', label: 'Not sure' },
+const INSPECTION_TERMITES = [
+  ['Formosan', /\bformosans?\b/i],
+  ['Eastern subterranean', /\bsubterraneans?\b/i],
+  ['Drywood', /\bdry\s?woods?\b/i],
+  ['Dampwood', /\bdamp\s?woods?\b/i],
 ];
 
 // Past tense only: "check the attic" may be advice.
@@ -338,27 +334,134 @@ export function reportLines(note, isSeen = (part) => SEEN.test(part)) {
   return { found: quote((part) => isSeen(part) && !ADVICE.test(part)), advice: quote((part) => ADVICE.test(part)), refused };
 }
 
-/** What the note plainly says: where the tech looked, and the lines the report quotes. `off` holds what the tech tapped off. */
-export function readInspectionNote(note, off = new Set()) {
-  const parts = placeClauses(note, { did: INSPECTED, areas: INSPECTED_AREAS });
-  // The verb is spent on naming the part, so "looked in the garage" is a place, not a search for something.
-  const clauses = parts.map((part) => part.replace(INSPECTED, ' '));
-  const kept = (names) => names.filter((name) => !off.has(name));
-  const { found, advice, refused } = reportLines(note);
-  return { areas: kept(namesStated(clauses, INSPECTED_AREAS)), found: kept(found), advice: kept(advice), refused };
+// What was found, only as the note plainly says it. A sign with no age ("tubes on the wall"), or any
+// doubt about one, leaves it blank, and the sheet asks for it.
+const OLD_SIGN = /\b(?:inactive|old|older|dead|dry|abandoned|previous|prior|past)\s+(?:(?:mud|shelter|termite|wood|drywood|subterranean|formosan)\s+)*(?:tubes?|tubing|damage|activity|galler(?:y|ies)|frass|pellets|wings)\b/i;
+const LIVE_SIGN = /\b(?:active|live)\s+(?:(?:mud|shelter|drywood|dampwood|eastern|subterranean|formosan)\s+)*(?:termites?|swarmers?|tubes?|tubing|activity|infestations?)\b/i;
+const NONE_SEEN = /\bno\s+(?:(?:live|active|visible|current|new|other|signs?|evidence|of|any|drywood|subterranean|formosan)\s+)*(?:termites?|activity|evidence|signs?)\b|\b(?:found|saw)\s+nothing\b|\bnothing\s+(?:found|seen)\b|\b(?:didn['’]?t|did\s+not)\s+(?:find|see)\s+(?:any\s+)?(?:(?:signs?|evidence)\s+of\s+)?(?:termites?|activity|anything)\b/i;
+const DOUBT = /\b(?:possibl[ey]|maybe|might|may|could\s+be|unsure|not\s+sure|suspect\w*|looks?\s+like|probabl[ey])\b/i;
+// "Termite inspection" names the visit, not a termite.
+const VISIT_ITSELF = /\btermites?\s+(?:inspections?|notice|letter|report|check)\b/gi;
+
+// "No drywood termites, live subterranean in the garage": a dated sign after a denial that is not plainly
+// one of the denied list ("no live termites, old damage, or frass") could be a find, so the note leaves it open.
+const DATED_SIGN = new RegExp(`${OLD_SIGN.source}|${LIVE_SIGN.source}`, 'i');
+const OR_LIST = /(?:^|,)\s*n?or\b/i;
+function maybeFound(sentence) {
+  return sentence.split(/\bbut\b|\bhowever\b|\bthough\b/i).some((part) => {
+    const [first, ...rest] = part.split(/,|\band\b/i);
+    return DENIED_BEFORE.test(first) && !OR_LIST.test(part)
+      && rest.some((piece) => DATED_SIGN.test(piece) && !DENIED_BEFORE.test(piece) && !NEW_STATEMENT.test(piece));
+  });
 }
 
-/** The lines the report will quote for this result: what was found only counts when something was. */
-export const quotedLines = (result, { found, advice }) => [...(foundTermites(result) ? found : []), ...advice];
+// "Except the garage" belongs to what the sentence said last before it: a denial ("no live termites except
+// in the garage") or the look ("checked everywhere except the attic").
+const EXCEPTION = /\b(?:except\w*|excluding|other\s+than|apart\s+from|aside\s+from|besides)\b|\b(?:everywhere|everything|anywhere|areas)\s+but\b|\bbut\s+not\s+(?:in\s+)?the\b/i;
+const lastAt = (text, phrase) => Math.max(-1, ...[...text.matchAll(new RegExp(phrase.source, 'gi'))].map((match) => match.index));
+function exceptionTo(sentence) {
+  const at = sentence.search(EXCEPTION);
+  if (at < 0) return '';
+  const before = sentence.slice(0, at);
+  const [looked, denied] = [lastAt(before, INSPECTED), lastAt(before, NONE_SEEN)];
+  if (looked === denied) return '';
+  return looked > denied ? 'look' : 'denial';
+}
+
+// What someone else said they saw is not the tech's finding: it goes, up to where the tech's own words start
+// ("customer said live termites, but I found none").
+export const REPORTED = /\b(?:said|says|mentioned|report(?:s|ed)|thinks|claim(?:s|ed))\b|\b(?:customers?|homeowners?|owners?|tenants?|clients?|neighbou?rs?|they)\s+(?:\w+\s+)?(?:had|has|have|dumped|tipped|emptied|drained|flipped|poured|found|saw|sees?|told|heard|complain\w*|worried)\b/i;
+const OWN_FINDING = /\b(?:i|we|found|saw|seen)\b/i;
+function ownWords(sentence) {
+  if (!REPORTED.test(sentence)) return sentence;
+  const pieces = sentence.split(/,|\bbut\b/i);
+  const theirs = pieces.findIndex((piece) => REPORTED.test(piece));
+  if (theirs < 0) return '';
+  const own = pieces.findIndex((piece, at) => at > theirs && OWN_FINDING.test(piece) && !REPORTED.test(piece));
+  return [...pieces.slice(0, theirs), ...(own < 0 ? [] : pieces.slice(own))].join(',');
+}
+const ownNote = (note) => sentencesOf(note).map(ownWords).join('. ');
+
+// Denied on either side: "no old damage" and "old damage was not found" both found none.
+function saysOldSign(clause) {
+  const match = OLD_SIGN.exec(clause);
+  return Boolean(match) && !DENIED_BEFORE.test(clause.slice(0, match.index)) && !DENIED_AFTER.test(clause.slice(match.index + match[0].length));
+}
+
+function resultIn(note) {
+  // Advice run together with a find ("live termites in the wall, recommend treatment") is cut off, not the find.
+  const sentences = sentencesOf(note.replace(VISIT_ITSELF, 'visit')).map((sentence) => sentence.split(ADVICE_START)[0]).filter((sentence) => !ADVICE.test(sentence));
+  if (sentences.some((sentence) => DOUBT.test(sentence) && SEEN.test(sentence))) return '';
+  const clauses = sentences.flatMap(clausesOf);
+  const says = (phrase) => clauses.some((clause) => states(clause, phrase));
+  if (says(LIVE_SIGN)) return ACTIVE;
+  if (sentences.some((sentence) => maybeFound(sentence) || exceptionTo(sentence) === 'denial')) return '';
+  // "Old damage" goes, so a sign left over is one the note gives no age.
+  const undated = clauses.some((clause) => states(clause.replace(new RegExp(OLD_SIGN, 'gi'), ' '), SEEN));
+  if (undated) return '';
+  // "Old termite damage" reads as another day to `states`, so its own check is only for a denial.
+  if (clauses.some(saysOldSign)) return OLD_DAMAGE;
+  return sentences.some((sentence) => NONE_SEEN.test(sentence) && !OTHER_DAY.test(sentence)) ? NOTHING_FOUND : '';
+}
+
+// What could not be checked, in the tech's words; "None" only when the note says everywhere was.
+const UNCHECKED = /\b(?:couldn['’]?t|could\s+not|can['’]?t|cannot|unable\s+to|didn['’]?t|did\s+not|wasn['’]?t\s+able\s+to)\s+(?:be\s+)?(?:check\w*|inspect\w*|access\w*|reach\w*|get|enter|look|open)\b|\b(?:inaccessible|not\s+accessible|no\s+access|not\s+(?:checked|inspected))\b/i;
+const CHECKED_ALL = /\b(?:checked|inspected|looked|walked|went)\s+(?:everywhere|everything|all\s+(?:accessible\s+)?areas)\b|\b(?:everywhere|everything|all\s+(?:accessible\s+)?areas)\s+(?:was\s+|were\s+)?(?:checked|inspected|accessible)\b/i;
+// "Attic excluded because insulation blocked it", never "no areas were excluded".
+const LEFT_OUT = /\b(?:excluded|skipped|blocked|obstructed)\b/i;
+const leftOut = (sentence) => sentence.split(/,|\band\b/i).some((piece) => LEFT_OUT.test(piece) && !DENIED_BEFORE.test(piece.slice(0, piece.search(LEFT_OUT))));
+// An earlier visit's words: "could not inspect the attic last visit" is not today's limit.
+const EARLIER_VISIT = /(?<!\bsince\s+(?:the\s+|my\s+|our\s+)?)\b(?:last|previous|prior)\s+(?:visit|time|inspection|appointment)\b|(?<!\bsince\s+)\byesterday\b/i;
+const onEarlierVisit = (sentence) => EARLIER_VISIT.test(sentence) && !/\b(?:today|this\s+time|still|again)\b/i.test(sentence);
+const saysUnchecked = (part) => UNCHECKED.test(part) || leftOut(part) || exceptionTo(part) === 'look';
+// Only a "not" about the look itself counts: "no live termites found, checked everywhere" checked everywhere.
+function saysCheckedAll(sentence) {
+  const [said] = ownWords(sentence).split(ADVICE_START);
+  if (OTHER_DAY.test(said)) return false;
+  return said.replace(new RegExp(NONE_SEEN, 'gi'), ' ').split(/,|\b(?:and|but|then)\b/i).some((piece) => CHECKED_ALL.test(piece) && !DENIED_BEFORE.test(piece));
+}
+
+function uncheckedIn(note) {
+  const parts = sentencesOf(note).map((part) => part.trim()).filter((part) => saysUnchecked(part) && !onEarlierVisit(part));
+  const refusedBy = (part) => (NOT_FOR_REPORT.exec(part) || REFUSED_WORDS.exec(part))?.[0].toLowerCase();
+  const uncheckedRefused = parts.map(refusedBy).find(Boolean) || '';
+  if (parts.length) return { notChecked: uncheckedRefused ? '' : parts.map(asSentence).join(' '), uncheckedRefused };
+  const all = sentencesOf(note).some(saysCheckedAll);
+  return { notChecked: all ? 'None' : '', uncheckedRefused: '' };
+}
+
+
+/** What the note plainly says: where the tech looked, what was found, and the lines the report quotes. */
+export function readInspectionNote(note) {
+  const text = String(note || '');
+  const own = ownNote(text);
+  const parts = placeClauses(own, { did: INSPECTED, areas: INSPECTED_AREAS });
+  // The verb is spent on naming the part, so "looked in the garage" is a place, not a search for something.
+  const clauses = parts.map((part) => part.replace(INSPECTED, ' '));
+  const { found, advice, refused } = reportLines(text);
+  const result = resultIn(own);
+  const { notChecked, uncheckedRefused } = uncheckedIn(text);
+  // "Formosan subterranean" names one type; two types are the tech's to settle.
+  const types = namesStated(sentencesOf(own).flatMap(clausesOf), INSPECTION_TERMITES);
+  const named = types.filter((name) => name !== 'Eastern subterranean' || !types.includes('Formosan'));
+  return {
+    areas: namesStated(clauses, INSPECTED_AREAS),
+    // A line about what couldn't be checked has its own place on the report.
+    found: found.filter((line) => !UNCHECKED.test(line) && !onEarlierVisit(line)), advice, refused,
+    result,
+    termite: named.length === 1 ? named[0] : '',
+    notChecked, uncheckedRefused,
+  };
+}
 
 /** The typed termite_inspection record. `heard` is readInspectionNote's. */
-export function inspectionFindings({ result, termite, checkedAll, notChecked, notice, heard }) {
-  const { areas, advice } = heard;
+export function inspectionFindings({ notice, heard }) {
+  const { areas, advice, result, termite, notChecked } = heard;
   const extent = foundTermites(result) ? heard.found.join(' ') : '';
   return {
     ...(areas.length ? { areas_inspected: areas.join(', ') } : {}),
-    areas_not_inspected: checkedAll === 'Yes' ? 'None' : notChecked.trim(),
-    termite_type: foundTermites(result) ? termite : 'None observed',
+    areas_not_inspected: notChecked,
+    termite_type: foundTermites(result) ? termite || 'Unknown' : 'None observed',
     activity_status: result,
     ...(extent ? { infestation_extent: extent } : {}),
     ...(advice.length ? { treatment_recommendation: advice.join(' ') } : {}),

@@ -25,16 +25,8 @@ export const REVIEW_TIMING_DEFAULT = "auto";
 export function normalizeReviewTiming(value) {
   return REVIEW_TIMING_OPTIONS.some((o) => o.value === value) ? value : REVIEW_TIMING_DEFAULT;
 }
-// What the chosen timing means, from the server preview (never a client
-// approximation of the smart window).
-export function reviewTimingHint(options) {
-  const hint = reviewTimingHintDetails(options);
-  if (options.preview?.schedulerEnabled === true && options.reviewTiming !== "customer_requested") {
-    return `For a new eligible enrollment: ${hint} An existing cadence keeps its schedule.`;
-  }
-  return hint;
-}
-function reviewTimingHintDetails({ reviewTiming, reviewCustomAt, preview, previewStatus, bundled, reportTextExpected }) {
+// Only what can stop or move the review text, never when it normally goes (owner 2026-12-28).
+export function reviewTimingHint({ reviewTiming, reviewCustomAt, preview, previewStatus, bundled }) {
   // The master cron gate is dark: nothing automated sends at all — not the
   // cadence ticks, not the legacy 15-minute scheduler (codex #4140 r15 P1).
   // Only a link bundled into the completion text itself still goes.
@@ -48,31 +40,9 @@ function reviewTimingHintDetails({ reviewTiming, reviewCustomAt, preview, previe
       return "Could not load review timing right now. Your choice still saves on this visit.";
     }
   }
-  return timedReviewHint({ reviewTiming, reviewCustomAt, preview, bundled, reportTextExpected });
+  return timedReviewHint({ reviewTiming, reviewCustomAt, preview, bundled });
 }
-// With no completion text to follow (texting off, no phone, email only) the
-// server passes no anchor and keeps the smart window. Null when the server did
-// not name the after-report rule (e.g. legacy mode).
-function afterReportHint(preview, reportTextExpected) {
-  if (preview?.afterReport !== true) return null;
-  const lead = "Review text goes out separately";
-  if (reportTextExpected === false) return `${lead} at the smart send window, because no report text goes out to follow.`;
-  // The ask is eligible 10 minutes after the report text and goes at the next
-  // cadence review send; a target outside the 8 AM–8 PM window waits for the
-  // morning. A report held for the morning pulls the ask to 10 minutes after
-  // its replay goes out as a text (pullAskAfterHeldReport); the Waves app,
-  // opted-out and failed reports keep the smart window, which the panel cannot
-  // know ahead of time.
-  const tickList = preview.cadenceTickMinutesOfHour || [14, 44];
-  // Twelve ticks render as "every 5 minutes".
-  const ticks = tickList.length > 2 ? "every 5 minutes" : `${tickList.map((m) => `:${String(m).padStart(2, "0")}`).join(" and ")} each hour`;
-  const windowNote = preview.smsSendWindowEnabled ? " A target after 8 PM waits for the next morning." : "";
-  const held = " If the report is held for the morning, it goes about 10 minutes after that report text goes out.";
-  return `${lead} at the first review send (${ticks}) at least ${afterReportMinutes(preview)} minutes after the report text.${windowNote}${held} If the report goes by the Waves app, or texts are turned off for this customer, it goes at the smart send window.`;
-}
-export function timedReviewHint({ reviewTiming, reviewCustomAt, preview, bundled, reportTextExpected }) {
-  // The server names the rule; the panel words it, never approximating it.
-  if (reviewTiming === "auto") return afterReportHint(preview, reportTextExpected) || smartWindowReviewHint(preview);
+export function timedReviewHint({ reviewTiming, reviewCustomAt, preview, bundled }) {
   if (reviewTiming === "customer_requested") {
     // `bundled` is the panel's own bundling condition (legacy path, completion
     // text going out) — the same shape as dispatch's shouldBundleReview. No
@@ -82,39 +52,9 @@ export function timedReviewHint({ reviewTiming, reviewCustomAt, preview, bundled
       ? "Review link is included in the completion text."
       : "The request is recorded on this visit. An existing cadence keeps its schedule; otherwise an eligible visit queues a separate review text, subject to the send window.";
   }
-  if (reviewTiming === "tomorrow_8") {
-    // In cadence mode 8:00 is the eligibility time; the worker's first tick
-    // after it is 8:14 (codex #4140 r6).
-    // The legacy path likewise: the target becomes a whole-minute delay and
-    // the eligibility instant is rebuilt from a later Date.now(), so the row
-    // is eligible just after 8:00 and the */15 scheduler sends at 8:15 (r18 P2).
-    const tick = windowOpenTickISO(addETDays(new Date(), 1), preview, { after: true });
-    return tick ? `Review text goes out separately tomorrow at the first ${tickNoun(preview)} after 8:00 AM — about ${fmtReviewTime(tick)}.` : "Review text goes out separately tomorrow at 8:00 AM.";
-  }
   if (reviewTiming === "custom") return customReviewTimingHint(reviewCustomAt, preview);
   return "";
 }
-// Automatic outside the after-report rule: the smart send window as the server previewed it.
-function smartWindowReviewHint(preview) {
-  if (!preview?.at) return "Review text goes out separately at the smart send window.";
-  // In cadence mode `at` is a jitter-free eligibility time: enrollment
-  // adds up to ±15 min (earliestAt..latestAt) and the worker sends on its
-  // ticks, so name the ticks either end lands on (codex #4140 r14 P2).
-  // The legacy path has no jitter but its own worker ticks (the */15
-  // scheduler): the row is eligible just after `at` and texts at the next
-  // tick, so name that tick too (codex #4140 r18 P2).
-  const lo = preview.reviewSequencesEnabled ? nextCadenceTickISO(preview.earliestAt || preview.at, workerTickMinutes(preview)) : null;
-  const hi = nextCadenceTickISO(preview.latestAt || preview.at, workerTickMinutes(preview), { after: true });
-  if (lo && hi && lo !== hi) return `Review text goes out separately at the cadence tick after about ${fmtReviewTime(preview.at)} — between about ${fmtReviewTime(lo)} and ${fmtReviewTime(hi)}.`;
-  // The legacy +120 lands wherever the completion did — an evening visit's
-  // 9:15 PM tick is refused by the send window and the row is re-queued for
-  // the next 8 AM (codex #4140 r19 P2). Cadence mode's plan is already
-  // fenced inside the window by the server.
-  const legacyHeld = !preview.reviewSequencesEnabled && preview.smsSendWindowEnabled === true ? heldToWindowOpenISO(hi || preview.at, preview) : null;
-  if (legacyHeld) return `Review text is held for the 8 AM–8 PM window — it goes out at the next 8 AM after about ${fmtReviewTime(preview.at)}, about ${fmtReviewTime(legacyHeld)}.`;
-  return `Review text goes out separately, about ${fmtReviewTime(hi || preview.at)}.`;
-}
-const afterReportMinutes = (preview) => (Number(preview?.afterReportMinutes) > 0 ? Math.round(Number(preview.afterReportMinutes)) : 10);
 const fmtReviewTime = (d) => formatETDateTime(d, { weekday: "short", hour: "numeric", minute: "2-digit" });
 // The server's MAX_REVIEW_DELAY_MINUTES (complete-scheduled-service.js).
 export const MAX_REVIEW_DELAY_MS = 30 * 24 * 60 * 60000;
@@ -200,8 +140,7 @@ export function customReviewTimingHint(reviewCustomAt, preview) {
     }
     return textHint;
   }
-  if (tick !== iso) return `Review text goes out separately at the next ${tickNoun(preview)} after ${fmtReviewTime(iso)} — about ${fmtReviewTime(tick)}.`;
-  return `Review text goes out separately ${fmtReviewTime(iso)}.`;
+  return "";
 }
 
 // The first worker tick on or after `iso` (ticks are minutes of the hour; every
@@ -548,9 +487,7 @@ export function completionReportTextExpected({ effectiveSendSms, customerPhone }
 // An unpaid invoice's completion text carries its pay link, so the review link never rides in it
 // (the server's shouldBundleReview); the ask follows as its own text.
 // The one-time recap path is exempt server-side (recapReviewOnly) and stays exempt here.
-// `customerPhone` (the schedule payload's) tells whether a report text can go at all;
-// unknown (undefined) reads as yes, as before.
-export function completionReviewHint({ willReview, oneTimeRecapOnly = false, effectiveSendSms, reviewTiming, reviewCustomAt, preview, previewStatus, reviewAwaitsPayment, customerPhone }) {
+export function completionReviewHint({ willReview, oneTimeRecapOnly = false, effectiveSendSms, reviewTiming, reviewCustomAt, preview, previewStatus, reviewAwaitsPayment }) {
   const bundled = willReview
     && effectiveSendSms
     && (oneTimeRecapOnly
@@ -558,7 +495,7 @@ export function completionReviewHint({ willReview, oneTimeRecapOnly = false, eff
         && preview?.bundlesImmediateAsk === true
         && !reviewAwaitsPayment));
   const text = willReview && !oneTimeRecapOnly
-    ? reviewTimingHint({ reviewTiming, reviewCustomAt, preview, previewStatus, bundled, reportTextExpected: completionReportTextExpected({ effectiveSendSms, customerPhone }) })
+    ? reviewTimingHint({ reviewTiming, reviewCustomAt, preview, previewStatus, bundled })
     : "";
   return { text, bundled };
 }

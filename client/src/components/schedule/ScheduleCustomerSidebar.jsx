@@ -358,13 +358,13 @@ export default function ScheduleCustomerSidebar({
           <div className="space-y-3 mb-5">
             {phone && (
               <div>
-                <div className="u-label text-ink-tertiary mb-1">Phone</div>
+                <div className="text-14 font-medium text-ink-tertiary mb-1">Phone</div>
                 <CallBridgeLink phone={phone} customerIdHint={service.customerId} customerName={service.customerName} className="text-14 text-zinc-900 hover:underline">{phone}</CallBridgeLink>
               </div>
             )}
             {email && (
               <div>
-                <div className="u-label text-ink-tertiary mb-1">Email</div>
+                <div className="text-14 font-medium text-ink-tertiary mb-1">Email</div>
                 <a href={`mailto:${email}`} className="text-14 text-zinc-900 hover:underline break-words">{email}</a>
                 <EmailBouncedNote bounced={service.emailBounced} office={officeActions} className="text-14 text-alert-fg" />
               </div>
@@ -377,7 +377,7 @@ export default function ScheduleCustomerSidebar({
             <div className="text-14 text-ink-secondary mt-1">{fmtDateLong(service.scheduledDate)}</div>
             {address && (
               <div className="mt-4">
-                <div className="u-label text-ink-tertiary mb-1">Location</div>
+                <div className="text-14 font-medium text-ink-tertiary mb-1">Location</div>
                 <a
                   href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`}
                   target="_blank"
@@ -392,7 +392,7 @@ export default function ScheduleCustomerSidebar({
             <ScheduleAccessSection service={service} variant="panel" />
             {service.technicianName && (
               <div className="mt-4">
-                <div className="u-label text-ink-tertiary mb-1">Staff</div>
+                <div className="text-14 font-medium text-ink-tertiary mb-1">Staff</div>
                 <div className="text-14 text-zinc-900">{service.technicianName}</div>
               </div>
             )}

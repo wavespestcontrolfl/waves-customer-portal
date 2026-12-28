@@ -76,6 +76,7 @@ const COVERED = {
   send_invoice: /^(Invoice |No |Not |Amount due: |Line \d|All \d+ invoice lines)/,
   schedule_sms: /^(It stays in|Queued for)/,
   enter_expense: /^Records |^(For|Category|Paid with): |^Counts in |This adds another$/,
+  label_visit_photo: /^(Labels the photo|Replaces the label|The customer reads this label)/,
   complete_visit: /^Completes |\. Comes out of stock$/,
   remember_customer_decision: /^(Remembers for|Forgets for|About: |Replaces: |Holds through|Only saves)/,
   draft_staff_document: /^(Saves a draft of|Now: |Draft: |Takes the place of the draft|Nobody works from it)/,
@@ -210,8 +211,18 @@ const WORDS = {
       ...(preview.closed ? { button: 'Close visit', done: 'The visit is closed.', not_done: 'Not closed.' } : { button: 'Complete visit', done: 'The visit is completed.', not_done: 'Not completed.' }),
       ...(preview.held ? { done: 'It goes out in one minute. Open the visit to stop it.' } : {}),
       says: ['contact'],
-      // Only a card with these words may be confirmed by pressing twice on the glasses (glasses-commands.js).
+      // Only a card with these words may be confirmed by pressing twice on the glasses (glasses-commands.js). So has label_visit_photo below.
       aloud: require('./complete-visit-tools').cardAloud(preview),
+    };
+  },
+  label_visit_photo({ preview }) {
+    if (preview.preview !== true || !preview.label) return null;
+    return {
+      title: `Label the ${preview.taken_at} photo for ${preview.customer_name}?`,
+      quote: preview.label,
+      lines: [preview.replaces && `Replaces: ${preview.replaces}`, 'The customer reads this on the visit report. Nothing is sent now.'],
+      button: 'Save label', done: 'The label is saved.', not_done: 'Not saved.', says: ['contact'],
+      aloud: require('./photo-label-tools').cardAloud(preview),
     };
   },
   charge_saved_card({ preview }) {

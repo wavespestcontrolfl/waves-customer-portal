@@ -92,6 +92,7 @@ const {
 const { outsideWritePins } = require('../services/intelligence-bar/outside-write-pins');
 const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const OwnerDirect = require('../services/intelligence-bar/owner-direct');
+const LateWords = require('../services/glasses-late-words');
 const PendingActions = require('../services/intelligence-bar/pending-actions');
 const VoiceWaiting = require('../services/intelligence-bar/voice-waiting');
 const { isToolFailure, recordToolOutcome, executionOutcome, TRANSIENT_FROZEN_REASONS } = require('../services/intelligence-bar/outcomes');
@@ -1048,6 +1049,10 @@ const PINNED_DISPLAY_BUILDERS = {
   split_visit: (params, preview) => (preview?.preview === true && preview.tool === 'split_visit'
     ? { customer: preview.customer_name, service: preview.service, stays: preview.stays_at_stop.join(', ') }
     : null),
+  // label_visit_photo: the card names the customer, the photo by its time, and the label.
+  label_visit_photo: (params, preview) => (preview?.preview === true && preview.tool === 'label_visit_photo'
+    ? { customer: preview.customer_name, photo: `taken at ${preview.taken_at}`, label: preview.label }
+    : null),
   // complete_visit: the card names the customer, the service and each product with its amount.
   complete_visit: (params, preview) => (preview?.preview === true && preview.tool === 'complete_visit'
     ? { customer: preview.customer_name, service: preview.service, products: preview.products.map((p) => `${p.name} ${p.amount}`).join(', ') }
@@ -1211,6 +1216,11 @@ const PINNED_DISPLAY_BUILDERS = {
     : null),
 };
 
+// What a card's first preview settled and Confirm's second one has to start from: the edit, or which photo.
+const PREVIEW_PINS = {
+  propose_admin_edit: (version) => (version ? { _approved_edit_pin: version } : {}),
+  label_visit_photo: (version) => (version ? { _approved_photo: version.photo } : {}),
+};
 // Where a fingerprint-verified preview's `_version` rides to the executor,
 // which re-asserts that exact state under its own locks — never a freshly
 // sampled one. Inventory writes bind the resolved product + full-precision
@@ -1279,6 +1289,8 @@ const VERIFIED_VERSION_PARAMS = {
   schedule_sms: '_verified_schedule_sms_version',
   // split_visit binds the stop and every live service on it.
   split_visit: '_verified_split_visit_version',
+  // label_visit_photo binds the photo, its new label and kind, and what it said before.
+  label_visit_photo: '_verified_photo_label_version',
   // complete_visit binds the visit, everything sent to the completion, and the bill.
   complete_visit: '_verified_complete_visit_version',
   // mark_en_route binds the visit, its technician, the customer's message setting and the other visits at the stop.
@@ -1656,7 +1668,7 @@ async function proposePendingWrite({ toolUse, req, context, selectedLeadId = nul
     // lets ActionRegistry.execute's own allowed() check pass for an outside-
     // service write proposed by the full-access owner, and correctly refuse
     // one from anyone else even if a forged tool_use reached this far.
-    preview = await executeToolByName(toolUse.name, { ...params }, techContextForExecution(req), { fullAccess: ibFullAccess(req), staffAuthorization: req.headers.authorization, typedText: typedText(req) });
+    preview = await executeToolByName(toolUse.name, { ...params }, techContextForExecution(req), { fullAccess: ibFullAccess(req), staffAuthorization: req.headers.authorization, typedText: typedText(req), photoTakenAt: req.spokenPhotoAt });
     // A stock write's failed preview is judged by the stock layer below (it
     // may offer a "choose the product" card instead).
     if (isToolFailure(preview) && !STOCK_WRITE_TOOL_NAMES.has(toolUse.name)) {
@@ -1675,8 +1687,8 @@ async function proposePendingWrite({ toolUse, req, context, selectedLeadId = nul
     if (toolUse.name === 'create_customer' && preview?.already_exists) {
       return { failed: true, modelResult: preview };
     }
-    // propose_admin_edit: the confirmed run must rebuild exactly the plan the card showed.
-    if (toolUse.name === 'propose_admin_edit' && preview?._version) params._approved_edit_pin = preview._version;
+    // The confirmed run must rebuild exactly the plan the card showed.
+    Object.assign(params, PREVIEW_PINS[toolUse.name]?.(preview?._version));
     if (toolUse.name === 'update_lead_contact' && preview?.lead_id) {
       // Pin the resolved lead: a lead_name proposal must never re-resolve to
       // a different row at Confirm (the preview fingerprint also binds it).
@@ -3012,7 +3024,7 @@ WORKFLOW:
    Operator-stated price adjustments: when the operator explicitly asks for a discount, a target price, or to waive the WaveGuard setup fee in THIS conversation ("waive the $99 setup fee" → waiveSetupFee: true, a true removal from the estimate and the first invoice), pass operatorPriceAdjustment to compute_estimate and the SAME adjustment to create_agent_estimate_draft — the server applies it through the engine's manual-discount machinery and the confirmation card shows the engine anchor vs the adjusted totals. Never initiate, choose, or carry over a discount yourself. If the lawn floor caps it, report where it stopped; only an explicit operator authorization to go below the floor sets floorBreachAcknowledged (the draft then lands in the yellow lane and the card says BELOW-FLOOR AUTHORIZED).
 6. Clearly separate verified facts, assumptions, unresolved questions, evidence, protocol review, inventory review, and the final engine inputs. Commercial bed bug/cockroach/rodent work without measured unit/count evidence stays review-required.
 7. For a recognized customer, list what they currently buy and spend per application, then put ONLY requested additions in engineInputs.services. Never reprice, discount, or duplicate an active service: its key establishes the starting tier, but its existing paid price stays unchanged. Apply the combined tier only to the newly quoted services.
-8. Use the specific engine service for the requested program: oneTimePest/oneTimeLawn/oneTimeMosquito for one-time work, pestInitialRoach for a Cockroach Treatment at a home (German or native roaches, one price, two visits), germanRoach for a business kitchen's German roach cleanout, and the named specialty key for flea, bed bug, stinging insect, rodent, termite, or other work. Never flatten these into generic pest. The server maps priced line items to approved estimate_v2 React sections; single-service, one-time, cockroach, and multi-service bundle presentations are already supported. You do not create or edit React code.
+8. Use the specific engine service for the requested program: oneTimePest/oneTimeLawn/oneTimeMosquito for one-time work, pestInitialRoach for a Cockroach Treatment at a home (German or native roaches, one price, two visits), vehicleRoach for a car, truck or van ($199, two visits), germanRoach for a business kitchen's German roach cleanout, and the named specialty key for flea, bed bug, stinging insect, rodent, termite, or other work. Never flatten these into generic pest. The server maps priced line items to approved estimate_v2 React sections; single-service, one-time, cockroach, and multi-service bundle presentations are already supported. You do not create or edit React code.
 9. When ready, call create_agent_estimate_draft exactly once. It only proposes a confirmation card. Never claim the draft exists until the operator taps Confirm. To revise, use the current Agent Estimate estimateId and new engineInputs; the same draft/token is updated.
 
 HARD BOUNDARIES:
@@ -3919,6 +3931,7 @@ RULES:
 - Expenses: enter_expense (when it is in your tools) records ONE business expense, behind a confirmation card. Ask for the amount or the date if it wasn't said. Leave the category out unless the operator named one; it answers with the one Waves picked, and you call it again with that name.
 - Calling: place_call (when it is in your tools) calls ONE customer or lead, behind a confirmation card. Waves rings the operator's phone first and dials the person after they press 1. Look the person up first; with more than one match, ask which. Only numbers saved on their record can be called.
 - Splitting a stop: split_visit (when it is in your tools) separates ONE service from the others at its stop, behind a confirmation card. It can't be put back. If it isn't clear which service comes off, ask. Visits can't be grouped.
+- Labeling a photo: label_visit_photo (when it is in your tools) saves what the operator says the last photo of an open visit shows, behind a confirmation card. The customer reads the label on the report. Pass their own words; never describe a photo yourself.
 - Completing a visit: complete_visit (when it is in your tools) completes ONE of today's regular pest visits or pest re-services (tree & shrub, regular lawn, lawn re-service, rodent trapping, mosquito and termite treatment visits too, where switched on: try it, the tool answers), behind a confirmation card. Pass only products, amounts, units, methods and areas the operator said; when it answers with what is missing, ask them. NEVER fill in an amount yourself. When they say the visit was not finished, declined, only looked at, needs a follow-up or raised a concern, pass that as outcome, never a normal completion. Any other visit is completed from its own sheet.
 - When showing customer lists, include: name, city, tier, relevant dates, and the specific data point the query is about
 - Look up stored customer, property, service and product facts before asking the operator to retype them. If consequential identity or write scope remains ambiguous, ask one concise clarification. Never guess a write target.
@@ -4008,10 +4021,18 @@ function canReadOwnerAlerts(req, context) {
   return req.techRole === 'admin' && context !== 'agent_estimate' && context !== 'tech' && ibFullAccess(req);
 }
 
+// A change the model asks for. For words said earlier, with no signal, only a house note or the finish of that visit gets
+// a card (services/glasses-late-words.js). The short path makes only other changes, so it takes no such words.
+async function proposeForModel(request) {
+  const tooLate = LateWords.refusal(request.req.spokenEarlier, request.toolUse);
+  return tooLate ? { failed: true, modelResult: tooLate } : proposePendingWrite(request);
+}
+
 // Words from the microphone, as one new request: never a resumed task, a photo, pasted text or a picked customer.
 function takesVoiceFastPath(req, images) {
   return require('../config/feature-gates').ibVoiceFastLive() && req.body.dictation_used === true && req.body.pasted_text !== true
-    && !req.ibResumedTask && !images.length && !req.body.selected_target && !ibWritesDisabled();
+    && !req.ibResumedTask && !images.length && !req.body.selected_target && !ibWritesDisabled()
+    && !req.spokenEarlier?.at;
 }
 
 // A spoken command on the short path (services/intelligence-bar/voice-fast.js). The card is made by proposePendingWrite,
@@ -4363,7 +4384,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
       ...conversationHistory.slice(-10).map(stripInternalHistoryMarkers),
       { role: 'user', content: buildUserMessageContent(`Current Eastern date: ${etDateString()}\n\n${prompt}`,
         images, taskContext ? { ...pageData, validated_task_context: ModelContext.modelContext(taskContext),
-          ...(await currentStopHint({ technicianId: req.technicianId, taskContext })) } : pageData) },
+          ...(await currentStopHint({ technicianId: req.technicianId, taskContext, spokenEarlier: req.spokenEarlier })) } : pageData) },
     ];
 
     let currentMessages = req.ibResumedTask?.checkpoint?.length ? [...IbTasks.stripLegacySearchBlocks(req.ibResumedTask.checkpoint)] : messages;
@@ -4532,7 +4553,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
 
       // Execute all tool calls using context-aware router
       const results = [];
-      for (const toolUse of toolUses) {
+      for (const toolUse of LateWords.noted(req.spokenEarlier, toolUses)) {
         // PII-bearing tool inputs (name/phone/email/address/SMS search terms) — log keys only
         // Outside-service writes too (Codex r1 on #5275, P1): assign_sentry_issue
         // takes an account email, and their scope is 'none' so they are never
@@ -4629,7 +4650,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
             errorMessage = result.error;
           } else {
           try {
-            const proposed = await proposePendingWrite({
+            const proposed = await proposeForModel({
               toolUse,
               req,
               context,

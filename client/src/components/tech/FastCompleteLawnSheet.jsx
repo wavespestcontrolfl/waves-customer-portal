@@ -109,7 +109,8 @@ import useTipBlogPairing from './useTipBlogPairing';
 import useLawnFastDraft, { applyLawnProductDraft, readLawnFastDraft, serializeLawnProductEdits, useClearLawnDraftOnSave } from './useLawnFastDraft';
 import { TreatmentZoneMapSection } from './LawnFastCloseoutParts';
 import { initialCustomerHomeOf } from './SameDrivewayParts';
-import VisitCapture from './VisitCapture';
+import { CaptureButtons } from './VisitCapture';
+import useVisitCapture from '../../hooks/useVisitCapture';
 import VisitPhotoReview from './VisitPhotoReview';
 import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsCheck } from './TreatmentAddonsCheck';
 import { VoiceFillReview, useLawnVoiceFill, useNoteClip } from './FastCompleteVoiceFill';
@@ -1132,15 +1133,15 @@ function useProductRows(ctx, catalog, initialDraft = null) {
       // A row moved ONTO spot treatment under the spot rules drops the plan's quantity it still
       // holds, as a row created on it never had one (productRow).
       const toSpot = spotRules && row.fromPlan && !('totalAmount' in patch) && 'method' in patch && normalizeApplicationMethod(patch.method) === 'spot_treatment';
-      if (toSpot) return { ...row, ...patch, totalAmount: '', fromPlan: false };
+      if (toSpot) return { ...row, ...patch, totalAmount: '', fromPlan: false, methodPicked: true };
       return {
         ...row,
-        ...patch,
+        ...patch, ...('method' in patch && { methodPicked: true }),
         // An amount the tech changed is no longer the plan's, and the plan's
         // rate no longer describes the row.
-        ...('totalAmount' in patch || 'amountUnit' in patch ? { fromPlan: false, rateChanged: true } : {}),
+        ...('totalAmount' in patch || 'amountUnit' in patch ? { fromPlan: false, rateChanged: true, amountByHand: true } : {}),
         // The tech typed (or dictated) this row's amount: the one amount a spot-rule row keeps.
-        ...('totalAmount' in patch ? { amountEntered: patch.totalAmount !== '' && patch.totalAmount != null } : {}),
+        ...('totalAmount' in patch ? { amountFilled: '', amountEntered: patch.totalAmount !== '' && patch.totalAmount != null } : {}),
       };
     }));
   }, [spotRules]);
@@ -1201,7 +1202,7 @@ function useProductRows(ctx, catalog, initialDraft = null) {
     });
   }, []);
   const productEdits = serializeLawnProductEdits(rows, baselineIds.current, touched.current);
-  return { rows, productEdits, updateRow, addProduct, pickProduct, removeRow, putBack, removeRows, applyStock, reconcilePlanned, applyScoutPlan, makeRow, applyVoiceFill };
+  return { rows, productEdits, updateRow, addProduct, pickProduct, removeRow, putBack, removeRows, applyStock, reconcilePlanned, applyScoutPlan, makeRow, applyVoiceFill, takeBack: (row) => removeRow(row.productId) };
 }
 
 // ── what is missing, and the body ───────────────────────────────────────────
@@ -1900,6 +1901,17 @@ function useLawnOneBreath({ ctx, serviceId, request, catalog, sheetCtx, products
   };
 }
 
+// The lawn's photos: Video and Photos, then the photos the lawn read needs.
+function LawnPhotos({ block, captureFor: { serviceId, onNote, locked }, ...props }) {
+  const capture = useVisitCapture({ serviceId, request: props.request, work: 'lawn', onNote, onSlot: (zone, file) => block.current?.takePhoto(zone, file) });
+  return (
+    <>
+      <CaptureButtons capture={capture} locked={locked} />
+      <LawnAssessmentCompletionBlock ref={block} compact hasCapture={capture.enabled} {...props} />
+    </>
+  );
+}
+
 function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyAreas, submission, savedRef, locked, dictationPending, onDictationPending, onOverlay, onFullForm, isMobile, onWrapChecking }) {
   const serviceId = service?.id;
   const base = `/admin/dispatch/${serviceId}`;
@@ -2101,10 +2113,9 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
           {noteBlock}
           <section className="tech-visit-choice-section">
             <div className="tech-visit-section-head"><h3 className="tech-visit-section-title">Lawn photos</h3></div>
-            <VisitCapture service={service} request={request} work="lawn" onNote={appendNote} onSlot={(zone, file) => block.current?.takePhoto(zone, file)} locked={locked} />
-            <LawnAssessmentCompletionBlock
-              ref={block}
-              compact
+            <LawnPhotos
+              block={block}
+              captureFor={{ serviceId, onNote: appendNote, locked }}
               photosOptional={typed}
               service={blockService}
               request={request}

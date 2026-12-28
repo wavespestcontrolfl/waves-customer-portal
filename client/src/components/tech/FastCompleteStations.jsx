@@ -226,9 +226,6 @@ function FlaggedStations({ checks, flagged, locked }) {
           />
         ))}
       </div>
-      {flagged.filter((station) => marks.quotes[station.id]).map((station) => (
-        <p key={station.id} className="tech-visit-muted">{`Station ${station.number}: “${marks.quotes[station.id]}”`}</p>
-      ))}
       <p className="tech-visit-muted">
         {`Tap a chip to change it: ${stationStatusLabel('activity', program)}, Serviced, No access, then back to OK.`}
       </p>

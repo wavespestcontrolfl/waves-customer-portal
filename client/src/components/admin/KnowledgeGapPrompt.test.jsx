@@ -11,7 +11,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 
 // Mirrors the palette: the gap state lives in the parent, and the prompt
 // unmounts while the palette is closed.
-function Harness({ misses, save, variant, scope = null }) {
+function Harness({ misses, save, scope = null }) {
   const gaps = useKnowledgeGaps();
   const [open, setOpen] = useState(true);
   useEffect(() => { gaps.load(misses, scope); }, [misses]);
@@ -21,7 +21,7 @@ function Harness({ misses, save, variant, scope = null }) {
       {/* A task status refresh re-delivers the same payload. */}
       <button type="button" onClick={() => gaps.load([...misses], scope)}>refresh task</button>
       <button type="button" onClick={() => gaps.load([...misses], "other-task")}>open other task</button>
-      {open && <KnowledgeGapPrompt gaps={gaps.gaps} update={gaps.update} save={save} variant={variant} />}
+      {open && <KnowledgeGapPrompt gaps={gaps.gaps} update={gaps.update} save={save} />}
     </>
   );
 }
@@ -34,7 +34,7 @@ describe("KnowledgeGapPrompt", () => {
     render(<Harness misses={undefined} save={vi.fn()} />);
     expect(screen.queryByRole("list", { name: "Knowledge gaps" })).toBeNull();
     cleanup();
-    render(<Harness misses={[]} save={vi.fn()} variant="light" />);
+    render(<Harness misses={[]} save={vi.fn()} />);
     expect(screen.queryByRole("list", { name: "Knowledge gaps" })).toBeNull();
   });
 
@@ -52,7 +52,7 @@ describe("KnowledgeGapPrompt", () => {
 
   it("shows the error and locks the submitted text when the save fails", async () => {
     const save = vi.fn(async () => { throw new Error("Admin access required"); });
-    render(<Harness misses={["chinch bugs"]} save={save} variant="light" />);
+    render(<Harness misses={["chinch bugs"]} save={save} />);
     fireEvent.click(screen.getByRole("button", { name: "Add to knowledge gaps" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Admin access required");
     expect(box()).toHaveValue("chinch bugs");
@@ -164,7 +164,7 @@ describe("KnowledgeGapPrompt", () => {
   });
 
   it("the mobile box is 16px so Safari does not zoom on focus", () => {
-    render(<Harness misses={["chinch bugs"]} save={vi.fn()} variant="light" />);
+    render(<Harness misses={["chinch bugs"]} save={vi.fn()} />);
     expect(box().style.fontSize).toBe("16px");
   });
 });

@@ -1,10 +1,10 @@
 // Neonicotinoid cap rules (pure). Synthetic data only; the same numbers as the server's
-// tree-shrub-neonic-ledger.test.js (a quarter acre of bed: Zylam 19.725 fl oz, Safari 10.8 oz, Merit 6.4 fl oz a year).
+// tree-shrub-neonic-ledger.test.js (a quarter acre of bed: Zylam 19.725 fl oz, Safari 306.2 g, Merit 6.4 fl oz a year).
 import { describe, expect, test } from 'vitest';
 import { convertAmount, evaluateNeonicCap, formatEntered, formatLeft } from './tree-shrub-neonic-cap';
 
 const ZYLAM_CAP = { productId: 'zylam', name: 'Zylam', unit: 'fl_oz', yearlyAmount: 19.725, remainingAmount: 19.725 };
-const SAFARI_CAP = { productId: 'safari', name: 'Safari', unit: 'oz', yearlyAmount: 10.8, remainingAmount: 10.8 };
+const SAFARI_CAP = { productId: 'safari', name: 'Safari', unit: 'g', yearlyAmount: 306.175, remainingAmount: 306.175 };
 const MERIT_CAP = { productId: 'merit', name: 'Merit', unit: 'fl_oz', yearlyAmount: 6.4, remainingAmount: 6.4 };
 const context = ({ dino = 0, imi = 0, unsized = 0, ...rest } = {}) => ({
   available: true,
@@ -84,20 +84,20 @@ describe('evaluateNeonicCap', () => {
   });
 
   test('Safari shares the dinotefuran cap with Zylam used earlier, and with a Zylam row on this visit', () => {
-    const earlier = evaluateNeonicCap(context({ dino: 0.75 }), [row('safari', 3, 'oz')]);
-    expect(earlier.blockMessage).toBe('Safari: 3.0 oz is over the 2.7 oz left this year for this property.');
+    const earlier = evaluateNeonicCap(context({ dino: 0.75 }), [row('safari', 85, 'g')]);
+    expect(earlier.blockMessage).toBe('Safari: 85.0 g is over the 76.5 g left this year for this property.');
     const together = evaluateNeonicCap(context(), [row('zylam', 12, 'fl_oz'), row('safari', 5, 'oz')]);
     expect(together.holds).toHaveLength(2);
     // Each line counts the other row: 5 oz of Safari is 0.463 of the year, so 0.537 of Zylam's 19.725 is left.
     expect(together.lines.zylam).toBe('Zylam left this year: 10.5 fl oz of 19.7');
   });
 
-  test('lb of Safari converts to oz', () => {
+  test('lb of Safari converts to grams', () => {
     const inside = evaluateNeonicCap(context(), [row('safari', 0.6, 'lb')]);
     expect(inside.holds).toEqual([]);
     // The line is what is left before this row's own amount.
-    expect(inside.lines.safari).toBe('Safari left this year: 10.8 oz of 10.8');
-    expect(evaluateNeonicCap(context(), [row('safari', 0.7, 'lb')]).blockMessage).toBe('Safari: 11.2 oz is over the 10.8 oz left this year for this property.');
+    expect(inside.lines.safari).toBe('Safari left this year: 306.1 g of 306.2');
+    expect(evaluateNeonicCap(context(), [row('safari', 0.7, 'lb')]).blockMessage).toBe('Safari: 317.6 g is over the 306.1 g left this year for this property.');
   });
 
   test('Merit is its own cap: a full dinotefuran year does not hold Merit', () => {

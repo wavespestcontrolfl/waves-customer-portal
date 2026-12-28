@@ -18,7 +18,7 @@ function fmtNumber(value, suffix = '') {
 function Field({ label, value }) {
   return (
     <div className="min-w-0">
-      <div className="u-label text-ink-tertiary mb-0.5">{label}</div>
+      <div className="text-14 font-medium text-ink-tertiary mb-0.5">{label}</div>
       <div className="text-14 text-zinc-900 break-words">{value || '—'}</div>
     </div>
   );
@@ -113,7 +113,7 @@ function LawnFacts({ plan, onRefresh }) {
         <div className="grid grid-cols-3 gap-2 mt-4">
           {[['N / 1K', nutrients.nPer1000], ['P / 1K', nutrients.pPer1000], ['K / 1K', nutrients.kPer1000]].map(([label, value]) => (
             <div key={label} className="border-hairline border-zinc-200 rounded-sm p-3">
-              <div className="u-label text-ink-tertiary">{label}</div>
+              <div className="text-14 font-medium text-ink-tertiary">{label}</div>
               <div className="u-nums text-16 font-medium text-zinc-900">{fmtNumber(value)}</div>
             </div>
           ))}

@@ -2466,6 +2466,15 @@
     "approval": "ui_confirm",
     "scope": "record"
   },
+  "label_visit_photo": {
+    "module": "photo-label-tools.js",
+    "domain": "schedule",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "asks_aloud": true,
+    "scope": "record"
+  },
   "complete_visit": {
     "module": "complete-visit-tools.js",
     "domain": "schedule",

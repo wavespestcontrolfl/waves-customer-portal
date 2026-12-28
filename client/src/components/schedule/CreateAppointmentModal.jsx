@@ -1877,8 +1877,6 @@ function StackAppointmentDiscountButton({ isMobile, disabled, onExpand }) {
           alignItems: 'center',
           justifyContent: 'center',
           gap: 6,
-          textTransform: 'uppercase',
-          letterSpacing: 0.4,
           opacity: disabled ? 0.5 : 1,
         }}
       >+ Stack appointment discount</button>
@@ -6673,8 +6671,6 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                               borderRadius: 999,
                               border: `1px solid ${D.border}`,
                               background: D.bg,
-                              textTransform: 'uppercase',
-                              letterSpacing: 0.5,
                               fontSize: 14,
                             }}>
                               {accepted ? 'Accepted' : 'Not yet accepted'}
@@ -6753,7 +6749,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                         });
                         return (
                           <div style={{ marginTop: 10 }}>
-                            <div style={{ fontSize: 14, textTransform: 'uppercase', letterSpacing: 0.5, color: D.muted, marginBottom: 6 }}>
+                            <div style={{ fontSize: 14, color: D.muted, marginBottom: 6 }}>
                               Billing on acceptance
                             </div>
                             <div style={{ display: 'flex', gap: 8 }}>
@@ -7380,7 +7376,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
             : (eligible ? `Annual prepay — invoices ${formatMoney(manualPrepay.prepayTotal)}` : 'Annual prepay');
           return (
             <div style={sectionStyle}>
-              <div style={{ fontSize: 14, textTransform: 'uppercase', letterSpacing: 0.5, color: D.muted, marginBottom: 6 }}>
+              <div style={{ fontSize: 14, color: D.muted, marginBottom: 6 }}>
                 Billing
               </div>
               <div style={{ display: 'flex', gap: 8 }}>

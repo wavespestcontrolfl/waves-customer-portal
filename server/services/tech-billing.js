@@ -110,7 +110,7 @@ const staffName = async (req) => req.technician?.name
   || (req.technicianId && (await db('technicians').where({ id: req.technicianId }).first('name'))?.name)
   || (isTechnicianRequest(req) ? 'A technician' : 'The office');
 
-// The bell for one finished billing action. An admin's own action raises nothing, except a refund
+// The bell for one finished billing action. An admin's own action raises nothing, except a refund and an undone payment
 // (`office`; owner 2026-12-28: "there is no dollar amount, but we get an admin notification for it").
 // The money is already committed, so a failed bell is logged and never fails the request.
 //   what: the thing to check, e.g. "$120.00 cash payment"
