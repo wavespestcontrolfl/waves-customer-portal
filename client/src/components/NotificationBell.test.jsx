@@ -1800,9 +1800,9 @@ describe('NotificationBell push Call (Waves Admin app)', () => {
   });
 });
 
-// The 8 AM banner (server morning-banner.js) opens /admin/dashboard?bell=open: the bell opens its list, then takes the
+// A link to /admin/dashboard?bell=open (the morning check email): the bell opens its list, then takes the
 // param out of the address without a reload.
-describe('NotificationBell 8 AM banner link (?bell=open)', () => {
+describe('NotificationBell list link (?bell=open)', () => {
   const panelOpen = () => screen.queryByRole('button', { name: 'Close notifications' });
   const listReads = () => global.fetch.mock.calls.filter(([url]) => String(url).includes('/api/admin/notifications?limit=')).length;
   afterEach(() => { window.history.replaceState(null, '', '/'); });

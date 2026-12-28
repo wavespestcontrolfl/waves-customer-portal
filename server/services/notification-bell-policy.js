@@ -59,15 +59,11 @@ const TRIGGER_BELL_ALLOWLIST = new Set([
   'relay_hot_lead',                 // a caller told Sandy about an emergency; the page she promises the caller
   'relay_reservice_filed',          // a customer asked Sandy for a re-service; the ticket's phone page
   'portal_ask',                     // a customer asked inside the app (chat hand-off, service request, estimate request); the phone page, pushOnly
-  // Owner 2026-11-03, "ok add", choice C: "At 8 AM, one banner tells you how many items wait for you, and it opens your
-  // alert list". The morning summary is the one non-customer phone banner the owner asked for. It is pushOnly, so it
-  // never writes a bell row, but the policy still gates the push once per event.
-  'waiting_summary',
-  // Owner 2026-11-04, "banner": the owner's evening open-visit nudge arrives as a phone banner instead of a text. pushOnly
-  // like the morning banner, so no bell row, but the policy still gates the push once per event.
+  // Owner 2026-11-04, "banner": the owner's evening open-visit nudge arrives as a phone banner instead of a text. pushOnly,
+  // so no bell row, but the policy still gates the push once per event.
   'open_visits_nudge',
-  // Owner 2026-11-19 (plan page "Lead to Customer Plan", phase 1): the 9 AM "Call today" estimate banner, pushOnly like the
-  // morning summary: no bell row, the policy still gates the push once per event.
+  // Owner 2026-11-19 (plan page "Lead to Customer Plan", phase 1): the 9 AM "Call today" estimate banner, pushOnly: no
+  // bell row, the policy still gates the push once per event.
   'estimate_call_today',
   'appointment_reschedule_intent',  // a customer texted a reschedule / away note
   'reservice_self_booked',          // a customer booked a free re-service and described the problem (owner 2026-10-05)

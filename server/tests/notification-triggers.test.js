@@ -67,12 +67,6 @@ describe('notification trigger push tags', () => {
     expect(__private.pushTagFor('portal_ask', {})).not.toBe(__private.pushTagFor('portal_ask', {}));
   });
 
-  // One banner per ET day, so a late repeat replaces the same day's banner and tomorrow's does not.
-  test('waiting_summary gets a per-ET-day push tag', () => {
-    expect(__private.pushTagFor('waiting_summary', { day: '2026-11-03' })).toBe('waves-waiting_summary-2026-11-03');
-    expect(__private.pushTagFor('waiting_summary', { day: '2026-11-04' })).not.toBe(__private.pushTagFor('waiting_summary', { day: '2026-11-03' }));
-  });
-
   it('customer_landline_from_call gets a per-customer push tag so concurrent alerts do not collapse', () => {
     const a = __private.pushTagFor('customer_landline_from_call', { customerId: 'cust-a' });
     const b = __private.pushTagFor('customer_landline_from_call', { customerId: 'cust-b' });
@@ -82,22 +76,6 @@ describe('notification trigger push tags', () => {
     expect(__private.pushTagFor('customer_landline_from_call', {})).toBe('waves-customer_landline_from_call-unknown-customer');
   });
 
-  // The 8 AM summary banner (owner 2026-11-03, "ok add", choice C).
-  test('waiting_summary says how many items wait, with the top three areas, and opens the alert list', () => {
-    const areas = [{ area: 'Comms', count: 6 }, { area: 'Schedule', count: 3 }, { area: 'Billing', count: 2 }, { area: 'Leads', count: 1 }];
-    const built = TRIGGER_REGISTRY.waiting_summary.build({ count: 12, areas });
-    expect(built.title).toBe('12 items wait for you');
-    expect(built.body).toBe('Comms 6 \u00b7 Schedule 3 \u00b7 Billing 2');
-    expect(built.link).toBe('/admin/dashboard?bell=open');
-    expect(TRIGGER_REGISTRY.waiting_summary.build({ count: 1, areas: [{ area: 'Billing', count: 1 }] }).title).toBe('1 item waits for you');
-    expect(TRIGGER_REGISTRY.waiting_summary.build({ count: 2, areas: [{ area: 'Billing', count: 2 }] }).title).toBe('2 items wait for you');
-    expect(TRIGGER_REGISTRY.waiting_summary.build({ count: 3, areas: [] }).body).toBeNull();
-    // Owner 2026-11-04 "fix count": read items still open show as "N open in all" after the unread areas.
-    expect(TRIGGER_REGISTRY.waiting_summary.build({ count: 39, total: 334, areas }).body).toBe('Comms 6 \u00b7 Schedule 3 \u00b7 Billing 2 \u00b7 334 open in all');
-    expect(TRIGGER_REGISTRY.waiting_summary.build({ count: 12, total: 12, areas }).body).toBe('Comms 6 \u00b7 Schedule 3 \u00b7 Billing 2');
-    expect(TRIGGER_REGISTRY.waiting_summary).toMatchObject({ label: 'Morning summary: items waiting for you', category: 'alert', priority: 'normal', group: 'Alerts' });
-    expect(TRIGGER_REGISTRY.waiting_summary.techVisible).toBeUndefined();
-  });
 
   // Owner 2026-11-04, "banner".
   test('open_visits_nudge carries the text\'s words, opens the tech close-out page and has no bell-row rule beyond fyi', () => {
@@ -1244,31 +1222,6 @@ describe('push follows the bell policy (owner ruling 2026-08-28)', () => {
     expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
     expect(PushService.sendToAdminUsers).not.toHaveBeenCalled();
     gateSpy.mockRestore(); allowSpy.mockRestore();
-  });
-
-  // With the bell policy on, the banner pushes (pushOnly, no bell row).
-  test('the pushOnly waiting_summary banner sends one push, never a bell row', async () => {
-    const PushService = require('../services/push-notifications');
-    const bellPolicy = require('../services/notification-bell-policy');
-    const gateSpy = jest.spyOn(bellPolicy, 'isBellPolicyEnabled').mockReturnValue(true);
-    db.mockImplementation((table) => (
-      table === 'technicians' ? tableMock([{ id: 'admin-1', role: 'admin' }]) : tableMock([])
-    ));
-    NotificationService.notifyAdmin.mockClear();
-    PushService.sendToAdminUsers.mockClear();
-    try {
-      await triggerNotification('waiting_summary', { count: 5, areas: [{ area: 'Comms', count: 5 }], day: '2026-11-03' }, { pushOnly: true });
-      expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
-      expect(PushService.sendToAdminUsers).toHaveBeenCalledTimes(1);
-      const [adminIds, payloadFor] = PushService.sendToAdminUsers.mock.calls[0];
-      expect(adminIds).toEqual(['admin-1']);
-      expect(payloadFor('admin-1')).toMatchObject({
-        title: '5 items wait for you', body: 'Comms 5', url: '/admin/dashboard?bell=open',
-        tag: 'waves-waiting_summary-2026-11-03', sound: 'waves-reminder.caf', priority: 'normal',
-      });
-    } finally {
-      gateSpy.mockRestore();
-    }
   });
 
   // pushOnly + onlyUserIds reaches only the named admin, never a bell row.

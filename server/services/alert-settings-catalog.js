@@ -91,7 +91,6 @@ const OFFICE = [
     ] },
   { name: 'Company',
     alerts: [
-      alert('waiting_summary', 'Morning summary', { ringOnly: true }),
       alert('estimate_call_today', 'Estimates to call today', { ringOnly: true }),
       alert('regulatory_email_alert', 'Tax and government mail'),
       alert('twilio_failure', 'Texts or calls not sending'),

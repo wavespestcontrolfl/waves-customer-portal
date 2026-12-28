@@ -1,6 +1,6 @@
 /**
- * Morning banner in its own daily 8:00 AM ET cron (server/services/scheduler.js, '0 8 * * *'):
- * the job runs under runExclusive (the per-ET-day claim inside it stops a second banner),
+ * The alerts held back overnight, sent by name in their own daily 8:00 AM ET cron (server/services/scheduler.js,
+ * '0 8 * * *'): the job runs under runExclusive (a claim per alert inside it stops a second banner),
  * a failed run is logged, never thrown out of the tick, and the schedule is 8:00 in America/New_York on every date,
  * the clock-change days included.
  *
@@ -32,12 +32,12 @@ jest.mock('../services/intelligence-bar/threads', () => ({ purgeExpiredThreads: 
 jest.mock('../services/intelligence-bar/tasks', () => ({ purgeExpiredTasks: jest.fn().mockResolvedValue(1) }));
 jest.mock('../services/recurring-series-topup', () => ({ runRecurringSeriesTopUpSweep: jest.fn() }));
 
-jest.mock('../services/morning-banner', () => ({ runMorningBanner: jest.fn(async () => ({ count: 2, sent: true })) }));
+jest.mock('../services/bell-banners', () => ({ sendOvernightBanners: jest.fn(async () => {}) }));
 
 const cron = require('../utils/scheduled-cron');
 const { runExclusive } = require('../utils/cron-lock');
 const { isEnabled } = require('../config/feature-gates');
-const { runMorningBanner } = require('../services/morning-banner');
+const { sendOvernightBanners } = require('../services/bell-banners');
 const { parseETDateTime, etDateString } = require('../utils/datetime-et');
 const logger = require('../services/logger');
 const { initScheduledJobs } = require('../services/scheduler');
@@ -45,7 +45,7 @@ const { initScheduledJobs } = require('../services/scheduler');
 function bannerRegistration() {
   isEnabled.mockImplementation((name) => name === 'cronJobs');
   initScheduledJobs();
-  const registrations = cron.schedule.mock.calls.filter(([, task]) => String(task).includes('runMorningBanner'));
+  const registrations = cron.schedule.mock.calls.filter(([, task]) => String(task).includes('sendOvernightBanners'));
   expect(registrations).toHaveLength(1);
   return registrations[0];
 }
@@ -61,7 +61,7 @@ test('registered once, at 8:00 every day, on the Eastern clock', () => {
   expect(options).toEqual({ timezone: 'America/New_York' });
 });
 
-test('8:00 AM Eastern is a real, single instant on the clock-change days, and the day key is that ET date', () => {
+test('8:00 AM Eastern is a real, single instant on the clock-change days', () => {
   // Spring forward 2026-03-08 and fall back 2026-11-01 both change the clocks at 2 AM, before 8:00.
   const cases = [['2026-03-07', '13:00'], ['2026-03-08', '12:00'], ['2026-03-09', '12:00'], ['2026-10-31', '12:00'], ['2026-11-01', '13:00'], ['2026-11-02', '13:00']];
   for (const [day, utcTime] of cases) {
@@ -73,12 +73,12 @@ test('8:00 AM Eastern is a real, single instant on the clock-change days, and th
 
 test('the job runs once inside runExclusive', async () => {
   await bannerTick();
-  expect(runExclusive).toHaveBeenCalledWith('morning-banner', expect.any(Function));
-  expect(runMorningBanner).toHaveBeenCalledTimes(1);
+  expect(runExclusive).toHaveBeenCalledWith('overnight-banners', expect.any(Function));
+  expect(sendOvernightBanners).toHaveBeenCalledTimes(1);
 });
 
 test('a failed run is logged, never thrown out of the tick', async () => {
-  runMorningBanner.mockRejectedValueOnce(new Error('connection reset'));
+  sendOvernightBanners.mockRejectedValueOnce(new Error('connection reset'));
   await expect(bannerTick()).resolves.toBeUndefined();
-  expect(logger.error).toHaveBeenCalledWith('Morning banner failed: connection reset');
+  expect(logger.error).toHaveBeenCalledWith('Overnight banners failed: connection reset');
 });
