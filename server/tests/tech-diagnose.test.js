@@ -111,4 +111,5 @@ test('a note goes to the read\'s own maker, and an id that is not one is refused
   expect(noteRead).toHaveBeenCalledWith(expect.objectContaining({ id: ID, technicianId: 'owner-1', tapped: 'ghost-ant' }));
   expect((await send('/read/nope', {}, 'PATCH')).status).toBe(400);
   expect(technicianMayReach('POST', '/api/tech/snap-id/diagnose')).toBeFalsy();
+  expect([technicianMayReach('GET', `/api/tech/snap-id/visit/${ID}/uses`), technicianMayReach('GET', '/api/tech/snap-id/visit/all/uses')]).toEqual([true, false]);
 });
