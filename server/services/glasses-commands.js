@@ -47,7 +47,10 @@ const SAY = {
 
 /** What is said before pressing twice confirms the card (owner "Yes." 2026-12-28), or null: it waits on the phone. The card's own
  * words decide (plain-card.js `aloud`): a card without them, or a second card beside it, never takes a press. */
-const pressWords = (cards) => (cards.length === 1 && glassesPressFinishLive() && cards[0].contract?.plain?.aloud) || null;
+const pressWords = (cards) => (cards.length === 1 && takesPress(cards[0].tool) && cards[0].contract?.plain?.aloud) || null;
+/** A change marked `press_with_own_gate` (action-policy.json) takes the press whenever its own switch is on, without the one for
+ * finishing visits (owner "Don't have it switched off." 2026-12-28, "on my way"): its switch off, there is no such card. */
+const takesPress = (tool) => glassesPressFinishLive() || require('./intelligence-bar/action-registry').actions.get(tool)?.press_with_own_gate === true;
 
 // ── What is said aloud ──────────────────────────────────────────────
 
@@ -246,8 +249,8 @@ async function press(holder, { cardId, cardHash }) {
   const [row] = await db('glasses_commands as c').where({ 'c.pass_id': holder.passId, 'c.card_id': cardId, 'c.card_hash': cardHash, 'c.ends': 'press' })
     .whereNull('c.pressed_at').where('c.press_until', '>', db.fn.now())
     .whereNotExists(db('glasses_commands as newer').where({ 'newer.pass_id': holder.passId }).whereRaw('newer.seq > c.seq').select(db.raw('1')))
-    .update({ pressed_at: db.fn.now() }).returning(['seq', 'request_id']);
-  if (!row || !glassesPressFinishLive()) return { done: false, say: SAY.notDone };
+    .update({ pressed_at: db.fn.now() }).returning(['seq', 'request_id', 'action']);
+  if (!row || !takesPress(row.action)) return { done: false, say: SAY.notDone };
   const work = confirm(holder, row.seq, { cardId, cardHash });
   const late = new Promise((resolve) => { setTimeout(resolve, PRESS_ANSWER_MS).unref(); });
   const answer = await Promise.race([work, late]);
