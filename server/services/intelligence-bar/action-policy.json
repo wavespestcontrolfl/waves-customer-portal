@@ -2634,5 +2634,29 @@
     "role": "admin",
     "approval": null,
     "scope": "broad"
+  },
+  "get_visit_prices": {
+    "module": "tech-tools.js",
+    "domain": "tech",
+    "kind": "read",
+    "role": "technician_or_admin",
+    "approval": null,
+    "scope": "record"
+  },
+  "get_customer_billing": {
+    "module": "tech-tools.js",
+    "domain": "tech",
+    "kind": "read",
+    "role": "technician_or_admin",
+    "approval": null,
+    "scope": "record"
+  },
+  "get_customer_texts": {
+    "module": "tech-tools.js",
+    "domain": "tech",
+    "kind": "read",
+    "role": "technician_or_admin",
+    "approval": null,
+    "scope": "record"
   }
 }

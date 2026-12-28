@@ -2112,6 +2112,10 @@ function mapAnnualPrepayTerm(term) {
   };
 }
 
+// The Billing tab as a technician reads it, for the customer screen and the Intelligence Bar.
+const billingForTechnician = (req, customerId) => require('../services/customers/tech-customer-billing')
+  .techCustomerBilling(req, customerId, { mapAnnualPrepayTerm, dateOnlyForApi });
+
 function adminNotificationPrefsDbUpdates(body = {}, existing = {}) {
   const dbUpdates = {};
 
@@ -4042,7 +4046,7 @@ router.get('/:id', async (req, res, next) => {
     });
     if (!isTechnician) return res.json(payload);
     const techPayload = techSafe360Payload(payload, { technicianId: req.technicianId });
-    const billing = await require('../services/customers/tech-customer-billing').techCustomerBilling(req, c.id, { mapAnnualPrepayTerm, dateOnlyForApi });
+    const billing = await billingForTechnician(req, c.id);
     const bookFor = await require('../services/tech-book-visit').newCustomerBooker(req, c.id);
     res.json({ ...techPayload, ...billing, bookFor });
   } catch (err) { next(err); }
@@ -7627,6 +7631,7 @@ function refundPaymentFromBar({ customerId, paymentId, amount, actor }) {
   });
 }
 module.exports.refundPaymentFromBar = refundPaymentFromBar;
+module.exports.billingForTechnician = billingForTechnician;
 module.exports.setCustomerBillToFromBar = setCustomerBillToFromBar;
 module.exports.setServiceContactsFromBar = setServiceContactsFromBar;
 module.exports.setCustomerAddressFromPick = setCustomerAddressFromPick;

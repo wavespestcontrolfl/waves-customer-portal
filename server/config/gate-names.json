@@ -830,7 +830,7 @@
   "GATE_TECH_DICTATION_UPLOAD": ["Voice notes on any phone browser", "Records and transcribes technician completion notes on phones that lack built-in dictation."],
   "GATE_TECH_ESTIMATES": ["Technician estimates from the phone", "Lets technicians price estimates and, later, send them by text or email, using paid property lookups."],
   "GATE_TECH_ESTIMATE_DISCOUNTS": ["Technician discounts on estimates", "Lets a technician apply one preset discount on a walk-up estimate, lowering the customer's price."],
-  "GATE_TECH_FIELD_COACH": ["Field coach AI for technicians", "Gives technicians a low-cost AI helper on their phones, with a small paid charge per question."],
+  "GATE_TECH_FIELD_COACH": ["Intelligence Bar for technicians", "Gives technicians the Intelligence Bar on their phones, with a small paid charge per question."],
   "GATE_TECH_FIELD_PHOTO_ID": ["One-tap bug photo ID", "Identifies a pest from a technician's photo using paid AI, without contacting the customer."],
   "GATE_TECH_JOB_TYPE_CHECKS": ["Job type from the service list", "Checks which technician can do a visit using the service list instead of the visit's name."],
   "GATE_TECH_LINES": ["Phone lines for each technician", "Sends a text or call on a technician's own line to that technician."],

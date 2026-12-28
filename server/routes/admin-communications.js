@@ -2489,7 +2489,7 @@ function replyPaging(enabled, pendingIds, next) {
 
 // GET /api/admin/communications/log — SMS history (reads unified messages
 // table since PR 2; sms_log still gets dual-written for legacy consumers).
-router.get('/log', async (req, res, next) => {
+async function smsLogHandler(req, res, next) {
   try {
     const { customerId, direction, messageType, page, limit, search, needsResponse } = req.query;
     if (customerId && isTechnicianRequest(req) && !(await mayMessageCustomer(req, customerId))) {
@@ -2739,7 +2739,8 @@ router.get('/log', async (req, res, next) => {
       db, payload, { req, contactFilter, anchorSid, messages: payload.messages },
     ));
   } catch (err) { next(err); }
-});
+}
+router.get('/log', smsLogHandler);
 
 // The composer's suggestions without a reply that carries card details, or the translation of a text that does.
 function suggestionsForLogin(req, answer) {
@@ -5311,6 +5312,15 @@ function placeCallFromAlert({ body, technicianId }) {
   });
 }
 module.exports.placeCallFromAlert = placeCallFromAlert;
+// A technician's question about a customer's texts (services/intelligence-bar/tech-account-reads.js) runs the SAME handler as
+// GET /log, without an HTTP request, so it reads what Messages shows that login. `caller` is { techRole, technicianId }.
+// Resolves { status, json }; an error passed to next() rejects.
+async function readSmsLog({ caller, query }) {
+  const { res, out } = collectedReply();
+  await smsLogHandler({ ...caller, query }, res, (err) => { throw err; });
+  return { status: out.status, json: out.body };
+}
+module.exports.readSmsLog = readSmsLog;
 // The phone an office login's call rings first, as callHandler picks it, for the Intelligence Bar's card: { bridgePhone, own }.
 module.exports.staffBridgePhone = (technicianId) => resolveCallBridgePhone({ technicianId, adminPhone: process.env.ADAM_PHONE || '+19415993489' });
 // The like's text (POST /messages/:id/like): the same handler with the fields

@@ -421,7 +421,7 @@ const READ_ONLY = [
   'query_stock', 'get_stock_movements', 'get_restock_queue',
   'get_revenue_overview', 'get_service_line_pnl', 'get_ad_attribution',
   'get_tech_revenue_performance', 'compare_revenue_periods', 'get_top_revenue_customers',
-  'get_my_route', 'get_stop_details', 'get_lawn_stop_context', 'get_mix_coach', 'get_service_history', 'get_product_info', 'get_protocol',
+  'get_my_route', 'get_visit_prices', 'get_customer_billing', 'get_customer_texts', 'get_stop_details', 'get_lawn_stop_context', 'get_mix_coach', 'get_service_history', 'get_product_info', 'get_protocol',
   'check_customer_status', 'search_knowledge_base', 'search_staff_documents', 'get_weather_conditions',
   'get_review_stats', 'get_unresponded_reviews', 'draft_review_reply', 'get_outreach_candidates',
   'search_reviews', 'get_review_trends', 'get_velocity_pipeline',
