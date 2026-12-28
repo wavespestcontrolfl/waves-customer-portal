@@ -161,7 +161,7 @@ function calendarPromise(read, message, previous = null) {
   if (type === 'move') return movePromise(item, sentAt);
   const day = statedDay(item, said, sentAt);
   if (day === false) return null;
-  return type === 'remove' ? { type, day } : visitPromise(day, said, sentAt, previous, item.quote);
+  return type === 'remove' ? { type, day } : visitPromise(day, said, sentAt, previous, `${item.quote || ''} ${read.description}`);
 }
 
 // On the books and not on hold: a visit put on hold (visit-hold.js) is off the schedule until it is rebooked.
@@ -175,7 +175,7 @@ async function intakePromise(conn, { item: read, message, previous, customerId, 
   const promise = calendarPromise(item, message, previous);
   if (!promise) return null;
   // "Your lawn and pest visits": two services are two things to show, so the ordinary rules judge it.
-  const lines = linesOfServiceName(`${item.description} ${item.quote || ''}`);
+  const lines = linesOfServiceName(`${read.description} ${item.quote || ''}`);
   if (lines.length > 1) return null;
   const service = lines.length ? { service: lines[0] } : {};
   if (promise.type === 'visit') return { ...promise, ...service };

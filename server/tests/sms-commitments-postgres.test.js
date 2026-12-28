@@ -5435,6 +5435,11 @@ postgres('SMS commitments on PostgreSQL', () => {
       expect(Boolean((await promise('cancel your visit tomorrow', { due_date: tomorrow })).sms_context.calendar)).toBe(stamped);
     });
 
+    test('our own words give the day; the service the reader named stays', async () => {
+      const row = await promise('come out for the lawn', { quote: 'We will come out tomorrow' });
+      expect(row.sms_context.calendar).toMatchObject({ type: 'visit', day: tomorrow, service: 'lawn' });
+    });
+
     test('put on hold is off the schedule (owner 2026-12-28)', async () => {
       const gate = process.env.GATE_VISIT_HOLD;
       process.env.GATE_VISIT_HOLD = 'true';
