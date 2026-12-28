@@ -165,15 +165,16 @@ export function whoLabel(row) {
   return formatPhone(phoneOf(row)) || "Unknown caller";
 }
 
-// Call or text the person the promise is to, without opening the call first.
-function ContactButtons({ row }) {
+// Call or text the person the promise is to, or open the call it was made on.
+function CallerButtons({ row, onOpenCall }) {
   const openMessages = useCustomerSms();
   const phone = phoneOf(row);
   const customer = { id: row.customer_id || null, firstName: row.customer_first_name || "", lastName: row.customer_last_name || "", phone };
   return (
     <>
       <CallBridgeLink styledButton className={buttonStyles({ variant: "primary" })} phone={phone} customerName={whoLabel(row)} customerIdHint={row.customer_id}>Call</CallBridgeLink>
-      {openMessages && <Button onClick={() => openMessages(customer, { layout: "sheet" })}>Text</Button>}
+      {phone && openMessages && <Button onClick={() => openMessages(customer, { layout: "sheet" })}>Text</Button>}
+      <Button onClick={() => onOpenCall(row)}>Open call</Button>
     </>
   );
 }
@@ -499,8 +500,7 @@ export default function OwedTabV2({ navigation }) {
               )}
               <div className="flex md:flex-wrap gap-2 u-mobile-slider u-action-row">
                 {state.enabled && <Button disabled={busyId === row.id} onClick={() => act(row, "fulfill")}>Done</Button>}
-                {canOpenCall && phoneOf(row) && <ContactButtons row={row} />}
-                {canOpenCall && <Button onClick={() => openCall(row)}>Open call</Button>}
+                {canOpenCall && <CallerButtons row={row} onOpenCall={openCall} />}
                 {state.enabled && <Button variant="ghost" disabled={busyId === row.id} onClick={() => dismiss(row)}>Dismiss</Button>}
               </div>
             </li>
