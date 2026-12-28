@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CUSTOMER_SURFACE } from '../../theme-customer';
+import { scoreHistoryHeadline } from './chartHeadlines';
 import { ArrowDownRight, ArrowRight, ArrowUpRight, Minus, Sparkles } from 'lucide-react';
 
 /**
@@ -158,8 +159,8 @@ export function PressureHistoryChart({ history, cadence }) {
 
   const cadenceWord = CADENCE_LABELS[cadence] || '';
   const subtitle = cadenceWord
-    ? `Last ${points.length} ${cadenceWord} visit${points.length === 1 ? '' : 's'}`
-    : `Last ${points.length} visits`;
+    ? `last ${points.length} ${cadenceWord} visit${points.length === 1 ? '' : 's'}`
+    : `last ${points.length} visits`;
   const firstPt = points[0];
   const lastPt = points[points.length - 1];
   const chartAriaLabel = `Score history across ${points.length} visits from ${firstPt.score.toFixed(1)} to ${lastPt.score.toFixed(1)} out of ${MAX_SCORE}.`;
@@ -179,11 +180,9 @@ export function PressureHistoryChart({ history, cadence }) {
           }
         }
       `}</style>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 6 }}>
-        <div style={{ fontSize: 14, letterSpacing: '0.06em', textTransform: 'uppercase', color: CUSTOMER_SURFACE.muted, fontWeight: 700 }}>
-          Score history
-        </div>
-        <div style={{ fontSize: 14, color: CUSTOMER_SURFACE.muted }}>{subtitle}</div>
+      <div style={{ marginBottom: 8 }}>
+        <div style={{ fontSize: 18, fontWeight: 700, color: CUSTOMER_SURFACE.text }}>{scoreHistoryHeadline(firstPt.score, lastPt.score)}</div>
+        <div style={{ fontSize: 14, color: CUSTOMER_SURFACE.muted }}>Score history, {subtitle}</div>
       </div>
       <div
         role="img"

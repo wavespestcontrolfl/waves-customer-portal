@@ -10,6 +10,7 @@
 //   - No score, rating or grade of any kind (owner 2026-12-22).
 //   - Charts hide themselves when their inputs are missing, rather than drawing empty.
 
+import { mowingHeadline, mowingTrendHeadline, rainHeadline, waterGapHeadline, waterWeekHeadline } from '../chartHeadlines';
 import { useRef, useState, useEffect, useContext } from 'react';
 import { outsideSlider } from '../../../lib/lawn-slider';
 import { COLORS, FONTS } from '../../../theme-brand';
@@ -169,6 +170,12 @@ export function CardTitle({ children, sub }) {
       {sub ? <div style={{ fontSize: 14, color: MUTED, marginTop: 3 }}>{sub}</div> : null}
     </div>
   );
+}
+
+// A chart opens with its point; its name moves to the gray line (customer-doc-style-guide.md, "Charts").
+function ChartTitle({ name, say, sub }) {
+  if (!say) return <CardTitle sub={sub}>{name}</CardTitle>;
+  return <CardTitle sub={sub ? `${name} ${sub}` : name}>{say}</CardTitle>;
 }
 
 function inchLabel(v) {
@@ -1131,7 +1138,7 @@ export function WaterIntakeBar({ water = {}, irrigationHref = IRRIGATION_SETUP_H
     ? Number(water.totalInches)
     : (hasRain ? rain : 0) + (hasIrr ? irrigation : 0);
   const hasTarget = known(water.targetInches);
-  const status = water.status || 'unknown';
+  const headline = waterWeekHeadline(water);
   // The bar scales to what it DRAWS: the stacked visible segments count even
   // when the Total row is suppressed, or a lone rain segment clamps to a full
   // bar and misplaces the target marker (codex P2 r10).
@@ -1143,7 +1150,7 @@ export function WaterIntakeBar({ water = {}, irrigationHref = IRRIGATION_SETUP_H
 
   return (
     <Card>
-      <CardTitle>Water This Week</CardTitle>
+      <ChartTitle name="Water This Week" say={headline} />
       <WaterFacts water={water} note={water.targetNote} />
       {/* Stacked bar with a target marker — segments grow on mount. Skipped
           entirely when nothing is measurable (all-missing payload kept alive
@@ -1165,7 +1172,7 @@ export function WaterIntakeBar({ water = {}, irrigationHref = IRRIGATION_SETUP_H
         </div>
       ) : null}
       <div style={{ marginTop: 14, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-        <StatusPill status={status === 'unknown' ? 'tracking' : status} small />
+        {headline ? null : <StatusPill status={water.status} small />}
         {/* When the rain reading is solid and only the schedule is missing,
             "Limited data this week" blamed the rain — name the actual gap.
             hasRain is a strict known() check, so a rain-unknown report keeps
@@ -1275,7 +1282,7 @@ export function RainLast7DaysChart({ days = [], confidence = null, source = null
   const max = Math.max(0.25, ...data.map((d) => Number(d.in)));
   return (
     <CareContainer embedded={embedded}>
-      <CardTitle sub="Why we’re talking about watering. Tap a bar for the day’s total.">Rain in Your Area — Last 7 Days</CardTitle>
+      <ChartTitle name="Rain in Your Area, Last 7 Days" say={rainHeadline(data.map((d) => Number(d.in)))} />
       <div ref={chartRef} style={{ display: 'flex', alignItems: 'flex-end', gap: 8, height: 116, marginTop: 4 }}>
         {data.map((d, i) => {
           const v = Number(d.in);
@@ -1350,7 +1357,7 @@ export function MowingHeightGauge({ mowing = {}, embedded }) {
   const status = hasGauge ? (mowing.status || (measured < lo ? 'too_short' : measured > hi ? 'too_tall' : 'ideal')) : null;
   return (
     <CareContainer embedded={embedded}>
-      <CardTitle>Mowing Height</CardTitle>
+      <ChartTitle name="Mowing Height" say={mowingHeadline(status)} />
       {hasGauge ? (
         <>
           <div className="lawn-fact-list lawn-mowing-facts" role="group" aria-label="Mowing height readings" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 16, fontSize: 14, color: BODY, marginBottom: 16 }}>
@@ -1371,7 +1378,6 @@ export function MowingHeightGauge({ mowing = {}, embedded }) {
             <span style={{ position: 'absolute', left: idealLabelLeft(lo, hi, axisMax), transform: 'translateX(-50%)' }}>Ideal</span>
             <span>Too tall</span>
           </div>
-          <div style={{ marginTop: 12 }}><StatusPill status={status} small /></div>
         </>
       ) : null}
       {photoUrl ? (
@@ -1525,7 +1531,7 @@ const FIGURE_HALO = { paintOrder: 'stroke', stroke: CARD, strokeWidth: 4, stroke
 // ── 6. Trends across visits ──────────────────────────────────────────────────────
 // Reusable line chart. points = [{ label, value }]. Needs 2+ readings to draw
 // (a single visit has no trend — matches V1, which hides the trend until 2+ visits).
-export function LawnTrendChart({ title, sub, points = [], domain, unit = '', accent = COLORS.glassNavy, zeroLine = false, band = null, compact = false, footnote = null, explanation = null }) {
+export function LawnTrendChart({ title, sub, points = [], domain, unit = '', accent = COLORS.glassNavy, zeroLine = false, band = null, headline = null, footnote = null, explanation = null }) {
   const { print, instant } = useChartPrintState();
   const [chartRef, mounted] = useInViewOnce(0.25);
   const [active, setActive] = useState(null);
@@ -1535,7 +1541,7 @@ export function LawnTrendChart({ title, sub, points = [], domain, unit = '', acc
   if (pts.length < 2) return null;
 
   const W = 300;
-  const H = compact ? 108 : 144;
+  const H = 144;
   const padX = 12;
   const padTop = 16;
   const padBottom = 34; // the dates, with room above them for a low latest figure
@@ -1558,9 +1564,8 @@ export function LawnTrendChart({ title, sub, points = [], domain, unit = '', acc
   const labelX = (i) => Math.max(padX + 14, Math.min(W - padX - 14, x(i)));
 
   return (
-    <Card style={compact ? { marginBottom: 0, padding: 16 } : undefined}>
-      <CardTitle sub={compact ? undefined : sub}>{title}</CardTitle>
-      {compact ? <div style={{ fontSize: 14, color: MUTED, marginTop: -8, marginBottom: 8 }}>{sub}</div> : null}
+    <Card>
+      <ChartTitle name={title} say={headline} sub={sub} />
       {/* role="group", NOT "img": an img role makes every descendant
           presentational, which would strip the keyboard-focusable point
           buttons back out of the accessibility tree (codex P2 #2824 r2). */}
@@ -1644,10 +1649,11 @@ export function LawnTrends({ trends = {} }) {
   const mowingBand = (rawBand[0] != null && rawBand[1] != null
     && Number.isFinite(Number(rawBand[0])) && Number.isFinite(Number(rawBand[1]))) ? rawBand : null;
   const minis = [
-    waterGap && { key: 'water', title: 'Water Gap', explanation: 'This compares recorded water with the weekly target. Zero is on target; negative values indicate a shortfall and positive values indicate a surplus.', sub: 'vs. weekly target', points: waterGap, unit: '"', zeroLine: true, accent: gapAccent(lastVal(waterGap)) },
+    waterGap && { key: 'water', title: 'Water Gap', headline: waterGapHeadline(lastVal(waterGap)), explanation: 'This compares recorded water with the weekly target. Zero is on target; negative values indicate a shortfall and positive values indicate a surplus.', sub: 'vs. weekly target', points: waterGap, unit: '"', zeroLine: true, accent: gapAccent(lastVal(waterGap)) },
     mowing && {
       key: 'mow',
       title: 'Mowing Height',
+      headline: mowingTrendHeadline(lastVal(mowing), mowingBand),
       explanation: 'These are the lawn-length readings recorded during service. Compare them with the ideal band for your grass variety.',
       sub: mowingBand ? 'vs. ideal band' : 'recent readings',
       points: mowing,
@@ -1664,7 +1670,7 @@ export function LawnTrends({ trends = {} }) {
   return (
     <div className="lawn-trend-grid" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 16, marginBottom: 16 }}>
       {minis.map((m) => (
-        <LawnTrendChart key={m.key} title={m.title} sub={m.sub} explanation={m.explanation} points={m.points}
+        <LawnTrendChart key={m.key} title={m.title} headline={m.headline} sub={m.sub} explanation={m.explanation} points={m.points}
           unit={m.unit} zeroLine={m.zeroLine} band={m.band} accent={m.accent} />
       ))}
     </div>

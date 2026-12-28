@@ -166,11 +166,12 @@ describe('water card in lead mode', () => {
     expect(details[0].open).toBe(false);
   });
 
-  it('orders numbers, status pill, plan callout, then the expander, and keeps the plan test ids', () => {
+  it('orders the headline, numbers, plan callout, then the expander, and keeps the plan test ids', () => {
     const { container } = render(<WaterIntakeBar water={{ ...WATER, weekPlan: PLAN, confidence: 'high' }} aftercare={REVIEW_AFTERCARE} lead />);
     const text = container.textContent;
-    expect(text.indexOf('Target range')).toBeLessThan(text.indexOf('Balanced'));
-    expect(text.indexOf('Balanced')).toBeLessThan(text.indexOf(PLAN.title));
+    expect(text.indexOf('Water was on the weekly target')).toBe(0);
+    expect(screen.queryByText('Balanced')).toBeNull();
+    expect(text.indexOf('Target range')).toBeLessThan(text.indexOf(PLAN.title));
     expect(text.indexOf(PLAN.title)).toBeLessThan(text.indexOf('Why this reading'));
     expect(screen.getByTestId('lawn-week-plan-title')).toHaveTextContent(PLAN.title);
     expect(screen.getByTestId('lawn-week-plan-detail')).toHaveTextContent(PLAN.detail);

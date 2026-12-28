@@ -125,14 +125,15 @@ describe('LawnTrends mowing band honesty', () => {
 
   it('unknown band ([null, null] from the server) shows readings without a false off-target accent', () => {
     render(<LawnTrends trends={{ mowing, mowingBand: [null, null] }} />);
-    expect(screen.getByText('Mowing Height')).toBeInTheDocument();
-    expect(screen.getByText('recent readings')).toBeInTheDocument();
-    expect(screen.queryByText('vs. ideal band')).not.toBeInTheDocument();
+    expect(screen.getByText('Your grass was last measured at 3.4"')).toBeInTheDocument();
+    expect(screen.getByText('Mowing Height recent readings')).toBeInTheDocument();
+    expect(screen.queryByText(/ideal band$/)).not.toBeInTheDocument();
   });
 
   it('a real band keeps the vs. ideal band framing', () => {
     render(<LawnTrends trends={{ mowing, mowingBand: [3.5, 4.0] }} />);
-    expect(screen.getByText('vs. ideal band')).toBeInTheDocument();
+    expect(screen.getByText('Your grass was 0.1" shorter than ideal')).toBeInTheDocument();
+    expect(screen.getByText('Mowing Height vs. ideal band')).toBeInTheDocument();
   });
 });
 
