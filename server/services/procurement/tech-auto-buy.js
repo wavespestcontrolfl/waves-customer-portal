@@ -9,7 +9,7 @@
  * `auto` is gone after either, and a stopped order comes back without it, so one tap is approved here at most once. `since`
  * is when the setting was turned on: off and on again, an order from before is not bought.
  *
- * Runs after each run of the order Mac, and every 15 minutes on the server for when the Mac died.
+ * Quick orders (quick-order.js) are decided here too. Runs after each run of the order Mac, and every 15 minutes on the server for when the Mac died.
  */
 const db = require('../../models/db');
 const logger = require('../logger');
@@ -116,11 +116,13 @@ async function decideTap(tap, now) {
   if (why) await handToOffice(tap, why, now);
 }
 
-/** Decides every answered tap, then tells the office what was bought. One that fails holds up no other, and is tried again. */
+/** Decides every answered tap and quick order, then tells the office what was bought. One that fails holds up no other, and is tried again. */
 async function settleTechBuys({ now = new Date() } = {}) {
   const failed = [];
   const attempt = async (work) => { try { await work(); } catch (err) { failed.push(err.message); } };
   for (const tap of await answeredTaps(db, now)) await attempt(() => decideTap(tap, now));
+  const { answeredQuickOrders, settleQuickOrder } = require('./quick-order');
+  for (const tap of await answeredQuickOrders(db, now)) await attempt(() => settleQuickOrder(tap, now));
   for (const orderId of await untoldOrders()) await attempt(() => tellOrder(orderId));
   if (!failed.length) return;
   logger.error(`[tech-auto-buy] not settled, tried again next time: ${failed.join('; ')}`);
