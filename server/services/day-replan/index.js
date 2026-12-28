@@ -72,8 +72,9 @@ const { windowByKey } = require('../auto-dispatch/dry-time');
 const RouteOptimizer = require('../route-optimizer');
 const {
   planDay, DEFAULT_OPTIONS, OVERLAP_CLEAR_MAX_EXTRA_DRIVE_MIN,
-  OVERLAP_CLEAR_MAX_EXTRA_END_MIN, OVERLAP_CLEAR_MAX_HOUSEHOLDS_PER_OVERLAP, JOIN_MAX_EXTRA_MIN, countSplitStays,
+  OVERLAP_CLEAR_MAX_EXTRA_END_MIN, OVERLAP_CLEAR_MAX_HOUSEHOLDS_PER_OVERLAP,
 } = require('./planner');
+const { JOIN_MAX_EXTRA_MIN, countSplitStays, withHomeKeys } = require('./same-home');
 const { coVisitGroups, coVisitMinutes, appSimCheck, finalVerdict, planSequence } = require('./app-sim');
 const { movedRowsSplitSameHouse } = require('../auto-dispatch/placement-guards');
 const { loadSentReminder24hIds } = require('../auto-dispatch/route-tiers');
@@ -876,21 +877,6 @@ function syncCoVisitReasons(groups) {
     if (list.length <= 1) continue;
     for (const group of list) for (const e of group) if (!e.why) e.why = 'same_customer';
   }
-}
-
-/**
- * The planner stops with a `homeKey`: one customer's stops at one home share it. The home is the app's own
- * same-place rule (current-conflict.js samePlace: property, else the full address with its unit), so two units of one
- * building, or a home whose address is not known, are never read as one.
- */
-function withHomeKeys(stops, groups) {
-  const { samePlace } = require('../auto-dispatch/current-conflict');
-  const leads = groups.map((g) => g[0].row);
-  const firstAtHome = (row) => leads.find((other) => String(other.customer_id) === String(row.customer_id) && samePlace(other, row));
-  return stops.map((stop, i) => {
-    const first = leads[i].customer_id == null ? null : firstAtHome(leads[i]);
-    return first ? { ...stop, homeKey: String(first.id) } : stop;
-  });
 }
 
 function mergedPlannerOptions(env) {

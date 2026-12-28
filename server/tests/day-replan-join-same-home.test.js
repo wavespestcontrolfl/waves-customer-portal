@@ -16,7 +16,8 @@ jest.mock('../services/rebooker', () => { throw new Error('the rebooker must not
 
 const logger = require('../services/logger');
 const { getCustomerSchedulingPreferences } = require('../services/auto-dispatch/preferences');
-const { planDay, countSplitStays, evaluateVerdict } = require('../services/day-replan/planner');
+const { planDay, evaluateVerdict } = require('../services/day-replan/planner');
+const { countSplitStays } = require('../services/day-replan/same-home');
 const { runDayReplanIfEnabled } = require('../services/day-replan');
 const { dayReplanJoinSameHomeLive } = require('../config/feature-gates');
 const { makeDb, row, makeApplyDeps, HQ } = require('./helpers/day-replan-db');

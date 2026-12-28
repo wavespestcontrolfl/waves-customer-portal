@@ -73,8 +73,8 @@ const {
 const OVERLAP_CLEAR_MAX_EXTRA_DRIVE_MIN = 15;
 const OVERLAP_CLEAR_MAX_EXTRA_END_MIN = 30;
 const OVERLAP_CLEAR_MAX_HOUSEHOLDS_PER_OVERLAP = 2;
-const JOIN_MAX_EXTRA_MIN = 10;
-const JOIN_MAX_HOUSEHOLDS_PER_STAY = 3;
+
+const { JOIN_MAX_HOUSEHOLDS_PER_STAY, countSplitStays, joinSplits } = require('./same-home');
 
 const DEFAULT_OPTIONS = Object.freeze({
   promiseMin: 120,
@@ -242,22 +242,6 @@ function countMovedHouseholds(stops, slotsByIdOrArr) {
     if (Number.isFinite(startMin) && startMin !== stops[i].slotStartMin) moved.add(householdKeyOf(stops[i]));
   }
   return moved.size;
-}
-
-/** Extra stays at homes visited more than once in `order` (stop indexes): 0 when every home's stops are back to back. */
-function countSplitStays(stops, order) {
-  const seen = new Set();
-  let splits = 0;
-  let prevHome = null;
-  for (const idx of order) {
-    const home = stops[idx].homeKey ?? null;
-    if (home != null && home !== prevHome) {
-      if (seen.has(home)) splits += 1;
-      seen.add(home);
-    }
-    prevHome = home;
-  }
-  return splits;
 }
 
 function resolveOptions(options) {
@@ -615,12 +599,6 @@ function attachJoinLimits(ctx, current) {
   ctx.joinLimit = current.driveMin + allowance;
   ctx.currentSplits = countSplitStays(ctx.stops, ctx.baseOrder);
   ctx.dayEndMin = boundedEndCap(current.endMin, allowance, ctx.opts.closeMin);
-}
-
-/** Split stays today and in `plan`, for the join objective only. */
-function joinSplits(ctx, plan) {
-  if (ctx.joinLimit == null) return {};
-  return { currentSplits: ctx.currentSplits, plannedSplits: plan?.splits ?? ctx.currentSplits };
 }
 
 function verdictInputForCtx(ctx, planned, plannedOverlaps, movedHouseholds, budgetExceeded = false) {
@@ -1166,6 +1144,6 @@ function planDay({ stops, origin, departureMin, legMin, options = {} }) {
 module.exports = {
   planDay, DEFAULT_OPTIONS, LAWN_MORNING_PENALTY_MIN, MAX_LAWN_MORNING_PENALTY_MIN,
   OVERLAP_CLEAR_MAX_EXTRA_DRIVE_MIN, OVERLAP_CLEAR_MAX_EXTRA_END_MIN,
-  OVERLAP_CLEAR_MAX_HOUSEHOLDS_PER_OVERLAP, JOIN_MAX_EXTRA_MIN, JOIN_MAX_HOUSEHOLDS_PER_STAY, countSplitStays, countIllegalOverlaps, countMovedHouseholds,
+  OVERLAP_CLEAR_MAX_HOUSEHOLDS_PER_OVERLAP, countIllegalOverlaps, countMovedHouseholds,
   computeOverlapMaxServiceEndMin, computeOverlapMaxReturnAtMin, evaluateVerdict,
 };
