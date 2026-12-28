@@ -67,6 +67,27 @@ postgres('planned costs (live Postgres)', () => {
   const product = (name) => trx('products_catalog').where({ name }).first();
   const missingIn = async () => [...(await pricedLawnProgram(trx)).steps.values()].flatMap((step) => step.missing);
 
+  /** A finished visit of a service with a stored list; `used` is [product, dollars]. */
+  const listed = async (service_type, date, used = [], booking = {}) => {
+    const [customer_id, id] = [randomUUID(), randomUUID()];
+    await trx('customers').insert({ id: customer_id, first_name: 'Sample', last_name: 'Customer', phone: '+19415550142' });
+    await trx('scheduled_services').insert({ id, customer_id, service_type, status: 'completed', scheduled_date: date, ...booking });
+    const [record] = await trx('service_records').insert({ customer_id, service_type, status: 'completed', scheduled_service_id: id, service_date: date }).returning('id');
+    const products_used = used.map(([{ id: product_id, name }, line]) => ({ product_id, product_name: name, qty: 1, unit: 'fl_oz', line }));
+    const products_cost = used.reduce((total, [, line]) => total + line, 0);
+    await trx('job_costs').insert({ customer_id, scheduled_service_id: id, service_record_id: record.id, service_date: date, service_type, revenue: 100, labor_cost: 0, drive_cost: 8,
+      products_cost, total_cost: 8 + products_cost, products_used: JSON.stringify(products_used), charged_on_job_minutes: 20, charged_drive_minutes: 20 });
+  };
+  const PEST = 'Quarterly Pest Control Service';
+  const planOf = async (key) => (await getRealMargins(trx, { now: NOW })).services.find((service) => service.key === key).plan.products;
+  /** The pest list, made up: 2 fl oz of the first product, $32 for 320 fl oz, in force since noon on December 10. */
+  const pestList = async () => {
+    const [own, other] = await Promise.all([product(MICROS), product('Heritage G')]);
+    await trx('service_product_usage').where({ service_type: 'Quarterly Pest Control' }).del();
+    await trx('service_product_usage').insert({ service_type: 'Quarterly Pest Control', product_id: own.id, usage_amount: 2, usage_unit: 'fl_oz', updated_at: '2026-12-10T17:00:00Z' });
+    return [own, other];
+  };
+
   /** A finished lawn visit; `used` is [product, dollars, the status and role its record gave it]. */
   const visit = async (date, { sqft = 5000, pattern = 'monthly', grass = 'st_augustine', version = LAWN_V13_VERSION, step = Number(date.slice(5, 7)), used = [] } = {}) => {
     const [customer_id, scheduled_service_id] = [randomUUID(), randomUUID()];
@@ -112,7 +133,7 @@ postgres('planned costs (live Postgres)', () => {
     const [micros, celsius, dropped, extra] = await Promise.all([MICROS, 'Celsius WG', 'LESCO 24-0-11 with PolyPlus OPTI', 'Heritage G'].map(product));
     await visit('2026-11-10', { used: [[micros, 4, 'applied', 'micronutrients'], [celsius, 2, 'applied', 'post_emergent_spot'], [dropped, 10, 'applied', 'nutrition'], [extra, 1, 'off_protocol_applied', null]] });
     // 6 fl oz for each 1,000 sq ft at 10 cents: $3 for 5,000 sq ft. $14 went on the whole lawn, $17 in all.
-    expect((await lawn()).plan).toEqual({ drive: expect.any(Number), products: { visits: 1, missing: [], planned: 3, used: { whole: 14, asNeeded: 2, other: 1 }, per1000: { planned: 0.6, whole: 2.8, all: 3.4 } } });
+    expect((await lawn()).plan).toEqual({ drive: expect.any(Number), products: { visits: 1, missing: [], since: null, planned: 3, used: { whole: 14, asNeeded: 2, other: 1 }, per1000: { planned: 0.6, whole: 2.8, all: 3.4 } } });
   });
 
   it('gives a nine-round visit its round\'s step, not its month\'s', async () => {
@@ -127,6 +148,27 @@ postgres('planned costs (live Postgres)', () => {
     const october = [...(await pricedLawnProgram(trx)).steps.values()].find((step) => step.month === 'Oct');
     await visit('2026-11-02', { step: 10, sqft: 10000 });
     expect((await lawn()).plan.products.planned).toBeCloseTo(october.per1000 * 10, 2);
+  });
+
+  it('holds a pest visit to the list in force on its day, and leaves out a visit with nothing logged', async () => {
+    const [own, other] = await pestList();
+    await listed(PEST, '2026-12-09', [[own, 9]]);
+    await listed(PEST, '2026-12-10', [[own, 3], [other, 1]]);
+    await listed(PEST, '2026-12-11');
+    expect(await planOf('pest')).toEqual({ visits: 1, since: '2026-12-10', missing: [], planned: 0.2, used: { whole: 3, asNeeded: 0, other: 1 }, per1000: false });
+  });
+
+  it('gives no planned figure while a listed product has no price', async () => {
+    const [own] = await pestList();
+    await trx('products_catalog').where({ id: own.id }).update({ best_price: null });
+    await listed(PEST, '2026-12-11', [[own, 3]]);
+    expect(await planOf('pest')).toMatchObject({ planned: null, missing: [own.name] });
+  });
+
+  it('has no product plan for a service whose amounts are for one station or one trap job', async () => {
+    const [own] = await pestList();
+    await listed('Rodent Trapping Service', '2026-12-20', [[own, 3]]);
+    expect(await planOf('rodent')).toBeNull();
   });
 
   it('has no plan for bahia, a one-time visit, a lawn with no size, or a visit from before the program', async () => {

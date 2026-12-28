@@ -368,7 +368,18 @@
       "productLines": [],
       "plan": {
         "drive": 233.33,
-        "products": null
+        "products": {
+          "visits": 12,
+          "since": "2026-12-10",
+          "missing": [],
+          "planned": 24,
+          "used": {
+            "whole": 30,
+            "asNeeded": 0,
+            "other": 5
+          },
+          "per1000": false
+        }
       }
     },
     {

@@ -24,7 +24,7 @@ const { eligibleVendorPricing } = require('./vendor-pricing-eligibility');
 const { loadVisitRates } = require('./tech-cost-rates');
 const { monthWindow, officeLedgerCost } = require('./monthly-financial-snapshot');
 const jobCosting = require('./job-costing');
-const { PLANNED_DRIVE_MINUTES, lawnPlans, productsBesidePlan } = require('./planned-costs');
+const { LISTED_SERVICES, PLANNED_DRIVE_MINUTES, lawnPlans, listedPlans, productsBesidePlan } = require('./planned-costs');
 const featureGates = require('../config/feature-gates');
 
 const PERIODS = [3, 12]; // months, the running one included
@@ -311,6 +311,15 @@ async function addsUp(db, { from, to, total, shown }) {
     && ['yours', 'buyer'].every((basis) => !total[basis] || sum(shown, (row) => toCents(row[basis]?.cost)) === toCents(total[basis].cost));
 }
 
+/** What each visit should have used. A listed service always uses something, so a visit with nothing logged is left out, not read as a saving. */
+async function plansOf(db, rows) {
+  const recordsOf = (keep) => rows.filter((row) => row.service_record_id && keep(row, serviceKeyOf(row))).map((row) => row.service_record_id);
+  return new Map([
+    ...await lawnPlans(db, recordsOf((row, key) => key === 'lawn')),
+    ...await listedPlans(db, recordsOf((row, key) => LISTED_SERVICES.includes(key) && !row.untreated && row.products_used.length > 0)),
+  ]);
+}
+
 async function readMargins(db, months, now) {
   const list = monthsBetween(now, months);
   const [from, to] = [`${list[0]}-01`, etDateString(now)];
@@ -323,7 +332,7 @@ async function readMargins(db, months, now) {
     drives: await drivesByVisit(db, rows),
     uncosted: await uncostedByRecord(db, rows),
     cards: await cardsByTechnician(db, new Set(rows.map((row) => row.technician_id)), to),
-    plans: await lawnPlans(db, rows.filter((row) => row.service_record_id && serviceKeyOf(row) === 'lawn').map((row) => row.service_record_id)),
+    plans: await plansOf(db, rows),
   };
   const visits = rows.map((row) => priceVisit(row, context));
   const catalog = await catalogOf(db, visits, now);

@@ -9,16 +9,25 @@
  *   not in plan     anything else that was used
  *
  * It is the program as written today, before what a single lawn changes (half nitrogen on reclaimed water, a held product).
- * Only visits recorded on this program are held against it, never one from before it began. Tree and shrub has no stored amounts yet.
+ * Only visits recorded on this program are held against it, never one from before it began.
+ *
+ * Pest, mosquito and cockroach read the amounts stored for one visit (service_product_usage) as the tech scorecard reads them, from the day
+ * that list last changed: an older visit followed another mix. The other lists hold the amount for one bedroom, palm, station or trap
+ * job, and how many a visit had is not on file, so those services have no product plan. Tree and shrub has no stored amounts yet.
  * Minutes on the job have no plan here: job costing already books the owner's standard minutes, so both sides would be one number.
  */
 const engine = require('./waveguard-plan-engine');
 const { LAWN_V13_ANY_GRASS_TRACK: TRACK, LAWN_V13_VERSION, isAsNeededRow, isBahiaGrass, lawnProtocols } = require('./lawn-program');
 const { baseQuantityUnit, convertInventoryQuantity } = require('./inventory-units');
 const { calculateInventoryCost } = require('./inventory-cost');
+const { costLineFromUsage } = require('./product-costing');
+const { usageOfRecords } = require('./tech-scorecard-siteone-use');
+const { etDateString } = require('../utils/datetime-et');
+const { dateOnlyString } = require('../utils/date-only');
 const featureGates = require('../config/feature-gates');
 
 const PLANNED_DRIVE_MINUTES = 10; // owner's planning standard, 2026-12-25
+const LISTED_SERVICES = ['pest', 'mosquito', 'cockroach']; // rows of real-margins.js whose stored amounts are for a whole visit
 
 /** Dollars for 1,000 sq ft of one planned product, or null when it has no rate, no price, or units that do not convert. */
 function costPer1000(product, row, targets) {
@@ -88,6 +97,26 @@ async function lawnPlans(db, recordIds) {
   return plans;
 }
 
+/** The plan of each finished visit whose service has a list of amounts, by service record. */
+async function listedPlans(db, recordIds) {
+  const plans = new Map();
+  if (!recordIds.length) return plans;
+  for (const { id, service_date: day, rows, areaSqFt } of await usageOfRecords(db, recordIds)) {
+    if (!rows.length) continue;
+    const since = etDateString(new Date(Math.max(...rows.map((row) => row.updated_at))));
+    if (dateOnlyString(day) < since) continue;
+    const priced = rows.map((row) => ({ ...row, ...costLineFromUsage(row, areaSqFt) }));
+    plans.set(id, {
+      cents: Math.round(sum(priced, (row) => row.cost) * 100),
+      ids: new Set(rows.map((row) => row.product_id)),
+      missing: priced.filter((row) => !row.source).map((row) => row.product_name),
+      asNeeded: new Set(),
+      since,
+    });
+  }
+  return plans;
+}
+
 const sum = (list, valueOf) => list.reduce((total, item) => total + valueOf(item), 0);
 const perThousand = (cents, sqft) => Math.round(cents / (sqft / 1000)) / 100;
 
@@ -95,7 +124,7 @@ const perThousand = (cents, sqft) => Math.round(cents / (sqft / 1000)) / 100;
 function productsBesidePlan(visits) {
   const own = visits.filter((visit) => visit.plan);
   if (!own.length) return null;
-  const sqft = sum(own, ({ plan }) => plan.sqft);
+  const sqft = sum(own, ({ plan }) => plan.sqft || 0);
   const planned = sum(own, ({ plan }) => plan.cents);
   const missing = [...new Set(own.flatMap(({ plan }) => plan.missing))];
   const used = { whole: 0, asNeeded: 0, other: 0 };
@@ -105,11 +134,12 @@ function productsBesidePlan(visits) {
   const all = used.whole + used.asNeeded + used.other;
   return {
     visits: own.length,
+    since: own.map(({ plan }) => plan.since).sort()[0] || null, // the first day its list of amounts was in force
     missing,
     planned: missing.length ? null : planned / 100,
     used: { whole: used.whole / 100, asNeeded: used.asNeeded / 100, other: used.other / 100 },
-    per1000: { planned: missing.length ? null : perThousand(planned, sqft), whole: perThousand(used.whole, sqft), all: perThousand(all, sqft) },
+    per1000: sqft > 0 && { planned: missing.length ? null : perThousand(planned, sqft), whole: perThousand(used.whole, sqft), all: perThousand(all, sqft) },
   };
 }
 
-module.exports = { PLANNED_DRIVE_MINUTES, lawnPlans, pricedLawnProgram, productsBesidePlan };
+module.exports = { LISTED_SERVICES, PLANNED_DRIVE_MINUTES, lawnPlans, listedPlans, pricedLawnProgram, productsBesidePlan };

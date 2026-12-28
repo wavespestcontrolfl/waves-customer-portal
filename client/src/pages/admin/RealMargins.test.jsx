@@ -76,11 +76,19 @@ it("puts what the program and a 10-minute drive would cost beside what the visit
   expect(within(month).queryByText("Not in the plan")).not.toBeInTheDocument();
 });
 
-it("holds a service with no stored amounts against the drive only", async () => {
+it("holds pest to its list of amounts from the day the list began, with no lawn lines", async () => {
   show();
   fireEvent.click(await screen.findByRole("button", { name: /^Pest/ }));
+  const plan = screen.getAllByText("Against today's plan")[0].closest("div").parentElement;
+  expect(plan).toHaveTextContent(/Planned products12 of 40 visits, since .*10\$24\$30Not in the plan\$5Driving/);
+  expect(plan).not.toHaveTextContent("1,000 sq ft");
+});
+
+it("holds a service with no stored amounts against the drive only", async () => {
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: /^Mosquito/ }));
   expect(screen.getAllByText("Against today's plan").length).toBeGreaterThan(0);
-  expect(screen.queryByText("Whole lawn")).not.toBeInTheDocument();
+  expect(screen.queryByText("Planned products")).not.toBeInTheDocument();
 });
 
 it("says when the services do not add up to the job costs", async () => {

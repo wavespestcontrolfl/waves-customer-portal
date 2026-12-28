@@ -60,12 +60,14 @@ function BesidePlan({ service: { visits, trips, plan, buyer }, driveMinutes }) {
     <div>
       <Heads columns={["Plan", "Real"]}>Against today&apos;s plan</Heads>
       {products && <>
-        <PlanLine name="Whole lawn" from={`${products.visits} of ${plural(visits, "visit")}`} plan={products.planned == null ? "No price" : money(products.planned)} real={money(products.used.whole)} />
+        <PlanLine name={products.per1000 ? "Whole lawn" : "Planned products"} from={`${products.visits} of ${plural(visits, "visit")}${products.since ? `, since ${day(products.since)}` : ""}`} plan={products.planned == null ? "No price" : money(products.planned)} real={money(products.used.whole)} />
         {products.missing.length > 0 && <p className="m-0 px-4 text-14 text-alert-fg">{`No price: ${products.missing.map(shortProduct).join(", ")}`}</p>}
-        <PlanLine name="Per 1,000 sq ft" plan={products.per1000.planned == null ? "" : cents(products.per1000.planned)} real={cents(products.per1000.whole)} />
-        <PlanLine name="Only if found" from="Weeds, disease, insects" real={money(products.used.asNeeded)} />
+        {products.per1000 && <>
+          <PlanLine name="Per 1,000 sq ft" plan={products.per1000.planned == null ? "" : cents(products.per1000.planned)} real={cents(products.per1000.whole)} />
+          <PlanLine name="Only if found" from="Weeds, disease, insects" real={money(products.used.asNeeded)} />
+        </>}
         {products.used.other > 0 && <PlanLine name="Not in the plan" real={money(products.used.other)} />}
-        <PlanLine name="All per 1,000 sq ft" real={cents(products.per1000.all)} />
+        {products.per1000 && <PlanLine name="All per 1,000 sq ft" real={cents(products.per1000.all)} />}
       </>}
       {trips > 0 && <PlanLine name="Driving" from={`${driveMinutes} minutes a trip planned`} plan={money(plan.drive)} real={money(buyer.drive)} />}
     </div>
