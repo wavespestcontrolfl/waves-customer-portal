@@ -429,7 +429,7 @@ async function loadContact(rows, data, conn) {
       bookedVisits: (ids) => bookedVisitsByCustomer(conn, ids),
     });
     const waiting = items.map((item) => ({ item, found: data.contact.get(String(item.id)) })).filter(({ found }) => found?.customerId && found.anchor)
-      .map(({ item, found }) => ({ id: item.id, customerId: String(found.customerId), anchor: found.anchor }));
+      .map(({ item, found }) => ({ id: item.id, customerId: String(found.customerId), anchor: found.anchor, thread: item.kind === 'sms' }));
     data.openPromises = await loadOpenTextPromises(conn, waiting);
   } catch (err) {
     data.contactFailed = true;

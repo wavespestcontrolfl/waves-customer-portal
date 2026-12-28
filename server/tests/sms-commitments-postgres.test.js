@@ -5385,12 +5385,12 @@ postgres('SMS commitments on PostgreSQL', () => {
       expect(await state()).toBe('open');
     });
 
-    test('a visit promised for the lawn: a pest visit that day is not it', async () => {
-      await visit();
-      await promise('come out for the lawn tomorrow', { due_date: tomorrow });
+    test.each([['lawn', 'Pest Control', 'Lawn Care'], ['ants', 'Lawn Care', 'Pest Control']])('a visit promised for the %s: a %s visit that day is not it', async (what, other, right) => {
+      await visit({ service_type: other });
+      await promise(`come out for the ${what} tomorrow`, { due_date: tomorrow });
       await tick();
       expect(await state()).toBe('open');
-      await visit({ service_type: 'Lawn Care' });
+      await visit({ service_type: right });
       await tick();
       expect(await state()).toBe('fulfilled');
     });
@@ -5420,6 +5420,16 @@ postgres('SMS commitments on PostgreSQL', () => {
 
     test('nothing booked that day: an empty day proves no cancellation', async () => {
       expect((await promise('pull you off the schedule for tomorrow', { due_date: tomorrow })).sms_context.calendar).toBeUndefined();
+    });
+
+    test('reschedule for a day: a new visit there while the old one stands is no move', async () => {
+      const day = etDateString(addETDays(new Date(), 5));
+      const [y, m, d] = day.split('-').map(Number);
+      await visit({ created_at: new Date(message.created_at.getTime() - 86400000) });
+      await promise(`reschedule your visit for ${m}/${d}/${y}`);
+      await visit({ scheduled_date: day, created_at: new Date(message.created_at.getTime() + 60000) });
+      await tick();
+      expect(await state()).toBe('open');
     });
 
     test('taken off and booked again the same day is not off', async () => {

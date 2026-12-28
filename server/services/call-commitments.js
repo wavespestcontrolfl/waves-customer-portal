@@ -2024,8 +2024,8 @@ async function arrivedOnPromisedDay(conn, commitment, call, { customerId, after 
 // The day a promise puts the visit on, or null.
 function promisedVisitDay(commitment, call) {
   const words = String(commitment.description || "");
-  // "Schedule the follow-up by Tuesday" is a deadline for booking it, and "the technician will call you Tuesday" is no visit.
-  if (commitment.kind === "schedule_visit" && commitment.due_type === "deadline") return null;
+  // "Schedule the follow-up by (or after) Tuesday" times the booking, and "the technician will call you Tuesday" is no visit.
+  if (commitment.kind === "schedule_visit" && commitment.due_type) return null;
   if (/\b(?:call|phone|text|email)\b/i.test(words)) return null;
   const { etDateString, parseQuotedETDay } = require("../utils/datetime-et");
   if (commitment.due_at && commitment.due_basis !== "default_kind") return etDateString(new Date(commitment.due_at));

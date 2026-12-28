@@ -29,6 +29,7 @@ describe('which text promises only the calendar can keep', () => {
     ['move your visit to 11:75 pm', {}, { type: 'move' }], // no such time
     ['come back out today', {}, { type: 'visit', day: '2026-12-27' }],
     ['be there tomorrow after 3 PM', {}, { type: 'visit', day: '2026-12-28', clock: '15:00', side: 'after' }],
+    ['be there tomorrow', { quote: 'We will be there tomorrow after 3 PM' }, { type: 'visit', day: '2026-12-28', clock: '15:00', side: 'after' }],
     ['be there tomorrow by 1:00 PM', {}, { type: 'visit', day: '2026-12-28', clock: '13:00', side: 'by' }],
     ['be by tomorrow morning', {}, { type: 'visit', day: '2026-12-28', clock: '12:00', side: 'by' }],
     ['come out on Tuesday', {}, { type: 'visit', day: '2026-12-29' }],

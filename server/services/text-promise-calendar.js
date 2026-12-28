@@ -114,8 +114,8 @@ function movePromise(item, sentAt) {
   return { type: 'move', ...(read ? { day: read } : {}), ...clock };
 }
 
-function visitPromise(day, said, sentAt, previous) {
-  const clock = clockIn(said);
+function visitPromise(day, said, sentAt, previous, quote) {
+  const clock = clockIn(said) || clockIn(quote);
   const when = day || (clock && (onlyDayIn(previous?.message_body, previous?.created_at) || nextDayAt(clock, sentAt)));
   if (!when || when < etDateString(sentAt)) return null;
   return { type: 'visit', day: when, ...clockFields(clock || daypartIn(said)) };
@@ -141,7 +141,7 @@ function calendarPromise(item, message, previous = null) {
   if (type === 'move') return movePromise(item, sentAt);
   const day = statedDay(item, said, sentAt);
   if (day === false) return null;
-  return type === 'remove' ? { type, day } : visitPromise(day, said, sentAt, previous);
+  return type === 'remove' ? { type, day } : visitPromise(day, said, sentAt, previous, item.quote);
 }
 
 // On the books and not on hold: a visit put on hold (visit-hold.js) is off the schedule until it is rebooked.
@@ -173,10 +173,17 @@ async function nextVisitDay(conn, { service, message, customerId, propertyId }) 
 }
 
 // The visits of a day the promise is about: the service it names ("your lawn visit"), else all of them.
-const SERVICE = /\b(lawn|pest|termite|mosquito|rodent|tree|shrub|palm|flea|roach|bed bug|mow)/i;
+const SERVICE = /\b(ants?\b|spiders?\b|wasps?\b|lawn|pest|termite|mosquito|rodent|tree|shrub|palm|flea|roach|bed bug|mow)/i;
 // The schedule books roaches and fleas as pest control and mowing as lawn: a word stands for its whole line.
-const LINES = ['pest|roach|flea|bed ?bug|ant', 'lawn|mow|turf', 'tree|shrub|palm'];
-const serviceIn = (words) => { const service = SERVICE.exec(words)?.[1].toLowerCase(); return service ? { service: LINES.find((line) => new RegExp(line, 'i').test(service)) || service } : {}; };
+const LINES = [
+  [/^(?:pest|roach|flea|bed bug|ant|spider|wasp)/, 'pest|roach|flea|bed ?bug|\\mants?\\M|spider|wasp'],
+  [/^(?:lawn|mow)/, 'lawn|mow|turf'],
+  [/^(?:tree|shrub|palm)/, 'tree|shrub|palm'],
+];
+function serviceIn(words) {
+  const word = SERVICE.exec(words)?.[1].toLowerCase();
+  return word ? { service: LINES.find(([names]) => names.test(word))?.[1] || word } : {};
+}
 const ofService = (service) => (query) => { if (service) query.whereRaw("COALESCE(service_type, '') ~* ?", [service]); };
 // Is there one that day to take off? With none, an empty day would prove a cancellation nobody made.
 const holdsOneMeant = async (conn, { day, service, customerId, propertyId }) => Boolean(
@@ -191,7 +198,7 @@ async function heldNow(conn, { service, words, message, customerId, propertyId }
   const older = () => conn('scheduled_services').where({ customer_id: customerId }).where('scheduled_services.created_at', '<=', message.created_at)
     .modify(ofService(service));
   // The day named is the visit's own: only what still stands there can be compared.
-  const from = onlyDayIn(words.split(/\bto\b/i)[0], message.created_at);
+  const from = onlyDayIn(words.split(/\b(?:to|for|until)\b/i)[0], message.created_at);
   const left = !from && (await older().where(cameOffSince(message.created_at)).where('scheduled_date', '>=', today).first('id')
     || await whereMadeSince(older(), conn, message.created_at).first('id'));
   if (left) return {};

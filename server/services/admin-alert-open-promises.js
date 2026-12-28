@@ -11,20 +11,24 @@
 // Reads only.
 
 const READ_WAIT_MS = 20 * 60000;
+// The promise's own alert comes within two hours; two days covers one put off.
+const THREAD_MS = 48 * 3600000;
 // Words a promise is made with; any other text of ours needs no wait for the reader.
 const MAY_PROMISE = String.raw`\m(we|i)\s*('|’)?\s*(ll|will|m gonna|m going to|re going to|re gonna)\M|\mgonna\M|\mwill (be|get|have|send)\M|\mlet me\M`;
 
 const earlier = (a, b) => (!a || b < a ? b : a);
 
 /**
- * @param {Array<{id: string, customerId: string, anchor: Date}>} items
+ * @param {Array<{id: string, customerId: string, anchor: Date, thread?: boolean}>} items `thread`: a text alert, whose anchor
+ *   moves to the customer's newest text, so "See you then!" never hides the visit promise it answers
  * @returns {Promise<Map<string, { calendarAt, quoteAt, unreadAt }>>} when we made each, the first after the alert (a later one never hides it); an item with none is absent
  */
 async function loadOpenTextPromises(conn, items, now = new Date()) {
   const held = new Map();
   if (!items.length) return held;
   const customerIds = [...new Set(items.map((item) => item.customerId))];
-  const since = new Date(Math.min(...items.map((item) => item.anchor.getTime())));
+  const sinceOf = (item, key) => (item.thread && key === 'calendarAt' ? new Date(item.anchor.getTime() - THREAD_MS) : item.anchor);
+  const since = new Date(Math.min(...items.map((item) => sinceOf(item, 'calendarAt').getTime())));
   const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
   const promises = await conn('call_commitments as cc').join('sms_log as s', 's.id', 'cc.sms_log_id')
     .whereIn('s.customer_id', customerIds).where({ 's.direction': 'outbound', 'cc.party': 'waves', 'cc.status': 'open' })
@@ -58,7 +62,7 @@ async function loadOpenTextPromises(conn, items, now = new Date()) {
     const found = {};
     for (const row of rows) {
       const at = new Date(row.at);
-      if (String(row.customer_id) === item.customerId && at > item.anchor) found[row.key] = earlier(found[row.key], at);
+      if (String(row.customer_id) === item.customerId && at > sinceOf(item, row.key)) found[row.key] = earlier(found[row.key], at);
     }
     if (Object.keys(found).length) held.set(String(item.id), found);
   }

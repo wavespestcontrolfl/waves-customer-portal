@@ -400,6 +400,21 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
       expect(await get(row.id)).toMatchObject({ done_by: 'relevance', resolution: 'Answered by text' });
     });
 
+    test('their "See you then!" after our promise does not close the alert before the calendar shows it (owner 2026-12-27)', async () => {
+      const t0 = mins(new Date(), -60);
+      const customer = await customerWith('+15555558077');
+      const sent = await staffText(customer, customer.phone, t0, { message_body: "We'll be there at 9 a.m.", operational_analysis: JSON.stringify({ version: 'test' }) });
+      const [promise] = await db('call_commitments').insert({ sms_log_id: sent.id, commitment_key: 'waves:other:test', party: 'waves', kind: 'other', status: 'open',
+        description: 'be there at 9 a.m.', due_at: mins(t0, 120),
+        sms_context: JSON.stringify({ basis: 'promise', customer_id: customer.id, calendar: { type: 'visit', day: '2026-12-28' } }) }).returning('id');
+      const { row } = await text({ customer, phone: customer.phone, at: mins(t0, 5), body: "We'll see you then!" });
+      await sweep();
+      expect((await get(row.id)).done_at).toBeNull();
+      await db('call_commitments').where({ id: promise.id }).update({ status: 'fulfilled' });
+      await sweep();
+      expect(await get(row.id)).toMatchObject({ done_by: 'relevance' });
+    });
+
     test('a live-call upset alert closes when the call ends (owner 2026-12-27)', async () => {
       const callSid = sid('CAU');
       const call = await insert('call_log', { direction: 'inbound', from_phone: '+15555558002', to_phone: BIZ, status: 'in-progress', twilio_call_sid: callSid });
