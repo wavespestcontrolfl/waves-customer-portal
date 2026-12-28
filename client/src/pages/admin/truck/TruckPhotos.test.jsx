@@ -66,6 +66,26 @@ it('opens the camera from each tile, names what is not taken, and saves all seve
     'photos:cab=Cab.jpg', 'photos:cargo=Cargo area.jpg', 'photos:chemical_box=Chemical box.jpg'] }]);
 });
 
+it('refuses a picture the server would not keep as soon as it is taken', async () => {
+  open();
+  fireEvent.change(await screen.findByLabelText('Take Front'), { target: { files: [new File(['x'], 'a.heic', { type: 'image/heic' })] } });
+  expect(await screen.findByText('That picture is not a JPG, PNG or WebP. Take it again.')).toBeInTheDocument();
+  await take('Front');
+  expect(screen.queryByText(/is not a JPG/)).toBeNull();
+});
+
+it('asks before the X or Escape drops photos that are not saved', async () => {
+  const { onClose } = open();
+  await take('Front');
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+  expect(onClose).not.toHaveBeenCalled();
+  expect(screen.getByLabelText('Take Front again')).toBeInTheDocument();
+  fireEvent.keyDown(document, { key: 'Escape' });
+  fireEvent.click(await screen.findByRole('button', { name: 'Leave' }));
+  await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+});
+
 it('after a failed save the same photos keep their key, and a new photo is a new set', async () => {
   const { onSaved } = open();
   for (const label of LABELS) await take(label);

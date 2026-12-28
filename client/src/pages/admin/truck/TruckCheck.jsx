@@ -11,7 +11,6 @@ import { TextPhotoTray } from '../../../components/admin/TextPhotos';
 import DictationButton from '../../../components/tech/DictationButton';
 import { ActionFeedback, Button, Card, Textarea, buttonStyles } from '../../../components/ui';
 import useTruckKit from '../../../components/tech/useTruckKit';
-import { useUnsavedLeaveGuard } from '../../../hooks/useUnsavedLeaveGuard';
 import { adminFetch } from '../../../utils/admin-fetch';
 import { AskForm } from '../InventoryOrderSection';
 import TruckSheet, { TITLE } from './TruckSheet';
@@ -190,9 +189,9 @@ function CheckList({ check, isAdmin }) {
 export default function TruckCheck({ isAdmin, onClose, onSaved }) {
   const check = useTruckCheck(onSaved);
   const { save } = check;
-  useUnsavedLeaveGuard(check.edited, 'Leave? This check has not been saved.');
   return (
-    <TruckSheet title="Truck check" kit={check} save={save} preparing={check.preparing} onSave={check.submit} onClose={onClose}>
+    <TruckSheet title="Truck check" kit={check} save={save} preparing={check.preparing} onSave={check.submit} onClose={onClose}
+      unsaved={check.edited && 'Leave? This check has not been saved.'}>
       {() => <CheckList check={check} isAdmin={isAdmin} />}
     </TruckSheet>
   );
