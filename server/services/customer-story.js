@@ -17,6 +17,7 @@ const { UPCOMING_SERVICE_STATUSES: OPEN } = require('./visit-context/statuses');
 const { listDecisions, codeMasker } = require('./customer-decisions');
 const { visitStampMatchesHome } = require('./technician-visit-scope');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
+const { sentAtSql, undeliveredSelfServeSql } = require('./self-serve-estimates');
 const { invoiceWithdrawnFromCustomer } = require('./invoice-helpers');
 const { heldColumn, rowIsHeld } = require('./visit-hold');
 const { operatorReplySql, smsDeliveredSql } = require('./staff-contact');
@@ -56,6 +57,14 @@ const visitRows = (conn, customerId, today) => conn('scheduled_services').where(
 // (invoice-followups.js runPending). One combined schedule replaces them for every bill in its set, with or without a
 // reminder of its own, and no other bill is reminded while it is open.
 const REMINDER_HOLD = /^(?:payer_billed|chemical_addon_review):/;
+// The next time reminders are sent: 10:16 AM ET on a sending day, and 1:16 PM when the catch-up is on (scheduler.js).
+function nextReminderRun(now) {
+  const { anchorTo10amNY, firstEligibleFireAt } = require('./invoice-followups');
+  const hours = require('../config/feature-gates').moneyNoticeCatchupLive() ? [10, 13] : [10];
+  const runs = [0, 1, 2, 3, 4, 5, 6, 7].flatMap((days) => hours.map((hour) => new Date(anchorTo10amNY(now, days, hour).getTime() + 16 * 60000)));
+  return runs.find((at) => at > now && firstEligibleFireAt(at).getTime() === at.getTime());
+}
+
 async function readBills(conn, customerId, now, masker) {
   // A collections hold stops every reminder to this customer.
   const hold = await require('./collections/collection-hold').messagingHeldByCollectionHold(customerId, conn);
@@ -73,12 +82,13 @@ async function readBills(conn, customerId, now, masker) {
     // The stored date can belong to another cadence, and a finished one can be resumed: ask for the date it will really use.
     return ['active', 'completed'].includes(row.reminder_status) ? notStale(row, await liveNextTouchAt(row.id, { ...row, status: row.reminder_status, anchor_at: sequenceAnchor(row), created_at: row.reminder_created_at }, now)) : null;
   };
-  // Reminders go out only on some weekdays: the day shown is the first one it can go, never a day gone by.
-  const goesOut = (due) => (due ? firstEligibleFireAt(Math.max(new Date(due), now)) : null);
+  // The day shown is the first one it can go: never a day gone by, nor today once today's last run is over.
+  const run = nextReminderRun(now);
+  const goesOut = (due) => (due ? firstEligibleFireAt(Math.max(new Date(due), run)) : null);
   // A step too late to send is skipped for the next one, as the sender does.
   const notStale = (row, due) => {
     let [step, day] = [row.step_index, due];
-    while (day && isStaleTouch(new Date(day), now)) { step += 1; day = computeNextTouchAt(sequenceAnchor(row), step); }
+    while (day && isStaleTouch(new Date(day), run)) { step += 1; day = computeNextTouchAt(sequenceAnchor(row), step); }
     return day;
   };
   return Promise.all(rows.map(async (row) => ({ ...row, title: note(mask, row.title), next_reminder: goesOut(await next(row)) })));
@@ -99,9 +109,9 @@ async function readPromises(conn, customerId, now, masker) {
 // Newest quotes: whether one is still open, never what it says.
 async function readQuotes(conn, customerId) {
   const rows = await conn('estimates').where({ customer_id: customerId }).whereNull('archived_at').orderBy('created_at', 'desc').limit(MAX_QUOTES)
-    .select('id', 'status', 'sent_at', 'expires_at', 'accepted_at', 'declined_at');
+    .select('id', 'status', conn.raw(`${sentAtSql('estimates')} as sent_at`), conn.raw(`${undeliveredSelfServeSql('estimates')} as undelivered`), 'expires_at', 'accepted_at', 'declined_at');
   const on = (value) => (value ? etDateString(new Date(value)) : null);
-  return rows.map((row) => compact({ id: row.id, status: row.status, sent: on(row.sent_at), expires: on(row.expires_at), accepted: on(row.accepted_at), declined: on(row.declined_at) }));
+  return rows.map((row) => compact({ id: row.id, status: row.status, made_by_customer_never_sent: row.undelivered || null, sent: on(row.sent_at), expires: on(row.expires_at), accepted: on(row.accepted_at), declined: on(row.declined_at) }));
 }
 
 async function readLastContact(conn, customerId) {
