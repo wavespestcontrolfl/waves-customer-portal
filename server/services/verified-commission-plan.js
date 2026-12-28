@@ -32,7 +32,7 @@ async function readWalkupIntakeId(trx, estimateId, sale) {
 // Use the same Eastern acceptance/first non-cancelled booking boundary as the ledger.
 async function readSale(trx, estimateId) {
   const row = await trx('estimates as e').where('e.id', estimateId).forUpdate('e')
-    .first('e.customer_id', 'e.sold_by_technician_id as technician_id', 'e.sold_by_source',
+    .first('e.id as estimate_id', 'e.customer_id', 'e.sold_by_technician_id as technician_id', 'e.sold_by_source',
       'e.sold_by_set_at', 'e.accepted_service_mode', 'e.sold_by_lead_id',
       trx.raw(`coalesce(e.accepted_at, case when e.source = 'quote_wizard' then
         (select min(ss.created_at) from scheduled_services ss
@@ -173,13 +173,12 @@ function milestones(input, existing, acceptedOn, isRecurring) {
 
 // The first half needs both of the first two visits done and paid. A day with an open bill on record, or before a visit or a
 // payment the records show, is refused. Where they show no payment for a visit, the office decides.
-async function assertFirstTwoVisitsPaid(trx, { input, existing, customerId, patch }) {
+async function assertFirstTwoVisitsPaid(trx, { input, existing, identity, patch }) {
   const paidOn = patch.visit_2_paid_on;
   if (!paidOn) return;
-  const estimateId = input.estimateId;
-  const customer = await trx('customers').where({ id: customerId }).first('billing_mode', 'monthly_rate', 'waveguard_tier', 'payer_id');
-  const row = { ...customer, estimate_id: estimateId, customer_id: customerId, is_annual_prepay: existing ? existing.is_annual_prepay : input.isAnnualPrepay };
-  const visits = Object.values((await readPlanVisits(trx, [row])).get(estimateId) || {});
+  const customer = await trx('customers').where({ id: identity.customer_id }).first('billing_mode', 'monthly_rate', 'waveguard_tier', 'payer_id');
+  const row = { ...customer, ...identity, is_annual_prepay: existing ? existing.is_annual_prepay : input.isAnnualPrepay };
+  const visits = Object.values((await readPlanVisits(trx, [row])).get(identity.estimate_id) || {});
   if (visits.some((visit) => visit.owes)) throw new Error('A first or second visit bill is still open');
   if (visits.some((visit) => visit.settled_on > paidOn)) throw new Error('The first two visits were not both paid by then');
 }
@@ -266,7 +265,7 @@ async function verifyCommissionPlan(trx, input) {
   const tech = await trx('technicians').where({ id: sale.technician_id, employment_type: 'w2' })
     .forUpdate().first('id', trx.raw("to_char(hire_date, 'YYYY-MM-DD') as hire"));
   if (!tech || (tech.hire && tech.hire > day)) throw new Error('Check W-2 seller and hire date');
-  const identity = { estimate_id: estimateId, technician_id: tech.id, customer_id: sale.customer_id };
+  const identity = { estimate_id: sale.estimate_id, technician_id: tech.id, customer_id: sale.customer_id };
   const existing = await trx('commission_plan_events').where({ estimate_id: estimateId }).forUpdate()
     .first('*', ...['accepted_on', 'cancelled_on', 'visit_1_completed_on', 'visit_2_paid_on', 'day_180_on', 'day_180_active_verified_on']
       .map((column) => trx.raw("to_char(??, 'YYYY-MM-DD') as ??", [column, column])));
@@ -275,7 +274,7 @@ async function verifyCommissionPlan(trx, input) {
   if (existing && !sameSale(existing, sale, day)) {
     throw new Error('Sale identity changed after verification');
   }
-  await assertFirstTwoVisitsPaid(trx, { input, existing, customerId: sale.customer_id, patch });
+  await assertFirstTwoVisitsPaid(trx, { input, existing, identity, patch });
   if (existing && !Object.keys(patch).length) return { recorded: false, rateBps: existing.locked_rate_bps };
   const result = existing ? await updateMilestones(trx, existing, patch)
     : await recordSale(trx, { input, sale, tech, identity, day, patch });

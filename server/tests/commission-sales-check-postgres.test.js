@@ -272,6 +272,24 @@ postgres('sales check', () => {
     expect(await itemFor('2027-01-20', id)).toMatchObject({ due: true, suggestedOn: '2027-01-14' });
   });
 
+  it('refuses the first half while the dues invoice of the month is open', async () => {
+    setToday('2027-01-25');
+    const id = await sale(await seller(), '2027-01-08');
+    await save(id);
+    await visit(id, '2027-01-11');
+    const { customerId } = await visit(id, '2027-01-14');
+    await step(id, { firstCompletedOn: '2027-01-11' });
+    await trx('customers').where({ id: customerId }).update({ billing_mode: 'monthly_membership', monthly_rate: '50.00' });
+    const invoiceId = idOf((await trx('invoices').insert({
+      customer_id: customerId, invoice_number: 'SAMPLE-SC-8', token: randomUUID(), status: 'sent',
+      subtotal: '50.00', total: '50.00', line_items: JSON.stringify([{ description: 'Dues', membership_dues_month: '2027-01' }]),
+    }).returning('id'))[0]);
+    await expect(step(id, { secondPaidOn: '2027-01-20' })).rejects.toThrow('The first or second visit still has an unpaid bill.');
+    await trx('invoices').where({ id: invoiceId }).update({ status: 'paid', paid_at: '2027-01-19T16:00:00Z' });
+    expect(await itemFor('2027-01-25', id)).toMatchObject({ due: true, suggestedOn: '2027-01-19' });
+    await step(id, { secondPaidOn: '2027-01-19' });
+  });
+
   it('offers the second visit of a plan paid for the year without a visit invoice, and needs a reason to cancel', async () => {
     const id = await sale(await seller(), '2027-01-08');
     await save(id, { ...CHECK, isAnnualPrepay: true });
@@ -325,6 +343,7 @@ postgres('sales check', () => {
       status: 'sent', subtotal: '80.00', total: '80.00', line_items: '[]',
     }).returning('id'))[0]);
     await expect(step(id, { secondPaidOn: '2027-01-14' })).rejects.toThrow('The first or second visit still has an unpaid bill.');
+    await expect(step(id.toUpperCase(), { secondPaidOn: '2027-01-14' })).rejects.toThrow('The first or second visit still has an unpaid bill.');
     await trx('invoices').where({ id: invoiceId }).update({ status: 'paid', paid_at: '2027-01-20T16:00:00Z' });
     // The later of the two payments is the day.
     expect(await itemFor('2027-01-25', id)).toMatchObject({ due: true, suggestedOn: '2027-01-20', firstUnpaidOn: null });

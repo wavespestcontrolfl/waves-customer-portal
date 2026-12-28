@@ -713,6 +713,8 @@ postgres('payroll commission ledger', () => {
         await trx('commission_plan_events').where({ estimate_id: est }).del();
         await syncTo('2026-08-23');
         expect(await cents()).toEqual([]);
+        // The scoreboard reads the entry itself, so it says nothing is earned too.
+        expect(Number((await entries())[0].commission_cents)).toBe(0);
         await verifyCommissionPlan(trx, { ...terms, estimateId: est, serviceCategory: 'one_time', isRecurring: false });
         await syncTo('2026-08-23');
         expect(await cents()).toEqual([1000]);
@@ -725,6 +727,35 @@ postgres('payroll commission ledger', () => {
         await visit(next.cust, next.est, done('2026-08-20'));
         await syncTo('2026-08-23');
         expect(await cents()).toEqual([1000, 1000]);
+      });
+
+      it('dates an old unpaid entry by the finished job, and needs the technician employed then', async () => {
+        const { tech, cust, est } = await job();
+        const id = await visit(cust, est, done('2026-08-18'));
+        await syncTo('2026-08-23');
+        await trx('commission_entries').update({ job_done_on: null });
+        await set(id, done('2026-09-02'));
+        await syncTo('2026-09-06');
+        expect(await cents()).toEqual([1000]);
+        const [entry] = await entries();
+        expect([dateOnly(entry.payment_on), dateOnly(entry.job_done_on)]).toEqual(['2026-09-02', '2026-09-02']);
+
+        await trx('commission_entries').update({ job_done_on: null, payment_on: '2026-08-18' });
+        await trx('technician_employment_periods').where({ technician_id: tech }).del();
+        await trx('technician_employment_periods').insert({ technician_id: tech, started_on: '2026-08-01', ended_on: '2026-08-25' });
+        await syncTo('2026-09-06');
+        expect(await cents()).toEqual([]);
+      });
+
+      it('earns nothing on a job finished after the sale was cancelled', async () => {
+        const { cust, est } = await job();
+        await verifyCommissionPlan(trx, { ...terms, estimateId: est, cancelledOn: '2026-08-19', cancelReason: 'other' });
+        const id = await visit(cust, est, done('2026-08-20'));
+        await syncTo('2026-08-23');
+        expect(await cents()).toEqual([]);
+        await set(id, done('2026-08-19'));
+        await syncTo('2026-08-23');
+        expect(await cents()).toEqual([1000]);
       });
 
       it('counts the separate bill of the second visit of the same job', async () => {

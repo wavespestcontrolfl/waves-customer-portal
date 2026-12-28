@@ -955,18 +955,35 @@ const entryRow = (sale, figure) => ({
 });
 
 /**
+ * The figures of the entries a sale already has. An entry of a one-time sale with no finish day was written before that day
+ * was needed: paid, it stays as it was; never paid, it counts 0 until the job qualifies, then is dated like new money.
+ */
+async function countedFigures(trx, { sale, existing, waiting, paidIds }, weekEnd, today, techState) {
+  const isOld = (entry) => sale.one_time && !entry.job_done_on && !paidIds.has(entry.id);
+  const old = existing.filter(isOld);
+  const fixedDoneOn = existing.find((entry) => entry.job_done_on)?.job_done_on;
+  const figures = await entryFigures(trx, { ...sale, jobDoneOn: fixedDoneOn }, existing.filter((entry) => !isOld(entry)), weekEnd, today, techState);
+  if (waiting) {
+    return [...figures, ...old.map((entry) => ({ entry, counted: 0n, commission: 0n, refund: BigInt(entry.refund_counted_cents) }))];
+  }
+  const requalified = old.map((entry) => ({
+    ...entry, job_done_on: sale.jobDoneOn, payment_on: laterDay(entry.payment_on, sale.jobDoneOn), requalified: true,
+  }));
+  return [...figures, ...await entryFigures(trx, sale, requalified, weekEnd, today, techState)];
+}
+
+/**
  * Writes the entries of one sale. A payment seen late still gets its entries, with the invoices and shares it has then;
  * that attribution is fixed from then on. An entry follows its payment row (see countedRefund for which refunds count),
  * so a refund inside the 12 months comes off the next commission. `doneOn` is the day a one-time job was finished, if it is.
  */
-async function syncEntries(trx, sold, weekEnd, today, techState = null, doneOn = null) {
+async function syncEntries(trx, sold, weekEnd, today, { techState, doneOn, paidIds }) {
   const existing = await trx('commission_entries').where({ sale_id: sold.id })
     .select('id', 'payment_id', 'payment_source', 'invoice_id', 'counted_cents', 'commission_cents', 'refund_counted_cents', 'share_own_cents', 'share_all_cents',
       'pre_tax_cents', 'tax_cents', 'statement_part_cents', 'statement_total_cents', trx.raw("to_char(payment_on, 'YYYY-MM-DD') as payment_on"),
       trx.raw("to_char(job_done_on, 'YYYY-MM-DD') as job_done_on"));
   // One finish day per sale: the one its first counted payment fixed. Only a one-time sale has one.
   const fixedDoneOn = existing.find((entry) => entry.job_done_on)?.job_done_on;
-  const alreadyCounted = { ...sold, jobDoneOn: fixedDoneOn };
   const sale = { ...sold, jobDoneOn: fixedDoneOn || doneOn };
   // No finish day (the job is not done, or the office has not checked the sale) compares false, so the sale waits.
   const waiting = sold.one_time && !(sale.jobDoneOn <= weekEnd);
@@ -980,17 +997,17 @@ async function syncEntries(trx, sold, weekEnd, today, techState = null, doneOn =
   const inserts = figures.map((figure) => entryRow(sale, figure));
   if (inserts.length) await trx('commission_entries').insert(inserts);
   let updated = 0;
-  for (const { entry, counted, commission, refund, paymentOn } of await entryFigures(trx, alreadyCounted, existing, weekEnd, today, techState)) {
+  for (const { entry, counted, commission, refund, paymentOn } of await countedFigures(trx, { sale, existing, waiting, paidIds }, weekEnd, today, techState)) {
     const nextDate = paymentOn || entry.payment_on;
     if (BigInt(entry.counted_cents) === counted && BigInt(entry.commission_cents) === commission
-      && BigInt(entry.refund_counted_cents) === refund && entry.payment_on === nextDate) continue;
+      && BigInt(entry.refund_counted_cents) === refund && entry.payment_on === nextDate && !entry.requalified) continue;
     await trx('commission_entries').where({ id: entry.id }).update({
       counted_cents: counted.toString(), commission_cents: commission.toString(), refund_counted_cents: refund.toString(),
-      payment_on: nextDate, updated_at: trx.fn.now(),
+      payment_on: nextDate, job_done_on: entry.job_done_on, updated_at: trx.fn.now(),
     });
     updated += 1;
   }
-  return { added: inserts.length, updated, waiting };
+  return { added: inserts.length, updated };
 }
 
 // ---- 5. Lines
@@ -1080,19 +1097,14 @@ const loadEntries = (trx) => trx('commission_entries as n')
   .leftJoin('customers as c', 'c.id', 's.customer_id')
   .join('technicians as t', 't.id', 'n.technician_id')
   .where('t.employment_type', 'w2')
-  .select('n.id', 'n.sale_id', 'n.technician_id', 'n.commission_cents', 'c.first_name', 'c.last_name',
+  .select('n.id', 'n.technician_id', 'n.commission_cents', 'c.first_name', 'c.last_name',
     trx.raw("to_char(n.job_done_on, 'YYYY-MM-DD') as job_done_on"),
     trx.raw("to_char(n.payment_on, 'YYYY-MM-DD') as payment_on"),
     trx.raw("to_char(s.accepted_on, 'YYYY-MM-DD') as accepted_on"));
 
-/**
- * Makes the open ledger lines match the entries. Returns the ids of the lines removed and the source ids of the lines added.
- * An entry of a sale in `waitingSales` (a one-time sale not checked or not finished) that was never paid stays off payroll.
- */
-async function syncLines(trx, weekEnd, lock, { milestoneEntries, waitingSales }) {
-  const [ledgerEntries, { open, closed }] = await Promise.all([loadEntries(trx), loadLedgerLines(trx, lock)]);
-  const paidIds = new Set(closed.filter((line) => line.status === 'paid').map((line) => entryIdOf(line.source_id)));
-  const entries = ledgerEntries.filter((entry) => !waitingSales.has(entry.sale_id) || paidIds.has(entry.id));
+/** Makes the open ledger lines match the entries. Returns the ids of the lines removed and the source ids of the lines added. */
+async function syncLines(trx, weekEnd, lock, milestoneEntries = []) {
+  const [entries, { open, closed }] = await Promise.all([loadEntries(trx), loadLedgerLines(trx, lock)]);
   const entriesByTech = group([...entries, ...milestoneEntries], (e) => e.technician_id);
   const openByTech = group(open, (l) => l.technician_id);
   const closedByTech = group(closed, (l) => l.technician_id);
@@ -1202,15 +1214,17 @@ async function syncCommissionLines(trx, { weekEnd, lock = false, actorId = null 
   const jobsDone = await readJobDoneDays(trx, loadedSales.filter((s) => s.one_time && s.checked).map((s) => s.estimate_id));
   let entriesAdded = 0;
   let entriesUpdated = 0;
-  const waitingSales = new Set();
+  const paidLines = await trx('payroll_pay_lines').where({ source_type: SOURCE_TYPE, status: 'paid' }).select('source_id');
+  const paidIds = new Set(paidLines.map((line) => entryIdOf(line.source_id)));
   for (const sale of loadedSales) {
-    const done = await syncEntries(trx, sale, weekEnd, today, employmentByTech.get(sale.technician_id) || null, jobsDone.get(sale.estimate_id));
+    const done = await syncEntries(trx, sale, weekEnd, today, {
+      techState: employmentByTech.get(sale.technician_id) || null, doneOn: jobsDone.get(sale.estimate_id), paidIds,
+    });
     entriesAdded += done.added;
     entriesUpdated += done.updated;
-    if (done.waiting) waitingSales.add(sale.id);
   }
   const milestoneEntries = buildMilestoneEntries(milestoneEvents, employmentByTech, weekEnd);
-  const { removed, added } = await syncLines(trx, weekEnd, lock, { milestoneEntries, waitingSales });
+  const { removed, added } = await syncLines(trx, weekEnd, lock, milestoneEntries);
   if (removed.length || added.length) {
     await audit(trx, actorId, weekEnd, {
       removed_count: removed.length, added_count: added.length, removed_line_ids: removed, added_entry_line_ids: added,

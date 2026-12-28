@@ -76,30 +76,34 @@ async function readVisitDays(conn, estimateIds) {
   return byEstimate;
 }
 
-// The day settled monthly dues paid for a member's visit, which has no invoice of its own. Coverage is the billing
-// lane's own decision; an active card or money still processing is not a payment here.
-async function readDuesPaidOn(conn, row, visit) {
+// What monthly dues say about a member's visit, which has no invoice of its own: { paidOn } once they are settled, { owes }
+// while the month's dues invoice is open. Coverage is the billing lane's own decision; an active card or money still
+// processing is not a payment here.
+async function readDues(conn, row, visit) {
   const covered = membershipDuesCoverVisit({
     visitIsPayerBilled: Boolean(visit.payer_id || row.payer_id), perApplicationBilling: row.billing_mode === 'per_application',
     annualPrepayBilling: row.billing_mode === 'annual_prepay' || row.is_annual_prepay, customerAutopayActive: false,
     duesCollectedThisMonth: true, hasVisitPrice: visit.priced, isRecurring: visit.is_recurring === true,
     waveguardTier: row.waveguard_tier, monthlyRate: row.monthly_rate, billingMode: row.billing_mode,
   });
-  if (!covered) return null;
+  if (!covered) return {};
   const month = visit.done_on.slice(0, 7);
   const payment = await applyCollectedDuesPaymentFilter(conn('payments').where({ customer_id: row.customer_id }), month, { statuses: ['paid'] })
     .orderBy('payment_date').first(conn.raw(day('payment_date', 'paid_on')));
-  if (payment) return payment.paid_on;
-  const invoice = await applyStampedDuesInvoiceFilter(conn('invoices').where({ customer_id: row.customer_id }), month, { openInvoiceCovers: false, settledOnly: true })
+  if (payment) return { paidOn: payment.paid_on };
+  const billed = (options) => applyStampedDuesInvoiceFilter(conn('invoices').where({ customer_id: row.customer_id }), month, options);
+  const invoice = await billed({ openInvoiceCovers: false, settledOnly: true })
     .first(conn.raw(day(`COALESCE(paid_at, prepaid_at) AT TIME ZONE '${STAFF_TIME_ZONE}'`, 'paid_on')));
-  return invoice?.paid_on || null;
+  if (invoice) return { paidOn: invoice.paid_on };
+  return { owes: Boolean(await billed({ openInvoiceCovers: true }).first('id')) };
 }
 
 async function addDuesPayments(conn, rows, visits) {
   for (const row of rows) {
     for (const visit of Object.values(visits.get(row.estimate_id) || {})) {
       if (row.second_on || visit.paid || visit.owes) continue;
-      const paidOn = await readDuesPaidOn(conn, row, visit);
+      const { paidOn, owes } = await readDues(conn, row, visit);
+      if (owes) visit.owes = true;
       if (paidOn) Object.assign(visit, { paid: true, settled_on: paidOn > visit.settled_on ? paidOn : visit.settled_on });
     }
   }
@@ -125,7 +129,8 @@ function bothSettledOn(row, visits) {
  * The day each one-time job was finished: Map estimate id -> day, without the jobs still under way. The day the office
  * recorded wins (visit_1_completed_on of a one-time sale). Otherwise every visit planned for the job is over, at least one
  * was done, and the day is the last one done. The job is the visits booked from the quote, the visits its add-ons are on, and
- * their follow-ups. A treatment sold as two owes its second even before it is booked. Callbacks are not part of it.
+ * their follow-ups. A treatment sold as two owes its second even before it is booked. Callbacks are not part of it, and
+ * a job finished after the sale was recorded as cancelled earns nothing.
  */
 async function readJobDoneDays(conn, estimateIds) {
   if (!estimateIds.length) return new Map();
@@ -153,7 +158,8 @@ async function readJobDoneDays(conn, estimateIds) {
     )
     SELECT sold.estimate_id, ${day('COALESCE(p.visit_1_completed_on, done.done_on)', 'done_on')},
            CASE WHEN p.visit_1_completed_on IS NULL THEN done.without_followup END AS without_followup
-      FROM sold LEFT JOIN done USING (estimate_id) LEFT JOIN commission_plan_events p USING (estimate_id)
+      FROM sold LEFT JOIN commission_plan_events p USING (estimate_id)
+      LEFT JOIN done ON done.estimate_id = sold.estimate_id AND (p.cancelled_on IS NULL OR done.done_on <= p.cancelled_on)
      WHERE COALESCE(p.visit_1_completed_on, done.done_on) IS NOT NULL`, [estimateIds]);
   const days = new Map();
   for (const row of rows) if (!(await owesSecondTreatment(conn, row.without_followup))) days.set(row.estimate_id, row.done_on);
