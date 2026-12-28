@@ -747,11 +747,10 @@ function matchServiceProtocol(protocols, serviceType, { serviceKey = null, month
   // is the match, and the program is that rule's.
   // (No rule lists an empty key, so a visit with no key finds none. No rule belongs to the lawn program: its plan engine owns the visit.)
   const keyRule = MATCH_RULES.find((rule) => rule.serviceKeys?.includes(serviceKey));
-  const fallbackProgramKey = keyRule?.programKey || programKeyForService(serviceType);
-  const rules = MATCH_RULES.filter((rule) => rule.programKey === fallbackProgramKey);
+  const programKey = keyRule?.programKey || programKeyForService(serviceType);
+  const rules = MATCH_RULES.filter((rule) => rule.programKey === programKey);
   // A picked native roach wins over the name's stage: "Treatment 2" is the German follow-up.
-  const matchedRule = serviceKey === NATIVE_CARD_KEY ? keyRule : ruleFor(keyRule, rules, normalized, serviceType, fallbackProgramKey, !serviceKey);
-  const programKey = matchedRule?.programKey || fallbackProgramKey;
+  const matchedRule = serviceKey === NATIVE_CARD_KEY ? keyRule : ruleFor(keyRule, rules, normalized, serviceType, programKey, !serviceKey);
   const program = protocols?.[programKey];
   if (!program) return { programKey, program: null, matchedVisit: null, matched: false, reason: 'program_missing' };
   // No protocol = no chemical plan (owner pick D18, 2026-11-25). "pest" is where a name that says nothing lands
