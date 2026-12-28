@@ -989,7 +989,8 @@ async function closeSource(conn, message, receipt, status, extra = {}) {
 
 // A text from a number with no customer (owner ruling 2026-10-05: save every
 // code). Its rows carry the sender's phone and, when the text names exactly one
-// home, a suggested customer; nothing is decided until the office links one. A
+// home, a suggested customer. The address alone never proves the sender, so nothing
+// is linked or active until the office decides (owner 2026-12-28). A
 // value this text already filed (waiting, decided, or linked by the office
 // since) is not filed twice. Runs inside fileFoundItems' transaction, under
 // the lock on the text row.
@@ -1014,7 +1015,6 @@ async function fileUnlinkedItems(trx, message, items, receipt) {
   const filed = new Set((await filedRows.select('kind', 'value_hash', 'instructions')).map(rowKey));
   const toInsert = items.filter((item) => !filed.has(rowKey(item)));
   let inserted = 0;
-  let autoLink = [];
   const suggested = items.length ? await suggestedHome(trx, message.spoken_text ?? message.message_body) : { customerId: null, propertyId: null };
   if (toInsert.length) {
     // An unlinked row keeps the suggested home in property_id (no customer
@@ -1025,20 +1025,11 @@ async function fileUnlinkedItems(trx, message, items, receipt) {
       kind: item.kind, code: item.code, instructions: item.instructions, life: item.life, status: 'found',
       source_type: sourceTypeOf(message), source_id: message.id, source_quote: item.quote, source_at: new Date(message.created_at),
       value_hash: item.value_hash,
-    }))).onConflict().ignore().returning(['id', 'life']);
+    }))).onConflict().ignore().returning('id');
     inserted = rows.length;
   }
-  if (suggested.customerId && suggested.propertyId) {
-    // Include any previously filed unlinked `found` rows from this source so a retry
-    // after a transient link/accept failure resumes automatic activation.
-    const waiting = await trx('customer_access_codes')
-      .where({ source_type: sourceTypeOf(message), source_id: message.id, status: 'found' })
-      .whereNull('customer_id')
-      .select('id', 'life');
-    autoLink = waiting.map((r) => ({ id: r.id, customerId: suggested.customerId, propertyId: suggested.propertyId, life: r.life }));
-  }
   await recordExtractionAttempt({ ...receipt, trx, status: items.length ? 'ok' : 'no_fields', proposal_count: inserted });
-  return { inserted, autoLink };
+  return inserted;
 }
 
 async function autoVisitFor(trx, customerId, propertyId, { from, now, singleHome }) {
@@ -1169,34 +1160,14 @@ async function tryAutoSaveItem(trx, { customerId, propertyId, item, message, now
   return { handled: true, inserted: 1 };
 }
 
-async function autoLinkSuggestedRows(conn, candidates, now) {
-  for (const cand of candidates) {
-    const linked = await link(conn, cand.id, { customerId: cand.customerId, adminUserId: null });
-    if (!linked?.ok) continue;
-    const row = await conn('customer_access_codes').where({ id: cand.id }).first('kind', 'source_at', 'created_at');
-    const homes = await conn('customer_properties').where({ customer_id: cand.customerId, active: true }).count({ n: '*' }).first();
-    const singleHome = Number(homes?.n || 0) === 1;
-    const from = row?.source_at ? new Date(row.source_at) : now;
-    if (cand.life === 'standing') {
-      if (row && await hasNewerActiveStanding(conn, cand.customerId, cand.propertyId, row.kind, from, singleHome)) continue;
-      await accept(conn, cand.id, { adminUserId: null, propertyId: cand.propertyId, now });
-      continue;
-    }
-    const visit = await autoVisitFor(conn, cand.customerId, cand.propertyId, { from, now, singleHome });
-    if (visit) {
-      await accept(conn, cand.id, { adminUserId: null, propertyId: cand.propertyId, scheduledServiceId: visit.id, now });
-    }
-  }
-}
-
 async function fileFoundItems(conn, { message }, items, receipt, { now = new Date() } = {}) {
-  const result = await conn.transaction(async (trx) => {
+  return conn.transaction(async (trx) => {
     // The model call ran outside any lock. Before a write: its
     // activation time still holds, the customer is locked (the same order as
     // the office writers), and the text still belongs to that customer with
     // the same words. A merge or an edit in between leaves no receipt, so the
     // next pass reads the text again from its current state.
-    if (!(await sourceStillCurrent(trx, message, receipt))) return { inserted: 0, autoLink: [] };
+    if (!(await sourceStillCurrent(trx, message, receipt))) return 0;
     if (!message.customer_id) return fileUnlinkedItems(trx, message, items, receipt);
     const customer = { id: message.customer_id };
     // Re-read under the customer lock: a property added, moved or closed during
@@ -1258,12 +1229,8 @@ async function fileFoundItems(conn, { message }, items, receipt, { now = new Dat
       inserted += rows.length;
     }
     await recordExtractionAttempt({ ...receipt, trx, status: items.length ? 'ok' : 'no_fields', proposal_count: inserted });
-    return { inserted, autoLink: [] };
+    return inserted;
   });
-  if (result.autoLink.length) {
-    await autoLinkSuggestedRows(conn, result.autoLink, now);
-  }
-  return result.inserted;
 }
 
 // The completed-receipt test of a sweep's candidate query: this source has a
