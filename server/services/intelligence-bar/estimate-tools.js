@@ -1454,20 +1454,21 @@ function duplicateCurrentServices(services = {}, activeServices = [], quoteAddre
 // echoed/stored engineInputs — a persisted copy would be rejected by the
 // guard on the next revision round-trip.
 // A home is sold one cockroach treatment for any roach (owner 2026-12-27). Asked for by German type, the stand-alone line would
-// price as the one-visit fee of a pest plan.
-function withOneCockroachTreatment(services) {
-  if (normalizeRoachType(services?.pestInitialRoach?.roachType).roachType !== 'german') return services;
-  return { ...services, pestInitialRoach: { roachType: 'regular' } };
+// price as the one-visit fee of a pest plan. A draft already quoted at that fee stays on it (`roachType` 'german').
+const asksForGermanRoach = (services) => normalizeRoachType(services?.pestInitialRoach?.roachType).roachType === 'german';
+function withRoachTreatment(services, roachType) {
+  if (roachType === 'german' && services?.pestInitialRoach) return { ...services, pestInitialRoach: { ...services.pestInitialRoach, roachType } };
+  return roachType === 'regular' && asksForGermanRoach(services) ? { ...services, pestInitialRoach: { roachType } } : services;
 }
 
 // compute_estimate builds engine_input from a fixed field list that never carries livingAreaSqFt, so a draft that carries one
 // holds an area nothing verified. Both entry points drop it through this one function (pricing and the persisted inputs),
 // so the two cannot price the same measurements differently. Home termite bait with no plan named gets today's plan in
 // the same place; a plan the office asked for by name stays, and `termitePlan` holds a revised draft to the one it sold.
-function normalizeAgentEngineInputs(engineInputs, { termitePlan = null, quotedRules } = {}) {
+function normalizeAgentEngineInputs(engineInputs, { termitePlan = null, quotedRules, roachType } = {}) {
   if (!engineInputs || typeof engineInputs !== 'object' || Array.isArray(engineInputs)) return engineInputs;
   const { livingAreaSqFt: _unverified, ...rest } = engineInputs;
-  return { ...rest, ...quotedRules, services: withNewTermiteBaitOffer(withOneCockroachTreatment(rest.services), { keepPlan: true, isCommercial: rest.isCommercial, plan: termitePlan }) };
+  return { ...rest, ...quotedRules, services: withNewTermiteBaitOffer(withRoachTreatment(rest.services, roachType), { keepPlan: true, isCommercial: rest.isCommercial, plan: termitePlan }) };
 }
 
 // A draft keeps the mosquito and sealing prices it was quoted on. One sold on the quarterly program stays on it through every revision; a new quote sells the yearly plan.
@@ -1483,6 +1484,7 @@ async function termsSoldOnDraft(input, lead) {
   const trusted = require('../estimate-tree-shrub-knob-replay').storedRowTrustedForRevisionReuse(draft);
   return {
     termitePlan: soldQuarterlyBait(saved) ? 'quarterly' : null,
+    ...(asksForGermanRoach(saved.engineInputs?.services) ? { roachType: 'german' } : {}),
     quotedRules: { ...replay.quotedMosquitoRule(saved), ...replay.quotedSealRule(saved) },
     cleanoutTerms: trusted ? require('../estimate-german-roach-replay').germanRoachReplayOverrides(saved) : {},
   };
@@ -1791,7 +1793,7 @@ async function computeEstimate(rawInput, { includeRawEngineResult = false } = {}
     yearBuilt: input.yearBuilt,
     pool: input.pool,
     poolCage: input.poolCage,
-  }).filter(([, value]) => value !== undefined)));
+  }).filter(([, value]) => value !== undefined)), { roachType: 'regular' });
 
   let accountPricing = accountPricingFromContext();
   if (input.leadId) {
@@ -3518,7 +3520,7 @@ async function createAgentEstimateDraft(input, actionContext = {}) {
   const accountPricing = accountPricingFromContext(leadContext), soldTerms = await termsSoldOnDraft(input, leadResult.lead);
   const anchoredInput = {
     ...anchored.input,
-    engineInputs: normalizeAgentEngineInputs(anchored.input.engineInputs, soldTerms),
+    engineInputs: normalizeAgentEngineInputs(anchored.input.engineInputs, { roachType: 'regular', ...soldTerms }),
     evidenceVerification: verifyAgentEvidenceQuotes(anchored.input.evidence, leadContext),
   };
   const preview = await computeAgentDraftPreview(anchoredInput, accountPricing, soldTerms.cleanoutTerms);
