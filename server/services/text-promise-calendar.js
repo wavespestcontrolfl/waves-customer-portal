@@ -138,7 +138,9 @@ function calendarPromise(item, message, previous = null) {
   return type === 'remove' ? { type, day } : visitPromise(day, said, sentAt, previous);
 }
 
-const liveVisits = (conn, customerId, propertyId) => conn('scheduled_services').where({ customer_id: customerId })
+// On the books and not on hold: a visit put on hold (visit-hold.js) is off the schedule until it is rebooked.
+const notOnHold = (query) => require('./visit-hold').excludeHeld(query, 'scheduled_services');
+const liveVisits = (conn, customerId, propertyId) => conn('scheduled_services').where({ customer_id: customerId }).modify(notOnHold)
   .where((q) => q.whereNull('status').orWhereNotIn('status', OFF_BOOKS)).modify(atProperty(propertyId));
 
 // What to store with the promise at intake, or null. "We'll cancel your visit" with no day means the one they have next.
@@ -152,11 +154,12 @@ async function intakePromise(conn, { item, message, previous, customerId, proper
   return day && await holdsOneMeant(conn, { day, ...service, customerId, propertyId }) ? { ...promise, day, ...service } : null;
 }
 
+const cameOffSince = (at) => (query) => query.where((q) => q.whereIn('status', OFF_BOOKS).where('updated_at', '>=', at)).orWhere('held_at', '>=', at);
 async function nextVisitDay(conn, { message, customerId, propertyId }) {
   const today = etDateString(new Date(message.created_at));
   // The reader runs after the text: when a visit has come off the books since, that was the one meant, not the next.
-  const taken = await conn('scheduled_services').where({ customer_id: customerId }).whereIn('status', OFF_BOOKS)
-    .where('updated_at', '>=', message.created_at).where('scheduled_date', '>=', today).first('id');
+  const taken = await conn('scheduled_services').where({ customer_id: customerId }).where(cameOffSince(message.created_at))
+   .where('scheduled_date', '>=', today).first('id');
   if (taken) return null;
   const next = await liveVisits(conn, customerId, propertyId).whereNot({ status: 'completed' }).where('scheduled_date', '>=', today)
     .orderBy('scheduled_date').first(conn.raw('scheduled_date::text as day'));
@@ -185,7 +188,7 @@ async function heldNow(conn, { service, words, message, customerId, propertyId }
     .modify(ofService(service));
   // The day named is the visit's own: only what still stands there can be compared.
   const from = onlyDayIn(words.split(/\bto\b/i)[0], message.created_at);
-  const left = !from && (await older().whereIn('status', OFF_BOOKS).where('updated_at', '>=', message.created_at).where('scheduled_date', '>=', today).first('id')
+  const left = !from && (await older().where(cameOffSince(message.created_at)).where('scheduled_date', '>=', today).first('id')
     || await whereMadeSince(older(), conn, message.created_at).first('id'));
   if (left) return {};
   const held = await liveVisits(conn, customerId, propertyId).modify(ofService(service)).whereNull('completed_at')
@@ -196,7 +199,7 @@ async function heldNow(conn, { service, words, message, customerId, propertyId }
 
 // One of them is off the books or at another time now.
 async function leftItsSlot(conn, held) {
-  const still = await conn('scheduled_services').whereIn('id', held.map((visit) => visit.id))
+  const still = await conn('scheduled_services').whereIn('id', held.map((visit) => visit.id)).modify(notOnHold)
     .where((q) => q.whereNull('status').orWhereNotIn('status', OFF_BOOKS)).select('id', conn.raw(`${SLOT} as slot`));
   const now = new Map(still.map((visit) => [visit.id, visit.slot]));
   return held.some((visit) => now.get(visit.id) !== visit.slot);

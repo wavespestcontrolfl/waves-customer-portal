@@ -5395,6 +5395,19 @@ postgres('SMS commitments on PostgreSQL', () => {
       expect(await state()).toBe('open');
     });
 
+    test('put on hold is off the schedule (owner 2026-12-28)', async () => {
+      const gate = process.env.GATE_VISIT_HOLD;
+      process.env.GATE_VISIT_HOLD = 'true';
+      [{ id: visitId }] = await visit({ created_at: new Date(message.created_at.getTime() - 86400000) });
+      await promise('pull you off the schedule for tomorrow', { due_date: tomorrow });
+      await tick();
+      expect(await state()).toBe('open');
+      await mockPg('scheduled_services').where({ id: visitId }).update({ held_at: new Date() });
+      await tick();
+      expect(await state()).toBe('fulfilled');
+      if (gate === undefined) delete process.env.GATE_VISIT_HOLD; else process.env.GATE_VISIT_HOLD = gate;
+    });
+
     test('taken off and booked again the same day is not off', async () => {
       [{ id: visitId }] = await visit({ created_at: new Date(message.created_at.getTime() - 86400000) });
       await promise('pull you off the schedule for tomorrow', { due_date: tomorrow });
