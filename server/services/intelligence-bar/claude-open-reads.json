@@ -250,7 +250,7 @@
   {"endpoint":"/admin/pipeline/opportunities/history","blocked":[],"query":["estimateId","estimate_id","leadId","lead_id","limit","opportunityId","opportunity_id"]},
   {"endpoint":"/admin/pipeline/opportunities/reviewed-history","blocked":[],"query":["limit"]},
   {"endpoint":"/admin/pipeline/saved-views","blocked":[],"query":[]},
-  {"endpoint":"/admin/price-match/drafts","blocked":[],"query":["status"]},
+  {"endpoint":"/admin/price-match/drafts","blocked":[],"query":["before","limit","status"]},
   {"endpoint":"/admin/price-match/drafts/:id","blocked":[],"query":[]},
   {"endpoint":"/admin/pricing-proposals","blocked":[],"query":["limit","status"]},
   {"endpoint":"/admin/pricing-proposals/:id","blocked":[],"query":[]},

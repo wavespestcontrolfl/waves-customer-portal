@@ -16839,7 +16839,7 @@
       "module": "PriceMatchPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/PriceMatchPage.jsx",
-        "line": 99,
+        "line": 168,
         "handler": "PriceMatchPage"
       },
       "operation": {
@@ -16848,7 +16848,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "f67iMZlJEignfszLQp4dlX_a-lUBzuYSC-Xr7Kwp89Q",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "f86vMHvrFAh89K7eS0C09dSkmk2d2DrgQ89nNUhj4Rc",
+      "exception": {
+        "review": "client/src/pages/admin/PriceMatchPage.test.jsx; server/tests/admin-price-match-routes.test.js",
+        "reason": "Read-only: the price-match drafts that wait to be sent. The status filter buttons are gone, so the call always asks for the waiting ones; sent and dismissed drafts are read by the earlier emails list. Same endpoint, method and admin-only guard. Intelligence Bar parity remains unsupported and unverified."
+      }
     },
     {
       "id": "65fbeea0fb57532db46d6911",

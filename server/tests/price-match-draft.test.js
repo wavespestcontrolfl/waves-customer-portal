@@ -400,6 +400,14 @@ describe('price-match-draft service', () => {
     expect(pending).toHaveLength(1);
     expect(await listDrafts(db, { status: 'sent' })).toHaveLength(0);
   });
+
+  test('a next page holds only drafts older than the last one read', async () => {
+    const db = makeFakeDb();
+    for (let made = 0; made < 3; made += 1) await createDraft(db, [proofMatch]);
+    expect((await listDrafts(db, { status: null, before: 3 })).map((d) => d.id).sort()).toEqual([1, 2]);
+    expect(await listDrafts(db, { status: null, before: 1 })).toEqual([]);
+    expect(await listDrafts(db, { status: null })).toHaveLength(3); // no `before`: the whole list
+  });
 });
 
 describe('createDraft owner-copy notification (PRICE_MATCH_NOTIFY_OWNER)', () => {

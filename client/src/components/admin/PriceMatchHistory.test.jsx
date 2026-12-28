@@ -1,0 +1,210 @@
+// @vitest-environment jsdom
+import React from "react";
+import "@testing-library/jest-dom/vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+const { adminFetch } = vi.hoisted(() => ({ adminFetch: vi.fn() }));
+vi.mock("../../utils/admin-fetch", () => ({ adminFetch }));
+
+import PriceMatchHistory from "./PriceMatchHistory";
+
+// Ids fall as the list goes back in time, as the server reads them.
+function earlier(id, more = {}) {
+  return {
+    id, subject: `Email ${id}`, status: "sent", included_count: 2,
+    created_at: "2026-09-24T12:00:00.000Z", sent_at: "2026-09-25T10:02:00.000Z", dismissed_at: null, ...more,
+  };
+}
+const full = (line) => ({ ...line, recipient: "rep@example.test", matches: [], html: `<p>${line.subject}</p>` });
+const page = (ids, more) => ({ drafts: ids.map((id) => earlier(id)), more });
+const lines = () => screen.getAllByRole("button", { name: /^Sent/ }).map((line) => /Email \d+/.exec(line.textContent)[0]);
+const paths = () => adminFetch.mock.calls.map(([path]) => path);
+const TOP = "/admin/price-match/drafts?status=history&limit=5";
+
+beforeEach(() => {
+  adminFetch.mockReset();
+  window.scrollTo = vi.fn(); // a pop-up holds the page still; jsdom has no scrolling
+  vi.useFakeTimers({ toFake: ["Date"] }); // a date from another year prints its year
+  vi.setSystemTime(new Date("2026-10-01T16:00:00.000Z"));
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+it("shows the newest five, and Load brings the next five after the last one shown", async () => {
+  adminFetch.mockImplementation((path) => Promise.resolve(path === TOP ? page([20, 19, 18, 17, 16], true) : page([15, 14], false)));
+  render(<PriceMatchHistory moved={0} />);
+  expect(await screen.findByRole("heading", { name: "Earlier emails" })).toBeInTheDocument();
+  expect(lines()).toEqual(["Email 20", "Email 19", "Email 18", "Email 17", "Email 16"]);
+
+  fireEvent.click(screen.getByRole("button", { name: "Load" }));
+  await waitFor(() => expect(lines()).toHaveLength(7));
+  expect(lines().slice(5)).toEqual(["Email 15", "Email 14"]);
+  expect(paths()).toEqual([TOP, "/admin/price-match/drafts?status=history&limit=5&before=16"]);
+  expect(screen.queryByRole("button", { name: "Load" })).toBeNull(); // nothing older is left
+});
+
+it("leaves the section out when there is no earlier email", async () => {
+  adminFetch.mockResolvedValue(page([], false));
+  const { container } = render(<PriceMatchHistory moved={0} />);
+  await waitFor(() => expect(adminFetch).toHaveBeenCalledTimes(1));
+  await act(async () => {});
+  expect(container).toBeEmptyDOMElement();
+});
+
+it("says a failed read once with Retry, and never as an empty list", async () => {
+  let fail = true;
+  adminFetch.mockImplementation(() => (fail ? Promise.reject(new Error("Synthetic read failure")) : Promise.resolve(page([20], false))));
+  render(<PriceMatchHistory moved={0} />);
+  expect(await screen.findByText("Earlier emails did not load.")).toBeInTheDocument();
+  fail = false;
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(lines()).toEqual(["Email 20"]));
+  expect(screen.queryByText("Earlier emails did not load.")).toBeNull();
+});
+
+it("keeps the lines when a next page fails, and Retry asks for that same page", async () => {
+  let fail = true;
+  adminFetch.mockImplementation((path) => {
+    if (path === TOP) return Promise.resolve(page([20, 19, 18, 17, 16], true));
+    return fail ? Promise.reject(new Error("Synthetic read failure")) : Promise.resolve(page([15], false));
+  });
+  render(<PriceMatchHistory moved={0} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Load" }));
+  expect(await screen.findByText("Earlier emails did not load.")).toBeInTheDocument();
+  expect(lines()).toHaveLength(5);
+  expect(screen.queryByRole("button", { name: "Load" })).toBeNull(); // one way on, not two
+
+  fail = false;
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(lines()).toHaveLength(6));
+  expect(paths().slice(1)).toEqual(Array(2).fill("/admin/price-match/drafts?status=history&limit=5&before=16"));
+});
+
+it("reads again from the top, as long as it is, when a draft leaves the waiting list", async () => {
+  let top = page([20, 19, 18, 17, 16], true);
+  adminFetch.mockImplementation((path) => Promise.resolve(path.includes("before=") ? page([15, 14, 13, 12, 11], true) : top));
+  const { rerender } = render(<PriceMatchHistory moved={0} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Load" }));
+  await waitFor(() => expect(lines()).toHaveLength(10));
+
+  top = page([21, 20, 19, 18, 17, 16, 15, 14, 13, 12], true);
+  rerender(<PriceMatchHistory moved={1} />);
+  await waitFor(() => expect(lines()[0]).toBe("Email 21"));
+  expect(lines()).toHaveLength(10); // the list did not fold back to five under the reader
+  expect(paths()[paths().length - 1]).toBe("/admin/price-match/drafts?status=history&limit=10");
+});
+
+it("never lets a slow page land on a list read after it", async () => {
+  let finishPage;
+  adminFetch.mockImplementation((path) => {
+    if (path.includes("before=")) return new Promise((resolve) => { finishPage = resolve; });
+    return Promise.resolve(page(path === TOP ? [20, 19, 18, 17, 16] : [21, 20, 19, 18, 17], true));
+  });
+  const { rerender } = render(<PriceMatchHistory moved={0} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Load" }));
+  await waitFor(() => expect(finishPage).toBeTypeOf("function"));
+  adminFetch.mockImplementation(() => Promise.resolve(page([21, 20, 19, 18, 17], true)));
+  rerender(<PriceMatchHistory moved={1} />);
+  await waitFor(() => expect(lines()[0]).toBe("Email 21"));
+  await act(async () => { finishPage(page([15, 14], false)); });
+  expect(lines()).toEqual(["Email 21", "Email 20", "Email 19", "Email 18", "Email 17"]);
+  expect(screen.getByRole("button", { name: "Load" })).toBeEnabled();
+});
+
+it("opens a line in a pop-up to read: no button there sends or dismisses, and the X closes it", async () => {
+  const sent = earlier(20, { sent_by: "Dana" });
+  adminFetch.mockImplementation((path) => Promise.resolve(path === TOP ? { drafts: [sent], more: false } : { draft: { ...full(sent), message_id: "msg-20" } }));
+  render(<PriceMatchHistory moved={0} />);
+  fireEvent.click(await screen.findByRole("button", { name: /Email 20/ }));
+  const popup = await screen.findByRole("dialog", { name: "Earlier email" });
+  expect(await within(popup).findByRole("heading", { name: "Email 20" })).toBeInTheDocument();
+  expect(within(popup).getByText("To rep@example.test · 2 items · sent Sep 25, 6:02 AM by Dana")).toBeInTheDocument();
+  expect(within(popup).getByText("Sent · msg-20")).toBeInTheDocument();
+  expect(within(popup).getByTitle("Price-match email preview")).toHaveAttribute("sandbox", "");
+  expect(within(popup).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual(["Close"]);
+  expect(paths()).toEqual([TOP, "/admin/price-match/drafts/20"]);
+
+  fireEvent.click(within(popup).getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("names each state in plain words: who dismissed a draft and when, and that one went out of date", async () => {
+  const dismissed = earlier(20, { status: "dismissed", sent_at: null, dismissed_at: "2026-09-26T15:00:00.000Z" });
+  const outdated = earlier(19, { status: "superseded", sent_at: null });
+  const drafts = { 20: { ...full(dismissed), sent_by: "Dana" }, 19: full(outdated) };
+  adminFetch.mockImplementation((path) => Promise.resolve(path === TOP ? { drafts: [dismissed, outdated], more: false } : { draft: drafts[path.split("/").pop()] }));
+  render(<PriceMatchHistory moved={0} />);
+  const line = await screen.findByRole("button", { name: /Email 20/ });
+  expect(line).toHaveTextContent("Dismissed Sep 26, 11:00 AM");
+
+  fireEvent.click(line);
+  const popup = await screen.findByRole("dialog");
+  expect(await within(popup).findByText(/dismissed Sep 26, 11:00 AM by Dana/)).toBeInTheDocument();
+  expect(within(popup).queryByText(/created Sep 24.* by Dana/)).toBeNull();
+  expect(within(popup).getByText("Dismissed, not sent.")).toBeInTheDocument();
+  fireEvent.click(within(popup).getByRole("button", { name: "Close" }));
+
+  // A scan takes a waiting draft off with or without a new one in its place, so it is never called replaced.
+  fireEvent.click(screen.getByRole("button", { name: /Email 19/ }));
+  expect(await within(await screen.findByRole("dialog")).findByText("Out of date, not sent.")).toBeInTheDocument();
+  for (const stored of ["pending", "dismissed", "superseded"]) expect(screen.queryByText(stored)).toBeNull();
+});
+
+it("never calls a draft unsent when a send was tried before it was dismissed", async () => {
+  const tried = earlier(20, { status: "dismissed", sent_at: null, dismissed_at: "2026-09-26T15:00:00.000Z" });
+  adminFetch.mockImplementation((path) => Promise.resolve(
+    path === TOP ? { drafts: [tried], more: false } : { draft: { ...full(tried), send_attempted_at: "2026-09-26T14:00:00.000Z" } },
+  ));
+  render(<PriceMatchHistory moved={0} />);
+  fireEvent.click(await screen.findByRole("button", { name: /Email 20/ }));
+  expect(await screen.findByText("Dismissed after a send was tried. It may have reached rep@example.test.")).toBeInTheDocument();
+  expect(screen.queryByText(/not sent/)).toBeNull();
+});
+
+it("prints the year on an email from another year", async () => {
+  const old = earlier(3, { sent_at: "2025-12-08T09:00:00.000Z" });
+  adminFetch.mockResolvedValue({ drafts: [old, earlier(2)], more: false });
+  render(<PriceMatchHistory moved={0} />);
+  expect(await screen.findByRole("button", { name: /Email 3/ })).toHaveTextContent("Sent Dec 8, 2025, 4:00 AM");
+  expect(screen.getByRole("button", { name: /Email 2/ })).toHaveTextContent("Sent Sep 25, 6:02 AM");
+});
+
+it("says when an email did not open, and reads it again on Retry", async () => {
+  let fail = true;
+  adminFetch.mockImplementation((path) => {
+    if (path === TOP) return Promise.resolve(page([20], false));
+    return fail ? Promise.reject(new Error("Synthetic read failure")) : Promise.resolve({ draft: full(earlier(20)) });
+  });
+  render(<PriceMatchHistory moved={0} />);
+  fireEvent.click(await screen.findByRole("button", { name: /Email 20/ }));
+  const popup = await screen.findByRole("dialog");
+  expect(await within(popup).findByText("Couldn't load this email.")).toBeInTheDocument();
+  fail = false;
+  fireEvent.click(within(popup).getByRole("button", { name: "Retry" }));
+  expect(await within(popup).findByRole("heading", { name: "Email 20" })).toBeInTheDocument();
+  expect(within(popup).queryByText("Couldn't load this email.")).toBeNull();
+});
+
+it("opens nothing when an email arrives after its pop-up was closed, and never shows one email under another's line", async () => {
+  const finish = {};
+  adminFetch.mockImplementation((path) => {
+    if (path === TOP) return Promise.resolve(page([20, 19], false));
+    return new Promise((resolve) => { finish[path.split("/").pop()] = resolve; });
+  });
+  render(<PriceMatchHistory moved={0} />);
+  fireEvent.click(await screen.findByRole("button", { name: /Email 20/ }));
+  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Close" }));
+  await act(async () => { finish[20]({ draft: full(earlier(20)) }); });
+  expect(screen.queryByRole("dialog")).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: /Email 20/ }));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+  fireEvent.click(screen.getByRole("button", { name: /Email 19/ }));
+  await act(async () => { finish[20]({ draft: full(earlier(20)) }); });
+  expect(within(screen.getByRole("dialog")).queryByRole("heading", { name: "Email 20" })).toBeNull();
+  await act(async () => { finish[19]({ draft: full(earlier(19)) }); });
+  expect(within(screen.getByRole("dialog")).getByRole("heading", { name: "Email 19" })).toBeInTheDocument();
+});

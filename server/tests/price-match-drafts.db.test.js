@@ -73,4 +73,21 @@ describeDb('price-match drafts through PostgreSQL', () => {
     expect(results.map((r) => r.reason || 'sent').sort()).toEqual(['sent', 'too_soon']);
     expect(sendgrid.sendOne).toHaveBeenCalledTimes(1);
   });
+
+  test('a long list reads a page at a time, newest first: no draft twice and none left out, also when all were made in one moment', async () => {
+    await knex('price_match_drafts').del();
+    const made = [];
+    for (const name of ['One', 'Two', 'Three', 'Four', 'Five']) made.push(await createDraft(knex, [match(name, 80)]));
+    await knex('price_match_drafts').whereNot({ id: made[4].id })
+      .update({ status: 'dismissed', dismissed_at: new Date(), created_at: new Date('2026-12-01T12:00:00Z') });
+    const over = ['sent', 'dismissed', 'superseded'];
+    const newestFirst = made.slice(0, 4).map((d) => d.id).reverse(); // the fifth still waits: it is not history
+
+    const first = await listDrafts(knex, { status: over, limit: 3 });
+    expect(first.map((d) => d.id)).toEqual(newestFirst.slice(0, 3));
+    const next = await listDrafts(knex, { status: over, limit: 3, before: first[2].id });
+    expect(next.map((d) => d.id)).toEqual(newestFirst.slice(3));
+    expect(await listDrafts(knex, { status: over, limit: 3, before: next[0].id })).toEqual([]);
+    expect((await listDrafts(knex, { status: ['pending', 'sending'] })).map((d) => d.id)).toEqual([made[4].id]);
+  });
 });

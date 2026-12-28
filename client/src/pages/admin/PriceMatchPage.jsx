@@ -1,4 +1,5 @@
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Send,
@@ -9,6 +10,7 @@ import {
 } from "lucide-react";
 import ActionSlider from "../../components/admin/ActionSlider";
 import PriceMatchDraft, { DraftRow } from "../../components/admin/PriceMatchDraft";
+import PriceMatchHistory from "../../components/admin/PriceMatchHistory";
 import PriceMatchWeek from "../../components/admin/PriceMatchWeek";
 import {
   UiSurface,
@@ -20,56 +22,40 @@ import {
 } from "../../components/ui";
 import { adminFetch } from "../../utils/admin-fetch";
 
-// status query -> human label. 'active' = pending + sending (a stuck send stays visible).
-const FILTERS = [
-  { key: "active", label: "Active" },
-  { key: "sent", label: "Sent" },
-  { key: "dismissed", label: "Dismissed" },
-  { key: "all", label: "All" },
-];
-
-const isWaiting = (draft) => draft.status === "pending" || draft.status === "sending";
-
 // The server frees a stuck send only when its claim is older than this. A claim with no time is never freed.
 const STALE_CLAIM_MS = 10 * 60 * 1000;
 const claimAge = (draft) => (draft.claimed_at ? Date.now() - new Date(draft.claimed_at).getTime() : NaN);
 
-// What can be done with a waiting draft.
-// The backend protects a fresh claim: reset/dismiss only act once claimed_at is
-// older than the stale window (server STALE_CLAIM_MS). Gate the recovery controls
-// on the same window so a fresh 'sending' row shows a wait state instead of a
-// button that just 409s. (Recomputed as the draft list updates.)
-function DraftActions({ draft, busy, confirmSend, setConfirmSend, act }) {
+// Send and Dismiss ask first: one emails an outside rep, the other keeps the draft's items off the next ones.
+// Reset only puts a draft back in line, so it has no question.
+const QUESTIONS = {
+  send: (draft) => [`Email this price-match request to ${draft.recipient}?`, { confirmLabel: "Send" }],
+  dismiss: () => ["Dismiss this draft? Its items stay off new drafts for 90 days, unless the saving grows by 3 cents on the dollar.", { confirmLabel: "Dismiss" }],
+};
+
+// What can be done with a waiting draft. `busy` names the action in flight; `run` takes the next one.
+function DraftActions({ draft, busy, run }) {
+  // The backend protects a fresh claim: reset/dismiss only act once claimed_at is
+  // older than the stale window (server STALE_CLAIM_MS). Gate the recovery controls
+  // on the same window so a fresh 'sending' row shows a wait state instead of a
+  // button that just 409s. (Recomputed as the draft list updates.)
   const age = claimAge(draft);
   const staleElapsed = age > STALE_CLAIM_MS;
   const staleInMin = Math.max(1, Math.ceil((STALE_CLAIM_MS - age) / 60000)) || 10;
+  const button = (action) => ({ loading: busy === action, disabled: Boolean(busy), onClick: () => run(draft, action) });
   return (
     <>
-      {draft.status === "pending" && !confirmSend && (
+      {draft.status === "pending" && (
         <>
-          <Button disabled={busy} onClick={() => setConfirmSend(true)}>
+          <Button {...button("send")}>
             <Send size={16} aria-hidden="true" />
             Send to rep…
           </Button>
-          <Button variant="ghost" disabled={busy} onClick={() => act(draft.id, "dismiss")}>
+          <Button variant="ghost" {...button("dismiss")}>
             <XCircle size={16} aria-hidden="true" />
             Dismiss
           </Button>
         </>
-      )}
-      {draft.status === "pending" && confirmSend && (
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="basis-full break-words text-ui-body font-medium">
-            Email this price-match request to {draft.recipient}?
-          </span>
-          <Button disabled={busy} onClick={() => act(draft.id, "send")}>
-            <Send size={16} aria-hidden="true" />
-            {busy ? "Sending…" : "Confirm send"}
-          </Button>
-          <Button variant="ghost" disabled={busy} onClick={() => setConfirmSend(false)}>
-            Cancel
-          </Button>
-        </div>
       )}
       {draft.status === "sending" && !draft.send_attempted_at && (
         <>
@@ -85,7 +71,7 @@ function DraftActions({ draft, busy, confirmSend, setConfirmSend, act }) {
               : ` — a send may be in progress. Reset becomes available in ~${staleInMin}m.`}
           </span>
           {staleElapsed && (
-            <Button variant="ghost" disabled={busy} onClick={() => act(draft.id, "reset")}>
+            <Button variant="ghost" {...button("reset")}>
               <RotateCcw size={16} aria-hidden="true" />
               Reset
             </Button>
@@ -108,7 +94,7 @@ function DraftActions({ draft, busy, confirmSend, setConfirmSend, act }) {
               : ` Dismiss becomes available in ~${staleInMin}m.`}
           </span>
           {staleElapsed && (
-            <Button variant="ghost" disabled={busy} onClick={() => act(draft.id, "dismiss")}>
+            <Button variant="ghost" {...button("dismiss")}>
               <XCircle size={16} aria-hidden="true" />
               Dismiss
             </Button>
@@ -120,8 +106,6 @@ function DraftActions({ draft, busy, confirmSend, setConfirmSend, act }) {
 }
 
 export default function PriceMatchPage() {
-  const [filter, setFilter] = useState("active");
-  const [recipient, setRecipient] = useState(null);
   const [drafts, setDrafts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [readError, setReadError] = useState(null);
@@ -132,8 +116,7 @@ export default function PriceMatchPage() {
   const [detail, setDetail] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
 
-  const [busy, setBusy] = useState(false); // an action (send/dismiss/reset) is in flight
-  const [confirmSend, setConfirmSend] = useState(false);
+  const [busy, setBusy] = useState(false); // what is in flight: "asking" while a question is open, then send, dismiss or reset
   const [scanning, setScanning] = useState(false); // a manual scan trigger is in flight
 
   // Always-current selection, so an in-flight refresh can't clobber the pane after
@@ -151,7 +134,6 @@ export default function PriceMatchPage() {
     if (!id) {
       setDetail(null);
       setDetailLoading(false);
-      setConfirmSend(false);
     }
   }, []);
 
@@ -174,8 +156,8 @@ export default function PriceMatchPage() {
     }
   }, []);
 
-  // Monotonic load id — a slow earlier request (e.g. operator switched tabs) must
-  // not overwrite the list with the wrong filter's results when it lands last.
+  // Monotonic load id — a slow earlier request must not overwrite a newer list
+  // when it lands last.
   const loadSeqRef = useRef(0);
 
   const foregroundRead = useRef(0);
@@ -183,18 +165,12 @@ export default function PriceMatchPage() {
     const seq = ++loadSeqRef.current;
     if (!background) { foregroundRead.current = seq; setLoading(true); setReadError(null); }
     try {
-      const data = await adminFetch(`/admin/price-match/drafts?status=${filter}`);
+      const data = await adminFetch("/admin/price-match/drafts?status=active");
       if (seq !== loadSeqRef.current) return; // superseded by a newer load
-      const { drafts: nextDrafts = [], recipient: to = null } = data || {};
-      const currentSelectedId = selectedIdRef.current;
-      if (
-        currentSelectedId &&
-        !nextDrafts.some((draft) => draft.id === currentSelectedId)
-      ) {
-        selectDraft(null);
-      }
+      const nextDrafts = data?.drafts || [];
+      // The open draft left the list: its pane goes with it. Clearing an empty selection changes nothing.
+      if (!nextDrafts.some((draft) => draft.id === selectedIdRef.current)) selectDraft(null);
       setDrafts(nextDrafts);
-      setRecipient(to);
       setReadError(null);
       if (background && selectedIdRef.current)
         await refreshDetail(selectedIdRef.current);
@@ -204,7 +180,7 @@ export default function PriceMatchPage() {
     } finally {
       if (!background && seq === foregroundRead.current) setLoading(false);
     }
-  }, [filter, selectDraft, refreshDetail]);
+  }, [selectDraft, refreshDetail]);
 
   useEffect(() => {
     loadDrafts();
@@ -215,32 +191,37 @@ export default function PriceMatchPage() {
   useEffect(() => {
     if (opened.current || loading || readError) return;
     opened.current = true;
-    const first = drafts.find(isWaiting);
-    if (first && !selectedIdRef.current) selectDraft(first.id);
+    if (drafts[0] && !selectedIdRef.current) selectDraft(drafts[0].id);
   }, [loading, readError, drafts, selectDraft]);
   useVisiblePageRefresh(() => loadDrafts({ background: true }), {
-    intervalMs: 60000, enabled: !loading && !busy && !scanning && !confirmSend,
+    intervalMs: 60000, enabled: !loading && !busy && !scanning,
   });
   useEffect(() => {
-    if (busy || scanning || confirmSend) {
+    if (busy || scanning) {
       loadSeqRef.current += 1;
       interactionVersion.current += 1;
     }
-  }, [busy, scanning, confirmSend]);
+  }, [busy, scanning]);
+  // A draft that left the waiting list is an earlier email from then on: that list reads again.
+  const waitingIds = useRef([]);
+  const [moved, setMoved] = useState(0);
+  useEffect(() => {
+    if (waitingIds.current.some((id) => !drafts.some((draft) => draft.id === id))) setMoved((count) => count + 1);
+    waitingIds.current = drafts.map((draft) => draft.id);
+  }, [drafts]);
 
   // Selection and poll reads share a sequence so an older response cannot
   // restore stale controls after a newer read or mutation.
   useEffect(() => {
     if (!selectedId) return;
-    setConfirmSend(false);
     void refreshDetail(selectedId, { foreground: true });
     return () => { detailRequest.current += 1; };
   }, [selectedId, refreshDetail]);
 
-  // send | dismiss | reset. The send target is an external rep, so send is two-step.
+  // send | dismiss | reset, once its question (if it has one) is answered yes.
   const act = useCallback(
     async (id, action) => {
-      setBusy(true);
+      setBusy(action);
       setActionError(null);
       setNotice(null);
       try {
@@ -281,13 +262,31 @@ export default function PriceMatchPage() {
           // draft in 'sending'); surface it (resynced above so the pane reflects it).
           setActionError(err.message || `Could not ${action} the draft`);
         }
-      } finally {
-        setBusy(false);
-        setConfirmSend(false);
       }
     },
     [loadDrafts, refreshDetail],
   );
+
+  // An answer counts only for the draft as it was read when asked: a read that replaced it drops the answer.
+  const { ask, dialog } = useAdminDialogs(detail);
+  // One action at a time, held here as well as on the buttons. While a question is open nothing may change the
+  // draft under it (no poll, no late read), and only an explicit yes goes on to the server.
+  const working = useRef(false);
+  const run = useCallback(async (draft, action) => {
+    if (working.current) return;
+    working.current = true;
+    try {
+      const question = QUESTIONS[action];
+      if (question) {
+        setBusy("asking");
+        if ((await ask(...question(draft))) !== true) return;
+      }
+      await act(draft.id, action);
+    } finally {
+      working.current = false;
+      setBusy(false);
+    }
+  }, [ask, act]);
 
   // Manually trigger the weekly scan to validate it before the cron is enabled.
   // 'select' = fast preview of which products would be scanned; 'run' = full live
@@ -334,28 +333,9 @@ export default function PriceMatchPage() {
         ]}
       />
       <p className="mb-5 max-w-[720px] text-ui-body text-ink-secondary">
-        Lower prices at other stores, each with a proof link, ready to send to{" "}
-        {recipient ? <strong className="font-medium">{recipient}</strong> : "Mark"}. The list is emailed to you every
+        Lower prices at other stores, each with a proof link, ready to send to Mark. The list is emailed to you every
         Monday. Mark gets nothing unless you forward it or send it here.
       </p>
-      <div
-        className="mb-5 flex md:flex-wrap gap-2 u-mobile-slider"
-        role="group"
-        aria-label="Draft status"
-      >
-        {FILTERS.map((f) => (
-          <Button
-            key={f.key}
-            aria-pressed={filter === f.key}
-            onClick={() => {
-              setFilter(f.key);
-              selectDraft(null);
-            }}
-          >
-            {f.label}
-          </Button>
-        ))}
-      </div>
       {readError && (
         <ActionFeedback error onRetry={busy || scanning ? undefined : loadDrafts} className="mb-4">
           {readError}
@@ -391,7 +371,7 @@ export default function PriceMatchPage() {
             !readError && (
               <CardBody>
                 <p className="text-ui-body text-ink-secondary">
-                  No drafts in this view.
+                  No drafts waiting.
                 </p>
               </CardBody>
             )
@@ -426,12 +406,14 @@ export default function PriceMatchPage() {
           ) : (
             <CardBody>
               <PriceMatchDraft draft={detail}>
-                <DraftActions draft={detail} busy={busy} confirmSend={confirmSend} setConfirmSend={setConfirmSend} act={act} />
+                <DraftActions draft={detail} busy={busy} run={run} />
               </PriceMatchDraft>
             </CardBody>
           )}
         </Card>
       </div>
+      <PriceMatchHistory moved={moved} />
+      {dialog}
     </UiSurface>
   );
 }

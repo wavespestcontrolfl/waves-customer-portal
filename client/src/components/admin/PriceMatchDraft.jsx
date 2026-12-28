@@ -1,22 +1,21 @@
 // One price-match email as staff read it: a line for a list, and the email in full (where it stands, who it
-// goes to, its proof links, the email itself). Only a waiting draft has buttons: its screen passes them in as children.
+// goes to, its proof links, the email itself). The waiting drafts and the earlier emails share both.
+// Only a waiting draft has buttons: its screen passes them in as children.
 import { ChevronRight, ExternalLink } from "lucide-react";
+import { etParts, formatETDateTime } from "../../lib/timezone";
 import { Badge, Button, Card, CardHeader, buttonStyles, cn } from "../ui";
 import { BrandName } from "./BrandLogo";
 
 // What staff call each state. The stored word never shows.
 const STATE = { pending: "Waiting", sending: "Sending", sent: "Sent", dismissed: "Dismissed", superseded: "Out of date" };
 
+// "Dec 7, 6:02 AM". The earlier emails go back years, so one from another year says which.
 function fmt(ts) {
   if (!ts) return "—";
   try {
-    return new Date(ts).toLocaleString("en-US", {
-      timeZone: "America/New_York",
-      month: "short",
-      day: "numeric",
-      hour: "numeric",
-      minute: "2-digit",
-    });
+    const at = new Date(ts);
+    const year = etParts(at).year === etParts().year ? undefined : "numeric";
+    return formatETDateTime(at, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", year });
   } catch {
     return String(ts);
   }

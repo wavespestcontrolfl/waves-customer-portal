@@ -32,6 +32,8 @@ const weekFixture = () => (process.env.PRICE_MATCH_WEEK ? JSON.parse(fs.readFile
   myList: [{ key: "p2", name: "Fixture bait", status: "asked", wantedPrice: 20, priceNow: 22, readOn: "2026-12-27" }],
 });
 const output = path.join(root, ".tmp/admin-price-match-foundation");
+// A draft that is over is an earlier email: it leaves the waiting list for the list below it.
+const isOver = (draft) => ["sent", "dismissed", "superseded"].includes(draft.status);
 
 async function main() {
   fs.mkdirSync(output, { recursive: true });
@@ -118,13 +120,13 @@ async function main() {
         else if (key === "GET /api/tech/dictation/availability") body = { available: false };
         else if (key === "GET /api/admin/inventory/stats") body = { restockRequests: { open: 0 }, approvals: { pending: 0 } };
         else if (key === "GET /api/admin/price-match/drafts") {
-          body = failList
-            ? { error: "Synthetic list failure" }
-            : {
-                drafts: empty ? [] : [draft],
-                recipient: "rep@example.invalid",
-              };
-          status = failList ? 503 : 200;
+          const earlier = url.searchParams.get("status") === "history";
+          const drafts = [draft].filter((d) => !empty && isOver(d) === earlier);
+          body = earlier ? { drafts, more: false } : { drafts };
+          if (failList && !earlier) {
+            status = 503;
+            body = { error: "Synthetic list failure" };
+          }
         } else if (key === "GET /api/admin/price-match/drafts/qa-draft")
           body = { draft };
         else if (key === "POST /api/admin/price-match/scan") {
@@ -141,21 +143,19 @@ async function main() {
           writes.push({ key, body: req.postData() });
           const action = url.pathname.split("/").at(-1);
           if (action === "send" && failSend) {
-            status = 400;
+            status = 409;
             body = {
               error: "Synthetic send configuration failure",
               code: "not_configured",
             };
           } else {
-            draft = {
-              ...draft,
-              status:
-                action === "send"
-                  ? "sent"
-                  : action === "dismiss"
-                    ? "dismissed"
-                    : "pending",
+            const now = new Date().toISOString();
+            const done = {
+              send: { status: "sent", sent_at: now, sent_by: "Fixture operator" },
+              dismiss: { status: "dismissed", dismissed_at: now, sent_by: "Fixture operator" },
+              reset: { status: "pending" },
             };
+            draft = { ...draft, ...done[action] };
             body = { ok: true };
           }
         } else {
@@ -172,9 +172,9 @@ async function main() {
       await page.goto(`${server.baseUrl}/admin/price-match`, {
         waitUntil: "domcontentloaded",
       });
-      await page
-        .getByRole("button", { name: /QA price match request/ })
-        .click();
+      // The waiting draft opens by itself. Send and Dismiss each ask first, in a pop-up.
+      const question = page.getByRole("dialog");
+      const poll = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
       await page
         .getByRole("button", { name: "Send to rep…", exact: true })
         .waitFor();
@@ -206,16 +206,18 @@ async function main() {
       await page
         .getByRole("button", { name: "Send to rep…", exact: true })
         .click();
+      await question
+        .getByText("Email this price-match request to rep@example.invalid?")
+        .waitFor();
       assert.equal(writes.length, 0);
-      await page.getByRole("button", { name: "Cancel", exact: true }).click();
+      await question.getByRole("button", { name: "Cancel", exact: true }).click();
+      await question.waitFor({ state: "detached" });
       assert.equal(writes.length, 0);
       failSend = true;
       await page
         .getByRole("button", { name: "Send to rep…", exact: true })
         .click();
-      await page
-        .getByRole("button", { name: "Confirm send", exact: true })
-        .click();
+      await question.getByRole("button", { name: "Send", exact: true }).click();
       await page
         .getByRole("alert")
         .filter({ hasText: "Synthetic send configuration failure" })
@@ -224,9 +226,7 @@ async function main() {
       await page
         .getByRole("button", { name: "Send to rep…", exact: true })
         .click();
-      await page
-        .getByRole("button", { name: "Confirm send", exact: true })
-        .click();
+      await question.getByRole("button", { name: "Send", exact: true }).click();
       await page
         .getByRole("status")
         .filter({ hasText: "Price-match request sent" })
@@ -240,15 +240,45 @@ async function main() {
       );
       assert.ok(writes.every((w) => w.body === null));
       await page.getByRole("button", { name: "Dismiss notice" }).click();
+      // The sent email is an earlier one now: it opens to read, with nothing to press but the X.
+      assert.equal(await page.getByText("No drafts waiting.").count(), 1);
+      await page.getByRole("heading", { name: "Earlier emails" }).waitFor();
+      await page
+        .getByRole("button", { name: /QA price match request/ })
+        .click();
+      await question.getByText("To rep@example.invalid").waitFor();
+      assert.equal(
+        await question
+          .locator('iframe[title="Price-match email preview"]')
+          .getAttribute("sandbox"),
+        "",
+      );
+      assert.deepEqual(
+        await question.getByRole("button").evaluateAll((buttons) =>
+          buttons.map((button) => button.getAttribute("aria-label")),
+        ),
+        ["Close"],
+      );
+      const popup = await question.locator("[data-modal-panel]").evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left, right: r.right };
+      });
+      assert.ok(popup.left >= 0 && popup.right <= width + 1, JSON.stringify(popup));
+      await page.screenshot({ path: path.join(output, `earlier-${width}.png`) });
+      await question.getByRole("button", { name: "Close", exact: true }).click();
+      await question.waitFor({ state: "detached" });
       draft = {
         ...draft,
         status: "sending",
         claimed_at: new Date().toISOString(),
         send_attempted_at: new Date().toISOString(),
       };
-      await page.getByRole("button", { name: "All", exact: true }).click();
+      await poll();
+      // It waits again: the first line with its name is the waiting one, above the earlier emails.
+      await page.getByText("Sending", { exact: true }).waitFor();
       await page
         .getByRole("button", { name: /QA price match request/ })
+        .first()
         .click();
       await page.getByText(/A send was attempted/).waitFor();
       assert.equal(
@@ -266,16 +296,16 @@ async function main() {
         claimed_at: new Date(Date.now() - 11 * 60000).toISOString(),
         send_attempted_at: null,
       };
-      await page.getByRole("button", { name: "Active", exact: true }).click();
-      await page
-        .getByRole("button", { name: /QA price match request/ })
-        .click();
+      await poll();
       await page.getByRole("button", { name: "Reset", exact: true }).click();
       await page
         .getByRole("status")
         .filter({ hasText: "Draft reset to pending" })
         .waitFor();
       await page.getByRole("button", { name: "Dismiss", exact: true }).click();
+      await question.getByText(/stay off new drafts for 90 days/).waitFor();
+      assert.equal(writes.at(-1).key.split("/").at(-1), "reset"); // asked, not yet done
+      await question.getByRole("button", { name: "Dismiss", exact: true }).click();
       await page
         .getByRole("status")
         .filter({ hasText: "Draft dismissed." })
@@ -292,17 +322,17 @@ async function main() {
         body: { mode: "select" },
       });
       failList = true;
-      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await poll();
       await page
         .getByRole("alert")
         .filter({ hasText: "Synthetic list failure" })
         .waitFor();
       // A read that failed is never shown as an empty list.
-      assert.equal(await page.getByText("No drafts in this view.").count(), 0);
+      assert.equal(await page.getByText("No drafts waiting.").count(), 0);
       failList = false;
       empty = true;
       await page.getByRole("button", { name: "Retry", exact: true }).click();
-      await page.getByText("No drafts in this view.").waitFor();
+      await page.getByText("No drafts waiting.").waitFor();
       const small = await page
         .locator("main .ui-surface .ui-surface")
         .evaluate((root) =>
@@ -323,6 +353,7 @@ async function main() {
         width,
         geometry,
         sendConfirmation: true,
+        earlierEmail: true,
         failedSendRecovery: true,
         staleClaimGuard: true,
         resetDismiss: true,

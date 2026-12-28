@@ -39,7 +39,7 @@ describeDb('the Price Match week through PostgreSQL', () => {
   function setFindings(findings, { lines = [], endingSoon = [], saved = [], family = [] } = {}) {
     runInvoiceCheck.mockResolvedValue({
       from: '2026-11-29', to: '2026-12-28', spent: 1000, overpaid: 30, overpaidPct: 0.03, saved: 50, savedFrom: '2026-12-24', savedByItem: new Map(saved), familyOf: new Map([...saved.map(([key]) => [key, key]), ...family]),
-      top: findings.slice(0, 5), rest: findings.slice(5), checkItems: [], skipped: [],
+      top: findings.slice(0, 5), rest: findings.slice(5), checkItems: [], skipped: [], items: findings,
     });
     runPriceWatch.mockResolvedValue({ readOn: '2026-12-27', read: lines.length, lines, wentUp: lines, endingSoon, notRead: [] });
   }
@@ -103,6 +103,15 @@ describeDb('the Price Match week through PostgreSQL', () => {
     expect(names(after.week)).toEqual(['B', 'C', 'D', 'E', 'F']);
     expect(names(after.rest)).toEqual(['small']);
     expect(after.myList).toMatchObject([{ key: 'A', status: 'asked', seenPrice: 100, wantedPrice: 80, priceNow: null }]);
+  });
+
+  test('a row of his list names its catalog product, for its picture; one that is not in the catalog names none', async () => {
+    setFindings([finding('41', { productId: 41 }), finding('title:loosebag')]);
+    await decide({ key: '41', name: 'In the catalog', status: 'open', seenPrice: 100 }, { conn: knex, now, by: 'Owner' });
+    await decide({ key: 'title:loosebag', name: 'Loose bag', status: 'open', seenPrice: 100 }, { conn: knex, now, by: 'Owner' });
+    const rows = (await week()).myList;
+    expect(rows.find((row) => row.key === '41')).toMatchObject({ name: 'In the catalog', productId: 41 });
+    expect(rows.find((row) => row.key === 'title:loosebag')).toMatchObject({ name: 'Loose bag', productId: null });
   });
 
   test('a skipped item stays away for 90 days, unless we pay more than then', async () => {
