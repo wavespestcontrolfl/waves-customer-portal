@@ -42,6 +42,7 @@ const { collectionsChannelVerdict } = require('./collections/rail-guard');
 const ContactLedger = require('./collections/contact-ledger');
 const { explicitBillingChannels, billingChannelAllowed } = require('./billing-delivery-channels');
 const { reminderProgress, sendReminderChannels } = require('./billing-reminder-delivery');
+const { countedServices, agreeWithServices, servicesForVisitSentence } = require('./service-phrase');
 
 const TEMPLATE_KEY = 'previsit_balance_reminder';
 const EMAIL_TEMPLATE_KEY = 'billing.previsit_balance';
@@ -598,9 +599,23 @@ async function previsitReplayQuoteEligible(meta, database, { channel = 'email' }
     readOnly: channel === 'push' && !database?.isTransaction });
 }
 
+// What the reminder calls the visit: "3 services" when it is one of the day's linked jobs, else its own service. The quote
+// that is frozen and checked again before the send keeps the visit's own service. An unreadable day names that too.
+async function servicesOfDay(visit) {
+  const own = visit.service_type || 'service';
+  try {
+    const day = await require('./first-stop-run').linkedDay(db, visit.customer_id, dateOnlyString(visit.scheduled_date));
+    return day?.linked.has(String(visit.id)) ? countedServices(day.linked.size) : own;
+  } catch (err) {
+    logger.warn(`[previsit-balance] linked jobs unreadable for visit ${visit.id}: ${err.message}`);
+    return own;
+  }
+}
+
 async function deliverExplicitPrevisitReminder({ visit, amount, duesCents, fresh, channels, quotedVisit }) {
   visit = { ...visit, ...quotedVisit };
   const eventKey = `previsit-balance:${visit.id}`;
+  const services = await servicesOfDay(visit);
   const metadata = {
     selected_channels: channels, scheduled_service_id: visit.id, amount, rendered_amount: amount.toFixed(2),
     invoice_ids: fresh.map((invoice) => String(invoice.id)), invoice_quotes: frozenInvoiceQuote(fresh), dues_cents: duesCents,
@@ -614,10 +629,10 @@ async function deliverExplicitPrevisitReminder({ visit, amount, duesCents, fresh
       policyInvoiceIds: metadata.invoice_ids, offLedgerBalanceCents: duesCents,
       source: 'previsit_balance_reminder', purpose: 'balance_reminder', eventKey, channels, metadata,
       send: async (channel, ledger) => {
-        const body = await renderSmsTemplate(TEMPLATE_KEY, {
-          first_name: visit.first_name || 'there', amount: amount.toFixed(2), service_type: metadata.appointment_service_type,
+        const body = agreeWithServices(await renderSmsTemplate(TEMPLATE_KEY, {
+          first_name: visit.first_name || 'there', amount: amount.toFixed(2), service_type: services,
           visit_date: friendlyVisitDate(visit.scheduled_date), billing_url: BILLING_PORTAL_URL,
-        });
+        }), services);
         if (!body) return { sent: false, blocked: true, deliveryOutcome: 'not_sent', code: 'TEMPLATE_UNAVAILABLE' };
         const replayContext = { schema_version: 1, category: 'billing', customer_id: String(visit.customer_id),
           source_entry_point: 'previsit_balance_reminder', appointment_id: String(visit.id),
@@ -644,13 +659,14 @@ async function deliverExplicitPrevisitReminder({ visit, amount, duesCents, fresh
 async function deliverLegacySms({ visit, amount, duesCents, fresh, smsPolicyPermitted, emailLegAvailable }) {
   if (!smsPolicyPermitted) return false;
   try {
-    const body = await renderSmsTemplate(TEMPLATE_KEY, {
+    const services = await servicesOfDay(visit);
+    const body = agreeWithServices(await renderSmsTemplate(TEMPLATE_KEY, {
       first_name: visit.first_name || 'there',
       amount: amount.toFixed(2),
-      service_type: visit.service_type || 'service',
+      service_type: services,
       visit_date: friendlyVisitDate(visit.scheduled_date),
       billing_url: BILLING_PORTAL_URL,
-    });
+    }), services);
     if (!body) throw new Error('template rendered empty (inactive or missing)');
     const smsLedger = await ContactLedger.recordContact(legacyLedgerInput(visit, amount, fresh, 'sms'));
     const authority = previsitQuoteAuthority({
@@ -695,7 +711,7 @@ async function deliverLegacyEmail({ visit, amount, fresh, emailLegAvailable }) {
     const emailResult = await require('./account-membership-email').sendPrevisitBalanceReminder({
       customerId: visit.customer_id,
       amount: `$${amount.toFixed(2)}`,
-      serviceType: visit.service_type || 'service',
+      serviceType: servicesForVisitSentence(await servicesOfDay(visit)),
       visitDate: friendlyVisitDate(visit.scheduled_date),
       billingUrl: BILLING_PORTAL_URL,
       idempotencyKey: `${EMAIL_TEMPLATE_KEY}:${visit.id}`,
@@ -809,5 +825,5 @@ module.exports = {
   leadDays,
   DUES_GRACE_DAYS,
   OVERDUE_AFTER_DAYS,
-  _test: { previsitQuoteAuthority, freshOverdueRecurringInvoices, customerScheduleTouchedSince, deliverLegacyEmail },
+  _test: { previsitQuoteAuthority, freshOverdueRecurringInvoices, customerScheduleTouchedSince, deliverLegacyEmail, servicesOfDay },
 };

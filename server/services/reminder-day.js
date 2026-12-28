@@ -14,6 +14,8 @@
  *    them, and every other reader of "will the 24-hour reminder go out" gets the same answer as before.
  *  - A visit that must speak for itself is never covered: a card-on-file fee notice, "we booked it for you", a number the
  *    caller disowned, a visit now at another hour than the customer was told, a grouped stop, an email or app reminder.
+ *  - The text and its email say how many services it stands for, and when the first arrival is, in place of the first
+ *    stop's service (owner 2026-12-28 "Yes.").
  *  - Only an account whose links reach the holder alone (linkReachesOnlyAccountHolder): the page opens with no sign-in.
  *    Everyone else keeps today's texts, the list text (same-day-reminder-digest.js) included.
  *  - Anything unreadable, a page link that is not in the rendered text, or a text that was not accepted: each visit is
@@ -23,6 +25,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const { RETAINED_HISTORY_STATUSES } = require('./visit-context/statuses');
+const { countedServices } = require('./service-phrase');
 const { live, loadDayVisits, dayMayBeListed, toldToCustomer } = require('./day-visits');
 
 const HOUR = 3600000;
@@ -36,7 +39,7 @@ const HOLD_CODES = ['QUIET_HOURS_HOLD', 'MOVE_HOLD', 'PUSH_IN_FLIGHT', 'REMINDER
 
 const digest = () => require('./same-day-reminder-digest');
 const hoursUntil = (m, now) => (m.apptTime.getTime() - now.getTime()) / HOUR;
-const planKey = (plan) => plan && [plan.phone, ...[plan.lead, ...plan.covered].map((m) => `${m.r.id}@${m.apptTime.getTime()}@${Boolean(m.dayOnly)}@${m.prefs.channel}`)].join('|');
+const planKey = (plan) => plan && [plan.phone, plan.count, ...[plan.lead, ...plan.covered].map((m) => `${m.r.id}@${m.apptTime.getTime()}@${Boolean(m.dayOnly)}@${m.prefs.channel}`)].join('|');
 
 // The visit's reminder settings, when a text would really carry this tier's reminder; else null.
 async function textPrefs(r, tier, helpers, lend = null) {
@@ -83,6 +86,16 @@ function timing(tier, lead, now, helpers) {
   return tier === '72h' || opens < etDateString(lead.apptTime) ? 'wait' : null;
 }
 
+// How many of the page's visits the text stands for: the first stop, those it covers, and a visit at one of their hours that has
+// no reminder of its own to judge (saved with them, so theirs always spoke for it).
+function spokenFor(listed, entries, lead, covered) {
+  if (!covered.length) return 1;
+  const judged = new Set(entries.map((e) => String(e.r.scheduled_service_id)));
+  const ids = new Set([lead, ...covered].map((m) => String(m.r.scheduled_service_id)));
+  const hours = new Set(listed.filter((v) => ids.has(String(v.id))).map((v) => v.start));
+  return listed.filter((v) => ids.has(String(v.id)) || (!judged.has(String(v.id)) && hours.has(v.start))).length;
+}
+
 /** One customer's day for one tier: { tier, day, lead, covered, state, link }, or null when each visit is judged alone. */
 async function planDay({ tier, entries, now, helpers }) {
   if (entries.length < 2) return null;
@@ -93,8 +106,8 @@ async function planDay({ tier, entries, now, helpers }) {
   const visits = await loadDayVisits(db, customerId, day);
   if (!dayMayBeListed(customer, visits)) return null;
   // What the page lists, in its order: two visits at one hour go by the route, so text and page name the same first stop.
-  const listed = visits.filter(toldToCustomer).map((v) => String(v.id));
-  const place = (e) => listed.indexOf(String(e.r.scheduled_service_id));
+  const listed = visits.filter(toldToCustomer);
+  const place = (e) => listed.findIndex((v) => String(v.id) === String(e.r.scheduled_service_id));
   const members = [];
   for (const entry of entries.filter((e) => place(e) >= 0).sort((a, b) => a.apptTime - b.apptTime || place(a) - place(b))) {
     const member = await memberOf(entry, tier, helpers);
@@ -108,7 +121,8 @@ async function planDay({ tier, entries, now, helpers }) {
   if (!state) return null;
   const link = state === 'send' ? await helpers.buildAppointmentLink(lead.r.scheduled_service_id, { customerId, day }) : null;
   if (link && !link.url) return null;
-  return { tier, day, customerId, phone: customer.phone, lead, covered, state, link };
+  const count = spokenFor(listed, entries, lead, covered);
+  return { tier, day, customerId, phone: customer.phone, lead, covered, count, state, link };
 }
 
 // Is the plan still true, read fresh at the send? Same first stop, same covered visits, same hours, promises and channels, same phone number for the
@@ -140,7 +154,7 @@ async function closeCovered(tier, { r, dayOnly }, coveredAt, servedPhones, helpe
 }
 
 // What a visit that speaks for itself alone gets from leadOf: nothing lent, nothing stamped, nothing to close.
-const ALONE = { lend: null, link: null, pageLine: null, coveredIds: [], stillHolds: async () => true, preDispatchCheck: null, stamp: () => {}, settle: async () => {} };
+const ALONE = { lend: null, link: null, pageLine: null, label: (own) => own, window: (own) => own, coveredIds: [], stillHolds: async () => true, preDispatchCheck: null, stamp: () => {}, settle: async () => {} };
 
 // A text a phone company really took: a muted template or a gated send is also reported as sent, with no message id.
 const REAL_TEXT = "provider_message_id ~ '^(SM|MM)'";
@@ -216,6 +230,9 @@ class DayPlans {
       lend: plan.lead.on ? null : tier,
       link: plan.link,
       pageLine: plan.link.line,
+      // A text that speaks for one visit names it, as any reminder does.
+      label: (own) => (plan.count > 1 ? countedServices(plan.count) : own),
+      window: (own) => (plan.count > 1 ? own.replace(/^between (.+) and (.+)$/, 'first arrival $1-$2') : own),
       coveredIds: plan.covered.map((m) => m.r.scheduled_service_id),
       stillHolds: () => stillHolds(plan, this.now, this.helpers),
       // Asked once more at the handoff to the phone company: the day may change while the text is written.

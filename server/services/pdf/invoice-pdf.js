@@ -19,6 +19,7 @@ const {
 const { groupInvoiceLinesByProperty, invoiceDiscountRows, propertyStreetLine } = require('@waves/invoice-property-groups');
 const { invoiceAmountDue } = require('../invoice-helpers');
 const { customerVisibleInvoiceNotes } = require('../invoice-notes');
+const { invoiceServiceName } = require('../service-phrase');
 const {
   navy: NAVY, // headings, header bar
   ink: INK,
@@ -146,7 +147,7 @@ function invoiceMetaBlock(doc, invoice, payment, x, y, mode) {
     rows.push(['Due', formatInvoiceDateOnly(invoice.due_date)]);
   }
   if (invoice.service_date) rows.push(['Service date', formatInvoiceDateOnly(invoice.service_date)]);
-  if (invoice.service_type) rows.push(['Service', invoice.service_type]);
+  if (invoiceServiceName(invoice)) rows.push(['Service', invoiceServiceName(invoice)]);
   if (invoice.po_number) rows.push(['PO number', invoice.po_number]);
 
   const labelW = 96;
