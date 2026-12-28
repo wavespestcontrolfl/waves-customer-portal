@@ -3,7 +3,7 @@
 **Decision:** The protocols, the Brief, the SOP and Truck name the same go-to materials, each with its own picture.
 
 - **Traps:** Victor M326. **Termite stations:** Trelona, with HexPro as the backup. A quote that says Advance still gets Advance.
-- **Sealing:** steel wool first, copper mesh as the backup (owner: "Steel wool is much easier to use"), with sealant over it. Wire mesh is for big openings; "hardware cloth" is its store name, so staff screens say wire mesh.
+- **Sealing:** steel wool (owner: "Steel wool is much easier to use"), with sealant over it. No copper mesh (owner, same day); it stays in Inventory. Wire mesh is for big openings; "hardware cloth" is its store name, so staff screens say wire mesh.
 - **Glue boards:** never on rodent work. They are for roaches, and optional there. The rodent steps no longer mention them.
 - **Sealants:** DAP Concrete sealant goes on stucco, block and concrete; ASI 502 silicone goes on metal, never on concrete.
 - A Brief pictures these on every trapping, exclusion and roof-cover visit. The rest of the tools stay on Truck.

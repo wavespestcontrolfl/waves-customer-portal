@@ -1,42 +1,70 @@
 // client/src/components/tech/VisitMaterials.jsx
 // admin-ui-standard: v1
 //
-// The boxes for what a visit used that is not a product on its report, so it comes off stock (owner 2026-12-28, "everything to come
-// off stock"). The server lists them (services/visit-stock-usage.js). All optional: none is on the report or holds Complete.
+// What a visit used that is not a product on its report, so it comes off stock (owner 2026-12-28, "everything to come off stock").
+// Tapped, never typed (same day): − and + for what is counted, and a slide for how much sealant went. The server lists the items
+// (services/visit-stock-usage.js). All optional: none is on the report or holds Complete.
 import React, { useId, useState } from 'react';
-import { Input } from '../ui';
+import { Button } from '../ui';
+import { RateSlider } from '../admin/MixParts';
+import { BesideProductPhoto } from '../ProductPhoto';
 
-const restoredAmounts = (saved) => Object.fromEntries((Array.isArray(saved) ? saved : []).map((line) => [String(line.productId), String(line.amount)]));
+const MOST = 999;
+const SEALANT_STEPS = [[0, '0'], [0.25, '¼'], [0.5, '½'], [0.75, '¾'], [1, '1'], [2, '2'], [3, '3'], [4, '4']].map(([amount, label]) => ({ amount, label }));
 
-/** `items`: [{ label, productId }]. `card(locked)` draws the boxes, `field()` is what the completion sends (nothing when none was entered). */
+const restoredAmounts = (saved) => Object.fromEntries((Array.isArray(saved) ? saved : []).map((line) => [String(line.productId), line.amount]));
+
+/** `items`: [{ label, productIds, step, slide }]. `card(locked)` draws them, `field()` is what the completion sends (nothing when none was used). */
 export function useVisitMaterials({ items = [], restored }) {
   const [amounts, setAmounts] = useState(() => restoredAmounts(restored?.materialsUsed));
   const field = () => {
-    const materialsUsed = items.map(({ productId }) => ({ productId, amount: Number(amounts[productId]) })).filter(({ amount }) => amount > 0);
+    const materialsUsed = items.flatMap(({ productIds }) => productIds).map((productId) => ({ productId, amount: amounts[productId] })).filter(({ amount }) => amount > 0);
     return materialsUsed.length ? { materialsUsed } : {};
   };
-  const card = (locked) => (items.length > 0
-    ? <MaterialBoxes items={items} amounts={amounts} locked={locked} onChange={(id, text) => setAmounts((prev) => ({ ...prev, [id]: text }))} />
-    : null);
+  const pick = (item, amount) => setAmounts((prev) => ({ ...prev, ...Object.fromEntries(item.productIds.map((id) => [id, amount])) }));
+  const card = (locked) => (items.length > 0 ? <Materials items={items} amounts={amounts} locked={locked} onPick={pick} /> : null);
   return { field, card };
 }
 
-function MaterialBoxes({ items, amounts, locked, onChange }) {
+function Materials({ items, amounts, locked, onPick }) {
   const id = useId();
   return (
     <section aria-labelledby={id}>
       <h3 id={id} className="tech-visit-section-title">Materials used</h3>
-      <div className="tech-visit-tile-grid">
-        {items.map(({ label, productId }) => (
-          <div key={productId}>
-            <label htmlFor={`${id}-${productId}`} className="tech-product-editor-label">{label}</label>
-            <Input
-              id={`${id}-${productId}`} className="tech-visit-control" type="number" inputMode="decimal" min="0" step="any" placeholder="0"
-              disabled={locked} value={amounts[productId] || ''} onChange={(e) => onChange(productId, e.target.value)}
-            />
-          </div>
-        ))}
+      <div className="mb-4 grid gap-3">
+        {items.map((item) => {
+          const Line = item.slide ? SlideLine : CountLine;
+          return <Line key={item.label} item={item} amount={amounts[item.productIds[0]] || 0} locked={locked} onPick={(amount) => onPick(item, amount)} />;
+        })}
       </div>
     </section>
+  );
+}
+
+const Name = ({ item, children }) => (
+  <BesideProductPhoto productId={item.productIds[0]}>
+    <div className="tech-wrapup-stepper-text"><span>{item.label}</span>{children}</div>
+  </BesideProductPhoto>
+);
+
+function CountLine({ item, amount, locked, onPick }) {
+  const { label, step } = item;
+  const by = step > 1 ? step : '';
+  return (
+    <div className="tech-wrapup-stepper">
+      <Name item={item}><span className="tech-wrapup-stepper-value" role="status">{amount}</span></Name>
+      <Button type="button" variant="secondary" className="tech-visit-action" aria-label={`${step} less: ${label}`} disabled={locked || amount <= 0} onClick={() => onPick(Math.max(0, amount - step))}>{`−${by}`}</Button>
+      <Button type="button" variant="secondary" className="tech-visit-action" aria-label={`${step} more: ${label}`} disabled={locked || amount >= MOST} onClick={() => onPick(Math.min(MOST, amount + step))}>{`+${by}`}</Button>
+    </div>
+  );
+}
+
+function SlideLine({ item, amount, locked, onPick }) {
+  const step = Math.max(0, SEALANT_STEPS.findIndex((choice) => choice.amount === amount));
+  return (
+    <div>
+      <Name item={item} />
+      <RateSlider steps={SEALANT_STEPS} step={step} label={item.label} disabled={locked} onStep={(next) => onPick(SEALANT_STEPS[next].amount)} />
+    </div>
   );
 }

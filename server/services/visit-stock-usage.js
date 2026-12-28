@@ -19,32 +19,32 @@ const TERMITE = { program: 'termite', type: 'termite_bait_station', station: 'Tr
 const RODENT = { program: 'rodent', type: 'rodent_bait_station', station: 'EVO Express Rodent Bait Station' };
 const INSTALLS = { termite_bait: TERMITE, termite_installation_setup: TERMITE, rodent_bait_setup: RODENT, rodent_bait_quarterly: RODENT };
 
-const SCREWS = { label: 'Self-tapping screws', name: /^self-tapping screw/i };
-const ZIP_TIES = { label: 'Zip ties', name: /zip ties with screw hole/i };
-const GLUE_BOARDS = [{ label: 'Glue boards', name: /glue board/i }];
-// Steel wool first, copper mesh as the backup (owner 2026-12-28).
+// One line of the sheet: what it is called, the item or items in Inventory it takes from, and how it is entered. A count goes up by `step`;
+// `slide` is part of a tube. Steel wool is counted in pads and wire mesh in pieces, so Inventory counts them that way too.
+const count = (label, names, step = 1) => ({ label, names, step });
+const slide = (label, name) => ({ label, names: [name], slide: true });
+// Owner 2026-12-28: steel wool, no copper mesh, and nothing typed.
 const SEALING = [
-  { label: 'Steel wool, bags', name: /steel wool/i },
-  { label: 'Copper mesh, rolls', name: /copper mesh/i },
-  { label: 'Wire mesh, rolls', name: /hardware cloth/i },
-  { label: 'Concrete sealant, tubes', name: /^dap concrete sealant/i },
-  { label: 'Metal sealant, tubes', name: /^asi 502/i },
-  SCREWS,
-  { label: 'Washers', name: /sealing washers/i },
+  count('Steel wool pads', [/steel wool/i]),
+  count('Wire mesh pieces', [/hardware cloth/i]),
+  slide('Concrete sealant', /^dap concrete sealant/i),
+  slide('Metal sealant', /^asi 502/i),
+  count('Screws and washers', [/^self-tapping screw/i, /sealing washers/i], 10),
 ];
+const SEALING_AND_TRAPS = [...SEALING, count('Zip ties', [/zip ties with screw hole/i])];
+const GLUE_BOARDS = [count('Glue boards', [/glue board/i])];
 // By the visit's service key, else its form (project-types.js). No glue boards on rodent work (owner 2026-12-28).
 const MATERIALS = {
   rodent_exclusion: SEALING,
-  rodent_trapping: [SCREWS, ZIP_TIES],
-  rodent_trapping_exclusion: [...SEALING, ZIP_TIES],
-  rodent_trapping_exclusion_sanitation: [...SEALING, ZIP_TIES],
+  rodent_trapping_exclusion: SEALING_AND_TRAPS,
+  rodent_trapping_exclusion_sanitation: SEALING_AND_TRAPS,
   german_roach_knockdown: GLUE_BOARDS,
   palmetto_roach_knockdown: GLUE_BOARDS,
   cockroach: GLUE_BOARDS,
   bed_bug_treatment: [
-    { label: 'Interceptor cups', name: /bed bug interceptor/i },
-    { label: 'King encasements', name: /encasement, king/i },
-    { label: 'Queen encasements', name: /encasement, queen/i },
+    count('Interceptor cups', [/bed bug interceptor/i]),
+    count('King encasements', [/encasement, king/i]),
+    count('Queen encasements', [/encasement, queen/i]),
   ],
 };
 const MOST_USED = 999;
@@ -59,26 +59,31 @@ function materialAmounts(materialsUsed) {
 }
 
 /**
- * The materials a visit can count, in the order above: [{ label, product }]. They are read by name, not from the technicians' product
- * list, which leaves supplies out. One Inventory lists twice is left out: the wrong one could come off.
+ * The materials a visit can count, in the order above, each with its Inventory `products`. They are read by name, not from the
+ * technicians' product list, which leaves supplies out. An item Inventory lists twice is left out: the wrong one could come off.
  */
 async function visitMaterials(conn, { serviceKey, findingsType }) {
   const listed = MATERIALS[serviceKey] || MATERIALS[findingsType] || [];
   if (!listed.length) return [];
-  const products = await conn('products_catalog').where({ active: true })
-    .whereRaw('name ~* ?', [listed.map(({ name }) => name.source).join('|')]).select('*');
-  return listed.flatMap(({ label, name }) => {
-    const matches = products.filter((product) => name.test(product.name));
-    return matches.length === 1 ? [{ label, product: matches[0] }] : [];
-  });
+  const stocked = await conn('products_catalog').where({ active: true })
+    .whereRaw('name ~* ?', [listed.flatMap(({ names }) => names).map(({ source }) => source).join('|')]).select('*');
+  const only = (name) => {
+    const matches = stocked.filter((product) => name.test(product.name));
+    return matches.length === 1 ? matches : [];
+  };
+  return listed.map(({ names, ...line }) => ({ ...line, products: names.flatMap(only) })).filter(({ products }) => products.length);
 }
+
+/** The same list as the sheet draws it. */
+const sheetMaterials = async (conn, profile) => (await visitMaterials(conn, profile))
+  .map(({ products, ...line }) => ({ ...line, productIds: products.map(({ id }) => id) }));
 
 async function materialLines(trx, { sections, completionProfile, materialsUsed, loggedProducts }) {
   const amounts = materialAmounts(materialsUsed);
   if (!amounts.size) return [];
   const logged = new Set(loggedProducts.map((product) => String(product.id)));
   const materials = await visitMaterials(trx, { serviceKey: completionProfile?.serviceKey, findingsType: sections[0]?.type });
-  return materials.map(({ product }) => ({ product, quantity: amounts.get(String(product.id)) }))
+  return materials.flatMap(({ products }) => products).map((product) => ({ product, quantity: amounts.get(String(product.id)) }))
     .filter(({ product, quantity }) => quantity && !logged.has(String(product.id)));
 }
 
@@ -124,4 +129,4 @@ async function moveUnlistedStock(trx, visit) {
   return moved;
 }
 
-module.exports = { moveUnlistedStock, visitMaterials };
+module.exports = { moveUnlistedStock, sheetMaterials };

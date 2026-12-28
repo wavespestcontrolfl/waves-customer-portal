@@ -56,7 +56,6 @@ const GEAR = {
   marker: { name: 'Marker and hatch tag', machine: 'permanent-marker' },
   // The go-to materials for sealing (owner 2026-12-28), each with its own picture. ASI's sheet keeps it off concrete, mortar and brick.
   hardware_cloth: { name: 'Wire mesh (hardware cloth), 1/4 in', machine: 'Salmut hardware cloth, 1/4 in mesh' },
-  copper_mesh: { name: 'Copper mesh', machine: 'YAGJIA copper mesh for rodent exclusion' },
   wall_sealant: { name: 'DAP Concrete sealant, walls', machine: 'DAP Concrete sealant, gray (tube)' },
   metal_sealant: { name: 'ASI 502 silicone, metal', machine: 'ASI 502 silicone sealant (10.2 oz)' },
   steel_wool: { name: 'Steel wool', machine: 'Rhodes American steel wool, grade #2' },
@@ -92,8 +91,8 @@ const LIGHT_AND_GLOVES = ['headlamp', 'gloves'];
 // Traps stay in after sealing (owner 2026-12-24), so the sealing and re-inspection visits carry peanut butter to rebait them.
 const TRAPS = ['rat_traps', 'peanut_butter', ...LIGHT_AND_GLOVES];
 const COVER = ['hardware_cloth', 'wall_sealant', 'metal_sealant'];
-// Steel wool first, copper mesh as the backup (owner 2026-12-28).
-const SEAL = ['steel_wool', 'copper_mesh', ...COVER];
+// Steel wool, and no copper mesh (owner 2026-12-28).
+const SEAL = ['steel_wool', ...COVER];
 const EXCLUDE = [...SEAL, 'tin_snips', 'driver', 'marker', 'safety_glasses', ...LIGHT_AND_GLOVES];
 const CLEAN = ['bleach', 'respirator', 'safety_glasses', ...LIGHT_AND_GLOVES];
 // Every roach visit mixes Antapex or may (owner 2026-12-27: the cup, the Vulcan gloves and the respirator). The labels ask for gloves

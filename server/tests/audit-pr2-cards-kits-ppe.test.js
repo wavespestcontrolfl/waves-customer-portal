@@ -21,9 +21,9 @@ describe('PR 2 audit protocol safety, catalog-name lint, rodent kit & 11 active 
   describe('rodent protocol attic safety, allergen-free lure, count-out & biohazard rules', () => {
     const rodent = protocols.rodent;
 
-    test('rodent.safety_rules includes Florida attic heat cutoff, footing, bleach warning, and 100-ft bait limit', () => {
+    test('rodent.safety_rules includes footing, bleach warning, and 100-ft bait limit', () => {
       const joined = rodent.safety_rules.join('\n');
-      expect(joined).toMatch(/May through October.*10:00 AM/i);
+      expect(joined).not.toMatch(/10:00 AM/i); // owner 2026-12-28
       expect(joined).toMatch(/trusses or joists.*never drywall/i);
       expect(joined).toMatch(/never mix bleach/i);
       expect(joined).toMatch(/within 100 ft of man-made structures/i);

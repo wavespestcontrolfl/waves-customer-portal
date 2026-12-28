@@ -144,7 +144,7 @@ async function socialClip({ method, body }) {
 if (ROACH_VISIT) {
   Object.assign(EXACT_PREVIEW_ROUTES, {
     [`/admin/dispatch/${PEST_ID}/default-products`]: ROACH_VISIT.defaults,
-    [`/admin/dispatch/${PEST_ID}/pest-recap/context`]: { ok: true, eligible: false, reportFlow: true, typedType: ROACH_VISIT.typedType, lane: ROACH_VISIT.laneKey, taurusYearly: TAURUS_YEARLY, topchoiceYearly: previewQuery.get('topchoice') === 'used' ? { count: 1, eligible: false, lastAppliedDate: '2026-06-15' } : { count: 0, eligible: true, lastAppliedDate: null }, propertySizedAutofill: true, dosageHints: { linearFtPerimeter: previewFeet, homeSqft: 2000, lawnSqft: 5750 }, service: PEST_VISIT, products: ROACH_CATALOG, materials: /roach/.test(ROACH_VISIT.typedType) ? [{ label: 'Glue boards', productId: 'glueboards' }] : [], contact: {} },
+    [`/admin/dispatch/${PEST_ID}/pest-recap/context`]: { ok: true, eligible: false, reportFlow: true, typedType: ROACH_VISIT.typedType, lane: ROACH_VISIT.laneKey, taurusYearly: TAURUS_YEARLY, topchoiceYearly: previewQuery.get('topchoice') === 'used' ? { count: 1, eligible: false, lastAppliedDate: '2026-06-15' } : { count: 0, eligible: true, lastAppliedDate: null }, propertySizedAutofill: true, dosageHints: { linearFtPerimeter: previewFeet, homeSqft: 2000, lawnSqft: 5750 }, service: PEST_VISIT, products: ROACH_CATALOG, materials: /roach/.test(ROACH_VISIT.typedType) ? [{ label: 'Glue boards', productIds: ['glueboards'], step: 1 }] : [], contact: {} },
   });
 }
 if (BORA) {

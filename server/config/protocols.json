@@ -2443,7 +2443,6 @@
     ],
     "safety_rules": [
       "Nitrile gloves for every trap and every rat: leptospirosis, rat-bite fever, and hantavirus in Florida cotton rats.",
-      "May through October: finish attic work by 10:00 AM before attic heat peaks; hydrate and exit immediately if feeling faint.",
       "Attic footing: step only on solid wood trusses or joists (never drywall) and verify ladder footing, attic hatch clearance, wiring, and HVAC lines.",
       "Spray a dead rat and its droppings with 1 part bleach to 9 parts water, wait 5 minutes, then double-bag. Never sweep or vacuum dry droppings, never mix bleach with ammonia/vinegar/enzymes, and never oversaturate attic insulation above drywall.",
       "Heavy sanitation needs a fit-tested P100 half-mask (never N95) under OSHA medical clearance; heavy sanitation stays in Adam's lane.",
@@ -2568,7 +2567,7 @@
       {
         "visit": 3,
         "month": "Any",
-        "primary": "Exclusion / Entry-Point Repair\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: steel wool first, copper mesh as the backup, then sealant over it. Big openings: 1/4 in wire mesh (hardware cloth) or sheet metal. Tile eaves: mortar\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nFasten mesh with self-tapping screws and washers, fold cut edges under, leave no loose edge\nNever use foam. Chicken wire is not exclusion\nTraps already set: log catches by trap number, ask about peanut allergies in the home, then rebait (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nLeave them in until the final check about a week after sealing; mark Trapping still active on the report so the office books it",
+        "primary": "Exclusion / Entry-Point Repair\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: steel wool, then sealant over it. Big openings: 1/4 in wire mesh (hardware cloth) or sheet metal. Tile eaves: mortar\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nFasten mesh with self-tapping screws and washers, fold cut edges under, leave no loose edge\nNever use foam. Chicken wire is not exclusion\nTraps already set: log catches by trap number, ask about peanut allergies in the home, then rebait (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nLeave them in until the final check about a week after sealing; mark Trapping still active on the report so the office books it",
         "secondary": "Flag inaccessible or declined repairs in the customer note\nRats still active and no traps set: call the office to add trapping to this visit\nAn entry you cannot reach or find: do not call the home sealed; tell the office trapping must continue\nRecommend sanitation or trimming when pressure is recurring",
         "material_cost": "materials",
         "labor_cost": "scope",
@@ -2608,7 +2607,7 @@
             "scope": "exterior",
             "treatmentApplied": false
           },
-          "Seal each numbered entry: steel wool first, copper mesh as the backup, then sealant over it. Big openings: 1/4 in wire mesh (hardware cloth) or sheet metal. Tile eaves: mortar": {
+          "Seal each numbered entry: steel wool, then sealant over it. Big openings: 1/4 in wire mesh (hardware cloth) or sheet metal. Tile eaves: mortar": {
             "scope": "exterior",
             "treatmentApplied": false
           },
@@ -2747,7 +2746,7 @@
       {
         "visit": 6,
         "month": "Any",
-        "primary": "Rodent Exclusion & Trapping\nInspect top down and number every entry point (photo each)\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: steel wool first, copper mesh as the backup, then sealant over it. Big openings: 1/4 in wire mesh (hardware cloth) or sheet metal. Tile eaves: mortar\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nFasten mesh with self-tapping screws and washers, fold cut edges under, leave no loose edge\nAttic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched\nAsk about peanut allergies in the home before baiting\nScrew or zip-tie every trap; bait pea-size (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nMap each numbered trap and hang a dated hatch count tag with the number set; the final check, about a week after sealing, counts out and removes every trap",
+        "primary": "Rodent Exclusion & Trapping\nInspect top down and number every entry point (photo each)\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: steel wool, then sealant over it. Big openings: 1/4 in wire mesh (hardware cloth) or sheet metal. Tile eaves: mortar\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nFasten mesh with self-tapping screws and washers, fold cut edges under, leave no loose edge\nAttic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched\nAsk about peanut allergies in the home before baiting\nScrew or zip-tie every trap; bait pea-size (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nMap each numbered trap and hang a dated hatch count tag with the number set; the final check, about a week after sealing, counts out and removes every trap",
         "secondary": "Never use foam. Chicken wire is not exclusion\nTell the customer: call us on a snap or a dead-rat smell",
         "lineMeta": {
           "Attic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched": {
@@ -2778,7 +2777,7 @@
             "scope": "exterior",
             "treatmentApplied": false
           },
-          "Seal each numbered entry: steel wool first, copper mesh as the backup, then sealant over it. Big openings: 1/4 in wire mesh (hardware cloth) or sheet metal. Tile eaves: mortar": {
+          "Seal each numbered entry: steel wool, then sealant over it. Big openings: 1/4 in wire mesh (hardware cloth) or sheet metal. Tile eaves: mortar": {
             "scope": "exterior",
             "treatmentApplied": false
           },
@@ -2900,7 +2899,7 @@
         "month": "Any",
         "visit_type": "Rodent Trapping, Exclusion & Sanitation",
         "stepsOnly": true,
-        "primary": "Rodent Trapping, Exclusion & Sanitation\nPut on biohazard PPE (nitrile gloves, eye protection; fit-tested P100 half-mask for heavy sanitation)\nWet droppings and nesting with 1 part bleach to 9 parts water, wait 5 minutes, and double-bag; never sweep or vacuum dry droppings or saturate drywall\nIf exclusion is in scope: check for bats and live animals first (Apr 15 to Aug 15 bat maternity blackout), then seal entries: steel wool first, copper mesh as backup, then sealant; wire mesh or sheet metal on big gaps; mortar at tile eaves\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nFasten mesh with self-tapping screws and washers, fold cut edges under, leave no loose edge\nAttic trapping: ask about peanut allergies (if so, Provoke Pro nut-free lure or dried fruit), fasten the Victor M326 traps this attic needs, 8 at most, spread out, numbered from A1; hang a dated hatch count tag; photo each trap and seal\nAfter bleach dries, apply Biokleen Bac-Out enzyme odor spray to accessible soiled zones if needed (never mix with bleach) and document inaccessible limits",
+        "primary": "Rodent Trapping, Exclusion & Sanitation\nPut on biohazard PPE (nitrile gloves, eye protection; fit-tested P100 half-mask for heavy sanitation)\nWet droppings and nesting with 1 part bleach to 9 parts water, wait 5 minutes, and double-bag; never sweep or vacuum dry droppings or saturate drywall\nIf exclusion is in scope: check for bats and live animals first (Apr 15 to Aug 15 bat maternity blackout), then seal entries: steel wool, then sealant; wire mesh or sheet metal on big gaps; mortar at tile eaves\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nFasten mesh with self-tapping screws and washers, fold cut edges under, leave no loose edge\nAttic trapping: ask about peanut allergies (if so, Provoke Pro nut-free lure or dried fruit), fasten the Victor M326 traps this attic needs, 8 at most, spread out, numbered from A1; hang a dated hatch count tag; photo each trap and seal\nAfter bleach dries, apply Biokleen Bac-Out enzyme odor spray to accessible soiled zones if needed (never mix with bleach) and document inaccessible limits",
         "secondary": "Never use foam. Chicken wire is not exclusion\nTell the customer: call on a snap or odor. Sealing done: the final check is about a week later. The traps come out once it is quiet",
         "material_cost": "materials",
         "labor_cost": "scope",

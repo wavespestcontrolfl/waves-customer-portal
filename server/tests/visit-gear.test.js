@@ -77,7 +77,7 @@ describe('visit gear', () => {
   test('a Brief pictures the go-to traps and sealing materials, and leaves the rest of the gear to Truck', async () => {
     const brief = async (serviceType, visitNumber) => (await gearForCard({ facts: { serviceId: 'v1', serviceType }, procedure: { programKey: 'rodent', visitNumber }, products: [], conn: () => ({ whereIn: () => ({ select: async () => [] }) }) }));
     const sealing = await brief('Rodent Exclusion Service', 3);
-    expect(sealing.map(({ name }) => name)).toEqual(['Steel wool', 'Copper mesh', 'Wire mesh (hardware cloth), 1/4 in', 'DAP Concrete sealant, walls', 'ASI 502 silicone, metal']);
+    expect(sealing.map(({ name }) => name)).toEqual(['Steel wool', 'Wire mesh (hardware cloth), 1/4 in', 'DAP Concrete sealant, walls', 'ASI 502 silicone, metal']);
     expect(sealing.every(({ photo }) => /^data:image\/webp;base64,.+#/.test(photo))).toBe(true);
     expect((await brief('Rodent Trapping Service', 2)).map(({ name }) => name)).toEqual(['Victor rat snap traps']);
   });

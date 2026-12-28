@@ -251,7 +251,7 @@ postgres('what a small service takes off stock', () => {
   const GLUE = 'JT Eaton Double Jeopardy Glue Board (72-pack)';
   const CUPS = 'LightsOut bed bug interceptor cups';
   const TIES = 'MasiStranth 14 in black zip ties with screw hole (200-pack)';
-  const MESH = 'YAGJIA copper mesh for rodent exclusion';
+  const MESH = 'Salmut hardware cloth, 1/4 in mesh';
   const exclusion = (materialsUsed, extra = {}) => (product) => ({
     structuredFindings: { type: 'rodent_exclusion', values: {
       entry_points_addressed: 'Garage door gaps', exclusion_work_completed: 'Sealed entry point', exclusion_materials: 'Copper mesh', remaining_concerns: 'No remaining concerns observed',
@@ -282,13 +282,13 @@ postgres('what a small service takes off stock', () => {
     expect(stations.left).toBe(3);
   });
 
-  test('glue boards come off on a roach visit and never on rodent work; trapping and bed bug visits take their supplies off', async () => {
+  test('glue boards come off on a roach visit and never on rodent work; combined and bed bug visits take their supplies off', async () => {
     const used = (amount) => (product) => [{ productId: product.id, amount }];
     const roach = { structuredFindings: { type: 'cockroach', values: { activity_level: 'Low', species: 'German', areas_treated: 'Kitchen' } }, activityScore: 1 };
     const kitchen = await stockAfterVisit({ serviceKey: 'cockroach_control', product: GLUE, stock: 72, unit: 'each', body: (product) => ({ ...roach, materialsUsed: used(4)(product) }) });
     expect([kitchen.left, kitchen.lines]).toEqual([68, []]);
     expect((await stockAfterVisit({ serviceKey: 'rodent_exclusion_only', product: GLUE, stock: 72, unit: 'each', body: exclusion(used(4)) })).left).toBe(72);
-    const ties = await stockAfterVisit({ serviceKey: 'rodent_trapping', product: TIES, stock: 200, unit: 'each', body: (product) => setup(2, { materialsUsed: used(4)(product) }) });
+    const ties = await stockAfterVisit({ serviceKey: 'rodent_trapping_exclusion', product: TIES, stock: 200, unit: 'each', body: (product) => setup(2, { materialsUsed: used(4)(product) }) });
     expect(ties.left).toBe(196);
     const beds = await stockAfterVisit({ serviceKey: 'bed_bug_treatment', product: CUPS, stock: 24, unit: 'each', body: (product) => ({ materialsUsed: used(8)(product) }) });
     expect(beds.left).toBe(16);
@@ -300,13 +300,13 @@ postgres('what a small service takes off stock', () => {
   });
 
   test('the sheet is told the materials a visit can count, though no technician can pick them as products', async () => {
-    const { visitMaterials } = require('../services/visit-stock-usage');
-    const labels = async (serviceKey, findingsType) => (await visitMaterials(mockPg, { serviceKey, findingsType })).map(({ label }) => label);
+    const { sheetMaterials } = require('../services/visit-stock-usage');
+    const labels = async (serviceKey, findingsType) => (await sheetMaterials(mockPg, { serviceKey, findingsType })).map(({ label }) => label);
     await mockPg('products_catalog').whereIn('name', [MESH, GLUE, TIES]).update({ tech_selectable: false });
-    expect(await labels('rodent_exclusion_only', 'rodent_exclusion')).toEqual(expect.arrayContaining(['Steel wool, bags', 'Copper mesh, rolls']));
-    expect((await labels('rodent_exclusion_only', 'rodent_exclusion'))[0]).toBe('Steel wool, bags');
-    expect(await labels('rodent_trapping', 'rodent_trapping')).not.toEqual(expect.arrayContaining(['Glue boards']));
-    expect(await labels('rodent_trapping_exclusion', 'rodent_trapping')).toEqual(expect.arrayContaining(['Steel wool, bags', 'Zip ties']));
+    expect(await labels('rodent_exclusion_only', 'rodent_exclusion')).toEqual(expect.arrayContaining(['Steel wool pads', 'Wire mesh pieces', 'Screws and washers']));
+    expect((await labels('rodent_exclusion_only', 'rodent_exclusion'))[0]).toBe('Steel wool pads');
+    expect(await labels('rodent_trapping', 'rodent_trapping')).toEqual([]);
+    expect(await labels('rodent_trapping_exclusion', 'rodent_trapping')).toEqual(expect.arrayContaining(['Steel wool pads', 'Zip ties']));
     expect(await labels('german_roach', 'cockroach')).toEqual(['Glue boards']);
     expect(await labels('pest_general_quarterly', null)).toEqual([]);
     await mockPg('products_catalog').insert({ name: 'Another brand glue board', category: 'rodent_trap', active: true });
