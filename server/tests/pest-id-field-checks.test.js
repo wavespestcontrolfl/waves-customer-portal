@@ -50,7 +50,7 @@ describe('staff field checks', () => {
     const answers = sourceFiles(SERVER).filter((f) => /\/diagnose-answers'/.test(fs.readFileSync(f, 'utf8')));
     expect(answers.map((f) => path.relative(SERVER, f)).sort()).toEqual(['routes/admin-protocols.js', 'routes/tech-snap-id.js', 'services/diagnose-read.js']);
     const photoReads = sourceFiles(SERVER).filter((f) => /\/diagnose-reads?'/.test(fs.readFileSync(f, 'utf8')));
-    expect(photoReads.map((f) => path.relative(SERVER, f)).sort()).toEqual(['routes/tech-snap-id.js', 'services/scheduler.js']);
+    expect(photoReads.map((f) => path.relative(SERVER, f)).sort()).toEqual(['routes/admin-protocols.js', 'routes/tech-snap-id.js', 'services/scheduler.js']);
     // The picture cards carry them, so only signed-in staff routes may use the cards.
     const cards = sourceFiles(SERVER).filter((f) => /services\/pest-id-photos'|'\.\/pest-id-photos'/.test(fs.readFileSync(f, 'utf8')));
     expect(cards.map((f) => path.relative(SERVER, f)).sort()).toEqual(['routes/admin-protocols.js', 'routes/tech-knowledge.js', 'services/lawn-guides.js']);

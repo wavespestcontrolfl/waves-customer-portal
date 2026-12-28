@@ -9,11 +9,11 @@ jest.mock('../models/db', () => {
   return db;
 });
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
-jest.mock('../services/photos', () => ({ putPhotoBuffer: jest.fn(), deletePhoto: jest.fn() }));
+jest.mock('../services/photos', () => ({ putPhotoBuffer: jest.fn(), deletePhoto: jest.fn(), getViewUrl: jest.fn() }));
 
 const knex = require('knex');
 const PhotoService = require('../services/photos');
-const { noteRead, purgeOldReads, saveRead } = require('../services/diagnose-reads');
+const { nameRead, noteRead, purgeOldReads, readsForOwner, saveRead } = require('../services/diagnose-reads');
 
 const describeDb = SKIP ? describe.skip : describe;
 jest.setTimeout(60000);
@@ -56,6 +56,22 @@ describeDb('saved Diagnose reads (PostgreSQL)', () => {
     expect((await row(id)).shown).toEqual([{ slug: 'ghost-ant', answer: 'use', used: false }]);
     await noteRead({ id, technicianId: mine, tapped: 'pharaoh-ant' });
     expect(await row(id)).toMatchObject({ tapped: 'pharaoh-ant', owner_slug: 'not-sure' });
+  });
+
+  test('the owner reads them by service, names each one, and what he named is counted', async () => {
+    PhotoService.getViewUrl.mockImplementation(async (key) => `signed:${key}`);
+    const before = (await readsForOwner()).find(({ name }) => name === 'Pest') || { waiting: 0, named: 0, right: 0 };
+    const [first, second] = [await save(), await save()];
+    await mockPg('diagnose_reads').where({ id: first }).update({ created_at: mockPg.raw("now() + interval '1 minute'") });
+    await mockPg('diagnose_reads').where({ id: second }).update({ created_at: mockPg.raw("now() + interval '2 minutes'") });
+    const pest = async () => (await readsForOwner()).find(({ name }) => name === 'Pest');
+    expect(await pest()).toMatchObject({ waiting: before.waiting + 2, reads: expect.arrayContaining([expect.objectContaining({ id: second, by: 'Read Test A', right: null, names: [{ slug: 'ghost-ant', name: 'Ghost Ant', used: false, opened: false }], photos: [{ id: `${second}-0`, photoUrl: expect.stringMatching(/^signed:diagnose-reads/) }] })]) });
+    expect(await nameRead({ id: second, answer: 'ghost-ant' })).toEqual({ statusCode: 200, right: true });
+    expect(await nameRead({ id: first, answer: 'pharaoh-ant' })).toMatchObject({ statusCode: 400 }); // not a name on that read
+    expect(await pest()).toMatchObject({ waiting: before.waiting + 1, named: before.named + 1, right: before.right + 1 });
+    expect((await pest()).reads[0].id).toBe(first); // still to name comes first
+    expect(await nameRead({ id: first, answer: 'other' })).toEqual({ statusCode: 200, right: false });
+    expect(await nameRead({ id: mine, answer: 'other' })).toMatchObject({ statusCode: 404 });
   });
 
   test('a photo that would not store saves nothing and takes back what did', async () => {
