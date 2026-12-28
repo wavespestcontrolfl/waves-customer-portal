@@ -43,6 +43,23 @@ describe('page readiness reader', () => {
     await waitFor(() => expect(label(result.current)).toBe('Weather unknown'));
   });
 
+  it('never shows a check past its age while a resumed page reads again', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(response([{ serviceId: 'one', issues: [{ label: 'Weather hold' }] }]))
+      .mockReturnValue(new Promise(() => {})));
+    const props = { services: [service('one')], date: '2026-09-04', active: true };
+    const { result } = renderHook(input => useDispatchReadiness(input), { initialProps: props });
+    await waitFor(() => expect(result.current?.one?.issues[0]?.label).toBe('Weather hold'));
+    now.mockReturnValue(1_000_000 + 60_000);
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    expect(result.current.one.issues[0].label).toBe('Weather hold');
+    now.mockReturnValue(1_000_000 + 10 * 60_000);
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    expect(result.current.one.pending).toBe(true);
+    now.mockRestore();
+  });
+
   it('hides on gate-off and does no work outside the day view', async () => {
     const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ enabled: false }) });
     vi.stubGlobal('fetch', fetch);

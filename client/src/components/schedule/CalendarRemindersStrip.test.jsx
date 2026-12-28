@@ -294,6 +294,18 @@ describe('CalendarRemindersStrip', () => {
     expect(screen.getByText('Day 2 reminder')).toBeTruthy();
   });
 
+  it('keeps Retry working over last reminders that are locked', () => {
+    const reread = vi.fn();
+    const reminders = [{ id: 'r1', title: 'Drop off key', status: 'active', reminderDate: '2026-12-28' }];
+    render(<CalendarRemindersStrip date="2026-12-28" isAdmin request={vi.fn()} allowCreate={false} hideWhenEmpty
+      read={{ reminders, known: false, held: true, loadError: 'Could not load reminders.', reread }} />);
+    const retry = screen.getByRole('button', { name: 'Retry' });
+    expect(retry.closest('[data-held]')).toBeNull();
+    expect(screen.getByText('Drop off key').closest('fieldset').disabled).toBe(true);
+    fireEvent.click(retry);
+    expect(reread).toHaveBeenCalledOnce();
+  });
+
   it('hides the strip when hideWhenEmpty is true and there are no reminders', async () => {
     const request = vi.fn(async () => ({ reminders: [] }));
 

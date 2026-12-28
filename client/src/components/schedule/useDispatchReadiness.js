@@ -29,6 +29,8 @@ function checksOf(services, date, { enabled, readings }) {
   }));
 }
 
+const stillGood = (readings) => Object.fromEntries(Object.entries(readings).filter(([, reading]) => reading.at > Date.now() - GOOD_FOR_MS));
+
 const lastChecks = () => readLastList('readiness') || { enabled: rememberedOn(), readings: {} };
 
 // A phone's day beside this one, with the lines its stops will have.
@@ -59,8 +61,8 @@ export default function useDispatchReadiness({ services, date, active, held = fa
       const at = Date.now();
       setState((now) => {
         const enabled = enabledOf(now);
-        const current = Object.entries(now.readings).filter(([, reading]) => reading.at > at - GOOD_FOR_MS);
-        const readings = Object.fromEntries([...current, ...batch.map((id) => [checkKey(visits.get(id), date), { at, visit: visitOf(id) }])]);
+        const read = Object.fromEntries(batch.map((id) => [checkKey(visits.get(id), date), { at, visit: visitOf(id) }]));
+        const readings = { ...stillGood(now.readings), ...read };
         const next = { enabled, readings: enabled ? readings : {} };
         keepLastList('readiness', next);
         return next;
@@ -109,6 +111,8 @@ export default function useDispatchReadiness({ services, date, active, held = fa
       controller?.abort();
       const request = new AbortController();
       controller = request;
+      // A page back from the background may still show checks past their age.
+      setState((now) => ({ ...now, readings: stillGood(now.readings) }));
       if (await readAll(request)) timer = setTimeout(onVisible, 60000);
     }
 

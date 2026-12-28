@@ -761,7 +761,6 @@ export default function CalendarRemindersStrip({
   if (hideWhenEmpty && !hasVisibleReminderContent({ pending, active: topActive, completed, showForm, error, loadError })) return null;
 
   return (
-    <HoldUntilFresh held={held} noted>
     <section aria-label="Reminders and Drive-Bys" className="ui-card mb-3 rounded-md border border-[var(--border-default)] bg-surface-card p-4 [overflow-wrap:anywhere]">
       <RemindersStripHeader
         pendingCount={pending.length} activeCount={topActive.length} allowCreate={allowCreate}
@@ -799,6 +798,8 @@ export default function CalendarRemindersStrip({
         />
       )}
 
+      {/* The rows alone: Retry stays usable over last reminders. */}
+      <HoldUntilFresh held={held} noted>
       <ReminderSectionList
         pending={pending}
         active={topActive}
@@ -812,7 +813,7 @@ export default function CalendarRemindersStrip({
         onStatusChange={handleStatusChange}
         onEdit={onEdit}
       />
+      </HoldUntilFresh>
     </section>
-    </HoldUntilFresh>
   );
 }
