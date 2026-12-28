@@ -190,16 +190,22 @@ it("runs a Retry tapped during a read that fails the same way again: the tap is 
 
 // A read from the top that failed stays failed until a read from the top succeeds, whatever a page does after it.
 it.each([
-  ["reads fine", false, 7],
-  ["fails too", true, 5],
-])("keeps a failed read from the top on the screen when a page tapped during it %s, and Retry reads from the top", async (_, pageFails, shown) => {
+  ["reads fine", false],
+  ["fails too", true],
+])("keeps a failed read from the top on the screen when a page tapped during it %s: Retry reads from the top first", async (_, pageFails) => {
   let failTop;
   let tops = 0;
+  let pages = 0;
   adminFetch.mockImplementation((path) => {
-    if (path.includes("before=")) return pageFails ? Promise.reject(new Error("Synthetic read failure")) : Promise.resolve(page([15, 14], false));
+    const query = new URLSearchParams(path.split("?")[1]);
+    if (query.get("before")) {
+      pages += 1;
+      if (pageFails && pages === 1) return Promise.reject(new Error("Synthetic read failure"));
+      return Promise.resolve(page([query.get("before") - 1, query.get("before") - 2], false));
+    }
     tops += 1;
     if (tops === 2) return new Promise((_, reject) => { failTop = reject; });
-    return Promise.resolve(page(tops === 1 ? [20, 19, 18, 17, 16] : [21, 20, 19, 18, 17, 16, 15].slice(0, shown), true));
+    return Promise.resolve(page(tops === 1 ? [20, 19, 18, 17, 16] : [21, 20, 19, 18, 17, 16, 15].slice(0, query.get("limit")), true));
   });
   const { rerender } = render(<PriceMatchHistory again={0} />);
   await screen.findByRole("button", { name: "Load" });
@@ -207,13 +213,52 @@ it.each([
   await waitFor(() => expect(failTop).toBeTypeOf("function"));
   fireEvent.click(screen.getByRole("button", { name: "Load" }));
   await act(async () => { failTop(new Error("Synthetic read failure")); });
-  await waitFor(() => expect(paths().filter((path) => path.includes("before="))).toHaveLength(1)); // the page held behind it
-  await waitFor(() => expect(lines()).toHaveLength(shown));
+  await waitFor(() => expect(pages).toBe(1)); // the page held behind it
+  await act(async () => {});
+  expect(lines()).toHaveLength(pageFails ? 5 : 7);
   expect(screen.getByText("Earlier emails did not load.")).toBeInTheDocument(); // the top is still not read
 
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(lines()[0]).toBe("Email 21"));
-  expect(paths()[paths().length - 1]).toBe(`/admin/price-match/drafts?status=history&limit=${shown}`);
+  expect(tops).toBe(3);
+  if (pageFails) {
+    expect(screen.getByText("Earlier emails did not load.")).toBeInTheDocument(); // now the page is what is left
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(lines()).toHaveLength(7));
+    expect(paths()[paths().length - 1]).toBe("/admin/price-match/drafts?status=history&limit=5&before=17");
+  }
+  expect(screen.queryByText("Earlier emails did not load.")).toBeNull();
+});
+
+// And the other way round: a page that failed stays failed until it reads, or until nothing older is left to read.
+it.each([
+  ["stays on the screen when a read from the top then reads fine, and Retry reads that page", true],
+  ["is dropped when the read from the top finds no older email left", false],
+])("a failed page %s", async (_, olderLeft) => {
+  let failPage;
+  adminFetch.mockImplementation((path) => {
+    if (path.includes("before=") && !failPage) return new Promise((_, reject) => { failPage = reject; });
+    if (path.includes("before=")) return Promise.resolve(page([15, 14], false));
+    return Promise.resolve(page([20, 19, 18, 17, 16], path === TOP && paths().length > 1 ? olderLeft : true));
+  });
+  const { rerender } = render(<PriceMatchHistory again={0} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Load" }));
+  await waitFor(() => expect(failPage).toBeTypeOf("function"));
+  rerender(<PriceMatchHistory again={1} />); // held behind the page
+  await act(async () => { failPage(new Error("Synthetic read failure")); });
+  await waitFor(() => expect(paths()).toHaveLength(3)); // the read from the top that waited
+  await act(async () => {});
+  expect(lines()).toHaveLength(5);
+
+  if (!olderLeft) {
+    expect(screen.queryByText("Earlier emails did not load.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Load" })).toBeNull();
+    return;
+  }
+  expect(screen.getByText("Earlier emails did not load.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(lines()).toHaveLength(7));
+  expect(paths()[3]).toBe("/admin/price-match/drafts?status=history&limit=5&before=16");
   expect(screen.queryByText("Earlier emails did not load.")).toBeNull();
 });
 

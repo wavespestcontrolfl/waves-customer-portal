@@ -8,6 +8,14 @@ import PriceMatchDraft, { DraftRow } from "./PriceMatchDraft";
 
 const PAGE = 5;
 
+// What is still not read when a read ends: the list from the top, a next page, or neither. A read settles only its own
+// kind, so a page never hides a failed read from the top, and a read from the top hides a failed page only when it
+// finds no older email left. A new answer each time: every read that ends draws the screen again.
+const notRead = (was, page, ok, more) => {
+  const left = { top: page ? Boolean(was?.top) : !ok, page: page ? !ok : Boolean(was?.page) && more };
+  return left.top || left.page ? left : null;
+};
+
 // `again` rises each time the waiting list above has been read again, and the earlier emails then read again too: a
 // draft can be written and sent from another tab, so what left the list on this screen is not enough to go by.
 // One read at a time. A read that follows the waiting list waits for the one on its way, and a tap on Load or Retry
@@ -15,7 +23,7 @@ const PAGE = 5;
 export default function PriceMatchHistory({ again }) {
   const [rows, setRows] = useState([]);
   const [more, setMore] = useState(false);
-  const [failed, setFailed] = useState(null); // { top }: a read failed. `top`: the list from the top is not read yet
+  const [failed, setFailed] = useState(null); // { top, page }: what a failed read left unread
   const [asked, setAsked] = useState(null); // "top" or "page": what a tap asked for and is not read yet
   const [open, setOpen] = useState(null); // { id, draft, failed }: the email in the pop-up
   const reads = useRef({ running: false, followed: -1 });
@@ -38,9 +46,9 @@ export default function PriceMatchHistory({ again }) {
       }
       setRows((earlier) => (after ? [...earlier, ...drafts] : drafts));
       setMore(data.more);
-      setFailed((was) => (after && was?.top ? was : null)); // only a read from the top clears a failed read from the top
+      setFailed((was) => notRead(was, Boolean(after), true, data.more));
     } catch {
-      setFailed((was) => ({ top: !after || Boolean(was?.top) })); // a new one each time: every read that ends draws the screen again
+      setFailed((was) => notRead(was, Boolean(after), false, true));
     } finally {
       reads.current.running = false;
       if (tapped) setAsked(null);
