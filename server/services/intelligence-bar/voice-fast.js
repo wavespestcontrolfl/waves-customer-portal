@@ -6,6 +6,7 @@
 // would make. The route proposes it the usual way, so every check, pin and confirm card is the bar's own.
 //   - The model never sees a customer record. It gets the words, a calendar and what kind of record is open on screen.
 //   - The model and the code read a value differently, or two people or visits fit = one short question, no card.
+//   - A card held back only by a word code does not know gets a second small call (voice-cover.js): a plain yes makes the card.
 //   - Anything else (an action not listed here, words left over, no price, the monthly limit, an error) = today's path,
 //     with the same words, once.
 
@@ -15,9 +16,10 @@ const MODELS = require('../../config/models');
 const { callAnthropic } = require('../llm/call');
 const { classifyAppointmentType } = require('../appointment-tagger');
 const TaskContext = require('./task-context');
+const Cover = require('./voice-cover');
 const Spend = require('./voice-spend');
 const Words = require('./voice-words');
-const { TO_CHANGE, unknownWords, saysWhere, streetType } = require('./voice-known-words');
+const { unknownWords, saysWhere, streetType } = require('./voice-known-words');
 const { isReService } = require('../re-service');
 const { placedOrLegacySql } = require('../stops-ahead');
 const { ACTIONS, SCHEMA, SYSTEM, UNITS, modelInput, longDay } = require('./voice-fields');
@@ -25,6 +27,7 @@ const { TERMINAL_APPOINTMENT_STATUSES } = require('./proposal-pins');
 const { etDateString, dateOnlyString } = require('../../utils/datetime-et');
 
 const LANE = 'ib_voice_fast';
+const CHECK_LANE = 'ib_voice_check'; // the spend row of the second look
 const MAX_WORDS = 400; // characters: a longer dictation is not one short command
 const MAX_OUTPUT_TOKENS = 2000;
 const TIMEOUT_MS = 5000;
@@ -460,7 +463,6 @@ function offTheHour(time) {
 
 const BUILD = {
   async cancel_visit(fields, ctx) {
-    if (unknownWords('cancel_visit', { ...ctx, fields, words: withoutMonthVisit(ctx.words) }).length) return bar('word_not_known');
     return cancelsOneVisit(ctx.words, ctx) ? call('cancel_appointment', { appointment_id: ctx.visit.id }) : bar('cancel_what');
   },
   async move_visit(fields, { said, visit, words }) {
@@ -741,7 +743,7 @@ function notAnOrder(fields, words) {
 // Why the fields alone already send the command to today's path, or null.
 function notFollowed(fields, left) {
   if (fields.action === 'full_bar' || !USES[fields.action]) return 'model_full_bar';
-  if (left && !fields.person) return 'words_left_over';
+  if (left && !fields.person && !SECOND_LOOK.has(fields.action)) return 'words_left_over';
   return notUsed(fields) ? 'field_not_used' : null;
 }
 
@@ -759,17 +761,30 @@ async function addWhen(fields, ctx) {
   return NEEDS_VISITS.has(fields.action) ? addVisits(fields, ctx, ctx.find) : null;
 }
 
-/** The card, when every word of a command about a visit is one the code knows; a question he answers either way. */
+const SECOND_LOOK = new Set([...WITH_A_DAY, 'visit_price']);
+/** The card, with `doubt` when a word of a command about a visit is not one the code knows; a question he answers either way. */
 async function build(fields, ctx) {
   const built = await BUILD[fields.action](fields, ctx);
-  if (built.kind !== 'action' || !TO_CHANGE[fields.action]) return built;
-  return unknownWords(fields.action, { ...ctx, fields, words: withoutMonthVisit(ctx.words) }).length ? bar('word_not_known') : built;
+  if (built.kind !== 'action' || !SECOND_LOOK.has(fields.action)) return built;
+  if (unknownWords(fields.action, { ...ctx, fields, words: withoutMonthVisit(ctx.words) }).length) ctx.doubt ||= 'word_not_known';
+  return ctx.doubt ? { ...built, doubt: ctx.doubt, visit: ctx.visit, person: fields.person } : built;
+}
+
+const readOnce = (lookups) => {
+  let everyone;
+  return { ...lookups, allCustomers: () => { everyone ||= lookups.allCustomers(); return everyone; } };
+};
+
+/** A card in doubt becomes a card only when the second look says it does all he asked; a question in doubt is today's path. */
+async function settleDoubt(result, doubt, words, covers) {
+  if (!doubt || result.kind === 'full_bar') return result;
+  const sure = result.kind === 'action' && covers && Cover.mayAsk(words) && await covers(words, result);
+  return sure ? { kind: 'action', toolUse: result.toolUse } : bar(doubt);
 }
 
 /** The model's fields checked against the words: { kind: 'action', toolUse } | { kind: 'ask', question, choices } | { kind: 'full_bar', reason }. */
-async function ground(heard, { words: spoken, screen, now, find: lookups = LOOKUPS, technicianId }) {
-  let everyone;
-  const find = { ...lookups, allCustomers: () => { everyone ||= lookups.allCustomers(); return everyone; } }; // read once
+async function ground(heard, { words: spoken, screen, now, find: lookups = LOOKUPS, technicianId, covers = null }) {
+  const find = readOnce(lookups);
   const { fields: said, words } = withoutReason(cleaned(heard), spoken, now);
   const fields = withHowOften(said, words);
   const left = leftOver(fields, words, now);
@@ -778,11 +793,13 @@ async function ground(heard, { words: spoken, screen, now, find: lookups = LOOKU
   if (notAnOrder(fields, words)) return bar('not_an_order');
   if (STOCK[fields.action]) return groundStock(fields, words, now);
   const person = await findCustomer(fields, spoken, screen, find); // where he lives counts, also in a reason
-  if (!person.customer) return person;
-  if (!onlyWhere(left, person.customer)) return bar('words_left_over');
+  if (!person.customer) return left && !fields.person ? bar('words_left_over') : person;
+  const doubt = onlyWhere(left, person.customer) ? null : 'words_left_over';
+  if (doubt && !SECOND_LOOK.has(fields.action)) return bar(doubt);
   if (anotherPlace(fields, spoken, person.customer, await find.allCustomers())) return bar('street_not_matched');
-  const ctx = { ...person, exact: spoken, words: withoutStreet(fields, words, person.customer), screen, now, find, technicianId, said: {} };
-  return await addWhen(fields, ctx) || build(fields, { ...ctx, smallTalk: left ? '' : fields.left_over });
+  const ctx = { ...person, exact: spoken, words: withoutStreet(fields, words, person.customer), screen, now, find, technicianId, said: {}, doubt };
+  const result = await addWhen(fields, ctx) || await build(fields, Object.assign(ctx, { smallTalk: left ? '' : fields.left_over }));
+  return settleDoubt(result, ctx.doubt, spoken, covers);
 }
 
 /** The customer and visit open on the operator's screen, read by id: { customerId, visitId, name } or {}. */
@@ -796,18 +813,28 @@ async function screenRecord(pageData, find = LOOKUPS) {
 }
 
 /** One paid call, inside the monthly limit: { fields, id } or { reason, id }. */
-async function decide(words, { screen, taskId, now }) {
-  const input = modelInput(words, { screen: screen.visitId ? 'one visit of one customer' : screen.customerId ? 'one customer' : '', now });
+async function paidCall({ lane, system, input, schema, taskId, now }) {
   // Three characters a token reads high for English; the schema is sent as input too.
-  const maxInputTokens = Math.ceil((SYSTEM.length + input.length + JSON.stringify(SCHEMA).length) / 3) + 1000;
+  const maxInputTokens = Math.ceil((system.length + input.length + JSON.stringify(schema).length) / 3) + 1000;
   const maxTokens = MAX_OUTPUT_TOKENS;
-  const claim = await Spend.reserve({ lane: LANE, model: MODELS.VOICE_COMMAND, maxInputTokens, maxOutputTokens: Math.max(maxTokens, 8192), taskId, now });
+  const claim = await Spend.reserve({ lane, model: MODELS.VOICE_COMMAND, maxInputTokens, maxOutputTokens: Math.max(maxTokens, 8192), taskId, now });
   if (claim.refused) return { reason: claim.refused };
-  const answer = await callAnthropic({ model: MODELS.VOICE_COMMAND, system: SYSTEM, text: input, jsonSchema: SCHEMA, maxTokens,
+  const answer = await callAnthropic({ model: MODELS.VOICE_COMMAND, system, text: input, jsonSchema: schema, maxTokens,
     effort: 'low', timeoutMs: TIMEOUT_MS, laneId: 'ib_voice_fast', cacheTtl: 'none' });
   await Spend.settle(claim, answer.usage);
   return answer.ok ? { fields: answer.json, id: claim.id } : { reason: answer.reason || 'model_error', id: claim.id };
 }
+
+function decide(words, { screen, taskId, now }) {
+  const input = modelInput(words, { screen: screen.visitId ? 'one visit of one customer' : screen.customerId ? 'one customer' : '', now });
+  return paidCall({ lane: LANE, system: SYSTEM, input, schema: SCHEMA, taskId, now });
+}
+
+/** The second look (voice-cover.js), on its own spend row. Any failure is a no. */
+const secondLook = ({ taskId, now }) => async (words, card) => {
+  const { fields } = await paidCall({ lane: CHECK_LANE, system: Cover.SYSTEM, input: Cover.input(words, card, now), schema: Cover.SCHEMA, taskId, now });
+  return fields?.covers === true;
+};
 
 // The short path does not read the conversation. An answer to a question, or a command about someone or something already
 // talked about (it may correct a value the bar just said), needs it: today's path. `history` = the turns the bar would send.
@@ -831,7 +858,7 @@ async function run({ words, pageData, history = [], taskId = null, now = new Dat
     id = decided.id || null;
     if (!decided.fields) return { ...bar(decided.reason), id };
     if (talkedAbout(decided.fields, history)) return { ...bar('follows_the_conversation'), id, action: decided.fields.action };
-    return { ...(await ground(decided.fields, { words, screen, now, technicianId })), id, action: decided.fields.action };
+    return { ...(await ground(decided.fields, { words, screen, now, technicianId, covers: secondLook({ taskId, now }) })), id, action: decided.fields.action };
   } catch (err) {
     logger.warn(`[ib-voice-fast] short path failed (${err?.code || err?.name || 'error'})`);
     return { ...bar('error'), id };

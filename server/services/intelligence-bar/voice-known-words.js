@@ -49,4 +49,4 @@ function unknownWords(action, { words, fields, customer = {}, now, smallTalk = '
   return plain(said).filter((word) => !known.has(word) && !saysWhere(word, customer) && !his.has(word) && !his.has(word.replace(/s$/, '')) && !(action === 'visit_price' ? /^\d+$/.test(word) : word === '1'));
 }
 
-module.exports = { TO_CHANGE, unknownWords, saysWhere, streetType };
+module.exports = { unknownWords, saysWhere, streetType };
