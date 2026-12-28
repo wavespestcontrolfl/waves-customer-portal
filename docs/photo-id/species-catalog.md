@@ -256,7 +256,7 @@ copy rule 9).
   below), and `planned_slugs` (empty — see "Cross-worker slugs" below).
 - `entries/<group>.json` — one JSON array per **group** (not per subgroup),
   e.g. `entries/ants.json` holds every ant entry regardless of which ant
-  subgroup it's in. The catalog ships 392 entries (253 pest + 78 plant + 61
+  subgroup it's in. The catalog ships 393 entries (253 pest + 78 plant + 62
   condition), all owner-approved (the last 17 on 2026-12-28). A new draft stays
   unnamed by every engine and staff list until he approves it. The loader merges every file in the directory, so **adding a
   species never requires touching the loader**.

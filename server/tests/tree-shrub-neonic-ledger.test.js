@@ -17,7 +17,7 @@ const MERIT = { id: 'cat-merit', name: 'Merit 2F', active_ingredient: 'Imidaclop
 const ALPINE = { id: 'cat-alpine', name: 'Alpine WSG', active_ingredient: 'Dinotefuran 40.0%' };
 const CATALOG = [ZYLAM, SAFARI, MERIT, ALPINE];
 
-// 10,890 sq ft of bed is a quarter acre: Zylam 19.725 fl oz, Safari 10.8 oz, Merit 6.4 fl oz a year.
+// 10,890 sq ft of bed is a quarter acre: Zylam 19.725 fl oz, Safari 306.2 g (10.8 oz), Merit 6.4 fl oz a year.
 const BED = SQFT_PER_ACRE / 4;
 const row = (product, quantity, unit, extra = {}) => ({
   product_name: product.name, active_ingredient: product.active_ingredient, quantity_applied: quantity, quantity_unit: unit, service_line: 'tree_shrub', ...extra,
@@ -28,7 +28,7 @@ describe('config: the label figures', () => {
   test('per acre per year, with the per-1,000 sq ft figures they come to', () => {
     const per = (shortName) => NEONIC_CAPS.flatMap((cap) => cap.products).find((p) => p.shortName === shortName);
     expect(per('Zylam')).toMatchObject({ unit: 'fl_oz', perAcreYear: 78.9 });
-    expect(per('Safari')).toMatchObject({ unit: 'oz', perAcreYear: 43.2 });
+    expect(per('Safari')).toMatchObject({ unit: 'g', perAcreYear: 1224.7 });
     expect(per('Merit')).toMatchObject({ unit: 'fl_oz', perAcreYear: 25.6 });
     expect((78.9 / 43.56).toFixed(3)).toBe('1.811');
     expect((43.2 / 43.56).toFixed(3)).toBe('0.992');
@@ -124,24 +124,24 @@ describe('computeNeonicLedger', () => {
     const dino = entryOf(computeNeonicLedger({ rows: [], bedSqft: BED, catalog: CATALOG }), 'dinotefuran');
     expect(dino.capByProduct.map(({ name, unit, yearlyAmount, remainingAmount }) => ({ name, unit, yearlyAmount, remainingAmount }))).toEqual([
       { name: 'Zylam', unit: 'fl_oz', yearlyAmount: 19.725, remainingAmount: 19.725 },
-      { name: 'Safari', unit: 'oz', yearlyAmount: 10.8, remainingAmount: 10.8 },
+      { name: 'Safari', unit: 'g', yearlyAmount: 306.175, remainingAmount: 306.175 },
     ]);
     expect(dino).toMatchObject({ usedShare: 0, unsized: 0, reason: null });
   });
 
   test('Zylam and Safari add up as shares of ONE dinotefuran cap', () => {
-    // Half the Zylam year (9.8625 fl oz) + a quarter of the Safari year (2.7 oz) = 0.75 used.
+    // Half the Zylam year (9.8625 fl oz) + a quarter of the Safari year (2.7 oz, 76.5 g) = 0.75 used.
     const dino = entryOf(computeNeonicLedger({
       rows: [row(ZYLAM, 9.8625, 'fl_oz'), row(SAFARI, 2.7, 'oz')], bedSqft: BED, catalog: CATALOG,
     }), 'dinotefuran');
     expect(dino.usedShare).toBeCloseTo(0.75, 6);
     const left = Object.fromEntries(dino.capByProduct.map((p) => [p.name, p.remainingAmount]));
-    expect(left).toEqual({ Zylam: 4.9313, Safari: 2.7 });
+    expect(left).toEqual({ Zylam: 4.9313, Safari: 76.5439 });
   });
 
   test('units convert to the product unit (lb of Safari, a gallon of Zylam)', () => {
     const dino = entryOf(computeNeonicLedger({ rows: [row(SAFARI, 0.3375, 'lb')], bedSqft: BED, catalog: CATALOG }), 'dinotefuran');
-    expect(dino.usedShare).toBeCloseTo(0.5, 6);
+    expect(dino.usedShare).toBeCloseTo(0.5, 5);
     expect(entryOf(computeNeonicLedger({ rows: [row(ZYLAM, 1, 'gal')], bedSqft: BED, catalog: CATALOG }), 'dinotefuran').usedShare).toBeGreaterThan(6);
   });
 

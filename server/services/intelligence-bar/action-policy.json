@@ -2587,6 +2587,14 @@
     "approval": "ui_confirm",
     "scope": "none"
   },
+  "unschedule_social_post": {
+    "module": "social-unschedule-tools.js",
+    "domain": "content",
+    "kind": "internal_write",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "none"
+  },
   "void_invoice": {
     "module": "void-invoice-tools.js",
     "domain": "customers",

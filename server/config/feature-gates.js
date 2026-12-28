@@ -12,6 +12,7 @@
  *   GATE_EMAIL_LIKE=true (owner 2026-12-25 "finish the email", $0/mo, dark by default because a tap emails a customer: the thumbs-up on a received email sends its sender one Gmail reaction; strict `=== 'true'`, read at call time by emailLikeLive(). Off = no button and the route refuses; reactions people send still show on their email)
  *   GATE_EMAIL_FILE_CLEANUP=true (owner 2026-12-23 "both", $0/mo, dark by default because it deletes stored files: the nightly retention run deletes stored copies of email attachments 30 days after upload, except copies a scheduled email still needs)
  *   GATE_TECH_PRICE_CHANGES=true (owner 2026-12-23 "You might need to edit prices", $0/mo, dark by default because it changes what a customer is billed: a technician may change the price of an open visit on their own route, or add an item or discount at its checkout, with a short reason, and the admins get a Billing bell each time. One visit, never its series; no limit on the amount. Off = only the office changes a price. Read at call time via techPriceChangesLive(), strict 'true'. Owner-flip only. Kill = unset.)
+ *   GATE_UNDO_PAYMENT_CORRECTION=true (owner 2026-12-28: after an undone payment the customer was already told about, the Undo payment window offers a short text already written; only a person's Send sends it, $0/mo, dark until the owner approves the words, unset = no offer)
  *   GATE_TECH_BILLING=true (owner 2026-12-22, a technician handles billing for customers on their own route and the admins get a Billing bell each time, $0/mo, dark by default because it records money: with it on, a technician whose Team tab switch Can handle billing (technicians.can_manage_billing, off for everyone) is on may switch a visit to annual prepay, collect that prepay by Tap to Pay, record a cash or check payment, void an invoice and refund a payment. Off = those routes stay admin only. Read at call time via techBillingLive(), strict 'true'. Owner-flip only. Kill = unset.)
  *   GATE_ASSESSMENT_ESTIMATE_PAGE=true (owner 2026-12-20 "go ahead and build", dark by default: the one switch for every customer-facing part of the photo assessment with built-in estimate build. On: Send report in /admin/lawn-assessments can text the report link as well as email it [sms_templates assessment_report_link, sent through send-customer-message.js, so the STOP list, sms_enabled and consent apply], and the build's later pieces read this same switch as they land [the assessment section above the price on the estimate page, the combined assessment and estimate send, Send assessment on the Complete assessment sheet]. Off = Send report emails only, as it does today, and a text request is refused 403 GATE_DARK; estimates, booking, payment, reminders and the assessment's own report link are unchanged. A text costs about $0.0083 a segment at 1 or 2 segments, under 10 cents/mo at about four sends a month; free option = email or copy link. Read at call time via assessmentEstimatePageLive(). Customer-comms gate — owner flips. Kill = unset.)
  *   GATE_CONTRACT_THIRD_PARTY_SEND=true (owner 2026-12-19 "do what you rec" -> email first, Fable 5.2 + Astra 6.3 advised, $0/mo, dark by default: enables sending eligible contracts [prep, WDO notice, treatment outlines, Bora-Care, residential pest, lawn & ornamental, rodent exclusion guarantee — excluding FDACS-13692, commercial Net-30, termite annual/bond/builder/warranty, and marketing] by email only to an explicit third-party recipient [property manager, landlord, spouse, authorized agent, or other] with zero customer-contact fallback, customer contact-fanout isolation, disabled third-party SMS and auto-reminders, closeout/composer isolation, mandatory signing-authority attestation on public signing, and "on behalf of" executed PDF stamping. Read at call time via contractThirdPartySendLive(), strict 'true'. Off = UI hidden, API refuses third-party issue/send with 403, and existing customer contract paths stay byte-identical. Customer-comms gate — owner-flip only. Kill = unset.)
@@ -193,6 +194,8 @@
  *   GATE_IB_COMPLETE_TRAP_MOSQUITO=true (needs GATE_IB_COMPLETE_VISIT; complete_visit also takes rodent trapping visits (traps set or checked, and caught) and mosquito visits (the gallons of the visit's own mix, or a product and its amount), owner "Yes, build the glasses plan in that order" 2026-12-28. Same card, same completion, same refusals. It has a gate because it messages the customer and can bill or charge a saved card. With GATE_GLASSES_PRESS_FINISH on, these cards take the double press too. Read at call time via ibCompleteTrapMosquitoLive(), strict 'true', dark by default; off = these visits are refused like any other kind. Kill: unset.)
  *   GATE_IB_COMPLETE_TERMITE=true (needs GATE_IB_COMPLETE_VISIT; complete_visit also takes termite treatments: trench, rod, drill, foam, spot and wood. The gallons come from the feet and depth at the label rate the phone form uses, and a trench or rod job waits for the posted notice. Owner "Yes, build the glasses plan in that order" 2026-12-28. It has a gate because it messages the customer and can bill or charge a saved card. With GATE_GLASSES_PRESS_FINISH on, these cards take the double press too. Read at call time via ibCompleteTermiteLive(), strict 'true', dark by default; off = these visits are refused like any other kind. Kill: unset.)
  *   GATE_IB_COMPLETE_LAWN=true (needs GATE_IB_COMPLETE_VISIT, GATE_LAWN_FAST_COMPLETE and GATE_LAWN_VISIT_ASSESSMENT; complete_visit also takes regular lawn visits, owner "Yes" 2026-12-28 to the short readback. "As planned" records the plan's products and amounts. The first glasses photo on the visit is read as the front yard when it arrives: one paid model call a visit. It messages customers and can bill. Off, no photo is read and these visits are refused)
+ *   GATE_IB_COMPLETE_OUTCOMES=true (needs GATE_IB_COMPLETE_VISIT; complete_visit also saves how a visit ended when it did not go as normal: not finished, customer declined, inspection only, follow-up needed or customer concern, owner "Yes, add 3 through 8" 2026-12-28. Same completion as the Complete sheet; the card says what the customer gets and what bills, and an outcome whose text or bill can't be told beforehand stays on the sheet. It messages customers, can bill, and alerts the office. Read at call time via ibCompleteOutcomesLive(), strict 'true'; unset = kill)
+ *   GATE_IB_UNDO_VISIT=true (needs GATE_IB_COMPLETE_VISIT and, for the wait, GATE_FAST_COMPLETE_UNDO_SEND; a visit finished by complete_visit waits 60 seconds in the Fast Complete hold before anything is sent or billed, and "undo" said into the glasses stops it, owner "Yes, add 3 through 8" 2026-12-28. Once it has started nothing is taken back, and he is told so. No money is given back and no text recalled. Read at call time via ibUndoVisitLive(), strict 'true'; unset = kill)
  *   GATE_IB_PLACE_CALL=true (the Intelligence Bar's place_call write tool, owner ruling 2026-12-24: an admin can call ONE customer or lead at a number saved on their record by running the Call button's handler (POST /admin/communications/call) in process on a confirm card (never owner-direct). Waves rings the staff phone first; the customer is dialed only on press 1. Needs GATE_IB_PLATFORM. Read at call time — ibPlaceCallLive())
  *   GATE_IB_SEND_CONTRACT=true (the Intelligence Bar's send_contract write tool, owner ruling 2026-12-24: an admin can send ONE document that already exists for ONE customer, or remind them about it, with the delivery behind the Contracts page's Email, SMS and Remind buttons, on a confirm card (never owner-direct). Only to the customer's own email or phone on file; it never makes or changes a document. Needs GATE_IB_PLATFORM. Read at call time — ibSendContractLive())
  *   GATE_IB_NEW_CONTRACT=true (the Intelligence Bar's new_contract write tool, owner ruling 2026-12-24: an admin can fill in ONE new document for ONE customer and send it, with the Contracts page's own create handler (POST /admin/document-templates/:key/contracts) and delivery, on a confirm card (never owner-direct) that shows every blank and the whole document. Only blanks the operator filled in; only to the customer's own email or phone on file. Needs GATE_IB_PLATFORM. Read at call time — ibNewContractLive())
@@ -315,6 +318,7 @@
  *   GATE_IB_VOICE_FAST=true (needs GATE_IB_PLATFORM; the Intelligence Bar's short path for SPOKEN commands, owner "yes" 2026-12-21 to glasses build 3. It has a gate because each spoken command is a paid model call, well under 1 cent on Haiku 5.5. The server checks a $25 a month limit for all glasses builds before each call (services/intelligence-bar/voice-spend.js); at the limit, on an error, or for an action the short path does not know, the command takes the usual path with the same words. Every result is a confirm card or one short question: a spoken command on this path never saves without the card. Typed text never takes it. Read at call time via ibVoiceFastLive(), strict 'true', dark by default; off = no read, no call, spoken commands as before. Kill: unset.)
  *   GATE_GLASSES_COMMANDS=true (needs GATE_IB_PLATFORM; commands spoken into the glasses while the iPhone is locked, owner "yes" 2026-12-21, and "Yes." 2026-12-24 to the pass. It has a gate because it adds a way in without a staff sign-in and because a long answer is a paid model call: POST /api/glasses/command runs the words through the Intelligence Bar as spoken words, so every change is a confirm card, and the owner's iPhone holds a pass (services/glasses-pass.js) that opens the two glasses doors only and ends at sign-out, a password change, or a week without opening the app. Long answers share the $25 a month limit of voice-spend.js, with the last $2 kept for the short path. Read at call time via glassesCommandsLive(), strict 'true', dark by default; off = the doors answer 404 and no pass is given out. Kill: unset.)
  *   GATE_GLASSES_PRESS_FINISH=true (needs GATE_GLASSES_COMMANDS and GATE_IB_COMPLETE_VISIT; owner "Yes." 2026-12-28 to a double press that finishes a visit and sends the report and the bill: Waves reads the whole completion card aloud in the glasses and pressing twice within 15 seconds confirms it, with the iPhone locked. It has a gate because it messages the customer and can bill or charge a saved card. Every other card, a card too long to read aloud and a product over its visit limit still wait on the phone. Read at call time via glassesPressFinishLive(), strict 'true', dark by default; off = no card takes a press. Kill: unset.)
+ *   GATE_GLASSES_ANSWERS=true (needs GATE_GLASSES_COMMANDS; owner "Yes, add 3 through 8." 2026-12-28: his next stop, one customer's stop and the last visit are answered aloud in the glasses, in sentences made by code (services/glasses-answers.js). It has a gate because people nearby can hear a customer's name and visit. Codes, balances, prices, phone numbers and staff notes are never said. No new model call, inside the $25 monthly limit. Read at call time via glassesAnswersLive(), strict 'true', dark by default; off = those answers wait on the phone. Kill: unset.)
  *   GATE_GLASSES_PHOTOS=true (needs GATE_GLASSES_COMMANDS and app 1.17; owner "Yes." 2026-12-28 to the locked iPhone sending glasses photos to his own open visits: POST /api/glasses/photo takes one JPEG with the glasses pass and puts it on the visit as the open page does, never on a finished visit or on another technician's. It has a gate because it adds something the pass can do. No model, no message, no charge. Read at call time via glassesPhotosLive(), strict 'true', dark by default; off = that door answers 404 and photos wait on the iPhone for the open page, as before. Kill: unset.)
  *   GATE_GLASSES_SOS=true (needs GATE_GLASSES_COMMANDS; owner "Yes, add 3 through 8." 2026-12-28: "SOS", "emergency" or "call 911" said into the glasses raises the same office bell alert as the SOS button on the phone (services/tech-sos-alert.js), and "cancel SOS" or "false alarm" closes the ones he raised by voice. Heard by code before any model, so no paid call and no monthly limit. It has a gate because a misheard word rings the office. It calls, texts and emails nobody, never 911, and says so. Read at call time via glassesSosLive(), strict 'true', dark by default; off = the words go to the Intelligence Bar like any other. Kill: unset.)
  *   GATE_IB_ACCEPT_ESTIMATE=true (the Intelligence Bar's accept_estimate marks one sent or viewed estimate accepted from the bar, exactly as the estimate page's Mark accepted does (same handler, same conversion), always behind a confirm card that shows the service lines, the monthly bill before and after, the billing lane and tier, and every customer message; owner ruling 2026-10-07 Q5. Read at call time via ibAcceptEstimateLive(), strict 'true', dark by default; off = the tool is not offered and a forced call refuses, changing nothing.)
@@ -3615,11 +3619,17 @@ const gates = {
   slabBusinessSiteTax: gateEnvValue('GATE_SLAB_BUSINESS_SITE_TAX'),
 
   // Undo last manual payment (owner 2026-10-29, built before partial payments): the office can reverse a cash,
-  // check, Zelle, Venmo, PayPal or other off-Stripe entry recorded by hand, the same Eastern day, before any
-  // receipt or reminder went out (services/invoice-manual-payment-undo.js, POST /admin/invoices/:id/undo-payment).
+  // check, Zelle, Venmo, PayPal or other off-Stripe entry recorded by hand, also on a later day or after its receipt
+  // or a reminder went out (owner 2026-12-28; services/invoice-manual-payment-undo.js, POST /admin/invoices/:id/undo-payment).
   // Read at CALL time via undoManualPaymentLive(); strict `true`, dark by default. Off = the route answers 404
   // and the Invoices page hides the button. Kill switch: unset.
   undoManualPayment: process.env.GATE_UNDO_MANUAL_PAYMENT === 'true',
+
+  // The correction text offered after an Undo (owner 2026-12-28): when the customer already got a receipt or a message about
+  // the undone payment, the Undo window shows a short text already written, and only a person's Send sends it
+  // (services/payment-undo-correction.js, POST /admin/communications/sms). Read at CALL time via undoPaymentCorrectionLive();
+  // strict `true`, dark until the owner approves the words. Off = Undo works the same and offers no text. Kill switch: unset.
+  undoPaymentCorrection: process.env.GATE_UNDO_PAYMENT_CORRECTION === 'true',
 
   // Partial payments (owner 2026-10-29): the Invoices page can record PART of a bill paid by a manual tender (cash, check, Zelle,
   // Venmo, PayPal, other) for a customer who is not on Auto Pay (recordManualPayment in services/invoice-manual-payment.js, POST
@@ -4776,6 +4786,8 @@ const gates = {
   glassesCommands: process.env.GATE_GLASSES_COMMANDS === 'true',
   // A double press on the glasses finishes a visit. For logGateStatus only; the call-time reader is glassesPressFinishLive() below.
   glassesPressFinish: process.env.GATE_GLASSES_PRESS_FINISH === 'true',
+  // Stop answers said aloud. For logGateStatus only; the call-time reader is glassesAnswersLive() below.
+  glassesAnswers: process.env.GATE_GLASSES_ANSWERS === 'true',
   // A spoken SOS from the glasses. For logGateStatus only; the call-time reader is glassesSosLive() below.
   glassesSos: process.env.GATE_GLASSES_SOS === 'true',
   // Intelligence Bar move of a recurring-plan visit together with its later visits (gap #22): the card lists every
@@ -5308,6 +5320,16 @@ function ibCompleteLawnLive() {
   return process.env.GATE_IB_COMPLETE_LAWN === 'true' && ibCompleteVisitLive() && lawnFastCompleteLive() && gateEnvValue('GATE_LAWN_VISIT_ASSESSMENT');
 }
 
+// GATE_IB_UNDO_VISIT read at CALL time: strict `=== 'true'`, dark. It holds a finished visit's messages and bill for 60 seconds. Kill: unset (a visit already waiting still finishes).
+function ibUndoVisitLive() {
+  return process.env.GATE_IB_UNDO_VISIT === 'true' && ibCompleteVisitLive();
+}
+
+// GATE_IB_COMPLETE_OUTCOMES read at CALL time: strict `=== 'true'`, dark. It messages customers and can bill. Kill: unset.
+function ibCompleteOutcomesLive() {
+  return process.env.GATE_IB_COMPLETE_OUTCOMES === 'true' && ibCompleteVisitLive();
+}
+
 // GATE_IB_ENTER_EXPENSE read at CALL time: strict `=== 'true'`, dark, and it needs GATE_IB_PLATFORM. The Intelligence
 // Bar's enter_expense tool (services/intelligence-bar/enter-expense-tools.js). It writes the books. Kill: unset.
 function ibEnterExpenseLive() {
@@ -5498,6 +5520,11 @@ function glassesCommandsLive() {
 // GATE_GLASSES_PRESS_FINISH read at CALL time: strict `=== 'true'`, dark. It messages customers and can bill. Kill: unset.
 function glassesPressFinishLive() {
   return process.env.GATE_GLASSES_PRESS_FINISH === 'true' && glassesCommandsLive();
+}
+
+// GATE_GLASSES_ANSWERS read at CALL time: strict `=== 'true'`, dark. People nearby can hear what is said. Kill: unset.
+function glassesAnswersLive() {
+  return process.env.GATE_GLASSES_ANSWERS === 'true' && glassesCommandsLive();
 }
 
 // GATE_GLASSES_PHOTOS read at CALL time: strict `=== 'true'`, dark. The locked iPhone puts a photo on an open visit. Kill: unset.
@@ -7920,6 +7947,12 @@ module.exports.smsLedgerStallFeedLive = smsLedgerStallFeedLive;
 module.exports.publicWateringPlanLive = publicWateringPlanLive;
 // GATE_UNDO_MANUAL_PAYMENT reader, on its own line so gate PRs never conflict.
 module.exports.undoManualPaymentLive = undoManualPaymentLive;
+// GATE_UNDO_PAYMENT_CORRECTION read at CALL time (so a flip needs no redeploy). Strict `=== 'true'`. On, Undo payment answers with the
+// correction text a person may send. Reader and export sit below the `module.exports = {` reassignment.
+function undoPaymentCorrectionLive() {
+  return process.env.GATE_UNDO_PAYMENT_CORRECTION === 'true';
+}
+module.exports.undoPaymentCorrectionLive = undoPaymentCorrectionLive;
 // GATE_CHECKOUT_TENDER_RECEIPT reader. Below the `module.exports = {` reassignment: an export line above it is wiped.
 module.exports.checkoutTenderReceiptLive = checkoutTenderReceiptLive;
 // GATE_REPORT_AFTER_PAY read at CALL time (so a flip needs no redeploy). Strict `=== 'true'`. On, a payment on the visit day holds an
@@ -8160,6 +8193,7 @@ module.exports.ibVoiceFastLive = ibVoiceFastLive;
 module.exports.glassesCommandsLive = glassesCommandsLive;
 // GATE_GLASSES_PRESS_FINISH reader, on its own line.
 module.exports.glassesPressFinishLive = glassesPressFinishLive;
+module.exports.glassesAnswersLive = glassesAnswersLive;
 module.exports.glassesPhotosLive = glassesPhotosLive;
 module.exports.glassesSosLive = glassesSosLive;
 // GATE_IB_ACCEPT_ESTIMATE reader, on its own line.
@@ -8283,6 +8317,8 @@ module.exports.ibCompleteTreeLawnLive = ibCompleteTreeLawnLive;
 module.exports.ibCompleteTrapMosquitoLive = ibCompleteTrapMosquitoLive;
 module.exports.ibCompleteTermiteLive = ibCompleteTermiteLive;
 module.exports.ibCompleteLawnLive = ibCompleteLawnLive;
+module.exports.ibCompleteOutcomesLive = ibCompleteOutcomesLive;
+module.exports.ibUndoVisitLive = ibUndoVisitLive;
 module.exports.ibPlaceCallLive = ibPlaceCallLive;
 module.exports.ibSendContractLive = ibSendContractLive;
 module.exports.ibNewContractLive = ibNewContractLive;

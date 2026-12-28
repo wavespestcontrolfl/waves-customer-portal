@@ -39,7 +39,6 @@
  */
 
 const express = require('express');
-const rateLimit = require('express-rate-limit');
 const config = require('../config');
 const db = require('../models/db');
 const logger = require('../services/logger');
@@ -445,16 +444,8 @@ async function mcpAdminAuth(req, res, next) {
   }
 }
 
-// Per login, after auth: one key cannot run more than this.
-const mcpAdminLimiter = rateLimit({
-  windowMs: 60 * 1000,
-  max: 60,
-  standardHeaders: true,
-  legacyHeaders: false,
-  keyGenerator: (req) => `mcp-admin:${req.mcpActor?.id}`,
-  message: { error: 'rate limit exceeded — try again later' },
-});
-
+// The Claude key has no request limit (owner 2026-12-28: "Just make it
+// unlimited"): middleware/rate-limit-key.js isClaudeKeyRequest skips the global one.
 router.post('/', mcpAdminAuth, (req, res) => createMcpRpc({
   tools: toolsFor(req.mcpActor),
   serverInfo: { name: 'waves-admin', version: '1.0.0' },
@@ -467,8 +458,8 @@ router.post('/', mcpAdminAuth, (req, res) => createMcpRpc({
 router.get('/', mcpAdminAuth, (req, res) => res.status(405).json({ error: 'streaming not supported; POST JSON-RPC' }));
 
 // Mounted by server/index.js on /api/mcp-admin AHEAD of the global body
-// parsers: authenticate and rate-limit first, then parse with a small cap.
-const mcpAdminPreParsers = [noStore, mcpAdminAuth, mcpAdminLimiter, express.json({ limit: '64kb' }), createBodyErrorHandler({ limitLabel: '64kb' })];
+// parsers: authenticate first, then parse with a small cap.
+const mcpAdminPreParsers = [noStore, mcpAdminAuth, express.json({ limit: '64kb' }), createBodyErrorHandler({ limitLabel: '64kb' })];
 
 module.exports = router;
 module.exports.mcpAdminPreParsers = mcpAdminPreParsers;

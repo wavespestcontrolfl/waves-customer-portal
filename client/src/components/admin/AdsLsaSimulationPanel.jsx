@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 // LSA simulation, on top of the Route Fill tab (owner 2026-12-21). It shows the practice ad until Dec 27, and from Dec 28
-// to Jan 17 the real ad beside what the simulation expected. Read only. The server writes every sentence and sends null after
-// Jan 31, 2027. To remove it: delete this file, its test and its line in AdsRouteFillTab.
+// to Jan 31 the real ad beside what the simulation expected. Read only. The server writes every sentence and sends null after
+// Feb 14, 2027. To remove it: delete this file, its test and its line in AdsRouteFillTab.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionFeedback, Badge, Card, Table, TBody, TD, TH, THead, TR } from "../ui";
 import { Exhibit } from "../dashboard/exhibits";
@@ -76,7 +76,7 @@ function MattWeeks({ matt, sentences }) {
         </div>
       ))}
       <div className="text-ui-body text-ink-secondary">
-        {matt.places} places a week, Monday to Thursday.{matt.weeks.some((w) => w.rideAlong) ? " Jan 4 to 15 is the ride-along: two people, one truck." : ""} More stops come in before a week starts.
+        {matt.places} places a week, Monday to Thursday.{matt.weeks.some((w) => w.rideAlong) ? " Jan 18 to 29 is the ride-along: two people, one truck." : ""} More stops come in before a week starts.
       </div>
     </Exhibit>
   );

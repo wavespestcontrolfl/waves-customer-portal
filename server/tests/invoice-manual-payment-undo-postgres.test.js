@@ -209,9 +209,10 @@ postgres('Undo last manual payment against migrated PostgreSQL', () => {
   });
 
   it.each([
-    ['the day after it was recorded', 'too_late', (id) => backdateOneDay(id)],
-    ['a receipt stamped on the invoice', 'receipt', (id) => database('invoices').where({ id }).update({ receipt_sent_at: new Date() })],
-    ['a receipt queued for delivery', 'receipt', (id) => database('receipt_delivery_jobs').insert({ invoice_id: id, source: 'operator_send', status: 'queued' })],
+    ['an edit of the invoice', 'invoice_changed', (id) => database('invoices').where({ id }).update({ notes: 'edited', updated_at: new Date() })],
+    ['an edit made after its receipt went out', 'invoice_changed', (id) => database('invoices').where({ id }).update({ receipt_sent_at: new Date(), updated_at: new Date(Date.now() + 1000) })],
+    ['a receipt being sent right now', 'receipt_sending', (id) => database('receipt_delivery_jobs').insert({ invoice_id: id, source: 'admin_record_payment', status: 'running', locked_at: new Date() })],
+    ['the bank taking in the check', 'check_deposit_linked', (id) => database('check_deposits').whereIn('id', database('check_deposit_invoices').where({ invoice_id: id }).select('check_deposit_id')).update({ status: 'deposited' })],
     ['a review request enrolled by it', 'review_ask', async (id) => database('review_requests').insert({ customer_id: (await row(id)).customer_id, status: 'pending', token: randomUUID() })],
     ['a visit it closed out', 'visit_closed', (id) => database('audit_log').insert({
       actor_type: 'system', action: 'visit.completed_on_invoice_issued', resource_type: 'scheduled_services', resource_id: randomUUID(),
@@ -231,8 +232,6 @@ postgres('Undo last manual payment against migrated PostgreSQL', () => {
     }],
     ['a refund on the ledger row', 'payment_row', async (id) => database('payments').where({ customer_id: (await row(id)).customer_id }).update({ refund_amount: 10 })],
     ['an ad conversion upload', 'synced', (id) => database('meta_conversion_uploads').insert({ invoice_id: id, conversion_type: 'purchase', event_id: `synthetic-${id}`, event_name: 'Purchase' })],
-    ['a receipt text a provider took', 'customer_message', (id) => database('messaging_audit_log').insert(auditRow(id, { provider: 'twilio', provider_message_id: `SMsynthetic${id.slice(0, 8)}`, sent_at: new Date() }))],
-    ['a receipt text held for quiet hours (it can still send)', 'customer_message', (id) => database('messaging_audit_log').insert(auditRow(id, { blocked_code: 'QUIET_HOURS_HOLD' }))],
   ])('refuses and changes nothing after %s', async (_name, code, happen) => {
     const invoice = await makeInvoice();
     await record(invoice.id);
@@ -245,12 +244,142 @@ postgres('Undo last manual payment against migrated PostgreSQL', () => {
     expect(await database('activity_log').where({ customer_id: invoice.customer_id, action: 'invoice_payment_undone' })).toHaveLength(0);
   });
 
-  it('a receipt text the pipeline refused for good (an opt-out) does not block Undo', async () => {
+  // Owner 2026-12-28: a wrongly recorded payment is fixable on a later day and after a receipt or a reminder went out.
+  const receiptText = (id) => database('messaging_audit_log').insert(auditRow(id, { purpose: 'payment_receipt', provider: 'twilio', provider_message_id: `SMsynthetic${id.slice(0, 8)}`, sent_at: new Date() }));
+  it.each([
+    ['the day after it was recorded', (id) => backdateOneDay(id)],
+    ['once its receipt went out', (id) => database('invoices').where({ id }).update({ receipt_sent_at: new Date(), receipt_sms_sent_at: new Date() })],
+    ['once the visit summary text carried its receipt (one write stamps the edit time too)', (id) => database('invoices').where({ id }).update({ receipt_sent_at: database.fn.now(), receipt_sms_sent_at: database.fn.now(), updated_at: database.fn.now() })],
+    ['once a receipt text reached the phone', receiptText],
+    ['while a receipt text waits for the morning', (id) => database('messaging_audit_log').insert(auditRow(id, { blocked_code: 'QUIET_HOURS_HOLD' }))],
+  ])('undoes %s, and clears the receipt stamps', async (_name, happen) => {
     const invoice = await makeInvoice();
     await record(invoice.id);
-    await database('messaging_audit_log').insert(auditRow(invoice.id, { blocked_code: 'SMS_OPTED_OUT', blocked_reason: 'Customer opted out of texts' }));
+    await happen(invoice.id);
     await undo(invoice.id);
-    expect((await row(invoice.id)).status).not.toBe('paid');
+    expect(await row(invoice.id)).toMatchObject({ status: 'viewed', payment_method: null, receipt_sent_at: null, receipt_sms_sent_at: null });
+  });
+
+  it('refuses a Zelle payment the bank already matched: that money arrived and needs a refund', async () => {
+    const invoice = await makeInvoice();
+    await record(invoice.id, { method: 'zelle' });
+    const [email] = await database('emails').insert({
+      gmail_id: `synthetic-${invoice.id}`, gmail_thread_id: `synthetic-${invoice.id}`, from_address: 'synthetic@example.invalid', received_at: new Date(),
+    }).returning('id');
+    const [notice] = await database('inbound_payment_notices').insert({
+      email_id: email.id, amount_cents: 10000, status: 'auto_applied', matched_invoice_id: invoice.id, received_at: new Date(),
+    }).returning('id');
+    try {
+      await expect(undo(invoice.id)).rejects.toMatchObject({ statusCode: 409, code: 'zelle_received', message: expect.stringContaining('Refund it instead') });
+      expect((await row(invoice.id)).status).toBe('paid');
+    } finally {
+      await database('inbound_payment_notices').where({ id: notice.id }).del();
+      await database('emails').where({ id: email.id }).del();
+    }
+  });
+
+  it('never sends a receipt that was still queued for the undone payment, and lets the next payment queue its own', async () => {
+    const queue = require('../services/receipt-delivery-queue');
+    const emailSpy = jest.spyOn(require('../services/invoice-email'), 'sendReceiptEmail').mockResolvedValue({ ok: true });
+    const textSpy = jest.spyOn(require('../services/invoice'), 'sendReceipt').mockResolvedValue({ sent: true });
+    try {
+      const invoice = await makeInvoice();
+      await record(invoice.id);
+      await queue.enqueueReceiptDelivery({ invoiceId: invoice.id, source: 'synthetic' });
+      const { autoReceiptEmailKey, receiptEventKey } = require('../services/receipt-round');
+      expect(await autoReceiptEmailKey(invoice.id)).toBe(`receipt_email_auto:${invoice.id}`);
+      await undo(invoice.id);
+      expect(await database('receipt_delivery_jobs').where({ invoice_id: invoice.id })).toHaveLength(0);
+
+      // The right payment: its receipt is a second one for this invoice, so its once-only keys must differ from the first receipt's.
+      await record(invoice.id, { method: 'cash' });
+      await expect(queue.enqueueReceiptDelivery({ invoiceId: invoice.id, source: 'synthetic' })).resolves.toMatchObject({ enqueued: true });
+      expect(await autoReceiptEmailKey(invoice.id)).toMatch(new RegExp(`^receipt_email_auto:${invoice.id}:after-undo:`));
+      expect(await receiptEventKey(invoice.id)).toMatch(new RegExp(`^invoice:${invoice.id}:receipt:after-undo:`));
+      // A failed look-up never answers the first receipt's key: that would send this receipt twice.
+      await expect(receiptEventKey(invoice.id, () => { throw new Error('database unavailable'); })).rejects.toThrow('database unavailable');
+      expect(emailSpy).not.toHaveBeenCalled();
+      expect(textSpy).not.toHaveBeenCalled();
+    } finally {
+      emailSpy.mockRestore();
+      textSpy.mockRestore();
+    }
+  });
+
+  it('refuses while a person is sending the receipt again, which holds no job row, only the send lock', async () => {
+    const { withReceiptSendLock } = require('../services/receipt-send-lock');
+    const invoice = await makeInvoice();
+    await record(invoice.id);
+    await withReceiptSendLock(invoice.id, async () => {
+      await expect(undo(invoice.id)).rejects.toMatchObject({ statusCode: 409, code: 'receipt_sending' });
+    });
+    await expect(undo(invoice.id)).resolves.toMatchObject({ payment: { method: 'check' } });
+  });
+
+  describe('the correction text (GATE_UNDO_PAYMENT_CORRECTION)', () => {
+    afterEach(() => { delete process.env.GATE_UNDO_PAYMENT_CORRECTION; });
+    const undoneAfter = async (happen, over = {}) => {
+      const invoice = await makeInvoice(over);
+      await record(invoice.id);
+      await happen(invoice.id);
+      return { invoice, result: await undo(invoice.id) };
+    };
+
+    it('offers the words only while its gate is on and only when the customer was told of the payment; Undo sends nothing itself', async () => {
+      const sms = jest.spyOn(require('../services/twilio'), 'sendSMS');
+      try {
+        expect((await undoneAfter(receiptText)).result.correction).toBeNull();
+        process.env.GATE_UNDO_PAYMENT_CORRECTION = 'true';
+        expect((await undoneAfter(async () => {})).result.correction).toBeNull();
+        expect((await undoneAfter((id) => database('messaging_audit_log').insert(auditRow(id, { blocked_code: 'SMS_OPTED_OUT' })))).result.correction).toBeNull();
+        const { invoice, result } = await undoneAfter(receiptText);
+        expect(result.correction).toEqual({
+          to: expect.stringMatching(/^\+1555/), customerId: invoice.customer_id,
+          body: `Hi Synthetic, we recorded a $100.00 payment on invoice ${invoice.invoice_number} by mistake. Please disregard the receipt we sent. That invoice is still open. We are sorry for the mix-up.`,
+        });
+        expect(sms).not.toHaveBeenCalled();
+      } finally {
+        sms.mockRestore();
+      }
+    });
+
+    it('names no receipt when only another message went out, and does not call a draft open', async () => {
+      process.env.GATE_UNDO_PAYMENT_CORRECTION = 'true';
+      const { invoice, result } = await undoneAfter((id) => database('messaging_audit_log').insert(auditRow(id, { sent_at: new Date() })), { status: 'draft', sent_at: null, viewed_at: null });
+      expect(result.correction.body).toBe(`Hi Synthetic, we recorded a $100.00 payment on invoice ${invoice.invoice_number} by mistake. We are sorry for the mix-up.`);
+    });
+  });
+
+  it('rings the admins\' Billing bell for every undo, also when an admin does it', async () => {
+    const express = require('express');
+    const auth = require('../middleware/admin-auth');
+    const raise = jest.spyOn(require('../services/admin-alert-compose'), 'raiseAdminAlert').mockResolvedValue({ id: 'bell' });
+    const invoice = await makeInvoice();
+    await record(invoice.id);
+    const paymentId = await shownPaymentId(invoice.id);
+    const router = require('../routes/admin-invoices');
+    const app = express();
+    app.use(express.json());
+    app.use((req, _res, next) => { req.technician = { id: null, name: 'Synthetic Office', role: 'admin' }; req.techRole = 'admin'; next(); });
+    // The route's own handler, past the router-level sign-in this suite has no session for.
+    const layer = router.stack.find((l) => l.route?.path === '/:id/undo-payment' && l.route.methods.post);
+    expect(layer.route.stack[0].handle).toBe(auth.requireAdmin);
+    app.post('/:id/undo-payment', ...layer.route.stack.map((l) => l.handle));
+    const server = app.listen(0);
+    try {
+      const res = await fetch(`http://127.0.0.1:${server.address().port}/${invoice.id}/undo-payment`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ reason: 'wrong invoice', paymentId }),
+      });
+      expect(res.status).toBe(200);
+      expect(raise).toHaveBeenCalledTimes(1);
+      expect(raise).toHaveBeenCalledWith('billing', expect.objectContaining({
+        area: 'Billing', action: expect.stringContaining('undone $100.00 payment'), why: `Synthetic Office undid a check payment on invoice ${invoice.invoice_number}.`,
+        link: `/admin/invoices?invoice=${invoice.id}`, severity: 'needs-you',
+      }), expect.objectContaining({ bell: true, dedupeKey: `tech-billing:${invoice.id}:undo:${paymentId}` }));
+    } finally {
+      await new Promise((resolve) => { server.close(resolve); });
+      raise.mockRestore();
+    }
   });
 
   it('refuses the Zelle reconciler\'s automatic settlement', async () => {
@@ -380,7 +509,7 @@ postgres('Undo last manual payment against migrated PostgreSQL', () => {
     }
   });
 
-  it('an Undo that meets a receipt claim committed first sees it and refuses with the receipt reason', async () => {
+  it('an Undo that meets a receipt claim committed first sees it and refuses while the receipt is being sent', async () => {
     const { lockInvoiceReceiptClaim } = require('../services/receipt-delivery-queue');
     const invoice = await makeInvoice();
     await record(invoice.id);
@@ -392,7 +521,7 @@ postgres('Undo last manual payment against migrated PostgreSQL', () => {
       const undoing = undo(invoice.id);
       await waitForBlockedAdvisoryLock();
       await holder.commit();
-      await expect(undoing).rejects.toMatchObject({ statusCode: 409, code: 'receipt' });
+      await expect(undoing).rejects.toMatchObject({ statusCode: 409, code: 'receipt_sending' });
       expect((await row(invoice.id)).status).toBe('paid');
     } finally {
       if (!holder.isCompleted()) await holder.rollback();
@@ -404,8 +533,10 @@ postgres('Undo last manual payment against migrated PostgreSQL', () => {
     await record(invoice.id);
     await expect(describeManualPaymentUndo(invoice.id)).resolves.toMatchObject({ eligible: true, payment: { id: await shownPaymentId(invoice.id), amount: 100, method: 'check' } });
     await database('invoices').where({ id: invoice.id }).update({ receipt_sent_at: new Date() });
+    await expect(describeManualPaymentUndo(invoice.id)).resolves.toMatchObject({ eligible: true });
+    await database('receipt_delivery_jobs').insert({ invoice_id: invoice.id, source: 'operator_send', status: 'running' });
     await expect(describeManualPaymentUndo(invoice.id)).resolves.toMatchObject({
-      eligible: false, code: 'receipt', message: expect.stringContaining('on the day it was recorded, before any receipt or reminder'),
+      eligible: false, code: 'receipt_sending', message: 'The receipt is being sent right now. Try again in a minute.',
     });
   });
 });

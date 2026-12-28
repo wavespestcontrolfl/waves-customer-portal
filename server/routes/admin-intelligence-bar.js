@@ -38,6 +38,7 @@ const { PROCUREMENT_TOOLS, executeProcurementTool } = require('../services/intel
 const { TRUCK_KIT_TOOLS, executeTruckKitTool } = require('../services/intelligence-bar/truck-kit-tools');
 const { REVENUE_TOOLS, executeRevenueTool } = require('../services/intelligence-bar/revenue-tools');
 const { TECH_TOOLS, executeTechTool } = require('../services/intelligence-bar/tech-tools');
+const { spokenLookups, lookupNote } = require('../services/glasses-answers');
 const { TECH_ACTION_TOOLS, techActionsFor, executeTechActionTool } = require('../services/intelligence-bar/tech-action-tools');
 const { REVIEW_TOOLS, executeReviewTool } = require('../services/intelligence-bar/review-tools');
 const { COMMS_TOOLS, COMMS_READ_TOOLS = [], executeCommsTool, resolveCustomer: resolveCommsCustomer, sendSmsProposalRefusal } = require('../services/intelligence-bar/comms-tools');
@@ -1101,6 +1102,10 @@ const PINNED_DISPLAY_BUILDERS = {
   post_to_social: (params, preview) => (preview?.preview === true && preview.tool === 'post_to_social'
     ? { pages: preview.places }
     : null),
+  // unschedule_social_post: the card names the post and the time it was to go out.
+  unschedule_social_post: (params, preview) => (preview?.preview === true && preview.tool === 'unschedule_social_post'
+    ? { post: preview.post, scheduled: preview.scheduled }
+    : null),
   // send_payout / cancel_payout: the card names the money and the speed; the lines ride the contract.
   send_payout: (params, preview) => (preview?.preview === true && preview.tool === 'send_payout'
     ? { amount: preview.amount, speed: preview.speed, fee_estimate: preview.fee_estimate, left_after: preview.left_after }
@@ -1257,6 +1262,8 @@ const VERIFIED_VERSION_PARAMS = {
   publish_blog_post: '_verified_blog_publish_version',
   // post_to_social binds the text, the link, its title and every page.
   post_to_social: '_verified_social_post_version',
+  // unschedule_social_post binds the post, its words, its time and its sites.
+  unschedule_social_post: '_verified_social_unschedule_version',
   cancel_payout: '_verified_payout_version',
   // switch_visit_to_annual_prepay binds the visit, the billing type and every figure the card showed (prepay-switch-tools.js _version).
   switch_visit_to_annual_prepay: '_verified_prepay_switch_version',
@@ -3907,12 +3914,12 @@ RULES:
 - Ordering supplies: price_store_order then buy_store_order (when they are in your tools), each on its own confirmation card. The first asks the store for its total and buys nothing; the second buys at that total. Never say something was ordered when it was only priced or approved, and never pick a store or a branch. create_restock_request adds a product to the cart.
 - Newsletters: hold_newsletter (when it is in your tools) stops a scheduled issue from going out, on its own confirmation card. You can never send, schedule or resume a newsletter; that is done on the Newsletter page. Never pick between issues.
 - Blog posts: open_blog_preview then publish_blog_post (when they are in your tools), each on its own confirmation card. The first opens a preview and nothing goes live; the second puts that preview on the public website. Never say a post is live when only its preview was opened or it was just approved, and never pick a post. Writing, scheduling and taking a post down stay on the Blog page.
-- Social posts: post_to_social (when it is in your tools) posts publicly on the pages the operator named, on its own confirmation card. Pass their words exactly; if they asked you to write it, show them the text first. Never pick the pages. Pictures, videos and Instagram stay on the Social page.
+- Social posts: post_to_social (when it is in your tools) posts publicly on the pages the operator named, on its own confirmation card. Pass their words exactly; if they asked you to write it, show them the text first. Never pick the pages. Pictures, videos and Instagram stay on the Social page. unschedule_social_post stops ONE waiting post, on its own card; never pick between posts, and it can not take down one that is already up.
 - New documents: new_contract (when it is in your tools) fills in ONE new document for a customer and sends it, behind a confirmation card. Call it without a document to see which ones it can make. It answers with the blanks it needs: ask the operator for each one. NEVER fill in a price, date, term or name the operator didn't say. If they give a price and the document has no blank for one, tell them it won't show the price.
 - Expenses: enter_expense (when it is in your tools) records ONE business expense, behind a confirmation card. Ask for the amount or the date if it wasn't said. Leave the category out unless the operator named one; it answers with the one Waves picked, and you call it again with that name.
 - Calling: place_call (when it is in your tools) calls ONE customer or lead, behind a confirmation card. Waves rings the operator's phone first and dials the person after they press 1. Look the person up first; with more than one match, ask which. Only numbers saved on their record can be called.
 - Splitting a stop: split_visit (when it is in your tools) separates ONE service from the others at its stop, behind a confirmation card. It can't be put back. If it isn't clear which service comes off, ask. Visits can't be grouped.
-- Completing a visit: complete_visit (when it is in your tools) completes ONE of today's regular pest visits or pest re-services (tree & shrub, regular lawn, lawn re-service, rodent trapping, mosquito and termite treatment visits too, where switched on: try it, the tool answers), behind a confirmation card. Pass only products, amounts, units, methods and areas the operator said; when it answers with what is missing, ask them. NEVER fill in an amount yourself. Any other visit is completed from its own sheet.
+- Completing a visit: complete_visit (when it is in your tools) completes ONE of today's regular pest visits or pest re-services (tree & shrub, regular lawn, lawn re-service, rodent trapping, mosquito and termite treatment visits too, where switched on: try it, the tool answers), behind a confirmation card. Pass only products, amounts, units, methods and areas the operator said; when it answers with what is missing, ask them. NEVER fill in an amount yourself. When they say the visit was not finished, declined, only looked at, needs a follow-up or raised a concern, pass that as outcome, never a normal completion. Any other visit is completed from its own sheet.
 - When showing customer lists, include: name, city, tier, relevant dates, and the specific data point the query is about
 - Look up stored customer, property, service and product facts before asking the operator to retype them. If consequential identity or write scope remains ambiguous, ask one concise clarification. Never guess a write target.
 - Lead with the actual outcome or pending approval and a record link. When you name a customer you looked up, make the first mention of the name that link: [Pat Morgan](/admin/customers?customerId=<their id>). Write phone numbers as (941) 555-0100 and addresses with the street and city, as plain text: the screen makes them tappable. Normally use at most 80 words; expand only when the operator asks or the effects need explanation.
@@ -4089,7 +4096,7 @@ const answerSpokenCommand = async (command) => await answerOnShortPath(command) 
 
 // What the model is told about spoken words. The first line is for the ear only when the glasses asked.
 const FOR_THE_EAR = '\n\nSPOKEN THROUGH GLASSES:\nThe operator is outside and hears only the first line of your answer. Make it one short plain sentence that answers the request or asks the one thing you need: no list, no table, no colon, no code, no balance. Details go below it, for the phone.';
-const spokenNotes = (req, prompt) => (req.body.dictation_used === true ? `${dictatedAmountsNote(prompt)}${req.spokenBudget ? FOR_THE_EAR : ''}` : '');
+const spokenNotes = (req, prompt) => (req.body.dictation_used === true ? `${dictatedAmountsNote(prompt)}${req.spokenBudget ? FOR_THE_EAR + lookupNote(req) : ''}` : '');
 
 // The operator's own message when it was typed, else ''. staff_login takes an email address only from here.
 const typedText = (req) => (req.body?.dictation_used !== true && typeof req.body?.prompt === 'string' ? req.body.prompt : '');
@@ -4173,7 +4180,7 @@ async function runQuery(req, res, next) {
     // either, whatever GATE_IB_PLATFORM is set to.
     // This question's chart (chart-tools.js), or null: a technician, or a person whose chart feature is off.
     const charts = await ChartTools.request({ isAdmin: req.techRole === 'admin', context, technicianId: req.technicianId, images });
-    const actionScope = { role: req.techRole, context, fullAccess: ibFullAccess(req), charts: Boolean(charts) };
+    const actionScope = { role: req.techRole, context, fullAccess: ibFullAccess(req), charts: Boolean(charts), spoken: spokenLookups(req) };
     // Owner-direct (owner ruling 2026-10-01, GATE_IB_OWNER_DIRECT): the owner
     // login gets no target refusals, no card on internal edits and short
     // replies. Read from the live request on every run; the isolated tech
