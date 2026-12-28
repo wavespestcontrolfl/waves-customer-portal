@@ -10,6 +10,8 @@ import EquipmentMaintenancePage from "./EquipmentMaintenancePage";
 import EquipmentCalibrationPanel from "./EquipmentCalibrationPanel";
 import EquipmentList from "./EquipmentList";
 import { lazyPanel } from "../../components/LazyPanel";
+import { useIntelligenceBarActions } from "../../hooks/useIntelligenceBarPageData";
+import { confirmLeaveIfGuarded } from "../../lib/navigation-guard";
 import { vehicleLabel } from "./EquipmentListFilters";
 import { showForm } from "./inventoryCompactHelpers";
 import ItemFinds from "./InventoryItemFinds";
@@ -115,6 +117,16 @@ const EQUIPMENT_TAB_KEYS = new Set(EQUIPMENT_SECTIONS.map(s => s.key));
 const EQUIPMENT_LEAF_BY_KEY = Object.fromEntries(EQUIPMENT_SECTIONS.map(s => [s.key, s]));
 // The one Buy list, the same screen Inventory shows.
 const BuyTab = lazyPanel(() => import("./InventoryPage").then(page => ({ default: page.RestockRequestsTab })));
+function BuyPanel({ showToast, isAdminRole }) {
+  const { lastMutation } = useIntelligenceBarActions(); // Ask Waves changed the list: read it again
+  return <Suspense fallback={<p role="status" className="m-0">Loading…</p>}>
+      <div className="inv-compact ui-tags-plain">
+        <BuyTab showToast={showToast} canAuthor={isAdminRole} refreshId={lastMutation?.domain === "inventory" ? lastMutation.id : null} />
+      </div>
+    </Suspense>;
+}
+// What opened a form from the Buy list. Another section leaves it behind.
+const ASK_LINK = ["item_ask", "ask", "price", "from"];
 const VISIBLE_SECTIONS = ["assets", "buy", "maintenance", "calibrations", "analytics"].map(key => EQUIPMENT_LEAF_BY_KEY[key]);
 function normalizeEquipmentTab(value) {
   const key = EQUIPMENT_TAB_ALIASES[value] || value;
@@ -148,7 +160,9 @@ export default function EquipmentPage() {
   const hiddenHeading = EQUIPMENT_LEAF_BY_KEY[tab].heading;
   const selectLeaf = nextTab => {
     const normalized = normalizeForRole(nextTab);
+    if (normalized !== tab && !confirmLeaveIfGuarded()) return;
     const params = new URLSearchParams(searchParams);
+    ASK_LINK.forEach(key => params.delete(key));
     if (normalized === "assets") params.delete("tab");else params.set("tab", normalized);
     setTab(normalized);
     setSearchParams(params, {
@@ -166,7 +180,7 @@ export default function EquipmentPage() {
   // the raw ?tab= beacon can't see either (Codex #2961 r19).
   useRenderedTabBeacon("/admin/equipment", tab, [searchParams]);
   const sharedPanels = {
-    buy: <Suspense fallback={<p role="status" className="m-0">Loading…</p>}><div className="inv-compact ui-tags-plain"><BuyTab showToast={showToast} canAuthor={isAdminRole} /></div></Suspense>,
+    buy: <BuyPanel showToast={showToast} isAdminRole={isAdminRole} />,
     calibrations: <EquipmentCalibrationPanel readOnly={!isAdminRole} />
   };
   return <UiSurface density="comfortable" className="ui-workspace text-ui-body text-zinc-900">

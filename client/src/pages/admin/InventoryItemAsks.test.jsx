@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import InventoryPage from './InventoryPage';
 import EquipmentPage from './EquipmentPage';
-import { IntelligenceBarPageDataProvider } from '../../hooks/useIntelligenceBarPageData';
+import { IntelligenceBarPageDataProvider, useIntelligenceBarActions } from '../../hooks/useIntelligenceBarPageData';
 
 vi.mock('../../hooks/useRenderedTabBeacon', () => ({ default: () => {} }));
 
@@ -21,6 +21,7 @@ let asks;
 let onPost;
 let where;
 let go;
+let mutated;
 const sent = (part) => fetch.mock.calls.filter(([url, init]) => String(url).endsWith(part) && init?.method === 'POST').map(([, init]) => init.body);
 
 beforeEach(() => {
@@ -38,10 +39,14 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
+function Mutations() {
+  mutated = useIntelligenceBarActions().notifyMutation;
+  return null;
+}
 function Host({ role }) {
   where = useLocation();
   go = useNavigate();
-  return <IntelligenceBarPageDataProvider><Outlet context={{ user: { role } }} /></IntelligenceBarPageDataProvider>;
+  return <IntelligenceBarPageDataProvider><Mutations /><Outlet context={{ user: { role } }} /></IntelligenceBarPageDataProvider>;
 }
 const mount = (role, at = '/admin/inventory?tab=restock') => render(<MemoryRouter initialEntries={[at]}><Routes>
   <Route element={<Host role={role} />}>
@@ -159,6 +164,39 @@ describe('the office', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(where).toMatchObject({ pathname: '/admin/equipment', search: '?tab=buy' }));
     expect(JSON.parse(sent('/equipment/equipment')[0])).toMatchObject({ item_ask_id: ASK, purchase_price: 347.36 });
+  });
+
+  it('comes back to Equipment from a product form that was opened there', async () => {
+    asks = [officeAsk()];
+    mount('admin', '/admin/equipment?tab=buy');
+    fireEvent.click(await screen.findByRole('button', { name: /^Synthetic foam/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add to Inventory' }));
+    expect(await screen.findByLabelText(/Product name/)).toHaveValue('Synthetic foam');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(where).toMatchObject({ pathname: '/admin/equipment', search: '?tab=buy' }));
+  });
+
+  it.each([
+    ['a new item', async () => { fireEvent.click(await screen.findByRole('button', { name: '+ Item' })); fireEvent.change(screen.getByLabelText('What is it?'), { target: { value: 'Soil injector' } }); }],
+    ['an edit', async () => { fireEvent.click(await screen.findByRole('button', { name: /^Synthetic foam/ })); fireEvent.click(screen.getByRole('button', { name: 'Edit' })); fireEvent.change(screen.getByLabelText('Price each ($)'), { target: { value: '5' } }); }],
+  ])('asks before an Equipment section change drops %s', async (_what, type) => {
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal('confirm', confirm);
+    asks = [officeAsk()];
+    mount('admin', '/admin/equipment?tab=buy');
+    await type();
+    fireEvent.click(screen.getByRole('button', { name: 'Assets' }));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText('What is it?')).toBeInTheDocument();
+    expect(where.search).toBe('?tab=buy');
+  });
+
+  it('reads the list on Equipment again when Ask Waves changes it', async () => {
+    mount('admin', '/admin/equipment?tab=buy');
+    await screen.findByText('Nothing to buy.');
+    asks = [officeAsk()];
+    act(() => mutated({ id: 'one', domain: 'inventory' }));
+    expect(await screen.findByRole('button', { name: /^Synthetic foam/ })).toBeInTheDocument();
   });
 
   it('still offers to add a bought tool whose form was closed, and nothing else', async () => {

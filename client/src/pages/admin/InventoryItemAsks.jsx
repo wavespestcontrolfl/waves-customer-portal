@@ -7,6 +7,7 @@ import { Package, Wrench } from "lucide-react";
 import { swipeHold } from "../../components/admin/PageSwipe";
 import { StaffChatPhotos } from "../../components/admin/StaffChat";
 import { ActionFeedback, Button, Field, Input, buttonStyles } from "../../components/ui";
+import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { formatETDate } from "../../lib/timezone";
 import { CountStepper, OfficeFields } from "./InventoryOrderSection";
 import { adminFetch, safeExternalHref } from "./inventoryCompactHelpers";
@@ -39,10 +40,12 @@ const addLink = (ask, fromEquipment) => {
 export const NO_ASK = { name: "", fields: {}, backToList: () => {} };
 export function useAskToAdd({ canAuthor, setShowAddForm, onSelectTab }) {
   const [params] = useSearchParams();
+  const navigate = useNavigate();
   const itemAskId = canAuthor ? params.get("item_ask") : null;
   useEffect(() => { if (itemAskId) setShowAddForm(true); }, [itemAskId, setShowAddForm]);
   if (!itemAskId) return NO_ASK;
-  return { name: params.get("name") || "", fields: { itemAskId }, backToList: () => onSelectTab("restock") };
+  const backToList = () => (params.get("from") === "equipment" ? navigate("/admin/equipment?tab=buy", { replace: true }) : onSelectTab("restock"));
+  return { name: params.get("name") || "", fields: { itemAskId }, backToList };
 }
 
 const wordsOf = (ask) => ({ name: ask.name, quantity: ask.quantity, reason: ask.reason || "", price: ask.priceCents == null ? "" : (ask.priceCents / 100).toFixed(2), storeUrl: ask.storeUrl || "", deciding: ask.deciding === true });
@@ -51,8 +54,10 @@ const saveAsk = (ask, changes) => adminFetch(`/admin/inventory/item-asks/${ask.i
 // Edit, in the line's own place.
 function EditAsk({ ask, onDone }) {
   const [form, setForm] = useState(() => wordsOf(ask));
+  const opened = useRef(form);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  useUnsavedLeaveGuard(form !== opened.current);
   const set = (key) => (value) => setForm((was) => ({ ...was, [key]: value }));
   const save = async (event) => {
     event.preventDefault();
