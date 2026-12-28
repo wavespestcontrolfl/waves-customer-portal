@@ -85,19 +85,21 @@ async function savedSop(visitId, conn) {
   const saved = await conn('scheduled_services as v').leftJoin('visit_sops as s', 's.scheduled_service_id', 'v.id')
     .leftJoin('sop_revisions as r', 'r.revision', 's.revision')
     .where('v.id', visitId).first('v.status', 'v.track_state', 's.reason', 'r.content');
-  if (saved?.content) return { ...saved.content, generatedDate: etDateString(), savedThen: true };
+  if (saved?.content) return { ...saved.content, generatedDate: etDateString() };
   if (saved?.reason) return none(saved.reason);
   return saved?.track_state === 'complete' || saved?.status === 'completed' ? none(NOT_SAVED) : null;
 }
 
 /**
  * { available: true, revision, ... } as the library returns it, or { available: false, unavailableReason }. Null: no such visit.
+ * A pre-treat still to do comes with its card (pretreat-card.js), which is never saved: a finished visit keeps the words of its day.
  * `labelCheck` adds the quoted label directions, which wait on EPA: only for the screen and the PDF.
  */
-const loadVisitSop = async (visitId, conn = db, { labelCheck = false } = {}) => await savedSop(visitId, conn) || currentSop(visitId, conn, labelCheck);
+const loadVisitSop = async (visitId, conn = db, { labelCheck = false } = {}) => await savedSop(visitId, conn)
+  || require('./pretreat-card').withPretreatCard(await currentSop(visitId, conn, labelCheck), conn, visitId);
 
-// The wording once per revision. generatedDate is the day it was opened, not part of the SOP.
-async function keepRevision(conn, { generatedDate: _opened, ...content }) {
+// The wording once per revision. generatedDate is the day it was opened, and a pre-treat's card is one job's: neither is part of the SOP.
+async function keepRevision(conn, { generatedDate: _opened, pretreat: _card, ...content }) {
   await conn('sop_revisions').insert({ revision: content.revision, service_name: content.service.name, content: JSON.stringify(content) })
     .onConflict('revision').ignore();
   return content.revision;

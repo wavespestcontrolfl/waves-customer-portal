@@ -21,7 +21,7 @@ const knex = require('knex');
 const logger = require('../services/logger');
 const { checkReviewedRateSources } = require('../services/product-label-rates');
 const migration = require('../models/migrations/20261222050000_visit_sops');
-const { loadVisitSop, saveVisitSop } = require('../services/visit-sop');
+const { keepRevision, loadVisitSop, saveVisitSop } = require('../services/visit-sop');
 const { reportStep, openReports, closeReport } = require('../services/sop-step-reports');
 const { markComplete } = require('../services/track-transitions');
 
@@ -174,6 +174,18 @@ describeDb('SOP on the job (PostgreSQL)', () => {
     const none = await visit('lawn_care_6week');
     await saveVisitSop(none);
     expect(await loadVisitSop(none)).toEqual({ available: false, unavailableReason: 'No grass type with a lawn program is on file.' });
+  });
+
+  test('a pre-treat still to do has its card; the card is never saved with the words, so a finished one has none', async () => {
+    const id = await visit('termite_slab_pretreat');
+    const sop = await loadVisitSop(id);
+    expect(sop.pretreat.products.length).toBeGreaterThan(0);
+    await keepRevision(mockPg, sop);
+    const { content } = await mockPg('sop_revisions').where({ revision: sop.revision }).first('content');
+    expect(content.primaryLines).toEqual(sop.primaryLines);
+    expect(content.pretreat).toBeUndefined();
+    await saveVisitSop(id);
+    expect((await loadVisitSop(id)).pretreat).toBeUndefined();
   });
 
   test('a visit with no SOP saves why; a failed save never stops the visit from finishing', async () => {

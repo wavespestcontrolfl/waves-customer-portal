@@ -68,9 +68,9 @@ async function attachPretreatCards(procedures, visitId, conn) {
   mine.forEach((procedure) => { procedure.pretreat = card; });
 }
 
-/** An SOP with the card in place of its steps: the visit's own, or the library's. A finished visit keeps the words saved that day. */
+/** An SOP with the card in place of its steps: the visit's own, or the library's. */
 async function withPretreatCard(sop, conn, visitId = null) {
-  if (!sop.available || sop.savedThen || !isPretreat(sop.service)) return sop;
+  if (!sop?.available || !isPretreat(sop.service)) return sop;
   return { ...sop, pretreat: await (visitId ? pretreatCardForVisit(conn, visitId) : pretreatCard(conn)) };
 }
 

@@ -2360,7 +2360,7 @@ router.get('/visit-sop/:serviceId', async (req, res, next) => {
     res.setHeader('Cache-Control', 'private, no-store');
     if (sop.available && req.query.pdf === '1') return await sendSopPdf(res, sop);
     const service = sop.available && { ...sop.service, pdfUrl: `/api/admin/protocols/visit-sop/${serviceId}?pdf=1` };
-    res.json(sopForViewer(req, await withPretreatCard(service ? { ...sop, service } : sop, db, serviceId)));
+    res.json(sopForViewer(req, service ? { ...sop, service } : sop));
   } catch (err) { next(err); }
 });
 
