@@ -1,6 +1,11 @@
 // Real migrated PostgreSQL, synthetic rows, rolled back after every test. Runs in the existing DB-gated CI step.
 const SKIP = !process.env.DATABASE_URL;
 const describeDb = SKIP ? describe.skip : describe;
+jest.mock('../models/db', () => {
+  const db = (...args) => db.connection(...args);
+  Object.defineProperty(db, 'fn', { get: () => db.connection.fn });
+  return db;
+});
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 const { fuelCharges, truckUse, oneTruck, truckDays, fillTripGallons } = require('../services/vehicle-mileage');
 
@@ -13,7 +18,10 @@ describeDb('truck miles, gallons and fuel dollars', () => {
     if (!['localhost', '127.0.0.1'].includes(new URL(connection).hostname)) throw new Error('Use a disposable local or CI database');
     database = require('knex')({ client: 'pg', connection, pool: { min: 0, max: 2 } });
   });
-  beforeEach(async () => { trx = await database.transaction(); });
+  beforeEach(async () => {
+    trx = await database.transaction();
+    require('../models/db').connection = trx;
+  });
   afterEach(() => trx.rollback());
   afterAll(() => database.destroy());
 
@@ -73,6 +81,18 @@ describeDb('truck miles, gallons and fuel dollars', () => {
       expect.objectContaining({ log_date: '2031-07-02', total_miles: 20, fuel_gallons: 2, business_pct: null }),
       expect.objectContaining({ log_date: '2031-07-01', total_miles: 50, fuel_gallons: 2, business_pct: 80 }),
     ]);
+  });
+
+  test('an older trip that gets its gallons has its saved day and month totals worked out again', async () => {
+    const id = await truck('Sample truck');
+    await trip(id, '2031-05-06', 15, null, { vehicle_id: 'fx-imei', bouncie_trip_id: 'fx-old' });
+    await trx('mileage_daily_summary').insert({ equipment_id: id, summary_date: '2031-05-06', total_miles: 15 });
+    await trx('bouncie_webhook_log').insert({ event_type: 'trip-end', vehicle_imei: 'fx-imei', payload: { transactionId: 'fx-old', end: { fuelConsumed: 0.8 } } });
+    await fillTripGallons(trx);
+    for (const table of ['mileage_daily_summary', 'mileage_monthly_summary']) {
+      const saved = await trx(table).where({ equipment_id: id });
+      expect(saved.map((row) => [Number(row.total_miles), Number(row.fuel_consumed_gal), Number(row.avg_mpg)])).toEqual([[15, 0.8, 18.8]]);
+    }
   });
 
   test("copies the gallons of a trip from Bouncie's trip-end event, and never over a reading it already has", async () => {

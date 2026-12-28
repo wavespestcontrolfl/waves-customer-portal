@@ -5,6 +5,7 @@
  */
 const db = require('../models/db');
 const logger = require('./logger');
+const { recomputeSummariesForTrips } = require('./bouncie-mileage');
 const { etMonthEnd, parseETDateTime } = require('../utils/datetime-et');
 const { SEED_RULES } = require('./tax-ledger-seed-rules');
 
@@ -94,11 +95,12 @@ async function truckDays(id, { from, to, limit = 30 } = {}, conn = db) {
 
 /**
  * Gallons come only in Bouncie's trip-end event, and the trip is saved from its trip-metrics event, so they are copied
- * over from the event log, for every trip that has none yet. For the nightly job: never throws. Returns how many were filled.
+ * over from the event log, for every trip that has none yet, and the saved day and month totals of those trips are worked
+ * out again. For the nightly job: never throws. Returns how many were filled.
  */
 async function fillTripGallons(conn = db) {
   try {
-    const { rowCount } = await conn.raw(`
+    const { rows } = await conn.raw(`
     UPDATE mileage_log m SET fuel_consumed_gal = e.gallons, updated_at = now(),
       fuel_economy_mpg = CASE WHEN m.distance_miles / e.gallons < 1000 THEN ROUND(m.distance_miles / e.gallons, 1) END
     FROM (
@@ -107,9 +109,11 @@ async function fillTripGallons(conn = db) {
         FROM bouncie_webhook_log WHERE event_type = 'trip-end') ends
       WHERE gallons ~ '^[0-9]{1,2}([.][0-9]+){0,1}$' ORDER BY trip_id, id DESC
     ) e
-    WHERE m.bouncie_trip_id = e.trip_id AND m.vehicle_id = e.vehicle_imei AND m.fuel_consumed_gal IS NULL AND e.gallons > 0`);
-    logger.info(`[vehicle-mileage] gallons filled on ${rowCount} trip(s)`);
-    return rowCount;
+    WHERE m.bouncie_trip_id = e.trip_id AND m.vehicle_id = e.vehicle_imei AND m.fuel_consumed_gal IS NULL AND e.gallons > 0
+    RETURNING m.equipment_id, m.trip_date::text AS trip_date`);
+    await recomputeSummariesForTrips(rows);
+    logger.info(`[vehicle-mileage] gallons filled on ${rows.length} trip(s)`);
+    return rows.length;
   } catch (err) {
     logger.error(`[vehicle-mileage] gallons fill failed: ${err.message}`);
     return 0;
