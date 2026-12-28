@@ -4873,7 +4873,7 @@
       "module": "AdminInvoicesPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/AdminInvoicesPage.jsx",
-        "line": 2567,
+        "line": 2943,
         "handler": "openAttachment"
       },
       "operation": {
@@ -4882,7 +4882,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "IzWxWiVPVw7hQFJ1cjLkBks4eKu3RA8nYISoSNwQ8no",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "EW4_toIwFLFVzaF3p665C4VaaP_WecAcZXxmYgo5EqE",
+      "exception": {
+        "review": "client/src/pages/admin/AdminInvoicesPage.test.jsx; docs/design/decisions/2026-12-28-nine-fewer-trips-and-add-files.md",
+        "reason": "Same request for the same invoice; the id now arrives as invoiceId because the code moved into useInvoiceFiles. Endpoint, method and effect are unchanged. No Intelligence Bar tool does this, so it stays unsupported/unverified."
+      }
     },
     {
       "id": "1c7bf6827b4286845353121f",
@@ -19527,7 +19532,7 @@
       "module": "AdminInvoicesPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/AdminInvoicesPage.jsx",
-        "line": 3024,
+        "line": 2957,
         "handler": "deleteAttachment"
       },
       "operation": {
@@ -19537,10 +19542,10 @@
       },
       "baselineFingerprint": "-ebn5UHoLOmB_T99qgXgoJWdxvpUg-vVqRd6UFFsOj8",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "jHeWKa3NjPPMPnpDoME4sFApKb8SK9amBu1GgGX7szA",
+      "reviewedFingerprint": "9_j31Rz4gAb2AUN2C-WTg1lJK7fc80FZJfCEK2oSfVk",
       "exception": {
-        "review": "docs/design/admin-financial-ui-request-census-2026-09-09.md#invoices; PR #4323 focused tests and synthetic browser workflow evidence",
-        "reason": "The request/export call has an identical normalized AST to main 82c09751c; only source formatting changed during the shared-control migration. Endpoints, methods and payloads are unchanged. Intelligence Bar parity remains unverified."
+        "review": "client/src/pages/admin/AdminInvoicesPage.test.jsx; docs/design/decisions/2026-12-28-nine-fewer-trips-and-add-files.md",
+        "reason": "Same request for the same invoice; the id now arrives as invoiceId because the code moved into useInvoiceFiles. Endpoint, method and effect are unchanged. No Intelligence Bar tool does this, so it stays unsupported/unverified."
       }
     },
     {

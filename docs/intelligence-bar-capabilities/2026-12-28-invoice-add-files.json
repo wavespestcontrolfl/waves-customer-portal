@@ -1,0 +1,22 @@
+[
+  {
+    "id": "9bf4aea4b6fb083621a3e456",
+    "module": "AdminInvoicesPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/AdminInvoicesPage.jsx",
+      "line": 2890,
+      "handler": "useInvoiceFiles"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/invoices/:param/attachments",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "VGNnvquMCgj-kB6fEqsqrAC2UQgxwBw9o0UPGSZZ3pA",
+    "exception": {
+      "review": "client/src/pages/admin/AdminInvoicesPage.test.jsx; docs/design/decisions/2026-12-28-nine-fewer-trips-and-add-files.md",
+      "reason": "Lists the files on the open invoice. The same read moved here from InvoiceAttachmentsPanel when Add files joined the invoice buttons. No Intelligence Bar tool reads it, so it stays unsupported/unverified."
+    }
+  }
+]
