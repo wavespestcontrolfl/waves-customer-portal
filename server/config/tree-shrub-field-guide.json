@@ -810,6 +810,73 @@
         }
       ]
     },
+    "safari": {
+      "kind": "Insects · soil drench",
+      "targetTitle": "Pest targets",
+      "targets": "Listed soft and armored scales, whiteflies, mealybugs and royal palm bug. The backup for Zylam: same active ingredient, same pests.",
+      "apply": "Dry granule: weigh it in grams. 1 level teaspoon of Safari is 2.4 g (Safari only, never another powder). Dose by plant height (shrubs/sagos) or trunk DBH (trees and palms), never by the tank amount. Pull back mulch, mix the dose in 1 to 4 pints of water per foot of height (or per inch of trunk DBH), and pour evenly around the base. Dry soil: water 1 to 3 days before, or within 3 days after. Use a calibrated bucket or FlowZone soil injector kit only — never the 110-gal tank.",
+      "rates": [
+        [
+          "3–6 g per ft of height",
+          "Soil drench, single shrubs and sagos (1¼ to 2½ level tsp per ft). Measure a sago from the soil to the frond tip."
+        ],
+        [
+          "3–12 g per inch DBH (trunks <24 in DBH)",
+          "Soil drench, ornamental trees and palms under 24 in trunk diameter at 4½ ft (1¼ to 5 level tsp per inch; multi-stem: sum all stems)."
+        ],
+        [
+          "6–12 g per inch DBH (trunks ≥24 in DBH)",
+          "Soil drench, ornamental trees and palms 24 in DBH or larger (2½ to 5 level tsp per inch; multi-stem: sum all stems)."
+        ],
+        [
+          "7–28 g per ft of hedge height, per 100 ft of hedge",
+          "Hedges: a 1 ft wide band over the base of the trunks, in enough water to wet the lower 12 in of trunk and the soil."
+        ]
+      ],
+      "limits": [
+        "Yearly limit: 2.7 lb per acre, which is 28.1 g per 1,000 sq ft of bed area, sprays and drenches together. Zylam uses up the same limit.",
+        "Check the bed area first: one 10 in palm at the lowest rate takes 30 g, more than 1,000 sq ft of beds allows in a year.",
+        "No application while bees forage or plants flower; wait until all petals have fallen.",
+        "Do not apply to fruit or nut trees that are bearing, to coconut or other palms grown for food, or to any linden or basswood.",
+        "Rate a sago as a shrub by height. Never by trunk diameter.",
+        "Not on saturated or frozen soil, and not ahead of heavy rain (groundwater advisory).",
+        "Wait at least 7 days before treating again, and do not treat back-to-back generations of the same pest with Group 4A (Safari, Zylam, Merit, TriStar).",
+        "Calibrated bucket drench or FlowZone soil injector kit only — never apply DBH-dosed soil drenches from the 110-gal tank."
+      ],
+      "source": "EPA 86203-11 (Safari 20 SG is 86203-11-59639) · 03-2025 · pp. 6, 19–21",
+      "url": "https://www3.epa.gov/pesticides/chem_search/ppls/086203-00011-20250305.pdf",
+      "name": "Safari 20 SG",
+      "equipment": [
+        "soil"
+      ],
+      "summary": "Dose by plant size",
+      "mixRates": [
+        {
+          "product": "Safari 20 SG",
+          "where": "Soil drench, shrubs and sagos",
+          "dose": "3 to 6 g per foot of height, or 1¼ to 2½ level tsp (a sago from the soil to the frond tip).",
+          "note": "Calibrated bucket or FlowZone soil injector only (never 110-gal tank). 1 to 4 pints of water per foot of height.",
+          "epa": "86203-11-59639",
+          "limit": "Max 28.1 g per 1,000 sq ft of bed area a year, shared with Zylam. No edible fruit or coconut palms, blooming plants or linden."
+        },
+        {
+          "product": "Safari 20 SG",
+          "where": "Soil drench, ornamental trees and palms (DBH)",
+          "dose": "Trunks under 24 in DBH: 3 to 12 g per inch DBH, or 1¼ to 5 level tsp. Trunks 24 in DBH or larger: 6 to 12 g per inch DBH, or 2½ to 5 level tsp (multi-stem: sum all stems).",
+          "note": "Calibrated bucket or FlowZone soil injector only (never 110-gal tank). 1 to 4 pints of water per inch of trunk.",
+          "epa": "86203-11-59639",
+          "limit": "Max 28.1 g per 1,000 sq ft of bed area a year, shared with Zylam. No edible fruit or coconut palms, blooming plants or linden."
+        },
+        {
+          "product": "Safari 20 SG",
+          "where": "Hedges",
+          "dose": "7 to 28 g per foot of hedge height, for each 100 ft of hedge.",
+          "note": "A 1 ft wide band over the base of the trunks. Calibrated bucket or FlowZone soil injector only (never 110-gal tank).",
+          "epa": "86203-11-59639",
+          "limit": "Max 28.1 g per 1,000 sq ft of bed area a year, shared with Zylam. No edible fruit or coconut palms, blooming plants or linden."
+        }
+      ]
+    },
     "tritek15": {
       "kind": "Insects, mites & diseases · contact oil",
       "targetTitle": "Pest & disease targets",
@@ -1075,7 +1142,7 @@
     },
     {
       "tool": "FlowZone soil injector kit, or a bucket",
-      "use": "Merit and Zylam drench. Dose by trunk or height, never by the tank."
+      "use": "Merit, Zylam and Safari drench. Dose by trunk or height, never by the tank."
     },
     {
       "tool": "A bucket of its own",
