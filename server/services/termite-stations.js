@@ -304,12 +304,21 @@ async function stationChanges(db, customerId, entries, program) {
     .select('id', 'geometry_image'))
     .catch(() => null);
   if (!activeRows) return null;
-  const byId = new Map(list.filter((entry) => entry?.id != null).map((entry) => [String(entry.id), entry]));
-  const retiredIds = activeRows.map((row) => String(row.id)).filter((id) => byId.get(id)?.retire === true);
-  // A station moved in this payload holds the spot it ends on, so a new pin in the hole it left is a new station.
-  const taken = new Set(activeRows.filter((row) => !retiredIds.includes(String(row.id)))
-    .map((row) => positionKey(sanitizeStationShape(byId.get(String(row.id))?.shape) || row.geometry_image)).filter(Boolean));
-  const created = list.filter(isStationCreate).filter((entry) => !taken.has(positionKey(sanitizeStationShape(entry.shape)))).length;
+  const byId = new Map(activeRows.map((row) => [String(row.id), row]));
+  const retiredIds = [...new Set(list.filter((entry) => entry?.retire === true).map((entry) => String(entry.id)))].filter((id) => byId.delete(id));
+  const spots = stationsByPosition(byId.values());
+  vacateMovedPositions(list, byId, spots);
+  let created = 0;
+  for (const entry of list) {
+    const key = entry && entry.retire !== true ? positionKey(sanitizeStationShape(entry.shape)) : null;
+    if (!key) continue;
+    const station = byId.get(String(entry.id));
+    if (station) takePosition(spots, station, key);
+    else if (isStationCreate(entry) && !spots.has(key)) {
+      created += 1;
+      spots.set(key, entry);
+    }
+  }
   return { active: activeRows.length, retiredIds, created };
 }
 
@@ -332,6 +341,26 @@ async function stationChanges(db, customerId, entries, program) {
 // then visit, then this. So no cycle.
 function lockStationRoster(trx, customerId, program) {
   return trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`termite_stations:${customerId}:${normalizeProgram(program)}`]);
+}
+
+// The active stations by the spot they are in. The first one in a spot keeps it.
+function stationsByPosition(stations) {
+  const spots = new Map();
+  for (const station of stations) {
+    const key = positionKey(station.geometry_image);
+    if (key && !spots.has(key)) spots.set(key, station);
+  }
+  return spots;
+}
+
+// Moves a station to a spot, and frees the one it leaves. False, and nothing changes, when another station is there.
+function takePosition(spots, station, key) {
+  const occupant = spots.get(key);
+  if (occupant && occupant !== station) return false;
+  const oldKey = positionKey(station.geometry_image);
+  if (oldKey && spots.get(oldKey) === station) spots.delete(oldKey);
+  spots.set(key, station);
+  return true;
 }
 
 // Moves are judged by where every station ENDS, not by payload order: station A may
@@ -415,11 +444,7 @@ async function upsertStationsForCustomer(trx, { customerId, entries = [], progra
   // stations. A resumed body carries byte-identical shapes, so an active
   // station at the exact same normalized position IS that create: reuse it
   // (two physical stations never share one hole in the ground).
-  const activeByPosition = new Map();
-  for (const row of activeById.values()) {
-    const key = positionKey(row.geometry_image);
-    if (key && !activeByPosition.has(key)) activeByPosition.set(key, row);
-  }
+  const activeByPosition = stationsByPosition(activeById.values());
   // Numbers are never reused — allocate above the max across ALL rows,
   // retired included, so "station 7" keeps meaning the same hole in the
   // ground in every historical report.
@@ -474,24 +499,16 @@ async function upsertStationsForCustomer(trx, { customerId, entries = [], progra
           summary.skipped.push(`station:${entry.id}`);
           continue;
         }
-        const newKey = positionKey(shape);
-        const occupant = newKey ? activeByPosition.get(newKey) : null;
-        if (occupant && occupant !== station) {
+        // Re-keys the dedupe index too: a later create at this station's OLD spot is a new station, one at its NEW spot a replay.
+        if (takePosition(activeByPosition, station, positionKey(shape))) {
+          patch.geometry_image = JSON.stringify(shape);
+          station.geometry_image = patch.geometry_image;
+        } else {
           // another ACTIVE station already sits at these exact coordinates —
           // persisting the move would stack two rows in one hole (stacked
           // report pins, diverging statuses for one physical station). Skip
           // the geometry write; the entry's status still lands below.
           summary.skipped.push(`station:${entry.id}:position-occupied`);
-        } else {
-          patch.geometry_image = JSON.stringify(shape);
-          // re-key the dedupe index — a later create at this station's OLD
-          // spot is a new station, and a create at its NEW spot is a replay
-          const oldKey = positionKey(station.geometry_image);
-          if (oldKey && activeByPosition.get(oldKey) === station) {
-            activeByPosition.delete(oldKey);
-          }
-          station.geometry_image = patch.geometry_image;
-          if (newKey) activeByPosition.set(newKey, station);
         }
       }
       if (entry.label !== undefined) patch.label = normalizeLabel(entry.label);

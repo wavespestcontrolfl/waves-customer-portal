@@ -356,6 +356,19 @@ postgres('what a small service takes off stock', () => {
     }
   });
 
+  test('a new pin takes nothing where a refused move leaves the station that was there', async () => {
+    const old = { created_at: new Date('2025-01-05T17:00:00Z') };
+    const save = async (f, n) => (await mockPg('termite_stations').insert({ customer_id: f.customerId, station_number: n, program: 'termite', geometry_image: JSON.stringify(pin(n).shape), ...old }).returning('id'))[0].id;
+    // Station 1 may not take station 5's spot, so it stays in its own, where the first new pin is: two are new, not three.
+    const refused = stationVisit();
+    const visit = await installVisit('termite_installation_setup', refused, async (f) => {
+      const first = await save(f, 1);
+      await save(f, 5);
+      refused.termiteStations = [{ id: first, shape: pin(5).shape }, ...refused.termiteStations];
+    });
+    expect(visit.left).toBe(9);
+  });
+
   test('a rodent install takes one EVO Express a new station', async () => {
     for (const serviceKey of ['rodent_bait_setup', 'rodent_bait_quarterly']) {
       const visit = await stockAfterVisit({ serviceKey, product: 'EVO Express Rodent Bait Station', stock: 5, unit: 'each', body: {
