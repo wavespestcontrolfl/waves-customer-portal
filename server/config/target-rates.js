@@ -89,6 +89,23 @@ const gel = (name, spots) => ({ ...target(name, [null, null, 0.5], { serviceLine
 const GENTROL_COMPLETE = { ...PER_GALLON, sprayer: '1', serviceLines: ['pest'], note: 'Indoors only. Wait 21 days before spraying it again. Add it to the tank last. Never bait where you sprayed it.' };
 const T_STORM = { ...HOME_LAWN, note: 'Wait 14 days before spraying it again, at most 4 times a year.' };
 
+// Seventeen products that had no label rate here (owner 2026-12-28), each read from its own label.
+const FEED = { ...LAWN, unit: 'lb' };
+const POLYPLUS = each(['Lawn'], [2.1, 3.1, 4.17], { ...FEED, start: 'Low', highNote: 'This is 1 lb of nitrogen, the most at one time.', note: 'Water it in soon after.' });
+const HERITAGE_G = 'At most 37 lb per 1,000 sq ft a year.';
+// 0.43% prodiamine (EPA 10404-89), the St. Augustine footnote: 175 to 233 lb an acre first, 349 a calendar year.
+const PREVENT = 'Before the weeds come up only. It needs 1/2 inch of water within 14 days.';
+const STONEWALL_43 = each(['Weed prevention'], [4.02, null, 5.34], { ...FEED, start: 'Low', note: `${PREVENT} At most 8.01 lb per 1,000 sq ft a year, counting all prodiamine.` });
+// 0.37% (EPA 10404-114): 3.1 to 9.3 lb. The high step stops at 1 lb of nitrogen.
+const STONEWALL_37 = each(['Weed prevention'], [3.1, 4.04, 5.5], { ...FEED, highNote: 'This is 1 lb of nitrogen, the most at one time.', note: `${PREVENT} At most 9.3 lb per 1,000 sq ft a year, counting all prodiamine.` });
+const TOPCHOICE = { ...FEED, warn: 'Certified applicator only. Not within 60 ft of salt or tidal water or 15 ft of fresh water. Not within 500 ft of scrub jays or sand skinks.', note: 'Once a year. By itself, and water it in after.' };
+const XONERATE = { ...LAWN, unit: 'fl oz', carrierGalPer1000: 2, start: 'Low', warn: 'Not on St. Augustine above 90°F. Not on soil above pH 7.4. Not within 50 ft of a well or water.' };
+const TWICE = 'At most 2 sprays a year. Water it in within 24 hours, 0.1 to 0.2 inch.';
+const YARD_BAIT = { serviceLines: ['lawn', 'pest'], basis: 'per_1000', unit: 'lb', note: 'On dry ground, with no rain or watering for 24 hours. At most 4 times a year, 30 days apart.' };
+const SPOT_BAIT = { serviceLines: ['lawn', 'pest'], basis: 'direct', note: 'Around the mound, not on top.' };
+const DUST = { serviceLines: ['pest'], basis: 'per_1000', unit: 'lb' };
+const MAXFORCE = { ...SPOT_BAIT, serviceLines: ['pest'] };
+
 module.exports = {
   'Cyzmic CS': [
     ...each(['Ants', 'Earwigs'], [0.2, 0.4, null], CYZMIC),
@@ -211,5 +228,67 @@ module.exports = {
     ...inFlowZone(['Pythium blight', 'Pythium root rot'], [null, null, 6], { ...STROBE, note: `Before the disease shows only. ${STROBE.note}` }),
     ...inFlowZone(['Take-all patch'], [null, null, 6], { ...STROBE, note: `Not take-all root rot. ${STROBE.note}` }),
     ...inFlowZone(['Spring dead spot', 'Necrotic ring spot'], [null, null, 6], STROBE),
+  ],
+  'LESCO CarbonPro-L w/ MobilEX Biostimulant Liquid Soil Amendment': [
+    ...each(['Lawn, first time'], [null, null, 2], HOME_LAWN),
+    ...each(['Lawn, monthly after that'], [null, null, 1], { ...HOME_LAWN, note: 'Or with each feeding.' }),
+  ],
+  'Anuew EZ Plant Growth Regulator': each(['St. Augustine and zoysia lawn'], [0.4, 0.8, 1.2], { ...HOME_LAWN, way: 'lawn', start: 'Low', note: 'Wait at least 7 days before spraying it again. No watering for 4 hours after. At most 56.1 fl oz per 1,000 sq ft a year.' }),
+  'Hydretain Liquid': [
+    ...each(['Lawn, first time or every 3 months'], [null, null, 9], { ...HOME_LAWN, carrierGalPer1000: 1, note: 'Water it in, 1/4 to 1/2 inch.' }),
+    ...each(['Lawn, monthly after that'], [null, null, 3], { ...HOME_LAWN, carrierGalPer1000: 1, note: 'Water it in, 1/4 to 1/2 inch.' }),
+  ],
+  'LESCO Moisture Manager': [
+    ...each(['Lawn, first time or every 3 months'], [null, null, 9], { ...HOME_LAWN, note: 'Water it in within 1 hour, at least 1/10 inch, and again within 24 hours.' }),
+    ...each(['Lawn, monthly after that'], [null, null, 3], { ...HOME_LAWN, note: 'Water it in within 1 hour, at least 1/10 inch, and again within 24 hours.' }),
+  ],
+  'Heritage G': [
+    ...each(['Large patch', 'Brown patch', 'Gray leaf spot'], [2, 3, 4], { ...FEED, note: `Every 14 to 28 days. ${HERITAGE_G}` }),
+    ...each(['Take-all patch'], [2, 3, 4], { ...FEED, note: `Every 28 days. ${HERITAGE_G}` }),
+    ...each(['Fairy ring'], [null, null, 4], { ...FEED, note: `Every 28 days. Water it in within 24 hours, 1/2 inch. ${HERITAGE_G}` }),
+  ],
+  'Topchoice Granular Insecticide': each(['Fire ants'], [null, null, 2], TOPCHOICE),
+  'LESCO Stonewall 0-0-7': STONEWALL_43,
+  'LESCO Stonewall 0.43% 15-0-15 50% PolyPlus OPTI45 Pre-Emergent Plus Fertilizer': STONEWALL_43,
+  'LESCO Stonewall 0.37% 18-0-10': STONEWALL_37,
+  'LESCO 24-0-11 with PolyPlus OPTI': POLYPLUS,
+  // EPA 101563-365: 9 to 14.5 fl oz an acre, twice a year.
+  'Xonerate 2SC Herbicide': [
+    ...each(['Annual bluegrass (Poa annua)', 'Annual broadleaf weeds'], [0.207, 0.27, 0.332], { ...XONERATE, note: `Spray it again in 14 to 21 days. ${TWICE}` }),
+    ...each(['Tropical signalgrass'], [0.207, 0.27, 0.332], { ...XONERATE, note: `Spray it again in 14 days. ${TWICE}` }),
+    ...each(['Crabgrass in St. Augustine'], [0.207, null, null], { ...XONERATE, note: `In a tank mix only, and not for India crabgrass. Spray it again in 21 days. ${TWICE}` }),
+  ],
+  // EPA 2724-496
+  'Extinguish Plus': [
+    ...each(['Fire ants, one mound'], [2, null, 5], { ...SPOT_BAIT, unit: 'level tablespoons' }),
+    ...each(['Fire ants, whole yard'], [null, null, 0.0344], { ...YARD_BAIT, rateText: '3 oz per 5,000 sq ft' }),
+    ...each(['Big-headed and Argentine ants, whole yard'], [0.023, 0.0344, 0.0459], { ...YARD_BAIT, note: `2, 3 or 4 oz per 5,000 sq ft. ${YARD_BAIT.note}` }),
+  ],
+  // EPA 101563-45
+  'Maxforce Complete Granular Insect Bait': [
+    ...each(['Around the home, a 1 to 2 ft band'], [null, null, 0.5], { ...MAXFORCE, unit: 'oz', rateText: '1 tablespoon per 25 ft', note: 'No rain for 24 hours. On a patio, porch or drive, in the cracks only.' }),
+    ...each(['Whole yard'], [null, null, 0.0344], { ...YARD_BAIT, rateText: '1 oz per 1,800 sq ft' }),
+    ...each(['Ants, one mound'], [null, null, 1], { ...MAXFORCE, serviceLines: ['lawn', 'pest'], unit: 'oz', rateText: '2 tablespoons a mound' }),
+    ...each(['Bait station'], [1, 2, 3], { ...MAXFORCE, unit: 'oz', start: 'Low', note: 'A station every 20 to 30 ft.' }),
+    ...each(['Cracks inside'], [null, null, 0.5], { ...MAXFORCE, unit: 'oz', rateText: 'up to 1 tablespoon a crack', note: 'Only where children and pets cannot reach.' }),
+    ...each(['Attic or crawl space'], [null, null, 0.3125], { ...DUST, rateText: '1/2 oz per 100 sq ft', note: 'Only where children and pets cannot reach.' }),
+  ],
+  // EPA 73079-12
+  'CimeXa Insecticide Dust': [
+    ...each(['Cracks, bed frames and edges'], [null, null, 1.25], { ...DUST, rateText: '2 oz per 100 sq ft', note: 'A light film. Never in electrical boxes.' }),
+    ...each(['Wall void'], [null, null, 0.25], { ...MAXFORCE, unit: 'oz', rateText: '1/4 oz a void', note: 'Never in electrical boxes.' }),
+    ...each(['Attic or crawl space'], [null, null, 1], DUST),
+    ...each(['Drywood termites, prevention'], [null, null, 1], { ...DUST, serviceLines: ['termite'], note: 'Attics, crawl spaces and voids, onto the wood.' }),
+  ],
+  // EPA 53883-283
+  'D-Fense Dust': [
+    ...each(['Cracks, voids and attics'], [null, null, 0.5], { ...DUST, note: 'A thin layer. Never spread over floors or carpet in a home.' }),
+    ...each(['Fire ants, one mound'], [null, null, 1], { ...SPOT_BAIT, unit: 'tablespoon', rateText: '1/2 oz a mound', note: 'Over the mound. Do not water it in.' }),
+  ],
+  // LESCO label 510513
+  'LESCO 0-0-16 Palm & Tropical Ornamental Fertilizer (#510513)': [
+    ...each(['Beds'], [1, 1.25, 1.5], { ...SHRUBS, basis: 'per_100_bed', unit: 'lb', start: 'Low', note: 'Up to 4 times a year. Water it in soon after.' }),
+    ...each(['Trees and large shrubs'], [0.5, 0.75, 1], { ...SHRUBS, basis: 'per_dbh_in', unit: 'lb', start: 'Low', note: 'Twice a year. Spread it under the leaves, off the trunk.' }),
+    ...never(['Palms'], ['tree_shrub'], 'Use the palm size chart, not the trunk.'),
   ],
 };
