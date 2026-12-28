@@ -13,6 +13,7 @@ const { dateCellStr } = require('./pnl-report');
 const { taxPeriodFor } = require('../utils/tax-period');
 
 const MAX_ALWAYS_PER_PASS = 100; // the next hourly sync continues
+const MAX_ALWAYS_READ = 1000;    // read past charges whose rule no longer matches them
 
 // A charge an Always rule may book without a person. It waits out the
 // matcher's date window first, so a receipt entered or emailed a few days
@@ -34,7 +35,7 @@ function claimLost(message) {
 // Judged again inside the booking: the rule can be switched off or changed,
 // and a receipt entered, after the pass read the row.
 async function assertStillAlways(trx, row, rule) {
-  const live = await trx('tax_ledger_rules').where({ id: rule.id, category_id: rule.category_id, ...ALWAYS_RULE }).forShare().first('id');
+  const live = await trx('tax_ledger_rules').where({ id: rule.id, category_id: rule.category_id, pattern: rule.pattern, ...ALWAYS_RULE }).forShare().first('id');
   if (!live) throw claimLost('the Always rule changed');
   const candidates = await bankImport.surveyExpenseCandidatesForRow(row, { expenseIds: [], payoutIds: [] }, trx);
   if (candidates.length) throw claimLost('an expense already entered may be this charge');
@@ -110,14 +111,13 @@ async function insertExpenseAndClaim({ row, categoryId, usedAi, deductible, note
 }
 
 // true when the charge was booked; one that cannot be stays in the Inbox.
-async function bookOneAlways({ rule_id, rule_category_id, ...row }) {
+async function bookOneAlways({ row, rule }) {
   try {
     const txnPeriod = taxPeriodFor(dateCellStr(row.txn_date));
-    const category = await categoryAndDeductible(row, rule_category_id);
+    const category = await categoryAndDeductible(row, rule.category_id);
     if (!txnPeriod || category.error) return false;
     await insertExpenseAndClaim({
-      row, ...category, usedAi: false, txnPeriod, fromLedger: true, expectedCategoryId: rule_category_id,
-      alwaysRule: { id: rule_id, category_id: rule_category_id },
+      row, ...category, usedAi: false, txnPeriod, fromLedger: true, expectedCategoryId: rule.category_id, alwaysRule: rule,
     });
     return true;
   } catch (err) {
@@ -126,16 +126,27 @@ async function bookOneAlways({ rule_id, rule_category_id, ...row }) {
   }
 }
 
-function bookableRows() {
-  return db('bank_transactions')
+// The rule a row carries was judged when the row was last examined. The rules
+// are matched again here: an edited pattern, or another rule that now wins,
+// leaves the charge in the Inbox.
+async function bookableCharges() {
+  const rows = await db('bank_transactions')
     .join('tax_ledger_rules as r', db.raw("r.id::text = suggestion -> 'rule' ->> 'id'"))
     .where({ 'bank_transactions.status': 'unmatched', direction: 'debit' })
     .where({ 'r.source': ALWAYS_RULE.source, 'r.kind': ALWAYS_RULE.kind, 'r.enabled': ALWAYS_RULE.enabled })
     .whereRaw("r.category_id::text = suggestion ->> 'categoryId'")
     .whereRaw(ALWAYS_BOOKABLE_SQL)
     .orderBy('txn_date', 'asc').orderBy('bank_transactions.id', 'asc')
-    .limit(MAX_ALWAYS_PER_PASS)
-    .select('bank_transactions.*', 'r.id as rule_id', 'r.category_id as rule_category_id');
+    .limit(MAX_ALWAYS_READ)
+    .select('bank_transactions.*');
+  if (!rows.length) return [];
+  const compiled = taxLedgerRules.compileRules(await taxLedgerRules.loadRules());
+  const matched = await taxLedgerRules.matchPage(compiled, rows.map((row) => row.description));
+  if (!matched) return []; // matching ran out of time: the next pass retries
+  return rows
+    .map((row, i) => ({ row, rule: taxLedgerRules.matchRule(row.description, compiled, row.direction, matched[i]) }))
+    .filter(({ row, rule }) => rule && rule.id === row.suggestion.rule.id)
+    .slice(0, MAX_ALWAYS_PER_PASS);
 }
 
 // Runs after every rule pass, and is never a reason that pass (or the
@@ -143,7 +154,7 @@ function bookableRows() {
 async function bookAlwaysExpenses() {
   let booked = 0;
   try {
-    for (const row of await bookableRows()) booked += (await bookOneAlways(row)) ? 1 : 0;
+    for (const charge of await bookableCharges()) booked += (await bookOneAlways(charge)) ? 1 : 0;
   } catch (err) {
     logger.warn(`[bank-expense] Always pass failed: ${err.message}`);
   }

@@ -103,6 +103,18 @@ describeDb('Always expenses book themselves', () => {
     expect(await trx('expenses').where({ category_id: categoryId })).toHaveLength(0);
   });
 
+  test('a charge matched before the rule was narrowed, or before another rule won, is not booked', async () => {
+    const id = await charge({ suggestion: { noMatch: true, categoryId, rulesAt: 'before', rule: { id: rule.id, kind: 'expense', source: 'owner', pattern: rule.pattern } } });
+    await rules.updateRule(rule.id, { pattern: '\\bzzfuelstop\\W*premium\\b' });
+    await stays(id);
+    await rules.updateRule(rule.id, { pattern: '\\bzzfuelstop\\b' });
+    const personal = await rules.createRule({ pattern: '\\bsampletown\\b', kind: 'personal', priority: 1 });
+    await stays(id);
+    await rules.updateRule(personal.id, { enabled: false });
+    await importPass();
+    expect((await row(id)).status).toBe('created_expense');
+  });
+
   test('a filed tax year and a closed month are left for the owner', async () => {
     const day = daysAgo(10);
     const id = await charge({ txn_date: day });
