@@ -622,7 +622,6 @@
 .tech-lawn-sheet .ui-action.tech-visit-action:where(:not(.tech-visit-close)) { min-height: 48px; border: 1px solid var(--tech-lawn-btn-border); border-radius: var(--tech-lawn-btn-radius); background: var(--tech-lawn-btn-bg); color: var(--tech-text); font-weight: var(--tech-lawn-btn-weight); letter-spacing: var(--tech-lawn-btn-tracking); text-transform: var(--tech-lawn-btn-transform); }
 .tech-lawn-sheet .ui-action.tech-visit-action:hover:where(:not(:disabled)) { background: var(--tech-subtle); }
 .tech-lawn-sheet .ui-action.tech-visit-action.tech-product-remove { color: var(--tech-muted); }
-.tech-spot-treatments { margin-top: 24px; }
 /* The guide's suggestions as one hairline list. */
 .tech-spot-area { display: flex; flex-direction: column; gap: 8px; }
 .tech-weed-ask { margin: 0; }
@@ -1156,3 +1155,38 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 .report-box textarea.ui-control { resize: none; field-sizing: content; }
 .report-box .ui-action.report-answer { border: 1px solid var(--border-strong); background: var(--surface-primary); color: var(--text-primary); font-weight: 500; }
 .report-box .ui-action.report-answer[aria-pressed='true'] { border-color: var(--waves-ocean); background: var(--surface-active); font-weight: 700; }
+
+/* The lawn sheet's product tabs (LawnProductTabs.jsx, owner 2026-12-28): cards that slide, the surfactant box in a card's top right
+   corner, and Order under it. */
+.tech-product-tabs { margin-top: 20px; }
+.tech-product-tabs [role="tablist"] { justify-content: space-between; gap: 0; }
+.tech-product-tabs [role="tab"] { min-height: 48px; padding-inline: 0; }
+.tech-product-tabs [role="tabpanel"] { padding-top: 12px; }
+.tech-product-cards { display: flex; gap: 8px; margin: 0 -3px; padding: 3px; }
+.tech-product-card { position: relative; display: flex; flex: 0 0 164px; flex-direction: column; gap: 6px; }
+.tech-product-card > .ui-action.tech-visit-action.tech-visit-product-tile { position: relative; flex: 1 0 auto; gap: 4px; min-height: 128px; padding: 12px; border-radius: 14px; }
+.tech-product-card .tech-visit-product-name { margin-top: 14px; font-size: 16px; }
+.tech-product-card > .ui-action.tech-visit-action.tech-visit-product-tile::before { position: absolute; right: 12px; bottom: 10px; }
+.tech-product-card-box { position: absolute; top: 0; right: 0; display: flex; box-sizing: border-box; flex-direction: column; align-items: flex-end; gap: 2px; min-width: 88px; height: 50px; padding: 8px 10px 0 0; color: var(--tech-text); font-size: 14px; cursor: pointer; }
+.tech-product-card-box input { width: 22px; height: 22px; margin: 0; }
+.tech-product-card--on .tech-visit-product-name { padding-right: 16px; }
+.tech-product-card-stock { color: var(--tech-error-text); }
+.tech-product-card--on .tech-product-card-box { color: #04395e; }
+.tech-product-card--on .tech-product-card-box input { border-color: #04395e; }
+.tech-product-card--on .tech-product-card-box input:checked { border-color: #04395e; background: #04395e; }
+.tech-product-card--on .tech-product-card-box input:checked::after { border-color: #fff; }
+.tech-product-card--on .tech-product-card-stock { color: inherit; }
+.tech-product-card--out .tech-visit-product-tile img { filter: grayscale(1); opacity: .45; }
+.tech-product-card--out:not(.tech-product-card--on) .tech-visit-product-name { color: var(--tech-muted); }
+.tech-product-card > .ui-action.tech-order-button:disabled { opacity: 1; color: var(--tech-text); }
+.tech-product-tabs .tech-spot-area, .tech-hand-amount { margin-top: 16px; }
+.tech-hand-amount > p { margin: 0; }
+.tech-on-visit { margin-top: 20px; }
+.tech-on-visit-line { border-bottom: 1px solid var(--tech-border); }
+.tech-on-visit-line > p { margin: 0 0 8px; }
+.tech-on-visit-line > .ui-action.tech-on-visit-button { justify-content: space-between; gap: 12px; width: 100%; min-height: 48px; padding: 0; font-size: 16px; font-weight: 400; text-align: left; text-transform: none; }
+.tech-on-visit-amount { flex: none; font-weight: 600; }
+.tech-on-visit-details { display: grid; gap: 8px; padding-bottom: 12px; }
+.tech-on-visit-details > p { margin: 0; }
+.tech-order-notice { position: fixed; inset: auto 16px calc(152px + env(safe-area-inset-bottom, 0px)); z-index: 1002; display: flex; align-items: center; justify-content: space-between; gap: 12px; max-width: 420px; min-height: 56px; margin: 0 auto; padding: 4px 4px 4px 16px; border: 1px solid var(--tech-border-strong); border-radius: 14px; background: var(--tech-card); box-shadow: 0 8px 28px rgba(0, 0, 0, .24); color: var(--tech-text); font-size: 16px; font-weight: 600; }
+.tech-order-notice-error { color: var(--tech-error-text); font-weight: 400; }

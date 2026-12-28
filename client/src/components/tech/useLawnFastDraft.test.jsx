@@ -85,7 +85,7 @@ describe("useLawnFastDraft", () => {
     ];
     const current = [
       { productId: "p-fert", name: "Fertilizer", method: "granular_broadcast", totalAmount: "24", amountUnit: "lbs", fromPlan: false, rateChanged: true, amountEntered: true, amountPicked: true, added: false },
-      { productId: "p-spot", name: "Celsius", method: "spot_treatment", totalAmount: "0.25", amountUnit: "oz", sprayedGallons: 3, gallonsOther: true, added: true, weedGroup: true },
+      { productId: "p-spot", name: "Celsius", method: "spot_treatment", totalAmount: "0.25", amountUnit: "oz", sprayedGallons: 3, gallonsOther: true, added: true },
     ];
     const touched = new Set(["p-fert", "p-iron", "p-spot"]);
     const edits = serializeLawnProductEdits(current, ["p-fert", "p-iron"], touched);
@@ -98,7 +98,7 @@ describe("useLawnFastDraft", () => {
     const nextTouched = new Set();
     const rehydrated = applyLawnProductDraft(base, edits, {
       catalog,
-      buildAddedRow: (product, saved) => ({ productId: product.id, name: product.name, added: true, weedGroup: saved.weedGroup }),
+      buildAddedRow: (product, saved) => ({ productId: product.id, name: product.name, added: true }),
       touchedSet: nextTouched,
     });
     expect(rehydrated.map((r) => [r.productId, r.totalAmount, r.amountPicked ?? false, r.sprayedGallons ?? null])).toEqual([

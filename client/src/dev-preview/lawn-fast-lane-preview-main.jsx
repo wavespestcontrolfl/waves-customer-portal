@@ -79,6 +79,10 @@ const CATALOG = [
   { id: '77777777-7777-4777-8777-000000000005', name: 'Dylox 6.2 G Granular Insecticide', category: 'insecticide', formulation: 'granular', service_lines: ['lawn'], inventory_on_hand: '30.0000', inventory_unit: 'lb' },
   { id: '77777777-7777-4777-8777-000000000006', name: 'Certainty Turf Herbicide', category: 'herbicide', formulation: 'WG', service_lines: ['lawn'], inventory_on_hand: '1.2500', inventory_unit: 'oz' },
   { id: '77777777-7777-4777-8777-000000000007', name: 'LESCO 90/10 Nonionic Surfactant', category: 'surfactant', formulation: 'liquid', service_lines: ['lawn'], inventory_on_hand: '128.0000', inventory_unit: 'fl_oz' },
+  { id: '77777777-7777-4777-8777-000000000008', name: 'SedgeHammer Halosulfuron-methyl 75%', category: 'herbicide', formulation: 'WDG', service_lines: ['lawn'], default_rate_per_1000: 0.9, rate_unit: 'g', inventory_on_hand: '12.5', inventory_unit: 'g' },
+  { id: '77777777-7777-4777-8777-000000000009', name: 'Recognition Post Emergent Herbicide', category: 'herbicide', formulation: 'WG', service_lines: ['lawn'], default_rate_per_1000: 1.06, rate_unit: 'g', inventory_on_hand: '0', inventory_unit: 'g' },
+  { id: '77777777-7777-4777-8777-000000000010', name: 'Armada 50 WDG', category: 'fungicide', formulation: 'WDG', service_lines: ['lawn'], default_rate_per_1000: 1.35, rate_unit: 'oz', inventory_on_hand: '0.9', low_stock_threshold: '1', inventory_unit: 'lb' },
+  { id: '77777777-7777-4777-8777-000000000011', name: 'Heritage G', category: 'fungicide', formulation: 'granular', service_lines: ['lawn'], default_rate_per_1000: 3, rate_unit: 'lb', inventory_on_hand: '0', inventory_unit: 'lb' },
   { id: '77777777-7777-4777-8777-000000000002', name: 'Advion WDG Granular', category: 'insecticide', formulation: 'WDG', service_lines: ['pest'], inventory_on_hand: '10.0000', inventory_unit: 'oz' },
 ];
 const LAWN_SQFT = 5750;
@@ -230,7 +234,16 @@ const context = () => ({
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// Order: an office price, or none with ?role=tech. The Artavia is a cart product, and Dylox comes back to the cart with a reason.
+const TECH = new URLSearchParams(window.location.search).get('role') === 'tech';
+const quickOffers = () => ({ products: Object.fromEntries(CATALOG.map((product, index) => [product.id, { order: product.name.startsWith('Artavia') ? 'add' : 'buy', onList: null, sizeKey: 'one', quantity: 1, amountText: '1 container', ...(TECH ? {} : { cents: 4995 + index * 1250 }) }])) });
+const quickAnswer = ({ productId, buy }) => {
+  if (!buy) return { state: 'cart' };
+  return CATALOG.find(({ id }) => id === productId).name.startsWith('Dylox') ? { state: 'cart', why: 'The Mac is not running' } : { state: 'ordered' };
+};
+
 const STATIC_RESPONSES = {
+  '/admin/inventory/quick-order': (body) => (body ? quickAnswer(body) : quickOffers()),
   '/tech-tips': () => TIPS,
   '/lawn-reservice/fast-context': () => reserviceContext(),
   '/admin/customers/cust-preview': () => ({ customer: { email: 'jordan.sample@example.com' } }),
@@ -243,7 +256,7 @@ async function handleStaticOrMowRequest(path, body) {
     return { ok: true, mowingDays: [body?.mowingDay || 'Wed'] };
   }
   const hit = Object.entries(STATIC_RESPONSES).find(([suffix]) => path.split('?')[0].endsWith(suffix));
-  return hit ? hit[1]() : undefined;
+  return hit ? hit[1](body) : undefined;
 }
 
 const reserviceContext = () => ({

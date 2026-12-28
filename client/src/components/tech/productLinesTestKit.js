@@ -1,6 +1,7 @@
 // client/src/components/tech/productLinesTestKit.js
 // Test helpers for the completion sheets' product lines (ProductList.jsx) and the search bar that adds to them.
 import { fireEvent, screen, within } from '@testing-library/react';
+import { fieldName } from '../../lib/field-names';
 
 const nameRe = (name) => (name instanceof RegExp ? name : new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`));
 
@@ -73,3 +74,18 @@ export function sprayBothTanks() {
     if (line && within(line).queryByText('How much?')) tapGallons(name, gallons);
   }
 }
+
+// ── the lawn sheet's product tabs (LawnProductTabs.jsx) ──
+/** The card of a product in whichever tab it is in (its tab stays open), or null. */
+export function productCard(name) {
+  for (const tab of within(screen.getByRole('tablist', { name: 'Products' })).getAllByRole('tab')) {
+    fireEvent.click(tab);
+    const card = [...document.querySelectorAll('.tech-product-card')].find((el) => el.querySelector('.tech-visit-product-name').textContent === fieldName(name));
+    if (card) return card;
+  }
+  return null;
+}
+export const tapCard = (name) => fireEvent.click(within(productCard(name)).getAllByRole('button')[0]);
+export const surfactantBox = (name) => within(productCard(name)).queryByRole('checkbox');
+/** Whether the lawn visit has the product: a line under "On this visit". */
+export const onLawnVisit = (name) => !!screen.queryByRole('group', { name });
