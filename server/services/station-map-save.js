@@ -45,24 +45,27 @@ async function assertRosterSeen(trx, { customerId, program, seen }) {
  *   visit sheet asks for this: it goes on to assert the roster it saved.
  * @returns the counts of what was written; throws a refusal ({ status, code }) otherwise.
  */
-async function saveStationMap(db, { customerId, body, strict = false }) {
+// `onSaved` gets the station id of each entry, by its position in the body, once all of it is saved.
+async function saveStationMap(db, { customerId, body, strict = false, onSaved = () => {} }) {
   const { entries, program } = validated(body || {});
   // The same pre-write cap check as the completion: a silently skipped pin would leave
   // the map claiming a station the registry never got.
   if (await TermiteStations.stationCapWouldOverflow(db, customerId, entries, program)) {
     throw refusal(400, 'termite_stations_cap', `this property is at the ${CAP}-station cap — retire stations before adding more`);
   }
-  return db.transaction(async (trx) => {
+  const { ids, counts: saved } = await db.transaction(async (trx) => {
     if (strict) await assertRosterSeen(trx, { customerId, program, seen: body.seen });
-    const { stationIdByIndex: _ids, ...counts } = await TermiteStations.upsertStationsForCustomer(trx, { customerId, entries, program });
+    const { stationIdByIndex, ...counts } = await TermiteStations.upsertStationsForCustomer(trx, { customerId, entries, program });
     // Another save landed between the check above and the lock.
     if (counts.skipped.includes('new:station-cap')) {
       throw refusal(409, 'termite_stations_cap', `this property is at the ${CAP}-station cap — another save landed first; reload the map and retry`);
     }
     // A new pin on a spot another station was moved to is dropped as a repeat, not added.
     if (strict && (counts.skipped.length || counts.deduped)) throw rosterChanged();
-    return counts;
+    return { ids: stationIdByIndex, counts };
   });
+  await onSaved(ids);
+  return saved;
 }
 
 // The answer for a refusal; false for any other error.

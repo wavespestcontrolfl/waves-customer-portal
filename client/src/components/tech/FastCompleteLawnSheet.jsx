@@ -109,6 +109,7 @@ import useTipBlogPairing from './useTipBlogPairing';
 import useLawnFastDraft, { applyLawnProductDraft, readLawnFastDraft, serializeLawnProductEdits, useClearLawnDraftOnSave } from './useLawnFastDraft';
 import { TreatmentZoneMapSection } from './LawnFastCloseoutParts';
 import { initialCustomerHomeOf } from './SameDrivewayParts';
+import VisitCapture from './VisitCapture';
 import VisitPhotoReview from './VisitPhotoReview';
 import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsCheck } from './TreatmentAddonsCheck';
 import { VoiceFillReview, useLawnVoiceFill, useNoteClip } from './FastCompleteVoiceFill';
@@ -1887,6 +1888,7 @@ function useLawnOneBreath({ ctx, serviceId, request, catalog, sheetCtx, products
   }, [oneBreath.officeNote, form.officeNote, setField]);
   return {
     oneBreath,
+    appendNote,
     noteBlock: (
       <>
         <VisitNote note={form.note} onChange={setNoteValue} onDictated={noteClip.onDictated} onDictationPending={dictating.note} serviceId={serviceId} locked={locked || lawnVoice.filling} onClip={noteClip.onClip} noteClip={noteClip} micInside />
@@ -2048,7 +2050,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
   const tetrinoRecorded = !sheetCtx.tetrinoScout || tetrinoScoutSaved === tetrinoScoutSignature;
   const tetrinoOnSheet = !sheetCtx.tetrinoScout || rows.some((row) => sameId(row.productId, sheetCtx.tetrinoScout.productId));
   const tetrinoScoutOnly = tetrinoRecorded && tetrinoScout.target === 'none';
-  const { oneBreath, noteBlock } = useLawnOneBreath({ ctx, serviceId, request, catalog, sheetCtx, products, rows, form, setForm, setField, dictating, newSod, tetrinoScoutOnly, wrapUp, dictationPending, service, locked, initialDraft });
+  const { oneBreath, noteBlock, appendNote } = useLawnOneBreath({ ctx, serviceId, request, catalog, sheetCtx, products, rows, form, setForm, setField, dictating, newSod, tetrinoScoutOnly, wrapUp, dictationPending, service, locked, initialDraft });
   // The May scout record only warns (owner 2026-11-26, "everything should only be warned, never blocked from using, for now"):
   // the prompt stays, the server accepts Tetrino without it, and Complete is not held.
   const tetrinoWarnings = tetrinoLinesOf({ warned: useWarned(), scout: sheetCtx.tetrinoScout, decision: tetrinoScout, recorded: tetrinoRecorded, onSheet: tetrinoOnSheet, rows, lawnSqft });
@@ -2098,9 +2100,8 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
           <CustomerRequestStrip enabled={phase1} request={ctx.customerRequest} />
           {noteBlock}
           <section className="tech-visit-choice-section">
-            <div className="tech-visit-section-head">
-              <h3 className="tech-visit-section-title">Lawn photos</h3>
-            </div>
+            <div className="tech-visit-section-head"><h3 className="tech-visit-section-title">Lawn photos</h3></div>
+            <VisitCapture service={service} request={request} work="lawn" onNote={appendNote} onSlot={(zone, file) => block.current?.takePhoto(zone, file)} locked={locked} />
             <LawnAssessmentCompletionBlock
               ref={block}
               compact

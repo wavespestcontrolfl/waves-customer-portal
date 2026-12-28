@@ -90,6 +90,7 @@ function MosquitoForm(props) {
       {...props}
       placeholder="What you sprayed and saw"
       slots={PHOTO_SLOTS}
+      capture="mosquito"
       state={state}
       missing={missingAnswer(active)}
       reminder={reminderFor(heard)}

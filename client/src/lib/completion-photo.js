@@ -36,11 +36,11 @@ export async function prepareCompletionPhoto(file) {
 }
 
 // The same, for a picture already on the screen (a text box's photo, by its preview link).
-export async function completionPhotoFromUrl(url, fileName) {
+export async function completionPhotoFromUrl(url, fileName, maxSide = COMPLETION_PHOTO_MAX_DIMENSION) {
   const image = await loadImage(url);
   const largestSide = Math.max(image.naturalWidth || image.width, image.naturalHeight || image.height);
-  let scale = largestSide > COMPLETION_PHOTO_MAX_DIMENSION
-    ? COMPLETION_PHOTO_MAX_DIMENSION / largestSide
+  let scale = largestSide > maxSide
+    ? maxSide / largestSide
     : 1;
 
   for (let attempt = 0; attempt < 4; attempt += 1) {

@@ -678,6 +678,7 @@ async function buildReportCopyContext({
 
 module.exports = {
   buildReportCopyContext,
+  loadPriorVisits,
   formatReiForPrompt,
   SWFL_SEASON_BY_MONTH,
 };

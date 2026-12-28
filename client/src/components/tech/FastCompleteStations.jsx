@@ -50,11 +50,13 @@ export const NO_STATION_GATE = Object.freeze({ generate: '', complete: '' });
 
 // The map on the visit step of a visit with no stations: none, and nothing to say
 // about how the visit ended.
-export const NO_STATION_MAP = Object.freeze({ stationMapOpen: false, inspectionOnly: false, visitOutcome: 'completed', textFields: {}, planCard: () => null, mapCard: () => null });
+export const NO_STATION_MAP = Object.freeze({ stationMapOpen: false, capture: null, inspectionOnly: false, visitOutcome: 'completed', textFields: {}, planCard: () => null, mapCard: () => null });
 // The map as the sheet uses it: whether it is open with edits to save (the sheet
 // waits, as for the tracer), and its card on the visit step under how the visit ended.
 export const stationMapOf = (checks, service) => ({
   stationMapOpen: checks.active && checks.map.open,
+  // A first visit's stations can be filmed onto the map (VisitCapture): once some are on record or planned, only what changed is worth a photo.
+  capture: checks.active && checks.state === 'ready' && !checks.planned && !checks.pinned.length ? { work: `${checks.program}_stations`, onPlaces: checks.map.addFound } : null,
   inspectionOnly: checks.inspectionOnly,
   visitOutcome: checks.outcome.id,
   textFields: checks.outcome.textFields,

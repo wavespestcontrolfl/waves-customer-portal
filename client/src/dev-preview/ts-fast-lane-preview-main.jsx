@@ -10,6 +10,7 @@ import '../index.css';
 import '../styles/brand-tokens.css';
 import '../styles/admin-waves.css';
 import '../styles/admin-dark.css';
+import { withVisitCapture } from './visit-capture-preview';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { AdminPortalShellContext } from '../components/tech/fieldPortal';
@@ -71,6 +72,7 @@ async function request(path, options) {
   return {};
 }
 servePictures(CATALOG);
+const captureRequest = withVisitCapture(request, { note: 'Sooty mold on the ixora by the front door.', slots: ['front_beds', 'whole_palm', 'leaf_close_up'] });
 
 function Preview() {
   const [closed, setClosed] = React.useState(null);
@@ -79,7 +81,7 @@ function Preview() {
     <AdminPortalShellContext.Provider value="admin-shell-v2">
     <FastCompleteTreeShrubSheet
       service={SERVICE}
-      request={request}
+      request={captureRequest}
       onClose={() => setClosed('Closed without completing.')}
       onCompleted={() => setClosed('Visit completed (preview: nothing was saved).')}
       onFullForm={() => setClosed('The server would open the full form for this visit.')}

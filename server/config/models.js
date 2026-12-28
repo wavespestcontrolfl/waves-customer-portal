@@ -314,6 +314,8 @@ const DEFAULTS = Object.freeze({
   // Bait station placement from a county aerial photo (owner 2026-12-24): tied for best of five models on 20 homes, and
   // the only one of the three under 1 cent a home, through the batch API. Override with MODEL_GEMINI_STATION_PLACEMENT.
   GEMINI_STATION_PLACEMENT: 'gemini-4-hydrogen',
+  // A visit's video or photos read for Complete service (visit-capture/). Override with MODEL_GEMINI_VISIT_CAPTURE.
+  GEMINI_VISIT_CAPTURE: 'gemini-3.8-flash',
   // Estimate walkthrough photo AI caption drafts (estimate-walkthrough-ai.js,
   // dark behind GATE_ESTIMATE_PHOTO_WALKTHROUGH_AI): allowlisted Gemini vision
   // only (never escalates to Carbon, Claude, or OpenAI). Override with
@@ -506,6 +508,7 @@ const GEMINI_CALL_SOUND_CHECK = process.env.MODEL_GEMINI_CALL_SOUND_CHECK || DEF
 // Payday truck photo check (services/tech-truck-photo-check.js): its own selector
 // off MODEL_GEMINI_VISION so the truck photo lane runs Gemini 4 Carbon independently.
 const GEMINI_TRUCK_PHOTO_CHECK = process.env.MODEL_GEMINI_TRUCK_PHOTO_CHECK || DEFAULTS.GEMINI_TRUCK_PHOTO_CHECK;
+const GEMINI_VISIT_CAPTURE = process.env.MODEL_GEMINI_VISIT_CAPTURE || DEFAULTS.GEMINI_VISIT_CAPTURE;
 const GEMINI_STATION_PLACEMENT = process.env.MODEL_GEMINI_STATION_PLACEMENT || DEFAULTS.GEMINI_STATION_PLACEMENT;
 // Estimate walkthrough photo AI caption drafts (services/estimate-walkthrough-ai.js):
 // allowlisted low-cost Gemini vision models only (never Carbon/Claude/OpenAI).
@@ -881,6 +884,14 @@ const TEXT_POLICIES = Object.freeze({
     primary: Object.freeze({ provider: PROVIDER.GEMINI, model: GEMINI_REPORT_PHOTOS }),
     fallback: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_LAWN_ASSESSMENT }),
   }),
+  visitCapture: Object.freeze({
+    name: 'visitCapture',
+    // A visit's video or photos read for Complete service (visit-capture/read.js, laneId 'visit_capture',
+    // GATE_VISIT_CAPTURE). Up to 48 frames a read, so it starts on the cheapest Gemini vision model the photo
+    // lanes trust, with the photo lanes' OpenAI backup. Own selector: MODEL_GEMINI_VISIT_CAPTURE.
+    primary: Object.freeze({ provider: PROVIDER.GEMINI, model: GEMINI_VISIT_CAPTURE }),
+    fallback: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_LAWN_ASSESSMENT }),
+  }),
   techSnapId: Object.freeze({
     name: 'techSnapId',
     // Tech Vision "Snap-to-ID" button (services/tech-snap-id.js, laneId 'tech_snap_id',
@@ -1101,6 +1112,7 @@ module.exports = {
   GEMINI_CALL_SOUND_CHECK,
   GEMINI_TRUCK_PHOTO_CHECK,
   GEMINI_STATION_PLACEMENT,
+  GEMINI_VISIT_CAPTURE,
   GEMINI_WALKTHROUGH_PHOTOS,
   GEMINI_LAWN_CARDS,
   LAWN_CARDS_EXPERT,

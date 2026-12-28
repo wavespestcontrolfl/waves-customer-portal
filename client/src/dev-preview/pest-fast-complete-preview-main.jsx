@@ -9,6 +9,7 @@ import '../index.css';
 import '../styles/brand-tokens.css';
 import '../styles/admin-waves.css';
 import '../styles/admin-dark.css';
+import { withVisitCapture } from './visit-capture-preview';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { AdminPortalShellContext } from '../components/tech/fieldPortal';
@@ -172,7 +173,7 @@ async function request(path, options = {}) {
   return {};
 }
 
-const previewRequest = (path, options = {}) => (path.includes('/social-videos/') ? socialClip(options) : request(path, options));
+const previewRequest = withVisitCapture((path, options = {}) => (path.includes('/social-videos/') ? socialClip(options) : request(path, options)), { note: 'Ant trail at the back slider.' });
 // The container's own reads go through adminFetch (window.fetch); answer them locally.
 const MEMBERS = [
   { id: LAWN_ID, serviceType: 'Every 6 Weeks Lawn Care Service', status: 'confirmed', requiresForm: true },

@@ -21,6 +21,7 @@ export default function useTrapMap({ serviceId, request, visitOutcome }) {
   const statuses = checkedStatuses(marks.marks, inspectionOnly);
   return {
     program: PROGRAM,
+    registry,
     state: registry.state,
     priorTraps: atOpen.current || null,
     pinned: registry.stations.filter((trap) => trap.pinned),

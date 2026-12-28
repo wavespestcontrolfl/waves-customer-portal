@@ -31,6 +31,7 @@ import '../index.css';
 import '../styles/brand-tokens.css';
 import '../styles/admin-waves.css';
 import '../styles/admin-dark.css';
+import { withVisitCapture } from './visit-capture-preview';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { AdminPortalShellContext } from '../components/tech/fieldPortal';
@@ -281,6 +282,7 @@ async function request(path, options = {}) {
   }
   return {};
 }
+const captureRequest = withVisitCapture(request, { note: 'Chinch bug damage along the driveway. Thin near the oak.', slots: ['front', 'close_up', 'trouble'] });
 
 // ── photos: placeholder pictures instead of the file picker ─────────────────
 const SHOT_COLORS = ['#a3b18a', '#8fa876', '#b7c9a0', '#7f9c68', '#a9bd93'];
@@ -360,7 +362,7 @@ function Preview() {
   return (
     <Sheet
       service={STATE === 'reservice' ? { ...SERVICE, serviceType: 'Lawn Re-Service' } : SERVICE}
-      request={request}
+      request={captureRequest}
       catalog={CATALOG}
       onClose={() => setClosed('Closed without completing.')}
       onCompleted={() => setClosed('Visit completed (preview: nothing was saved).')}

@@ -143,6 +143,7 @@ const SELECTORS = [
   { key: 'GEMINI_LAWN_ASSESSMENT', env: 'MODEL_GEMINI_LAWN_ASSESSMENT', description: 'Lawn visit assessment + paired recheck Gemini leg (owner 2026-10-24: Flash, off the shared photo-lane model)', accepts: { providers: ['gemini'], cap: 'vision' } },
   { key: 'GEMINI_REPORT_PHOTOS', env: 'MODEL_GEMINI_REPORT_PHOTOS', description: 'Service-report photo analysis (captions + Tree & Shrub assessments) across all non-lawn service lines (owners 2026-12-16 & 2026-12-18: Gemini 4 Neon, off the shared photo-lane model)', accepts: { providers: ['gemini'], cap: 'vision' } },
   { key: 'GEMINI_CALL_SOUND_CHECK', env: 'MODEL_GEMINI_CALL_SOUND_CHECK', description: 'Call sound check: the model that listens to a call recording (owner 2026-11-25; dark behind GATE_CALL_SOUND_CHECK)', accepts: { providers: ['gemini'], cap: 'audio' }, lock: { kind: 'provider', label: 'Provider-specific', detail: 'audio input: only the Gemini leg takes a recording, and the daily cap needs the model\'s price row' } },
+  { key: 'GEMINI_VISIT_CAPTURE', env: 'MODEL_GEMINI_VISIT_CAPTURE', description: 'A visit\'s video or photos read for Complete service (owner 2026-12-27, off the shared photo-lane model; dark behind GATE_VISIT_CAPTURE)', accepts: { providers: ['gemini'], cap: 'vision' } },
   { key: 'GEMINI_TRUCK_PHOTO_CHECK', env: 'MODEL_GEMINI_TRUCK_PHOTO_CHECK', description: 'Payday 7-photo truck cleanliness & safety check (owner 2026-11-27: Gemini 4 Carbon, off shared photo-lane model; dark behind GATE_TECH_TRUCK_PHOTO_CHECK)', accepts: { providers: ['gemini'], cap: 'vision' } },
   { key: 'GEMINI_STATION_PLACEMENT', env: 'MODEL_GEMINI_STATION_PLACEMENT', description: 'Bait station placement from a county aerial photo, batch API (owner 2026-12-24; dark behind GATE_STATION_AI_PLACEMENT)', accepts: { providers: ['gemini'], cap: 'vision' }, lock: { kind: 'provider', label: 'Provider-specific', detail: 'batch photo reading' } },
   { key: 'GEMINI_LAWN_CARDS', env: 'MODEL_GEMINI_LAWN_CARDS', description: 'Lawn assessment cards: reads the photos (dark: GATE_LAWN_ASSESSMENT_CARDS)', accepts: { providers: ['gemini'], cap: 'vision' } },
@@ -211,6 +212,7 @@ const POLICY_SELECTOR = {
   treeShrubAssessment: { primary: 'GEMINI_REPORT_PHOTOS', fallback: 'OPENAI_LAWN_ASSESSMENT' },
   techSnapId: { primary: 'GEMINI_VISION_BEST', fallback: 'VISION' },
   truckPhotoCheck: { primary: 'GEMINI_TRUCK_PHOTO_CHECK', fallback: 'VISION' },
+  visitCapture: { primary: 'GEMINI_VISIT_CAPTURE', fallback: 'OPENAI_LAWN_ASSESSMENT' },
   lawnVisitAssessment: { primary: 'GEMINI_LAWN_ASSESSMENT', fallback: 'OPENAI_LAWN_ASSESSMENT' },
   lawnPairedRecheck: { primary: 'GEMINI_LAWN_ASSESSMENT', fallback: 'OPENAI_LAWN_ASSESSMENT' },
   photoIdVision: { primary: 'GEMINI_VISION_BEST', fallback: 'OPENAI_FRONTIER' },
@@ -475,6 +477,7 @@ const LANES = [
   L('treatment_zone', 'Treatment-zone suggestion (map)', 'treatment-zone-suggest.js', 'multimodal', E('GEMINI_VISION_MODEL', T('GEMINI_VISION_BEST')), T('GEMINI_VISION_FALLBACK'), { skipsEqualLeg: true, inbound: true, geminiFoldsSystem: true, retry: T('VISION'), note: SHARED_GEMINI_PIN }),
   // Sequential ladder, not a fan-out: analyzePhoto tries Gemini, then the
   // prior Gemini, and reaches Claude VISION only when both miss.
+  L('visit_capture', 'Visit video and photo read for Complete service', 'visit-capture/read.js', 'multimodal', P('visitCapture', 'primary'), P('visitCapture', 'fallback')),
   L('social_video_pictures', 'Social video picture check (faces, house numbers, plates, codes)', 'social-videos/check.js', 'multimodal', P('photoCaptions', 'primary'), P('photoCaptions', 'fallback')),
   L('tech_caption_vision', 'Tech social caption · photo read', 'tech-social-caption.js', 'multimodal', E('GEMINI_VISION_MODEL', T('GEMINI_VISION_BEST')), T('GEMINI_VISION_FALLBACK'), { skipsEqualLeg: true, retry: T('VISION'), note: SHARED_GEMINI_PIN }),
   // Estimate imagery uses Gemini, then Sol only on a failed/invalid read.
@@ -730,6 +733,7 @@ const LANE_AREA = {
   tree_shrub: 'photos',
   treatment_zone: 'photos',
   tech_caption_vision: 'photos',
+  visit_capture: 'photos',
   social_video_pictures: 'photos',
   satellite: 'photos',
   property_trio: 'photos',
@@ -907,6 +911,7 @@ const LANE_DESCRIBE = {
   tree_shrub: 'Assesses trees and shrubs from a photo',
   treatment_zone: 'Suggests treatment zones on the property map',
   tech_caption_vision: 'Reads a job photo for a caption',
+  visit_capture: 'Reads a visit\'s video or photos to fill in Complete service (dark: GATE_VISIT_CAPTURE)',
   social_video_pictures: 'Looks for faces, house numbers, plates and codes in a social video',
   estimate_walkthrough_photos: 'Drafts plain-English photo observations and protocol notes for admin review on an estimate (dark: GATE_ESTIMATE_PHOTO_WALKTHROUGH_AI)',
   satellite: 'Measures the property from aerial imagery',

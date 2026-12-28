@@ -220,6 +220,13 @@ function readSpots(answer, { frame, program, quoted = null }) {
   return { spots, gap };
 }
 
+/** The county's photo of a home, exactly as its visit map shows it: { name, buffer }, or null when there is none. */
+async function countyMapPhoto({ lat: rawLat, lng: rawLng, county }) {
+  const home = { lat: R.roundCentre(rawLat), lng: R.roundCentre(rawLng) };
+  const source = sourceFor(county, home.lat, home.lng);
+  return source ? { name: photoName(source, home), buffer: await fetchPhoto(countyFrameUrl(source, home)) } : null;
+}
+
 const sourceById = (id) => (id === SARASOTA_COUNTY.source ? SARASOTA_COUNTY : R.findSourceById(id));
 
-module.exports = { sourceById, buildRead, readSpots, MAX_OUTPUT_TOKENS };
+module.exports = { sourceById, countyMapPhoto, buildRead, readSpots, MAX_OUTPUT_TOKENS };

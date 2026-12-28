@@ -14,7 +14,7 @@ import { useAdminTableViews } from "../../hooks/useAdminTableViews";
 import { useAdminTableScroll } from "../../hooks/useAdminTableScroll";
 import { lazyPanel } from "../../components/LazyPanel";
 import {
-  UserPlus,
+  Plus,
   Users,
 } from "lucide-react";
 import Customer360Workspace from "../../components/admin/Customer360Workspace";
@@ -128,7 +128,7 @@ function CustomersCommandHeader({ onAddCustomer, compact }) {
       variant={density === 'legacy' ? 'framed' : 'workspace'}
       title="Customers"
       icon={Users}
-      action={{ label: "New customer", icon: UserPlus, onClick: onAddCustomer }}
+      action={{ label: "Customer", "aria-label": "New customer", icon: Plus, onClick: onAddCustomer }}
     />
   );
 }
@@ -139,7 +139,7 @@ function PhoneDirectoryControls({
   return (
     <section aria-label="Customers controls" className="directory-phone-controls">
       <div className={isAdmin ? "grid grid-cols-2 gap-2" : "grid"}>
-        <Button onClick={onAdd} aria-label="New customer">New</Button>
+        <Button onClick={onAdd} aria-label="New customer"><Plus size={15} strokeWidth={1.9} aria-hidden />Customer</Button>
         {isAdmin && <DuplicatesLink variant="primary" />}
       </div>
       <SearchInput value={search} onChange={(event) => onSearchChange(event.target.value)} />

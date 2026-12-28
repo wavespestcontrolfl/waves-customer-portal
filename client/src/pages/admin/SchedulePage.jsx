@@ -11117,7 +11117,8 @@ export function StationMarkingStep({
   // counts can never claim a pin the registry will refuse
   maxStations = 80,
   program = "termite", // 'termite' | 'rodent' | 'trapping' — labels only, mechanics shared
-  disabled = false,
+  hint, // the resting instruction, in place of the default
+  disabled,
   dark = false,
   // A declared trap SETUP cannot carry serviced pins (the server rejects
   // the completion) — hide the chip so the conflict can't be created by
@@ -11363,9 +11364,9 @@ export function StationMarkingStep({
           ? "Tap open ground to add pins, or drag any pin to fine-tune its spot."
           : armedMoveKey
             ? `Tap the photo to place ${programUi.noun} ${stations.find((s) => s.key === armedMoveKey)?.number ?? ""}.`
-            : showStatuses
+            : hint ?? (showStatuses
               ? `${programUi.hint} Drag any pin to move it.`
-              : "Drag any pin to move it, tap a pin to nudge or retire, or add more."}
+              : "Drag any pin to move it, tap a pin to nudge or retire, or add more.")}
       </div>
       {moveHint && (
         <div role="status" style={{ fontSize: 12, color: dark ? "#fca5a5" : "#b91c1c", margin: "0 0 6px" }}>
@@ -11374,10 +11375,9 @@ export function StationMarkingStep({
       )}
       {stale.length > 0 && !addMode && !armedMoveKey && (
         <div style={{ fontSize: 11, color: "#f59e0b", fontWeight: 500, margin: "0 0 8px", display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-          <span>
-            The satellite image changed — re-pin {programUi.noun}{stale.length === 1 ? "" : "s"}{" "}
-            {stale.map((station) => station.number).join(", ")}:
-          </span>
+          {/* One with no id is new and was never on a map. */}
+          {stale.some((station) => station.id) && (
+            <span>The satellite image changed — re-pin {stale.map((station) => `#${station.number}`).join(", ")}:</span>)}
           {stale.map((station) => (
             <button
               key={station.key}

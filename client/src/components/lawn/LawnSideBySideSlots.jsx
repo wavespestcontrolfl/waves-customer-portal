@@ -145,7 +145,7 @@ export default function LawnSideBySideSlots({
                   </div>
                   <div className="sr-only">{shot.key === "front" && prior ? SAME_SPOT_HINT : shot.instruction}</div>
                 </div>
-                {/* Beside last visit's photo, "+ Today" is the add button. A full slot has none. */}
+                {/* Beside last visit's photo, its own Add is the button. A full slot has none. */}
                 {(today ? !shotIsFull(photos, shot.key) : !prior) && <Button
                   className="lawn-assessment-action w-full"
                   aria-label={`Add photo for ${shot.label}`}

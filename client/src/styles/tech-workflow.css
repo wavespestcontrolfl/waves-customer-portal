@@ -1128,6 +1128,14 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 .tech-station-map--page svg[data-in-use="false"] { touch-action: pan-y !important; }
 .tech-station-map > div:first-child { margin-top: 0 !important; padding: 0 !important; border: 0 !important; background: transparent !important; }
 .tech-station-map > div:first-child button { min-width: 44px !important; min-height: 44px !important; font-size: 14px !important; }
+/* Video and Photos, and a trap's picture card (VisitCapture.jsx, FastCompleteTrapMap.jsx). */
+.tech-visit-capture { margin-bottom: 12px; }
+.tech-visit-tile-grid--one { grid-template-columns: minmax(0, 1fr); }
+.tech-trap-card { position: relative; flex: 0 0 auto; }
+.ui-action.tech-visit-action.tech-visit-product.tech-trap-card-button { width: 124px; height: 100%; padding: 6px; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 6px; text-align: left; }
+.tech-trap-card img { display: block; width: 100%; height: 84px; border-radius: 6px; object-fit: cover; }
+.tech-trap-card-text { display: block; padding: 0 4px 2px; overflow-wrap: anywhere; white-space: normal; }
+.tech-trap-card-text > span { display: block; font-weight: 400; }
 /* The small way to the full form at the bottom of a bait station visit. */
 .tech-station-actions { margin-bottom: 8px; }
 .tech-station-map-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
