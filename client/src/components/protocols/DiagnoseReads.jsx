@@ -8,11 +8,13 @@ import { ActionFeedback, Card, Radio } from "../ui";
 import { InfoSheet, OpenRow, RowCard } from "./SheetRows";
 
 const PATH = "/admin/protocols/diagnose-reads";
-const OTHER = [{ slug: "nothing", name: "Nothing wrong" }, { slug: "other", name: "Something else" }];
+const otherAnswers = (section) => [{ slug: "nothing", name: section === "Pest" ? "No pest" : "Healthy" }, { slug: "other", name: "Something else" }];
 const RED = { color: "var(--waves-ring-alert)" };
 
-function Read({ read: { id, by, at, photos, names, answer, right }, busy, onName }) {
+// What Diagnose did shows only once he has answered: it says why a read counts as wrong, and never sways him before.
+function Read({ read: { id, by, at, photos, names, answer, right }, section, busy, onName }) {
   const group = useId();
+  const did = ({ opened, used }) => right !== null && [opened && " · opened by itself", used && " · Use tapped"].filter(Boolean).join("");
   const when = [by, formatETDateTime(at, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })].filter(Boolean).join(" · ");
   return <Card><section aria-label={when} className="space-y-3 p-4">
     <PestPhotoStrip photos={photos} name="Saved read" />
@@ -22,10 +24,10 @@ function Read({ read: { id, by, at, photos, names, answer, right }, busy, onName
       {right !== null && <span className="font-medium" style={right ? undefined : RED}>{right ? "Right" : "Wrong"}</span>}
     </div>
     <div role="radiogroup" aria-labelledby={group}>
-      {[...names, ...OTHER].map(({ slug, name, used, opened }) => (
+      {[...names, ...otherAnswers(section)].map(({ slug, name, ...row }) => (
         <label key={slug} className="flex min-h-11 cursor-pointer items-center gap-3">
           <Radio name={group} value={slug} checked={answer === slug} disabled={busy} onChange={() => onName(id, slug)} />
-          <span>{name}<span className="text-ink-secondary">{opened && " · opened by itself"}{used && " · product added"}</span></span>
+          <span>{name}<span className="text-ink-secondary">{did(row)}</span></span>
         </label>
       ))}
     </div>
@@ -71,12 +73,12 @@ export default function DiagnoseReads() {
   const shown = sections.find((section) => section.name === open);
   return <>
     {!shown && error && <ActionFeedback error onRetry={load}>{error}</ActionFeedback>}
-    {sections.length > 0 && <RowCard title="Diagnose photos" className="mb-4">
+    {sections.length > 0 && <RowCard title="Was Diagnose right?" className="mb-4">
       {sections.map((section) => <OpenRow key={section.name} name={section.name} note={section.waiting > 0 && `${section.waiting} to check`} value={section.named > 0 && `${section.right} of ${section.named} right`} onOpen={() => setOpen(section.name)} />)}
     </RowCard>}
     {shown && <InfoSheet title={`${shown.name} photos`} onClose={() => setOpen(null)}>
       {error && <ActionFeedback error>{error}</ActionFeedback>}
-      {shown.reads.map((read) => <Read key={read.id} read={read} busy={busy} onName={name} />)}
+      {shown.reads.map((read) => <Read key={read.id} read={read} section={shown.name} busy={busy} onName={name} />)}
     </InfoSheet>}
   </>;
 }

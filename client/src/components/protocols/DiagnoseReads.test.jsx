@@ -9,7 +9,7 @@ import DiagnoseReads from "./DiagnoseReads";
 vi.mock("../../lib/adminFetch", () => ({ adminFetch: vi.fn() }));
 vi.mock("../tech/PestPhotos", () => ({ PestPhotoStrip: () => null }));
 
-const READ = { id: "r1", by: "Adam", at: "2026-12-27T20:12:00Z", photos: [], names: [{ slug: "ghost-ant", name: "Ghost Ant", used: true }, { slug: "pharaoh-ant", name: "Pharaoh Ant", used: false }], answer: null, right: null };
+const READ = { id: "r1", by: "Adam", at: "2026-12-27T20:12:00Z", photos: [], names: [{ slug: "ghost-ant", name: "Ghost Ant", used: true, opened: true }, { slug: "pharaoh-ant", name: "Pharaoh Ant", used: false }], answer: null, right: null };
 const DONE = { ...READ, id: "r2", at: "2026-12-26T20:12:00Z", answer: "other", right: false };
 const reply = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
 let list;
@@ -32,11 +32,12 @@ it("counts what was right in each service, and leaves out a count of nothing", a
 
 it("one tap names a read and counts it where it stands; another tap corrects it", async () => {
   await show();
-  expect(card("Dec 27").getByRole("radio", { name: "Ghost Ant · product added" })).not.toBeChecked();
+  expect(card("Dec 27").getByRole("radio", { name: "Ghost Ant" })).not.toBeChecked();
   expect(card("Dec 26").getByText("Wrong")).toBeVisible();
   await pick("Dec 27", /^Ghost Ant/);
   expect(adminFetch).toHaveBeenLastCalledWith("/admin/protocols/diagnose-reads/r1", { method: "POST", body: { answer: "ghost-ant" } });
   expect(card("Dec 27").getByText("Right")).toBeVisible();
+  expect(card("Dec 27").getByRole("radio", { name: "Ghost Ant · opened by itself · Use tapped" })).toBeChecked(); // said only after he answered
   expect(screen.getByRole("button", { name: /^Pest/ })).toHaveTextContent(/^Pest3 of 4 right$/);
   save = async () => reply({ right: false });
   await pick("Dec 27", "Something else");
