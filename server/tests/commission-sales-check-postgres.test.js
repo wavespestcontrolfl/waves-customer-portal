@@ -346,6 +346,32 @@ postgres('sales check', () => {
     await step(id, { secondPaidOn: '2027-01-15' });
   });
 
+  it('refuses a day before a payment for one service, though another that day shows none', async () => {
+    setToday('2027-01-25');
+    const id = await sale(await seller(), '2027-01-08');
+    await save(id);
+    await visit(id, '2027-01-11', paidAhead('2027-01-11'));
+    await visit(id, '2027-01-14', paidAhead('2027-01-18'));
+    await visit(id, '2027-01-14');
+    await step(id, { firstCompletedOn: '2027-01-11' });
+    expect(await itemFor('2027-01-25', id)).toMatchObject({ due: false, suggestedOn: null });
+    await expect(step(id, { secondPaidOn: '2027-01-16' })).rejects.toThrow(/not both done and paid by that day/);
+  });
+
+  it('counts only visits that were performed', async () => {
+    const tech = await seller();
+    const id = await sale(tech, '2027-01-08');
+    await save(id);
+    const declined = await visit(id, '2027-01-11');
+    await trx('service_records').insert({
+      customer_id: declined.customerId, technician_id: tech, scheduled_service_id: declined.id, service_date: '2027-01-11',
+      service_type: 'Sample pest control', status: 'completed', structured_notes: JSON.stringify({ visitOutcome: 'customer_declined' }),
+    });
+    expect(await itemFor('2027-01-20', id)).toMatchObject({ step: 'first', due: false });
+    await visit(id, '2027-01-14');
+    expect(await itemFor('2027-01-20', id)).toMatchObject({ step: 'first', due: true, suggestedOn: '2027-01-14' });
+  });
+
   it('dates a visit with two invoices by the last one paid', async () => {
     const id = await sale(await seller(), '2027-01-08');
     await save(id);

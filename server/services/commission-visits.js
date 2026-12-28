@@ -7,9 +7,16 @@
  */
 const { ANNUAL_PREPAY_PREPAID_METHOD, membershipDuesCoverVisit } = require('./billing-lane');
 const { applyCollectedDuesPaymentFilter, applyStampedDuesInvoiceFilter } = require('./monthly-dues-evidence');
+const { NON_CHARGEABLE_CLOSEOUT_OUTCOMES } = require('./visit-outcomes');
 const { STAFF_TIME_ZONE } = require('../utils/staff-time-work-date');
 
 const day = (column, alias) => `to_char(${column}, 'YYYY-MM-DD') AS ${alias}`;
+
+// How a completed visit was closed out, by its latest record. A visit closed as declined, inspection only or incomplete keeps
+// the status 'completed' though the service was not done. A visit with no record counts as done.
+const OUTCOME = `COALESCE((SELECT r.structured_notes->>'visitOutcome' FROM service_records r WHERE r.scheduled_service_id = ss.id
+  ORDER BY r.created_at DESC, r.id DESC LIMIT 1), '')`;
+const PERFORMED = `(ss.status = 'completed' AND ${OUTCOME} NOT IN (${NON_CHARGEABLE_CLOSEOUT_OUTCOMES.map((outcome) => `'${outcome}'`).join(', ')}))`;
 
 // True when the records show the customer took a plan: the accepted choice, or without one a recurring visit booked from the
 // quote. Anything else may be a one-time job, which never pays until the office has checked it. `e` is estimates.
@@ -53,16 +60,16 @@ async function readVisitDays(conn, estimateIds) {
         FROM scheduled_services ss
         JOIN customers c ON c.id = ss.customer_id
         LEFT JOIN scheduled_services parent ON parent.id = ss.recurring_parent_id
-       WHERE ss.status = 'completed' AND ${PLAN_VISIT}
+       WHERE ${PERFORMED} AND ${PLAN_VISIT}
          AND COALESCE(ss.source_estimate_id, parent.source_estimate_id) = ANY(?::uuid[])
     ), days AS (
-      SELECT estimate_id, done_on, CASE WHEN BOOL_AND(NOT owes AND (free OR paid_on IS NOT NULL)) THEN MAX(paid_on) END AS paid_on,
+      SELECT estimate_id, done_on, MAX(paid_on) AS paid_on, BOOL_AND(NOT owes AND (free OR paid_on IS NOT NULL)) AS covered,
              BOOL_OR(owes) AS owes, BOOL_OR(is_recurring) AS is_recurring,
              MAX(payer_id) AS payer_id, BOOL_OR(priced) AS priced, ROW_NUMBER() OVER (PARTITION BY estimate_id ORDER BY done_on) AS n
         FROM done GROUP BY estimate_id, done_on
     )
     SELECT estimate_id, n::int AS n, ${day('done_on', 'done_on')}, ${day('GREATEST(done_on, paid_on)', 'settled_on')},
-           paid_on IS NOT NULL AS paid, owes, is_recurring, payer_id, priced
+           covered AND paid_on IS NOT NULL AS paid, owes, is_recurring, payer_id, priced
       FROM days WHERE n <= 2`, [ANNUAL_PREPAY_PREPAID_METHOD, estimateIds]);
   const byEstimate = new Map();
   for (const row of rows) byEstimate.set(row.estimate_id, { ...byEstimate.get(row.estimate_id), [row.n]: row });
@@ -93,7 +100,7 @@ async function addDuesPayments(conn, rows, visits) {
     for (const visit of Object.values(visits.get(row.estimate_id) || {})) {
       if (row.second_on || visit.paid || visit.owes) continue;
       const paidOn = await readDuesPaidOn(conn, row, visit);
-      if (paidOn) Object.assign(visit, { paid: true, settled_on: paidOn > visit.done_on ? paidOn : visit.done_on });
+      if (paidOn) Object.assign(visit, { paid: true, settled_on: paidOn > visit.settled_on ? paidOn : visit.settled_on });
     }
   }
 }
@@ -135,14 +142,14 @@ async function readJobDoneDays(conn, estimateIds) {
         JOIN scheduled_services f ON f.followup_source_service_id = o.id OR (f.parent_service_id = o.id AND f.followup_included)
     ), done AS (
       SELECT job.estimate_id, MAX((COALESCE(ss.completed_at AT TIME ZONE '${STAFF_TIME_ZONE}', ss.scheduled_date))::date)
-               FILTER (WHERE ss.status = 'completed') AS done_on,
-             ARRAY_AGG(ss.id) FILTER (WHERE ss.status = 'completed' AND ss.followup_included IS NOT TRUE AND ss.followup_source_service_id IS NULL
+               FILTER (WHERE ${PERFORMED}) AS done_on,
+             ARRAY_AGG(ss.id) FILTER (WHERE ${PERFORMED} AND ss.followup_included IS NOT TRUE AND ss.followup_source_service_id IS NULL
                AND NOT EXISTS (SELECT 1 FROM scheduled_services f WHERE ss.id IN (f.followup_source_service_id, f.parent_service_id)
                  AND f.status NOT IN ('cancelled', 'skipped', 'no_show'))) AS without_followup
         FROM job JOIN scheduled_services ss ON ss.id = job.id
        WHERE ss.is_callback IS NOT TRUE
        GROUP BY job.estimate_id
-      HAVING BOOL_AND(ss.status IN ('completed', 'cancelled', 'skipped', 'no_show'))
+      HAVING BOOL_AND(ss.status IN ('cancelled', 'skipped', 'no_show') OR (ss.status = 'completed' AND ${OUTCOME} <> 'incomplete'))
     )
     SELECT sold.estimate_id, ${day('COALESCE(p.visit_1_completed_on, done.done_on)', 'done_on')},
            CASE WHEN p.visit_1_completed_on IS NULL THEN done.without_followup END AS without_followup
