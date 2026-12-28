@@ -14,7 +14,7 @@
 
 import { X } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { useFieldPortalClass } from './tech/fieldPortal';
+import { useAdminPortalShellClass, useFieldPortalClass } from './tech/fieldPortal';
 import { createPortal } from 'react-dom';
 import { TIMEZONE } from '../lib/timezone';
 
@@ -49,17 +49,9 @@ export const CADENCE_OPTIONS = [
   { value: 'year', label: '/ year' },
 ];
 
-const PALETTES = {
-  dark: {
-    overlay: 'rgba(2, 6, 23, 0.72)', bg: '#0f1923', card: '#1e293b', border: '#334155',
-    text: '#e2e8f0', muted: '#94a3b8', accent: '#0ea5e9', accentText: '#0f1923',
-    danger: '#f87171', inputBg: '#0f1923',
-  },
-  light: {
-    overlay: 'rgba(24, 24, 27, 0.45)', bg: '#ffffff', card: '#fafafa', border: '#d4d4d8',
-    text: '#18181b', muted: '#71717a', accent: '#18181b', accentText: '#ffffff',
-    danger: '#b91c1c', inputBg: '#ffffff',
-  },
+const c = {
+  overlay: 'rgba(24, 24, 27, 0.45)', bg: 'var(--surface-primary)', border: 'var(--border-strong)',
+  text: 'var(--text-primary)', muted: 'var(--text-secondary)', danger: 'var(--waves-ring-alert)',
 };
 
 // A stored timestamp → the ET calendar day a date input shows.
@@ -148,17 +140,17 @@ export function readOnlyReason(row) {
   return null;
 }
 
-// The schedule keeps its theme. Only a field portal opts into the technician controls.
-function sheetStyles(fieldPortalClass, c, blocked) {
+// Staff screens read the admin theme. Only a field portal opts into the technician controls.
+function sheetStyles(fieldPortalClass, blocked) {
   const control = (className, style) => fieldPortalClass ? { className } : { style };
   const input = {
     width: '100%', boxSizing: 'border-box', minHeight: 44, padding: '10px 12px', fontSize: 16,
-    borderRadius: 6, border: `1px solid ${c.border}`, background: c.inputBg, color: c.text,
+    borderRadius: 10, border: `1px solid ${c.border}`, background: c.bg, color: c.text,
   };
   const pill = (selected) => ({
-    minHeight: 44, padding: '8px 14px', borderRadius: 999, fontSize: 14, fontWeight: 600,
-    cursor: 'pointer', border: `1px solid ${selected ? c.accent : c.border}`,
-    background: selected ? c.accent : 'transparent', color: selected ? c.accentText : c.text,
+    minHeight: 44, padding: '8px 14px', borderRadius: 10, fontSize: 14, fontWeight: 600,
+    cursor: 'pointer', border: `1px solid ${selected ? 'var(--waves-ocean)' : c.border}`,
+    background: selected ? 'var(--waves-ocean)' : 'transparent', color: selected ? 'var(--surface-primary)' : c.text,
   });
   return {
     backdrop: control(`${fieldPortalClass} tech-sales-sheet tf-sales-backdrop`, {
@@ -169,7 +161,7 @@ function sheetStyles(fieldPortalClass, c, blocked) {
     }),
     sheet: control('tf-sales-sheet', {
       background: c.bg, color: c.text, width: '100%', maxWidth: 560, maxHeight: '100%',
-      overflowY: 'auto', borderRadius: '12px 12px 0 0', border: `1px solid ${c.border}`,
+      overflowY: 'auto', borderRadius: '14px 14px 0 0', border: `1px solid ${c.border}`,
       padding: '16px 16px calc(24px + env(safe-area-inset-bottom, 0px))', boxSizing: 'border-box',
     }),
     head: control('tf-sales-head', { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }),
@@ -178,7 +170,7 @@ function sheetStyles(fieldPortalClass, c, blocked) {
     name: control('tf-sales-sub', {
       margin: '2px 0 0', fontSize: 14, color: c.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
     }),
-    close: control('tf-button tf-sales-close', { ...pill(false), flexShrink: 0 }),
+    close: control('tf-button tf-sales-close', { ...pill(false), border: 'none', flexShrink: 0 }),
     body: control('tf-sales-body'),
     foot: control('tf-sales-foot'),
     field: control('tf-sales-field'),
@@ -196,9 +188,9 @@ function sheetStyles(fieldPortalClass, c, blocked) {
     locked: control('tf-sales-locked', { fontSize: 16, marginTop: 20, lineHeight: 1.5 }),
     error: (marginTop) => control('tf-alert tf-error tf-sales-alert', { color: c.danger, fontSize: 14, marginTop }),
     submit: control('tf-button tf-primary', {
-      width: '100%', minHeight: 48, marginTop: 20, borderRadius: 6, border: 'none',
+      width: '100%', minHeight: 48, marginTop: 20, borderRadius: 10, border: '1px solid var(--waves-gold-border)',
       fontSize: 16, fontWeight: 700, cursor: blocked ? 'default' : 'pointer',
-      background: c.accent, color: c.accentText, opacity: blocked ? 0.55 : 1,
+      background: 'var(--waves-gold)', color: 'var(--waves-gold-ink)', opacity: blocked ? 0.55 : 1,
     }),
   };
 }
@@ -245,7 +237,6 @@ function OutcomeFields({ form, set, onFollowUpChange, st }) {
           isSelected={(v) => form.outcome === v} onPick={(v) => set({ outcome: v })}
         />
         {outcomeHint && <p {...st.hint}>{outcomeHint}</p>}
-        <p {...st.hint}>Won is recorded automatically when they book or accept an estimate.</p>
       </div>
 
       {form.outcome === 'lost' && (
@@ -324,11 +315,11 @@ export default function ConsultationOutcomeSheet({
   request,
   onClose,
   onSaved,
-  theme = 'dark',
 }) {
   // Field-opened: keep the field fonts under the admin shell (Codex #5573 r20).
   const fieldPortalClass = useFieldPortalClass();
-  const c = PALETTES[theme] || PALETTES.dark;
+  // The admin colors live on the shell, and this sheet opens on <body>, outside it.
+  const adminShellClass = useAdminPortalShellClass();
   const { loading, error: loadError, row: loadedRow } = useRecordedOutcome(serviceId, request);
   const [form, setForm] = useState(formFromRow(null));
   const [followUpTouched, setFollowUpTouched] = useState(false);
@@ -362,9 +353,9 @@ export default function ConsultationOutcomeSheet({
   };
 
   const ready = !loading && !loadError;
-  const st = sheetStyles(fieldPortalClass, c, blocked);
+  const st = sheetStyles(fieldPortalClass, blocked);
   return createPortal(
-    <div {...st.backdrop} role="dialog" aria-modal="true" aria-label="Consultation outcome">
+    <div {...st.backdrop} {...(!fieldPortalClass && { className: adminShellClass })} role="dialog" aria-modal="true" aria-label="Consultation outcome">
       <div {...st.sheet}>
         <div {...st.head}>
           <div {...st.copy}>

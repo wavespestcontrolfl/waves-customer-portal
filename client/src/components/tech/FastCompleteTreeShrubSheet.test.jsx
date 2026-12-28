@@ -808,7 +808,7 @@ describe('suspended behind the appointment details sheet', () => {
     const { rerender } = render(<FastCompleteTreeShrubSheet service={SERVICE} request={request} onClose={() => {}} onViewDetails={() => {}} />);
     await screen.findByRole('button', { name: /^Merit 2F/ });
     const NOTE = 'Treated the front hedge for scale.';
-    fireEvent.change(screen.getByPlaceholderText('What you treated and saw'), { target: { value: NOTE } });
+    fireEvent.change(screen.getByPlaceholderText('What did you do?'), { target: { value: NOTE } });
     fireEvent.click(tile('Merit 2F'));
     const usedBefore = isOnVisit('Merit 2F');
 
@@ -820,7 +820,7 @@ describe('suspended behind the appointment details sheet', () => {
 
     rerender(<FastCompleteTreeShrubSheet service={SERVICE} request={request} onClose={() => {}} onViewDetails={() => {}} />);
     expect(document.querySelector('.tech-visit-overlay').style.display).toBe('');
-    expect(screen.getByPlaceholderText('What you treated and saw').value).toBe(NOTE);
+    expect(screen.getByPlaceholderText('What did you do?').value).toBe(NOTE);
     expect(isOnVisit('Merit 2F')).toBe(usedBefore);
   });
 });

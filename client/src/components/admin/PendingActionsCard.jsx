@@ -123,7 +123,7 @@ function ContractView({ contract, showApproval = true }) {
       </div>}
       {groupEffects(contract.effects).map(([kind, items]) => (
         <div key={kind} className="mb-1.5">
-          <div className="text-[14px] text-zinc-500 uppercase tracking-wide">
+          <div className="text-[14px] text-zinc-500">
             {KIND_LABEL[kind] || kind}
           </div>
           {items.map((e, i) => (

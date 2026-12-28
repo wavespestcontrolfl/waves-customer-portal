@@ -6,7 +6,7 @@
 // from the note (POST /admin/dispatch/:id/typed-facts, sending the record's
 // present values for the server to judge beside). The record fills only what
 // is still empty and nobody picked; "<Form> record heard from you" shows each
-// field with the words it came from and a Change; the report and the
+// field with a Change; the report and the
 // completion are written from the record (structuredFindings, the form's own
 // treated areas, and the activity score when the tech sets it). No pest
 // facts, no 1 to 5 rating, no house mix, no product needed, no trace step.
@@ -135,7 +135,7 @@ async function generate(note = NOTE) {
 }
 
 const recordCard = (label = 'Cockroach Treatment') => screen.getByRole('region', { name: `${label} details` });
-// A field's row on the card: its label, its value, the words heard.
+// A field's row on the card: its label, its value.
 const fieldRow = (label, card = recordCard()) => within(card).getByText(label).closest('.tech-lane-row');
 const pick = (field, option, card = recordCard()) => {
   fireEvent.click(within(card).getByRole('button', { name: `Change ${field}` }));
@@ -154,7 +154,7 @@ describe('the swept eaves and webs box on a typed visit', () => {
 });
 
 describe('the typed record on the sheet', () => {
-  test('reads the visit\'s own form from the note with the record\'s present values, shows each field with its words, and writes the report and the completion from it', async () => {
+  test('reads the visit\'s own form from the note with the record\'s present values, shows each field, and writes the report and the completion from it', async () => {
     const request = makeRequest();
     await openSheet(request);
     // Never the pest house mix, and no 1 to 5 rating: the form keeps its own
@@ -172,14 +172,14 @@ describe('the typed record on the sheet', () => {
     expect(written).not.toHaveProperty('observations');
 
     expect(within(fieldRow('Species (required)')).getByText('German')).toBeTruthy();
-    expect(within(fieldRow('Species (required)')).getByText('“german roaches”')).toBeTruthy();
     expect(within(fieldRow('Areas treated')).getByText('Kitchen, Under sinks')).toBeTruthy();
-    expect(within(fieldRow('Areas treated')).getByText('“gel bait in the kitchen” · “under the sinks”')).toBeTruthy();
     // A field filled from the products is never on the card; an optional
     // one the note did not fill waits behind More detail.
     expect(within(recordCard()).queryByText('Work completed')).toBeNull();
     expect(within(recordCard()).queryByText('Activity locations')).toBeNull();
     expect(within(recordCard()).getByRole('button', { name: 'More (1)' })).toBeTruthy();
+    // The tech is trusted (owner 2026-12-28): the words a value came from are never shown.
+    expect(recordCard().textContent).not.toMatch(/[“”]|Heard/);
     // No pest facts line, no trace step.
     expect(screen.queryByTestId('fast-complete-heard')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Trace' })).toBeNull();
@@ -221,8 +221,6 @@ describe('the typed record on the sheet', () => {
     // A pick closes the choices.
     expect(within(recordCard()).queryByRole('group', { name: 'Species' })).toBeNull();
     expect(within(fieldRow('Species (required)')).getByText('American')).toBeTruthy();
-    // The words heard were for another value.
-    expect(within(fieldRow('Species (required)')).queryByText('“german roaches”')).toBeNull();
     expect(screen.getByText(/You changed the visit after this report was written/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeNull();
 
@@ -239,25 +237,13 @@ describe('the typed record on the sheet', () => {
     expect(request.bodies('/complete')[0].structuredFindings.values.species).toBe('American');
   });
 
-  test('a pick drops the words a fill stood on, even when the filled value is picked again', async () => {
-    const request = makeRequest();
-    await openSheet(request);
-    await generate();
-    pick('Species', 'American');
-    pick('Species', 'German');
-    expect(within(fieldRow('Species (required)')).getByText('German')).toBeTruthy();
-    expect(within(fieldRow('Species (required)')).queryByText('“german roaches”')).toBeNull();
-    // A field nobody touched keeps its words.
-    expect(within(fieldRow('Activity level (required)')).getByText('“heavy behind the fridge”')).toBeTruthy();
-  });
-
   test('a required field the note left unclear asks to be picked and holds the send until it is', async () => {
     const values = { species: 'German', areas_treated: 'Kitchen' };
     const request = makeRequest({ typedFacts: { ...READ, values, unclearFields: ['activity_level'] } });
     await openSheet(request);
     addProduct('Example Roach Gel', '1');
     await generate();
-    expect(within(fieldRow('Activity level (required)')).getByText('Not clear from your note. Pick one.')).toBeTruthy();
+    expect(within(fieldRow('Activity level (required)')).getByText('Pick one.')).toBeTruthy();
     expect(screen.getByText('Pick Activity level: tap Change beside it.')).toBeTruthy();
     expect(sendButton().disabled).toBe(true);
     pick('Activity level', 'Moderate');
@@ -578,15 +564,13 @@ describe('counts and the technician\'s rating (step 4)', () => {
   const trapCard = () => recordCard('Rodent Trapping');
   const scoreButton = (label) => within(within(trapCard()).getByRole('group', { name: 'Rodent Activity' })).getByRole('button', { name: label });
 
-  test('a rodent trap check: the counts and the technician\'s rating fill from the note, each with its words, and go on the completion as theirs', async () => {
+  test('a rodent trap check: the counts and the technician\'s rating fill from the note and go on the completion as theirs', async () => {
     const request = trapRequest();
     await openSheet(request, TRAPS);
     await generate(TRAP_NOTE);
     expect(request.bodies('/typed-facts')).toEqual([{ note: TRAP_NOTE, current: {}, scoreSet: false }]);
     expect(within(trapCard()).getByLabelText('Traps checked').value).toBe('8');
-    expect(within(trapCard()).getByText('“checked all 8 traps”')).toBeTruthy();
     expect(scoreButton('2 Low').getAttribute('aria-pressed')).toBe('true');
-    expect(within(trapCard()).getByText('“i\'d call it a 2”')).toBeTruthy();
     expect(request.bodies('generate-report')[0].typedActivityScore).toBe(2);
     await waitFor(() => expect(sendButton().disabled).toBe(false));
     fireEvent.click(sendButton());
@@ -598,32 +582,16 @@ describe('counts and the technician\'s rating (step 4)', () => {
     });
   });
 
-  test('a rating picked by hand is the tech\'s: its words go, the reader is told it is set, and it is never filled over', async () => {
+  test('a rating picked by hand is the tech\'s: the reader is told it is set, and it is never filled over', async () => {
     const request = trapRequest();
     await openSheet(request, TRAPS);
     await generate(TRAP_NOTE);
     fireEvent.click(scoreButton('4 High'));
-    expect(within(trapCard()).queryByText('“i\'d call it a 2”')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     expect(request.bodies('/typed-facts')[1].scoreSet).toBe(true);
     expect(scoreButton('4 High').getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(scoreButton('2 Low'));
-    expect(within(trapCard()).queryByText('“i\'d call it a 2”')).toBeNull();
-  });
-
-  test('two values heard in the same words show those words once', async () => {
-    const request = trapRequest({
-      ...TRAP_READ,
-      values: { ...TRAP_READ.values, trap_actions: 'Traps reset, Bait/lure refreshed' },
-      heard: {
-        ...TRAP_READ.heard,
-        trap_actions: [{ value: 'Traps reset', quote: 'reset and re-baited all of them' }, { value: 'Bait/lure refreshed', quote: 'reset and re-baited all of them' }],
-      },
-    });
-    await openSheet(request, TRAPS);
-    await generate(TRAP_NOTE);
-    expect(within(fieldRow('Trap actions', trapCard())).getByText('“reset and re-baited all of them”')).toBeTruthy();
   });
 
   test('rodent trapping opens with zero chemical products pre-filled, always offers 1-tap Full form, and enforces PR #9217 trap count-out + invoiceAlreadySent', async () => {
@@ -776,7 +744,7 @@ describe('counts and the technician\'s rating (step 4)', () => {
     const request = trapRequest({ ...TRAP_READ, values: { species: 'Roof rat', trap_visit_type: 'Follow-up check' }, unclearFields: ['traps_checked'] });
     await openSheet(request, TRAPS);
     await generate(TRAP_NOTE);
-    expect(within(trapCard()).getByText('Not clear from your note. Enter the number.')).toBeTruthy();
+    expect(within(trapCard()).getByText('Enter the number.')).toBeTruthy();
   });
 
   test('an initial setup holds the send until its trap count is set, the count named as the traps set', async () => {

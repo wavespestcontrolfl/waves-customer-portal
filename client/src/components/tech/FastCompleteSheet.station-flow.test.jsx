@@ -148,7 +148,7 @@ describe('a termite bait station visit with the station map on', () => {
     expect(body.visitOutcome).toBe('completed');
   }, 20000);
 
-  test('the note names exceptions by station number: a chip each, with its words, sent as the full form sends them', async () => {
+  test('the note names exceptions by station number: a chip each, sent as the full form sends them', async () => {
     const request = makeRequest();
     await openSheet(request);
     await generate();
@@ -158,7 +158,7 @@ describe('a termite bait station visit with the station map on', () => {
     expect(within(card).getByText('4 stations, 2 flagged, the rest OK')).toBeTruthy();
     expect(within(card).getByRole('button', { name: 'Station 2: Activity' })).toBeTruthy();
     expect(within(card).getByRole('button', { name: 'Station 3: Serviced' })).toBeTruthy();
-    expect(within(card).getByText('Station 2: “station 2 had activity”')).toBeTruthy();
+    expect(card.textContent).not.toContain('“');
     const body = await send(request);
     const statuses = { 'st-termite-2': 'activity', 'st-termite-3': 'serviced' };
     const expected = fullFormBody(TERMITE_REGISTRY.stations.map((s) => ({ id: s.id })), statuses, 'termite');

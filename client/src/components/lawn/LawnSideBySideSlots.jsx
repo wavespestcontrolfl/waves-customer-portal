@@ -122,7 +122,7 @@ export default function LawnSideBySideSlots({
 
   return (
     <>
-      <ul data-testid="lawn-shot-list" aria-label="Lawn photo shots" className="lawn-shot-slides u-scroll-strip">
+      {slots.length > 0 && <ul data-testid="lawn-shot-list" aria-label="Lawn photo shots" className="lawn-shot-slides u-scroll-strip">
         {slots.map((shot) => {
           const added = slotSatisfied(photos, shot);
           const keys = shot.keys || [shot.key];
@@ -169,7 +169,7 @@ export default function LawnSideBySideSlots({
             </li>
           );
         })}
-      </ul>
+      </ul>}
       {slots.some((shot) => shot.key === "trouble") && troubleRow}
       {gaugeRow}
       <SideBySideZoomModal photo={zoomed} onClose={() => setZoomed(null)} />

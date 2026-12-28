@@ -64,7 +64,7 @@ async function open({ serviceKey = 'rodent_trapping', trapsOut = false, maps = n
 }
 const tap = (name) => fireEvent.click(screen.getByRole('button', { name }));
 const type = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
-const note = (value) => fireEvent.change(screen.getByPlaceholderText(/where the traps are/), { target: { value } });
+const note = (value) => fireEvent.change(screen.getByPlaceholderText('What did you find?'), { target: { value } });
 const footer = () => document.querySelector('.tech-visit-complete');
 const page = () => document.querySelector('.tech-visit-form-area').textContent;
 async function addPhoto(label) {

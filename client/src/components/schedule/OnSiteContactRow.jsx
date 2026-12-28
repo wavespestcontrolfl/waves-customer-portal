@@ -196,7 +196,7 @@ export function VisitBriefOnSiteCard({ service, services }) {
       data-testid="visit-brief-onsite-contact"
       style={{ marginBottom: 10, padding: '10px 12px', borderRadius: 6, border: `1px solid ${TECH_CARD.border}`, background: TECH_CARD.bg }}
     >
-      <div style={{ fontSize: 12, fontWeight: 500, color: TECH_CARD.muted, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+      <div style={{ fontSize: 14, fontWeight: 500, color: TECH_CARD.muted }}>
         {entries.length > 1 ? 'On-site contacts' : 'On-site contact'}
       </div>
       {entries.map((entry, idx) => (

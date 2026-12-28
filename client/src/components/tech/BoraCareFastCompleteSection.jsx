@@ -1,11 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Input } from '../ui';
+import { Button, Input } from '../ui';
 import { gallonsOf } from '../../lib/lawn-weed-gallons';
 import { gallonsText } from '../../lib/pest-tanks';
 import AmountTile, { useAmountTap } from './AmountTile';
-import { ProductSlides } from './ProductList';
+import { ProductSlides, useSlide } from './ProductList';
 import { Chip } from './FastCompleteParts';
-import GallonsPicker from './GallonsPicker';
 import SlideRow from './SlideRow';
 
 export const BORA_CARE_DILUTION_OPTIONS = Object.freeze([
@@ -21,8 +20,6 @@ export const BORA_CARE_NOTICE_PRESETS = Object.freeze([
   'Electrical panel',
 ]);
 
-// Tankfuls of the FlowZone; the gallons this home needs are always one of the buttons too.
-const MIX_GALLON_CHOICES = [[4, '4'], [8, '8'], [12, '12'], [16, '16'], [20, '20']];
 const MOST_MIX_GALLONS = 80;
 
 // The one way it goes on. The pest, the places and what was left out are in the technician's own words (owner 2026-12-26).
@@ -342,9 +339,22 @@ function mixDetail(state, row) {
 
 const BORA_LINE = 'bora-care';
 
+function MixGallonsBox({ state, locked, onMix }) {
+  return (
+    <div>
+      <label htmlFor="boracare-mix-gallons" className="tech-product-editor-label">Gallons of mix sprayed</label>
+      <Input id="boracare-mix-gallons" className="tech-visit-control" type="number" inputMode="decimal" min="0" max={MOST_MIX_GALLONS} step="any" disabled={locked} value={state.sprayedGallons ?? ''} onChange={(e) => onMix({ sprayedGallons: e.target.value, gallonsOther: true })} />
+      {Number(state.sprayedGallons) > MOST_MIX_GALLONS && <p className="tech-visit-warning" role="status">Enter {MOST_MIX_GALLONS} gallons or less.</p>}
+    </div>
+  );
+}
+
 // Bora-Care's own line: how strong, how many gallons of mix, and the concentrate and water in them.
 function BoraCareLine({ state, row, planned, locked, onMix, onTile }) {
   const { groupRef, open, tap } = useAmountTap(BORA_LINE);
+  // On a phone the tile opens this editor, so the way to the gallons is in it.
+  const slide = useSlide(BORA_LINE);
+  const asksGallons = state.gallonsOther || !planned;
   const on = row?.active === true;
   const mix = findDilutionOption(state.dilutionLabel);
   return (
@@ -361,7 +371,9 @@ function BoraCareLine({ state, row, planned, locked, onMix, onTile }) {
               <Chip key={opt.value} label={opt.label} pressed={opt.value === mix.value} disabled={locked} onClick={() => onMix({ dilutionLabel: opt.value, dilutionTouched: true })} />
             ))}
           </SlideRow>
-          <GallonsPicker quiet row={state} ask="Gallons of mix sprayed" options={MIX_GALLON_CHOICES} most={MOST_MIX_GALLONS} planned={planned} locked={locked} onChange={onMix} />
+          {/* The gallons follow the attic's size. A tap on the amount opens the box to correct them (owner 2026-12-28). */}
+          {asksGallons && <MixGallonsBox state={state} locked={locked} onMix={onMix} />}
+          {!asksGallons && slide && <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={() => onMix({ gallonsOther: true })}>Change amount</Button>}
           {on && Number(state.concentrateGal) > 0 && <p className="tech-weed-result">{`${fmtGal(state.concentrateGal)} gal Bora-Care + ${fmtGal(state.concentrateGal * mix.waterParts)} gal water`}</p>}
         </div>
       )}

@@ -1080,7 +1080,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
             <Answer chart={chart} response={response} activity={toolActivity} task={activeTask} {...answerLinks} />
             <ChoiceButtons choices={shownChoices} onChoose={chooseAnswer} disabled={choicesDisabled} />
             {!activeTask && <PendingActionsCard actions={pendingActions} variant="light" onResolved={onActionResolved} />}
-            <KnowledgeGapPrompt gaps={knowledgeGaps.gaps} update={knowledgeGaps.update} save={saveKnowledgeGap} variant="light" />
+            <KnowledgeGapPrompt gaps={knowledgeGaps.gaps} update={knowledgeGaps.update} save={saveKnowledgeGap} />
           </>}
         </AskBarPanel>
       )}

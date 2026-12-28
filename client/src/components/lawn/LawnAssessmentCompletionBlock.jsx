@@ -232,7 +232,7 @@ function LawnAssessmentCompletionBlock({
   // ({ analyze, confirm, openPhotoPicker }) lets the sheet's bottom button run
   // the same step as the in-flow button, with the same disabled rules. The full
   // completion form passes neither and is unchanged.
-  compact = false, photosOptional, // photosOptional: a one-time lawn service (owner 2026-12-24)
+  compact = false, photosOptional, hasCapture, // a one-time lawn service (owner 2026-12-24); Video and Photos stand above it
   onProgress,
   // The lawn sheet's treatment guide (GATE_LAWN_TREATMENT_GUIDE): one soft prompt for a close-up of
   // the blades and crown when the photos include a problem area. Off everywhere else.
@@ -497,7 +497,7 @@ function LawnAssessmentCompletionBlock({
 
   const hasResult = !!result?.assessment?.id;
   const confirmed = !!confirmedId;
-  const { photosReady, missingPhotoLabel, slots } = lawnPhotoReadiness(photos, { compact, hasResult, photosOptional });
+  const { photosReady, missingPhotoLabel, slots } = lawnPhotoReadiness(photos, { compact, hasResult, photosOptional, hasCapture, readingShots });
   const autoCompare = useAutoLawnComparison({
     // It starts by itself only once Front and Close-up are both in, so one optional photo never cuts the second short.
     active: { compact, hasResult, confirmed, photosReady: hasRequiredLawnPhotos(photos), confirming, disabled },

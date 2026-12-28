@@ -109,10 +109,7 @@ function say() {
 const voiceFillCalls = (request) => request.calls.filter((c) => c.path.endsWith('/voice-fill/clip'));
 const completeBodies = (request) => request.calls.filter((c) => c.path.endsWith('/complete')).map((c) => JSON.parse(c.options.body));
 const completeButton = () => screen.getByRole('button', { name: 'Send and finish' });
-// The tech's ✓ on everything the fill set (one tap per product, visit taps too).
-const confirmAll = () => {
-  for (const button of screen.queryAllByRole('button', { name: /^Confirm / })) fireEvent.click(button);
-};
+;
 
 describe('FastCompleteSheet voice fill, gate off', () => {
   test('no mic, no office note, no request, and the /complete body is the sheet\'s own', async () => {
@@ -151,7 +148,7 @@ describe('FastCompleteSheet voice fill, gate on', () => {
     expect(screen.getByLabelText('Office note (not on the report)')).toBeTruthy();
   });
 
-  test('what was said becomes ordinary taps, notes and Heard lines; Complete then waits on the Check', async () => {
+  test('what was said becomes ordinary taps, and notes, with nothing to confirm; only the Check holds Complete', async () => {
     const request = makeRequest();
     await openSheet(request);
     say('okay so I did the perimeter outside for ants and roaches, Taurus six ounces,', 'five grams of the Advion gel, light activity, 120 linear feet,', 'note for the office the gate code changed, and some other stuff');
@@ -167,11 +164,9 @@ describe('FastCompleteSheet voice fill, gate on', () => {
     // Notes: the customer note joins the visit note; the office note is its own field.
     expect(screen.getByLabelText('Tell me about the visit').value).toBe(FILL.customerNote);
     expect(screen.getByLabelText('Office note (not on the report)').value).toBe(FILL.officeNote);
-    // Heard lines, small and muted.
-    // (under the row and on its confirm item)
-    expect(screen.getAllByText('Heard: “Taurus six ounces”').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Heard: “five grams of the Advion gel”').length).toBeGreaterThan(0);
-    expect(screen.getAllByText(`Heard: “${FILL.visit.heard}”`).length).toBeGreaterThan(0);
+    // Trusted (owner 2026-12-28): no quotes of what was said, nothing to confirm.
+    expect(screen.queryByText(/Heard/)).toBeNull();
+    expect(screen.queryAllByRole('button', { name: /^Confirm/ })).toEqual([]);
     // The one thing it could not place is a Check, and it holds Complete.
     const check = screen.getByRole('region', { name: 'Check' });
     expect(within(check).getByText(/some other stuff/)).toBeTruthy();
@@ -181,15 +176,6 @@ describe('FastCompleteSheet voice fill, gate on', () => {
 
     fireEvent.click(within(check).getByRole('button', { name: '✓ Done' }));
     expect(screen.queryByRole('region', { name: 'Check' })).toBeNull();
-    // Everything the fill set still waits on the tech's ✓, each with its words.
-    const confirm = screen.getByRole('region', { name: 'Confirm what I filled' });
-    expect(within(confirm).getByText(/Taurus SC — 6 fl oz/)).toBeTruthy();
-    expect(within(confirm).getByText(/Pests: Ants, Roaches/)).toBeTruthy();
-    expect(within(confirm).getAllByText('Heard: “Taurus six ounces”').length).toBeGreaterThan(0);
-    expect(screen.getByText('Confirm what I filled.')).toBeTruthy();
-    expect(completeButton().disabled).toBe(true);
-    confirmAll();
-    expect(screen.queryByRole('region', { name: 'Confirm what I filled' })).toBeNull();
     expect(completeButton().disabled).toBe(false);
 
     fireEvent.click(completeButton());
@@ -216,23 +202,44 @@ describe('FastCompleteSheet voice fill, gate on', () => {
     await openSheet(request);
     say('Taurus six grams');
     const check = await screen.findByRole('region', { name: 'Check' });
-    expect(within(check).getByText('Heard “Taurus six grams” — enter the amount for Taurus SC.')).toBeTruthy();
+    expect(within(check).getByText('Enter the amount for Taurus SC.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Taurus SC — How much?' })).toBeTruthy();
     expect(completeButton().disabled).toBe(true);
   });
 
-  test('a tap the tech already made is kept, and the difference is a Check that fixing the field clears', async () => {
-    await openSheet(makeRequest());
+  test('a tap the tech already made is kept, and nothing is asked', async () => {
+    const request = makeRequest({ fill: { ...FILL, unclear: [] } });
+    await openSheet(request);
     fireEvent.click(screen.getByRole('button', { name: 'Heavy' }));
     say('light activity');
-    const check = await screen.findByRole('region', { name: 'Check' });
+    await screen.findByRole('button', { name: /^Taurus SC — .*6 fl oz/ });
     expect(screen.getByRole('button', { name: 'Heavy' }).getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByRole('button', { name: 'Light' }).getAttribute('aria-pressed')).toBe('false');
-    expect(within(check).getByText('You tapped Heavy; heard Light.')).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Check' })).toBeNull();
+    expect(completeButton().disabled).toBe(false);
+  });
 
-    // Changing the field it points at is the fix.
-    fireEvent.click(screen.getByRole('button', { name: 'Moderate' }));
-    expect(screen.queryByText('You tapped Heavy; heard Light.')).toBeNull();
+  test('a second recording corrects what the first one filled', async () => {
+    const request = makeRequest({ fill: { ...FILL, unclear: [] } });
+    request.onFill = (n) => (n > 1 ? { status: 200, body: { ...FILL, unclear: [], products: [{ ...FILL.products[0], amount: 8 }], visit: { ...FILL.visit, activity: 'moderate' } } } : null);
+    await openSheet(request);
+    say('first');
+    await screen.findByRole('button', { name: /^Taurus SC — .*6 fl oz/ });
+    say('second');
+    expect(await screen.findByRole('button', { name: /^Taurus SC — .*8 fl oz/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Moderate' }).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  test('an activity tapped after a recording stays when a second one says another', async () => {
+    const request = makeRequest({ fill: { ...FILL, unclear: [] } });
+    request.onFill = (n) => (n > 1 ? { status: 200, body: { ...FILL, unclear: [], products: [{ ...FILL.products[0], amount: 8 }], visit: { ...FILL.visit, activity: 'heavy' } } } : null);
+    await openSheet(request);
+    say('first');
+    await screen.findByRole('button', { name: /^Taurus SC — .*6 fl oz/ });
+    const tapped = screen.getAllByRole('button', { pressed: true }).find((button) => ['Light', 'Moderate'].includes(button.textContent));
+    fireEvent.click(tapped);
+    say('second');
+    await screen.findByRole('button', { name: /^Taurus SC — .*8 fl oz/ });
+    expect(tapped.getAttribute('aria-pressed')).toBe('true');
   });
 
   test('a Check holds Complete until it is dismissed', async () => {
@@ -247,9 +254,6 @@ describe('FastCompleteSheet voice fill, gate on', () => {
     fireEvent.click(screen.getAllByRole('button', { name: '✓ Done' })[0]);
     expect(completeButton().disabled).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: '✓ Done' }));
-    // the visit values it filled still wait on their ✓
-    expect(completeButton().disabled).toBe(true);
-    confirmAll();
     expect(completeButton().disabled).toBe(false);
   });
 
@@ -282,7 +286,6 @@ describe('FastCompleteSheet voice fill, gate on', () => {
     expect(screen.getByLabelText('Office note (not on the report)').value).not.toContain('Taurus six ounces');
 
     fireEvent.click(screen.getByRole('button', { name: '✓ Done' }));
-    confirmAll();
     fireEvent.click(completeButton());
     await waitFor(() => expect(completeBodies(request)).toHaveLength(1));
     const body = completeBodies(request)[0];
@@ -326,7 +329,6 @@ describe('FastCompleteSheet voice fill, gate on', () => {
     fireEvent.change(office, { target: { value: 'Gate code is 4-4-4-4 now.' } });
     expect(office.value).toBe('Gate code is 4-4-4-4 now.');
 
-    confirmAll();
     fireEvent.click(completeButton());
     await waitFor(() => expect(completeBodies(request)).toHaveLength(1));
     const body = completeBodies(request)[0];
@@ -339,23 +341,9 @@ describe('FastCompleteSheet voice fill, gate on', () => {
     await openSheet(request);
     say('hello');
     await waitFor(() => expect(screen.getByLabelText('Office note (not on the report)').value).toBe(''));
-    confirmAll();
     fireEvent.click(completeButton());
     await waitFor(() => expect(completeBodies(request)).toHaveLength(1));
     expect(completeBodies(request)[0]).not.toHaveProperty('officeNote');
-  });
-
-  test('one ✓ confirms one value; changing a filled value is the tech\'s own tap', async () => {
-    const request = makeRequest({ fill: { ...FILL, unclear: [] } });
-    await openSheet(request);
-    say('hello');
-    const confirm = await screen.findByRole('region', { name: 'Confirm what I filled' });
-    const before = within(confirm).getAllByRole('button', { name: /^Confirm / }).length;
-    fireEvent.click(within(confirm).getByRole('button', { name: /^Confirm Taurus SC/ }));
-    expect(within(screen.getByRole('region', { name: 'Confirm what I filled' })).getAllByRole('button', { name: /^Confirm / })).toHaveLength(before - 1);
-    // tapping a different activity level confirms the activity by changing it
-    fireEvent.click(screen.getByRole('button', { name: 'Moderate' }));
-    expect(screen.queryByRole('button', { name: /^Confirm Activity/ })).toBeNull();
   });
 
   test('a How the tech tapped is kept even when it is the default way', async () => {
@@ -364,8 +352,8 @@ describe('FastCompleteSheet voice fill, gate on', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Perimeter spray' }));
     fireEvent.click(screen.getByRole('button', { name: 'Spot treatment' }));
     say('perimeter');
-    const check = await screen.findByRole('region', { name: 'Check' });
-    expect(within(check).getByText('You tapped Spot treatment; heard Perimeter spray.')).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Ants' }).getAttribute('aria-pressed')).toBe('true'));
+    expect(screen.queryByRole('region', { name: 'Check' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Spot treatment' }).getAttribute('aria-pressed')).toBe('true');
   });
 
@@ -396,7 +384,6 @@ describe('FastCompleteSheet voice fill, gate on', () => {
     fireEvent.change(screen.getByLabelText('Office note (not on the report)'), { target: { value: 'Gate code is 1234.' } });
     say('hello');
     await waitFor(() => expect(screen.getByText('Office note is over 800 characters. Shorten it to complete.')).toBeTruthy());
-    confirmAll();
     expect(completeButton().disabled).toBe(true);
     fireEvent.change(screen.getByLabelText('Office note (not on the report)'), { target: { value: 'Gate code is 1234.' } });
     expect(completeButton().disabled).toBe(false);
@@ -407,14 +394,12 @@ describe('FastCompleteSheet voice fill, gate on', () => {
     request.onFill = (n) => (n > 1 ? { status: 404, body: { enabled: false } } : null);
     await openSheet(request);
     say('first');
-    await screen.findByRole('region', { name: 'Confirm what I filled' });
+    await screen.findByRole('region', { name: 'Check' });
     say('second');
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Talk: tell me what you did' })).toBeNull());
-    expect(screen.getByRole('region', { name: 'Confirm what I filled' })).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Check' })).toBeTruthy();
     expect(screen.getByLabelText('Office note (not on the report)')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '✓ Done' }));
-    confirmAll();
     expect(completeButton().disabled).toBe(false);
   });
 
@@ -478,32 +463,20 @@ describe('FastCompleteSheet voice fill, gate on', () => {
     expect(screen.getByRole('button', { name: 'Ants' }).disabled).toBe(false);
   });
 
-  test('a second recording locks the Confirm and Check buttons from the first fill', async () => {
+  test('a second recording locks the Check buttons from the first fill', async () => {
     await openSheet(makeRequest());
     say('first');
-    await screen.findByRole('region', { name: 'Confirm what I filled' });
+    await screen.findByRole('region', { name: 'Check' });
     React.act(() => {
       dictation.perSlot[0] = { listening: true };
       dictation.slots.forEach((slot) => slot?.rerender());
     });
-    for (const button of screen.getAllByRole('button', { name: /^Confirm / })) expect(button.disabled).toBe(true);
     expect(screen.getByRole('button', { name: '✓ Done' }).disabled).toBe(true);
     React.act(() => {
       dictation.perSlot[0] = { listening: false };
       dictation.slots.forEach((slot) => slot?.rerender());
     });
     expect(screen.getByRole('button', { name: '✓ Done' }).disabled).toBe(false);
-  });
-
-  test('✓ on an added product keeps its way against a later fill', async () => {
-    const request = makeRequest({ fill: { ...FILL, unclear: [], visit: { ...FILL.visit, method: '' } } });
-    request.onFill = (n) => (n > 1 ? { status: 200, body: { enabled: true, products: [{ productId: 'extra', amount: null, unit: '', sameAsLast: false, method: 'granular_broadcast', heard: 'broadcast the Advion' }], visit: { pests: [], otherPest: '', areas: [], method: '', linearFt: null, activity: '', heard: '' }, customerNote: '', officeNote: '', unclear: [] } } : null);
-    await openSheet(request);
-    say('first');
-    fireEvent.click(await screen.findByRole('button', { name: /^Confirm Advion Ant Bait Gel/ }));
-    say('second');
-    const check = await screen.findByRole('region', { name: 'Check' });
-    expect(within(check).getByText(/You picked bait placement; heard granular broadcast for Advion Ant Bait Gel\./)).toBeTruthy();
   });
 
   test('the voice mic waits while the note\'s mic is recording', async () => {
@@ -516,12 +489,11 @@ describe('FastCompleteSheet voice fill, gate on', () => {
     expect(screen.getByRole('button', { name: 'Talk: tell me what you did' }).disabled).toBe(true);
   });
 
-  test('✓ on a spray product whose fill set only an amount leaves it following How', async () => {
+  test('a spray product whose fill set only an amount still follows How', async () => {
     const request = makeRequest({ fill: { ...FILL, products: [{ productId: 'demand', amount: 2, unit: 'fl_oz', sameAsLast: false, method: '', heard: 'two ounces of Demand' }], unclear: [], visit: { ...FILL.visit, method: '' } } });
     await openSheet(request);
     say('hello');
-    fireEvent.click(await screen.findByRole('button', { name: /^Confirm Demand CS/ }));
-    confirmAll();
+    await screen.findByRole('button', { name: /^Demand CS/ });
     // the tech now taps Perimeter spray: the added spray row follows it
     fireEvent.click(within(screen.getByRole('heading', { name: 'How', level: 3 }).closest('section')).getByRole('button', { name: 'Perimeter spray' }));
     fireEvent.change(screen.getByLabelText('Linear ft sprayed'), { target: { value: '120' } });

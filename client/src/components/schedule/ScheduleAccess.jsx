@@ -327,7 +327,7 @@ export function ScheduleAccessSection({ service, variant = 'sheet', actions, onC
   if (panel) {
     return (
       <div className="mt-4">
-        <div className="u-label text-ink-tertiary mb-1">Access</div>
+        <div className="text-14 font-medium text-ink-tertiary mb-1">Access</div>
         {items}
       </div>
     );

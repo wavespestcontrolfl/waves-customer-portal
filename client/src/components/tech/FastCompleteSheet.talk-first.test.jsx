@@ -168,7 +168,7 @@ test('a spot product with no amount holds the send until one is entered', async 
 test('a product it could not tell is asked about, never guessed', async () => {
   const box = await open(makeRequest({ unclear: [{ heard: 'the pink stuff', reason: 'unknown_product' }] }));
   say(box, 'Sprayed the pink stuff.');
-  expect(await screen.findByText(/the pink stuff.*—/)).toBeTruthy();
+  expect(await screen.findByText(/the pink stuff.*: it is not a product on this list/)).toBeTruthy();
 });
 
 test('a described spray is answered by the mix on the list; a name it does not know is asked about', async () => {

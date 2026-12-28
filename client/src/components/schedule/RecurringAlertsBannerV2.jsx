@@ -83,7 +83,7 @@ export default function RecurringAlertsBannerV2() {
         <span className="text-14 font-medium text-alert-fg">
           {alerts.length} recurring plan{alerts.length === 1 ? '' : 's'} {alerts.length === 1 ? 'needs' : 'need'} review
         </span>
-        <span className="u-label text-alert-fg">{expanded ? 'Hide' : 'Review'}</span>
+        <span className="text-14 font-medium text-alert-fg">{expanded ? 'Hide' : 'Review'}</span>
       </button>
       {expanded && (
         <div className="mt-3 flex flex-col gap-2">
