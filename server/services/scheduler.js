@@ -4432,8 +4432,8 @@ function initScheduledJobs() {
     if (!isEnabled('seoIntelligence')) return;
     logger.info('Running: Link prospect indexer');
     try {
-      const Indexer = require('./seo/link-prospect-indexer');
-      await Indexer.run();
+      // Paid page lookups with no claim of their own, so a deploy overlap would pay for each page twice.
+      await runExclusive('link-prospect-indexer', () => require('./seo/link-prospect-indexer').run());
     } catch (err) { logger.error(`Link prospect indexer failed: ${err.message}`); }
   }, { timezone: 'America/New_York' });
 
@@ -4452,9 +4452,10 @@ function initScheduledJobs() {
     if (!isEnabled('signupRunner')) return;
     logger.info('Running: signup-lane classifier');
     try {
-      const classifier = require('./seo/signup-classifier');
-      const r = await classifier.run({ limit: 200 });
-      logger.info(`[signup-classifier] classified=${r.classified} ${JSON.stringify(r.byPolicy)}`);
+      await runExclusive('signup-classifier', async () => {
+        const r = await require('./seo/signup-classifier').run({ limit: 200 });
+        logger.info(`[signup-classifier] classified=${r.classified} ${JSON.stringify(r.byPolicy)}`);
+      });
     } catch (err) { logger.error(`Signup classifier failed: ${err.message}`); }
   }, { timezone: 'America/New_York' });
 
