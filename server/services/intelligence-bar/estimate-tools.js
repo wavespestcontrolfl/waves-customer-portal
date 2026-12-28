@@ -1465,7 +1465,7 @@ function withRoachTreatment(services, roachType) {
 // holds an area nothing verified. Both entry points drop it through this one function (pricing and the persisted inputs),
 // so the two cannot price the same measurements differently. Home termite bait with no plan named gets today's plan in
 // the same place; a plan the office asked for by name stays, and `termitePlan` holds a revised draft to the one it sold.
-function normalizeAgentEngineInputs(engineInputs, { termitePlan = null, quotedRules, roachType } = {}) {
+function normalizeAgentEngineInputs(engineInputs, { termitePlan = null, quotedRules, roachType = 'regular' } = {}) {
   if (!engineInputs || typeof engineInputs !== 'object' || Array.isArray(engineInputs)) return engineInputs;
   const { livingAreaSqFt: _unverified, ...rest } = engineInputs;
   return { ...rest, ...quotedRules, services: withNewTermiteBaitOffer(withRoachTreatment(rest.services, roachType), { keepPlan: true, isCommercial: rest.isCommercial, plan: termitePlan }) };
@@ -1505,7 +1505,8 @@ async function resolveAgentActivePlanMembership(accountPricing) {
 }
 
 function buildAgentPricingInput(rawEngineInput, accountPricing) {
-  const engineInput = { ...normalizeAgentEngineInputs(rawEngineInput) };
+  // The roach treatment was settled when these inputs were first normalized.
+  const engineInput = { ...normalizeAgentEngineInputs(rawEngineInput, { roachType: null }) };
   const priorQualifyingServices = accountPricing.priorQualifyingServices || [];
   if (priorQualifyingServices.length) engineInput.priorQualifyingServices = priorQualifyingServices;
   const isMember = priorQualifyingServices.length > 0
@@ -1793,7 +1794,7 @@ async function computeEstimate(rawInput, { includeRawEngineResult = false } = {}
     yearBuilt: input.yearBuilt,
     pool: input.pool,
     poolCage: input.poolCage,
-  }).filter(([, value]) => value !== undefined)), { roachType: 'regular' });
+  }).filter(([, value]) => value !== undefined)));
 
   let accountPricing = accountPricingFromContext();
   if (input.leadId) {
@@ -3520,7 +3521,7 @@ async function createAgentEstimateDraft(input, actionContext = {}) {
   const accountPricing = accountPricingFromContext(leadContext), soldTerms = await termsSoldOnDraft(input, leadResult.lead);
   const anchoredInput = {
     ...anchored.input,
-    engineInputs: normalizeAgentEngineInputs(anchored.input.engineInputs, { roachType: 'regular', ...soldTerms }),
+    engineInputs: normalizeAgentEngineInputs(anchored.input.engineInputs, soldTerms),
     evidenceVerification: verifyAgentEvidenceQuotes(anchored.input.evidence, leadContext),
   };
   const preview = await computeAgentDraftPreview(anchoredInput, accountPricing, soldTerms.cleanoutTerms);
