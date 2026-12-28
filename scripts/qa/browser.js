@@ -47,6 +47,15 @@ async function previewServer(root, requestedUrl) {
   } catch (error) { await close(); throw error; }
 }
 
+// On a phone the bottom tabs load their first page before they are tapped (`warmTab` on each page).
+const PHONE_TAB_PRELOADS = {
+  '/admin/schedule': { services: [], technicians: [] },
+  '/admin/communications/log': { messages: [] },
+  '/admin/communications/blocked-numbers': { numbers: [] },
+  '/admin/leads': { leads: [], total: 0 },
+  '/admin/customers': { customers: [], total: 0, totalPages: 1 },
+};
+
 async function launchBrowser() {
   try { return await chromium.launch({ headless: true }); }
   catch (error) {
@@ -89,4 +98,4 @@ async function waitForFonts(page) {
   }, families);
 }
 
-module.exports = { waitForFonts, previewPage, previewServer, launchBrowser, launchWebKit, evidence };
+module.exports = { PHONE_TAB_PRELOADS, waitForFonts, previewPage, previewServer, launchBrowser, launchWebKit, evidence };
