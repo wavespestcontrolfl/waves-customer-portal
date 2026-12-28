@@ -205,7 +205,7 @@ const NEXT_MORNING_KINDS = Object.keys(BELL_BANNER_KINDS).filter((kind) => BELL_
 
 /**
  * The banners last night held back for the nextMorning kinds, sent at 8 AM (scheduler.js): one per row
- * still unread and open, once (a claim per row, so a second instance sends nothing). Never throws.
+ * still unread and open, once (a claim per ring, so a second instance sends nothing and a ring on a later night still goes out). Never throws.
  */
 async function sendOvernightBanners(now = new Date()) {
   try {
@@ -218,7 +218,7 @@ async function sendOvernightBanners(now = new Date()) {
     for (const row of rows.filter((r) => isNightQuiet(new Date(ringStamp(r) || r.created_at)))) {
       const meta = metaOf(row.metadata);
       const kind = meta.choiceKey || meta.triggerKey;
-      if (!skipReason(row, { triggerKey: kind }) && await require('./sms-send-claims').takeSendClaim(`overnight_banner:${row.id}`)) {
+      if (!skipReason(row, { triggerKey: kind }) && await require('./sms-send-claims').takeSendClaim(`overnight_banner:${row.id}:${ringStamp(row) || 'first'}`)) {
         await sendBanner({ id: row.id, rungAt: ringStamp(row) }, kind, meta);
       }
     }

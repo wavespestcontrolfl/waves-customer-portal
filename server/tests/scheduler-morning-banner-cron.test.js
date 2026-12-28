@@ -1,6 +1,6 @@
 /**
  * The alerts held back overnight, sent by name in their own daily 8:00 AM ET cron (server/services/scheduler.js,
- * '0 8 * * *'): the job runs under runExclusive (a claim per alert inside it stops a second banner),
+ * '0 8 * * *'): the job runs under runExclusive (a claim per ring inside it stops a second banner),
  * a failed run is logged, never thrown out of the tick, and the schedule is 8:00 in America/New_York on every date,
  * the clock-change days included.
  *

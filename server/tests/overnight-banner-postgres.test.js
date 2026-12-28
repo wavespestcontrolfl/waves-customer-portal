@@ -22,7 +22,7 @@ describeDb('banners held back overnight', () => {
   afterEach(() => jest.useRealTimers());
   afterAll(async () => {
     await db('notifications').whereIn('id', ids).del();
-    await db('sms_send_claims').whereIn('claim_key', ids.map((id) => `overnight_banner:${id}`)).del();
+    await db('sms_send_claims').whereRaw("split_part(claim_key, ':', 1) = 'overnight_banner' AND split_part(claim_key, ':', 2) = ANY(?::text[])", [ids]).del();
     await db.destroy();
   });
 
@@ -55,5 +55,18 @@ describeDb('banners held back overnight', () => {
     const sent = triggerNotification.mock.calls.map(([key, { alertRowId }]) => [key, alertRowId]);
     expect(sent).toHaveLength(3);
     expect(sent).toEqual(expect.arrayContaining([['dispute_opened', dispute], ['call_commitment_overdue', promise], ['sms_operational_followup', again]]));
+  });
+
+  test('the same alert ringing again on the next night gets its banner again, once', async () => {
+    triggerNotification.mockClear();
+    const id = await write(new Date('2031-01-15T07:00:00Z'), { metadata: JSON.stringify({ triggerKey: 'estimate_stuck' }) });
+    const sent = () => triggerNotification.mock.calls.filter(([, { alertRowId }]) => alertRowId === id).length;
+    await sendOvernightBanners();
+    expect(sent()).toBe(1);
+    await db('notifications').where({ id }).update({ metadata: JSON.stringify({ triggerKey: 'estimate_stuck', rungAt: '2031-01-16T07:00:00.000Z' }) });
+    jest.setSystemTime(new Date('2031-01-16T13:00:00Z'));
+    await sendOvernightBanners();
+    await sendOvernightBanners();
+    expect(sent()).toBe(2);
   });
 });

@@ -878,7 +878,7 @@ AM ET `sendOvernightBanners` (`server/services/bell-banners.js`) sends each aler
 the alert's own words, and a tap opens its record. The kinds are the ones marked `nextMorning` in `BELL_BANNER_KINDS`: a
 text that still needs action, an overdue promise, a customer stuck booking, a phone-yes card, a chargeback and an accepted
 estimate. Only a row that last rang between 9:00 PM and 7:00 AM and is still unread and open goes out, once (an
-`sms_send_claims` row per alert). None waiting sends nothing. Each kind keeps its own Ring, List or Off switch. It sends
+`sms_send_claims` row per ring, so one that rings again on a later night goes out again). None waiting sends nothing. Each kind keeps its own Ring, List or Off switch. It sends
 nothing to a customer.
 
 The 9 AM "Call today" banner (owner 2026-11-19, plan page "Lead to Customer Plan", phase 1; no gate, an internal admin

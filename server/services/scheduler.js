@@ -6248,7 +6248,7 @@ function initScheduledJobs() {
 
   // =========================================================================
   // DAILY 8AM — the alerts last night held back, each by name (bell-banners.js, owner 2026-12-28; the count that
-  // went out here before is gone). Push only, admin phones only, nothing when none waits. One claim per alert row
+  // went out here before is gone). Push only, admin phones only, nothing when none waits. One claim per ring
   // stops a second banner. Sends nothing to a customer.
   // =========================================================================
   cron.schedule('0 8 * * *', async () => {
