@@ -59,7 +59,7 @@ test('labels that cannot be read leave the card standing', async () => {
 test('an SOP shows the card for a pre-treat, and any other SOP stays as it is', async () => {
   const sop = { available: true, service: { programKey: 'termite', visitNumber: 7 } };
   mockJob.mockResolvedValue({ squareFootage: 900, productName: null });
-  expect((await withPretreatCard(sop, conn)).pretreat.slabSqFt).toBeNull();
+  expect((await withPretreatCard(sop, conn)).pretreat).toMatchObject({ slabSqFt: null, parts: ['Bring', 'Check', 'Mix', 'Spray', 'Finish'] });
   expect((await withPretreatCard(sop, conn, 'v1')).pretreat.slabSqFt).toBe(900);
   for (const other of [{ ...sop, service: { programKey: 'termite', visitNumber: 3 } }, { available: false }, null]) {
     expect(await withPretreatCard(other, conn, 'v1')).toBe(other);

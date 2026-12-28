@@ -98,8 +98,13 @@ describeDb('SOP on the job (PostgreSQL)', () => {
     expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('[tree-shrub'));
     expect(card.home.beds.sqft).toBe(2000);
     expect(card.spread.find(({ key }) => key === 'snapshot')).toMatchObject({ lb: 6.9, scoops: 6.5, skip: null });
+    // The office is told about a step of the card; a written line the card took the place of is refused.
+    const { revision, primaryLines: [written] } = await loadVisitSop(id);
+    const report = (step) => reportStep({ visitId: id, technicianId: null, revision, step, note: 'Fixture note' });
+    expect(await report('Spread: Snapshot 2.5TG')).toMatchObject({ statusCode: 201 });
+    expect(await report(written)).toMatchObject({ statusCode: 400 });
     await saveVisitSop(id);
-    const { revision } = await savedFor(id);
+    expect((await savedFor(id)).revision).toBe(revision);
     expect((await mockPg('sop_revisions').where({ revision }).first()).content.treeShrub).toBeUndefined();
   });
 

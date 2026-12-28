@@ -83,7 +83,10 @@ it("says why a product is skipped, and never brings it or counts it as used", ()
 
 it("shows the rate and every palm size with no home behind it", () => {
   show({ home: null, spread: [{ ...snapshot, lb: null, scoops: null }, { ...palm, lb: null, scoops: null }], nextDay: undefined });
+  expect(part("Spread, if due").getByText("Snapshot 2.5TG")).toBeInTheDocument();
   step("Spread");
+  expect(part("Only if due").getByText("60 days since the last, once a quarter")).toBeInTheDocument();
+  expect(part("Only if due").getByText("3 months since the last")).toBeInTheDocument();
   expect(part("Weed barrier").getByText("3.45 lb per 1,000 sq ft")).toBeInTheDocument();
   expect(part("Palm food").getByText("½ scoop each")).toBeInTheDocument();
   step("Finish");
@@ -93,10 +96,10 @@ it("shows the rate and every palm size with no home behind it", () => {
 it("opens a month from the year of the 6 or the 4 a year plan", () => {
   const onMonth = vi.fn();
   render(<TreeShrubYear onMonth={onMonth} />);
-  expect(part("Spread").getAllByRole("button")).toHaveLength(6);
-  expect(part("Spread").getByRole("button", { name: /March/ })).toHaveTextContent("Check and treat");
+  expect(part("Starting in January").getAllByRole("button")).toHaveLength(6);
+  expect(part("Starting in January").getByRole("button", { name: /March/ })).toHaveTextContent("Check and treat");
   step("4 a year");
-  expect(part("Spread").getAllByRole("button")).toHaveLength(4);
-  fireEvent.click(part("Spread").getByRole("button", { name: /July/ }));
+  expect(part("Starting in January").getAllByRole("button")).toHaveLength(4);
+  fireEvent.click(part("Starting in January").getByRole("button", { name: /July/ }));
   expect(onMonth).toHaveBeenCalledWith("Jul");
 });

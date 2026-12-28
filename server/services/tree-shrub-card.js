@@ -125,14 +125,17 @@ async function treeShrubCard(conn, step, visitId) {
     const { lb = null, scoops = null, skip = null } = plan?.doses.find(({ productId }) => productId === String(row?.id)) || {};
     return { lb, scoops, skip };
   };
+  const finds = findsOf(keys, labels).map((find) => (find.key === 'f13013' ? { ...find, ...doseOf('f13013') } : find));
   return {
+    // What "This step is wrong" can name (sop-step-reports.js).
+    parts: ['Bring', 'Check', ...spreadKeys.map((key) => `Spread: ${named(key).name}`), 'Spread: keep off and clean up', ...finds.map(({ see, name }) => `Treat: ${see}, ${name}`), 'Finish'],
     month: step.month,
     ...(visitId && await visitFacts(conn, visitId)),
     home: plan && { beds: plan.beds, palms: plan.palms, palmsOnFile: plan.palmsOnFile },
     palmSizes,
     spread: spreadKeys.map((key) => ({ key, kind: key === 'snapshot' ? 'beds' : 'palms', name: named(key).name, use: SPREAD[key], picture: pictureOf(key),
       ...(BED_LB_PER_1000[key] && { rate: BED_LB_PER_1000[key] }), ...doseOf(key) })),
-    finds: findsOf(keys, labels).map((find) => (find.key === 'f13013' ? { ...find, ...doseOf('f13013') } : find)),
+    finds,
     pictures: Object.fromEntries(Object.entries(PICTURES).map(([key, name]) => [key, productThumb(name)])),
   };
 }

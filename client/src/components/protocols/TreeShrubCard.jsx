@@ -29,15 +29,16 @@ const Item = ({ url, name, ...row }) => <OpenRow name={name} {...row} picture={<
 const pounds = ({ lb }) => lb > 0 && `${lb} lb`;
 const palmCount = (home) => home?.palms && Object.values(home.palms).reduce((sum, n) => sum + n, 0);
 const noneHere = (home, { kind }) => (kind === "beds" ? home?.beds.sqft === 0 : palmCount(home) === 0);
+const DUE = { beds: "60 days since the last, once a quarter", palms: "3 months since the last" };
 const due = ({ spread, home }) => spread.filter((product) => !product.skip && !noneHere(home, product));
 
 function Bring({ card }) {
-  const { pictures, finds } = card;
+  const { pictures, finds, home } = card;
   const spread = due(card);
   const special = [...new Set(finds.map((find) => find.gloves))].filter((key) => key !== "nitrile");
   const usedFor = (key) => `For ${[...new Set(finds.filter((find) => find.gloves === key).map((find) => find.name))].join(", ")}`;
   return <>
-    {spread.length > 0 && <RowCard title="Spread">
+    {spread.length > 0 && <RowCard title={home ? "Spread" : "Spread, if due"}>
       {spread.map((product) => <Item key={product.key} url={product.picture} name={product.name} note={product.use} value={pounds(product)} />)}
       {spread.some(({ kind }) => kind === "beds") && <Item url={pictures.handSpreader} name="Hand spreader" />}
       <Item name="1 lb scoop" />
@@ -97,6 +98,7 @@ function Spread({ card }) {
   const spread = due(card);
   const skipped = card.spread.filter(({ skip }) => skip);
   return <>
+    {!card.home && <RowCard title="Only if due">{spread.map(({ key, name, kind }) => <OpenRow key={key} name={name} note={DUE[kind]} />)}</RowCard>}
     {spread.map((product) => (product.kind === "beds" ? <BedsCard key={product.key} product={product} />
       : <PalmCard key={product.key} product={product} home={card.home} sizes={card.palmSizes} />))}
     {skipped.length > 0 && <RowCard title="Skip today">
@@ -190,7 +192,7 @@ export function TreeShrubYear({ onMonth }) {
   const [plan, setPlan] = useState("6 a year");
   return <>
     <Tabs value={plan} onValueChange={setPlan} variant="section"><TabList aria-label="Plan">{Object.keys(YEAR).map((each) => <Tab key={each} value={each}>{each}</Tab>)}</TabList></Tabs>
-    <RowCard title="Spread">{Object.entries(YEAR[plan]).map(([month, spread]) => <OpenRow key={month} name={month} note={workOf(month, spread)} onOpen={() => onMonth(month.slice(0, 3))} />)}</RowCard>
+    <RowCard title="Starting in January">{Object.entries(YEAR[plan]).map(([month, spread]) => <OpenRow key={month} name={month} note={workOf(month, spread)} onOpen={() => onMonth(month.slice(0, 3))} />)}</RowCard>
     <SheetRows title="Every visit" lines={["Check every bed and palm", "Treat only what you find"]} />
   </>;
 }
