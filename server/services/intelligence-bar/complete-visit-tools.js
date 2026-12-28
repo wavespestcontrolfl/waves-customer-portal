@@ -529,7 +529,7 @@ function troubleAloud(plan, body) {
 
 // What the completion itself answered: the text and the invoice. Product warnings go to the admin notifications only (owner 2026-12-26).
 function doneResult(plan, body) {
-  if (body.held) return heldResult(plan);
+  if (body.held) return heldResult(plan, body.stagedId);
   const text = plan.sends_nothing ? 'Nothing was sent to the customer.' : TEXT_OUTCOMES[body.completionSmsStatus] || 'The report text did NOT go out. Check the visit’s messages.';
   const paid = ['paid', 'prepaid'].includes(body.invoiceStatus);
   const invoice = !body.invoiceId ? 'No invoice was made.' : `The invoice is ${body.invoiceStatus || 'made'}${paid ? '' : `, with ${usd(body.invoiceTotal || 0)} due`}.`;
@@ -544,8 +544,8 @@ function doneResult(plan, body) {
 }
 
 // Nothing is finished, sent or billed yet, and it says so.
-const heldResult = (plan) => ({
-  success: true, appointment_id: plan.appointment_id, customer_name: plan.customer_name, invoice_id: null, said: Hold.SAID,
+const heldResult = (plan, stagedId) => ({
+  success: true, appointment_id: plan.appointment_id, customer_name: plan.customer_name, invoice_id: null, said: Hold.SAID, staged_id: stagedId, // glasses-undo.js finds it by this
   note: 'The visit waits one minute, then it finishes. Nothing was sent or billed yet. Open the visit to stop it.',
 });
 
@@ -556,10 +556,13 @@ async function afterTrouble(plan, message) {
   return { outcome_unknown: true, code: 'execution_interrupted', error: 'The visit may be completed, but its invoice or messages may not have finished. Check the visit before doing anything else.' };
 }
 
+// The minute is part of what he approves: a card made with it never runs without it, and the other way round.
+const waits = (plan) => (plan.preview && Hold.holding() ? { ...plan, held: true, _version: { ...plan._version, held: true } } : plan);
+
 async function commit(input, actionContext) {
   const pinned = input._verified_complete_visit_version;
   if (!pinned) return refusal('Use the confirmation card to approve this.', 'approval_required');
-  const plan = await buildPlan(input);
+  const plan = waits(await buildPlan(input));
   if (plan.error) return refusal(`Nothing was changed: ${plan.error}`, plan.code, { preview_changed: true });
   const approved = JSON.stringify(plan._version);
   if (approved !== JSON.stringify(pinned)) {
@@ -568,10 +571,10 @@ async function commit(input, actionContext) {
   // His yes to the card is his yes to what the photo shows. The completion takes only a confirmed one.
   const technicianId = actionContext.technicianId || null;
   await require('../lawn-front-photo').confirmPhoto(pinned.body.lawnAssessmentId, technicianId);
-  const idempotencyKey = `${Hold.KEY}${plan.appointment_id}:${createHash('sha256').update(approved).digest('hex').slice(0, 32)}`;
+  const idempotencyKey = `ib-complete:${plan.appointment_id}:${createHash('sha256').update(approved).digest('hex').slice(0, 32)}`;
   let result;
   try {
-    result = await Hold.completer()({
+    result = await Hold.completer(plan.held)({
       serviceId: plan.appointment_id,
       body: plan._version.body,
       actor: { techRole: 'admin', technicianId, technician: null },
@@ -584,8 +587,6 @@ async function commit(input, actionContext) {
   if (result?.status === 200 && result.body?.success === true) return doneResult(plan, result.body);
   return afterTrouble(plan, result?.body?.error || 'it was refused.');
 }
-
-const waits = (plan) => (plan.preview && Hold.holding() ? { ...plan, held: true } : plan);
 
 async function executeCompleteVisitTool(toolName, input = {}, actionContext = {}) {
   if (toolName !== 'complete_visit') return { error: `Unknown tool: ${toolName}` };

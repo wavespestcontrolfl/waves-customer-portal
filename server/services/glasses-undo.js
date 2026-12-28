@@ -9,7 +9,6 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const Staged = require('./staged-service-completion');
-const { KEY } = require('./intelligence-bar/complete-visit-hold');
 const { ibUndoVisitLive } = require('../config/feature-gates');
 
 const LOOKS_BACK = '15 minutes';
@@ -28,15 +27,20 @@ const SAY = {
 const heard = (words) => words.toLowerCase().replace(/’/g, "'").replace(/[^a-z' ]+/g, ' ').replace(/\s+/g, ' ').trim();
 const asked = (words) => ibUndoVisitLive() && UNDO.test(heard(words));
 
-const lastFinish = (technicianId) => db(`${Staged.TABLE} as s`).join('scheduled_services as v', 'v.id', 's.scheduled_service_id').leftJoin('customers as c', 'c.id', 'v.customer_id')
-  .where('s.created_by_technician_id', technicianId).where('s.idempotency_key', 'like', `${KEY}%`).whereRaw(`s.created_at > now() - interval '${LOOKS_BACK}'`)
-  .orderBy('s.created_at', 'desc').first('s.id', 's.status', 's.scheduled_service_id', 'c.first_name', 'c.last_name');
+// The last finish he pressed twice for in the glasses, and what waits because of it: never one confirmed on a screen.
+const lastFinish = (technicianId) => db('glasses_commands as g').join('glasses_passes as p', 'p.id', 'g.pass_id').leftJoin('ib_pending_actions as a', 'a.id', 'g.card_id')
+  .leftJoin(`${Staged.TABLE} as s`, 's.id', db.raw("(a.result->>'staged_id')::uuid"))
+  .leftJoin('scheduled_services as v', 'v.id', 's.scheduled_service_id').leftJoin('customers as c', 'c.id', 'v.customer_id')
+  .where({ 'p.technician_id': technicianId, 'g.action': 'complete_visit' }).whereRaw(`g.pressed_at > now() - interval '${LOOKS_BACK}'`)
+  .whereRaw("COALESCE(g.press_outcome, 'outcome_unknown') IN ('completed', 'outcome_unknown')")
+  .orderBy('g.pressed_at', 'desc').first('s.id', 's.status', 's.scheduled_service_id', 'g.press_outcome', 'c.first_name', 'c.last_name');
 
 const ENDED = { cancelled: SAY.already, committing: SAY.tooLate, committed: SAY.tooLate, failed: SAY.failed };
 
 async function stopLast(technicianId) {
   const last = await lastFinish(technicianId);
   if (!last) return SAY.none;
+  if (!last.id) return last.press_outcome === 'completed' ? SAY.tooLate : SAY.broken; // it did not wait, or its answer is not known
   if (last.status !== 'pending') return ENDED[last.status] || SAY.broken;
   const { body } = await Staged.cancelStagedCompletion({ scheduledServiceId: last.scheduled_service_id, stageId: last.id, pendingOnly: true });
   // It started, or ended, between the read and the stop.

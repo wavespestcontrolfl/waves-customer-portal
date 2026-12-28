@@ -396,6 +396,17 @@ postgres('complete_visit on real Postgres', () => {
     beforeAll(() => { signedIn = techId; for (const key of HOLD) { saved[key] = process.env[key]; process.env[key] = 'true'; } });
     afterAll(() => { signedIn = null; for (const key of HOLD) delete process.env[key]; });
     const undo = async () => (await Undo.answer({ tech: { id: techId } })).say;
+    // What glasses-commands.js keeps of a double press; the presses themselves run in glasses-commands-db.test.js.
+    let pass;
+    beforeAll(async () => { [{ id: pass }] = await mockPg('glasses_passes').insert({ technician_id: techId, session_sid: randomUUID(), token_version: 1, expires_at: new Date(Date.now() + 3600000) }).returning('id'); });
+    afterAll(() => mockPg('glasses_passes').where({ id: pass }).del());
+    beforeEach(() => mockPg('glasses_commands').where({ pass_id: pass }).del());
+    const press = async (f) => {
+      const result = await run(f, await run(f));
+      const [{ id }] = await mockPg('ib_pending_actions').insert({ tool_name: 'complete_visit', params: {}, params_hash: 'x', requested_by: techId, expires_at: new Date(), result: JSON.stringify(result) }).returning('id');
+      await mockPg('glasses_commands').insert({ pass_id: pass, request_id: randomUUID(), action: 'complete_visit', card_id: id, pressed_at: new Date(), press_outcome: 'completed' });
+      return result;
+    };
     const nothingYet = async (f) => {
       expect(await statusOf(f)).toBe('confirmed');
       for (const table of ['service_records', 'invoices']) expect(await mockPg(table).where({ customer_id: f.customerId })).toHaveLength(0);
@@ -412,7 +423,7 @@ postgres('complete_visit on real Postgres', () => {
       const before = await stock();
       const card = await run(f);
       expect(card.held).toBe(true);
-      expect(await run(f, card)).toMatchObject({ success: true, said: 'It goes out in one minute. Say undo to stop it.' });
+      expect(await press(f)).toMatchObject({ success: true, said: 'It goes out in one minute. Say undo to stop it.' });
       await nothingYet(f);
       expect(await undo()).toBe('Stopped. Nothing was sent or billed. The visit for Fixture Complete is open again.');
       await afterTheMinute(f);
@@ -420,7 +431,7 @@ postgres('complete_visit on real Postgres', () => {
       expect(await stock()).toBe(before);
       expect(await undo()).toBe(Undo.SAY.already);
 
-      expect(await run(f, await run(f))).toMatchObject({ success: true });
+      expect(await press(f)).toMatchObject({ success: true });
       await afterTheMinute(f);
       expect(await statusOf(f)).toBe('completed');
       expect((await mockPg('invoices').where({ customer_id: f.customerId })).map((row) => Number(row.total))).toEqual([card.bill.invoice]);
@@ -431,7 +442,7 @@ postgres('complete_visit on real Postgres', () => {
 
     test('a finish that already started, or failed part way, is never called stopped', async () => {
       const f = await seed('pest_general_quarterly', { price: 100 });
-      await run(f, await run(f));
+      await press(f);
       const row = () => mockPg('staged_service_completions').where({ scheduled_service_id: f.id });
       for (const [status, say] of [['committing', Undo.SAY.tooLate], ['failed', Undo.SAY.failed]]) {
         await row().update({ status });
@@ -446,15 +457,30 @@ postgres('complete_visit on real Postgres', () => {
       expect((await row().first()).status).toBe('failed');
     });
 
-    test("another login's visit, and one finished on its sheet, are never touched", async () => {
-      const f = await seed('pest_general_quarterly', { price: 100 });
-      await run(f, await run(f));
-      const row = () => mockPg('staged_service_completions').where({ scheduled_service_id: f.id });
+    test("another login's visit, and one finished on a screen, are never touched", async () => {
+      const [pressed, onScreen] = [await seed('pest_general_quarterly', { price: 100 }), await seed('pest_general_quarterly', { price: 100 })];
+      await run(onScreen, await run(onScreen));
+      expect(await undo()).toBe(Undo.SAY.none);
+      await press(pressed);
+      await mockPg('staged_service_completions').where({ scheduled_service_id: onScreen.id }).update({ created_at: new Date(Date.now() + 1000) }); // the newest one
       expect((await Undo.answer({ tech: { id: randomUUID() } })).say).toBe(Undo.SAY.none);
-      await row().update({ idempotency_key: 'staged_from_the_sheet' });
-      expect(await undo()).not.toMatch(/^Stopped/);
-      expect((await row().first()).status).toBe('pending');
-      await row().update({ status: 'cancelled' });
+      const statuses = async () => Promise.all([pressed, onScreen].map(async (f) => (await mockPg('staged_service_completions').where({ scheduled_service_id: f.id }).first('status')).status));
+      expect(await statuses()).toEqual(['pending', 'pending']);
+      expect(await undo()).toMatch(/^Stopped/);
+      expect(await statuses()).toEqual(['cancelled', 'pending']);
+      await mockPg('staged_service_completions').where({ scheduled_service_id: onScreen.id }).update({ status: 'cancelled' });
+    });
+
+    test.each([['switched off', 'true', 'false'], ['switched on', 'false', 'true']])('the minute %s after the card: nothing runs, a fresh card is asked for', async (_label, before, after) => {
+      const f = await seed('pest_general_quarterly', { price: 100 });
+      try {
+        process.env.GATE_FAST_COMPLETE_UNDO_SEND = before;
+        const card = await run(f);
+        process.env.GATE_FAST_COMPLETE_UNDO_SEND = after;
+        expect(await run(f, card)).toMatchObject({ code: 'preview_changed' });
+        await nothingYet(f);
+        expect(await mockPg('staged_service_completions').where({ scheduled_service_id: f.id })).toHaveLength(0);
+      } finally { process.env.GATE_FAST_COMPLETE_UNDO_SEND = 'true'; }
     });
 
     test('without the hold there is no wait, and undo does not pretend', async () => {
@@ -462,11 +488,10 @@ postgres('complete_visit on real Postgres', () => {
       try {
         await mockPg('staged_service_completions').where({ created_by_technician_id: techId }).del();
         const f = await seed('pest_general_quarterly', { price: 100 });
-        const card = await run(f);
-        expect(card.held).toBeUndefined();
-        expect((await run(f, card)).said).toBeUndefined();
+        expect((await run(f)).held).toBeUndefined();
+        expect((await press(f)).said).toBeUndefined();
         expect(await statusOf(f)).toBe('completed');
-        expect(await undo()).toBe(Undo.SAY.none);
+        expect(await undo()).toBe(Undo.SAY.tooLate);
       } finally { process.env.GATE_FAST_COMPLETE_UNDO_SEND = 'true'; }
     });
   });

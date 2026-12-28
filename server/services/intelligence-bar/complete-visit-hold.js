@@ -10,9 +10,8 @@
 const db = require('../../models/db');
 const Staged = require('../staged-service-completion');
 
-const KEY = 'ib-complete:';
 const SAID = 'It goes out in one minute. Say undo to stop it.';
-const CARD_LINE = 'Waits one minute first. Until then, say undo or open the visit to stop it';
+const CARD_LINE = 'Waits one minute first. Until then, open the visit to stop it';
 
 function holding() {
   const gates = require('../../config/feature-gates');
@@ -28,10 +27,10 @@ async function hold({ body, idempotencyKey, serviceId, actor }) {
   });
   const staged = result.body?.staged;
   if (result.status >= 300 || !staged) return result;
-  return staged.status === 'committed' ? { status: 200, body: staged.result } : { status: 200, body: { success: true, held: true } };
+  return staged.status === 'committed' ? { status: 200, body: staged.result } : { status: 200, body: { success: true, held: true, stagedId: staged.id } };
 }
 
-/** What finishes the visit: the one-minute wait, or the completion itself. */
-const completer = () => (holding() ? hold : require('../complete-scheduled-service').completeScheduledService);
+/** What finishes the visit: the one-minute wait, or the completion itself, as the approved card said. */
+const completer = (held) => (held ? hold : require('../complete-scheduled-service').completeScheduledService);
 
-module.exports = { KEY, SAID, CARD_LINE, holding, completer };
+module.exports = { SAID, CARD_LINE, holding, completer };
