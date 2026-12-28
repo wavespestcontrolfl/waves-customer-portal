@@ -46,7 +46,7 @@ const { isLaterPackageVisit } = require('../services/protocol-package-stage');
 const { activeProtocolProducts } = require('../services/lawn-protocol-retired');
 const { fertilizerSafetyRules } = require('../services/lawn-fertilizer-safety');
 const jobCard = require('../services/job-card');
-const { loadVisitSop } = require('../services/visit-sop');
+const { loadVisitSop, withPriceList } = require('../services/visit-sop');
 const { withGearPhotos } = require('../services/visit-gear');
 const { programToRead, visitToRead } = require('../config/protocol-step-instructions');
 const stepReports = require('../services/sop-step-reports');
@@ -1113,7 +1113,8 @@ function protocolCatalogForViewer(req, payload) {
 // A SOP, with the stock picture of each piece of its equipment. Added for the screen only: a saved SOP never holds a picture.
 function sopForViewer(req, sop) {
   const shown = protocolCatalogForViewer(req, sop);
-  return shown.gear ? { ...shown, gear: withGearPhotos(shown.gear) } : shown;
+  // Customer prices are for every technician (owner 2026-12-23), so the list is put back whole after the cost words are taken out.
+  return { ...shown, ...(shown.gear && { gear: withGearPhotos(shown.gear) }), ...(sop.priceList && { priceList: sop.priceList }) };
 }
 
 function stripLawnMixItemPricing(item) {
@@ -2485,7 +2486,7 @@ async function handleServiceLibraryQuery(req, res, protocols) {
       res.status(400).json({ error: 'Valid serviceId is required.' });
       return true;
     }
-    const detail = await loadFieldServiceDetail(db, protocols, serviceId, { month, visit, grass });
+    const detail = await withPriceList(await loadFieldServiceDetail(db, protocols, serviceId, { month, visit, grass }));
     if (detail.notFound) {
       res.status(404).json({ error: 'Service not found.' });
       return true;

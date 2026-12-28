@@ -25881,9 +25881,19 @@ router.get(['/:id/visit-brief', '/:id/wdo-brief'], async (req, res, next) => {
       }
       return next;
     };
+    // What this visit costs the customer (services/visit-price.js), for the Brief's Price section (?price=1). A failed read only
+    // omits the key. finalRecheck covers it: the visit may have gone to another technician meanwhile.
+    const priceAsked = req.query.price === '1';
+    const withPrice = async (payload) => {
+      if (!priceAsked) return payload;
+      const price = await require('../services/visit-price').visitPrice(svc).catch((err) => {
+        logger.warn(`[admin-schedule] visit-brief price failed for ${svc.id}: ${err.message}`);
+      });
+      return price ? { ...payload, price } : payload;
+    };
     const finalRecheck = async (payload) => {
       const techHoldingCodes = isTechnicianRequest(req) && allowTechBriefAccessCodes;
-      if (!(techHoldingCodes || homeNoteLooked || PrevisitBrief.visitFactsGateEnabled() || require('../services/away-watch').awayWatchLive() || require('../config/feature-gates').visitAccessCardsLive())) return payload;
+      if (!(techHoldingCodes || priceAsked || homeNoteLooked || PrevisitBrief.visitFactsGateEnabled() || require('../services/away-watch').awayWatchLive() || require('../config/feature-gates').visitAccessCardsLive())) return payload;
       try {
         const recheckQ = db('scheduled_services')
           .where({ 'scheduled_services.id': svc.id, 'scheduled_services.customer_id': svc.customer_id })
@@ -25908,7 +25918,7 @@ router.get(['/:id/visit-brief', '/:id/wdo-brief'], async (req, res, next) => {
         return { brief: null };
       }
     };
-    const answer = async (payload) => res.json(await finalRecheck(withVisitTexts(await withHomeNote(await withAwayWatch(await withAccessFlags(await withFacts(payload)))))));
+    const answer = async (payload) => res.json(await finalRecheck(withVisitTexts(await withPrice(await withHomeNote(await withAwayWatch(await withAccessFlags(await withFacts(payload))))))));
     if (!svc.pre_service_brief) return answer({ brief: null });
     // The kill switch outranks persisted state: with GATE_PREVISIT_BRIEF
     // off, generic visit briefs cached while the gate was on are WITHDRAWN

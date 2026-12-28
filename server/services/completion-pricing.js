@@ -716,7 +716,41 @@ async function acceptedVisitBreakdown(service, { database = db, firstApplication
   return { breakdown: { base: quote.base, amount: quote.amount, discounts: quote.discounts.map(({ name, dollars }) => ({ name, dollars })) }, ...matched };
 }
 
-module.exports = { MONEY_FIELDS, visitPriceDecisionRecorded, loadCompletionPricing, completionPricingAnswer, prepareCompletionPricingReview, lockCompletionPricingEstimate,
+const isSanitationLine = (line) => /sanitation/.test(line.sourceLine?.service || line.serviceKey || '');
+
+// A saved quote's one-time rows, each once: the mapped result keeps them in two lists, one saying `detail` and the other `det`.
+function oneTimeRowsOnce(lines) {
+  return [...new Map(lines.filter((line) => line.source !== 'recurring').map((line) => {
+    const raw = line.sourceLine || {};
+    return [JSON.stringify([raw.service, line.estimateLabel, raw.detail || raw.det || null, acceptedPricing(line).amount]), line];
+  })).values()];
+}
+
+/**
+ * What the accepted estimate charges for this visit's own service, for display only: { estimate, lines, amount, unit }, or null.
+ * One-time work can be several rows (exclusion: spots, covers, mesh), and a package discount comes off the whole quote, not its
+ * rows, so their `amount` is given only when every row adds up to the quote's one-time total.
+ */
+async function acceptedVisitQuote(service, serviceKey, database = db) {
+  const { estimate } = await readEstimate(service, database);
+  if (!estimate) return null;
+  const all = await estimateScheduleLines(database, estimate);
+  const oneTime = oneTimeRowsOnce(all);
+  // The schedule files a sanitation row under exclusion, so sanitation is told apart by the row itself.
+  const sanitation = /^rodent_sanitation_/.test(serviceKey || '');
+  const lines = oneTime.filter((line) => (sanitation ? isSanitationLine(line)
+    : !isSanitationLine(line) && matchServiceLine(service, [line]).status === 'matched'));
+  const recurring = matchServiceLine(service, all.filter((line) => line.source === 'recurring'));
+  if (recurring.status === 'matched') {
+    return lines.length ? null : { estimate, lines: [recurring.line], ...pick(acceptedPricing(recurring.line), ['amount', 'unit']) };
+  }
+  if (!lines.length) return null;
+  const sum = (rows) => rows.reduce((total, line) => total + (acceptedPricing(line).amount ?? NaN), 0);
+  const reconciled = sameMoney(sum(oneTime), estimate.onetime_total);
+  return { estimate, lines, unit: 'one_time', amount: reconciled ? money(sum(lines)) : null };
+}
+
+module.exports = { MONEY_FIELDS, acceptedVisitQuote, visitPriceDecisionRecorded, loadCompletionPricing, completionPricingAnswer, prepareCompletionPricingReview, lockCompletionPricingEstimate,
   commitCompletionPricingReview, lockCompletionPricingParent, committedCompletionPrice, acceptedPricing, acceptedVisitBreakdown,
   matchServiceLine, propertyMatches, money, sameMoney, estimateDiscountContext, invoiceDiscountContext, staffDiscountOnRecurring,
   pricingRecords, serviceEngineLines, engineTierRecord };
