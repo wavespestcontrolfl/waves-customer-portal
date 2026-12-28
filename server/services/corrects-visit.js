@@ -1,0 +1,138 @@
+'use strict';
+
+/**
+ * Which visit a re-service (callback) puts right: scheduled_services.corrects_visit_id (owner 2026-12-28 "build it"; a
+ * callback counts against the technician who did the first job, callback-credit.js).
+ *
+ *  - The visits that fit are callback-credit.js's own rule (SOURCES_SQL, SOURCE_OF_SQL, creditCategory): same customer
+ *    and home, same kind of service, a finished regular visit in the LOOKBACK_DAYS before.
+ *  - Exactly one fits: the link is set by itself, when the re-service is booked or, if still blank, when it is finished.
+ *    Several or none: it stays blank, and the office picks on the visit (readBox / setLink).
+ *  - It never blocks its caller: syncReserviceLinks runs in a savepoint, waits for no other visit's lock, and a failure
+ *    leaves the link blank.
+ * It writes the two corrects_visit columns and nothing else, not even updated_at: a link is not an edit of the visit, and
+ * undoing a customer merge refuses visits edited since.
+ */
+const db = require('../models/db');
+const logger = require('./logger');
+const { creditCategory, LOOKBACK_DAYS, SOURCES_SQL, SOURCE_OF_SQL } = require('./callback-credit');
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const CHANGED = 'This visit changed. Check it and try again.';
+const refuse = (status, code, message) => Object.assign(new Error(message), { status, code, isOperational: true });
+
+/**
+ * The visits `visitId` may put right, newest first: { id, date, service, technician, inWindow }. The visit it is linked to
+ * now is listed even once the re-service has moved more than LOOKBACK_DAYS past it (inWindow false).
+ */
+async function candidatesFor(conn, visitId) {
+  const { rows } = await conn.raw(`
+    SELECT src.scheduled_service_id AS id, to_char(src.service_date, 'YYYY-MM-DD') AS date, src.service_type AS service, t.name AS technician,
+           cv.service_type AS callback_service, src.service_date >= cb.day - CAST(? AS integer) AS in_window
+      FROM scheduled_services cv
+      LEFT JOIN LATERAL (SELECT r.service_date, r.created_at FROM service_records r
+        WHERE r.scheduled_service_id = cv.id ORDER BY r.created_at DESC, r.id DESC LIMIT 1) own ON true
+     CROSS JOIN LATERAL (SELECT COALESCE(own.service_date, cv.scheduled_date) AS day, COALESCE(own.created_at, cv.completed_at, now()) AS recorded_at) cb
+      JOIN ${SOURCES_SQL} src
+        ON src.scheduled_service_id IS NOT NULL
+       AND ${SOURCE_OF_SQL('src', { customer: 'cv.customer_id', visit: 'cv.id', property: 'cv.property_id', day: 'cb.day', recordedAt: 'cb.recorded_at' })}
+       AND (src.service_date >= cb.day - CAST(? AS integer) OR src.scheduled_service_id = cv.corrects_visit_id)
+      LEFT JOIN technicians t ON t.id = src.technician_id
+     WHERE cv.id = ?
+     ORDER BY src.service_date DESC, src.created_at DESC`, [LOOKBACK_DAYS, LOOKBACK_DAYS, visitId]);
+  return rows.filter((row) => creditCategory(row.service) === creditCategory(row.callback_service))
+    .map((row) => ({ id: row.id, date: row.date, service: row.service, technician: row.technician, inWindow: row.in_window }));
+}
+
+/** The one visit that fits, or null when several or none do. */
+async function onlyCandidate(conn, visitId) {
+  const open = (await candidatesFor(conn, visitId)).filter((visit) => visit.inWindow);
+  return open.length === 1 ? open[0] : null;
+}
+
+// The foreign key takes this same lock on the linked visit. Taking it only when it is free means a booking never waits for,
+// or deadlocks with, someone editing that visit.
+const isFree = async (trx, id) => Boolean(await trx('scheduled_services').where({ id }).forKeyShare().skipLocked().first('id'));
+
+const save = (trx, id, link, setBy) => trx('scheduled_services').where({ id }).update({ corrects_visit_id: link, corrects_visit_set_by: setBy });
+
+async function settle(trx, visit) {
+  if (visit.is_callback !== true) return save(trx, visit.id, null, null);
+  if (visit.corrects_visit_set_by === 'cleared') return null;
+  if (visit.corrects_visit_id && (await candidatesFor(trx, visit.id)).some(({ id }) => id === visit.corrects_visit_id)) return null;
+  const only = await onlyCandidate(trx, visit.id);
+  const link = only && await isFree(trx, only.id) ? only.id : null;
+  return link || visit.corrects_visit_set_by ? save(trx, visit.id, link, link && 'automatic') : null;
+}
+
+/**
+ * Brings the link of these visits up to date after a booking, an edit or a completion: sets it when one visit fits, keeps one
+ * that still fits, drops one that no longer does, and clears it on a visit that is not a re-service any more. `wholePlan`
+ * includes the other visits of the same plan (an edit can change them too). Call it in the caller's transaction, after its
+ * own writes, so the visit rows are already locked. Never throws.
+ */
+async function syncReserviceLinks(conn, visitIds, { wholePlan = false } = {}) {
+  const ids = [visitIds].flat().filter(Boolean);
+  if (!ids.length) return;
+  try {
+    await conn.transaction(async (trx) => {
+      const visits = await trx('scheduled_services')
+        .where((q) => {
+          q.whereIn('id', ids);
+          if (wholePlan) q.orWhereIn('recurring_parent_id', trx('scheduled_services').whereIn('id', ids).select(trx.raw('COALESCE(recurring_parent_id, id)')));
+        })
+        .where((q) => q.where({ is_callback: true }).orWhereNotNull('corrects_visit_set_by'))
+        .select('id', 'is_callback', 'corrects_visit_id', 'corrects_visit_set_by');
+      for (const visit of visits) await settle(trx, visit);
+    });
+  } catch (err) {
+    logger.warn(`[corrects-visit] left as it was for ${ids.join(', ')}: ${err.message}`);
+  }
+}
+
+/** After a booking or a completion: a visit that is not a re-service costs no query. Never throws. Returns the visit. */
+async function linkIfReservice(trx, visit) {
+  if (visit.is_callback === true) await syncReserviceLinks(trx, visit.id);
+  return visit;
+}
+
+/** A customer merge was undone: a re-service and its visit that are now two customers' come apart. */
+async function dropLinksAcrossCustomers(trx, customerIds) {
+  await trx.raw(`UPDATE scheduled_services cv SET corrects_visit_id = NULL, corrects_visit_set_by = NULL
+    FROM scheduled_services sv WHERE sv.id = cv.corrects_visit_id AND sv.customer_id <> cv.customer_id AND cv.customer_id = ANY(?::uuid[])`, [customerIds]);
+}
+
+const stampOf = (visit) => `${visit.corrects_visit_set_by || ''}:${visit.corrects_visit_id || ''}`;
+
+/** The office's box on one visit: undefined = no such visit, { box: null } = not a re-service, or nothing it could put right. */
+async function readBox(visitId, conn = db) {
+  const visit = UUID_RE.test(visitId) && await conn('scheduled_services').where({ id: visitId })
+    .first('id', 'is_callback', 'corrects_visit_id', 'corrects_visit_set_by');
+  if (!visit) return undefined;
+  const found = visit.is_callback === true ? await candidatesFor(conn, visit.id) : [];
+  if (!found.length) return { box: null };
+  return {
+    box: {
+      stamp: stampOf(visit),
+      none: visit.corrects_visit_set_by === 'cleared',
+      visits: found.map(({ id, date, service, technician }) => ({ id, date, service, technician, picked: id === visit.corrects_visit_id })),
+    },
+  };
+}
+
+/** The office's pick: `pick` = one of the box's visits, or null for none of them. `stamp` = the box it was picked from. */
+async function setLink(visitId, { pick, stamp }, conn = db) {
+  if (pick !== null && !UUID_RE.test(pick)) throw refuse(400, 'bad_pick', 'Pick a visit.');
+  await conn.transaction(async (trx) => {
+    const visit = UUID_RE.test(visitId) && await trx('scheduled_services').where({ id: visitId }).forUpdate()
+      .first('id', 'is_callback', 'corrects_visit_id', 'corrects_visit_set_by');
+    if (!visit) throw refuse(404, 'not_found', 'Visit not found');
+    const fits = visit.is_callback === true && stampOf(visit) === stamp
+      && (pick === null || ((await candidatesFor(trx, visit.id)).some(({ id }) => id === pick) && await isFree(trx, pick)));
+    if (!fits) throw refuse(409, 'changed', CHANGED);
+    await save(trx, visit.id, pick, pick ? 'office' : 'cleared');
+  });
+  return readBox(visitId, conn);
+}
+
+module.exports = { linkIfReservice, syncReserviceLinks, onlyCandidate, dropLinksAcrossCustomers, readBox, setLink };

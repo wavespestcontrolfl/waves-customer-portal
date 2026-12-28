@@ -44,6 +44,7 @@ import EstimateProvenanceCard from './EstimateProvenanceCard';
 import BillingLaneCard from './BillingLaneCard';
 import PrepaidYearBox from './PrepaidYearBox';
 import SameDayJobs from './SameDayJobs';
+import ReserviceFor from './ReserviceFor';
 import VisitAgreementBanner from './VisitAgreementBanner';
 import ConsultationOutcomeSheet from '../ConsultationOutcomeSheet';
 import { canRecordConsultationOutcome } from '../../lib/consultationVisit';
@@ -1011,14 +1012,13 @@ export default function MobileAppointmentDetailSheet({
                   <span className="u-nums text-ink-secondary" style={{ fontSize: 14 }}>−${visitInvoice.creditApplied.toFixed(2)}</span>
                 </div>
               )}
-              <div className="text-ink-secondary" style={{ fontSize: 14, marginTop: 6 }}>
-                {visitInvoiceStatusNote(visitInvoice)}
-              </div>
+              <div className="text-ink-secondary" style={{ fontSize: 14, marginTop: 6 }}>{visitInvoiceStatusNote(visitInvoice)}</div>
             </div>
           )}
         </section>
 
         <SameDayJobs visitId={service.id} onChanged={() => onAccessChanged?.()} onLinkedJobs={setLinkedJobs} />
+        <ReserviceFor visit={service} office={adminActions} />
 
         {/* Estimate provenance — quoted vs current, plus the exact payment
             posture (annual prepay / setup fee / deposit) from the estimate.

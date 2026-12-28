@@ -1,0 +1,57 @@
+// @vitest-environment jsdom
+import React from 'react';
+import '@testing-library/jest-dom/vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import ReserviceFor from './ReserviceFor';
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+const reply = (body, ok = true) => ({ ok, status: ok ? 200 : 409, json: async () => body });
+const serve = (...replies) => vi.stubGlobal('fetch', vi.fn(async () => replies.shift()));
+const RE_SERVICE = { id: 'a', isCallback: true };
+const nov = { id: 'n', date: '2026-11-03', service: 'Monthly Pest Control', technician: 'Pat Sample', picked: false };
+const oct = { id: 'o', date: '2026-10-01', service: 'Quarterly Pest Control', technician: null, picked: false };
+const open = { stamp: ':', none: false, visits: [nov, oct] };
+const sent = (call) => JSON.parse(fetch.mock.calls[call][1].body);
+
+it('lists the visits that fit, none chosen, and saves the office\'s pick with one tap', async () => {
+  serve(reply({ box: open }), reply({ box: { ...open, stamp: 'office:o', visits: [nov, { ...oct, picked: true }] } }));
+  render(<ReserviceFor visit={RE_SERVICE} office />);
+  expect(await screen.findByText('Nov 3 · Monthly Pest Control')).toBeInTheDocument();
+  expect(screen.getByText('Pat Sample')).toBeInTheDocument();
+  expect(screen.getByText('No technician')).toBeInTheDocument();
+  screen.getAllByRole('radio').forEach((radio) => expect(radio).not.toBeChecked());
+  fireEvent.click(screen.getByRole('radio', { name: /Oct 1/ }));
+  await waitFor(() => expect(screen.getByRole('radio', { name: /Oct 1/ })).toBeChecked());
+  expect(fetch.mock.calls[1][0]).toContain('/admin/schedule/a/corrects-visit');
+  expect(sent(1)).toEqual({ pick: 'o', stamp: ':' });
+});
+
+it('None of these clears the visit the app picked', async () => {
+  serve(reply({ box: { stamp: 'automatic:n', none: false, visits: [{ ...nov, picked: true }] } }), reply({ box: { stamp: 'cleared:', none: true, visits: [nov] } }));
+  render(<ReserviceFor visit={RE_SERVICE} office />);
+  fireEvent.click(await screen.findByRole('radio', { name: 'None of these' }));
+  await waitFor(() => expect(screen.getByRole('radio', { name: 'None of these' })).toBeChecked());
+  expect(sent(1)).toEqual({ pick: null, stamp: 'automatic:n' });
+});
+
+it('a refused pick says so and shows the list as it is now; nothing to pick shows no box', async () => {
+  serve(reply({ box: open }), reply({ error: 'This visit changed. Check it and try again.' }, false), reply({ box: { ...open, visits: [{ ...nov, picked: true }] } }));
+  const { unmount } = render(<ReserviceFor visit={RE_SERVICE} office />);
+  fireEvent.click(await screen.findByRole('radio', { name: /Oct 1/ }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('This visit changed. Check it and try again.');
+  await waitFor(() => expect(screen.getByRole('radio', { name: /Nov 3/ })).toBeChecked());
+  unmount();
+  serve(reply({ box: null }));
+  const { container } = render(<ReserviceFor visit={RE_SERVICE} office />);
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  expect(container).toBeEmptyDOMElement();
+});
+
+it('a technician, or a visit that is not a re-service, has no box and asks for none', () => {
+  serve();
+  const { container } = render(<><ReserviceFor visit={RE_SERVICE} office={false} /><ReserviceFor visit={{ id: 'a', isCallback: false }} office /></>);
+  expect(container).toBeEmptyDOMElement();
+  expect(fetch).not.toHaveBeenCalled();
+});

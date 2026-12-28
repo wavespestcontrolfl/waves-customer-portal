@@ -10854,7 +10854,7 @@ async function scheduleCreateHandler(req, res, next) {
       });
       const adminCreateInsert = await completeScheduledServiceInsert(require('../services/same-day-fee').stampStaffSameDayFee(insertData, lockedLinkedEstimate, pricing), { trx, cols, source: { sourceAction: 'admin_manual' } });
       [svc] = await trx('scheduled_services').insert(adminCreateInsert).returning('*');
-      approvalRows.push(svc);
+      approvalRows.push(await require('../services/corrects-visit').linkIfReservice(trx, svc));
       if (separateProgram) {
         await trx('activity_log').insert({
           admin_user_id: req.technicianId || null,
@@ -18910,9 +18910,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
           const date = dateOnly(row.scheduled_date);
           if (!lockedRecurrenceDates.has(date)
             || !arrivalRouteFenceKeys.has(`${row.technician_id || 'unassigned'}:${date}`)) {
-            throw Object.assign(httpError(409, 'Appointments changed routes while saving — reload and save again.'), {
-              code: 'VISIT_CHANGED_RETRY',
-            });
+            throw Object.assign(httpError(409, 'Appointments changed routes while saving — reload and save again.'), { code: 'VISIT_CHANGED_RETRY' });
           }
           const start = normalizeHHMM(row.window_start);
           if (!start) continue;
@@ -18944,6 +18942,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
         await require('../services/scheduling/arrival-route').placeMovedVisit(trx, { serviceId: req.params.id, staffSave: true, lateDays: true });
       }
       await require('../services/scheduling/same-hour-tie-order').reconcileSameHourTiesAfterStaffEdit(trx, { scheduleMoveForNotice, assignmentNeedsChange, routeNumberTyped, commsPeek });
+      await require('../services/corrects-visit').syncReserviceLinks(trx, req.params.id, { wholePlan: true });
       onSiteContactChanged = (await require('../services/onsite-contact').saveOnSiteContactInTx(trx, { scheduledServiceId: req.params.id, parsed: parsedEditOnSiteContact, updatedBy: req.technicianId })).changed;
       // Every refusal in this handler has passed: only now do the Stripe cancels of the planned session
       // release run (they are external and cannot roll back with a rejected edit).

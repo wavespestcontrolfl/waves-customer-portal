@@ -108,6 +108,11 @@ describe('tech rewards scores input checks', () => {
       t.uuid('service_id');
       t.text('service_type');
       t.timestamp('completed_at', { useTz: true });
+      t.text('status').defaultTo('completed');
+      t.boolean('is_callback').defaultTo(false);
+      t.uuid('property_id');
+      t.uuid('corrects_visit_id');
+      t.text('corrects_visit_set_by');
     });
     await db.schema.withSchema(mockSchema).createTable('customers', (t) => {
       t.uuid('id').primary();

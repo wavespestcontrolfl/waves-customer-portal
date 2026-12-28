@@ -3,12 +3,18 @@
  * dashboard leaderboard (routes/admin-dashboard.js). GATE_CALLBACK_SOURCE_TECH
  * (census M9, second technician, 2026-10-25); off, nothing here runs.
  *
- * Today a callback counts against the technician who DOES it: the owner who
- * fixes the hire's pest visit shows the callback, the hire shows none. A
- * re-service row stores no link to the visit it corrects, so the source is
- * read: the latest earlier regular record (not itself a callback) for the
+ * Without it a callback counts against the technician who DOES it: the owner who
+ * fixes the hire's pest visit shows the callback, the hire shows none.
+ * A re-service stores the visit it corrects (scheduled_services.corrects_visit_id,
+ * set by corrects-visit.js): that visit's technician is credited. When the office
+ * said none of the earlier visits is the one ('cleared'), nothing is guessed and the
+ * callback stays with its own technician. A re-service with no link, or whose
+ * linked visit no longer qualifies, is read as before:
+ * the latest earlier regular record (not itself a callback) for the
  * same customer, in the same service category, with a technician, within
- * LOOKBACK_DAYS before the callback. On the callback's own date only a record
+ * LOOKBACK_DAYS before the callback. Both reads, and the visits the office picks
+ * from, share ONE rule: SOURCES_SQL + SOURCE_OF_SQL + creditCategory. The
+ * two visits are at one property when both name one. On the callback's own date only a record
  * created before the callback's record counts: a regular visit recorded later
  * that day cannot be the visit the callback corrects. The category is the
  * name classifier the night run uses (auto-dispatch/service-category.js
@@ -37,6 +43,23 @@ const PERFORMED_OUTCOME_SQL = (alias) => `COALESCE(${alias}.structured_notes->>'
 // SQL for 'some sibling record of this visit is flagged a callback' (a visit is a callback if any sibling is).
 const VISIT_IS_CALLBACK_SQL = (alias) => `(${alias}.is_callback IS TRUE OR (${alias}.scheduled_service_id IS NOT NULL AND EXISTS (
          SELECT 1 FROM service_records vcb WHERE vcb.scheduled_service_id = ${alias}.scheduled_service_id AND vcb.is_callback IS TRUE)))`;
+
+// SQL table: the work a callback can correct, one row per visit: the newest completed, performed record of a regular, completed
+// visit (a legacy record with no visit stands for itself), with the visit's property.
+const SOURCES_SQL = `(SELECT sr.id, sr.scheduled_service_id, sr.customer_id, sr.technician_id, sr.service_type, sr.service_date, sr.created_at, sv.property_id
+      FROM service_records sr
+      LEFT JOIN scheduled_services sv ON sv.id = sr.scheduled_service_id
+     WHERE sr.status = 'completed' AND ${PERFORMED_OUTCOME_SQL('sr')}
+       AND NOT ${VISIT_IS_CALLBACK_SQL('sr')}
+       AND (sv.id IS NULL OR (sv.status = 'completed' AND sv.is_callback IS NOT TRUE))
+       AND NOT EXISTS (SELECT 1 FROM service_records newer WHERE newer.scheduled_service_id = sr.scheduled_service_id
+         AND newer.status = 'completed' AND ${PERFORMED_OUTCOME_SQL('newer')} AND (newer.created_at, newer.id) > (sr.created_at, sr.id)))`;
+// SQL condition: that work (a SOURCES_SQL row) came before this callback, for the same customer and home. `callback` names
+// the callback's SQL expressions.
+const SOURCE_OF_SQL = (src, callback) => `${src}.customer_id = ${callback.customer}
+       AND (${callback.visit} IS NULL OR ${src}.scheduled_service_id IS DISTINCT FROM ${callback.visit})
+       AND (${callback.property} IS NULL OR ${src}.property_id IS NULL OR ${src}.property_id = ${callback.property})
+       AND (${src}.service_date < ${callback.day} OR (${src}.service_date = ${callback.day} AND ${src}.created_at < ${callback.recordedAt}))`;
 
 const visitKey = (alias) => `COALESCE(${alias}.scheduled_service_id::text, ${alias}.id::text)`;
 const performedCompleted = (alias) => `
@@ -78,8 +101,8 @@ function callbackSide({ distinctVisits, performedSourcesOnly, excludeInternalTes
  * (YYYY-MM-DD, inclusive). Opt-in options for the Tech Rewards score, off for every other reader:
  * distinctVisits resolves each scheduled service as ONE visit (a callback when any sibling record is flagged;
  * one canonical record, the newest performed sibling, gives its date, category and technician before any source
- * is chosen; a callback visit is never a source), performedSourcesOnly requires completed records with a
- * performed outcome (the shared non-performed list in visit-outcomes.js) for callbacks and sources, and
+ * is chosen), performedSourcesOnly requires completed records with a performed outcome (the shared non-performed list in
+ * visit-outcomes.js) for the callbacks too (a source always needs one), and
  * excludeInternalTests leaves out internal test customer records so test re-services never penalize a real score.
  * Returns a Map: technician id (string) or null (no technician anywhere) -> count.
  */
@@ -87,43 +110,42 @@ async function callbackCreditByTechnician(conn, {
   start, endDate, distinctVisits = false, performedSourcesOnly = false, excludeInternalTests = false,
 }) {
   const side = callbackSide({ distinctVisits, performedSourcesOnly, excludeInternalTests, start, endDate });
-  const result = await conn.raw(`
+  const { rows } = await conn.raw(`
+    WITH src AS MATERIALIZED ${SOURCES_SQL}
     SELECT cb.id AS callback_id,
            cb.service_type AS callback_type,
            cb.technician_id AS callback_tech_id,
            ${side.visit} AS callback_visit,
-           sr.technician_id AS source_tech_id,
-           sr.service_type AS source_type
+           cv.corrects_visit_set_by AS link_state,
+           COALESCE(src.scheduled_service_id = cv.corrects_visit_id, false) AS linked,
+           src.technician_id AS source_tech_id,
+           src.service_type AS source_type
       FROM ${side.from} cb
-      LEFT JOIN service_records sr
-        ON sr.customer_id = cb.customer_id
-       AND sr.id <> cb.id
-       AND sr.is_callback IS NOT TRUE${distinctVisits ? `
-       AND NOT ${VISIT_IS_CALLBACK_SQL('sr')}` : ''}
-       AND sr.technician_id IS NOT NULL${performedSourcesOnly ? performedCompleted('sr') : ''}
-       AND (sr.service_date < cb.service_date
-            OR (sr.service_date = cb.service_date AND sr.created_at < cb.created_at))
-       AND sr.service_date >= cb.service_date - CAST(? AS integer)
+      LEFT JOIN scheduled_services cv ON cv.id = cb.scheduled_service_id
+      LEFT JOIN src
+        ON src.id <> cb.id
+       AND ${SOURCE_OF_SQL('src', { customer: 'cb.customer_id', visit: 'cb.scheduled_service_id', property: 'cv.property_id', day: 'cb.service_date', recordedAt: 'cb.created_at' })}
+       AND ((src.service_date >= cb.service_date - CAST(? AS integer) AND src.technician_id IS NOT NULL) OR src.scheduled_service_id = cv.corrects_visit_id)
      WHERE ${side.where}
        AND cb.service_date >= ?
        AND cb.service_date <= ?
-     ORDER BY cb.id, sr.service_date DESC NULLS LAST, sr.created_at DESC NULLS LAST
+     ORDER BY cb.id, linked DESC, src.service_date DESC NULLS LAST, src.created_at DESC NULLS LAST
   `, [...side.params, LOOKBACK_DAYS, start, endDate]);
-  const rows = result?.rows || [];
 
-  // Rows arrive grouped by callback, newest candidate first: the first
-  // candidate in the callback's category is its source.
+  // Rows arrive grouped by callback, the linked visit first, then the newest: the first
+  // one in the callback's category is its source. A linked visit with no technician leaves the
+  // callback with its own; an unlinked one with none is passed over.
   const credited = new Map();
   for (const row of rows) {
     const id = distinctVisits ? String(row.callback_visit) : String(row.callback_id);
     let entry = credited.get(id);
     if (!entry) {
-      entry = { techId: row.callback_tech_id ?? null, category: creditCategory(row.callback_type), found: false };
+      entry = { techId: row.callback_tech_id ?? null, category: creditCategory(row.callback_type), found: row.link_state === 'cleared' };
       credited.set(id, entry);
     }
-    if (entry.found || row.source_tech_id == null) continue;
+    if (entry.found || row.source_type == null) continue;
     if (creditCategory(row.source_type) === entry.category) {
-      entry.techId = row.source_tech_id;
+      entry.techId = row.source_tech_id ?? entry.techId;
       entry.found = true;
     }
   }
@@ -136,4 +158,6 @@ async function callbackCreditByTechnician(conn, {
   return counts;
 }
 
-module.exports = { callbackCreditByTechnician, LOOKBACK_DAYS, PERFORMED_OUTCOME_SQL, VISIT_IS_CALLBACK_SQL };
+module.exports = {
+  callbackCreditByTechnician, creditCategory, LOOKBACK_DAYS, PERFORMED_OUTCOME_SQL, VISIT_IS_CALLBACK_SQL, SOURCES_SQL, SOURCE_OF_SQL,
+};
