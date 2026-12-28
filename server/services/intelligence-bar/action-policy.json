@@ -1431,6 +1431,14 @@
     "approval": null,
     "scope": "none"
   },
+  "get_equipment": {
+    "module": "truck-kit-tools.js",
+    "domain": "procurement",
+    "kind": "read",
+    "role": "admin",
+    "approval": null,
+    "scope": "none"
+  },
   "get_top_revenue_customers": {
     "module": "revenue-tools.js",
     "domain": "revenue",
@@ -2618,6 +2626,22 @@
     "role": "admin",
     "approval": "ui_confirm",
     "scope": "record"
+  },
+  "read_staff_document": {
+    "module": "staff-document-draft-tools.js",
+    "domain": "staff",
+    "kind": "read",
+    "role": "admin",
+    "approval": null,
+    "scope": "broad"
+  },
+  "draft_staff_document": {
+    "module": "staff-document-draft-tools.js",
+    "domain": "staff",
+    "kind": "internal_write",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "none"
   },
   "save_field_dev_note": {
     "module": "field-dev-notes-tools.js",

@@ -39,7 +39,7 @@ function mondayIndex(dateStr) {
   return dt ? (dt.getUTCDay() + 6) % 7 : 0;
 }
 
-function listRangeDates(from, to) {
+export function listRangeDates(from, to) {
   const start = parseYMD(from);
   const end = parseYMD(to);
   if (!start || !end || end < start) return [];
@@ -50,7 +50,7 @@ function listRangeDates(from, to) {
   return out;
 }
 
-function addDays(ymd, n) {
+export function addDays(ymd, n) {
   const d = new Date(`${ymd}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
@@ -77,7 +77,7 @@ function shortMonthDay(dateStr, { withMonth = true } = {}) {
   return dt.toLocaleDateString('en-US', withMonth ? { month: 'short', day: 'numeric', timeZone: 'UTC' } : { day: 'numeric', timeZone: 'UTC' });
 }
 
-function rangeLabel(from, to) {
+export function rangeLabel(from, to) {
   const a = parseYMD(from);
   const b = parseYMD(to);
   if (!a || !b) return '';
