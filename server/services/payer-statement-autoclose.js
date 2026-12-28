@@ -11,9 +11,9 @@ const { isEnabled, payerStatementAutoCloseLive } = require('../config/feature-ga
 const { etDateString } = require('../utils/datetime-et');
 const { finalizeStatement, loadStatementLines } = require('./payer-statements');
 const { sendStatementEmail, resolveApRecipient } = require('./payer-statement-email');
-const { raiseAdminAlert } = require('./admin-alert-compose');
+const { composeAdminAlert } = require('./admin-alert-compose');
 const { fitAction } = require('./admin-alert-names');
-const { openAdminAlertKeys, closeAdminAlertKeys } = require('./admin-alert-episodes');
+const { openAdminAlertKeys, closeAdminAlertKeys, raiseAdminAlertWithReopen } = require('./admin-alert-episodes');
 
 const KEY = 'payer-statement-close:';
 
@@ -25,8 +25,7 @@ async function ring(statement, company, kind, { owed, count }) {
     no_email: `${amount} for ${visits} cannot go out until they have a billing email.`,
     failed: `${amount} for ${visits} is closed, but the email did not go out.`,
   }[kind];
-  // A changed amount rewrites the standing bell without ringing it again.
-  await raiseAdminAlert('billing', {
+  const alert = composeAdminAlert({
     area: 'Billing',
     action: fitAction('Billing', company || 'a company', [(who) => `send ${who}'s monthly statement`, (who) => `send ${who}'s statement`]),
     why,
@@ -35,7 +34,12 @@ async function ring(statement, company, kind, { owed, count }) {
     subject: { type: 'check', id: `payer-statement:${statement.id}` },
     doneWhen: 'statement_sent',
     who: 'person',
-  }, { dedupeKey: `${KEY}${statement.id}:${kind}`, bellDefault: true, refreshOnDedupe: true, ringOnRefresh: () => false });
+  });
+  // A changed amount rewrites the standing bell quietly; one this job closed rings again when its condition comes back.
+  await raiseAdminAlertWithReopen('billing', alert.headline, alert.why, {
+    link: alert.link, metadata: alert.metadata, dedupeKey: `${KEY}${statement.id}:${kind}`,
+    bellDefault: true, refreshOnDedupe: true, ringOnRefresh: () => false,
+  });
 }
 
 async function closeAndSend(statement, conn) {

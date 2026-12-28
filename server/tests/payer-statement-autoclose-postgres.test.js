@@ -126,6 +126,30 @@ describeDb('month-end company statements', () => {
     expect((await bells(id))[0].body).toContain('billing email');
   });
 
+  test('a billing email added and then removed: the missing-email bell comes back', async () => {
+    delete process.env[GATE];
+    const id = await statement({ apEmail: null });
+    const setEmail = (ap_email) => db('payers').where({ id: payerIds[0] }).update({ ap_email });
+    const openKinds = async () => (await bells(id)).filter((bell) => !bell.done_at).map((bell) => bell.metadata.dedupeKey.split(':').pop());
+    await run();
+    expect(await openKinds()).toEqual(['no_email']);
+    await setEmail('ap@example.invalid');
+    await run();
+    expect(await openKinds()).toEqual(['ready']);
+    await setEmail(null);
+    await run();
+    expect(await openKinds()).toEqual(['no_email']);
+  });
+
+  test('a preview a person marked done stays done', async () => {
+    delete process.env[GATE];
+    const id = await statement();
+    await run();
+    await db('notifications').where({ id: (await bells(id))[0].id }).update({ done_at: new Date(), read_at: new Date() });
+    await run();
+    expect((await bells(id)).filter((bell) => !bell.done_at)).toHaveLength(0);
+  });
+
   test('everything on it was already paid: no $0 statement goes out and the invoice stays attached', async () => {
     const id = await statement({ invoiceStatus: 'paid' });
     await run();
