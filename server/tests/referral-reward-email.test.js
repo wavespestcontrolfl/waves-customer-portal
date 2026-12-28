@@ -8,7 +8,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const mockState = { settings: undefined, credits: [], immediate: [], messages: {}, promoters: {}, customers: {}, ledgerCalls: [], referralCalls: [] };
+const mockState = { settings: undefined, credits: [], immediate: [], messages: {}, promoters: {}, customers: {}, prefs: {}, ledgerCalls: [], referralCalls: [] };
 function mockBuilder(table) {
   const calls = [];
   const builder = new Proxy({}, {
@@ -27,6 +27,10 @@ function mockBuilder(table) {
           if (table === 'referral_promoters') return mockState.promoters[where.id];
           if (table === 'referral_program_settings') return mockState.settings;
           if (table === 'customers') return mockState.customers[where.id];
+          if (table === 'notification_prefs') {
+            if (mockState.prefs instanceof Error) throw mockState.prefs;
+            return mockState.prefs[where.customer_id];
+          }
           return undefined;
         };
       }
@@ -68,6 +72,7 @@ beforeEach(() => {
   mockState.messages = {};
   mockState.promoters = { 'pro-1': { id: 'pro-1', first_name: 'Lea', customer_email: 'lea@example.com' } };
   mockState.customers = { 'cust-lea': { active: true, account_credits: '25.00', auto_apply_account_credit: false } };
+  mockState.prefs = {};
   mockState.ledgerCalls = [];
   mockState.settings = undefined;
 });
@@ -181,6 +186,40 @@ describe('sendDueReferralRewardEmails', () => {
     expect(out).toEqual({ credits: 2, immediate: 0, attempted: 1 });
     expect(mockSendTemplate).toHaveBeenCalledTimes(1);
     expect(mockSendTemplate.mock.calls[0][0].idempotencyKey).toBe('referral.reward_earned:ref-failed');
+  });
+
+  test('a member who turned email off gets no email; one who left it on does', async () => {
+    mockState.credits = [credit()];
+    mockState.prefs = { 'cust-lea': { email_enabled: false } };
+    const now = new Date('2026-11-05T14:00:00.000Z');
+    expect(await engine.sendDueReferralRewardEmails({ now })).toEqual({ credits: 1, immediate: 0, attempted: 0 });
+    expect(mockSendTemplate).not.toHaveBeenCalled();
+    mockState.prefs = { 'cust-lea': { email_enabled: true } };
+    await engine.sendDueReferralRewardEmails({ now });
+    expect(mockSendTemplate).toHaveBeenCalledTimes(1);
+  });
+
+  test('a setting that cannot be read sends nothing now; the next run tries again', async () => {
+    mockState.credits = [credit()];
+    mockState.prefs = new Error('db down');
+    const now = new Date('2026-11-05T14:00:00.000Z');
+    await engine.sendDueReferralRewardEmails({ now });
+    expect(mockSendTemplate).not.toHaveBeenCalled();
+    mockState.prefs = {};
+    await engine.sendDueReferralRewardEmails({ now });
+    expect(mockSendTemplate).toHaveBeenCalledTimes(1);
+  });
+
+  test('a promoter linked to a customer only through the promoter row is checked too; one who is no customer is emailed', async () => {
+    mockState.credits = [credit({ referrer_customer_id: null })];
+    mockState.promoters['pro-1'].customer_id = 'cust-lea';
+    mockState.prefs = { 'cust-lea': { email_enabled: false } };
+    const now = new Date('2026-11-05T14:00:00.000Z');
+    await engine.sendDueReferralRewardEmails({ now });
+    expect(mockSendTemplate).not.toHaveBeenCalled();
+    mockState.promoters['pro-1'].customer_id = null;
+    await engine.sendDueReferralRewardEmails({ now });
+    expect(mockSendTemplate).toHaveBeenCalledTimes(1);
   });
 
   test('no promoter row: nothing to send', async () => {
