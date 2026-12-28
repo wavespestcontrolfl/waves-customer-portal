@@ -837,6 +837,13 @@ function checkMarkdownBudgets() {
       reason: 'the file loads into every session',
       fix: 'Gate and env var documentation goes in docs/gates-and-env.md; procedures go in a skill.',
     },
+    {
+      name: 'docs/whats-true-now.md',
+      rule: 'true-now-budget',
+      limit: 12 * 1024,
+      reason: 'every agent reads the page whole',
+      fix: 'Shorten or merge lines, or point to the current doc for that area.',
+    },
   ];
   for (const b of budgets) {
     const bytes = fs.statSync(path.join(ROOT, b.name)).size;

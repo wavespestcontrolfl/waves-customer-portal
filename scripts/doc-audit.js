@@ -1,0 +1,174 @@
+#!/usr/bin/env node
+/**
+ * Work lists for keeping the docs true. A script finds the candidates, so an
+ * agent reads only those. How to use each list: docs/doc-upkeep.md
+ *
+ *   node scripts/doc-audit.js daily [hours]   what the last merges may have made untrue (default 26 hours)
+ *   node scripts/doc-audit.js area [date]     this week's area and its docs
+ *   node scripts/doc-audit.js score           outdated mentions now and 7 days ago
+ *
+ * Reads git and files only. Writes nothing in the checkout.
+ */
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { execFileSync } = require('child_process');
+const { currentDocs, missingReferences, repoFiles } = require('./doc-references');
+
+const ROOT = path.join(__dirname, '..');
+const MAIN = 'origin/main';
+const DAY_MS = 24 * 60 * 60 * 1000;
+const NAME = /[A-Za-z_][A-Za-z0-9_]{5,}/g;
+const CODE = /\.(js|jsx|cjs|mjs|ts|json|yml|sh|swift)$/;
+const CODE_FOLDERS = ['server', 'client', 'shared', 'scripts', 'ops', 'packages', 'ios'];
+const TEST = /\.test\.|(^|\/)(tests?|fixtures?)\//;
+// Titles that announce a new rule, not only a repair.
+const CHANGES_A_RULE = /\b(retire[sd]?|remove[sd]?|delete[sd]?|drop(s|ped)?|replace[sd]?|rename[sd]?|instead|no longer|stop(s|ped)?|never|always|only|must|default|now|moves?|moved|gone|turn(s|ed)? (on|off)|owner)\b/i;
+const NAMED_BY_AT_MOST = 4; // a file more docs than this name is shared plumbing, and says little about one doc
+
+// The weekly deep audit takes one area at a time. A doc belongs to the first
+// area whose pattern matches its path; the last area takes the rest.
+const AREAS = [
+  ['Lawn, plants and pests', /lawn|irrigation|plant|photo-id|species|bug-identifier|tree-shrub|pest-forecast|specialty|termite|treatment|label-weather|mosquito|incident-eval/i],
+  ['Prices and estimates', /pric|estimat|bid-|commercial-bid|discount|recovery-attribution|onetime-services/i],
+  ['Money', /billing|payer|invoice|prepay|card-|card_|deposit|WavesPay|quarterly-tax/i],
+  ['Email replies and texts', /email|sms|communications|gratitude|twilio-studio|admin-notifications/i],
+  ['Calls and voice', /call|voice|sandy|conversationrelay/i],
+  ['Schedule and visits', /schedul|dispatch|visit|rider|trip-link|combined-service|closeout|routing-rules|property|county-map/i],
+  ['Website, content and search', /blog|content|seo|GSC|backlink|editorial|affiliate|entity-consensus|citation|newsletter|growthbook|posthog|PR1_SCOPE|cloudflare/i],
+  ['Assistant and AI', /intelligence-bar|waves-ib|waves-llm|chief-of-staff|INTELLIGENCE|claude-portal/i],
+  ['Screens, phone app and field work', /design|mobile|ui-|admin-sidebar|tech-|technician|tool-inventory|journey|glass-audit|staff/i],
+  ['How we work and shared lists', /./],
+];
+
+function git(root, ...args) {
+  return execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 1 << 29 });
+}
+
+const read = (root, file) => fs.readFileSync(path.join(root, file), 'utf8');
+
+// ── daily ───────────────────────────────────────────────────────────────
+
+/** First-parent commits on main since a time, newest first, with the files each one changed. */
+function mergesSince(root, hours, now = Date.now()) {
+  const since = new Date(now - hours * 60 * 60 * 1000).toISOString();
+  const log = git(root, 'log', '--first-parent', '-m', `--since=${since}`, '--name-only', '--format=%x01%H%x02%s', MAIN);
+  return log.split('\x01').slice(1).map((entry) => {
+    const [head, ...files] = entry.split('\n').filter(Boolean);
+    const [sha, title] = head.split('\x02');
+    return { sha, title, files };
+  });
+}
+
+// Names in backticks that look like code: camelCase, snake_case or CAPS.
+function namesInDoc(text) {
+  const spans = [...text.matchAll(/`([^`\n]+)`/g)].flatMap((span) => span[1].match(NAME) || []);
+  return new Set(spans.filter((name) => /[a-z][A-Z]|_/.test(name)));
+}
+
+function namesInDocs(root, docs) {
+  const names = new Map();
+  for (const doc of docs) {
+    for (const name of namesInDoc(read(root, doc))) names.set(name, (names.get(name) || new Set()).add(doc));
+  }
+  return names;
+}
+
+/** Names the window's merges took out of the code while a doc still uses them. */
+function lostNames(root, merges, files, docs) {
+  if (!merges.length) return [];
+  const inDocs = namesInDocs(root, docs);
+  const oldest = `${merges.at(-1).sha}^`;
+  const lines = git(root, 'diff', '-U0', oldest, MAIN, '--', ...CODE_FOLDERS).split('\n').filter((line) => line.startsWith('-'));
+  const removed = new Set(lines.flatMap((line) => line.match(NAME) || []).filter((name) => inDocs.has(name)));
+  for (const file of files.filter((f) => CODE.test(f) && !TEST.test(f))) {
+    for (const name of read(root, file).match(NAME) || []) removed.delete(name);
+  }
+  return [...removed].sort().map((name) => `${name} :: ${[...inDocs.get(name)].join(', ')}`);
+}
+
+/** Merges whose title announces a changed rule, with the docs that name their files and that they left alone. */
+function quietRuleChanges(root, merges, docs) {
+  const texts = docs.map((doc) => [doc, read(root, doc)]);
+  const namedBy = new Map();
+  const docsNaming = (file) => {
+    const base = path.posix.basename(file);
+    if (!namedBy.has(base)) namedBy.set(base, texts.filter(([, text]) => text.includes(base)).map(([doc]) => doc));
+    return namedBy.get(base);
+  };
+  return merges.filter((merge) => CHANGES_A_RULE.test(merge.title)).flatMap(({ sha, title, files }) => {
+    const code = files.filter((f) => CODE.test(f) && !TEST.test(f)).map(docsNaming).filter((d) => d.length <= NAMED_BY_AT_MOST);
+    const left = [...new Set(code.flat())].filter((doc) => !files.includes(doc));
+    return left.length ? [`${sha.slice(0, 9)} ${title} :: ${left.join(', ')}`] : [];
+  });
+}
+
+function daily(root, hours) {
+  const files = repoFiles(root);
+  const docs = currentDocs(files);
+  const merges = mergesSince(root, hours);
+  return {
+    merges: merges.length,
+    missing: missingReferences(root, files),
+    lost: lostNames(root, merges, files, docs),
+    changes: quietRuleChanges(root, merges, docs),
+  };
+}
+
+// ── weekly ──────────────────────────────────────────────────────────────
+
+const areaOf = (doc) => AREAS.find(([, pattern]) => pattern.test(doc))[0];
+
+/** The area for a date. It comes from the calendar, so no run has to remember the last one. */
+function areaForDate(date) {
+  const week = Math.floor(date.getTime() / (7 * DAY_MS));
+  return AREAS[week % AREAS.length][0];
+}
+
+function mentionsAt(root, commit) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'doc-score-'));
+  const tree = path.join(dir, 'tree');
+  try {
+    git(root, 'worktree', 'add', '--detach', '--quiet', tree, commit);
+    return missingReferences(tree).length;
+  } finally {
+    git(root, 'worktree', 'remove', '--force', tree);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function score(root, now = Date.now()) {
+  const weekAgo = new Date(now - 7 * DAY_MS).toISOString();
+  const before = git(root, 'rev-list', '-1', '--first-parent', `--before=${weekAgo}`, MAIN).trim();
+  return { now: mentionsAt(root, MAIN), weekAgo: before ? mentionsAt(root, before) : null };
+}
+
+const COMMANDS = {
+  daily(hours) {
+    const found = daily(ROOT, Number(hours) || 26);
+    console.log(`${found.merges} merges looked at.`);
+    console.log(`\n1. Docs name something that is gone (${found.missing.length}):\n${found.missing.join('\n')}`);
+    console.log(`\n2. Names these merges removed that docs still use (${found.lost.length}):\n${found.lost.join('\n')}`);
+    console.log(`\n3. Merges that may have changed a rule, and the docs they left alone (${found.changes.length}):\n${found.changes.join('\n')}`);
+  },
+  area(date) {
+    const area = areaForDate(date ? new Date(date) : new Date());
+    const docs = currentDocs(repoFiles(ROOT)).filter((doc) => areaOf(doc) === area);
+    console.log(`${area}\n${docs.map((doc) => `${Math.ceil(fs.statSync(path.join(ROOT, doc)).size / 1024)} KB  ${doc}`).join('\n')}`);
+  },
+  score() {
+    const { now, weekAgo } = score(ROOT);
+    console.log(`Outdated mentions in current docs: ${now} now, ${weekAgo ?? 'unknown'} a week ago.`);
+  },
+};
+
+module.exports = { AREAS, areaForDate, areaOf, daily, score };
+
+if (require.main === module) {
+  const command = COMMANDS[process.argv[2]];
+  if (!command) {
+    console.error('Usage: node scripts/doc-audit.js daily [hours] | area [date] | score');
+    process.exit(1);
+  }
+  command(process.argv[3]);
+}

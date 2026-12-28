@@ -175,10 +175,13 @@ function liveNames(root, files) {
   return { paths, files: pathSuffixes(files), words, route: routeChecker(routes), routeCount: routes.size };
 }
 
+function currentDocs(files) {
+  return files.filter((f) => f.endsWith('.md') && !HISTORY.test(f));
+}
+
 function missingReferences(root = ROOT, files = repoFiles(root)) {
   const live = liveNames(root, files);
-  const docs = files.filter((f) => f.endsWith('.md') && !HISTORY.test(f));
-  return docs.flatMap((doc) => missingInDoc(doc, fs.readFileSync(path.join(root, doc), 'utf8'), live).map((ref) => `${doc} :: ${ref}`)).sort();
+  return currentDocs(files).flatMap((doc) => missingInDoc(doc, fs.readFileSync(path.join(root, doc), 'utf8'), live).map((ref) => `${doc} :: ${ref}`)).sort();
 }
 
 function loadBaseline() {
@@ -198,7 +201,7 @@ function trimBaseline(missing) {
   return before.length - references.length;
 }
 
-module.exports = { missingReferences, missingInDoc, liveNames, repoFiles, loadBaseline, newMisses };
+module.exports = { currentDocs, missingReferences, missingInDoc, liveNames, repoFiles, loadBaseline, newMisses };
 
 if (require.main === module) {
   const missing = missingReferences();
