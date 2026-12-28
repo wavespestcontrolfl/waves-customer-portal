@@ -17,7 +17,8 @@ const CODE = {
   'server/routes/cats.js': `const router = express.Router(); const staffRouter = express.Router();
     router.get('/naps', h); staffRouter.get('/logs', h);
     module.exports = router; module.exports.staffRouter = staffRouter; module.exports.napGuard = napGuard;`,
-  'server/config/gates.js': `// GATE_GONE was switched off\nconst on = process.env.GATE_LIVE; const b = gate('SHORT_NAME');`,
+  'server/config/gates.js': `// GATE_GONE was switched off\nconst on = process.env.GATE_LIVE; const RETIRED = new Set(['GATE_STAYS_OFF']);`,
+  'server/config/gate-names.json': '{ "GATE_LABEL_ONLY": "Old switch" }',
 };
 
 let root;
@@ -37,7 +38,7 @@ function missesFor(text, { doc = 'docs/guide.md', without = [] } = {}) {
 test('a doc naming live files, routes and gates passes', () => {
   expect(missesFor(`\`server/routes/pets.js:12\`, \`pets.js\`, \`routes/pets.js\`, [me](./guide.md#top),
     \`GET /api/pets/:id/photos\`, \`/api/pets/{petId}/photos?size=1\`, \`/api/pets\`, \`POST /api/pets/toys/squeaky\`,
-    \`/api/health\`, \`/api/pets/*\`, GATE_LIVE, GATE_SHORT_NAME, \`GATE_LI*\``)).toEqual([]);
+    \`/api/health\`, \`/api/pets/*\`, GATE_LIVE, GATE_NAME, \`GATE_LI*\``)).toEqual([]);
 });
 
 test('removing a file fails the docs that name it or link to it', () => {
@@ -60,8 +61,12 @@ test('a commented-out route or mount is gone', () => {
   expect(missesFor('`/api/pets/toys/retired-toy` `/api/old-cats/naps`')).toEqual(['/api/old-cats/naps', '/api/pets/toys/retired-toy']);
 });
 
-test('a gate that only a comment still names is gone', () => {
-  expect(missesFor('Set `GATE_GONE=true`.')).toEqual(['GATE_GONE']);
+test.each([
+  ['a comment', 'GATE_GONE'],
+  ['a label list', 'GATE_LABEL_ONLY'],
+  ['a list of retired gates', 'GATE_STAYS_OFF'],
+])('a gate that only %s still names is gone', (_, gate) => {
+  expect(missesFor(`Set \`${gate}=true\`.`)).toEqual([gate]);
 });
 
 test('a doc may name a removed thing where it says so, and history is not checked', () => {
