@@ -4,7 +4,8 @@
  *
  * Skips without DATABASE_URL; runs in CI against the migrated database. Every row is synthetic and removed afterwards.
  */
-const describeDb = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const describeDb = SKIP ? describe.skip : describe;
 
 jest.setTimeout(60000);
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
