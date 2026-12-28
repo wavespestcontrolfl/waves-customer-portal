@@ -44,13 +44,15 @@ async function loadOpenTextPromises(conn, items, now = new Date()) {
     .select('s.customer_id', conn.raw(`${SENT_AT} as at`), 'cc.description', conn.raw("jsonb_typeof(cc.sms_context->'calendar') = 'object' as calendar"));
   // A quote promise lets go when a quote was sent, and reached the customer, after THAT text: never one sent earlier and
   // accepted since, and never a pest quote for a promised lawn one (call-estimate-service-match.js; unknown counts).
-  const { handedOffWithin, whereEstimateCustomerOwnership } = require('./call-commitments');
+  const { handedOffWithin, HANDOFF_COLS, latestHandoffAt, whereEstimateCustomerOwnership } = require('./call-commitments');
   const { linesOfServiceName, estimatesCoverAskedLines } = require('./call-estimate-service-match');
   const owed = [];
   for (const row of promises) {
-    const sent = row.calendar ? []
+    const quotes = row.calendar ? []
       : await whereEstimateCustomerOwnership(handedOffWithin(conn('estimates'), new Date(row.at)), row.customer_id)
-        .where('estimates.sent_at', '>', row.at).select('estimates.estimate_data', 'estimates.service_interest', 'estimates.pricing_authority');
+        .select(...HANDOFF_COLS(conn), 'estimate_data', 'service_interest', 'pricing_authority');
+    // Accepting an older link is not the quote we promised, and a resend that was held back still stamps sent_at.
+    const sent = quotes.filter((quote) => latestHandoffAt({ ...quote, accept_witness_at: null }) > new Date(row.at));
     if (!estimatesCoverAskedLines(linesOfServiceName(row.description), sent)) owed.push(row);
   }
   const { gateEnvValue } = require('../config/feature-gates');

@@ -437,6 +437,22 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
       expect(second.row.id).toBeTruthy();
     });
 
+    test('a promised quote: an older link accepted since, or a resend held back, is not it; a real delivery is (owner 2026-12-27)', async () => {
+      const t0 = mins(new Date(), -120);
+      const customer = await customerWith('+15555558078');
+      const { row } = await text({ customer, phone: customer.phone, at: t0, body: 'Can you send me a lawn quote?' });
+      const sent = await staffText(customer, customer.phone, mins(t0, 5), { message_body: "I'll send that quote over.", operational_analysis: JSON.stringify({ version: 'test' }) });
+      await db('call_commitments').insert({ sms_log_id: sent.id, commitment_key: 'waves:send_estimate:test', party: 'waves', kind: 'send_estimate', status: 'open',
+        description: 'send the quote', sms_context: JSON.stringify({ basis: 'promise', customer_id: customer.id }) });
+      const stamp = (at) => JSON.stringify({ deliveryState: { firstDeliveredAt: mins(t0, -600).toISOString(), lastDeliveredAt: at.toISOString() } });
+      const quote = await insert('estimates', { status: 'accepted', customer_id: customer.id, sent_at: mins(t0, 20), accepted_at: mins(t0, 30), estimate_data: stamp(mins(t0, -600)) });
+      await sweep();
+      expect((await get(row.id)).done_at).toBeNull();
+      await db('estimates').where({ id: quote.id }).update({ estimate_data: stamp(mins(t0, 40)) });
+      await sweep();
+      expect(await get(row.id)).toMatchObject({ done_by: 'relevance' });
+    });
+
     test('a live-call upset alert closes when the call ends (owner 2026-12-27)', async () => {
       const callSid = sid('CAU');
       const call = await insert('call_log', { direction: 'inbound', from_phone: '+15555558002', to_phone: BIZ, status: 'in-progress', twilio_call_sid: callSid });
