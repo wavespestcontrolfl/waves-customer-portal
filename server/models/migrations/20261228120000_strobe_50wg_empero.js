@@ -1,7 +1,7 @@
 /**
  * Two more generics, each its own product and each an approved pair (owner 2026-12-28: "add both if tehir cheaper, also add all
  * genrics to inventory"). Read 2026-12-28: DoMyOwn's price, the EPA label, and an active Florida registration for both.
- *   Strobe 50WG $132.37 a pound, Heritage WDG $445.20 (SiteOne $385 in September). Empero $61.00 a bottle, Sedgehammer 75% $64.48.
+ *   Strobe 50WG $132.37 a pound, Heritage WDG $445.20 (SiteOne $385). Empero $61.00 a bottle, Sedgehammer 75% $64.48.
  * Nothing is bought: buy_ok stays off and no stock is written. New rows stay internal and not approved for reports, like the eight of
  * 20261224060000. A product the office already added is left alone; its pair is still made.
  * down() is a no-op: these rows are admin-editable, and audit_log holds what was written.
