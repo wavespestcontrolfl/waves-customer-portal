@@ -1790,9 +1790,6 @@ function ExclusionSealScope({ estimate, blockedReason = "", commercial = false, 
         />
       </Field>
       {blockedReason && <div className="text-14 text-zinc-600" data-testid="exclusion-whole-home-blocked">{blockedReason}</div>}
-      {form.exclSealScope === "spot" && !commercial && (
-        <CheckboxV2 k="exclSpotGuarantee" label={form.svcRodentTrap ? "Free 12-month guarantee" : "Trapping done: free 12-month guarantee"} />
-      )}
       {form.exclSealScope === "whole_home" && (
         <div data-testid="exclusion-whole-home" className="space-y-2">
           <p className="text-14 text-zinc-400 font-medium">Check these points (enter the counts below)</p>
