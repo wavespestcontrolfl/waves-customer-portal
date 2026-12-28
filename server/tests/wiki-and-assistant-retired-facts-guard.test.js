@@ -55,6 +55,7 @@ describe('wiki & Estimate Assistant retired-facts guard (2026-12-03 MD audit)', 
     expect(routing).toMatch(/he takes all visits, for every service/i);
     const dispatch = readRepoFile('wiki/services/service-dispatch-rules.md');
     for (const text of [profiles, routing, dispatch]) {
+      expect(text).not.toMatch(/January 4\b|own route \(?(?:from )?January 18|first solo day: Monday, January 18/i); // starts January 18, solo February 1 (owner 2026-12-26)
       expect(text).not.toMatch(/second tech's line|(?:lawn|tree & shrub) stays with Adam|Adam only|split is (?:\*\*)?by service line/i);
     }
   });
