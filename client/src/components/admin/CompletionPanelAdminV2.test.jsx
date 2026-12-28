@@ -15,7 +15,7 @@ vi.mock('../../hooks/useVisitCloseout', () => ({
       canRevokeSummary: false,
     },
     services: [{ id: 'svc-1', serviceType: 'Bora-Care', customerName: 'Pat Jones' }],
-    draft: { forms: {} },
+    draft: { forms: { 'svc-1': { body: { visitOutcome: 'completed' } } } },
     error: '',
     setDraft: vi.fn(),
     setError: vi.fn(),
