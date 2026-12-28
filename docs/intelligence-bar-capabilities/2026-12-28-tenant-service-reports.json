@@ -1,0 +1,26 @@
+[
+  {
+    "id": "9a006bb73b3e6d4783e89b16",
+    "module": "Customer360ProfileV2.jsx",
+    "ui": {
+      "file": "client/src/components/admin/Customer360ProfileV2.jsx",
+      "line": 8005,
+      "handler": "save"
+    },
+    "operation": {
+      "method": "PUT",
+      "endpoint": "/admin/customers/:param/:param",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "uqI4RUaywgcvqQQSw5t_caz6jbOoq0Da_wCxwfc7_CM",
+    "evidence": [
+      "server/tests/admin-customers-contact-notification-prefs-route.test.js",
+      "client/src/components/admin/Customer360ProfileV2.contact-notification-choices.test.jsx"
+    ],
+    "exception": {
+      "review": "Customer 360 Contacts: one save for a contact's own notification choices (PUT /admin/customers/:id/contact-notification-prefs/:slot) and for the customer's yes to a tenant getting service reports (PUT /admin/customers/:id/contacts/:slot/tenant-reports, owner 2026-12-28). Both routes are admin only; the route and client tests cover both.",
+      "reason": "Staff record who may get what. Both writes send nothing to a customer and are audited. No Intelligence Bar tool makes them."
+    }
+  }
+]
