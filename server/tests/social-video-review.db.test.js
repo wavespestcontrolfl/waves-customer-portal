@@ -6,6 +6,9 @@ const mockFacebook = jest.fn();
 const REEL = { platform: 'instagram', postId: 'ig1', success: true, mediaType: 'reel' };
 const mockSign = jest.fn(async (_s3, command) => `https://storage.test/${command.input.Key}`);
 const mockYouTube = jest.fn();
+const mockZernio = jest.fn();
+const mockLinkedIn = jest.fn();
+const mockGoogle = jest.fn();
 const mockJudge = jest.fn();
 const mockRunEdits = jest.fn();
 const mockFlags = { dryRun: false };
@@ -22,6 +25,9 @@ jest.mock('../services/social-media', () => ({
 }));
 jest.mock('@aws-sdk/s3-request-presigner', () => ({ getSignedUrl: mockSign }));
 jest.mock('../services/youtube-api', () => ({ isYouTubeConfigured: () => true, uploadSocialVideo: mockYouTube }));
+jest.mock('../services/zernio-video', () => ({ postVideo: mockZernio }));
+jest.mock('../services/linkedin', () => ({ createVideoPost: mockLinkedIn }));
+jest.mock('../services/google-business', () => ({ addVideo: mockGoogle }));
 
 // CI's DB-gated step selects suites by this exact line (.github/workflows/tests.yml).
 const SKIP = !process.env.DATABASE_URL;
@@ -32,6 +38,7 @@ postgres('the office reviewing social videos', () => {
   const { waiting, post, postFinished, retry, reject } = require('../services/social-videos/review');
   const { engagementTargets } = require('../services/social-engagement');
   const BOTH = { platforms: ['instagram', 'facebook'], caption: 'A nest came down today.' };
+  const NEW_SITES = ['tiktok', 'twitter', 'linkedin', 'gbp'];
   let id;
   const video = async (over = {}) => {
     [{ id }] = await db('social_videos').insert({
@@ -49,7 +56,7 @@ postgres('the office reviewing social videos', () => {
 
   beforeEach(async () => {
     mockFlags.dryRun = false;
-    mockReady.mockReset().mockResolvedValue({ ready: true });
+    mockReady.mockReset().mockImplementation(async (site) => ({ ready: !NEW_SITES.includes(site) }));
     mockJudge.mockReset().mockResolvedValue({ ok: true, compliant: true, violations: [] });
     mockReel.mockReset().mockResolvedValue(REEL);
     mockFacebook.mockReset().mockResolvedValue({ platform: 'facebook', postId: 'fb1', success: true, mediaType: 'video' });
@@ -127,6 +134,63 @@ postgres('the office reviewing social videos', () => {
     expect(mockReel).not.toHaveBeenCalled();
   });
 
+  describe('to TikTok, X, LinkedIn and Google', () => {
+    const LONG = `${'We took a paper wasp nest down by the door today. '.repeat(6)}\n#swfl #wasps`;
+    let inStorage;
+    let customer;
+    let visit;
+    const atVisit = async (over) => {
+      await db('social_videos').del();
+      await video({ scheduled_service_id: visit, seconds: 29.5, ...over });
+    };
+    beforeEach(async () => {
+      process.env.GATE_SOCIAL_VIDEOS = 'true';
+      mockReady.mockReset().mockResolvedValue({ ready: true });
+      inStorage = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('film'));
+      mockZernio.mockReset().mockImplementation(async ({ platform }) => ({ platform, postId: `${platform}1`, success: true }));
+      mockLinkedIn.mockReset().mockResolvedValue({ platform: 'linkedin', postId: 'li1', success: true });
+      mockGoogle.mockReset().mockResolvedValue({ name: 'locations/1/media/2' });
+      [{ id: customer }] = await db('customers').insert({ first_name: 'Test', last_name: 'Visit', phone: '+15555550100', city: 'Venice', address_line1: '1 Test Ln' }).returning('id');
+      [{ id: visit }] = await db('scheduled_services').insert({ customer_id: customer, scheduled_date: '2026-12-28', service_type: 'Pest Control', status: 'completed' }).returning('id');
+    });
+    afterEach(async () => {
+      delete process.env.GATE_SOCIAL_VIDEOS;
+      inStorage.mockRestore();
+      await db('social_videos').del();
+      await db('scheduled_services').where({ id: visit }).del();
+      await db('customers').where({ id: customer }).del();
+    });
+
+    it('posts a finished video to every open site by itself, with words that fit X and the office nearest the visit', async () => {
+      await atVisit({ caption: LONG });
+      await postFinished();
+      expect(await sites()).toEqual({ instagram: 'posted', facebook: 'posted', tiktok: 'posted', twitter: 'posted', linkedin: 'posted', gbp: 'posted' });
+      expect(mockZernio).toHaveBeenCalledWith({ platform: 'tiktok', text: LONG, url: 'https://storage.test/v.mp4' });
+      const [{ text }] = mockZernio.mock.calls.map(([ask]) => ask).filter((ask) => ask.platform === 'twitter');
+      expect(text).toBe('We took a paper wasp nest down by the door today. '.repeat(5).trim());
+      expect(mockLinkedIn).toHaveBeenCalledWith({ text: LONG, title: 'Wasps', buffer: Buffer.from('film') });
+      expect(mockGoogle).toHaveBeenCalledWith(expect.any(String), 'https://storage.test/v.mp4', 'venice');
+      expect(mockReady).toHaveBeenCalledWith('gbp', 'venice');
+    });
+
+    it.each([[30.1], [null]])('leaves Google out for a video of %s seconds', async (seconds) => {
+      await atVisit({ seconds });
+      expect((await waiting()).videos[0].platforms).toEqual(['instagram', 'facebook', 'tiktok', 'twitter', 'linkedin']);
+      await expect(post(id, { ...BOTH, platforms: ['gbp'] })).rejects.toMatchObject({ status: 400 });
+      expect(mockGoogle).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['Google said no', { googleStatus: 400 }, 'failed'],
+      ['Google broke', { googleStatus: 503 }, 'unsure'],
+    ])('reads %s as %s', async (message, status_, expected) => {
+      await atVisit();
+      mockGoogle.mockRejectedValue(Object.assign(new Error(message), status_));
+      await send({ ...BOTH, platforms: ['gbp'] });
+      expect(await sites()).toEqual({ gbp: expected });
+    });
+  });
+
   describe('to YouTube', () => {
     const TUBE = { ...BOTH, platforms: ['youtube'] };
     let inStorage;
@@ -144,9 +208,9 @@ postgres('the office reviewing social videos', () => {
     });
 
     it('is not offered with its own gate off', async () => {
-      expect((await waiting()).platforms).toEqual(['instagram', 'facebook', 'youtube']);
+      expect((await waiting()).videos[0].platforms).toEqual(['instagram', 'facebook', 'youtube']);
       delete process.env.GATE_YOUTUBE_AUTO_POST;
-      expect((await waiting()).platforms).toEqual(['instagram', 'facebook']);
+      expect((await waiting()).videos[0].platforms).toEqual(['instagram', 'facebook']);
       await expect(post(id, TUBE)).rejects.toMatchObject({ status: 400 });
     });
 
@@ -173,7 +237,7 @@ postgres('the office reviewing social videos', () => {
     mockFlags.dryRun = false;
     mockReady.mockResolvedValue({ ready: false });
     await expect(post(id, BOTH)).rejects.toMatchObject({ status: 400 });
-    expect((await waiting()).platforms).toEqual([]);
+    expect((await waiting()).videos[0].platforms).toEqual([]);
     mockReady.mockResolvedValue({ ready: true });
     await expect(post(id, { ...BOTH, caption: ' ' })).rejects.toMatchObject({ status: 400 });
     await expect(post(id, { ...BOTH, caption: 'Guaranteed 100% effective.' })).rejects.toMatchObject({ status: 400 });

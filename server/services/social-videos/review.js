@@ -11,6 +11,11 @@ const config = require('../../config');
 const logger = require('../logger');
 const social = require('../social-media');
 const youtube = require('../youtube-api');
+const twitter = require('../twitter');
+const linkedin = require('../linkedin');
+const google = require('../google-business');
+const zernio = require('../zernio-video');
+const { resolveServiceLocation } = require('../../config/locations');
 const { isYouTubeAutoPostLive, socialVideosLive } = require('../../config/feature-gates');
 const { judgeSocialCopy } = require('../social-compliance-judge');
 const { ClipError } = require('./clips');
@@ -23,26 +28,56 @@ const HALF_HOUR = 30 * 60 * 1000;
 // Longer than any site takes: an ask still open after this died with its server.
 const STALE = '15 minutes';
 
-async function toYouTube({ caption, url, headline }) {
+async function filmAt(url) {
   const film = await fetch(url).then((reply) => (reply.ok ? reply.arrayBuffer() : null)).catch(() => null);
   if (!film) throw Object.assign(new Error('the video could not be read from storage'), { uploadStarted: false });
-  const buffer = Buffer.from(film);
-  const postId = await youtube.uploadSocialVideo({ title: headline || caption.slice(0, 90), description: caption, buffer });
+  return Buffer.from(film);
+}
+
+const titleOf = ({ headline, caption }) => headline || caption.slice(0, 90);
+
+async function toYouTube(ask) {
+  const postId = await youtube.uploadSocialVideo({ title: titleOf(ask), description: ask.caption, buffer: await filmAt(ask.url) });
   return { platform: 'youtube', postId, success: true };
+}
+
+// With the profile's videos: Google shows no caption there.
+async function toGoogle({ url, office }) {
+  const { name } = await google.addVideo(office.googleLocationResourceName, url, office.id);
+  return { platform: 'gbp', postId: name, success: true, location: office.id };
 }
 
 const SITES = {
   instagram: ({ caption, url }) => social.postToInstagramReel(caption, url),
   facebook: ({ caption, url }) => social.postToFacebookVideo(caption, null, url),
   youtube: toYouTube,
+  tiktok: ({ caption, url }) => zernio.postVideo({ platform: 'tiktok', text: caption, url }),
+  twitter: ({ caption, url }) => zernio.postVideo({ platform: 'twitter', text: twitter.videoText(caption), url }),
+  linkedin: async (ask) => linkedin.createVideoPost({ text: ask.caption, title: titleOf(ask), buffer: await filmAt(ask.url) }),
+  gbp: toGoogle,
 };
 
-// None while posting is paused, switched off or in dry run, as for every other post.
-async function openSites() {
+// Google takes no longer video.
+const GOOGLE_SECONDS = 30;
+const CAN_TAKE = {
+  youtube: () => isYouTubeAutoPostLive() && youtube.isYouTubeConfigured(),
+  gbp: ({ seconds, office }) => seconds > 0 && seconds <= GOOGLE_SECONDS && Boolean(office.googleLocationResourceName),
+};
+
+// Where this video may go. None while posting is paused, switched off or in dry run, as for every other post.
+async function openSites(video) {
   if (social.SOCIAL_FLAGS.dryRun) return [];
-  const sites = Object.keys(SITES).filter((site) => site !== 'youtube' || (isYouTubeAutoPostLive() && youtube.isYouTubeConfigured()));
-  const ready = await Promise.all(sites.map((site) => social.assertSocialPublishingReady(site)));
+  const sites = Object.keys(SITES).filter((site) => !CAN_TAKE[site] || CAN_TAKE[site](video));
+  const ready = await Promise.all(sites.map((site) => social.assertSocialPublishingReady(site, site === 'gbp' ? video.office.id : undefined)));
   return sites.filter((_, i) => ready[i].ready);
+}
+
+// Its length and the office nearest the visit, which decide on Google.
+async function placed(id, knex) {
+  const { seconds, ...home } = await knex('social_videos as video').leftJoin('scheduled_services as visit', 'visit.id', 'video.scheduled_service_id')
+    .leftJoin('customers as c', 'c.id', 'visit.customer_id').where('video.id', id)
+    .first('video.seconds', 'c.city', 'c.zip', 'c.latitude', 'c.longitude') || {};
+  return { seconds: Number(seconds), office: resolveServiceLocation(home) };
 }
 
 const s3 = new S3Client({
@@ -77,8 +112,9 @@ async function waiting(knex = db) {
     video: await linkTo(video),
     poster: await linkTo(poster),
     posts: posts.filter((post) => post.social_video_id === row.id).map(({ platform, status }) => ({ platform, status })),
+    platforms: await openSites(await placed(row.id, knex)),
   })));
-  return { videos, platforms: await openSites() };
+  return { videos };
 }
 
 // Why these words may not be posted, or nothing.
@@ -89,8 +125,8 @@ async function wordsProblem(words, platforms) {
   return verdict.ok && !verdict.compliant ? verdict.violations[0] || 'This caption makes a claim.' : null;
 }
 
-async function checkAsk({ platforms, caption }) {
-  const open = await openSites();
+async function checkAsk(id, { platforms, caption }, knex) {
+  const open = await openSites(await placed(id, knex));
   if (!Array.isArray(platforms) || !platforms.length || !platforms.every((site) => open.includes(site))) throw new ClipError(400, 'Pick where to post.');
   if (typeof caption !== 'string' || !caption.trim()) throw new ClipError(400, 'Write a caption.');
   const problem = await wordsProblem(caption, platforms);
@@ -111,8 +147,8 @@ const claim = (id, { platforms, caption, from = ['ready', 'posting'] }, knex) =>
 });
 
 // The site answered and said no (a 4xx), or Instagram never got as far as publishing. Anything else may have posted.
-// YouTube says itself whether it was sent anything.
-const saidNo = ({ message, uploadStarted }) => uploadStarted === false || /\b4\d\d:/.test(message) || /^Instagram (Reel container|status|media)/.test(message);
+// YouTube, LinkedIn and Zernio say themselves whether anything was sent.
+const saidNo = ({ message, uploadStarted, googleStatus }) => uploadStarted === false || (googleStatus >= 400 && googleStatus < 500) || /\b4\d\d:/.test(message) || /^Instagram (Reel container|status|media)/.test(message);
 
 // One history entry a video, saved with the site's answer: a server that stops can not leave one without the other.
 async function addToHistory({ video, caption, answer }, trx) {
@@ -125,11 +161,11 @@ async function addToHistory({ video, caption, answer }, trx) {
   });
 }
 
-async function askSite({ id, platform }, { video, url, caption }, knex) {
+async function askSite({ id, platform }, { video, url, caption, office }, knex) {
   let answer;
   let change;
   try {
-    answer = await SITES[platform]({ caption, url, headline: video.headline });
+    answer = await SITES[platform]({ caption, url, office, headline: video.headline });
     change = { status: 'posted', post_id: answer.postId };
   } catch (err) {
     logger.error(`[social-videos] ${platform} post failed: ${err.message}`);
@@ -148,15 +184,15 @@ async function start(id, ask, knex) {
   const { video, rows } = await claim(id, ask, knex);
   const caption = ask.caption.trim();
   const sent = (async () => {
-    const url = await linkTo(video.video_key);
-    await Promise.all(rows.map((row) => askSite(row, { video, url, caption }, knex)));
+    const [url, { office }] = await Promise.all([linkTo(video.video_key), placed(id, knex)]);
+    await Promise.all(rows.map((row) => askSite(row, { video, url, caption, office }, knex)));
     await closeDone(knex);
   })().catch((err) => logger.error(`[social-videos] posting ${id} did not finish: ${err.message}`));
   return { sent };
 }
 
 async function post(id, ask, knex = db) {
-  await checkAsk(ask);
+  await checkAsk(id, ask, knex);
   return start(id, ask, knex);
 }
 
@@ -172,7 +208,7 @@ async function postFinished(knex = db) {
     .orderBy('video.created_at').select('video.id', 'video.headline', 'video.caption');
   for (const { id, headline, caption } of videos) {
     // Read again for each video: posting may be paused while an earlier one goes up.
-    const platforms = await openSites();
+    const platforms = await openSites(await placed(id, knex));
     if (!platforms.length) return;
     // The headline is drawn on the video and is its title on YouTube.
     const problem = await wordsProblem(`${headline}\n${caption}`, platforms);

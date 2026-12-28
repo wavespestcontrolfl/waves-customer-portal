@@ -341,6 +341,8 @@ const DEFAULTS = Object.freeze({
   SMS_SONNET: 'claude-sonnet-5-5',
   // The message box's star (Rewrite), which also cleans up dictation (owner 2026-12-24: Opus 5.6).
   SMS_TONE_REWRITE: 'claude-opus-5-6',
+  // A visit video's headline, caption and word check (owner 2026-12-28: the newest Opus, same price).
+  SOCIAL_VIDEO_COPY: 'claude-opus-5-6',
   GEMINI_IMAGE_PRO: 'gemini-3-pro-image',
   GEMINI_IMAGE_BEST: 'gemini-3.1-flash-image-preview',
   GEMINI_IMAGE_STABLE: 'gemini-2.5-flash-image',
@@ -557,6 +559,7 @@ const EMBEDDING_DIMS = 1536; // must match knowledge_embeddings vector(1536)
 const OPENAI_SMS_DRAFT = process.env.MODEL_OPENAI_SMS_DRAFT || DEFAULTS.OPENAI_SMS_DRAFT;
 const SMS_SONNET       = process.env.MODEL_SMS_SONNET       || DEFAULTS.SMS_SONNET;
 const SMS_TONE_REWRITE = process.env.MODEL_SMS_TONE_REWRITE || DEFAULTS.SMS_TONE_REWRITE;
+const SOCIAL_VIDEO_COPY = process.env.MODEL_SOCIAL_VIDEO_COPY || DEFAULTS.SOCIAL_VIDEO_COPY;
 
 // Path 1 overflow rebalance (owner 2026-12-01): follow OPENAI_BALANCED / OPENAI_FAST with per-lane env overrides.
 const OPENAI_EVENTS_INGEST    = process.env.MODEL_EVENTS_INGEST      || OPENAI_BALANCED;
@@ -740,6 +743,11 @@ const TEXT_POLICIES = Object.freeze({
     // Owner 2026-07-21: customer-facing recap copy rides the flagship —
     // "sonnet is not cutting it" on the report/recap surfaces.
     primary: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: FLAGSHIP }),
+    fallback: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_BALANCED }),
+  }),
+  socialVideoCopy: Object.freeze({
+    name: 'socialVideoCopy',
+    primary: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: SOCIAL_VIDEO_COPY }),
     fallback: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_BALANCED }),
   }),
   smsRichDraft: Object.freeze({
@@ -1105,6 +1113,7 @@ module.exports = {
   EMBEDDING_DIMS,
   SMS_SONNET,
   SMS_TONE_REWRITE,
+  SOCIAL_VIDEO_COPY,
   GEMINI_VISION_BEST,
   GEMINI_PHOTO_ID_PEST,
   GEMINI_LAWN_ASSESSMENT,

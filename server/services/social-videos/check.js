@@ -109,7 +109,7 @@ function saidProblems(said, words) {
 async function checkWords(words, customer) {
   const inRange = (hit) => hit.first_word >= 1 && hit.last_word >= hit.first_word && hit.last_word <= words.length;
   const written = (json) => json?.headline?.trim() && json.caption?.trim() && validateContent(`${json.headline}\n${json.caption}`, 'instagram').valid;
-  const answer = await dispatchWithFallback(MODELS.TEXT_POLICIES.customerCopy, {
+  const answer = await dispatchWithFallback(MODELS.TEXT_POLICIES.socialVideoCopy, {
     system: WORDS_SYSTEM,
     text: words.map((word, i) => `${i + 1} ${word.text}`).join('\n'),
     jsonMode: true,
