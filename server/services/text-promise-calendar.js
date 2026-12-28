@@ -15,6 +15,7 @@
 // A text that names two days, or no day at all for a visit, is left to the reader's ordinary rules.
 
 const { parseQuotedETDay, etDateString, addETDays, etParts } = require('../utils/datetime-et');
+const { linesOfServiceName } = require('./call-estimate-service-match');
 const { ARRIVAL_WINDOW_MINUTES } = require('../utils/sms-time-format');
 const { OFF_BOOKS, whereMadeSince, atProperty } = require('./schedule-visit-proof');
 
@@ -98,7 +99,7 @@ function nextDayAt(clock, sentAt) {
 }
 
 // The hours promised: a clock in the promise, else in our own words, else the part of the day.
-const hoursIn = (said, quoted) => clockFields(clockIn(said) || clockIn(quoted) || daypartIn(said));
+const hoursIn = (said, quoted) => clockFields(clockIn(said) || clockIn(quoted) || daypartIn(said) || daypartIn(quoted));
 
 // Where a move goes: the words after "to", else after "for" or "until".
 const goesTo = (words) => (/\bto\b(.*)$/i.exec(words || '') || /\b(?:for|until)\b(.*)$/i.exec(words || ''))?.[1] || '';
@@ -118,6 +119,8 @@ function movePromise(item, sentAt) {
   }
   // Words that name no day the reader still dated ("to the 5th"), unless they name the old day.
   const read = namesADay(item.description) ? null : item.due_date;
+  // "Move your Friday visit to 3 PM": which day it then stands on is not said.
+  if (clock.clock && !read) return null;
   return { type: 'move', ...(read ? { day: read } : {}), ...clock };
 }
 
@@ -145,7 +148,8 @@ function calendarPromise(item, message, previous = null) {
   const type = isOurPromise(item, message) ? typeOf(String(item.description || '')) : null;
   if (!type) return null;
   const said = `${item.description} ${item.due_text || ''}`;
-  if (unsureWhen(item, `${said} ${item.quote || ''}`)) return null;
+  // The reader may shorten "9 AM or 3 PM"; its flag sends us to the whole text.
+  if (unsureWhen(item, `${said} ${item.quote || ''} ${item.timing_unverified ? message.message_body || '' : ''}`)) return null;
   const sentAt = new Date(message.created_at);
   if (type === 'move') return movePromise(item, sentAt);
   const day = statedDay(item, said, sentAt);
@@ -162,60 +166,59 @@ const liveVisits = (conn, customerId, propertyId) => conn('scheduled_services').
 async function intakePromise(conn, { item, message, previous, customerId, propertyId }) {
   const promise = calendarPromise(item, message, previous);
   if (!promise) return null;
-  const service = serviceIn(item.description);
+  // "Your lawn and pest visits": two services are two things to show, so the ordinary rules judge it.
+  const lines = linesOfServiceName(`${item.description} ${item.quote || ''}`);
+  if (lines.length > 1) return null;
+  const service = lines.length ? { service: lines[0] } : {};
   if (promise.type === 'visit') return { ...promise, ...service };
+  const about = { types: await typesOfLine(conn, customerId, lines[0]), message, customerId, propertyId };
   if (promise.type === 'move') {
     // Without the visit as it stood, any booking would look like the move.
-    const held = await heldNow(conn, { ...service, words: item.description, message, customerId, propertyId });
+    const held = await heldNow(conn, { ...about, words: item.description });
     return held.length ? { ...promise, ...service, held } : null;
   }
-  const day = promise.day || await nextVisitDay(conn, { ...service, message, customerId, propertyId });
-  return day && await holdsOneMeant(conn, { day, ...service, customerId, propertyId }) ? { ...promise, day, ...service } : null;
+  const day = promise.day || await nextVisitDay(conn, about);
+  return day && await holdsOneMeant(conn, { ...about, day }) ? { ...promise, day, ...service } : null;
 }
 
 const cameOffSince = (at) => (query) => query.where((q) => q.whereIn('status', OFF_BOOKS).where('updated_at', '>=', at)).orWhere('held_at', '>=', at);
-async function nextVisitDay(conn, { service, message, customerId, propertyId }) {
+async function nextVisitDay(conn, { types, message, customerId, propertyId }) {
   const today = etDateString(new Date(message.created_at));
   // The reader runs after the text: when a visit has come off the books since, that was the one meant, not the next.
-  const taken = await conn('scheduled_services').where({ customer_id: customerId }).modify(ofService(service)).where(cameOffSince(message.created_at))
+  const taken = await conn('scheduled_services').where({ customer_id: customerId }).modify(ofTypes(types)).where(cameOffSince(message.created_at))
    .where('scheduled_date', '>=', today).first('id');
   if (taken) return null;
-  const next = await liveVisits(conn, customerId, propertyId).modify(ofService(service)).whereNot({ status: 'completed' }).where('scheduled_date', '>=', today)
+  const next = await liveVisits(conn, customerId, propertyId).modify(ofTypes(types)).whereNot({ status: 'completed' }).where('scheduled_date', '>=', today)
     .orderBy('scheduled_date').first(conn.raw('scheduled_date::text as day'));
   return next?.day || null;
 }
 
-// The visits of a day the promise is about: the service it names ("your lawn visit"), else all of them.
-const SERVICE = /\b(ants?\b|spiders?\b|wasps?\b|lawn|pest|termite|mosquito|rodent|tree|shrub|palm|flea|roach|bed bug|mow)/i;
-// The schedule books roaches and fleas as pest control and mowing as lawn: a word stands for its whole line.
-const LINES = [
-  [/^(?:pest|roach|flea|bed bug|ant|spider|wasp)/, 'pest|roach|flea|bed ?bug|\\mants?\\M|spider|wasp'],
-  [/^(?:lawn|mow)/, 'lawn|mow|turf'],
-  [/^(?:tree|shrub|palm)/, 'tree|shrub|palm'],
-];
-function serviceIn(words) {
-  const word = SERVICE.exec(words)?.[1].toLowerCase();
-  return word ? { service: LINES.find(([names]) => names.test(word))?.[1] || word } : {};
+// The service lines a text names ("your lawn visit"), read the way the schedule's own names are (call-estimate-service-match.js),
+// and the customer's service types in that line. Without one, every visit may be the one meant.
+async function typesOfLine(conn, customerId, line) {
+  if (!line) return null;
+  const rows = await conn('scheduled_services').where({ customer_id: customerId }).distinct('service_type').select('service_type');
+  return rows.map((row) => row.service_type).filter((type) => linesOfServiceName(type).includes(line));
 }
-const ofService = (service) => (query) => { if (service) query.whereRaw("COALESCE(service_type, '') ~* ?", [service]); };
+const ofTypes = (types) => (query) => { if (types) query.whereIn('service_type', types); };
 // Is there one that day to take off? With none, an empty day would prove a cancellation nobody made.
-const holdsOneMeant = async (conn, { day, service, customerId, propertyId }) => Boolean(
-  await liveVisits(conn, customerId, propertyId).where('scheduled_date', day).modify(ofService(service)).first('id'));
+const holdsOneMeant = async (conn, { day, types, customerId, propertyId }) => Boolean(
+  await liveVisits(conn, customerId, propertyId).where('scheduled_date', day).modify(ofTypes(types)).first('id'));
 
 // Where the visits a move may be about stood when we promised it: [{ id, slot }]. None when one was already moved or taken off
 // since the text (the reader runs a little later): the old time is gone, so the ordinary rules judge that promise. "Move your
 // Tuesday visit to Friday" is about Tuesday's.
 const SLOT = "scheduled_date::text || ' ' || COALESCE(window_start::text, '')";
-async function heldNow(conn, { service, words, message, customerId, propertyId }) {
+async function heldNow(conn, { types, words, message, customerId, propertyId }) {
   const today = etDateString(new Date(message.created_at));
   const older = () => conn('scheduled_services').where({ customer_id: customerId }).where('scheduled_services.created_at', '<=', message.created_at)
-    .modify(ofService(service));
+    .modify(ofTypes(types));
   // The day named is the visit's own: only what still stands there can be compared.
   const from = onlyDayIn(words.split(/\b(?:to|for|until)\b/i)[0], message.created_at);
   const left = !from && (await older().where(cameOffSince(message.created_at)).where('scheduled_date', '>=', today).first('id')
     || await whereMadeSince(older(), conn, message.created_at).first('id'));
   if (left) return [];
-  return liveVisits(conn, customerId, propertyId).modify(ofService(service)).whereNull('completed_at')
+  return liveVisits(conn, customerId, propertyId).modify(ofTypes(types)).whereNull('completed_at')
     .where('scheduled_date', '>=', today).where('created_at', '<=', message.created_at)
     .modify((query) => { if (from) query.where('scheduled_date', from); }).select('id', conn.raw(`${SLOT} as slot`));
 }
@@ -256,7 +259,7 @@ async function calendarShows(conn, commitment, customerId) {
   const { calendar, property_id: propertyId, source_at: since } = commitment.sms_context;
   // A visit already done before the text is never the one meant.
   const visits = liveVisits(conn, customerId, propertyId).where((q) => q.whereNull('completed_at').orWhere('completed_at', '>', since));
-  visits.modify(ofService(calendar.service));
+  visits.modify(ofTypes(await typesOfLine(conn, customerId, calendar.service)));
   if (calendar.day) visits.where('scheduled_date', calendar.day);
   // One that ran anyway is a cancellation missed, never one made; so is one put in its place.
   if (calendar.type === 'remove') return !await visits.first('id');

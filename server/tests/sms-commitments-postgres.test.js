@@ -5384,7 +5384,7 @@ postgres('SMS commitments on PostgreSQL', () => {
       expect(await state()).toBe('open');
     });
 
-    test.each([['lawn', 'Pest Control', 'Lawn Care'], ['ants', 'Lawn Care', 'Pest Control']])('a visit promised for the %s: a %s visit that day is not it', async (what, other, right) => {
+    test.each([['lawn', 'Pest Control', 'Lawn Care'], ['rats', 'Lawn Care', 'Rodent Trapping Service'], ['ants', 'Lawn Care', 'Pest Control']])('a visit promised for the %s: a %s visit that day is not it', async (what, other, right) => {
       await visit({ service_type: other });
       await promise(`come out for the ${what} tomorrow`, { due_date: tomorrow });
       await tick();
@@ -5422,6 +5422,12 @@ postgres('SMS commitments on PostgreSQL', () => {
       await mockPg('scheduled_services').where({ id: visitId }).update({ window_start: '08:00' });
       await tick();
       expect(await state()).toBe('fulfilled');
+    });
+
+    test('two services named: one of them off does not settle it, so nothing is stamped', async () => {
+      await visit();
+      await visit({ service_type: 'Lawn Care' });
+      expect((await promise('cancel your lawn and pest visits tomorrow', { due_date: tomorrow })).sms_context.calendar).toBeUndefined();
     });
 
     test('put on hold is off the schedule (owner 2026-12-28)', async () => {

@@ -2026,7 +2026,7 @@ function promisedVisitDay(commitment, call) {
   const words = String(commitment.description || "");
   // "Schedule the follow-up by (or after) Tuesday" times the booking, and "the technician will call you Tuesday" is no visit.
   if (commitment.kind === "schedule_visit" && commitment.due_type) return null;
-  if (/\b(?:call|phone|text|email)\b/i.test(words)) return null;
+  if (['call', 'sms', 'email'].includes(commitment.channel) || /\b(?:call|phone|text|email)\b/i.test(words)) return null;
   const { etDateString, parseQuotedETDay } = require("../utils/datetime-et");
   if (commitment.due_at && commitment.due_basis !== "default_kind") return etDateString(new Date(commitment.due_at));
   return parseQuotedETDay(/\(([^()]{3,40})\)\s*$/.exec(words)?.[1], new Date(call.created_at));
