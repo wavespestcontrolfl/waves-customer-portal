@@ -30589,7 +30589,7 @@
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "hk8nxRvABOW3sd8mw5MJ2ITej2z0e8Dxdi_6W25rBJ4",
       "exception": {
-        "review": "Recruiting list load (RecruitingPage.jsx -> GET /admin/careers, adminAuthenticate + requireAdmin): adds optional role and q search query parameters alongside status and offset. Read-only list query; covered by RecruitingPage.test.jsx and admin-careers-stage-notify.test.js.",
+        "review": "Recruiting list load (RecruitingPage.jsx -> GET /admin/careers, adminAuthenticate + requireAdmin): status, offset and an optional q search (name, phone, email, town, AI summary, or a whole role word). The role query parameter is gone. Read-only list query; covered by RecruitingPage.test.jsx and admin-careers-list-postgres.test.js.",
         "reason": "Read-only Recruiting applicant list filter; writes nothing and sends nothing. Intelligence Bar parity remains unsupported and unverified."
       }
     },

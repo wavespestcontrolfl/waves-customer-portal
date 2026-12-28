@@ -92,6 +92,11 @@ function PrehireCheckRow({ meta, entry, saving, onSave }) {
   useEffect(() => { setInitials(entry.initials || ""); setNote(entry.note || ""); }, [entry.initials, entry.note]);
 
   const toggle = (event) => onSave({ key: meta.key, done: event.target.checked, initials, note });
+  // Closing the note without Save drops what was typed, so a later tick cannot save it.
+  const toggleEditor = () => {
+    if (editing) { setInitials(entry.initials || ""); setNote(entry.note || ""); }
+    setEditing(!editing);
+  };
   const saveMeta = async (e) => {
     e.preventDefault();
     if (await onSave({ key: meta.key, done: entry.done, initials, note })) setEditing(false);
@@ -107,7 +112,7 @@ function PrehireCheckRow({ meta, entry, saving, onSave }) {
             <span className="block text-14 text-zinc-500">{meta.hint}</span>
           </span>
         </label>
-        <Button type="button" size="sm" variant={editing ? "ghost" : "primary"} onClick={() => setEditing((v) => !v)} disabled={saving}>
+        <Button type="button" size="sm" variant={editing ? "ghost" : "primary"} onClick={toggleEditor} disabled={saving}>
           {editing ? <X size={20} role="img" aria-label="Close" /> : entry.note || entry.initials ? "Edit" : "Add note"}
         </Button>
       </div>
@@ -149,7 +154,7 @@ export default function PrehireVettingSection({ detail, onUpdated, disabled }) {
   if (detail?.role !== "technician") return null;
 
   const copyName = async () => {
-    if (!applicantName || !navigator?.clipboard?.writeText) return;
+    if (!applicantName) return;
     try { await navigator.clipboard.writeText(applicantName); setCopied(true); setTimeout(() => setCopied(false), 1800); }
     catch { setError("Could not copy name to clipboard."); }
   };
