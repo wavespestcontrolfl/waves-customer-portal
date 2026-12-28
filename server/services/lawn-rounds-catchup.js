@@ -142,9 +142,9 @@ function settleCatchUp(items, { rowOf, calculates, cappedIds = new Set() }) {
   return { items: items.filter((item) => !dropped.includes(item)), warnings, dropped };
 }
 
-// The catch-up is a hose pass at its own row's carrier (2 gal per 1,000 sq ft), whatever rig the round's spreader visit names; every other
-// line keeps `fallback`.
-const carrierFor = (item, row, fallback) => (isCatchUpItem(item) && Number(row?.carrierGalPer1000) > 0 ? Number(row.carrierGalPer1000) : fallback);
+// The catch-up is a hose pass at its own row's carrier (2 gal per 1,000 sq ft), whatever rig the round's spreader visit names, and so is a
+// product that goes out alone in its tank (Tetrino, owner 2026-12-28). Every other line keeps `fallback`.
+const carrierFor = (item, row, fallback) => ((isCatchUpItem(item) || row?.gates?.applyAlone === true) && Number(row?.carrierGalPer1000) > 0 ? Number(row.carrierGalPer1000) : fallback);
 
 // The line's note, in the shape every reader of a line's gateNotes already shows (the plan panel, the tank sheet, the completion sheet).
 const catchUpNotes = (item) => (isCatchUpItem(item) ? [{ key: CATCH_UP_NOTE_KEY, severity: 'note', text: `${CATCH_UP_LABEL}. ${CATCH_UP_NOTE}` }] : []);
