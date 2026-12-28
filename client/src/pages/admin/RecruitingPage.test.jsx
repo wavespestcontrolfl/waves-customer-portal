@@ -140,14 +140,14 @@ describe('RecruitingPage — stage change dialog', () => {
     await waitFor(() => expect(fetchMock.mock.calls.some(([u, o]) => String(u).endsWith('/admin/careers/app-1/status') && o?.method === 'PATCH')).toBe(true));
     // the detail switches to applicant B while A's PATCH is still pending
     fireEvent.click(screen.getAllByText('Casey Kim')[0]);
-    await screen.findByText(/Casey Kim, /); // B's detail title
+    await screen.findByRole('heading', { name: 'Casey Kim' }); // B's detail title
     // A's request finally FAILS (Codex r22 P2): its error must not surface in B's context
     releasePatch({ ok: false, status: 500, json: vi.fn(async () => ({ error: 'Stage change failed for applicant A' })) });
     await new Promise((r) => setTimeout(r, 0));
     await new Promise((r) => setTimeout(r, 0));
     // B is still the open detail; A's failure never rendered over it
-    expect(screen.getByText(/Casey Kim, /)).toBeInTheDocument();
-    expect(screen.queryByText(/Jordan Lee, /)).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Casey Kim' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Jordan Lee' })).not.toBeInTheDocument();
     expect(screen.queryByText(/Stage change failed for applicant A/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Text sent/)).not.toBeInTheDocument();
     // B's own stage workflow is usable (busy was reset on the switch)
@@ -484,12 +484,13 @@ describe('RecruitingPage — queue reads (audit R3)', () => {
 
     expect(await screen.findByText('Failed to load applications')).toBeInTheDocument();
     expect(screen.queryByText('Jordan Lee')).not.toBeInTheDocument();
-    expect(screen.queryByText(/No rejected applications/)).not.toBeInTheDocument();
 
+    // The stage has nobody in it: once the read works the error goes and nothing takes its place.
     rejectedFails = false;
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(await screen.findByText(/No rejected applications/)).toBeInTheDocument();
-    expect(screen.queryByText('Failed to load applications')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText('Failed to load applications')).not.toBeInTheDocument());
+    expect(screen.queryByText('Jordan Lee')).not.toBeInTheDocument();
+    expect(screen.queryByText(/No .*applications/)).not.toBeInTheDocument();
   });
 
   it('a failed first read shows the error, not an empty queue', async () => {
@@ -499,7 +500,6 @@ describe('RecruitingPage — queue reads (audit R3)', () => {
 
     expect(await screen.findByText('Failed to load applications')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
-    expect(screen.queryByText(/No new applications/)).not.toBeInTheDocument();
   });
 });
 
@@ -597,7 +597,7 @@ describe('RecruitingPage — the same person\'s other records (same phone number
     fireEvent.click(screen.getByRole('button', { name: 'Open the New record of Jordan L' }));
 
     // The dialog now shows the phone-call record, which names the form record back.
-    expect(await screen.findByRole('heading', { name: 'Jordan L, Technician' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Jordan L' })).toBeInTheDocument();
     expect(screen.getByText(/^Jordan Lee · New · Online form · Sep 10, /)).toBeInTheDocument();
     expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/admin/careers/app-2'))).toHaveLength(1);
   });
@@ -629,7 +629,7 @@ describe('RecruitingPage — the same person\'s other records (same phone number
     await waitFor(() => expect(screen.queryByText('Same phone number')).not.toBeInTheDocument());
     // In place: one more read of this applicant, marked as a peek, and the dialog stays open on them.
     expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/admin/careers/app-1?peek=1'))).toHaveLength(1);
-    expect(screen.getByRole('heading', { name: 'Jordan Lee, Technician' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Jordan Lee' })).toBeInTheDocument();
   });
 
   it('shows no block for an applicant with one record', async () => {
@@ -638,7 +638,7 @@ describe('RecruitingPage — the same person\'s other records (same phone number
     render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
     fireEvent.click(await screen.findByText('Jordan Lee'));
 
-    await screen.findByRole('heading', { name: 'Jordan Lee, Technician' });
+    await screen.findByRole('heading', { name: 'Jordan Lee' });
     expect(screen.queryByText('Same phone number')).not.toBeInTheDocument();
   });
 
@@ -658,29 +658,29 @@ describe('RecruitingPage — the same person\'s other records (same phone number
 
     render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
     fireEvent.click(await screen.findByText('Jordan Lee'));
-    await screen.findByRole('heading', { name: 'Jordan Lee, Technician' });
+    await screen.findByRole('heading', { name: 'Jordan Lee' });
 
     // Start AI re-screen, then switch to applicant 2 before it settles.
     fireEvent.click(screen.getByRole('button', { name: 'Run AI screen' }));
     fireEvent.click(screen.getByRole('button', { name: 'Open the New record of Jordan L' }));
-    expect(await screen.findByRole('heading', { name: 'Jordan L, Technician' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Jordan L' })).toBeInTheDocument();
 
     resolveRescreen(apiResponse({
       application: detailFixture({ ai_score: 91, ai_recommendation: 'strong_fit' }),
     }));
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Jordan L, Technician' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Jordan L' })).toBeInTheDocument();
     });
-    expect(screen.queryByRole('heading', { name: 'Jordan Lee, Technician' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Jordan Lee' })).not.toBeInTheDocument();
 
     // Open applicant 1, start contact save, close the dialog before it settles.
     fireEvent.click(screen.getByRole('button', { name: 'Open the New record of Jordan Lee' }));
-    await screen.findByRole('heading', { name: 'Jordan Lee, Technician' });
+    await screen.findByRole('heading', { name: 'Jordan Lee' });
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     await waitFor(() => {
-      expect(screen.queryByRole('heading', { name: 'Jordan Lee, Technician' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: 'Jordan Lee' })).not.toBeInTheDocument();
     });
 
     resolveContact(apiResponse({
@@ -745,7 +745,7 @@ describe('RecruitingPage — triage flags and untouched banner', () => {
     expect(await screen.findByText('Capped from 88')).toBeInTheDocument();
   });
 
-  it('clears active search when clicking View New from another tab or filtered New queue', async () => {
+  it('clears active search when clicking Open on the untouched line from another tab or filtered New queue', async () => {
     const fetchMock = vi.fn((url) => {
       if (url.includes('/admin/careers?status=')) {
         const hasQ = url.includes('q=nobody');
@@ -780,19 +780,19 @@ describe('RecruitingPage — triage flags and untouched banner', () => {
       expect(fetchMock.mock.calls.some(([u]) => u.includes('status=reviewed') && u.includes('q=nobody'))).toBe(true);
     });
 
-    // Clicking View New returns to New AND clears the search filter so untouched apps appear.
-    fireEvent.click(screen.getByRole('button', { name: 'View New' }));
+    // Open returns to New AND clears the search so the untouched applicants appear.
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }));
     expect(await screen.findByText('Alex Sample')).toBeInTheDocument();
     expect(searchBox).toHaveValue('');
     const lastListUrl = [...fetchMock.mock.calls].reverse().find(([u]) => u.includes('/admin/careers?'))[0];
     expect(lastListUrl).toContain('status=new');
     expect(lastListUrl).not.toContain('q=');
 
-    // On the New tab itself, an active search still exposes View New so the banner stays reachable.
+    // On the New tab itself, an active search still shows Open so the untouched applicants stay reachable.
     fireEvent.change(searchBox, { target: { value: 'nobody' } });
     fireEvent.submit(searchBox.closest('form'));
-    expect(await screen.findByRole('button', { name: 'View New' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'View New' }));
+    expect(await screen.findByRole('button', { name: 'Open' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }));
     expect(await screen.findByText('Alex Sample')).toBeInTheDocument();
     expect(searchBox).toHaveValue('');
   });
@@ -971,6 +971,32 @@ describe('RecruitingPage — search and the list', () => {
     expect(lastList()).toContain('status=reviewed');
   });
 
+  it('a row says the name, the rank, the day applied and only what is unusual about the record', async () => {
+    const row = (id, name, extra) => ({
+      id, role: 'technician', status: 'new', origin: 'web_form', language: 'en', contact_snapshot: { name },
+      ai_score: 91, ai_recommendation: 'strong', ai_summary: 'Three years on pest routes.', created_at: '2026-09-10T16:00:00Z', ...extra,
+    });
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(apiResponse({
+      applications: [
+        row('a', 'Jordan Lee'),
+        row('b', 'Morgan Diaz', {
+          role: 'sales', origin: 'phone_call', language: 'es', ai_score: null, ai_recommendation: null, ai_summary: null,
+          interview_at: '2026-09-15T18:00:00Z', interview_mode: 'in_person',
+        }),
+      ],
+      counts: { new: 5 },
+    }))));
+    render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
+
+    // The usual record: no role, no "Online form", no AI summary, no time of day.
+    const usual = (await screen.findByText('Jordan Lee')).closest('button');
+    expect(usual.textContent).toMatch(/^Jordan Lee\s*Strong\s*91\s*· Sep 10$/);
+    const unusual = screen.getByText('Morgan Diaz').closest('button');
+    expect(unusual.textContent).toMatch(/^Morgan Diaz\s*Unscored\s*· Sep 10 · In person Sep 15, 2:00 PM · Sales · Spanish · Phone call$/);
+    // More rows than the page holds: one word, no count.
+    expect(screen.getByRole('button', { name: 'Load' })).toBeInTheDocument();
+  });
+
   it('says No matches when a search finds nobody', async () => {
     vi.stubGlobal('fetch', vi.fn((url) => Promise.resolve(apiResponse(
       String(url).includes('q=') ? { applications: [], counts: {} } : { applications: [{ id: 'app-1', role: 'technician', status: 'new', contact_snapshot: { name: 'Jordan Lee' }, created_at: '2026-09-10T12:00:00Z' }], counts: { new: 1 } },
@@ -979,7 +1005,6 @@ describe('RecruitingPage — search and the list', () => {
     await screen.findByText('Jordan Lee');
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search applicants' }), { target: { value: 'zzzz' } });
     expect(await screen.findByText('No matches')).toBeInTheDocument();
-    expect(screen.queryByText(/No new applications/)).not.toBeInTheDocument();
   });
 
   it('keeps the rows on screen, held, while a search reloads the stage, so the list does not jump at every word', async () => {

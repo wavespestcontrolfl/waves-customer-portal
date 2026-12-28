@@ -8,28 +8,29 @@
  * summarizes (best-first ordering, strengths/flags); every status change
  * is a click here. The move to Interview can text and email the applicant
  * its scheduling link (GATE_RECRUITING_COMMS), after a preview of both
- * messages; every other contact happens over tel:/sms:/mailto: links.
+ * messages; every other contact happens over tel: and sms: links and a new Gmail message.
  *
  * Deep link: ?application=<id> opens that application's detail (the bell
  * notification links here).
  */
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Phone, MessageSquare, Mail } from "lucide-react";
 import ActionSlider from "../../components/admin/ActionSlider";
 import AdminSectionNav from "../../components/admin/AdminSectionNav";
+import { GmailMark, PhoneMark } from "../../components/admin/brandMarks";
 import { HoldUntilFresh } from "../../hooks/usePhoneListReturn";
 import { formatPhone } from "../../lib/formatPhone";
+import { formatETDate } from "../../lib/timezone";
 import OfferDialog from "../../components/admin/recruiting/OfferDialog";
 import OfferSection from "../../components/admin/recruiting/OfferSection";
 import PrehireVettingSection from "../../components/admin/recruiting/PrehireVettingSection";
 import useOfferFlow from "../../components/admin/recruiting/useOfferFlow";
 import { stageMoveOfferNote } from "../../components/admin/recruiting/offerLogic";
+import { gmailHref, outside, phoneHref } from "./staff/RosterPerson";
 import {
   Button,
   Badge,
   Card,
-  CardBody,
   Dialog,
   DialogHeader,
   DialogTitle,
@@ -90,18 +91,10 @@ const ROLE_LABELS = {
 
 const roleLabel = (role) => ROLE_LABELS[role] || role;
 
-// Contact actions in the detail dialog, in display order. Each renders only
-// when its snapshot field is present; the label falls back to the value. They
-// share one row that slides sideways when it would wrap (the owner's button rule).
-// While the contact editor is open it holds every contact value, so it takes the
-// row's place.
-const CONTACT_LINKS = [
-  { key: "phone", scheme: "tel", Icon: Phone, format: formatPhone },
-  { key: "phone", scheme: "sms", Icon: MessageSquare, label: "Text" },
-  { key: "email", scheme: "mailto", Icon: Mail },
-];
-
-const contactLinkClass = buttonStyles({ density: "comfortable", className: "shrink-0 no-underline" });
+// The applicant's phone and email, drawn as on the Team roster: the number and the address stay readable beside
+// their marks. Text is a link to the phone's own messages, with the look of a button.
+const CONTACT_LINE = "u-focus-ring inline-flex min-h-11 items-center gap-2 text-ui-body text-ink-primary underline underline-offset-2 [overflow-wrap:anywhere]";
+const TEXT_LINK = buttonStyles({ density: "comfortable", className: "no-underline max-md:flex-1" });
 
 export const ANSWER_LABELS = {
   drivers_license: "FL driver's license / insurable record",
@@ -245,18 +238,11 @@ function UntouchedApplicationsBanner({ count, tab, hasSearch, onViewNew }) {
   if (!(count > 0)) return null;
   const canJump = tab !== "new" || hasSearch;
   return (
-    <div
-      className="mb-3 rounded-[14px] border border-solid border-[color:var(--waves-tint-alert-border)] bg-[color:var(--waves-tint-alert-bg)] px-3 py-2 flex items-center justify-between gap-2 flex-wrap"
-      role="status"
-    >
+    <div className="mb-3 flex flex-wrap items-center justify-between gap-2" role="status">
       <span className="text-14 font-medium text-alert-fg">
         {count} new {count === 1 ? "application" : "applications"} untouched over 3 days
       </span>
-      {canJump && (
-        <Button size="sm" onClick={onViewNew}>
-          View New
-        </Button>
-      )}
+      {canJump && <Button onClick={onViewNew}>Open</Button>}
     </div>
   );
 }
@@ -1022,8 +1008,7 @@ function ContactEditor({ contact, onSave, onCancel }) {
   };
 
   return (
-    <form onSubmit={submit} className="mb-4 rounded-[14px] border border-solid border-zinc-200 p-3 flex flex-col gap-2.5">
-      <div className="text-ui-caption font-medium text-ink-secondary">Edit contact details</div>
+    <form onSubmit={submit} aria-label="Contact" className="mb-4 flex flex-col gap-2.5">
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
         <Field label="Name">
           <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} disabled={saving} />
@@ -1048,6 +1033,23 @@ function ContactEditor({ contact, onSave, onCancel }) {
         </Button>
       </div>
     </form>
+  );
+}
+
+// Phone and email as lines, then Text and Edit, which share the phone width. Edit swaps them for the form, which
+// holds every contact value.
+function ApplicantContact({ contact, onSave }) {
+  const [editing, setEditing] = useState(false);
+  if (editing) return <ContactEditor contact={contact} onSave={onSave} onCancel={() => setEditing(false)} />;
+  return (
+    <div className="mb-4 grid justify-items-start">
+      {contact.phone && <a href={phoneHref(contact.phone)} className={CONTACT_LINE}><PhoneMark size={20} />{formatPhone(contact.phone)}</a>}
+      {contact.email && <a href={gmailHref(contact.email)} {...outside} className={CONTACT_LINE}><GmailMark size={20} />{contact.email}</a>}
+      <div role="group" aria-label="Contact" className="u-action-row mt-1 flex w-full items-center gap-2">
+        {contact.phone && <a href={phoneHref(contact.phone).replace("tel:", "sms:")} className={TEXT_LINK}>Text</a>}
+        <Button className="max-md:flex-1" onClick={() => setEditing(true)}>Edit</Button>
+      </div>
+    </div>
   );
 }
 
@@ -1137,7 +1139,6 @@ function ApplicationDetailContent({
   onRescreen,
   onClose,
 }) {
-  const [editingContact, setEditingContact] = useState(false);
   const [rescreening, setRescreening] = useState(false);
   const [rescreenError, setRescreenError] = useState(null);
   const contact = detail?.contact_snapshot || {};
@@ -1149,7 +1150,6 @@ function ApplicationDetailContent({
   const callSummary = detail.source?.call_summary;
 
   useEffect(() => {
-    setEditingContact(false);
     setRescreenError(null);
   }, [detail?.id]);
 
@@ -1168,9 +1168,7 @@ function ApplicationDetailContent({
   return (
     <>
       <DialogHeader onClose={onClose}>
-        <DialogTitle>
-          {contact.name || "Applicant"}, {roleLabel(detail.role)}
-        </DialogTitle>
+        <DialogTitle>{contact.name || "Applicant"}</DialogTitle>
       </DialogHeader>
       <DialogBody>
         {refreshError && (
@@ -1179,29 +1177,10 @@ function ApplicationDetailContent({
           </ActionFeedback>
         )}
         <p className="mb-2 text-14 text-zinc-500">
-          <Badge className="mr-2">{STATUS_LABEL[detail.status] || detail.status}</Badge>{contact.city}
+          <Badge className="mr-2">{STATUS_LABEL[detail.status] || detail.status}</Badge>
+          {[contact.city, !technician && roleLabel(detail.role)].filter(Boolean).join(" · ")}
         </p>
-        {editingContact ? (
-          <ContactEditor
-            contact={contact}
-            onSave={(fields) => onSaveContact(detail.id, fields)}
-            onCancel={() => setEditingContact(false)}
-          />
-        ) : (
-          <div role="group" aria-label="Contact" className="u-mobile-slider u-action-row flex items-center gap-2 mb-4 max-md:-mx-5 max-md:px-5 max-md:scroll-px-5 max-md:!max-w-none">
-            {CONTACT_LINKS.filter(({ key }) => contact[key]).map(
-              ({ key, scheme, Icon, label, format }) => (
-                <a key={scheme} className={contactLinkClass} href={`${scheme}:${contact[key]}`}>
-                  <Icon className="w-4 h-4" />
-                  {label || (format ? format(contact[key]) : contact[key])}
-                </a>
-              ),
-            )}
-            <Button size="sm" className="shrink-0" onClick={() => setEditingContact(true)}>
-              Edit
-            </Button>
-          </div>
-        )}
+        <ApplicantContact key={detail.id} contact={contact} onSave={(fields) => onSaveContact(detail.id, fields)} />
 
         <SamePhoneBlock records={samePhone} onOpenApplication={onOpenApplication} />
 
@@ -1257,50 +1236,36 @@ function RecruitingSearch({ value, onChange, onSubmit, detailLoading }) {
   );
 }
 
-function ApplicantCard({ app, onOpen }) {
+// One applicant: the name, then the rank, the day they applied, a booked interview, and only what is unusual about
+// the record (another role, Spanish, taken by phone). The AI summary is in the record.
+function ApplicantRow({ app, onOpen }) {
   const c = app.contact_snapshot || {};
+  const facts = [
+    formatETDate(app.created_at, { month: "short", day: "numeric" }),
+    app.interview_at && `${app.interview_mode === "in_person" ? "In person" : "Phone"} ${formatETDateTime(app.interview_at)}`,
+    app.role !== "technician" && roleLabel(app.role),
+    app.language === "es" && "Spanish",
+    app.origin === "phone_call" && "Phone call",
+  ].filter(Boolean).join(" · ");
   return (
-    <Card>
-      <CardBody>
-        <button
-          type="button"
-          className="min-h-11 w-full text-left appearance-none border-0 bg-transparent p-0 cursor-pointer rounded-md u-focus-ring"
-          onClick={(event) => {
-            event.currentTarget.focus({ preventScroll: true });
-            onOpen(app.id);
-          }}
-        >
-          <div className="flex flex-col items-start justify-between gap-3 lg:flex-row lg:items-center">
-            <div className="min-w-0 max-w-full">
-              <div className="text-14 font-medium text-zinc-900 truncate">
-                {c.name || "Unknown"}
-                <span className="text-zinc-500 font-normal"> · {roleLabel(app.role)}</span>
-                {app.language === "es" && <span className="text-zinc-500 font-normal"> · ES</span>}
-                {RECORD_ORIGIN_LABEL[app.origin] && (
-                  <span className="text-zinc-500 font-normal"> · {RECORD_ORIGIN_LABEL[app.origin]}</span>
-                )}
-              </div>
-              {app.ai_summary && (
-                <div className="text-14 text-zinc-500 mt-0.5 truncate">{app.ai_summary}</div>
-              )}
-              <TriageFlags flags={app.triage_flags} className="mt-1.5" />
-            </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <RecommendationBadge recommendation={app.ai_recommendation} />
-              <span className={cn("text-16 tabular-nums font-medium", scoreTone(app.ai_score))}>
-                {app.ai_score != null ? app.ai_score : "—"}
-              </span>
-              {app.interview_at && (
-                <span className="text-14 text-zinc-500">
-                  {app.interview_mode === "in_person" ? "In person" : "Phone"} · {formatETDateTime(app.interview_at)}
-                </span>
-              )}
-              <span className="text-14 text-zinc-500">{formatETDateTime(app.created_at)}</span>
-            </div>
-          </div>
-        </button>
-      </CardBody>
-    </Card>
+    <button
+      type="button"
+      className="u-focus-ring block w-full cursor-pointer appearance-none border-0 border-t border-hairline border-zinc-200 bg-transparent px-4 py-3 text-left first:border-t-0 hover:bg-zinc-50"
+      onClick={(event) => {
+        event.currentTarget.focus({ preventScroll: true });
+        onOpen(app.id);
+      }}
+    >
+      <span className="flex flex-col gap-0.5 lg:flex-row lg:items-center lg:justify-between lg:gap-4">
+        <span className="min-w-0 text-16 font-semibold text-[var(--waves-navy)] [overflow-wrap:anywhere]">{c.name || "Unknown"}</span>
+        <span className="text-14 text-ink-secondary u-nums [&>*]:align-middle">
+          <RecommendationBadge recommendation={app.ai_recommendation} />
+          {app.ai_score != null && <span className={cn("ml-2 font-medium", scoreTone(app.ai_score))}>{app.ai_score}</span>}
+          <span>{" · "}{facts}</span>
+        </span>
+      </span>
+      <TriageFlags flags={app.triage_flags} className="mt-1" />
+    </button>
   );
 }
 
@@ -1311,31 +1276,18 @@ function ApplicationListSection({ loading, listed, sameStage, tab, searching, ap
     return <div className="text-14 text-zinc-500 p-8 text-center">Loading applications…</div>;
   }
   if (!loading && !listed) return null;
-  if (applications.length === 0) {
-    return (
-      <Card>
-        <CardBody>
-          <div className="text-14 text-zinc-500 text-center py-6">
-            {searching ? "No matches" : `No ${STATUS_TABS.find((t) => t.key === tab)?.label.toLowerCase()} applications.`}
-          </div>
-        </CardBody>
-      </Card>
-    );
-  }
+  // An empty stage says nothing more than its tab without a number (rule 22). A search with no matches says so.
+  if (applications.length === 0) return searching ? <div className="p-10 text-center text-14 text-ink-secondary">No matches</div> : null;
   return (
     <HoldUntilFresh held={loading}>
-      <div className="flex flex-col gap-2">
+      <Card className="min-w-0 p-0">
         {applications.map((app) => (
-          <ApplicantCard key={app.id} app={app} onOpen={onOpen} />
+          <ApplicantRow key={app.id} app={app} onOpen={onOpen} />
         ))}
-        {applications.length < (counts[tab] || 0) && (
-          <div className="text-center mt-1">
-            <Button size="sm" disabled={loadingMore} onClick={onLoadMore}>
-              {loadingMore ? "Loading…" : `Load more (${applications.length} of ${counts[tab]})`}
-            </Button>
-          </div>
-        )}
-      </div>
+      </Card>
+      {applications.length < (counts[tab] || 0) && (
+        <Button className="mt-3 w-full" disabled={loadingMore} onClick={onLoadMore}>{loadingMore ? "Loading…" : "Load"}</Button>
+      )}
     </HoldUntilFresh>
   );
 }
