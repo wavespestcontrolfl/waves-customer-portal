@@ -1718,22 +1718,24 @@ function detectFrictionSignal(text) {
   return hit ? hit[0] : null;
 }
 
-function firstTextFriction(items, source, textOf, dateOf, cutoff) {
+// `resolvedAt`: complaint words up to then belong to a complaint the office already resolved.
+function firstTextFriction(items, source, textOf, dateOf, cutoff, resolvedAt = null) {
   for (const item of items || []) {
     const dt = dateOf(item);
     if (dt && new Date(dt) < cutoff) continue;
     const signal = detectFrictionSignal(textOf(item));
+    if (signal === "complaint" && resolvedAt && dt && new Date(dt) <= resolvedAt) continue;
     if (signal) return { source, signal, at: dt ? new Date(dt).toISOString() : null };
   }
   return null;
 }
 
-async function recentEscalationFriction(customerId, cutoff) {
+async function recentEscalationFriction(customerId, cutoff, reasons) {
   try {
     const row = await db("ai_escalations")
       .where({ customer_id: customerId })
       .where("created_at", ">=", cutoff)
-      .whereIn("reason", ["complaint", "billing_dispute", "cancellation"])
+      .whereIn("reason", reasons)
       .orderBy("created_at", "desc")
       .first("reason", "created_at");
     if (!row) return null;
@@ -1793,12 +1795,17 @@ async function recentUnpaidPaymentFailureFriction(customerId, cutoff) {
   }
 }
 
-async function checkRecentFriction(customer, { now = new Date() } = {}) {
+// `complaints` (review-ask-holds.js complaintState, GATE_REVIEW_ASK_EVERYONE_SINCE): an open complaint is a wait
+// (complaintOpen), however old; a resolved one, and the words written before it was resolved, no longer count.
+async function checkRecentFriction(customer, { now = new Date(), complaints = null } = {}) {
+  if (complaints?.open) return { source: complaints.open.source, signal: "complaint", at: complaints.open.at ? new Date(complaints.open.at).toISOString() : null, complaintOpen: true };
+  const resolvedAt = complaints?.resolvedAt || null;
+  const recordKinds = complaints ? [] : ["complaint"];
   const ContextAggregator = require("./context-aggregator");
   const cutoff = new Date(now.getTime() - FRICTION_WINDOW_HOURS * 3600000);
   const own = String(customer.phone || "").replace(/\D/g, "").slice(-10);
   const [esc, reqs, sms, emails, portalMsgs, portalChat, calls] = await Promise.all([
-    recentEscalationFriction(customer.id, cutoff),
+    recentEscalationFriction(customer.id, cutoff, [...recordKinds, "billing_dispute", "cancellation"]),
     customerServiceRequests(customer.id, { before: null, since: cutoff, includeSensitive: true }),
     customer.phone ? recentSmsThread(customer.id, TECH_VOICE_SMS_HISTORY, null, customer.phone, { maxChars: COMMS_SMS_CHARS, sinceDays: 4 }) : [],
     customerOwnEmails(customer.id, null, customer.email, { maxEmails: COMMS_MAX_EMAILS, maxChars: COMMS_EMAIL_CHARS, sinceDays: 4 }),
@@ -1807,15 +1814,15 @@ async function checkRecentFriction(customer, { now = new Date() } = {}) {
     customer.phone ? ContextAggregator.getRecentCalls(customer.id, { phone: customer.phone, transcriptLimit: 4, inboundOnly: true }).catch(() => []) : [],
   ]);
   if (esc) return esc;
-  const reqCatHit = reqs.find((r) => ["complaint", "billing", "cancellation"].includes(String(r.category || "").toLowerCase()));
+  const reqCatHit = reqs.find((r) => [...recordKinds, "billing", "cancellation"].includes(String(r.category || "").toLowerCase()));
   if (reqCatHit) return { source: "service_request", signal: reqCatHit.category, at: reqCatHit.date ? new Date(reqCatHit.date).toISOString() : null };
   const inboundCalls = (calls || []).filter((c) => ownAccountCall(c, own));
-  return firstTextFriction(reqs, "service_request", (r) => `${r.subject} ${r.description}`, (r) => r.date, cutoff)
-    || firstTextFriction(sms.filter((m) => m.direction === "customer"), "sms", (m) => m.body, (m) => m.date, cutoff)
-    || firstTextFriction(emails, "email", (e) => `${e.subject} ${e.text}`, (e) => e.date, cutoff)
-    || firstTextFriction(portalMsgs.filter((m) => m.fromCustomer), "portal_message", (m) => m.body, (m) => m.date, cutoff)
-    || firstTextFriction(portalChat.filter((m) => m.fromCustomer), "portal_chat", (m) => m.text, (m) => m.date, cutoff)
-    || firstTextFriction(inboundCalls, "call", (c) => callerTurns(c.transcript, c.direction), (c) => c.created_at, cutoff);
+  return firstTextFriction(reqs, "service_request", (r) => `${r.subject} ${r.description}`, (r) => r.date, cutoff, resolvedAt)
+    || firstTextFriction(sms.filter((m) => m.direction === "customer"), "sms", (m) => m.body, (m) => m.date, cutoff, resolvedAt)
+    || firstTextFriction(emails, "email", (e) => `${e.subject} ${e.text}`, (e) => e.date, cutoff, resolvedAt)
+    || firstTextFriction(portalMsgs.filter((m) => m.fromCustomer), "portal_message", (m) => m.body, (m) => m.date, cutoff, resolvedAt)
+    || firstTextFriction(portalChat.filter((m) => m.fromCustomer), "portal_chat", (m) => m.text, (m) => m.date, cutoff, resolvedAt)
+    || firstTextFriction(inboundCalls, "call", (c) => callerTurns(c.transcript, c.direction), (c) => c.created_at, cutoff, resolvedAt);
 }
 
 function isSubstantiveSnippet(text) {
@@ -2234,7 +2241,9 @@ async function holdIfRecentFriction(args) {
   if (args?.channel === "email" || !args?.customer?.id) return false;
   let friction = null;
   try {
-    friction = await checkRecentFriction(args.customer);
+    const complaints = featureGates.reviewAskEveryoneApplies?.(args.cadenceStartedAt)
+      ? await require("./review-ask-holds").complaintState(args.customer.id) : null;
+    friction = await checkRecentFriction(args.customer, { complaints });
   } catch (err) {
     logger.warn(`[review-drafter] comms friction precheck failed (customerId=${args.customer.id}): ${err.message}`);
     return false;
@@ -2242,7 +2251,8 @@ async function holdIfRecentFriction(args) {
   if (friction) {
     const step = args.sequenceStep ?? 0;
     logger.info(`[review-drafter] comms review held on recent friction (customerId=${args.customer.id} step=${step} source=${friction.source} signal=${friction.signal})`);
-    await require("./review-ask-drafts").recordDraft(args, { outcome: "held", reason: "recent_friction", body: null, sentences: [], friction });
+    // A wait is re-read daily and shows on the cadence itself, so it adds no row to the drafts page.
+    if (!friction.complaintOpen) await require("./review-ask-drafts").recordDraft(args, { outcome: "held", reason: "recent_friction", body: null, sentences: [], friction });
     throw new HeldTouch({ step, kind: "friction", reason: "recent_friction", ...friction });
   }
   return true;

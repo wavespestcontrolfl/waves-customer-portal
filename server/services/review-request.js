@@ -37,7 +37,17 @@ function heldTouchSkipReason(heldTouch) {
   return heldTouch?.kind === "friction" ? "ask_held_friction" : "ask_held_repeat";
 }
 
-async function precheckCommsFriction({ actualChannel, noLinkSend, customer, sequenceId, sequenceStep, voiceVisit, scheduledServiceId, serviceType, voiceTechName, techName, serviceDate }) {
+// A cadence held by an open complaint keeps its step and looks again tomorrow (half an hour after a failed read),
+// until the office resolves the complaint (owner 2026-12-28).
+async function waitForOpenComplaint(seq, step, held) {
+  const next = new Date(Date.now() + (held.source === "lookup_unavailable" ? 30 * 60 * 1000 : 24 * 3600000));
+  const retryAt = step.weekdaysOnly ? shiftToWeekdayMorning(next) : next;
+  await db("review_sequences").where({ id: seq.id, status: "active" })
+    .update({ next_run_at: retryAt, decision: sequenceDecision({ reason: "complaint_open", nextEvalAt: retryAt, detail: { step: seq.current_step, source: held.source, at: held.at } }), updated_at: new Date() });
+  return { ran: false, deferred: true, reason: "complaint_open", retryAt };
+}
+
+async function precheckCommsFriction({ actualChannel, noLinkSend, customer, sequenceId, sequenceStep, cadenceStartedAt, voiceVisit, scheduledServiceId, serviceType, voiceTechName, techName, serviceDate }) {
   if (actualChannel !== "sms" || noLinkSend || sequenceId == null || !customer?.id) return false;
   const Drafter = require("./review-ask-drafter");
   if (typeof Drafter.holdIfRecentFriction !== "function") return false;
@@ -45,6 +55,7 @@ async function precheckCommsFriction({ actualChannel, noLinkSend, customer, sequ
     customer,
     sequenceId,
     sequenceStep,
+    cadenceStartedAt,
     serviceRecordId: voiceVisit?.serviceRecordId || null,
     scheduledServiceId,
     serviceType: voiceVisit?.serviceType || serviceType,
@@ -802,7 +813,8 @@ async function applyCheckinReplyHold(seq, plan) {
   return { ran: false, deferred: true, reason: "checkin_reply_hold", retryAt: replyHold.retryAt };
 }
 async function applyPreSendStepHolds(service, { seq, plan, step, stepIsAsk, skipStep }) {
-  if (stepIsAsk && require("../config/feature-gates").isEnabled("reviewAskTechVoice")) {
+  const gates = require("../config/feature-gates");
+  if (stepIsAsk && gates.isEnabled("reviewAskTechVoice") && !gates.reviewAskEveryoneApplies?.(seq.started_at)) {
     const held = await require("./review-ask-holds").askHold(seq, { shiftRetry: step.weekdaysOnly ? shiftToWeekdayMorning : null });
     if (held) return service._applyAskHold[held.kind].call(service, seq, held, skipStep);
   }
@@ -1400,6 +1412,8 @@ function resolvePostServiceFirstTouch({ delayMinutes, firstTouchAtOverride, cust
 const PAYMENT_FAILED_DEFER_WINDOW_MS = 72 * 3600000;
 const PAYMENT_FAILED_RECHECK_MS = 15 * 60000;
 async function paymentFailedDeferUntil(seq) {
+  // A cadence started under GATE_REVIEW_ASK_EVERYONE_SINCE is not held for a failed payment (owner 2026-12-28).
+  if (require("../config/feature-gates").reviewAskEveryoneApplies?.(seq?.started_at)) return null;
   if (!seq?.customer_id || seq.started_by !== "post_service" || Number(seq.touches_sent || 0) !== 0 || seq.customer_requested) return null;
   if (Date.now() - new Date(seq.started_at || 0).getTime() > PAYMENT_FAILED_DEFER_WINDOW_MS) return null;
   const cutoff = new Date(Date.now() - PAYMENT_FAILED_DEFER_WINDOW_MS);
@@ -5301,7 +5315,7 @@ const ReviewService = {
     // before ANY automated cadence SMS ask (fixed Day-0, day0Controlled,
     // follow-up, or retry) so a cancel text never gets a review
     // link (owner 2026-12-04). Manual sends (sequenceId == null) stay exempt.
-    const frictionChecked = await precheckCommsFriction({ actualChannel, noLinkSend, customer, sequenceId, sequenceStep, voiceVisit, scheduledServiceId, serviceType, voiceTechName, techName, serviceDate });
+    const frictionChecked = await precheckCommsFriction({ actualChannel, noLinkSend, customer, sequenceId, sequenceStep, cadenceStartedAt: eveningCutoff?.seq?.started_at, voiceVisit, scheduledServiceId, serviceType, voiceTechName, techName, serviceDate });
 
     persistedBody = await require("./post-visit-followup").resolveCustomReviewBodyForSend({ channel: actualChannel, persistedBody, noLinkSend, sequenceStep, askContext, customer, contact, emailContact, voiceVisit, voiceTechName, techName });
 
@@ -7569,6 +7583,7 @@ const ReviewService = {
     } catch (err) {
       // The drafted touch repeats an earlier one or hit recent customer friction:
       // held, never reworded. Nothing was sent; the cadence moves to its next step.
+      if (err?.heldTouch?.complaintOpen) return waitForOpenComplaint(seq, step, err.heldTouch);
       if (err?.heldTouch) return skipStep(heldTouchSkipReason(err.heldTouch), err.heldTouch);
       // The claim above cleared next_run_at; if the touch throws BEFORE handling
       // its own outcome (e.g. the review_requests insert or short-link fails),
