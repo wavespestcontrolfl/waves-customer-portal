@@ -49,13 +49,13 @@ const GEAR = {
   foam_drill_kit: { name: 'Foam drill kit', machine: 'termidor-foam' },
   hand_lens: { name: 'Hand lens', machine: 'hand-lens' },
   vacuum: { name: 'Hoover vacuum', machine: 'Hoover Commercial shoulder vacuum' },
-  glue_boards: { name: 'Glue boards', machine: 'Catchmaster 288i' },
+  glue_boards: { name: 'Glue boards', machine: 'JT Eaton Double Jeopardy Glue Board (72-pack)' },
   rat_traps: { name: 'Victor rat snap traps', machine: 'Victor Expanded Trigger Rat Snap Trap' },
   peanut_butter: { name: 'Peanut butter', machine: 'Peanut butter' },
   driver: { name: 'Driver, screws, washers and zip ties', machine: 'Milwaukee M18 impact driver' },
   marker: { name: 'Marker and hatch tag', machine: 'permanent-marker' },
   // The go-to materials for sealing (owner 2026-12-28), each with its own picture. ASI's sheet keeps it off concrete, mortar and brick.
-  hardware_cloth: { name: 'Hardware cloth, 1/4 in', machine: 'Salmut hardware cloth, 1/4 in mesh' },
+  hardware_cloth: { name: 'Wire mesh (hardware cloth), 1/4 in', machine: 'Salmut hardware cloth, 1/4 in mesh' },
   copper_mesh: { name: 'Copper mesh', machine: 'YAGJIA copper mesh for rodent exclusion' },
   wall_sealant: { name: 'DAP Concrete sealant, walls', machine: 'DAP Concrete sealant, gray (tube)' },
   metal_sealant: { name: 'ASI 502 silicone, metal', machine: 'ASI 502 silicone sealant (10.2 oz)' },
@@ -63,9 +63,9 @@ const GEAR = {
   tin_snips: { name: 'Tin snips', machine: 'Craftsman tin snips' },
   headlamp: { name: 'Headlamp or Milwaukee light', machine: 'Milwaukee M18 Rover work light' },
   gloves: { name: 'Gloves', machine: 'Vulcan blue nitrile gloves' },
-  // The gloves a product's label asks for by name (config/label-gloves.js). No pair is in Equipment yet, so they have no picture.
-  nitrile_gloves_14: { name: '14 mil nitrile gloves' },
-  laminate_gloves: { name: 'Barrier laminate gloves' },
+  // The gloves a product's label asks for by name (config/label-gloves.js): the green pair we have (owner 2026-12-28), and an example of a laminate pair.
+  nitrile_gloves_14: { name: '14 mil nitrile gloves', machine: 'flocked-nitrile-gloves' },
+  laminate_gloves: { name: 'Barrier laminate gloves', machine: 'silver-shield-barrier-laminate-gloves' },
   safety_glasses: { name: 'Safety glasses', machine: 'safety-goggles' },
   bleach: { name: 'Bleach spray and contractor bags', machine: 'trigger-spray-bottle' },
   respirator: { name: 'P100 respirator', machine: '3M half-face respirator with pink/yellow cartridges' },
@@ -92,7 +92,8 @@ const LIGHT_AND_GLOVES = ['headlamp', 'gloves'];
 // Traps stay in after sealing (owner 2026-12-24), so the sealing and re-inspection visits carry peanut butter to rebait them.
 const TRAPS = ['rat_traps', 'peanut_butter', ...LIGHT_AND_GLOVES];
 const COVER = ['hardware_cloth', 'wall_sealant', 'metal_sealant'];
-const SEAL = ['copper_mesh', ...COVER, 'steel_wool'];
+// Steel wool first, copper mesh as the backup (owner 2026-12-28).
+const SEAL = ['steel_wool', 'copper_mesh', ...COVER];
 const EXCLUDE = [...SEAL, 'tin_snips', 'driver', 'marker', 'safety_glasses', ...LIGHT_AND_GLOVES];
 const CLEAN = ['bleach', 'respirator', 'safety_glasses', ...LIGHT_AND_GLOVES];
 // Every roach visit mixes Antapex or may (owner 2026-12-27: the cup, the Vulcan gloves and the respirator). The labels ask for gloves
@@ -234,16 +235,16 @@ const withGearPhotos = (gear) => { const photos = gearPhotos(); return gear.map(
 /** Pure: the gear, led by the pump that sprays a lawn whenever the lawn gun's tip is out. A pre-treat's pump is on its own card (pretreat-card.js). */
 const withLawnRig = (gear) => (gear.some(({ key }) => key === 'lawn_gun_tip') ? [{ key: 'lawn_rig', name: GEAR.lawn_rig.name }, ...gear] : gear);
 
-// What a Brief pictures on any visit that takes it: the go-to traps and sealing materials (owner 2026-12-28).
-const GO_TO = new Set(['rat_traps', ...SEAL]);
+// What a Brief pictures on any visit that takes it: the go-to traps and sealing materials, and the gloves a label names (owner 2026-12-28).
+const ON_BRIEF = new Set(['rat_traps', ...SEAL, 'nitrile_gloves_14', 'laminate_gloves']);
 
-/** A visit's gear for its Brief: all of it on a cockroach visit (owner 2026-12-27), and on every other what has steps to open and the go-to materials; the rest is on Truck. */
+/** A visit's gear for its Brief: all of it on a cockroach visit (owner 2026-12-27), and on every other what has steps to open and ON_BRIEF; the rest is on Truck. */
 async function gearForCard({ facts, procedure, products, conn = db }) {
   const roach = procedure?.programKey === 'cockroach';
   const gear = await gearForVisit({ facts: roach ? { ...facts, protocolVisit: `cockroach/${procedure.visitNumber}` } : facts, products, conn });
   if (!gear) return null;
   const shown = withGearPhotos(withLawnRig(gear));
-  return roach ? shown : shown.filter(({ key, steps }) => steps || GO_TO.has(key));
+  return roach ? shown : shown.filter(({ key, steps }) => steps || ON_BRIEF.has(key));
 }
 
 module.exports = { gearFor, gearForCard, gearForVisit, gearPhotos, withGearPhotos, withLawnRig, GEAR, VISIT_GEAR };
