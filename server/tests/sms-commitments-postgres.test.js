@@ -3110,13 +3110,17 @@ postgres('SMS commitments on PostgreSQL', () => {
         expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
       });
 
-    test('an automatic text, the Waves AI in the portal, a call nobody answered and anything sent before the ask leave it open', async () => {
+    test('an automatic text or email, the Waves AI in the portal, a call nobody answered and anything sent before the ask leave it open', async () => {
       const after = await callbackAsk();
       const before = new Date(message.created_at.getTime() - 60000);
       dispatchWithFallback.mockResolvedValue({ ok: true, json: { verdict: 'open', record_ref: null, quote: null } });
       await staffText(after, { message_type: 'appointment_reminder', metadata: {} });
       await staffText(after, { metadata: {} });
       await portalMessage(after, { author_type: 'agent' });
+      // An email the lead agent sent by itself: its thread's inbound row carries the stamp.
+      await staffEmail(after);
+      await sent('emails', { gmail_id: 'g-asked', gmail_thread_id: 't-any', from_address: 'texted@example.invalid', label_ids: JSON.stringify(['INBOX']),
+        draft_gmail_id: 'auto_sent:g-any', received_at: before });
       await portalMessage(before);
       await staffText(before);
       await outboundCall(after, { source: 'admin-callback', status: 'no-answer', duration_seconds: 0, ai_extraction_enriched: null, v2_extraction_status: null });
