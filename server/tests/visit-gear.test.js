@@ -170,6 +170,6 @@ describe('visit gear', () => {
     const settings = (key) => Object.fromEntries(EQUIPMENT_STEPS[key].find(({ title }) => title === 'Settings').rows);
     expect(settings('lawn_rig')).toEqual({ Tip: 'Yellow, 2 gal/min' });
     expect(settings('mist_blower')).toEqual({ Fuel: 'TruFuel 50:1, add no oil' });
-    expect(JSON.stringify(EQUIPMENT_STEPS.hand_spreader)).not.toMatch(/dial/i); // its scale is not confirmed
+    expect(JSON.stringify(EQUIPMENT_STEPS.hand_spreader)).not.toMatch(/dial/i); // no setting is tested
   });
 });

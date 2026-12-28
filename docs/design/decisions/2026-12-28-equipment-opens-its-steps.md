@@ -6,7 +6,7 @@
 
 **Reasoning:**
 - The steps are the maker's own (`server/config/equipment-steps.js` names each manual). What neither the maker nor our own rules say is left out.
-- The Invatech's manual is not online. Its start and its 50:1 fuel are the maker's own stickers; the owner runs it on TruFuel 50:1. The hand spreader's page gives no dial number: our file says 1 to 5, a seller 0 to 7.
+- The Invatech's manual is not online. Its start and its 50:1 fuel are the maker's own stickers; the owner runs it on TruFuel 50:1. The hand spreader's dial runs 1 to 7 (owner 2026-12-28), not 1 to 5. Its page gives no setting, since none is tested.
 - Tank #2's pump turns on at its red battery switch (owner 2026-12-28).
 - A setting is left out until the owner has tested that sprayer (rule 22, leave out the obvious). No calibration or mix amount reads it.
 - Each pump goes by its real name, as in Equipment, never "Honda and Udor pump" (owner 2026-12-28).

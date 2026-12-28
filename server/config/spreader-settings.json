@@ -23,7 +23,7 @@
     "17-0-3 Fertilizer with Grubout Plus": 40,
     "Humic DG": 40
   },
-  "handheldRule": "LESCO 5 lb handheld (model 1235445) uses a 1-5 dial that never maps to the 0-24 push-spreader scale. Measure bed or spot square footage, weigh the exact dose (rate x area), and spread evenly in two crossing passes.",
+  "handheldRule": "LESCO 5 lb handheld (model 1235445) uses a 1-7 dial that never maps to the 0-24 push-spreader scale. Measure bed or spot square footage, weigh the exact dose (rate x area), and spread evenly in two crossing passes.",
   "rows": [
     {
       "productMatch": "LESCO 10-0-22",
