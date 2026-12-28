@@ -32,9 +32,8 @@ async function trackerProblems({ imei, vin, odometer }) {
   const { fitAction } = require('./admin-alert-names');
   const { assignedVehicle } = await mileage.vehicleForTracker(imei);
   if (!assignedVehicle) {
-    const first = await db('mileage_log').where({ vehicle_id: String(imei) }).whereNull('equipment_id').orderBy(['trip_date', 'id']).first('id');
     return [{
-      key: `unlinked:${imei}:${first?.id || 'new'}`, subject: imei, action: 'a truck tracker is not linked to a truck',
+      key: `unlinked:${imei}`, subject: imei, action: 'a truck tracker is not linked to a truck',
       why: 'Its trips count for no truck until its number is in that truck\'s Serial number',
       detail: `Tracker ${imei} is sending trips, but no truck on the Equipment page has it. Put ${imei} in that truck's Serial number.`,
     }];
@@ -45,7 +44,7 @@ async function trackerProblems({ imei, vin, odometer }) {
   const saved = Number(truck?.current_miles) || 0;
   if (!truck || dash <= saved) return [];
   return [{
-    key: `behind:${truck.id}:${saved}`, subject: truck.id,
+    key: `behind:${truck.id}`, subject: truck.id,
     action: fitAction('Inventory', truck.name, [(name) => `miles did not update: ${name}`]),
     why: `The page says ${saved.toLocaleString('en-US')}, the dash said ${dash.toLocaleString('en-US')}`,
     detail: `${truck.name}: the 1 AM update did not save the miles. The page says ${saved.toLocaleString('en-US')} and the dash said ${dash.toLocaleString('en-US')}.`,
@@ -55,8 +54,10 @@ async function trackerProblems({ imei, vin, odometer }) {
 async function rateProblem(now) {
   const { getIrsRate } = require('./bouncie-mileage');
   const day = etDateString(addETDays(now, -1));
-  if (getIrsRate(day) > 0 || !(await db('mileage_log').where({ trip_date: day, source: 'bouncie' }).first('id'))) return [];
+  if (getIrsRate(day) > 0) return [];
   const year = day.slice(0, 4);
+  // Any trip this year waits for the rate, so a day without driving does not end the problem.
+  if (!(await db('mileage_log').where({ source: 'bouncie' }).whereBetween('trip_date', [`${year}-01-01`, day]).first('id'))) return [];
   return [{
     key: `irs-rate:${year}`, subject: year, action: `the ${year} IRS mileage rate is missing`,
     why: `${year} trips count as $0 until the rate is added`,
@@ -64,12 +65,25 @@ async function rateProblem(now) {
   }];
 }
 
+// A standing problem is silent; one that was fixed and came back rings again.
 function raise({ key, subject, action, why, detail }) {
   const { truncateAtWord } = require('./ops-digest');
-  return require('./admin-alert-compose').raiseAdminAlert('truck_kit', {
+  const compose = require('./admin-alert-compose');
+  const spec = {
     area: 'Inventory', action, why: truncateAtWord(why, 110), severity: 'needs-you', link: LINK,
     subject: { type: 'equipment', id: subject }, doneWhen: DONE_WHEN, who: 'person',
-  }, { dedupeKey: `${KEY_PREFIX}${key}`, bellDefault: true, detail });
+  };
+  const opts = { dedupeKey: `${KEY_PREFIX}${key}`, bellDefault: true, detail };
+  let alert;
+  try {
+    alert = compose.composeAdminAlert(spec);
+  } catch (err) {
+    if (err.code !== 'ADMIN_ALERT_RULE') throw err;
+    return compose.raiseAdminAlert('truck_kit', spec, opts); // a truck name that breaks the wording rules still rings
+  }
+  return require('./admin-alert-episodes').raiseAdminAlertWithReopen('truck_kit', alert.headline, alert.why, {
+    ...opts, link: alert.link, metadata: alert.metadata,
+  });
 }
 
 /** Never throws: it runs after the nightly maintenance check. A failed read closes nothing. */

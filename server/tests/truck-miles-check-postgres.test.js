@@ -1,7 +1,14 @@
-// The drive back from a job, and the nightly check that a truck's miles are being kept, on real PostgreSQL. Synthetic rows, removed after.
+// The drive back from a job, and the nightly check that a truck's miles are being kept, on real PostgreSQL. Each test is one transaction, rolled back.
 const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+
+// Every query of the services under test goes through the test's own transaction.
+jest.mock('../models/db', () => new Proxy(function db() {}, {
+  apply: (target, _self, args) => target.connection(...args),
+  get: (target, name) => (name === 'connection' ? target.connection : target.connection?.[name]),
+  set: (target, name, value) => { target[name] = value; return true; },
+}));
 
 const { randomUUID } = require('node:crypto');
 
@@ -12,6 +19,7 @@ postgres('truck miles kept, on PostgreSQL', () => {
   const JOB = { lat: 26.1, lng: -81.1 };
   const OFFICE = { lat: 26.3, lng: -81.3 };
   const ELSEWHERE = { lat: 26.5, lng: -81.5 };
+  let database;
   let db;
   let mileage;
   let check;
@@ -19,27 +27,25 @@ postgres('truck miles kept, on PostgreSQL', () => {
   let customerId;
 
   beforeAll(() => {
+    const connection = process.env.DATABASE_URL;
+    if (!['localhost', '127.0.0.1'].includes(new URL(connection).hostname)) throw new Error('Use a disposable local or CI database');
+    database = require('knex')({ client: 'pg', connection, pool: { min: 0, max: 2 } });
     db = require('../models/db');
     mileage = require('../services/bouncie-mileage');
     check = require('../services/truck-miles-check').checkTruckMiles;
   });
   beforeEach(async () => {
+    db.connection = await database.transaction();
+    // Only this suite's trips and tracker events count, until the rollback.
+    await db('mileage_log').del();
+    await db('bouncie_webhook_log').del();
+    await db('notifications').whereRaw("metadata->>'dedupeKey' LIKE 'truck-miles:%'").del();
     [{ id: truckId }] = await db('equipment').insert({ name: `Synthetic Van ${tag}`, category: 'vehicle', status: 'active', current_miles: 1000, vin: `VIN${tag}`, serial_number: imei }).returning('id');
     [{ id: customerId }] = await db('customers').insert({ first_name: 'Synthetic', last_name: tag, email: `${tag}@example.invalid`, phone: '9415550142', latitude: JOB.lat, longitude: JOB.lng }).returning('id');
     await db('geo_fences').insert({ name: `Office ${tag}`, fence_type: 'business', lat: OFFICE.lat, lng: OFFICE.lng, radius_meters: 200, is_active: true });
   });
-  afterEach(async () => {
-    await db('notifications').whereRaw("metadata->>'dedupeKey' LIKE 'truck-miles:%'").del();
-    await db('bouncie_webhook_log').where({ vehicle_imei: imei }).del();
-    await db('mileage_log').where({ vehicle_id: imei }).del();
-    await db('scheduled_services').where({ customer_id: customerId }).del();
-    await db('customers').where({ id: customerId }).del();
-    await db('geo_fences').where({ name: `Office ${tag}` }).del();
-    await db('mileage_daily_summary').where({ equipment_id: truckId }).del();
-    await db('mileage_monthly_summary').where({ equipment_id: truckId }).del();
-    await db('equipment').where({ id: truckId }).del();
-  });
-  afterAll(() => db.destroy());
+  afterEach(() => db.connection.rollback());
+  afterAll(() => database.destroy());
 
   const visit = (status, day = '2026-12-10') => db('scheduled_services').insert({ customer_id: customerId, scheduled_date: day, status, service_type: 'Synthetic' });
   async function trip(from, to, patch = {}) {
@@ -105,21 +111,25 @@ postgres('truck miles kept, on PostgreSQL', () => {
   test('a tracker on no truck rings until its number is on one', async () => {
     await db('equipment').where({ id: truckId }).update({ serial_number: null });
     await tripEnd(1000, '2026-12-28T03:00:00.000Z');
-    const read = () => db('notifications').whereRaw("metadata->>'dedupeKey' LIKE ?", [`truck-miles:unlinked:${imei}:%`]);
+    const read = () => db('notifications').whereRaw("metadata->>'dedupeKey' LIKE ?", [`truck-miles:unlinked:${imei}`]);
     await check(NOW);
     expect(require('../services/logger').error.mock.calls).toEqual([]);
     expect(await read()).toMatchObject([{ done_at: null }]);
     await db('equipment').where({ id: truckId }).update({ serial_number: imei });
     await check(NOW);
     expect((await read())[0].done_at).not.toBeNull();
+    await db('equipment').where({ id: truckId }).update({ serial_number: null });
+    await check(NOW);
+    expect(await read()).toMatchObject([{ done_at: null, read_at: null }]);
   });
 
   test('trips on a day with no IRS rate ring once for the year', async () => {
     await trip(JOB, OFFICE, { trip_date: '2027-01-05' });
     await check(new Date('2027-01-06T08:00:00Z'));
-    await check(new Date('2027-01-06T08:00:00Z'));
+    await check(new Date('2027-01-09T08:00:00Z')); // no trip the day before
     const rows = await db('notifications').whereRaw("metadata->>'dedupeKey' = 'truck-miles:irs-rate:2027'");
     expect(rows).toHaveLength(1);
+    expect(rows[0].done_at).toBeNull();
     expect(rows[0].title).toContain('2027 IRS mileage rate');
   });
 });
