@@ -87,6 +87,7 @@
     "docs/public-route-contracts.md :: /api/reports/:token/pdf",
     "docs/public-route-contracts.md :: /api/reschedule/:token",
     "docs/public-route-contracts.md :: /api/tech/track/:id/treatment-zone",
+    "docs/public-route-contracts.md :: GATE_DARK",
     "docs/public-route-contracts.md :: array.js",
     "docs/public-route-contracts.md :: customer_properties.js",
     "docs/qa/journey-coverage-grid.md :: /api/property-lookup-v2",
