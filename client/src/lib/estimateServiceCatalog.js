@@ -96,7 +96,7 @@ export const ESTIMATE_SERVICES = [
     commercial: { lines: ['commercial_termite_bait'] } },
   { key: 'svcWdo', label: 'WDO inspection', group: 'Termite', lines: ['wdo_inspection'], size: 'home',
     say: ['wdo', 'w d o', 'termite inspection', 'wood destroying organism', 'termite letter', 'real estate inspection'] },
-  { key: 'svcTrenching', label: 'Termite liquid treatment', group: 'Termite', lines: ['trenching'], details: true,
+  { key: 'svcTrenching', label: 'Termite liquid treatment', group: 'Termite', lines: ['trenching'], flag: 'notSold', details: true,
     say: ['trenching', 'trench', 'liquid termite', 'termidor treatment'],
     ask: [NEEDS_DETAILS('Trenching needs the length of the trench', (form) => Number(form.trenchingPerimeterLF) > 0 || form.trenchingEstimateFromFootprint === true)] },
   { key: 'svcBoracare', label: 'Bora-Care wood treatment', group: 'Termite', lines: ['bora_care'], details: true,

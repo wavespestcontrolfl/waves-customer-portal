@@ -26,7 +26,7 @@ const REMOVED = [
   'pest_inspection', 'pest_initial_cleanout', 'rodent_general_one_time', 'area_addon_web_sweep',
   'trap_only_retainer_standard', 'trap_only_retainer_plus', 'trap_only_retainer_monthly',
   'rodent_monitoring', 'rodent_exclusion', 'rodent_wire_mesh', 'rodent_bird_box', 'rodent_trapping_exclusion', 'rodent_trapping_sanitation', 'rodent_trapping_exclusion_sanitation', 'rodent_sanitation_light', 'rodent_sanitation_heavy', 'wildlife_trapping',
-  'termite_trenching', 'termite_pretreatment',
+  'termite_trenching', 'termite_pretreatment', 'termite_liquid',
 ];
 
 describe('RETIRED_SALE_SERVICE_KEYS', () => {

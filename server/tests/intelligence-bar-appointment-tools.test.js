@@ -909,9 +909,9 @@ describe('create_appointment — the visit carries a price like a Schedule-scree
     id: 'svc-otp', name: 'One-Time Pest Control Service', short_name: null,
     service_key: 'one_time_pest_control', base_price: '250.00', category: 'pest',
   };
-  const TERMITE_LIQUID = {
-    id: 'svc-tl', name: 'Termite Liquid Treatment Service', short_name: null,
-    service_key: 'termite_liquid', base_price: null, category: 'termite',
+  const BORA_CARE = {
+    id: 'svc-bc', name: 'Bora-Care Wood Treatment Service', short_name: null,
+    service_key: 'bora_care', base_price: null, category: 'termite',
   };
   const PER_VISIT = { id: 'cust-1', first_name: 'Ada', last_name: 'L', billing_mode: 'per_visit' };
   const catalog = (rows) => chain({ select: jest.fn().mockResolvedValue(rows) });
@@ -1121,10 +1121,10 @@ describe('create_appointment — the visit carries a price like a Schedule-scree
   });
 
   test('a stated price books a service the catalog has no price for — the case that used to be refused', async () => {
-    const insertChain = wirePriced({ rows: [TERMITE_LIQUID] });
-    const result = await book({ service_type: 'Termite Liquid Treatment Service', price: 1200, _booking_price: 1200, _booking_service_id: 'svc-tl' });
+    const insertChain = wirePriced({ rows: [BORA_CARE] });
+    const result = await book({ service_type: 'Bora-Care Wood Treatment Service', price: 1200, _booking_price: 1200, _booking_service_id: 'svc-bc' });
     expect(result.success).toBe(true);
-    expect(insertChain.insert.mock.calls[0][0]).toMatchObject({ estimated_price: 1200, create_invoice_on_complete: true, service_id: 'svc-tl' });
+    expect(insertChain.insert.mock.calls[0][0]).toMatchObject({ estimated_price: 1200, create_invoice_on_complete: true, service_id: 'svc-bc' });
   });
 
   describe('a member\'s one-off carries the WaveGuard member discount (owner 2026-09-27: "members or recurring customers get 15% off")', () => {

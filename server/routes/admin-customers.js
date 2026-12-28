@@ -779,7 +779,7 @@ function lineServiceCatalogMatch(line, serviceIndex) {
   if (/trapping|exclusion/.test(text)) return pick(/trapping/.test(text) ? 'rodent_trapping' : 'rodent_exclusion_only');
   if (/termite|wdo|subterranean|sentricon/.test(text) && /install|station|bait/.test(text)) return pick('termite_bait');
   if (/termite|wdo/.test(text) && /inspect|letter/.test(text)) return pick('wdo_inspection');
-  if (/termite|trench|liquid/.test(text)) return pick('termite_liquid');
+  if (/trench|liquid/.test(text)) return pick('termite_liquid'); // a quote sent before 2026-12-28, when it left the list
   if (/tree|shrub|ornamental/.test(text)) return pick('tree_shrub_program');
   if (/mosquito/.test(text)) return pick('mosquito_monthly');
   if (/lawn|turf|weed|fertil/.test(text)) return pick(...orderedLawnKeysForLine(line));

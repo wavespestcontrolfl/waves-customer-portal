@@ -7370,6 +7370,9 @@ rows of quotes sent before are unchanged. Online booking of `cockroach_control` 
 Rodent price rows retired (2026-12-28, owner): `/api/public/pricing-ranges` no longer carries `rodent_wire_mesh`,
 `rodent_bird_boxes` or `trap_only_retainer`: none is sold on its own. The paired astro PR drops the keys from its
 snapshot first, because the site refuses a feed that is missing a snapshot key. The engine still prices them for quotes already sent.
+Termite Liquid Treatment retired (2026-12-28, owner): `/api/public/services/menu` no longer lists `termite_liquid`.
+`/api/public/quote/calculate` still accepts the key from a page saved before then, as a request the office answers.
+The `termite_trenching` row in `/api/public/pricing-ranges` stays until the site drops that key from its snapshot.
 Turf Specialties Pricing V2 (`GATE_TURF_PRICING_V2`, dark, owner 2026-12-02):
 off = `/api/public/pricing-ranges`, `/api/public/services/menu`, and
 `/api/public/quote/calculate` stay byte-identical; on = `lawn_plugging` sweeps
