@@ -15,8 +15,8 @@
  * LOOKBACK_DAYS before the callback. Both reads, and the visits the office picks
  * from, share ONE rule: SOURCES_SQL + SOURCE_OF_SQL + creditCategory. The
  * two visits are at one home (HOME_SQL). A stored link was checked against that
- * rule when it was set, so every reader takes it as it is, whichever of the
- * re-service's records it counts. On the callback's own date only a record
+ * rule when it was set, so every reader takes it whichever of the re-service's
+ * records it counts, while both visits are still at one home. On the callback's own date only a record
  * created before the callback's record counts: a regular visit recorded later
  * that day cannot be the visit the callback corrects. The category is the
  * name classifier the night run uses (auto-dispatch/service-category.js
@@ -137,7 +137,7 @@ async function callbackCreditByTechnician(conn, {
       LEFT JOIN scheduled_services cv ON cv.id = cb.scheduled_service_id
       LEFT JOIN src
         ON src.id <> cb.id AND cv.corrects_visit_set_by IS DISTINCT FROM 'cleared'
-       AND ((src.scheduled_service_id = cv.corrects_visit_id AND src.customer_id = cb.customer_id)
+       AND ((src.scheduled_service_id = cv.corrects_visit_id AND src.customer_id = cb.customer_id AND src.home IS NOT DISTINCT FROM ${HOME_SQL('cb.customer_id', 'cv')})
          OR (src.service_date >= cb.service_date - CAST(? AS integer) AND src.technician_id IS NOT NULL
              AND ${SOURCE_OF_SQL('src', { customer: 'cb.customer_id', visit: 'cb.scheduled_service_id', scheduled: 'cv', day: 'cb.service_date', recordedAt: 'cb.created_at' })}))
      WHERE ${side.where}
@@ -154,7 +154,7 @@ async function callbackCreditByTechnician(conn, {
     const id = distinctVisits ? String(row.callback_visit) : String(row.callback_id);
     let entry = credited.get(id);
     if (!entry) {
-      entry = { techId: row.callback_tech_id ?? null, category: creditCategory(row.callback_type), found: false };
+      entry = { techId: row.callback_tech_id, category: creditCategory(row.callback_type), found: false };
       credited.set(id, entry);
     }
     if (entry.found || row.source_type == null) continue;

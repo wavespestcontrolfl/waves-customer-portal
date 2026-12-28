@@ -160,6 +160,19 @@ postgres('the visit a re-service puts right (real Postgres)', () => {
     expect([await linkOf(atOne), await linkOf(atTwo)]).toEqual([[null, null], [unitTwo, 'automatic']]);
   });
 
+  test('a linked visit whose address is corrected to another home no longer counts', async () => {
+    const c = await customer();
+    const [here, there] = [await home(c, '1 Palm Ave', { is_primary: true }), await home(c, '2 Shell St')];
+    const original = await visit(c, '2068-03-20', { property_id: here });
+    const id = await reservice(c, '2068-04-01', { property_id: here, status: 'completed' });
+    await sync(id);
+    expect([...await callbacks('2068-04-01', '2068-04-30')]).toEqual([[hire, 1]]);
+
+    await db('scheduled_services').where({ id: original }).update({ property_id: there });
+
+    expect([...await callbacks('2068-04-01', '2068-04-30')]).toEqual([[owner, 1]]);
+  });
+
   test('a stored link holds for every record of the re-service, one with another day and service too', async () => {
     const c = await customer();
     const original = await visit(c, '2067-03-20');
