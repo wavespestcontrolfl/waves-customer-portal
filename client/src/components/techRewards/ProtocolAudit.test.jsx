@@ -48,7 +48,7 @@ describe('Staff > Pay > Audit', () => {
     await show(feed({ techs: [tech('b', 'Sample Two', [[0, 0], [0, 0]], 2), tech('a', 'Sample One', [[10, 8], [5, 5]])],
       visits: Array.from({ length: 21 }, (_, i) => visit(`v${i}`, [{ kind: 'not_in_protocol', name: 'Extra product' }])) }));
     expect(await screen.findByText("None of Sample Two's lawn visits could be checked")).toBeInTheDocument();
-    expect(screen.getAllByRole('group').map((card) => card.getAttribute('aria-label'))).toEqual(['Sample One', 'Sample Two']); // nothing checked comes last
+    expect(screen.getAllByText(/lawn (protocol|visits)/).map((say) => say.textContent.slice(0, 10))).toEqual(['Sample One', 'None of Sa']); // nothing checked comes last
     expect(screen.queryByText(/more could not be checked/)).not.toBeInTheDocument();
     expect(screen.getAllByRole('link', { name: /Jul 2, Sample Customer, Sample One/ })).toHaveLength(20);
     fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
