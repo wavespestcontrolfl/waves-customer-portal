@@ -98,8 +98,9 @@ async function checkAsk({ platforms, caption }) {
 }
 
 // The sites this ask may post to, claimed. A site that has the video, or is being asked now, is refused.
-const claim = (id, { platforms, caption }, knex) => knex.transaction(async (trx) => {
-  const video = await trx('social_videos').where({ id }).whereIn('status', ['ready', 'posting']).forUpdate().first('id', 'video_key', 'headline');
+// `from` is what the video may be now: only a person may ask again for one that is posting.
+const claim = (id, { platforms, caption, from = ['ready', 'posting'] }, knex) => knex.transaction(async (trx) => {
+  const video = await trx('social_videos').where({ id }).whereIn('status', from).forUpdate().first('id', 'video_key', 'headline');
   if (!video) throw new ClipError(409, 'This video is not ready to post.');
   const rows = await trx('social_video_posts').insert([...new Set(platforms)].map((platform) => ({ social_video_id: id, platform })))
     .onConflict(['social_video_id', 'platform']).merge({ status: 'posting', updated_at: trx.fn.now() })
@@ -166,12 +167,13 @@ async function postFinished(knex = db) {
   await markLost(knex);
   await closeDone(knex);
   runEdits(knex);
-  const platforms = await openSites();
-  if (!platforms.length) return;
   const videos = await knex('social_videos as video').join('scheduled_services as visit', 'visit.id', 'video.scheduled_service_id')
     .where({ 'video.status': 'ready', 'visit.status': 'completed' }).whereRaw("video.problems = '[]'::jsonb")
     .orderBy('video.created_at').select('video.id', 'video.headline', 'video.caption');
   for (const { id, headline, caption } of videos) {
+    // Read again for each video: posting may be paused while an earlier one goes up.
+    const platforms = await openSites();
+    if (!platforms.length) return;
     // The headline is drawn on the video and is its title on YouTube.
     const problem = await wordsProblem(`${headline}\n${caption}`, platforms);
     if (problem) {
@@ -179,7 +181,7 @@ async function postFinished(knex = db) {
       continue;
     }
     try {
-      await (await start(id, { platforms, caption }, knex)).sent;
+      await (await start(id, { platforms, caption, from: ['ready'] }, knex)).sent;
     } catch (err) {
       // Taken off or posted by a person meanwhile.
       if (!(err instanceof ClipError)) throw err;

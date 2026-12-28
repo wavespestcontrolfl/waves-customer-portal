@@ -197,7 +197,7 @@ postgres('the office reviewing social videos', () => {
     });
     afterEach(async () => {
       delete process.env.GATE_SOCIAL_VIDEOS;
-      await db('scheduled_services').where({ id: visit }).del();
+      await db('scheduled_services').where({ customer_id: customer }).del();
       await db('customers').where({ id: customer }).del();
     });
 
@@ -234,6 +234,27 @@ postgres('the office reviewing social videos', () => {
       await postFinished();
       expect(await sites()).toEqual({});
       expect(mockReel).not.toHaveBeenCalled();
+    });
+
+    it('stops before the next video when posting is paused while one goes up', async () => {
+      const [next] = await db('scheduled_services')
+        .insert({ customer_id: customer, scheduled_date: '2026-12-27', service_type: 'Pest Control', status: 'completed' }).returning('id');
+      await video({ scheduled_service_id: next.id, caption: CAPTION });
+      mockReel.mockImplementation(async () => { mockReady.mockResolvedValue({ ready: false }); return REEL; });
+      await postFinished();
+      expect(mockReel).toHaveBeenCalledTimes(1);
+      expect(await status()).toBe('ready');
+    });
+
+    it('leaves a video alone that the office posted meanwhile, when it may already be on the site', async () => {
+      mockFacebook.mockRejectedValue(new Error('timed out'));
+      mockJudge.mockImplementationOnce(async () => {
+        await send({ platforms: ['facebook'], caption: CAPTION });
+        return { ok: true, compliant: true, violations: [] };
+      });
+      await postFinished();
+      expect(mockFacebook).toHaveBeenCalledTimes(1);
+      expect(await sites()).toEqual({ facebook: 'unsure' });
     });
 
     it('leaves refused words with the office, headline included, and does not ask again', async () => {

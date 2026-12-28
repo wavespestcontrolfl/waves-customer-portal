@@ -203,7 +203,7 @@ function validateClipMetadata({
   mimeType = 'video/mp4',
   privacyStatus = 'unlisted',
   madeForKids = false,
-  names,
+  titleNames,
 } = {}) {
   if (typeof title !== 'string' || !title.trim()) {
     throw createValidationError('YouTube title is required and must be non-empty', 'METADATA_TITLE_REQUIRED');
@@ -227,8 +227,8 @@ function validateClipMetadata({
     );
   }
 
-  assertNoPiiOrBadBrand(cleanTitle, 'title', { names });
-  assertNoPiiOrBadBrand(cleanDescription, 'description', { names });
+  assertNoPiiOrBadBrand(cleanTitle, 'title', { names: titleNames });
+  assertNoPiiOrBadBrand(cleanDescription, 'description');
 
   const cleanTags = normalizeTags(tags);
 
@@ -629,9 +629,9 @@ async function uploadSocialVideo({ title, description, buffer, env = process.env
   let clip;
   try {
     if (!isYouTubeAutoPostLive() || !isYouTubeConfigured(env)) throw createValidationError('YouTube is off', 'YOUTUBE_OFF', 409);
-    // Names were looked for in what was said (social-videos/check.js). The guess here takes any two capitalized words
-    // for a person, such as "Weep Holes".
-    clip = validateClipMetadata({ title, description, privacyStatus: 'public', names: false });
+    // The title is the headline, written from words already checked for names (social-videos/check.js). The guess here
+    // takes any two capitalized words for a person, such as "Weep Holes". A person can edit the caption, so it is checked.
+    clip = validateClipMetadata({ title, description, privacyStatus: 'public', titleNames: false });
   } catch (err) {
     throw Object.assign(err, { uploadStarted: false });
   }
