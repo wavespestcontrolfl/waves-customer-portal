@@ -16,6 +16,7 @@ const SHORT_FOLLOW_UP_WORDS = 12;
 // Most specific first: the first MAX_LIKELY tools win.
 const INTENTS = [
   [/\b(?:finish(?:ed)?|complete|close out)\b.*\b(?:visit|stop|job|service|re-?service)\b/, ['complete_visit']],
+  [/\b(?:customer|they|homeowner)\b.*\b(?:declined (?:the )?(?:service|treatment|visit)|(?:turned|sent) (?:me|us) away)\b/, ['complete_visit']],
   [/\b(?:payers?|bill[- ]?to)\b|\bbills?\b.*\b(?:to|instead)\b/, ['set_customer_bill_to']],
   [/\b(?:stop|pause|cancel|hold)\b.*\b(?:texts?|messages?|reminders?)\b/, ['list_queued_messages', 'cancel_queued_message', 'search_messages']],
   [/\b(?:truck|van|mileage|driven)\b/, ['get_truck_status', 'get_truck_trips']],

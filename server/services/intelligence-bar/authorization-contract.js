@@ -176,6 +176,8 @@ const CUSTOMER_CONTACT_TOOL_NAMES = new Set([
   'approve_agent_review_draft',
   'revise_agent_review_draft',
 ]);
+// A visit closed as not finished is the exception: its preview says it sends nothing (complete-visit-outcomes.js).
+const contactsCustomer = (toolName, preview) => CUSTOMER_CONTACT_TOOL_NAMES.has(toolName) && preview?.sends_nothing !== true;
 
 // send_invoice: its card lines come from its own preview
 // (invoice-action-tools.js cardLines), never the generic dump; it bills the customer.
@@ -1433,7 +1435,7 @@ function buildContract({ toolName, params, displayParams, preview, summary }) {
   const cancelTextGoesOut = cancelEffects !== null && cancelEffects.notify_customer === true && cancelEffects.customer_text?.would_send === true;
   const notifiesCustomer = toolName === 'move_stops_to_day'
     ? params?.notify_customers === true
-    : (CUSTOMER_CONTACT_TOOL_NAMES.has(toolName) || emailReplyToCustomer || composeToCustomer || emailChangeMayContact || bookingConfirmationText
+    : (contactsCustomer(toolName, preview) || emailReplyToCustomer || composeToCustomer || emailChangeMayContact || bookingConfirmationText
       // A repair plan that queues a report email or receipt contacts the
       // customer through the delivery workers.
       || (toolName === 'repair_closeout' && preview?.notifies_customer === true)
@@ -1449,7 +1451,7 @@ function buildContract({ toolName, params, displayParams, preview, summary }) {
   // double-opt-in path says "may" (GH r12 P2) — notifies_customer and the
   // irreversibility derivation stay conservative either way.
   if (notifiesCustomer) {
-    let contactLabel = CUSTOMER_CONTACT_TOOL_NAMES.has(toolName) || emailReplyToCustomer || toolName === 'move_stops_to_day' || toolName === 'repair_closeout'
+    let contactLabel = contactsCustomer(toolName, preview) || emailReplyToCustomer || toolName === 'move_stops_to_day' || toolName === 'repair_closeout'
       ? 'Customer will be contacted'
       : 'Customer may be contacted (conditional double-opt-in re-send only)';
     if (toolName === 'remove_saved_payment_method') contactLabel = String(preview?.customer_emails?.summary || contactLabel);

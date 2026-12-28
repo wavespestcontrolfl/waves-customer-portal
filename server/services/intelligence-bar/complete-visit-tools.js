@@ -5,7 +5,8 @@
  * Owner ruling 2026-12-24 (bar access to field work, office logins; pest visits and re-services first). complete_visit
  * runs completeScheduledService, the function behind POST /admin/dispatch/:serviceId/complete, with the body the pest Fast
  * Complete sheet posts: report text, pay link (never on a re-service) and review ask on, as the sheet has them. The kinds of
- * visit it takes, and what each asks for, are in complete-visit-lines.js.
+ * visit it takes, and what each asks for, are in complete-visit-lines.js; a visit that did not go as normal is in
+ * complete-visit-outcomes.js.
  *
  * Nothing is guessed: a missing product, amount, method, area or answer comes back as a question. Any visit its sheet
  * would not take, or whose bill can't be told beforehand, is refused. Always a confirm card (write-gates.js two-step),
@@ -26,7 +27,10 @@ const { UUID_RE } = require('./task-context');
 const { dateOnlyString } = require('../../utils/date-only');
 const { etDateString } = require('../../utils/datetime-et');
 const { METHOD_WORDS, PRODUCT_METHOD_WORDS, AREAS, RODENTS, TRAP_ACTIONS, TERMITES, TERMITE_EVIDENCE, TERMITE_AREAS, PEST, RESERVICE_KEYS, matchProduct, lineOf } = require('./complete-visit-lines');
+const Outcomes = require('./complete-visit-outcomes');
 const { WORK: TERMITE_WORK, SOIL_MIXES } = require('../termite-visit-record');
+
+const { stop } = Outcomes;
 
 // Loaded on use: both reach a route file, which this module's own load must not.
 const pestRecap = () => require('../pest-recap');
@@ -42,6 +46,7 @@ const COMPLETE_VISIT_TOOLS = [
 NEVER GUESS OR FILL IN: pass only products, amounts, units, methods and areas the operator said. Leave out what they did not say; the tool answers with what is missing, then ask them. Never take an amount from an earlier visit or a label.
 report is what the customer reads: write it only from what the operator said was done, in plain sentences, with no promises and no word like "safe" or "guaranteed". The card shows it word for word.
 Effects: records the visit and its products, takes them out of stock, makes the invoice or saved-card charge the card names, sends the customer their report, and asks for a review when one is due. The text and the review ask can't be turned off here: for that, or to add photos, the operator uses the visit's own sheet.
+outcome only when they said the visit did not simply go as normal: could not finish it, the customer declined or turned them away, they only looked and treated nothing, it needs a follow-up, or the customer had a concern. Pass nothing else then but outcome_note, and report where the tool asks. Never pass an outcome they did not say, and never complete such a visit without it.
 Refused: every other kind of visit (a one-time lawn visit too), a visit on another day, a stop shared with another service, an already invoiced visit, extra treatments on the visit, and a bill that can't be told beforehand. Say it has to be completed from its own sheet.
 Use for: "complete Dana's visit, 4 ounces of Suspend SC, perimeter spray outside".`,
     input_schema: {
@@ -104,6 +109,8 @@ Use for: "complete Dana's visit, 4 ounces of Suspend SC, perimeter spray outside
         areas: { type: 'array', items: { type: 'string', enum: AREAS }, description: 'Pest visits: where they treated, as said' },
         pests: { type: 'array', maxItems: 6, items: { type: 'string', maxLength: 40 }, description: 'Pest visits: pests treated for, only if said' },
         report: { type: 'string', maxLength: REPORT_MAX, description: 'What the customer reads, only from what the operator said. On a regular lawn visit leave it out unless they said something for the customer' },
+        outcome: { type: 'string', enum: Object.keys(Outcomes.OUTCOMES), description: 'Leave out for a normal visit. incomplete = could not finish, customer_declined = customer did not want it today, inspection_only = looked, treated nothing. follow_up_needed and customer_concern: the work was done, so products and the rest are still needed' },
+        outcome_note: { type: 'string', maxLength: Outcomes.NOTE_MAX, description: 'With an outcome, only as said: why it was not finished, what needs a follow-up, or the customer’s concern in their words' },
         customer_answers: {
           type: 'array',
           maxItems: 20,
@@ -327,16 +334,20 @@ async function buildPlan(input) {
   const ctx = await line.read(id);
   const refused = kindRefusal(ctx, line) || await attachedRefusal(row, line);
   if (refused) return refused;
+  const outcome = Outcomes.outcomeOf(input, line);
+  if (outcome?.error) return outcome;
+  if (outcome?.rules.closes) return Outcomes.closePlan({ input, outcome, service: ctx.service, identity: identityOf(ctx.service, row) });
   const work = readWork(input, { line, ctx });
   if (work.error) return work;
-  const answers = await readAnswers(input, ctx.service, { products: work.products, noAsks: line.noAsks });
+  // The completion keeps answers only on a normal visit.
+  const answers = await readAnswers(input, ctx.service, { products: work.products, noAsks: line.noAsks || !!outcome });
   if (answers.error) return answers;
   const bill = await readBill(id, row.customer_id);
   if (bill.error) return bill;
-  return planOf({ line, ctx, row, work, answers, bill });
+  return planOf({ line, ctx, row, work, answers, bill, mark: Outcomes.markOf(outcome) });
 }
 
-function planOf({ line, ctx, row, work, answers, bill }) {
+function planOf({ line, ctx, row, work, answers, bill, mark }) {
   const { service } = ctx;
   const body = {
     visitOutcome: 'completed',
@@ -349,6 +360,7 @@ function planOf({ line, ctx, row, work, answers, bill }) {
     sendCompletionSms: true,
     ...line.body({ reservice: isReservice(service), products: work.products, ctx, work: work.counts }),
     ...answers.body,
+    ...mark.body,
   };
   const { exceedsVisitLimit } = require('../complete-scheduled-service');
   return {
@@ -370,6 +382,7 @@ function planOf({ line, ctx, row, work, answers, bill }) {
     counted: work.counted,
     report: work.report,
     answers: answers.items,
+    ...mark.preview,
     ...(line.brief ? { brief: true, own_report: !!work.own_words } : {}),
     has_phone: service.hasPhone,
     pay_link: body.includePayLink && bill.invoice > 0 && bill.collection === 'invoice',
@@ -405,9 +418,11 @@ function treatedWords({ areas, pests }, joiner) {
 
 // The card's own lines.
 function cardLines(preview) {
+  if (preview.closed) return Outcomes.closedLines(preview);
   const line = (kind) => (text) => ({ kind, text });
   return [
-    line('operational')(`Completes ${preview.service} for ${preview.customer_name} on ${preview.date}. It can’t be reopened from here`),
+    line('operational')(`Completes ${preview.service} for ${preview.customer_name} on ${preview.date}${preview.marked ? `, marked ${preview.marked}` : ''}. It can’t be reopened from here`),
+    ...(preview.outcome_lines || []).map(line('operational')),
     ...preview.products.map((p) => `${p.name}: ${p.amount}, ${p.method}. Comes out of stock`).map(line('operational')),
     ...preview.products.filter((p) => p.over_limit).map((p) => `Check the amount: ${p.amount} of ${p.name} is more than one visit normally uses`).map(line('operational')),
     ...preview.counted.map(line('operational')),
@@ -418,7 +433,7 @@ function cardLines(preview) {
     line('comms')(preview.has_phone
       ? `Texts the customer their report${preview.pay_link ? ' with a pay link' : ''}, with any photos or map already saved on the visit. It may also be emailed`
       : 'No phone number on file, so no text goes out. The report may still be emailed'),
-    line('comms')('Asks the customer for a Google review afterwards, if one is due'),
+    ...(preview.no_review ? [] : [line('comms')('Asks the customer for a Google review afterwards, if one is due')]),
     ...billLines(preview.bill).map(line('billing')),
   ];
 }
@@ -436,7 +451,8 @@ const COLLECTED_ALOUD = {
   invoice: 'It is for the customer to pay.',
 };
 
-const stop = (text) => String(text).trim().replace(/[.!?]*$/, '.');
+// What an outcome adds to a finished visit, in the ear.
+const markAloud = (preview) => (preview.marked ? [`Marked ${preview.marked}.`, ...preview.outcome_lines.map(stop)] : []);
 
 function billAloud(bill) {
   if (!(bill.invoice > 0)) return 'No bill.';
@@ -453,6 +469,7 @@ function briefAloud(preview) {
     `Finish ${preview.service} for ${preview.customer_name}${own.length < preview.products.length ? `, as planned${own.length ? ' but for this' : ''}` : ''}.`,
     ...own.map(productAloud),
     ...preview.counted.map(stop),
+    ...markAloud(preview),
     preview.own_report && `The report says: ${stop(preview.report)}`,
     !preview.has_phone && 'There is no phone number on file, so no text goes out.',
     billAloud(preview.bill),
@@ -461,17 +478,19 @@ function briefAloud(preview) {
 }
 
 function fullAloud(preview) {
+  const review = preview.no_review ? '' : ', and a review ask if one is due';
   return [
     `Finish ${preview.service} for ${preview.customer_name}.`,
     ...preview.products.map(productAloud),
     ...preview.counted.map(stop),
     ...treatedWords(preview, ' and ').map((text) => `Treated ${text.charAt(0).toLowerCase()}${text.slice(1)}.`),
     ...preview.answers.map((item) => stop(answerLine(item))),
+    ...markAloud(preview),
     `The report says: ${stop(preview.report)}`,
     preview.may_reword && 'The online report may reword that.',
     preview.has_phone
-      ? `It goes to the customer by text${preview.pay_link ? ' with a pay link' : ''}, maybe by email too, and a review ask if one is due.`
-      : 'There is no phone number on file, so no text goes out. The report may still be emailed, with a review ask if one is due.',
+      ? `It goes to the customer by text${preview.pay_link ? ' with a pay link' : ''}, maybe by email too${review}.`
+      : `There is no phone number on file, so no text goes out. The report may still be emailed${review.replace(', and', ', with')}.`,
     billAloud(preview.bill),
     'Press twice to finish and send.',
   ];
@@ -480,7 +499,8 @@ function fullAloud(preview) {
 /** The whole card as one spoken text that ends in how to say yes, or null when it has to be read on the phone. */
 function cardAloud(preview) {
   if (preview.products.some((product) => product.over_limit)) return null;
-  const said = (preview.brief ? briefAloud(preview) : fullAloud(preview)).filter(Boolean).join(' ');
+  const words = [preview.closed && Outcomes.closedAloud, preview.brief && briefAloud].find(Boolean) || fullAloud;
+  const said = words(preview).filter(Boolean).join(' ');
   return said.split(/\s+/).length <= ALOUD_WORDS_MAX ? said : null;
 }
 
@@ -496,7 +516,7 @@ const TEXT_OUTCOMES = {
 // Said after the press when the visit is finished but not all he approved happened. A failed invoice never stops a completion.
 function troubleAloud(plan, body) {
   const missing = [
-    !TEXT_OUTCOMES[body.completionSmsStatus] && 'the report text did not go out',
+    !plan.sends_nothing && !TEXT_OUTCOMES[body.completionSmsStatus] && 'the report text did not go out',
     plan.bill.invoice > 0 && !body.invoiceId && 'no invoice was made',
   ].filter(Boolean);
   return missing.length ? { aloud: `The visit is finished, but ${missing.join(' and ')}. Look at your phone.` } : {};
@@ -504,7 +524,7 @@ function troubleAloud(plan, body) {
 
 // What the completion itself answered: the text and the invoice. Product warnings go to the admin notifications only (owner 2026-12-26).
 function doneResult(plan, body) {
-  const text = TEXT_OUTCOMES[body.completionSmsStatus] || 'The report text did NOT go out. Check the visit’s messages.';
+  const text = plan.sends_nothing ? 'Nothing was sent to the customer.' : TEXT_OUTCOMES[body.completionSmsStatus] || 'The report text did NOT go out. Check the visit’s messages.';
   const paid = ['paid', 'prepaid'].includes(body.invoiceStatus);
   const invoice = !body.invoiceId ? 'No invoice was made.' : `The invoice is ${body.invoiceStatus || 'made'}${paid ? '' : `, with ${usd(body.invoiceTotal || 0)} due`}.`;
   return {
@@ -513,7 +533,7 @@ function doneResult(plan, body) {
     customer_name: plan.customer_name,
     invoice_id: body.invoiceId || null,
     ...troubleAloud(plan, body),
-    note: `The visit is completed. ${text} ${invoice}`,
+    note: `The visit is ${plan.closed ? `closed as ${plan.closed}` : 'completed'}. ${text} ${invoice}`,
   };
 }
 

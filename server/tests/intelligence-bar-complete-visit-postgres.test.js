@@ -66,7 +66,7 @@ let mockPg;
 jest.setTimeout(120000);
 
 postgres('complete_visit on real Postgres', () => {
-  const GATES = ['GATE_IB_PLATFORM', 'GATE_IB_COMPLETE_VISIT', 'GATE_IB_COMPLETE_TREE_LAWN', 'GATE_IB_COMPLETE_TRAP_MOSQUITO', 'GATE_IB_COMPLETE_TERMITE', 'GATE_IB_COMPLETE_LAWN', 'GATE_LAWN_FAST_COMPLETE', 'GATE_LAWN_VISIT_ASSESSMENT', 'GATE_RESERVICE_ASKS'];
+  const GATES = ['GATE_IB_PLATFORM', 'GATE_IB_COMPLETE_VISIT', 'GATE_IB_COMPLETE_TREE_LAWN', 'GATE_IB_COMPLETE_TRAP_MOSQUITO', 'GATE_IB_COMPLETE_TERMITE', 'GATE_IB_COMPLETE_LAWN', 'GATE_IB_COMPLETE_OUTCOMES', 'GATE_LAWN_FAST_COMPLETE', 'GATE_LAWN_VISIT_ASSESSMENT', 'GATE_RESERVICE_ASKS'];
   const saved = {}; const made = [];
   const product = { id: randomUUID(), name: `Fixture Barrier ${randomUUID().slice(0, 8)}` };
   let tool; let techId;
@@ -87,6 +87,7 @@ postgres('complete_visit on real Postgres', () => {
       const visits = await mockPg('scheduled_services').where({ customer_id: customerId }).pluck('id');
       const records = await mockPg('service_records').where({ customer_id: customerId }).pluck('id');
       await mockPg('property_application_history').where({ customer_id: customerId }).del().catch(() => {});
+      await mockPg('dispatch_alerts').whereIn('job_id', visits).del().catch(() => {});
       await mockPg('service_products').whereIn('service_record_id', records).del().catch(() => {});
       await mockPg('service_completion_attempts').whereIn('service_id', visits).del().catch(() => {});
       await mockPg('invoices').where({ customer_id: customerId }).del().catch(() => {});
@@ -278,6 +279,98 @@ postgres('complete_visit on real Postgres', () => {
       await new Promise((r) => { setTimeout(r, 400); });
       expect(dispatchWithFallback).not.toHaveBeenCalled();
       expect(await run(f, null, said)).toMatchObject({ missing: [expect.stringMatching(/still being checked/)] });
+    });
+  });
+
+  describe('a visit that did not go as normal', () => {
+    const nothing = { products: undefined, areas: undefined, report: undefined };
+    const after = async (f) => ({
+      record: await mockPg('service_records').where({ customer_id: f.customerId }).first(),
+      invoices: await mockPg('invoices').where({ customer_id: f.customerId }),
+      alerts: await mockPg('dispatch_alerts').where({ job_id: f.id }).select('type', 'payload'),
+      visit: await mockPg('scheduled_services').where({ id: f.id }).first('status', 'internal_notes'),
+    });
+    const text = (value) => (typeof value === 'string' ? value : JSON.stringify(value));
+
+    test.each(['pest_general_quarterly', 'lawn_care_monthly', 'tree_shrub_6week', 'rodent_trapping', 'mosquito_monthly', 'termite_trenching'])('%s not finished: nothing sent, nothing billed, the office is told why', async (key) => {
+      const f = await seed(key, { price: 100, visit: { create_invoice_on_complete: true } });
+      const before = await stock();
+      const extra = { ...nothing, outcome: 'incomplete', outcome_note: 'The back gate was locked' };
+      const card = await run(f, null, extra);
+      expect(card).toMatchObject({ preview: true, sends_nothing: true, bill: { invoice: null } });
+      expect(await run(f, card, extra)).toMatchObject({ success: true, invoice_id: null });
+      const { record, invoices, alerts, visit } = await after(f);
+      expect(record.status).toBe('incomplete');
+      expect(visit.status).toBe('completed');
+      expect(invoices).toHaveLength(0);
+      expect(alerts.map((alert) => alert.type)).toEqual(['visit_incomplete']);
+      expect(text(alerts[0].payload)).toMatch(/The back gate was locked/);
+      expect(sendCustomerMessage).not.toHaveBeenCalled();
+      expect(ReviewService.enrollPostService).not.toHaveBeenCalled();
+      expect(await stock()).toBe(before);
+    });
+
+    test.each(['pest_general_quarterly', 'pest_re_service'])('%s declined: one text, the report read out on the card, no bill, no review ask', async (key) => {
+      const f = await seed(key);
+      const extra = { ...nothing, outcome: 'customer_declined', outcome_note: 'Has guests today' };
+      const card = await run(f, null, extra);
+      expect(card).toMatchObject({ preview: true, bill: { invoice: null } });
+      expect(await run(f, card, extra)).toMatchObject({ success: true, invoice_id: null });
+      const { record, invoices, visit } = await after(f);
+      expect(invoices).toHaveLength(0);
+      expect(await printed(record.id)).toBe(card.report);
+      expect(visit.internal_notes).toMatch(/Has guests today/);
+      expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
+      expect(text(sendCustomerMessage.mock.calls)).not.toMatch(/guests|is done/);
+      expect(ReviewService.enrollPostService).not.toHaveBeenCalled();
+    });
+
+    test('a customer who pays for each treatment: the finished visit bills, the declined one does not', async () => {
+      const f = await seed('pest_general_quarterly', { price: 100, visit: { create_invoice_on_complete: false } });
+      await mockPg('customers').where({ id: f.customerId }).update({ billing_mode: 'per_application', waveguard_tier: null });
+      expect(await run(f)).toMatchObject({ bill: { invoice: expect.any(Number) } });
+      const extra = { ...nothing, outcome: 'customer_declined' };
+      const card = await run(f, null, extra);
+      expect(card).toMatchObject({ preview: true, bill: { invoice: null } });
+      expect(await run(f, card, extra)).toMatchObject({ success: true, invoice_id: null });
+      expect((await after(f)).invoices).toHaveLength(0);
+    });
+
+    test('a visit set to bill on completion is billed even when declined, so it goes to its sheet', async () => {
+      const f = await seed('pest_general_quarterly', { price: 100, visit: { create_invoice_on_complete: true } });
+      expect(await run(f, null, { ...nothing, outcome: 'customer_declined' })).toMatchObject({ code: 'bills_anyway' });
+    });
+
+    test.each(['pest_general_quarterly', 'lawn_care_monthly', 'tree_shrub_6week', 'rodent_trapping_followup', 'mosquito_monthly', 'termite_trenching'])('%s only looked at: his words are the report, one text, and no bill even where the visit bills on completion', async (key) => {
+      const f = await seed(key, { price: 100, visit: { create_invoice_on_complete: true } });
+      const extra = { ...nothing, outcome: 'inspection_only', report: 'Looked around the home and found nothing to treat.' };
+      const card = await run(f, null, extra);
+      expect(card).toMatchObject({ preview: true, bill: { invoice: null } });
+      expect(await run(f, card, extra)).toMatchObject({ success: true, invoice_id: null });
+      const { record, invoices } = await after(f);
+      expect(invoices).toHaveLength(0);
+      expect(await printed(record.id)).toBe(extra.report);
+      expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
+      expect(ReviewService.enrollPostService).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      ['follow_up_needed', 'Check the garage nest', 1],
+      ['customer_concern', 'Ants came back in the kitchen', 0],
+    ])('%s: billed, texted and taken from stock as usual, and the office is told', async (outcome, outcome_note, reviews) => {
+      const f = await seed('pest_general_quarterly', { price: 100 });
+      const before = await stock();
+      const extra = { outcome, outcome_note };
+      const card = await run(f, null, extra);
+      expect(await run(f, card, extra)).toMatchObject({ success: true });
+      const { record, invoices, alerts, visit } = await after(f);
+      expect(invoices.map((row) => Number(row.total))).toEqual([card.bill.invoice]);
+      expect(alerts.map((alert) => alert.type)).toEqual([outcome]);
+      expect(await stock()).toBe(before - 4);
+      expect(await printed(record.id)).toBe('Treated the outside of the home for ants.');
+      expect(outcome === 'customer_concern' ? text(record.structured_notes) : visit.internal_notes).toContain(outcome_note);
+      expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
+      expect(ReviewService.enrollPostService).toHaveBeenCalledTimes(reviews);
     });
   });
 

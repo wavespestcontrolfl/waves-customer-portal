@@ -736,3 +736,118 @@ describe('regular lawn visits (owner "Yes" 2026-12-28 to the short readback)', (
     expect((await preview(said())).missing).toEqual(['which products were used, and how much of each']);
   });
 });
+
+describe('a visit that did not go as normal (GATE_IB_COMPLETE_OUTCOMES)', () => {
+  const { cardAloud } = require('../services/intelligence-bar/complete-visit-tools');
+  const none = { products: undefined, areas: undefined, report: undefined };
+  const closing = (over) => ({ ...none, ...over });
+  const FREE = { found: true, prediction: 'confident', will_invoice: false, reason_code: 'no_mint_trigger', reason: 'nothing bills' };
+  const INCOMPLETE = closing({ outcome: 'incomplete', outcome_note: 'The back gate was locked' });
+  const DECLINED = closing({ outcome: 'customer_declined' });
+  const LOOKED = closing({ outcome: 'inspection_only', report: 'Looked around the home and found no ants.' });
+  beforeEach(() => { process.env.GATE_IB_COMPLETE_OUTCOMES = 'true'; bill = FREE; });
+  afterAll(() => { delete process.env.GATE_IB_COMPLETE_OUTCOMES; });
+
+  test('switched off, any outcome but a normal one goes to the sheet, never through as completed', async () => {
+    process.env.GATE_IB_COMPLETE_OUTCOMES = 'false';
+    for (const said of [INCOMPLETE, DECLINED, LOOKED, { outcome: 'follow_up_needed', outcome_note: 'Bait again' }]) {
+      expect(await preview(said)).toMatchObject({ code: 'outcome_on_sheet' });
+    }
+    expect(await preview({ outcome: 'completed' })).toMatchObject({ preview: true });
+  });
+
+  test('not finished: asks why, then says nothing is sent or billed, and sends exactly that', async () => {
+    expect(await preview(closing({ outcome: 'incomplete' }))).toMatchObject({ code: 'missing_details', missing: ['why it was not finished'] });
+    bill = INVOICE;
+    const card = await preview(INCOMPLETE);
+    expect(cardAloud(card)).toBe('Close Quarterly Pest Control for Pat Tester as not finished. The office gets an alert: “The back gate was locked”. It does not come back on the schedule by itself. Nothing is sent to the customer. No bill. Press twice to close it.');
+    expect(contract(card).notifies_customer).toBe(false);
+    expect(cardText(card)).not.toMatch(/Texts the customer|review|invoice for/);
+    const plain = plainCard({ toolName: 'complete_visit', params: INPUT, preview: card, contract: contract(card) });
+    expect(plain).toMatchObject({ title: "Close Pat Tester's quarterly pest control visit as not finished?", button: 'Close visit' });
+    expect(JSON.stringify(plain)).not.toMatch(/gets a message|reads this report/);
+    complete.mockResolvedValue({ status: 200, body: { success: true, invoiceId: null } });
+    const done = await confirm(card, OFFICE, INCOMPLETE);
+    expect(done.note).toBe('The visit is closed as not finished. Nothing was sent to the customer. No invoice was made.');
+    expect(done.aloud).toBeUndefined();
+    expect(complete.mock.calls[0][0].body).toMatchObject({ visitOutcome: 'incomplete', incompleteReason: 'The back gate was locked', products: [], sendCompletionSms: false, requestReview: false, expectedVisit: { customerId: 'c1' } });
+  });
+
+  test('declined: reads out the fixed report; no review ask, no bill, his words stay in the office', async () => {
+    const card = await preview({ ...DECLINED, outcome_note: 'Has guests today' });
+    const said = cardAloud(card);
+    expect(said).toMatch(/as customer declined\./);
+    expect(said).toMatch(/The report says the service was not completed, and to reply to reschedule\./);
+    expect(said).toMatch(/Texts the customer their report\. It may also be emailed\. No bill\. Press twice to finish and send\.$/);
+    expect(cardText(card)).toMatch(/“Today we stopped by .* service was not completed at the property\./);
+    expect(contract(card).notifies_customer).toBe(true);
+    await confirm(card, OFFICE, { ...DECLINED, outcome_note: 'Has guests today' });
+    const { body } = complete.mock.calls[0][0];
+    expect(body).toMatchObject({ visitOutcome: 'customer_declined', products: [], officeNote: 'Has guests today', requestReview: false, reviewSuppression: 'customer_declined', includePayLink: false });
+    expect(JSON.stringify([body.customerRecap, body.technicianNotes])).not.toMatch(/guests/);
+  });
+
+  test('a declined visit that bills all the same, or is paid for already, goes to the sheet; the bill is asked for as not performed', async () => {
+    bill = INVOICE;
+    expect(await preview(DECLINED)).toMatchObject({ code: 'bills_anyway' });
+    expect(require('../services/closeout-bill-preview').previewCloseoutBill).toHaveBeenLastCalledWith(ID, { visitPerformed: false });
+    for (const reason_code of ['covered_by_annual_prepay', 'covered_by_prepayment', 'held_for_manual_billing']) {
+      bill = { ...FREE, reason_code };
+      expect(await preview(DECLINED)).toMatchObject({ code: 'text_does_not_fit' });
+      expect(await preview(LOOKED)).toMatchObject({ code: 'text_does_not_fit' });
+      expect(await preview(INCOMPLETE)).toMatchObject({ preview: true });
+    }
+    for (const [state, code] of [[{ ...FREE, existing_invoice: { id: 'i1' } }, 'already_invoiced'], [{ found: true, prediction: 'uncertain', will_invoice: null }, 'bill_uncertain']]) {
+      bill = state;
+      for (const said of [INCOMPLETE, DECLINED, LOOKED]) expect(await preview(said)).toMatchObject({ code });
+    }
+  });
+
+  test('only looked at: his words are the report, and the closeout is the one that never bills', async () => {
+    expect(await preview({ ...LOOKED, report: undefined })).toMatchObject({ code: 'missing_details' });
+    expect(await preview({ ...LOOKED, report: 'The home is safe and guaranteed.' })).toMatchObject({ code: 'report_wording' });
+    bill = INVOICE;
+    const card = await preview(LOOKED);
+    expect(cardAloud(card)).toMatch(/The report says: Looked around the home and found no ants\..* No bill\. Press twice to finish and send\.$/);
+    await confirm(card, OFFICE, LOOKED);
+    expect(complete.mock.calls[0][0].body).toMatchObject({ visitOutcome: 'inspection_only', noTreatmentNeeded: true, customerRecap: LOOKED.report, products: [], requestReview: false });
+  });
+
+  test('a visit where something was used is never closed as if nothing was', async () => {
+    for (const used of [{ products: INPUT.products }, { tank_gallons: 3 }, { traps: { set: 2 } }, { lawn: { as_planned: true } }, { termite: { feet: 10 } }]) {
+      for (const said of [INCOMPLETE, DECLINED, LOOKED]) expect(await preview({ ...said, ...used })).toMatchObject({ code: 'work_was_done' });
+    }
+  });
+
+  test('follow-up needed: still asks for the products, bills as usual, and says the office is told', async () => {
+    bill = INVOICE;
+    const said = { outcome: 'follow_up_needed', outcome_note: 'Check the garage nest' };
+    expect(await preview({ ...said, products: undefined })).toMatchObject({ code: 'missing_details' });
+    expect(await preview({ outcome: 'follow_up_needed' })).toMatchObject({ missing: ['what still needs a follow-up'] });
+    const card = await preview(said);
+    expect(cardAloud(card)).toMatch(/Marked follow-up needed\. The office gets an alert, and your note: “Check the garage nest”\..*review ask if one is due\. The bill is \$107\.00/);
+    expect(cardText(card)).toMatch(/marked follow-up needed/);
+    await confirm(card, OFFICE, said);
+    const { body } = complete.mock.calls[0][0];
+    expect(body).toMatchObject({ visitOutcome: 'follow_up_needed', officeNote: 'Check the garage nest', requestReview: true, products: [{ productId: 'p1' }] });
+    expect([body.customerRecap, body.technicianNotes].join()).not.toMatch(/garage nest/);
+  });
+
+  test('customer concern: the report quotes it, so it is read back; no review is asked for; an entry code is refused', async () => {
+    bill = INVOICE;
+    const said = { outcome: 'customer_concern', outcome_note: 'Ants came back in the kitchen' };
+    const card = await preview(said);
+    expect(cardAloud(card)).toMatch(/The report shows what the customer said: “Ants came back in the kitchen”\. No review ask\./);
+    expect(cardAloud(card)).not.toMatch(/if one is due/);
+    expect(cardText(card)).not.toMatch(/Google review/);
+    await confirm(card, OFFICE, said);
+    expect(complete.mock.calls[0][0].body).toMatchObject({ visitOutcome: 'customer_concern', customerConcernText: 'Ants came back in the kitchen', requestReview: false, reviewSuppression: 'customer_concern' });
+    expect(await preview({ ...said, outcome_note: 'The gate code is 4417' })).toMatchObject({ code: 'report_wording' });
+  });
+
+  test('an outcome changed after the card needs a fresh card', async () => {
+    const card = await preview(INCOMPLETE);
+    expect(await confirm(card, OFFICE, DECLINED)).toMatchObject({ code: 'preview_changed' });
+    expect(complete).not.toHaveBeenCalled();
+  });
+});
