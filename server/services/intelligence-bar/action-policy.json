@@ -2666,5 +2666,13 @@
     "role": "technician",
     "approval": "ui_confirm",
     "scope": "record"
+  },
+  "add_customer": {
+    "module": "tech-action-tools.js",
+    "domain": "tech",
+    "kind": "internal_write",
+    "role": "technician",
+    "approval": "ui_confirm",
+    "scope": "record"
   }
 }

@@ -227,6 +227,8 @@ const WRITE_TWO_STEP = [
   'add_house_note',
   // tech-action-tools.js: a technician's message to the office, technician logins only.
   'message_office',
+  // tech-action-tools.js: a technician adds a customer, technician logins only.
+  'add_customer',
   'remember_customer_decision',
   'optimize_all_routes',
   'optimize_tech_route',
@@ -763,6 +765,7 @@ const UNCONFIRMED_CALLS = [
     }],
     ['tools', 'executeTool', 'create_customer', { first_name: 'Contract', phone: '9415550100' }],
     ['tools', 'executeTool', 'update_property_access', { customer_id: 'cust-1', pets_secured_plan: 'Keep screen doors closed' }],
+    ['tech-action-tools', 'executeTechActionTool', 'add_customer', { first_name: 'Nia', phone: '9415550142', address: '12 Test Way', city: 'Bradenton', zip: '34205' }],
     ['tech-action-tools', 'executeTechActionTool', 'message_office', { message: 'The sprayer is leaking' }],
     ['house-note-tools', 'executeHouseNoteTool', 'add_house_note', { customer_id: 'cust-1', note: 'The dog is friendly' }, { customers: [{ id: 'cust-1', first_name: 'Pat', last_name: 'Tester' }] }],
     ['customer-decision-tools', 'executeCustomerDecisionTool', 'remember_customer_decision', { customer_id: 'cust-1', action: 'keep_visit', words: 'Keep it.' }, { customers: [{ id: 'cust-1', first_name: 'Pat', last_name: 'Tester' }] }],
@@ -1508,7 +1511,7 @@ const UNCONFIRMED_CALLS = [
     }
     let result;
     // propose_admin_edit and the family link tools are owner login only (FULL_ACCESS_TWO_STEP_TOOL_NAMES).
-    const ownerContext = toolName === 'message_office'
+    const ownerContext = ['message_office', 'add_customer'].includes(toolName)
       ? { techRole: 'technician', techId: 'tech-1' }
       : toolName === 'propose_admin_edit'
       ? { fullAccess: true, isAdmin: true, staffAuthorization: 'Bearer synthetic-owner-token-0000' }

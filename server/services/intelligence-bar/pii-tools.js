@@ -24,6 +24,7 @@ const REVIEWED_PII_TOOL_NAMES = new Set([
   'add_house_note',
   // A technician's own words to the office, which can name a customer.
   'message_office',
+  'add_customer',
   'remember_customer_decision',
   // cancel_plan previews/results echo the customer's name and free-text note.
   'cancel_plan',

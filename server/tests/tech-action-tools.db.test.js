@@ -24,19 +24,53 @@ describe('who is offered a technician\'s action', () => {
 
   test('a technician, while Message office is on; never the office', () => {
     process.env.GATE_OFFICE_CHAT = 'true';
-    expect(techActionsFor({ isAdmin: false }).map((tool) => tool.name)).toEqual(['message_office']);
+    expect(techActionsFor({ isAdmin: false }).map((tool) => tool.name)).toEqual(['message_office', 'add_customer']);
     expect(techActionsFor({ isAdmin: true })).toEqual([]);
     const action = registry.actions.get('message_office');
     expect(registry.allowed(action, { role: 'technician', context: 'tech' })).toBe(true);
     for (const context of ['tech', 'platform']) expect(registry.allowed(action, { role: 'admin', context, fullAccess: true })).toBe(false);
     delete process.env.GATE_OFFICE_CHAT;
-    expect(techActionsFor({ isAdmin: false })).toEqual([]);
+    expect(techActionsFor({ isAdmin: false }).map((tool) => tool.name)).toEqual(['add_customer']);
   });
 
   test('no office tool opened with it: a technician reaches only their own reads and actions', () => {
     const reachable = [...registry.actions.values()].filter((action) => registry.allowed(action, { role: 'technician', context: 'tech' }));
     expect([...new Set(reachable.map((action) => action.module))].sort()).toEqual(['tech-action-tools.js', 'tech-tools.js']);
     expect(reachable.filter((action) => action.kind !== 'read').every((action) => action.approval === 'ui_confirm')).toBe(true);
+  });
+});
+
+describe('add_customer', () => {
+  const NIA = { first_name: 'Nia', last_name: 'Sample', phone: '9415550142', address: '12 Test Way', city: 'Bradenton', zip: '34205' };
+  const add = (more, signIn = 'Bearer synthetic-token') => executeTechActionTool('add_customer', { ...NIA, ...more }, { techId: randomUUID(), techRole: 'technician' }, { staffAuthorization: signIn });
+  const answers = (status, body) => { global.fetch = jest.fn(async () => ({ ok: status < 300, status, json: async () => body })); };
+  const realFetch = global.fetch;
+  afterEach(() => { global.fetch = realFetch; });
+
+  test('asking saves nothing; the tap is the app\'s own save, with their own sign-in', async () => {
+    answers(201, { id: 'new-1' });
+    expect(await add()).toMatchObject({ preview: true, customer: { firstName: 'Nia', addressLine1: '12 Test Way' } });
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(await add({ confirmed: true })).toEqual({ success: true, customer_id: 'new-1', name: 'Nia Sample' });
+    const [[url, request]] = global.fetch.mock.calls;
+    expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/api\/admin\/customers$/);
+    expect(request).toMatchObject({ method: 'POST', headers: { Authorization: 'Bearer synthetic-token' } });
+    expect(JSON.parse(request.body)).toEqual({ firstName: 'Nia', lastName: 'Sample', phone: '9415550142', addressLine1: '12 Test Way', city: 'Bradenton', zip: '34205' });
+  });
+
+  test('a missing detail or a wrong number is asked for before any card', async () => {
+    expect(await add({ zip: ' ' })).toEqual({ error: 'Enter the ZIP code.', code: 'details_needed' });
+    expect(await add({ phone: '0415550142' })).toMatchObject({ code: 'details_needed' });
+  });
+
+  test('a refusal says why; a save that may have landed is never called a refusal', async () => {
+    answers(409, { error: "That phone number is already on a customer's record. Ask the office." });
+    expect(await add({ confirmed: true })).toEqual({ error: "That phone number is already on a customer's record. Ask the office.", code: 'not_saved' });
+    answers(502, null);
+    expect(await add({ confirmed: true })).toMatchObject({ outcome_unknown: true });
+    global.fetch = jest.fn(async () => { throw new Error('socket closed'); });
+    expect(await add({ confirmed: true })).toMatchObject({ outcome_unknown: true });
+    expect(await add({ confirmed: true }, '')).toMatchObject({ code: 'login_changed' });
   });
 });
 

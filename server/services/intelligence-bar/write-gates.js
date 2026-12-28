@@ -108,6 +108,8 @@ const WRITE_TWO_STEP_TOOL_NAMES = new Set([
   'add_house_note',
   // message_office (owner 2026-12-28): a technician's message to the office, technician logins only (tech-action-tools.js).
   'message_office',
+  // add_customer (owner 2026-12-28): New customer as a technician has it, technician logins only (tech-action-tools.js).
+  'add_customer',
   'remember_customer_decision',
   'optimize_all_routes',
   'optimize_tech_route',

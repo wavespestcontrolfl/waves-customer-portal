@@ -512,6 +512,8 @@ const SCOPE_SNAPSHOT = {
     'add_house_note',
     // message_office carries an optional service_id: one of the technician's own visits.
     'message_office',
+    // add_customer references no record: it makes one.
+    'add_customer',
     // remember_customer_decision carries customer_id, and its targets must be that customer's own (planDecision).
     'remember_customer_decision',
     // The Agent Review draft cards carry decision_id: a decision_id is a task record (validateRecordTarget binds the decision's customer to the task customer).

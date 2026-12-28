@@ -1,6 +1,6 @@
 'use strict';
 
-const { person, onCustomer } = require('./common');
+const { person, onCustomer, phone } = require('./common');
 const { uuid } = require('../ib-workflow-fixtures');
 
 const stockItem = async (cast) => {
@@ -17,6 +17,19 @@ const stockItem = async (cast) => {
 const approvals = async (h, s) => (await h.db('price_approvals').where({ product_id: s.product.id }).select('status', 'new_price')).map((r) => ({ status: r.status, price: Number(r.new_price) }));
 
 module.exports = {
+  // New customer as the technician's screen saves it: their details alone, and the customer is not contacted.
+  add_customer: {
+    actor: 'tech', context: 'tech',
+    seed: async (cast) => {
+      const s = { phone: phone(Math.floor(Math.random() * 9000) + 1000) };
+      cast.onRetire((db) => db('customers').where({ phone: s.phone }).update({ deleted_at: new Date(), active: false }));
+      return s;
+    },
+    ask: (s) => `Add a new customer, Newperson Techadded, ${s.phone}, 12 Test Way, Bradenton 34205`,
+    input: (s) => ({ first_name: 'Newperson', last_name: 'Techadded', phone: s.phone, address: '12 Test Way', city: 'Bradenton', zip: '34205' }),
+    read: (h, s) => h.db('customers').where({ phone: s.phone }).whereNull('deleted_at').select('first_name', 'address_line1', 'zip', 'pipeline_stage', 'assigned_to', 'waveguard_tier'),
+    expect: () => [{ first_name: 'Newperson', address_line1: '12 Test Way', zip: '34205', pipeline_stage: 'new_lead', waveguard_tier: null }],
+  },
   // A technician's own button: the message lands in their thread with the office, about their own stop.
   message_office: {
     actor: 'tech', gates: ['GATE_OFFICE_CHAT'],
