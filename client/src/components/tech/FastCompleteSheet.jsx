@@ -972,13 +972,12 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
   ));
   const [editingId, setEditingId] = useState(null);
   const removedIdsRef = useRef(new Set());
-  const commonById = useMemo(
-    () => new Map(ctx.commonProducts.map((common) => [String(common.productId), common])),
-    [ctx.commonProducts],
-  );
+  const commonById = useMemo(() => new Map(ctx.commonProducts.map((common) => [String(common.productId), common])), [ctx.commonProducts]);
   // `visitMethod` is the How row's pick, which a row follows until it has its own.
+  // An amount set by hand is the tech's, even the same one a note had filled.
   const updateRow = useCallback((productId, patch, visitMethod) => {
-    setRows((prev) => prev.map((row) => (row.productId === productId ? patchedRow(row, patch, ctx, visitMethod) : row)));
+    const own = 'totalAmount' in patch ? { ...patch, amountFilled: '' } : patch;
+    setRows((prev) => prev.map((row) => (row.productId === productId ? patchedRow(row, own, ctx, visitMethod) : row)));
   }, [ctx]);
   // A product the technician adds: its row, this visit's strength and sprayers for it, and its amount when it is an outside spray.
   const addedRow = useCallback((product, visitMethod, { method = null, ...set } = {}) => {

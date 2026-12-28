@@ -211,6 +211,18 @@ describe('lawn re-service, voice fill on', () => {
     expect(screen.queryByRole('region', { name: 'Check' })).toBeNull();
   });
 
+  test('the same amount typed over what a read filled is the tech\'s own from then on', async () => {
+    const request = makeRequest();
+    await openSheet(request);
+    typeNote();
+    await fill(request);
+    for (const value of ['', '0.5']) fireEvent.change(within(editorFor('Celsius WG')).getByLabelText('How much?'), { target: { value } });
+    typeNote('A full ounce of Celsius.');
+    request.fill = read([{ ...CELSIUS_HALF, amount: 1, heard: 'A full ounce of Celsius' }]);
+    await fill(request, 2);
+    expect(within(editorFor('Celsius WG')).getByLabelText('How much?').value).toBe('0.5');
+  });
+
   test('newer words correct an amount an earlier read set', async () => {
     const request = makeRequest({ fill: read([{ productId: 'celsius', amount: null, unit: '', sameAsLast: true, method: '', heard: 'same Celsius as last time' }]) });
     await openSheet(request);

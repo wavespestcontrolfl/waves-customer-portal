@@ -380,6 +380,12 @@ function ownWords(sentence) {
 }
 const ownNote = (note) => sentencesOf(note).map(ownWords).join('. ');
 
+// Denied on either side: "no old damage" and "old damage was not found" both found none.
+function saysOldSign(clause) {
+  const match = OLD_SIGN.exec(clause);
+  return Boolean(match) && !DENIED_BEFORE.test(clause.slice(0, match.index)) && !DENIED_AFTER.test(clause.slice(match.index + match[0].length));
+}
+
 function resultIn(note) {
   // Advice run together with a find ("live termites in the wall, recommend treatment") is cut off, not the find.
   const sentences = sentencesOf(note.replace(VISIT_ITSELF, 'visit')).map((sentence) => sentence.split(ADVICE_START)[0]).filter((sentence) => !ADVICE.test(sentence));
@@ -392,7 +398,7 @@ function resultIn(note) {
   const undated = clauses.some((clause) => states(clause.replace(new RegExp(OLD_SIGN, 'gi'), ' '), SEEN));
   if (undated) return '';
   // "Old termite damage" reads as another day to `states`, so its own check is only for a denial.
-  if (clauses.some((clause) => OLD_SIGN.test(clause) && !DENIED_BEFORE.test(clause.slice(0, clause.search(OLD_SIGN))))) return OLD_DAMAGE;
+  if (clauses.some(saysOldSign)) return OLD_DAMAGE;
   return sentences.some((sentence) => NONE_SEEN.test(sentence) && !OTHER_DAY.test(sentence)) ? NOTHING_FOUND : '';
 }
 

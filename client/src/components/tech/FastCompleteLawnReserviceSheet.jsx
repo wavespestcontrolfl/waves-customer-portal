@@ -362,6 +362,7 @@ function useProductRows(ctx) {
         ...('method' in patch ? { methodPicked: true } : {}),
       };
       if ('totalAmount' in patch) {
+        next.amountFilled = '';
         next.amountEntered = patch.totalAmount !== '' && patch.totalAmount != null;
         if (next.amountEntered && !isMixRow(row)) next.sprayedGallons = '';
       }
