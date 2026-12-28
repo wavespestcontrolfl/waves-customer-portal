@@ -175,7 +175,7 @@ async function sendFollowupEmail(stmt, step, { forceRetry = false } = {}) {
     // pause: the winner owns the outcome (it may still fail and auto-retry under
     // the same key). Signal `inFlight` so fireStep re-evaluates next tick rather
     // than skipping the reminder.
-    if (err.code === 'EMAIL_SEND_IN_PROGresultS') return { ok: false, inFlight: true };
+    if (err.code === 'EMAIL_SEND_IN_PROGRESS') return { ok: false, inFlight: true };
     logger.error(`[payer-statement-followups] step ${step.id} email failed for S-${stmt.id}: ${err.message}`);
     return { ok: false, error: err.message };
   }
