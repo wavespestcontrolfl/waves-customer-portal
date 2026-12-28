@@ -230,7 +230,8 @@ async function postFinished(knex = db) {
   for (const { id, headline, caption } of videos) {
     // Read again for each video: posting may be paused while an earlier one goes up.
     const platforms = await siteFinder()(await placeOf(id, knex));
-    if (!platforms.length) return;
+    // A long video may fit no open site while the next one does.
+    if (!platforms.length) continue;
     // The headline is drawn on the video and is its title on YouTube.
     const problem = await wordsProblem(`${headline}\n${caption}`, platforms);
     if (problem) {

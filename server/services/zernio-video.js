@@ -39,9 +39,10 @@ async function zernio(path, { method = 'GET', body, headers } = {}) {
 
 // The one connected account. Two is a stop: a video must never go to the wrong one.
 async function accountFor(platform) {
-  const { data } = await zernio(`/accounts?platform=${platform}&status=connected`);
+  // Zernio filters by status only within one profile, so disconnected accounts come back too.
+  const { data } = await zernio(`/accounts?platform=${platform}`);
   const pinned = platform === 'twitter' && process.env.ZERNIO_TWITTER_ACCOUNT_ID;
-  const accounts = data.filter((account) => !account.needsReconnection && (!pinned || account.id === pinned));
+  const accounts = data.filter((account) => account.status === 'connected' && (!pinned || account.id === pinned));
   if (accounts.length !== 1) throw new Error(`${accounts.length} ${NAMES[platform]} accounts are connected in Zernio`);
   return accounts[0].id;
 }

@@ -198,6 +198,15 @@ postgres('the office reviewing social videos', () => {
       expect(mockGoogle).not.toHaveBeenCalled();
     });
 
+    it('goes on to the next video when the first fits no open site', async () => {
+      mockReady.mockImplementation(async (site) => ({ ready: site === 'gbp' }));
+      const [{ id: second }] = await db('scheduled_services').insert({ customer_id: customer, scheduled_date: '2026-12-27', service_type: 'Pest Control', status: 'completed' }).returning('id');
+      await atVisit({ caption: LONG, seconds: 45, created_at: new Date('2026-12-27T12:00:00Z') });
+      await video({ caption: LONG, seconds: 20, scheduled_service_id: second });
+      await postFinished();
+      expect(mockGoogle).toHaveBeenCalledTimes(1);
+    });
+
     it.each([
       ['Google said no', { googleStatus: 400 }, 'failed'],
       ['Google broke', { googleStatus: 503 }, 'unsure'],

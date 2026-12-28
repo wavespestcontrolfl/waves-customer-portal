@@ -18,7 +18,7 @@ const send = async (ask = ASK) => {
 
 beforeEach(() => {
   jest.useFakeTimers();
-  accounts = [{ id: 'acc', needsReconnection: false }];
+  accounts = [{ id: 'gone', status: 'disconnected' }, { id: 'acc', status: 'connected' }];
   create = [202, { id: 'new' }];
   legs = [{ status: 'pending' }, { status: 'published', platformPostId: 'tt1' }];
   calls = [];
@@ -44,8 +44,8 @@ it('sends the video to the connected account as a public post about our own bran
 
 it.each([
   ['none', []],
-  ['two', [{ id: 'a' }, { id: 'b' }]],
-  ['one that must be connected again', [{ id: 'a', needsReconnection: true }]],
+  ['one that was disconnected', [{ id: 'a', status: 'disconnected' }]],
+  ['two', [{ id: 'a', status: 'connected' }, { id: 'b', status: 'connected' }]],
 ])('posts nothing with %s connected', async (_name, found) => {
   accounts = found;
   expect((await send()).error.uploadStarted).toBe(false);
@@ -54,7 +54,7 @@ it.each([
 
 it('takes the X account that is set when two are connected', async () => {
   process.env.ZERNIO_TWITTER_ACCOUNT_ID = 'b';
-  accounts = [{ id: 'a' }, { id: 'b' }];
+  accounts = [{ id: 'a', status: 'connected' }, { id: 'b', status: 'connected' }];
   legs = [{ status: 'pending' }];
   await send({ ...ASK, platform: 'twitter' });
   expect(asked('POST', '/posts')[0].body.platforms).toEqual([{ platform: 'twitter', accountId: 'b' }]);
