@@ -1585,6 +1585,14 @@ function optionalBoundedNumber(value, { min = 0, max = Number.MAX_SAFE_INTEGER }
   return number;
 }
 
+// Every price reads the home or building except a vehicle's cockroach treatment, which is one flat price.
+function homeSizeMissing(homeSqFt, services) {
+  return !homeSqFt && Object.keys(services || {}).join() !== 'vehicleRoach';
+}
+
+// A lot nobody supplied is taken as 4 times the home; with no home size there is no lot either.
+const assumedLotSqFt = (homeSqFt) => (homeSqFt ? Math.min(10000000, homeSqFt * 4) : undefined);
+
 function validateAgentEngineInput(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return 'engineInputs must be an object';
   if (!input.services || typeof input.services !== 'object' || Array.isArray(input.services)
@@ -1597,7 +1605,7 @@ function validateAgentEngineInput(input) {
   if (treeShrubTierError) return treeShrubTierError;
   const home = optionalBoundedNumber(input.homeSqFt, { min: 500, max: 10000000 });
   const building = optionalBoundedNumber(input.buildingSqFt, { min: 500, max: 10000000 });
-  if (home === null || building === null || (home === undefined && building === undefined)) {
+  if (home === null || building === null || homeSizeMissing(home ?? building, input.services)) {
     return 'engineInputs requires homeSqFt or buildingSqFt between 500 and 10000000';
   }
   const lot = optionalBoundedNumber(input.lotSqFt, { min: 500, max: 10000000 });
@@ -1741,11 +1749,11 @@ async function computeEstimate(rawInput, { includeRawEngineResult = false } = {}
   const rawHomeSqFt = optionalBoundedNumber(input.homeSqFt, { min: 500, max: 10000000 });
   if (rawHomeSqFt === null) return { error: 'homeSqFt must be 500-10000000 when provided' };
   const homeSqFt = rawHomeSqFt ?? rawBuildingSqFt;
-  if (!homeSqFt) return { error: 'homeSqFt or buildingSqFt is required and must be at least 500' };
+  if (homeSizeMissing(homeSqFt, input.services)) return { error: 'homeSqFt or buildingSqFt is required and must be at least 500' };
 
   const suppliedLotSqFt = optionalBoundedNumber(input.lotSqFt, { min: 500, max: 10000000 });
   if (suppliedLotSqFt === null) return { error: 'lotSqFt must be 500-10000000 when provided' };
-  const lotSqFt = suppliedLotSqFt ?? Math.min(10000000, homeSqFt * 4);
+  const lotSqFt = suppliedLotSqFt ?? assumedLotSqFt(homeSqFt);
   // Assert lot provenance: true only when a REAL lot was supplied, false when we
   // synthesized homeSqFt*4. Commercial mosquito reads this and stays a manual
   // quote rather than auto-pricing off the synthetic default.

@@ -53,5 +53,7 @@ test('the customer reads two visits to the vehicle, with no guarantee nobody has
 test('the assistant puts a home and a vehicle on separate quotes, because the form holds one place', () => {
   const { validateAgentEngineInput } = require('../services/intelligence-bar/estimate-tools')._private;
   expect(validateAgentEngineInput({ homeSqFt: 2000, services: { vehicleRoach: {} } })).toBeNull();
+  expect(validateAgentEngineInput({ services: { vehicleRoach: {} } })).toBeNull();
+  expect(validateAgentEngineInput({ services: { vehicleRoach: {}, pest: {} } })).toMatch(/homeSqFt or buildingSqFt/);
   expect(validateAgentEngineInput({ homeSqFt: 2000, services: { vehicleRoach: {}, pestInitialRoach: {} } })).toMatch(/separate quotes/);
 });
