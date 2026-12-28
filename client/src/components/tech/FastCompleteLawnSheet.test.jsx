@@ -330,7 +330,7 @@ describe('May Tetrino scouting', () => {
     await analyze();
     await waitFor(() => expect(completeButton().disabled).toBe(false));
     expect(footerNote()).toBe('Record the May insect scouting decision. You can still complete.');
-    expect(footerWarnings()).toEqual(['Record the May insect scouting decision. You can still complete.']);
+    expect(footerWarnings()).toEqual(['Record the May insect scouting decision. You can still complete.', 'No amount entered for Iron Plus.']);
     await submit();
     const body = completeCalls().at(-1).body;
     expect(body.products.find((row) => row.productId === P_TETRINO)).toBeTruthy();
@@ -349,7 +349,7 @@ describe('May Tetrino scouting', () => {
     await screen.findByRole('group', { name: 'Tetrino Insecticide' });
     dropProduct('Tetrino Insecticide');
     await analyze();
-    await waitFor(() => expect(footerWarnings()).toEqual(['Update the plan with the recorded Tetrino decision. You can still complete.']));
+    await waitFor(() => expect(footerWarnings()).toEqual(['Update the plan with the recorded Tetrino decision. You can still complete.', 'No amount entered for Iron Plus.']));
     await waitFor(() => expect(completeButton().disabled).toBe(false));
     await submit();
     // The record follows the final product list: Tetrino was removed, so it says not applied.
@@ -417,10 +417,10 @@ describe('May Tetrino scouting', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Use this decision in the plan' }));
     await screen.findByText('Recorded');
     await analyze();
-    await waitFor(() => expect(footerWarnings()).toEqual(['The high Tetrino rate needs high current chinch pressure recorded on this visit. You can still complete.']));
+    await waitFor(() => expect(footerWarnings()).toEqual(['The high Tetrino rate needs high current chinch pressure recorded on this visit. You can still complete.', 'No amount entered for Iron Plus.']));
     await waitFor(() => expect(completeButton().disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'High' }));
-    expect(footerWarnings()).toEqual(['Record the May insect scouting decision. You can still complete.', 'The high Tetrino rate needs high current chinch pressure recorded on this visit. You can still complete.']);
+    expect(footerWarnings()).toEqual(['Record the May insect scouting decision. You can still complete.', 'The high Tetrino rate needs high current chinch pressure recorded on this visit. You can still complete.', 'No amount entered for Iron Plus.']);
   });
 });
 
@@ -639,6 +639,9 @@ describe('what Complete says while it is off', () => {
     await confirm();
     await waitFor(() => expect(completeButton().textContent).toBe('Send and finish'));
     expect(completeButton().disabled).toBe(false);
+    // Iron Plus is planned with no amount: said, and Complete stays on until it is entered or not.
+    expect(footerNote()).toBe('No amount entered for Iron Plus.');
+    fireEvent.change(amountIn(editorFor('Iron Plus')), { target: { value: '6' } });
     expect(footerNote()).toBe('');
   });
 

@@ -64,6 +64,7 @@ const { getDailyRainOutlookBounded } = require('./weather-forecast');
 const {
   pricingBundleMatchesEstimateTotals,
 } = require('./estimate-pricing-bundle-utils');
+const { namedProgram } = require('./tree-shrub-visit-choice');
 
 const BLOCKED_STATES_FOR_SLOTS = new Set(['accepted', 'declined', 'expired']);
 
@@ -504,7 +505,8 @@ function recurringRowsForEstimate(estimate = {}, estData = {}, selectedFrequency
   const { recurringServiceKey } = require('./estimate-converter');
   const selectedKeys = new Set(selected.map(recurringServiceKey));
   const rows = [...selected, ...stored.filter((row) => !selectedKeys.has(recurringServiceKey(row)))];
-  const cadences = bundleServiceCadences(serviceCadences);
+  const cadences = bundleServiceCadences(serviceCadences)
+    || namedProgram(estData, selectedFrequencyValue(estData, selectedFrequency));
   if (!cadences) return rows;
 
   // Bundle selectedFrequency owns pest; the other axes must be restamped

@@ -14,7 +14,8 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const { flaggedDeductionsOf, isFlaggedLine } = require('./flagged-product-lines');
-const { propertyServiceAreasEnabled, readAreaMeasurements, resolveVisitPropertyId, savedPalmSizes } = require('./property-service-areas');
+const { propertyServiceAreasEnabled, readAreaMeasurements, resolveVisitPropertyId, reviewedAreas, savedPalmSizes } = require('./property-service-areas');
+const { sizingFromPropertyRow } = require('./property-sizing-sync');
 const { addressKey } = require('./customer-properties');
 const { resolveEligibility, recapServiceIdentity, loadRecapCatalogProducts } = require('./pest-recap');
 const { resolveMonthProducts } = require('./tree-shrub-month-products');
@@ -471,18 +472,31 @@ async function filterDueMonthProducts(entries, catalog, svc, knex, serviceId, zo
 
 // The property's bed square feet, for the treated area of the 13-0-13 row, which the county cap (0.75 lb per 100 sq ft) is judged
 // against at closeout. A reviewed area (property-service-areas.js reviewedAreas) comes first, else the size recorded for this
-// address or read off its saved lookup, marked an estimate (owner 2026-12-26); the tech can edit either. A size saved for another
+// address, its estimate's or its saved lookup's (bedSizeOf), marked an estimate (owner 2026-12-26); the tech can edit either. A size saved for another
 // address, an area service gate that is off, or no property leaves the field blank. A failed read is a blank, never a throw.
 const NO_BEDS = { bedSqft: null, bedSqftEstimated: false };
 const sizedForAnotherAddress = (property) => ![undefined, addressKey(property)].includes(property.service_area_measurements?.addressKey);
+/**
+ * One bed size for the Job tab's amounts (tree-shrub-dose-plan.js) and the Complete sheet: what staff measured (0 is no beds), else
+ * the size recorded for the address, else its estimate's, else the satellite's. `confirmed`: staff measured it.
+ */
+async function bedSizeOf(property, knex) {
+  const measured = reviewedAreas(property).beds;
+  if (measured) return { sqft: measured.sqft, confirmed: true };
+  const onFile = sizingFromPropertyRow(property)?.bedSqFt;
+  if (onFile || !propertyServiceAreasEnabled()) return { sqft: onFile || null, confirmed: false };
+  const { areas: { beds } } = await readAreaMeasurements({ customerId: property.customer_id, propertyId: property.id }, { techRole: 'admin' }, { knex });
+  return { sqft: beds?.sqft || null, confirmed: false };
+}
+
 async function loadBedSqft(svc, knex) {
   try {
     const propertyId = propertyServiceAreasEnabled() && await resolveVisitPropertyId(svc, knex);
     const property = propertyId && await knex('customer_properties').where({ id: propertyId, customer_id: svc.customer_id, active: true }).first();
     if (!property || sizedForAnotherAddress(property)) return NO_BEDS;
-    const { areas: { beds } } = await readAreaMeasurements({ customerId: svc.customer_id, propertyId }, { techRole: 'admin' }, { knex });
-    const bedSqft = positiveOrNull(beds?.sqft);
-    return { bedSqft, bedSqftEstimated: !!bedSqft && !beds.reviewedAt };
+    const { sqft, confirmed } = await bedSizeOf(property, knex);
+    const bedSqft = positiveOrNull(sqft);
+    return { bedSqft, bedSqftEstimated: !!bedSqft && !confirmed };
   } catch (err) {
     logger.warn(`[ts-fast-context] bed square feet unavailable: ${err?.code || err?.name || 'Error'}`);
     return NO_BEDS;
@@ -661,6 +675,7 @@ function watchListForVisit(scheduledDate) {
 }
 
 module.exports = {
+  bedSizeOf,
   ROTATION_WINDOW_DAYS,
   PALM_FERTILIZER_SPACING_DAYS,
   buildTreeShrubFastContext,

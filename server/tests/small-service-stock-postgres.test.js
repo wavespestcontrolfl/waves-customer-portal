@@ -1,6 +1,7 @@
 /**
  * What a small service's close-out takes off stock, through the real completeScheduledService transaction: a trapping setup
- * takes its trap count off the Victor snap traps (trap-stock-usage.js), and the bait blocks, Bora-Care and mosquito products
+ * takes its trap count off the Victor snap traps (trap-stock-usage.js), exclusion materials and new termite stations come off
+ * without a product line (visit-stock-usage.js), and the bait blocks, Bora-Care and mosquito products
  * a visit logs come off in the unit each is stocked in. Runs against a migrated, private Postgres.
  *
  * Wiring copied from complete-scheduled-service-termite-short-form-postgres.test.js.
@@ -112,17 +113,22 @@ const setup = (count, extra) => trapping({ trap_visit_type: 'Initial setup', tra
 const BY_HAND = {
   [TRAP]: { category: 'rodent_trap', default_unit: 'each' },
   'Tomcat Bait Chunx with Bromethalin': { category: 'rodenticide', unit_weight_oz: 1, epa_reg_number: '12455-132' },
+  'EVO Express Rodent Bait Station': { category: 'rodent_trap', default_unit: 'each' },
+  'JT Eaton Double Jeopardy Glue Board (72-pack)': { category: 'rodent_trap', default_unit: 'each' },
+  'MasiStranth 14 in black zip ties with screw hole (200-pack)': { category: 'supplies', default_unit: 'each' },
+  'LightsOut bed bug interceptor cups': { category: 'supplies', default_unit: 'each' },
   'Advion Ant Bait Gel': { category: 'bait', formulation: 'gel bait', epa_reg_number: '100-1498' },
   'Trelona Compressed Termite Bait Cartridges': { category: 'termite bait', default_unit: 'each/station' },
 };
 const made = [];
 
 // Runs one completion with a product stocked at `stock`, and gives back what the visit did to it. The product row is put back.
-async function stockAfterVisit({ serviceKey, product: name, stock, unit, body, status = 200 }) {
+async function stockAfterVisit({ serviceKey, product: name, stock, unit, body, before = null, status = 200 }) {
   const f = await seedVisit(serviceKey);
   const product = await mockPg('products_catalog').where({ name, active: true }).first();
   try {
     await mockPg('products_catalog').where({ id: product.id }).update({ inventory_on_hand: stock, inventory_unit: unit });
+    if (before) await before(f);
     const out = await complete(f, typeof body === 'function' ? body(product) : body);
     expect([out.status, out.body?.code, out.body?.error]).toEqual([status, undefined, undefined]);
     const left = await mockPg('products_catalog').where({ id: product.id }).first('inventory_on_hand');
@@ -240,6 +246,166 @@ postgres('what a small service takes off stock', () => {
   test('traps that were never counted stay uncounted', async () => {
     const visit = await trapVisit(null, setup(8));
     expect([visit.left, visit.movements]).toEqual([null, []]);
+  });
+
+  const GLUE = 'JT Eaton Double Jeopardy Glue Board (72-pack)';
+  const CUPS = 'LightsOut bed bug interceptor cups';
+  const TIES = 'MasiStranth 14 in black zip ties with screw hole (200-pack)';
+  const MESH = 'Salmut hardware cloth, 1/4 in mesh';
+  const exclusion = (materialsUsed, extra = {}) => (product) => ({
+    structuredFindings: { type: 'rodent_exclusion', values: {
+      entry_points_addressed: 'Garage door gaps', exclusion_work_completed: 'Sealed entry point', exclusion_materials: 'Copper mesh', remaining_concerns: 'No remaining concerns observed',
+    } },
+    activityScore: 0, materialsUsed: materialsUsed(product), ...extra,
+  });
+  const meshVisit = (stock, body) => stockAfterVisit({ serviceKey: 'rodent_exclusion_only', product: MESH, stock, unit: 'each', body });
+
+  test('an exclusion visit takes its materials off, and adds none to the report', async () => {
+    const visit = await meshVisit(3, exclusion((product) => [{ productId: product.id, amount: 0.5 }]));
+    expect([visit.left, visit.lines]).toEqual([2.5, []]);
+    expect(visit.movements).toHaveLength(1);
+  });
+
+  test('steel wool is tapped by the pad and comes off by the bag, 12 pads to a bag', async () => {
+    const visit = await stockAfterVisit({ serviceKey: 'rodent_exclusion_only', product: 'Rhodes American steel wool, grade #2', stock: 6, unit: 'each', body: exclusion((product) => [{ productId: product.id, amount: 3 }]) });
+    expect(visit.left).toBe(5.75);
+  });
+
+  test('a material never counted is listed as missed', async () => {
+    const visit = await meshVisit(null, exclusion((product) => [{ productId: product.id, amount: 1 }]));
+    expect([visit.left, visit.movements]).toEqual([null, []]);
+    expect(visit.record.structured_notes.inventoryDeductions).toEqual([expect.objectContaining({ productName: MESH, amount: 1, status: 'not_deducted' })]);
+  });
+
+  test('a material amount that is not a plain number, a visit that did no work and another service move nothing', async () => {
+    for (const amount of [-1, 0, '2', 5000, null]) {
+      expect((await meshVisit(3, exclusion((product) => [{ productId: product.id, amount }, { productId: 'none', amount: 1 }, null]))).left).toBe(3);
+    }
+    const one = (product) => [{ productId: product.id, amount: 1 }];
+    expect((await meshVisit(3, exclusion(one, { visitOutcome: 'inspection_only' }))).left).toBe(3);
+    const stations = await stockAfterVisit({ serviceKey: 'termite_bait', product: MESH, stock: 3, unit: 'each', body: (product) => stationVisit({ termiteStations: [], materialsUsed: one(product) }) });
+    expect(stations.left).toBe(3);
+  });
+
+  test('glue boards come off on a roach visit and never on rodent work; combined and bed bug visits take their supplies off', async () => {
+    const used = (amount) => (product) => [{ productId: product.id, amount }];
+    const roach = { structuredFindings: { type: 'cockroach', values: { activity_level: 'Low', species: 'German', areas_treated: 'Kitchen' } }, activityScore: 1 };
+    const kitchen = await stockAfterVisit({ serviceKey: 'cockroach_control', product: GLUE, stock: 72, unit: 'each', body: (product) => ({ ...roach, materialsUsed: used(4)(product) }) });
+    expect([kitchen.left, kitchen.lines]).toEqual([68, []]);
+    expect((await stockAfterVisit({ serviceKey: 'rodent_exclusion_only', product: GLUE, stock: 72, unit: 'each', body: exclusion(used(4)) })).left).toBe(72);
+    const ties = await stockAfterVisit({ serviceKey: 'rodent_trapping_exclusion', product: TIES, stock: 200, unit: 'each', body: (product) => setup(2, { materialsUsed: used(4)(product) }) });
+    expect(ties.left).toBe(196);
+    const beds = await stockAfterVisit({ serviceKey: 'bed_bug_treatment', product: CUPS, stock: 24, unit: 'each', body: (product) => ({ materialsUsed: used(8)(product) }) });
+    expect(beds.left).toBe(16);
+  });
+
+  test('a pesticide sent as a material is not taken off', async () => {
+    const visit = await stockAfterVisit({ serviceKey: 'rodent_exclusion_only', product: 'Contrac Blox', stock: 10, unit: 'each', body: exclusion((product) => [{ productId: product.id, amount: 1 }]) });
+    expect([visit.left, visit.movements]).toEqual([10, []]);
+  });
+
+  test('the sheet is told the materials a visit can count, though no technician can pick them as products', async () => {
+    const { sheetMaterials } = require('../services/visit-stock-usage');
+    const labels = async (serviceKey, findingsType) => (await sheetMaterials(mockPg, { serviceKey, findingsType })).map(({ label }) => label);
+    await mockPg('products_catalog').whereIn('name', [MESH, GLUE, TIES]).update({ tech_selectable: false });
+    expect(await labels('rodent_exclusion_only', 'rodent_exclusion')).toEqual(expect.arrayContaining(['Steel wool pads', 'Wire mesh', 'Screws and washers']));
+    expect((await labels('rodent_exclusion_only', 'rodent_exclusion'))[0]).toBe('Steel wool pads');
+    expect(await labels('rodent_trapping', 'rodent_trapping')).toEqual([]);
+    expect(await labels('rodent_trapping_exclusion', 'rodent_trapping')).toEqual(expect.arrayContaining(['Steel wool pads', 'Zip ties']));
+    expect(await labels('german_roach', 'cockroach')).toEqual(['Glue boards']);
+    expect(await labels('pest_general_quarterly', null)).toEqual([]);
+    await mockPg('products_catalog').insert({ name: 'Another brand glue board', category: 'rodent_trap', active: true });
+    expect(await labels('german_roach', 'cockroach')).toEqual([]);
+    await mockPg('products_catalog').where({ name: 'Another brand glue board' }).del();
+  });
+
+  const TRELONA = 'Trelona ATBS Bait Station';
+  const pin = (n) => ({ shape: { type: 'circle', cx: 0.1 * n, cy: 0.2, r: 0.02 }, status: 'ok' });
+  const stationVisit = (extra = {}) => ({
+    structuredFindings: { type: 'termite_bait_station', values: { total_stations: '3', stations_checked: '3', stations_with_activity: '0', termite_activity: 'None observed', bait_consumption: 'None — bait intact' } },
+    activityScore: 0, termiteStations: [pin(1), pin(2), pin(3)], ...extra,
+  });
+  const installVisit = (serviceKey, body, before) => stockAfterVisit({ serviceKey, product: TRELONA, stock: 11, unit: 'each', body, before });
+
+  test('an install takes one Trelona a new station', async () => {
+    for (const serviceKey of ['termite_installation_setup', 'termite_bait']) {
+      const visit = await installVisit(serviceKey, stationVisit());
+      expect([visit.left, visit.movements.length, visit.lines]).toEqual([8, 1, []]);
+    }
+  });
+
+  test('stations already saved from the map that day count, with the ones still to be saved', async () => {
+    const visit = await installVisit('termite_installation_setup', stationVisit(), (f) => mockPg('termite_stations').insert([4, 5].map((n) => ({
+      customer_id: f.customerId, station_number: n, program: 'termite', geometry_image: JSON.stringify(pin(n).shape),
+    }))));
+    expect(visit.left).toBe(6);
+  });
+
+  test('a pin sent again where one is saved is not taken twice; one in the hole a moved or retired station left is new', async () => {
+    const saved = (n, extra = {}) => async (f) => {
+      const [row] = await mockPg('termite_stations').insert({ customer_id: f.customerId, station_number: n, program: 'termite', geometry_image: JSON.stringify(pin(n).shape), ...extra }).returning('id');
+      return row.id;
+    };
+    expect((await installVisit('termite_installation_setup', stationVisit(), saved(1))).left).toBe(8);
+    const old = { created_at: new Date('2025-01-05T17:00:00Z') };
+    expect((await installVisit('termite_installation_setup', stationVisit(), saved(1, old))).left).toBe(9);
+    for (const change of [{ retire: true }, { shape: pin(5).shape }]) {
+      const body = stationVisit();
+      const visit = await installVisit('termite_installation_setup', body, async (f) => { body.termiteStations = [...body.termiteStations, { id: await saved(1, old)(f), ...change }]; });
+      expect(visit.left).toBe(8);
+    }
+  });
+
+  test('a new pin takes nothing where a refused move leaves the station that was there', async () => {
+    const old = { created_at: new Date('2025-01-05T17:00:00Z') };
+    const save = async (f, n) => (await mockPg('termite_stations').insert({ customer_id: f.customerId, station_number: n, program: 'termite', geometry_image: JSON.stringify(pin(n).shape), ...old }).returning('id'))[0].id;
+    // Station 1 may not take station 5's spot, so it stays in its own, where the first new pin is: two are new, not three.
+    const refused = stationVisit();
+    const visit = await installVisit('termite_installation_setup', refused, async (f) => {
+      const first = await save(f, 1);
+      await save(f, 5);
+      refused.termiteStations = [{ id: first, shape: pin(5).shape }, ...refused.termiteStations];
+    });
+    expect(visit.left).toBe(9);
+  });
+
+  test('a second install the same day takes only its own stations', async () => {
+    let first;
+    const visit = await installVisit('termite_installation_setup', stationVisit({ termiteStations: [pin(3), pin(4), pin(5)] }), async (f) => {
+      // One pin the first visit saved from the map and left off its sheet, and two its sheet saves.
+      await mockPg('termite_stations').insert({ customer_id: f.customerId, station_number: 6, program: 'termite', geometry_image: JSON.stringify(pin(6).shape) });
+      const booked = await mockPg('scheduled_services').where({ id: f.serviceId })
+        .first('customer_id', 'property_id', 'technician_id', 'service_id', 'service_type', 'scheduled_date', 'status', 'estimated_duration_minutes');
+      const serviceId = randomUUID();
+      await mockPg('scheduled_services').insert({ ...booked, id: serviceId, window_start: '07:00', window_end: '08:00' });
+      expect((await complete({ ...f, serviceId }, stationVisit({ termiteStations: [pin(1), pin(2)] }))).status).toBe(200);
+      first = await mockPg('product_inventory_movements').where({ scheduled_service_id: serviceId }).first('id', 'quantity');
+    });
+    await mockPg('product_inventory_movements').where({ id: first.id }).del();
+    expect([first.quantity, visit.movements[0].quantity, visit.left].map(Number)).toEqual([3, 3, 5]);
+  });
+
+  test('a rodent install takes one EVO Express a new station', async () => {
+    for (const serviceKey of ['rodent_bait_setup', 'rodent_bait_quarterly']) {
+      const visit = await stockAfterVisit({ serviceKey, product: 'EVO Express Rodent Bait Station', stock: 5, unit: 'each', body: {
+        activityScore: 0, structuredFindings: { type: 'rodent_bait_station', values: { stations_checked: '3', station_actions: 'Refilled', bait_consumption: 'Moderate', bait_replaced: 'Yes' } },
+        termiteStations: [pin(1), pin(2), pin(3)],
+      } });
+      expect([visit.left, visit.movements.length]).toEqual([2, 1]);
+    }
+  });
+
+  test('a check, a station logged as a product and old stations put on the map for the first time take none', async () => {
+    expect((await installVisit('termite_active_bait_quarterly', stationVisit())).left).toBe(11);
+    const logged = await installVisit('termite_installation_setup', (product) => stationVisit({
+      products: [{ productId: product.id, applicationMethod: 'station_check', totalAmount: 2, amountUnit: 'each', applicationArea: 'Perimeter', targets: [] }],
+    }));
+    expect([logged.left, logged.movements.length]).toEqual([9, 1]);
+    const mapped = await installVisit('termite_bait', stationVisit(), async (f) => {
+      const visit = await mockPg('scheduled_services').where({ id: f.serviceId }).first('service_id', 'technician_id', 'property_id');
+      await mockPg('scheduled_services').insert({ ...visit, customer_id: f.customerId, service_type: 'Termite Bait', scheduled_date: '2026-01-05', status: 'completed' });
+    });
+    expect(mapped.left).toBe(11);
   });
 
   const line = (method, totalAmount, amountUnit, extra = {}) => (product) => ([

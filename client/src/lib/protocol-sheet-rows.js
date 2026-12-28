@@ -30,9 +30,9 @@ const isWaspCard = (card) => card?.programKey === 'bee_wasp';
 /** Whether the sheet lists products for this card, planned ones or not. */
 export const listsProducts = (card) => isRoachCard(card) || isWaspCard(card) || Boolean(cardOf(card)?.optional);
 
-// The half gallons that cover the home's floors; null when its size is not known.
+// The gallons that cover the home's floors, to the quarter and down so the tank stays within the label; null when its size is not known.
 function floorGallons(card, homeSqft) {
-  const gallons = Math.round((Number(homeSqft) / card.sqFtPerGallon) * 2) / 2;
+  const gallons = Math.floor((Number(homeSqft) / card.sqFtPerGallon) * 4) / 4;
   return gallons > 0 ? Math.min(gallons, MOST_PLANNED_GALLONS) : null;
 }
 /** The gallons a first flea treatment plans for a home, the same on its card as on the Complete sheet. */
@@ -57,7 +57,7 @@ function cardRow(row, response, plannedGallons) {
   return {
     ...row, methodInput: 'spot_treatment', mixRate: String(strength), rateInput: row.rateInput ?? String(strength), amountUnit: row.dimension === 'weight' ? 'g' : 'fl_oz',
     ...(card.sharedTank && { sharedTank: true }),
-    ...(plannedGallons && { plannedGallons, totalAmount: String(Math.round(plannedGallons * strength * 100) / 100) }),
+    ...(plannedGallons && { plannedGallons, totalAmount: String(Math.floor(plannedGallons * strength * 100 + 1e-9) / 100) }),
   };
 }
 
@@ -65,7 +65,7 @@ function fireAntRows(rows, response, home) {
   const sized = home.propertySizedAutofill
     ? applyPropertySizedSpecialtyRows(rows, { programKey: response.programKey, visitReason: 'fire_ant_service', ...home }) : rows;
   const lawn = Number(home.dosageHints?.lawnSqft);
-  const size = lawn > 0 ? ` · ${lawn.toLocaleString('en-US')} sq ft` : '';
+  const size = lawn > 0 ? ` · ${lawn.toLocaleString('en-US')} sq ft${home.dosageHints.lawnSqftEstimated ? ' (estimate)' : ''}` : '';
   return sized.map((row) => ({ ...row, amountUnit: 'lb', rateNote: `2 lb per 1,000 sq ft${size}` }));
 }
 
@@ -90,7 +90,9 @@ export function protocolRows({ rows, card: response, products, makeRow, home, bl
   if (own) return own;
   const card = cardOf(response);
   if (!card) return rows;
-  if (!card.optional) return atMixedRate(rows.map((row) => cardRow(row, response, card.sqFtPerGallon ? floorGallons(card, home?.dosageHints?.homeSqft) : null)), visitId);
+  const homeSqft = card.sqFtPerGallon ? Number(home?.dosageHints?.homeSqft) : 0;
+  const sized = homeSqft > 0 && { sizeText: `Home ${homeSqft.toLocaleString('en-US')} sq ft` };
+  if (!card.optional) return atMixedRate(rows.map((row) => ({ ...cardRow(row, response, sized ? floorGallons(card, homeSqft) : null), ...sized })), visitId);
   return atMixedRate(card.strengths.map(([name]) => products.find((product) => name.test(String(product?.name || '')))).filter(Boolean)
     .map((product) => ({ ...cardRow(makeRow(product), response, null), active: false })), visitId);
 }

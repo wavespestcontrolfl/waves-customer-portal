@@ -37,7 +37,9 @@ test('only the bait station visit gets the card', async () => {
   for (const other of [{ ...sop, service: { programKey: 'termite', visitNumber: 7 } }, { available: false }, null]) expect(await withBaitCard(other, tables({}), 'v1')).toBe(other);
 });
 
-test('the written steps name only the station we sell', () => {
+// Owner 2026-12-28: Trelona is the go-to station, HexPro the backup, and a quote that says Advance still gets Advance.
+test('the written steps put in Trelona, and name another station only in the go-to rule', () => {
   const { primary, secondary, notes } = termite.visits.find(({ visit }) => visit === 2);
-  expect(`${primary} ${secondary} ${notes}`).not.toMatch(/Advance|HexPro/);
+  const named = `${primary}\n${secondary}\n${notes}`.split('\n').filter((line) => /Advance|HexPro/.test(line));
+  expect(named).toEqual(['Install Trelona stations per label and site plan, unless the quote says Advance. HexPro is the backup']);
 });

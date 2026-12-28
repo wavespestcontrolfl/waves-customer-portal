@@ -122,7 +122,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     render(<FastCompleteSheet service={svc} request={mockSheetRequest({ service: svc, dosageHints: { linearFtPerimeter: 240 } })} onClose={() => {}} onCompleted={() => {}} />);
     await screen.findByRole('button', { name: 'Taurus SC — ¾ gal · 0.3 fl oz' });
     typeGallons('LESCO Crosscheck Plus', '6');
-    fireEvent.change(screen.getByLabelText('Feet around home'), { target: { value: '400' } });
+    fireEvent.change(screen.getByLabelText('Feet around home (estimate)'), { target: { value: '400' } });
     expect(screen.getByRole('button', { name: 'Taurus SC — 1¼ gal · 0.5 fl oz' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'LESCO Crosscheck Plus — 6 gal · 3.75 fl oz' })).toBeTruthy();
     shownFeetByStop.clear();
@@ -139,7 +139,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     const box = within(productLine('Taurus SC')).getByLabelText('How much?');
     expect(document.activeElement).toBe(box);
     fireEvent.change(box, { target: { value: '0.45' } });
-    fireEvent.change(screen.getByLabelText('Feet around home'), { target: { value: '400' } });
+    fireEvent.change(screen.getByLabelText('Feet around home (estimate)'), { target: { value: '400' } });
     expect(screen.getByRole('button', { name: 'Taurus SC — 0.45 fl oz' })).toBeTruthy();
     tapGallons('Taurus SC', '2');
     expect(screen.getByRole('button', { name: 'Taurus SC — 2 gal · 0.8 fl oz' })).toBeTruthy();
@@ -190,7 +190,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
 
     // A re-service opens blank, whatever home size is on file.
     await screen.findByRole('button', { name: 'Taurus SC — How much?' });
-    expect(screen.queryByLabelText('Feet around home')).toBeNull();
+    expect(screen.queryByLabelText(/Feet around home/)).toBeNull();
     sprayBothTanks();
     fireEvent.click(screen.getByRole('button', { name: 'Perimeter spray' }));
     // Even under perimeter_spray (where catalog prefill falls back to bare 'oz'), 0.4 fl_oz/gal MUST hold (no false over-limit warning).

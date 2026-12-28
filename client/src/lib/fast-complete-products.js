@@ -51,6 +51,9 @@ export function productGroup(product) {
   return PEST_CATEGORIES.has(key) ? "pest" : "other";
 }
 
+/** On a termite station visit the stations and monitors are listed too: an install can put a HexPro in the ground. */
+export const stationProductGroup = (product) => (categoryKey(product) === "termite monitoring" ? "pest" : productGroup(product));
+
 // The categories a lawn visit applies, listed first in the lawn-aware picker.
 // Everything else (pest baits, termiticides, ...) waits behind "Show other
 // products".
@@ -264,6 +267,12 @@ export function amountText(amount, unit) {
 }
 
 const G_PER_OZ = 28.3495;
+/** The warning for products about to be recorded with no amount, else null. It never holds Complete; Inventory lists them as Missed. */
+export function noAmountNote(rows) {
+  const names = rows.map((row) => row.name).filter(Boolean);
+  return names.length ? `No amount entered for ${names.join(", ")}.` : null;
+}
+
 /** A row's amount as people read it: "4 fl oz", "8 blocks". Celsius worked out from gallons is kept in grams, for the exact record, and read in ounces. */
 export function rowAmount(row) {
   if (row.dimension === "block") return blockText(row.totalAmount);

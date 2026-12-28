@@ -220,3 +220,12 @@ describe("a card's warning beside its planned amount", () => {
     expect(toggle).toHaveTextContent("Warning: Label rate not yet verified");
   });
 });
+
+it("a rodent visit that pictures its materials does not say it has none; one without them still says why", () => {
+  const card = { serviceId: "v1", serviceLine: "rodent", hideTank: true, hideSprayCheck: true, products: [], lineNote: "Steps only", equipment: [{ key: "copper_mesh", name: "Copper mesh", photo: null }] };
+  const { rerender } = render(<JobCardTab card={card} D={D} />);
+  expect(screen.getByText("Copper mesh")).toBeInTheDocument();
+  expect(screen.queryByText("Steps only")).toBeNull();
+  rerender(<JobCardTab card={{ ...card, equipment: [] }} D={D} />);
+  expect(screen.getByText("Steps only")).toBeInTheDocument();
+});

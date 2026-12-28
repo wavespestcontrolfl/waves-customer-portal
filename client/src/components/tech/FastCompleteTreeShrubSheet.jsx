@@ -388,14 +388,21 @@ function useTreeShrubContext({ base, request, service }) {
 const gallonRateOf = (row, visitId) => (row.method === 'granular_broadcast' || row.needsArea ? null
   : tankRateOf(row.product, { visitId, serviceLine: 'tree_shrub', method: row.method, dimension: row.dimension }));
 
+// Snapshot and palm feed open on this home's amount and follow its palms until the tech types one. 13-0-13's is the county's most, so
+// it stays a tap.
+function atHomeDose(row, dose) {
+  if (!dose || row.needsArea || row.amountTyped || row.dimension !== 'weight') return { ...row, dose };
+  return { ...row, dose, totalAmount: dose.amount, amountUnit: dose.unit, fromLast: false, homeSized: true };
+}
+
 // The tech's own taps on the sheet's products. One product, one row.
-function useProductRows(ctx) {
+function useProductRows(ctx, form) {
   const [rows, setRows] = useState(ctx.rows);
   const lastAmounts = useMemo(() => lastAmountsOf(ctx.lastVisit), [ctx.lastVisit]);
   const updateRow = useCallback((productId, patch) => {
     setRows((prev) => prev.map((row) => (row.productId === productId
-      // An amount the tech changed is no longer last time's.
-      ? { ...row, ...patch, ...('totalAmount' in patch || 'amountUnit' in patch ? { fromLast: false } : {}) }
+      // An amount the tech changed is no longer last time's, nor this home's.
+      ? { ...row, ...patch, ...('totalAmount' in patch || 'amountUnit' in patch ? { fromLast: false, amountTyped: true } : {}) }
       : row)));
   }, []);
   const addProduct = useCallback((product) => {
@@ -427,7 +434,12 @@ function useProductRows(ctx) {
   }, []);
   // A spray kept by the gallon is entered in gallons (owner 2026-12-26); any other keeps its amount box.
   const visitId = ctx.visit?.id;
-  const shown = useMemo(() => rows.map((row) => atSprayedGallons({ ...row, gallonRate: gallonRateOf(row, visitId) })), [rows, visitId]);
+  const { palmCount, palmLarge } = form;
+  const { bedSqft, bedSqftEstimated, lastPalms, palmSizes } = ctx;
+  const shown = useMemo(() => rows.map((row) => atHomeDose(
+    atSprayedGallons({ ...row, gallonRate: gallonRateOf(row, visitId) }),
+    suggestedTreeShrubDose(row, { bedSqft, bedSqftEstimated, palmCount, palmLarge, lastPalms, palmSizes }),
+  )), [rows, visitId, bedSqft, bedSqftEstimated, palmCount, palmLarge, lastPalms, palmSizes]);
   return { rows: shown, updateRow, addProduct, removeRow, applyStock };
 }
 
@@ -653,8 +665,6 @@ function SheetBody({ service, operatorId, request, ctx, submission, locked, dict
 function TreeShrubForm({ service, request, ctx, submission, locked, dictationPending, onDictationPending, onFullForm, isMobile, onWrapChecking }) {
   const base = `/admin/dispatch/${service?.id}`;
   const phase1 = ctx.fastCompletePhase1 === true;
-  const products = useProductRows(ctx);
-  const { rows } = products;
   const [form, setForm] = useState(() => ({
     note: '',
     tipId: '', customTip: '', blogPost: null,
@@ -662,6 +672,8 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
     palmCount: '', palmLarge: '',
     customerHome: service?.initialCustomerHome || DEFAULT_CUSTOMER_HOME,
   }));
+  const products = useProductRows(ctx, form);
+  const { rows } = products;
   const setField = useCallback((key, value) => setForm((prev) => ({ ...prev, [key]: value })), []);
   // Each dictated chunk joins what is already in the box.
   const dictating = useDictationSources(onDictationPending);
@@ -945,9 +957,6 @@ function ProductsSection({ ctx, products, form, setField, neonicLines, locked, o
         editor={(row) => (
           <ProductEditor
             row={row}
-            suggestedDose={suggestedTreeShrubDose(row, {
-              bedSqft: ctx.bedSqft, palmCount: form?.palmCount, palmLarge: form?.palmLarge, lastPalms: ctx.lastPalms, palmSizes: ctx.palmSizes,
-            })}
             form={form} setField={setField} locked={locked} quickAmounts={phase1}
             onChange={(patch) => updateRow(row.productId, patch)} onRemove={() => removeRow(row.productId)}
           />
@@ -1025,7 +1034,7 @@ function PalmDoseHelper({ row, form, setField, locked }) {
 
 // An applied product: how much (blank until the tech enters it, or last
 // time's amount, labeled), how it went down, and the server's warnings for it.
-function ProductEditor({ row, suggestedDose = null, form = null, setField = null, locked, quickAmounts = false, onChange, onRemove }) {
+function ProductEditor({ row, form = null, setField = null, locked, quickAmounts = false, onChange, onRemove }) {
   const amountId = useId();
   const areaId = useId();
   const methodId = useId();
@@ -1035,7 +1044,8 @@ function ProductEditor({ row, suggestedDose = null, form = null, setField = null
       <PalmDoseHelper row={row} form={form} setField={setField} locked={locked} />
       {row.gallonRate
         ? <SprayGallons row={row} locked={locked} onChange={onChange} />
-        : <AmountEntry id={amountId} row={row} locked={locked} quickAmounts={quickAmounts} suggestedDose={suggestedDose} onChange={onChange} />}
+        : <AmountEntry id={amountId} row={row} locked={locked} quickAmounts={quickAmounts} suggestedDose={row.homeSized ? null : row.dose} onChange={onChange} />}
+      {row.homeSized && <p className="tech-visit-muted">{row.dose.label}</p>}
       {row.needsArea && (
         <div>
           <label className="tech-product-editor-label" htmlFor={areaId}>{row.areaEstimated ? 'Treated square feet (estimate)' : 'Treated square feet'}</label>

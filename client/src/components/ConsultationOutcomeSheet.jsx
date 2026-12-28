@@ -104,11 +104,10 @@ export function followUpPayload({ outcome, followUpDate, followUpTouched, loaded
   return null;
 }
 
-// Which outcomes take a call-back date (a loss has none), and the office
-// sheet's own words for the blank default. The Fast Complete sheet reads these
-// too, so the rule lives in one place.
+// Which outcomes take a call-back date (a loss has none). The Fast Complete
+// sheet reads this too, so the rule lives in one place.
 export const followUpApplies = (outcome) => outcome !== 'lost';
-export const FOLLOW_UP_DEFAULT_HINT = 'Leave blank for the default: warm in 3 days, cold in 30.';
+const FOLLOW_UP_DEFAULT_HINT = 'Leave blank for the default: warm in 3 days, cold in 30.';
 
 export function buildOutcomePayload(form, { followUpTouched = false, loadedRow = null } = {}) {
   return {

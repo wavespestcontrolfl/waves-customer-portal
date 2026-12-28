@@ -53,12 +53,17 @@ const GEAR = {
   hole_fillers: { name: 'Spackling, wood filler, 3/8 in plugs', machine: 'dap-drydex-spackling' },
   hand_lens: { name: 'Hand lens', machine: 'hand-lens' },
   vacuum: { name: 'Hoover vacuum', machine: 'Hoover Commercial shoulder vacuum' },
-  glue_boards: { name: 'Glue boards', machine: 'Catchmaster 288i' },
-  rat_traps: { name: 'Rat snap traps', machine: 'Victor Expanded Trigger Rat Snap Trap' },
+  glue_boards: { name: 'Glue boards', machine: 'JT Eaton Double Jeopardy Glue Board (72-pack)' },
+  rat_traps: { name: 'Victor rat snap traps', machine: 'Victor Expanded Trigger Rat Snap Trap' },
   peanut_butter: { name: 'Peanut butter', machine: 'Peanut butter' },
   driver: { name: 'Driver, screws, washers and zip ties', machine: 'Milwaukee M18 impact driver' },
   marker: { name: 'Marker and hatch tag', machine: 'permanent-marker' },
-  exclusion: { name: 'Hardware cloth, copper mesh, steel wool, sealant and snips', machine: 'Craftsman tin snips' },
+  // The go-to materials for sealing (owner 2026-12-28), each with its own picture. ASI's sheet keeps it off concrete, mortar and brick.
+  hardware_cloth: { name: 'Wire mesh (hardware cloth), 1/4 in', machine: 'Salmut hardware cloth, 1/4 in mesh' },
+  wall_sealant: { name: 'DAP Concrete sealant, walls', machine: 'DAP Concrete sealant, gray (tube)' },
+  metal_sealant: { name: 'ASI 502 silicone, metal', machine: 'ASI 502 silicone sealant (10.2 oz)' },
+  steel_wool: { name: 'Steel wool', machine: 'Rhodes American steel wool, grade #2' },
+  tin_snips: { name: 'Tin snips', machine: 'Craftsman tin snips' },
   headlamp: { name: 'Headlamp or Milwaukee light', machine: 'Milwaukee M18 Rover work light' },
   gloves: { name: 'Gloves', machine: 'Vulcan blue nitrile gloves' },
   // The gloves a product's label asks for by name (config/label-gloves.js): the green pair we have (owner 2026-12-28).
@@ -105,7 +110,10 @@ const LIGHT_AND_GLOVES = ['headlamp', 'gloves'];
 // Owner 2026-12-24: trapping is snap traps with peanut butter, and no Provoke. What fastens, marks and cleans goes with exclusion and sanitation.
 // Traps stay in after sealing (owner 2026-12-24), so the sealing and re-inspection visits carry peanut butter to rebait them.
 const TRAPS = ['rat_traps', 'peanut_butter', ...LIGHT_AND_GLOVES];
-const EXCLUDE = ['exclusion', 'driver', 'marker', 'safety_glasses', ...LIGHT_AND_GLOVES];
+const COVER = ['hardware_cloth', 'wall_sealant', 'metal_sealant'];
+// Steel wool, and no copper mesh (owner 2026-12-28).
+const SEAL = ['steel_wool', ...COVER];
+const EXCLUDE = [...SEAL, 'tin_snips', 'driver', 'marker', 'safety_glasses', ...LIGHT_AND_GLOVES];
 const CLEAN = ['bleach', 'respirator', 'safety_glasses', ...LIGHT_AND_GLOVES];
 // Every roach visit mixes Antapex or may (owner 2026-12-27: the cup, the Vulcan gloves and the respirator). The labels ask for gloves
 // and eye protection, so the glasses carry no "Optional"; the respirator inside is our own rule.
@@ -164,7 +172,7 @@ const VISIT_GEAR = {
   'palm_injection/1': { keys: PALM_TEST }, 'palm_injection/2': { keys: PALM_INJECT }, 'palm_injection/3': { keys: PALM_TEST }, 'palm_injection/4': { keys: PALM_INJECT },
   'rodent/1': { keys: LIGHT_AND_GLOVES }, 'rodent/2': { keys: TRAPS }, 'rodent/3': { keys: [...EXCLUDE, 'peanut_butter'] }, 'rodent/4': { keys: TRAPS },
   'rodent/5': { keys: ['station_key', 'gloves'] }, 'rodent/6': { keys: [...TRAPS, ...EXCLUDE] }, 'rodent/7': { keys: [...LIGHT_AND_GLOVES, 'peanut_butter'] },
-  'rodent/8': { keys: CLEAN }, 'rodent/9': { keys: CLEAN }, 'rodent/10': { keys: ['ladder', 'driver', 'gloves', 'safety_glasses'] },
+  'rodent/8': { keys: CLEAN }, 'rodent/9': { keys: CLEAN }, 'rodent/10': { keys: [...COVER, 'tin_snips', 'ladder', 'driver', 'gloves', 'safety_glasses'] },
   'rodent/11': { keys: [...TRAPS, ...EXCLUDE, ...CLEAN] }, 'rodent/12': { keys: CLEAN },
   // No moisture meter for bait stations (owner 2026-12-28).
   'termite/2': { keys: [...new Set([...BAIT_CARD_GEAR.Check, ...BAIT_CARD_GEAR.Install])], notes: BAIT_NOTES, skip: ['moisture_meter'] },
@@ -280,6 +288,9 @@ const withGearPhotos = (gear) => { const photos = gearPhotos(); return gear.map(
 /** Pure: the gear, led by the pump that sprays a lawn whenever the lawn gun's tip is out. A pre-treat's pump is on its own card (pretreat-card.js). */
 const withLawnRig = (gear) => (gear.some(({ key }) => key === 'lawn_gun_tip') ? [{ key: 'lawn_rig', name: GEAR.lawn_rig.name }, ...gear] : gear);
 
+// What a Brief pictures on any visit that takes it: the go-to traps and sealing materials (owner 2026-12-28).
+const ON_BRIEF = ['rat_traps', ...SEAL];
+
 // What a step card's Bring step lists itself, by program and visit: the Brief's equipment leaves it out.
 const CARD_GEAR = {
   flea: FLEA_CARD_GEAR,
@@ -291,15 +302,15 @@ const CARD_GEAR = {
   termite: { 4: ['foam_drill_kit'], 5: ['bg_sprayer', 'nitrile_gloves_14'] },
 };
 
-/** A visit's gear for its Brief: all of it on a cockroach visit (owner 2026-12-27), and on every other what has steps to open and the gloves its products need (owner 2026-12-28); the rest is on Truck. What a step card lists is left out (CARD_GEAR, and a lawn card's own by its month). */
+/** A visit's gear for its Brief: all of it on a cockroach visit (owner 2026-12-27), and on every other what has steps to open, ON_BRIEF and the gloves its products need (owner 2026-12-28); the rest is on Truck. What a step card lists is left out (CARD_GEAR, and a lawn card's own by its month). */
 async function gearForCard({ facts, procedure, products, conn = db }) {
   const roach = procedure?.programKey === 'cockroach';
   const gear = await gearForVisit({ facts: roach ? { ...facts, protocolVisit: `cockroach/${procedure.visitNumber}` } : facts, products, conn });
   if (!gear) return null;
   const shown = withGearPhotos(withLawnRig(gear));
-  const gloves = new Set(products.map(({ product }) => labelGloves(product)));
+  const pictured = new Set([...ON_BRIEF, ...products.map(({ product }) => labelGloves(product))]);
   const onCard = (procedure?.lawn && Object.keys(procedure.lawn.gear)) || CARD_GEAR[procedure?.programKey]?.[procedure.visitNumber] || [];
-  return roach ? shown : shown.filter(({ key, steps }) => (steps || gloves.has(key)) && !onCard.includes(key));
+  return roach ? shown : shown.filter(({ key, steps }) => (steps || pictured.has(key)) && !onCard.includes(key));
 }
 
 module.exports = { gearFor, gearForCard, gearForVisit, gearPhotos, withGearPhotos, withLawnRig, GEAR, VISIT_GEAR, FLEA_CARD_GEAR, BEE_WASP_CARD_GEAR, MOSQUITO_CARD_GEAR, BED_BUG_CARD_GEAR, LAWN_CARD_GEAR, BAIT_CARD_GEAR };

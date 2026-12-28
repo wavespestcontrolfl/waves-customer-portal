@@ -277,13 +277,13 @@ const SENT_ESTIMATE = {
 };
 
 describe('the call-back date', () => {
-  const dateField = () => screen.getByLabelText('Call back on');
+  const dateField = () => screen.getByLabelText('Call back on (optional)');
 
   test('is optional: left blank, the complete body carries followUpAt null and Complete is not blocked', async () => {
     const request = await openSheet();
     fireEvent.change(note(), { target: { value: 'Walked it.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Warm' }));
-    expect(screen.getByText(/Leave blank for the default: warm in 3 days, cold in 30\./)).toBeTruthy();
+    expect(screen.queryByText(/Leave blank for the default/)).toBeNull();
     expect(completeButton().disabled).toBe(false);
     fireEvent.click(completeButton());
     await waitFor(() => expect(posts(request, '/complete')).toHaveLength(1));
@@ -307,7 +307,7 @@ describe('the call-back date', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Warm' }));
     fireEvent.change(dateField(), { target: { value: '2026-10-20' } });
     fireEvent.click(screen.getByRole('button', { name: 'Lost' }));
-    expect(screen.queryByLabelText('Call back on')).toBeNull();
+    expect(screen.queryByLabelText('Call back on (optional)')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'DIY' }));
     fireEvent.click(completeButton());
     await waitFor(() => expect(posts(request, '/complete')).toHaveLength(1));
@@ -491,7 +491,7 @@ describe('the estimate line', () => {
     expect(await screen.findByText('No estimate yet')).toBeTruthy();
     fireEvent.change(note(), { target: { value: 'Walked the yard.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Cold' }));
-    fireEvent.change(screen.getByLabelText('Call back on'), { target: { value: '2026-10-20' } });
+    fireEvent.change(screen.getByLabelText('Call back on (optional)'), { target: { value: '2026-10-20' } });
     // The admin made and sent the estimate in the other tab, then came back.
     screen.getByRole('link', { name: 'Create estimate' }).focus();
     current = SENT_ESTIMATE;
@@ -507,7 +507,7 @@ describe('the estimate line', () => {
     expect(screen.getByRole('link', { name: 'Open estimate' })).toBeTruthy();
     expect(note().value).toBe('Walked the yard.');
     expect(screen.getByRole('button', { name: 'Cold' }).getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByLabelText('Call back on').value).toBe('2026-10-20');
+    expect(screen.getByLabelText('Call back on (optional)').value).toBe('2026-10-20');
     fireEvent.click(completeButton());
     await waitFor(() => expect(posts(request, '/complete')).toHaveLength(1));
     expect(posts(request, '/complete')[0].body.consultationOutcome).toMatchObject({ outcome: 'cold', followUpAt: '2026-10-20T09:00' });

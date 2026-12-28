@@ -30,12 +30,12 @@ export default function LawnProductLine({ row, state, detail, locked, onTap, onA
   );
 }
 
-/** The square feet every whole-lawn amount comes from: the property's (`wholeLawn`) until one is typed. A change is for this visit only. */
-export function LawnSizeField({ value, wholeLawn, locked, onChange }) {
+/** The square feet every whole-lawn amount comes from: the property's (`wholeLawn`, `estimated` when no one measured it) until one is typed. A change is for this visit only. */
+export function LawnSizeField({ value, wholeLawn, estimated, locked, onChange }) {
   const id = useId();
   return (
     <div className="tech-home-feet">
-      <label htmlFor={id} className="tech-product-editor-label">Lawn (sq ft)</label>
+      <label htmlFor={id} className="tech-product-editor-label">{estimated && !value ? 'Lawn sq ft (estimate)' : 'Lawn (sq ft)'}</label>
       <Input id={id} className="tech-visit-control" type="number" inputMode="numeric" min="100" disabled={locked} value={value || String(wholeLawn || '')} onChange={(e) => onChange(e.target.value)} />
     </div>
   );

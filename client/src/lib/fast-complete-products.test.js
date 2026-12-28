@@ -2,7 +2,7 @@
 // (lib/fast-complete-products.js usualAmountFor / usualAmountText).
 import { describe, expect, test } from 'vitest';
 import {
-  amountText, filterRankedProducts, isNotForHomes, lawnProductGroup, productGroup, productUnits, usualAmountFor, usualAmountText,
+  amountText, filterRankedProducts, isNotForHomes, lawnProductGroup, noAmountNote, stationProductGroup, productGroup, productUnits, usualAmountFor, usualAmountText,
 } from './fast-complete-products';
 
 const liquid = { id: 'p1', name: 'Taurus SC', category: 'Insecticide' };
@@ -49,4 +49,15 @@ test('Talus 70 DF is never offered: its label bars residential areas', () => {
   expect([productGroup(talus), lawnProductGroup(talus), productGroup(other)]).toEqual(['hidden', 'hidden', 'pest']);
   expect(filterRankedProducts([talus, other], '')).toEqual([other]);
   expect(filterRankedProducts([talus, other], 'talus')).not.toContain(talus);
+});
+
+test('station products are listed on a termite station visit only', () => {
+  const hexpro = { name: 'HexPro Termite Monitoring Baiting System', category: 'termite monitoring' };
+  expect([productGroup(hexpro), lawnProductGroup(hexpro), stationProductGroup(hexpro)]).toEqual(['hidden', 'hidden', 'pest']);
+  expect(stationProductGroup({ name: 'Yard Sign', category: 'supplies' })).toBe('hidden');
+});
+
+test('a blank amount is named once for every product missing one', () => {
+  expect(noAmountNote([])).toBeNull();
+  expect(noAmountNote([{ name: 'Iron Plus' }, { name: 'Certainty' }])).toBe('No amount entered for Iron Plus, Certainty.');
 });

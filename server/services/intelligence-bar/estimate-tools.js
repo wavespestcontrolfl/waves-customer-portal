@@ -1571,6 +1571,9 @@ function unknownServiceKeysError(services = {}) {
 // keys ('light'/'enhanced'/'premium') and would silently pass a malformed/hallucinated
 // tier value (a typo, or an LLM-invented tier) straight through to pricing.
 function retiredTreeShrubTierError(services = {}) {
+  if (services?.treeShrub?.offerFourAndSix !== undefined) {
+    return 'Tree & Shrub offerFourAndSix is set by the staff estimate tool, not here. Leave it out.';
+  }
   const tier = services?.treeShrub?.tier;
   if (tier === undefined || tier === null || tier === '') return null;
   if (isSellableTreeShrubTier(tier)) return null;

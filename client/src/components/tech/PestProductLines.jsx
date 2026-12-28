@@ -9,8 +9,8 @@ import { hasAmount } from '../../lib/fast-complete-products';
 import { isChemicalAreaAddOnKey } from '../../lib/areaAddOns';
 import { typedPatch } from '../../lib/fast-complete-voice-plan';
 import { gallonsOf } from '../../lib/lawn-weed-gallons';
-import { pestHomeSize, pickedFeetByStop, shownFeetByStop } from '../../lib/pest-tanks';
-import { LEVEL_NAMES, crosscheckWarning, eachGallon, gallonsPatches, levelPatches, pestAmountText, pestTankOf, rateText, sharesGallons, tapPatches, visitFeet } from '../../lib/pest-sheet-rows';
+import { feetEstimated, pestHomeSize, pickedFeetByStop, shownFeetByStop } from '../../lib/pest-tanks';
+import { crosscheckWarning, eachGallon, gallonChoicesOf, gallonsPatches, levelPatches, pestAmountText, pestTankOf, rateText, sharesGallons, tapPatches, unitName, visitFeet } from '../../lib/pest-sheet-rows';
 import { needsLabel } from '../../lib/spray-gallons';
 import AmountTile, { useAmountTap } from './AmountTile';
 import { ProductWarning } from '../ProductWarnings';
@@ -26,6 +26,7 @@ function HomeFeetField({ rows, dosageCtx, locked, onScale }) {
   const id = useId();
   const { visitId, dosageHints } = dosageCtx;
   const [text, setText] = useState(() => String(visitFeet(dosageCtx) || ''));
+  const estimated = feetEstimated(dosageHints) && Number(text) === pestHomeSize(dosageHints).feet && !pickedFeetByStop.has(visitId);
   const change = (value) => {
     setText(value);
     const feet = Number(value);
@@ -40,7 +41,7 @@ function HomeFeetField({ rows, dosageCtx, locked, onScale }) {
   };
   return (
     <div className="tech-home-feet">
-      <label htmlFor={id} className="tech-product-editor-label">Feet around home</label>
+      <label htmlFor={id} className="tech-product-editor-label">{`Feet around home${estimated ? ' (estimate)' : ''}`}</label>
       <Input id={id} className="tech-visit-control" type="number" inputMode="numeric" min="20" max="2000" disabled={locked} value={text} onChange={(e) => change(e.target.value)} />
     </div>
   );
@@ -59,14 +60,18 @@ function OneAmount({ row, justAdded, ...rest }) {
   return <AmountEntry id={id} inputRef={inputRef} row={row} oneUnit {...rest} />;
 }
 
-// How strong the tank is mixed, by how bad the infestation is.
+// How strong the tank is mixed: each button says what goes in a gallon (owner 2026-12-28).
 function LevelPicker({ row, rows, each, locked, onScale }) {
+  const id = useId();
   return (
-    <SlideRow role="group" aria-label="Infestation">
-      {LEVEL_NAMES.map((name, level) => (
-        <Chip key={name} label={name} pressed={each.amount === row.levels[level]} disabled={locked} onClick={() => onScale(levelPatches(rows, row, level))} />
-      ))}
-    </SlideRow>
+    <div role="group" aria-labelledby={id} className="tech-spot-area">
+      <p id={id} className="tech-product-editor-label tech-weed-ask">Mix per gallon</p>
+      <SlideRow>
+        {row.levels.map((amount, level) => (
+          <Chip key={amount} label={`${amount} ${unitName(row, each.unit)}`} pressed={each.amount === amount} disabled={locked} onClick={() => onScale(levelPatches(rows, row, level))} />
+        ))}
+      </SlideRow>
+    </div>
   );
 }
 
@@ -74,13 +79,15 @@ function LevelPicker({ row, rows, each, locked, onScale }) {
 function SprayLine({ row, rows, each, editing, locked, onChange, onScale }) {
   const id = useId();
   const pick = (patch) => onScale(gallonsPatches(rows, row, each, patch));
+  const onButton = !sharesGallons(rows, row) && row.levels?.includes(each.amount);
+  const line = [!onButton && rateText(row, each), !sharesGallons(rows, row) && row.sizeText].filter(Boolean).join(' · ');
   return (
     <>
-      <p className="tech-visit-muted">{rateText(row, each)}</p>
+      {line && <p className="tech-visit-muted">{line}</p>}
       {!sharesGallons(rows, row) && (
         <>
           {row.levels && <LevelPicker row={row} rows={rows} each={each} locked={locked} onScale={onScale} />}
-          <GallonsPicker quiet row={row} ask="Gallons sprayed" options={row.gallonChoices} planned={row.plannedGallons || null} showPlan locked={locked} onChange={pick} />
+          <GallonsPicker row={row} ask="Gallons sprayed" options={gallonChoicesOf(rows, row)} planned={row.plannedGallons || null} showPlan locked={locked} onChange={pick} />
         </>
       )}
       {(editing || row.amountTyped) && <AmountEntry id={id} row={row} locked={locked} oneUnit onChange={({ totalAmount }) => onChange(typedPatch(row, totalAmount))} />}

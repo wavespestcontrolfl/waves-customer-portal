@@ -213,7 +213,7 @@ describe('approved generic names on protocol cards (brand names unchanged)', () 
     expect(pestV1.mixRates.find((r) => r.product === 'Atticus Antapex WSG').generic).toBe('formerly Alpine WSG');
 
     const roachV1 = protocols.cockroach.visits.find((v) => v.visit === 1);
-    expect(roachV1.mixRates.find((r) => r.product === 'Advion Evolution Cockroach Gel Bait').generic).toBe('Atticus Savitri Cockroach Gel Bait');
+    expect(roachV1.mixRates.find((r) => r.product === 'Advion Evolution Cockroach Gel Bait').generic).toBeUndefined();
 
     expect(protocols.rodent.notes.join(' ')).toMatch(/EVO station\. Contrac Blox \(second-generation; kills owls/); // JT Eaton 2G costs more a pound
     expect(protocols.termite.notes.join(' ')).toMatch(/Imidacloprid 2F Select T\/I/);

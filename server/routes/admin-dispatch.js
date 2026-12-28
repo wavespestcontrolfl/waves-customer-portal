@@ -3834,7 +3834,8 @@ router.get('/:serviceId/complete-preview', async (req, res, next) => {
 //     rateUnit, defaultRate, defaultUnit, applicationMethod,
 //     completionApplicationMethod, epaRegNumber,
 //     source: { programKey, visit, origin } }],
-//   unresolved: ['<name with no matching active catalog row>'] }
+//   unresolved: ['<name with no matching active catalog row>'],
+//   pestBand, pestSizing: on a visit that sprays the outside band, the sprayer's output and the home's size }
 router.get('/:serviceId/default-products', async (req, res, next) => {
   try {
     const scheduled = await technicianCurrentVisitFilter(req,
@@ -3847,8 +3848,11 @@ router.get('/:serviceId/default-products', async (req, res, next) => {
     // before-and-after check as the Job Card route).
     const recheck = technicianCurrentVisitFilter(req, db('scheduled_services').where('scheduled_services.id', req.params.serviceId));
     const includeFertilizer = ['tree_shrub', 'palm'].includes(detectServiceLine(scheduled.service_type));
+    // The home's size, so the full form's outside tanks are this home's own, as on the Job tab and the short sheet.
+    const { pestSizing } = result.pestBand
+      ? await require('../services/pest-tank-sizing').pestSizingForCard({ serviceId: req.params.serviceId, serviceLine: 'pest' }) : {};
     // Taurus SC's yearly label limit at this home (from the compliance ledger) for the pest house mix: unknown (no key) leaves Taurus off it.
-    const taurusYearly = await require('../services/taurus-yearly-count').taurusYearlyCount(scheduled);
+    const taurusYearly = pestSizing ? pestSizing.taurusYearly : await require('../services/taurus-yearly-count').taurusYearlyCount(scheduled);
     const stillInScope = includeFertilizer
       ? await recheck.leftJoin('customers', 'customers.id', 'scheduled_services.customer_id')
         .first('scheduled_services.id', 'scheduled_services.scheduled_date', 'scheduled_services.service_address_line1',
@@ -3862,7 +3866,7 @@ router.get('/:serviceId/default-products', async (req, res, next) => {
       const zone = inferTreeShrubOrdinanceZone(stillInScope);
       return res.json({ ...result, ...(taurusYearly ? { taurusYearly } : {}), treeShrubFertilizer: { ordinanceZone: zone, ...nutriRootPickerEvidence({ zone, serviceDate: stillInScope.scheduled_date }) } });
     }
-    res.json({ ...result, ...(taurusYearly ? { taurusYearly } : {}) });
+    res.json({ ...result, ...(pestSizing && { pestSizing }), ...(taurusYearly ? { taurusYearly } : {}) });
   } catch (err) { next(err); }
 });
 

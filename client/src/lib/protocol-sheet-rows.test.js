@@ -29,6 +29,15 @@ describe('a flea visit', () => {
     expect([patches.antapex.totalAmount, patches.tekko.totalAmount]).toEqual(['10', '0.66']);
   });
 
+  test('never plans more than the label allows for the home, and shows the size it used', () => {
+    for (let sqft = 250; sqft <= 8000; sqft += 50) {
+      const [antapex, tekko] = open('flea', 'flea_service', [ANTAPEX, TEKKO], sqft);
+      expect(Number(antapex.totalAmount) / (sqft / 1000)).toBeLessThanOrEqual(10);
+      expect(Number(tekko.totalAmount) / (sqft / 1500)).toBeLessThanOrEqual(1);
+    }
+    expect(open('flea', 'flea_service', [ANTAPEX, TEKKO], 1250)[0]).toMatchObject({ plannedGallons: 1.25, sizeText: 'Home 1,250 sq ft' });
+  });
+
   test('plans no gallons for a home with no size on file', () => {
     expect(open('flea', 'flea_service', [ANTAPEX, TEKKO]).map((item) => [item.plannedGallons, item.totalAmount])).toEqual([[undefined, ''], [undefined, '']]);
   });

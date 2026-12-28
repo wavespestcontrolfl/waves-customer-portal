@@ -9,7 +9,7 @@ import {
   previewRecheckWanted,
   reentrySeedsFrom,
   reviewTimeMissingProblem,
-  sameDayExclusionPromptCopy,
+  promptsSameDayExclusion,
   stepReentry,
   wrapUpBilling,
   wrapUpFields,
@@ -149,9 +149,9 @@ describe('Visit-1 trapping same-day exclusion helper', () => {
     expect(isRodentInspectionVisit({ serviceKey: 'rodent_inspection', serviceType: 'Rodent Inspection' })).toBe(true);
     expect(isRodentInspectionVisit({ serviceKey: 'rodent_trapping', serviceType: 'Rodent Trapping' })).toBe(false);
     expect(isRodentInspectionVisit({ serviceKey: 'rodent_exclusion', serviceType: 'Rodent Exclusion' })).toBe(false);
-    expect(sameDayExclusionPromptCopy({ serviceKey: 'rodent_inspection' })).toMatch(/Rodent inspection complete/);
-    expect(sameDayExclusionPromptCopy({ serviceKey: 'rodent_trapping', visitNumber: 1 })).toMatch(/Visit-1 trapping complete/);
-    expect(sameDayExclusionPromptCopy({ serviceKey: 'lawn_care' })).toBeNull();
+    expect(promptsSameDayExclusion({ serviceKey: 'rodent_inspection' })).toBe(true);
+    expect(promptsSameDayExclusion({ serviceKey: 'rodent_trapping', visitNumber: 1 })).toBe(true);
+    expect(promptsSameDayExclusion({ serviceKey: 'lawn_care' })).toBe(false);
   });
 });
 
