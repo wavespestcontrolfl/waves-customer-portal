@@ -165,6 +165,9 @@ export function openQuestion(service, form, answered) {
 
 // Sanitation and exclusion get no price until their size is in (owner 2026-12-27, "these need to be mandated").
 export function rodentDetailsBlock(form) {
-  const missing = ['svcRodentSanitation', 'svcExclusion'].filter((key) => form[key]).map((key) => openQuestion(serviceByKey(key), form, new Set())).find(Boolean);
-  return missing ? missing.label : '';
+  for (const service of ['svcRodentSanitation', 'svcExclusion'].filter((key) => form[key]).map(serviceByKey)) {
+    const missing = openQuestion(service, form, new Set());
+    if (missing) return missing.details ? missing.label : `${service.label}: ${missing.label}`;
+  }
+  return '';
 }

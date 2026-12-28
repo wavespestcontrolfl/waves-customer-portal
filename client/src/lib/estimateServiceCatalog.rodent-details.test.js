@@ -4,7 +4,7 @@ import { rodentDetailsBlock } from './estimateServiceCatalog';
 describe('rodent quotes need their size before a price', () => {
   it('asks sanitation for the area, then the debris, and takes 0 as none', () => {
     const form = { svcRodentSanitation: true, sanitationArea: '', sanitationDebris: '' };
-    expect(rodentDetailsBlock(form)).toMatch(/sq ft to clean/);
+    expect(rodentDetailsBlock(form)).toBe('Rodent sanitation: How many sq ft to clean?');
     expect(rodentDetailsBlock({ ...form, sanitationArea: '0' })).toMatch(/sq ft to clean/);
     expect(rodentDetailsBlock({ ...form, sanitationArea: '400' })).toMatch(/cubic feet of debris/);
     expect(rodentDetailsBlock({ ...form, sanitationArea: '400', sanitationDebris: '0' })).toBe('');

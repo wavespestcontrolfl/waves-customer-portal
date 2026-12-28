@@ -73,6 +73,12 @@ describe('saved estimate send confirmation',()=>{
   fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
   expect(await screen.findByText(/Text message to .*: sent/)).toBeInTheDocument();
  });
+ it('a price that needs review is said once, in the box to tick, not as an error too',async()=>{
+  vi.stubGlobal('fetch',vi.fn(()=>json({...preview,requiresEngineReview:true,blockReason:'Check this price first.'})));
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  expect(await screen.findAllByText(/Check this price first\./)).toHaveLength(1);
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+ });
  it('a satellite palm count asks for the typed count: none or another number is refused before any send, the priced one rides the attempt',async()=>{
   const fetcher=vi.fn((url,opts)=>opts?.method==='POST'?json({sent:true,channels:{sms:{ok:true,real:true}}}):json({...preview,satellitePalmCount:14}));vi.stubGlobal('fetch',fetcher);
   render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
