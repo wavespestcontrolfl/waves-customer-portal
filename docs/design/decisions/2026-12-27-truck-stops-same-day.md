@@ -8,6 +8,7 @@ one of our places.
 stop the same day.
 
 **Reasoning:** The office can still call and ask. The tracker gives a stop's length only once the next drive begins, so the notice comes
-when the truck leaves, never while it is parked. No midday stop is left out.
+when the truck leaves, never while it is parked. No midday stop is left out. A stop is measured by the tracker's own trip-end and
+trip-start times; when one never comes, the notice waits an hour for late positions.
 
 **Revisit if:** technicians start taking lunch away from home, or gas stops run past 15 minutes.

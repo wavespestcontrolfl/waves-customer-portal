@@ -92,14 +92,16 @@ describeDb('truck watch', () => {
     });
     return id;
   };
+  // `first`: the oldest position that reached us, when that is not the start; `said: false`: the trip-start never came.
   // `last`: the newest position that reached us, when that is not the end; `endAt`: the trip-end's own position.
-  const drive = async (tech, from, to, start, end, { ended = true, last = [to, end], endAt } = {}) => {
+  const drive = async (tech, from, to, start, end, { ended = true, said = true, first = [from, start], last = [to, end], endAt } = {}) => {
     const transactionId = randomUUID();
     const log = (event_type, payload, received_at) => db('bouncie_webhook_log').insert({
       event_type, vehicle_imei: tech.imei, received_at, dedupe_key: randomUUID(), payload: JSON.stringify({ transactionId, ...payload }),
     });
     const point = (place, when) => ({ timestamp: when.toISOString(), gps: { lat: place.lat, lon: place.lng } });
-    await log('trip-data', { data: [point(from, start), point(...last)] }, end);
+    if (said) await log('trip-start', { start: { timestamp: start.toISOString() } }, start);
+    await log('trip-data', { data: [point(...first), point(...last)] }, end);
     if (ended) await log('trip-end', { end: { timestamp: end.toISOString(), ...(endAt && { gps: { lat: endAt.lat, lon: endAt.lng } }) } }, end);
   };
   const told = (tech) => db('notifications').where({ recipient_type: 'admin' })
@@ -288,6 +290,27 @@ describeDb('truck watch', () => {
     await drive(tech, SHOP, HOME, at('16:40'), at('16:55'));
     await run(at('16:56'));
     expect(await titles(tech)).toHaveLength(2);
+  });
+
+  test('a stop is measured by the times the tracker states, never by which positions came first', async () => {
+    const tech = await makeTech();
+    await makeVisit(tech, { status: 'completed' });
+    await drive(tech, CUSTOMER, SHOP, at('11:00'), at('11:30'));
+    await drive(tech, SHOP, CUSTOMER, at('11:40'), at('12:10'), { first: [SHOP, at('11:50')] }); // ten minutes, not twenty
+    await run(at('12:11'));
+    await run(at('13:20'));
+    expect(await titles(tech)).toEqual([]);
+  });
+
+  test('a stop whose trip-start never came waits an hour for late positions, then is told', async () => {
+    const tech = await makeTech();
+    await makeVisit(tech, { status: 'completed' });
+    await drive(tech, CUSTOMER, SHOP, at('11:00'), at('11:30'));
+    await drive(tech, SHOP, CUSTOMER, at('12:15'), at('12:45'), { said: false });
+    await run(at('12:46'));
+    expect(await titles(tech)).toEqual([]);
+    await run(at('13:16'));
+    expect(await titles(tech)).toEqual(['Schedule — Mike made a stop not on the route']);
   });
 
   test('a stop on a day off is told as the drive, not as a stop too', async () => {

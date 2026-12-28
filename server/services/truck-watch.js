@@ -44,6 +44,8 @@ const LATE_POSITIONS_MS = 12 * HOUR;
 const LAST_POSITION_MS = 2 * MIN;
 const OUTING_GAP_MS = 3 * HOUR;
 const EXTRA_STOP_MINUTES = 15;
+// Positions can come out of order. With no trip-end or trip-start to measure a stop by, it waits this long for the rest.
+const STOP_SETTLES_MS = HOUR;
 const NEAR_CUSTOMER_DEGREES = 0.15;
 
 const dayLink = (day) => `/admin/dispatch?tab=schedule&date=${day}`;
@@ -286,23 +288,48 @@ async function placeOffRoute(tech, stop, now, places, home) {
   return near && ctx.isWithin(near.meters, places.radius) ? null : nearWords(near);
 }
 
-/** A stop is over, and its length known, when the truck drives off: the next trip's first positions. Late ones count too. */
+/** When the tracker says trips ended (trip id -> ms) and began (ms, in order). */
+async function statedTimes(tech, now) {
+  const rows = await heardLately(tech, now, ['trip-start', 'trip-end'], 36 * HOUR).select('event_type', 'payload');
+  const of = (type) => rows.filter((row) => row.event_type === type);
+  return {
+    ends: new Map(of('trip-end').map((row) => [tripIdOf(row), Date.parse(tripEndTime(row.payload))])),
+    starts: of('trip-start').map((row) => Date.parse(tripStartTime(row.payload))).filter(Number.isFinite).sort((a, b) => a - b),
+  };
+}
+
+/** The stop from the stated end of the trip that reached it to the next stated start; null while that is not known. Pure. */
+function settledStop(stop, tripId, { ends, starts }, nowMs) {
+  const startMs = ends.get(tripId);
+  const endMs = starts.find((ms) => ms >= startMs);
+  if (endMs <= stop.endMs) return { ...stop, startMs, endMs };
+  return nowMs - stop.endMs >= STOP_SETTLES_MS ? stop : null;
+}
+
+/** The long stops the truck has left, each with the trip that ended there. Positions up to 12 hours late count. */
+async function longStops(tech, now, places) {
+  const nowMs = now.getTime();
+  const { trips, stops } = await truckStops.loadTruckDay(db, tech.imei, { fromMs: nowMs - 24 * HOUR, toMs: nowMs + MIN, maxGapMeters: places.radius, now: nowMs });
+  const stated = await statedTimes(tech, now);
+  return stops.filter((stop) => stop.endMs >= nowMs - LATE_POSITIONS_MS).map((stop) => {
+    const { tripId } = trips.find((trip) => trip.endMs === stop.startMs);
+    return { ...settledStop(stop, tripId, stated, nowMs), tripId };
+  }).filter((stop) => stop.endMs - stop.startMs >= EXTRA_STOP_MINUTES * MIN);
+}
+
+/** A stop is over, and its length known, when the truck drives off. */
 async function watchStops(tech, now, places) {
-  if (!await heardLately(tech, now, ['trip-data'], ENDED_LOOKBACK_MS).first('id')) return;
-  const { trips, stops } = await truckStops.loadTruckDay(db, tech.imei, {
-    fromMs: now.getTime() - 24 * HOUR, toMs: now.getTime() + MIN, maxGapMeters: places.radius, now: now.getTime(),
-  });
-  const long = stops.filter((stop) => stop.minutes >= EXTRA_STOP_MINUTES && stop.endMs >= now.getTime() - LATE_POSITIONS_MS);
+  if (!await heardLately(tech, now, ['trip-data'], STOP_SETTLES_MS + ENDED_LOOKBACK_MS).first('id')) return;
+  const long = await longStops(tech, now, places);
   const home = long.length ? await homeOf(tech, now) : null;
   if (!home) return;
   for (const stop of long) {
     const place = await placeOffRoute(tech, stop, now, places, home);
     if (!place) continue;
     const start = new Date(stop.startMs);
-    // Named by the trip that ended there: late positions can move the stop's times, never that.
-    const { tripId } = trips.find((trip) => trip.endMs === stop.startMs);
     await tellOffice({
-      technicianId: tech.id, key: `truck-extra-stop:${tech.id}:${tripId}`, link: dayLink(etDateString(start)),
+      // Named by the trip that ended there: late positions can move the stop's times, never that.
+      technicianId: tech.id, key: `truck-extra-stop:${tech.id}:${stop.tripId}`, link: dayLink(etDateString(start)),
       say: (_who, name) => `${name} made a stop not on the route`,
       why: () => `${formatETDayDate(start)}, ${formatETTime(start)} to ${formatETTime(new Date(stop.endMs))}, ${place}`,
       detail: `Where it was: ${mapLink(stop)}`,
