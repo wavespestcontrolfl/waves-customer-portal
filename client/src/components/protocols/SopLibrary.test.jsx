@@ -504,3 +504,15 @@ it("keeps the SOPs and the guides when the scripts do not load, and asks for the
   expect(asked("section=articles")).toHaveLength(1);
   expect(asked("services=1")).toHaveLength(1);
 });
+
+it("opens Tree & Shrub on the year of each plan, and asks for a month's card once one is picked", async () => {
+  catalog = [...SERVICES, { id: "tree", serviceKey: "tree_shrub_program", name: "Tree & Shrub Care", category: "tree_shrub", programKey: "tree_shrub", isMonthly: true, available: true }];
+  show();
+  fireEvent.click(await row(/Tree & Shrub Care/));
+  expect(screen.getByRole("tab", { name: "6 a year" })).toHaveAttribute("aria-selected", "true");
+  expect(asked("serviceId=tree")).toHaveLength(0);
+  fireEvent.click(screen.getByRole("button", { name: /May/ }));
+  await waitFor(() => expect(asked("serviceId=tree&month=May")).toHaveLength(1));
+  fireEvent.change(screen.getByLabelText("Month"), { target: { value: "" } });
+  expect(screen.getByRole("tab", { name: "4 a year" })).toBeInTheDocument();
+});

@@ -1,0 +1,86 @@
+// @vitest-environment jsdom
+import React from "react";
+import "@testing-library/jest-dom/vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import TreeShrubCard, { TreeShrubYear } from "./TreeShrubCard";
+
+afterEach(cleanup);
+
+const palmSizes = [{ key: "small", label: "Small", hint: "8 to 10 ft wide", lb: 0.5 }, { key: "medium", label: "Medium", hint: "11 to 15 ft wide", lb: 1 }, { key: "large", label: "Large", hint: "16 ft or wider", lb: 2 }];
+const snapshot = { key: "snapshot", kind: "beds", name: "Snapshot 2.5TG", use: "Weed barrier", rate: 3.45, lb: 6.9, scoops: 6.5, skip: null };
+const palm = { key: "f8012", kind: "palms", name: "LESCO 8-0-12", use: "Palm food", lb: 5, scoops: 5, skip: null };
+const find = (see, fields) => ({ see, key: see, name: "TriStar 8.5 SL", gloves: "nitrile14", stop: ["Bees on the plant"], rates: [{ perGallon: { amount: 0.085, amountMax: 0.165, unit: "fl oz" } }], ...fields });
+const CARD = {
+  month: "Jan", perYear: 6, nextDay: "2027-03-04", palmSizes, pictures: {},
+  home: { beds: { sqft: 2000, confirmed: true }, palms: { small: 2, medium: 0, large: 2 }, palmsOnFile: null },
+  spread: [snapshot, palm],
+  finds: [find("Whitefly"), find("Borers", { name: "Merit 2F", gloves: "nitrile", rates: [{ dose: "0.2 fl oz per inch of trunk. Trunks 15 in or larger: 0.4 fl oz." }], stop: ["Plants in bloom"] })],
+};
+const show = (fields) => render(<TreeShrubCard card={{ ...CARD, ...fields }} />);
+const step = (name) => fireEvent.click(screen.getByRole("tab", { name }));
+const part = (name) => within(screen.getByRole("region", { name }));
+
+it("walks the home's own amounts from Bring to the next visit", () => {
+  show();
+  expect(part("Spread").getByText("6.9 lb")).toBeInTheDocument();
+  expect(part("Safety").getByText("For TriStar 8.5 SL")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Check" }));
+  expect(part("This home").getByText("2,000 sq ft")).toBeInTheDocument();
+  expect(part("This home").getByText("2 small, 2 large")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Spread" }));
+  expect(part("Weed barrier").getByText("6½")).toBeInTheDocument();
+  expect(part("Palm food").getByText("2 scoops each")).toBeInTheDocument();
+  expect(part("Palm food").queryByText(/medium/)).toBeNull();
+  step("Finish");
+  expect(part("Used today").getByText("5 lb")).toBeInTheDocument();
+  expect(part("Next visit").getByText("March 4")).toBeInTheDocument();
+});
+
+it("mixes a find for each sprayer inside the label's range, and goes back to the list", () => {
+  show();
+  step("Treat");
+  fireEvent.click(screen.getByRole("button", { name: /Whitefly/ }));
+  expect(part("B&G, 1 gal").getByText("¾ tsp")).toBeInTheDocument();
+  expect(part("FlowZone, 4 gal").getByText("2¼ tsp")).toBeInTheDocument();
+  expect(part("FlowZone, 4 gal").getByText("3¾ tsp")).toBeInTheDocument();
+  expect(part("Do not spray").getByText("Bees on the plant")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
+  fireEvent.click(screen.getByRole("button", { name: /Borers/ }));
+  expect(part("Amount").getByText("0.2 fl oz per inch of trunk")).toBeInTheDocument();
+  expect(screen.queryByText("B&G, 1 gal")).toBeNull();
+  step("Treat");
+  fireEvent.click(screen.getByRole("button", { name: /Nothing/ }));
+  expect(screen.getByRole("tab", { name: "Finish" })).toHaveAttribute("aria-selected", "true");
+});
+
+it("says why a product is skipped, and never brings it or counts it as used", () => {
+  show({ spread: [{ ...snapshot, skip: "Snapshot was applied less than 60 days ago." }, palm], home: { ...CARD.home, palms: { small: 0, medium: 0, large: 0 } } });
+  expect(screen.queryByRole("region", { name: "Spread" })).toBeNull();
+  step("Spread");
+  expect(part("Skip today").getByText(/less than 60 days/)).toBeInTheDocument();
+  expect(screen.queryByText("6.9 lb")).toBeNull();
+  step("Finish");
+  expect(screen.queryByRole("region", { name: "Used today" })).toBeNull();
+  expect(screen.queryByText(/inch of water/)).toBeNull();
+});
+
+it("shows the rate and every palm size with no home behind it", () => {
+  show({ home: null, spread: [{ ...snapshot, lb: null, scoops: null }, { ...palm, lb: null, scoops: null }], nextDay: undefined });
+  step("Spread");
+  expect(part("Weed barrier").getByText("3.45 lb per 1,000 sq ft")).toBeInTheDocument();
+  expect(part("Palm food").getByText("½ scoop each")).toBeInTheDocument();
+  step("Finish");
+  expect(screen.queryByRole("region", { name: "Next visit" })).toBeNull();
+});
+
+it("opens a month from the year of the 6 or the 4 a year plan", () => {
+  const onMonth = vi.fn();
+  render(<TreeShrubYear onMonth={onMonth} />);
+  expect(part("Spread").getAllByRole("button")).toHaveLength(6);
+  expect(part("Spread").getByRole("button", { name: /March/ })).toHaveTextContent("Check and treat");
+  step("4 a year");
+  expect(part("Spread").getAllByRole("button")).toHaveLength(4);
+  fireEvent.click(part("Spread").getByRole("button", { name: /July/ }));
+  expect(onMonth).toHaveBeenCalledWith("Jul");
+});

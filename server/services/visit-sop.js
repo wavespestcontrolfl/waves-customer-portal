@@ -90,16 +90,22 @@ async function savedSop(visitId, conn) {
   return saved?.track_state === 'complete' || saved?.status === 'completed' ? none(NOT_SAVED) : null;
 }
 
+/** An SOP with the step card of its service, if it has one (pretreat-card.js, tree-shrub-card.js). */
+async function withServiceCard(sop, conn, visitId = null) {
+  const pretreat = await require('./pretreat-card').withPretreatCard(sop, conn, visitId);
+  return require('./tree-shrub-card').withTreeShrubCard(pretreat, conn, visitId);
+}
+
 /**
  * { available: true, revision, ... } as the library returns it, or { available: false, unavailableReason }. Null: no such visit.
- * A pre-treat still to do comes with its card (pretreat-card.js), which is never saved: a finished visit keeps the words of its day.
+ * A pre-treat or tree & shrub visit still to do comes with its card, which is never saved: a finished visit keeps the words of its day.
  * `labelCheck` adds the quoted label directions, which wait on EPA: only for the screen and the PDF.
  */
 const loadVisitSop = async (visitId, conn = db, { labelCheck = false } = {}) => await savedSop(visitId, conn)
-  || require('./pretreat-card').withPretreatCard(await currentSop(visitId, conn, labelCheck), conn, visitId);
+  || withServiceCard(await currentSop(visitId, conn, labelCheck), conn, visitId);
 
-// The wording once per revision. generatedDate is the day it was opened, and a pre-treat's card is one job's: neither is part of the SOP.
-async function keepRevision(conn, { generatedDate: _opened, pretreat: _card, ...content }) {
+// The wording once per revision. generatedDate is the day it was opened, and a step card is one job's: neither is part of the SOP.
+async function keepRevision(conn, { generatedDate: _opened, pretreat: _pretreat, treeShrub: _treeShrub, ...content }) {
   await conn('sop_revisions').insert({ revision: content.revision, service_name: content.service.name, content: JSON.stringify(content) })
     .onConflict('revision').ignore();
   return content.revision;
@@ -123,4 +129,4 @@ async function saveVisitSop(visitId, conn = db) {
   }
 }
 
-module.exports = { loadVisitSop, saveVisitSop, keepRevision };
+module.exports = { loadVisitSop, saveVisitSop, keepRevision, withServiceCard };
