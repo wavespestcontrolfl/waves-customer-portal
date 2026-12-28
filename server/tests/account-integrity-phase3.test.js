@@ -51,7 +51,6 @@ jest.mock('../services/scheduled-invoice-mint', () => ({
 const db = require('../models/db');
 const dataHygiene = require('../services/data-hygiene');
 const { enrichUnbilledArrivedAlerts, buildCloseoutUrl } = require('../services/not-closed-out');
-const { etDateString } = require('../utils/datetime-et');
 const tierButton = require('../services/account-integrity-tier-button');
 const integrityPhase3 = require('../services/data-hygiene/integrity-phase3');
 const adminDataHygiene = require('../routes/admin-data-hygiene');
@@ -152,9 +151,6 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
       expect(out[2].unbilled_arrived_amount).toBeUndefined();
       expect(out[3].unbilled_arrived_amount).toBeUndefined();
       expect(buildCloseoutUrl('v1', '2026-11-28')).toBe('/admin/dispatch?tab=schedule&date=2026-11-28&completeService=v1');
-      const today = etDateString();
-      expect(buildCloseoutUrl('v1', today)).toBe(`/admin/dispatch?tab=schedule&date=${today}&completeService=v1&completeSheet=1`);
-      expect(buildCloseoutUrl('v1', null)).toBe('/admin/dispatch?tab=schedule&completeService=v1');
 
       mockFindBillingCoveredVisits.mockResolvedValueOnce(new Map([['v1', 'covered by first-application invoice']]));
       const coveredOut = await enrichUnbilledArrivedAlerts(

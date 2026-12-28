@@ -32,7 +32,6 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { isEnabled } = require('../config/feature-gates');
 const { dateOnlyString, validDateOnly } = require('../utils/date-only');
-const { etDateString } = require('../utils/datetime-et');
 
 const ALERT_TYPE = 'visit_not_closed_out';
 const ALERT_SOURCE = 'missed_appointment_check';
@@ -563,8 +562,6 @@ function buildCloseoutUrl(jobId, scheduledDate) {
   const ymd = dateOnlyString(scheduledDate);
   if (ymd && validDateOnly(ymd)) params.set('date', ymd);
   params.set('completeService', String(jobId));
-  // Today's visit opens as the Complete button opens it. A day that is over keeps the full form, which alone has the quiet late closeout.
-  if (params.get('date') >= etDateString()) params.set('completeSheet', '1');
   return `/admin/dispatch?${params.toString()}`;
 }
 
