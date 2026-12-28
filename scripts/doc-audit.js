@@ -143,22 +143,25 @@ const passages = (text) => text.split(/\n\s*\n|\n(?=\s*(?:[-*]|\d+\.|\|)\s)/).ma
 /** The sentences of a passage that are not in the new text word for word. */
 function alteredSentences(passage, now) {
   const lost = passage.split(/(?<=[.;:!?]["')*]*) /).filter((sentence) => !now.includes(sentence));
-  return lost.length ? lost : [`(words added inside) ${passage.slice(0, 200)}`];
+  return lost.length ? lost : [`(words added) ${passage.slice(0, 200)}`];
 }
 
 /**
  * What this branch did that a doc job may not do alone: change a file that is
- * not a doc, or alter a passage that cites a ruling. A passage moved whole to
- * another changed doc is fine.
+ * not a doc, or alter a passage that cites a ruling. The whole passage must
+ * still stand as it was, so an exception added at its end counts too. Moved
+ * whole to another doc is fine, but not to the archive, which agents ignore.
  */
 function checkBranch(root) {
   const base = git(root, 'merge-base', MAIN, 'HEAD').trim();
   const names = git(root, 'diff', '--no-renames', '--name-only', base, 'HEAD').split('\n').filter(Boolean);
   const docs = names.filter((file) => file.endsWith('.md'));
   const at = (commit, file) => (git(root, 'ls-tree', '--name-only', commit, '--', file).trim() ? git(root, 'show', `${commit}:${file}`) : '');
-  const now = docs.map((doc) => oneLine(at('HEAD', doc))).join('\n');
-  const rulings = docs.flatMap((doc) => passages(at(base, doc))
-    .filter((passage) => RULING.test(passage) && !now.includes(passage))
+  const current = docs.filter((doc) => !doc.startsWith('docs/archive/')).map((doc) => at('HEAD', doc));
+  const now = current.map(oneLine).join('\n');
+  const standing = new Set(current.flatMap(passages));
+  const rulings = docs.filter((doc) => !doc.startsWith('docs/archive/')).flatMap((doc) => passages(at(base, doc))
+    .filter((passage) => RULING.test(passage) && !standing.has(passage))
     .flatMap((passage) => alteredSentences(passage, now).map((sentence) => `${doc} :: ${sentence}`)));
   return { notDocs: names.filter((file) => !MAY_CHANGE.test(file)), rulings };
 }

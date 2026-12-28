@@ -97,10 +97,16 @@ describe('what a doc job may change', () => {
     ['softened', RULING.replace('never', 'usually not')],
     ['given a new date', RULING.replace('2026-10-12', '2026-10-13')],
     ['changed in the words around it', RULING.replace('both crews', 'one crew')],
-    ['added to', RULING.replace('\n  It', '\n  This is history now. It')],
+    ['added to inside', RULING.replace('\n  It', '\n  This is history now. It')],
+    ['given an exception at its end', `${RULING} Except for new crews.`],
+    ['given a remark in front', RULING.replace('- Tips', '- Formerly: Tips')],
   ])('a ruling that is %s is caught', (_, text) => {
     const { rulings } = branch({ 'docs/tips.md': `# Tips\n\nPaid on Friday.\n\n${text}\n` });
     expect(rulings.length).toBeGreaterThan(0);
+  });
+
+  test('a ruling moved to the archive, where agents ignore it, is caught', () => {
+    expect(branch({ 'docs/tips.md': '# Tips\n', 'docs/archive/tips.md': `# Tips\n\n${RULING}\n` }).rulings).not.toEqual([]);
   });
 
   test('a change to code is caught', () => {
