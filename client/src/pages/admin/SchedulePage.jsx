@@ -1889,7 +1889,7 @@ const EDIT_FALLBACK_SERVICES = [
     items: [
       { name: "Quarterly Termite Active Bait Station Service", serviceKey: "termite_active_bait_quarterly" },
       { name: "Termite Spot Treatment Service", serviceKey: "termite_spot_treatment" },
-      { name: "Termite Trenching Service", serviceKey: "termite_trenching" },
+      { name: "Termite Liquid Treatment Service", serviceKey: "termite_liquid" },
     ],
   },
   {

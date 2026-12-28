@@ -26,6 +26,7 @@ const REMOVED = [
   'pest_inspection', 'pest_initial_cleanout', 'rodent_general_one_time', 'area_addon_web_sweep',
   'trap_only_retainer_standard', 'trap_only_retainer_plus', 'trap_only_retainer_monthly',
   'rodent_monitoring', 'rodent_wire_mesh', 'rodent_bird_box', 'rodent_trapping_exclusion', 'rodent_trapping_sanitation', 'rodent_trapping_exclusion_sanitation', 'wildlife_trapping',
+  'termite_trenching', 'termite_pretreatment',
 ];
 
 describe('RETIRED_SALE_SERVICE_KEYS', () => {
@@ -62,7 +63,7 @@ describe('RETIRED_SALE_SERVICE_KEYS', () => {
   });
 
   test('does not contain FORMERLY_PUBLIC_KEYS members that are still fully sold (codex P1 round 2)', () => {
-    for (const key of ['foam_drill', 'termite_pretreatment', 'rodent_exclusion_only']) {
+    for (const key of ['foam_drill', 'termite_spot_treatment', 'rodent_exclusion_only']) {
       expect(RETIRED_SALE_SERVICE_KEYS.has(key)).toBe(false);
     }
   });
