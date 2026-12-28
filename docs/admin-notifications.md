@@ -774,6 +774,9 @@ opens also sends one phone banner (kind `dispute_opened`, the payment sound, non
 dispute ended, with nothing left to do, goes to the Feed without ringing; a won dispute that needs reconciling rings.
 Also ringing since then: a phone booking that overlaps the schedule, an appointment notice that reached nobody, a paid deposit
 not credited, and a customer who opts out of, or asks for a call back from, a billing call.
+Every opened dispute raises one alert, "Billing — Answer a $X payment dispute" (`raiseDisputeOpenedAlert` in
+`server/routes/stripe-webhook.js`, key `dispute-opened:<dispute id>`). If it cannot be saved, the Stripe event fails, so
+Stripe sends it again until the alert is there. A person answers the dispute in Stripe, then marks the alert done.
 
 New-lead email banner (owner 2026-11-04, "ring new"): a lead created from an email, and a follow-up email that completed a quote request, put ONE phone
 banner on the owner's phone at any hour (kind `new_lead_email`, the New lead sound). The writer (`email-actions.js`) keys the
