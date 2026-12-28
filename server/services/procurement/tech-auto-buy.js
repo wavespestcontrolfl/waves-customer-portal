@@ -37,9 +37,11 @@ async function buyingAllowedBy(conn, techId, since = null) {
 /** Why a technician's own order may not be bought without the office now, or null. `rows`: its requests, one technician's. */
 async function aloneStop(conn, rows, since) {
   if (!(await buyingAllowedBy(conn, rows[0].created_by, since))) return 'buying_off';
-  // Nobody looks at the products again, so one taken off the technicians' list since the tap is the office's to decide.
-  const hidden = await conn('products_catalog').whereIn('id', rows.map((row) => row.product_id)).whereRaw('tech_selectable IS NOT TRUE').first('id');
-  return hidden ? 'not_for_techs' : null;
+  // Nobody looks again, so a product taken off the technicians' list since the tap, or already here, is the office's to decide.
+  const hidden = await conn('products_catalog').whereIn('id', rows.map((row) => row.product_id)).whereRaw('(tech_selectable IS NOT TRUE OR active IS FALSE)').first('id');
+  if (hidden) return 'not_for_techs';
+  const here = await conn('product_restock_requests').whereIn('id', rows.map((row) => row.id)).whereRaw("metadata->'cameIn'->>'enough' = 'true'").first('id');
+  return here ? 'came_in' : null;
 }
 
 /** The taps still to be decided here: the store answered, or will not any more (`quote` null). `{ rows, quote }` each. */
@@ -101,28 +103,24 @@ async function tellBought(trx, rows) {
 }
 const untold = (conn) => conn('product_restock_requests as prr').join('vendor_orders as vo', 'vo.restock_request_id', 'prr.id')
   .where('vo.status', 'placed').whereRaw("prr.metadata->'cart'->'bySetting' IS NOT NULL AND prr.metadata->'cart'->'told' IS NULL");
-async function tellAllBought() {
-  const orders = [...new Set((await untold(db).select('prr.metadata')).map((row) => cartOf(row).order.id))];
-  for (const orderId of orders) {
-    await db.transaction(async (trx) => {
-      const rows = await untold(trx).whereRaw("prr.metadata->'cart'->'order'->>'id' = ?", [orderId])
-        .join('products_catalog as pc', 'pc.id', 'prr.product_id').join('vendors as v', 'v.id', 'vo.vendor_id')
-        .orderBy('prr.id').forUpdate('prr').select('prr.id', 'prr.metadata', 'prr.created_by_name', 'vo.amount_cents', 'v.name as vendor', trx.raw("coalesce(nullif(pc.display_name, ''), pc.name) as product"));
-      if (rows.length) await tellBought(trx, rows);
-    });
-  }
+const untoldOrders = async () => [...new Set((await untold(db).select('prr.metadata')).map((row) => cartOf(row).order.id))];
+const tellOrder = (orderId) => db.transaction(async (trx) => {
+  const rows = await untold(trx).whereRaw("prr.metadata->'cart'->'order'->>'id' = ?", [orderId])
+    .join('products_catalog as pc', 'pc.id', 'prr.product_id').join('vendors as v', 'v.id', 'vo.vendor_id')
+    .orderBy('prr.id').forUpdate('prr').select('prr.id', 'prr.metadata', 'prr.created_by_name', 'vo.amount_cents', 'v.name as vendor', trx.raw("coalesce(nullif(pc.display_name, ''), pc.name) as product"));
+  if (rows.length) await tellBought(trx, rows);
+});
+async function decideTap(tap, now) {
+  const why = await buyOrWhy(tap, now);
+  if (why) await handToOffice(tap, why, now);
 }
 
 /** Decides every answered tap, then tells the office what was bought. One that fails holds up no other, and is tried again. */
 async function settleTechBuys({ now = new Date() } = {}) {
   const failed = [];
-  for (const tap of await answeredTaps(db, now)) {
-    try {
-      const why = await buyOrWhy(tap, now);
-      if (why) await handToOffice(tap, why, now);
-    } catch (err) { failed.push(err.message); }
-  }
-  try { await tellAllBought(); } catch (err) { failed.push(err.message); }
+  const attempt = async (work) => { try { await work(); } catch (err) { failed.push(err.message); } };
+  for (const tap of await answeredTaps(db, now)) await attempt(() => decideTap(tap, now));
+  for (const orderId of await untoldOrders()) await attempt(() => tellOrder(orderId));
   if (!failed.length) return;
   logger.error(`[tech-auto-buy] not settled, tried again next time: ${failed.join('; ')}`);
   throw new Error(`technician orders not settled: ${failed.join('; ')}`);

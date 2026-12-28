@@ -181,6 +181,43 @@ const SKIP = !process.env.DATABASE_URL;
     expect(await run(store(6420, { between: hide }))).toMatchObject([{ status: 'returned', reason: 'not_for_techs' }]); // also at the checkout
   });
 
+  test('a product switched off while the Mac is at the checkout is not bought', async () => {
+    const id = await tapped();
+    const off = async () => mockTrx('products_catalog').where({ id: (await row(id)).product_id }).update({ active: false });
+    expect(await run(store(6420, { between: off }))).toMatchObject([{ status: 'returned', reason: 'not_for_techs' }]);
+  });
+
+  test('an invoice brought it in after the tap: nothing is bought again, the office decides', async () => {
+    const cameIn = async (id) => mockTrx.raw("update product_restock_requests set metadata = metadata || ? where id = ?", [JSON.stringify({ cameIn: { quantity: 10, unit: 'fl_oz', on: '2026-12-28', enough: true } }), id]);
+    const before = await put('A-1');
+    await tap(before);
+    await answerQuotes(mockTrx, 6420, { env: GATES });
+    await cameIn(before);
+    await settleTechBuys();
+    await expectWithOffice(before, 'came_in', /an invoice already brought it in\.$/);
+    const approved = await tapped();
+    await cameIn(approved);
+    const place = store(6420);
+    expect(await run(place)).toMatchObject([{ reason: 'came_in' }]);
+    expect(place).not.toHaveBeenCalled();
+  });
+
+  test('one purchase alert that cannot be saved does not hold up the next one', async () => {
+    const compose = require('../services/admin-alert-compose');
+    const [first, second] = [await tapped(), await tapped()];
+    await run(store(6420));
+    const real = compose.raiseAdminAlert;
+    let failing = null;
+    const spy = jest.spyOn(compose, 'raiseAdminAlert').mockImplementation(async (type, alert, options) => {
+      failing ??= options.dedupeKey;
+      return options.dedupeKey === failing ? null : real(type, alert, options);
+    });
+    try { await expect(settleTechBuys()).rejects.toThrow('was not saved'); } finally { spy.mockRestore(); }
+    expect(await alerts('tech-bought:')).toHaveLength(1);
+    await settleTechBuys();
+    expect((await alerts('tech-bought:')).flatMap(({ metadata }) => metadata.restockRequestIds).sort()).toEqual([first, second].sort());
+  });
+
   test('two hours after the tap nothing is bought any more, however late the store answered', async () => {
     const id = await put('A-1');
     await tap(id);

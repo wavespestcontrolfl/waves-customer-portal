@@ -3,7 +3,7 @@ const WHY = {
   over_per_order_cap: 'Over the limit for one order', over_weekly_cap: 'Over the limit for this week', caps_unconfigured: 'No spending limit is set',
   over_approved: 'The total went up', price_jump: 'The price went up', no_price: 'No price on file', no_pack_size: 'No size on file', no_sku: 'No item number on file',
   not_available: 'Not in stock', by_request: 'Available by request only', store_mismatch: 'Not at this branch', sku_not_found: 'Not found at the store', item_changed: 'The item number or size changed', cart_changed: 'The cart changed', approval_expired: 'Not ordered in time', vendor_gated: 'Ordering was switched off',
-  dry_run: 'Test run, nothing was bought', switch_changed: 'A setting changed', buying_off: 'Buying on their own was turned off', not_for_techs: 'Not a product technicians order', cart_not_empty: 'Empty the store cart first', branch_not_changed: 'The branch did not change', run_died: 'The Mac stopped', duplicate_item: 'The same item is on it twice',
+  dry_run: 'Test run, nothing was bought', switch_changed: 'A setting changed', buying_off: 'Buying on their own was turned off', not_for_techs: 'Not a product technicians order', came_in: 'An invoice already brought it in', cart_not_empty: 'Empty the store cart first', branch_not_changed: 'The branch did not change', run_died: 'The Mac stopped', duplicate_item: 'The same item is on it twice',
   card_not_listed: 'The saved card is not on the store login', card_ambiguous: 'Two saved cards have the same name', payment_prompt: 'The store asked for card details', not_saved_card: 'The store did not take the saved card',
 };
 const whyWords = (why) => WHY[why] || 'The store page did not match';
