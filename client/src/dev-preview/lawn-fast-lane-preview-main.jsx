@@ -30,11 +30,13 @@
 import '../index.css';
 import '../styles/brand-tokens.css';
 import '../styles/admin-waves.css';
+import '../styles/admin-dark.css';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { AdminPortalShellContext } from '../components/tech/fieldPortal';
 import FastCompleteLawnSheet from '../components/tech/FastCompleteLawnSheet';
 import FastCompleteLawnReserviceSheet from '../components/tech/FastCompleteLawnReserviceSheet';
+import { servePictures } from './sample-product-pictures';
 
 document.documentElement.classList.add('admin-app');
 document.body.style.margin = '0';
@@ -341,6 +343,7 @@ async function arrange() {
     post?.click();
   }
 }
+servePictures(CATALOG);
 
 function Preview() {
   const [closed, setClosed] = React.useState(null);

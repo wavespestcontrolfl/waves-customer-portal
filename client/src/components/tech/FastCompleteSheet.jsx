@@ -778,18 +778,9 @@ function useFastCompleteContext({
   return { ...ctx, refreshStock, saveHomeFeet };
 }
 
-// The sheet's title before and after the save: the report flow names a
-// regular visit as a service; the re-service sheet keeps its words.
-const SHEET_TITLES = {
-  reservice: ['Complete re-service', 'Re-service complete'],
-  service: ['Complete service', 'Service complete'],
-};
 const INERT = { 'aria-hidden': true, inert: '' };
 // A re-service: the pest re-service itself, or a free callback booked under
 // a regular service key. Neither gets a pay link or a review ask.
-function sheetTitle(reportFlow, visit, done) {
-  return SHEET_TITLES[reportFlow && !isReserviceVisit(visit) ? 'service' : 'reservice'][done ? 1 : 0];
-}
 
 // Whether the header shows Full form: always on the older short form (a
 // re-service outside the report flow); in the report flow only while the form
@@ -910,7 +901,7 @@ export default function FastCompleteSheet({ service, request, operatorId, onClos
         <TechServicePhotosModal serviceId={service?.id} customerName={customerNameOf(ctx.visit, service)} {...inspectionPhotoModalProps(service)} onClose={photoManager.close} />
       )) || sheetOverlay}
     >
-      <SheetHeader bodyContact titleId={titleId} title={sheetTitle(reportFlow, ctx.visit, done)} service={service} visit={ctx.visit} contact={ctx.contact} done={!!done} locked={locked} dictationPending={dictationPending || photoBusy || voiceBusy || tracing} submitting={[submitting, voiceBusy, wrapChecking, tracing].some(Boolean)} onFullForm={onFullForm} onClose={close} fullFormOffered={fullFormOffered} />
+      <SheetHeader bodyContact titleId={titleId} service={service} visit={ctx.visit} contact={ctx.contact} done={!!done} locked={locked} dictationPending={dictationPending || photoBusy || voiceBusy || tracing} submitting={[submitting, voiceBusy, wrapChecking, tracing].some(Boolean)} onFullForm={onFullForm} onClose={close} fullFormOffered={fullFormOffered} />
       <SheetBody service={service} request={request} ctx={ctx} submission={submission} locked={locked} photos={photoManager} onOverlay={setSheetOverlay} dictationPending={dictationPending} onDictationPending={setDictationPending} onPhotoBusy={setPhotoBusy} onCompleted={onCompleted} onFullForm={onFullForm} onFullFormNeeded={setFullFormNeeded} isMobile={isMobile} voiceFillEnabled={voiceFillEnabled === true} onVoiceBusy={setVoiceBusy} onWrapChecking={setWrapChecking} onTracing={setTracing} onPaymentOpen={setPaymentOpen} />
     </FastCompleteFrame>
   );
@@ -2947,8 +2938,8 @@ function VisitStep({
           <TraceSection trace={trace} locked={locked} busy={writing} onTrace={onTrace} tracer={tracer} optional outlineReuse={outlineReuse} />
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
           <VisitCustomer
-            line={talk.on} value={form.customerHome} locked={locked} onChange={pickCustomer}
-            title={diagUi.customerHomeTitle} includeAgentChoice={diagUi.active}
+            value={form.customerHome} locked={locked} onChange={pickCustomer}
+            title={diagUi.customerHomeTitle} includeAgentChoice={diagUi.active} required={diagUi.active}
           />
           <CloseoutExtras wrapUp={wrapUp} optional={[tips, blog.available, form.blogPost]} clip={{ service, request, locked }}>
             <VisitTipAndBlogSection lines={talk.on}

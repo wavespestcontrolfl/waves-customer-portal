@@ -8,10 +8,12 @@
 import '../index.css';
 import '../styles/brand-tokens.css';
 import '../styles/admin-waves.css';
+import '../styles/admin-dark.css';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { AdminPortalShellContext } from '../components/tech/fieldPortal';
 import FastCompleteSheet from '../components/tech/FastCompleteSheet';
+import { servePictures } from './sample-product-pictures';
 import { ROACH_CATALOG, ROACH_VISITS } from './roach-visits';
 
 document.documentElement.classList.add('admin-app');
@@ -185,6 +187,7 @@ window.fetch = async (url, options = {}) => {
   await wait(150);
   return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
 };
+servePictures([...CATALOG, ...ROACH_CATALOG]);
 
 function Preview() {
   const [closed, setClosed] = React.useState(null);

@@ -46,9 +46,10 @@ function TalkLine({ label, value, locked, children }) {
   );
 }
 
-/** One line on the talk-first sheet (`line`), the open choices on every other. */
-export function VisitCustomer({ line, value, locked, onChange, ...section }) {
-  if (!line) return <CustomerHomeSection {...section} value={value} locked={locked} onChange={onChange} />;
+/** One line on every service's sheet (owner 2026-12-27). An answer the visit waits for (`required`) keeps its
+ *  choices open. */
+export function VisitCustomer({ value, locked, onChange, required = false, ...section }) {
+  if (required) return <CustomerHomeSection {...section} value={value} locked={locked} onChange={onChange} />;
   return (
     <TalkLine label="Customer" value={customerHomeLineText(value) || 'Not said'} locked={locked}>
       {(close) => <CustomerHomeSection value={value} locked={locked} onChange={(next) => { onChange(next); close(); }} />}

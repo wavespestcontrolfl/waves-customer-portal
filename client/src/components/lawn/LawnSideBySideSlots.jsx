@@ -103,15 +103,9 @@ function SideBySidePair({ shot, prior, today, addDisabled, disabled, confirming,
             </button>
           </>
         ) : (
-          <button
-            type="button"
-            disabled={addDisabled}
-            onClick={onAdd}
-            aria-label={`Add today ${shot.label} photo`}
-            className="flex h-full min-h-[112px] w-full flex-col items-center justify-center gap-1 border-0 bg-zinc-50 p-2 text-14 font-medium text-zinc-900 disabled:opacity-50"
-          >
-            <span>+ Today</span>
-          </button>
+          <div className="flex h-full min-h-[112px] items-center justify-center p-2">
+            <Button type="button" variant="primary" className="tech-visit-action w-full" disabled={addDisabled} onClick={onAdd} aria-label={`Add today ${shot.label} photo`}>Add</Button>
+          </div>
         )}
       </div>
     </div>

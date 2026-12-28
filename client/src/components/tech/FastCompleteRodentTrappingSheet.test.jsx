@@ -71,7 +71,7 @@ async function addPhoto(label) {
   fireEvent.change(screen.getByLabelText(`${label} photo file`), { target: { files: [new File(['x'], `${label}.jpg`, { type: 'image/jpeg' })] } });
   await screen.findByRole('button', { name: `Retake ${label} photo` });
 }
-const finish = async () => { fireEvent.click(footer()); await screen.findByText('Rodent trapping complete'); };
+const finish = async () => { fireEvent.click(footer()); await screen.findByText('Service complete'); };
 const accepted = (values) => validateTypedFindings({ type: 'rodent_trapping', values, expectedType: 'rodent_trapping', enforceRequired: true });
 
 const NO_MAP = [new Error('network')];

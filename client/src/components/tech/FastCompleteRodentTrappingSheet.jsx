@@ -24,7 +24,6 @@ import TrapMapCard from './FastCompleteTrapMap';
 import { TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
 import { Button, Input } from '../ui';
 
-const WORK = 'rodent trapping';
 const PHOTO_SLOTS = [
   { key: 'trapping_traps', label: 'Traps', caption: 'A trap in place', photoType: 'progress', reportCaption: 'Traps' },
   { key: 'trapping_signs', label: 'Signs or way in', caption: 'Droppings, gnawing or a gap', photoType: 'progress', reportCaption: 'What we found' },
@@ -49,7 +48,7 @@ function reminderFor({ visit, counts, heard, traps }) {
 }
 
 export default function FastCompleteRodentTrappingSheet(props) {
-  return <TermiteSheet {...props} work={WORK} contextPath="rodent-trapping" contextExtra={trappingContext} serviceLine="rodent" form={TrappingForm} />;
+  return <TermiteSheet {...props} contextPath="rodent-trapping" contextExtra={trappingContext} serviceLine="rodent" form={TrappingForm} />;
 }
 
 function TrappingForm(props) {
@@ -78,7 +77,6 @@ function TrappingForm(props) {
   return (
     <TermiteVisitForm
       {...props}
-      work={WORK}
       visitOutcome={form.outcome}
       placeholder="Which rodent, where the traps are, what you saw, what you recommend"
       slots={PHOTO_SLOTS}

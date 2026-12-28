@@ -552,8 +552,6 @@
   --tech-section-color: #a3a3a3;
   --tech-link-color: #111111;
   --tech-error-text: #c2410c;
-  --tech-lawn-header-bg: #fafafa;
-  --tech-lawn-header-border: transparent;
   --tech-lawn-card-radius: 16px;
   --tech-lawn-control-radius: 12px;
   --tech-lawn-btn-radius: 999px;
@@ -579,11 +577,6 @@
   font-family: "Roboto", Arial, sans-serif;
 }
 /* The sticky top bar: round back arrow, centred title. */
-.tech-lawn-sheet .tech-lawn-header { flex-shrink: 0; display: flex; align-items: center; gap: 8px; height: 64px; padding: 12px; box-sizing: border-box; background: var(--tech-lawn-header-bg); border-bottom: 1px solid var(--tech-lawn-header-border); box-shadow: var(--tech-header-shadow); }
-.tech-lawn-sheet .tech-lawn-back { flex-shrink: 0; width: 44px; height: 44px; min-width: 44px; padding: 0; display: flex; align-items: center; justify-content: center; border: none; border-radius: 50%; background: var(--tech-subtle); color: var(--tech-title-color); font-family: inherit; font-size: 20px; line-height: 1; cursor: pointer; }
-.tech-lawn-sheet .tech-lawn-title { flex: 1; min-width: 0; margin: 0; padding: 0 8px; text-align: center; font-family: inherit; font-size: 17px; font-weight: 600; line-height: 1.2; letter-spacing: 0; color: var(--tech-title-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tech-lawn-sheet .tech-lawn-header-spacer { flex-shrink: 0; width: 44px; height: 44px; }
-.tech-lawn-sheet .tech-lawn-back:disabled { opacity: .5; cursor: not-allowed; }
 /* Page body and the customer block. */
 /* Bottom padding clears the bar, so the last rows (the inline product results) can scroll fully clear of it. */
 .tech-lawn-sheet .tech-visit-body { padding: 8px 20px 96px; background: var(--tech-page); }
@@ -623,7 +616,7 @@
 .tech-lawn-sheet .ui-control.tech-visit-control.tech-product-amount-input { width: 120px; min-height: 48px; font-size: 16px; text-align: right; }
 .tech-lawn-sheet select.ui-control.tech-visit-control { padding: 0 32px 0 16px; }
 /* Buttons: legacy pills on Today; 10px sentence-case inside Waves Admin V2. */
-.tech-lawn-sheet .ui-action.tech-visit-action { min-height: 44px; border: 1px solid var(--tech-lawn-btn-border); border-radius: var(--tech-lawn-btn-radius); background: var(--tech-lawn-btn-bg); color: var(--tech-text); font-weight: var(--tech-lawn-btn-weight); letter-spacing: var(--tech-lawn-btn-tracking); text-transform: var(--tech-lawn-btn-transform); }
+.tech-lawn-sheet .ui-action.tech-visit-action:where(:not(.tech-visit-close)) { min-height: 44px; border: 1px solid var(--tech-lawn-btn-border); border-radius: var(--tech-lawn-btn-radius); background: var(--tech-lawn-btn-bg); color: var(--tech-text); font-weight: var(--tech-lawn-btn-weight); letter-spacing: var(--tech-lawn-btn-tracking); text-transform: var(--tech-lawn-btn-transform); }
 .tech-lawn-sheet .ui-action.tech-visit-action:hover:where(:not(:disabled)) { background: var(--tech-subtle); }
 .tech-lawn-sheet .ui-action.tech-visit-action.tech-product-remove { color: var(--tech-muted); }
 .tech-spot-treatments { margin-top: 24px; }
@@ -747,7 +740,6 @@
     --tech-section-color: #8b93a0;
     --tech-link-color: #f4f5f6;
     --tech-error-text: #f87171;
-    --tech-lawn-header-bg: #111315;
     --tech-lawn-btn-border: #8b93a0;
     --tech-lawn-selected-bg: #f4f5f6;
     --tech-lawn-selected-border: #f4f5f6;
@@ -1063,6 +1055,7 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 /* The talk-first pest sheet's customer, tip and blog post: the name on the left, the answer beside it (TalkVisitLines.jsx). */
 .ui-action.tech-visit-action.tech-visit-product-tile:has(> .tech-talk-line-label) { flex-flow: row nowrap; align-items: center; justify-content: space-between; min-height: 52px; padding: 10px 14px; gap: 12px; font-size: 16px; }
 .tech-product-line:has(> .ui-action > .tech-talk-line-label) { margin-top: 8px; }
+.tech-product-line:has(> .ui-action > .tech-talk-line-label):not(:has(+ .tech-product-line)) { margin-bottom: 20px; }
 .tech-failed-read { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
 .tech-failed-read > p { flex: 1; min-width: 0; margin: 0; }
 .tech-talk-line-label { flex: none; font-weight: 400; color: var(--tech-muted); }

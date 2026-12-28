@@ -50,6 +50,21 @@ test.each([
     'lesco-8-2-12-100-poly-plus-opti-kieserite'],
 ])('%s shows its own picture', (name, id) => { expect(productThumb(name)).toBe(link(id)); });
 
+// Added 2026-12-27, the day they joined the catalog.
+test.each([
+  ['PT Wasp-Freeze II', 'pt-wasp-freeze-ii'], ['CimeXa Insecticide Dust', 'cimexa'], ['Extinguish Plus', 'extinguish-plus'],
+  ['Maxforce Complete Granular Insect Bait', 'maxforce-complete'], ['PT Alpine Fly Bait', 'pt-alpine-fly-bait'],
+  ['Xonerate 2SC Herbicide', 'xonerate-2sc'], ['DYNOMYCO Mycorrhizae (granular)', 'dynomyco'],
+])('%s shows its own picture', (name, id) => { expect(productThumb(name)).toBe(link(id)); });
+
+// Owner 2026-12-27: "everything with a product needs to have the picture".
+test('every product a protocol names has a picture', () => {
+  const named = new Set();
+  JSON.stringify(require('../config/protocols.json'), (key, value) => { if (key === 'product' && typeof value === 'string') named.add(value); return value; });
+  expect(named.size).toBeGreaterThan(20);
+  expect([...named].filter((name) => !productThumb(name))).toEqual([]);
+});
+
 // The second pass over every product that had no picture (owner 2026-12-23).
 test.each([
   ['ADORN Fungicide', 'adorn'], ['Advion Ant Bait Gel', 'advion-ant-bait-gel'], ['Advion WDG Granular', 'advion-insect-granule'],

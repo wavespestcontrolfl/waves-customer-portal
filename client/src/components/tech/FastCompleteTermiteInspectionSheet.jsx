@@ -8,8 +8,7 @@
 // The visit stays a TYPED termite_inspection completion through the full
 // /admin/dispatch/:id/complete, so every server rule still runs. The state's
 // report must say what was found, what could not be inspected and why, and that
-// the notice was posted (FS 482.226), so those are always taps, never read from
-// the note. The areas inspected are read from the note, and its sentences about what
+// the notice was posted (FS 482.226), so those are never read from the note. The notice opens on Yes (owner 2026-12-27). The areas inspected are read from the note, and its sentences about what
 // was found and what the tech recommends are quoted on the report (which never shows
 // the note itself); each can be tapped off. No product section: an inspection
 // applies nothing.
@@ -19,14 +18,13 @@ import { ChoiceChips, TermiteSheet, TermiteVisitForm, useTermiteForm } from './F
 import { InspectionCreditToggle } from './FastCompleteReport';
 import { Input } from '../ui';
 
-const WORK = 'termite inspection';
 const PHOTO_SLOTS = [
   { key: 'inspection_outside', label: 'Outside', caption: 'The slab edge or an outside wall', photoType: 'progress', reportCaption: 'Outside' },
   { key: 'inspection_inside', label: 'Inside', caption: 'Garage wall, plumbing or attic', photoType: 'progress', reportCaption: 'Inside' },
   { key: 'inspection_found', label: 'What you found', caption: 'Tubes, damage or termites', photoType: 'progress', reportCaption: 'What we found' },
 ];
 const YES_NO = [{ value: 'Yes', label: 'Yes' }, { value: 'No', label: 'No' }];
-const NO_ANSWERS = { result: '', termite: '', checkedAll: '', notChecked: '', notice: '' };
+const NO_ANSWERS = { result: '', termite: '', checkedAll: '', notChecked: '', notice: 'Yes' };
 
 // The first answer Complete still waits for, or ''.
 function missingAnswer({ result, termite, checkedAll, notChecked, notice }) {
@@ -35,14 +33,13 @@ function missingAnswer({ result, termite, checkedAll, notChecked, notice }) {
     foundTermites(result) && !termite && 'Which termites did you find?',
     !checkedAll && 'Could you check everywhere?',
     checkedAll === 'No' && !notChecked.trim() && 'Say where you couldn’t check, and why.',
-    !notice && 'Was the notice posted?',
     // The server refuses a report without it.
     notice === 'No' && 'Post the notice, then tap Yes.',
   ].find(Boolean) || '';
 }
 
 export default function FastCompleteTermiteInspectionSheet(props) {
-  return <TermiteSheet {...props} work={WORK} contextPath="termite-inspection" form={InspectionForm} />;
+  return <TermiteSheet {...props} contextPath="termite-inspection" form={InspectionForm} />;
 }
 
 function InspectionForm(props) {

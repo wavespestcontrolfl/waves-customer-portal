@@ -362,6 +362,8 @@ export function VisitBody({ service, ctx, children, contact, showFieldContact = 
   );
 }
 
+/** Every service's sheet has the one title (owner 2026-12-27); `title` is for a sheet that is not a service visit. No `service`: the
+ *  body names the customer in both portals (lawn). */
 export function SheetHeader({ titleId, title, service, visit, contact, done, locked, dictationPending, submitting, onFullForm, onClose, fullFormOffered = true, bodyContact = false }) {
   const compact = useAdminPortalShellClass() && bodyContact;
   const address = liveAddressLine(visit?.address) || liveAddressLine(service?.address);
@@ -369,15 +371,15 @@ export function SheetHeader({ titleId, title, service, visit, contact, done, loc
   return (
     <header className={cn('tech-visit-header tech-visit-header--centered', compact && 'tech-visit-header--compact')}>
       <Button variant="ghost" className="tech-visit-action tech-visit-close" onClick={onClose} disabled={submitting} aria-label="Close">×</Button>
-      <h2 id={titleId} className="tech-visit-title">{title}</h2>
+      <h2 id={titleId} className="tech-visit-title">{title || (done ? 'Service complete' : 'Complete service')}</h2>
       <div className="tech-visit-header-actions">
         {!done && fullFormOffered && (
           <Button variant="ghost" className="tech-visit-action" onClick={onFullForm} disabled={locked || dictationPending}>Full form</Button>
         )}
       </div>
       {compact ? (
-        done && <div className="tech-visit-header-text"><CompleteServiceContactBlock service={service} visit={visit} contact={contact} /></div>
-      ) : (
+        done && service && <div className="tech-visit-header-text"><CompleteServiceContactBlock service={service} visit={visit} contact={contact} /></div>
+      ) : service && (
         <div className="tech-visit-header-text">
           <HeaderMetaLines
             service={service} visit={visit} customerName={customerNameOf(visit, service)}
@@ -790,7 +792,8 @@ export function ProductTileButton({ tileRef, row, detail, off = false, added = f
     >
       {/* Two lines on the tile (the amount never wraps apart from its unit);
           one name for assistive tech: "Taurus SC — 4 fl oz". */}
-      <ProductPhotoById productId={row.productId} size={40} />
+      {/* `pictures`: the products behind a line that is not one itself, such as a mix. */}
+      <span className="flex gap-1 empty:hidden">{(row.pictures || [row.productId]).map((id) => <ProductPhotoById key={id} productId={id} size={40} />)}</span>
       <span className="tech-visit-product-name">{row.name}</span>
       <span className="sr-only"> — </span>
       <span className="tech-visit-product-amount">{detail}</span>
