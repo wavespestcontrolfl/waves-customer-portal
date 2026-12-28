@@ -8,7 +8,7 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const { isEnabled, payerStatementAutoCloseLive } = require('../config/feature-gates');
-const { etDateString } = require('../utils/datetime-et');
+const { etDateString, addETDays } = require('../utils/datetime-et');
 const { finalizeStatement, loadStatementLines } = require('./payer-statements');
 const { sendStatementEmail, resolveApRecipient } = require('./payer-statement-email');
 const { composeAdminAlert } = require('./admin-alert-compose');
@@ -16,6 +16,8 @@ const { fitAction } = require('./admin-alert-names');
 const { openAdminAlertKeys, closeAdminAlertKeys, raiseAdminAlertWithReopen } = require('./admin-alert-episodes');
 
 const KEY = 'payer-statement-close:';
+const NOTHING_OWED = 'STATEMENT_NOTHING_OWED';
+const UNSENT_LOOKBACK_DAYS = 7;
 
 async function ring(statement, company, kind, { owed, count }) {
   const amount = `$${owed.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -42,12 +44,18 @@ async function ring(statement, company, kind, { owed, count }) {
   });
 }
 
+/** Returns 'sent', 'failed', or 'nothing_owed' (put back as it was, no email). */
 async function closeAndSend(statement, conn) {
   try {
-    await conn.transaction((trx) => finalizeStatement(statement.id, { database: trx }));
+    await conn.transaction(async (trx) => {
+      const frozen = await finalizeStatement(statement.id, { database: trx });
+      // The close recounts under its lock: the last visit may have been voided since the count above.
+      if (!(Number(frozen.total) > 0)) throw Object.assign(new Error(NOTHING_OWED), { code: NOTHING_OWED });
+    });
     const delivery = await sendStatementEmail(statement.id, { firstDelivery: true, database: conn });
     return delivery.ok ? 'sent' : 'failed';
   } catch (err) {
+    if (err.code === NOTHING_OWED) return 'nothing_owed';
     logger.error(`[payer-statement-autoclose] statement ${statement.id} failed: ${err.message}`);
     return 'failed';
   }
@@ -60,8 +68,15 @@ async function handleStatement(statement, conn, live) {
   if (!(owed > 0)) return 'nothing_owed';
   const { apEmail, company } = await resolveApRecipient(statement, conn);
   const outcome = !apEmail ? 'no_email' : live ? await closeAndSend(statement, conn) : 'ready';
-  if (outcome !== 'sent') await ring(statement, company, outcome, { owed, count: lines.length });
+  if (!['sent', 'nothing_owed'].includes(outcome)) await ring(statement, company, outcome, { owed, count: lines.length });
   return outcome;
+}
+
+/** A statement closed in the last week and never sent rings, never re-sends: a restart can stop a run between the two. */
+async function ringUnsent(statement, conn) {
+  const { company } = await resolveApRecipient(statement, conn);
+  await ring(statement, company, 'failed', { owed: Number(statement.total), count: Number(statement.invoice_count) });
+  return 'failed';
 }
 
 /** Closes every bell this run did not confirm. A failed send keeps its bell while the statement is closed but unsent. */
@@ -82,10 +97,13 @@ async function runMonthEndStatements({ conn = db, today = etDateString() } = {})
   if (!isEnabled('payerStatements')) return { skipped: 'gate_off' };
   const live = payerStatementAutoCloseLive();
   const ended = await conn('payer_statements').where({ status: 'open' }).where('period_end', '<', today).orderBy('id');
+  const unsent = !live ? [] : await conn('payer_statements').where({ status: 'finalized' }).whereNull('sent_at')
+    .where('finalized_at', '>', addETDays(new Date(), -UNSENT_LOOKBACK_DAYS)).orderBy('id');
   const outcomes = new Map();
   const counts = {};
-  for (const statement of ended) {
-    const outcome = await handleStatement(statement, conn, live).catch((err) => {
+  for (const statement of [...ended, ...unsent]) {
+    const step = statement.status === 'open' ? handleStatement(statement, conn, live) : ringUnsent(statement, conn);
+    const outcome = await step.catch((err) => {
       logger.error(`[payer-statement-autoclose] statement ${statement.id}: ${err.message}`);
       return 'error';
     });

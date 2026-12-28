@@ -158,6 +158,33 @@ describeDb('month-end company statements', () => {
     expect(await db('invoices').where({ payer_statement_id: id })).toHaveLength(1);
   });
 
+  test('the last visit voided between the count and the close: no $0 statement goes out and it stays open', async () => {
+    const id = await statement();
+    const conn = Object.assign((...args) => db(...args), {
+      raw: db.raw.bind(db),
+      fn: db.fn,
+      transaction: async (work) => {
+        await db('invoices').where({ payer_statement_id: id }).update({ status: 'void' });
+        return db.transaction(work);
+      },
+    });
+    await runMonthEndStatements({ conn, today: '2020-06-01' });
+    expect(mockSend).not.toHaveBeenCalled();
+    expect((await read(id)).status).toBe('open');
+    expect(await bells(id)).toHaveLength(0);
+  });
+
+  test('a run stopped after the close and before the email: the next run rings and does not email', async () => {
+    const id = await statement();
+    await db('payer_statements').where({ id }).update({ status: 'finalized', finalized_at: db.fn.now() });
+    await run();
+    await run();
+    expect(mockSend).not.toHaveBeenCalled();
+    const rows = await bells(id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ done_at: null, body: expect.stringContaining('did not go out') });
+  });
+
   test('a send that fails rings, and the next run does not email by itself', async () => {
     mockSend.mockResolvedValueOnce({ sent: false, reason: 'blocked' });
     const id = await statement();
