@@ -375,6 +375,65 @@ describe('extractAddressCandidates', () => {
     expect(extractAddressCandidates('quote for 100 Main St Venice FL')[0].locality).toBe(', Venice');
   });
 
+  // The verdict against a stored customer row is what reaches a draft: a wrong
+  // "match" prices someone else's house, a wrong "no" makes a customer a stranger.
+  const verdict = (text, line1, city, zip) => {
+    const { candidateRowVerdict } = require('../services/estimator-engine/scope-guards')._private;
+    const [cand] = extractAddressCandidates(text);
+    return cand ? candidateRowVerdict(cand, { address_line1: line1, city, zip }) : 'none';
+  };
+
+  test.each([
+    ['quote for 123 1/2 Palm St Venice FL', '2 Palm St'],
+    ['quote for 12-14 Oak Rd', '14 Oak Rd'],
+    ['quote for 12\u201314 Oak Rd', '14 Oak Rd'],
+  ])('a compound house number never grounds on its last part: %s', (text, wrongLine1) => {
+    expect(verdict(text, wrongLine1, 'Venice', '34285')).toBe('none');
+  });
+
+  test('a date before the address does not hide it', () => {
+    expect(extractAddressCandidates('on 12/14 100 Palm Ave')[0].variants).toContain('100 Palm Ave');
+  });
+
+  test.each([
+    ['100 Palm Ave Sarasota, FL', 'Sarasota', '34236'],
+    ['100 Palm Ave Sarasota, FL 34236', 'Sarasota', '34236'],
+    ['100 Palm Ave North Port, FL', 'North Port', '34287'],
+    ['100 Palm Ave North Port FL', 'North Port', '34287'],
+    ['100 Palm Ave N Port FL', 'North Port', '34287'],
+  ])('a city before ", FL" is kept and matches only that city: %s', (text, city, zip) => {
+    expect(verdict(`quote for ${text}`, '100 Palm Ave', city, zip)).toBe('match');
+    expect(verdict(`quote for ${text}`, '100 Palm Ave', 'Venice', '34285')).toBe('no');
+  });
+
+  test.each([
+    ['100 53rd Ave E Bradenton FL 34203', '100 53rd Ave E', 'Bradenton', '34203'],
+    ['100 53rd Ave East Bradenton, FL', '100 53rd Ave E', 'Bradenton', '34203'],
+    ['100 53rd Ave E FL 34203', '100 53rd Ave E', 'Bradenton', '34203'],
+    ['100 53rd Ave E, FL 34203', '100 53rd Ave E', 'Bradenton', '34203'],
+    ['100 Palm St W North Port FL', '100 Palm St W', 'North Port', '34287'],
+    ['100 Dr Martin Luther King Jr Blvd E Bradenton, FL', '100 Dr Martin Luther King Jr Blvd E', 'Bradenton', '34208'],
+  ])('a directional before the city stays with the street: %s', (text, line1, city, zip) => {
+    expect(verdict(`quote for ${text}`, line1, city, zip)).toBe('match');
+    expect(verdict(`quote for ${text}`, line1.replace(/ [EW]$/, ''), city, zip)).toBe('no');
+  });
+
+  test.each([
+    ['100 Avenue of the Flowers Longboat Key, FL 34228'],
+    ['100 Avenue of the Flowers Longboat Key FL 34228'],
+  ])('a street that starts with a suffix word keeps its name: %s', (text) => {
+    expect(verdict(`quote for ${text}`, '100 Avenue of the Flowers', 'Longboat Key', '34228')).toBe('match');
+    expect(verdict(`quote for ${text}`, '100 Avenue of the Flowers', 'Venice', '34285')).toBe('no');
+  });
+
+  test('locality forms at the edges of the street run', () => {
+    // Longer than the captured run: the city is split between run and tail.
+    expect(extractAddressCandidates('100 Dr Martin Luther King Jr Blvd North Port, FL')[0].locality).toBe(', North Port');
+    expect(extractAddressCandidates('100 Palm Ave Apt 6 Venice, FL')[0].locality).toBe(', Venice');
+    // Not a city we serve once the directional is taken off: stays whole.
+    expect(extractAddressCandidates('100 Palm Ave North Fort Myers FL')[0].locality).toBe(', North Fort Myers');
+  });
+
   test('boundary-only suffixes also bind a bare trailing ZIP', () => {
     // The bare-ZIP test used to consult the alias table alone, so Loop/Way/
     // Trail forms silently dropped their ZIP.

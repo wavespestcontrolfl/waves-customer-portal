@@ -18,6 +18,9 @@ const { runExclusive, wasLockSkipped } = require('../utils/cron-lock');
 const { lockCustomerComms, tryLockCustomerComms } = require('../utils/customer-comms-lock');
 const sendgrid = require('./sendgrid-mail');
 const logger = require('./logger');
+const { composeAdminAlert } = require('./admin-alert-compose');
+const { deliverOpsDigest } = require('./ops-digest');
+const { etDateString } = require('../utils/datetime-et');
 const { parseFragment } = require('parse5');
 const { wrapServiceEmail, ensureLegalTextFooter, blockPalette } = require('./email-template');
 const { PREP_TEMPLATE_BY_SEQUENCE_KEY, fillPrepButton, sequencePrepUrl } = require('./prep-email');
@@ -1520,6 +1523,48 @@ async function advanceEnrollment(enrollment, steps = null, passedStep = null) {
   return { sent: true, done: false, nextSendAt };
 }
 
+// A step that threw left its enrollment active and due, so the oldest-50 pick
+// took it again every minute; 50 of those stopped every other automation email
+// (sweep #7765 B10). It now waits out THROWN_STEP_RETRY_MS, and engineering is
+// told once a day per automation. An enrollment that is no longer active or due
+// (another settler moved it, which is one way a step throws) is left alone.
+const THROWN_STEP_RETRY_MS = 15 * 60 * 1000;
+async function deferThrownStep({ id, template_key: templateKey }) {
+  try {
+    const now = new Date();
+    const deferred = await db('automation_enrollments')
+      .where({ id, status: 'active' })
+      .where('next_send_at', '<=', now)
+      .update({ next_send_at: new Date(now.getTime() + THROWN_STEP_RETRY_MS), updated_at: now });
+    if (!deferred) return;
+    const alert = composeAdminAlert({
+      area: 'System',
+      action: 'fix an automation email that cannot send',
+      why: 'A step failed before its email was sent, and it is tried again every 15 minutes.',
+      severity: 'broken',
+      link: '/admin/newsletter?tab=automations',
+      subject: { type: 'check', id: `automation-step-failing:${templateKey}` },
+      doneWhen: 'automation_step_sent',
+      who: 'claude',
+    });
+    await deliverOpsDigest({
+      key: 'automation-step-failing',
+      subject: 'FIX: an automation email cannot send',
+      headline: alert.headline,
+      summary: alert.why,
+      text: `Automation "${templateKey}", enrollment ${id}: the step threw before its email was sent. The error is in the server log under [automation-runner].`,
+      audience: 'engineering',
+      link: alert.link,
+      metadata: alert.metadata,
+      dedupeKey: `automation-step-failing:${templateKey}:${etDateString(now)}`,
+      dedupeWindowMs: 24 * 60 * 60 * 1000,
+      sendEmail: async () => ({ ok: true }),
+    });
+  } catch (err) {
+    logger.error(`[automation-runner] enrollment ${id} could not be deferred or reported: ${err.message}`);
+  }
+}
+
 /**
  * Scheduler tick — process all enrollments whose next step is due.
  */
@@ -1545,7 +1590,7 @@ async function processDueSteps() {
       }))
     .orderBy('e.next_send_at', 'asc')
     .limit(50)
-    .select('e.id');
+    .select('e.id', 'e.template_key');
 
   if (!due.length) return { processed: 0 };
 
@@ -1557,6 +1602,7 @@ async function processDueSteps() {
       processed++;
     } catch (err) {
       logger.error(`[automation-runner] enrollment ${row.id} step failed: ${err.message}`);
+      await deferThrownStep(row);
     }
   }
   return { processed };

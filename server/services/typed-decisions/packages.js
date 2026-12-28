@@ -283,8 +283,8 @@ const VISIT_ACCESS = {
 
 // What a photo shows that should not be public (Clef second wave, idea 3;
 // owner CW-D5 2026-10-02). One photo per request, Clef only (Jev takes no
-// images). The first caller is the technician social post (routes/tech-social.js),
-// in shadow: the publish path has no image check today. Every question asks the
+// images). Nothing asks it now: its one caller, the technician social post, was
+// removed 2026-12-25. Recorded answers still open on the Typed tab. Every question asks the
 // positive ("does it show ..."), never a negation. This is not identification:
 // nothing here names a pest, plant or person. `surface` is where the photo is
 // headed (social | report | blog_hero); `caption` is the text published with it.

@@ -80,7 +80,7 @@ import usePriorTrapsSet, { needsTrapCountOutRoster } from "../../hooks/usePriorT
 import useIsMobile from "../../hooks/useIsMobile";
 import useLockBodyScroll from "../../hooks/useLockBodyScroll";
 import { formatLabelRate, formatMeasuredAmount, formatMeasuredRange } from "../../lib/mix-amount";
-import { filterRankedProducts } from "../../lib/fast-complete-products";
+import { filterRankedProducts, noAmountNote } from "../../lib/fast-complete-products";
 import {
   STATION_TYPE_PROGRAM, TREATMENT_AREA_FIELD_KEYS, completionAreasForTypedFindings, isNoPesticideCloseoutAllowed, parseApplicationAreas,
   priorTrapCountFromStations, rodentTrapCountOutWarning,
@@ -108,9 +108,10 @@ import { visitNoteRows } from "../../components/schedule/VisitNotes";
 import { fieldName } from "../../lib/field-names";
 import StopLookFor from "../../components/admin/StopLookFor";
 import StopDocuments from "../../components/admin/StopDocument";
-import { visitProductRates, visitProtocolForAsk } from "../../lib/visit-product-rates";
+import { stopProducts, visitProductRates, visitProtocolForAsk } from "../../lib/visit-product-rates";
 import { outsideRowFields, tracedSprayFill } from "../../lib/outside-spray-rules";
-import { pickedFeetByStop, shownTanks } from "../../lib/pest-tanks";
+import { pickedFeetByStop } from "../../lib/pest-tanks";
+import { feetMissingNote, shownTanks } from "../../lib/pest-sheet-rows";
 import { bandOf, pestBandNote } from "../../lib/spray-gallons";
 import JobCardLawnGrass from "../../components/schedule/JobCardLawnGrass";
 import JobCardLawnTreatment from "../../components/schedule/JobCardLawnTreatment";
@@ -6912,9 +6913,12 @@ function VisitStock({ readiness, children }) {
   const stock = useMemo(() => new Map((readiness?.stock || []).map((item) => [String(item.productId), { ...item, ordersReadAt: readiness.ordersReadAt }])), [readiness]);
   return <VisitStockContext.Provider value={stock}>{children}</VisitStockContext.Provider>;
 }
+// The newer of two reads of one product's place on the order list.
+const newerRead = (a, b) => (!a?.order || (b?.order && b.ordersReadAt > a.ordersReadAt) ? b : a);
 export function JobCardOrderButton(props) {
   const stockOrders = useStockOrders();
-  const item = useContext(VisitStockContext)?.get(String(props.productId));
+  // The card says it for every product, low or not (`order.cart`, owner 2026-12-26).
+  const item = newerRead(useContext(VisitStockContext)?.get(String(props.productId)), props.order?.cart);
   if (!stockOrders || !item?.order) return <RestockRequestButton {...props} />;
   const state = stockOrders.stateOf(item);
   return (
@@ -7457,10 +7461,26 @@ function JobCardCareful({ notes, service, dayServices, D }) {
   ));
 }
 
-// Why the card lists no products. A one-time lawn visit still waiting for its treatment says so in the pick at the top.
-function NoProductsNote({ card, products, D }) {
-  if (products.length > 0 || card.lawnTreatment?.picked === null) return null;
-  return <div style={{ fontSize: 14, color: D.muted }}>{card.lineNote || "No protocol products matched this visit."}</div>;
+// Above the products: the visit they are for, each add-on's note, or why the card lists none. A one-time lawn visit still waiting for
+// its treatment says so in the pick at the top, and a bait station visit has its products on its own card (`products` leaves them out).
+function ProductsHead({ card, products, D }) {
+  const addons = card.addons || [];
+  const visitOf = ({ visit }) => (visit?.number ? `visit ${visit.number}` : "");
+  const extra = addons.map((a) => (visitOf(a) ? `${a.name} (${visitOf(a)})` : a.name)).join(", ");
+  // A trapping or exclusion visit pictures what it uses right below.
+  const pictured = card.serviceLine === "rodent" && card.equipment?.length > 0;
+  const none = !card.products?.length && card.lawnTreatment?.picked !== null && !pictured;
+  return <>
+    {products.length > 0 && (
+      <div style={{ fontSize: 14, fontWeight: 500, color: D.muted, margin: "14px 0 6px" }}>
+        {["Products", visitOf(card), extra && `+ ${extra}`].filter(Boolean).join(" · ")}
+      </div>
+    )}
+    {addons.filter((a) => a.note).map((a) => (
+      <div key={a.name} style={{ fontSize: 13, color: D.muted, marginBottom: 6 }}>{a.name}: {a.note}</div>
+    ))}
+    {none && <div style={{ fontSize: 14, color: D.muted }}>{card.lineNote || "No protocol products matched this visit."}</div>}
+  </>;
 }
 
 // The stop's one screen (owner 2026-12-23): how to reach them, what to check, amounts, then what to know. A product's name,
@@ -7513,7 +7533,7 @@ export function JobCardTab({ card, service, dayServices, loading, error, D, lawn
   if (error || !card) {
     return <div style={{ padding: 24, textAlign: "center", color: D.muted }}>Job card unavailable right now.</div>;
   }
-  const products = card.products || [];
+  const products = stopProducts(card);
   const notes = card.notes || {};
   const pending = Boolean(lawn?.pending);
   // The grass and size box says these plan blocks in plain words, so the warnings below it list only the others.
@@ -7542,16 +7562,8 @@ export function JobCardTab({ card, service, dayServices, loading, error, D, lawn
       <LawnMixSheet card={card} colors={D} lawn={lawn}>
       <TreeShrubMixSheet card={card} colors={D} request={adminFetch} onSaved={onInfoChanged}>
       <ServiceMixSheet card={card} colors={D}>
-      {products.length > 0 && (
-        <div style={{ fontSize: 14, fontWeight: 500, color: D.muted, margin: "14px 0 6px" }}>
-          Products{card.visit?.number ? ` · visit ${card.visit.number}` : ""}{card.addons?.length ? ` · + ${card.addons.map((a) => (a.visit?.number ? `${a.name} (visit ${a.visit.number})` : a.name)).join(", ")}` : ""}
-        </div>
-      )}
-      {(card.addons || []).filter((a) => a.note).map((a) => (
-        <div key={a.name} style={{ fontSize: 13, color: D.muted, marginBottom: 6 }}>{a.name}: {a.note}</div>
-      ))}
+      <ProductsHead card={card} products={products} D={D} />
       {products.map((p) => productCard(p))}
-      <NoProductsNote card={card} products={products} D={D} />
       </ServiceMixSheet>
       </TreeShrubMixSheet>
       </LawnMixSheet>
@@ -13564,7 +13576,7 @@ export function CompletionPanel({
       return;
     }
     pestDefaultMixSeededRef.current = true;
-    const rows = applyTaurusYearlyLimit(pestDefaultMixSelections(products, shownTanks(service.id, protocolCompletionDefaults?.pestBand)), taurusYearly)
+    const rows = applyTaurusYearlyLimit(pestDefaultMixSelections(products, shownTanks(service.id, protocolCompletionDefaults)), taurusYearly)
       .filter(({ product }) => !protocolCompletionDefaultsRemovedIds.includes(String(product.id)))
       .map(({ product, totalAmount }) => ({
       // A regular pest visit's seeded rows start on their area (owner
@@ -19151,7 +19163,7 @@ export function CompletionPanel({
   const mixNotes = [quietLimit(taurusYearlyNote(taurusYearly, selectedProducts, {
     mixVisit: isRegularPestVisit && protocolCompletionDefaultsSettled,
     countChecked: protocolCompletionDefaultsSettled, service,
-  })), ...warned([termiteMixNote(service, selectedProducts)]), pestBandNote(selectedProducts, { cardDefaults: protocolCompletionDefaults }), useMissedPicksNote(service, products, selectedProducts)].filter(Boolean);
+  })), noAmountNote(selectedProductsMissingActualAmount), feetMissingNote(selectedProducts, service.id, protocolCompletionDefaults), ...warned([termiteMixNote(service, selectedProducts)]), pestBandNote(selectedProducts, { cardDefaults: protocolCompletionDefaults }), useMissedPicksNote(service, products, selectedProducts)].filter(Boolean);
   if (isMobile) {
     const M = CP_M;
     const font = "'Roboto', Arial, sans-serif";

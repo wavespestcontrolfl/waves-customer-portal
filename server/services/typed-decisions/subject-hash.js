@@ -14,7 +14,7 @@
  *    wrote (admin-typed-decisions.js), so a row edited later reads as changed.
  *  - social post photo: the hosted photo's URL (an unguessable key minted per
  *    upload, so it names exactly one image) plus the caption the model was
- *    given; photo-privacy-shadow.js builds the state the same way.
+ *    given.
  *  - lawn diagnosis summary: the stored contract's customer_summary, trimmed,
  *    whose sentences lawn-jev-timing-check.js put to Jev one by one.
  */

@@ -9,6 +9,7 @@ jest.mock('../services/sendgrid-mail', () => ({
   isConfigured: jest.fn(() => true),
   sendOne: jest.fn(),
 }));
+jest.mock('../services/ops-digest', () => ({ deliverOpsDigest: jest.fn(async () => ({ ok: true })) }));
 jest.mock('../services/logger', () => ({
   info: jest.fn(),
   warn: jest.fn(),
@@ -59,6 +60,7 @@ const {
 } = require('../services/automation-runner');
 const db = require('../models/db');
 const sendgrid = require('../services/sendgrid-mail');
+const { deliverOpsDigest } = require('../services/ops-digest');
 const { buildConsultationEmailBlock } = require('../services/lead-consultation-email-block');
 const BillingEmailAuthority = require('../services/billing-channel-email-authority');
 const ContactPrefs = require('../services/contact-notification-prefs');
@@ -1221,6 +1223,67 @@ describe('automation runner scheduler tick', () => {
     // off in the Automations tab immediately holds its in-flight enrollments.
     expect(dueChain.join).toHaveBeenCalledWith('automation_templates as t', 't.key', 'e.template_key');
     expect(dueChain.where).toHaveBeenCalledWith('t.enabled', true);
+  });
+});
+
+describe('a step that throws before it sends (sweep #7765 B10)', () => {
+  const { processDueSteps } = require('../services/automation-runner');
+  const MINUTE = 60 * 1000;
+  const badStep = { id: 'step-1', step_order: 0, delay_hours: 0, enabled: true, html_body: '<p>Hi</p>', from_email: 'stranger@example.com' };
+
+  // The tick's reads for one due enrollment whose step cannot be prepared (a from address outside the allowlist).
+  function oneBrokenEnrollment(deferral) {
+    const due = chain({ result: [{ id: 'enr-1', template_key: 'welcome' }] });
+    due.select = jest.fn(() => due);
+    setDbQueues({
+      'automation_enrollments as e': [due],
+      automation_enrollments: [
+        chain({ first: { id: 'enr-1', status: 'active', template_key: 'welcome', email: 'pat@example.com', current_step: 0 } }),
+        deferral,
+      ],
+      automation_templates: [chain({ first: { key: 'welcome', name: 'Welcome', asm_group: 'service' } })],
+      automation_steps: [chain({ result: [badStep] })],
+    });
+  }
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    sendgrid.isConfigured.mockReturnValue(true);
+  });
+
+  test('waits 15 minutes, so it stops holding a place in every tick, and engineering is told once a day', async () => {
+    const deferral = chain({ updateResult: 1 });
+    oneBrokenEnrollment(deferral);
+    const before = Date.now();
+
+    expect(await processDueSteps()).toEqual({ processed: 0 });
+
+    // Only a row that is still active and due is moved.
+    expect(deferral.where).toHaveBeenCalledWith({ id: 'enr-1', status: 'active' });
+    expect(deferral.where).toHaveBeenCalledWith('next_send_at', '<=', expect.any(Date));
+    const wait = deferral.update.mock.calls[0][0].next_send_at.getTime() - before;
+    expect(wait).toBeGreaterThanOrEqual(15 * MINUTE);
+    expect(wait).toBeLessThan(16 * MINUTE);
+    expect(sendgrid.sendOne).not.toHaveBeenCalled();
+    expect(deliverOpsDigest).toHaveBeenCalledTimes(1);
+    const digest = deliverOpsDigest.mock.calls[0][0];
+    expect(digest).toMatchObject({ audience: 'engineering', headline: 'System — fix an automation email that cannot send' });
+    expect(digest.dedupeKey).toMatch(/^automation-step-failing:welcome:\d{4}-\d{2}-\d{2}$/);
+    // The feed row names the automation, never the customer.
+    expect(JSON.stringify(digest)).not.toContain('pat@example.com');
+  });
+
+  test('an enrollment another writer already finished or moved is not reported', async () => {
+    oneBrokenEnrollment(chain({ updateResult: 0 }));
+    await processDueSteps();
+    expect(deliverOpsDigest).not.toHaveBeenCalled();
+  });
+
+  test('a failed deferral does not stop the tick', async () => {
+    const deferral = chain();
+    deferral.update = jest.fn(async () => { throw new Error('database away'); });
+    oneBrokenEnrollment(deferral);
+    await expect(processDueSteps()).resolves.toEqual({ processed: 0 });
   });
 });
 

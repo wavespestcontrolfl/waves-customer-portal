@@ -9727,28 +9727,61 @@ async function handleDisputeFunds(dispute, eventType) {
 }
 
 /**
- * mandate.updated — Customer revoked ACH authorization, or status changed.
- * If revoked/inactive, suspend autopay and flag the customer.
+ * mandate.updated — a bank authorization was revoked or rejected ('inactive').
+ *
+ * It ends ONE bank account's authorization, so it turns Auto Pay off only for a
+ * customer whose Auto Pay is using that bank. A customer who pays by card, or by
+ * another bank, keeps Auto Pay: turning it off here skipped their next charge.
+ * The revoked bank row itself is always blocked for charging and re-selection.
+ *
+ * Nothing is caught: a failed write escapes to the dispatcher, which answers 500
+ * so Stripe delivers the event again. Every write is safe to repeat.
  */
 async function handleMandateUpdated(mandate) {
-  const status = mandate.status;
-  const pmId = mandate.payment_method;
-  logger.info(`[stripe-webhook] Mandate updated: ${mandate.id} status=${status} pm=${pmId}`);
+  const pmId = typeof mandate.payment_method === 'string' ? mandate.payment_method : mandate.payment_method?.id;
+  logger.info(`[stripe-webhook] Mandate updated: ${mandate.id} status=${mandate.status} pm=${pmId}`);
+  // Stripe also reports a one-payment mandate 'inactive' once it has been used.
+  // That is not a revocation.
+  if (mandate.status !== 'inactive' || mandate.type === 'single_use' || !pmId) return;
 
-  if (status === 'inactive') {
-    try {
-      const pm = await db('payment_methods').where({ stripe_payment_method_id: pmId }).first();
-      if (pm?.customer_id) {
-        await db('customers').where({ id: pm.customer_id }).update({
-          ach_status: 'revoked',
-          autopay_enabled: false,
-        }).catch(() => {});
-        logger.warn(`[stripe-webhook] ACH mandate revoked for customer ${pm.customer_id} — autopay disabled`);
-      }
-    } catch (err) {
-      logger.error(`[stripe-webhook] Mandate update handler failed: ${err.message}`);
+  const disabled = [];
+  await db.transaction(async (trx) => {
+    // CUSTOMER rows first, then the method rows: the order every Auto Pay
+    // mutation takes (see handlePaymentMethodDetached).
+    const owners = await trx('payment_methods').where({ stripe_payment_method_id: pmId }).select('customer_id');
+    const customerIds = [...new Set(owners.map((r) => r.customer_id))].sort();
+    for (const customerId of customerIds) {
+      await trx('customers').where({ id: customerId }).forUpdate().first('id');
     }
+    const rows = await trx('payment_methods')
+      .where({ stripe_payment_method_id: pmId })
+      .forUpdate()
+      .select('id', 'customer_id');
+    for (const row of rows) {
+      if (await revokeBankRow(trx, row, { mandateId: mandate.id, pmId })) disabled.push(row.customer_id);
+    }
+  });
+  for (const customerId of disabled) {
+    logger.warn(`[stripe-webhook] ACH mandate revoked for customer ${customerId} — autopay disabled`);
   }
+}
+
+// Returns true when the revoked bank was the one Auto Pay was using.
+async function revokeBankRow(trx, row, { mandateId, pmId }) {
+  // Read before the row below is blocked: a blocked row is no longer selectable.
+  const inCharge = (await require('../services/autopay-eligibility')
+    .getAutopaySelectedMethodIds({ id: row.customer_id }, trx, { rethrow: true })).includes(String(row.id));
+  await trx('payment_methods').where({ id: row.id }).update({ ach_status: 'verification_failed', autopay_enabled: false });
+  if (!inCharge) return false;
+  await trx('customers').where({ id: row.customer_id }).update({ ach_status: 'revoked', autopay_enabled: false });
+  // The event commits with the state, as in handlePaymentMethodDetached.
+  await require('../services/autopay-log').logAutopay(row.customer_id, 'autopay_disabled', {
+    paymentMethodId: row.id,
+    details: { source: 'ach_mandate_revoked', stripe_payment_method_id: pmId, stripe_mandate_id: mandateId },
+    db: trx,
+    required: true,
+  });
+  return true;
 }
 
 /**
@@ -9896,6 +9929,7 @@ module.exports = router;
 module.exports._resolveMirrorInvoiceScope = resolveMirrorInvoiceScope;
 module.exports._webhookInvoiceRefusesEnrollment = webhookInvoiceRefusesEnrollment;
 module.exports._handleRefundFailed = handleRefundFailed;
+module.exports._handleMandateUpdated = handleMandateUpdated;
 module.exports._handlePaymentMethodAutomaticallyUpdated = handlePaymentMethodAutomaticallyUpdated;
 module.exports._withDisputeRenewalGate = withDisputeRenewalGate;
 module.exports._handleDisputeCreated = handleDisputeCreated;

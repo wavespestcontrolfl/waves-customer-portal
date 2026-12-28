@@ -52,9 +52,6 @@
   --tech-warn-text: #854d0e;
   --tech-error-text: #a32d2d;
   --tech-error-bg: rgba(194, 65, 12, 0.13);
-  --tech-danger-bg: #dc2626;
-  --tech-danger-border: #b91c1c;
-  --tech-danger-fg: #ffffff;
   color: var(--tech-text);
   font-family: "Roboto", system-ui, sans-serif;
   font-size: 14px;
@@ -123,7 +120,7 @@
 .tech-visit-title { margin: 0; color: var(--tech-title-color); font-family: inherit; font-size: 18px; font-weight: 500; line-height: 1.35; letter-spacing: -0.005em; }
 /* An UPPERCASE section label like the Today page's overlines, at the 14px floor
    (the portal-brand gate bans smaller text in this stylesheet). */
-.tech-visit-section-title { margin: 0 0 8px; color: var(--tech-section-color); font-size: 14px; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; }
+.tech-visit-section-title { margin: 0 0 8px; color: var(--tech-section-color); font-size: 14px; font-weight: 500; }
 .tech-visit-light-card { padding: 12px; border: 1px solid var(--tech-border); border-radius: var(--tech-card-radius); background: var(--tech-card); color: var(--tech-text); box-shadow: var(--tech-card-shadow); }
 .tech-visit-muted { margin: 4px 0; color: var(--tech-muted); font-size: 14px; overflow-wrap: anywhere; }
 .tech-visit-warning { color: var(--tech-error-text); }
@@ -160,12 +157,13 @@
 .ui-control.tech-visit-control::placeholder { color: var(--tech-faint); }
 .ui-action.tech-visit-action { font-family: inherit; font-size: 14px; font-weight: var(--tech-btn-weight); text-transform: var(--tech-btn-transform); letter-spacing: var(--tech-btn-tracking); border-radius: var(--tech-btn-radius); color: var(--tech-text); border: 1px solid var(--tech-btn-border); background: var(--tech-btn-bg); }
 .ui-action.tech-visit-action:hover:where(:not(:disabled)) { background: var(--tech-subtle); }
+/* Back, Cancel and Remove: words only, no box (admin contract rule 2). */
+.ui-action.tech-visit-action.ui-btn-ghost:not([aria-pressed='true']) { background: transparent; border-color: transparent; }
+.ui-action.tech-visit-action.ui-btn-ghost:not([aria-pressed='true']):hover:where(:not(:disabled)) { background: var(--tech-subtle); }
 .ui-action.tech-visit-primary { background: var(--tech-cta-bg); border-color: var(--tech-cta-border); color: var(--tech-cta-fg); }
 .ui-action.tech-visit-primary:hover:where(:not(:disabled)) { background: var(--tech-cta-bg-hover); }
 .ui-action.tech-visit-primary:not(.ui-btn-primary) { background: var(--tech-inline-primary-bg); border-color: var(--tech-inline-primary-border); color: var(--tech-inline-primary-fg); }
 .ui-action.tech-visit-primary:not(.ui-btn-primary):hover:where(:not(:disabled)) { background: var(--tech-inline-primary-bg); opacity: 0.92; }
-.ui-action.tech-visit-action.tech-visit-danger { background: var(--tech-danger-bg); border-color: var(--tech-danger-border); color: var(--tech-danger-fg); }
-.ui-action.tech-visit-action.tech-visit-danger:hover:where(:not(:disabled)) { background: var(--tech-danger-border); }
 .ui-action.tech-visit-wide { width: 100%; }
 .ui-action.tech-visit-action:focus-visible { outline: 2px solid var(--tech-focus); outline-offset: 2px; }
 .ui-action.tech-visit-action[aria-pressed='true'],
@@ -280,8 +278,8 @@
   --tech-wrapup-btn-radius: 999px;
   --tech-wrapup-btn-bg: transparent;
   --tech-wrapup-btn-border: #111111;
-  --tech-wrapup-btn-transform: uppercase;
-  --tech-wrapup-btn-tracking: 0.3px;
+  --tech-wrapup-btn-transform: none;
+  --tech-wrapup-btn-tracking: 0;
   --tech-wrapup-btn-weight: 500;
   --tech-wrapup-chip-border: #d4d4d8;
   --tech-wrapup-chip-bg: #ffffff;
@@ -289,7 +287,7 @@
   color: var(--tech-text);
   font-family: "Roboto", Arial, sans-serif;
 }
-.tech-wrapup .tech-visit-section-title { margin: 0 0 8px; color: var(--tech-section-color); font-size: 14px; font-weight: 500; letter-spacing: 0.3px; text-transform: uppercase; }
+.tech-wrapup .tech-visit-section-title { margin: 0 0 8px; color: var(--tech-section-color); font-size: 14px; font-weight: 500; }
 .tech-wrapup .tech-visit-muted { color: var(--tech-muted); }
 .tech-wrapup .ui-control.tech-visit-control { min-height: 48px; padding: 0 16px; border: 1px solid var(--tech-border-strong); border-radius: var(--tech-wrapup-control-radius); background: var(--tech-input-bg); color: var(--tech-text); font-size: 16px; font-weight: 400; }
 .tech-wrapup .ui-control.tech-visit-control:focus { border-color: var(--tech-focus); --tw-ring-color: var(--tech-focus); }
@@ -445,7 +443,7 @@
 /* About five rows (56px each) and a half, so a longer list shows it scrolls; the list scrolls inside itself. */
 .tech-product-search--inline .tech-product-inline-results { margin-top: 8px; max-height: 308px; overflow-y: auto; overscroll-behavior: contain; }
 .tech-product-picker-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 12px; padding: 10px 18px 12px; }
-.tech-product-group-title { margin: 0 0 4px; color: var(--tech-muted); font-size: 14px; font-weight: 500; letter-spacing: 0.04em; line-height: 1.25; text-transform: uppercase; }
+.tech-product-group-title { margin: 0 0 4px; color: var(--tech-muted); font-size: 14px; font-weight: 500; line-height: 1.25; }
 .tech-product-list { display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--tech-border); border-radius: var(--tech-card-radius); background: var(--tech-card); }
 .ui-action.tech-visit-action.tech-product-option { justify-content: space-between; gap: 10px; width: 100%; height: auto; min-height: 56px; padding: 8px 12px; border: 0; border-radius: 0; background: transparent; text-align: left; white-space: normal; }
 .ui-action.tech-visit-action.tech-product-option + .tech-product-option { border-top: 0.5px solid var(--tech-border); }
@@ -521,7 +519,7 @@
 .tech-visit-promise-text { margin: 0; font-size: 16px; line-height: 1.35; overflow-wrap: anywhere; }
 .tech-report-sources { margin: 4px 0 0; padding-left: 20px; color: var(--tech-text); font-size: 14px; }
 .tech-report-parts { margin-bottom: 8px; }
-.tech-report-part-title { margin: 12px 0 2px; color: var(--tech-muted); font-size: 14px; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; }
+.tech-report-part-title { margin: 12px 0 2px; color: var(--tech-muted); font-size: 14px; font-weight: 500; }
 .tech-report-part-text { margin: 0; font-size: 16px; line-height: 1.45; overflow-wrap: anywhere; }
 .tech-report-confirm { box-sizing: border-box; width: 100%; margin: 0; }
 .ui-action.tech-report-back { margin-bottom: 12px; }
@@ -532,7 +530,7 @@
    (SchedulePage CompletionPanel mobile render, M tokens): page #FAFAFA, white
    cards, hairline #E5E5E5, ink #111111, grey #737373 / #A3A3A3, Roboto; inputs 48px
    with a 12px radius and a 1px hairline; buttons are 999px pills (primary: ink
-   fill, 14px / 500, uppercase, 0.3px spacing; secondary: ink outline). Scoped, so
+   fill, 14px / 500; secondary: ink outline). Scoped, so
    the pest, Tree & Shrub and re-service sheets are unchanged. */
 .tech-lawn-sheet {
   --tech-bg: #fafafa;
@@ -557,8 +555,8 @@
   --tech-lawn-btn-bg: transparent;
   --tech-lawn-btn-border: #111111;
   --tech-lawn-btn-weight: 500;
-  --tech-lawn-btn-transform: uppercase;
-  --tech-lawn-btn-tracking: 0.3px;
+  --tech-lawn-btn-transform: none;
+  --tech-lawn-btn-tracking: 0;
   --tech-lawn-selected-bg: #f5f5f5;
   --tech-lawn-selected-border: #111111;
   --tech-lawn-selected-fg: #111111;
@@ -585,13 +583,13 @@
 .tech-lawn-sheet .tech-lawn-contact .tech-lawn-call { display: block; margin: 2px 0 0; padding: 0; border: 0; background: transparent; font-family: inherit; line-height: inherit; text-align: left; cursor: pointer; color: var(--tech-link-color); font-size: 14px; text-decoration: underline; }
 .tech-lawn-sheet .tech-lawn-contact .tech-lawn-name { margin: 0 0 4px; color: var(--tech-title-color); font-size: 16px; font-weight: 500; }
 
-/* Section labels: the page's small uppercase grey label (at the 14px floor). */
+/* Section labels: the page's small grey label (at the 14px floor). */
 .tech-lawn-sheet .tech-visit-choice-section { margin-bottom: 20px; }
-.tech-lawn-sheet .tech-visit-section-title { margin: 0 0 8px; color: var(--tech-section-color); font-size: 14px; font-weight: 500; letter-spacing: 0.3px; text-transform: uppercase; }
+.tech-lawn-sheet .tech-visit-section-title { margin: 0 0 8px; color: var(--tech-section-color); font-size: 14px; font-weight: 500; }
 .tech-lawn-sheet .tech-visit-section-title label { color: inherit; }
 .tech-lawn-sheet .tech-visit-muted { color: var(--tech-muted); }
 /* Time on-site: the page's card (white, hairline, rounded, 16px padding,
-   20px below), the small uppercase label, and big tabular digits (28px / 500 / 1.15). */
+   20px below), the small label, and big tabular digits (28px / 500 / 1.15). */
 .tech-lawn-sheet .tech-visit-on-site { margin-bottom: 20px; padding: 16px; border: 1px solid var(--tech-border); border-radius: var(--tech-lawn-card-radius); background: var(--tech-card); box-shadow: var(--tech-card-shadow); }
 .tech-lawn-sheet .tech-visit-on-site .tech-visit-section-title { margin: 0 0 8px; }
 .tech-lawn-sheet .tech-visit-on-site-time { margin: 0; color: var(--tech-title-color); font-family: 'JetBrains Mono', ui-monospace, Menlo, monospace; font-size: 28px; font-weight: 500; line-height: 1.15; font-variant-numeric: tabular-nums; }
@@ -646,7 +644,7 @@
 .tech-lawn-sheet .tech-guide-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .tech-lawn-sheet .tech-guide-empty { margin: 0; padding: 10px 14px; }
 /* Catalog search results stay a plain list inside one hairline card: the pill
-   rule above would otherwise give each row its own ink pill and uppercase it. */
+   rule above would otherwise give each row its own ink pill. */
 .tech-lawn-sheet .tech-product-list { border: 1px solid var(--tech-border); border-radius: var(--tech-lawn-control-radius); }
 .tech-lawn-sheet .ui-action.tech-visit-action.tech-product-option { min-height: 56px; border: 0; border-radius: 0; letter-spacing: 0; text-transform: none; }
 .tech-lawn-sheet .ui-action.tech-visit-action.tech-product-option + .tech-product-option { border-top: 1px solid var(--tech-border); }

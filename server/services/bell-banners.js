@@ -5,7 +5,7 @@
  * banner (APNs push) through triggerNotification, pushOnly: the bell row is already written by the caller.
  *   A. sms_operational_followup ("text follow-up due") and call_commitment_overdue ("promise to a caller overdue")
  *      push only between 7:00 AM and 9:00 PM Eastern. Outside those hours the bell row stays and no banner is sent
- *      (the 8 AM summary banner covers them).
+ *      (one still unread and open at 8 AM gets its own banner then: nextMorning).
  *   B. new_lead_email (a lead created from an email, or an email that completed a quote request) pushes at any hour, like
  *      a text (owner 2026-11-04, "ring new"). Its
  *      writer names the kind with notifyAdmin's `bannerKind` option, kept on the row as `choiceKey` for that alert's own setting.
@@ -25,10 +25,10 @@ const logger = require('./logger');
 const { etParts } = require('../utils/datetime-et');
 
 // nightQuiet: no banner at night (9:00 PM to 7:00 AM Eastern). gate: the feature-gates reader that turns the kind on;
-// a kind with no gate is always on.
+// a kind with no gate is always on. nextMorning: one held back overnight goes out at 8 AM by name (owner 2026-12-28).
 const BELL_BANNER_KINDS = Object.freeze({
-  sms_operational_followup: Object.freeze({ nightQuiet: true }),
-  call_commitment_overdue: Object.freeze({ nightQuiet: true }),
+  sms_operational_followup: Object.freeze({ nightQuiet: true, nextMorning: true }),
+  call_commitment_overdue: Object.freeze({ nightQuiet: true, nextMorning: true }),
   new_lead_email: Object.freeze({ nightQuiet: false }),
   // A website quote (routes/public-quote.js, the quote wizard's new-lead bell): any hour, like a web form lead.
   new_lead_quote: Object.freeze({ nightQuiet: false }),
@@ -39,10 +39,10 @@ const BELL_BANNER_KINDS = Object.freeze({
   // 2026-11-26 "build both"): the call is over, so no banner at night. No gate of its own.
   live_call_next_step: Object.freeze({ nightQuiet: true }),
   // A customer stuck booking from an estimate (estimate-stuck-alert.js, owner 2026-11-05 "1, 2 and 3").
-  estimate_stuck: Object.freeze({ nightQuiet: true }),
+  estimate_stuck: Object.freeze({ nightQuiet: true, nextMorning: true }),
   // A phone-yes card filed, or time short on it (call-phone-yes-bell.js, owner
   // 2026-11-18 "ok go", phone-yes step 1). Its writer runs only under GATE_CALL_PHONE_YES_ACCEPT.
-  call_phone_yes: Object.freeze({ nightQuiet: true }),
+  call_phone_yes: Object.freeze({ nightQuiet: true, nextMorning: true }),
   // Live office-hours transfer where the handoff packet failed to save (relay-transfer.js):
   // the staff member is answering the call right now, so push immediately with the call sound.
   sandy_transfer_no_context: Object.freeze({ nightQuiet: false }),
@@ -53,10 +53,10 @@ const BELL_BANNER_KINDS = Object.freeze({
   // office hours only (7 AM–9 PM ET; covers 7:45 AM for an 8:00 AM callback through 7:45 PM).
   lead_callback_reminder: Object.freeze({ nightQuiet: true }),
   // A customer accepted an estimate online (routes/estimate-public.js, owner 2026-12-24): good news keeps until morning,
-  // when its own banner goes out (nextMorning: the 8 AM summary counts only work, so it would never mention a finished sale).
+  // when its own banner goes out.
   estimate_accepted: Object.freeze({ nightQuiet: true, nextMorning: true }),
   // A chargeback opened (routes/stripe-webhook.js, owner 2026-12-24): days to answer it, so no banner at night.
-  dispute_opened: Object.freeze({ nightQuiet: true }),
+  dispute_opened: Object.freeze({ nightQuiet: true, nextMorning: true }),
   // What a technician's own phone would have said (tech-alerts.js, owner 2026-12-26): at the hour it happens, as it was.
   tech_alert_office: Object.freeze({ nightQuiet: true }),
 });
@@ -204,18 +204,22 @@ function bannerAfterWrite(result, { metadata = null, trx = null } = {}) {
 const NEXT_MORNING_KINDS = Object.keys(BELL_BANNER_KINDS).filter((kind) => BELL_BANNER_KINDS[kind].nextMorning);
 
 /**
- * The banners last night held back for the nextMorning kinds, sent with the 8 AM summary (morning-banner.js): one per row
- * still unread and open, once (a claim per row, so a second instance sends nothing). Never throws.
+ * The banners last night held back for the nextMorning kinds, sent at 8 AM (scheduler.js): one per row
+ * still unread and open, once (a claim per ring, so a second instance sends nothing and a ring on a later night still goes out). Never throws.
  */
 async function sendOvernightBanners(now = new Date()) {
   try {
+    // The last ring decides, not the row's age: a row that rang again after 7 AM already had its banner. A writer that
+    // named its kind with `bannerKind` left it on the row as choiceKey.
     const rows = await db('notifications').where({ recipient_type: 'admin' }).whereNull('read_at').whereNull('done_at')
-      .whereRaw("metadata->>'triggerKey' = ANY(?::text[])", [NEXT_MORNING_KINDS])
-      .whereBetween('created_at', [new Date(now.getTime() - 12 * 3600e3), now]).orderBy('created_at').select('id', 'created_at', 'metadata');
-    for (const row of rows.filter((r) => isNightQuiet(new Date(r.created_at)))) {
+      .whereRaw("COALESCE(metadata->>'choiceKey', metadata->>'triggerKey') = ANY(?::text[])", [NEXT_MORNING_KINDS])
+      .whereRaw("COALESCE((metadata->>'rungAt')::timestamptz, created_at) BETWEEN ? AND ?", [new Date(now.getTime() - 12 * 3600e3), now])
+      .orderBy('created_at').select('id', 'created_at', 'read_at', 'metadata');
+    for (const row of rows.filter((r) => isNightQuiet(new Date(ringStamp(r) || r.created_at)))) {
       const meta = metaOf(row.metadata);
-      if (await require('./sms-send-claims').takeSendClaim(`overnight_banner:${row.id}`)) {
-        await sendBanner({ id: row.id, rungAt: ringStamp(row) }, meta.triggerKey, meta);
+      const kind = meta.choiceKey || meta.triggerKey;
+      if (!skipReason(row, { triggerKey: kind }) && await require('./sms-send-claims').takeSendClaim(`overnight_banner:${row.id}:${ringStamp(row) || 'first'}`)) {
+        await sendBanner({ id: row.id, rungAt: ringStamp(row) }, kind, meta);
       }
     }
   } catch (err) {

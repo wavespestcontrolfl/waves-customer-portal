@@ -131,11 +131,21 @@ export function StatusChip({ status }) {
 
 function CopyButton({ text, label }) {
   const [done, setDone] = useState(false);
+  // "Copied" clears itself after a moment. That timer stops with the button: one that fired after
+  // the page was gone set state on nothing, and in a test run it crashed the whole job.
+  const reset = useRef(null);
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => { gone.current = true; clearTimeout(reset.current); };
+  }, []);
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(text);
+      if (gone.current) return; // the button went away while the copy was on its way
       setDone(true);
-      setTimeout(() => setDone(false), 1500);
+      clearTimeout(reset.current);
+      reset.current = setTimeout(() => setDone(false), 1500);
     } catch {
       setDone(false);
     }

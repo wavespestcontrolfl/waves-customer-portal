@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { InfoSheet, OpenRow, RowCard } from '../../../components/protocols/SheetRows';
 import { ActionFeedback, Button } from '../../../components/ui';
 import { useAdminDialogs } from '../../../hooks/useAdminDialogs';
+import useOneAtATime from '../../../hooks/useOneAtATime';
 import { adminFetch } from '../../../utils/admin-fetch';
 import useOfficeList from '../followUps/useOfficeList';
 import EntranceForms from './EntranceForms';
@@ -26,7 +27,7 @@ function Entrances({ entries, own, onChanged }) {
 function Homes({ homes }) {
   if (!homes.length) return null;
   return (
-    <RowCard title="Properties">
+    <RowCard title="Homes">
       {homes.map(({ id, customerId, customerName, address, unconfirmed }) => (
         <OpenRow key={id} name={customerName || 'Customer'} to={`/admin/customers?customerId=${customerId}`}
           note={<>{address}{unconfirmed && <span className="block">Neighborhood not confirmed</span>}</>} />
@@ -51,6 +52,8 @@ export default function NeighborhoodSheet({ id, own = false, adding = false, onC
   const [boxes, setBoxes] = useState(adding ? 'new' : null); // the open ones: 'all', or a 'new' entrance's
   const [unsaved, setUnsaved] = useState(false);
   const { ask, dialog } = useAdminDialogs();
+  // Save, Retire, Undo and Merge: one at a time for this neighborhood.
+  const once = useOneAtATime();
   const hood = list.data?.hood;
   const start = () => setBoxes(hood.entries.some(mayEdit(own)) ? 'all' : 'new');
   const changed = () => { onChanged(); return list.read(); };
@@ -61,14 +64,14 @@ export default function NeighborhoodSheet({ id, own = false, adding = false, onC
   const sure = (action) => !unsaved || ask(`${action} without saving?`, { confirmLabel: action });
   const leave = async (then) => { if (await sure('Leave')) then(); };
   return (
-    <InfoSheet title={hood?.name || 'Neighborhood'} note={hood && noteOf(hood)} swipeToClose={!boxes} onClose={() => leave(onClose)}>
+    <InfoSheet title={hood?.name || 'Neighborhood'} note={hood && noteOf(hood)} touch={own} swipeToClose={!boxes} onClose={() => leave(onClose)}>
       {dialog}
       <ReadState own={own} list={list} />
       {hood && boxes && <>
-        <EntranceForms hood={hood} own={own} adding={boxes === 'new'} ask={ask} onUnsaved={setUnsaved} onChanged={changed} onDone={done} onBack={() => leave(done)} />
+        <EntranceForms hood={hood} own={own} adding={boxes === 'new'} ask={ask} once={once} onUnsaved={setUnsaved} onChanged={changed} onDone={done} onBack={() => leave(done)} />
         {!own && <>
-          <OtherNames merges={hood.mergedIn} unsaved={unsaved} ask={ask} onChanged={changed} />
-          <MergeInto hood={hood} sure={() => sure('Merge')} onMerged={merged} />
+          <OtherNames merges={hood.mergedIn} unsaved={unsaved} ask={ask} once={once} onChanged={changed} />
+          <MergeInto hood={hood} sure={() => sure('Merge')} once={once} onMerged={merged} />
         </>}
       </>}
       {hood && !boxes && <>

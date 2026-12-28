@@ -36,7 +36,7 @@ it("measures treatment 1 for the home, and leaves the home out when its size is 
   show(FIRST);
   tab("Mix");
   expect(card("This home").getByText("1,850 sq ft")).toBeInTheDocument();
-  expect(card("This home").getByText("2 gal")).toBeInTheDocument();
+  expect(card("This home").getByText("1.75 gal")).toBeInTheDocument();
   expect(card("Each 1 gal fill").getByText("10 g")).toBeInTheDocument();
   expect(card("Each 1 gal fill").getByText("3⅞ tsp")).toBeInTheDocument();
   cleanup();

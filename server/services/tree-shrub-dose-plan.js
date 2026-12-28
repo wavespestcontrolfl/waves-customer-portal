@@ -7,11 +7,11 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const palmSizes = require('../../shared/palm-feed-sizes.json');
-const { reviewedAreas, resolveVisitPropertyId, savedPalmSizes } = require('./property-service-areas');
+const { resolveVisitPropertyId, savedPalmSizes } = require('./property-service-areas');
 const { sizingFromPropertyRow } = require('./property-sizing-sync');
 const { inferTreeShrubOrdinanceZone } = require('./tree-shrub-closeout');
 const { SNAPSHOT_PROGRAM_LB_PER_1000, filterTreeShrubDefaults } = require('./tree-shrub-completion-defaults');
-const { dueKeyFor, lastPalmCount } = require('./tree-shrub-fast-context');
+const { bedSizeOf, dueKeyFor, lastPalmCount } = require('./tree-shrub-fast-context');
 
 // lb per 1,000 sq ft of bed: Snapshot's program rate and the 13-0-13 Waves rate, which is the county nitrogen limit.
 const BED_LB_PER_1000 = { snapshot: SNAPSHOT_PROGRAM_LB_PER_1000, f13013: 7.5 };
@@ -36,21 +36,19 @@ async function dosePlan(facts, cards, dbh) {
   const property = propertyId && await dbh('customer_properties').where({ id: propertyId, customer_id: visit.customer_id, active: true }).first();
   if (!property) return null;
   const sizing = sizingFromPropertyRow(property) || {};
-  // The size staff measured stands as saved, even one too small (or 0) for the estimate's own limits, never an older estimate.
-  const measuredBeds = reviewedAreas(property).beds;
-  const bedSqft = measuredBeds ? measuredBeds.sqft : sizing.bedSqFt || null;
+  const beds = await bedSizeOf(property, dbh).catch(() => ({ sqft: null, confirmed: false }));
   const palms = savedPalmSizes(property);
   const scheduled = { ...visit, property_id: propertyId };
   const { holds } = await filterTreeShrubDefaults({ db: dbh, scheduled, entries: keyed, zone: inferTreeShrubOrdinanceZone(property) })
     .catch(() => ({ holds: keyed.map(({ name }) => ({ name, reason: 'Application history is unavailable; check before applying.' })) }));
   return {
-    beds: { sqft: bedSqft, confirmed: Boolean(measuredBeds) },
+    beds,
     palms,
     palmsOnFile: palms ? null : (await lastPalmCount(scheduled, dbh).catch(() => null)) ?? sizing.palmCount ?? null,
     palmSizes,
     doses: keyed.map(({ productId, name, treeShrubKey }) => {
-      const dose = doseFor(treeShrubKey, bedSqft, palms);
-      const noBeds = dose.basis === 'beds' && bedSqft === 0 ? 'This property has no beds.' : null;
+      const dose = doseFor(treeShrubKey, beds.sqft, palms);
+      const noBeds = dose.basis === 'beds' && beds.sqft === 0 ? 'This property has no beds.' : null;
       return { productId, ifNeeded: treeShrubKey === 'f13013', ...dose, skip: holds.find((hold) => hold.name === name)?.reason || noBeds };
     }),
   };

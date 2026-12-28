@@ -18,7 +18,7 @@ export default function OfferSection({ detail, offerFlow, onChanged, detailStale
   const [signed, setSigned] = useState(null);
   const [error, setError] = useState(null);
   const [reading, setReading] = useState(false); // a signed copy is loading: one read at a time (History)
-  // A card left open past the offer's expiry shows it closed unsigned, and offers Make an offer, with no other read.
+  // A card left open past the offer's expiry shows it closed unsigned, and offers + Offer, with no other read.
   useRenderAtExpiry(data);
   if (detail.role !== "technician") return null;
   // A failed first read is retried with the combined re-read too (the offer, then the application): an offer signed
@@ -88,12 +88,13 @@ export default function OfferSection({ detail, offerFlow, onChanged, detailStale
       setReading(false);
     }
   }
+  // A block of the applicant under a hairline, as the page's other blocks; nothing at all while it holds nothing.
   return (
-    <div className="mb-4">
+    <div className="border-t border-hairline border-zinc-200 py-4 empty:hidden">
       {stale}
       {canMakeOffer && (
         <Button size="sm" onClick={() => openForm(null, detail.id)}>
-          Make an offer
+          + Offer
         </Button>
       )}
       {error && <ActionFeedback error>{error}</ActionFeedback>}

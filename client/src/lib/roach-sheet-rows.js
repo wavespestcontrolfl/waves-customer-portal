@@ -7,7 +7,7 @@ import { blankRows } from './pest-sheet-rows';
 import { atMixedRate } from './spray-gallons';
 
 const ANTAPEX = /\bantapex\b/i;
-const ROACH_GEL = /roach gel\b/i;
+const ROACH_GEL = /\badvion evolution\b.*roach gel\b/i; // the one roach gel we use (owner 2026-12-28)
 // What goes in a gallon at a low, moderate and high infestation (owner 2026-12-26). Antapex: grams, its label's 10 to 30. Gentrol
 // Complete EC3: fluid ounces, its label's maintenance, clean-out and severe rates. Plain Gentrol IGR has one rate, so no levels.
 const ANTAPEX_LEVELS = [10, 20, 30];

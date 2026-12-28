@@ -17,8 +17,8 @@
 //
 // It goes through the trigger registry (estimate_call_today) pushOnly: no bell row, the per-admin Push Settings
 // switch, sound and badge are triggerNotification's, admin-role phones only. Once per ET day: scheduler.js runs this
-// under runExclusive, and the send first takes an atomic sms_send_claims row keyed to the ET date, the way
-// morning-banner.js does. The banner counts as sent only when a phone accepted it (push.sent > 0). The claim is
+// under runExclusive, and the send first takes an atomic sms_send_claims row keyed to the ET date. The banner counts
+// as sent only when a phone accepted it (push.sent > 0). The claim is
 // released when the send definitely did not happen (an error, preferences unreadable, push off or no device to send to);
 // after a failed or uncertain delivery it stays, because a missed banner beats a doubled one. A day missed because the
 // server was down at 9:00 is not made up.

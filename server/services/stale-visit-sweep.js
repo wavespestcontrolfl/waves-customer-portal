@@ -230,6 +230,7 @@ async function runStaleVisitSweep({ now = new Date() } = {}) {
       {
         link: '/admin/dispatch?tab=schedule&view=follow-ups',
         metadata: {
+          area: 'Schedule', severity: 'needs-you', who: 'person',
           dedupeKey: `${CATEGORY}:${signature}`.slice(0, 200),
           summary_signature: signature,
           counts: countsByStatus(visits),

@@ -596,18 +596,6 @@ describe('bellAllowed decision order', () => {
     expect([...bellPolicy._private.GATED_TRIGGER_BELL_ALLOWLIST]).toEqual(['bill_payment_error']);
   });
 
-  test('the waiting_summary banner passes the policy, even with the alert category silenced', async () => {
-    mockTables({ notification_preferences: chainMock([{ trigger_key: 'category:alert', bell_enabled: false }]) });
-    const summary = { category: 'alert', triggerKey: 'waiting_summary' };
-    await expect(bellPolicy.bellAllowed(summary)).resolves.toBe(true);
-    // Only that one joins: other alert-category events keep today's answer.
-    await expect(bellPolicy.bellAllowed({ category: 'alert', triggerKey: 'dashboard_alert' })).resolves.toBe(false);
-    await expect(bellPolicy.bellAllowed({ category: 'alert', triggerKey: null })).resolves.toBe(false);
-    expect(bellPolicy._private.TRIGGER_BELL_ALLOWLIST.has('waiting_summary')).toBe(true);
-    // The customer-alerts gate list is untouched.
-    expect([...bellPolicy._private.GATED_TRIGGER_BELL_ALLOWLIST]).toEqual(['bill_payment_error']);
-  });
-
   test('the open_visits_nudge banner passes the policy even with the alert category silenced', async () => {
     mockTables({ notification_preferences: chainMock([{ trigger_key: 'category:alert', bell_enabled: false }]) });
     const nudge = { category: 'alert', triggerKey: 'open_visits_nudge' };

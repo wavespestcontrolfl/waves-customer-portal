@@ -241,7 +241,7 @@ function OfferActions({ offer, draft, busy, stale, canAct, canMakeOffer, onMakeO
     <ActionSlider
       label="Offer actions"
       actions={[
-        canMakeOffer && { key: "make", label: "Make an offer", onClick: onMakeOffer, disabled: busy || stale },
+        canMakeOffer && { key: "make", label: "+ Offer", onClick: onMakeOffer, disabled: busy || stale },
         offer.status === "draft" && { key: "edit", label: "Open the draft", onClick: onEdit, disabled: busy || stale },
         offer.signedAt && { key: "signed", label: "View signed copy", onClick: onViewSigned, disabled: busy },
         canAct && CAN_REVISE.includes(offer.status) && !draft && { key: "revise", label: "Revise", onClick: onRevise, disabled: busy },
@@ -342,7 +342,7 @@ export default function OfferTimeline({ applicationId, firstName, offer, draft, 
     });
 
   return (
-    <div className="rounded-[14px] border border-solid border-zinc-200 p-3 mb-4" data-testid="offer-card">
+    <div className="border-t border-hairline border-zinc-200 py-4" data-testid="offer-card">
       <div className="flex flex-wrap items-center gap-2 mb-2">
         <span className="text-14 font-medium text-zinc-900">Offer</span>
         <Badge>{STATUS_LABEL[offer.status] || offer.status}</Badge>

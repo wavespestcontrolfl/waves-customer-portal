@@ -1,11 +1,12 @@
 'use strict';
 
-// Two facts the alert sweep (admin-alert-relevance.js) asks before it closes an alert (owner 2026-12-27, "fix alerts"):
+// Three facts the alert sweep (admin-alert-relevance.js) asks before it closes an alert (owner 2026-12-27, "fix alerts"):
 //
 //   loadOpenTextPromises  our own text after the alert only PROMISED something: a visit, a move or a cancellation the
 //                         calendar does not show yet (sms_context.calendar, text-promise-calendar.js), or a quote not
 //                         sent. The alert waits until it is done, or until the promise has its own open alert, so the
 //                         office always has exactly one. A text the SMS reader has not read yet holds it for a while too.
+//   textsWithOwnAlert     everything a customer's text asked for already has its own follow-up alert, so the text's alert repeats it.
 //   loadCallsSettled      the call behind a live-call alert: has it ended, and is everything we promised on it done?
 //
 // Reads only.
@@ -107,6 +108,46 @@ async function coveredCalls(conn, calls) {
   return new Set((rows || []).map((row) => row.sid));
 }
 
+/**
+ * Text alerts that only repeat a follow-up alert: every item still open that we read out of the customer's text has rung
+ * its own (sms_operational_followup; a settled item leaves that alert's list), and they sent no other text we have not
+ * answered (an "Ok" to a text that asked nothing needs none). Once rung it counts even after someone marks it done, so the
+ * text's alert never comes back for a request already handled.
+ * @param {Array<{id: string, sid: string, customerId: string}>} items one text each
+ * @returns {Promise<Set<string>>} the item ids
+ */
+async function textsWithOwnAlert(conn, items) {
+  if (!items.length) return new Set();
+  const { leavesNothingToAnswer } = require('./sms-closed-thread');
+  const { operatorReplySql, smsDeliveredSql } = require('./staff-contact');
+  const { withoutProactiveDraft } = require('./call-commitments');
+  const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
+  const { phoneIdentitySql } = require('./sms-response-policy');
+  // Ours and theirs on the same two numbers: a text on another of our lines neither answers this one nor asked its question.
+  const sameLine = (ours) => `${phoneIdentitySql(`${ours}.from_phone`)} = ${phoneIdentitySql('e.to_phone')} AND ${phoneIdentitySql(`${ours}.to_phone`)} = ${phoneIdentitySql('e.from_phone')}`;
+  // The witnesses' own rule for a person's answer (admin-alert-contact-witnesses.js personWitnesses): it reached them.
+  const answerBetween = excludeUnresolvedSendReservations(conn('sms_log as os').where('os.direction', 'outbound'), 'os')
+    .whereRaw(operatorReplySql('os')).whereRaw(smsDeliveredSql('os')).modify(withoutProactiveDraft)
+    .whereRaw(`os.customer_id = s.customer_id AND os.created_at > e.created_at AND os.created_at < s.created_at AND ${sameLine('os')}`).select(conn.raw('1'));
+  const { rows } = await conn.raw(`SELECT s.twilio_sid AS sid, s.customer_id, (
+      SELECT COALESCE(jsonb_agg(jsonb_build_object('message_body', e.message_body, 'metadata', COALESCE(e.metadata::jsonb, '{}'::jsonb), 'prior_outbound_body', (
+        SELECT p.message_body FROM sms_log p WHERE p.customer_id = s.customer_id AND p.direction = 'outbound' AND ${sameLine('p')}
+          AND p.status IN ('queued', 'sent', 'delivered') AND COALESCE(p.message_type, '') <> 'internal_alert'
+          AND p.created_at < e.created_at AND p.created_at > e.created_at - interval '24 hours' ORDER BY p.created_at DESC LIMIT 1))), '[]'::jsonb)
+      FROM sms_log e WHERE e.customer_id = s.customer_id AND e.direction = 'inbound' AND e.id <> s.id
+        AND e.created_at > s.created_at - ? * interval '1 millisecond' AND NOT EXISTS (?)) AS others FROM sms_log s
+    WHERE s.twilio_sid = ANY(?::text[]) AND s.direction = 'inbound'
+      AND (SELECT bool_or(asked.rung) AND bool_and(asked.rung OR asked.status <> 'open') FROM (
+        SELECT cc.status, EXISTS (
+          SELECT 1 FROM notifications n WHERE n.recipient_type = 'admin' AND n.metadata->>'triggerKey' = 'sms_operational_followup'
+            AND n.metadata->>'feed' IS DISTINCT FROM 'activity'
+            AND (n.metadata->>'commitment_id' = cc.id::text OR COALESCE(n.metadata->'commitment_ids', '[]'::jsonb) @> to_jsonb(cc.id::text))) AS rung
+        FROM call_commitments cc WHERE cc.sms_log_id = s.id AND cc.party = 'waves') asked)`,
+  [THREAD_MS, answerBetween, items.map((item) => item.sid)]);
+  const own = new Set((rows || []).filter((row) => row.others.every(leavesNothingToAnswer)).map((row) => `${row.sid}|${row.customer_id}`));
+  return new Set(items.filter((item) => own.has(`${item.sid}|${item.customerId}`)).map((item) => String(item.id)));
+}
+
 /** @returns {Promise<Map<string, { ended: boolean, promisesKept: boolean, covered: boolean }>>} by Twilio call sid */
 async function loadCallsSettled(conn, callSids) {
   const settled = new Map();
@@ -126,4 +167,4 @@ async function loadCallsSettled(conn, callSids) {
   return settled;
 }
 
-module.exports = { loadOpenTextPromises, waitsOnPromise, loadCallsSettled };
+module.exports = { loadOpenTextPromises, textsWithOwnAlert, waitsOnPromise, loadCallsSettled };

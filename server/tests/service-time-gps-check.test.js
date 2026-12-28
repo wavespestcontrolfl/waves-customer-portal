@@ -177,6 +177,17 @@ describe('monthly GPS service-time drift check', () => {
     expect(clear).toMatchObject({ sent: false, outcome: 'clear', driftCount: 0 });
   });
 
+  test.each([
+    ['visit read', { loadVisits: async () => { throw new Error('connection terminated'); }, writeAlert: async () => 'clear' }],
+    ['alert write', { loadVisits: async () => [], writeAlert: async () => { throw new Error('connection terminated'); } }],
+  ])('a failed %s fails the run and does not mark the month sent', async (_name, deps) => {
+    const stampSendMarker = jest.fn(async () => {});
+    await expect(runMonthlyServiceTimeGpsCheck({
+      now: new Date('2026-12-01T12:27:00Z'), sentThisMonth: async () => false, stampSendMarker, ...deps,
+    })).rejects.toThrow('connection terminated');
+    expect(stampSendMarker).not.toHaveBeenCalled();
+  });
+
   test('canCloseDriftAlert preserves full key:planMinutes identity so misting_plan:30 never clears misting_plan:50', () => {
     const prevQuarterly = [{ dedupeKey: 'service-time-gps-monthly', itemKeys: ['quarterly_pest:35'] }];
     expect(canCloseDriftAlert(prevQuarterly, composeGpsDriftAlert([], '2026-12', { summaries: [], rowsCount: 0 }))).toBe(false);

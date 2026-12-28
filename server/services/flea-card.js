@@ -26,9 +26,15 @@ function fleaCard(visitNumber, { homeSqft = null, nextDay = null } = {}) {
   };
 }
 
-// The follow-up booked from this visit, by either link a booking path writes.
+// The follow-up booked from this visit, by either link a booking path writes, or the next visit of the same package booked up front:
+// a finite series, linked only to its first visit (protocol-package-stage.js).
 async function nextDayOf(conn, visit) {
-  const next = await conn('scheduled_services').where((q) => q.where({ parent_service_id: visit.id }).orWhere({ followup_source_service_id: visit.id }))
+  const series = visit.recurring_ongoing === false && (visit.recurring_parent_id || visit.id);
+  const booked = (q) => {
+    q.where({ parent_service_id: visit.id }).orWhere({ followup_source_service_id: visit.id });
+    if (series) q.orWhere({ recurring_parent_id: series, recurring_ongoing: false }).orWhere({ id: series, recurring_ongoing: false });
+  };
+  const next = await conn('scheduled_services').where(booked)
     .where('scheduled_date', '>', visit.scheduled_date).whereIn('status', ['pending', 'confirmed']).orderBy('scheduled_date').first(conn.raw('scheduled_date::text as day'));
   return next?.day || null;
 }
@@ -58,4 +64,4 @@ async function withFleaCard(sop, conn, visitId = null) {
   return { ...sop, flea: fleaCard(sop.service.visitNumber, visitId ? await visitFacts(conn, visitId) : {}) };
 }
 
-module.exports = { attachFleaCards, withFleaCard };
+module.exports = { attachFleaCards, withFleaCard, nextDayOf };

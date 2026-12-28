@@ -127,12 +127,34 @@ it('keeps mix amounts visible and shows matching spray check warnings for primar
   expect(screen.queryByText('2 lb per 1,000 sq ft')).not.toBeInTheDocument();
 });
 
+it('shows a lawn visit as its card with this lawn\'s size and amounts, its safety lines above and its notes below', () => {
+  const whole = [{ way: 'Spray', name: 'Fixture feed', rate: { low: 6, unit: 'fl oz', gal: 2 } }];
+  const lawn = { ways: ['Spray'], whole, weeds: null, spots: [], seen: {}, nextDay: null, pictures: {}, gear: {} };
+  const procedure = { programKey: 'st_augustine', name: 'Lawn', visitNotes: ['Skip first-year sod.', 'Fertilizer safety: Use the deflector shield.'], safety: ['Fixture safety rule.'], steps: ['Fixture written step'], conditional: [], notes: ['Fixture note'], lawn };
+  const products = [{ name: 'Fixture feed', planned: { amount: 30, unit: 'fl oz' }, lawnDose: { waterGal: 10 } }];
+  render(<VisitProtocol card={{ products, lawnGrass: { grassLabel: 'St. Augustine', lawnSqft: 5000 }, protocol: { procedure, addons: [] } }} D={{}} />);
+  expect(screen.getByText('30 fl oz')).toBeTruthy();
+  fireEvent.click(screen.getByRole('tab', { name: 'Check' }));
+  expect(screen.getByText('5,000 sq ft')).toBeTruthy();
+  for (const line of ['Fixture safety rule.', 'Use the deflector shield.', 'Skip first-year sod.', 'Fixture note']) expect(screen.getByText(line)).toBeTruthy();
+  expect(screen.queryByText('Fixture written step')).toBeNull();
+});
+
 it('shows a flea visit as its card, which has the safety rules on the steps they belong to', () => {
   const piece = { name: 'Fixture piece', photo: null };
   const flea = { visit: 1, homeSqft: null, nextDay: null, products: [], gear: { bg_sprayer: { ...piece, name: 'B&G sprayer' }, flashlight: piece, gloves: piece, respirator: piece, safety_glasses: piece } };
   const procedure = { programKey: 'flea', name: 'Flea Treatment 1', visitNotes: [], safety: ['Fixture safety rule.'], steps: ['Fixture written step'], conditional: [], notes: [], flea };
   render(<VisitProtocol card={{ protocol: { procedure, addons: [] } }} D={{}} />);
   expect(screen.getByRole('tab', { name: 'Bring' })).toBeTruthy();
+  expect(screen.queryByText('Fixture safety rule.')).toBeNull();
+  expect(screen.queryByText('Fixture written step')).toBeNull();
+});
+
+it('shows a Bora-Care job as its card, with its own safety', () => {
+  const boraCare = { atticSqFt: null, dilutionLabel: '1:1 mix', hints: {}, pictures: {}, steps: {} };
+  const procedure = { programKey: 'termite', name: 'Bora-Care', visitNotes: [], safety: ['Fixture safety rule.'], steps: ['Fixture written step'], conditional: [], notes: [], boraCare };
+  render(<VisitProtocol card={{ protocol: { procedure, addons: [] } }} D={{}} />);
+  expect(screen.getByRole('tab', { name: 'Crawlspace' })).toBeTruthy();
   expect(screen.queryByText('Fixture safety rule.')).toBeNull();
   expect(screen.queryByText('Fixture written step')).toBeNull();
 });
@@ -147,6 +169,57 @@ it('shows a bee and wasp visit as its card, which has the safety rules on the st
   expect(screen.getByRole('tab', { name: 'Bring' })).toBeVisible();
   expect(screen.queryByText('Fixture written step')).toBeNull();
   expect(screen.queryByText('Fixture safety rule.')).toBeNull();
+});
+
+it('shows a mosquito visit as its card, with what went down there too recently on its Check step', () => {
+  const piece = { name: 'Fixture piece', photo: null };
+  const mosquito = { parts: ['Bring', 'Check', 'Finish'], visit: 6, kind: 'spray', waits: [], products: [], pictures: {}, gear: { gloves: piece, safety_glasses: piece, particle_mask: piece } };
+  const note = 'PolyZone went down here on Mar 4, so none before Mar 25.';
+  const procedure = { programKey: 'mosquito', name: 'Mosquito', visitNotes: [], safety: [note, 'Fixture safety rule.'], rotationNote: note, steps: ['Fixture written step'], conditional: [], notes: [], mosquito };
+  render(<VisitProtocol card={{ protocol: { procedure, addons: [] } }} D={{}} />);
+  expect(screen.queryByText('Fixture safety rule.')).toBeNull();
+  expect(screen.queryByText('Fixture written step')).toBeNull();
+  fireEvent.click(screen.getByRole('tab', { name: 'Check' }));
+  expect(screen.getByText(note)).toBeTruthy();
+});
+
+it('shows a termite foam visit as its card, without the trench and liquid safety rules of its program', () => {
+  const foam = { epa: '499-563', holes: null, cans: null, labelUrl: null, pictures: {}, steps: {} };
+  const procedure = { programKey: 'termite', name: 'Foam Drill', visitNotes: [], safety: ['Fixture trench rule.'], steps: ['Fixture written step'], conditional: [], notes: [], foam };
+  render(<VisitProtocol card={{ protocol: { procedure, addons: [] } }} D={{}} />);
+  expect(screen.getByRole('tab', { name: 'Drill' })).toBeTruthy();
+  expect(screen.queryByText('Fixture trench rule.')).toBeNull();
+  expect(screen.queryByText('Fixture written step')).toBeNull();
+});
+
+it('shows a bed bug visit as its card, in place of the written steps and the safety list', () => {
+  const piece = { name: 'Fixture piece', photo: null };
+  const bedBug = { visit: 1, parts: ['Bring', 'Check', 'Grade', 'Finish'], nextDay: null, mix: null, dust: null, gear: { flashlight: piece, interceptor_cups: piece, gloves: piece } };
+  const procedure = { programKey: 'bed_bug', name: 'Bed Bug Inspection', visitNotes: [], safety: ['Fixture safety rule.'], steps: ['Fixture written step'], conditional: [], notes: [], bedBug };
+  render(<VisitProtocol card={{ protocol: { procedure, addons: [] } }} D={{}} />);
+  expect(screen.getByRole('tab', { name: 'Grade' })).toBeTruthy();
+  expect(screen.queryByText('Fixture safety rule.')).toBeNull();
+  expect(screen.queryByText('Fixture written step')).toBeNull();
+});
+
+it('shows a palm injection visit as its card, which has the safety rules on the steps they belong to', () => {
+  const palm = { visit: 3, parts: ['Bring', 'Check', 'Finish'], finds: [], pictures: {}, steps: {} };
+  const procedure = { programKey: 'palm_injection', name: 'Palm Injection Follow-Up', visitNotes: [], safety: ['Fixture safety rule.'], steps: ['Fixture written step'], conditional: [], notes: [], palm };
+  render(<VisitProtocol card={{ protocol: { procedure, addons: [] } }} D={{}} />);
+  expect(screen.getByRole('tab', { name: 'Bring' })).toBeTruthy();
+  expect(screen.queryByText('Fixture safety rule.')).toBeNull();
+  expect(screen.queryByText('Fixture written step')).toBeNull();
+});
+
+it('shows a bait station visit as its card, without the program\'s rules for liquid sprays', () => {
+  const piece = { name: 'Fixture piece', photo: null };
+  const gear = Object.fromEntries(['bait_station_key', 'flashlight', 'probe', 'station_drill', 'auger', 'gloves', 'safety_glasses'].map((key) => [key, piece]));
+  const baitStations = { stations: 14, station: { name: 'Fixture station' }, cartridge: { name: 'Fixture cartridge' }, gear };
+  const procedure = { programKey: 'termite', name: 'Fixture bait visit', visitNotes: [], safety: ['Fixture spray rule.'], steps: ['Fixture written step'], conditional: [], notes: [], baitStations };
+  render(<VisitProtocol card={{ protocol: { procedure, addons: [] } }} D={{}} />);
+  expect(screen.getByRole('tab', { name: 'Install' })).toBeTruthy();
+  expect(screen.queryByText('Fixture spray rule.')).toBeNull();
+  expect(screen.queryByText('Fixture written step')).toBeNull();
 });
 
 it('a procedure without safety rules renders no Safety section', () => {
@@ -240,4 +313,12 @@ it("shows the month's own prohibitions of a tree & shrub visit in Safety", () =>
     for (const line of fieldGuide.dont) expect(within(safety).getByText(line)).toBeInTheDocument();
     cleanup();
   }
+});
+
+it('gives a general pest visit its card in place of the plain steps and safety list', () => {
+  const pestCard = { visitId: 'v1', sizing: {}, stations: null, mixRates: protocols.pest.visits[0].mixRates, finds: [], pictures: {}, steps: {} };
+  render(<VisitProtocol card={{ ...card, protocol: { procedure: { ...procedure, safety: ['Plain safety line'], pestCard }, addons: [] } }} D={D} />);
+  expect(steps().getByRole('tab', { name: 'Bring' })).toBeVisible();
+  expect(screen.queryByText('Inspect the marked area.')).not.toBeInTheDocument();
+  expect(screen.queryByText('Plain safety line')).not.toBeInTheDocument();
 });

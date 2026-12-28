@@ -74,11 +74,11 @@ describe("ProtocolMixTable approved generic display", () => {
     expect(splitProtocolStepProduct("Artavia 2 SC (Azoxy) — active large patch, mapped areas")).toEqual({
       name: "Azoxy 2SC Select", tag: " (or Artavia 2 SC)", swapped: true, rest: " — active large patch, mapped areas",
     });
-    // Asenra comes by special request only: Acelepryn stays first.
+    // Same strength, rates and sites on both labels (EPA 91234-365, 100-1489): Asenra first, special order or not.
     expect(splitProtocolStepProduct("Acelepryn Insecticide — caterpillars, recheck in 7 days")).toEqual({
-      name: "Acelepryn Insecticide",
-      swapped: false,
-      tag: " (or Atticus Asenra SC)",
+      name: "Atticus Asenra SC",
+      swapped: true,
+      tag: " (or Acelepryn Insecticide)",
       rest: " — caterpillars, recheck in 7 days",
     });
     expect(splitProtocolStepProduct("Walk the lawn and scout for insects")).toBeNull();

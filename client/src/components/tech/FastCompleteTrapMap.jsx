@@ -23,14 +23,11 @@ function summaryOf(traps) {
 
 function TrapChips({ traps, locked }) {
   return (
-    <>
-      <p className="tech-visit-muted">Tap a trap with a capture. Tap again for Serviced or No access.</p>
-      <div className="tech-visit-tile-grid" role="group" aria-label="Traps">
-        {traps.pinned.map(({ id, number }) => (
-          <Chip key={id} label={pinLabel(traps.program, number, traps.statuses[id])} pressed={!!traps.statuses[id]} disabled={locked} onClick={() => traps.tap(id)} />
-        ))}
-      </div>
-    </>
+    <div className="tech-visit-tile-grid" role="group" aria-label="Traps">
+      {traps.pinned.map(({ id, number }) => (
+        <Chip key={id} label={pinLabel(traps.program, number, traps.statuses[id])} pressed={!!traps.statuses[id]} disabled={locked} onClick={() => traps.tap(id)} />
+      ))}
+    </div>
   );
 }
 

@@ -99,6 +99,59 @@ describe("SOP on the visit", () => {
     open(async () => answer({ ...sop, flea }));
     fireEvent.click(await screen.findByRole("button", { name: "This step is wrong" }));
     expect([...screen.getByLabelText("Step").options].map(({ text }) => text)).toEqual(["Choose a step", ...flea.parts]);
+    cleanup();
+    const boraCare = { parts: ["Bring", "Mix"], atticSqFt: null, dilutionLabel: "1:1 mix", hints: {}, pictures: {}, steps: {} };
+    open(async () => answer({ ...sop, boraCare }));
+    fireEvent.click(await screen.findByRole("button", { name: "This step is wrong" }));
+    expect([...screen.getByLabelText("Step").options].map(({ text }) => text)).toEqual(["Choose a step", ...boraCare.parts]);
+    cleanup();
+    const mosquito = { parts: ["Bring", "Check", "Water", "Finish"], visit: 2, kind: "water", waits: [], products: [], pictures: {}, gear: { gloves: piece, safety_glasses: piece, particle_mask: piece } };
+    open(async () => answer({ ...sop, mosquito }));
+    fireEvent.click(await screen.findByRole("button", { name: "This step is wrong" }));
+    expect([...screen.getByLabelText("Step").options].map(({ text }) => text)).toEqual(["Choose a step", ...mosquito.parts]);
+    cleanup();
+    const foam = { parts: ["Bring", "Drill", "Foam"], pictures: {}, steps: {} };
+    open(async () => answer({ ...sop, foam }));
+    fireEvent.click(await screen.findByRole("button", { name: "This step is wrong" }));
+    expect([...screen.getByLabelText("Step").options].map(({ text }) => text)).toEqual(["Choose a step", ...foam.parts]);
+    cleanup();
+    const palm = { parts: ["Bring", "Check", "Finish"], visit: 3, finds: [], pictures: {}, steps: {} };
+    open(async () => answer({ ...sop, palm }));
+    fireEvent.click(await screen.findByRole("button", { name: "This step is wrong" }));
+    expect([...screen.getByLabelText("Step").options].map(({ text }) => text)).toEqual(["Choose a step", ...palm.parts]);
+  });
+
+  it("keeps the labels and safety sheets of a general pest SOP on its card, and lists the card's parts to report", async () => {
+    const pestCard = { parts: ["Bring", "Outside: band"], visitId: null, sizing: null, stations: null, finds: [], pictures: {}, steps: {}, mixRates: [] };
+    const products = [{ id: "p1", product: "Fixture spray", epa: "123-45", labelUrl: "https://example.test/label.pdf", sdsUrl: "https://example.test/sds.pdf" }];
+    open(async () => answer({ ...sop, pestCard, products }));
+    expect(await screen.findByRole("heading", { name: "Labels" })).toBeInTheDocument();
+    expect(screen.getByText("Fixture spray")).toBeInTheDocument();
+    expect(screen.getByText("SDS")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Check" }));
+    expect(screen.queryByRole("heading", { name: "Labels" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "This step is wrong" }));
+    expect([...screen.getByLabelText("Step").options].map(({ text }) => text)).toEqual(["Choose a step", ...pestCard.parts]);
+  });
+
+  it("keeps the labels and safety sheets of an SOP that a step card took the place of", async () => {
+    const products = [{ id: "p1", product: "Fixture spray", epa: "123-45", labelUrl: "https://example.test/label.pdf", sdsUrl: "https://example.test/sds.pdf" }];
+    const palm = { parts: ["Bring"], visit: 3, finds: [], pictures: {}, steps: {} };
+    const lawn = { parts: ["Bring"], ways: [], whole: [], weeds: null, spots: [], seen: {}, nextDay: null, pictures: {}, gear: {} };
+    for (const card of [{ palm }, { lawn }]) {
+      open(async () => answer({ ...sop, ...card, products }));
+      expect(await screen.findByRole("heading", { name: "Labels" })).toBeInTheDocument();
+      expect(screen.getByText("Fixture spray")).toBeInTheDocument();
+      expect(screen.getByText("SDS")).toBeInTheDocument();
+      cleanup();
+    }
+  });
+
+  it("keeps the safety rules and notes under a lawn card, whose rates need them", async () => {
+    const lawn = { parts: ["Bring"], ways: [], whole: [], weeds: null, spots: [], seen: {}, nextDay: null, pictures: {}, gear: {} };
+    open(async () => answer({ ...sop, lawn, safetyRules: ["Fixture half nitrogen rule"], notes: ["Fixture lawn note"] }));
+    expect(await screen.findByText("Fixture half nitrogen rule")).toBeInTheDocument();
+    expect(screen.getByText("Fixture lawn note")).toBeInTheDocument();
   });
 
   it("reports one step with its revision, and keeps the words when the send fails", async () => {

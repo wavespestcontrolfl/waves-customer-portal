@@ -256,9 +256,7 @@ export default function TechPhotoMarksModal({ serviceId, photo, darkSurface, onC
         </div>
         <footer className="tech-visit-footer">
           <div className="tech-visit-actions">
-            {/* Skip carries equal visual weight: marks are optional, and a nag
-                would contradict the ruling. */}
-            <Button variant="secondary" className="tech-visit-action" onClick={onClose} disabled={saving}>Skip</Button>
+            <Button variant="ghost" className="tech-visit-action" onClick={onClose} disabled={saving}>Skip</Button>
             <Button
               className="tech-visit-action tech-visit-primary"
               onClick={save}

@@ -27,6 +27,8 @@ const { etDateString, addETDays } = require('../utils/datetime-et');
 
 // Reminders go out Tuesday to Friday.
 const lately = (weekday) => [0, 1, 2, 3, 4, 5, 6].map((back) => addETDays(new Date(), -back)).find((d) => new Date(`${etDateString(d)}T12:00:00Z`).getUTCDay() === weekday);
+// What an answer says without its random record ids, which can contain a test's made-up code by chance.
+const textOf = (answer) => JSON.stringify(answer).replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, 'id');
 const goesOut = (due) => etDateString(firstEligibleFireAt(due));
 
 jest.setTimeout(30000);
@@ -93,7 +95,7 @@ jest.setTimeout(30000);
     await bill({ customer_id: bob, invoice_number: 'BOB-1' });
     await one('property_preferences', { customer_id: jane, garage_code: 'BLUE77' });
     await visit({ internal_notes: 'Sells the house in May. Gate code 4471. Press #5582 to get in. The word is blue77.' });
-    const told = JSON.stringify(await story());
+    const told = textOf(await story());
     expect(told).toContain('Sells the house in May');
     for (const secret of ['CANARY-HOME', 'BOB-1', '4471', '5582', 'blue77']) expect(told).not.toContain(secret);
   });
@@ -112,7 +114,7 @@ jest.setTimeout(30000);
     await visit({ notes: 'Try blue77 first' });
     mockPromises.mockResolvedValue({ weOwe: [{ description: 'Call about 90210' }], customerWaiting: [{ description: 'Told them 66811' }] });
     await db('customer_decisions').insert({ customer_id: jane, action: 'other', words: 'Use 66811', targets: '[]', decided_on: dayAt(0), source: 'test' });
-    const told = JSON.stringify(await story());
+    const told = textOf(await story());
     for (const secret of ['blue77', '90210', '66811']) expect(told).not.toContain(secret);
     expect(await decide({ words: 'Use 90210 there' })).toMatchObject({ code: 'a_code' });
   });
@@ -160,7 +162,7 @@ jest.setTimeout(30000);
     await one('customer_access_codes', { customer_id: jane, code: '55731' });
     const again = await decide({ ...input, words: 'Keep it' });
     expect(again.replaced_words).toHaveLength(1);
-    expect(JSON.stringify(again)).not.toContain('55731');
+    expect(textOf(again)).not.toContain('55731');
     // A card that reads saved words back keeps the next edits on cards too.
     const taint = {};
     noteUntrustedRead(taint, 'remember_customer_decision', again);
@@ -183,7 +185,7 @@ jest.setTimeout(30000);
     await confirm({ targets: [{ type: 'visit', id: seen }] });
     await db('customer_properties').where({ id: oak }).update({ label: 'Rental 90210' });
     await db('invoices').where({ id: invoice_id }).update({ title: 'Gate 90210 visit' });
-    expect(JSON.stringify(await story())).not.toContain('90210');
+    expect(textOf(await story())).not.toContain('90210');
     expect(recordKeys('remember_customer_decision', { customer_id: jane, targets: [{ type: 'visit', id: seen }, { type: 'home', id: oak }] })).toEqual([`customer:${jane}`, `visit:${seen}`, `property:${oak}`]);
   });
 

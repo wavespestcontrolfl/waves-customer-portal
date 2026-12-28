@@ -78,7 +78,7 @@ postgres('technician job type from the catalog (real Postgres)', () => {
   });
 
   describe('capabilitiesForServices against the real library', () => {
-    const categoriesOf = async (conn, rows_) => (await capabilities.capabilitiesForServices(conn, rows_)).map(([category]) => category);
+    const categoriesOf = async (conn, rows_) => (await capabilities.capabilitiesForServices(conn, rows_)).map((needs) => needs.find((need) => !need.includes('.')));
     const rows = () => [
       { service_type: palm.name, service_id: palm.id },
       { service_type: 'Visit', service_key: pest.service_key },
@@ -121,7 +121,7 @@ postgres('technician job type from the catalog (real Postgres)', () => {
         await expect(capabilities.assertCapabilitiesActive(trx, hire.id, [row], refuse)).resolves.toBeUndefined();
         process.env.GATE_TECH_JOB_TYPE_CHECKS = 'true';
         await expect(capabilities.assertCapabilitiesActive(trx, hire.id, [row], refuse))
-          .rejects.toMatchObject({ code: 'REFUSED', rowId: 'visit-x', message: 'cannot be assigned to a technician deactivated for lawn' });
+          .rejects.toMatchObject({ code: 'REFUSED', rowId: 'visit-x', message: 'cannot be assigned to a technician deactivated for Lawn, tree & shrub' });
       });
     });
 

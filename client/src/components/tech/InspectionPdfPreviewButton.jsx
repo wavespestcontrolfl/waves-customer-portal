@@ -137,7 +137,7 @@ function PdfPreviewModal({ previewRequest, onClose }) {
         }}
       >
         <strong style={{ fontSize: 15 }}>Exact customer PDF preview</strong>
-        <Button aria-label="Close preview" type="button" variant="secondary" className="tech-visit-action" onClick={onClose}>
+        <Button aria-label="Close preview" type="button" variant="ghost" className="tech-visit-action" onClick={onClose}>
           <X size={20} aria-hidden />
         </Button>
       </div>

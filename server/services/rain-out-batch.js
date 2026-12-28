@@ -806,7 +806,10 @@ async function previewBatchRainOut({
   if (!resolvedBlock) return { ok: false, reason: 'bad_block' };
 
   const d = resolvePreviewDeps(conn, deps);
-  const loadedRows = await d.loadStopsFn(conn, date, technicianId);
+  // Held visits are off the route. Only the list skips them: the commit still loads one put on hold after the
+  // preview, so it is refused as on hold, not reported as already moved.
+  const { rowIsHeld } = require('./visit-hold');
+  const loadedRows = (await d.loadStopsFn(conn, date, technicianId)).filter((row) => !rowIsHeld(row));
   const expanded = await expandPreviewGroupMembers(loadedRows, { conn, loadGroupMembersFn: d.loadGroupMembersFn });
   const stops = groupPhysicalStops(expanded.rows);
   const { addonsByServiceId, addonsUnreadable } = await loadAddonsMapForStops(conn, stops, d.loadStopAddonsFn);

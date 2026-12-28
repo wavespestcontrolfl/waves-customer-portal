@@ -1692,7 +1692,13 @@ function matchMixRateProduct(row, catalog) {
   const pool = epa
     ? catalog.filter((p) => normalizeEpa(p?.epa_reg_number) === epa)
     : catalog;
-  return resolveCatalogProductForName(name, pool) || fieldGuideLineProduct(name, pool) || null;
+  return resolveCatalogProductForName(name, pool) || fieldGuideLineProduct(name, pool) || (epa && soleBrandMatch(name, pool)) || null;
+}
+
+// The one product under the row's own EPA number, when it is the same brand: "Zylam Liquid" is the catalog's "Zylam Insecticide".
+function soleBrandMatch(name, pool) {
+  const brand = (text) => String(text || '').toLowerCase().split(/[^a-z0-9]+/)[0];
+  return pool.length === 1 && brand(pool[0].name) === brand(name) ? pool[0] : null;
 }
 
 const MASS_IN_G = { g: 1, gram: 1, grams: 1, oz: 28.349523125, ounce: 28.349523125, ounces: 28.349523125, dry_oz: 28.349523125, lb: 453.59237, lbs: 453.59237, pound: 453.59237, pounds: 453.59237 };
@@ -2708,7 +2714,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
   const [awayWatch, packSizes, reference] = await Promise.all([
     awayWatchCardLines(dbh, serviceId),
     loadPackSizes(dbh, products.map((p) => p.id)),
-    stopReference(facts, procedure, dbh), require('./pretreat-card').attachPretreatCards(procedureEntries.map((entry) => entry.procedure), serviceId, dbh), require('./flea-card').attachFleaCards(procedureEntries.map((entry) => entry.procedure), serviceId, dbh), require('./bee-wasp-card').attachBeeWaspCards(procedureEntries.map((entry) => entry.procedure)),
+    stopReference(facts, procedure, dbh), require('./step-cards').attachStepCards(procedureEntries, { visitId: serviceId, sizing: pestSizing.pestSizing, conn: dbh }),
   ]);
   // A chemical area add-on's card also says how many applications of its product the property has had in 12 months.
   const cards = await attachProductFacts(await require('./area-addon-limits').attachLimitUse(
@@ -3515,12 +3521,14 @@ function requiredMixRateLines(entries, catalog) {
     const entryLineIds = new Set((entry.lines || []).map((l) => String(l.product.id)));
     for (const row of entryMixRateRows(entry)) {
       const id = row.productId ? String(row.productId) : null;
-      if (!id || entryLineIds.has(id) || isConditionalMixRow(row)) continue;
+      // The tree & shrub month guide's "If you find" products belong on the card too, as "if needed" lines.
+      const ifSeen = isConditionalMixRow(row);
+      if (!id || entryLineIds.has(id) || (ifSeen && !entry.procedure?.fieldGuide)) continue;
       const product = catalogById.get(id);
       if (!product) continue;
       entryLineIds.add(id);
       const detail = [row.product, row.where, row.sprayVolume, row.limit].filter(Boolean).join(' — ');
-      out.push({ product, role: 'base', selected: true, raw: detail || row.product || '', ...(entry.isAddon ? { source: entry.name } : {}) });
+      out.push({ product, role: ifSeen ? 'conditional' : 'base', selected: !ifSeen, raw: detail || row.product || '', ...(entry.isAddon ? { source: entry.name } : {}) });
     }
   }
   return out;
@@ -4162,7 +4170,7 @@ module.exports = {
   standardOrderFor,
   jobCardEnabled,
   buildJobCard,
-  mixForProduct,
+  mixForProduct, matchMixRateProduct,
   loadJobCardFacts,
   buildTemplateParagraph,
   paragraphForVisit,

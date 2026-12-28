@@ -50,6 +50,13 @@ concurrency:
   group: tests-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# A code download that slows to a crawl is dropped, and actions/checkout tries again (3 tries in all). Without this, one
+# stuck `git fetch` used up its job's whole time limit and cancelled the run (2026-12-28: 3 runs, no test had failed).
+# A normal download takes under 45 s in all, so it can never spend 60 s below 1 MB a second.
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: 1000000 # bytes a second
+  GIT_HTTP_LOW_SPEED_TIME: 60 # seconds
+
 # No job writes to the repo, so the token stays read-only (actions: read lets
 # `gates` find the last finished main run when deciding mobile build scope).
 permissions:

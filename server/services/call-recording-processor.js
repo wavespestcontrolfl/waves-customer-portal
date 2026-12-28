@@ -7605,7 +7605,7 @@ async function notifyNewCallLead({ leadId, phone, extracted, leadSourceId, leadS
         `New lead from a call we couldn't attribute: ${callerName || 'Unknown caller'} (${phone || 'unknown number'}). No marketing source matched — tag the source or follow up.`,
         {
           link: `/admin/leads?lead=${leadId}`,
-          metadata: { leadId, phone, callSid: call.twilio_call_sid },
+          metadata: { area: 'Leads', severity: 'needs-you', who: 'person', leadId, phone, callSid: call.twilio_call_sid },
           bell: true,
         },
       );
@@ -9637,6 +9637,23 @@ function validatePhoneCallAppointmentCustomer(customer = {}, extracted = {}, cal
   }
 
   return { ok: missing.length === 0, missing, advisory, details: merged };
+}
+
+// The "collect the email" card for a call that made no booking. A linked call is judged on its customer. A confirmed
+// call left unlinked because several customers share the phone (#3144 item 2) is judged on all of them: linking it by
+// hand runs no second pass, so this is its only chance, and it is filed only when NONE of them can be emailed. A
+// match list that is not complete files nothing: one of the customers not shown may have an email.
+async function fileMissingEmailCard(conn, { callLogId, customerId, sharedPhone, extracted, contactPhone, extraction }) {
+  const shared = extracted.appointment_confirmed && sharedPhone?.candidates?.length === sharedPhone?.shareCount
+    ? (sharedPhone?.candidates || []).map((c) => c.id) : [];
+  const ids = customerId ? [customerId] : shared;
+  if (!ids.length) return;
+  const customers = await conn('customers').whereIn('id', ids);
+  if (!customers.length || !customers.every((c) => validatePhoneCallAppointmentCustomer(c, extracted, contactPhone).advisory.includes('email'))) return;
+  await conn('triage_items')
+    .insert(buildTriageItem({ callLogId, flag: 'customer_email_missing', extraction: extraction || undefined, severity: 'advisory' }))
+    .onConflict(conn.raw("(call_log_id, reason_code) WHERE status IN ('open', 'in_progress')"))
+    .ignore();
 }
 
 // Natures where the person on the line is definitively NOT the customer the
@@ -20319,7 +20336,7 @@ const CallRecordingProcessor = {
                 {
                   link: `/admin/leads?lead=${leadId}`,
                   // promise: a quote we owe the caller (it rings; the bell policy mutes 'lead').
-                  metadata: { leadId, callSid: call.twilio_call_sid, quote_promised: true, promise: true, property_count: propertyCount },
+                  metadata: { area: 'Estimates', severity: 'needs-you', who: 'person', leadId, callSid: call.twilio_call_sid, quote_promised: true, promise: true, property_count: propertyCount },
                 },
               );
             } catch (notifyErr) {
@@ -20649,7 +20666,7 @@ const CallRecordingProcessor = {
           {
             link: customerId ? `/admin/customers?customerId=${customerId}` : '/admin/communications',
             metadata: {
-              customerId: customerId || null,
+              area: 'Estimates', severity: 'needs-you', who: 'person', customerId: customerId || null,
               callSid: call.twilio_call_sid,
               quote_promised: true,
               // promise: a quote we owe the caller (it rings; the bell policy mutes 'lead').
@@ -25535,24 +25552,9 @@ const CallRecordingProcessor = {
     // preferred_date_time — or only a vague time — leaves every branch above
     // unentered, so appointmentResult stays undefined and requiring it
     // skipped exactly the held bookings the office has to finish by hand.
-    if (customerId && !appointmentResult?.scheduleCreated) {
-      try {
-        const unbookedCustomer = await db('customers').where({ id: customerId }).first();
-        if (unbookedCustomer
-          && validatePhoneCallAppointmentCustomer(unbookedCustomer, extracted, contactPhone).advisory?.includes('email')) {
-          await db('triage_items')
-            .insert(buildTriageItem({
-              callLogId: call.id,
-              flag: 'customer_email_missing',
-              extraction: v2ApprovedExtraction || undefined,
-              severity: 'advisory',
-            }))
-            .onConflict(db.raw('(call_log_id, reason_code) WHERE status IN (\'open\', \'in_progress\')'))
-            .ignore();
-        }
-      } catch (e) {
-        logger.warn(`[call-proc] email-missing advisory insert failed for ${maskSid(callSid)}: ${e.message}`);
-      }
+    if (!appointmentResult?.scheduleCreated) {
+      await fileMissingEmailCard(db, { callLogId: call.id, customerId, sharedPhone: sharedPhoneAmbiguity, extracted, contactPhone, extraction: v2ApprovedExtraction })
+        .catch((e) => logger.warn(`[call-proc] email-missing advisory insert failed for ${maskSid(callSid)}: ${e.message}`));
     }
 
     // A gate-APPROVED booking the legacy insert chain then skipped (past
@@ -27963,6 +27965,7 @@ CallRecordingProcessor._test = {
   advisoryBookingAddressHoldFields,
   addressesExactlyMatch,
   fileMissingFirstNameCard,
+  fileMissingEmailCard,
   missingFirstNameCardStillOpen,
   slotOnlyLinkAllowed,
   extractedNameMatchesCustomer,

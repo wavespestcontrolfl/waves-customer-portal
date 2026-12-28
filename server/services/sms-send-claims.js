@@ -2,7 +2,7 @@
  * Housekeeping for sms_send_claims, the shared cross-process send gate
  * (tech-line, estimate-public, admin-communications),
  * and the claim and release the once-a-day admin banners
- * share (morning-banner.js, estimate-call-today-push.js).
+ * share (bell-banners.js, estimate-call-today-push.js).
  *
  * Most claims only matter for minutes (a send window) or a day (a
  * per-phone daily cap), so the routes prune rows older than a day after a
@@ -53,29 +53,6 @@ async function takeSendClaim(claimKey, conn = db) {
 // only the caller knows whether to report that.
 async function releaseSendClaim(claimKey, conn = db) {
   await conn('sms_send_claims').where({ claim_key: claimKey }).del();
-}
-
-async function hasAnySendClaim(claimKeys, conn = db) {
-  if (!Array.isArray(claimKeys) || claimKeys.length === 0) return false;
-  const row = await conn('sms_send_claims').whereIn('claim_key', claimKeys).first('id');
-  return Boolean(row);
-}
-
-// Atomically reserve a legacy daily claim alongside a scoped-sender marker in
-// one transaction. If an older release already claimed legacyKey (without the
-// marker), returns { allowed: false, reservedHere: false }. If a new-release
-// run reserved both (even if it crashed before claiming audiences), the marker
-// already exists so reruns get { allowed: true, reservedHere: false } and
-// resume unclaimed audiences safely.
-async function claimScopedDay(legacyKey, markerKey, conn = db) {
-  const run = async (trx) => {
-    if (await hasAnySendClaim([markerKey], trx)) return { allowed: true, reservedHere: false };
-    const gotLegacy = await takeSendClaim(legacyKey, trx);
-    if (!gotLegacy) return { allowed: false, reservedHere: false };
-    await takeSendClaim(markerKey, trx);
-    return { allowed: true, reservedHere: true };
-  };
-  return typeof conn.transaction === 'function' ? conn.transaction(run) : run(conn);
 }
 
 // Lease-backed keyed push claim in sms_send_claims (uses existing `outcome`
@@ -184,7 +161,7 @@ async function listPushDedupeDeliveredSubs(claimKey, candidateSubIds = [], conn 
 }
 
 module.exports = {
-  pruneSmsSendClaims, takeSendClaim, releaseSendClaim, hasAnySendClaim, claimScopedDay,
+  pruneSmsSendClaims, takeSendClaim, releaseSendClaim,
   acquirePushDedupeLease, renewPushDedupeLease, markPushDedupeDelivered, releasePushDedupeLease,
   recordPushDedupeSubDelivered, listPushDedupeDeliveredSubs, pushSubClaimPrefix, pushPartialMarkerKey,
   MONTHLY_CLAIM_PREFIXES,

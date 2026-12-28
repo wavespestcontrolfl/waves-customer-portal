@@ -1,7 +1,8 @@
 'use strict';
 
 // The slab job behind a termite pre-treat visit, as it was sold on the estimate: its size, the soil product and the warranty. READ ONLY.
-// Read by the certificate's prefill (admin-projects.js) and the technician's card (pretreat-card.js).
+// Read by the certificate's prefill (admin-projects.js) and the technician's card (pretreat-card.js). The termite foam card finds its own
+// estimate the same way (termite-foam-card.js).
 
 function preSlabInputConfig(data) {
   const inp = data.engineInputs || data.inputs || data.engineInput || {};
@@ -69,7 +70,8 @@ async function resolveProvenVisitPropertyKey(database, scopeRow) {
   return provenPrimary ? primary : null;
 }
 
-async function resolvePretreatEstimateJob(database, scheduled) {
+/** What `jobOf` reads from the estimate behind a visit: the linked one, else the newest accepted one at the same property. Null: none. */
+async function resolveEstimateJob(database, scheduled, jobOf) {
   try {
     if (!scheduled?.customer_id) return null;
     const scopeRow = await database('scheduled_services')
@@ -82,7 +84,7 @@ async function resolvePretreatEstimateJob(database, scheduled) {
     if (scopeRow.source_estimate_id) {
       const est = await database('estimates').where({ id: scopeRow.source_estimate_id, customer_id: scopeRow.customer_id })
         .whereNull('archived_at').first('estimate_data', 'pricing_authority').catch(() => null);
-      const fromLinked = preSlabJobFromEstimate(est);
+      const fromLinked = jobOf(est);
       if (fromLinked) return fromLinked;
     }
     const { sameResolvedProperty } = require('./service-report/visit-property-scope');
@@ -94,11 +96,13 @@ async function resolvePretreatEstimateJob(database, scheduled) {
     for (const row of rows || []) {
       const rowStreet = row.address ? normalizedEstimateStreet(row.address) : null;
       if (!rowStreet || !sameResolvedProperty(effectiveScope, rowStreet)) continue;
-      const val = preSlabJobFromEstimate(row);
+      const val = jobOf(row);
       if (val) return val;
     }
     return null;
   } catch { return null; }
 }
 
-module.exports = { resolvePretreatEstimateJob };
+const resolvePretreatEstimateJob = (database, scheduled) => resolveEstimateJob(database, scheduled, preSlabJobFromEstimate);
+
+module.exports = { resolveEstimateJob, resolvePretreatEstimateJob };

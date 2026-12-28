@@ -6,6 +6,7 @@ import { ChartGrid, PeriodSelect } from "../../../components/dashboard/ChartsTab
 import { readCharts, usePeriod, useRead, useSaves } from "../../../components/dashboard/useCharts";
 import { ActionFeedback, SearchInput } from "../../../components/ui";
 import { adminFetch } from "../../../utils/admin-fetch";
+import { readable } from "../dashboard/key-numbers";
 import { quoteSlides, slideMatches } from "./quote-slides";
 
 const FEED = "/admin/leads/analytics/quotes";
@@ -20,7 +21,7 @@ export default function QuotesDashboard({ readEstimates, onList, onLead }) {
     const [{ rows, truncated }, leads] = await Promise.all([readEstimates(), adminFetch("/admin/leads?status=new&limit=1")]);
     return { estimates: rows, truncated, newLeads: Number(leads.total) || 0 };
   }, [readEstimates]), saves);
-  const shown = quoteSlides(charts, open, { onList, onLead }).filter((slide) => slideMatches(slide, typed));
+  const matching = quoteSlides(charts, open, { onList, onLead }).filter((slide) => slideMatches(slide, typed));
   const failed = [charts, open].filter((feed) => feed.error);
   return (
     <div className="grid gap-3">
@@ -31,8 +32,8 @@ export default function QuotesDashboard({ readEstimates, onList, onLead }) {
       {failed.length > 0 && (
         <ActionFeedback error onRetry={() => failed.forEach((feed) => feed.retry())}>Some charts could not be loaded.</ActionFeedback>
       )}
-      {shown.length === 0 && <p role="status" className="m-0 text-14 text-ink-secondary">No charts match.</p>}
-      <ChartGrid slides={shown} old={charts.old || open.old} />
+      {matching.length === 0 && <p role="status" className="m-0 text-14 text-ink-secondary">No charts match.</p>}
+      <ChartGrid slides={matching.filter(readable)} old={charts.old || open.old} />
     </div>
   );
 }

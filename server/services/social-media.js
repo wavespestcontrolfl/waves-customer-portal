@@ -1118,9 +1118,8 @@ Rules:
 - Reference SWFL naturally: Florida humidity, gulf coast weather, lanais, St. Augustine grass, local neighborhoods`;
 
 // Output contract for the social-post prompts below. Deliberately NOT part of
-// BRAND_PREAMBLE: tech-social-caption.js reuses BRAND_PREAMBLE as the system
-// prompt for a JSON-returning endpoint, and a "post text only" rule there
-// would tell the model to drop the JSON envelope.
+// BRAND_PREAMBLE: social-videos/check.js reuses that as the system prompt for a
+// JSON answer, and a "post text only" rule there would drop the JSON.
 const POST_PREAMBLE = `${BRAND_PREAMBLE}
 - Output ONLY the post text itself — no preamble ("Here's a post…"), no character or word counts, no --- separators, no markdown formatting like **bold** (platforms render the asterisks literally)`;
 
@@ -1986,7 +1985,7 @@ async function postToTwitter(text, link, imageUrl) {
 // Cache is per source URL — a 4-location fan-out composites once; bounded
 // by process lifetime at a few posts/day.
 // SSRF guard: the watermark fetch runs SERVER-side on a caller-supplied URL
-// (admin publish-single accepts arbitrary strings), so only our own image
+// (an admin post accepts arbitrary strings), so only our own image
 // hosts are ever fetched — the social CDN and wavespestcontrol.com. Anything
 // else skips watermarking and posts the ORIGINAL URL (Google fetches that,
 // not us), so loopback/private/metadata endpoints are unreachable and
@@ -3223,79 +3222,6 @@ const SocialMediaService = {
   },
 
   /**
-   * Post to a single platform (from admin UI).
-   */
-  async postToSingle(platform, { title, description, link, content, imageUrl, locationId, mediaFallback = true, complianceJudged = false }) {
-    if (!SOCIAL_FLAGS.automationEnabled) {
-      return { platform, success: false, error: 'Automation is disabled' };
-    }
-    // Same web-only affiliate guard as publishToAll: the admin
-    // publish-single route and the tech-social flow call this directly, so
-    // the strip must live at this lower level too.
-    {
-      const stripped = this.sanitizeShareContent({ title, description, customContent: content, link });
-      if (stripped.refused) return { platform, success: false, error: 'AFFILIATE_LINK_IN_UNAPPROVED_CHANNEL' };
-      ({ title, description } = stripped);
-      content = stripped.customContent;
-    }
-    if (await isPausedByAdmin()) {
-      return { platform, success: false, error: 'Automation is paused' };
-    }
-    const flagMap = { facebook: 'facebookEnabled', instagram: 'instagramEnabled', gbp: 'gbpEnabled', linkedin: 'linkedinEnabled', twitter: 'twitterEnabled' };
-    const flagKey = flagMap[platform];
-    if (flagKey && !SOCIAL_FLAGS[flagKey]) {
-      return { platform, success: false, error: `${platform} is disabled` };
-    }
-
-    const text = content || await generateContent(platform, { title, description, link, locationName: locationId });
-
-    const issues = [...validateContent(text, platform).issues, ...linkedinCardIssues(platform, link, title, description)];
-    if (issues.length) {
-      return { platform, success: false, error: `${VALIDATION_ERROR_PREFIX}${maskPhones(issues[0])}`, validationIssues: issues.map(maskPhones) };
-    }
-    // Semantic second pass (owner ruling 2026-07-30) — postToSingle serves
-    // the tech no-admin-queue flow, which must not bypass the judge. A
-    // rejection is skipped (content decision, not a platform failure).
-    // Callers that already judged this exact copy PRE-claim (tech-social
-    // /publish) pass complianceJudged:true — a second nondeterministic
-    // verdict after the claim/photo-upload would recreate the dead-end this
-    // preflight exists to prevent.
-    const singleVerdict = complianceJudged
-      ? { ok: true, compliant: true, violations: [] }
-      : await require('./social-compliance-judge').judgeSocialCopy(text);
-    if (singleVerdict.ok && !singleVerdict.compliant) {
-      logger.warn(`[social] Compliance judge rejected ${platform} copy: ${singleVerdict.violations.join('; ')}`);
-      return { platform, success: false, skipped: true, error: `Compliance judge: ${singleVerdict.violations[0] || 'violation'}` };
-    }
-
-    if (SOCIAL_FLAGS.dryRun) {
-      logger.info(`[social] DRY RUN — postToSingle/${platform}: ${text.substring(0, 120)}...`);
-      return { platform, success: false, dryRun: true, content: text };
-    }
-
-    if (platform === 'facebook') {
-      if (!imageUrl) return postToFacebook(text, link);
-      // Photo-first callers (tech field posts) pass mediaFallback:false — the post
-      // must carry the photo, so fail rather than silently posting text-only (a
-      // text fallback after a timed-out photo post could also duplicate it).
-      if (!mediaFallback) return postToFacebook(text, link, imageUrl);
-      // Admin/blog single-post: preserve the text/link fallback so an image Meta
-      // can't fetch/accept still creates the FB post rather than failing outright.
-      try {
-        return await postToFacebook(text, link, imageUrl);
-      } catch (err) {
-        logger.warn(`[social] FB photo post failed (${err.message}) — falling back to text/link`);
-        return postToFacebook(text, link);
-      }
-    }
-    if (platform === 'instagram') return postToInstagram(text, imageUrl);
-    if (platform === 'gbp') return postToGBP(locationId || 'bradenton', text, link, imageUrl);
-    if (platform === 'linkedin') return postToLinkedIn(text, link, title, description, imageUrl);
-    if (platform === 'twitter') return postToTwitter(text, link, imageUrl);
-    throw new Error(`Unknown platform: ${platform}`);
-  },
-
-  /**
    * Generate AI content preview (for admin UI).
    */
   async previewContent({ title, description, link }) {
@@ -3315,14 +3241,6 @@ const SocialMediaService = {
   generateImage,
   toCleanSocialJpeg,
 };
-
-// True only when both S3 and the public CDN domain are configured — i.e. an
-// uploaded image will actually be fetchable. Lets callers avoid uploading a
-// customer photo that uploadImageToS3 would orphan (it PUTs before the CDN check).
-function isImageHostingConfigured() {
-  return !!process.env.SOCIAL_MEDIA_CDN_DOMAIN
-    && !!(config.s3 && config.s3.accessKeyId && config.s3.secretAccessKey && config.s3.bucket);
-}
 
 module.exports = SocialMediaService;
 module.exports.SOCIAL_FLAGS = SOCIAL_FLAGS;
@@ -3365,9 +3283,8 @@ module.exports.RSS_FEED_URL = RSS_FEED_URL;
 module.exports.platformEntryOutcome = platformEntryOutcome;
 module.exports.rssItemOutcome = rssItemOutcome;
 module.exports.buildSocialFailureAlert = buildSocialFailureAlert;
-// Reused by tech-social-caption.js so field-photo captions share one brand voice.
+// Reused by social-videos/check.js, so video captions share one brand voice.
 module.exports.BRAND_PREAMBLE = BRAND_PREAMBLE;
-module.exports.isImageHostingConfigured = isImageHostingConfigured;
 module.exports.blogHeroSocialImageUrl = blogHeroSocialImageUrl;
 module.exports.BLOG_HERO_SOURCES = BLOG_HERO_SOURCES;
 module.exports.PUBLISH_PLATFORMS = PUBLISH_PLATFORMS;

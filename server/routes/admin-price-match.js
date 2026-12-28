@@ -18,15 +18,27 @@ router.use(adminAuthenticate, requireAdmin);
 
 const actorOf = (req) => (req.technician && (req.technician.name || req.technician.email)) || null;
 
-// GET /api/admin/price-match/drafts?status=active|pending|sent|... — review queue.
-// Default 'active' = pending + sending, so a draft stuck mid-send is never hidden.
+// GET /api/admin/price-match/drafts?status=active|history: one line per draft, newest first.
+// active (the default) = pending + sending, so a draft stuck mid-send is never hidden.
+// history = sent, dismissed and out of date, a page at a time: ?limit=5&before=<id of the last line read>.
+// `more` says whether another page follows. The old lists (sent, dismissed, all) are refused: a tab that still asks for
+// one must never be answered with the waiting drafts.
+const HISTORY = ['sent', 'dismissed', 'superseded'];
+const PG_INT_MAX = 2147483647;
+// A whole number above zero from the query string, else the fallback.
+const wholeNumber = (value, fallback) => {
+  const n = Math.floor(Number(value));
+  return n > 0 && n <= PG_INT_MAX ? n : fallback;
+};
 router.get('/drafts', async (req, res, next) => {
   try {
-    const q = req.query.status || 'active';
-    const status = q === 'all' ? null : (q === 'active' ? ['pending', 'sending'] : q);
-    const drafts = await draftSvc.listDrafts(db, { status });
-    res.json({ recipient: draftSvc.markEmail(), drafts });
-  } catch (err) { next(err); }
+    const view = req.query.status || 'active';
+    if (view === 'active') return res.json({ drafts: await draftSvc.listDrafts(db, { status: ['pending', 'sending'] }) });
+    if (view !== 'history') return res.status(400).json({ code: 'unknown_status', error: 'This list moved. Reload the page.' });
+    const limit = Math.min(50, wholeNumber(req.query.limit, 5));
+    const rows = await draftSvc.listDrafts(db, { status: HISTORY, limit: limit + 1, before: wholeNumber(req.query.before, null) });
+    return res.json({ drafts: rows.slice(0, limit), more: rows.length > limit });
+  } catch (err) { return next(err); }
 });
 
 // GET /api/admin/price-match/drafts/:id — full draft (subject/html/text + matches)
@@ -71,16 +83,17 @@ router.post('/list', async (req, res, next) => {
 // `code` so the client can tell an ACTIONABLE failure (config/recipient — the email
 // did NOT go out, fix and retry) from a benign state race. `already_*` reasons fall
 // through to the generic state-changed message.
+// The screen shows the first, second and fourth to staff as they stand, so they are in staff words.
 const SEND_FAIL_COPY = {
-  not_configured: 'Email sending is not configured (SENDGRID_API_KEY missing) — the draft was not sent.',
-  rejected: 'SendGrid rejected the email — check the sender and recipient, then retry.',
+  not_configured: 'Email sending is not set up on the server, so the email was not sent.',
+  rejected: 'The email was refused, so it was not sent. Check the address it goes to, then try again.',
   claim_lost: 'This draft changed state before it could send — showing the latest.',
-  send_attempt_unrecorded: 'Could not record the send attempt, so nothing was sent — try again.',
+  send_attempt_unrecorded: 'Nothing was sent: the send could not be saved first. Try again.',
   not_found: 'Draft not found.',
 };
 const sendFailMessage = (result) => {
   const reason = result.reason || 'unknown';
-  if (reason === 'rejected' && result.status) return `SendGrid rejected the email (HTTP ${result.status}) — check the sender and recipient, then retry.`;
+  if (reason === 'rejected' && result.status) return `The email was refused (code ${result.status}), so it was not sent. Check the address it goes to, then try again.`;
   if (reason === 'too_soon') return `Mark was emailed on ${formatETDate(result.lastSentAt)}. Mark is asked once a month, unless one item saves $100 a year or more. You can still forward your own copy.`;
   return SEND_FAIL_COPY[reason]
     || (reason.startsWith('already_') ? 'This draft already changed state — showing the latest.' : `Send failed (${reason}).`);

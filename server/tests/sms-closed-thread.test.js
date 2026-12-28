@@ -57,3 +57,15 @@ test('a waiting text: a picture, or no text of ours before it, stays', () => {
   expect(leavesNothingToAnswer({ ...row, prior_outbound_body: null })).toBe(false);
   expect(leavesNothingToAnswer({ ...row, prior_outbound_body: 'Does Friday at 9 work?' })).toBe(false);
 });
+test('a holiday wish closes the thread; one with anything else in it does not', () => {
+  for (const body of ['Have a merry Christmas as well.. ', 'Happy New Year to you and your family!', 'Thank you! Happy holidays']) {
+    expect([body, closesThread(body, { awaitingAnswer: false }), closesThread(body, { awaitingAnswer: true })]).toEqual([body, true, false]);
+  }
+  for (const body of ['Merry Christmas! Can you come Tuesday', 'Happy New Year, still seeing ants', 'Are you open Christmas']) expect([body, closesThread(body, { awaitingAnswer: false })]).toEqual([body, false]);
+  expect(isCourtesyOnly('Have a merry Christmas as well', { awaitingAnswer: false })).toBe(false); // the automatic reply is unchanged
+});
+test('"let us know if any show up" asks nothing; the same words about a time do', () => {
+  expect(asksForAnswer('Have a nice holiday and please let us know if any uninvited guest shows up!')).toBe(false);
+  expect(asksForAnswer('Let me know if you see any more.')).toBe(false);
+  for (const body of ['Let us know if any of the proposed times suit you.', 'Let us know if any opening comes up that suits', 'Let us know if you see any slot you like', 'Let us know if you see more ants and when we can come', 'Let us know if any of those times work', 'Let us know if any day is better', 'Let us know if you see any time you prefer', 'Did it help? Let us know if you see any more.', 'Let us know if you see any and reply YES']) expect([body, asksForAnswer(body)]).toEqual([body, true]);
+});

@@ -39,10 +39,12 @@ const { NOTE_CAP } = require('../../utils/note-secret-scrubber');
 const { newState, redactSecrets, redactString, withholdNotes } = require('../../utils/signed-link-redaction');
 const { omitPaths, omittedKeyNames, keepPaths } = require('../../utils/response-projection');
 const catalog = require('./admin-read-catalog.json');
+const claudeOpenReads = require('./claude-open-reads.json');
 
 const LOOPBACK_HOST = '127.0.0.1';
 const READ_TIMEOUT_MS = 10000;
 const MAX_RESULT_CHARS = 12000;
+const CLAUDE_RESULT_CHARS = 200000; // the owner's full Claude key (owner 2026-12-28)
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const MAX_MATCHES = 10;
 const BEARER_RE = /^Bearer [A-Za-z0-9._~+/=-]{10,4000}$/;
@@ -95,6 +97,13 @@ Use for: "which screen shows X", "what can I read about Y", before any read_admi
 
 const ENTRIES = Object.freeze(catalog.entries.map(entry => Object.freeze({ ...entry })));
 const BY_ENDPOINT = new Map(ENTRIES.map(entry => [entry.endpoint, entry]));
+// More screens for the owner's full Claude key only (actionContext.claudeKey, set by routes/mcp-admin.js); a reviewed
+// row wins. Built by scripts/build-claude-open-reads.js.
+const CLAUDE_ENTRIES = Object.freeze(claudeOpenReads.filter(row => !BY_ENDPOINT.has(row.endpoint)).map(row => Object.freeze({
+  ...row, params: rules.patternParams(row.endpoint), screens: [], handlers: [], scope: 'broad',
+  label: rules.splitPath(row.endpoint).slice(1).filter(segment => !rules.isParam(segment)).join(' ').replace(/-/g, ' '),
+})));
+const CLAUDE_BY_ENDPOINT = new Map(CLAUDE_ENTRIES.map(entry => [entry.endpoint, entry]));
 const BLOCKED_ROUTES = Object.freeze([...catalog.blockedRoutes]);
 
 function adminReadLive() {
@@ -117,13 +126,15 @@ function wordsOf(text) {
   return String(text).replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().match(/[a-z0-9]+/g) || [];
 }
 
-const SEARCH_INDEX = ENTRIES.map((entry) => {
+const searchRow = (entry) => {
   const pathWords = new Set(rules.splitPath(entry.endpoint).filter(s => !rules.isParam(s)).flatMap(wordsOf).map(stem));
   const otherWords = new Set([...entry.screens, ...entry.handlers, entry.label].flatMap(wordsOf).map(stem));
   // Reviewed plain-language phrases (admin-read-reviewed.json `keywords`) weigh like path words.
   const keywordWords = new Set((entry.keywords || []).flatMap(wordsOf).map(stem));
   return { entry, pathWords, otherWords, keywordWords };
-});
+};
+const SEARCH_INDEX = ENTRIES.map(searchRow);
+const CLAUDE_SEARCH_INDEX = [...SEARCH_INDEX, ...CLAUDE_ENTRIES.map(searchRow)];
 
 function scoreEntry({ pathWords, otherWords, keywordWords }, terms) {
   let score = 0;
@@ -135,10 +146,10 @@ function scoreEntry({ pathWords, otherWords, keywordWords }, terms) {
   return score;
 }
 
-function findAdminReads(input, { office = false } = {}) {
+function findAdminReads(input, { office = false, claude = false } = {}) {
   const query = typeof input?.query === 'string' ? input.query : '';
   const terms = [...new Set(wordsOf(query).filter(word => !STOPWORDS.has(word)).map(stem))];
-  const ranked = terms.length ? SEARCH_INDEX
+  const ranked = terms.length ? (claude ? CLAUDE_SEARCH_INDEX : SEARCH_INDEX)
     .filter(item => !office || item.entry.office === true)
     .map(item => ({ entry: item.entry, score: scoreEntry(item, terms) }))
     .filter(row => row.score > 0)
@@ -180,23 +191,24 @@ function undeclaredQueryKeys(entry, query) {
 }
 
 // The catalog pattern, the filled path and the query string, or a refusal.
-function buildRequestPath(endpoint, input) {
-  const entry = typeof endpoint === 'string' ? BY_ENDPOINT.get(endpoint) : null;
+function buildRequestPath(endpoint, input, claude = false) {
+  const entry = BY_ENDPOINT.get(endpoint) || (claude ? CLAUDE_BY_ENDPOINT.get(endpoint) : null);
   if (!entry || rules.denyReason(entry.endpoint)) {
     return { refusal: refusal('That endpoint is not on the hand-reviewed admin read list. Call find_admin_reads to get an exact endpoint pattern.', 'capability_unimplemented', { hint: 'find_admin_reads' }) };
   }
-  const filled = rules.fillPattern(entry.endpoint, input.params === undefined ? {} : input.params, entry.paramKinds || {});
+  const filled = rules.fillPattern(entry.endpoint, input.params === undefined ? {} : input.params, entry.paramKinds);
   if (filled.error) return { refusal: refusal(filled.error, 'invalid_input') };
   // Only the query keys the reviewed row declares are forwarded; the model
   // cannot add a filter the review did not see the handler read.
   const refused = undeclaredQueryKeys(entry, input.query);
-  if (refused) return { refusal: refusal(refused, 'invalid_input', { allowed_query: [...(entry.query || [])] }) };
+  if (refused) return { refusal: refusal(refused, 'invalid_input', { allowed_query: [...entry.query] }) };
   const search = rules.buildSearch(input.query);
   if (search.error) return { refusal: refusal(search.error, 'invalid_input') };
   const segments = rules.splitPath(filled.path);
   // A parameter value that spells a literal segment must not reach a route
-  // the catalog does not cover.
-  if (rules.denyReason(filled.path, { encodedParams: hasTextParam(entry) }) || BLOCKED_ROUTES.some(route => rules.collidesWithRoute(route, segments, entry.endpoint))) {
+  // the catalog does not cover. A Claude row lists every route its values could spell (`blocked`), so
+  // the word rules for route names do not judge its values: a template key may be `invoice.sent`.
+  if ((!entry.blocked && rules.denyReason(filled.path, { encodedParams: hasTextParam(entry) })) || (entry.blocked || BLOCKED_ROUTES).some(route => rules.collidesWithRoute(route, segments, entry.endpoint))) {
     return { refusal: refusal('That parameter value points outside the reviewed admin read catalog.', 'invalid_input') };
   }
   const paramIndexes = rules.splitPath(entry.endpoint).flatMap((segment, index) => (rules.isParam(segment) ? [index] : []));
@@ -261,20 +273,20 @@ function shrinkOnce(data, step, items) {
 }
 
 // The most items (all arrays) that fit the cap, by binary search per step.
-function fitToCap(data) {
-  if (JSON.stringify(data).length <= MAX_RESULT_CHARS) return { data, truncated: false };
+function fitToCap(data, cap = MAX_RESULT_CHARS) {
+  if (JSON.stringify(data).length <= cap) return { data, truncated: false };
   const most = Math.max(1, longestArray(data));
   for (const step of SHRINK_STEPS) {
     let low = 1, high = most, best = null;
     while (low <= high) {
       const mid = Math.floor((low + high) / 2);
       const candidate = shrinkOnce(data, step, mid);
-      if (JSON.stringify(candidate.data).length <= MAX_RESULT_CHARS) { best = candidate; low = mid + 1; } else high = mid - 1;
+      if (JSON.stringify(candidate.data).length <= cap) { best = candidate; low = mid + 1; } else high = mid - 1;
     }
-    if (best) return { ...best, truncated: true };
+    if (best) return { ...best, truncated: true, cap };
   }
   const keys = data && typeof data === 'object' ? Object.keys(data).slice(0, 40) : [];
-  return { data: { top_level_keys: keys }, truncated: true };
+  return { data: { top_level_keys: keys }, truncated: true, cap };
 }
 
 // What the circuit breaker needs to know (services/intelligence-bar/outcomes.js):
@@ -385,7 +397,7 @@ function projectRow(parsed, entry, withNotes = false) {
   return keepPaths(omitted, withNotes && entry.keepNotes ? [...entry.keep, ...entry.keepNotes] : entry.keep);
 }
 
-function answerFrom(parsed, status, entry, { office = false } = {}) {
+function answerFrom(parsed, status, entry, { office = false, cap } = {}) {
   const state = newState();
   // Operator notes first: a key declared "note", or any key whose name looks like free text and is not declared "content", is returned
   // through the fixed-format scrubber only (and withheld on the office login).
@@ -397,7 +409,7 @@ function answerFrom(parsed, status, entry, { office = false } = {}) {
   const clean = returning
     ? redactSecrets(projected, state, 0, { freeText: entry.freeText || {} })
     : redactSecrets(withholdNotes(projected, entry.freeText || {}, state), state);
-  const fitted = fitToCap(clean);
+  const fitted = fitToCap(clean, cap);
   const removed = [
     state.links ? `${state.links} signed file link(s)` : null,
     state.privateLinks ? `${state.privateLinks} private link(s)` : null,
@@ -411,7 +423,7 @@ function answerFrom(parsed, status, entry, { office = false } = {}) {
     keepNoteFor(entry, returning),
     removed.length ? `Removed ${removed.join(', ')} (shown as "[signed link removed]", "[private link removed]" or "[removed]"); the bar never holds a credential or a link that carries one.` : null,
     fitted.truncated
-      ? `Cut to fit ${MAX_RESULT_CHARS} characters: lists show their first items (see total_items or *_total_items). ${narrowHint(entry)}${paginationHint(clean)}`
+      ? `Cut to fit ${fitted.cap} characters: lists show their first items (see total_items or *_total_items). ${narrowHint(entry)}${paginationHint(clean)}`
       : null,
   ].filter(Boolean);
   return {
@@ -455,7 +467,7 @@ function scopeBinding(input) {
   return kind ? { kind, param: entry.scopeParam, inPath: entry.params.includes(entry.scopeParam) } : null;
 }
 
-async function readAdminData(input, actionContext, { office = false } = {}) {
+async function readAdminData(input, actionContext, { office, claude, cap }) {
   const authorization = actionContext.staffAuthorization;
   if (typeof authorization !== 'string' || !BEARER_RE.test(authorization)) {
     return refusal('This read needs the logged-in owner session, which is missing', 'permission_denied');
@@ -464,9 +476,9 @@ async function readAdminData(input, actionContext, { office = false } = {}) {
   if (office && typeof input?.endpoint === 'string' && BY_ENDPOINT.get(input.endpoint)?.office !== true && BY_ENDPOINT.has(input.endpoint)) {
     return refusal('That read is not available on this login.', 'permission_denied');
   }
-  const built = buildRequestPath(input?.endpoint, input || {});
+  const built = buildRequestPath(input?.endpoint, input || {}, claude);
   if (built.refusal) return built.refusal;
-  return fetchAdminRead(built.entry, built.path, built.search, authorization, built.paramIndexes, { office });
+  return fetchAdminRead(built.entry, built.path, built.search, authorization, built.paramIndexes, { office, cap });
 }
 
 async function executeAdminReadTool(name, input, actionContext = {}) {
@@ -482,7 +494,9 @@ async function executeAdminReadTool(name, input, actionContext = {}) {
   if (!owner && !office) {
     return refusal('This read is limited to the owner account.', 'permission_denied');
   }
-  return name === ADMIN_READ_FIND_TOOL ? findAdminReads(input, { office }) : readAdminData(input, actionContext, { office });
+  const claude = owner && actionContext.claudeKey === true;
+  const options = { office, claude, cap: claude ? CLAUDE_RESULT_CHARS : MAX_RESULT_CHARS };
+  return name === ADMIN_READ_FIND_TOOL ? findAdminReads(input, options) : readAdminData(input, actionContext, options);
 }
 
 module.exports = {

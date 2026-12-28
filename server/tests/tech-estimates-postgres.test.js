@@ -49,6 +49,7 @@ postgres('the technician estimate tool (migrated PostgreSQL)', () => {
   const lookupRoutes = require('../routes/property-lookup-v2');
   const { etDateString } = require('../utils/datetime-et');
   const router = require('../routes/tech-estimates');
+  const { writeCapabilities } = require('../services/technician-capabilities');
 
   let database; let trx; let server; let baseUrl; let ids; let lookupSpy;
 
@@ -107,9 +108,7 @@ postgres('the technician estimate tool (migrated PostgreSQL)', () => {
       id: technicianId, name: 'Synthetic Tech', email: `${technicianId}@example.invalid`, role: 'technician',
       active: true, employment_status: 'active', can_create_estimates: true,
     });
-    await trx('technician_capabilities').insert({
-      technician_id: technicianId, service_category: 'general', capability_level: 'qualified', active: true, source: 'admin',
-    });
+    await writeCapabilities(trx, technicianId, [{ service_category: 'general', state: 'qualified' }], null);
     const routeCustomer = await customer('100 Test Lane');
     const otherCustomer = await customer('200 Test Lane');
     const otherTechnician = randomUUID();
@@ -446,7 +445,7 @@ postgres('the technician estimate tool (migrated PostgreSQL)', () => {
       const mine = await priceThenCreate({ visitId: ids.routeVisit, services: ['PEST'] });
       const otherId = randomUUID();
       await trx('technicians').insert({ id: otherId, name: 'Synthetic Other', email: `${otherId}@example.invalid`, role: 'technician', active: true, employment_status: 'active', can_create_estimates: true });
-      await trx('technician_capabilities').insert({ technician_id: otherId, service_category: 'general', capability_level: 'qualified', active: true, source: 'admin' });
+      await writeCapabilities(trx, otherId, [{ service_category: 'general', state: 'qualified' }], null);
       mockCaller.id = otherId;
       const theirs = await priceThenCreate({ prospect: PROSPECT, services: ['PEST'] });
       expect(theirs.saved.status).toBe(200);

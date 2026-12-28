@@ -101,6 +101,7 @@ const { PEST, ONE_TIME, ANNUAL_PREPAY_DISCOUNT_PCT, LAWN_PRICING_V2, LAWN_TIERS,
 const { storedOneTimeAnchorPerApp, oneTimePestNoHomeAgeReplaySignal, quarterlyPerAppWithoutHomeAge } = require('../services/pricing-engine/one-time-pest-home-age');
 const { newRuleChoiceAmount } = require('../services/pricing-engine/one-time-pest-price');
 const { isRetiredTreeShrubTier, isOfficeOnlyTreeShrubTier, retiredSaleKeyForLabel, estimateSellsRetiredLawnWork } = require('../services/pricing-engine/retired-sale-catalog');
+const shrubChoice = require('../services/tree-shrub-visit-choice');
 const addonDefaults = require('../config/addon-defaults-by-frequency');
 const BillingCadence = require('../services/billing-cadence');
 const {
@@ -22203,15 +22204,28 @@ function retiredLawnRequoteNeeded(estData = null) {
   return recurringKeys.includes('lawn_care');
 }
 
-// Every saved shrub row, repeats included, says 4x on every key.
-function soldOfficeFourVisits(estData) {
+// Every saved shrub row, repeats included, passes the check: 4x on every key unless told otherwise.
+function soldOfficeFourVisits(estData, isSoldRow = isOfficeFourVisitTreeShrubRow) {
   const shrubs = (acceptanceServiceLists(estData, { preserveDuplicates: true }).recurringSvcList || []).filter((svc) => recurringServiceKey(svc) === 'tree_shrub');
-  return shrubs.length > 0 && shrubs.every(isOfficeFourVisitTreeShrubRow);
+  return shrubs.length > 0 && shrubs.every(isSoldRow);
 }
 
-// An office 4x quote is current only while 4x is its one program. A 4x choice beside
-// 6x, or one also named as another tier, was never sold: requote.
-function officeFourVisitQuoteInconsistent(estData, [row, ...others]) {
+// Nothing the row says names another program than 6x.
+function isSixVisitTreeShrubRow(svc) {
+  return !shrubRowSaysNineVisits(svc)
+    && TREE_SHRUB_TIER_FIELD_KEYS.every((key) => svc[key] == null || treeShrubTierKey({ tier: svc[key] }) === 'standard')
+    && TREE_SHRUB_VISIT_COUNT_ALIAS_KEYS.every((key) => svc[key] == null || Number(svc[key]) === 6);
+}
+
+// A quote offering 4 and 6 visits is current while every saved shrub row is the program marked picked.
+// Any other 4x quote is current only while 4x is its one program: requote anything else.
+function officeFourVisitQuoteInconsistent(estData, rows) {
+  if (shrubChoice.isVisitChoice(rows)) {
+    return shrubChoice.pickedProgram(rows) === 'four_x'
+      ? !soldOfficeFourVisits(estData)
+      : !soldOfficeFourVisits(estData, isSixVisitTreeShrubRow) || retiredTreeShrubPlanSold(estData);
+  }
+  const [row, ...others] = rows;
   const tiers = [row.key, row.tier].filter(Boolean);
   return others.length > 0 || Number(row.v) !== 4 || tiers.some((tier) => tier !== 'four_x') || !soldOfficeFourVisits(estData);
 }
@@ -24500,7 +24514,7 @@ function readV1Shape(estData) {
     membershipFee: Number(result.oneTime?.membershipFee) || 0,
     recurringMonthlyTotal: Number(recurring.monthlyTotal) || 0,
     recurringAnnualAfter: Number(recurring.annualAfterDiscount) || 0,
-    manualDiscount: normalizeManualDiscountSummary(estData),
+    manualDiscount: shrubChoice.withoutSavedCap(normalizeManualDiscountSummary(estData), innerResults),
   };
 }
 
@@ -25654,23 +25668,26 @@ const TREE_SHRUB_CADENCE_LABELS = Object.freeze({ four_x: 'Quarterly', standard:
 
 // An office 4x row carries its year after the member discount. An existing customer
 // adding shrubs alone is shown, and accepts, that price: the one the office saved.
+// Their 6x card shows and bills the list price, beside 4x as on a 6x quote (and as lawn
+// does): lowering it is a price change, which is the owner's to make.
 function officeFourVisitDiscountedRow(row) {
   const annual = Number(row?.annualAfterDiscount);
   if (!isOfficeOnlyTreeShrubTier(row?.tier) || !(annual > 0) || !(row.v > 0)) return row;
   return { ...row, ann: annual, mo: roundMonthly(annual / 12), pa: roundMonthly(annual / row.v) };
 }
 
-// One visit after the staff discount. An office 4x visit is its share of the final
-// year, rounded once, which is how it is billed.
-function treeShrubVisitPrice({ tierKey, visits, annual, perTreatmentBase, manualDiscountAmount }) {
+// One visit after the staff discount. On an office 4x quote, or one offering 4 and 6,
+// a visit is its share of the final year, rounded once, which is how it is billed.
+function treeShrubVisitPrice({ shareOfYear, visits, annual, perTreatmentBase, manualDiscountAmount }) {
   if (perTreatmentBase == null) return null;
-  if (isOfficeOnlyTreeShrubTier(tierKey) && annual > 0) return roundMonthly(annual / visits);
+  if (shareOfYear && annual > 0) return roundMonthly(annual / visits);
   return Math.max(0, roundMonthly(perTreatmentBase - (visits ? manualDiscountAmount / visits : 0)));
 }
 
 function treeShrubFrequenciesFromResultStats(estData = {}) {
   const resultStats = recurringResultStats(estData);
   const rows = (Array.isArray(resultStats.ts) ? resultStats.ts : []).map(officeFourVisitDiscountedRow);
+  const shareOfYear = rows.some((row) => isOfficeOnlyTreeShrubTier(row?.tier));
   const seen = new Set();
   const rawManualDiscount = normalizeManualDiscountSummary(estData);
   return rows
@@ -25680,7 +25697,7 @@ function treeShrubFrequenciesFromResultStats(estData = {}) {
       // never offered as a choice again, on new estimates or old stored ones.
       // A quote SOLD at one goes to the requote gate
       // (retiredTreeShrubRequoteNeeded) instead of rendering a card.
-      // four_x reaches a row only on an office 4x quote, as its single program.
+      // four_x reaches a row only on a staff quote: beside 6x, or as its single program.
       if (!['standard', 'four_x'].includes(tierKey) || seen.has(tierKey)) return null;
       seen.add(tierKey);
       const visits = finiteNumberOrNull(row.v ?? row.visitsPerYear ?? row.frequency);
@@ -25699,7 +25716,7 @@ function treeShrubFrequenciesFromResultStats(estData = {}) {
       const annual = annualBase != null
         ? Math.max(0, roundMonthly(annualBase - manualDiscountAmount))
         : (monthly != null ? roundMonthly(monthly * 12) : null);
-      const perTreatment = treeShrubVisitPrice({ tierKey, visits, annual, perTreatmentBase, manualDiscountAmount });
+      const perTreatment = treeShrubVisitPrice({ shareOfYear, visits, annual, perTreatmentBase, manualDiscountAmount });
       // House convention: T&S tiers display as cadences (4=Quarterly,
       // 6=Bi-monthly), with the visit count in parens on
       // the pill (owner 2026-07-23). labelBase stays clean for the
@@ -25753,9 +25770,8 @@ function treeShrubFrequenciesFromResultStats(estData = {}) {
     })
     .filter(Boolean)
     .sort((a, b) => {
-      // Ascending cadence: Light (4) before Standard (6), matching the engine
-      // result order and the pest/lawn cadence-slider convention.
-      const order = { light: 0, standard: 1, enhanced: 2 };
+      // Ascending cadence: 4 before 6, matching the pest/lawn cadence-slider convention.
+      const order = { four_x: 0, standard: 1, enhanced: 2 };
       return (order[a.key] ?? 99) - (order[b.key] ?? 99);
     });
 }
@@ -27004,8 +27020,9 @@ function markSelectedTreeShrubTierRows(rows = [], selectedTierKey = '') {
   });
 }
 
-function applySelectedTreeShrubTierToEstimateData(estData = {}, frequency = {}) {
-  if (!isTreeShrubTierFrequency(frequency)) return estData;
+function applySelectedTreeShrubTierToEstimateData(savedData = {}, frequency = {}, combo) {
+  if (!isTreeShrubTierFrequency(frequency)) return savedData;
+  const estData = shrubChoice.movePick(savedData, frequency, combo);
   const hasResult = estData.result && typeof estData.result === 'object';
   const sourceResult = hasResult ? estData.result : estData;
   const result = { ...sourceResult };
@@ -27327,9 +27344,9 @@ function acceptedEstimateDataForSelection(estData, { selectedFrequency, selected
     // commit the combo's totals while the rows keep their stored cadence —
     // billed != scheduled. Refuse instead of silently skipping.
     if (!tierEntry && ladder) return { refusal: SERVICE_CADENCE_TIER_UNAVAILABLE_BODY };
-    if (tierEntry && restampers[svcKey]) accepted = restampers[svcKey](accepted, tierEntry);
+    if (tierEntry && restampers[svcKey]) accepted = restampers[svcKey](accepted, tierEntry, selectedCombo);
   }
-  return { data: accepted };
+  return { data: shrubChoice.withPlanTotals(accepted, selectedCombo) };
 }
 
 function shapeServiceFrequency(frequency = {}, { allowAddOns = false } = {}) {
@@ -27937,25 +27954,25 @@ function isOnlyShrubProgram(serviceKey, tierKeys) {
 // covers it. Per-service combos require a pest axis: the billing cadence /
 // interval is driven by the pest cadence, so a no-pest bundle must NOT inherit a
 // placeholder pest cadence (it would mis-resolve billing to quarterly/per-app).
+// One exception: shrubs offered at 4 and 6 visits without pest vary on that alone.
+// Those combinations name no pest cadence and are priced on the bundle's own entry.
 function buildServiceCadenceCombos(v1, prefs, resultStats, { pestOnly = false, programMinMonthly, lawnCostFloorArmed, lawnFloorMonthly, lawnNetMinPerVisit, breachAuthorizedPestKey = null } = {}) {
   if (!v1 || !Array.isArray(v1.services)) return null;
   const hasPest = Array.isArray(v1.pestTiers) && v1.pestTiers.length > 0;
-  if (!hasPest) return null;
-  const tierBaseMap = nonPestTierBaseMap(resultStats, programMinMonthly, { lawnCostFloorArmed });
   const recurringKeys = Array.from(new Set(v1.services.map(recurringServiceKey).filter(Boolean)));
+  const tierBaseMap = nonPestTierBaseMap(resultStats, programMinMonthly, { lawnCostFloorArmed });
+  const shrubsVaryAlone = recurringKeys.length > 1 && shrubChoice.isVisitChoice(resultStats?.ts);
   const selectableNonPest = recurringKeys.filter(
-    (k) => tierBaseMap[k] && (Object.keys(tierBaseMap[k]).length > 1 || isOnlyShrubProgram(k, Object.keys(tierBaseMap[k]))),
+    (k) => tierBaseMap[k] && (hasPest || (k === 'tree_shrub' && shrubsVaryAlone)) && (Object.keys(tierBaseMap[k]).length > 1 || isOnlyShrubProgram(k, Object.keys(tierBaseMap[k]))),
   );
   if (!selectableNonPest.length) return null;
 
-  const pestAxis = Object.entries(V1_LABEL_TO_LADDER)
-    .map(([label, ladder]) => ({ ladder, pestTier: v1.pestTiers.find((t) => t?.label === label) || null }))
-    .filter((e) => e.pestTier);
-
-  let combos = pestAxis.map((p) => ({
-    pest: p,
-    selection: { pest_control: p.ladder.key },
-  }));
+  let combos = hasPest
+    ? Object.entries(V1_LABEL_TO_LADDER)
+      .map(([label, ladder]) => ({ ladder, pestTier: v1.pestTiers.find((t) => t?.label === label) || null }))
+      .filter((e) => e.pestTier)
+      .map((p) => ({ pest: p, selection: { pest_control: p.ladder.key } }))
+    : [{ pest: { ladder: V1_LABEL_TO_LADDER.Quarterly, pestTier: null }, selection: {} }];
   for (const key of selectableNonPest) {
     const tierKeys = Object.keys(tierBaseMap[key]);
     const next = [];
@@ -27974,7 +27991,8 @@ function buildServiceCadenceCombos(v1, prefs, resultStats, { pestOnly = false, p
       lawnCostFloorArmed,
       lawnNetMinPerVisit,
       lawnFloorBreachAuthorized: v1PestKeyBreachAuthorized(breachAuthorizedPestKey, pest.ladder.key)
-        && comboLawnTierIsSaved(tierBaseMap, selection),
+        && comboLawnTierIsSaved(tierBaseMap, selection)
+        && shrubChoice.isStaffPick(resultStats?.ts, selection.tree_shrub),
       ...(lawnFloorMonthly != null ? { lawnFloorMonthly } : {}),
     });
     return {
@@ -28013,6 +28031,8 @@ function bundleSectionLadderForService(serviceKey, estData, recurringService, re
   const entries = extractor(estData);
   if (!Array.isArray(entries) || (entries.length < 2 && !isOnlyShrubProgram(serviceKey, entries.map((e) => e.key)))) return null;
   const d = recurringServiceReceivesTierDiscount(recurringService) ? (Number(recurringDiscount) || 0) : 0;
+  const savedRows = recurringResultStats(estData).ts;
+  if (serviceKey === 'tree_shrub' && shrubChoice.isVisitChoice(savedRows)) return shrubChoice.bundleCards(entries, savedRows, d);
   // Lawn program minimum re-clamps AFTER the WaveGuard % — a Platinum 20% on
   // a floor-priced lawn section must not sell below the floor.
   const sectionMinMonthly = serviceKey === 'lawn_care' ? lawnProgramMinimumMonthlyFor(estData) : 0;
@@ -28489,6 +28509,8 @@ function buildPricingServices(payload = {}, estimate = {}, estData = {}) {
     if (canSplitRecurringSelectableLadder(frequencies, allRecurringKeys)) {
       const hasRecurringPestSection = recurringKeys.includes('pest_control');
       const hasSelectableLadder = frequencies.filter((frequency) => frequency?.key).length > 1;
+      // Without pest only the shrub program can vary (buildServiceCadenceCombos).
+      const ownLadderKeys = recurringKeys.filter((key) => hasServiceCadenceCombos && key !== 'pest_control' && (hasRecurringPestSection || key === 'tree_shrub'));
       const splitSections = recurringRows.map(([key, recurringService]) => {
         const category = categoryForRecurringServiceKey(key) || key;
         // Non-pest services in a bundle expose their OWN cadence ladder (the
@@ -28500,9 +28522,7 @@ function buildPricingServices(payload = {}, estimate = {}, estData = {}) {
         // sliders and combo pricing inseparable across snapshot / engine /
         // recompute paths — a bundle without combos keeps the legacy ladder so
         // the customer can't pick a cadence that isn't priced or persisted.
-        const ownLadder = (key !== 'pest_control' && hasRecurringPestSection && hasServiceCadenceCombos)
-          ? bundleSectionLadderForService(key, estData, recurringService, recurringDiscount)
-          : null;
+        const ownLadder = ownLadderKeys.includes(key) ? bundleSectionLadderForService(key, estData, recurringService, recurringDiscount) : null;
         // Commercial pest sells ONE cadence (risk bucket / estimator override)
         // and has no residential ladder — in a mixed commercial bundle the
         // generic frequencies mirror the pest-shaped Quarterly key onto it, so
@@ -28535,7 +28555,7 @@ function buildPricingServices(payload = {}, estimate = {}, estData = {}) {
               || recurringService.displayName || recurringServiceDisplayName(key) || serviceLabelForCategory(category)),
           isRecurring: true,
           isPest: key === 'pest_control',
-          frequencies: ownScheduleSectionFrequencies(estData, recurringService, sectionFrequencies),
+          frequencies: ownLadder?.length ? ownLadder : ownScheduleSectionFrequencies(estData, recurringService, sectionFrequencies),
           setupFee: key === 'pest_control' ? waveGuardSetupFee : null,
           oneTimeBreakdown,
           quoteRequired: payload.quoteRequired === true,

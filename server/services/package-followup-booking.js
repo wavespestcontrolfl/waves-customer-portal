@@ -520,6 +520,7 @@ async function assertNoLivePackageChildLocked(trx, parentIds = [], message) {
 }
 
 module.exports = {
+  resolvePackageCatalogRow,
   ensurePackageFollowUpVisit,
   bookCleanoutFollowUpOnEstimateLink, bookFollowUpAfterEstimateLink,
   hasLivePackageChild,

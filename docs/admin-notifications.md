@@ -748,6 +748,10 @@ one-tap purchase (`one_tap_purchase_completed`).
 One alert instead of several (owner 2026-12-24):
 - **Ad spend:** `ads-spend:<month>` holds every spend problem (the monthly cap, a campaign over its cost limit, a campaign with
   no wins). It rings again only for a problem, or a pause outcome, it did not show yet (`metadata.itemKeys`).
+- **Ad spend sync:** `ads-portfolio:spend-sync-stale:<day>`. Today's alert replaces the days before it, and it closes by itself once
+  the sync has run again.
+- **A text and its follow-up:** once everything a customer's text asked for has its own follow-up alert (`sms_operational_followup`),
+  the text's alert closes ("Its follow-up has its own alert"), unless they sent another text we have not answered.
 - **Texts or calls not sending:** the third number that fails within an hour opens one alert (`twilio-outage:<channel>:<time>`)
   that counts the rest without ringing, until it is marked done or 6 hours pass. A dead number, a landline, an opt-out or a
   call nobody picked up is not an outage and stays its own alert.
@@ -873,19 +877,13 @@ reached bells cannot hide a due one. A restart starts again from the oldest bell
 Existing raw `notifyAdmin` call sites keep working. They are converted by Area in later
 changes, and the ratchet's numbers only fall.
 
-The 8 AM banner (owner 2026-11-03, "ok add", choice C): once a day at 8:00 AM
-ET, `server/services/morning-banner.js` sends ONE phone banner, "N items wait for you" ("1 item waits for you"),
-where N counts the waiting items nobody has read yet (owner 2026-11-04, "fix count"), with the three busiest areas of
-those in the text and the whole open count after them when some were already read ("Comms 6 · Schedule 3 · Billing 2 ·
-334 open in all"). A tap opens the dashboard with the
-alert list open (`/admin/dashboard?bell=open`, read by `NotificationBell`). It counts the open bell alerts that need
-a person: an alert row not done, severity `needs-you` or `broken`, `who` = person, judged by `needs-me.js`
-`mapAlertRow`. It leaves out Activity-only rows, rows sent to Claude, unsorted rows and the dashboard's standing
-counts (an alert row already echoes most of them). With nothing unread it sends nothing. It is the `waiting_summary`
-trigger, sent `pushOnly`: no bell row, admin-role phones only, and one banner per ET day (the send first takes a
-`sms_send_claims` row `morning_banner:<ET date>`, so a deploy overlap or a restart cannot send a second one; a
-day missed while the server was down is not made up). The owner turns it off in Alert settings (Alerts group,
-"Morning summary: items waiting for you"). It sends nothing to a customer.
+The 8 AM banners (owner 2026-12-28; before that, one banner said "N items wait for you" and named none of them): at 8:00
+AM ET `sendOvernightBanners` (`server/services/bell-banners.js`) sends each alert the night held back its own banner, in
+the alert's own words, and a tap opens its record. The kinds are the ones marked `nextMorning` in `BELL_BANNER_KINDS`: a
+text that still needs action, an overdue promise, a customer stuck booking, a phone-yes card, a chargeback and an accepted
+estimate. Only a row that last rang between 9:00 PM and 7:00 AM and is still unread and open goes out, once (an
+`sms_send_claims` row per ring, so one that rings again on a later night goes out again). None waiting sends nothing. Each kind keeps its own Ring, List or Off switch. It sends
+nothing to a customer.
 
 The 9 AM "Call today" banner (owner 2026-11-19, plan page "Lead to Customer Plan", phase 1; no gate, an internal admin
 push): one banner a day to the admin phones says "Call today: N estimates" ("1 estimate" when one), body "Follow up on
@@ -1289,6 +1287,9 @@ versus note. It is listed with `unsorted: true` and `severity: null`, after all 
 is left out of `total` and `counts`; `unsortedTotal` counts it. The bar tool returns these in
 `unsorted`, the CLI under its own heading. A source leaves the pile by raising through
 `raiseAdminAlert` (or the trigger registry).
+An older raw call may stamp `area`, `severity` and `who` in its metadata instead, with its title unchanged, because closers match
+on titles and keys (owner 2026-12-28: the quote bells, new leads by email or calculator, accepted-plan schedule reviews, first
+visits to bill by hand, stale visits, edited reviews). It stamps no `doneWhen` unless a rule really closes it.
 
 An item with `derived: true` comes from an older raw `notifyAdmin` call that never stamped
 the eight parts (a dashboard standing condition is not one of these: it is `derived: false`).

@@ -184,12 +184,14 @@ function distinctiveWords(name) {
 // the product's first two words inside the line. Each needs a distinctive word. The fourth route, allWords, is a
 // fallback: every distinctive word of the product inside the line, in any order. It is not a direct hit, it ranks
 // below every other route (see matchCatalogProduct), and it refuses a number the name lacks or the line contradicts.
+// A name counts only from the start of a word: "T-Zone" is not in "pour at the root zone".
 function fuzzyNameMatch(product, name, normalizedLine) {
   const aliases = productAliases(product);
-  const direct = aliases.some((alias) => normalizedLine.includes(alias) && hasDistinctiveWord(alias));
+  const spells = (text) => ` ${normalizedLine}`.includes(` ${text}`);
+  const direct = aliases.some((alias) => spells(alias) && hasDistinctiveWord(alias));
   const reverse = hasDistinctiveWord(normalizedLine) && aliases.some((alias) => alias.includes(normalizedLine));
   const firstTwo = name.split(' ').slice(0, 2).join(' ');
-  const tokenMatch = firstTwo.length > 5 && normalizedLine.includes(firstTwo) && hasDistinctiveWord(firstTwo);
+  const tokenMatch = firstTwo.length > 5 && spells(firstTwo) && hasDistinctiveWord(firstTwo);
   const allWords = allWordsMatch(name, normalizedLine);
   return { direct, tokenMatch, allWords, matched: direct || reverse || tokenMatch || allWords, allWordsOnly: allWords && !direct && !reverse && !tokenMatch };
 }

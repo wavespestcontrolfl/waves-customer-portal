@@ -30,7 +30,7 @@ const number = (n) => n.toLocaleString("en-US", { maximumFractionDigits: 1 });
 const roundUp = (n) => Math.ceil(n * 10 - 1e-6) / 10;
 
 // Full fills, then the rest. A last fill under a quarter of the sprayer is too small to measure for, so it shares with the one before it.
-function fillVolumes(gallons, size) {
+export function fillVolumes(gallons, size) {
   const full = Math.floor(gallons / size + 1e-6);
   const rest = gallons - full * size;
   const fills = Array(full).fill(size);

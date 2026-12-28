@@ -77,7 +77,7 @@ export default function OptionalOutlineReuseBanner({ reusableOutline, outlineReu
         <span style={{ color: '#525252' }}>{isSkipped ? 'Skipped for this visit' : 'Included on report · optional'}</span>
       </span>
       <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
-        <Button type="button" size="sm" variant="secondary" disabled={disabled} onClick={handleToggle}>
+        <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={handleToggle}>
           {isSkipped ? 'Use outline' : 'Skip this visit'}
         </Button>
         {onEdit && (

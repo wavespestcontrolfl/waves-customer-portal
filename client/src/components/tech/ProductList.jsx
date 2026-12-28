@@ -97,7 +97,7 @@ function ProductLine({ row, id, open, locked, detail, notice, suggested, editor,
           {showMore && more}
           {(onRemove || (more && !showMore)) && (
             <div className="tech-product-line-actions">
-              {more && !showMore && <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={() => setShowMore(true)}>Different mix</Button>}
+              {more && !showMore && <Button type="button" variant="primary" className="tech-visit-action" disabled={locked} onClick={() => setShowMore(true)}>Different mix</Button>}
               {onRemove && <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={onRemove}>Didn’t use</Button>}
             </div>
           )}

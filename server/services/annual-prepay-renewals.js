@@ -12333,6 +12333,8 @@ module.exports = {
   // grace-lapse retrieval task, the SAME "is this plan the account's ONLY
   // live termite coverage" guard #4940's own portal-decline retrieval
   // already uses — never a parallel re-derivation of the same check.
+  // The home and estimate of a termite plan's term, a renewal's too (termite-bait-card.js).
+  termiteRenewalScope,
   otherLiveTermiteCoverage,
   // ADMIN-BUG-R16/R17: the canonical term-cancel pipeline and its
   // billing_mode restore, both now shared by callers OUTSIDE this module

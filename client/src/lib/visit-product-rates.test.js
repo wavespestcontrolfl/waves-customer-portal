@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import reference from '../../../server/config/tree-shrub-field-guide.json';
-import { visitProductRates, visitProtocolForAsk } from './visit-product-rates';
+import { stopProducts, visitProductRates, visitProtocolForAsk } from './visit-product-rates';
 
 const guideRows = (key, productId) => reference.products[key].mixRates.map((row) => ({ ...row, productId }));
 const procedure = { name: 'Tree & Shrub', fieldGuide: { products: reference.products,
@@ -80,4 +80,14 @@ describe("a short form with no number in it", () => {
     expect(visitProductRates(card("Dose by plant size", "0.1 to 0.2 fl oz per inch"), { id: "m1" })[0].amounts).toEqual(["0.1 to 0.2 fl oz per inch"]);
     expect(visitProductRates(card("2 oz / small shrub", "Small shrubs: 2 oz each."), { id: "m1" })[0].amounts).toEqual(["2 oz / small shrub"]);
   });
+});
+
+it("leaves the stations and cartridges of a bait station card off the stop's own products, and lists every other product", () => {
+  const products = ['Trelona ATBS Bait Station', 'Trelona Compressed Termite Bait Cartridges', 'Demand CS'].map((name) => ({ name }));
+  const bait = { baitStations: { station: products[0], cartridge: products[1] } };
+  const listed = (protocol) => stopProducts({ products, protocol }).map(({ name }) => name);
+  expect(listed({ procedure: bait, addons: [] })).toEqual(['Demand CS']);
+  expect(listed({ procedure: { name: 'Pest' }, addons: [{ procedure: bait }] })).toEqual(['Demand CS']);
+  expect(listed({ procedure: { name: 'Pest' }, addons: [{ procedure: null }] })).toEqual(products.map(({ name }) => name));
+  expect(stopProducts({})).toEqual([]);
 });

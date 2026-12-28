@@ -58,8 +58,9 @@ const answer = async (label) => fireEvent.click(within(await screen.findByRole('
 it('offers only another neighborhood of the same county, says what moves, then merges', async () => {
   const { onMerged } = await edit();
   await find(' lakes ');
-  expect(calls('search')).toEqual([['/admin/neighborhood-access?q=lakes&limit=8&picker=1']]);
-  expect((await into().findAllByRole('listitem')).map((row) => row.textContent)).toEqual(['Sample LakesManatee, 5 properties']);
+  // The server is asked for this county's only, so names of the other county do not fill its short list.
+  expect(calls('search')).toEqual([['/admin/neighborhood-access?q=lakes&limit=8&picker=1&county=Manatee']]);
+  expect((await into().findAllByRole('listitem')).map((row) => row.textContent)).toEqual(['Sample LakesManatee, 5 homes']);
   fireEvent.click(into().getByRole('button', { name: /Sample Lakes/ }));
   expect(await into().findByText('2 homes and 1 entrance move to Sample Lakes. Cove at Sample Lakes stays as another name for it.')).toBeInTheDocument();
   expect(into().getByRole('heading', { name: 'Merge into Sample Lakes' })).toBeInTheDocument();
@@ -113,6 +114,26 @@ it('asks before a merge that would lose what was typed for an entrance', async (
   fireEvent.click(into().getByRole('button', { name: 'Merge' }));
   await answer('Merge');
   await waitFor(() => expect(onMerged).toHaveBeenCalledTimes(1));
+});
+
+it('a merge does not start while a save of the same neighborhood is on its way', async () => {
+  const { onMerged } = await edit();
+  await pick();
+  await into().findByText(/2 homes and 1 entrance/);
+  fireEvent.change(screen.getByLabelText('Code'), { target: { value: '#1234' } });
+  const read = answers.read;
+  let end;
+  answers.read = () => new Promise((resolve) => { end = () => resolve({ id: 'e1' }); });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(end).toBeDefined());
+  answers.read = read;
+  fireEvent.click(into().getByRole('button', { name: 'Merge' }));
+  await act(async () => end());
+  await screen.findByRole('button', { name: 'Edit' });
+  // It was not even asked about: the save had the neighborhood.
+  expect(screen.queryByRole('dialog', { name: 'Confirmation' })).toBeNull();
+  expect(calls('merge')).toHaveLength(0);
+  expect(onMerged).not.toHaveBeenCalled();
 });
 
 it('a merge that ends after the pop-up was closed opens nothing, but the list is read again', async () => {

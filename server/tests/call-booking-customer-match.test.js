@@ -21,7 +21,7 @@ const gates = require('../config/feature-gates');
 const { _test } = require('../services/call-recording-processor');
 
 const { validatePhoneCallAppointmentCustomer, advisoryBookingAddressHoldFields,
-  fileMissingFirstNameCard, firstNameAdvisoryAddressOk, addressesExactlyMatch, missingFirstNameCardStillOpen } = _test;
+  fileMissingFirstNameCard, fileMissingEmailCard, firstNameAdvisoryAddressOk, addressesExactlyMatch, missingFirstNameCardStillOpen } = _test;
 const source = fs.readFileSync(require.resolve('../services/call-recording-processor'), 'utf8');
 
 const FIRST_NAME_GATE = 'GATE_CALL_FIRST_NAME_ADVISORY';
@@ -437,5 +437,55 @@ const SKIP = !process.env.DATABASE_URL;
       { id: live, open_id: live }, { id: loser, open_id: winner }, { id: gone, open_id: gone },
     ]);
     expect(await owedCustomerOpenTargets(trx, {})).toEqual([]);
+  });
+});
+
+(SKIP ? describe.skip : describe)('the "collect the email" card for a call with no booking, on PostgreSQL (#3144 item 2)', () => {
+  jest.setTimeout(30000);
+  let database; let trx;
+  beforeAll(() => { database = knex({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 1 } }); });
+  beforeEach(async () => {
+    trx = await database.transaction();
+    for (const table of ['triage_items', 'customers']) {
+      await trx.raw(`CREATE TEMP TABLE ${table} (LIKE public.${table} INCLUDING DEFAULTS INCLUDING INDEXES) ON COMMIT DROP`);
+    }
+  });
+  afterEach(async () => { await trx.rollback(); });
+  afterAll(async () => { await database.destroy(); });
+
+  const customer = async (row = {}) => (await trx('customers')
+    .insert({ first_name: 'Test', last_name: 'Caller', phone: '+12395550123', email: null, ...row }).returning('id'))[0].id;
+  // Files for the call and returns the reasons on its cards.
+  const cardsFor = async ({ ids = [], shareCount = ids.length, confirmed = true, email = null, ...rest }) => {
+    const callLogId = randomUUID();
+    const args = { callLogId, customerId: null, sharedPhone: ids.length ? { candidates: ids.map((id) => ({ id })), shareCount } : {},
+      extracted: { appointment_confirmed: confirmed, email }, contactPhone: '+12395550123', ...rest };
+    await fileMissingEmailCard(trx, args);
+    await fileMissingEmailCard(trx, args); // a second pass adds nothing
+    return (await trx('triage_items').where({ call_log_id: callLogId })).map((c) => [c.reason_code, c.severity]);
+  };
+  const ONE_CARD = [['customer_email_missing', 'advisory']];
+
+  test('a confirmed call on a shared phone gets one card when nobody on that phone has an email', async () => {
+    expect(await cardsFor({ ids: [await customer(), await customer({ email: 'not an email' })] })).toEqual(ONE_CARD);
+  });
+
+  test('it gets none when any of them can be emailed, the caller gave an email, the list is cut short, or nothing was confirmed', async () => {
+    const bare = [await customer(), await customer()];
+    expect(await cardsFor({ ids: [bare[0], await customer({ email: 'test@example.com' })] })).toEqual([]);
+    expect(await cardsFor({ ids: [bare[0], await customer({ service_contact2_email: 'test@example.com' })] })).toEqual([]);
+    expect(await cardsFor({ ids: bare, email: 'caller@example.com' })).toEqual([]);
+    expect(await cardsFor({ ids: bare, shareCount: 30 })).toEqual([]);
+    expect(await cardsFor({ ids: bare, confirmed: false })).toEqual([]);
+    expect(await cardsFor({})).toEqual([]);
+  });
+
+  test('a linked call is still judged on its own customer', async () => {
+    expect(await cardsFor({ customerId: await customer(), confirmed: false })).toEqual(ONE_CARD);
+    expect(await cardsFor({ customerId: await customer({ email: 'test@example.com' }) })).toEqual([]);
+  });
+
+  test('the call path passes the shared-phone matches in, and only when no booking was made', () => {
+    expect(source).toMatch(/if \(!appointmentResult\?\.scheduleCreated\) \{\s+await fileMissingEmailCard\(db, \{[^}]*customerId, sharedPhone: sharedPhoneAmbiguity,/);
   });
 });

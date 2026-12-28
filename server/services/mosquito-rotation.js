@@ -28,6 +28,11 @@ const CARD_KEYS = Object.freeze({
   none: 'mosquito_plan_no_spray',
   callback: 'mosquito_plan_callback',
 });
+// The program's steps those cards are (protocol-matcher.js).
+const ROTATION_VISITS = [4, 6, 7, 8];
+/** The program's step a plan visit's SOP can be asked for because of what went down there before, or undefined. */
+const rotationVisit = (program, serviceKey, visit) => (PLAN_KEYS.has(serviceKey) && ROTATION_VISITS.includes(Number(visit))
+  ? program.visits.find((step) => step.visit === Number(visit)) : undefined);
 /** The columns bookedCardKey reads, beside the id and cardKeyFor's own. */
 const ROTATION_COLUMNS = ['customer_id', 'property_id', 'scheduled_date', 'service_type', 'followup_source_service_id'];
 
@@ -124,4 +129,4 @@ async function mosquitoMixFor(dbh, visit, profile) {
   }
 }
 
-module.exports = { CARD_KEYS, ROTATION_COLUMNS, bookedCard, bookedCardKey, mosquitoMixFor, rotationNote, rotationStep };
+module.exports = { CARD_KEYS, INTERVALS, ROTATION_COLUMNS, bookedCard, bookedCardKey, mosquitoMixFor, rotationNote, rotationStep, rotationVisit };

@@ -42,7 +42,6 @@ const ALERT_SOUNDS = Object.freeze({
   job_applicant_reply: 'waves-email.caf',
   sms_operational_followup: 'waves-reminder.caf',
   call_commitment_overdue: 'waves-reminder.caf',
-  waiting_summary: 'waves-reminder.caf',
   estimate_call_today: 'waves-reminder.caf',
   open_visits_nudge: 'waves-reminder.caf',
   review_praise_card: 'waves-reminder.caf',

@@ -1,0 +1,78 @@
+'use strict';
+
+/**
+ * The services whose visit is a step-by-step card, by the key the card has on a procedure and on an SOP (`programKey` and visit decide,
+ * in each card's own file, and no visit is two of them). One row here is all a card needs to be on the stop, on the visit's SOP, in the
+ * library, in "This step is wrong", and out of a saved SOP. The screens' own list is client/src/components/protocols/StepCard.jsx.
+ *
+ * `attach` puts it on a stop's procedures, `withCard` on an SOP. Each file is read on use: some of them read job-card.js.
+ */
+const STEP_CARDS = {
+  pretreat: {
+    attach: ({ procedures, visitId, conn }) => require('./pretreat-card').attachPretreatCards(procedures, visitId, conn),
+    withCard: (sop, conn, visitId) => require('./pretreat-card').withPretreatCard(sop, conn, visitId),
+  },
+  // A stop shows its field guide instead.
+  treeShrub: { withCard: (sop, conn, visitId) => require('./tree-shrub-card').withTreeShrubCard(sop, conn, visitId) },
+  flea: {
+    attach: ({ procedures, visitId, conn }) => require('./flea-card').attachFleaCards(procedures, visitId, conn),
+    withCard: (sop, conn, visitId) => require('./flea-card').withFleaCard(sop, conn, visitId),
+  },
+  boraCare: {
+    attach: ({ procedures, visitId, conn }) => require('./bora-care-card').attachBoraCareCards(procedures, visitId, conn),
+    withCard: (sop, conn, visitId) => require('./bora-care-card').withBoraCareCard(sop, conn, visitId),
+  },
+  beeWasp: {
+    attach: ({ procedures }) => require('./bee-wasp-card').attachBeeWaspCards(procedures),
+    withCard: (sop) => require('./bee-wasp-card').withBeeWaspCard(sop),
+  },
+  mosquito: {
+    attach: ({ procedures }) => require('./mosquito-card').attachMosquitoCards(procedures),
+    withCard: (sop, conn, visitId) => require('./mosquito-card').withMosquitoCard(sop, conn, visitId),
+  },
+  foam: {
+    attach: ({ procedures, visitId, conn }) => require('./termite-foam-card').attachFoamCards(procedures, visitId, conn),
+    withCard: (sop, conn, visitId) => require('./termite-foam-card').withFoamCard(sop, conn, visitId),
+  },
+  bedBug: {
+    attach: ({ procedures, visitId, conn }) => require('./bed-bug-card').attachBedBugCards(procedures, visitId, conn),
+    withCard: (sop, conn, visitId) => require('./bed-bug-card').withBedBugCard(sop, conn, visitId),
+  },
+  palm: {
+    attach: ({ procedures, conn }) => require('./palm-injection-card').attachPalmCards(procedures, conn),
+    withCard: (sop, conn) => require('./palm-injection-card').withPalmCard(sop, conn),
+  },
+  pestCard: {
+    attach: ({ procedures, visitId, sizing, conn }) => require('./pest-card').attachPestCards(procedures, { visitId, sizing }, conn),
+    withCard: (sop, conn, visitId) => require('./pest-card').withPestCard(sop, conn, visitId),
+  },
+  lawn: {
+    attach: ({ entries, visitId, conn }) => require('./lawn-card').attachLawnCard(entries, visitId, conn),
+    withCard: (sop, conn, visitId) => require('./lawn-card').withLawnCard(sop, conn, visitId),
+  },
+  baitStations: {
+    attach: ({ procedures, visitId, conn }) => require('./termite-bait-card').attachBaitCards(procedures, visitId, conn),
+    withCard: (sop, conn, visitId) => require('./termite-bait-card').withBaitCard(sop, conn, visitId),
+  },
+};
+
+/** Puts each service's card on its procedure of a stop. `sizing` is the job card's own, so both show one amount (pest-card.js). */
+async function attachStepCards(entries, { visitId, sizing, conn }) {
+  const procedures = entries.map((entry) => entry.procedure);
+  await Promise.all(Object.values(STEP_CARDS).map(({ attach }) => attach?.({ entries, procedures, visitId, sizing, conn })));
+}
+
+/** An SOP with the step card of its service, if it has one. */
+async function withStepCard(sop, conn, visitId = null) {
+  let out = sop;
+  for (const { withCard } of Object.values(STEP_CARDS)) out = await withCard(out, conn, visitId);
+  return out;
+}
+
+/** The step card an SOP has, or undefined. */
+const stepCardOf = (sop) => Object.keys(STEP_CARDS).map((key) => sop[key]).find(Boolean);
+
+/** An SOP's own words: a step card is one job's, so none is saved with them. */
+const withoutStepCard = (sop) => Object.fromEntries(Object.entries(sop).filter(([key]) => !Object.hasOwn(STEP_CARDS, key)));
+
+module.exports = { attachStepCards, stepCardOf, withStepCard, withoutStepCard };

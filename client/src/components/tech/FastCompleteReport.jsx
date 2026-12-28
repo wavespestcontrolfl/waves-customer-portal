@@ -245,10 +245,10 @@ function TechNoteBoxPhotoFooter({ readFailed, removing, error, disabled, onRetry
         <div className="tech-note-photo-confirm" role="group" aria-label="Remove photo">
           <p className="tech-visit-muted">Remove this photo? It’s deleted from the visit for good.</p>
           <div className="tech-note-photo-confirm-actions">
-            <Button type="button" variant="secondary" className="tech-visit-action" onClick={onConfirmRemove}>
+            <Button type="button" variant="primary" className="tech-visit-action tech-visit-primary" onClick={onConfirmRemove}>
               Remove
             </Button>
-            <Button type="button" variant="secondary" className="tech-visit-action" onClick={onKeep}>Keep</Button>
+            <Button type="button" variant="ghost" className="tech-visit-action" onClick={onKeep}>Keep</Button>
           </div>
         </div>
       )}
@@ -765,7 +765,7 @@ function TypedRecordRow({ schemaType, field, record, unclear, emptyLabel = 'Not 
     <div className="tech-lane-row">
       <div className="tech-visit-section-head">
         <span className="tech-lane-label">{label}</span>
-        <Button type="button" variant="ghost" className="tech-visit-action" aria-expanded={open} aria-label={`Change ${field.label}`} disabled={locked} onClick={onOpen}>
+        <Button type="button" variant="primary" className="tech-visit-action" aria-expanded={open} aria-label={`Change ${field.label}`} disabled={locked} onClick={onOpen}>
           Change
         </Button>
       </div>
@@ -836,7 +836,7 @@ export function TypedRecordCard({ schema, record, unclear = [], scoreUnclear = f
         />
       ))}
       {!showDetail && hidden > 0 && (
-        <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={() => setShowDetail(true)}>
+        <Button type="button" variant="primary" className="tech-visit-action" disabled={locked} onClick={() => setShowDetail(true)}>
           {`More (${hidden})`}
         </Button>
       )}

@@ -8,6 +8,7 @@ const { adminFetch } = vi.hoisted(() => ({ adminFetch: vi.fn() }));
 vi.mock("../../utils/admin-fetch", () => ({ adminFetch }));
 
 import PriceMatchSearch from "./PriceMatchSearch";
+import { forgetProductPhotos } from "../../lib/productPhotos";
 
 const offer = (extra = {}) => ({
   id: "o1", name: "Zorvex SC", generic: false, action: "buy", store: "SiteOne", branch: null, seller: null, price: 99, delivered: 99, deliveryKnown: true, lessThanPaid: null, pack: "78 oz",
@@ -21,8 +22,14 @@ const ask = async (text) => {
 };
 const lines = () => within(screen.getByRole("list", { name: "Prices" })).getAllByRole("listitem");
 
-beforeEach(() => { adminFetch.mockReset(); render(<PriceMatchSearch />); });
-afterEach(cleanup);
+// The product pictures are read by id, once. "p1" and "m1" have one.
+beforeEach(() => {
+  adminFetch.mockReset();
+  forgetProductPhotos();
+  vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ photos: { p1: "https://signed.example/p1", m1: "https://signed.example/m1" } }) })));
+  render(<PriceMatchSearch />);
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 it("shows what we pay, each price per ounce, and marks only the best one", async () => {
   adminFetch.mockResolvedValue({ matches: [], result: result({
@@ -94,4 +101,30 @@ it("shows a deal email beside the prices as something to check, never as a savin
   expect(named).toHaveTextContent("Deal email from DoMyOwn, Dec 22: Winter saleNames this item. Check that the sale covers it. No end date given. Not counted in the prices below.");
   expect(order).toHaveTextContent("For a whole order. Check its terms. Ends Dec 1. Not tested: codes BFCM5, BFCM8. Not counted in the prices below.");
   expect(lines()[0]).toHaveTextContent("$99.00 delivered");
+});
+
+it("says beside the button when adding a result to the list did not go through", async () => {
+  cleanup();
+  const wanted = { offerId: "o1", key: "p1", size: "null|78", itemNumber: "ZX-1", name: "Zorvex SC, 78 oz", seenPrice: 99, wantedPrice: 86, wantedFrom: "Other Store" };
+  const list = { rows: [], busy: false, decide: vi.fn(), failed: { at: "search o1", message: "Could not save that. Try again." } };
+  adminFetch.mockResolvedValue({ matches: [], result: result({ ask: wanted }) });
+  render(<PriceMatchSearch list={list} />);
+  await ask("zorvex");
+  const [line] = lines();
+  expect(within(line).getByRole("alert")).toHaveTextContent("Could not save that. Try again.");
+  fireEvent.click(within(line).getByRole("button", { name: "Add to list" }));
+  expect(list.decide).toHaveBeenCalledWith({ key: "p1", size: "null|78", itemNumber: "ZX-1", name: "Zorvex SC, 78 oz", seenPrice: 99, wantedPrice: 86, wantedFrom: "Other Store", status: "open" }, "search o1");
+});
+
+it("shows the picture of the product found and of each one it could also be, by its id", async () => {
+  adminFetch.mockResolvedValue({ matches: [{ id: "m1", name: "Zorvex Foam" }, { id: "m2", name: "Zorvex Granules" }], result: result() });
+  await ask("zorvex");
+  const src = (root) => [...root.querySelectorAll("img")].map((img) => img.getAttribute("src"));
+  await screen.findByRole("button", { name: "Enlarge picture of Zorvex SC" });
+  expect(src(screen.getByRole("heading", { name: "Zorvex SC", level: 2 }).closest(".flex"))).toEqual(["https://signed.example/p1"]);
+  // In a line that is itself a button the picture is not a second button.
+  const foam = screen.getByRole("button", { name: "Zorvex Foam" });
+  expect(src(foam)).toEqual(["https://signed.example/m1"]);
+  expect(within(foam).queryByRole("button")).toBeNull();
+  expect(src(screen.getByRole("button", { name: "Zorvex Granules" }))).toEqual([]);
 });

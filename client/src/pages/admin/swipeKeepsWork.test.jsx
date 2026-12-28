@@ -111,21 +111,23 @@ it("a half-filled cost card holds Settings, beside operating costs that ask for 
   answers["GET /cost-cards"] = [200, { enabled: true, today: "2026-12-26", technicians: [], vehicles: [{ id: "v1", name: "Sample Truck", status: "active", cards: [] }] }];
   answers["GET /cost-cards/rates"] = [200, { date: "2026-12-26", technicians: [], vehicles: [] }];
   render(<MemoryRouter initialEntries={["/admin/settings?tab=operating-costs"]}><SettingsPage /></MemoryRouter>);
-  const loss = await screen.findByLabelText("Loss of value per year");
+  fireEvent.click(await screen.findByRole("button", { name: "Add card for Sample Truck" }));
+  const loss = screen.getByLabelText("Loss of value per year ($)");
   type(loss, "6000");
   await swipe();
   expect(loss).toBeInTheDocument();
-  // Saving starts the boxes over, so nothing can be typed that the save does not hold.
+  // Saving closes the form, so nothing can be typed that the save does not hold.
   let finish;
   const answer = fetch.getMockImplementation();
   fetch.mockImplementation(async (url, options = {}) => {
     if (options.method === "POST") await new Promise((done) => { finish = done; });
     return answer(url, options);
   });
-  fireEvent.click(screen.getByRole("button", { name: /Add/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Add card" }));
   await waitFor(() => expect(loss).toBeDisabled());
   finish();
   await screen.findByText("Card added.");
+  expect(loss).not.toBeInTheDocument();
   await swipe();
-  expect(screen.queryByLabelText("Loss of value per year")).toBeNull();
+  expect(screen.queryByText("Card added.")).toBeNull();
 });

@@ -11,15 +11,15 @@ export const MUTED = { fontSize: 14, color: "var(--mix-muted)" };
 export const RED = { fontSize: 14, color: "var(--mix-red)", marginTop: 4 };
 const SUMMARY = { display: "flex", alignItems: "center", justifyContent: "space-between", minHeight: 44, fontWeight: 500, cursor: "pointer", listStyle: "none" };
 
-/** One slider for a whole mix. `steps` are the label's rates, lowest first. */
-export function RateSlider({ steps, step, onStep, name }) {
+/** One slider for a whole mix. `steps` are the label's rates, lowest first. `label` names it when it is not a rate. */
+export function RateSlider({ steps, step, onStep, name, label = `${name} rate`, disabled }) {
   if (steps.length < 2) return null; // one fixed rate: nothing to slide
   return (
     <div style={{ margin: "4px 0 8px" }}>
-      <input type="range" min={0} max={steps.length - 1} step={1} value={step} aria-label={`${name} rate`} aria-valuetext={steps[step].label}
+      <input type="range" min={0} max={steps.length - 1} step={1} value={step} disabled={disabled} aria-label={label} aria-valuetext={steps[step].label}
         onChange={(event) => onStep(Number(event.target.value))} style={{ display: "block", width: "100%", height: 44, margin: 0, accentColor: "var(--waves-ocean)" }} />
       <div aria-hidden="true" style={{ ...MUTED, display: "flex", justifyContent: "space-between" }}>
-        {steps.map(({ label }, i) => <span key={label} style={i === step ? { fontWeight: 600, color: "var(--mix-text)" } : undefined}>{label}</span>)}
+        {steps.map((rate, i) => <span key={rate.label} style={i === step ? { fontWeight: 600, color: "var(--mix-text)" } : undefined}>{rate.label}</span>)}
       </div>
     </div>
   );

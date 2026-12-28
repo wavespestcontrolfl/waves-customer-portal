@@ -98,8 +98,10 @@ async function loadWeek({ conn = dbModule, now = new Date(), days, scoreVendorRo
   const week = findings.filter((finding) => finding.yearlySaving >= TOP_MIN_YEARLY).slice(0, TOP_LINES);
   // SiteOne's price of today for a decision: never one of another size, sold another way, or only on request.
   const lineOf = (row) => only(watch.lines.filter((line) => !line.byRequest && sameItem(row, line)));
+  // The catalog product behind a list row, for its picture. One we have not bought in the last year has none.
+  const productOf = new Map(items.map((item) => [item.key, item.productId]));
   const myList = decisions.filter((row) => LIVE.includes(row.status))
-    .map((row) => ({ ...row, priceNow: priceToday(lineOf(row)), readOn: lineOf(row)?.readOn ?? null }));
+    .map((row) => ({ ...row, productId: productOf.get(row.key) ?? null, priceNow: priceToday(lineOf(row)), readOn: lineOf(row)?.readOn ?? null }));
   // What went up and is not said already: neither one of this week's items (which say a rise over Mark's price when they know
   // the listing) nor one he decided about.
   const said = (line) => week.some((finding) => sameItem(finding, line) && (finding.overQuote || !(line.up.quote > 0)));

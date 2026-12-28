@@ -830,7 +830,7 @@ describe('fillList', () => {
     const { conn, calls } = fakeConn({ estimates: [estimate('near')], inactive: { general: [TECH] } });
     const out = await fillList(conn, [morning], NOW);
     expect(out).toMatchObject({ checked: 1, fitted: 0, byBlock: [[]] });
-    expect(calls).toContainEqual(['technician_capabilities', 'whereIn', ['service_category', ['general']]]);
+    expect(calls).toContainEqual(['technician_capabilities', 'whereIn', ['service_category', ['general.general_pest', 'general']]]);
   });
 
   test('a combined visit needs the capability for each service it performs', async () => {
@@ -840,7 +840,7 @@ describe('fillList', () => {
       services: [{ service: 'pest_control', label: 'Pest Control' }, { service: 'lawn_care', label: 'Lawn Care' }] });
     const offForLawn = fakeConn({ estimates: [estimate('near')], inactive: { lawn: [TECH] } });
     expect((await fillList(offForLawn.conn, [morning], NOW)).byBlock[0]).toEqual([]);
-    expect(offForLawn.calls).toContainEqual(['technician_capabilities', 'whereIn', ['service_category', ['general', 'lawn']]]);
+    expect(offForLawn.calls).toContainEqual(['technician_capabilities', 'whereIn', ['service_category', ['general.general_pest', 'general', 'lawn.lawn_care', 'lawn']]]);
     const offForMosquito = fakeConn({ estimates: [estimate('near')], inactive: { mosquito: [TECH] } });
     expect((await fillList(offForMosquito.conn, [morning], NOW)).byBlock[0]).toEqual([expect.objectContaining({ label: 'Pest Control + Lawn Care' })]);
   });

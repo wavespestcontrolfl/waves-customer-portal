@@ -586,12 +586,12 @@ async function handleEvent(ev) {
   // events (unsubscribes, spam reports) are skipped here — without the
   // send's stream context a null group_key would make a newsletter opt-out
   // block unrelated transactional email.
+  // A failed write is NOT caught here: nothing else holds this bounce, so the
+  // error reaches /events, which answers non-2xx and SendGrid redelivers it.
+  // The alert waits for that redelivery too, since it says the address is
+  // suppressed.
   if (bounceRecovery.isHardBounceEvent(ev)) {
-    try {
-      await recordEmailSuppressionForEvent(ev, null, null, eventOccurredAt(ev));
-    } catch (err) {
-      logger.error(`[sendgrid-webhook] untracked suppression record failed: ${err.message}`);
-    }
+    await recordEmailSuppressionForEvent(ev, null, null, eventOccurredAt(ev));
   }
   alertUntrackedHardBounce();
   return;

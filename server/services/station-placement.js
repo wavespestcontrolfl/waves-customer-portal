@@ -378,4 +378,4 @@ async function runStationPlacement(now = new Date()) {
   return { asked };
 }
 
-module.exports = { runStationPlacement };
+module.exports = { runStationPlacement, quotedCount };

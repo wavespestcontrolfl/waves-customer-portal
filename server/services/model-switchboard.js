@@ -332,7 +332,8 @@ const secondImageChainModel = nthImageChainModel(1);
 // Lane extras: `retry` = the leg tried after the fallback leg (the fan-out
 // photo lanes re-run Gemini on GEMINI_VISION_FALLBACK; the sequential caption
 // ladder reaches Claude only after both Gemini rungs); `also` = further legs
-// that run IN PARALLEL with the primary (the fan-outs' OpenAI arm). Both
+// the lane also runs: a parallel arm (the fan-outs' OpenAI arm) or another
+// pass or branch of the same lane (the WDO brief with no photo). Both
 // resolve like any ref and count in the Models-in-use view and the change
 // preview. Without `fanout`, primary → fallback → retry IS the execution order.
 // `skipsEqualLeg` = the implementation guards FALLBACK !== MODEL, so a leg that
@@ -415,7 +416,7 @@ const LANES = [
   L('estimator_sms_signal', 'Estimator SMS thread quote signal', 'estimator-engine/sms-thread.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback'), { inbound: true }),
   L('sms_solicitation', 'SMS solicitation screen', 'sms-solicitation-classifier.js', 'fastText', P('fastStructuredInteractive', 'primary'), P('fastStructuredInteractive', 'fallback'), { inbound: true, note: 'GATE_SMS_SPAM_CLASSIFIER shadow/true' }),
   L('sms_lead_extraction', 'Text-thread lead reader', 'sms-lead-extraction.js', 'qa', P('routineAnswer', 'primary'), P('routineAnswer', 'fallback'), { inbound: true }),
-  L('sms_pathology', 'SMS pathology clustering', 'sms-pathology-ledger.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback'), { inbound: true, note: 'summary pass rides DEEP' }),
+  L('sms_pathology', 'SMS pathology clustering', 'sms-pathology-ledger.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback'), { inbound: true, also: [P('deepAnalysis', 'primary'), P('deepAnalysis', 'fallback')], note: 'the weekly prompt proposer is the deep pass' }),
   L('contact_correction', 'SMS contact-correction extraction', 'contact-correction.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback'), { inbound: true }),
   L('bounce_rescue', 'Email bounce address decode', 'email-bounce-rescue.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback'), { inbound: true }),
   L('seo_intent', 'SEO query-intent classification', 'seo/seo-diagnosis-tools.js', 'fastText', T('FAST')),
@@ -458,7 +459,7 @@ const LANES = [
   L('sms_scheduling_decide', 'SMS scheduling decide (reply to an offer → slot accepted?)', 'sms-scheduling-decide.js', 'reason', R('smsSchedulingDecide'), null, { inbound: true, note: 'GATE_SMS_SCHEDULING_DECIDE: records what it would do (owner ruling 2026-10-02: one model, Sonnet 5.5); a would-move is carried out by code only when GATE_SMS_SCHEDULING_ACT_MOVE is on' }),
   L('auto_dispatch_proofreader', 'Auto-dispatch move proofreader (may a move break a time promise?)', 'auto-dispatch/proofreader/index.js', 'reason', R('autoDispatchProofreader'), null, { note: 'Owner 2026-10-09: allow / hold / unknown on one planned move, from the full customer record. Called by the 04:10 auto-dispatch run behind GATE_AUTO_DISPATCH_PROOFREADER (auto-dispatch/proofreader/nightly.js: only an allow moves the visit; an unknown raises an admin notice) and by the replay (scripts/auto-dispatch-proofreader-replay.js)' }),
   // Gemini-only scoring (owner ruling 2026-09-24: no more Claude+Gemini
-  // averaging) — a sequential ladder like treatment_zone/tech_caption_vision,
+  // averaging) — a sequential ladder like treatment_zone,
   // not a fan-out: Gemini live, then the prior Gemini model, then Claude
   // VISION only when both Gemini rungs miss.
   L('typed_decisions', 'Typed yes/no/choice decisions (shadow)', 'typed-decisions/jev.js', 'fastText', R('typedDecision'), null, { inbound: true, note: 'GATE_TYPED_DECISIONS dark' }),
@@ -477,14 +478,11 @@ const LANES = [
   // Gemini 4 Neon primary (30s cap -> Gemini 3.8 Flash retry) -> GPT-6.2 Sol
   // backup through dispatchWithFallback, matching Lawn and photo_scoring.
   L('tree_shrub', 'Tree & shrub assessment', 'tree-shrub-assessment.js, config/models.js', 'multimodal', P('treeShrubAssessment', 'primary'), P('treeShrubAssessment', 'fallback'), { inbound: true, geminiFoldsSystem: true, note: 'Owner 2026-12-18: Gemini 4 Neon (30s cap -> 3.8 Flash retry) -> GPT-6.2 Sol backup; shares MODEL_GEMINI_REPORT_PHOTOS with all non-lawn report photos' }),
-  // Sequential ladder like the caption read: Gemini, then the prior Gemini,
+  // Sequential ladder: Gemini, then the prior Gemini,
   // then Claude VISION only when both miss (treatment-zone-suggest.js attempts).
   L('treatment_zone', 'Treatment-zone suggestion (map)', 'treatment-zone-suggest.js', 'multimodal', E('GEMINI_VISION_MODEL', T('GEMINI_VISION_BEST')), T('GEMINI_VISION_FALLBACK'), { skipsEqualLeg: true, inbound: true, geminiFoldsSystem: true, retry: T('VISION'), note: SHARED_GEMINI_PIN }),
-  // Sequential ladder, not a fan-out: analyzePhoto tries Gemini, then the
-  // prior Gemini, and reaches Claude VISION only when both miss.
   L('visit_capture', 'Visit video and photo read for Complete service', 'visit-capture/read.js', 'multimodal', P('visitCapture', 'primary'), P('visitCapture', 'fallback')),
   L('social_video_pictures', 'Social video picture check (faces, house numbers, plates, codes)', 'social-videos/check.js', 'multimodal', P('photoCaptions', 'primary'), P('photoCaptions', 'fallback')),
-  L('tech_caption_vision', 'Tech social caption · photo read', 'tech-social-caption.js', 'multimodal', E('GEMINI_VISION_MODEL', T('GEMINI_VISION_BEST')), T('GEMINI_VISION_FALLBACK'), { skipsEqualLeg: true, retry: T('VISION'), note: SHARED_GEMINI_PIN }),
   // Estimate imagery uses Gemini, then Sol only on a failed/invalid read.
   // Satellite confidence stays 'single_model'; V2 retains one source's
   // measurement provenance rather than claiming multi-provider agreement.
@@ -506,7 +504,7 @@ const LANES = [
   // backup) — the blog image text/logo/uniform/van check, a separate call
   // from the hero_alt alt-text pass above (which stays on visionAnalysis).
   L('image_screen', 'Generated image screen', 'content/hero-alt-vision.js', 'multimodal', P('imageScreen', 'primary'), P('imageScreen', 'fallback'), { note: 'blog image text/logo/uniform/van check; Sol first, Claude VISION backs it up' }),
-  L('wdo_project_brief', 'WDO project brief + treatment-photo read', 'routes/admin-projects.js', 'multimodal', P('visionAnalysis', 'primary'), P('visionAnalysis', 'fallback'), { note: 'text-only briefs ride contentDraft' }),
+  L('wdo_project_brief', 'WDO project brief + treatment-photo read', 'routes/admin-projects.js', 'multimodal', P('visionAnalysis', 'primary'), P('visionAnalysis', 'fallback'), { also: [P('contentDraft', 'primary'), P('contentDraft', 'fallback')], note: 'a brief with no treatment photo runs on contentDraft' }),
   L('invoice_pdf', 'Vendor invoice PDF processing', 'email/invoice-processor.js', 'multimodal', T('ROUTINE'), null, { inbound: true }),
   L('contact_dictation', 'Contact dictation decoder', 'contact-dictation.js', 'multimodal', D('GEMINI_CONTACT_DECODER_MODEL', 'gemini-3.8-flash', { live: true, accepts: { providers: ['gemini'], cap: 'text' } }), null, { inbound: true, geminiFoldsSystem: true }),
   L('address_recovery', 'Address street recovery', 'address-validation/recovery.js', 'multimodal', D('GEMINI_RECOVERY_MODEL', 'gemini-3.8-flash', { live: true, accepts: { providers: ['gemini'], cap: 'text' } }), null, { inbound: true, geminiFoldsSystem: true }),
@@ -531,7 +529,6 @@ const LANES = [
   L('lawn_visit_narratives', 'Lawn + visit-summary narratives', 'service-report/visit-summary-narrative.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback')),
   L('social_copy', 'Social post copy', 'social-media.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback')),
   L('social_video_copy', 'Social video headline, caption and word check', 'social-videos/check.js', 'voice', P('socialVideoCopy', 'primary'), P('socialVideoCopy', 'fallback')),
-  L('tech_caption_copy', 'Tech social caption · copy', 'tech-social-caption.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback')),
   L('review_ask', 'Review-ask drafting', 'review-ask-drafter.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback')),
   L('review_ask_comms', 'Review-ask drafting (customer-comms Day 0 & follow-up)', 'review-ask-drafter.js', 'voice', P('reviewAskComms', 'primary'), P('reviewAskComms', 'fallback'), { note: 'GATE_REVIEW_ASK_DAY0_COMMS, dark; Sonnet 5.5 default' }),
   L('review_wrapup_ai', 'Wrap-up 5-option review note rewrite', 'review-wrapup-ai.js', 'fastText', P('visitFollowupAiRewrite', 'primary'), P('visitFollowupAiRewrite', 'fallback'), { note: 'GATE_VISIT_FOLLOWUP_AI_REWRITE, dark; Haiku 5.5 default, 50/day cap' }),
@@ -652,8 +649,8 @@ const LANES = [
   // path uses, not a hand-typed slug, so a chain reorder (Images 2.5 leading
   // since 2026-09-25) can't drift the card out of sync with image-generator.js.
   L('image_gen', 'Blog image generation', 'content/image-generator.js', 'locked', D('BLOG_IMAGE_PROVIDER', firstImageChainModel(undefined) || 'gpt-image-2.6-sunburst', { accepts: { providers: ['openai'], cap: 'image' }, parse: firstImageChainModel }), D('BLOG_IMAGE_PROVIDER', secondImageChainModel(undefined) || 'gpt-image-2.5-sunburst', { accepts: { providers: ['openai', 'gemini'], cap: 'image' }, parse: secondImageChainModel }), { lock: LOCK.provider('image chain, env BLOG_IMAGE_PROVIDER'), note: 'effective chain, OpenAI only by default: gpt-image-2.6-sunburst → gpt-image-2.5-sunburst → gpt-image-2 → gpt-image-1.5 → gpt-image-1 (Images 2.6 leads since 2026-11-20, owner: latest model for all ChatGPT image areas; owner 2026-09-24: no pixel watermarks — every Gemini image model is SynthID-marked and is dropped from any chain). ALLOW_PIXEL_WATERMARKED_IMAGE_PROVIDERS=true restores the old interleaved Gemini legs further down the chain (out of this card\'s first two legs) during a deliberate run.' }),
-  L('mentions_prober', 'LLM mentions prober (Claude, OpenAI, Gemini, Perplexity arms)', 'seo/llm-mention-prober.js', 'locked', E('MODEL_MENTIONS', T('WORKHORSE'), { live: true }), null, { lock: LOCK.measurement('each engine is probed directly; a fallback would falsify the measurement'), note: 'OPENAI_MENTIONS_MODEL gpt-4o-search-preview · GEMINI_MENTIONS_MODEL gemini-2.5-flash · PERPLEXITY_MENTIONS_MODEL sonar' }),
-  L('sealed_eval', 'SMS sealed-eval exam legs', 'sms-sealed-eval.js', 'locked', T('SMS_SONNET'), T('OPENAI_REPORT_WRITER'), { lock: LOCK.measurement('frozen exam; Gemini / Luna / Opus / Fable measurement legs too') }),
+  L('mentions_prober', 'LLM mentions prober (Claude, OpenAI, Gemini, Perplexity arms)', 'seo/llm-mention-prober.js', 'locked', E('MODEL_MENTIONS', T('WORKHORSE'), { live: true }), null, { lock: LOCK.measurement('each engine is probed directly; a fallback would falsify the measurement'), also: [D('OPENAI_MENTIONS_MODEL', 'gpt-5-search-api', { live: true }), D('GEMINI_MENTIONS_MODEL', 'gemini-3.5-flash-lite', { live: true }), D('PERPLEXITY_MENTIONS_MODEL', 'sonar', { live: true })] }),
+  L('sealed_eval', 'SMS sealed-eval exam legs', 'sms-sealed-eval.js', 'locked', T('SMS_SONNET'), T('OPENAI_REPORT_WRITER'), { lock: LOCK.measurement('frozen exam'), also: [T('GEMINI_TEXT_BEST'), T('OPENAI_SMS_DRAFT'), T('FLAGSHIP'), T('EXTREME')] }),
 ];
 
 
@@ -737,7 +734,6 @@ const LANE_AREA = {
   ts_watch_signals: 'photos',
   tree_shrub: 'photos',
   treatment_zone: 'photos',
-  tech_caption_vision: 'photos',
   visit_capture: 'photos',
   social_video_pictures: 'photos',
   satellite: 'photos',
@@ -789,7 +785,6 @@ const LANE_AREA = {
   content_misc: 'content',
   social_copy: 'content',
   social_judge: 'content',
-  tech_caption_copy: 'content',
   social_video_copy: 'content',
   review_ask: 'content',
   review_ask_comms: 'content',
@@ -916,7 +911,6 @@ const LANE_DESCRIBE = {
   ts_watch_signals: 'Flags which of this month\'s tree and shrub watch-list items a photo may show, for the technician (dark)',
   tree_shrub: 'Assesses trees and shrubs from a photo',
   treatment_zone: 'Suggests treatment zones on the property map',
-  tech_caption_vision: 'Reads a job photo for a caption',
   visit_capture: 'Reads a visit\'s video or photos to fill in Complete service (dark: GATE_VISIT_CAPTURE)',
   social_video_pictures: 'Looks for faces, house numbers, plates and codes in a social video',
   estimate_walkthrough_photos: 'Drafts plain-English photo observations and protocol notes for admin review on an estimate (dark: GATE_ESTIMATE_PHOTO_WALKTHROUGH_AI)',
@@ -968,7 +962,6 @@ const LANE_DESCRIBE = {
   content_misc: 'Content ideas, scheduler copy, automation emails',
   social_copy: 'Writes social posts',
   social_judge: 'Checks social posts for compliance',
-  tech_caption_copy: 'Writes the caption for a tech photo',
   social_video_copy: 'Writes a social video headline and caption, and checks what was said',
   review_ask: 'Writes the review request',
   review_ask_comms: 'Writes personalized review texts from customer communications (GATE_REVIEW_ASK_DAY0_COMMS)',

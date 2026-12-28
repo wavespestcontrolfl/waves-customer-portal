@@ -31,6 +31,7 @@ export const FIELD_NAMES = {
   "Tekko Pro IGR": "Tekko Pro",
   "Tetrino Insecticide": "Tetrino",
   "Topchoice Granular Insecticide": "Topchoice",
+  "Zylam Insecticide": "Zylam",
 };
 
 export const fieldName = (name) => (Object.hasOwn(FIELD_NAMES, name) ? FIELD_NAMES[name] : name);

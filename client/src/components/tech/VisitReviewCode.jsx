@@ -36,7 +36,7 @@ function ReviewCode({ visitId, url, texting, setTexting }) {
     return (
       <div className="flex flex-col gap-3">
         <ReviewTextCompose visitId={visitId} onDone={showCode} />
-        <Button variant="ghost" className="tech-visit-action tech-visit-wide" onClick={showCode}>Show the code</Button>
+        <Button variant="primary" className="tech-visit-action tech-visit-wide" onClick={showCode}>Show the code</Button>
       </div>
     );
   }

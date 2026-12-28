@@ -981,6 +981,10 @@ describe('buildTreeShrubFastContext bedSqft (the 13-0-13 row\'s treated-area pre
     expect(await build({ customer_properties: legacyUnreviewed })).toMatchObject({ bedSqft: 1200, bedSqftEstimated: true });
     expect((await build({ customer_properties: { ...base, bed_sqft: null, is_primary: true }, customers: { bed_sqft: 900 } })).bedSqft).toBeNull();
   });
+  test('the estimate\'s bed size fills in when nothing else is on file', async () => {
+    const priced = { ...base, bed_sqft: null, service_area_measurements: { addressKey: addressKey(base), estimateSizing: { bedSqFt: 800 } } };
+    expect(await build({ customer_properties: priced })).toMatchObject({ bedSqft: 800, bedSqftEstimated: true });
+  });
   test('a figure changed since its review is an estimate; one saved for another address does not prefill', async () => {
     expect(await build({ customer_properties: reviewed(1200, 1500) })).toMatchObject({ bedSqft: 1500, bedSqftEstimated: true });
     expect((await build({ customer_properties: { ...reviewed(1200), zip: '34202' } })).bedSqft).toBeNull();

@@ -9565,10 +9565,10 @@ async function completeScheduledService(completionInput, packetContext = null, l
           }
         }
 
-        // The traps a visit puts out or brings back have no product line (trap-stock-usage.js), so stock moves here.
-        inventoryDeductions.push(...await require('./trap-stock-usage').moveVisitTraps(trx, {
-          isIncompleteVisit, visitPerformed, trapsUsed: completionInput.body.trapsUsed, sections: [typedFindings, ...validatedCompanions], loggedProducts: [...completionCatalogRowsById.values()],
-          deduct: deductProductInventory, serviceRecord: record, scheduledService: svc,
+        // Traps, exclusion materials and new termite stations have no product line, so their stock moves here (visit-stock-usage.js).
+        inventoryDeductions.push(...await require('./visit-stock-usage').moveUnlistedStock(trx, {
+          isIncompleteVisit, visitPerformed, trapsUsed: completionInput.body.trapsUsed, materialsUsed: completionInput.body.materialsUsed, sections: [typedFindings, ...validatedCompanions], loggedProducts: [...completionCatalogRowsById.values()],
+          deduct: deductProductInventory, serviceRecord: record, scheduledService: svc, completionProfile, visitOutcome, stationEntries: termiteStations, stationRosterSeen,
         }));
 
         // 2b. FDACS compliance ledger (property_application_history) — the
@@ -12939,7 +12939,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
             'billing',
             'Completed first visit needs manual billing — setup fee was never invoiced',
             alertBody,
-            { link: `/admin/customers?customerId=${svc.customer_id}`, bell: true, metadata: { ...(billBothPlain ? { buttons: require('../services/setup-fee-bill-button').billButtons({ applicationCents: expectedAppCentsThisVisit, feeCents: expectedSetupFeeCents, visit: svc }) } : {}), scheduledServiceId: svc.id, serviceRecordId: record.id, sourceEstimateId: unmintedSetupFeeObligation.estimateId, expectedSetupFeeCents, feeOnOpenInvoice: openFeeCoverage.feeOnOpenInvoice, openFeeCents: openFeeCoverage.openFeeCents, ...(unrecordedChemicalAddOnHold ? { chemicalHoldVisitIds: [String(svc.id)] } : {}), ...(expectedAppCentsThisVisit > 0 ? { expectedApplicationCentsByVisit: { [String(svc.id)]: expectedAppCentsThisVisit } } : {}), ...(liveOnVisit ? { liveBesideInvoiceId: liveOnVisit.id } : {}), customerId: svc.customer_id, dedupeKey }, connection: trx },
+            { link: `/admin/customers?customerId=${svc.customer_id}`, bell: true, metadata: { area: 'Billing', severity: 'needs-you', who: 'person', ...(billBothPlain ? { buttons: require('../services/setup-fee-bill-button').billButtons({ applicationCents: expectedAppCentsThisVisit, feeCents: expectedSetupFeeCents, visit: svc }) } : {}), scheduledServiceId: svc.id, serviceRecordId: record.id, sourceEstimateId: unmintedSetupFeeObligation.estimateId, expectedSetupFeeCents, feeOnOpenInvoice: openFeeCoverage.feeOnOpenInvoice, openFeeCents: openFeeCoverage.openFeeCents, ...(unrecordedChemicalAddOnHold ? { chemicalHoldVisitIds: [String(svc.id)] } : {}), ...(expectedAppCentsThisVisit > 0 ? { expectedApplicationCentsByVisit: { [String(svc.id)]: expectedAppCentsThisVisit } } : {}), ...(liveOnVisit ? { liveBesideInvoiceId: liveOnVisit.id } : {}), customerId: svc.customer_id, dedupeKey }, connection: trx },
           );
           if (!created) throw new Error('unminted-setup-fee notification insert failed');
           return true;

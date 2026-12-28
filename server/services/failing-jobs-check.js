@@ -6,8 +6,8 @@
 // it (agent-watchdog-snapshot.js) last polled on 2026-09-05. This job reads the
 // same classifier once a night and posts one engineering FIX row to the ops
 // digest. The row lists each job that has had no good run for 2 hours and
-// whose last run failed or has not ended. It retires itself on the first
-// clean night (ops-digest-fall-off.js).
+// whose last run failed, was cut off by restarts twice in a row, or has not
+// ended. It retires itself on the first clean night (ops-digest-fall-off.js).
 //
 // Two rules keep jobs that are off on purpose, and jobs that recovered, off
 // the list:
@@ -29,7 +29,7 @@ const logger = require('./logger');
 const sendgrid = require('./sendgrid-mail');
 const { gateEnvValue, permitDetailSyncLive } = require('../config/feature-gates');
 const { getScheduledJobHealth } = require('./intelligence-bar/job-health-tools');
-const { DEAD_RUN_ERROR } = require('../utils/cron-lock');
+const { DEPLOY_INTERRUPTED_STATUS, interruptCountFromError } = require('../utils/cron-lock');
 const { deliverOpsDigest } = require('./ops-digest');
 const { retireIfClean } = require('./ops-digest-fall-off');
 const { formatETDayDate, formatETTime } = require('../utils/datetime-et');
@@ -81,14 +81,20 @@ function isGatedOffFailure(job) {
 // `jobs` is getScheduledJobHealth().jobs (already filtered to active registered
 // crons). Returns the jobs to list, sorted by name.
 // Owner 2026-12-02: alert only on >= 2 consecutive real failures or a hung job
-// (>= 2h running); 1-off deploy restarts (state='interrupted' or 1-off
-// DEAD_RUN_ERROR) never page.
+// (>= 2h running); a 1-off deploy restart never pages. A restart never raises
+// consecutive_failures: cron-lock counts kills in a row in last_error, and
+// from the second one the job is listed as killed. That reads last_status, not
+// state: the classifier calls a kill over 24 hours old `stale`.
+function failureStreak(j) {
+  if (j.last_status === DEPLOY_INTERRUPTED_STATUS) return interruptCountFromError(j.last_error);
+  return j.state === 'failing' ? Number(j.consecutive_failures || 0) : 0;
+}
+
 function classifyFailureKind(j, nowMs, startedMs) {
   if (j.state === 'stuck' && nowMs - startedMs >= NO_GOOD_RUN_MS) return 'hung';
-  if (j.state !== 'failing' || nowMs - startedMs > RECENT_RUN_MS) return null;
-  if (isGatedOffFailure(j)) return null;
-  if (Number(j.consecutive_failures || 0) < MIN_CONSECUTIVE_FAILURES) return null;
-  return j.last_error === DEAD_RUN_ERROR ? 'killed' : 'failed';
+  if (nowMs - startedMs > RECENT_RUN_MS || isGatedOffFailure(j)) return null;
+  if (failureStreak(j) < MIN_CONSECUTIVE_FAILURES) return null;
+  return j.last_status === DEPLOY_INTERRUPTED_STATUS ? 'killed' : 'failed';
 }
 
 function failingJobs(jobs, nowMs) {
@@ -103,7 +109,7 @@ function failingJobs(jobs, nowMs) {
       out.push({
         job: j.job,
         kind,
-        failures: j.consecutive_failures || 0,
+        failures: failureStreak(j),
         startedAt: j.last_started_at,
         lastSuccessAt: j.last_success_at,
       });

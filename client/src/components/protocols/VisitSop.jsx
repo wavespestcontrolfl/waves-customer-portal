@@ -7,11 +7,12 @@ import { fetchPdf } from "../PdfActions";
 import { ActionFeedback, Button, Field, Select, Textarea } from "../ui";
 import ServiceSopSheet, { mainSteps } from "./ServiceSopSheet";
 import SopPhotos from "./PestPhotos";
+import { stepCardKey } from "./StepCard";
 
 const serviceName = (row) => row.serviceTypeDisplay || row.serviceType || row.service_type || "Service";
 const photoLine = (category = "") => category.replace(/_(care|control)$/, "");
 const stepsOf = (sop) => {
-  const card = sop.pretreat || sop.treeShrub || sop.flea || sop.beeWasp;
+  const card = sop[stepCardKey(sop)];
   if (card) return [["Steps", card.parts]];
   const [safety, steps, ifNeeded, notes] = sop.labels.sections;
   return [[steps, mainSteps(sop)], [ifNeeded, sop.secondaryLines], [safety, sop.safetyRules], [notes, sop.notes]].filter(([, lines]) => lines.length);

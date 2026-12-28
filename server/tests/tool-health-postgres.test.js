@@ -100,7 +100,7 @@ postgres('tool health against migrated PostgreSQL', () => {
     expect(body.alerts).toContainEqual({
       severity: 'critical',
       title: 'Admin Intelligence Bar failing',
-      detail: '1/1 calls failed (100%) in the last 24h.',
+      detail: '1/1 calls failed (100%) in the last 24 hours.',
     });
     expect(body.overallStatus).toBe('critical');
   });
@@ -116,7 +116,7 @@ postgres('tool health against migrated PostgreSQL', () => {
     expect(body.alerts).toContainEqual({
       severity: 'warning',
       title: 'Admin Intelligence Bar degraded',
-      detail: '1/20 calls failed (5%) in the last 24h.',
+      detail: '1/20 calls failed (5%) in the last 24 hours.',
     });
     expect(body.overallStatus).toBe('warning');
   });

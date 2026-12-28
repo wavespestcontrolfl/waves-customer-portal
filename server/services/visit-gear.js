@@ -13,6 +13,7 @@ const protocols = require('../config/protocols.json');
 const truckKit = require('./truck-kit');
 const { matchServiceProtocol } = require('./protocol-matcher');
 const { productThumb } = require('./product-thumbs');
+const { PEST_CARD_GEAR } = require('./pest-card');
 const { labelGloves } = require('../config/label-gloves');
 const { EQUIPMENT_STEPS } = require('../config/equipment-steps');
 
@@ -33,7 +34,8 @@ const GEAR = {
   lawn_gun_tip: { name: 'Yellow 2 gpm tip, lawn broadcast', machine: 'LESCO yellow 2 gpm lawn gun tip' },
   // The pump stays on the truck, so no Bring list has it: only the Brief and the SOP do, for how to run them (owner 2026-12-28).
   lawn_rig: { name: 'Udor KAPPA-55/GR5 Pump + Honda GX160', machine: 'Udor KAPPA-55/GR5 Pump + Honda GX160' },
-  sprinkler_gauges: { name: 'Sprinkler gauges', machine: 'NYKKOLA sprinkler gauge' },
+  // Three test the sprinklers and three stay with the customer (owner 2026-12-28).
+  sprinkler_gauges: { name: 'Rain gauges', machine: 'Rain gauge 1.5 in (yellow, for customers)' },
   push_spreader: { name: 'LESCO spreader', machine: 'LESCO 80 lb broadcast spreader (stainless)' },
   hand_spreader: { name: 'Hand spreader', machine: 'LESCO 5 lb handheld spreader' },
   mist_blower: { name: 'Invatech sprayer', machine: 'Invatech Italia Mister Duster' },
@@ -47,14 +49,21 @@ const GEAR = {
   moisture_meter: { name: 'Moisture meter', machine: 'moisture-meter' },
   bait_station_key: { name: 'Bait station key', machine: 'Trelona bait station key' },
   foam_drill_kit: { name: 'Foam drill kit', machine: 'termidor-foam' },
+  foam_drill: { name: 'Drill, 1/4 in bit, 3/8 in masonry bit', machine: 'Milwaukee M18 drill driver' },
+  hole_fillers: { name: 'Spackling, wood filler, 3/8 in plugs', machine: 'dap-drydex-spackling' },
   hand_lens: { name: 'Hand lens', machine: 'hand-lens' },
   vacuum: { name: 'Hoover vacuum', machine: 'Hoover Commercial shoulder vacuum' },
-  glue_boards: { name: 'Glue boards', machine: 'Catchmaster 288i' },
-  rat_traps: { name: 'Rat snap traps', machine: 'Victor Expanded Trigger Rat Snap Trap' },
+  glue_boards: { name: 'Glue boards', machine: 'JT Eaton Double Jeopardy Glue Board (72-pack)' },
+  rat_traps: { name: 'Victor rat snap traps', machine: 'Victor Expanded Trigger Rat Snap Trap' },
   peanut_butter: { name: 'Peanut butter', machine: 'Peanut butter' },
   driver: { name: 'Driver, screws, washers and zip ties', machine: 'Milwaukee M18 impact driver' },
   marker: { name: 'Marker and hatch tag', machine: 'permanent-marker' },
-  exclusion: { name: 'Hardware cloth, copper mesh, steel wool, sealant and snips', machine: 'Craftsman tin snips' },
+  // The go-to materials for sealing (owner 2026-12-28), each with its own picture. ASI's sheet keeps it off concrete, mortar and brick.
+  hardware_cloth: { name: 'Wire mesh (hardware cloth), 1/4 in', machine: 'Salmut hardware cloth, 1/4 in mesh' },
+  wall_sealant: { name: 'DAP Concrete sealant, walls', machine: 'DAP Concrete sealant, gray (tube)' },
+  metal_sealant: { name: 'ASI 502 silicone, metal', machine: 'ASI 502 silicone sealant (10.2 oz)' },
+  steel_wool: { name: 'Steel wool', machine: 'Rhodes American steel wool, grade #2' },
+  tin_snips: { name: 'Tin snips', machine: 'Craftsman tin snips' },
   headlamp: { name: 'Headlamp or Milwaukee light', machine: 'Milwaukee M18 Rover work light' },
   gloves: { name: 'Gloves', machine: 'Vulcan blue nitrile gloves' },
   // The gloves a product's label asks for by name (config/label-gloves.js): the green pair we have (owner 2026-12-28).
@@ -62,6 +71,10 @@ const GEAR = {
   safety_glasses: { name: 'Safety glasses', machine: 'safety-goggles' },
   bleach: { name: 'Bleach spray and contractor bags', machine: 'trigger-spray-bottle' },
   respirator: { name: 'P100 respirator', machine: '3M half-face respirator with pink/yellow cartridges' },
+  // The labels of the dunks and the In2Mix refill take either one (mosquito-card.js).
+  particle_mask: { name: 'N95 or P100 mask', machine: '3m-half-face-respirator-pink-yellow-cartridges' },
+  trufuel: { name: 'TruFuel 50:1', machine: 'trufuel-50-1-pre-mixed-fuel-oil-2-cycle' },
+  yard_sign: { name: 'Yard sign', machine: 'pesticide-application-sign-4x5-yard-sign-card' },
   handheld_sprayer: { name: 'Pro-Trade 1 gal sprayer', machine: 'pro-trade-1-gal-handheld-sprayer' },
   fan: { name: 'AlorAir fan', machine: 'alorair-600-cfm-air-mover' },
   // The cup the Antapex jar comes with, marked at 10, 20 and 30 g. No shop shows it, so the picture is the owner's own (2026-12-27).
@@ -73,8 +86,18 @@ const GEAR = {
   bee_suit: { name: 'Bee suit, veil and gloves', machine: 'LONGADS professional bee suit' },
   boot_tape: { name: 'Tape for boots', machine: 'duct-tape-gray' },
   bags: { name: 'Contractor bags', machine: 'contractor-bags' },
+  screwdriver: { name: '6-in-1 screwdriver', machine: 'hdx-6-in-1-screwdriver-orange-handle' },
+  interceptor_cups: { name: 'Interceptor cups', machine: 'zulu-supply-bed-bug-interceptors' },
+  encasement: { name: 'Encasements', machine: 'utopia-mattress-encasement-queen' },
   spill_kit: { name: 'Spill kit', machine: 'spill-kit' },
+  // Bait stations: the hole, the line of stations and the notice (termite-bait-card.js). The station maker asks for a 2½ in auger.
+  station_drill: { name: 'Drill', machine: 'Milwaukee M18 drill driver' },
+  auger: { name: 'Auger', machine: 'SORANGEUN auger drill bit' },
+  tape_measure: { name: 'Tape measure', machine: 'Stanley PowerLock 25 ft tape measure' },
+  marking_flags: { name: 'Marking flags', machine: 'Zozen orange marking flags' },
+  treatment_sticker: { name: 'Treatment sticker', machine: 'termite protection notice sticker' },
   drill: { name: 'Drill, 3/8 in bit and #4 plugs', machine: 'Milwaukee M18 drill driver' },
+  palm_test_kit: { name: 'Drill, 5/16 in bit and palm test kit', machine: 'Milwaukee M18 drill driver' },
   // What Diagnose names beside the sprayers and spreaders (diagnose-gear.js).
   bulb_duster: { name: 'Bulb duster', machine: 'B&G Bulb Dust-R hand duster' },
   soil_injector: { name: 'Soil injector', machine: 'FlowZone soil injector kit' },
@@ -87,7 +110,10 @@ const LIGHT_AND_GLOVES = ['headlamp', 'gloves'];
 // Owner 2026-12-24: trapping is snap traps with peanut butter, and no Provoke. What fastens, marks and cleans goes with exclusion and sanitation.
 // Traps stay in after sealing (owner 2026-12-24), so the sealing and re-inspection visits carry peanut butter to rebait them.
 const TRAPS = ['rat_traps', 'peanut_butter', ...LIGHT_AND_GLOVES];
-const EXCLUDE = ['exclusion', 'driver', 'marker', 'safety_glasses', ...LIGHT_AND_GLOVES];
+const COVER = ['hardware_cloth', 'wall_sealant', 'metal_sealant'];
+// Steel wool, and no copper mesh (owner 2026-12-28).
+const SEAL = ['steel_wool', ...COVER];
+const EXCLUDE = [...SEAL, 'tin_snips', 'driver', 'marker', 'safety_glasses', ...LIGHT_AND_GLOVES];
 const CLEAN = ['bleach', 'respirator', 'safety_glasses', ...LIGHT_AND_GLOVES];
 // Every roach visit mixes Antapex or may (owner 2026-12-27: the cup, the Vulcan gloves and the respirator). The labels ask for gloves
 // and eye protection, so the glasses carry no "Optional"; the respirator inside is our own rule.
@@ -100,32 +126,59 @@ const INDOOR_ROACH = [...new Set(['bg_sprayer', 'handheld_sprayer', ...ROACH_MIX
 // Bed bug treatments spray and dust, flea treatments spray inside; what to wear is each program's own safety rule (owner 2026-12-28).
 // A follow-up card seeds no product, so it names its sprayer: day 14 always sprays a bed bug job, and a flea job where fleas are found.
 const PROTECTION = ['gloves', 'respirator', 'safety_glasses'];
-const BED_BUG = ['vacuum', 'flashlight', 'bulb_duster', ...PROTECTION];
 const SPRAY_INSIDE = ['flashlight', ...PROTECTION];
 // What the bee and wasp card's Bring step lists (bee-wasp-card.js): what the program's safety rules say to wear, what sprays, and the site.
 const NEST = ['bee_suit', 'boot_tape', ...PROTECTION, 'bg_sprayer', 'backpack_sprayer', 'antapex_cup', 'ladder', 'scraper', 'bags'];
 const BEE_WASP_CARD_GEAR = { 1: NEST, 2: NEST };
+// What the bed bug card's Bring step lists (bed-bug-card.js), by its visit: the inspection, treatment 1 and every later visit.
+const BED_BUG = ['bg_sprayer', 'bulb_duster', 'flashlight', 'screwdriver', 'vacuum', 'bags', ...PROTECTION];
+const BED_BUG_CARD_GEAR = { 1: ['flashlight', 'interceptor_cups', 'gloves'], 2: [...BED_BUG, 'interceptor_cups', 'encasement'], 3: BED_BUG };
 // What the flea card's Bring step lists (flea-card.js), by its visit. The first treatment's sprayer comes from its mix rows.
 const FLEA_CARD_GEAR = { 1: ['bg_sprayer', 'antapex_cup', ...SPRAY_INSIDE], 2: ['bg_sprayer', ...SPRAY_INSIDE] };
+// What the bait station card's Bring step lists (termite-bait-card.js): checking a home's stations, and putting them in.
+const BAIT_CARD_GEAR = {
+  Check: ['bait_station_key', 'flashlight', 'probe', 'station_drill', 'auger', 'gloves', 'safety_glasses'],
+  Install: ['bait_station_key', 'station_drill', 'auger', 'tape_measure', 'marking_flags', 'treatment_sticker', 'gloves', 'safety_glasses'],
+};
+const TO_INSTALL = 'New stations';
+const BAIT_NOTES = { auger: '2½ in wide', tape_measure: TO_INSTALL, marking_flags: TO_INSTALL, treatment_sticker: TO_INSTALL };
 
-// Program and protocol visit number -> gear. `only`: the job is all indoors with the B&G, so the rest of the pest checklist (the
+// What the mosquito card's Bring step lists (mosquito-card.js), by its visit: a barrier spray, a callback that may not spray, water
+// only (2 and 8), and the stations.
+const WATER = ['gloves', 'safety_glasses', 'particle_mask'];
+const BLOWER = ['mist_blower', 'trufuel', 'eye_ear_protection', 'yard_sign'];
+const BARRIER = [...BLOWER, ...WATER];
+const MOSQUITO_CARD_GEAR = { 1: BARRIER, 2: WATER, 3: BARRIER, 4: BARRIER, 5: WATER, 6: BARRIER, 7: BARRIER, 8: WATER };
+const IF_SPRAYED = Object.fromEntries(BLOWER.map((key) => [key, 'Only if you spray']));
+
+// What the palm injection card's Bring step lists (palm-injection-card.js), by its visit. Tree-Age G-4's gloves are its own on visit 2.
+const PALM_TEST = ['palm_test_kit', 'gloves', 'safety_glasses'];
+const PALM_INJECT = ['drill', 'injector', 'gloves', 'safety_glasses'];
+const PALM_CARD_GEAR = { 1: PALM_TEST, 2: [...PALM_INJECT, 'nitrile_gloves_14'], 3: PALM_TEST, 4: PALM_INJECT };
+
+// Program and protocol visit number -> gear. `skip`: what the checklist has that this visit leaves behind. `only`: the job is all indoors with the B&G, so the rest of the pest checklist (the
 // backpack, the web duster) stays on the shelf.
 const only = (keys) => ({ keys, only: true });
 const indoorRoach = { ...only(INDOOR_ROACH), notes: ROACH_NOTES };
 const VISIT_GEAR = {
   'cockroach/1': indoorRoach, 'cockroach/2': { keys: ['handheld_sprayer', ...ROACH_MIXING], notes: ROACH_NOTES }, 'cockroach/3': indoorRoach, 'cockroach/4': indoorRoach, 'cockroach/5': indoorRoach,
-  'bed_bug/1': { keys: ['flashlight'] }, 'bed_bug/2': { keys: BED_BUG }, 'bed_bug/3': { keys: ['bg_sprayer', ...BED_BUG] },
+  'bed_bug/1': { keys: BED_BUG_CARD_GEAR[1] }, 'bed_bug/2': { keys: BED_BUG_CARD_GEAR[2], notes: { encasement: 'If bought' } }, 'bed_bug/3': { keys: BED_BUG },
   'flea/1': { keys: ['antapex_cup', ...SPRAY_INSIDE] }, 'flea/2': { keys: FLEA_CARD_GEAR[2] },
   'bee_wasp/1': { keys: NEST }, 'bee_wasp/2': { keys: NEST },
-  'mosquito/1': { keys: ['eye_ear_protection'] }, 'mosquito/3': { keys: ['eye_ear_protection'] },
-  'mosquito/6': { keys: ['eye_ear_protection'] }, 'mosquito/7': { keys: ['eye_ear_protection'] },
-  'mosquito/5': only([]), 'mosquito/8': only([]),
-  'palm_injection/2': { keys: ['drill', 'injector'] }, 'palm_injection/4': { keys: ['drill', 'injector'] },
+  'mosquito/1': { keys: BARRIER }, 'mosquito/3': { keys: BARRIER }, 'mosquito/6': { keys: BARRIER }, 'mosquito/7': { keys: BARRIER },
+  'mosquito/4': { keys: BARRIER, notes: IF_SPRAYED },
+  // Nothing is sprayed, so the checklist's blower stays on the shelf.
+  'mosquito/2': only(WATER), 'mosquito/5': only(WATER), 'mosquito/8': only(WATER),
+  'palm_injection/1': { keys: PALM_TEST }, 'palm_injection/2': { keys: PALM_INJECT }, 'palm_injection/3': { keys: PALM_TEST }, 'palm_injection/4': { keys: PALM_INJECT },
   'rodent/1': { keys: LIGHT_AND_GLOVES }, 'rodent/2': { keys: TRAPS }, 'rodent/3': { keys: [...EXCLUDE, 'peanut_butter'] }, 'rodent/4': { keys: TRAPS },
   'rodent/5': { keys: ['station_key', 'gloves'] }, 'rodent/6': { keys: [...TRAPS, ...EXCLUDE] }, 'rodent/7': { keys: [...LIGHT_AND_GLOVES, 'peanut_butter'] },
-  'rodent/8': { keys: CLEAN }, 'rodent/9': { keys: CLEAN }, 'rodent/10': { keys: ['ladder', 'driver', 'gloves', 'safety_glasses'] },
+  'rodent/8': { keys: CLEAN }, 'rodent/9': { keys: CLEAN }, 'rodent/10': { keys: [...COVER, 'tin_snips', 'ladder', 'driver', 'gloves', 'safety_glasses'] },
   'rodent/11': { keys: [...TRAPS, ...EXCLUDE, ...CLEAN] }, 'rodent/12': { keys: CLEAN },
-  'termite/1': { keys: INSPECT }, 'termite/3': { keys: ['gloves', 'safety_glasses', 'spill_kit'] }, 'termite/6': { keys: INSPECT }, 'termite/8': { keys: INSPECT },
+  // No moisture meter for bait stations (owner 2026-12-28).
+  'termite/2': { keys: [...new Set([...BAIT_CARD_GEAR.Check, ...BAIT_CARD_GEAR.Install])], notes: BAIT_NOTES, skip: ['moisture_meter'] },
+  'termite/1': { keys: INSPECT }, 'termite/3': { keys: ['gloves', 'safety_glasses', 'spill_kit'] },
+  'termite/4': { keys: ['foam_drill_kit', 'foam_drill', 'milwaukee_batteries', 'hole_fillers', 'vacuum', ...INSPECT, 'gloves', 'safety_glasses', 'treatment_sticker'] },
+  'termite/5': { keys: [...INSPECT, 'headlamp', 'respirator', 'safety_glasses', 'ladder', 'spill_kit'] }, 'termite/6': { keys: INSPECT }, 'termite/8': { keys: INSPECT },
   'field_nonchemical/1': { keys: ['scraper', 'gloves', 'safety_glasses'] },
 };
 const SPRAYER_GEAR = { bg_1_gal: 'bg_sprayer', flowzone_4_gal: 'backpack_sprayer', mist_blower_3_7_gal: 'mist_blower' };
@@ -144,6 +197,8 @@ const isGranular = (product) => {
 
 // A lawn care visit measures the sprinklers and sprays spots: weeds with their own backpack, the rest with the B&G (owner 2026-12-26).
 const LAWN_GEAR = { keys: ['sprinkler_gauges', 'weed_backpack', 'bg_sprayer'] };
+// What the lawn card's Bring step lists (lawn-card.js), as the month needs it.
+const LAWN_CARD_GEAR = ['lawn_rig', 'lawn_gun_tip', 'push_spreader', 'weed_backpack', 'bg_sprayer', 'hand_spreader', 'flowzone_battery', 'gloves', 'safety_glasses', 'sprinkler_gauges'];
 
 // One service's own gear, beside its checklist. A consultation brings nothing.
 // `protocolVisit`: the program and visit, when they are known already (an SOP); else the booked name gives them.
@@ -189,7 +244,7 @@ function gearFor({ services, required, products, isLawn = false }) {
   const notes = new Map();
   services.forEach((service, index) => {
     const own = gearOfService(service);
-    const tools = own.only ? [] : required[index] || [];
+    const tools = own.only ? [] : (required[index] || []).filter(({ kit_key }) => !own.skip?.includes(kit_key));
     tools.forEach((tool) => labels.set(tool.kit_key, tool.label));
     for (const key of [...tools.map((tool) => tool.kit_key), ...own.keys]) {
       const note = own.notes?.[key];
@@ -233,18 +288,29 @@ const withGearPhotos = (gear) => { const photos = gearPhotos(); return gear.map(
 /** Pure: the gear, led by the pump that sprays a lawn whenever the lawn gun's tip is out. A pre-treat's pump is on its own card (pretreat-card.js). */
 const withLawnRig = (gear) => (gear.some(({ key }) => key === 'lawn_gun_tip') ? [{ key: 'lawn_rig', name: GEAR.lawn_rig.name }, ...gear] : gear);
 
-// The equipment a step card lists itself, by program and visit.
-const CARD_GEAR = { flea: FLEA_CARD_GEAR, bee_wasp: BEE_WASP_CARD_GEAR };
+// What a Brief pictures on any visit that takes it: the go-to traps and sealing materials (owner 2026-12-28).
+const ON_BRIEF = ['rat_traps', ...SEAL];
 
-/** A visit's gear for its Brief: all of it on a cockroach visit (owner 2026-12-27), and on every other what has steps to open and the gloves its products need (owner 2026-12-28); the rest is on Truck. A flea or bee and wasp visit's own is on its card. */
+// What a step card's Bring step lists itself, by program and visit: the Brief's equipment leaves it out.
+const CARD_GEAR = {
+  flea: FLEA_CARD_GEAR,
+  pest: { 1: PEST_CARD_GEAR },
+  bee_wasp: BEE_WASP_CARD_GEAR,
+  mosquito: MOSQUITO_CARD_GEAR,
+  palm_injection: PALM_CARD_GEAR,
+  bed_bug: BED_BUG_CARD_GEAR,
+  termite: { 4: ['foam_drill_kit'], 5: ['bg_sprayer', 'nitrile_gloves_14'] },
+};
+
+/** A visit's gear for its Brief: all of it on a cockroach visit (owner 2026-12-27), and on every other what has steps to open, ON_BRIEF and the gloves its products need (owner 2026-12-28); the rest is on Truck. What a step card lists is left out (CARD_GEAR, and a lawn card's own by its month). */
 async function gearForCard({ facts, procedure, products, conn = db }) {
   const roach = procedure?.programKey === 'cockroach';
   const gear = await gearForVisit({ facts: roach ? { ...facts, protocolVisit: `cockroach/${procedure.visitNumber}` } : facts, products, conn });
   if (!gear) return null;
   const shown = withGearPhotos(withLawnRig(gear));
-  const gloves = new Set(products.map(({ product }) => labelGloves(product)));
-  const onCard = CARD_GEAR[procedure?.programKey]?.[procedure.visitNumber] || [];
-  return roach ? shown : shown.filter(({ key, steps }) => (steps || gloves.has(key)) && !onCard.includes(key));
+  const pictured = new Set([...ON_BRIEF, ...products.map(({ product }) => labelGloves(product))]);
+  const onCard = (procedure?.lawn && Object.keys(procedure.lawn.gear)) || CARD_GEAR[procedure?.programKey]?.[procedure.visitNumber] || [];
+  return roach ? shown : shown.filter(({ key, steps }) => (steps || pictured.has(key)) && !onCard.includes(key));
 }
 
-module.exports = { gearFor, gearForCard, gearForVisit, gearPhotos, withGearPhotos, withLawnRig, GEAR, VISIT_GEAR, FLEA_CARD_GEAR, BEE_WASP_CARD_GEAR };
+module.exports = { gearFor, gearForCard, gearForVisit, gearPhotos, withGearPhotos, withLawnRig, GEAR, VISIT_GEAR, FLEA_CARD_GEAR, BEE_WASP_CARD_GEAR, MOSQUITO_CARD_GEAR, BED_BUG_CARD_GEAR, LAWN_CARD_GEAR, BAIT_CARD_GEAR };

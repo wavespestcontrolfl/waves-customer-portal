@@ -625,7 +625,8 @@ async function gatherPropertySignals(context, { refreshLookup = false, persistLo
 // instead of adding a second one; when no bell exists (request-only calls,
 // or the generic path failed) it inserts fresh. Re-runs dedupe on the
 function buildNotifyActivityMeta(activityOnly) {
-  return activityOnly ? { feed: 'activity', quiet: true } : {};
+  // An upgrade that moves a bell to Activity takes its label off again.
+  return activityOnly ? { feed: 'activity', quiet: true, severity: null } : { area: 'Estimates', severity: 'needs-you', who: 'person' };
 }
 
 function notifyActorIds(context) {

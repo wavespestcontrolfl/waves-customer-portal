@@ -8,8 +8,7 @@
  */
 const db = require('../models/db');
 const { readSalesPilotStart, OFFER_V11_EFFECTIVE_ON } = require('./dynamic-sales-ladder');
-const { ANNUAL_PREPAY_PREPAID_METHOD, membershipDuesCoverVisit } = require('./billing-lane');
-const { applyCollectedDuesPaymentFilter, applyStampedDuesInvoiceFilter } = require('./monthly-dues-evidence');
+const { SOLD_RECURRING_SQL, readPlanVisits, isSettled, bothSettledOn, readJobDoneDays } = require('./commission-visits');
 const { verifyCommissionPlan } = require('./verified-commission-plan');
 const { etDateString } = require('../utils/datetime-et');
 const { STAFF_TIME_ZONE } = require('../utils/staff-time-work-date');
@@ -19,7 +18,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const ORIGIN = {
   flag: 'onsite_addition', office: 'logged_referral', print: 'field_outreach', creator: 'field_walkup', scan: 'field_walkup',
 };
-const CHECK_FIELDS = ['originationVerified', 'priceListVerified', 'serviceCategory', 'isRecurring', 'isAnnualPrepay', 'firstYearValueCents'];
+const CHECK_FIELDS = ['originationVerified', 'priceListVerified', 'serviceCategory', 'isRecurring', 'isAnnualPrepay', 'firstYearValueCents', 'flatValueCents'];
 const STEP_FIELDS = ['firstCompletedOn', 'secondPaidOn', 'day180ActiveVerifiedOn', 'cancelledOn', 'cancelReason'];
 
 class SalesCheckError extends Error {
@@ -31,12 +30,16 @@ const REFUSALS = new Map(Object.entries({
   'An accepted sale with a customer and seller is required': 'This sale needs an accepted estimate, a customer and a seller.',
   'Verify qualifying origination before acceptance and full list price': 'The records do not show that this technician brought in the sale before the customer accepted, at full price.',
   'Check service, recurring and prepayment terms': 'The service and plan do not match what the customer accepted.',
-  'Check Day 180 active verification order': 'Day 180 comes after the second paid visit, on or after its due date, and before any cancellation.',
+  'Check Day 180 active verification order': 'Day 180 comes after the first two paid visits, on or after its due date, and before any cancellation.',
   'Check visit order': 'The dates are out of order.',
   'Invalid first-year plan value': 'Enter the first-year value in dollars.',
   'First-year plan value applies to recurring plans only': 'A one-time sale has no first-year value.',
   'Confirmed first-year plan value is required for recurring plans': 'Enter the first-year value.',
   'Cannot overwrite confirmed first-year plan value': 'The first-year value is already saved and cannot change.',
+  'Confirmed lawn and tree & shrub value is required': 'Enter how much of the first-year value is lawn, tree and shrub, or a one-time job. Enter 0 if none.',
+  'Invalid lawn and tree & shrub value': 'The lawn, tree, shrub and one-time part must be less than the first-year value.',
+  'A first or second visit bill is still open': 'The first or second visit still has an unpaid bill.',
+  'The first two visits were not both paid by then': 'The records show the first two visits were not both done and paid by that day.',
   'Invalid milestone date': 'Use a date from the sale date through today.',
   'Cannot overwrite confirmed milestones': 'That date is already saved and cannot change.',
   'Invalid cancellation reason': 'Choose why they cancelled.',
@@ -54,9 +57,9 @@ const day = (column, alias) => `to_char(${column}, 'YYYY-MM-DD') AS ${alias}`;
 const SALE_DAY = `(COALESCE(e.accepted_at, CASE WHEN e.source = 'quote_wizard' THEN (SELECT MIN(ss.created_at)
   FROM scheduled_services ss WHERE ss.source_estimate_id = e.id AND ss.status <> 'cancelled') END) AT TIME ZONE '${STAFF_TIME_ZONE}')::date`;
 
-// Sales with no check yet that pay nothing until they get one (payroll-commission.js salesRateTermsSql), and checked
-// recurring plans with a step left (stepAfterCancel drops the cancelled ones that earned nothing more). A one-time sale pays 5% unchecked until the ladder's written start date.
-// A scanned sale never pays unchecked, whatever its date.
+// Sales with no check yet that pay nothing until they get one (payroll-commission.js salesRateTermsSql): every one-time or
+// scanned sale whatever its date, and every sale from the ladder's first day. Then the checked ones with a step left: a
+// plan (stepAfterCancel drops the cancelled ones that earned nothing more), or a one-time job that is not finished.
 async function readOpenSales(conn, today) {
   const start = await readSalesPilotStart(conn);
   const from = start && start < OFFER_V11_EFFECTIVE_ON ? start : OFFER_V11_EFFECTIVE_ON;
@@ -64,118 +67,42 @@ async function readOpenSales(conn, today) {
     SELECT e.id AS estimate_id, e.sold_by_source, e.accepted_service_mode, e.annual_total, ${day('d.sold_on', 'sold_on')},
            t.id AS technician_id, t.name AS technician_name, c.first_name, c.last_name, c.active AS customer_active,
            c.id AS customer_id, c.billing_mode, c.monthly_rate, c.waveguard_tier, c.payer_id,
-           p.id AS event_id, p.service_category, p.locked_rate_bps, p.is_annual_prepay, ${day('p.visit_1_completed_on', 'first_on')},
+           p.id AS event_id, p.is_recurring, p.service_category, p.locked_rate_bps, p.is_annual_prepay, ${day('p.visit_1_completed_on', 'first_on')},
            ${day('p.visit_2_paid_on', 'second_on')}, ${day('p.day_180_on', 'day_180_on')}, ${day('p.cancelled_on', 'cancelled_on')},
-           EXISTS (SELECT 1 FROM commission_plan_events later WHERE later.technician_id = t.id AND later.accepted_on > d.sold_on) AS newer_checked
+           EXISTS (SELECT 1 FROM commission_plan_events later WHERE later.technician_id = t.id AND later.is_recurring AND later.accepted_on > d.sold_on) AS newer_checked,
+           EXISTS (SELECT 1 FROM commission_sales cs WHERE cs.estimate_id = e.id) AS in_ledger
       FROM estimates e
       JOIN technicians t ON t.id = e.sold_by_technician_id AND t.employment_type = 'w2'
       JOIN customers c ON c.id = e.customer_id
       CROSS JOIN LATERAL (SELECT ${SALE_DAY} AS sold_on) d
       LEFT JOIN commission_plan_events p ON p.estimate_id = e.id
      WHERE d.sold_on <= ?::date AND CASE WHEN p.id IS NULL
-       THEN e.sold_by_source = 'scan' OR (d.sold_on >= ?::date AND (e.accepted_service_mode IS DISTINCT FROM 'one_time' OR d.sold_on >= ?::date))
-       ELSE p.is_recurring
-         AND (p.visit_2_paid_on IS NULL OR (p.day_180_on IS NOT NULL AND p.day_180_active_verified_on IS NULL)) END
-     ORDER BY d.sold_on, e.accepted_at, e.id`, [today, from, start]);
+       THEN e.sold_by_source = 'scan' OR d.sold_on >= ?::date OR NOT ${SOLD_RECURRING_SQL}
+       WHEN p.is_recurring
+       THEN p.visit_2_paid_on IS NULL OR (p.day_180_on IS NOT NULL AND p.day_180_active_verified_on IS NULL)
+       ELSE p.visit_1_completed_on IS NULL AND p.cancelled_on IS NULL END
+     ORDER BY d.sold_on, e.accepted_at, e.id`, [today, from]);
   return rows;
 }
-
-// A visit the plan counts, as isPlanSeriesRow (recurring-series-cancel-reseed.js) decides it: never a callback, an included
-// follow-up, a booster or a one-off.
-const PLAN_VISIT = `ss.is_callback IS NOT TRUE AND ss.followup_included IS NOT TRUE
-  AND (ss.is_recurring OR (ss.is_recurring IS NULL AND ss.recurring_parent_id IS NOT NULL))`;
-
-const VISIT_INVOICE = `(i.scheduled_service_id = ss.id
-  OR i.id IN (SELECT k.invoice_id FROM visit_completion_packet_items k WHERE k.scheduled_service_id = ss.id)
-  OR i.id IN (SELECT ldj.invoice_id FROM linked_day_jobs ldj WHERE ldj.scheduled_service_id = ss.id))`;
-
-// The first two plan visit days on record for each plan, and the day each was paid: its own invoice, the shared invoice of
-// visits finished together, or money taken ahead that covers the whole price (complete-scheduled-service.js
-// prepaidCovered; a yearly prepay stamp is judged by its plan instead). Monthly dues come after, in addDuesPayments.
-// A day with several services is paid once every one of them is: a service left unpaid (unless discounted to $0) or an
-// invoice still open holds it back. A day with nothing to pay has no payment, and technicians are told the half comes
-// after payment for the second visit (Scoreboard, Sales), so it is shown as unpaid for the office to decide.
-// Offered to the admin, never saved alone. A combined first-application invoice is for the first visit, whose payment
-// is not a milestone, so it is not read.
-async function readVisitDays(conn, estimateIds) {
-  if (!estimateIds.length) return new Map();
-  const { rows } = await conn.raw(`
-    WITH done AS (
-      SELECT COALESCE(ss.source_estimate_id, parent.source_estimate_id) AS estimate_id,
-             (COALESCE(ss.completed_at AT TIME ZONE '${STAFF_TIME_ZONE}', ss.scheduled_date))::date AS done_on,
-             ss.is_recurring, ss.payer_id, COALESCE(ss.estimated_price, 0) > 0 AS priced,
-             COALESCE(ss.estimated_price = 0 AND ss.primary_line_price > 0, false) AS free,
-             EXISTS (SELECT 1 FROM invoices i WHERE i.status NOT IN ('paid', 'prepaid', 'void', 'canceled', 'cancelled', 'refunded')
-               AND ${VISIT_INVOICE}) AS owes,
-             COALESCE((SELECT MIN(COALESCE(i.paid_at, i.prepaid_at) AT TIME ZONE '${STAFF_TIME_ZONE}')::date FROM invoices i
-               WHERE i.status IN ('paid', 'prepaid') AND ${VISIT_INVOICE}),
-               CASE WHEN COALESCE(ss.payer_id, c.payer_id) IS NULL AND ss.prepaid_method IS DISTINCT FROM ?
-                 AND ss.estimated_price > 0 AND ss.prepaid_amount >= ss.estimated_price
-                 THEN (ss.prepaid_at AT TIME ZONE '${STAFF_TIME_ZONE}')::date END) AS paid_on
-        FROM scheduled_services ss
-        JOIN customers c ON c.id = ss.customer_id
-        LEFT JOIN scheduled_services parent ON parent.id = ss.recurring_parent_id
-       WHERE ss.status = 'completed' AND ${PLAN_VISIT}
-         AND COALESCE(ss.source_estimate_id, parent.source_estimate_id) = ANY(?::uuid[])
-    ), days AS (
-      SELECT estimate_id, done_on, CASE WHEN BOOL_AND(NOT owes AND (free OR paid_on IS NOT NULL)) THEN MAX(paid_on) END AS paid_on,
-             BOOL_OR(owes) AS owes, BOOL_OR(is_recurring) AS is_recurring,
-             MAX(payer_id) AS payer_id, BOOL_OR(priced) AS priced, ROW_NUMBER() OVER (PARTITION BY estimate_id ORDER BY done_on) AS n
-        FROM done GROUP BY estimate_id, done_on
-    )
-    SELECT estimate_id, n::int AS n, ${day('done_on', 'done_on')}, ${day('GREATEST(done_on, paid_on)', 'settled_on')},
-           paid_on IS NOT NULL AS paid, owes, is_recurring, payer_id, priced
-      FROM days WHERE n <= 2`, [ANNUAL_PREPAY_PREPAID_METHOD, estimateIds]);
-  const byEstimate = new Map();
-  for (const row of rows) byEstimate.set(row.estimate_id, { ...byEstimate.get(row.estimate_id), [row.n]: row });
-  return byEstimate;
-}
-
-// The day settled monthly dues paid for a member's visit, which has no invoice of its own. Coverage is the billing
-// lane's own decision; an active card or money still processing is not a payment here.
-async function readDuesPaidOn(conn, row, visit) {
-  const covered = membershipDuesCoverVisit({
-    visitIsPayerBilled: Boolean(visit.payer_id || row.payer_id), perApplicationBilling: row.billing_mode === 'per_application',
-    annualPrepayBilling: row.billing_mode === 'annual_prepay' || row.is_annual_prepay, customerAutopayActive: false,
-    duesCollectedThisMonth: true, hasVisitPrice: visit.priced, isRecurring: visit.is_recurring === true,
-    waveguardTier: row.waveguard_tier, monthlyRate: row.monthly_rate, billingMode: row.billing_mode,
-  });
-  if (!covered) return null;
-  const month = visit.done_on.slice(0, 7);
-  const payment = await applyCollectedDuesPaymentFilter(conn('payments').where({ customer_id: row.customer_id }), month, { statuses: ['paid'] })
-    .orderBy('payment_date').first(conn.raw(day('payment_date', 'paid_on')));
-  if (payment) return payment.paid_on;
-  const invoice = await applyStampedDuesInvoiceFilter(conn('invoices').where({ customer_id: row.customer_id }), month, { openInvoiceCovers: false, settledOnly: true })
-    .first(conn.raw(day(`COALESCE(paid_at, prepaid_at) AT TIME ZONE '${STAFF_TIME_ZONE}'`, 'paid_on')));
-  return invoice?.paid_on || null;
-}
-
-async function addDuesPayments(conn, rows, visits) {
-  for (const row of rows) {
-    const second = visits.get(row.estimate_id)?.[2];
-    if (row.second_on || !second || second.paid || second.owes) continue;
-    const paidOn = await readDuesPaidOn(conn, row, second);
-    if (paidOn) Object.assign(second, { paid: true, settled_on: paidOn > second.done_on ? paidOn : second.done_on });
-  }
-}
-
-const settledSecond = (row, visits) => (visits?.[2] && (visits[2].paid || row.is_annual_prepay) ? visits[2].settled_on : null);
 
 // The next thing the office records for this sale. `suggestedOn` set means the records say it has happened.
 function nextStep(row, visits, today) {
   if (!row.event_id) return { step: 'check', due: true, suggestedOn: null };
-  const doneOn = visits?.[2]?.done_on || null;
-  if (!row.first_on) return { step: 'first', due: Boolean(visits?.[1]), suggestedOn: visits?.[1]?.done_on || null, doneOn };
+  if (!row.is_recurring) return { step: 'job', due: false, suggestedOn: null };
+  const [first, second] = [visits[1], visits[2]];
+  const doneOn = second ? second.done_on : null;
+  if (!row.first_on) return { step: 'first', due: Boolean(first), suggestedOn: first ? first.done_on : null, doneOn };
   if (!row.second_on) {
-    const settled = settledSecond(row, visits);
-    return { step: 'second', due: Boolean(settled), suggestedOn: settled, doneOn };
+    const settled = bothSettledOn(row, visits);
+    const firstUnpaidOn = first && !isSettled(row, first) ? first.done_on : null;
+    return { step: 'second', due: Boolean(settled), suggestedOn: settled, doneOn, firstUnpaidOn };
   }
   const ready = today >= row.day_180_on;
   return { step: 'day180', due: ready, suggestedOn: ready ? today : null, dueOn: row.day_180_on };
 }
 
-// A cancelled plan stays listed only while a half it earned before the cancellation is still unrecorded: the second visit
-// was paid by that day, or day 180 had passed. Otherwise null.
+// A cancelled plan stays listed only while a half it earned before the cancellation is still unrecorded: both visits
+// were paid by that day, or day 180 had passed. Otherwise null.
 function stepAfterCancel(row, visits, today) {
   const next = nextStep(row, visits, today);
   if (!row.cancelled_on) return next;
@@ -183,7 +110,7 @@ function stepAfterCancel(row, visits, today) {
     const earnedOn = row.day_180_on > row.second_on ? row.day_180_on : row.second_on;
     return earnedOn < row.cancelled_on ? { ...next, due: true, suggestedOn: earnedOn } : null;
   }
-  const settled = settledSecond(row, visits);
+  const settled = bothSettledOn(row, visits);
   return settled && settled <= row.cancelled_on ? next : null;
 }
 
@@ -194,17 +121,17 @@ function toItem(row, visits, today) {
     customerName: [row.first_name, row.last_name].filter(Boolean).join(' ') || 'Customer',
     customerActive: row.customer_active !== false, soldOn: row.sold_on, source: row.sold_by_source,
     mode: row.accepted_service_mode, estimateAnnualCents: annual > 0 ? annual : null,
-    serviceCategory: row.service_category, rateBps: row.locked_rate_bps,
-    tooLate: !row.event_id && row.newer_checked, cancelledOn: row.cancelled_on, ...stepAfterCancel(row, visits, today),
+    inLedger: row.in_ledger, oneRate: row.sold_on < OFFER_V11_EFFECTIVE_ON, serviceCategory: row.service_category, rateBps: row.locked_rate_bps,
+    tooLate: !row.event_id && row.newer_checked && row.accepted_service_mode === 'recurring', cancelledOn: row.cancelled_on, ...stepAfterCancel(row, visits, today),
   };
 }
 
 async function listSales({ now = new Date() } = {}, conn = db) {
   const today = etDateString(now);
   const rows = await readOpenSales(conn, today);
-  const visits = await readVisitDays(conn, rows.filter((row) => row.event_id).map((row) => row.estimate_id));
-  await addDuesPayments(conn, rows, visits);
-  const items = rows.map((row) => toItem(row, visits.get(row.estimate_id), today)).filter((item) => item.step);
+  const visits = await readPlanVisits(conn, rows.filter((row) => row.is_recurring));
+  const jobsDone = await readJobDoneDays(conn, rows.filter((row) => row.is_recurring === false).map((row) => row.estimate_id));
+  const items = rows.filter((row) => !jobsDone.has(row.estimate_id)).map((row) => toItem(row, visits.get(row.estimate_id) || {}, today)).filter((item) => item.step);
   return { asOf: today, dueCount: items.filter((item) => item.due).length, items: [...items.filter((i) => i.due), ...items.filter((i) => !i.due)] };
 }
 

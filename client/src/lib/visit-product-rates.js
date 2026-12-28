@@ -113,6 +113,13 @@ function outsideTanks(card, picked, productWarnings) {
   return { sized_from: picked ? `${picked} ft around, picked by the technician` : plan.size, steps, skip_today: productWarnings ? plan.skip : plan.skip.map(({ name, reason }) => (isUnread(reason) ? { name, reason } : { name })) };
 }
 
+/** A stop's own list of products. The bait station card has the stations and cartridges on its Bring step, so they are not listed again. */
+export function stopProducts(card) {
+  const steps = [card.protocol?.procedure, ...(card.protocol?.addons || []).map(({ procedure }) => procedure)];
+  const onCard = steps.flatMap((procedure) => (procedure?.baitStations ? [procedure.baitStations.station.name, procedure.baitStations.cartridge.name] : []));
+  return (card.products || []).filter(({ name }) => !onCard.includes(name));
+}
+
 // Whether the Job tab already gives a protocol row's amount and warning, so the Protocol tab need not repeat them.
 export const isOnJobTab = (card, row) => (card.products || []).some((product) => String(product.id) === String(row.productId) && visitProductRates(card.protocol, product).length > 0);
 

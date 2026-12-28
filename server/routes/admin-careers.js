@@ -31,7 +31,7 @@ const router = express.Router();
 const db = require('../models/db');
 const logger = require('../services/logger');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
-const { ROLES, STATUSES, lastTenDigits, CONTACT_PHONE_LAST_TEN_SQL } = require('../services/job-applications');
+const { STATUSES, lastTenDigits, CONTACT_PHONE_LAST_TEN_SQL } = require('../services/job-applications');
 const { isEnabled } = require('../config/feature-gates');
 const RecruitingComms = require('../services/recruiting-comms');
 const JobOffers = require('../services/job-offers');
@@ -173,7 +173,11 @@ async function samePhoneApplications(row) {
   }
 }
 
-// Every typed word has to match, in any field, and a phone number matches by its digits.
+// Every typed word has to match, in any field, and a phone number matches by its digits. A word that is a role
+// ("sales") finds that role's applicants, so the list has no role filter. Whole word only: "Ian" or "Nic" must not
+// find every technician. The SQL receives the word as %word%.
+const ROLE_WORD_SQL = "lower(btrim(?::text, '%')) = role";
+
 function applySearchFilter(query, rawQuery) {
   const q = typeof rawQuery === 'string' ? rawQuery.trim().slice(0, 100) : '';
   return applyListSearch(query, q, {
@@ -185,13 +189,15 @@ function applySearchFilter(query, rawQuery) {
       "(ai_screen->>'summary')",
     ],
     phoneExprs: ["(contact_snapshot->>'phone')"],
+    unitExistsSqls: [ROLE_WORD_SQL],
   });
 }
 
 function orderSqlForStatus(status) {
-  if (status === 'interview') return 'interview_at ASC NULLS LAST, created_at DESC';
-  if (status === 'offer' || status === 'hired') return 'updated_at DESC, created_at DESC';
-  return 'ai_score DESC NULLS LAST, created_at DESC';
+  // id last: two rows with one score and one time keep their order from page to page.
+  if (status === 'interview') return 'interview_at ASC NULLS LAST, created_at DESC, id';
+  if (status === 'offer' || status === 'hired') return 'updated_at DESC, created_at DESC, id';
+  return 'ai_score DESC NULLS LAST, created_at DESC, id';
 }
 
 router.get('/', async (req, res) => {
@@ -202,7 +208,6 @@ router.get('/', async (req, res) => {
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 200, 1), 200);
     const offset = Math.max(parseInt(req.query.offset, 10) || 0, 0);
     const statusFilter = STATUSES.includes(req.query.status) ? req.query.status : null;
-    const roleFilter = ROLES.includes(req.query.role) ? req.query.role : null;
 
     let query = db('job_applications')
       .select(
@@ -215,25 +220,20 @@ router.get('/', async (req, res) => {
       .offset(offset);
 
     if (statusFilter) query = query.where({ status: statusFilter });
-    if (roleFilter) query = query.where({ role: roleFilter });
     query = applySearchFilter(query, req.query.q);
 
     const rows = await query;
-    let countsQuery = db('job_applications')
-      .select('status')
-      .count('* as n')
-      .groupBy('status');
-    if (roleFilter) countsQuery = countsQuery.where({ role: roleFilter });
-    countsQuery = applySearchFilter(countsQuery, req.query.q);
-    const counts = await countsQuery;
+    const counts = await applySearchFilter(
+      db('job_applications').select('status').count('* as n').groupBy('status'),
+      req.query.q,
+    );
 
     let untouchedOver3d = 0;
     try {
-      let staleQuery = db('job_applications')
+      const staleRow = await db('job_applications')
         .where({ status: 'new' })
-        .where('created_at', '<=', new Date(Date.now() - UNTOUCHED_CUTOFF_MS));
-      if (roleFilter) staleQuery = staleQuery.where({ role: roleFilter });
-      const staleRow = await staleQuery.count('* as n').first();
+        .where('created_at', '<=', new Date(Date.now() - UNTOUCHED_CUTOFF_MS))
+        .count('* as n').first();
       untouchedOver3d = Number(staleRow?.n || 0);
     } catch (staleErr) {
       logger.warn(`[admin-careers] untouched-3d count failed: ${RecruitingComms.errorSummary(staleErr)}`);

@@ -5,6 +5,8 @@
 const logger = require('../logger');
 const { etDateString, etParts } = require('../../utils/datetime-et');
 const { raiseAdminAlert } = require('../admin-alert-compose');
+const episodes = require('../admin-alert-episodes');
+const db = require('../../models/db');
 
 const MONTHLY_PORTFOLIO_CAP_DOLLARS = 4500;
 const MONTHLY_PORTFOLIO_WARN_RATIO = 0.8;
@@ -119,8 +121,9 @@ function capAlertWhy(portfolio, { liveGateOn, pauseSummary }) {
 const ALERT_BASE = Object.freeze({ area: 'Leads', severity: 'needs-you', who: 'person', link: '/admin/ppc?tab=route-fill' });
 async function emitAlertSafe(fields, opts, label) {
   const spec = { ...ALERT_BASE, ...fields };
-  try { await raiseAdminAlert('lead', spec, { ...opts, bell: true }); } catch (err) {
+  try { return await raiseAdminAlert('lead', spec, { ...opts, bell: true }); } catch (err) {
     logger.warn(`[ads-portfolio-watch] ${label} alert failed: ${err.message}`);
+    return null;
   }
 }
 
@@ -146,6 +149,24 @@ function capIssue(portfolio, run) {
   return [{ key: `cap:${capAlertOutcome(run.liveGateOn, run.pauseSummary)}`, short: 'the monthly cap', action: 'Monthly ad spend cap reached', why: capAlertWhy(portfolio, run) }];
 }
 
+// One open stale-sync alert: today's replaces the days before it, and every one closes once the sync has run again.
+const STALE_SYNC_PREFIX = 'ads-portfolio:spend-sync-stale:';
+async function settleStaleSync(known, todayEt, now) {
+  const todayKey = `${STALE_SYNC_PREFIX}${todayEt}`;
+  const stale = known.alertableStaleJobs?.length > 0;
+  if (stale) {
+    const raised = await emitAlertSafe({ action: 'Ad spend sync is stale', why: 'Spend data is over 26 hours old so monthly cap tracking is incomplete and ad raises are blocked.', subject: { type: 'check', id: 'portfolio-spend-sync' }, doneWhen: 'check_ads_sync' }, { dedupeKey: todayKey, metadata: { staleJobs: known.alertableStaleJobs } }, 'stale sync');
+    if (!raised) return;
+  } else if (known.syncIncomplete !== false) return;
+  try {
+    const open = await episodes.openAdminAlertKeys(db, STALE_SYNC_PREFIX);
+    await episodes.closeAdminAlertKeys(db, open.filter((key) => !stale || key !== todayKey), 'check_ads_sync',
+      { now, resolution: stale ? 'Replaced by a newer alert' : 'The ad spend sync ran again' });
+  } catch (err) {
+    logger.warn(`[ads-portfolio-watch] stale sync close failed: ${err.message}`);
+  }
+}
+
 /** Truthful owner alerts: one for spend problems (the 100% cap plus the caller's `issues`), the 80% warning, and a stale spend sync (>26h / failed). */
 async function notifyPortfolioSpend(portfolio, { liveGateOn = false, pauseSummary = null, now = new Date(), issues = [] } = {}) {
   // A cap that could not be read still lets the campaign problems through.
@@ -157,9 +178,7 @@ async function notifyPortfolioSpend(portfolio, { liveGateOn = false, pauseSummar
   if (known.warning80 && !known.tripped) {
     await emitAlertSafe({ action: 'Monthly ad spend reached 80 percent of cap', why: `Combined Google, LSA, and Meta spend reached $${fmtDollars(known.monthSpend)} of the $${fmtDollars(known.capDollars)} monthly limit.`, subject: { type: 'check', id: 'portfolio-spend-80' }, doneWhen: 'review_ads_spend' }, { dedupeKey: `ads-portfolio:spend-80:${monthKey}`, metadata: spendMeta }, '80% warning');
   }
-  if (known.alertableStaleJobs?.length) {
-    await emitAlertSafe({ action: 'Ad spend sync is stale', why: 'Spend data is over 26 hours old so monthly cap tracking is incomplete and ad raises are blocked.', subject: { type: 'check', id: 'portfolio-spend-sync' }, doneWhen: 'check_ads_sync' }, { dedupeKey: `ads-portfolio:spend-sync-stale:${todayEt}`, metadata: { staleJobs: known.alertableStaleJobs } }, 'stale sync');
-  }
+  await settleStaleSync(known, todayEt, now);
 }
 
 module.exports = {

@@ -417,7 +417,7 @@ async function surfaceEstimateRequestForCustomer(customerId, extracted = {}, opt
             zip: extracted.zip || null, requested_service: service, phone: opts.phone || null,
           }).some(([k, v]) => ((existingMeta || {})[k] ?? null) !== v)
           || JSON.stringify((existingMeta || {}).still_missing || []) !== JSON.stringify(stillMissing),
-        metadata: {
+        metadata: { area: 'Estimates', severity: 'needs-you', who: 'person',
           // Canonical promised-quote markers (call-recording-processor reads
           // callSid + quote_promised; no_lead = the no-lead lane).
           customerId,

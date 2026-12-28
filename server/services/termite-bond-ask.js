@@ -123,4 +123,4 @@ async function runTermiteBondBell({ conn = db, today = etDateString() } = {}) {
   return { raised, closed };
 }
 
-module.exports = { lastVisitBonds, saveAnswer, runTermiteBondBell };
+module.exports = { openBonds, lastVisitBonds, saveAnswer, runTermiteBondBell };

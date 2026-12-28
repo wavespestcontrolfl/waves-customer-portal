@@ -64,6 +64,8 @@ const { notifyAdmin } = require('../services/notification-service');
 
 const LEAD = '7a1c2b3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
 
+const NEEDS_YOU = { area: 'Leads', severity: 'needs-you', who: 'person' };
+
 describe('POST /api/public/quote/calculate: the new-lead bell marks only the wizard\'s own lead', () => {
   let server;
   let base;
@@ -114,16 +116,16 @@ describe('POST /api/public/quote/calculate: the new-lead bell marks only the wiz
 
   test('a run with no token inserts its own lead and marks the bell', async () => {
     const meta = await calculate(null);
-    expect(meta).toEqual({ leadId: expect.stringMatching(/^id-/), createdLead: true });
+    expect(meta).toEqual({ ...NEEDS_YOU, leadId: expect.stringMatching(/^id-/), createdLead: true });
   });
 
   test('a run on the quote_wizard row its property-lookup stage minted marks the bell', async () => {
     db.__state.leadRow = leadRow('quote_wizard');
-    expect(await calculate(LEAD)).toEqual({ leadId: LEAD, createdLead: true });
+    expect(await calculate(LEAD)).toEqual({ ...NEEDS_YOU, leadId: LEAD, createdLead: true });
   });
 
   test.each(['voicemail', 'inbound_call'])('a form the prefill token attached to a call lead (%s) does not mark the bell', async (leadType) => {
     db.__state.leadRow = leadRow(leadType);
-    expect(await calculate(LEAD)).toEqual({ leadId: LEAD, createdLead: false });
+    expect(await calculate(LEAD)).toEqual({ ...NEEDS_YOU, leadId: LEAD, createdLead: false });
   });
 });

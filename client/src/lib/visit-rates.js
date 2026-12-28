@@ -121,7 +121,8 @@ export function forgetVisitPick(visitId, productId) {
 const DRY = { g: 1, oz: 28.3495, lb: 453.592 };
 const WET = { ml: 1, tsp: 4.92892, fl_oz: 29.5735, gal: 3785.41 };
 /** An amount in another unit of its own kind, or null: a weight never becomes a liquid. */
-function inUnit(amount, from, to) {
+export function inUnit(amount, fromUnit, toUnit) {
+  const [from, to] = [fromUnit, toUnit].map(unitKey);
   if (from === to) return Number(amount);
   const share = [DRY, WET].map((units) => units[from] / units[to]).find((ratio) => ratio > 0);
   return share ? Math.round(amount * share * 10000) / 10000 : null;

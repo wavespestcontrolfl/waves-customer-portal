@@ -977,7 +977,7 @@ describe('the writers mark the bell of a lead they created (payload.createdLead)
   test('the quote wizard: its bell marks only its own quote_wizard row, never a repeat filed as a duplicate', () => {
     const src = fs.readFileSync(path.join(__dirname, '../routes/public-quote.js'), 'utf8');
     expect(src.match(/notifyAdmin\(\s*'new_lead',/g)).toHaveLength(1);
-    expect(src).toMatch(/notifyAdmin\(\s*'new_lead',[\s\S]{0,4000}?metadata: \{ leadId: lead\.id, \.\.\.\(duplicateOfLeadId \? \{ duplicateOfLeadId \} : \{ createdLead: lead\.lead_type === 'quote_wizard' \}\) \}/);
+    expect(src).toMatch(/notifyAdmin\(\s*'new_lead',[\s\S]{0,4000}?metadata: \{ area: 'Leads', severity: 'needs-you', who: 'person', leadId: lead\.id, \.\.\.\(duplicateOfLeadId \? \{ duplicateOfLeadId \} : \{ createdLead: lead\.lead_type === 'quote_wizard' \}\) \}/);
   });
 
   test('the call processor: every new-lead bell follows a mint, and says so', () => {

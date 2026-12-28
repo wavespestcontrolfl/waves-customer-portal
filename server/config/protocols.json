@@ -865,7 +865,7 @@
       "LESCO 13-0-13 bed fertilizer: On the Feb, Mar, Apr, May, Oct, Nov and Dec cards, only when a documented plant or site need supports feeding and the history rule says it is due. Timing alone is not a need. Spring and late fall only, at most twice in 12 months, at least 5 months apart, never June 1 to Sept. 30. Beds 0.75 lb per 100 sq ft; trees and large shrubs ½ lb per inch of trunk diameter, never more than 0.75 lb per 100 sq ft of the area under the canopy. The bag allows 1 to 1½ lb per 100 sq ft, but that is over the county 1 lb nitrogen per 1,000 sq ft limit, so do not raise the rate. Sequestar 6% Fe EDDHA is for iron chlorosis only. Label direction for shrubs and trees: apply annually in the spring before the flush of growth, or when deficiency symptoms appear.",
       "NutriRoot is a 2-2-3 liquid fertilizer, not a nutrient-free root stimulant; its nitrogen is all water-soluble. It is not a routine program recommendation. Sarasota/Venice and North Port require at least 50% slow-release nitrogen. In Manatee/Parrish it may be recorded outside June 1-Sept. 30 only when a filed soil test documents phosphorus-deficient soil. An already-applied exception stays on the application record and is routed to the office for review. When office-approved outside restrictions: soil drench 1.25-1.5 fl oz/gal (0.5-1 gal/in DBH or ft canopy); deep root injection 16 fl oz/gal alone or 8 fl oz/gal tank-mixed (6-8 in deep on an 18 in on-center grid).",
       "Soil drench & deep root equipment rules: use a calibrated bucket or FlowZone soil injector kit for DBH-dosed systemic insecticides (Merit 2F / Zylam Liquid / Safari 20 SG — never the 110-gal tank). Tree & Shrub plan visits never use the 110-gal tank. Green Garde Heavy Duty Root Feeder (38919 + 4-hole tip 38901) needs Tank #2, so it is for separately quoted jobs only: nutrients and root biostimulants only (2-3 ft grid inside drip line, 4-8 in deep, low pressure). Never put Sequestar 6% Fe EDDHA in Tank #2 (stains concrete, pavers, and stucco red — dedicated bucket or watering can only, and irrigate in the same day).",
-      "Cheaper generics first, the brand as the backup (log under the brand name): Acelepryn Insecticide (or Atticus Asenra SC), Atticus Defiance 0.86 EC (or Distance IGR), LESCO Bandit 2F — T&O only (or Merit 2F), Quali-Pro Abamectin 0.15 EC (or Avid)."
+      "Cheaper generics first, the brand as the backup (log under the brand name): Atticus Asenra SC (or Acelepryn Insecticide), Atticus Defiance 0.86 EC (or Distance IGR), LESCO Bandit 2F — T&O only (or Merit 2F), Quali-Pro Abamectin 0.15 EC (or Avid)."
     ],
     "safety_rules": [
       "CRM ordinance zone required before fertilizer",
@@ -2442,16 +2442,15 @@
       "Inspection first: find and photograph the entry points. Traps and bait show where rats come from; exclusion ends it. Only a fully excluded home gets a guarantee.",
       "Trapping: attic only. The number of traps fits the attic and the signs, 8 at most; the most rats caught on one job is 6 (owner 2026-12-24). Spread them apart, never bunched. The catching traps point to the entry side (owner 2026-11-23).",
       "Trap checks only on the customer's report of a sound or a dead-rat smell (owner 2026-11-23). When sealing is sold, seal first and trap on the same visit. If trapping came first, the traps stay in after sealing. The final check, about a week after sealing, removes every trap once there are no catches or fresh signs (owner 2026-12-24).",
-      "Homes: Tomcat Bromethalin in a locked EVO station. Contrac Blox (second-generation; kills owls and pets that eat the rats): commercial sites only. No glue boards.",
+      "Homes: Tomcat Bromethalin in a locked EVO station. Contrac Blox (second-generation; kills owls and pets that eat the rats): commercial sites only.",
       "Refer wildlife out (raccoons, opossums, squirrels, bats). Waves does the seal-up after the animal is gone."
     ],
     "safety_rules": [
       "Nitrile gloves for every trap and every rat: leptospirosis, rat-bite fever, and hantavirus in Florida cotton rats.",
-      "May through October: finish attic work by 10:00 AM before attic heat peaks; hydrate and exit immediately if feeling faint.",
       "Attic footing: step only on solid wood trusses or joists (never drywall) and verify ladder footing, attic hatch clearance, wiring, and HVAC lines.",
       "Spray a dead rat and its droppings with 1 part bleach to 9 parts water, wait 5 minutes, then double-bag. Never sweep or vacuum dry droppings, never mix bleach with ammonia/vinegar/enzymes, and never oversaturate attic insulation above drywall.",
       "Heavy sanitation needs a fit-tested P100 half-mask (never N95) under OSHA medical clearance; heavy sanitation stays in Adam's lane.",
-      "Outdoors: never an open snap trap or glue board. Bait only in locked, anchored stations within 100 ft of man-made structures (EPA 12455-132 / 12455-79 labels), out of reach of children and pets.",
+      "Outdoors: never an open snap trap. Bait only in locked, anchored stations within 100 ft of man-made structures (EPA 12455-132 / 12455-79 labels), out of reach of children and pets.",
       "Roof edge: set the ladder on level ground, tie or brace it, and work from the ladder. Nobody walks on tile, a wet roof or a steep one.",
       "Check for bats before sealing any entry point (Florida maternity blackout Apr 15 to Aug 15)."
     ],
@@ -2469,7 +2468,7 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "This visit is the sales pitch: the photos sell the job (owner 2026-12-24). Interior activity points to an open entry: do not start with bait alone. About 25 to 35 minutes.",
+        "notes": "This visit is the sales pitch: the photos sell the job. Interior activity points to an open entry: do not start with bait alone. About 25 to 35 minutes.",
         "lineMeta": {
           "Show the customer their photos and explain the plan: seal every entry, then trap the rats left inside": {
             "scope": "interior",
@@ -2517,7 +2516,7 @@
         "visit": 2,
         "month": "Any",
         "primary": "Rodent Trapping Setup\nAttic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched\nSet each on a top plate, joist, rafter, pipe or beam with rub marks or droppings; screw or zip-tie every trap\nOn a floor or ledge: the trap at a right angle to the wall, trigger end against it\nAsk about peanut allergies in the home before baiting\nBait each trap pea-size: rotate peanut butter, nut meat, raisin, prune; peanut allergy: Provoke Pro rat attractant (nut-free) or dried fruit\nMap each numbered trap, hang a dated hatch count tag with the number set at the attic hatch, and photograph traps in place",
-        "secondary": "Outdoor activity: quote the bait-station service (its own card); no rodenticide bait on a trapping visit\nNo glue boards, and no open snap trap outdoors\nTell the customer: nobody in the attic, no children or pets near traps; call us on a snap or a dead-rat smell",
+        "secondary": "Outdoor activity: quote the bait-station service (its own card); no rodenticide bait on a trapping visit\nNo open snap trap outdoors\nTell the customer: nobody in the attic, no children or pets near traps; call us on a snap or a dead-rat smell",
         "lineMeta": {
           "Attic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched": {
             "scope": "interior",
@@ -2543,7 +2542,7 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "No glue boards, and no open snap trap outdoors": {
+          "No open snap trap outdoors": {
             "scope": "exterior",
             "treatmentApplied": false
           },
@@ -2573,7 +2572,7 @@
       {
         "visit": 3,
         "month": "Any",
-        "primary": "Exclusion / Entry-Point Repair\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar at tile eaves. Steel wool with sealant only in dry indoor spots\nFasten mesh with hex-head self-tapping screws and rubber-backed washers; on block or stucco, pre-drill for concrete screws. Fold cut edges under, leave no loose edge\nPest block foam only behind mesh or flashing, never alone. No chicken wire. Never put mesh on a dryer vent\nTraps already set: log catches by trap number, ask about peanut allergies in the home, then rebait (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nAsk the customer: leave the traps in, or take them out today. Left in: we pick them up only when the customer asks",
+        "primary": "Exclusion / Entry-Point Repair\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: steel wool with sealant over it in dry indoor spots. Outside, or a big opening: 1/4 in wire mesh (hardware cloth) or sheet metal, with sealant. Tile eaves: mortar\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nFasten mesh with hex-head self-tapping screws and rubber-backed washers; on block or stucco, pre-drill for concrete screws. Fold cut edges under, leave no loose edge\nPest block foam only behind mesh or flashing, never alone. No chicken wire. Never put mesh on a dryer vent\nTraps already set: log catches by trap number, ask about peanut allergies in the home, then rebait (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nAsk the customer: leave the traps in, or take them out today. Left in: we pick them up only when the customer asks",
         "secondary": "Bats found: stop and call the office. Nothing is sealed Apr 15 to Aug 15; other times a one-way device runs 4 nights in a row above 50°F first\nFlag inaccessible or declined repairs in the customer note\nRats still active and no traps set: call the office to add trapping to this visit\nAn entry you cannot reach or find: do not call the home sealed; tell the office trapping must continue\nRecommend sanitation or trimming when pressure is recurring",
         "material_cost": "materials",
         "labor_cost": "scope",
@@ -2613,7 +2612,11 @@
             "scope": "exterior",
             "treatmentApplied": false
           },
-          "Seal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar at tile eaves. Steel wool with sealant only in dry indoor spots": {
+          "Sealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete": {
+            "scope": "exterior",
+            "treatmentApplied": false
+          },
+          "Seal each numbered entry: steel wool with sealant over it in dry indoor spots. Outside, or a big opening: 1/4 in wire mesh (hardware cloth) or sheet metal, with sealant. Tile eaves: mortar": {
             "scope": "exterior",
             "treatmentApplied": false
           },
@@ -2743,7 +2746,7 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Stations manage outdoor pressure; interior activity still needs trapping and exclusion. Homes: install the number quoted, corners first, extras at the label spacing where there are signs of rats (owner 2026-12-23). Homes: Tomcat Bromethalin, never Contrac (owner 2026-11-25, D15b). Pick the bait on the close-out; none pre-fills (commercial: Contrac; monitoring: non-toxic blocks only).",
+        "notes": "Stations manage outdoor pressure; interior activity still needs trapping and exclusion. Homes: install the number quoted, corners first, extras at the label spacing where there are signs of rats. Homes: Tomcat Bromethalin, never Contrac (owner 2026-11-25, D15b). Pick the bait on the close-out; none pre-fills (commercial: Contrac; monitoring: non-toxic blocks only).",
         "mixRates": [
           { "product": "Tomcat Bait Chunx with Bromethalin", "where": "Outdoors at a home in locked, anchored stations within 100 ft of structures only", "dose": "1-oz (28 g) blocks secured on station rods (never Contrac at homes): mice 1 block per placement (8-12 ft apart, up to 2 at high activity); rats 1 to 6 blocks per placement (15-30 ft apart)", "limit": "Homes only — within 100 ft of structures; never Contrac at homes", "epa": "12455-132" },
           { "product": "Contrac Blox", "where": "Commercial sites only — outdoor locked, anchored stations within 100 ft of structures", "dose": "28 g (1-oz) blocks secured on station rods: mice 1 block per placement (8-12 ft apart, up to 2 at very high activity); rats 3 to 16 blocks per placement (15-30 ft apart); check label table for 10 g blocks", "limit": "Commercial sites only — within 100 ft of structures; never at homes", "epa": "12455-79" }
@@ -2752,7 +2755,7 @@
       {
         "visit": 6,
         "month": "Any",
-        "primary": "Rodent Exclusion & Trapping\nInspect top down and number every entry point (photo each)\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar at tile eaves. Steel wool with sealant only in dry indoor spots\nFasten mesh with hex-head self-tapping screws and rubber-backed washers; on block or stucco, pre-drill for concrete screws. Fold cut edges under, leave no loose edge\nAttic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched\nAsk about peanut allergies in the home before baiting\nScrew or zip-tie every trap; bait pea-size (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nMap each numbered trap and hang a dated hatch count tag with the number set",
+        "primary": "Rodent Exclusion & Trapping\nInspect top down and number every entry point (photo each)\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: steel wool with sealant over it in dry indoor spots. Outside, or a big opening: 1/4 in wire mesh (hardware cloth) or sheet metal, with sealant. Tile eaves: mortar\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nFasten mesh with hex-head self-tapping screws and rubber-backed washers; on block or stucco, pre-drill for concrete screws. Fold cut edges under, leave no loose edge\nAttic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched\nAsk about peanut allergies in the home before baiting\nScrew or zip-tie every trap; bait pea-size (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nMap each numbered trap and hang a dated hatch count tag with the number set",
         "secondary": "Bats found: stop and call the office. Nothing is sealed Apr 15 to Aug 15; other times a one-way device runs 4 nights in a row above 50°F first\nPest block foam only behind mesh or flashing, never alone. No chicken wire. Never put mesh on a dryer vent\nTell the customer: call us on a snap, a dead-rat smell, or to have the traps picked up. No return trip is booked",
         "lineMeta": {
           "Bats found: stop and call the office. Nothing is sealed Apr 15 to Aug 15; other times a one-way device runs 4 nights in a row above 50°F first": {
@@ -2783,7 +2786,11 @@
             "scope": "exterior",
             "treatmentApplied": false
           },
-          "Seal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar at tile eaves. Steel wool with sealant only in dry indoor spots": {
+          "Sealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete": {
+            "scope": "exterior",
+            "treatmentApplied": false
+          },
+          "Seal each numbered entry: steel wool with sealant over it in dry indoor spots. Outside, or a big opening: 1/4 in wire mesh (hardware cloth) or sheet metal, with sealant. Tile eaves: mortar": {
             "scope": "exterior",
             "treatmentApplied": false
           },
@@ -2898,7 +2905,7 @@
         "month": "Any",
         "visit_type": "Roof-Entry Cover / Bird Box Installation",
         "stepsOnly": true,
-        "primary": "Roof-Entry Cover / Bird Box Installation\nCheck overhead power lines and set level, secure ladder footing before roof-edge access\nInspect roof-wall junction, soffit returns, and vents for bats or live animals before sealing (Florida bat maternity blackout Apr 15 to Aug 15: never seal occupied bat roosts)\nMeasure, cut, and fit galvanized flashing or 1/4-inch galvanized hardware cloth bird box with self-tapping screws and washers and exterior sealant\nPhotograph every finished cover before and after installation",
+        "primary": "Roof-Entry Cover / Bird Box Installation\nCheck overhead power lines and set level, secure ladder footing before roof-edge access\nInspect roof-wall junction, soffit returns, and vents for bats or live animals before sealing (Florida bat maternity blackout Apr 15 to Aug 15: never seal occupied bat roosts)\nMeasure, cut, and fit galvanized flashing or a 1/4 in wire mesh (hardware cloth) bird box with self-tapping screws and washers and exterior sealant\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nPhotograph every finished cover before and after installation",
         "secondary": "Bats found: stop and call the office. Nothing is sealed Apr 15 to Aug 15; other times a one-way device runs 4 nights in a row above 50°F first\nPest block foam only behind mesh or flashing, never alone. No chicken wire. Never put mesh on a dryer vent\nQuote additional roofline entries or attic trapping separately if fresh rodent evidence is present",
         "material_cost": "materials",
         "labor_cost": "scope",
@@ -2909,7 +2916,7 @@
         "month": "Any",
         "visit_type": "Rodent Trapping, Exclusion & Sanitation",
         "stepsOnly": true,
-        "primary": "Rodent Trapping, Exclusion & Sanitation\nPut on biohazard PPE (nitrile gloves, eye protection; fit-tested P100 half-mask for heavy sanitation)\nWet droppings and nesting with 1 part bleach to 9 parts water, wait 5 minutes, and double-bag; never sweep or vacuum dry droppings or saturate drywall\nIf exclusion is in scope: check for bats and live animals first (Apr 15 to Aug 15 blackout), then seal entries with 1/4-in galvanized hardware cloth, sheet metal, copper mesh with sealant (steel wool only in dry indoor spots), or mortar\nFasten mesh with hex-head self-tapping screws and rubber-backed washers; on block or stucco, pre-drill for concrete screws. Fold cut edges under, leave no loose edge\nAttic trapping: ask about peanut allergies (if so, Provoke Pro nut-free lure or dried fruit), fasten the Victor M326 traps this attic needs, 8 at most, spread out, numbered from A1; hang a dated hatch count tag; photo each trap and seal\nAfter bleach dries, apply Biokleen Bac-Out enzyme odor spray to accessible soiled zones if needed (never mix with bleach) and document inaccessible limits",
+        "primary": "Rodent Trapping, Exclusion & Sanitation\nPut on biohazard PPE (nitrile gloves, eye protection; fit-tested P100 half-mask for heavy sanitation)\nWet droppings and nesting with 1 part bleach to 9 parts water, wait 5 minutes, and double-bag; never sweep or vacuum dry droppings or saturate drywall\nIf exclusion is in scope: check for bats and live animals first (Apr 15 to Aug 15 blackout), then seal entries: steel wool and sealant in dry indoor spots; 1/4 in wire mesh or sheet metal outside and on big gaps; mortar at tile eaves\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nFasten mesh with hex-head self-tapping screws and rubber-backed washers; on block or stucco, pre-drill for concrete screws. Fold cut edges under, leave no loose edge\nAttic trapping: ask about peanut allergies (if so, Provoke Pro nut-free lure or dried fruit), fasten the Victor M326 traps this attic needs, 8 at most, spread out, numbered from A1; hang a dated hatch count tag; photo each trap and seal\nAfter bleach dries, apply Biokleen Bac-Out enzyme odor spray to accessible soiled zones if needed (never mix with bleach) and document inaccessible limits",
         "secondary": "Bats found: stop and call the office. Nothing is sealed Apr 15 to Aug 15; other times a one-way device runs 4 nights in a row above 50°F first\nPest block foam only behind mesh or flashing, never alone. No chicken wire. Never put mesh on a dryer vent\nTell the customer: call on a snap or odor, or to have the traps picked up. No return trip is booked",
         "material_cost": "materials",
         "labor_cost": "scope",
@@ -2939,9 +2946,9 @@
       "Monthly and seasonal plans take turns (owner 2026-12-25): the first visit is PolyZone + Tekko Pro, then Crosscheck alone and PolyZone alone, 1 gallon per 1,000 sq ft. The app picks from the products logged at the home: 28 days after any bifenthrin, 21 days after PolyZone, else no spray. A callback within 28 days of bifenthrin is PolyZone alone, or no spray.",
       "Stay 25 ft from every lake, pond, retention pond and canal; 10 ft from storm drains. Inside that strip: dump and drain and Bti only. Say it at the sale.",
       "PolyZone repeats at 21 days. No Tekko Pro repeat outdoors inside 14 days (on a Mosquito Callback card, hold BOTH PolyZone and Tekko Pro until day 21; before day 21, apply low-rate LESCO Crosscheck Plus to shaded resting sites ONLY when adults are resting there, no repeat inside 7 days). Out of PolyZone (deltamethrin): LESCO Crosscheck Plus (bifenthrin).",
+      "Monthly plan: all year; barrier December to February only when adults are present. Seasonal: 9 visits, March to November. Success: fewer bites reported, fewer containers with larvae. No landing counts.",
       "Demand CS and Cyzmic CS go on shrubs only, never on a lawn (\"DO NOT apply directly to residential lawns and turf\"). Scion, In2Care stations and Tekko Trio are not part of this card.",
       "Visit 1 or heavy pressure: PolyZone up to 1.5 fl oz per 1,000 sq ft (label high rate). Mix by hand; the app shows the standard rate.",
-      "Monthly plan: all year; barrier December to February only when adults are present. Seasonal: 9 visits, March to November. Success: fewer bites reported, fewer containers with larvae. No landing counts.",
       "Also on tree and shrub: barrier at most monthly, low shaded foliage only; no spray on blooming plants, sago, ficus, camellia, holly or magnolia.",
       "Customer expectations: never claim disease prevention and never promise a fixed 21-day visit schedule (Waves runs 9x seasonal Mar-Nov or 12x monthly; 21 days is the callback hold for PolyZone and Tekko Pro, not a routine spray cadence). On automatic misting systems, customers use the misting system's app (not the Waves app); systems must pause below 50 F (verify the installed controller's pause setting, do not promise automatic shutoff or a weather sensor unless verified/installed on that unit, and pause manually when automatic protection is unavailable)."
     ],
@@ -2952,6 +2959,7 @@
       "Invatech mist blower: a full tank is 3.7 gal. Mix standard per-gallon label dilution only (never concentrate stronger unless the label allows reduced water) and cap output at 1 gal per 1,000 sq ft, or 1 gal per 1,500 sq ft with Tekko Pro in the tank.",
       "Mist blower operation: keep wind at or below 10 mph, run the liquid dial at a mid setting (never the lowest setting at full throttle), and close the liquid valve before releasing throttle. Match 2-cycle fuel mix strictly to the engine plate.",
       "Wear protective eyewear and hearing protection with the mist blower in addition to product label PPE; keep mist off water, storm drains, pool cages, open windows, and gardens.",
+      "Dunks and In2Mix (labels): wear waterproof gloves, protective eyewear and an N95 or P100 mask. No mask: no dunks and no station refills.",
       "Document standing water sources that cannot be corrected.",
       "Post the Florida lawn/ornamental pesticide notice sign (FL s. 482.2265) at a conspicuous point of entry after every lawn or landscape pesticide application."
     ],
@@ -2959,7 +2967,7 @@
       {
         "visit": 1,
         "month": "Any",
-        "primary": "Mosquito Barrier Treatment\nWalk the yard: count containers holding water, and those with larvae\nDump and drain: tip, drain or cover saucers, buckets, toys, tarps, gutters and bromeliads\nBarrier: Suspend PolyZone 1.1 fl oz per gallon, 1 gallon per 1,500 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, fence lines, lanai base to 2 ft\nGrowth regulator in the same tank: Tekko Pro 1 fl oz per gallon\nGive the customer the dump-and-drain note, containers ticked",
+        "primary": "Mosquito Barrier Treatment\nWalk the yard: count containers holding water, and those with larvae\nDump and drain: tip, drain or cover saucers, buckets, toys, tarps, gutters and bromeliads\nBarrier: Suspend PolyZone 1.1 fl oz per gallon, 1 gallon per 1,500 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, fence lines, lanai base to 2 ft\nGrowth regulator in the same tank: Tekko Pro 1 fl oz per gallon\nTell the customer which containers held water",
         "secondary": "Larvicide only water that cannot be dumped: a Summit Bti dunk per 100 sq ft of water surface (30 days). Never an HOA or CDD pond\nOr an Altosid 30-day briquet in the same water, when dunks are out",
         "material_cost": "inventory",
         "labor_cost": "standard",
@@ -3030,7 +3038,7 @@
               "mist_blower_3_7_gal"
             ],
             "sprayVolume": "1 gal per 1,500 sq ft",
-            "limit": "21 days between applications; no spray above 15 mph wind (10 mph max on mist blower)",
+            "limit": "21 days between applications; no spray in wind over 10 mph",
             "epa": "101563-143"
           },
           {
@@ -3175,7 +3183,7 @@
               "mist_blower_3_7_gal"
             ],
             "sprayVolume": "1 gal per 1,500 sq ft",
-            "limit": "21 days between applications; no spray above 15 mph wind (10 mph max on mist blower)",
+            "limit": "21 days between applications; no spray in wind over 10 mph",
             "epa": "101563-143"
           },
           {
@@ -3287,7 +3295,7 @@
       {
         "visit": 6,
         "month": "Any",
-        "primary": "Mosquito Barrier Treatment: Bifenthrin Visit\nWalk the yard: count containers holding water, and those with larvae\nDump and drain: tip, drain or cover saucers, buckets, toys, tarps, gutters and bromeliads\nBarrier: LESCO Crosscheck Plus 1 fl oz per gallon, 1 gallon per 1,000 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, fence lines, lanai base to 2 ft\nGive the customer the dump-and-drain note, containers ticked",
+        "primary": "Mosquito Barrier Treatment: Bifenthrin Visit\nWalk the yard: count containers holding water, and those with larvae\nDump and drain: tip, drain or cover saucers, buckets, toys, tarps, gutters and bromeliads\nBarrier: LESCO Crosscheck Plus 1 fl oz per gallon, 1 gallon per 1,000 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, fence lines, lanai base to 2 ft\nTell the customer which containers held water",
         "secondary": "Larvicide only water that cannot be dumped: a Summit Bti dunk per 100 sq ft of water surface (30 days). Never an HOA or CDD pond\nOr an Altosid 30-day briquet in the same water, when dunks are out",
         "material_cost": "inventory",
         "labor_cost": "standard",
@@ -3345,7 +3353,7 @@
               "mist_blower_3_7_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
-            "limit": "28 days after any bifenthrin at the home. On lawn, 1 fl oz per 1,000 sq ft a year, all bifenthrin together; no spray above 15 mph wind (10 mph max on mist blower)",
+            "limit": "28 days after any bifenthrin at the home. On lawn, 1 fl oz per 1,000 sq ft a year, all bifenthrin together; no spray in wind over 10 mph",
             "epa": "10404-120"
           },
           {
@@ -3360,7 +3368,7 @@
       {
         "visit": 7,
         "month": "Any",
-        "primary": "Mosquito Barrier Treatment: PolyZone Visit\nWalk the yard: count containers holding water, and those with larvae\nDump and drain: tip, drain or cover saucers, buckets, toys, tarps, gutters and bromeliads\nBarrier: Suspend PolyZone 0.75 fl oz per gallon, 1 gallon per 1,000 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, fence lines, lanai base to 2 ft\nGive the customer the dump-and-drain note, containers ticked",
+        "primary": "Mosquito Barrier Treatment: PolyZone Visit\nWalk the yard: count containers holding water, and those with larvae\nDump and drain: tip, drain or cover saucers, buckets, toys, tarps, gutters and bromeliads\nBarrier: Suspend PolyZone 0.75 fl oz per gallon, 1 gallon per 1,000 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, fence lines, lanai base to 2 ft\nTell the customer which containers held water",
         "secondary": "Larvicide only water that cannot be dumped: a Summit Bti dunk per 100 sq ft of water surface (30 days). Never an HOA or CDD pond\nOr an Altosid 30-day briquet in the same water, when dunks are out",
         "material_cost": "inventory",
         "labor_cost": "standard",
@@ -3418,7 +3426,7 @@
               "mist_blower_3_7_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
-            "limit": "21 days between applications; no spray above 15 mph wind (10 mph max on mist blower)",
+            "limit": "21 days between applications; no spray in wind over 10 mph",
             "epa": "101563-143"
           },
           {
@@ -3433,7 +3441,7 @@
       {
         "visit": 8,
         "month": "Any",
-        "primary": "Mosquito Visit: No Spray\nNo barrier spray today: bifenthrin was used here in the last 28 days and PolyZone in the last 21\nWalk the yard: count containers holding water, and those with larvae\nDump and drain: tip, drain or cover saucers, buckets, toys, tarps, gutters and bromeliads\nLarvicide only water that cannot be dumped: a Summit Bti dunk per 100 sq ft of water surface (30 days). Never an HOA or CDD pond\nGive the customer the dump-and-drain note, containers ticked",
+        "primary": "Mosquito Visit: No Spray\nNo barrier spray today: bifenthrin was used here in the last 28 days and PolyZone in the last 21\nWalk the yard: count containers holding water, and those with larvae\nDump and drain: tip, drain or cover saucers, buckets, toys, tarps, gutters and bromeliads\nLarvicide only water that cannot be dumped: a Summit Bti dunk per 100 sq ft of water surface (30 days). Never an HOA or CDD pond\nTell the customer which containers held water",
         "secondary": "Or an Altosid 30-day briquet in the same water, when dunks are out",
         "lineMeta": {
           "Larvicide only water that cannot be dumped: a Summit Bti dunk per 100 sq ft of water surface (30 days). Never an HOA or CDD pond": {
@@ -3478,7 +3486,7 @@
     "name": "Palm Injection Protocol",
     "notes": [
       "Every palm hole is permanent: palms cannot seal a wound. Every injection needs a reason (owner 2026-11-25, D8).",
-      "Main service: Arbor-OTC lethal bronzing prevention, when lethal bronzing is on or near the property, on a susceptible palm (Sylvester, Canary Island date, pygmy date, queen, Sabal, Bismarck, Christmas, coconut). Every 3 months for at least 2 years.",
+      "Main service: Arbor-OTC lethal bronzing prevention, when lethal bronzing is on or near the property, on a susceptible palm (Sylvester, Canary Island date, pygmy date, queen, Sabal, Bismarck, Christmas). No Arbor-OTC on coconut palms until the office confirms the label. Every 3 months for at least 2 years.",
       "Protection, never a cure, never a guarantee: no trial has tested Arbor-OTC on lethal bronzing (UF/IFAS PP163). Remove a palm only on its own positive test; hold and test a palm with symptoms first (other problems look alike).",
       "Insects, palmetto weevil, coconut bud rot, nutrients: inject only after a diagnosis. Insects: soil drench first (no hole). Nutrients: only after soil fertilizer fails.",
       "First lethal bronzing visit: test before the first dose. UF Plant Diagnostic Center: $60 a palm, or $100 for a pool of up to 10; the fee goes on the invoice. Results in about a week. A positive pool names no palm: test each palm in it before any removal.",
@@ -3645,7 +3653,7 @@
             "product": "Arborjet Arbor OTC Fungicide 5 oz",
             "where": "Lethal bronzing prevention after negative UF test and assessment approval",
             "dose": "Assessment-only reference: dose by clear trunk height per approved EPA 74578-7 label table after negative test and office approval.",
-            "limit": "Non-food palms only — never inject palms whose fruit or nuts anyone eats, sells, or gives away (including coconut palms). Store below 77°F.",
+            "limit": "Non-food palms only — never inject palms whose fruit or nuts anyone eats, sells, or gives away. No Arbor-OTC on coconut palms until the office confirms the label. Store below 77°F.",
             "epa": "74578-7"
           },
           {
@@ -3795,7 +3803,7 @@
             "product": "Arborjet Arbor OTC Fungicide 5 oz",
             "where": "Trunk injection for lethal bronzing prevention (non-food palms only, negative UF test first)",
             "dose": "2.8 g in 5 tsp purified water. Clear trunk <6 ft: 3¼ tsp; 6–15 ft: ~5¼ tsp; >15 ft: 7 tsp. Shift one size for unusually thin/thick trunk.",
-            "limit": "Store in office below 77°F, never in the truck. Non-food palms only; every 3 months for at least 2 years.",
+            "limit": "Store in office below 77°F, never in the truck. Non-food palms only. No Arbor-OTC on coconut palms until the office confirms the label. Every 3 months for at least 2 years.",
             "epa": "74578-7"
           }
         ]
@@ -3808,7 +3816,7 @@
       "Species-specific. German roach: non-repellent, IGR, sanitation, follow-up; gel bait optional. Exterior palmetto bug: perimeter and exclusion.",
       "Do not contaminate bait placements with repellent sprays.",
       "Document sanitation, moisture, harborage and prep issues.",
-      "Cheaper generics first, the brand as the backup (log under the brand name): Atticus Antapex WSG (formerly Alpine WSG), Atticus Savitri Cockroach Gel Bait (or Advion Evolution Cockroach Gel Bait)."
+      "Cheaper generics first, the brand as the backup (log under the brand name): Atticus Antapex WSG (formerly Alpine WSG). Roach gel: Advion Evolution Cockroach Gel Bait."
     ],
     "safety_rules": [
       "To mix and spray: gloves, eye protection, long sleeves and long pants. Inside, the respirator too.",
@@ -3822,7 +3830,7 @@
       {
         "visit": 1,
         "month": "Any",
-        "primary": "German Roach Cleanout\nInspect kitchen, baths, hinges, appliance motors, plumbing voids, cabinet seams, food storage\nUse non-repellent crack-and-crevice treatment where label allows\nApply growth regulator as a crack-and-crevice spray, 1 gallon per 1,000 sq ft",
+        "primary": "German Roach Treatment\nInspect kitchen, baths, hinges, appliance motors, plumbing voids, cabinet seams, food storage\nUse non-repellent crack-and-crevice treatment where label allows\nApply growth regulator as a crack-and-crevice spray, 1 gallon per 1,000 sq ft",
         "secondary": "Vacuum visible clusters before applying, when practical\nBackup growth regulator as a crack-and-crevice spray, 1 gallon per 1,000 sq ft\nOptional: apply cockroach gel bait in targeted placements, away from the spray\nOptional: place glue boards and record count/location\nExplain sanitation and follow-up requirements",
         "lineMeta": {
           "Optional: apply cockroach gel bait in targeted placements, away from the spray": {
@@ -3881,7 +3889,7 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Antapex WSG and Gentrol on every cleanout; no Gentrol, use Tekko Pro. Never both. Gel bait and glue boards are optional. Never bait a sprayed surface. Growth regulator once, none at follow-up: Gentrol lasts 4 months, Tekko Pro up to 6 (labels). Confirmed live German roaches: follow-up in 10-14 days. Tell the customer: do not spray household sprays over treated cracks or wipe any gel bait placed; keep food sealed and confirm the 10-to-14-day follow-up.",
+        "notes": "Antapex WSG and Gentrol on every German roach visit; no Gentrol, use Tekko Pro. Never both. Gel bait and glue boards are optional. Never bait a sprayed surface. Growth regulator once, none at follow-up: Gentrol lasts 4 months, Tekko Pro up to 6 (labels). Confirmed live German roaches: follow-up in 10-14 days. Tell the customer: do not spray household sprays over treated cracks or wipe any gel bait placed; keep food sealed and confirm the 10-to-14-day follow-up.",
         "completionDefaultProducts": [
           "Atticus Antapex WSG",
           "Gentrol IGR"
@@ -3932,7 +3940,6 @@
           },
           {
             "product": "Advion Evolution Cockroach Gel Bait",
-            "generic": "Atticus Savitri Cockroach Gel Bait",
             "condition": "Optional",
             "where": "Hinges, appliance motors, cabinet corners",
             "dose": "0.5 g per spot; 1 to 3 spots per 10 linear ft, 3 to 5 when heavy",
@@ -4116,7 +4123,6 @@
           },
           {
             "product": "Advion Evolution Cockroach Gel Bait",
-            "generic": "Atticus Savitri Cockroach Gel Bait",
             "condition": "Optional",
             "where": "Vehicle: out of reach of children and pets",
             "dose": "0.5 g per spot",
@@ -4236,7 +4242,6 @@
           },
           {
             "product": "Advion Evolution Cockroach Gel Bait",
-            "generic": "Atticus Savitri Cockroach Gel Bait",
             "condition": "Optional",
             "where": "Vehicle: out of reach of children and pets",
             "dose": "0.5 g per spot",
@@ -4402,15 +4407,15 @@
       "Add the third treatment if: day 14 has a live adult, large nymph or more than 10 bugs in the cups; or day 28 has any bug caught since day 14.",
       "Clear: 3 checks in a row, 14 days apart, with cups empty, no live bugs and no new customer reports (owner ruling 2026-12-28). Day 14 counts when nothing is found. Any bug starts the count again.",
       "No heat treatment, no fogging, no growth regulator on bed bugs.",
-      "Last job of the day. Bag vacuum waste in the room; carry tools in a sealed tote."
+      "Last job of the day. Bag vacuum waste in the room; carry tools in a lidded bin."
     ],
     "safety_rules": [
       "Confirm the prep is done before treating: bedding and clothes bagged for a hot dryer cycle, clutter cleared from the bed area.",
       "Dust goes inside the box spring frame only, never on a mattress or where people sleep. Spray first; dust only dry cracks that were not sprayed.",
-      "Crossfire: test a hidden spot of fabric for staining first (label).",
-      "People, pets and birds stay out until the spray is dry. Cover fish tanks and turn off their air pumps.",
+      "Crossfire: test a hidden spot of fabric for staining first. Never in or near outlets or anything electrical, and never on sheets, blankets or clothes (label).",
+      "People, pets and birds stay out until the spray is dry. Cover fish tanks and turn off their air pumps. Cover food and dishes.",
       "Do not apply any product as a fog or space spray. Keep dust out of electrical boxes and off surfaces people touch.",
-      "Wear long sleeves, long pants, shoes and socks (Crossfire label). Gloves too; safety glasses and the respirator when dusting."
+      "Wear long sleeves, long pants, shoes and socks (Crossfire label). Gloves and safety glasses to spray and to dust; the respirator to dust."
     ],
     "visits": [
       {
@@ -4431,7 +4436,7 @@
       {
         "visit": 2,
         "month": "Any",
-        "primary": "Bed Bug Treatment 1\nTake the bed apart: headboard off the wall, slats out, box spring cover pulled back. Check screw holes and under sofas and recliners\nScrape off egg clusters, then vacuum seams, frames and baseboards; bag the waste in the room\nCrossfire on mattress and box spring seams, bed frame, headboard and furniture seams: 13 fl oz in 115 fl oz of water makes 1 gallon for 1,000 sq ft, damp not wet\nCrossfire from the same tank, cracks and spots only: baseboards, carpet edges and furniture frames",
+        "primary": "Bed Bug Treatment 1\nTake the bed apart: headboard off the wall, slats out, box spring cover pulled back. Check screw holes and under sofas and recliners\nVacuum seams, frames and baseboards, scraping off eggs with the hard end of the wand; bag the waste in the room\nCrossfire on mattress and box spring seams, bed frame, headboard and furniture seams: 13 fl oz in 115 fl oz of water makes 1 gallon for 1,000 sq ft, damp not wet\nCrossfire from the same tank, cracks and spots only: baseboards, carpet edges and furniture frames",
         "secondary": "After the spray is dry, silica dust (CimeXa) in cracks that were not sprayed: wall voids, bed frame joints, inside the box spring frame; light film, about 2 oz per 100 sq ft; none in electrical boxes\nEncasements (if bought): fit after the spray is dry\nInterceptor cups: one under each bed and sofa leg, and 4 more in each treated room along walls and corners\nBed 6 in from the wall, bedding off the floor\nDocument rooms treated, products, re-entry time, unreached areas\nBook the follow-up visit for day 14",
         "material_cost": "inventory",
         "labor_cost": "room_count",
@@ -4899,8 +4904,8 @@
       {
         "visit": 2,
         "month": "Any",
-        "primary": "Termite Bait Installation / Monitoring\nInstall Trelona, Advance, or HexPro stations per label and site plan\nPlace stations around accessible perimeter and high-risk conducive zones\nRecord station count, spacing exceptions, obstructions, and diagram notes",
-        "secondary": "Inspect stations on recurring cadence\nReplace consumed bait or wood monitors as needed\nTrelona label bans repellent sprays over stations: skip CrossCheck around stations during general pest visits at bait homes\nEscalate active hits to treatment recommendation",
+        "primary": "Termite Bait Installation / Monitoring\nHome with stations: open every one, look at both cartridges, and move them as little as you can\nInstall Trelona stations per label and site plan, unless the quote says Advance. HexPro is the backup\nNew home: put in Trelona stations 18 to 19 ft apart, never over 20 ft, and 1 to 2 ft from the wall\nLock every cap and mark each station on the map\nLog each new cartridge and station, and any place you could not put one",
+        "secondary": "Cartridge more than 1/3 eaten, or soft and slimy: put in a new one. Mold or a few crumbs: leave it in\nWater in the station: throw out soaked bait, dig the hole 2 to 4 in deeper so it drains or move the station, and put in new bait\nLive termites: take a photo, lock the cap gently and mark Activity. With a bond, treat again where the termites are at no charge. With no bond, estimate a treatment. Check again in 60 to 90 days\nAnother brand of station: never put Trelona bait in it. Take a photo and call the office\nTrelona label bans repellent sprays over stations: skip CrossCheck around stations during general pest visits at bait homes",
         "material_cost": "inventory",
         "labor_cost": "station_count",
         "tiers": {
@@ -4909,7 +4914,7 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "COGS scales with station count (Inventory tracks per-station cost). Tell the customer: leave bait stations undisturbed and keep repellent sprays off station zones so termites feed on the bait.",
+        "notes": "Tell the customer: leave bait stations undisturbed and keep repellent sprays off station zones so termites feed on the bait.",
         "mixRates": [
           { "product": "Trelona ATBS Bait Station", "where": "Exterior perimeter and high-risk conducive zones", "dose": "Space up to 20 ft apart around the accessible perimeter, the spacing we quote. 20 ft is the label limit: aim for 18 to 19 ft, never leave a gap over 20 ft where the soil is open, and add a station near known or likely termite activity. If the home needs more stations than the quote says, place them; inspect every year, never more than 15 months apart (or contracted cycle); skip repellent sprays near stations", "epa": "499-557" },
           { "product": "Trelona Compressed Termite Bait Cartridges", "where": "Inside installed Trelona stations", "dose": "2 cartridges per station; replace a cartridge when more than 1/3 is eaten, or it has degraded", "epa": "499-557" }
@@ -5015,6 +5020,13 @@
         "visit": 5,
         "month": "Any",
         "primary": "Bora-Care / Wood Treatment\nApply Bora-Care or approved borate to accessible raw wood, attic members, crawlspace framing, or new construction wood\nMeasure treatable surface area and document inaccessible/painted/sealed areas",
+        "safety": [
+          "The wood treatment agreement and the Florida consumer notice (FDACS-13692) are signed before work begins; post the treatment notice on site.",
+          "Wear 14 mil nitrile gloves, goggles, long sleeves, long pants, socks and shoes. In an attic or crawlspace, wear the respirator too.",
+          "Keep people and pets out while you spray and until the wood is completely dry.",
+          "Never spray soil, carpet, food surfaces, or painted, stained or sealed wood.",
+          "Use a 1:1, 2:1 or 3:1 mix within 24 hours. Never leave any mix in the sprayer overnight."
+        ],
         "secondary": "Protect finished surfaces and insulation\nUse foam or spray method as label and access require\nRecommend follow-up inspection for active evidence",
         "lineMeta": {
           "Apply Bora-Care or approved borate to accessible raw wood, attic members, crawlspace framing, or new construction wood": {
@@ -5041,14 +5053,13 @@
         "mixRates": [
           {
             "product": "Bora-Care",
-            "where": "Raw wood, sprayed",
+            "where": "Bare wood: curative, and always for subterranean termites",
             "perGallon": {
               "amount": 64,
               "unit": "fl oz"
             },
             "sprayers": [
-              "bg_1_gal",
-              "flowzone_4_gal"
+              "bg_1_gal"
             ],
             "sprayVolume": "1 part Bora-Care to 1 part water; up to 400 sq ft per gal",
             "epa": "64405-1"
@@ -5305,6 +5316,7 @@
         "mixRates": [
           {
             "product": "Acelepryn Insecticide",
+            "generic": "Atticus Asenra SC",
             "where": "Preventive turf spray across sold lawn square footage",
             "dose": "0.184 fl oz per 1,000 sq ft (8 fl oz/acre). At 2 gal/1,000 sq ft: 9.2 fl oz per 100-gal rig or 0.37 fl oz per 4-gal FlowZone.",
             "limit": "Once in 12 months.",

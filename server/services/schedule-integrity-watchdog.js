@@ -819,7 +819,7 @@ async function runInner({ now = new Date() } = {}) {
         `accepted-schedule:${gap.estimateId}:${gap.serviceFamily}`,
         gap.customerName ? `Accepted recurring plan needs schedule review — ${gap.customerName}` : 'Accepted recurring plan needs schedule review',
         body,
-        { estimate_id: gap.estimateId, customer_id: gap.customerId, issues: gap.issues,
+        { area: 'Schedule', severity: 'needs-you', who: 'person', estimate_id: gap.estimateId, customer_id: gap.customerId, issues: gap.issues,
           expected_pattern: gap.pattern, expected_visits: gap.expectedVisits, appointment_ids: gap.appointmentIds },
         { link: `/admin/customers?customerId=${encodeURIComponent(gap.customerId)}`, detail, refreshOnDedupe: true,
           ...findingVersion(gap.findingKey) },

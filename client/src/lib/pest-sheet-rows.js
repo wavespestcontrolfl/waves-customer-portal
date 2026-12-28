@@ -5,9 +5,9 @@
 import { houseMixKey, pestGallonsPatches, pestTankRows } from './fast-complete-dosage';
 import { TSP_PER_FL_OZ } from './measure-units';
 import { UNIT_CHOICES, hasAmount, rowAmount } from './fast-complete-products';
-import { gallonsOf } from './lawn-weed-gallons';
+import { GALLON_CHOICES, gallonsOf } from './lawn-weed-gallons';
 import { flOzNumber } from './mix-amount';
-import { PER_GALLON, gallonsText, pestHomeSize, pickedFeetByStop, shownFeetByStop } from './pest-tanks';
+import { DEFAULT_HOME_FEET, PER_GALLON, gallonsText, isTested, pestHomeSize, pestTanks, pickedFeetByStop, shownFeetByStop } from './pest-tanks';
 import { gallonsPatch, perGallonOf } from './spray-gallons';
 
 // The protocol's indoor spray where ants are active: 10 g per gallon.
@@ -58,6 +58,22 @@ export function visitFeet({ visitId, dosageHints }) {
   return pickedFeetByStop.get(visitId) || shownFeetByStop.get(visitId) || (home.known ? home.feet : null);
 }
 
+const fullFormFeet = (visitId, cardDefaults) => visitFeet({ visitId, dosageHints: cardDefaults?.pestSizing });
+
+/** The outside tanks the full form starts on. No feet known: a typical home's at a tested sprayer's own mix, else null (its standing amounts). */
+export function shownTanks(visitId, cardDefaults) {
+  const feet = fullFormFeet(visitId, cardDefaults);
+  const band = cardDefaults?.pestBand;
+  if (feet) return pestTanks(feet, band);
+  return isTested(band) ? pestTanks(DEFAULT_HOME_FEET, band) : null;
+}
+
+/** The full form's warning while its starting amounts are a typical home's, else null. */
+export function feetMissingNote(rows, visitId, cardDefaults) {
+  const typical = !fullFormFeet(visitId, cardDefaults) && rows.some((row) => row.pestDefaultMixProduct && row.totalAmountSeeded);
+  return typical ? `Linear feet missing. Amounts are for ${DEFAULT_HOME_FEET} ft.` : null;
+}
+
 /** The warning for more Crosscheck than its label allows on this home's band, else null (none at a nest, `atNest`). It never holds Complete (owner 2026-12-26). */
 export function crosscheckWarning(rows, feet) {
   const row = rows.find((item) => item.active && houseMixKey(item.name) === 'crosscheck');
@@ -85,7 +101,12 @@ export function gallonsPatches(rows, row, each, patch) {
   return row.active ? patches : Object.fromEntries(Object.entries(patches).map(([id, item]) => [id, { ...item, ...ON }]));
 }
 
-export const LEVEL_NAMES = ['Low', 'Medium', 'High'];
+// Cracks and crevices take a small part of the 1-gallon sprayer (owner 2026-12-28: "I only used probably a 16th of it").
+const SMALL_SPRAY = /\b(?:antapex|gentrol)\b/i;
+const SMALL_CHOICES = [[0.0625, '1/16'], [0.125, '⅛'], ...GALLON_CHOICES];
+
+/** The gallons a spray offers, smaller ones first where it, or anything in its tank, is mixed in the 1-gallon sprayer; undefined for the usual ones. */
+export const gallonChoicesOf = (rows, row) => row.gallonChoices || ([row, ...tankMates(rows, row)].some(({ name }) => SMALL_SPRAY.test(name)) ? SMALL_CHOICES : undefined);
 
 // Another strength for a spray: its gallons stay and its amount follows, unless the technician typed the amount.
 function strengthPatch(row, amount) {
