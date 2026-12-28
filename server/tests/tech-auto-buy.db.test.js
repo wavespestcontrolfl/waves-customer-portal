@@ -105,7 +105,7 @@ const SKIP = !process.env.DATABASE_URL;
     expect(place).toHaveBeenCalledTimes(1);
     await expect(tap(id)).rejects.toMatchObject({ code: 'cart_changed' });
     const [bought, ...more] = await alerts('tech-bought:');
-    expect([bought.title, bought.body, more]).toEqual([expect.stringMatching(/Jo bought Synthetic A-1$/), expect.stringMatching(/^\$64\.20 from .+, picked up at Sarasota\.$/), []]);
+    expect([bought.title, bought.body, more]).toEqual([expect.stringMatching(/Jo bought Synthetic A-1$/), expect.stringMatching(/^\$64\.20 from .+, for pickup at Sarasota\.$/), []]);
   });
 
   test('the alert about a purchase stays until everything on it came in', async () => {

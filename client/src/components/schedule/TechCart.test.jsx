@@ -104,6 +104,22 @@ describe('the technician cart', () => {
     expect(buttons[0].getAttribute('aria-label')).toBe('Close');
   });
 
+  it('while an order is on its way the open cart follows it by itself', async () => {
+    const sent = (state) => line('a', 'Synthetic spray', { state, order: { cart: true, orderSize: size, onList: 'Asked', request: null } });
+    tech([sent('approved')], { buys: true });
+    mount(false);
+    const button = await screen.findByRole('button', { name: 'Cart 1' });
+    vi.useFakeTimers();
+    await act(async () => { fireEvent.click(button); });
+    expect(screen.getByText('Ordering')).toBeTruthy();
+    tech([sent('asked')], { buys: true });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+    expect(screen.queryByText('Ordering')).toBeNull();
+    const reads = adminFetch.mock.calls.length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+    expect(adminFetch.mock.calls.length).toBe(reads); // nothing on its way, nothing asked
+  });
+
   it('shows what the office decided meanwhile, on opening the cart and on coming back to the page', async () => {
     const sent = (state) => line('a', 'Synthetic spray', { state, order: { cart: true, orderSize: size, onList: 'Asked', request: null } });
     tech([sent('asked')]);

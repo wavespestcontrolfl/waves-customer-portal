@@ -93,7 +93,7 @@ async function tellBought(trx, rows) {
   const at = branchLabel(branchStoreId);
   const row = await raiseAdminAlert('alert', {
     area: 'Inventory', action: cutAtWord(`${who} bought ${rows.length === 1 ? rows[0].product : `${rows.length} products`}`, MAX_HEADLINE_CHARS - 'Inventory — '.length),
-    why: cutAtWord(`${dollars} from ${vendor}${at ? `, picked up at ${at}` : ''}.`, MAX_WHY_CHARS), severity: 'needs-you', who: 'person',
+    why: cutAtWord(`${dollars} from ${vendor}${at ? `, for pickup at ${at}` : ''}.`, MAX_WHY_CHARS), severity: 'needs-you', who: 'person',
     subject: { type: 'check', id: key }, link: '/admin/schedule?cart=1', doneWhen: 'restock_request_closed',
   }, { bell: true, dedupeKey: key, trx, detail: rows.map((line) => line.product).join('\n'), metadata: { dedupeKey: key, restockRequestIds: rows.map((line) => line.id) } });
   if (!row) throw new Error(`the alert about order ${order.id} was not saved`);

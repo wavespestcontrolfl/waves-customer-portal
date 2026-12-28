@@ -79,9 +79,12 @@ function TechCartDialog({ cart, stockOrders, onClose }) {
   );
 }
 
+// Read again while the cart is open: an order on its way is bought, or goes to the office, without a tap here.
+const onItsWay = ({ lines }) => Boolean(lines?.some((line) => line.state === 'approved'));
+
 export default function TechCart({ stockOrders }) {
   const [open, setOpen] = useState(false);
-  const cart = useCart('/admin/inventory/tech-cart', true, stockOrders.saves);
+  const cart = useCart('/admin/inventory/tech-cart', true, stockOrders.saves, open ? onItsWay : undefined);
   // Switched off (GATE_TECH_CART_ORDERS), the server answers { enabled: false }.
   if (cart.data && !cart.data.lines) return null;
   return (
