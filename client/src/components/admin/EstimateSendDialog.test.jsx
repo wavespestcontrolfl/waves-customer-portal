@@ -64,6 +64,15 @@ describe('saved estimate send confirmation',()=>{
   expect(await screen.findByText(/Text message to .*SMS suppressed/)).toBeInTheDocument();
   expect(screen.queryByText(/: sent/)).not.toBeInTheDocument();
  });
+ it('a rodent quote without photos says so and still sends in the same clicks',async()=>{
+  vi.stubGlobal('fetch',vi.fn((url,opts)=>opts?.method==='POST'?json({sent:true,channels:{sms:{ok:true,real:true}}}):json({...preview,needsPhotos:true})));
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  expect(await screen.findByText('No photos yet')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('radio',{name:'Text message',exact:true}));
+  expect(screen.getByRole('button',{name:'Send',exact:true})).toBeEnabled();
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
+  expect(await screen.findByText(/Text message to .*: sent/)).toBeInTheDocument();
+ });
  it('a satellite palm count asks for the typed count: none or another number is refused before any send, the priced one rides the attempt',async()=>{
   const fetcher=vi.fn((url,opts)=>opts?.method==='POST'?json({sent:true,channels:{sms:{ok:true,real:true}}}):json({...preview,satellitePalmCount:14}));vi.stubGlobal('fetch',fetcher);
   render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
