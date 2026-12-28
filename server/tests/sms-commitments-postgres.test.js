@@ -5430,6 +5430,11 @@ postgres('SMS commitments on PostgreSQL', () => {
       expect((await promise('cancel your lawn and pest visits tomorrow', { due_date: tomorrow })).sms_context.calendar).toBeUndefined();
     });
 
+    test('a visit already run that day is none to take off', async () => {
+      await visit({ status: 'completed', completed_at: new Date(message.created_at.getTime() - 60000) });
+      expect((await promise('cancel your visit tomorrow', { due_date: tomorrow })).sms_context.calendar).toBeUndefined();
+    });
+
     test('put on hold is off the schedule (owner 2026-12-28)', async () => {
       const gate = process.env.GATE_VISIT_HOLD;
       process.env.GATE_VISIT_HOLD = 'true';

@@ -142,9 +142,14 @@ const unsureWhen = (item, said) => EITHER.test(said) || RANGE.test(said) || EITH
 const VISIT_KINDS = ['schedule_visit', 'technician_follow_up', 'other'];
 const isOurPromise = (item, message) => VISIT_KINDS.includes(item.kind) && item.party === 'waves' && item.basis === 'promise' && message.direction === 'outbound';
 
-// `item`: one obligation of the reader. `previous`: the customer's own text just before ours, whose day a bare "yes, 9 a.m."
+// The reader may shorten "move your visit from Tuesday to Friday" to "move your visit": our own words then say which day.
+const inFull = (item) => (!namesADay(item.description) && namesADay(item.quote) && typeOf(item.quote) === typeOf(String(item.description || ''))
+  ? { ...item, description: item.quote } : item);
+
+// `read`: one obligation of the reader. `previous`: the customer's own text just before ours, whose day a bare "yes, 9 a.m."
 // answers. Returns the promise without a stored visit; intakePromise adds what needs the calendar.
-function calendarPromise(item, message, previous = null) {
+function calendarPromise(read, message, previous = null) {
+  const item = inFull(read);
   const type = isOurPromise(item, message) ? typeOf(String(item.description || '')) : null;
   if (!type) return null;
   const said = `${item.description} ${item.due_text || ''}`;
@@ -163,7 +168,8 @@ const liveVisits = (conn, customerId, propertyId) => conn('scheduled_services').
   .where((q) => q.whereNull('status').orWhereNotIn('status', OFF_BOOKS)).modify(atProperty(propertyId));
 
 // What to store with the promise at intake, or null. "We'll cancel your visit" with no day means the one they have next.
-async function intakePromise(conn, { item, message, previous, customerId, propertyId }) {
+async function intakePromise(conn, { item: read, message, previous, customerId, propertyId }) {
+  const item = inFull(read);
   const promise = calendarPromise(item, message, previous);
   if (!promise) return null;
   // "Your lawn and pest visits": two services are two things to show, so the ordinary rules judge it.
@@ -203,7 +209,7 @@ async function typesOfLine(conn, customerId, line) {
 const ofTypes = (types) => (query) => { if (types) query.whereIn('service_type', types); };
 // Is there one that day to take off? With none, an empty day would prove a cancellation nobody made.
 const holdsOneMeant = async (conn, { day, types, customerId, propertyId }) => Boolean(
-  await liveVisits(conn, customerId, propertyId).where('scheduled_date', day).modify(ofTypes(types)).first('id'));
+  await liveVisits(conn, customerId, propertyId).where('scheduled_date', day).whereNull('completed_at').modify(ofTypes(types)).first('id'));
 
 // Where the visits a move may be about stood when we promised it: [{ id, slot }]. None when one was already moved or taken off
 // since the text (the reader runs a little later): the old time is gone, so the ordinary rules judge that promise. "Move your
