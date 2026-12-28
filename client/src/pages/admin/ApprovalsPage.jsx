@@ -8,8 +8,6 @@ import { ActionFeedback, Button, Card, CloseButton, Dialog, DialogBody, UiSurfac
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { adminFetch } from "../../utils/admin-fetch";
 
-const post = (path, id) => adminFetch(path, { method: "POST", body: JSON.stringify({ pending_action_id: id }) });
-
 function ApprovalRow({ item, busy, onReview }) {
   return (
     <li className="flex items-center gap-3 px-4 py-3">
@@ -55,7 +53,7 @@ export default function ApprovalsPage() {
   const review = async (item) => {
     setBusy(item.id);
     try {
-      const { pendingAction } = await post("/admin/intelligence-bar/show-again", item.id);
+      const { pendingAction } = await adminFetch("/admin/intelligence-bar/show-again", { method: "POST", body: JSON.stringify({ pending_action_id: item.id }) });
       setOpen({ item, card: { ...pendingAction, receivedAt: Date.now() } });
       setFailed("");
     } catch (err) { setFailed(err.message || "That did not open."); }

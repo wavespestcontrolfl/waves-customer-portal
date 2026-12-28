@@ -904,20 +904,7 @@ export default function App() {
             <Route path="lawn-assessment" element={<LawnAssessmentRedirect />} />
             <Route path="lawn-assessments" element={<Suspense fallback={<RouteFallback label="Loading assessments..." />}><AdminAssessmentsHubPage /></Suspense>} />
             <Route path="recruiting" element={<AdminTabRedirect to="/admin/timetracking" tab="recruiting" remapQuery={{ from: 'tab', to: 'stage' }} />} />
-            <Route
-              path="lawn-protocol"
-              element={(
-                <AdminTabRedirect
-                  to="/admin/service-library"
-                  tab="protocols"
-                  remapQuery={{
-                    from: "tab",
-                    to: "protocolTab",
-                    preserveValues: ["mixing", "overview", "readiness", "products", "gates", "calibration", "bridges", "audit"],
-                  }}
-                />
-              )}
-            />
+            <Route path="lawn-protocol" element={<AdminTabRedirect to="/admin/service-library" tab="protocols" remapQuery={{ from: 'tab', to: 'protocolTab', preserveValues: ['mixing', 'overview', 'readiness', 'products', 'gates', 'calibration', 'bridges', 'audit'] }} />} />
             {/* Standalone turf-height review screen retired (0 views in 4 months); keep bookmark redirect to Schedule. */}
             <Route path="turf-height" element={<Navigate to="/admin/schedule" replace />} />
             <Route path="equipment-calibration" element={<AdminTabRedirect to="/admin/equipment" tab="calibrations" />} />
