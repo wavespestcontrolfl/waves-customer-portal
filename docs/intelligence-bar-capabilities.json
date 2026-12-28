@@ -30116,22 +30116,6 @@
       }
     },
     {
-      "id": "b5a973430662dd0c4778b6ea",
-      "module": "TriageInboxTabV2.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/TriageInboxTabV2.jsx",
-        "line": 342,
-        "handler": "TriageInboxTabV2"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": null,
-        "resolution": "unresolved"
-      },
-      "baselineFingerprint": "mkEWg5GxLQXTY2bn4urpe5SJWPaF8VLZyrAiTvXJk8Q",
-      "status": "unmapped"
-    },
-    {
       "id": "b5cba6efe7bc71e07313a9a9",
       "module": "OwedTabV2.jsx",
       "ui": {
@@ -36283,27 +36267,6 @@
       "exception": {
         "review": "Admin audit 2026-12-19 (Reports lane): the first send says so (expected_sent: false), so the server refuses a second copy. Endpoint and method are unchanged.",
         "reason": "Sends a customer message after a staff confirm or a saved-card charge. No Intelligence Bar parity is claimed."
-      }
-    },
-    {
-      "id": "dabfee7ff116a992c03b7a6f",
-      "module": "TriageInboxTabV2.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/TriageInboxTabV2.jsx",
-        "line": 394,
-        "handler": "recordVerdict"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": null,
-        "resolution": "unresolved"
-      },
-      "baselineFingerprint": "leuQzP-sN7LIOqNHt0ccqBAXwP8NSz9MZTK27W8iLpo",
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "ACQlve3rEXnlpDtrR-4uhY_R1Y8Fjla9SJJJ-jzo6UY",
-      "exception": {
-        "review": "PR #5446 (auto-routed verdict binding): the auto-routed verdict POST now also sends route_decision_id and route_decision_revision (the decision row's xmin); the client reloads the list on a 409 STALE_ROUTE_DECISION.",
-        "reason": "Same existing request, method and handler; the payload gains the displayed decision id and its revision (the row's xmin) so the server can refuse a verdict on a decision refreshed or superseded since it rendered (409 STALE_ROUTE_DECISION). No new Intelligence Bar tool or verified capability is introduced: this site remains unsupported/unverified."
       }
     },
     {
