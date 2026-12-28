@@ -45,6 +45,8 @@ test('the customer reads two visits to the vehicle, with no guarantee nobody has
   const copy = resolveOneTimeServiceCopy(row);
   expect(page.hero.sub).toMatch(/^Two visits at one price/);
   expect(copy.outcome).toMatch(/^Two visits that treat the inside of your car/);
+  const { estimateIsMultiVisitOneTime } = require('../services/estimate-followup-copy')._private;
+  expect(estimateIsMultiVisitOneTime({ estimate_data: { result: { oneTime: { specItems: [row] } } } })).toBe(true);
   expect(JSON.stringify([page, copy])).not.toMatch(/guarantee|one visit|your home/i);
 });
 
