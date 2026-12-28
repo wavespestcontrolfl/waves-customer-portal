@@ -162,7 +162,8 @@ export default function EquipmentPage() {
   return <UiSurface density="comfortable" className="ui-workspace text-ui-body text-zinc-900">
       {" "}
       <AdminCommandHeader swipe title="Equipment" icon={Wrench} sections={VISIBLE_SECTIONS.filter(({ key }) => normalizeForRole(key) === key)} activeKey={tab} onSectionChange={selectLeaf} ariaLabel="Equipment section" action={tab === "assets" && isAdminRole ? {
-      label: "Add",
+      label: "Equipment",
+      "aria-label": "Add equipment",
       icon: Plus,
       onClick: event => {
         event.currentTarget.focus({
@@ -376,7 +377,7 @@ function EquipmentTab({
         </ActionFeedback>}
       {editing && !editing.id && <Card className="mb-3">{form}</Card>}
       {!loading && !loadError && items.length === 0 && <Card className="mb-3 p-6 text-zinc-500">
-          No equipment recorded.{canEdit && " Use Add to record one."}
+          No equipment recorded.
         </Card>}
       <EquipmentList items={items} vehicles={vehicles} canEdit={canEdit} saving={saving} editingId={editing?.id} form={form} onEdit={e => setEditing(editableRow(e))} />
     </div>;

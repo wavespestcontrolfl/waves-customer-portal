@@ -169,7 +169,7 @@ it('asks before it saves the vehicle method, and sends nothing on Cancel', async
 
 it('Add equipment with no purchase date says what is missing beside Save and sends nothing; with all three it saves', async () => {
   render(<EquipmentTab />);
-  fireEvent.click(await screen.findByRole('button', { name: '+ Add equipment' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Add equipment' }));
   fireEvent.change(screen.getByLabelText('Name *'), { target: { value: 'Sample spreader' } });
   fireEvent.change(screen.getByLabelText('Cost *'), { target: { value: '450' } });
   const save = screen.getByRole('button', { name: 'Save' });
