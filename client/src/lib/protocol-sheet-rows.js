@@ -35,6 +35,8 @@ function floorGallons(card, homeSqft) {
   const gallons = Math.round((Number(homeSqft) / card.sqFtPerGallon) * 2) / 2;
   return gallons > 0 ? Math.min(gallons, MOST_PLANNED_GALLONS) : null;
 }
+/** The gallons a first flea treatment plans for a home, the same on its card as on the Complete sheet. */
+export const fleaGallons = (homeSqft) => floorGallons(CARDS.flea_service, homeSqft);
 
 // The server sends a blank rate when no one strength holds: another booked card mixes the product differently, or its registration
 // or catalog rate does not match the card (server/utils/protocol-label-rate.js).

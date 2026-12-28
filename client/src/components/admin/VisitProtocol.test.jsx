@@ -127,6 +127,16 @@ it('keeps mix amounts visible and shows matching spray check warnings for primar
   expect(screen.queryByText('2 lb per 1,000 sq ft')).not.toBeInTheDocument();
 });
 
+it('shows a flea visit as its card, which has the safety rules on the steps they belong to', () => {
+  const piece = { name: 'Fixture piece', photo: null };
+  const flea = { visit: 1, homeSqft: null, nextDay: null, products: [], gear: { bg_sprayer: { ...piece, name: 'B&G sprayer' }, flashlight: piece, gloves: piece, respirator: piece, safety_glasses: piece } };
+  const procedure = { programKey: 'flea', name: 'Flea Treatment 1', visitNotes: [], safety: ['Fixture safety rule.'], steps: ['Fixture written step'], conditional: [], notes: [], flea };
+  render(<VisitProtocol card={{ protocol: { procedure, addons: [] } }} D={{}} />);
+  expect(screen.getByRole('tab', { name: 'Bring' })).toBeTruthy();
+  expect(screen.queryByText('Fixture safety rule.')).toBeNull();
+  expect(screen.queryByText('Fixture written step')).toBeNull();
+});
+
 it('a procedure without safety rules renders no Safety section', () => {
   render(<VisitProtocol card={card} D={D} />);
   expect(screen.queryByText('Safety')).not.toBeInTheDocument();

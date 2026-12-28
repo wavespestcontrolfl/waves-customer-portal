@@ -164,6 +164,15 @@ describe('visit gear', () => {
     expect(await gearForCard({ facts, procedure: { programKey: 'pest', visitNumber: 1 }, products: [], conn: down })).toBeNull();
   });
 
+  test('a flea Brief leaves its own equipment to its card, and keeps what an add-on brings', async () => {
+    const conn = () => { const q = { where: () => q, whereIn: () => q, whereNull: () => q, andWhere: () => q, orderBy: () => q, select: async () => [], first: async () => null, then: (ok) => Promise.resolve([]).then(ok) }; return q; };
+    const brief = (visitNumber, products) => gearForCard({ facts: { serviceId: 'v', serviceType: 'Flea Control Service' }, procedure: { programKey: 'flea', visitNumber }, products, conn });
+    const own = use({ name: 'Sample' }, { sprayers: ['bg_1_gal'] });
+    expect(await brief(1, [own])).toEqual([]);
+    expect(await brief(2, [own])).toEqual([]);
+    expect((await brief(1, [own, use({ name: 'Trinity', epa_reg_number: '7969-295' })])).map(({ key }) => key)).toEqual(['nitrile_gloves_14']);
+  });
+
   test('the pump leads the equipment of a lawn it sprays, and Truck never lists it', () => {
     const tank = [use({ name: 'Sample liquid' }, { tank: true })];
     const lawn = (products) => gearFor({ services: [{ name: 'Lawn Care' }], required: [[]], products, isLawn: true });
