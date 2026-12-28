@@ -2332,7 +2332,7 @@ async function evidenceBoundary(conn, commitment, call, { endOf = callEndedAt } 
 // The promise is moot once the customer it was made to has left: churned
 // NOW (the live pipeline stage — churned_at is history a reactivated
 // customer can still carry; email-division eligibility reads it the same
-// way), on a churn date after the boundary (no window). refreshFulfillment
+// way), after the boundary, the same day included (no window). refreshFulfillment
 // writes it as a dismissal, never as a kept promise. A soft delete is NOT
 // leaving — a merge soft-deletes the duplicate profile while the caller is
 // still a customer on the surviving one.
@@ -2576,9 +2576,10 @@ async function customerLeftProof(conn, commitment, call) {
   const after = await evidenceBoundary(conn, commitment, call);
   if (!call?.customer_id || !after) return null;
   const customer = await conn("customers").where({ id: call.customer_id })
-    .first("id", "pipeline_stage", conn.raw("to_char(churned_at, 'YYYY-MM-DD') as churned_day"));
-  if (customer?.pipeline_stage !== "churned" || !customer.churned_day || customer.churned_day <= etDateString(after)) return null;
-  return { kind: CUSTOMER_LEFT, record_type: "customer", record_id: customer.id, matched_at: parseETDateTime(`${customer.churned_day}T12:00`), strength: "association", basis: "customer_left_after_promise" };
+    .first("id", "pipeline_stage", "pipeline_stage_changed_at", conn.raw("to_char(churned_at, 'YYYY-MM-DD') as churned_at"));
+  const leftAt = customer?.pipeline_stage === "churned" ? require("./customer-stages").churnedAfter(customer, after) : null;
+  if (!leftAt) return null;
+  return { kind: CUSTOMER_LEFT, record_type: "customer", record_id: customer.id, matched_at: leftAt, strength: "association", basis: "customer_left_after_promise" };
 }
 
 // ── Per-kind fulfillment resolvers ─────────────────────────────────────────

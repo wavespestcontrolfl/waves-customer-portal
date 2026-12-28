@@ -1142,7 +1142,7 @@ const UNSEEN_EVENT_ACTIVITY = `(SELECT MAX(a.at) FROM (
 // closed while verification ran all return null, so the verdict is retried
 // against the current state.
 async function lockLiveCommitment(trx, row, message) {
-  const customer = await trx('customers').where({ id: message.customer_id }).whereNull('deleted_at').forUpdate().first('id', 'active', 'churned_at');
+  const customer = await trx('customers').where({ id: message.customer_id }).whereNull('deleted_at').forUpdate().first('id', 'active', 'churned_at', 'pipeline_stage', 'pipeline_stage_changed_at');
   const source = customer && await scheduledSourceMessage(trx, await trx('sms_log').where({ id: message.id }).forUpdate().first());
   const sameSource = !!source && eligibleMessage(source, { captured: true })
     && source.customer_id === message.customer_id && source.message_body === message.message_body;

@@ -14,7 +14,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 
 const { randomUUID } = require('node:crypto');
 const { getRealMargins } = require('../services/real-margins');
-const { pricedLawnProgram } = require('../services/planned-costs');
+const { pricedLawnProgram, productsAhead } = require('../services/planned-costs');
 const { LAWN_V13_VERSION } = require('../services/lawn-program');
 
 jest.setTimeout(60000);
@@ -142,6 +142,23 @@ postgres('planned costs (live Postgres)', () => {
     await visit('2026-02-10', { pattern: 'lawn_rounds_9', sqft: 10000, step: 4 });
     const value = await getRealMargins(trx, { months: 12, now: NOW });
     expect(value.services.find(({ key }) => key === 'lawn').plan.products.planned).toBeCloseTo(april.per1000 * 10, 2);
+  });
+
+  it('plans a booked nine-round visit by its round, and leaves out a visit with a product that has no price', async () => {
+    const [customer_id, lawnId, pestId] = [randomUUID(), randomUUID(), randomUUID()];
+    await trx('customers').insert({ id: customer_id, first_name: 'Sample', last_name: 'Customer', phone: '+19415550142' });
+    await trx('customer_turf_profiles').insert({ customer_id, track_key: 'st_augustine', lawn_sqft: 10000 });
+    const book = (id, service_type, recurring_pattern) => trx('scheduled_services').insert({ id, customer_id, service_type, status: 'pending', scheduled_date: '2027-02-10', recurring_pattern });
+    await book(lawnId, 'Every 6 Weeks Lawn Care Service', 'lawn_rounds_9');
+    await book(pestId, PEST, 'quarterly');
+    const [own] = await pestList();
+    const ahead = () => productsAhead(trx, { lawn: [lawnId], listed: [pestId] });
+    const april = [...(await pricedLawnProgram(trx)).steps.values()].filter((step) => step.month === 'Apr').at(-1);
+    expect(await ahead()).toEqual(new Map([[lawnId, Math.round(april.per1000 * 1000)], [pestId, 20]]));
+    await trx('products_catalog').where({ id: own.id }).update({ best_price: null });
+    expect([...(await ahead()).keys()]).toEqual([lawnId]);
+    await trx('products_catalog').update({ best_price: null });
+    expect((await ahead()).size).toBe(0);
   });
 
   it('keeps the step a visit was assigned when it moved to another month', async () => {

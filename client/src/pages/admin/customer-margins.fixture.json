@@ -1,0 +1,6 @@
+{"year":2026,"targetPct":45,"total":{"visits":120,"ahead":6,"billed":12000,"cost":5400,"kept":6600,"discounts":240,"marginPct":55,"short":0},"customers":40,
+"under":[
+{"id":"c1","name":"Sample Oak","visits":10,"ahead":2,"billed":600,"cost":450,"kept":150,"discounts":60,"marginPct":25,"short":218.19,"services":[{"key":"pest","name":"Pest","visits":4,"ahead":1,"billed":400,"cost":150,"kept":250,"discounts":0,"marginPct":62.5,"short":0},{"key":"lawn","name":"Lawn","visits":6,"ahead":1,"billed":200,"cost":300,"kept":-100,"discounts":60,"marginPct":-50,"short":345.46}]},
+{"id":"c2","name":"Sample Palm","visits":4,"ahead":0,"billed":160,"cost":200,"kept":-40,"discounts":0,"marginPct":-25,"short":203.64,"services":[{"key":"lawn","name":"Lawn","visits":3,"ahead":0,"billed":160,"cost":165,"kept":-5,"discounts":0,"marginPct":-3.1,"short":140},{"key":"returns","name":"Free return visits","visits":1,"ahead":0,"billed":0,"cost":35,"kept":-35,"discounts":0,"marginPct":null,"short":63.64}]},
+{"id":"c3","name":"Sample Pine","visits":3,"ahead":0,"billed":180,"cost":120,"kept":60,"discounts":0,"marginPct":33.3,"short":38.19,"services":[{"key":"pest","name":"Pest","visits":3,"ahead":0,"billed":180,"cost":120,"kept":60,"discounts":0,"marginPct":33.3,"short":38.19}]}
+],"unbilled":{"customers":5,"cost":175}}
