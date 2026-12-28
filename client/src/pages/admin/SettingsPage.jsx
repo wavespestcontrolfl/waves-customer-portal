@@ -4,13 +4,13 @@ import React, { useState, useEffect, useRef } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   KeyRound,
-  RotateCcw,
   Save,
   Settings as SettingsIcon,
   ShieldCheck,
   X,
 } from "lucide-react";
 import AccessCard from "../../components/admin/AccessCard";
+import ActionSlider from "../../components/admin/ActionSlider";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { AdminMobileActionSlot } from "../../components/admin/AdminMobileActionSlot";
 import IntegrationsHubTab from "../../components/admin/integrations/IntegrationsHubTab";
@@ -192,6 +192,8 @@ const OWNER_ONLY_SETTINGS_LEAVES = [
   "system",
 ];
 
+const leafFromQuery = (query) => (VALID_TABS.includes(query.get("tab")) ? query.get("tab") : "general");
+
 function trackSettingsTab(leafKey) {
   trackAdminPageView({
     pathname: "/admin/settings",
@@ -213,13 +215,12 @@ const SETTINGS_PANELS = {
 function getSecondaryHeaderProps({ shownTab, activeGroup, searchParams, setSearchParams, selectTab }) {
   if (shownTab === "integrations") {
     const category = normalizeCategoryKey(searchParams.get("category"));
-    const onCategoryChange = (nextKey) => {
-      const next = new URLSearchParams(searchParams);
-      next.set("tab", "integrations");
-      if (nextKey === "all") next.delete("category");
-      else next.set("category", nextKey);
-      setSearchParams(next);
-    };
+    // A fresh query each time: the hub strips the sign-in return words from the address
+    // itself, and a copy of the router's older query would put them back.
+    const onCategoryChange = (nextKey) => setSearchParams(
+      nextKey === "all" ? { tab: "integrations" } : { tab: "integrations", category: nextKey },
+      { replace: true },
+    );
     return {
       category,
       onCategoryChange,
@@ -249,78 +250,40 @@ function getSecondaryHeaderProps({ shownTab, activeGroup, searchParams, setSearc
 export default function SettingsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [mobileActionSlot, setMobileActionSlot] = useState(null);
-  const [health, setHealth] = useState(null);
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
   // Bumped by "Try again" when the profile read failed; reruns the reads below.
   const [profileAttempt, setProfileAttempt] = useState(0);
-  // ?tab=X deep-links from the mobile Settings surface land on the right tab.
-  const initialTab = VALID_TABS.includes(searchParams.get("tab")) ? searchParams.get("tab") : "general";
-  const [tab, setTab] = useState(initialTab);
+  const [tab, setTab] = useState(() => leafFromQuery(searchParams));
   const { ask, dialog } = useAdminDialogs(tab);
 
-  // Desktop sub-tab switches are state-only (no URL change), so the
-  // AdminLayoutV2 route beacon can't see them — record the leaf visit
-  // explicitly or the usage report undercounts the Settings tabs it is
-  // meant to rank. Dedupe/settle in the lib absorb the ?tab= deep-link
-  // overlap (same key → dropped). Codex #2961 r2.
-  // Current leaf as a ref so the query-sync effect below can report the
-  // RENDERED leaf without depending on `tab` state.
-  const tabRef = useRef(initialTab);
-
   const selectTab = async (leafKey, { force = false } = {}) => {
-    // Clicking the already-active leaf (or its parent group) changes
-    // nothing rendered — record nothing, matching the shell's no-op
-    // guards, or idle re-clicks inflate the leaf counts.
+    // The open leaf (or its group) again changes nothing, so it records nothing.
     if (leafKey === tab) return;
     if (!force && hasLeaveGuards() && !(await ask("You have unsaved changes. Leave without saving?", { confirmLabel: "Discard changes" }))) return;
     setTab(leafKey);
-    tabRef.current = leafKey;
-    trackSettingsTab(leafKey);
+    // The leaf goes in the address, so a reload, a reopened phone tab and a shared link open
+    // it. A fresh query drops the words of the leaf being left (category, password notice).
+    setSearchParams(leafKey === "general" ? {} : { tab: leafKey }, { replace: true });
   };
 
-  // Mobile section links change ?tab= on the already-mounted page (the mobile
-  // index and the tab panel share this route/component) — sync the param into
-  // state so those taps actually switch tabs instead of leaving the prior one.
-  // The same effect authoritatively records the leaf that actually RENDERS
-  // after each query change (VALID_TABS fallback applied): search-only
-  // navigations (back/forward, in-app links) never remount this page, so a
-  // mount-only beacon can't cover them, and without it the layout would
-  // record a raw invalid ?tab= the user never saw. Runs on mount too —
-  // covering the query-less desktop open (default leaf) — and before the
-  // layout's effect (child first), so the authoritative pending beacon
-  // blocks the raw one. The query-less MOBILE index renders no leaf and is
-  // skipped. Codex #2961 r4+r6.
-  // Re-run only for REAL query changes so state-only selectTab switches stay
-  // intact while back/forward and deep-link query changes sync cleanly.
+  // Every query change lands here: a tab tap above, Back and Forward, an in-app link. The leaf
+  // that RENDERS follows the address (an unknown or missing ?tab= is Account), and its view is
+  // recorded here and only here. This runs on mount too and before the layout's own beacon
+  // (child effects first), so the layout never records a ?tab= nobody saw (Codex #2961 r4-r10).
   const prevSearchRef = useRef(null);
   useEffect(() => {
     const searchStr = searchParams.toString();
     if (prevSearchRef.current === searchStr) return;
     prevSearchRef.current = searchStr;
-    const qp = searchParams.get("tab");
-    if (qp && VALID_TABS.includes(qp)) {
-      setTab(qp);
-      tabRef.current = qp;
-    } else {
-      // A REAL query-string change that removed (or mangled) ?tab= is a
-      // navigation to the Settings root — reset to the default leaf, or
-      // the previously rendered panel (e.g. Portal Usage) survives a
-      // sidebar click to /admin/settings and the beacon records the stale
-      // leaf (Codex #2961 r10).
-      setTab("general");
-      tabRef.current = "general";
-    }
-    trackSettingsTab(tabRef.current);
+    const leaf = leafFromQuery(searchParams);
+    setTab(leaf);
+    trackSettingsTab(leaf);
   }, [searchParams]);
 
   useEffect(() => {
-    // Only the verified profile gates the settings page. System status
-    // is optional and can finish after the controls are ready.
+    // Only the verified profile gates the settings page.
     let current = true;
-    fetch(`${API_BASE}/health`).then((r) => r.json())
-      .then((status) => { if (current) setHealth(status); })
-      .catch(() => { if (current) setHealth(null); });
     adminFetch("/admin/auth/me").catch(() => null).then((profile) => {
       if (!current) return;
       setUser(profile);
@@ -408,7 +371,7 @@ export default function SettingsPage() {
       {shownTab === "integrations" && (
         <IntegrationsHubTab category={secondaryNav.category} onCategoryChange={secondaryNav.onCategoryChange} hideInlineCategoryNav mobileActionTarget={mobileActionSlot} />
       )}
-      {shownTab === "system" && <SystemTab health={health} />}
+      {shownTab === "system" && <SystemTab />}
       {shownTab === "usage" && <PortalUsageTab canAdmin={isAdminRole} />}
     </UiSurface>
   );
@@ -788,25 +751,42 @@ function FeatureGatesTab() {
   );
 }
 
-function SystemTab({ health }) {
+function SystemTab() {
+  const [health, setHealth] = useState(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let current = true;
+    setFailed(false);
+    // A 503 still carries the status words (the database is down), so the body is read whatever the code.
+    fetch(`${API_BASE}/health`).then((r) => r.json())
+      .then((status) => { if (current) setHealth(status); })
+      .catch(() => { if (current) setFailed(true); });
+    return () => { current = false; };
+  }, [attempt]);
+  const fields = health ? [
+    { label: "Environment", value: health.environment },
+    { label: "Status", value: health.status },
+    { label: "Database", value: health.database },
+    { label: "Server time", value: health.timestamp && formatETDateTime(health.timestamp) },
+  ].filter((field) => field.value) : [];
   return (
     <div className="space-y-5">
       <Card>
         <CardHeader><CardTitle>System info</CardTitle></CardHeader>
         <CardBody>
-          <dl className="grid gap-3 sm:grid-cols-2">
-            {[
-              { label: "Environment", value: health?.environment || "—" },
-              { label: "Status", value: health?.status || "—" },
-              { label: "Database", value: health?.database || "—" },
-              { label: "Server time", value: health?.timestamp ? formatETDateTime(health.timestamp) : "—" },
-            ].map((field) => (
-              <div key={field.label} className="rounded-md bg-[var(--surface-hover)] p-3">
-                <dt className="text-ui-caption text-ink-secondary">{field.label}</dt>
-                <dd className="mt-1 break-words font-medium text-ink-primary u-nums">{field.value}</dd>
-              </div>
-            ))}
-          </dl>
+          {failed && <ActionFeedback error onRetry={() => setAttempt((n) => n + 1)}>Could not load system status.</ActionFeedback>}
+          {!failed && !health && <ActionFeedback>Loading system status...</ActionFeedback>}
+          {!failed && fields.length > 0 && (
+            <dl className="grid gap-3 sm:grid-cols-2">
+              {fields.map((field) => (
+                <div key={field.label} className="rounded-md bg-[var(--surface-hover)] p-3">
+                  <dt className="text-ui-caption text-ink-secondary">{field.label}</dt>
+                  <dd className="mt-1 break-words font-medium text-ink-primary u-nums">{field.value}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
           <Link to="/admin/tool-health" className={buttonStyles({ variant: "primary", density: "comfortable", className: "mt-4 w-full sm:w-auto" })}>
             Tool Health
           </Link>
@@ -866,7 +846,9 @@ function VisitTimelineSettingsCard() {
   const [savedSnapshot, setSavedSnapshot] = useState(null);
   const [loadError, setLoadError] = useState(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
-  const [saving, setSaving] = useState(false);
+  // "save" or "restore": the button that was pressed shows the spinner.
+  const [busy, setBusy] = useState(null);
+  const saving = busy !== null;
   const [message, setMessage] = useState(null);
 
   useEffect(() => {
@@ -885,11 +867,14 @@ function VisitTimelineSettingsCard() {
   }, [loadAttempt]);
 
   useSnapshotLeaveGuard(config, savedSnapshot);
-  const update = (patch) => setConfig((current) => ({ ...(current || {}), ...patch }));
+  // An edit clears the last result: "saved" must not sit over unsaved changes.
+  const update = (patch) => { setMessage(null); setConfig((current) => ({ ...(current || {}), ...patch })); };
 
   const save = async () => {
     if (!config) return;
-    setSaving(true);
+    // The box may be emptied while retyping; an empty one is never sent (the server would store 5).
+    if (!(Number(config.minimumDurationMinutes) >= 1)) return setMessage({ text: "Enter the minimum reliable duration in minutes.", error: true });
+    setBusy("save");
     setMessage(null);
     try {
       const data = await adminFetch("/admin/settings/visit-timeline", {
@@ -902,12 +887,12 @@ function VisitTimelineSettingsCard() {
       setMessage({ text: "Visit Timeline settings saved.", error: false });
     } catch (err) {
       setMessage({ text: err.message || "Could not save Visit Timeline settings.", error: true });
-    } finally { setSaving(false); }
+    } finally { setBusy(null); }
   };
 
   const reset = async () => {
     if (!(await ask("Restore Visit Timeline settings to their defaults?", RESTORE_DEFAULTS_OPTS))) return;
-    setSaving(true);
+    setBusy("restore");
     setMessage(null);
     try {
       const data = await adminFetch("/admin/settings/visit-timeline/reset", { method: "POST" });
@@ -917,7 +902,7 @@ function VisitTimelineSettingsCard() {
       setMessage({ text: "Visit Timeline settings restored to defaults.", error: false });
     } catch (err) {
       setMessage({ text: err.message || "Could not restore Visit Timeline settings.", error: true });
-    } finally { setSaving(false); }
+    } finally { setBusy(null); }
   };
 
   if (!config) {
@@ -928,16 +913,12 @@ function VisitTimelineSettingsCard() {
 
   return (
     <Card data-swipe-free>
-      <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <CardHeader className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <CardTitle>Visit timeline</CardTitle>
-        <div className="grid grid-cols-2 gap-2 sm:flex">
-          <Button variant="ghost" onClick={reset} disabled={saving}>
-            <RotateCcw size={15} aria-hidden /> Restore defaults
-          </Button>
-          <Button onClick={save} loading={saving}>
-            <Save size={15} aria-hidden /> {saving ? "Saving..." : "Save"}
-          </Button>
-        </div>
+        <ActionSlider label="Visit timeline actions" actions={[
+          { key: "restore", label: "Restore defaults", quiet: true, loading: busy === "restore", disabled: saving, onClick: reset },
+          { key: "save", label: "Save", loading: busy === "save", disabled: saving, onClick: save },
+        ]} />
       </CardHeader>
       <CardBody>
         {/* The save sends the whole config: no edit while it runs, or the
@@ -950,12 +931,12 @@ function VisitTimelineSettingsCard() {
         <Toggle checked={config.showCustomerContact !== false} onChange={(value) => update({ showCustomerContact: value })} label="Customer contact detail" />
         <Toggle checked={config.showReportGenerated === true} onChange={(value) => update({ showReportGenerated: value })} label="Report generated detail" />
         <Toggle checked={config.showDuration === true} onChange={(value) => update({ showDuration: value })} label="Duration when reliable" />
-        <Field label="Minimum reliable duration" className="my-3 max-w-xs">
+        <Field label="Minimum reliable duration (minutes)" className="my-3 max-w-xs">
           <Input
-            type="number"
+            type="number" inputMode="numeric"
             min="1"
-            value={config.minimumDurationMinutes || 5}
-            onChange={(event) => update({ minimumDurationMinutes: Number(event.target.value) || 5 })}
+            value={config.minimumDurationMinutes ?? ""}
+            onChange={(event) => update({ minimumDurationMinutes: event.target.value === "" ? "" : Number(event.target.value) })}
           />
         </Field>
         <Toggle checked={config.showTimingNoteWhenDurationUnavailable !== false} onChange={(value) => update({ showTimingNoteWhenDurationUnavailable: value })} label="Timing note when duration is unavailable" />
@@ -1362,6 +1343,8 @@ function LinkLibraryTab() {
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState("");
   const [form, setForm] = useState({ name: "", url: "", category: "website", clause: "" });
+  // A link typed and not yet added: leaving the tab asks first.
+  useUnsavedLeaveGuard(Boolean(form.name || form.url || form.clause));
   // Every add, remove and sync reloads the list; only the newest read may
   // land, or an older one can bring back a link just removed.
   const loadSeq = useRef(0);
@@ -1456,9 +1439,7 @@ function LinkLibraryTab() {
       <Card>
         <CardHeader className="flex flex-wrap items-center justify-between gap-3">
           <CardTitle>Link library</CardTitle>
-          <Button onClick={() => handleSync()} loading={syncing}>
-            {syncing ? "Syncing…" : "Sync"}
-          </Button>
+          <Button onClick={() => handleSync()} loading={syncing}>Sync</Button>
         </CardHeader>
         <CardBody className="space-y-3">
         <p className="text-ui-caption text-ink-secondary u-nums">
@@ -1527,6 +1508,7 @@ function LinkLibraryTab() {
 }
 
 function BlackoutDaysTab() {
+  const { ask, dialog } = useAdminDialogs();
   const [blackouts, setBlackouts] = useState([]);
   const [weeklyDaysOff, setWeeklyDaysOff] = useState([]);
   const [weeklySaving, setWeeklySaving] = useState(false);
@@ -1541,6 +1523,8 @@ function BlackoutDaysTab() {
   // The day being unblocked: a double-click used to send a second DELETE,
   // whose "Not found" showed as an error after the day was already gone.
   const [removingId, setRemovingId] = useState(null);
+  // A date or a reason typed and not yet blocked: leaving the tab asks first.
+  useUnsavedLeaveGuard(Boolean(date || reason));
   // Only the newest read may land. A read that started before a write
   // finished can carry the old list or days off back over that write.
   const loadSeq = useRef(0);
@@ -1652,9 +1636,12 @@ function BlackoutDaysTab() {
     }
   };
 
-  const remove = async (id) => {
+  const remove = async ({ id, date: day }) => {
     if (removingId) return;
+    // Unblocking reopens the day for booking and drops its reason, so it asks first.
+    if (!(await ask(`Unblock ${fmtDay(day)}?`, { confirmLabel: "Unblock day" }))) return;
     setRemovingId(id);
+    setError(null);
     try {
       // adminFetch resolves parsed JSON even for non-401 HTTP errors — check
       // the body before mutating state, or a failed DELETE would show the
@@ -1752,9 +1739,7 @@ function BlackoutDaysTab() {
       <div className="mb-4 grid items-end gap-3 md:grid-cols-[minmax(180px,0.6fr)_minmax(240px,1fr)_auto]">
         <Field label="Blackout date"><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
         <Field label="Reason"><Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Optional — e.g. Vacation" maxLength={200} /></Field>
-        <Button onClick={add} loading={saving} disabled={!date}>
-          {saving ? "Saving…" : "Block day"}
-        </Button>
+        <Button onClick={add} loading={saving} disabled={!date}>Block day</Button>
       </div>
 
       {error && <ActionFeedback error className="mb-3">{error}</ActionFeedback>}
@@ -1762,13 +1747,7 @@ function BlackoutDaysTab() {
         <ActionFeedback error onRetry={load} className="mb-3">Could not refresh blackout days. {loadError}</ActionFeedback>
       )}
 
-      {blackouts.length === 0 ? (
-        !loadError && (
-          <div className="py-6 text-center text-ink-secondary">
-            No blackout days set
-          </div>
-        )
-      ) : (
+      {blackouts.length > 0 && (
         <div className="divide-y divide-zinc-200">
           {blackouts.map((b) => (
             <div key={b.id} className="flex min-h-14 flex-wrap items-center justify-between gap-3 py-3">
@@ -1776,12 +1755,13 @@ function BlackoutDaysTab() {
                 <div className="font-medium text-ink-primary u-nums">{fmtDay(b.date)}</div>
                 {b.reason && <div className="text-ui-caption text-ink-secondary">{b.reason}</div>}
               </div>
-              <Button onClick={() => remove(b.id)} disabled={removingId !== null}>Unblock</Button>
+              <Button variant="ghost" className="min-w-11 shrink-0 px-3" aria-label={`Unblock ${fmtDay(b.date)}`} onClick={() => remove(b)} disabled={removingId !== null}><X size={16} aria-hidden /></Button>
             </div>
           ))}
         </div>
       )}
       </CardBody>
+      {dialog}
     </Card>
   );
 }
@@ -1910,7 +1890,8 @@ function ServiceCoverageSettingsTab() {
   const [loadError, setLoadError] = useState(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [serviceLine, setServiceLine] = useState("pest");
-  const [saving, setSaving] = useState(false);
+  const [busy, setBusy] = useState(null); // "save" or "restore", as on the card above
+  const saving = busy !== null;
   const [message, setMessage] = useState(null);
 
   useEffect(() => {
@@ -1931,15 +1912,10 @@ function ServiceCoverageSettingsTab() {
 
   useSnapshotLeaveGuard(config, savedSnapshot);
 
-  const update = (patch) => setConfig((current) => deepMergeConfig(current || defaults || {}, patch));
-  const currentIntroKey = serviceLine === "default" ? "default" : serviceLine;
-  const previewTitle = serviceLine === "default"
-    ? config?.defaultTitle
-    : config?.titleByServiceLine?.[serviceLine] || config?.defaultTitle;
-  const previewIntro = config?.introByServiceLine?.[currentIntroKey] || config?.introByServiceLine?.default;
+  const update = (patch) => { setMessage(null); setConfig((current) => deepMergeConfig(current || defaults || {}, patch)); };
 
   const save = async () => {
-    setSaving(true);
+    setBusy("save");
     setMessage(null);
     try {
       const data = await adminFetch("/admin/settings/service-coverage", {
@@ -1952,12 +1928,12 @@ function ServiceCoverageSettingsTab() {
       setMessage({ text: "Service Coverage settings saved.", error: false });
     } catch (err) {
       setMessage({ text: err.message || "Could not save Service Coverage settings.", error: true });
-    } finally { setSaving(false); }
+    } finally { setBusy(null); }
   };
 
   const reset = async () => {
     if (!(await ask("Restore Service Coverage settings to their defaults?", RESTORE_DEFAULTS_OPTS))) return;
-    setSaving(true);
+    setBusy("restore");
     setMessage(null);
     try {
       const data = await adminFetch("/admin/settings/service-coverage/reset", { method: "POST" });
@@ -1967,7 +1943,7 @@ function ServiceCoverageSettingsTab() {
       setMessage({ text: "Service Coverage settings restored to defaults.", error: false });
     } catch (err) {
       setMessage({ text: err.message || "Could not restore Service Coverage settings.", error: true });
-    } finally { setSaving(false); }
+    } finally { setBusy(null); }
   };
 
   // A failed load says so, with a retry; never an endless "Loading". Visit
@@ -1985,21 +1961,21 @@ function ServiceCoverageSettingsTab() {
     );
   }
 
+  // The picked service line's own title and intro: the boxes show them, and the preview falls back to the default line.
+  const lineTitle = serviceLine === "default" ? config.defaultTitle : config.titleByServiceLine?.[serviceLine];
+  const lineIntro = config.introByServiceLine?.[serviceLine];
+
   return (
     <div className="space-y-5">
       <VisitTimelineSettingsCard />
 
       <Card>
-        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <CardHeader className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <CardTitle>Service coverage</CardTitle>
-          <div className="grid grid-cols-2 gap-2 sm:flex">
-            <Button variant="ghost" onClick={reset} disabled={saving}>
-              <RotateCcw size={15} aria-hidden /> Restore defaults
-            </Button>
-            <Button onClick={save} loading={saving}>
-              <Save size={15} aria-hidden /> {saving ? "Saving..." : "Save"}
-            </Button>
-          </div>
+          <ActionSlider label="Service coverage actions" actions={[
+            { key: "restore", label: "Restore defaults", quiet: true, loading: busy === "restore", disabled: saving, onClick: reset },
+            { key: "save", label: "Save", loading: busy === "save", disabled: saving, onClick: save },
+          ]} />
         </CardHeader>
         {message && <CardBody><ActionFeedback error={message.error}>{message.text}</ActionFeedback></CardBody>}
       </Card>
@@ -2037,7 +2013,7 @@ function ServiceCoverageSettingsTab() {
             </div>
             <Field label="Title">
               <Input
-                value={serviceLine === "default" ? config.defaultTitle : config.titleByServiceLine?.[serviceLine] || ""}
+                value={lineTitle || ""}
                 onChange={(event) => {
                   if (serviceLine === "default") update({ defaultTitle: event.target.value });
                   else update({ titleByServiceLine: { [serviceLine]: event.target.value } });
@@ -2046,8 +2022,8 @@ function ServiceCoverageSettingsTab() {
             </Field>
             <Field label="Intro text">
               <Textarea
-                value={config.introByServiceLine?.[currentIntroKey] || ""}
-                onChange={(event) => update({ introByServiceLine: { [currentIntroKey]: event.target.value } })}
+                value={lineIntro || ""}
+                onChange={(event) => update({ introByServiceLine: { [serviceLine]: event.target.value } })}
                 rows={3}
               />
             </Field>
@@ -2095,8 +2071,8 @@ function ServiceCoverageSettingsTab() {
         </fieldset>
 
         <ServiceCoverageAdminPreview
-          title={previewTitle}
-          intro={previewIntro}
+          title={lineTitle || config.defaultTitle}
+          intro={lineIntro || config.introByServiceLine?.default}
           disclaimer={config.disclaimerText}
           showMap={config.showMap !== false && config.mapPrecisionMode !== "hidden"}
           showList={config.showList !== false}

@@ -125,7 +125,7 @@ describe('the picked technician, as the owner sees them', () => {
         overtimePayCents: 0, overtimeMinutes: 0, commissionCents: 21000, reviewBonusCents: 6000, productionShareCents: 22000, techRewardsCents: 0, netCents: 118500,
         payLines: [{ id: 'l1', kind: 'commission', customerName: 'Sample Customer', planLabel: 'Pest plan', rateBps: 1000, date: '2027-07-06', cents: 21000 }],
       },
-      ownSoldPlanLines: [{ id: 's1', paymentOn: '2027-07-14', planLabel: 'Lawn plan', rateBps: 750, countedCents: 15000, commissionCents: 1125, status: 'paid' }],
+      ownSoldPlanLines: [{ id: 's1', paymentOn: '2027-07-14', planLabel: 'Lawn plan', rateBps: 750, mixedRate: true, countedCents: 15000, commissionCents: 1125, status: 'paid' }],
     },
   };
   const open = async (board) => {
@@ -151,9 +151,9 @@ describe('the picked technician, as the owner sees them', () => {
   });
   it('keeps what only the owner sees', async () => {
     await open();
-    expect(part('Sold plans').getByText('Lawn plan').closest('li')).toHaveTextContent('7.5% of $150.00 · Paid');
+    expect(part('Sold plans').getByText('Lawn plan').closest('li')).toHaveTextContent('7.5% and 5% of $150.00 · Paid');
     expect(part('Sold plans').getByText('Lawn plan').closest('li')).toHaveTextContent('$11.25');
-    expect(part('Commission to come').getByText('Waiting for the second visit').closest('li')).toHaveTextContent('$60.00');
+    expect(part('Commission to come').getByText('Waiting for the first two visits').closest('li')).toHaveTextContent('$60.00');
     expect(part('Commission to come').getByText('Refunds off future commission').closest('li')).toHaveTextContent('-$15.00');
     expect(part('Bonuses').getByText('1-year stay bonus').closest('li')).toHaveTextContent('$1,500.00');
   });
