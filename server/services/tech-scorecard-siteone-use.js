@@ -436,6 +436,61 @@ function accumulateExpectedProduct(byProduct, distinctVisits, visitKey, row, vis
   byProduct.set(pid, entry);
 }
 
+// What the usage lists need to know about a service record `cr`: its booking, and the lot and beds of the property it was at.
+const VISIT_COLUMNS = `ss.id AS scheduled_service_id,
+            COALESCE(ss.service_type, cr.service_type) AS service_type,
+            ss.service_key_snapshot,
+            ss.followup_source_service_id,
+            ss.recurring_parent_id,
+            ss.recurring_ongoing,
+            0 AS home_sqft,
+            COALESCE(cp.lot_sqft, cp_prim.lot_sqft, 0) AS lot_sqft,
+            COALESCE(cp.bed_sqft, cp_prim.bed_sqft, 0) AS bed_sqft`;
+const VISIT_JOINS = `LEFT JOIN scheduled_services ss ON ss.id = cr.scheduled_service_id
+       LEFT JOIN customer_properties cp ON cp.id = ss.property_id AND cp.customer_id = cr.customer_id
+       LEFT JOIN customer_properties cp_prim
+         ON ss.property_id IS NULL
+        AND cp_prim.customer_id = cr.customer_id
+        AND cp_prim.is_primary IS TRUE
+        AND cp_prim.active IS TRUE`;
+
+/** Every stored product amount (service_product_usage) with what its product costs. */
+async function readUsageRows(conn) {
+  return (await conn.raw(
+    `SELECT spu.service_type,
+            spu.product_id,
+            pc.name AS product_name,
+            pc.inventory_unit,
+            pc.cost_per_unit, pc.cost_unit,
+            pc.best_price, pc.unit_size_oz, pc.container_size,
+            spu.usage_amount,
+            spu.usage_unit,
+            spu.usage_per_1000sf,
+            spu.notes,
+            (SELECT MAX(own.updated_at) FROM service_product_usage own WHERE own.service_type = spu.service_type) AS list_changed_at
+       FROM service_product_usage spu
+       JOIN products_catalog pc ON pc.id = spu.product_id
+      WHERE (spu.usage_amount IS NOT NULL AND spu.usage_amount > 0)
+         OR (spu.usage_per_1000sf IS NOT NULL AND spu.usage_per_1000sf > 0)`,
+  )).rows;
+}
+
+/** The usage rows one visit should have used, and the area they are sized by. A later visit of a package skips its once-per-package products. */
+async function usageOfVisit(visit, usageByLabel, conn) {
+  const mappings = resolveUsageRowsForVisit(visit, usageByLabel);
+  const isFollowup = mappings.some((row) => usageOncePerPackage(row)) && await isPackageFollowupVisit(visit, conn);
+  return { rows: mappings.filter((row) => !(isFollowup && usageOncePerPackage(row))), areaSqFt: areaForVisit(visit, resolveServiceKey(visit)) };
+}
+
+/** The same for finished visits by service record: `[{ id, service_date, rows, areaSqFt }]` (planned-costs.js). */
+async function usageOfRecords(conn, recordIds) {
+  const visits = (await conn.raw(`SELECT cr.id, cr.service_date, ${VISIT_COLUMNS} FROM service_records cr ${VISIT_JOINS} WHERE cr.id = ANY(?::uuid[])`, [recordIds])).rows;
+  const usageByLabel = indexUsageRows(await readUsageRows(conn));
+  const used = [];
+  for (const visit of visits) used.push({ id: visit.id, service_date: visit.service_date, ...await usageOfVisit(visit, usageByLabel, conn) });
+  return used;
+}
+
 /**
  * Read-only DB query: computes expected protocol use from completed non-callback visits
  * and compares it against SiteOne restock movements attributed to `technicianId`
@@ -456,23 +511,9 @@ async function readSiteOneProductUse(rawTechnicianId, window, opts = {}, conn = 
         ORDER BY COALESCE(sr.scheduled_service_id::text, sr.id::text), sr.created_at DESC, sr.id DESC
      )
      SELECT cr.visit_key,
-            ss.id AS scheduled_service_id,
-            COALESCE(ss.service_type, cr.service_type) AS service_type,
-            ss.service_key_snapshot,
-            ss.followup_source_service_id,
-            ss.recurring_parent_id,
-            ss.recurring_ongoing,
-            0 AS home_sqft,
-            COALESCE(cp.lot_sqft, cp_prim.lot_sqft, 0) AS lot_sqft,
-            COALESCE(cp.bed_sqft, cp_prim.bed_sqft, 0) AS bed_sqft
+            ${VISIT_COLUMNS}
        FROM canonical_records cr
-       LEFT JOIN scheduled_services ss ON ss.id = cr.scheduled_service_id
-       LEFT JOIN customer_properties cp ON cp.id = ss.property_id AND cp.customer_id = cr.customer_id
-       LEFT JOIN customer_properties cp_prim
-         ON ss.property_id IS NULL
-        AND cp_prim.customer_id = cr.customer_id
-        AND cp_prim.is_primary IS TRUE
-        AND cp_prim.active IS TRUE
+       ${VISIT_JOINS}
       WHERE cr.technician_id = ?
         AND NOT ${VISIT_IS_CALLBACK_SQL('cr')}
         AND ${PERFORMED_OUTCOME_SQL('cr')}
@@ -482,22 +523,7 @@ async function readSiteOneProductUse(rawTechnicianId, window, opts = {}, conn = 
   )).rows;
 
   // 2. Non-lawn service-to-product protocol mappings
-  const usageRows = (await conn.raw(
-    `SELECT spu.service_type,
-            spu.product_id,
-            pc.name AS product_name,
-            pc.inventory_unit,
-            pc.cost_per_unit, pc.cost_unit,
-            pc.best_price, pc.unit_size_oz, pc.container_size,
-            spu.usage_amount,
-            spu.usage_unit,
-            spu.usage_per_1000sf,
-            spu.notes
-       FROM service_product_usage spu
-       JOIN products_catalog pc ON pc.id = spu.product_id
-      WHERE (spu.usage_amount IS NOT NULL AND spu.usage_amount > 0)
-         OR (spu.usage_per_1000sf IS NOT NULL AND spu.usage_per_1000sf > 0)`,
-  )).rows;
+  const usageRows = await readUsageRows(conn);
 
   // 3. SiteOne restock movements + incoming garage transfers - outgoing garage transfers
   // attributed to this technician in the same ET window (respecting undo exclusion)
@@ -586,14 +612,8 @@ async function readSiteOneProductUse(rawTechnicianId, window, opts = {}, conn = 
   const distinctVisits = new Set();
 
   for (const visit of visitRows) {
-    const serviceKey = resolveServiceKey(visit);
-    if (isLawnServiceKey(serviceKey)) continue;
-    const areaSqFt = areaForVisit(visit, serviceKey);
-    const mappings = resolveUsageRowsForVisit(visit, usageByLabel);
-    const hasOncePerPackage = mappings.some((row) => usageOncePerPackage(row));
-    const isFollowup = hasOncePerPackage ? await isPackageFollowupVisit(visit, conn) : false;
-    for (const row of mappings) {
-      if (isFollowup && usageOncePerPackage(row)) continue;
+    const { rows, areaSqFt } = await usageOfVisit(visit, usageByLabel, conn);
+    for (const row of rows) {
       const visitUsage = usageAmountForArea(row, areaSqFt);
       accumulateExpectedProduct(byProduct, distinctVisits, visit.visit_key, row, visitUsage, row.usage_unit);
     }
@@ -632,5 +652,7 @@ module.exports = {
   scoreDeviation,
   evaluateProductUse,
   resolveUsageRowsForVisit,
+  readUsageRows,
+  usageOfRecords,
   readSiteOneProductUse,
 };

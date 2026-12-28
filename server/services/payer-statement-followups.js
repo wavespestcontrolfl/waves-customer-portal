@@ -107,18 +107,25 @@ async function markCompleted(seqId) {
  *  - `{ ok: true }`               — delivered (or the in-flight-race winner is).
  *  - `{ ok: true, deduped: true }`— already delivered under this key (don't
  *                                   re-count touches_sent).
- *  - `{ ok: false, blocked }`     — suppressed/blocked/failed. NOT `deduped`, so
+ *  - `{ ok: false, blocked }`     — suppressed/blocked. NOT `deduped`, so
  *                                   fireStep PAUSES rather than advancing. A
  *                                   terminal-blocked dedupe lands here too (it is
  *                                   NOT a delivery), which is why a blocked step
  *                                   never silently advances.
+ *  - `{ ok: false, retryable }`   — the send failed (outage, refused request): the
+ *                                   next run tries again, up to maxFailedAttempts.
+ *
+ * `failedAttempts` is how many earlier runs failed on this step. A send whose outcome
+ * the provider never confirmed is held by the email library under its key, so each
+ * later run may use one more key. The earlier keys are asked first: a delivery that
+ * was confirmed since then dedupes there and nothing is sent again.
  *
  * `forceRetry` (the explicit operator path) walks past terminally-blocked
  * generations to a FRESH key (`forcedRetryKey`) so a reminder whose key was once
  * suppressed can actually reach AP after the suppression is cleared — instead of
  * deduping against the dead blocked row forever.
  */
-async function sendFollowupEmail(stmt, step, { forceRetry = false } = {}) {
+async function sendFollowupEmail(stmt, step, { forceRetry = false, failedAttempts = 0 } = {}) {
   const { apEmail, company } = await resolveApRecipient(stmt, db);
   if (!apEmail) return { ok: false, reason: 'no_ap_email' };
   if (!sendgrid.isConfigured()) return { ok: false, reason: 'email_not_configured' };
@@ -136,29 +143,39 @@ async function sendFollowupEmail(stmt, step, { forceRetry = false } = {}) {
     .replace(/\{\{days_past_due\}\}/g, String(daysPastDue));
 
   const baseKey = `payer_statement_followup:${stmt.id}:${step.id}`;
-  const idempotencyKey = forceRetry ? await forcedRetryKey(baseKey, db) : baseKey;
+  const send = {
+    templateKey: 'payer.statement.followup',
+    to: apEmail,
+    payload: {
+      company_name: company || 'Accounts Payable',
+      statement_number: statementNumber,
+      amount_due: amount,
+      due_date: formatDateOnly(stmt.due_date, { fallback: '' }),
+      days_past_due: String(daysPastDue),
+      reminder_line: reminderLine,
+      pay_url: payUrl,
+      terms: TERM_LABEL[stmt.terms_snapshot] || stmt.terms_snapshot || '',
+    },
+    recipientType: 'payer',
+    recipientId: stmt.payer_id || null,
+    triggerEventId: baseKey,
+    categories: ['payer_statement_followup', step.id],
+    suppressionGroupKey: 'transactional_required',
+  };
+  const keyToUse = async (key) => (forceRetry ? forcedRetryKey(key, db) : key);
+  let result = await sendUnderKey(send, await keyToUse(baseKey));
+  for (let n = 1; n <= failedAttempts && result.unconfirmed; n += 1) {
+    result = await sendUnderKey(send, await keyToUse(`${baseKey}:t${n}`));
+  }
+  return result;
+}
 
+// The email library's holds on an earlier attempt that the provider neither confirmed nor refused.
+const UNCONFIRMED_HOLDS = ['provider_retry_ambiguous', 'provider_retry_exhausted'];
+
+async function sendUnderKey(send, idempotencyKey) {
   try {
-    const result = await EmailTemplateLibrary.sendTemplate({
-      templateKey: 'payer.statement.followup',
-      to: apEmail,
-      payload: {
-        company_name: company || 'Accounts Payable',
-        statement_number: statementNumber,
-        amount_due: amount,
-        due_date: formatDateOnly(stmt.due_date, { fallback: '' }),
-        days_past_due: String(daysPastDue),
-        reminder_line: reminderLine,
-        pay_url: payUrl,
-        terms: TERM_LABEL[stmt.terms_snapshot] || stmt.terms_snapshot || '',
-      },
-      recipientType: 'payer',
-      recipientId: stmt.payer_id || null,
-      triggerEventId: baseKey,
-      idempotencyKey,
-      categories: ['payer_statement_followup', step.id],
-      suppressionGroupKey: 'transactional_required',
-    });
+    const result = await EmailTemplateLibrary.sendTemplate({ ...send, idempotencyKey });
     // A dedupe is benign ONLY if the keyed delivery actually went out — otherwise
     // it's a terminal block masquerading as "already handled". Treat the blocked
     // dedupe as a failure so fireStep pauses (and an explicit forceRetry escapes
@@ -167,24 +184,45 @@ async function sendFollowupEmail(stmt, step, { forceRetry = false } = {}) {
       if (result.sent) return { ok: true, deduped: true };
       return { ok: false, blocked: !!result.blocked, reason: result.reason || 'blocked' };
     }
-    if (result?.sent === false) return { ok: false, blocked: !!result.blocked, reason: result.reason || 'suppressed' };
+    // `aborted`: refused before the provider was asked (its own guard could not run).
+    if (result?.sent === false) return { ok: false, blocked: !!result.blocked, retryable: !!result.aborted, reason: result.reason || 'suppressed' };
     return { ok: true };
   } catch (err) {
     // Lost the idempotency race — a concurrent send for this exact step holds an
     // in-flight (only `queued`, not yet delivered) row. Do NOT advance and do NOT
     // pause: the winner owns the outcome (it may still fail and auto-retry under
     // the same key). Signal `inFlight` so fireStep re-evaluates next tick rather
-    // than skipping the reminder.
+    // than skipping the reminder. The email library's own retry worker counts as one too.
     if (err.code === 'EMAIL_SEND_IN_PROGRESS') return { ok: false, inFlight: true };
-    logger.error(`[payer-statement-followups] step ${step.id} email failed for S-${stmt.id}: ${err.message}`);
-    return { ok: false, error: err.message };
+    const unconfirmed = UNCONFIRMED_HOLDS.includes(err.reason);
+    if (err.code === 'EMAIL_PROVIDER_RETRY_HELD' && !unconfirmed) return { ok: false, inFlight: true };
+    logger.error(`[payer-statement-followups] email ${idempotencyKey} failed: ${err.message}`);
+    return { ok: false, retryable: true, unconfirmed, error: err.message };
   }
+}
+
+// Try again on the next run, or pause the reminders with the reason. Only while still active: a stop,
+// a pause or a settled statement that landed during the send stays as it is.
+async function recordFailedSend(stmt, seq, result, { forceRetry }) {
+  const reason = result.reason || result.error || 'delivery_failed';
+  // An office send counts too: its own unconfirmed key must not hold up the next one.
+  const failedAttempts = (seq.failed_attempts || 0) + (result.retryable ? 1 : 0);
+  const tryAgain = result.retryable && !forceRetry && failedAttempts % config.maxFailedAttempts !== 0;
+  await db('payer_statement_followups').where({ id: seq.id, status: 'active' }).update({
+    failed_attempts: failedAttempts,
+    updated_at: db.fn.now(),
+    ...(tryAgain ? {} : { status: 'paused', paused_reason: reason, next_touch_at: null }),
+  });
+  logger.warn(`[payer-statement-followups] S-${stmt.id} reminder not sent, ${tryAgain ? 'the next run tries again' : 'paused'} — ${reason}`);
+  return { fired: false, reason };
 }
 
 /**
  * Fire the `stepIndex` touch for one statement, authoritatively re-reading state
  * (TOCTOU vs a settle/void between the sweep and now). Advances the sequence on
- * success; pauses it on a hard delivery failure so the cron doesn't spin.
+ * success; pauses it on a blocked address, or each time maxFailedAttempts runs in a
+ * row could not send (the count is kept, so a resumed chain gets that many more). An operator send (`forceRetry`) that fails pauses at once: the
+ * person who pressed it is looking at the reason.
  */
 async function fireStep(statementId, stepIndex, { forceRetry = false } = {}) {
   const stmt = await db('payer_statements').where({ id: statementId }).first();
@@ -200,23 +238,12 @@ async function fireStep(statementId, stepIndex, { forceRetry = false } = {}) {
   const step = config.steps[stepIndex];
   if (!step) { await markCompleted(seq.id); return { fired: false, reason: 'chain_exhausted' }; }
 
-  const result = await sendFollowupEmail(stmt, step, { forceRetry });
+  const result = await sendFollowupEmail(stmt, step, { forceRetry, failedAttempts: seq.failed_attempts });
   // A concurrent send for this exact step is in flight (race). Don't advance and
   // don't pause — the winner owns the outcome; re-evaluate on the next tick so a
   // winner that later fails isn't skipped past.
   if (result.inFlight) return { fired: false, reason: 'in_flight' };
-  if (!result.ok) {
-    const reason = result.reason || result.error || 'delivery_failed';
-    // Only while still active: a stop, a pause or a settled statement that landed during the send stays as it is.
-    await db('payer_statement_followups').where({ id: seq.id, status: 'active' }).update({
-      status: 'paused',
-      paused_reason: reason,
-      next_touch_at: null,
-      updated_at: db.fn.now(),
-    });
-    logger.warn(`[payer-statement-followups] paused S-${stmt.id} dunning — ${reason}`);
-    return { fired: false, reason };
-  }
+  if (!result.ok) return recordFailedSend(stmt, seq, result, { forceRetry });
 
   const nextIndex = stepIndex + 1;
   const nextAt = nextTouchAtFor(stmt.due_date, nextIndex);
@@ -224,6 +251,7 @@ async function fireStep(statementId, stepIndex, { forceRetry = false } = {}) {
     step_index: nextIndex,
     touches_sent: seq.touches_sent + (result.deduped ? 0 : 1),
     last_touch_at: db.fn.now(),
+    failed_attempts: 0,
     updated_at: db.fn.now(),
   };
   // The office may have paused or stopped the reminders, or the statement settled, while the email was going out.

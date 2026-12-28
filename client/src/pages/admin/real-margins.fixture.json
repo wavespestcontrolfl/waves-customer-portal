@@ -3,15 +3,559 @@
   "to": "2026-12-28",
   "buyerRate": 35,
   "reconciled": true,
-  "office": {"month": "2026-11", "bills": 1000, "yours": {"kept": 3000, "after": 2000}, "buyer": {"kept": 2600, "after": 1600}},
+  "office": {
+    "month": "2026-11",
+    "bills": 1000,
+    "yours": {
+      "kept": 3000,
+      "after": 2000
+    },
+    "buyer": {
+      "kept": 2600,
+      "after": 1600
+    }
+  },
   "services": [
-    {"key": "tree_shrub", "name": "Tree and shrub", "visits": 0, "billed": 0, "products": 0, "other": 0, "onJobMinutes": 0, "driveMinutes": 0, "trips": 0, "trackedTrips": 0, "noProducts": 0, "noTime": 0, "yours": null, "buyer": null, "months": [], "productLines": []},
-    {"key": "lawn", "name": "Lawn", "visits": 20, "billed": 2000, "products": 400, "other": 0, "onJobMinutes": 600, "driveMinutes": 300, "trips": 20, "trackedTrips": 15, "noProducts": 0, "noTime": 0, "yours": {"labor": 100, "drive": 80, "van": 70, "cost": 650, "kept": 1350, "marginPct": 67.5, "keptPerHour": 90}, "buyer": {"labor": 350, "drive": 175, "van": 0, "cost": 925, "kept": 1075, "marginPct": 53.8, "keptPerHour": 71.67}, "months": [{"month": "2026-11", "visits": 10, "billed": 1200, "products": 240, "other": 0, "onJobMinutes": 300, "driveMinutes": 150, "trips": 10, "trackedTrips": 7, "noProducts": 0, "noTime": 0, "yours": {"labor": 50, "drive": 40, "van": 35, "cost": 365, "kept": 835, "marginPct": 69.6, "keptPerHour": 111.33}, "buyer": {"labor": 175, "drive": 88, "van": 0, "cost": 503, "kept": 697, "marginPct": 58.1, "keptPerHour": 92.93}, "productLines": [{"id": "sample-feed", "name": "Sample 10-0-20 lawn feed with a long name that has to wrap on a phone", "cost": 180, "amounts": [{"unit": "lb", "amount": 300}], "uses": 10, "unpriced": 0, "price": 30, "stale": false, "pack": "50 lb", "vendor": "Sample Supply", "previousPrice": 28.5, "priceDate": "2026-12-02"}, {"id": "sample-spray", "name": "Sample spray", "cost": 60, "amounts": [{"unit": "fl_oz", "amount": 40}], "uses": 6, "unpriced": 0, "price": null, "stale": false, "pack": null, "vendor": null, "previousPrice": null, "priceDate": null}]}, {"month": "2026-12", "visits": 10, "billed": 800, "products": 160, "other": 0, "onJobMinutes": 300, "driveMinutes": 150, "trips": 10, "trackedTrips": 8, "noProducts": 0, "noTime": 0, "yours": {"labor": 50, "drive": 40, "van": 35, "cost": 285, "kept": 515, "marginPct": 64.4, "keptPerHour": 68.67}, "buyer": {"labor": 175, "drive": 87, "van": 0, "cost": 422, "kept": 378, "marginPct": 47.2, "keptPerHour": 50.4}, "productLines": [{"id": "sample-feed", "name": "Sample 10-0-20 lawn feed with a long name that has to wrap on a phone", "cost": 120, "amounts": [{"unit": "lb", "amount": 200}], "uses": 10, "unpriced": 0, "price": 30, "stale": false, "pack": "50 lb", "vendor": "Sample Supply", "previousPrice": 28.5, "priceDate": "2026-12-02"}, {"id": "sample-spray", "name": "Sample spray", "cost": 40, "amounts": [{"unit": "fl_oz", "amount": 24}], "uses": 4, "unpriced": 4, "price": null, "stale": false, "pack": null, "vendor": null, "previousPrice": null, "priceDate": null}]}], "productLines": [{"id": "sample-feed", "name": "Sample 10-0-20 lawn feed with a long name that has to wrap on a phone", "cost": 300, "amounts": [{"unit": "lb", "amount": 500}], "uses": 20, "unpriced": 0, "price": 30, "stale": false, "pack": "50 lb", "vendor": "Sample Supply", "previousPrice": 28.5, "priceDate": "2026-12-02"}, {"id": "sample-spray", "name": "Sample spray", "cost": 100, "amounts": [{"unit": "fl_oz", "amount": 64}], "uses": 10, "unpriced": 4, "price": null, "stale": false, "pack": null, "vendor": null, "previousPrice": null, "priceDate": null}]},
-    {"key": "pest", "name": "Pest", "visits": 40, "billed": 4000, "products": 200, "other": 25, "onJobMinutes": 1200, "driveMinutes": 600, "trips": 40, "trackedTrips": 30, "noProducts": 6, "noTime": 2, "yours": {"labor": 200, "drive": 150, "van": 140, "cost": 715, "kept": 3285, "marginPct": 82.1, "keptPerHour": 109.5}, "buyer": {"labor": 700, "drive": 350, "van": 0, "cost": 1275, "kept": 2725, "marginPct": 68.1, "keptPerHour": 90.83}, "months": [{"month": "2026-12", "visits": 40, "billed": 4000, "products": 200, "other": 25, "onJobMinutes": 1200, "driveMinutes": 600, "trips": 40, "trackedTrips": 30, "noProducts": 6, "noTime": 2, "yours": {"labor": 200, "drive": 150, "van": 140, "cost": 715, "kept": 3285, "marginPct": 82.1, "keptPerHour": 109.5}, "buyer": {"labor": 700, "drive": 350, "van": 0, "cost": 1275, "kept": 2725, "marginPct": 68.1, "keptPerHour": 90.83}, "productLines": []}], "productLines": []},
-    {"key": "mosquito", "name": "Mosquito", "visits": 3, "billed": 300, "products": 90, "other": 0, "onJobMinutes": 120, "driveMinutes": 60, "trips": 3, "trackedTrips": 2, "noProducts": 0, "noTime": 0, "yours": {"labor": 20, "drive": 15, "van": 15, "cost": 140, "kept": 160, "marginPct": 53.3, "keptPerHour": 53.33}, "buyer": {"labor": 70, "drive": 35, "van": 0, "cost": 195, "kept": 105, "marginPct": 35, "keptPerHour": 35}, "months": [{"month": "2026-12", "visits": 3, "billed": 300, "products": 90, "other": 0, "onJobMinutes": 120, "driveMinutes": 60, "trips": 3, "trackedTrips": 2, "noProducts": 0, "noTime": 0, "yours": {"labor": 20, "drive": 15, "van": 15, "cost": 140, "kept": 160, "marginPct": 53.3, "keptPerHour": 53.33}, "buyer": {"labor": 70, "drive": 35, "van": 0, "cost": 195, "kept": 105, "marginPct": 35, "keptPerHour": 35}, "productLines": []}], "productLines": []}
+    {
+      "key": "tree_shrub",
+      "name": "Tree and shrub",
+      "visits": 0,
+      "billed": 0,
+      "products": 0,
+      "other": 0,
+      "onJobMinutes": 0,
+      "driveMinutes": 0,
+      "trips": 0,
+      "trackedTrips": 0,
+      "noProducts": 0,
+      "noTime": 0,
+      "yours": null,
+      "buyer": null,
+      "months": [],
+      "productLines": [],
+      "plan": {
+        "drive": 0.0,
+        "products": null
+      }
+    },
+    {
+      "key": "lawn",
+      "name": "Lawn",
+      "visits": 20,
+      "billed": 2000,
+      "products": 400,
+      "other": 0,
+      "onJobMinutes": 600,
+      "driveMinutes": 300,
+      "trips": 20,
+      "trackedTrips": 15,
+      "noProducts": 0,
+      "noTime": 0,
+      "yours": {
+        "labor": 100,
+        "drive": 80,
+        "van": 70,
+        "cost": 650,
+        "kept": 1350,
+        "marginPct": 67.5,
+        "keptPerHour": 90
+      },
+      "buyer": {
+        "labor": 350,
+        "drive": 175,
+        "van": 0,
+        "cost": 925,
+        "kept": 1075,
+        "marginPct": 53.8,
+        "keptPerHour": 71.67
+      },
+      "months": [
+        {
+          "month": "2026-11",
+          "visits": 10,
+          "billed": 1200,
+          "products": 240,
+          "other": 0,
+          "onJobMinutes": 300,
+          "driveMinutes": 150,
+          "trips": 10,
+          "trackedTrips": 7,
+          "noProducts": 0,
+          "noTime": 0,
+          "yours": {
+            "labor": 50,
+            "drive": 40,
+            "van": 35,
+            "cost": 365,
+            "kept": 835,
+            "marginPct": 69.6,
+            "keptPerHour": 111.33
+          },
+          "buyer": {
+            "labor": 175,
+            "drive": 88,
+            "van": 0,
+            "cost": 503,
+            "kept": 697,
+            "marginPct": 58.1,
+            "keptPerHour": 92.93
+          },
+          "productLines": [
+            {
+              "id": "sample-feed",
+              "name": "Sample 10-0-20 lawn feed with a long name that has to wrap on a phone",
+              "cost": 180,
+              "amounts": [
+                {
+                  "unit": "lb",
+                  "amount": 300
+                }
+              ],
+              "uses": 10,
+              "unpriced": 0,
+              "price": 30,
+              "stale": false,
+              "pack": "50 lb",
+              "vendor": "Sample Supply",
+              "previousPrice": 28.5,
+              "priceDate": "2026-12-02"
+            },
+            {
+              "id": "sample-spray",
+              "name": "Sample spray",
+              "cost": 60,
+              "amounts": [
+                {
+                  "unit": "fl_oz",
+                  "amount": 40
+                }
+              ],
+              "uses": 6,
+              "unpriced": 0,
+              "price": null,
+              "stale": false,
+              "pack": null,
+              "vendor": null,
+              "previousPrice": null,
+              "priceDate": null
+            }
+          ],
+          "plan": {
+            "drive": 58.33,
+            "products": {
+              "visits": 9,
+              "missing": [
+                "Sample spray"
+              ],
+              "planned": null,
+              "used": {
+                "whole": 180,
+                "asNeeded": 0,
+                "other": 0
+              },
+              "per1000": {
+                "planned": null,
+                "whole": 3.6,
+                "all": 3.6
+              }
+            }
+          }
+        },
+        {
+          "month": "2026-12",
+          "visits": 10,
+          "billed": 800,
+          "products": 160,
+          "other": 0,
+          "onJobMinutes": 300,
+          "driveMinutes": 150,
+          "trips": 10,
+          "trackedTrips": 8,
+          "noProducts": 0,
+          "noTime": 0,
+          "yours": {
+            "labor": 50,
+            "drive": 40,
+            "van": 35,
+            "cost": 285,
+            "kept": 515,
+            "marginPct": 64.4,
+            "keptPerHour": 68.67
+          },
+          "buyer": {
+            "labor": 175,
+            "drive": 87,
+            "van": 0,
+            "cost": 422,
+            "kept": 378,
+            "marginPct": 47.2,
+            "keptPerHour": 50.4
+          },
+          "productLines": [
+            {
+              "id": "sample-feed",
+              "name": "Sample 10-0-20 lawn feed with a long name that has to wrap on a phone",
+              "cost": 120,
+              "amounts": [
+                {
+                  "unit": "lb",
+                  "amount": 200
+                }
+              ],
+              "uses": 10,
+              "unpriced": 0,
+              "price": 30,
+              "stale": false,
+              "pack": "50 lb",
+              "vendor": "Sample Supply",
+              "previousPrice": 28.5,
+              "priceDate": "2026-12-02"
+            },
+            {
+              "id": "sample-spray",
+              "name": "Sample spray",
+              "cost": 40,
+              "amounts": [
+                {
+                  "unit": "fl_oz",
+                  "amount": 24
+                }
+              ],
+              "uses": 4,
+              "unpriced": 4,
+              "price": null,
+              "stale": false,
+              "pack": null,
+              "vendor": null,
+              "previousPrice": null,
+              "priceDate": null
+            }
+          ],
+          "plan": {
+            "drive": 58.33,
+            "products": null
+          }
+        }
+      ],
+      "productLines": [
+        {
+          "id": "sample-feed",
+          "name": "Sample 10-0-20 lawn feed with a long name that has to wrap on a phone",
+          "cost": 300,
+          "amounts": [
+            {
+              "unit": "lb",
+              "amount": 500
+            }
+          ],
+          "uses": 20,
+          "unpriced": 0,
+          "price": 30,
+          "stale": false,
+          "pack": "50 lb",
+          "vendor": "Sample Supply",
+          "previousPrice": 28.5,
+          "priceDate": "2026-12-02"
+        },
+        {
+          "id": "sample-spray",
+          "name": "Sample spray",
+          "cost": 100,
+          "amounts": [
+            {
+              "unit": "fl_oz",
+              "amount": 64
+            }
+          ],
+          "uses": 10,
+          "unpriced": 4,
+          "price": null,
+          "stale": false,
+          "pack": null,
+          "vendor": null,
+          "previousPrice": null,
+          "priceDate": null
+        }
+      ],
+      "plan": {
+        "drive": 116.67,
+        "products": {
+          "visits": 18,
+          "missing": [],
+          "planned": 250,
+          "used": {
+            "whole": 300,
+            "asNeeded": 70,
+            "other": 15
+          },
+          "per1000": {
+            "planned": 2.5,
+            "whole": 3.0,
+            "all": 3.85
+          }
+        }
+      }
+    },
+    {
+      "key": "pest",
+      "name": "Pest",
+      "visits": 40,
+      "billed": 4000,
+      "products": 200,
+      "other": 25,
+      "onJobMinutes": 1200,
+      "driveMinutes": 600,
+      "trips": 40,
+      "trackedTrips": 30,
+      "noProducts": 6,
+      "noTime": 2,
+      "yours": {
+        "labor": 200,
+        "drive": 150,
+        "van": 140,
+        "cost": 715,
+        "kept": 3285,
+        "marginPct": 82.1,
+        "keptPerHour": 109.5
+      },
+      "buyer": {
+        "labor": 700,
+        "drive": 350,
+        "van": 0,
+        "cost": 1275,
+        "kept": 2725,
+        "marginPct": 68.1,
+        "keptPerHour": 90.83
+      },
+      "months": [
+        {
+          "month": "2026-12",
+          "visits": 40,
+          "billed": 4000,
+          "products": 200,
+          "other": 25,
+          "onJobMinutes": 1200,
+          "driveMinutes": 600,
+          "trips": 40,
+          "trackedTrips": 30,
+          "noProducts": 6,
+          "noTime": 2,
+          "yours": {
+            "labor": 200,
+            "drive": 150,
+            "van": 140,
+            "cost": 715,
+            "kept": 3285,
+            "marginPct": 82.1,
+            "keptPerHour": 109.5
+          },
+          "buyer": {
+            "labor": 700,
+            "drive": 350,
+            "van": 0,
+            "cost": 1275,
+            "kept": 2725,
+            "marginPct": 68.1,
+            "keptPerHour": 90.83
+          },
+          "productLines": [],
+          "plan": {
+            "drive": 233.33,
+            "products": null
+          }
+        }
+      ],
+      "productLines": [],
+      "plan": {
+        "drive": 233.33,
+        "products": {
+          "visits": 12,
+          "since": "2026-12-10",
+          "missing": [],
+          "planned": 24,
+          "used": {
+            "whole": 30,
+            "asNeeded": 0,
+            "other": 5
+          },
+          "per1000": false
+        }
+      }
+    },
+    {
+      "key": "mosquito",
+      "name": "Mosquito",
+      "visits": 3,
+      "billed": 300,
+      "products": 90,
+      "other": 0,
+      "onJobMinutes": 120,
+      "driveMinutes": 60,
+      "trips": 3,
+      "trackedTrips": 2,
+      "noProducts": 0,
+      "noTime": 0,
+      "yours": {
+        "labor": 20,
+        "drive": 15,
+        "van": 15,
+        "cost": 140,
+        "kept": 160,
+        "marginPct": 53.3,
+        "keptPerHour": 53.33
+      },
+      "buyer": {
+        "labor": 70,
+        "drive": 35,
+        "van": 0,
+        "cost": 195,
+        "kept": 105,
+        "marginPct": 35,
+        "keptPerHour": 35
+      },
+      "months": [
+        {
+          "month": "2026-12",
+          "visits": 3,
+          "billed": 300,
+          "products": 90,
+          "other": 0,
+          "onJobMinutes": 120,
+          "driveMinutes": 60,
+          "trips": 3,
+          "trackedTrips": 2,
+          "noProducts": 0,
+          "noTime": 0,
+          "yours": {
+            "labor": 20,
+            "drive": 15,
+            "van": 15,
+            "cost": 140,
+            "kept": 160,
+            "marginPct": 53.3,
+            "keptPerHour": 53.33
+          },
+          "buyer": {
+            "labor": 70,
+            "drive": 35,
+            "van": 0,
+            "cost": 195,
+            "kept": 105,
+            "marginPct": 35,
+            "keptPerHour": 35
+          },
+          "productLines": [],
+          "plan": {
+            "drive": 17.5,
+            "products": null
+          }
+        }
+      ],
+      "productLines": [],
+      "plan": {
+        "drive": 17.5,
+        "products": null
+      }
+    }
   ],
   "free": [
-    {"key": "returns", "name": "Free return visits", "visits": 12, "billed": 0, "products": 30, "other": 0, "onJobMinutes": 240, "driveMinutes": 120, "trips": 12, "trackedTrips": 9, "noProducts": 5, "noTime": 0, "yours": {"labor": 40, "drive": 30, "van": 30, "cost": 130, "kept": -130, "marginPct": null, "keptPerHour": -21.67}, "buyer": {"labor": 140, "drive": 70, "van": 0, "cost": 240, "kept": -240, "marginPct": null, "keptPerHour": -40}, "months": [{"month": "2026-12", "visits": 12, "billed": 0, "products": 30, "other": 0, "onJobMinutes": 240, "driveMinutes": 120, "trips": 12, "trackedTrips": 9, "noProducts": 5, "noTime": 0, "yours": {"labor": 40, "drive": 30, "van": 30, "cost": 130, "kept": -130, "marginPct": null, "keptPerHour": -21.67}, "buyer": {"labor": 140, "drive": 70, "van": 0, "cost": 240, "kept": -240, "marginPct": null, "keptPerHour": -40}, "productLines": []}], "productLines": []},
-    {"key": "assessments", "name": "Free assessments", "visits": 0, "billed": 0, "products": 0, "other": 0, "onJobMinutes": 0, "driveMinutes": 0, "trips": 0, "trackedTrips": 0, "noProducts": 0, "noTime": 0, "yours": null, "buyer": null, "months": [], "productLines": []}
-  ]
+    {
+      "key": "returns",
+      "name": "Free return visits",
+      "visits": 12,
+      "billed": 0,
+      "products": 30,
+      "other": 0,
+      "onJobMinutes": 240,
+      "driveMinutes": 120,
+      "trips": 12,
+      "trackedTrips": 9,
+      "noProducts": 5,
+      "noTime": 0,
+      "yours": {
+        "labor": 40,
+        "drive": 30,
+        "van": 30,
+        "cost": 130,
+        "kept": -130,
+        "marginPct": null,
+        "keptPerHour": -21.67
+      },
+      "buyer": {
+        "labor": 140,
+        "drive": 70,
+        "van": 0,
+        "cost": 240,
+        "kept": -240,
+        "marginPct": null,
+        "keptPerHour": -40
+      },
+      "months": [
+        {
+          "month": "2026-12",
+          "visits": 12,
+          "billed": 0,
+          "products": 30,
+          "other": 0,
+          "onJobMinutes": 240,
+          "driveMinutes": 120,
+          "trips": 12,
+          "trackedTrips": 9,
+          "noProducts": 5,
+          "noTime": 0,
+          "yours": {
+            "labor": 40,
+            "drive": 30,
+            "van": 30,
+            "cost": 130,
+            "kept": -130,
+            "marginPct": null,
+            "keptPerHour": -21.67
+          },
+          "buyer": {
+            "labor": 140,
+            "drive": 70,
+            "van": 0,
+            "cost": 240,
+            "kept": -240,
+            "marginPct": null,
+            "keptPerHour": -40
+          },
+          "productLines": [],
+          "plan": {
+            "drive": 70.0,
+            "products": null
+          }
+        }
+      ],
+      "productLines": [],
+      "plan": {
+        "drive": 70.0,
+        "products": null
+      }
+    },
+    {
+      "key": "assessments",
+      "name": "Free assessments",
+      "visits": 0,
+      "billed": 0,
+      "products": 0,
+      "other": 0,
+      "onJobMinutes": 0,
+      "driveMinutes": 0,
+      "trips": 0,
+      "trackedTrips": 0,
+      "noProducts": 0,
+      "noTime": 0,
+      "yours": null,
+      "buyer": null,
+      "months": [],
+      "productLines": [],
+      "plan": {
+        "drive": 0.0,
+        "products": null
+      }
+    }
+  ],
+  "plannedDriveMinutes": 10
 }

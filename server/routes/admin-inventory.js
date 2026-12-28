@@ -2757,7 +2757,9 @@ router.post('/service-usage', async (req, res, next) => {
 // =========================================================================
 router.delete('/service-usage/:id', async (req, res, next) => {
   try {
-    await db('service_product_usage').where({ id: req.params.id }).del();
+    // The rest of the list changed too: Margins holds a visit only to the list in force on its day (planned-costs.js).
+    await db.raw(`WITH gone AS (DELETE FROM service_product_usage WHERE id = ? RETURNING id, service_type)
+      UPDATE service_product_usage u SET updated_at = NOW() FROM gone WHERE u.service_type = gone.service_type AND u.id <> gone.id`, [req.params.id]);
     res.json({ success: true });
   } catch (err) { next(err); }
 });

@@ -2319,6 +2319,37 @@ describe('annual prepay renewal helpers', () => {
     }));
   });
 
+  describe('a promised visit whose length changed after it was read (#3131 item 6)', () => {
+    const cols = Object.fromEntries(['scheduled_date', 'service_type', 'annual_prepay_term_id', 'window_start', 'window_end', 'time_window',
+      'window_display', 'technician_id', 'estimated_duration_minutes', 'notes'].map((name) => [name, {}]));
+    const adopted = {
+      id: 'svc-adopted', customer_id: 'customer-r', scheduled_date: '2026-08-01', service_type: 'Quarterly Pest Control',
+      status: 'pending', window_start: null, estimated_duration_minutes: 60,
+    };
+    const retime = async (windowStart, minutesNow) => {
+      const update = query({});
+      setDbQueues({ scheduled_services: [
+        query({ columnInfo: cols }), query({ rows: [adopted] }), query({ first: undefined }),
+        query({ first: { ...adopted, estimated_duration_minutes: minutesNow } }), query({ rows: [] }), update,
+        query({ returning: [{ id: 'svc-r2', scheduled_date: '2026-11-01' }] }),
+      ] });
+      await _private.ensureCoverageRowsForTerm({
+        id: 'term-r', customer_id: 'customer-r', term_start: '2026-08-01', term_end: '2027-08-01',
+        coverage_service_type: 'Quarterly Pest Control', coverage_visit_count: 2, coverage_cadence: 'quarterly',
+        first_visit_date: '2026-08-01', first_visit_window_start: windowStart,
+      }, undefined, { today: '2026-07-31' });
+      return update.update;
+    };
+
+    test('the window ends after the length it has now', async () => {
+      expect(await retime('08:00', 120)).toHaveBeenCalledWith(expect.objectContaining({ window_start: '08:00', window_end: '10:00' }));
+    });
+
+    test('a visit that no longer fits before midnight is left alone for the office to time', async () => {
+      expect(await retime('22:00', 180)).not.toHaveBeenCalled();
+    });
+  });
+
   describe('route check on saves (owner 2026-10-29, Route Check Everywhere 2b)', () => {
     const { placeMovedVisit } = require('../services/scheduling/arrival-route');
     const seedCols = { scheduled_date: {}, service_type: {}, annual_prepay_term_id: {}, window_start: {}, window_end: {}, time_window: {}, window_display: {}, technician_id: {}, estimated_duration_minutes: {}, notes: {} };

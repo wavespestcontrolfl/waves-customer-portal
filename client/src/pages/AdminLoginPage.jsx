@@ -1,5 +1,5 @@
 import { TECHNICIAN_HOME } from '../lib/fieldView';
-import { clearStaffDeviceData } from '../lib/adminAuth';
+import { clearStaffDeviceData, watchPendingSignOut } from '../lib/adminAuth';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { refetchFlags } from '../hooks/useFeatureFlag';
@@ -67,11 +67,12 @@ export default function AdminLoginPage() {
 
   useEffect(() => {
     let cancelled = false;
-    if (googleSignInWorksHere()) {
-      fetchGoogleSignInEnabled().then((enabled) => { if (!cancelled) setGoogleEnabled(enabled); });
-    }
+    if (googleSignInWorksHere()) fetchGoogleSignInEnabled().then((enabled) => { if (!cancelled) setGoogleEnabled(enabled); });
     return () => { cancelled = true; };
   }, []);
+
+  // A sign-out made with no signal ends here, as soon as the server can be reached.
+  useEffect(watchPendingSignOut, []);
 
   // Back from Google: the callback left a one-time result in the hash.
   useEffect(() => {

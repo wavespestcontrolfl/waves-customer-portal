@@ -6452,7 +6452,7 @@ router.post('/:id/annual-prepay-invoice', requireAdmin, async (req, res, next) =
     // tail would fall outside the term window and never be stamped prepaid.
     if (firstVisitDate) {
       const lastVisitDate = AnnualPrepayTimes._private.coverageScheduleDates(
-        firstVisitDate, visitCount, coverageCadence, null,
+        firstVisitDate, visitCount, coverageCadence, null, { coverageServiceType },
       ).slice(-1)[0];
       if (lastVisitDate && lastVisitDate > termEnd) {
         return res.status(400).json({

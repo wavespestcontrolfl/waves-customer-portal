@@ -649,7 +649,9 @@ function coverageScheduleDates(termStart, visitCount, cadence, termEnd = null, o
   const normalizedStart = dateOnly(termStart);
   const count = normalizeCoverageVisitCount(visitCount);
   if (!normalizedStart || !count) return [];
-  const schedule = coverageCadenceSchedule(cadence) || coverageCadenceSchedule(inferCoverageCadence({ coverage_visit_count: count }));
+  // No cadence: the one the visits will be booked on, which the service name can set.
+  const schedule = coverageCadenceSchedule(cadence)
+    || coverageCadenceSchedule(inferCoverageCadence({ coverage_service_type: options.coverageServiceType, coverage_visit_count: count }));
   if (!schedule) return [];
   const anchor = coverageSeriesAnchor(normalizedStart, options) || normalizedStart;
   const normalizedEnd = termEnd ? dateOnly(termEnd) : null;
@@ -2383,9 +2385,7 @@ async function ensureCoverageRowsForTerm(term, conn = db, {
   // Retiming works with the adopted row's OWN duration — a 90-minute visit
   // retimed to 08:00 must block until 09:30, and window_end must reflect it,
   // or the occupancy predicate would let another job start at 09:00.
-  const adoptedDuration = Number(adoptedPromisedRow?.estimated_duration_minutes) > 0
-    ? Number(adoptedPromisedRow.estimated_duration_minutes)
-    : baseDuration;
+  const visitMinutes = (visit) => (Number(visit?.estimated_duration_minutes) > 0 ? Number(visit.estimated_duration_minutes) : baseDuration);
   const retimeAdoptedRow = async (trx) => {
     let row = adoptedPromisedRow;
     let windowStart = firstVisitWindowStart;
@@ -2411,11 +2411,13 @@ async function ensureCoverageRowsForTerm(term, conn = db, {
           staleAdoption = true;
           return;
         }
+        // Its length too can have changed since: the re-read one counts.
         row = fresh;
+        if (!addMinutesHHMM(windowStart, visitMinutes(row))) throw new Error('no room before midnight');
         const conflict = await findVisitWindowConflict(sp, {
           scheduledDate: promisedTarget,
           windowStart,
-          durationMinutes: adoptedDuration,
+          durationMinutes: visitMinutes(row),
           excludeServiceIds: [row.id],
         });
         // ADVISORY (owner ruling 2026-08-27): the adopted visit is retimed
@@ -2444,7 +2446,7 @@ async function ensureCoverageRowsForTerm(term, conn = db, {
     }
     const updates = { updated_at: new Date() };
     if (cols.window_start) updates.window_start = windowStart;
-    if (cols.window_end) updates.window_end = addMinutesHHMM(windowStart, adoptedDuration);
+    if (cols.window_end) updates.window_end = addMinutesHHMM(windowStart, visitMinutes(row));
     // Stale display fields would keep the dispatch board showing the OLD time
     // while occupancy and reminders use the new one — clear them so every
     // surface recomputes from window_start.
@@ -2468,7 +2470,7 @@ async function ensureCoverageRowsForTerm(term, conn = db, {
   // leaves no room for the row's own duration before midnight.
   const adoptedRetimeable = adoptedPromisedRow
     && !PREPAID_UPDATE_EXCLUDED_STATUSES.has(String(adoptedPromisedRow.status || '').toLowerCase())
-    && !!addMinutesHHMM(firstVisitWindowStart, adoptedDuration);
+    && !!addMinutesHHMM(firstVisitWindowStart, visitMinutes(adoptedPromisedRow));
   if (adoptedRetimeable && firstVisitWindowStart
     && normalizeWindowStart(adoptedPromisedRow.window_start) !== firstVisitWindowStart) {
     if (conn.isTransaction) await retimeAdoptedRow(conn);
@@ -8670,6 +8672,18 @@ async function detachDroppedCoverageSelectionVisits(existing, {
   }
 }
 
+// The first visit an edit of a stored term writes (undefined = leave as is). An
+// edit that sends none keeps the stored one, unless the new dates end before it:
+// a promise past the end leaves no date to schedule from, so it is removed and
+// the office is told.
+async function editedFirstVisit(conn, existing, newEnd, date, time) {
+  const stored = dateOnly(existing.first_visit_date);
+  if (date !== undefined || !stored || !newEnd || stored <= newEnd) return { date, time };
+  await fileCoverageExceptionAfterCommit(conn, existing, 'first_visit_past_end',
+    `The first visit on ${stored} is after the new end date (${newEnd}), so it was removed. Confirm a new date with the customer.`);
+  return { date: null, time: null };
+}
+
 async function createTermForAnnualPrepay({
   customerId,
   sourceEstimateId = null,
@@ -8847,12 +8861,9 @@ async function createTermForAnnualPrepay({
     if (termCols.coverage_cadence && normalizedCoverageCadence !== undefined) {
       updates.coverage_cadence = normalizedCoverageCadence;
     }
-    if (termCols.first_visit_date && normalizedFirstVisitDate !== undefined) {
-      updates.first_visit_date = normalizedFirstVisitDate;
-    }
-    if (termCols.first_visit_window_start && normalizedFirstVisitWindowStart !== undefined) {
-      updates.first_visit_window_start = normalizedFirstVisitWindowStart;
-    }
+    const firstVisit = await editedFirstVisit(conn, existing, updates.term_end, normalizedFirstVisitDate, normalizedFirstVisitWindowStart);
+    if (termCols.first_visit_date && firstVisit.date !== undefined) updates.first_visit_date = firstVisit.date;
+    if (termCols.first_visit_window_start && firstVisit.time !== undefined) updates.first_visit_window_start = firstVisit.time;
     if (termCols.annual_plan_version && annualPlanVersion && !existing.annual_plan_version) {
       updates.annual_plan_version = annualPlanVersion;
     }

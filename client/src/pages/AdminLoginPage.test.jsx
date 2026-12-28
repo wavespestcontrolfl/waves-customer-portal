@@ -69,6 +69,19 @@ describe('AdminLoginPage two-step sign-in', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('finishes a sign-out made with no signal, again when the signal returns', async () => {
+    store.set('waves_admin_pending_sign_out', 'session-one');
+    const fetchMock = vi.fn()
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce(reply(200, { ok: true }));
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(store.get('waves_admin_pending_sign_out')).toBe('session-one');
+    fireEvent(window, new Event('online'));
+    await waitFor(() => expect(store.has('waves_admin_pending_sign_out')).toBe(false));
+  });
+
   it('asks for the authenticator code, stores no session until it passes, then signs in', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(reply(200, { mfaRequired: true, challengeToken: 'challenge-1' }))

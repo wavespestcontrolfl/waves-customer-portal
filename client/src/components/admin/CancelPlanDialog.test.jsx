@@ -127,10 +127,10 @@ describe('CancelPlanDialog', () => {
     const commit = screen.getByRole('button', { name: 'Cancel the whole plan' });
     // Admin cancellations require a reason before committing.
     expect(commit).toBeDisabled();
-    expect(screen.getByText(/Pick a cancellation reason before cancelling/)).toBeInTheDocument();
+    expect(screen.getByText('Reason (required)')).toBeInTheDocument();
 
     fireEvent.click(screen.getByLabelText('Waive the scheduled-visit fee on pulled visits'));
-    fireEvent.click(screen.getByRole('button', { name: 'Price' }));
+    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'price' } });
     fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'Called in' } });
 
     expect(commit).toBeEnabled();
@@ -148,6 +148,27 @@ describe('CancelPlanDialog', () => {
     expect(screen.getByText('waived')).toBeInTheDocument();
     expect(onDone).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('button', { name: /^Cancel the whole plan/ })).not.toBeInTheDocument();
+  });
+
+  it('has one reason picker, and Other asks for a description that commits as the note', async () => {
+    stubFetch((path) => (path.endsWith('/cancel-plan/preview')
+      ? response(previewBody({ reasonCodes: ['price', 'service_experience', 'competitor', 'other'] }))
+      : response({ success: true, processed: true, visitsPulled: 3, scope: [], errors: [], effectiveDate: '2026-08-31' })));
+    render(<CancelPlanDialog customer={CUSTOMER} onClose={vi.fn()} onDone={vi.fn()} />);
+    await screen.findByText('the whole plan');
+
+    const picker = screen.getByLabelText('Reason');
+    expect([...picker.options].map((o) => o.value)).toEqual(['', 'price', 'competitor', 'service_experience', 'other']);
+    expect(screen.queryByRole('button', { name: 'Price' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Describe the reason')).not.toBeInTheDocument();
+
+    fireEvent.change(picker, { target: { value: 'other' } });
+    fireEvent.change(screen.getByLabelText('Describe the reason'), { target: { value: 'Selling to family' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel the whole plan' }));
+
+    await screen.findByText('Done.');
+    const commitCall = calls.find((c) => c.path.endsWith('/cancel-plan'));
+    expect(commitCall.body).toEqual(expect.objectContaining({ reasonCode: 'other', note: 'Selling to family' }));
   });
 
   it('shows the per-visit prices and the series template that visits added later bill from', async () => {
