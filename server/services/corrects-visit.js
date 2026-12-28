@@ -16,7 +16,7 @@
 const { createHash } = require('node:crypto');
 const db = require('../models/db');
 const logger = require('./logger');
-const { creditCategory, LOOKBACK_DAYS, PERFORMED_OUTCOME_SQL, SOURCES_SQL, SOURCE_OF_SQL, LINKED_SQL } = require('./callback-credit');
+const { creditCategory, LOOKBACK_DAYS, PERFORMED_OUTCOME_SQL, SOURCES_SQL, SOURCE_OF_SQL, LINKED_SQL, HOME_SQL } = require('./callback-credit');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CHANGED = 'This visit changed. Check it and try again.';
@@ -30,7 +30,7 @@ const refuse = (status, code, message) => Object.assign(new Error(message), { st
  * (id null): it cannot be linked or picked, but it means another visit is not the only one.
  */
 async function candidatesFor(conn, visitId) {
-  const callback = { customer: 'cv.customer_id', visit: 'cv.id', scheduled: 'cv', day: 'cb.day', recordedAt: 'cb.recorded_at' };
+  const callback = { customer: 'cv.customer_id', visit: 'cv.id', home: 'cb.home', link: 'cv.corrects_visit_id', day: 'cb.day', recordedAt: 'cb.recorded_at' };
   const { rows } = await conn.raw(`
     SELECT src.scheduled_service_id AS id, to_char(src.service_date, 'YYYY-MM-DD') AS date, src.service_type AS service, t.name AS technician,
            COALESCE(own.service_type, cv.service_type) AS callback_service, COALESCE(src.scheduled_service_id = cv.corrects_visit_id, false) AS linked,
@@ -38,7 +38,8 @@ async function candidatesFor(conn, visitId) {
       FROM scheduled_services cv
       LEFT JOIN LATERAL (SELECT r.service_date, r.service_type, r.created_at FROM service_records r
         WHERE r.scheduled_service_id = cv.id AND r.status = 'completed' AND ${PERFORMED_OUTCOME_SQL('r')} ORDER BY r.created_at DESC, r.id DESC LIMIT 1) own ON true
-     CROSS JOIN LATERAL (SELECT COALESCE(own.service_date, cv.scheduled_date) AS day, COALESCE(own.created_at, cv.completed_at, now()) AS recorded_at) cb
+     CROSS JOIN LATERAL (SELECT COALESCE(own.service_date, cv.scheduled_date) AS day, COALESCE(own.created_at, cv.completed_at, now()) AS recorded_at,
+             ${HOME_SQL('cv.customer_id', 'cv')} AS home) cb
       JOIN ${SOURCES_SQL} src
         ON (${LINKED_SQL('src', callback)})
         OR (src.service_date >= cb.day - CAST(? AS integer) AND ${SOURCE_OF_SQL('src', callback)})
@@ -65,7 +66,9 @@ const save = (trx, id, link, setBy) => trx('scheduled_services').where({ id }).u
 async function settle(trx, visit) {
   if (visit.is_callback !== true) return save(trx, visit.id, null, null);
   if (visit.corrects_visit_set_by === 'cleared') return null;
-  if (visit.corrects_visit_id && (await candidatesFor(trx, visit.id)).some(({ id, fits }) => fits && id === visit.corrects_visit_id)) return null;
+  // The office's own pick stays for as long as it counts; the app's stays while it still fits.
+  const kept = (await candidatesFor(trx, visit.id)).find(({ id }) => id && id === visit.corrects_visit_id);
+  if (kept && (kept.fits || visit.corrects_visit_set_by === 'office')) return null;
   const only = await onlyCandidate(trx, visit.id);
   const link = only && await isFree(trx, only.id) ? only.id : null;
   return link || visit.corrects_visit_set_by ? save(trx, visit.id, link, link && 'automatic') : null;

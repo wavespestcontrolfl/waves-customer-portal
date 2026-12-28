@@ -161,6 +161,15 @@ postgres('the visit a re-service puts right (real Postgres)', () => {
     expect([...await callbacks('2069-04-01', '2069-04-30')]).toEqual([[owner, 1]]);
   });
 
+  test.each([['E', 'East'], ['Dr', 'Drive']])('Unit %s is not Unit %s', async (short, long) => {
+    const c = await customer();
+    await home(c, '5 Bay Dr', { address_line2: `Unit ${short}`, is_primary: true });
+    await visit(c, '2041-03-20', { service_address_line1: '5 Bay Dr', service_address_line2: `Unit ${long}`, service_address_zip: '00000' });
+    const id = await reservice(c, '2041-04-01');
+    await sync(id);
+    expect(await linkOf(id)).toEqual([null, null]);
+  });
+
   test('one street in two cities, with no ZIP saved, is two homes', async () => {
     const c = await customer();
     await home(c, '3 Gulf Rd', { is_primary: true });
@@ -192,6 +201,33 @@ postgres('the visit a re-service puts right (real Postgres)', () => {
     await db('scheduled_services').where({ id: original }).update({ property_id: there });
 
     expect([...await callbacks('2068-04-01', '2068-04-30')]).toEqual([[owner, 1]]);
+  });
+
+  test('an edit elsewhere on the plan never undoes the office\'s pick on a finished visit', async () => {
+    const c = await customer();
+    const older = await visit(c, '2071-03-01');
+    await visit(c, '2071-03-20', { technician_id: owner });
+    const id = await reservice(c, '2071-04-01', { status: 'completed' });
+    const next = await reservice(c, '2071-09-01', { recurring_parent_id: id });
+    const { box } = await links.readBox(id);
+    await links.setLink(id, { pick: older, stamp: box.stamp });
+    await finish({ id, customer_id: c, technician_id: owner, scheduled_date: '2071-04-02', service_type: 'Lawn Care Re-Service', is_callback: true });
+
+    await sync(next, { wholePlan: true });
+
+    expect(await linkOf(id)).toEqual([older, 'office']);
+  });
+
+  test('a link more than 60 days old still counts, in a report of that month alone', async () => {
+    const c = await customer();
+    const original = await visit(c, '2072-01-05');
+    const id = await reservice(c, '2072-02-01');
+    await sync(id);
+    await db('scheduled_services').where({ id }).update({ scheduled_date: '2072-06-10', status: 'completed' });
+    await finish({ id, customer_id: c, technician_id: owner, scheduled_date: '2072-06-10', service_type: 'Pest Control Re-Service', is_callback: true });
+
+    expect((await linkOf(id))[0]).toBe(original);
+    expect([...await callbacks('2072-06-01', '2072-06-30')]).toEqual([[hire, 1]]);
   });
 
   test('a stored link holds for every record of the re-service, one with another day and service too', async () => {
