@@ -6,6 +6,7 @@ const {
   spreaderForMixRow,
   spreaderInfoForProduct,
   spreaderCatalog,
+  dialRatesFor,
   basisLabel,
   lineLbRate,
   lineLbPer1000,
@@ -69,7 +70,7 @@ describe('the spreader number for a rate', () => {
     expect(spreaderSetting({ names: ['The Andersons 17-0-3 Fertilizer with Grubout Plus'], lbPer1000: 3.4 })).toMatchObject({ setting: 12, basis: 'label_number' });
     expect(spreaderInfoForProduct('The Andersons 17-0-3 Fertilizer with Grubout Plus').rows.every((r) => /7-ft swath/i.test(r.note))).toBe(true);
     // Products with no verified LESCO rotary setting stay weigh-test-only.
-    for (const prod of ['Snapshot 2.5TG', 'Headway G', 'Talstar XTRA Granular', 'LESCO T-Storm 2G', 'LESCO 8-0-12 Palm', 'LESCO 0-0-16 Palm', 'LESCO 8-2-12 Palm', 'Espoma Organic Soil Acidifier', 'LESCO 13-24-6 Landscape Starter', 'LESCO 8-0-10 100% PolyPlus Landscape', 'LESCO 15-0-15', 'LESCO 17-0-10', 'LESCO 20-2-10', 'LESCO 24-2-11', 'LESCO 7-1-7', 'LESCO 9-0-24', 'PGF Complete 16-4-8', 'LESCO Stonewall 0-0-7']) {
+    for (const prod of ['Snapshot 2.5TG', 'LESCO 8-0-12 Palm', 'LESCO 0-0-16 Palm', 'LESCO 8-2-12 Palm', 'Espoma Organic Soil Acidifier', 'LESCO 13-24-6 Landscape Starter', 'LESCO 8-0-10 100% PolyPlus Landscape', 'LESCO 15-0-15', 'LESCO 17-0-10', 'LESCO 20-2-10', 'LESCO 24-2-11', 'LESCO 7-1-7', 'LESCO 9-0-24', 'PGF Complete 16-4-8', 'LESCO Stonewall 0-0-7']) {
       expect(spreaderSetting({ names: [prod], lbPer1000: 3 })).toMatchObject({ setting: null, text: NO_PRODUCT_NUMBER });
       expect(spreaderInfoForProduct(prod)?.weighTestOnly?.reason?.length).toBeGreaterThan(15);
     }
@@ -78,14 +79,25 @@ describe('the spreader number for a rate', () => {
     expect(spreaderSetting({ names: ['LESCO 16-4-8 50% PolyPlus'], lbPer1000: 6.25 })).toMatchObject({ setting: 18, basis: 'label_number' });
     expect(spreaderSetting({ names: ['LESCO Elite 0-0-50 AM 18% S'], lbPer1000: 1 })).toMatchObject({ setting: 7, basis: 'label_number' });
     expect(spreaderSetting({ names: ['LESCO Elite 0-0-50 AM 18% S'], lbPer1000: 2 })).toMatchObject({ setting: 9, basis: 'label_number' });
-    // Inactive orphan Arena 0.25G removed from active config.
-    expect(spreaderInfoForProduct('Nufarm Arena 0.25G')).toBeNull();
     // Hand-only or non-spread products return null from spreaderForLine and a clear reason from spreaderInfoForProduct.
     for (const prod of ['Advion Insect Granule', 'Advion Fire Ant Bait', 'Southern Ag Manganese Sulfate', '46-0-0 Urea Professional Fertilizer', 'Espoma Organic Alfalfa Meal 2-0-2']) {
       expect(spreaderForLine({ productName: prod, raw: `${prod} — 2 lb per 1,000 sq ft`, rate: 2, rateUnit: 'lb' })).toBeNull();
       expect(spreaderInfoForProduct(prod).noNumber.reason.length).toBeGreaterThan(10);
     }
     expect(config.handheldRule).toMatch(/1235445.*two crossing passes/i);
+  });
+  test('Headway G, Talstar XTRA, Arena 0.25G and T-Storm 2G at the rates their sheets print (owner 2026-12-28)', () => {
+    const at = (name, lbPer1000) => spreaderSetting({ names: [name], lbPer1000 });
+    expect([2, 3, 4].map((lb) => at('Headway G', lb).setting)).toEqual([8, 9.5, 11]);
+    expect([2.3, 4.6].map((lb) => at('Talstar XTRA Granular Insecticide (Verge)', lb).setting)).toEqual([10.5, 14.5]);
+    expect([1.84, 2.75].map((lb) => at('Nufarm Arena 0.25G Clothianidin 0.25 Systemic Granular Insecticide', lb).setting)).toEqual([10, 13]);
+    expect(at('LESCO T-Storm 2G Fungicide', 3)).toMatchObject({ setting: 9.5, basis: 'start' });
+    expect(at('Arena 50 WDG', 2.75).setting).toBeNull();
+  });
+  test('what a Complete sheet shows: the dial for each rate, and the walking width only when it is not the usual 10 ft', () => {
+    expect(dialRatesFor('LESCO T-Storm 2G Fungicide')).toEqual([{ lbPer1000: 3, dial: '9½', walkFt: null }]);
+    expect(dialRatesFor('Talstar XTRA Granular Insecticide (Verge)')[0]).toEqual({ lbPer1000: 2.3, dial: '10½', walkFt: 8 });
+    expect(dialRatesFor('Celsius WG')).toEqual([]);
   });
   test('settingText and the line rate', () => {
     expect([settingText(9.5), settingText(11), settingText(16)]).toEqual(['9½', '11', '16']);
