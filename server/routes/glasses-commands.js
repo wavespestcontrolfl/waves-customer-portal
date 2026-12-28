@@ -24,8 +24,9 @@ const WORDS_MAX = 1000;
 const ANSWER_WITHIN_MS = 24000; // the phone waits 25 seconds
 const HEARD_WITHIN_MS = 2 * 60 * 1000; // a command is never kept to run later
 
-const glassesGate = (req, res, next) => (glassesCommandsLive() ? next() : res.status(404).json({ error: 'Not found' }));
-const photosGate = (req, res, next) => (glassesPhotosLive() ? next() : res.status(404).json({ error: 'Not found' }));
+// As the router matches it: any case, with or without a slash at the end.
+const isPhoto = (req) => /^\/photo\/?$/i.test(req.path);
+const glassesGate = (req, res, next) => ((isPhoto(req) ? glassesPhotosLive() : glassesCommandsLive()) ? next() : res.status(404).json({ error: 'Not found' }));
 
 async function glassesPassAuth(req, res, next) {
   if (req.glassesPass) return next(); // checked before the body was read
@@ -41,7 +42,7 @@ async function glassesPassAuth(req, res, next) {
 
 const glassesLimiter = rateLimit({ windowMs: 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false,
   // Photos count apart, so a run of them never uses up his commands.
-  keyGenerator: (req) => `glasses:${req.path === '/photo' ? 'photo:' : ''}${req.glassesPass?.passId}`, message: { error: 'rate limit exceeded', say: Commands.SAY.failed } });
+  keyGenerator: (req) => `glasses:${isPhoto(req) ? 'photo:' : ''}${req.glassesPass?.passId}`, message: { error: 'rate limit exceeded', say: Commands.SAY.failed } });
 
 const after = (ms) => new Promise((resolve) => { setTimeout(resolve, ms).unref(); });
 
@@ -94,7 +95,7 @@ async function photo(req, res, next) {
 router.use(noStore, glassesGate);
 router.post('/command', glassesPassAuth, command);
 router.post('/press', glassesPassAuth, press);
-router.post('/photo', photosGate, glassesPassAuth, photo);
+router.post('/photo', glassesPassAuth, photo);
 
 function bodyError(err, req, res, next) {
   if (!(err?.status >= 400 && err.status < 500)) return next(err);
@@ -106,7 +107,7 @@ function bodyError(err, req, res, next) {
 const glassesDarkGuard = [noStore, glassesGate];
 const readJson = express.json({ limit: '16kb', type: () => true });
 const readPhoto = express.raw({ limit: MAX_SERVICE_PHOTO_BYTES, type: () => true });
-const readBody = (req, res, next) => (req.path === '/photo' ? photosGate(req, res, () => readPhoto(req, res, next)) : readJson(req, res, next));
+const readBody = (req, res, next) => (isPhoto(req) ? readPhoto : readJson)(req, res, next);
 const glassesPreParsers = [glassesPassAuth, glassesLimiter, readBody, bodyError];
 
 module.exports = router;

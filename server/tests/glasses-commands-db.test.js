@@ -470,8 +470,12 @@ suite('commands from the glasses', () => {
 
     test('stays on the phone when the visit has ten', async () => {
       const visitId = await mine('Yul');
-      for (let i = 0; i < 10; i += 1) expect((await photo(visitId, jpeg())).status).toBe(200);
-      expect((await photo(visitId, jpeg())).status).toBe(409);
+      const first = jpeg();
+      expect((await photo(visitId, first)).status).toBe(200);
+      for (let i = 0; i < 8; i += 1) expect((await photo(visitId, jpeg())).status).toBe(200);
+      const lastTwo = await Promise.all([photo(visitId, jpeg()), photo(visitId, jpeg())]);
+      expect(lastTwo.map(({ status }) => status).sort()).toEqual([200, 409]);
+      expect((await photo(visitId, first)).status).toBe(200); // one it already has
       expect(await saved(visitId)).toHaveLength(10);
     }, 30000);
 
@@ -483,7 +487,12 @@ suite('commands from the glasses', () => {
       expect((await photo(visitId, jpeg(), { at: 'today' })).status).toBe(400);
       expect((await photo(visitId, Buffer.concat([jpeg(), Buffer.alloc(15 * 1024 * 1024)]))).status).toBe(413);
       delete process.env.GATE_GLASSES_PHOTOS;
-      expect((await photo(visitId, jpeg())).status).toBe(404);
+      // Off, the door is not there: no pass is checked and nothing is counted.
+      for (const token of [staff, ...Array(25).fill(pass)]) expect((await photo(visitId, jpeg(), { token })).status).toBe(404);
+      for (const path of ['photo/', 'PHOTO']) expect((await send('POST', `/api/glasses/${path}`, staff, {})).status).toBe(404);
+      process.env.GATE_GLASSES_PHOTOS = 'true';
+      expect((await photo(visitId, jpeg())).status).toBe(200);
+      await saved(visitId).del();
       expect(await saved(visitId)).toEqual([]);
     }, 30000);
   });
