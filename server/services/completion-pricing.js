@@ -82,8 +82,13 @@ function jobCadenceIsLineCadence(cadence, line) {
   return cadence === line.cadence;
 }
 
+// "Rodent Exclusion & Trapping" was one service until 2026-12-28; a quote's lines now book as the two it was split into. A visit
+// still booked as it matches either, as it did.
+const SPLIT_INTO = { rodent_exclusion: ['rodent_exclusion_only', 'rodent_trapping'] };
+
 function matchServiceLine(job, lines) {
   const matches = lines.filter((line) => {
+    if (SPLIT_INTO[job.service_key_snapshot]?.includes(line.serviceKey)) return true;
     if (job.service_id && line.serviceId) return String(job.service_id) === String(line.serviceId);
     if (job.service_key_snapshot && line.serviceKey) return job.service_key_snapshot === line.serviceKey;
     return false; // A fuzzy label cannot authorize a job's price.
@@ -734,13 +739,14 @@ function oneTimeRowsOnce(lines) {
 async function acceptedVisitQuote(service, serviceKey, database = db) {
   const { estimate } = await readEstimate(service, database);
   if (!estimate) return null;
+  const visit = { ...service, service_key_snapshot: serviceKey };
   const all = await estimateScheduleLines(database, estimate);
   const oneTime = oneTimeRowsOnce(all);
   // The schedule files a sanitation row under exclusion, so sanitation is told apart by the row itself.
   const sanitation = /^rodent_sanitation_/.test(serviceKey || '');
   const lines = oneTime.filter((line) => (sanitation ? isSanitationLine(line)
-    : !isSanitationLine(line) && matchServiceLine(service, [line]).status === 'matched'));
-  const recurring = matchServiceLine(service, all.filter((line) => line.source === 'recurring'));
+    : !isSanitationLine(line) && matchServiceLine(visit, [line]).status === 'matched'));
+  const recurring = matchServiceLine(visit, all.filter((line) => line.source === 'recurring'));
   if (recurring.status === 'matched') {
     return lines.length ? null : { estimate, lines: [recurring.line], ...pick(acceptedPricing(recurring.line), ['amount', 'unit']) };
   }
