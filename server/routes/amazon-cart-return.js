@@ -23,7 +23,8 @@ const FIELDS = ['cxml-urlencoded', 'cxml-base64'];
 
 const page = (res, status, heading, text) => res.status(status).type('html')
   .send(renderConfirmPage(heading, `<p>${text}</p><a class="btn" href="/admin/schedule?cart=1">Open the cart</a>`));
-const unread = (res) => page(res, 400, 'Cart not saved', 'The portal could not read this cart. Nothing was ordered. Start again from the portal.');
+// One answer for a cart it cannot read and for a token that is unknown, used or too old: it never says which tokens work.
+const notSaved = (res) => page(res, 404, 'Cart not saved', 'This cart could not be used, or this page was already used or is too old. Nothing was ordered. Start again from the portal.');
 
 const router = express.Router();
 router.use(noStore);
@@ -40,19 +41,19 @@ function cartXml(body) {
 
 router.post('/:token', async (req, res) => {
   const xml = cartXml(req.body);
-  if (!xml) return unread(res);
+  if (!xml) return notSaved(res);
   try {
     const result = await receiveCart({ token: req.params.token, xml });
-    if (!result) return page(res, 404, 'Cart not saved', 'This page was already used or is too old. Nothing was ordered. Start again from the portal.');
+    if (!result) return notSaved(res);
     if (result.empty) return page(res, 200, 'Nothing in the cart', 'Amazon sent an empty cart. Nothing was ordered.');
     return page(res, 200, 'Cart saved', 'Nothing is ordered yet. Check the cart in the portal and tap Buy there.');
   } catch (err) {
     logger.warn(`[amazon-cart] return refused: ${err.badMessage ? err.message : err.code || err.name}`);
-    return err.badMessage ? unread(res) : page(res, 503, 'Cart not saved', 'Something went wrong. Nothing was ordered. Start again from the portal.');
+    return err.badMessage ? notSaved(res) : page(res, 503, 'Cart not saved', 'Something went wrong. Nothing was ordered. Start again from the portal.');
   }
 });
 
 // A body the parser refused (too large, wrong encoding): the same page, never the shared error handler.
-router.use((err, _req, res, _next) => unread(res));
+router.use((err, _req, res, _next) => notSaved(res));
 
 module.exports = router;

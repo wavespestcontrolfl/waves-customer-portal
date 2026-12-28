@@ -48,15 +48,17 @@ describe('the address Amazon sends a cart back to', () => {
   });
   test.each([['too large', { 'cXML-urlencoded': 'x'.repeat(300 * 1024) }], ['without a cart', { other: 'x' }], ['with the cart twice', 'cxml-urlencoded=a&cxml-urlencoded=b']])('a form %s is not read', async (_, body) => {
     const res = await post(body);
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(404);
     expect(res.text).toContain('Nothing was ordered');
     expect(receiveCart).not.toHaveBeenCalled();
   });
   test('used, refused and failed each say that nothing was ordered', async () => {
     receiveCart.mockResolvedValueOnce(false);
-    expect((await post()).status).toBe(404);
+    const used = await post();
     receiveCart.mockRejectedValueOnce(Object.assign(new Error('not a cart'), { badMessage: true }));
-    expect((await post()).status).toBe(400);
+    const bad = await post();
+    expect(used.status).toBe(404);
+    expect([bad.status, bad.text]).toEqual([used.status, used.text]);
     receiveCart.mockRejectedValueOnce(new Error('database secret'));
     const down = await post();
     expect(down.status).toBe(503);

@@ -63,6 +63,8 @@ const first = (node, ...path) => path.reduce((at, key) => at?.[key]?.[0], node);
 /** The parsed <cXML>. sax never fetches the DTD and refuses entities it does not know; a document that declares its own is refused before that. */
 function parse(xml) {
   if (/<!ENTITY|<!DOCTYPE[^>]*\[/i.test(xml)) throw bad('declares entities');
+  // The parser stops at the end of the first document and says nothing about what follows it.
+  if (String(xml).split(/<\/cXML\s*>/).length !== 2 || !/<\/cXML\s*>\s*$/.test(xml)) throw bad('not one whole document');
   let root;
   xml2js.parseString(xml, { async: false }, (err, result) => { root = err ? null : result?.cXML; });
   if (!root || typeof root !== 'object') throw bad('not cXML');

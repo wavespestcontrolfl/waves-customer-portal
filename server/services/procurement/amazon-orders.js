@@ -46,18 +46,18 @@ function isAmazonAddress(value) {
 }
 
 /**
- * Amazon's settings, or null when one is missing or wrong. `live` only for an exact 'true': anything else is Amazon's test
- * connection. `extraCents`: the most Amazon's own order safeguards let an order cost over its cart (price and shipping). Real
- * orders need it, because without a limit on Amazon's side ours would not hold.
+ * Amazon's settings, or null when one is missing or wrong. The mode is said in full, 'test' or 'live': a slip reads as off,
+ * never as the other one. `extraCents`: the most Amazon's own order safeguards let an order cost over its cart (price and
+ * shipping); without a limit on Amazon's side ours would not hold. Both modes need it, because Amazon's page, not this
+ * setting, decides if an order is real.
  */
 function settings(env = process.env) {
   const found = { login: env.AMAZON_PUNCHOUT_LOGIN, secret: env.AMAZON_PUNCHOUT_SECRET, userEmail: env.AMAZON_PUNCHOUT_USER_EMAIL, orderUrl: env.AMAZON_PUNCHOUT_ORDER_URL };
   if (!Object.values(found).every((value) => String(value || '').trim())) return null;
   if (!isAmazonAddress(found.orderUrl)) return null;
-  const live = env.AMAZON_PUNCHOUT_LIVE === 'true';
-  const extra = String(env.AMAZON_PUNCHOUT_MAX_EXTRA_CENTS || '').trim();
-  if (live && !/^\d{1,5}$/.test(extra)) return null;
-  return { ...found, live, extraCents: Number(extra) || 0 };
+  const extra = String(env.AMAZON_PUNCHOUT_MAX_EXTRA_CENTS ?? '').trim();
+  if (!/^\d{1,5}$/.test(extra) || !['test', 'live'].includes(env.AMAZON_PUNCHOUT_MODE)) return null;
+  return { ...found, live: env.AMAZON_PUNCHOUT_MODE === 'live', extraCents: Number(extra) };
 }
 
 function mustBeOn(env) {
@@ -91,14 +91,14 @@ async function startShopping({ adminId, env = process.env, fetchImpl = fetch }) 
 
 /**
  * The cart Amazon's page posts through the staff member's browser, so nobody is signed in here: the token is the only key,
- * it works once, and all it can do is store a waiting cart. `false`: unknown, used or expired. Throws `badMessage`.
+ * it works once, and all it can do is store a waiting cart. `false`: unknown, used or expired. Throws `badMessage`, before
+ * the token is looked up, so a bad message says nothing about it.
  */
 async function receiveCart({ token, xml, now = new Date() }) {
+  const { buyerCookie, lines, itemCents, shippingCents, taxCents, totalCents } = cxml.readCart(xml);
   const waiting = () => db('amazon_carts').where({ return_token_hash: hashOf(token), status: 'started' }).where('return_expires_at', '>', now);
   const session = await waiting().first('id', 'buyer_cookie');
-  if (!session) return false;
-  const { buyerCookie, lines, itemCents, shippingCents, taxCents, totalCents } = cxml.readCart(xml);
-  if (buyerCookie !== session.buyer_cookie) return false;
+  if (!session || buyerCookie !== session.buyer_cookie) return false;
   if (!lines.length) return { empty: true }; // they left without a cart; the same page can still send one
   const stored = await waiting().where({ id: session.id }).update({
     status: 'returned', returned_at: now, updated_at: now, lines: JSON.stringify(lines), item_cents: itemCents, shipping_cents: shippingCents, tax_cents: taxCents, total_cents: totalCents,
@@ -127,20 +127,20 @@ const unsettled = (conn) => amazonOrders(conn).whereIn('status', ['placing', 'ne
 const lockLimits = (trx) => trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [CAPS_LOCK_KEY]);
 
 /** Why this cart cannot be bought now, or null. */
-function cartRefusal(cart, { totalCents, config, now }) {
+function cartRefusal(cart, { totalCents, maxCents, config, now }) {
   if (cart?.status !== 'returned') return refuse('This cart was already sent or removed.', 'cart_used');
-  if (cart.total_cents !== totalCents) return refuse('The cart changed. Reload and check it.', 'cart_changed');
+  if (cart.total_cents !== totalCents || countedCents(cart, config) !== maxCents) return refuse('The cart changed. Reload and check it.', 'cart_changed');
   if (cart.test_mode === config.live) return refuse('A setting changed. Fill a new cart on Amazon.', 'switch_changed');
   if (now.getTime() - new Date(cart.returned_at).getTime() > CART_APPROVAL_MS) return refuse('This cart is more than two hours old. Fill a new one on Amazon.', 'cart_expired');
   return null;
 }
 
 /** Claims the cart for one order, in one transaction: from its commit on, no other tap can send it. */
-async function claimCart(trx, { cartId, totalCents, adminId, config, env }) {
+async function claimCart(trx, { cartId, totalCents, maxCents, adminId, config, env }) {
   await lockLimits(trx);
   const now = new Date(); // after the wait for the lock
   const cart = await trx('amazon_carts').where({ id: cartId }).forUpdate().first();
-  const no = cartRefusal(cart, { totalCents, config, now });
+  const no = cartRefusal(cart, { totalCents, maxCents, config, now });
   if (no) throw no;
   if (await unsettled(trx).first('id')) throw refuse('Check the last Amazon order first.', 'order_unclear');
   const cents = countedCents(cart, config);
@@ -184,10 +184,10 @@ const readOutcome = (code) => {
   return NOT_TAKEN.has(code) ? { status: 'failed', error: `refused_by_store: ${code}`, answer: code } : { status: 'needs_review', error: `${UNCLEAR}: ${code || 'no answer'}`, answer: code };
 };
 
-/** Buy: `totalCents` is the total on the button. Sends the cart to Amazon once. */
-async function buyCart({ cartId, totalCents, adminId, env = process.env, fetchImpl = fetch }) {
+/** Buy: `totalCents` is the total on the button, `maxCents` the most it can cost, shown with it. Sends the cart to Amazon once. */
+async function buyCart({ cartId, totalCents, maxCents, adminId, env = process.env, fetchImpl = fetch }) {
   const config = mustBeOn(env);
-  const { cart, order, poNumber } = await db.transaction((trx) => claimCart(trx, { cartId, totalCents, adminId, config, env }));
+  const { cart, order, poNumber } = await db.transaction((trx) => claimCart(trx, { cartId, totalCents, maxCents, adminId, config, env }));
   const body = cxml.orderRequest(headerOf(config), { poNumber, userEmail: config.userEmail, lines: cart.lines, itemCents: cart.item_cents, shippingCents: cart.shipping_cents, taxCents: cart.tax_cents });
   const code = await post(config.orderUrl, body, fetchImpl).then(cxml.readStatus).catch((err) => {
     logger.error(`[amazon-cart] ${cart.id} order sent, no answer: ${err.name}`);
@@ -206,13 +206,17 @@ async function markDeadOrders({ conn = db, now = new Date() } = {}) {
 }
 
 /**
- * What a person saw on Amazon. An unclear order: it is there or not. One that was sent: only that Amazon refused it later,
- * by email. Not there or refused: it stops counting toward the limits, and the row keeps who said so.
+ * What a person saw on Amazon: `there` or `not_there` for an unclear order, `refused` for one that was sent and that Amazon
+ * refused later, by email. Each answers one state only, so an old screen cannot undo a newer answer. Not there or refused: it
+ * stops counting toward the limits, and the row keeps who said so.
  */
-async function answerUnclear({ cartId, wentThrough, adminId }) {
+const ANSWERS = { there: 'needs_review', not_there: 'needs_review', refused: 'placed' };
+async function answerOrder({ cartId, answer, adminId }) {
+  if (!Object.hasOwn(ANSWERS, answer)) throw refuse('Say if the order is on Amazon.', 'no_answer', 400);
+  const wentThrough = answer === 'there';
   return db.transaction(async (trx) => {
     await lockLimits(trx);
-    const order = await amazonOrders(trx).where({ amazon_cart_id: cartId }).whereIn('status', wentThrough ? ['needs_review'] : ['needs_review', 'placed'])
+    const order = await amazonOrders(trx).where({ amazon_cart_id: cartId, status: ANSWERS[answer] })
       .whereRaw("NULLIF(evidence->>'revokedAt', '') IS NULL").forUpdate().first();
     if (!order) throw refuse('This order was already checked.', 'cart_used');
     const now = new Date();
@@ -220,7 +224,7 @@ async function answerUnclear({ cartId, wentThrough, adminId }) {
     await trx('vendor_orders').where({ id: order.id }).update({
       ...(wentThrough ? { status: 'placed', error: null } : {}), evidence: trx.raw('evidence || ?::jsonb', [JSON.stringify(seen)]), updated_at: now,
     });
-    await auditVendorOrder({ vendor_order_id: order.id, restock_request_id: null, vendor_id: order.vendor_id, adapter: ADAPTER, outcome: wentThrough ? 'placed' : 'revoked', amount_cents: order.amount_cents, reason: 'checked on Amazon', actor_type: 'admin', actor_id: adminId, trx });
+    await auditVendorOrder({ vendor_order_id: order.id, restock_request_id: null, vendor_id: order.vendor_id, adapter: ADAPTER, outcome: wentThrough ? 'placed' : 'revoked', amount_cents: order.amount_cents, reason: `checked on Amazon: ${answer}`, actor_type: 'admin', actor_id: adminId, trx });
     const ids = await trx('notifications').where({ recipient_type: 'admin' }).whereRaw("metadata->>'dedupeKey' = ?", [alertKey(cartId)]).pluck('id');
     await require('../admin-alert-episodes').closeAdminAlertIds(trx, ids, 'order_reconciled', { resolution: 'Checked on Amazon' });
     return { state: wentThrough ? 'sent' : 'removed' };
@@ -235,11 +239,12 @@ async function removeCart({ cartId }) {
 
 function cartView(row, { config, blocked, now }) {
   const state = row.order_status ? STATES[row.order_status] : 'waiting';
-  const no = state === 'waiting' ? (config && cartRefusal(row, { totalCents: row.total_cents, config, now })?.message) || blocked(row) : null;
+  const no = state === 'waiting' ? (config && cartRefusal(row, { totalCents: row.total_cents, maxCents: countedCents(row, config), config, now })?.message) || blocked(row) : null;
   return {
     id: row.id, state, why: state === 'stopped' ? 'Amazon did not take it. Nothing was ordered.' : no, testMode: row.test_mode, poNumber: row.po_number, at: row.returned_at,
     lines: row.lines.map(({ itemId, name, quantity, unitCents }) => ({ itemId, name, quantity, unitCents })),
     itemCents: row.item_cents, shippingCents: row.shipping_cents, taxCents: row.tax_cents, totalCents: row.total_cents,
+    ...(state === 'waiting' && config ? { maxCents: countedCents(row, config) } : {}),
   };
 }
 
@@ -262,4 +267,4 @@ async function readAmazonCarts({ env = process.env, now = new Date() } = {}) {
   return { on: Boolean(config), carts: rows.map((row) => cartView(row, { config, blocked, now })) };
 }
 
-module.exports = { RETURN_PATH, startShopping, receiveCart, buyCart, removeCart, answerUnclear, markDeadOrders, readAmazonCarts };
+module.exports = { RETURN_PATH, startShopping, receiveCart, buyCart, removeCart, answerOrder, markDeadOrders, readAmazonCarts };
