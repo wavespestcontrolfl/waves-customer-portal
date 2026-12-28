@@ -157,6 +157,7 @@ describe('POST /call-status Twilio failure alert filter', () => {
   test.each([
     ['a usable Twilio time', { Timestamp: 'Tue, 08 Dec 2026 10:29:59 +0000' }, 'ended_at', '2026-12-08T10:29:59.000Z'],
     ['no Twilio time', {}, 'hangup_seen_at', '2026-12-08T10:30:00.000Z'],
+    ['a Twilio time before the row began (a row recovered after the call)', { Timestamp: 'Tue, 08 Dec 2026 10:20:00 +0000' }, 'hangup_seen_at', '2026-12-08T10:20:00.000Z'],
   ])('saves when the caller hung up with %s', async (_label, patch, key, at) => {
     setupCallStatusDb({ rowOverrides: { created_at: new Date('2026-12-08T10:29:00.000Z') } });
     let trx;

@@ -81,6 +81,13 @@ function useHangupMemory() {
   }, []);
 }
 
+// A late signal for a call that is over must not push aside the call on screen, unless that one is over too and older
+// (a quick missed call whose hang-up beat its own ring signal).
+function isLateSignal(call, shownId, shown) {
+  if (call.state !== 'ended' || !shownId || shownId === call.call_id) return false;
+  return shown?.state !== 'ended' || Date.parse(call.started_at) <= Date.parse(shown.started_at);
+}
+
 function useCallSocket({ enabled, authEpoch, onCallPop, onCallEnd, onConnect }) {
   useEffect(() => {
     if (!enabled) return undefined;
@@ -112,6 +119,8 @@ export default function useCallScreenPop(enabled) {
   const detailSeqRef = useRef(0);
   const selectionSeqRef = useRef(0);
   const activeCallIdRef = useRef(null);
+  const activeCallRef = useRef(null);
+  activeCallRef.current = activeCall;
   const detailAbortRef = useRef(null);
   const activeAbortRef = useRef(null);
   const propertyIdRef = useRef(null);
@@ -194,8 +203,7 @@ export default function useCallScreenPop(enabled) {
     // One call signals twice, at ring and at answer. A dismissed call stays dismissed.
     if (!payload?.call_id || dismissedRef.current.has(payload.call_id)) return;
     const call = withHangup(payload);
-    // A late signal for a call that is over must not push aside the call on screen.
-    if (call.state === 'ended' && activeCallIdRef.current && activeCallIdRef.current !== call.call_id) return;
+    if (isLateSignal(call, activeCallIdRef.current, activeCallRef.current)) return;
     selectionSeqRef.current += 1;
     activeCallIdRef.current = payload.call_id;
     setDetail((prev) => (prev?.call_id === payload.call_id ? prev : null));
@@ -206,7 +214,6 @@ export default function useCallScreenPop(enabled) {
 
   // Only marks a card that is already up for this call. It never opens or replaces one.
   const onCallEnd = useCallback((payload) => {
-    if (!payload?.call_id) return;
     withHangup(payload);
     setActiveCall((prev) => (prev ? withHangup(prev) : prev));
   }, [withHangup]);
@@ -231,9 +238,7 @@ export default function useCallScreenPop(enabled) {
   }, [dismiss, hydrateActive]);
   useCloseAfterHangup(activeCall, openedFromLinkRef, expire);
 
-  const selectProperty = useCallback((propertyId) => {
-    if (activeCall?.call_id) void loadDetail(activeCall.call_id, propertyId);
-  }, [activeCall?.call_id, loadDetail]);
+  const selectProperty = useCallback((propertyId) => loadDetail(activeCall?.call_id, propertyId), [activeCall?.call_id, loadDetail]);
 
   const matchedDetail = detail && activeCall && detail.call_id === activeCall.call_id ? detail : null;
   return { activeCall, detail: matchedDetail, loadingDetail, open, setOpen, elapsedSec, dismiss, selectProperty };

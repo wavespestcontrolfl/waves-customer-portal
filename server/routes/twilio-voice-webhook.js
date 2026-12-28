@@ -4480,7 +4480,7 @@ router.post('/call-status', async (req, res) => {
           // first terminal callback (the existing key wins on a retry).
           // On terminal inbound status, also transition any still-'gated'
           // preconnect_screen to 'abandoned' (caller hung up mid-prompt).
-          ...callStatusMetadataPatch(trx, { existing, isOutbound, callStatus: CallStatus, callEndedAt }),
+          ...callStatusMetadataPatch(trx, { existing, isOutbound, callStatus: CallStatus, callEndedAt, timestamp: req.body.Timestamp }),
           updated_at: new Date(),
         });
         return;
@@ -5163,10 +5163,10 @@ function hangupSeenStamp({ CallStatus, Timestamp }) {
   return { hangup_seen_at: new Date(Math.min(Date.parse(Timestamp) || Date.now(), Date.now())).toISOString() };
 }
 
-function callStatusMetadataPatch(trx, { existing = null, isOutbound, callStatus, callEndedAt }) {
+function callStatusMetadataPatch(trx, { existing = null, isOutbound, callStatus, callEndedAt, timestamp }) {
   if (!TERMINAL_CALL_STATUSES.has(callStatus) || (isOutbound && !callEndedAt)) return {};
   const baseExpr = `jsonb_build_object('${callEndedAt ? 'ended_at' : 'hangup_seen_at'}', ?::text) || COALESCE(metadata, '{}'::jsonb)`;
-  const at = [callEndedAt || hangupSeenStamp({ CallStatus: callStatus }).hangup_seen_at];
+  const at = [callEndedAt || hangupSeenStamp({ CallStatus: callStatus, Timestamp: timestamp }).hangup_seen_at];
   const abandonScreen = !isOutbound && parseJsonObject(existing?.metadata).preconnect_screen === 'gated';
   if (abandonScreen) {
     return {

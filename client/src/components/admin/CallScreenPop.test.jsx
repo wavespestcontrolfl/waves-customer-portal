@@ -414,6 +414,19 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
       expect(bar()).toHaveTextContent('Live call 20:00');
     });
 
+    it('shows a quick missed call over an older ended card, but not the other way round', async () => {
+      renderPop();
+      await signal({ state: 'ended', ended_at: iso(T0 + MIN) });
+      const newer = { call_id: 'call-b', state: 'ringing', started_at: iso(T0 + 2 * MIN) };
+      server.detail['call-b'] = { caller_name: 'Newer Caller', started_at: newer.started_at };
+      await hangUp('call-b', T0 + 2 * MIN);
+      await signal(newer);
+      expect(bar()).toHaveTextContent('Newer Caller');
+      expect(bar()).toHaveTextContent('Call ended');
+      await signal();
+      expect(bar()).toHaveTextContent('Newer Caller');
+    });
+
     it('stays ended when an answer signal or a slower read lands after the hang-up', async () => {
       renderPop();
       await signal({ state: 'ringing' });
