@@ -1511,6 +1511,7 @@ function mapV1ToLegacyShape(v1Result) {
           'oneTimePestMemberPerkUnclamped',
         ]));
       }
+      Object.assign(item, require('../estimate-floor-signal-replay').pickBooleanRuleStamps(li, require('./one-time-minimum').STAMPS));
       if (li.treatments !== undefined) item.treatments = li.treatments;
       if (li.spacing !== undefined) item.spacing = li.spacing;
       if (li.lawnType !== undefined) item.lawnType = li.lawnType;

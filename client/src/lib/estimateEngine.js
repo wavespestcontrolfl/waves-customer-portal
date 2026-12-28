@@ -226,6 +226,11 @@ export function recommendClientMosquitoProgram(inputs = {}) {
 // server ONE_TIME.mosquito.floor (owner 2026-10-25).
 export const ONE_TIME_MOSQUITO_FLOOR = 199;
 
+// The least a customer already on a plan pays for a one-time pest or mosquito
+// visit on a new quote; mirrors server PLAN_CUSTOMER_MINIMUM
+// (pricing-engine/one-time-minimum.js, owner 2026-12-28).
+export const PLAN_CUSTOMER_MINIMUM = 149;
+
 // One-time mosquito base price for a treatable area, mirroring the
 // server-authoritative band (server/services/pricing-engine/constants.js
 // ONE_TIME.mosquito, repriced 2026-10-25 to a $199 start whose steps shrink
@@ -748,7 +753,7 @@ function clientPestFootprintBrackets(useLargeHomeBrackets) {
 }
 
 function clientOneTimePestWithClamp(discountedOneTimePrice, quarterlyBase, inputs, isRC) {
-  const fp = Math.max(ONE_TIME_PEST_NEW_RULE.floor, discountedOneTimePrice);
+  const fp = Math.max(isRC ? PLAN_CUSTOMER_MINIMUM : ONE_TIME_PEST_NEW_RULE.floor, discountedOneTimePrice);
   const unclamp = isRC && inputs.oneTimePestMemberPerkUnclamped === true;
   return !unclamp && fp <= quarterlyBase + 99 ? quarterlyBase + 100 : fp;
 }
@@ -2570,6 +2575,9 @@ export function calculateEstimate(inputs) {
     legacyPricingRules: false,
     // One-time pest for new quotes (2026-11-26): this fallback prices under the new rule.
     legacyOneTimePestBuffer: false,
+    // The plan customer's $149 one-time minimum (2026-12-28): this fallback prices at it.
+    legacyOneTimePestMin199: false,
+    legacyOneTimeMosquitoMin199: false,
     // Pest above the 5,500 sq ft table (2026-11-26): the premium is server-only (its rate and start are code constants there; this
     // mirror keeps the table as a literal, so it cannot price the premium in step with the server). At or below 5,500 the premium is
     // zero and the fallback is the new rule (false). Above it with pest requested the fallback priced the flat top, so it does not
@@ -3401,8 +3409,8 @@ export function calculateEstimate(inputs) {
     const treatableSqFt = Math.max(0, Math.round(lotSqFt - footprint - estimateHardscape()));
     const p = oneTimeMosquitoLadderPrice(treatableSqFt);
     const addOns = mosquitoStationCount * 75 + mosquitoDunkCount * 15;
-    // $199 list minimum after the recurring-customer perk (server ONE_TIME.mosquito.floor).
-    const fp = Math.max(ONE_TIME_MOSQUITO_FLOOR, Math.round((p + addOns) * rD));
+    // The minimum applies after the recurring-customer perk, as on the server.
+    const fp = Math.max(isRC ? PLAN_CUSTOMER_MINIMUM : ONE_TIME_MOSQUITO_FLOOR, Math.round((p + addOns) * rD));
     const detailParts = [];
     if (mosquitoStationCount > 0) detailParts.push(`${mosquitoStationCount} stations`);
     if (mosquitoDunkCount > 0) detailParts.push(`${mosquitoDunkCount} Bti dunks`);

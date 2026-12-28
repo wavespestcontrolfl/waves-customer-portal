@@ -555,7 +555,7 @@
   "GATE_ONE_TAP_PURCHASE": ["Customers add services in the app", "Lets customers book a new recurring service in the app, with an email confirmation and no charge then."],
   "GATE_ONE_TAP_REPORT": ["One-tap pest visit report", "The recurring pest report starts writing when the technician taps a rating."],
   "GATE_ONE_TEXT_PER_CUSTOMER_DAY": ["One on-the-way text per day", "Limits on-the-way and arrived texts to one each per customer, address and technician per day."],
-  "GATE_ONE_TIME_PEST_MEMBER_PERK_UNCLAMP": ["Member price on one-time pest jobs", "Members can get a lower one-time pest price on the first visit, never below $199."],
+  "GATE_ONE_TIME_PEST_MEMBER_PERK_UNCLAMP": ["Member price on one-time pest jobs", "Members can get a lower one-time pest price on the first visit, never below $149 ($199 on older quotes)."],
   "GATE_ONE_TIME_PEST_NO_HOME_AGE": ["One-time pest price ignores home age", "Removes the home-age adjustment from one-time pest prices quoted with a pest plan."],
   "GATE_ONSITE_CALLER_DEMOTE": ["Move visit texts to on-site person", "When the on-site person agrees to texts, they get the confirmation and the caller's visit texts stop."],
   "GATE_ONSITE_CONTACT_AUTO_TEXTS": ["Visit texts for on-site contacts", "Texts confirmations, reminders and tracking to an added on-site contact, but never bills or reports."],
