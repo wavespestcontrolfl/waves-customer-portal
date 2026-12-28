@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 // Each technician's day as the Board draws it: their color, and the stops they still have, in the order they drive them.
-import { useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { roughTime, startTime } from '../../../components/schedule/timeWindow';
 import { adminFetch } from '../../../utils/admin-fetch';
 import useOfficeList from '../followUps/useOfficeList';
@@ -48,6 +48,21 @@ export function useRoutes({ techs, jobs, arrivals, colors }) {
       return { tech, name: names[i], color: colors[ids.indexOf(tech.id) % colors.length], stops, next: stops.find((stop) => !stop.at) };
     });
   }, [techs, jobs, arrivals, colors]);
+}
+
+const pinOf = ({ lat, lng }) => (lat == null || lng == null ? null : { lat, lng });
+
+/** The road each technician drives, { [technicianId]: [{ lat, lng }] }: from where they are, through the stops they still have. One whose
+ *  roads are not known is left out. Asked again when a stop changes or a truck moves; the server asks Google only for road it has not got. */
+export function useRoads(routes) {
+  const asked = routes.map(({ tech, stops }) => ({ id: tech.id, from: tech.out_today ? null : pinOf(tech), stops: stops.map(({ job }) => pinOf(job)).filter(Boolean) }))
+    .filter(({ from, stops }) => stops.length + Boolean(from) > 1);
+  const body = JSON.stringify({ routes: asked });
+  const latest = useRef(body);
+  useEffect(() => { latest.current = body; }, [body]);
+  const read = useCallback(() => adminFetch('/admin/dispatch/roads', { method: 'POST', body: latest.current }).then(({ roads }) => roads), []);
+  const { data, failed } = useOfficeList(asked.length ? read : null, body);
+  return (!failed && data) || {};
 }
 
 export const timeOf = (job) => startTime(job.window_start) || 'Any time';
