@@ -7,6 +7,7 @@
  */
 const db = require('../../models/db');
 const { refusal, callApp } = require('./tech-app-call');
+const { addedByTechnicianFilter } = require('../technician-visit-scope');
 const { resolveCloseCatalogService } = require('./booking-service-match');
 
 const REPEATS = {
@@ -17,7 +18,7 @@ const REPEATS = {
 const tool = {
   name: 'book_visit',
   description: `Book a visit for the technician themself, as Book on a stop does. It returns a PREVIEW first and books nothing.
-Pass service_id (one of their stops) for that stop's customer and home, or customer_id for a customer they just added. Ask for the service, the day and the start hour when they did not say them. Never guess one.
+Pass service_id (one of their stops) for that stop's customer and home. For a customer they added in the last 7 days who has no stop yet, pass customer_name as they said it. Ask for the service, the day and the start hour when they did not say them. Never guess one.
 The app sets the price. Pass own_price only when the technician named a price, and repeat only when they asked for a repeating plan.
 The customer gets the usual visit reminders and no confirmation text. Moving or cancelling a visit is not done here.
 Use for: "book her a flea treatment Thursday at 10", "put them on quarterly pest from January 12 at 9".`,
@@ -25,7 +26,8 @@ Use for: "book her a flea treatment Thursday at 10", "put them on quarterly pest
     type: 'object',
     properties: {
       service_id: { type: 'string', format: 'uuid', description: 'Scheduled service ID of the stop' },
-      customer_id: { type: 'string', format: 'uuid', description: 'A customer the technician just added, who has no stop yet' },
+      customer_name: { type: 'string', description: 'A customer the technician just added, who has no stop yet' },
+      customer_id: { type: 'string', format: 'uuid', description: 'The one they chose, when this tool answered with choices' },
       service: { type: 'string', description: 'What to book, as the service list names it' },
       date: { type: 'string', description: 'YYYY-MM-DD' },
       start: { type: 'string', pattern: '^([01]\\d|2[0-3]):00$', description: 'Start hour, 24-hour, like 14:00. Visits start on the hour' },
@@ -70,31 +72,51 @@ async function timeWarnings({ date, start }, { service, customerId, propertyId, 
   ].filter(Boolean);
 }
 
-const customerOf = (input) => (input.service_id
-  ? db('scheduled_services').join('customers', 'customers.id', 'scheduled_services.customer_id').where('scheduled_services.id', input.service_id)
-  : db('customers').where('customers.id', input.customer_id)).first('customers.id', 'customers.first_name', 'customers.last_name');
+const HOME = ['address_line1', 'address_line2', 'city', 'zip'];
+const customerOf = ({ stopId, customerId }) => (stopId
+  ? db('scheduled_services').join('customers', 'customers.id', 'scheduled_services.customer_id').where('scheduled_services.id', stopId)
+  : db('customers').where('customers.id', customerId)).first('customers.id', 'customers.first_name', 'customers.last_name', ...HOME.map((column) => `customers.${column}`));
 
-const pathOf = (input) => `/api/admin/schedule/${input.service_id ? input.service_id : `new-customer/${input.customer_id}`}/next-visit`;
+/** Whose visit it is: their stop, or a customer they added (technician-visit-scope.js), who may have no stop to name. */
+async function whoFor(input, techId) {
+  if (input.service_id) return { stopId: input.service_id, path: `/api/admin/schedule/${input.service_id}/next-visit` };
+  let customerId = input.customer_id;
+  if (!customerId && input.customer_name) {
+    const mine = (query) => addedByTechnicianFilter({ technicianId: techId }, query);
+    try {
+      customerId = (await require('./tech-tools').customerByName(input.customer_name.trim(), mine))?.id;
+    } catch (err) {
+      if (err.answer) return { failed: err.answer };
+      throw err;
+    }
+    if (!customerId) return { failed: refusal('No customer they added in the last 7 days has that name. Ask which stop it is for.', 'which_customer') };
+  }
+  if (!customerId) return { failed: refusal('Ask which stop or new customer this is for.', 'which_customer') };
+  return { customerId, path: `/api/admin/schedule/new-customer/${customerId}/next-visit` };
+}
 
 async function preview(input, techId, signIn) {
-  if (!input.service_id && !input.customer_id) return refusal('Ask which stop or new customer this is for.', 'which_customer');
+  const who = await whoFor(input, techId);
+  if (who.failed) return who.failed;
   const { service, failed } = await serviceNamed(input.service, signIn);
   if (failed) return failed;
   const query = new URLSearchParams({ serviceId: service.id, ...(input.repeat ? { repeat: input.repeat } : {}) });
   // The app answers only for their own stop or a customer they added, so the name is read after it said yes.
-  const { answer: quote, ...refused } = await callApp('GET', `${pathOf(input)}?${query}`, signIn);
+  const { answer: quote, ...refused } = await callApp('GET', `${who.path}?${query}`, signIn);
   if (!quote) return refused;
   if (input.own_price !== undefined && !quote.plans) return refusal('Ask the office to change a price.', 'not_allowed');
-  const customer = await customerOf(input);
+  const customer = await customerOf(who);
+  const propertyId = quote.place?.propertyId || null;
+  const home = propertyId ? await db('customer_properties').where({ id: propertyId }).first(...HOME) : customer;
   const usual = quote.price ?? null;
   return {
     preview: true, tool: 'book_visit', notifies_customer: true,
-    name: [customer.first_name, customer.last_name].filter(Boolean).join(' '), service: service.name,
+    name: [customer.first_name, customer.last_name].filter(Boolean).join(' '), address: HOME.map((column) => home[column]).filter(Boolean).join(', '), service: service.name,
     date: input.date, start: input.start, repeat: REPEATS[input.repeat],
     covered: Boolean(quote.covered), usual_price: usual, price: quote.covered ? null : (input.own_price ?? usual), visit_note: input.note,
-    warnings: await timeWarnings(input, { service, customerId: customer.id, propertyId: quote.place?.propertyId, techId }, signIn),
-    // The booking the card approves: the app books this service only while this is still its price.
-    _version: { serviceId: service.id, price: usual },
+    warnings: await timeWarnings(input, { service, customerId: customer.id, propertyId, techId }, signIn),
+    // The booking the card approves: the app books it only while this is still its price and its home.
+    _version: { path: who.path, serviceId: service.id, price: usual, propertyId },
     note: 'PREVIEW ONLY: nothing was booked.',
   };
 }
@@ -103,8 +125,8 @@ async function run(input, { techId }, signIn) {
   if (input.confirmed !== true) return preview(input, techId, signIn);
   const approved = input._verified_booking;
   if (!approved?.serviceId) return refusal('This card is out of date. Ask again for a new one.', 'preview_changed');
-  const { answer, ...failed } = await callApp('POST', pathOf(input), signIn, {
-    serviceId: approved.serviceId, date: input.date, start: input.start, price: approved.price,
+  const { answer, ...failed } = await callApp('POST', approved.path, signIn, {
+    serviceId: approved.serviceId, date: input.date, start: input.start, price: approved.price, propertyId: approved.propertyId,
     ...(input.note ? { note: input.note } : {}), ...(input.repeat ? { repeat: input.repeat } : {}), ...(input.own_price === undefined ? {} : { ownPrice: input.own_price }),
   });
   return answer ? { success: true, booked_visit_id: answer.id, warnings: answer.warnings || [] } : failed;
@@ -120,6 +142,7 @@ const messageOf = (card) => `The customer gets the usual visit reminders${card.r
 
 const lines = (card) => [
   `Books ${card.service} for ${card.name}`,
+  `At ${card.address}`,
   `Starts ${card.date} at ${card.start}, with you`,
   card.repeat && `Repeats ${card.repeat}`,
   `Price per visit: ${priceOf(card)}`,

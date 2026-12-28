@@ -89,16 +89,18 @@ describe('book_visit', () => {
       const [status, answer] = /services-dropdown/.test(url) ? [200, { groups: [{ items: SERVICES }] }] : /slot-check/.test(url) ? app.slot : method === 'POST' ? app.book : app.quote;
       return { ok: status < 300, status, json: async () => answer };
     });
-    db.connection = () => ({ join() { return this; }, where() { return this; }, whereIn() { return this; }, select: async () => SERVICES.filter((row) => !row.retiredForSale), first: async () => ({ id: 'c1', first_name: 'Zed', last_name: 'Quibble' }) });
+    db.connection = () => ({ join() { return this; }, where() { return this; }, whereIn() { return this; }, select: async () => SERVICES.filter((row) => !row.retiredForSale), first: async () => ({ id: 'c1', first_name: 'Zed', last_name: 'Quibble', address_line1: '12 Test Way', city: 'Bradenton', zip: '34205' }) });
   });
   afterEach(() => { delete process.env.GATE_TECH_BOOK_VISIT; global.fetch = realFetch; });
   const run = (more) => executeTechActionTool('book_visit', { ...ASK, ...more }, { techId: 'tech-1', techRole: 'technician' }, { staffAuthorization: 'Bearer synthetic-token' });
   const booked = () => sent.filter(({ method, path }) => method === 'POST' && /next-visit/.test(path));
 
   test('the card shows the app\'s price and what the customer gets, and books nothing', async () => {
+    app.quote = [200, { price: 120, place: { propertyId: 'home-2' } }];
     app.slot = [200, { ok: true, results: [{ conflicts: [{ id: 'x' }], shiftWarning: 'Your shift ends at 10 AM.' }] }];
     const card = await run();
-    expect(card).toMatchObject({ preview: true, name: 'Zed Quibble', service: 'Flea Treatment', price: 120, notifies_customer: true, warnings: ['Another visit is at this time', 'Your shift ends at 10 AM.'], _version: { serviceId: 'svc-flea', price: 120 } });
+    expect(card).toMatchObject({ preview: true, name: 'Zed Quibble', service: 'Flea Treatment', price: 120, notifies_customer: true, warnings: ['Another visit is at this time', 'Your shift ends at 10 AM.'], _version: { path: `/api/admin/schedule/${STOP}/next-visit`, serviceId: 'svc-flea', price: 120, propertyId: 'home-2' } });
+    expect(card.address).toBe('12 Test Way, Bradenton, 34205');
     expect(sent.find(({ path }) => /slot-check/.test(path)).body.targets[0]).toMatchObject({ window: { start: '10:00', end: '11:30' }, technicianId: 'tech-1', customerId: 'c1' });
     const { cardLines } = require('../services/intelligence-bar/tech-action-tools');
     expect(cardLines(card).map(({ text }) => text).join('\n')).toMatch(/usual visit reminders\. A first roach, bed bug or flea visit also sends them the prep text and emails now/);
@@ -110,9 +112,9 @@ describe('book_visit', () => {
   test('the tap books what the card showed: its service, its price, as a technician', async () => {
     expect(await run({ confirmed: true })).toMatchObject({ code: 'preview_changed' });
     expect(booked()).toEqual([]);
-    expect(await run({ confirmed: true, note: 'Dog inside', _verified_booking: { serviceId: 'svc-flea', price: 120 } })).toMatchObject({ success: true, booked_visit_id: 'visit-1' });
+    expect(await run({ confirmed: true, note: 'Dog inside', _verified_booking: { path: `/api/admin/schedule/${STOP}/next-visit`, serviceId: 'svc-flea', price: 120, propertyId: 'home-2' } })).toMatchObject({ success: true, booked_visit_id: 'visit-1' });
     expect(booked()).toEqual([{ method: 'POST', path: `/admin/schedule/${STOP}/next-visit`, headers: expect.objectContaining({ Authorization: 'Bearer synthetic-token', 'x-waves-field-view': 'technician' }),
-      body: { serviceId: 'svc-flea', date: '2099-02-03', start: '10:00', price: 120, note: 'Dog inside' } }]);
+      body: { serviceId: 'svc-flea', date: '2099-02-03', start: '10:00', price: 120, propertyId: 'home-2', note: 'Dog inside' } }]);
   });
 
   test('two services, an unknown service, no stop and a stop that is not theirs are asked about, never guessed', async () => {

@@ -81,7 +81,7 @@ const COVERED = {
   add_house_note: /^(Adds to the house note|Technicians read it)/,
   message_office: /^(Sends the office|About the stop|Only the office)/,
   add_customer: /^(Adds |Phone |Email |Address |Note: |The office is told)/,
-  book_visit: /^(Books |Starts |Repeats |Price per visit|Visit note|The customer gets|Check: )/,
+  book_visit: /^(Books |At |Starts |Repeats |Price per visit|Visit note|The customer gets|Check: )/,
 };
 const RECORD_KEEPING = /\baudit (entry|row)\b|activity history|^Clears stale tracker|^Closes any open running-late/;
 const LIVE = ['en_route', 'on_site'];
@@ -322,7 +322,7 @@ WORDS.book_visit = ({ preview: card }) => {
   const { booking } = require('./tech-book-action');
   return {
     title: `Book ${first(card.name)}'s ${visitName(card.service)}?`,
-    rows: [{ label: 'When', value: slot(card.date, card.start) }, { label: 'Repeats', value: card.repeat }, { label: 'Price', value: booking.priceOf(card) }, { label: 'Note', value: card.visit_note }],
+    rows: [{ label: 'When', value: slot(card.date, card.start) }, { label: 'Where', value: card.address }, { label: 'Repeats', value: card.repeat }, { label: 'Price', value: booking.priceOf(card) }, { label: 'Note', value: card.visit_note }],
     lines: [`${booking.messageOf(card)}.`], warnings: card.warnings,
     button: 'Book', done: `Booked for ${slot(card.date, card.start)}.`, not_done: 'Nothing was booked.', says: ['contact', 'price', 'overlap', 'undo'],
   };

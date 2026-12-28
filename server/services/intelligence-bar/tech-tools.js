@@ -1309,4 +1309,5 @@ module.exports = {
   executeTechTool,
   extractProtocolSnippet,
   searchLiveProtocols,
+  customerByName,
 };

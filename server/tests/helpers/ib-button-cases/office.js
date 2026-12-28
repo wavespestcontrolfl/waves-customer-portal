@@ -49,6 +49,22 @@ module.exports = {
       .map((v) => ({ start: String(v.window_start).slice(0, 5), price: Number(v.estimated_price), tech: v.technician_id === h.actors.tech.id, repeats: v.is_recurring })),
     expect: () => [{ start: '10:00', price: 149, tech: true, repeats: false }],
   },
+  // Added a moment ago, no stop yet: found by name among the customers this technician added, not the office's of the same name.
+  'book_visit (a customer they just added)': {
+    actor: 'tech', context: 'tech', gates: ['GATE_TECH_BOOK_VISIT'],
+    seed: async (cast, h) => {
+      const s = await person(cast, 'Justadded', { assigned_to: h.actors.tech.id });
+      await person(cast, 'Justadded');
+      await cast.db('technicians').where({ id: h.actors.tech.id }).update({ field_dispatchable: true });
+      await cast.oneTimePestService(149);
+      s.day = plusDaysET(9);
+      return s;
+    },
+    ask: (s) => `Book ${s.customer.first_name} a one-time pest visit on ${s.day} at 11`,
+    input: (s) => ({ customer_name: s.customer.first_name, service: 'One-Time Pest Control Service', date: s.day, start: '11:00' }),
+    read: async (h, s) => (await h.db('scheduled_services').where({ customer_id: s.customer.id })).map((v) => ({ start: String(v.window_start).slice(0, 5), price: Number(v.estimated_price) })),
+    expect: () => [{ start: '11:00', price: 149 }],
+  },
   // A technician's own button: the message lands in their thread with the office, about their own stop.
   message_office: {
     actor: 'tech', gates: ['GATE_OFFICE_CHAT'],
