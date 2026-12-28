@@ -422,11 +422,11 @@ function isOrdinaryAdminPage(context, scope) {
 // without the discovery tool.
 function pageTools(context, scope) {
   const domain = { estimates: 'estimate', agent_estimate: 'estimate', inventory: 'procurement', dispatch: 'schedule', reviews: 'review', blog: 'seo' }[context] || context;
-  const common = new Set(['query_customers', 'get_customer_detail', 'get_schedule_view', 'query_leads', 'list_gap_reports', 'needs_me', ...EVERY_PAGE_TOOL_NAMES, ...(PAGE_EXTRA_TOOL_NAMES[context] || [])]);
+  // scope.spoken: the lookups the glasses can answer aloud (services/glasses-answers.js).
+  const common = new Set([...(scope?.spoken || []), 'query_customers', 'get_customer_detail', 'get_schedule_view', 'query_leads', 'list_gap_reports', 'needs_me', ...EVERY_PAGE_TOOL_NAMES, ...(PAGE_EXTRA_TOOL_NAMES[context] || [])]);
   // send_invoice (domain customers) also rides the Invoices / Revenue page and dashboard (owner 2026-10-07).
-  if (context === 'revenue' || context === 'dashboard') { common.add('send_invoice'); common.add('record_payment'); common.add('create_invoice'); }
-  // The Invoices page's edit-type actions (GATE_IB_INVOICE_EDITS) ride the Invoices / Revenue page and dashboard too.
-  if (context === 'revenue' || context === 'dashboard') for (const name of ['edit_invoice', 'archive_invoice', 'unarchive_invoice', 'unvoid_invoice']) common.add(name);
+  // So do the Invoices page's edit-type actions (GATE_IB_INVOICE_EDITS).
+  if (context === 'revenue' || context === 'dashboard') for (const name of ['send_invoice', 'record_payment', 'create_invoice', 'edit_invoice', 'archive_invoice', 'unarchive_invoice', 'unvoid_invoice']) common.add(name);
   // The bell's Explain button. Typed questions find the tool by discovery, so no page carries it all the time.
   if (scope?.pageData?.alert_id) common.add('explain_alert');
   // reprice_future_visits (domain schedule) also rides the Customers page and dashboard (owner 2026-10-07).

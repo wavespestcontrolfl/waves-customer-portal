@@ -220,6 +220,58 @@ suite('commands from the glasses', () => {
       expect((await say(`what does Dee ${name} owe`)).body).toEqual({ say: "It's on your phone.", ends: 'phone' });
     }, 30000);
 
+    describe('answers about a stop, in sentences made by code', () => {
+      const LOOKUPS = ['get_my_route', 'get_stop_details', 'get_service_history'];
+      const ask = async (tool, input) => {
+        mockModel.mockResolvedValueOnce(unknown()).mockResolvedValueOnce(uses(tool, input)).mockResolvedValueOnce(words('The gate code is 4821 and she owes $120.'));
+        return (await say('tell me about it')).body;
+      };
+      const offered = () => longCalls()[0].tools.map((tool) => tool.name).filter((tool) => LOOKUPS.includes(tool)).sort();
+      beforeEach(() => { process.env.GATE_GLASSES_ANSWERS = 'true'; });
+      afterEach(() => { delete process.env.GATE_GLASSES_ANSWERS; });
+
+      test('his next stop is his own, not another technician\'s earlier one', async () => {
+        const other = await visitFor('Abe', 0);
+        await db('scheduled_services').where({ id: other.visitId }).update({ window_start: '07:00' });
+        const { visitId } = await visitFor('Bea', 0);
+        await db('scheduled_services').where({ id: visitId }).update({ technician_id: owner });
+        const { say: heardText, ends } = await ask('get_my_route', {});
+        expect(heardText).toMatch(new RegExp(`^Your next stop is Bea ${name} at 9 AM, Quarterly Pest Control Service, \\d+ Example Street\\. It is your last one today\\.$`));
+        expect(ends).toBeNull();
+        expect((await rows())[0]).toMatchObject({ outcome: 'answered', action: 'get_my_route' });
+        expect(offered()).toEqual(LOOKUPS.slice().sort());
+        await db('scheduled_services').where({ id: visitId }).update({ status: 'cancelled' });
+        expect((await ask('get_my_route', {})).say).toBe('You have no more stops today.');
+      }, 30000);
+
+      test('a stop: pets and access aloud, the code and the notes only on the phone', async () => {
+        const { id, visitId } = await visitFor('Cal', 0);
+        await db('scheduled_services').where({ id: visitId }).update({ notes: 'Unhappy about the last bill' });
+        await db('property_preferences').insert({ customer_id: id, property_gate_code: '4821', pet_details: 'Two dogs in the yard', access_notes: 'Side gate, code 4821' });
+        const answer = await ask('get_stop_details', { customer_id: id });
+        expect(answer).toEqual({ say: `Cal ${name}, Quarterly Pest Control Service today at 9 AM. On your phone: a gate or door code and notes. Pets: Two dogs in the yard.`, ends: 'phone' });
+        await db('property_preferences').where({ customer_id: id }).del();
+      }, 30000);
+
+      test('the last visit and what was used', async () => {
+        const { id } = await visitFor('Deb');
+        const [record] = await db('service_records').insert({ customer_id: id, technician_id: owner, service_type: 'Lawn Care', service_date: '2026-11-30', status: 'completed' }).returning('id');
+        await db('service_products').insert({ service_record_id: record.id, product_name: 'Fixture Barrier', total_amount: 6, amount_unit: 'fl_oz' });
+        expect(await ask('get_service_history', { customer_id: id })).toEqual({ ends: null,
+          say: `The last report for Deb ${name} is from Monday, November 30, Lawn Care, by Synthetic glasses owner. Used 6 fluid ounces of Fixture Barrier.` });
+        await db('service_products').where({ service_record_id: record.id }).del();
+        await db('service_records').where({ id: record.id }).del();
+      }, 30000);
+
+      test('switched off, nothing of it is said or offered', async () => {
+        delete process.env.GATE_GLASSES_ANSWERS;
+        const { id } = await visitFor('Wyn', 0);
+        expect(await ask('get_stop_details', { customer_id: id })).toEqual({ say: "It's on your phone.", ends: 'phone' });
+        expect(offered()).toEqual([]);
+        expect(JSON.stringify(longCalls()[0].system)).not.toContain('get_service_history');
+      }, 30000);
+    });
+
     test('a question he heard may be answered by the next command; any other command starts new', async () => {
       mockModel.mockResolvedValueOnce(unknown()).mockResolvedValueOnce(words('Which product do you mean?'));
       expect((await say('how much do we have')).body.say).toBe('Which product do you mean?');

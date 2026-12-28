@@ -38,6 +38,7 @@ const { PROCUREMENT_TOOLS, executeProcurementTool } = require('../services/intel
 const { TRUCK_KIT_TOOLS, executeTruckKitTool } = require('../services/intelligence-bar/truck-kit-tools');
 const { REVENUE_TOOLS, executeRevenueTool } = require('../services/intelligence-bar/revenue-tools');
 const { TECH_TOOLS, executeTechTool } = require('../services/intelligence-bar/tech-tools');
+const { spokenLookups, lookupNote } = require('../services/glasses-answers');
 const { REVIEW_TOOLS, executeReviewTool } = require('../services/intelligence-bar/review-tools');
 const { COMMS_TOOLS, COMMS_READ_TOOLS = [], executeCommsTool, resolveCustomer: resolveCommsCustomer, sendSmsProposalRefusal } = require('../services/intelligence-bar/comms-tools');
 const { TAX_TOOLS, executeTaxTool } = require('../services/intelligence-bar/tax-tools');
@@ -4046,7 +4047,7 @@ const answerSpokenCommand = async (command) => await answerOnShortPath(command) 
 
 // What the model is told about spoken words. The first line is for the ear only when the glasses asked.
 const FOR_THE_EAR = '\n\nSPOKEN THROUGH GLASSES:\nThe operator is outside and hears only the first line of your answer. Make it one short plain sentence that answers the request or asks the one thing you need: no list, no table, no colon, no code, no balance. Details go below it, for the phone.';
-const spokenNotes = (req, prompt) => (req.body.dictation_used === true ? `${dictatedAmountsNote(prompt)}${req.spokenBudget ? FOR_THE_EAR : ''}` : '');
+const spokenNotes = (req, prompt) => (req.body.dictation_used === true ? `${dictatedAmountsNote(prompt)}${req.spokenBudget ? FOR_THE_EAR + lookupNote(req) : ''}` : '');
 
 // The operator's own message when it was typed, else ''. staff_login takes an email address only from here.
 const typedText = (req) => (req.body?.dictation_used !== true && typeof req.body?.prompt === 'string' ? req.body.prompt : '');
@@ -4130,7 +4131,7 @@ async function runQuery(req, res, next) {
     // either, whatever GATE_IB_PLATFORM is set to.
     // This question's chart (chart-tools.js), or null: a technician, or a person whose chart feature is off.
     const charts = await ChartTools.request({ isAdmin: req.techRole === 'admin', context, technicianId: req.technicianId, images });
-    const actionScope = { role: req.techRole, context, fullAccess: ibFullAccess(req), charts: Boolean(charts) };
+    const actionScope = { role: req.techRole, context, fullAccess: ibFullAccess(req), charts: Boolean(charts), spoken: spokenLookups(req) };
     // Owner-direct (owner ruling 2026-10-01, GATE_IB_OWNER_DIRECT): the owner
     // login gets no target refusals, no card on internal edits and short
     // replies. Read from the live request on every run; the isolated tech
