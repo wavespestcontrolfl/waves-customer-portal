@@ -80,17 +80,18 @@ describeDb('the Price Match week through PostgreSQL', () => {
       'Copycat could stand in for Brindle, 50% less: $25.00 for 1 qt at Seller ($0.78 an ounce), against $50.00 for 1 qt at Seller ($1.56 an ounce). Not approved']);
   });
 
-  test('no finding says to buy a generic at a price that does not beat its brand; a warning to check the item stays', async () => {
-    const said = async (action, rate, pair = {}) => {
-      setFindings([finding('A', { productId: 'b1', best: { price: 80, rate, per: 'oz', vendor: 'Seller', generic: 'Quillmark SC', action, shipping: null } })]);
-      checkGenerics.mockResolvedValueOnce({ possible: [], pairs: [{ brandId: 'b1', genericId: 'g1', generic: 'Quillmark SC', verdict: 'cheaper', brandPrice: { rate: 2.8, per: 'oz' }, genericPrice: { rate: 2.5, per: 'oz' }, ...pair }] });
+  test('a finding says to buy a generic only for the very offer the check calls cheaper; a warning to check the item stays', async () => {
+    const url = 'https://example.com/quillmark';
+    const said = async (action, best = {}, cheaperOffers = [{ store: 'Seller', url, rate: 2.5, per: 'oz' }]) => {
+      setFindings([finding('A', { productId: 'b1', best: { price: 80, rate: 2.5, per: 'oz', vendor: 'Seller', url, generic: 'Quillmark SC', action, shipping: null, ...best } })]);
+      checkGenerics.mockResolvedValueOnce({ possible: [], pairs: [{ brandId: 'b1', genericId: 'g1', generic: 'Quillmark SC', cheaperOffers }] });
       return (await week()).week[0].best.action;
     };
-    expect(await said('buy', 2.5)).toBe('buy');
-    expect(await said('buy', 3)).toBe('ask_match'); // dearer than the brand
-    expect(await said('buy', 2)).toBe('ask_match'); // the generic has no such price now
-    expect(await said('buy', 2.5, { verdict: 'no_price', brandPrice: null })).toBe('ask_match');
-    expect(await said('check_item', 3)).toBe('check_item');
+    expect(await said('buy')).toBe('buy');
+    expect(await said('buy', { rate: 2.7 })).toBe('ask_match'); // not the price the check saw
+    expect(await said('buy', { vendor: 'Other', url: 'https://example.net/quillmark' })).toBe('ask_match'); // another store's
+    expect(await said('buy', {}, [])).toBe('ask_match');
+    expect(await said('check_item', {}, [])).toBe('check_item');
   });
 
   test('a decision keeps its item off the week and the next one takes its place', async () => {

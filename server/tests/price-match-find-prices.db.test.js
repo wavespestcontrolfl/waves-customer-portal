@@ -280,6 +280,8 @@ describeDb('finding a better price', () => {
     const best = async () => (await find({ q: 'Quillmark SC' })).result.offers.find((o) => o.price === 86);
     await knex('approved_product_generics').where({ generic_name: 'Quillmark SC' }).update({ active: false });
     await knex('approved_product_generics').insert({ product_name: 'Zorvex SC Plus', product_id: ids.plus, generic_name: 'Quillmark SC', buy_ok: true, approved_on: '2026-12-02' });
+    expect((await best()).action).toBe('not_cheaper'); // its brand has no price to beat
+    await price(ids.plus, ids.store, 95, { vendor_product_url: 'https://store.example/zorvex-sc-plus' });
     expect(await best()).toMatchObject({ action: 'buy', approvedOn: '2026-12-02', brand: 'Zorvex SC Plus' });
     await knex('approved_product_generics').where({ product_id: ids.brand }).update({ active: true, buy_ok: false });
     expect(await best()).toMatchObject({ action: 'ask_match' });

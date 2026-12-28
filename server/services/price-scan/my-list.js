@@ -78,16 +78,12 @@ async function loadWeek({ conn = dbModule, now = new Date(), days, scoreVendorRo
     loadProgramHistory(conn, { months: 1 }),
   ]);
   const { top, rest, checkItems, savedByItem, familyOf, items, ...totals } = check;
-  const { isCheaper } = require('./find-prices'); // here, both: find-prices.js reads this file
-  const generics = await require('./generic-check').checkGenerics(
-    { conn, now, items, scoreVendorRows },
-  );
+  const generics = await require('./generic-check').checkGenerics({ conn, now, items, scoreVendorRows }); // here: find-prices.js, which it asks, reads this file
   const decisions = rows.map(toRow);
   const since = addETDays(now, -SKIP_DAYS);
-  // Nothing says "buy the generic" at a price that does not beat its brand's, or is lower than any the generic has now: then it
-  // is only one to ask Mark for.
-  const beatsBrand = ({ productId, best }) => generics.pairs.some((pair) => pair.generic === best.generic
-    && [pair.brandId, pair.genericId].includes(productId) && pair.verdict === 'cheaper' && isCheaper(best, pair.brandPrice) && !isCheaper(best, pair.genericPrice));
+  // "Buy the generic" only for the very offer the check calls cheaper than its brand; else it is only a price to ask Mark for.
+  const beatsBrand = ({ productId, best }) => generics.pairs.filter((pair) => pair.generic === best.generic && [pair.brandId, pair.genericId].includes(productId))
+    .flatMap((pair) => pair.cheaperOffers).some((offer) => offer.store === best.vendor && offer.url === best.url && offer.per === best.per && Math.abs(offer.rate - best.rate) < 1e-6);
   const isUnproven = (finding) => finding.best?.action === 'buy' && Boolean(finding.best.generic) && !beatsBrand(finding);
   const withListing = (found) => {
     const finding = isUnproven(found) ? { ...found, best: { ...found.best, action: 'ask_match' } } : found;

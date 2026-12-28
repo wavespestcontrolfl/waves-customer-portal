@@ -38,7 +38,7 @@ describeDb('approved generics against their brand', () => {
     for (const migration of migrations) await migration.up(knex);
     await knex('approved_product_generics').del();
     await knex('vendors').insert([{ id: ids.store, name: 'Synthetic Store' }, { id: ids.closed, name: 'Closed Store', active: false }]);
-    const product = { category: 'insecticide', container_size: '32 oz', unit_size_oz: 32, active: true };
+    const product = { category: 'insecticide', container_size: '32 fl oz', unit_size_oz: 32, active: true };
     await knex('products_catalog').insert([
       { ...product, id: ids.brand, name: 'Zorvex SC', active_ingredient: 'Zorvexin 9.1%' }, { ...product, id: ids.generic, name: 'Quillmark SC', active_ingredient: '9.1% Zorvexin' },
       { ...product, id: ids.rival, name: 'Brindle Concentrate', active_ingredient: 'Zorvexin 9.2%' },
@@ -113,6 +113,8 @@ describeDb('approved generics against their brand', () => {
     expect((await check()).possible).toEqual([]); // never bought
     expect(await knex('approved_product_generics').select('*')).toEqual([]);
     expect(await knex('products_catalog').select('*').orderBy('id')).toEqual(products);
+    await knex('products_catalog').where({ id: ids.rival }).update({ container_size: '2 lb' }); // a powder's ounces are not a liquid's
+    expect((await check([[ids.brand, 500]])).possible).toEqual([]);
   });
 
   test('the stores are asked for the generics of the brands we bought', async () => {

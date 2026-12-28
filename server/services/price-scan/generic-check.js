@@ -6,9 +6,8 @@
 // It writes nothing. Approving a generic, buying it and switching a pair off or on are the owner's.
 const dbModule = require('../../models/db');
 const { loadMatchCatalog } = require('../purchase-receipts/product-matcher');
-const { isGenericProduct, namesBrand, isOneContainer, PRICE_MAX_AGE_DAYS } = require('./invoice-check');
-const { loadAllPrices, rankOffers, isProven, isBrandOffer, isCheaper } = require('./find-prices');
-const { addETDays, etDateString } = require('../../utils/datetime-et');
+const { isGenericProduct } = require('./invoice-check');
+const { loadAllPrices, rankOffers, brandPriceOf, isProven, isCheaper } = require('./find-prices');
 
 const SAME_STRENGTH = 0.02; // 40.7% and 40.8% are one strength
 
@@ -39,23 +38,16 @@ function verdictOf(brand, generic) {
   return isCheaper(generic, brand) ? 'cheaper' : 'not_cheaper';
 }
 
-// What we last paid SiteOne for the brand itself, when no store's own listing of it is on file. An invoice is proof of a price too.
-function paidFor(product, items, now) {
-  const [last] = items.filter((item) => item.productId === product.id && item.lastOfBrand).map((item) => item.lastOfBrand)
-    .filter((line) => namesBrand({ vendor_product_url: line.title }, product) && line.ounces > 0 && isOneContainer(line) && line.on >= etDateString(addETDays(now, -PRICE_MAX_AGE_DAYS)))
-    .sort((a, b) => b.on.localeCompare(a.on));
-  return last && { delivered: last.price, pack: `${last.ounces} oz`, store: 'SiteOne', url: null, checkedOn: last.on, rate: last.price / last.ounces, per: 'oz' };
-}
-
 // One pair's answer. `offers` are the brand's and all its generics', cheapest per ounce first.
-function checkPair(pair, product, offers, paid) {
-  const proven = offers.filter(isProven);
-  const brand = proven.find((offer) => isBrandOffer(offer, product.name)) || paid;
-  const generic = proven.find((offer) => offer.generic && offer.name === pair.generic_name);
+function checkPair(pair, product, context) {
+  const { offers } = rankOffers(product, context);
+  const brand = brandPriceOf(product, offers, context);
+  const generics = offers.filter((offer) => isProven(offer) && offer.generic && offer.name === pair.generic_name);
+  const [generic] = generics;
   const verdict = verdictOf(brand, generic);
   return {
     brandId: product.id, brand: product.name, generic: pair.generic_name, on: pair.isOn, verdict,
-    brandPrice: shown(brand) || null, genericPrice: shown(generic) || null,
+    brandPrice: shown(brand) || null, genericPrice: shown(generic) || null, cheaperOffers: generics.filter((offer) => isCheaper(offer, brand)).map(shown),
     lessPct: verdict === 'no_price' ? null : 1 - generic.rate / brand.rate,
   };
 }
@@ -69,7 +61,17 @@ function strengthsOf(ingredient) {
 }
 const sameStrengths = (a, b) => a.length === b.length && a.every(({ name, pct }, i) => name === b[i].name && Math.abs(pct - b[i].pct) <= pct * SAME_STRENGTH);
 
-const ownBest = (product, context) => rankOffers(product, context).offers.find((offer) => isProven(offer) && offer.name === product.name);
+function ownBest(product, context) {
+  const offer = rankOffers(product, context).offers.find((one) => isProven(one) && one.name === product.name);
+  return offer && { ...offer, measure: measureOf(offer.pack, product.container_size) };
+}
+
+// "1 lb" and "1 pt" are both 16 oz, but one is a weight. Null when neither the pack nor the product's own size says which.
+const VOLUME_RE = /\b(?:fl|gal(?:lons?)?|quarts?|qt|pints?|pt|lit(?:er|re)s?|l|ml)\b/i;
+const WEIGHT_RE = /\b(?:lbs?|pounds?|kg|g|grams?)\b/i;
+const measureOf = (...sizes) => sizes.map((size) => String(size || '').replace(/(\d)([a-z])/gi, '$1 $2'))
+  .map((size) => (VOLUME_RE.test(size) && 'volume') || (WEIGHT_RE.test(size) && 'weight')).find(Boolean) || null;
+const isSameMeasure = (a, b) => a.per !== 'oz' || (a.measure !== null && a.measure === b.measure);
 
 // For what we bought and has no generic: products already on our list with the same actives at the same strength that cost less.
 // Only names for the owner to say yes to, after its label is read.
@@ -82,7 +84,7 @@ function possibleGenerics(spend, pairs, context) {
     if (!best) return [];
     return known.filter((other) => other.product.id !== product.id && sameStrengths(strengths, other.strengths))
       .map((other) => ({ other: other.product.name, offer: ownBest(other.product, context) }))
-      .filter(({ offer }) => offer && isCheaper(offer, best))
+      .filter(({ offer }) => offer && isSameMeasure(offer, best) && isCheaper(offer, best))
       .map(({ other, offer }) => ({ product: product.name, possible: other, price: shown(best), possiblePrice: shown(offer), lessPct: 1 - offer.rate / best.rate }));
   });
 }
@@ -94,12 +96,12 @@ async function checkGenerics({ conn = dbModule, now = new Date(), items = [], sc
   const pairs = await loadPairs(conn);
   const products = await loadProducts(conn, pairs);
   const { aliasRows } = await loadMatchCatalog(conn);
-  const context = { products, generics: pairs, prices: await loadAllPrices({ products, aliasRows }, { conn, now }), score: scoreVendorRows };
+  const context = { products, generics: pairs, prices: await loadAllPrices({ products, aliasRows }, { conn, now }), items, now, score: scoreVendorRows };
   const byId = new Map(products.map((product) => [product.id, product]));
   const spentOn = (product, pair) => products.filter((p) => p.id === product.id || isGenericProduct(p, pair)).reduce((sum, p) => sum + (spend.get(p.id) || 0), 0);
   const checked = pairs.filter((pair) => pair.active && !pair.former_name && byId.has(pair.product_id)).map((pair) => {
     const product = byId.get(pair.product_id);
-    return { genericId: products.find((p) => p.id !== product.id && isGenericProduct(p, pair))?.id ?? null, ...checkPair(pair, product, rankOffers(product, context).offers, paidFor(product, items, now)), bought: spentOn(product, pair) > 0 };
+    return { genericId: products.find((p) => p.id !== product.id && isGenericProduct(p, pair))?.id ?? null, ...checkPair(pair, product, context), bought: spentOn(product, pair) > 0 };
   });
   return { pairs: checked, possible: possibleGenerics(spend, pairs, context) };
 }

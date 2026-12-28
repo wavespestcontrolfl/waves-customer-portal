@@ -155,12 +155,23 @@ const isProven = (offer) => offer.rate != null && offer.deliveryKnown && !offer.
 const isBrandOffer = (offer, brand) => !offer.generic && offer.name === brand && namesBrand({ vendor_product_url: offer.url }, { name: brand });
 // Costs less per ounce (or piece), not by a rounding of delivery over ounces. Never when either side is unknown.
 const isCheaper = (one, other) => Boolean(other) && one.per === other.per && one.rate < other.rate * (1 - 1e-6);
-const canWin = (offer) => offer.rate != null && !offer.shipping?.estimated && !offer.seller && offer.action === 'buy';
-// The cheapest one we can buy. A generic only when it costs less than a proven price of its brand (owner 2026-12-28).
-function bestOf(offers) {
-  const brandOf = (generic) => offers.find((offer) => isProven(offer) && isBrandOffer(offer, generic.brand));
-  return offers.filter(canWin).find((offer) => !offer.generic || isCheaper(offer, brandOf(offer)));
+// What we last paid SiteOne for the brand itself. An invoice is proof of a price too, when no store's own listing of it is on file.
+function lastPaidForBrand(brand, items, now) {
+  const [last] = items.filter((item) => item.productId === brand.id && item.lastOfBrand).map((item) => item.lastOfBrand)
+    .filter((line) => namesBrand({ vendor_product_url: line.title }, brand) && line.ounces > 0 && isOneContainer(line) && line.on >= etDateString(addETDays(now, -PRICE_MAX_AGE_DAYS)))
+    .sort((a, b) => b.on.localeCompare(a.on));
+  return last && { delivered: last.price, pack: `${last.ounces} oz`, store: 'SiteOne', url: null, checkedOn: last.on, rate: last.price / last.ounces, per: 'oz' };
 }
+const brandPriceOf = (brand, offers, { items, now }) => offers.find((offer) => isProven(offer) && isBrandOffer(offer, brand.name)) || lastPaidForBrand(brand, items, now);
+
+// The one place that says a generic may be bought: at a proven price that is below a proven price of its brand (owner 2026-12-28).
+function withGenericRule(offers, brands, bought) {
+  const prices = new Map(brands.map((brand) => [brand.name, brandPriceOf(brand, offers, bought)]));
+  const isAllowed = (offer) => !offer.generic || offer.action !== 'buy' || (isProven(offer) && isCheaper(offer, prices.get(offer.brand)));
+  return offers.map((offer) => (isAllowed(offer) ? offer : { ...offer, action: 'not_cheaper' }));
+}
+// The cheapest one we can buy.
+const bestOf = (offers) => offers.find((offer) => offer.rate != null && !offer.shipping?.estimated && !offer.seller && offer.action === 'buy');
 
 // The last time we paid for one container of an offer's size, and how much less the offer is; null when we never bought that size.
 function lastPaid(offer, paid) {
@@ -200,7 +211,7 @@ function paidFor(item) {
 }
 
 // What every store asks now for a product and its approved generics, cheapest per ounce first.
-function rankOffers(product, { products, prices, generics, score = require('../../routes/admin-inventory').scoreVendorRows }) {
+function rankOffers(product, { products, prices, generics, items, now, score = require('../../routes/admin-inventory').scoreVendorRows }) {
   const byId = new Map(products.map((p) => [p.id, p]));
   const brands = brandsOf(product, generics, byId);
   const roots = [...brands, product]; // a generic is judged as the generic of its brands, before as a product of its own
@@ -218,13 +229,13 @@ function rankOffers(product, { products, prices, generics, score = require('../.
   const current = new Set(newestOfEach(offersOf(rows)).map((offer) => offer.id));
   const offers = offersOf(rows.filter((row) => current.has(row.id))) // what is sold out has no say in how the rest is compared
     .sort((a, b) => (a.rate ?? Infinity) - (b.rate ?? Infinity) || a.price - b.price);
-  return { offers, byId, brands, roots };
+  return { offers: withGenericRule(offers, roots, { items, now }), byId, brands, roots };
 }
 
 async function pricesFor(product, catalog, { conn, now, scoreVendorRows }) {
   const { products } = catalog;
   const [prices, generics, { items }] = await Promise.all([loadAllPrices(catalog, { conn, now }), loadGenerics(conn), loadItems({ conn, now, scoreVendorRows, eachSize: true })]);
-  const { offers: ranked, byId, brands, roots } = rankOffers(product, { products, prices, generics, score: scoreVendorRows });
+  const { offers: ranked, byId, brands, roots } = rankOffers(product, { products, prices, generics, items, now, score: scoreVendorRows });
   const related = generics.filter((g) => g.active && !g.former_name && roots.some((root) => root.id === g.product_id));
   const family = new Set([...roots, ...products.filter((p) => related.some((g) => isGenericProduct(p, g)))].map((p) => p.id));
   const paid = items.filter((item) => family.has(item.productId)).map(paidFor);
@@ -252,4 +263,4 @@ async function findPrices({ q = '', id = null }, { conn = dbModule, now = new Da
   };
 }
 
-module.exports = { findPrices, loadAllPrices, rankOffers, isProven, isBrandOffer, isCheaper }; // generic-check.js asks the same of every pair
+module.exports = { findPrices, loadAllPrices, rankOffers, brandPriceOf, isProven, isCheaper }; // generic-check.js asks the same of every pair
