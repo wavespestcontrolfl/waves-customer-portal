@@ -301,7 +301,7 @@ postgres('what a small service takes off stock', () => {
 
   test('the sheet is told the materials a visit can count, though no technician can pick them as products', async () => {
     const { visitMaterials } = require('../services/visit-stock-usage');
-    const labels = async (serviceKey, formType) => (await visitMaterials(mockPg, { serviceKey, formType })).map(({ label }) => label);
+    const labels = async (serviceKey, findingsType) => (await visitMaterials(mockPg, { serviceKey, findingsType })).map(({ label }) => label);
     await mockPg('products_catalog').whereIn('name', [MESH, GLUE, TIES]).update({ tech_selectable: false });
     expect(await labels('rodent_exclusion_only', 'rodent_exclusion')).toEqual(expect.arrayContaining(['Steel wool, bags', 'Copper mesh, rolls']));
     expect((await labels('rodent_exclusion_only', 'rodent_exclusion'))[0]).toBe('Steel wool, bags');

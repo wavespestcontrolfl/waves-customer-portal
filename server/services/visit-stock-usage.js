@@ -62,8 +62,8 @@ function materialAmounts(materialsUsed) {
  * The materials a visit can count, in the order above: [{ label, product }]. They are read by name, not from the technicians' product
  * list, which leaves supplies out. One Inventory lists twice is left out: the wrong one could come off.
  */
-async function visitMaterials(conn, { serviceKey, formType }) {
-  const listed = MATERIALS[serviceKey] || MATERIALS[formType] || [];
+async function visitMaterials(conn, { serviceKey, findingsType }) {
+  const listed = MATERIALS[serviceKey] || MATERIALS[findingsType] || [];
   if (!listed.length) return [];
   const products = await conn('products_catalog').where({ active: true })
     .whereRaw('name ~* ?', [listed.map(({ name }) => name.source).join('|')]).select('*');
@@ -77,7 +77,7 @@ async function materialLines(trx, { sections, completionProfile, materialsUsed, 
   const amounts = materialAmounts(materialsUsed);
   if (!amounts.size) return [];
   const logged = new Set(loggedProducts.map((product) => String(product.id)));
-  const materials = await visitMaterials(trx, { serviceKey: completionProfile?.serviceKey, formType: sections[0]?.type });
+  const materials = await visitMaterials(trx, { serviceKey: completionProfile?.serviceKey, findingsType: sections[0]?.type });
   return materials.map(({ product }) => ({ product, quantity: amounts.get(String(product.id)) }))
     .filter(({ product, quantity }) => quantity && !logged.has(String(product.id)));
 }

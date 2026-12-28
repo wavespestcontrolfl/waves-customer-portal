@@ -700,7 +700,6 @@ function buildFastCompleteContext(data, ratingContract, cardDefaults, {
     contact: data?.contact || null,
     onSiteAt: data?.onSiteAt || null,
     products,
-    materials: data?.materials || [],
     commonProducts: commonProductsFrom(data),
     rows: initialRows,
     ...protocolContextFields({
@@ -761,9 +760,9 @@ function useFastCompleteContext({
           request(`${base}/default-products`).catch(() => null),
         ]);
         if (!active) return;
-        setCtx(buildFastCompleteContext(data, ratingContract, cardDefaults, {
+        setCtx({ materials: data?.materials, ...buildFastCompleteContext(data, ratingContract, cardDefaults, {
           serviceType, reportFlow, laneKey, typedType, boraCareFlow, routedCustomerId, routedScheduledDate, routedPropertyId, routedAddress, routedServiceType, routedServiceKey,
-        }));
+        }) });
       } catch (err) {
         if (active) setCtx((prev) => ({ ...prev, loading: false, loadError: err?.message || 'Failed to load products' }));
       }

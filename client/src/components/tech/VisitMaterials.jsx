@@ -9,7 +9,7 @@ import { Input } from '../ui';
 const restoredAmounts = (saved) => Object.fromEntries((Array.isArray(saved) ? saved : []).map((line) => [String(line.productId), String(line.amount)]));
 
 /** `items`: [{ label, productId }]. `card(locked)` draws the boxes, `field()` is what the completion sends (nothing when none was entered). */
-export function useVisitMaterials({ items, restored }) {
+export function useVisitMaterials({ items = [], restored }) {
   const [amounts, setAmounts] = useState(() => restoredAmounts(restored?.materialsUsed));
   const field = () => {
     const materialsUsed = items.map(({ productId }) => ({ productId, amount: Number(amounts[productId]) })).filter(({ amount }) => amount > 0);

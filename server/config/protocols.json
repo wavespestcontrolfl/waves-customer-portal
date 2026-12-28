@@ -3813,7 +3813,7 @@
       {
         "visit": 1,
         "month": "Any",
-        "primary": "German Roach Cleanout\nInspect kitchen, baths, hinges, appliance motors, plumbing voids, cabinet seams, food storage\nUse non-repellent crack-and-crevice treatment where label allows\nApply growth regulator as a crack-and-crevice spray, 1 gallon per 1,000 sq ft",
+        "primary": "German Roach Treatment\nInspect kitchen, baths, hinges, appliance motors, plumbing voids, cabinet seams, food storage\nUse non-repellent crack-and-crevice treatment where label allows\nApply growth regulator as a crack-and-crevice spray, 1 gallon per 1,000 sq ft",
         "secondary": "Vacuum visible clusters before applying, when practical\nBackup growth regulator as a crack-and-crevice spray, 1 gallon per 1,000 sq ft\nOptional: apply cockroach gel bait in targeted placements, away from the spray\nOptional: place glue boards and record count/location\nExplain sanitation and follow-up requirements",
         "lineMeta": {
           "Optional: apply cockroach gel bait in targeted placements, away from the spray": {
@@ -3872,7 +3872,7 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Antapex WSG and Gentrol on every cleanout; no Gentrol, use Tekko Pro. Never both. Gel bait and glue boards are optional. Never bait a sprayed surface. Growth regulator once, none at follow-up: Gentrol lasts 4 months, Tekko Pro up to 6 (labels). Confirmed live German roaches: follow-up in 10-14 days. Tell the customer: do not spray household sprays over treated cracks or wipe any gel bait placed; keep food sealed and confirm the 10-to-14-day follow-up.",
+        "notes": "Antapex WSG and Gentrol on every German roach visit; no Gentrol, use Tekko Pro. Never both. Gel bait and glue boards are optional. Never bait a sprayed surface. Growth regulator once, none at follow-up: Gentrol lasts 4 months, Tekko Pro up to 6 (labels). Confirmed live German roaches: follow-up in 10-14 days. Tell the customer: do not spray household sprays over treated cracks or wipe any gel bait placed; keep food sealed and confirm the 10-to-14-day follow-up.",
         "completionDefaultProducts": [
           "Atticus Antapex WSG",
           "Gentrol IGR"
