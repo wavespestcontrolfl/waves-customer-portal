@@ -149,6 +149,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/admin/drafts/stats` | admin-drafts (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/equipment-maintenance` | admin-equipment-maintenance |
 | GET | `/api/admin/equipment-maintenance/:id([0-9a-fA-F-]{36})` | admin-equipment-maintenance |
+| GET | `/api/admin/equipment-maintenance/:id([0-9a-fA-F-]{36})/photos` | admin-equipment-maintenance |
 | GET | `/api/admin/equipment-maintenance/:id([0-9a-fA-F-]{36})/records` | admin-equipment-maintenance |
 | GET | `/api/admin/equipment-maintenance/:id([0-9a-fA-F-]{36})/schedules` | admin-equipment-maintenance |
 | GET | `/api/admin/equipment-maintenance/alerts` | admin-equipment-maintenance |
@@ -501,6 +502,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/tech/timetracking/weekly` | tech-timetracking |
 | GET | `/api/tech/truck-check` | tech-truck-check |
 | POST | `/api/tech/truck-check` | tech-truck-check |
+| POST | `/api/tech/truck-check/photos` | tech-truck-check |
 | GET | `/api/tech/truck-day` | tech-truck-day |
 | POST | `/api/tech/truck-day/count` | tech-truck-day |
 | POST | `/api/tech/truck-day/gas` | tech-truck-day |

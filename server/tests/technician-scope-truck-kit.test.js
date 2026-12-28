@@ -6,10 +6,11 @@ jest.mock('../models/db', () => jest.fn());
 
 const { technicianMayReach, TECHNICIAN_ALLOW_LIST } = require('../middleware/technician-scope');
 
-test('a technician reaches GET and POST /api/tech/truck-check and nothing under it', () => {
+test('a technician reaches GET and POST /api/tech/truck-check, saves its photos, and nothing else under it', () => {
   expect(technicianMayReach('GET', '/api/tech/truck-check')).toBe(true);
   expect(technicianMayReach('POST', '/api/tech/truck-check')).toBe(true);
   expect(technicianMayReach('DELETE', '/api/tech/truck-check')).toBe(false);
+  expect(technicianMayReach('POST', '/api/tech/truck-check/photos')).toBe(true);
   expect(technicianMayReach('GET', '/api/tech/truck-check/other')).toBe(false);
   expect(TECHNICIAN_ALLOW_LIST.find((e) => e.pattern.test('/api/tech/truck-check')).bucket).toBe('own-truck');
 });

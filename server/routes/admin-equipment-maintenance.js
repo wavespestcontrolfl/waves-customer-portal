@@ -9,6 +9,7 @@ const router = express.Router();
 const db = require('../models/db');
 const truckKit = require('../services/truck-kit');
 const { photoLinks, PART_ALERT_TYPES } = require('../services/truck-check-extras');
+const { lastTruckPhotos } = require('../services/truck-photos');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
 const logger = require('../services/logger');
 const equipmentService = require('../services/equipment-maintenance');
@@ -227,6 +228,16 @@ router.get('/:id([0-9a-fA-F-]{36})', async (req, res, next) => {
     } catch (e) { /* non-fatal */ }
 
     res.json({ equipment, schedules, recentRecords, costOfOwnership: costData });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /:id/photos: a truck's newest photo set and the one before it
+router.get('/:id([0-9a-fA-F-]{36})/photos', async (req, res, next) => {
+  try {
+    res.set('Cache-Control', 'private, no-store');
+    res.json({ sets: await lastTruckPhotos(req.params.id) });
   } catch (err) {
     next(err);
   }
