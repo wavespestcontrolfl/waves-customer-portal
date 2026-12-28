@@ -202,6 +202,10 @@ describe("QuotesDashboard", () => {
     show();
     expect(await screen.findByRole("alert")).toHaveTextContent("Some charts could not be loaded.");
     expect(await screen.findByText("2 open quotes are worth $100 a month")).toBeInTheDocument();
+    expect(screen.queryByText("Unavailable")).toBeNull();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search charts" }), { target: { value: "speed" } });
+    expect(screen.queryByText("No charts match.")).toBeNull();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search charts" }), { target: { value: "" } });
     answer();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("You won more quotes than you lost, 40 to 18")).toBeInTheDocument();

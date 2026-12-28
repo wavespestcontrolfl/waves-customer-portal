@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 import { useEffect, useRef, useState } from "react";
+import { Plus } from "lucide-react";
 import { useLocation, useNavigationType, useSearchParams } from "react-router-dom";
 import { SearchInput, UiSurface } from "../../components/ui";
 import Entrances, { useScan } from "./gates/Entrances";
@@ -92,11 +93,12 @@ export default function NeighborhoodGateCodesPage({ renderHubHeader, isAdmin = t
         onSecondaryChange: (key) => setParam("view", key === "neighborhoods" ? "" : key),
         secondaryAriaLabel: "Gate codes view",
         actions: [
-          { label: "New", onClick: () => setPicking(true) },
+          { label: "Entrance", "aria-label": "New entrance", icon: Plus, onClick: () => setPicking(true) },
           ...(view === "entrances" ? [{ label: "Scan", onClick: scan.start, disabled: scan.busy }] : []),
         ],
       })}
-      <UiSurface density="comfortable" className="min-h-full pb-36 md:pb-6">
+      {/* A technician gets the 48 px controls of a field screen (the phone-first contract). */}
+      <UiSurface density={isAdmin ? "comfortable" : "touch"} className="min-h-full pb-36 md:pb-6">
         <div className="ui-field mb-3">
           <SearchInput aria-label={isAdmin ? "Search people, addresses or neighborhoods" : "Search neighborhoods"} id="gate-code-search" value={search} onChange={(event) => setSearch(event.target.value)} />
         </div>

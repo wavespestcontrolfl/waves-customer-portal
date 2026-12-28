@@ -55,6 +55,12 @@
  * Search: up to exactLimit stops, every order (depth-first, pruning prefixes that cannot win);
  * above it, local search (move one stop, reverse a segment) from the current order and from a
  * nearest-neighbour order. Tie-break: less drive, earlier end, fewer changed hours, then ids.
+ *
+ * options.joinAllowanceMin (owner 2026-12-28, "build the same-day bunching"): the join objective. Stops with the same
+ * `homeKey` (one customer's visits at one home) should be visited one after the other. The best plan has the fewest
+ * homes visited in more than one stay, then moves the fewest households, then drives least. It is accepted only when
+ * it has fewer split stays than today, drives and ends at most this many minutes more, and moves at most
+ * JOIN_MAX_HOUSEHOLDS_PER_STAY households per stay removed. Unset: no stop is read for its home.
  */
 
 const { hasBlockCoords, LOCATED_BLOCK_ARRIVAL_GRACE_MIN } = require('../scheduling/day-blocks');
@@ -67,6 +73,8 @@ const {
 const OVERLAP_CLEAR_MAX_EXTRA_DRIVE_MIN = 15;
 const OVERLAP_CLEAR_MAX_EXTRA_END_MIN = 30;
 const OVERLAP_CLEAR_MAX_HOUSEHOLDS_PER_OVERLAP = 2;
+
+const { JOIN_MAX_HOUSEHOLDS_PER_STAY, countSplitStays, joinSplits } = require('./same-home');
 
 const DEFAULT_OPTIONS = Object.freeze({
   promiseMin: 120,
@@ -81,6 +89,8 @@ const DEFAULT_OPTIONS = Object.freeze({
   // earliest among plans driving at most this many minutes more than the current route (then less drive, fewer
   // changes). Unset (the live plan): least drive first.
   packAllowanceMin: null,
+  // The join objective (see the header): most extra drive, and most extra time at the day's end. Unset = off.
+  joinAllowanceMin: null,
   // GATE_SHARED_ARRIVAL_WINDOWS (owner 2026-11-29): max standard <=60-min stops allowed to start in the same clock
   // hour (1 = legacy exclusive hours; 2 = a pair already there is legal). The plan never makes a pair (maySharePartnerHour).
   maxPerHour: 1,
@@ -582,10 +592,20 @@ function evaluate(ctx, order) {
   return finish(ctx, state, order, slots);
 }
 
+/** The join objective's limits for this day, from today's route; nothing without it. */
+function attachJoinLimits(ctx, current) {
+  const allowance = ctx.opts.joinAllowanceMin;
+  if (allowance == null) return;
+  ctx.joinLimit = current.driveMin + allowance;
+  ctx.currentSplits = countSplitStays(ctx.stops, ctx.baseOrder);
+  ctx.dayEndMin = boundedEndCap(current.endMin, allowance, ctx.opts.closeMin);
+}
+
 function verdictInputForCtx(ctx, planned, plannedOverlaps, movedHouseholds, budgetExceeded = false) {
   return {
     ...ctx.opts, current: ctx.currentPlan, planned, currentOverlaps: ctx.currentOverlaps,
     plannedOverlaps, movedHouseholds, budgetExceeded,
+    ...joinSplits(ctx, planned),
   };
 }
 
@@ -634,6 +654,10 @@ function finish(ctx, state, order, slots) {
     plan.overlaps = countIllegalOverlaps(ctx.stops, plan.slots, ctx.opts.maxPerHour, ctx.blockedHours, ctx.opts.maxPairMiles);
     plan.movedHouseholds = countMovedHouseholds(ctx.stops, plan.slots);
     plan.verdict = evaluateVerdict(verdictInputForCtx(ctx, plan, plan.overlaps, plan.movedHouseholds));
+  }
+  if (ctx.joinLimit != null) {
+    plan.splits = countSplitStays(ctx.stops, plan.order);
+    plan.movedHouseholds = countMovedHouseholds(ctx.stops, plan.slots);
   }
   return plan;
 }
@@ -686,8 +710,19 @@ function compareOverlapPlans(ctx, a, b) {
     || (Math.round(a.driveMin) - Math.round(b.driveMin)) || compareDriveTieBreak(ctx, a, b);
 }
 
+const joinHouseholdsOver = (ctx, plan) => Math.max(0, plan.movedHouseholds - JOIN_MAX_HOUSEHOLDS_PER_STAY * (ctx.currentSplits - plan.splits));
+
+/** Join objective: inside the drive and household limits, then fewest split stays, fewest moved households, then the usual order. */
+function compareJoinPlans(ctx, a, b) {
+  const overA = Math.max(0, a.driveMin - ctx.joinLimit);
+  const overB = Math.max(0, b.driveMin - ctx.joinLimit);
+  return (overA - overB) || (joinHouseholdsOver(ctx, a) - joinHouseholdsOver(ctx, b)) || (a.splits - b.splits) || (a.movedHouseholds - b.movedHouseholds)
+    || (changedCount(ctx, a) - changedCount(ctx, b)) || compareDriveTieBreak(ctx, a, b);
+}
+
 /** Negative when plan a beats plan b. */
 function comparePlans(ctx, a, b) {
+  if (ctx.joinLimit != null) return compareJoinPlans(ctx, a, b);
   if (ctx.overlapLimit != null) return compareOverlapPlans(ctx, a, b);
   if (ctx.packLimit != null) {
     const overA = a.driveMin > ctx.packLimit;
@@ -708,6 +743,7 @@ function betterPlan(ctx, candidate, best) {
 }
 
 function searchDriveCap(ctx, best) {
+  if (ctx.joinLimit != null) return ctx.joinLimit;
   if (ctx.overlapLimit != null) {
     if (best?.verdict?.reason === 'accepted' && best.overlaps <= ctx.fixedOverlaps) {
       return Math.min(ctx.currentDriveMin - ctx.opts.minSavingMin, effectivePlanCost(best));
@@ -729,6 +765,15 @@ function shouldPruneOverlapBranch(ctx, best, nextDrive, movedHh) {
   return Boolean(best?.verdict?.accepted && best.overlaps <= ctx.fixedOverlaps && movedHh > best.movedHouseholds);
 }
 
+/** Join objective: a prefix that already splits as many stays as today, or moves more households than allowed, is lost. */
+function shouldPruneJoinBranch(ctx, best, order, idx, movedHh) {
+  if (ctx.joinLimit == null) return false;
+  const splits = countSplitStays(ctx.stops, [...order, idx]);
+  if (splits >= ctx.currentSplits || movedHh > JOIN_MAX_HOUSEHOLDS_PER_STAY * (ctx.currentSplits - splits)) return true;
+  // A plan over the drive limit (its trip home counted) loses to any plan inside it, so it hides nothing.
+  return Boolean(best) && best.driveMin <= ctx.joinLimit && (splits > best.splits || (splits === best.splits && movedHh > best.movedHouseholds));
+}
+
 /** Every order, depth first. Prunes infeasible, over-cap, or over-iteration prefixes. */
 function exhaustiveSearch(ctx) {
   let best = null;
@@ -743,6 +788,7 @@ function exhaustiveSearch(ctx) {
       const hh = ctx.stopHouseholdIdx[idx];
       const nextMovedHh = moved && hhCounts[hh] === 0 ? movedHh + 1 : movedHh;
       if (shouldPruneOverlapBranch(ctx, best, next.drive, nextMovedHh)) continue;
+      if (shouldPruneJoinBranch(ctx, best, order, idx, nextMovedHh)) continue;
       if (moved) hhCounts[hh] += 1;
       taken[idx] = true;
       order.push(idx);
@@ -871,7 +917,7 @@ function evaluatePartial(ctx, partialOrder) {
 
 function localSearch(ctx) {
   const starts = [ctx.baseOrder, nearestNeighbourOrder(ctx)];
-  if (ctx.opts.maxPerHour > 1 || ctx.overlapLimit != null) {
+  if (ctx.opts.maxPerHour > 1 || ctx.overlapLimit != null || ctx.joinLimit != null) {
     const greedy = greedyFeasibleOrder(ctx);
     if (greedy) starts.push(greedy);
   }
@@ -955,6 +1001,7 @@ function describePlan(ctx, plan) {
     driveMin: plan.driveMin,
     endMin: plan.endMin,
     returnAtMin: plan.returnAtMin,
+    splits: plan.splits,
     order: plan.order.map((i) => ctx.stops[i].id),
     slots: Object.fromEntries(ctx.stops.map((s, i) => [s.id, plan.slots[i]])),
   };
@@ -995,13 +1042,27 @@ function clearsOverlapWithinBounds(args) {
   return overlapEndCapsOk(current, planned, args);
 }
 
+const returnsInTime = (planned, returnByMin) => returnByMin == null || planned.returnAtMin == null || planned.returnAtMin <= returnByMin;
+
+/** The join objective's rule (options.joinAllowanceMin): fewer split stays inside the drive, end and churn limits. */
+function joinVerdict({ current, planned, joinAllowanceMin, currentSplits = 0, plannedSplits, movedHouseholds = 0, closeMin, returnByMin = null }) {
+  const removed = currentSplits - (plannedSplits ?? currentSplits);
+  if (removed <= 0) return { accepted: false, reason: 'same_home_still_split' };
+  if (planned.driveMin > current.driveMin + joinAllowanceMin) return { accepted: false, reason: 'join_drive_over_limit' };
+  const inTime = planned.endMin <= boundedEndCap(current.endMin, joinAllowanceMin, closeMin) && returnsInTime(planned, returnByMin);
+  if (!inTime) return { accepted: false, reason: 'join_ends_too_late' };
+  if (movedHouseholds > JOIN_MAX_HOUSEHOLDS_PER_STAY * removed) return { accepted: false, reason: 'join_moves_too_many' };
+  return { accepted: true, reason: 'same_home_joined' };
+}
+
 /** Unified acceptance rule: drop overlaps within hard caps, or keep overlaps equal with >= minSavingMin saved. */
 function evaluateVerdict(args) {
   const { current, planned, minSavingMin, currentOverlaps = 0, plannedOverlaps = 0, returnByMin = null, budgetExceeded = false } = args;
   if (budgetExceeded) return { accepted: false, reason: 'search_budget_exceeded' };
   if (!planned) return { accepted: false, reason: 'no_feasible_order' };
   if (plannedOverlaps > currentOverlaps) return { accepted: false, reason: 'overlaps_increased' };
-  const returnOk = returnByMin == null || planned.returnAtMin == null || planned.returnAtMin <= returnByMin;
+  if (args.joinAllowanceMin != null) return joinVerdict(args);
+  const returnOk = returnsInTime(planned, returnByMin);
   if (current.driveMin - planned.driveMin >= minSavingMin && planned.endMin <= current.endMin && returnOk) {
     return { accepted: true, reason: 'accepted' };
   }
@@ -1033,7 +1094,7 @@ function searchOnce(ctx) {
 }
 
 function searchBestPlan(ctx) {
-  if (ctx.overlapLimit == null) return searchOnce(ctx);
+  if (ctx.overlapLimit == null && ctx.joinLimit == null) return searchOnce(ctx);
   ctx.preferOwnHour = true;
   const keepBest = searchOnce(ctx);
   ctx.preferOwnHour = false;
@@ -1056,6 +1117,7 @@ function planDay({ stops, origin, departureMin, legMin, options = {} }) {
     currentPlan: current, currentDriveMin: current.driveMin, currentOverlaps, fixedOverlaps,
     dayEndMin: current.endMin, maxReturnAtMin: ctx.opts.returnByMin,
   });
+  attachJoinLimits(ctx, current);
   if (ctx.opts.overlapClearAllowanceMin != null && currentOverlaps > fixedOverlaps) {
     ctx.overlapLimit = current.driveMin + ctx.opts.overlapClearAllowanceMin;
     ctx.maxOverlapClearHouseholds = ctx.opts.maxMovedHouseholdsPerOverlap * (currentOverlaps - fixedOverlaps);
@@ -1075,6 +1137,7 @@ function planDay({ stops, origin, departureMin, legMin, options = {} }) {
     best,
     ...verdict,
     currentOverlaps, plannedOverlaps, movedHouseholds, searchIterations: ctx.spentIterations + ctx.iterations, cutShort: ctx.cutShort,
+    ...joinSplits(ctx, best),
     savedMin: best ? current.driveMin - best.driveMin : 0,
     grandfathered: [...ctx.grandfathered].sort((a, b) => a - b).map((i) => ctx.stops[i].id),
     changes: found && verdict.accepted ? slotChanges(ctx, found) : [],

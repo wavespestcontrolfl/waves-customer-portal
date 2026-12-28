@@ -4,7 +4,7 @@ import { ActionFeedback, Card, cn } from "../../../components/ui";
 import PinnedCharts from "../../../components/dashboard/PinnedCharts";
 import SliderCard from "../../../components/dashboard/SliderCard";
 import { useFeatureFlag } from "../../../hooks/useFeatureFlag";
-import { buildToday } from "./key-numbers";
+import { buildToday, readable } from "./key-numbers";
 import { buildMoneyCards } from "./money-cards";
 import { withWritten } from "./written-headlines";
 
@@ -42,12 +42,15 @@ const FEEDS = ["recurringPlansBridge", "opsMetrics", "capAlloc", "buyerView", "t
 export default function KeyNumbers({ values, errors, onRetry }) {
   const canPin = useFeatureFlag("dashboard-ai-charts");
   const failed = FEEDS.some((key) => errors[key] && !(key === "cashForecast" && errors[key].status === 403)) || values.opsMetrics?.errors?.routeDays;
+  const cards = withWritten(buildMoneyCards(values, errors), values)
+    .map((card) => ({ ...card, slides: card.slides.filter(readable) }))
+    .filter((card) => card.slides.length > 0);
   return (
     <div className="space-y-4">
       {failed && <ActionFeedback error onRetry={onRetry}>Some numbers could not be refreshed.</ActionFeedback>}
       <TodayStrip {...buildToday(values)} />
       <div className="grid gap-4 md:grid-cols-2">
-        {withWritten(buildMoneyCards(values, errors), values).map((card) => <SliderCard key={card.id} title={card.title} slides={card.slides} />)}
+        {cards.map((card) => <SliderCard key={card.id} title={card.title} slides={card.slides} />)}
       </div>
       {canPin && <PinnedCharts />}
     </div>

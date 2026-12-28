@@ -131,7 +131,7 @@ describe('retention: only an fyi type is shortened, never a customer row', () =>
   test('the fyi types that start to expire at 7 days are exactly these', () => {
     const fyi = entries.filter(([key]) => retention.judgeRow(rowFor(key, metaFor(key), 8), NOW).expire).map(([k]) => k).sort();
     expect(fyi).toEqual(['card_spend_daily_digest', 'estimate_call_today', 'job_application_withdrawn', 'job_complete', 'job_interview_booked', 'newsletter_proof_approved',
-      'one_tap_purchase_completed', 'open_visits_nudge', 'payment_refunded', 'payment_succeeded', 'tech_alert_office', 'waiting_summary']);
+      'one_tap_purchase_completed', 'open_visits_nudge', 'payment_refunded', 'payment_succeeded', 'tech_alert_office']);
   });
 
   test('the 72-hour quiet policy never reads severity, who or area: a labelled row is judged by its activity alone', () => {
@@ -146,9 +146,9 @@ describe('retention: only an fyi type is shortened, never a customer row', () =>
   });
 });
 
-describe('needs-me, the morning banner and the Monday review read the stored labels', () => {
+describe('needs-me and the Monday review read the stored labels', () => {
   const waits = (item) => item.kind === 'alert' && !item.unsorted && !item.activityOnly && !item.sent
-    && item.who === 'person' && (item.severity === 'needs-you' || item.severity === 'broken'); // morning-banner.js waitsForPerson
+    && item.who === 'person' && (item.severity === 'needs-you' || item.severity === 'broken');
 
   test.each(entries)('%s', (key, trigger) => {
     const before = mapAlertRow(rowFor(key, metaFor(key, { labels: false })));

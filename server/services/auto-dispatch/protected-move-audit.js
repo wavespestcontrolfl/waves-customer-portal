@@ -241,6 +241,8 @@ function buildProtectedMoveIssues(protectedMoves = []) {
       ? `${pm.fromDate} → ${pm.toDate}`
       : (pm.fromDate || pm.toDate || '?');
     return {
+      type: 'protected_move',
+      date: pm.toDate || pm.fromDate || null,
       severity: 'high',
       text: `${pm.source || 'Auto-dispatch'} moved a protected ${pm.reason} for ${pm.customer} (${span}).`,
     };

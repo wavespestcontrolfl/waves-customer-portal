@@ -6247,27 +6247,15 @@ function initScheduledJobs() {
   // Retired 2026-12-15 (owner Core Trim Pack): pest-insider-issue-planner crons removed.
 
   // =========================================================================
-  // DAILY 8AM — Morning banner. Owner
-  // 2026-11-03 ("ok add", choice C): ONE phone banner says how many items wait for the owner and
-  // opens his alert list. Push only, admin phones only, nothing when zero wait. runExclusive stops
-  // two instances running together; the send itself takes a per-ET-day sms_send_claims row, so a
-  // deploy overlap or a restart after the run cannot send a second banner the same day. Sends
-  // nothing to a customer.
+  // DAILY 8AM — the alerts last night held back, each by name (bell-banners.js, owner 2026-12-28; the count that
+  // went out here before is gone). Push only, admin phones only, nothing when none waits. One claim per ring
+  // stops a second banner. Sends nothing to a customer.
   // =========================================================================
   cron.schedule('0 8 * * *', async () => {
     try {
-      // runMorningBanner logs its own one line with the count and never throws;
-      // surface its fixed `error` code inside runExclusive so job health records
-      // delivery/claim failures instead of a false success.
-      await runExclusive('morning-banner', async () => {
-        const result = await require('./morning-banner').runMorningBanner();
-        if (result?.error || result?.uncertain) {
-          throw new Error(`morning banner: ${result.error || 'delivery_uncertain'}`);
-        }
-        return result;
-      });
+      await runExclusive('overnight-banners', () => require('./bell-banners').sendOvernightBanners());
     } catch (err) {
-      logger.error(`Morning banner failed: ${err.message}`);
+      logger.error(`Overnight banners failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
 

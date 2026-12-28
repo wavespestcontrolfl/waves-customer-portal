@@ -27,7 +27,7 @@ function Entrances({ entries, own, onChanged }) {
 function Homes({ homes }) {
   if (!homes.length) return null;
   return (
-    <RowCard title="Properties">
+    <RowCard title="Homes">
       {homes.map(({ id, customerId, customerName, address, unconfirmed }) => (
         <OpenRow key={id} name={customerName || 'Customer'} to={`/admin/customers?customerId=${customerId}`}
           note={<>{address}{unconfirmed && <span className="block">Neighborhood not confirmed</span>}</>} />
@@ -64,7 +64,7 @@ export default function NeighborhoodSheet({ id, own = false, adding = false, onC
   const sure = (action) => !unsaved || ask(`${action} without saving?`, { confirmLabel: action });
   const leave = async (then) => { if (await sure('Leave')) then(); };
   return (
-    <InfoSheet title={hood?.name || 'Neighborhood'} note={hood && noteOf(hood)} swipeToClose={!boxes} onClose={() => leave(onClose)}>
+    <InfoSheet title={hood?.name || 'Neighborhood'} note={hood && noteOf(hood)} touch={own} swipeToClose={!boxes} onClose={() => leave(onClose)}>
       {dialog}
       <ReadState own={own} list={list} />
       {hood && boxes && <>

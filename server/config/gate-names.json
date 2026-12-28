@@ -233,6 +233,7 @@
   "GATE_DATA_HYGIENE_SCANNER": ["Data cleanup: record scanner", "Scans customer records for errors and gaps and suggests fixes."],
   "GATE_DAY_REMINDER_FIRST_STOP": ["One reminder per day, first stop", "A customer with several visits in one day gets one set of reminders, about the first stop."],
   "GATE_DAY_REPLAN": ["Automatic route re-planning", "Changes visit hours to save drive time, except within 24 hours, with no text about the change."],
+  "GATE_DAY_REPLAN_JOIN_SAME_HOME": ["Route re-planning: join same-home visits", "Puts a customer's same-day visits at one home back to back overnight, for up to 10 more minutes of driving."],
   "GATE_DEAD_ANIMAL_REMOVAL": ["Dead rodent removal pricing", "New estimates can include a priced one-time dead rodent removal."],
   "GATE_DICTATION_CLEANUP": ["Dictation cleanup", "AI removes filler words and fixes punctuation in staff dictation, at a small cost."],
   "GATE_DICTATION_LIVE_WORDS": ["Live words while dictating", "Staff see a paid live preview of their words while speaking into a mic."],

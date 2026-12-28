@@ -17,6 +17,7 @@ const db = require('../models/db');
 const { isTechnicianRequest, technicianCustomerIdsSubquery } = require('./technician-visit-scope');
 const { ownRouteOnly, mayMessageCustomer } = require('./tech-messages');
 const { nanpNationalDigits } = require('../utils/phone');
+const { portalUrl } = require('../utils/portal-url');
 
 const TEXT_ONLY_LINK_KINDS = ['estimate', 'receipt', 'statement', 'contract', 'card_request'];
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -83,8 +84,9 @@ function technicianLinkStep(kindOf) {
   };
 }
 
-// Portal pages that are the same for everyone: the login page (portal login, cancel plan, how-to guides) and booking.
-const PUBLIC_PORTAL_PAGES = ['login', 'book'];
+// Portal pages that are the same for everyone: the login page (portal login, cancel plan, how-to guides), booking and
+// the product label files.
+const PUBLIC_PORTAL_PAGES = ['login', 'book', 'labels'];
 
 // Any other link to our portal or a short link of ours is one customer's own page.
 async function carriesCustomerLink(body) {
@@ -112,18 +114,26 @@ async function ownRouteCustomerIds(req, customerIds) {
   return rows.map((row) => row.id);
 }
 
-// Label and safety-sheet rows for the Quick Links "Product labels" group: what a technician can pick on a visit, web
-// links only (three catalog rows hold a file path instead).
-async function productLabelLinks() {
-  const products = await db('products_catalog').where({ active: true, tech_selectable: true })
-    .orderBy('name').select('id', 'name', 'active_ingredient', 'label_url', 'sds_url');
-  return products.flatMap((p) => [['label', p.label_url], ['safety sheet', p.sds_url]]
-    .filter(([, url]) => /^https?:\/\//i.test(String(url || '').trim()))
+// A catalog document as a link anyone can open: a web address, or one of our own files under /labels/. Else null.
+function documentUrl(value) {
+  const url = String(value || '').trim();
+  if (/^https?:\/\//i.test(url)) return url;
+  return /^\/labels\/[\w.-]+$/.test(url) ? portalUrl(url) : null;
+}
+
+// Label and safety-sheet rows for the Quick Links "Product labels" group. A technician gets what they can pick on a
+// visit; the office gets every active product, with the ones technicians cannot pick marked (owner 2026-12-28).
+async function productLabelLinks({ office = false } = {}) {
+  const products = await db('products_catalog').where(office ? { active: true } : { active: true, tech_selectable: true })
+    .orderBy('name').select('id', 'name', 'active_ingredient', 'label_url', 'sds_url', 'tech_selectable');
+  return products.flatMap((p) => [['label', documentUrl(p.label_url)], ['safety sheet', documentUrl(p.sds_url)]]
+    .filter(([, url]) => url)
     .map(([what, url]) => ({
       key: `${what === 'label' ? 'label' : 'sds'}-${p.id}`,
       category: 'labels',
       name: `${p.name} ${what}`,
-      url: String(url).trim(),
+      ...(p.tech_selectable ? {} : { description: 'Office only: technicians cannot pick this product' }),
+      url,
       clause: `Here is the ${p.name} ${what}`,
       keywords: ['product', what, what === 'label' ? null : 'sds msds', p.active_ingredient].filter(Boolean).join(' '),
     })));

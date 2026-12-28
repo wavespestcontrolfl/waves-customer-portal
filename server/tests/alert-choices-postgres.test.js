@@ -256,7 +256,7 @@ describeDb('alert choices', () => {
     expect(await levelIn(ann, OFFICE, 'card_spend_alert')).toBeUndefined();
     expect(await saveAlertChoice(ann, OFFICE, { id: 'card_spend_alert', level: 'ring' })).toBe(false);
     expect(await levelIn(ann, OWNER, 'card_spend_alert')).toBe('off');
-    expect(await saveAlertChoice(ann, OFFICE, { id: 'waiting_summary', level: 'list' })).toBe(false);
+    expect(await saveAlertChoice(ann, OFFICE, { id: 'estimate_call_today', level: 'list' })).toBe(false);
   });
 
   test('a clock-out card follows the switch its banner follows: the truck\'s, or the 11 PM close\'s', async () => {

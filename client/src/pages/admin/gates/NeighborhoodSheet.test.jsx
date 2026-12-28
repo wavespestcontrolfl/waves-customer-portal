@@ -66,8 +66,8 @@ it('shows the entrances with their codes, then the homes, each opening its custo
   expect(screen.getByText('Manatee County, also Old Lakes')).toBeInTheDocument();
   expect(adminFetch.mock.calls).toEqual([[HOOD]]);
   expect(lines('Entrances')).toEqual(['Main gateKeypad#0000', 'South gateGuardSay Waves']);
-  expect(lines('Properties')).toEqual(['Sample Customer A100 Sample Street, Unit 2', 'Sample Customer B102 Sample StreetNeighborhood not confirmed']);
-  expect(card('Properties').getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual(['/admin/customers?customerId=c1', '/admin/customers?customerId=c2']);
+  expect(lines('Homes')).toEqual(['Sample Customer A100 Sample Street, Unit 2', 'Sample Customer B102 Sample StreetNeighborhood not confirmed']);
+  expect(card('Homes').getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual(['/admin/customers?customerId=c1', '/admin/customers?customerId=c2']);
   // Nothing waits, so there is nothing to confirm.
   expect(screen.queryByRole('button', { name: /Confirm/ })).toBeNull();
 });
@@ -353,7 +353,7 @@ it('a technician corrects a keypad code by its name and code alone, and sees no 
   const { onChanged } = await open({ own: true });
   expect(adminFetch.mock.calls).toEqual([[`/admin/neighborhood-access/mine?neighborhood=${ID}`]]);
   expect(lines('Entrances')).toEqual(['Main gateKeypadNot confirmed#0000', 'South gateGuardSay Waves']);
-  expect(screen.queryByRole('region', { name: 'Properties' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Homes' })).toBeNull();
   expect(screen.queryByRole('button', { name: /Confirm/ })).toBeNull();
   tap('Edit');
   expect(screen.queryByRole('region', { name: 'South gate' })).toBeNull();

@@ -4261,7 +4261,7 @@ router.get('/link-library', async (req, res) => {
         logger.warn(`referral-partners list skipped in link-library: ${err.message}`);
         return [];
       }),
-      productLabelLinks().catch((err) => {
+      productLabelLinks({ office: isAdmin }).catch((err) => {
         logger.warn(`product labels skipped in link-library: ${err.message}`);
         return [];
       }),

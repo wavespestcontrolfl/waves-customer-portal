@@ -85,7 +85,7 @@ it('Review shows the two and what moves; Merge does it, and the pair goes', asyn
   render(page());
   await screen.findByText('Possible duplicates');
   const popUp = await samePlace();
-  expect(popUp.getAllByRole('listitem').map((row) => row.textContent)).toEqual(['Cove at Sample Lakes2 properties', 'Sample Lakes5 properties']);
+  expect(popUp.getAllByRole('listitem').map((row) => row.textContent)).toEqual(['Cove at Sample Lakes2 homes', 'Sample Lakes5 homes']);
   expect(popUp.getByText('2 homes and 1 entrance move to Sample Lakes. Cove at Sample Lakes stays as another name for it.')).toBeInTheDocument();
   fireEvent.click(popUp.getByRole('button', { name: 'Merge' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());

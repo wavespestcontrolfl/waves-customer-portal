@@ -44,11 +44,11 @@ Two columns are used below.
 | Messages | Yes | Small | Email rows carry outlined pills ("Customer", "Lead", "Invoice"). "Invoice — not logged". Card "Email activity 7 unread · 12 today". Filter row All, Unanswered, Unread, Unknown, Spam sits beside search. "Nothing owed." Calls, Routing, text templates and Automations: not seen. |
 | Messages › Templates › Deliverability | Yes | Small | Done December 28: a failed load shows its red line and Retry alone. It used to show tiles reading 0 and 0%, "Missing" beside both unsubscribe groups and "No sends in the last 30 days." Left: five number tiles, Title Case labels ("Provider Configuration", "Recent Status Counts"), stored words shown as kept ("spam_report"), and the sentence "SendGrid status lives in Settings > Integrations." `pages/admin/EmailTemplatesPanelV2.jsx` |
 | Quotes: Leads | Yes | Small | "Source unknown" with a question-mark icon. |
-| Quotes: Dashboard | Yes | Small | Failed load: one red line, then nine cards each headed "Unavailable". |
+| Quotes: Dashboard | Yes | Clean | Done December 28: a failed load shows its red line and Retry, and leaves out the charts it could not read. |
 | Quotes: estimate builder | Yes | **Needs a pass** | See [Estimate builder](#estimate-builder). |
 | Customers: list | Yes | Clean | Health, tier and stage colors are kept on purpose. |
 | Customers: record | Yes | Small | Billing: a long warning with three dashes, in a box, in a card. Fillers "No invoices", "Per visit (not set)", "0 events loaded", "No activity in this category." Contacts starts closed. |
-| Dashboard: Overview | Yes | Small | Failed load prints "Unavailable" or "No data yet" on each card. |
+| Dashboard: Overview | Yes | Small | Done December 28: a failed load leaves its charts out under the one red line. "No data yet" still shows where a feed has nothing. |
 | Dashboard: Business (Today, Growth, Profit, Retention, Cash) | Yes | **Needs a pass** | See [Dashboard › Business](#dashboard--business). |
 
 ### Money
