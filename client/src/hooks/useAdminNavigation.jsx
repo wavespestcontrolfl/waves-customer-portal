@@ -77,7 +77,7 @@ export function AdminNavigationProvider({ user, enabled, agentEstimateEnabled, c
     [autoOpen, preferences.groups],
   );
   const [renderedView, setRenderedView] = useState(null);
-  const groups = useMemo(() => getAdminWorkspaceGroups(user?.role, { agent_estimate: agentEstimateEnabled }), [user?.role, agentEstimateEnabled]);
+  const groups = useMemo(() => getAdminWorkspaceGroups(user?.role, { agent_estimate: agentEstimateEnabled, owner_login: user?.ownerLogin === true }), [user?.role, user?.ownerLogin, agentEstimateEnabled]);
   const items = groups.flatMap((group) => group.items);
   const pinnedItems = preferences.pins.map((id) => items.find((item) => item.id === id)).filter(Boolean);
   const publishView = useCallback((pathname, tab) => {

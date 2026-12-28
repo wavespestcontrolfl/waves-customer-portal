@@ -547,6 +547,19 @@ describe('staff /logout, /logout-all, and Google-only MFA', () => {
     expect(res2.body.googleOnly).toBe(false);
   });
 
+  test('GET /me marks only the owner login, so no other admin or technician sees Approvals', async () => {
+    const saved = process.env.IB_FULL_ACCESS_EMAILS;
+    process.env.IB_FULL_ACCESS_EMAILS = 'owner@example.test';
+    try {
+      const me = async (row) => (await invoke(meHandler, { technician: staffRow(row), techRole: row.role, staffToken: {} })).body;
+      expect((await me({ role: 'admin' })).ownerLogin).toBe(true);
+      expect(await me({ role: 'admin', email: 'office@example.test' })).not.toHaveProperty('ownerLogin');
+      expect(await me({ role: 'technician' })).not.toHaveProperty('ownerLogin');
+    } finally {
+      if (saved === undefined) delete process.env.IB_FULL_ACCESS_EMAILS; else process.env.IB_FULL_ACCESS_EMAILS = saved;
+    }
+  });
+
   test('Google-only hire enrolls and disables MFA with a fresh Google sign-in claim; stale or missing claim gets 403 GOOGLE_REAUTH_REQUIRED', async () => {
     process.env.GATE_ADMIN_MFA = 'true';
     const googleHire = staffRow({ password_hash: null, google_only_login_at: new Date('2026-11-01T12:00:00Z'), role: 'technician' });

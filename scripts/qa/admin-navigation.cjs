@@ -42,7 +42,7 @@ async function main() {
       report.requests.push({ path: api, method: route.request().method(), fieldView: route.request().headers()['x-waves-field-view'] || null });
       const fixtures = {
         '/health': { status: 'ok', gates: {} },
-        '/admin/auth/me': { id: `fixture-${role}`, name: 'Fixture operator', role },
+        '/admin/auth/me': { id: `fixture-${role}`, name: 'Fixture operator', role, ownerLogin: role === 'admin' },
         '/admin/feature-flags': { flags: {} },
         '/admin/notifications/unread-count': { count: 0 },
         '/admin/communications/unread-count': { conversations: role === 'admin' ? 5 : 0 },

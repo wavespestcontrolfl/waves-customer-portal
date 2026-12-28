@@ -50,7 +50,7 @@ describe("grouped workspaces (5 flat groups)", () => {
   });
 
   it("keeps every visible menu destination exactly once across 5 groups, omitting hidden items", () => {
-    const groups = getAdminWorkspaceGroups('admin', { agent_estimate: true });
+    const groups = getAdminWorkspaceGroups('admin', { agent_estimate: true, owner_login: true });
     const ids = groups.flatMap(({ items }) => items.map(({ id }) => id));
     expect(groups).toHaveLength(5);
     expect(ids).toHaveLength(new Set(ids).size);
@@ -117,7 +117,18 @@ describe("getAdminMobileMenu", () => {
     ]);
     expect(menu.businessGroups.find(({ id }) => id === "fieldOps").items.map(({ id }) => id)).not.toContain("today");
     expect(menu.businessGroups.find(({ id }) => id === "team").items.map(({ id }) => id)).toEqual(["staff"]);
-    expect(menu.systemLinks.map(({ id }) => id)).toEqual(["approvals", "agents", "settings"]);
+    expect(menu.systemLinks.map(({ id }) => id)).toEqual(["agents", "settings"]);
+  });
+
+  it("shows Approvals to the owner's login only, on the phone, in the sidebar and in page search", () => {
+    const seen = (role, flags) => [
+      getAdminMobileMenu(role, { flags }).systemLinks.some(({ id }) => id === "approvals"),
+      getAdminWorkspaceGroups(role, flags).some(({ items }) => items.some(({ id }) => id === "approvals")),
+      searchAdminWorkspacePages(getAdminWorkspaceGroups(role, flags), "approvals").length > 0,
+    ];
+    expect(seen("admin", { owner_login: true })).toEqual([true, true, true]);
+    expect(seen("admin", {})).toEqual([false, false, false]);
+    expect(seen("technician", { owner_login: true })).toEqual([false, false, false]);
   });
 
   it("puts each phone Menu page under the same group name as the desktop sidebar", () => {
@@ -199,7 +210,7 @@ describe("isAdminNavItemEnabled", () => {
 
 describe("admin navigation registry", () => {
   it("uses the 5-group consolidated admin taxonomy", () => {
-    const owner = getAdminWorkspaceGroups("admin", { agent_estimate: true });
+    const owner = getAdminWorkspaceGroups("admin", { agent_estimate: true, owner_login: true });
     expect(owner.map(({ id, items }) => ({ id, itemIds: items.map((item) => item.id) }))).toEqual([
       { id: "daily", itemIds: ["schedule", "communications", "pipeline", "customers", "approvals", "dashboard"] },
       { id: "money", itemIds: ["invoices", "recovery", "payers", "banking", "taxes"] },

@@ -69,6 +69,8 @@ export const ADMIN_NAV_ITEMS = {
     keywords: ["waiting", "claude", "requests", "review"],
     icon: ListChecks,
     adminOnly: true,
+    // Only the owner's requests land here (owner 2026-12-28); /admin/auth/me says which login is the owner's.
+    flag: "owner_login",
   },
   customers: {
     id: "customers",
