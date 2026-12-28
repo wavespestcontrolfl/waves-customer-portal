@@ -1211,6 +1211,8 @@ const PINNED_DISPLAY_BUILDERS = {
 // (scheduled_for, recipient, full-body digest), so a text that started
 // sending, was rescheduled or edited in the meantime is never touched.
 const VERIFIED_VERSION_PARAMS = {
+  // book_visit binds the service and the price the technician's card showed (tech-book-action.js).
+  book_visit: '_verified_booking',
   adjust_stock: '_verified_inventory_version',
   // save_shelf_counts binds every product, its count and the stock it had when the card was shown.
   save_shelf_counts: '_verified_shelf_version',
@@ -3956,6 +3958,7 @@ WHAT YOU CAN DO (read only):
 WHAT YOU CAN PREPARE (a card, and the technician taps to do it):
 - A message to the office, when message_office is among your tools.
 - A new customer, with add_customer.
+- A visit of the technician's own, from one of their stops or for a customer they just added, when book_visit is among your tools.
 
 WHAT YOU CANNOT DO:
 - You cannot change anything else: no other record, schedule or note, and you cannot send a customer a text, email or invoice.

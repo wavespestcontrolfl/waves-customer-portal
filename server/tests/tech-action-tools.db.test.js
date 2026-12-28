@@ -74,6 +74,64 @@ describe('add_customer', () => {
   });
 });
 
+describe('book_visit', () => {
+  const STOP = randomUUID();
+  const ASK = { service_id: STOP, service: 'flea', date: '2099-02-03', start: '10:00' };
+  const SERVICES = [{ id: 'svc-flea', name: 'Flea Treatment', duration: 90 }, { id: 'svc-a', name: 'Lawn Care Visit' }, { id: 'svc-b', name: 'Lawn Care Plus' }, { id: 'svc-m', name: 'Quarterly Mosquito Service' }, { id: 'svc-old', name: 'Flea Retired', retiredForSale: true }];
+  const realFetch = global.fetch;
+  let app; let sent;
+  beforeEach(() => {
+    process.env.GATE_TECH_BOOK_VISIT = 'true';
+    app = { quote: [200, { price: 120, place: {} }], slot: [200, { ok: true, results: [{ conflicts: [] }] }], book: [201, { id: 'visit-1' }] };
+    sent = [];
+    global.fetch = jest.fn(async (url, { method, headers, body }) => {
+      sent.push({ method, path: url.replace(/^.*\/api/, ''), headers, body: body && JSON.parse(body) });
+      const [status, answer] = /services-dropdown/.test(url) ? [200, { groups: [{ items: SERVICES }] }] : /slot-check/.test(url) ? app.slot : method === 'POST' ? app.book : app.quote;
+      return { ok: status < 300, status, json: async () => answer };
+    });
+    db.connection = () => ({ join() { return this; }, where() { return this; }, whereIn() { return this; }, select: async () => SERVICES.filter((row) => !row.retiredForSale), first: async () => ({ id: 'c1', first_name: 'Zed', last_name: 'Quibble' }) });
+  });
+  afterEach(() => { delete process.env.GATE_TECH_BOOK_VISIT; global.fetch = realFetch; });
+  const run = (more) => executeTechActionTool('book_visit', { ...ASK, ...more }, { techId: 'tech-1', techRole: 'technician' }, { staffAuthorization: 'Bearer synthetic-token' });
+  const booked = () => sent.filter(({ method, path }) => method === 'POST' && /next-visit/.test(path));
+
+  test('the card shows the app\'s price and what the customer gets, and books nothing', async () => {
+    app.slot = [200, { ok: true, results: [{ conflicts: [{ id: 'x' }], shiftWarning: 'Your shift ends at 10 AM.' }] }];
+    const card = await run();
+    expect(card).toMatchObject({ preview: true, name: 'Zed Quibble', service: 'Flea Treatment', price: 120, notifies_customer: true, warnings: ['Another visit is at this time', 'Your shift ends at 10 AM.'], _version: { serviceId: 'svc-flea', price: 120 } });
+    expect(sent.find(({ path }) => /slot-check/.test(path)).body.targets[0]).toMatchObject({ window: { start: '10:00', end: '11:30' }, technicianId: 'tech-1', customerId: 'c1' });
+    const { cardLines } = require('../services/intelligence-bar/tech-action-tools');
+    expect(cardLines(card).map(({ text }) => text).join('\n')).toMatch(/usual visit reminders\. A first roach, bed bug or flea visit also sends them the prep text and emails now/);
+    expect(booked()).toEqual([]);
+    app.slot = [500, null];
+    expect((await run()).warnings).toEqual(['Your other stops at that time could not be checked']);
+  });
+
+  test('the tap books what the card showed: its service, its price, as a technician', async () => {
+    expect(await run({ confirmed: true })).toMatchObject({ code: 'preview_changed' });
+    expect(booked()).toEqual([]);
+    expect(await run({ confirmed: true, note: 'Dog inside', _verified_booking: { serviceId: 'svc-flea', price: 120 } })).toMatchObject({ success: true, booked_visit_id: 'visit-1' });
+    expect(booked()).toEqual([{ method: 'POST', path: `/admin/schedule/${STOP}/next-visit`, headers: expect.objectContaining({ Authorization: 'Bearer synthetic-token', 'x-waves-field-view': 'technician' }),
+      body: { serviceId: 'svc-flea', date: '2099-02-03', start: '10:00', price: 120, note: 'Dog inside' } }]);
+  });
+
+  test('two services, an unknown service, no stop and a stop that is not theirs are asked about, never guessed', async () => {
+    expect(await run({ service: 'lawn care' })).toMatchObject({ code: 'which_service', choices: ['Lawn Care Visit', 'Lawn Care Plus'] });
+    expect(await run({ service: 'flea retired' })).toMatchObject({ code: 'no_such_service' });
+    // Said without "quarterly", a plan's service is asked about.
+    expect(await run({ service: 'mosquito' })).toMatchObject({ code: 'no_such_service' });
+    expect(await run({ service_id: undefined })).toMatchObject({ code: 'which_customer' });
+    app.quote = [404, { error: 'Service not found' }];
+    expect(await run()).toEqual({ error: 'Service not found', code: 'not_saved' });
+  });
+
+  test('a price of their own needs the app to allow it', async () => {
+    expect(await run({ own_price: 90 })).toMatchObject({ code: 'not_allowed' });
+    app.quote = [200, { price: 120, plans: true, place: {} }];
+    expect(await run({ own_price: 90, repeat: 'quarterly' })).toMatchObject({ price: 90, usual_price: 120, repeat: 'every 3 months' });
+  });
+});
+
 (SKIP ? describe.skip : describe)('message_office (PostgreSQL)', () => {
   const TECH = randomUUID();
   const OTHER = randomUUID();

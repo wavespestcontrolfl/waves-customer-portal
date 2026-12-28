@@ -12,9 +12,10 @@ Each runs the read behind the screen it matches (the Brief's Price section, the 
 show more than the screen.
 
 **What they do, each with a card to confirm:** message the office, as the Office button does (the owner only, never a customer);
-add a customer, as New customer does (the app's own save, with the technician's own sign-in, so its rules and the admin bell hold).
+add a customer, as New customer does (the app's own save, with the technician's own sign-in, so its rules and the admin bell hold);
+book a visit from a stop, as Book does (the app's price and checks; the card names the reminders and prep messages the customer gets).
 
-**Next, one at a time:** book a visit from a stop, order products up to $500 a week.
+**Next, one at a time:** order products up to $500 a week.
 
 **What stays with the office:** product costs, margins, revenue and pay, saved cards and bank accounts, a bill a third party
 pays, other technicians' work, and customers who are not on their route.

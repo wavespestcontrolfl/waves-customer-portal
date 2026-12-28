@@ -6,13 +6,14 @@
  * (write-gates.js), and its confirmed run is the save behind the screen it matches:
  *   message_office   the Office button (services/staff-chat.js askOwner)
  *   add_customer     New customer on their Customers page (POST /admin/customers, services/tech-add-customer.js)
+ *   book_visit       Book on a stop, or on a customer they just added (tech-book-action.js)
  */
 const db = require('../../models/db');
-const config = require('../../config');
-const logger = require('../logger');
 const { detailsIn } = require('../tech-add-customer');
 const { nanpPhoneProblem } = require('../../utils/phone');
-const { officeChatLive } = require('../../config/feature-gates');
+const { refusal, callApp } = require('./tech-app-call');
+const { booking } = require('./tech-book-action');
+const { officeChatLive, techBookVisitLive } = require('../../config/feature-gates');
 const { technicianCurrentVisitFilter } = require('../technician-visit-scope');
 
 const MESSAGE_MAX = 2000;
@@ -48,13 +49,11 @@ Use for: "add a new customer, Nia Sample, 941 555 0142, 12 Test Way, Bradenton 3
     },
     required: ['first_name', 'phone', 'address', 'city', 'zip'],
   },
-}];
-const AVAILABLE = { message_office: officeChatLive, add_customer: () => true };
+}, booking.tool];
+const AVAILABLE = { message_office: officeChatLive, add_customer: () => true, book_visit: techBookVisitLive };
 
 /** The actions a technician login is offered now; the office is offered none. */
 const techActionsFor = ({ isAdmin }) => (isAdmin === false ? TECH_ACTION_TOOLS.filter((tool) => AVAILABLE[tool.name]()) : []);
-
-const refusal = (error, code) => ({ error, code });
 
 async function ownStop(techId, serviceId) {
   return technicianCurrentVisitFilter({ techRole: 'technician', technicianId: techId }, db('scheduled_services'))
@@ -77,31 +76,6 @@ async function messageOffice(input, { techId }, { operationId }) {
   return { success: true, message_id: sent.id, sent: message, about };
 }
 
-/**
- * The app's own save, called with the technician's own sign-in, so every check on their screen runs here too. The sign-in comes
- * from the request that tapped the card; it is never read from the model, logged or kept.
- */
-async function saveInApp(path, body, { staffAuthorization }) {
-  if (!/^Bearer \S+$/.test(staffAuthorization || '')) return refusal('Your sign-in is missing. Sign in again and ask once more.', 'login_changed');
-  const unknown = { outcome_unknown: true, code: 'execution_interrupted', error: 'It is not clear if this saved. Check before you try again.' };
-  let response;
-  try {
-    response = await fetch(`http://127.0.0.1:${config.port}/api${path}`, {
-      method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(20000),
-      headers: { Authorization: staffAuthorization, Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-  } catch (err) {
-    logger.warn(`[tech-actions] POST ${path} did not answer: ${err?.name}`);
-    return unknown;
-  }
-  const saved = await response.json().catch(() => null);
-  if (response.ok && saved) return { saved };
-  // Only a plain refusal proves that nothing was saved.
-  if (response.status < 400 || response.status >= 500) return unknown;
-  return refusal(typeof saved?.error === 'string' ? saved.error.slice(0, 300) : 'The app refused this. Nothing was saved.', 'not_saved');
-}
-
 const CUSTOMER_FIELDS = { first_name: 'firstName', last_name: 'lastName', phone: 'phone', email: 'email', address: 'addressLine1', unit: 'addressLine2', city: 'city', zip: 'zip', note: 'notes' };
 
 async function addCustomer(input, _who, actionContext) {
@@ -109,13 +83,13 @@ async function addCustomer(input, _who, actionContext) {
   const wrong = problem || nanpPhoneProblem(sent.phone);
   if (wrong) return refusal(wrong, 'details_needed');
   if (input.confirmed !== true) return { preview: true, tool: 'add_customer', customer: sent, note: 'PREVIEW ONLY: nobody was added.' };
-  const { saved, ...failed } = await saveInApp('/admin/customers', sent, actionContext);
+  const { answer: saved, ...failed } = await callApp('POST', '/admin/customers', actionContext, sent);
   return saved ? { success: true, customer_id: saved.id, name: nameOf(sent) } : failed;
 }
 const nameOf = (customer) => [customer.firstName, customer.lastName].filter(Boolean).join(' ');
 const addressOf = (customer) => [customer.addressLine1, customer.addressLine2, `${customer.city} ${customer.zip}`].filter(Boolean).join(', ');
 
-const HANDLERS = { message_office: messageOffice, add_customer: addCustomer };
+const HANDLERS = { message_office: messageOffice, add_customer: addCustomer, book_visit: booking.run };
 
 async function executeTechActionTool(toolName, input = {}, techContext = {}, actionContext = {}) {
   if (!Object.hasOwn(HANDLERS, toolName)) return { error: `Unknown tool: ${toolName}` };
@@ -139,6 +113,7 @@ const LINES = {
     customer.notes && `Note: "${customer.notes}"`,
     'The office is told. The customer is not contacted',
   ],
+  book_visit: booking.lines,
 };
 const cardLines = (preview) => (LINES[preview?.tool]?.(preview) || []).filter(Boolean).map((text) => ({ kind: 'operational', text }));
 

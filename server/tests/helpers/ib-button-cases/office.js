@@ -1,6 +1,6 @@
 'use strict';
 
-const { person, onCustomer, phone } = require('./common');
+const { person, onCustomer, phone, plusDaysET } = require('./common');
 const { uuid } = require('../ib-workflow-fixtures');
 
 const stockItem = async (cast) => {
@@ -29,6 +29,25 @@ module.exports = {
     input: (s) => ({ first_name: 'Newperson', last_name: 'Techadded', phone: s.phone, address: '12 Test Way', city: 'Bradenton', zip: '34205' }),
     read: (h, s) => h.db('customers').where({ phone: s.phone }).whereNull('deleted_at').select('first_name', 'address_line1', 'zip', 'pipeline_stage', 'assigned_to', 'waveguard_tier'),
     expect: () => [{ first_name: 'Newperson', address_line1: '12 Test Way', zip: '34205', pipeline_stage: 'new_lead', waveguard_tier: null }],
+  },
+  // Book on a stop as the technician's screen does it: one visit, theirs, at the app's price, and no confirmation text.
+  book_visit: {
+    actor: 'tech', context: 'tech', gates: ['GATE_TECH_BOOK_VISIT'],
+    seed: async (cast, h) => {
+      const s = await person(cast, 'Bookstop', { latitude: 27.3364, longitude: -82.5307 });
+      s.stop = uuid();
+      await cast.db('technicians').where({ id: h.actors.tech.id }).update({ field_dispatchable: true });
+      await cast.oneTimePestService(149);
+      const { etDateString } = require('../../../utils/datetime-et');
+      await cast.db('scheduled_services').insert({ id: s.stop, customer_id: s.customer.id, technician_id: h.actors.tech.id, scheduled_date: etDateString(), service_type: 'General Pest Control', status: 'confirmed' });
+      s.day = plusDaysET(9);
+      return s;
+    },
+    ask: (s) => `Book ${s.customer.first_name} a one-time pest visit on ${s.day} at 10`,
+    input: (s) => ({ service_id: s.stop, service: 'One-Time Pest Control Service', date: s.day, start: '10:00' }),
+    read: async (h, s) => (await h.db('scheduled_services').where({ customer_id: s.customer.id }).whereNot({ id: s.stop }))
+      .map((v) => ({ start: String(v.window_start).slice(0, 5), price: Number(v.estimated_price), tech: v.technician_id === h.actors.tech.id, repeats: v.is_recurring })),
+    expect: () => [{ start: '10:00', price: 149, tech: true, repeats: false }],
   },
   // A technician's own button: the message lands in their thread with the office, about their own stop.
   message_office: {

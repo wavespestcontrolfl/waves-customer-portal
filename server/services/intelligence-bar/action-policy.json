@@ -2674,5 +2674,13 @@
     "role": "technician",
     "approval": "ui_confirm",
     "scope": "record"
+  },
+  "book_visit": {
+    "module": "tech-action-tools.js",
+    "domain": "tech",
+    "kind": "external_action",
+    "role": "technician",
+    "approval": "ui_confirm",
+    "scope": "record"
   }
 }
