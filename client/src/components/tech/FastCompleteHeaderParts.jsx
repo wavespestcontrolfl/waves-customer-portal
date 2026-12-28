@@ -50,7 +50,14 @@ export function resolveHeaderContact(contact, service) {
   };
 }
 
-export function HeaderMetaLines({ service, visit, address, contactLinks, customerName, done }) {
+// "123 Oak St, Bradenton" from the context's resolved address.
+function liveAddressLine(address) {
+  if (!address || typeof address !== 'object') return '';
+  return [[address.line1, address.line2].filter(Boolean).join(' '), address.city].filter(Boolean).join(', ');
+}
+
+export function HeaderMetaLines({ service, visit, contactLinks, customerName, done }) {
+  const address = liveAddressLine(visit?.address) || liveAddressLine(service?.address);
   const details = useContext(VisitDetailsContext);
   const customerId = visit?.customerId || service?.customerId || service?.customer_id || null;
   return (

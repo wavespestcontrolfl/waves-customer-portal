@@ -131,12 +131,6 @@ export function visitChangedSinceSchedule(visit, service) {
   return !!(movedCustomer || movedDay || propertyMoved(service, visit));
 }
 
-// "123 Oak St, Bradenton" from the context's resolved address.
-function liveAddressLine(address) {
-  if (!address || typeof address !== 'object') return '';
-  return [[address.line1, address.line2].filter(Boolean).join(' '), address.city].filter(Boolean).join(', ');
-}
-
 // The LIVE visit once loaded, so the tech sees whose property this
 // completion records against.
 export function customerNameOf(visit, service) {
@@ -366,7 +360,6 @@ export function VisitBody({ service, ctx, children, contact, showFieldContact = 
  *  body names the customer in both portals (lawn). */
 export function SheetHeader({ titleId, title, service, visit, contact, done, locked, dictationPending, submitting, onFullForm, onClose, fullFormOffered = true, bodyContact = false }) {
   const compact = useAdminPortalShellClass() && bodyContact;
-  const address = liveAddressLine(visit?.address) || liveAddressLine(service?.address);
   const contactLinks = contactLinksOf(resolveHeaderContact(contact, service), keepsClassicCompleteSheet(service));
   return (
     <header className={cn('tech-visit-header tech-visit-header--centered', compact && 'tech-visit-header--compact')}>
@@ -377,17 +370,17 @@ export function SheetHeader({ titleId, title, service, visit, contact, done, loc
           <Button variant="ghost" className="tech-visit-action" onClick={onFullForm} disabled={locked || dictationPending}>Full form</Button>
         )}
       </div>
-      {compact ? (
-        done && service && <div className="tech-visit-header-text"><CompleteServiceContactBlock service={service} visit={visit} contact={contact} /></div>
-      ) : service && (
+      {service && (compact ? (
+        done && <div className="tech-visit-header-text"><CompleteServiceContactBlock service={service} visit={visit} contact={contact} /></div>
+      ) : (
         <div className="tech-visit-header-text">
           <HeaderMetaLines
             service={service} visit={visit} customerName={customerNameOf(visit, service)}
-            address={address} contactLinks={contactLinks} done={done}
+            contactLinks={contactLinks} done={done}
           />
           {!done && <SheetAccessCodes service={service} />}
         </div>
-      )}
+      ))}
     </header>
   );
 }

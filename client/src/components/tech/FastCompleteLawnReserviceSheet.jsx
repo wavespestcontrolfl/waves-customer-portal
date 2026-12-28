@@ -72,6 +72,7 @@ import {
 } from './FastCompleteParts';
 import LawnProductLine from './LawnProductLine';
 import { DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
+import { initialCustomerHomeOf } from './SameDrivewayParts';
 import { VisitCustomer } from './TalkVisitLines';
 import { ProductSlides } from './ProductList';
 import ProductsHead from './ProductsHead';
@@ -550,12 +551,10 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
   const { rows } = products;
   // GATE_RESERVICE_ASKS (the schedule row's reserviceAsksEnabled): "They told us" at the top of the sheet. Off, it reads and sends nothing.
   const asks = useReserviceAsks({ service, request, rows });
-  const [form, setForm] = useState({ note: '', customerHome: service?.initialCustomerHome || DEFAULT_CUSTOMER_HOME });
+  const [form, setForm] = useState({ note: '', customerHome: initialCustomerHomeOf(service, DEFAULT_CUSTOMER_HOME) });
   const setField = useCallback((key, value) => setForm((prev) => ({ ...prev, [key]: value })), []);
   // Each dictated chunk joins what is already in the box.
-  const appendNote = useCallback((text) => {
-    setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text }));
-  }, []);
+  const appendNote = useCallback((text) => setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text })), []);
   // Voice fill (GATE_FAST_COMPLETE_VOICE_FILL, the `voiceFillEnabled` prop): the
   // note's mic goes to our own transcriber, and one tap reads the products out of
   // the note onto the rows, each to confirm. Off, the sheet is as it was.
