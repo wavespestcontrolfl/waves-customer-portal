@@ -5881,7 +5881,7 @@ router.post('/confirm-action', async (req, res, next) => {
       id: String(req.body?.pending_action_id || '').trim(),
       contractHash: req.body?.contract_hash ? String(req.body.contract_hash).trim() : null,
     });
-    await ApprovalsBell.settle(getAdminActorId(req));
+    if (committed.status === 200) await ApprovalsBell.settle(getAdminActorId(req));
     res.status(committed.status).json(committed.body);
   } catch (err) {
     logger.error(`[intelligence-bar] confirm-action failed (code=${err.code || 'unknown'})`);

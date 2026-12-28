@@ -22,13 +22,16 @@ function ring(actorId, cardId) {
     metadata: { ownerOnly: true, autoCleared: false } }).catch(failed('ring'));
 }
 
-/** After a decision. Under the bell's own lock, so a request saved meanwhile either is counted here or rings after. */
-function settle(actorId) {
-  return db.transaction(async (trx) => {
-    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`admin:${keyFor(actorId)}`]);
-    if ((await VoiceWaiting.list(actorId, { from: 'claude', conn: trx })).length) return;
-    await closeAdminAlertKeys(trx, [keyFor(actorId)], 'decided', { resolution: 'Every request was decided' });
-  }).catch(failed('settle'));
+/** After a decision. Under the bell's own lock, so a request saved meanwhile either is counted here or rings after. The
+ * decision already happened, so nothing that goes wrong here may reach its answer. */
+async function settle(actorId) {
+  try {
+    await db.transaction(async (trx) => {
+      await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`admin:${keyFor(actorId)}`]);
+      if ((await VoiceWaiting.list(actorId, { from: 'claude', conn: trx })).length) return;
+      await closeAdminAlertKeys(trx, [keyFor(actorId)], 'decided', { resolution: 'Every request was decided' });
+    });
+  } catch (err) { failed('settle')(err); }
 }
 
 module.exports = { ring, settle };
