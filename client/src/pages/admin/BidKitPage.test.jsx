@@ -513,6 +513,37 @@ it("the facts sheet lists each value with a Copy button and copies it", async ()
   await waitFor(() => expect(writeText).toHaveBeenCalledWith("2027-06-30"));
 });
 
+it("the Copied word's timer stops when the page goes away", async () => {
+  Object.defineProperty(navigator, "clipboard", { value: { writeText: vi.fn(() => Promise.resolve()) }, configurable: true });
+  route({
+    "GET /admin/bid-kit/": () => reply(payload()),
+    "GET /admin/bid-kit/facts-sheet": () => reply({
+      today: TODAY,
+      facts: [{ key: "phone", label: "Phone", value: "941-555-0100", status: "ready", signedOff: true, checkedOn: "2026-10-01" }],
+      documents: [],
+    }),
+  });
+  // Under the development double mount, as the app runs: the button mounts, unmounts and mounts again before it is pressed.
+  render(<React.StrictMode><MemoryRouter initialEntries={["/admin/bids?tab=kit"]}><BidsPage /></MemoryRouter></React.StrictMode>);
+  await screen.findByText("FDACS business license copy");
+  fireEvent.click(screen.getByRole("button", { name: "Facts" }));
+  const set = vi.spyOn(globalThis, "setTimeout");
+  const clear = vi.spyOn(globalThis, "clearTimeout");
+  try {
+    fireEvent.click(await screen.findByRole("button", { name: "Copy Phone" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Copy Phone" })).toHaveTextContent("Copied"));
+    const started = set.mock.calls.findIndex(([, wait]) => wait === 1500);
+    expect(started).toBeGreaterThanOrEqual(0);
+    const timer = set.mock.results[started].value;
+    expect(clear).not.toHaveBeenCalledWith(timer);
+    cleanup();
+    expect(clear).toHaveBeenCalledWith(timer);
+  } finally {
+    set.mockRestore();
+    clear.mockRestore();
+  }
+});
+
 it("opens at the item a bell linked to", async () => {
   route({ "GET /admin/bid-kit/": () => reply(payload()) });
   renderPage("/?item=i3");
