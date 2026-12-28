@@ -2,15 +2,18 @@
  * Tech API for the truck check (docs/tool-inventory-tracker-scope.md).
  *
  *   GET  /api/tech/truck-check   the signed-in technician's truck, its kit with each item's stock picture, the last check, due
- *   POST /api/tech/truck-check   body { results: [{ equipmentId, state, note? }] } — one check
+ *   POST /api/tech/truck-check   body { results: [{ equipmentId, state, note? }], truck: [{ part, state, note? }] } — one check.
+ *        With pictures it is multipart: the same body as JSON in `check`, and files named `photos:<equipmentId or part>`
  *
  * The truck is resolved from the login (services/truck-kit.js), never from the
- * body: a technician can only ever check their own truck.
+ * body: a technician can only ever check their own truck. `vehicleId`, the truck
+ * the page showed, only refuses a check whose truck has changed since (kit_changed).
  */
 const express = require('express');
 const router = express.Router();
 const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
 const truckKit = require('../services/truck-kit');
+const truckCheckUpload = require('../middleware/truck-check-upload');
 const { productThumb } = require('../services/product-thumbs');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
@@ -30,12 +33,12 @@ router.get('/', async (req, res, next) => {
   }
 });
 
-router.post('/', async (req, res, next) => {
+router.post('/', truckCheckUpload, async (req, res, next) => {
   try {
-    const result = await truckKit.recordTruckCheck({ technicianId: req.technicianId, results: req.body?.results, clientKey: req.body?.clientKey ?? null });
+    const result = await truckKit.recordTruckCheck({ technicianId: req.technicianId, vehicleId: req.body?.vehicleId ?? null, results: req.body?.results, truck: req.body?.truck, clientKey: req.body?.clientKey ?? null, photos: req.checkPhotos });
     res.status(201).json(result);
   } catch (err) {
-    const status = ERROR_STATUS[err.code];
+    const status = ERROR_STATUS[err.code] || err.statusCode; // a statusCode is a refused picture (services/staff-chat.js)
     if (!status) return next(err);
     res.status(status).json({ error: err.message, code: err.code, ...(err.code === 'kit_changed' ? { kit: err.kit } : {}) });
   }

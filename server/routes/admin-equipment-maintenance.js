@@ -8,6 +8,7 @@ const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
 const truckKit = require('../services/truck-kit');
+const { photoLinks, PART_ALERT_TYPES } = require('../services/truck-check-extras');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
 const logger = require('../services/logger');
 const equipmentService = require('../services/equipment-maintenance');
@@ -759,7 +760,7 @@ router.get('/alerts', async (req, res, next) => {
       query = query.where('maintenance_alerts.status', status);
     }
 
-    const alerts = await query;
+    const alerts = await Promise.all((await query).map(async (row) => ({ ...row, photos: await photoLinks(row.photos) })));
     res.json({ alerts: techProjection.isTechnicianCaller(req) ? techProjection.mapRows(alerts, techProjection.stripAlert) : alerts });
   } catch (err) {
     next(err);
@@ -773,6 +774,11 @@ router.get('/alerts', async (req, res, next) => {
 const TOOL_OUTCOME_STATUS = { found: null, repaired: null, replaced: null, lost: 'lost', retired: 'retired' };
 // A missing tool is found, replaced or lost; a damaged one repaired, replaced or retired.
 const OUTCOMES_BY_ALERT_TYPE = { tool_missing: ['found', 'replaced', 'lost'], tool_damaged: ['repaired', 'replaced', 'retired'] };
+// The truck's own parts (tires, lights, leaks, warning lights) are fixed; the truck itself is never lost or retired from here.
+for (const type of PART_ALERT_TYPES) OUTCOMES_BY_ALERT_TYPE[type] = ['repaired'];
+const ALERT_THING = { tool_missing: 'a missing tool', tool_damaged: 'a damaged tool' };
+// The truck whose bell waits for this alert: a problem with the truck itself sits on the truck's own row.
+const truckOfAlert = (alert, item) => (PART_ALERT_TYPES.includes(alert.alert_type) ? alert.equipment_id : item?.assigned_vehicle_id);
 const OPEN_TOOL_ALERT_STATUSES = ['new', 'acknowledged'];
 
 // Why a status change on an alert is refused, or null. A truck-check alert
@@ -787,7 +793,7 @@ function alertTransitionRefusal({ toolAlert, alertType, status, outcome, techRol
       return { code: 400, error: 'outcome must be found, repaired, replaced, lost or retired' };
     }
     const allowed = OUTCOMES_BY_ALERT_TYPE[alertType] || [];
-    if (!allowed.includes(outcome)) return { code: 400, error: `a ${alertType === 'tool_missing' ? 'missing' : 'damaged'} tool resolves as ${allowed.join(', ')}` };
+    if (!allowed.includes(outcome)) return { code: 400, error: `${ALERT_THING[alertType] || 'a truck problem'} resolves as ${allowed.join(', ')}` };
     if (status !== 'resolved') return { code: 400, error: 'an outcome resolves the alert' };
   }
   // (The Fleet tab lists status=new only, so an acknowledged tool alert
@@ -805,7 +811,7 @@ router.put('/alerts/:id', async (req, res, next) => {
     const { status, resolved_by, outcome } = req.body;
     const existing = await db('maintenance_alerts').where('id', req.params.id).first();
     if (!existing) return res.status(404).json({ error: 'Alert not found' });
-    const toolAlert = truckKit.TOOL_ALERT_TYPES.includes(existing.alert_type);
+    const toolAlert = Boolean(OUTCOMES_BY_ALERT_TYPE[existing.alert_type]);
     const refusal = alertTransitionRefusal({ toolAlert, alertType: existing.alert_type, status, outcome, techRole: req.techRole });
     if (refusal) return res.status(refusal.code).json({ error: refusal.error });
     const updates = { status, updated_at: db.fn.now() };
@@ -854,7 +860,8 @@ router.put('/alerts/:id', async (req, res, next) => {
           actor_type: 'admin', actor_id: req.technicianId || null, action: 'tool_alert_resolved', resource_type: 'maintenance_alerts', resource_id: row.id,
           metadata: { outcome, equipment_id: row.equipment_id, alert_type: row.alert_type, item_status: nextStatus }, critical: true, trx,
         });
-        if (item?.assigned_vehicle_id) await truckKit.closeTruckBellIfClear(item.assigned_vehicle_id, new Date(), trx);
+        const truckId = truckOfAlert(row, item);
+        if (truckId) await truckKit.closeTruckBellIfClear(truckId, new Date(), trx);
       }
       return row;
     });

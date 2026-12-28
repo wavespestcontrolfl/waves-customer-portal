@@ -90,7 +90,6 @@ describe('Lean Scoreboard v3 UI cards', () => {
   it('renders 3 daily rings with clock-out pause and day-of cancel exemption', () => {
     render(<DailyRingsStrip dailyRings={LEAN_V3.dailyRings} />);
     expect(screen.getByText('Paused at clock-out')).toBeInTheDocument();
-    expect(screen.getByText(/off-duty time is yours/i)).toBeInTheDocument();
     expect(screen.getByText('2 cancel exempt')).toBeInTheDocument();
     expect(screen.getByRole('img', { name: /Route ring: 8 of 9/i })).toBeInTheDocument();
     expect(screen.getByRole('img', { name: /On time ring: 8 of 8/i })).toBeInTheDocument();
@@ -101,19 +100,25 @@ describe('Lean Scoreboard v3 UI cards', () => {
     const { container } = render(<WeeklyPaceCard weeklyPace={LEAN_V3.weeklyPace} />);
     expect(screen.getByText('4-shift bar protected')).toBeInTheDocument();
     expect(screen.getByText('Above bar')).toBeInTheDocument();
-    expect(screen.getByText(/112% of weekly pace bar/i)).toBeInTheDocument();
+    expect(screen.getByText('112% of the bar')).toBeInTheDocument();
     expect(container.textContent).not.toMatch(/\$/);
   });
 
   it('renders Dynamic Sales Ladder with shadow live rate, rolling 90d counts, early-cancel guard, 80+ quality floor, and prepay/refund notes', () => {
     render(<SalesLadderCard salesLadder={LEAN_V3.salesLadder} />);
-    expect(screen.getByText(/Shadow preview · 5% live/i)).toBeInTheDocument();
+    expect(screen.getByText('Off · pays 5%')).toBeInTheDocument();
     expect(screen.getByText(/7 effective plans \(7 active, 1 early cancel excluded, 1 move\/sale exempt\)/i)).toBeInTheDocument();
     expect(screen.getByText(/5 more recurring plans to Closer \(12\.5%\)/i)).toBeInTheDocument();
     expect(screen.getByText(/Builder · 7\.5%/i)).toBeInTheDocument();
     expect(screen.getByText(/Prior month scored below 80/i)).toBeInTheDocument();
-    expect(screen.getByText(/Annual prepay awaiting Visit #2: \$60\.00/i)).toBeInTheDocument();
-    expect(screen.getByText(/Refund offset carried to future origination commissions only: \$15\.00/i)).toBeInTheDocument();
+    expect(screen.getByText(/Waiting for the second visit, paid for the year: \$60\.00/i)).toBeInTheDocument();
+    expect(screen.getByText(/Refunds coming off future sales commissions only: \$15\.00/i)).toBeInTheDocument();
+  });
+
+  it('shows no counts for a ladder that is off with no sales, only what it pays', () => {
+    render(<SalesLadderCard salesLadder={{ ...LEAN_V3.salesLadder, hasLadderEvents: false }} />);
+    expect(screen.getByText('Off · pays 5%')).toBeInTheDocument();
+    expect(screen.queryByText(/effective plans/)).not.toBeInTheDocument();
   });
 
   it('renders Paid-to-the-Cent Friday paycheck and own sold-plan proof with zero customer PII', () => {

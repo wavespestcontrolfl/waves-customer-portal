@@ -105,6 +105,23 @@ describe('oneTimeCopyKeyFor', () => {
   });
 });
 
+describe('the one cockroach treatment (owner 2026-12-27)', () => {
+  const treatment = { service: 'pest_initial_roach', name: 'Cockroach Treatment Service', amount: 350, pricingModel: 'cockroach_flat', treatments: 2 };
+  test('describes two visits for either roach, and promises no gel bait or monitors, which are optional', () => {
+    const copy = resolveOneTimeServiceCopy(treatment);
+    expect(copy.key).toBe('cockroach_treatment');
+    expect(copy.outcome).toMatch(/Two targeted visits for German roaches and the larger native ones/);
+    expect(copy.includes.join(' ')).toMatch(/Visit 2 about 14 days later/);
+    expect(JSON.stringify([copy, oneTimeOnlyIntelligenceCopy([treatment])])).not.toMatch(/bait|monitor|\{visits\}/i);
+  });
+  test('makes no guarantee claim where the estimate allows none', () => {
+    expect(JSON.stringify(resolveOneTimeServiceCopy(treatment, { guaranteeScope: 'none' }))).not.toMatch(/guarantee/i);
+  });
+  test("a pest plan's first-visit fee and a quote sold by home size keep their own text", () => {
+    for (const row of [{ ...treatment, pricingModel: undefined }, { ...treatment, amount: 139, pricingModel: undefined, treatments: 1 }]) expect(oneTimeCopyKeyFor(row)).toBeNull();
+  });
+});
+
 describe('resolveOneTimeServiceCopy', () => {
   test('German roach copy adapts its outcome and follow-up bullet to the severity tier visit count', () => {
     const two = resolveOneTimeServiceCopy(roach2);

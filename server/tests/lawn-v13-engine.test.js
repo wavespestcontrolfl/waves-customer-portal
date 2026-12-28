@@ -1018,7 +1018,7 @@ describe('chinch bug trigger wording (owner 2026-10-08: the edge of a damaged pa
   test('no chinch line in the recipe states a count per square foot; the staged trigger key keeps its name', () => {
     expect(JSON.stringify(v13)).not.toMatch(/20 to 25|20-25/);
     for (const grass of V13_GRASSES) {
-      expect(v13[grass].notes.join('\n')).toMatch(/Where chinch bugs are found at the edge of a damaged patch \(4 gal per 1,000 sq ft into the thatch\): Tetrino in May/);
+      expect(v13[grass].notes.join('\n')).toMatch(/Where chinch bugs are found at the edge of a damaged patch \(into the thatch: Tetrino in 2 gal per 1,000 sq ft, the sprays after it in 4 gal\): Tetrino in May/);
       expect(v13[grass].notes.join('\n')).not.toMatch(/float test/);
     }
     const chinch = ['Apr', 'May', 'Jun'].map((m) => lines(v13.st_augustine.visits.find((v) => v.month === m).secondary).find((l) => l.startsWith('Arena 50 WDG')));

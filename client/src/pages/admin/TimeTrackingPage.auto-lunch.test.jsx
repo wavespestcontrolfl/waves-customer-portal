@@ -159,6 +159,13 @@ describe("timesheet tab", () => {
     expect(button).toHaveAttribute("aria-expanded", "false");
   });
 
+  it("says No time, not Pending, for someone with no day that week", async () => {
+    stubTimesheet({ rows: [] });
+    await mount();
+    expect(screen.getByText("No time")).toBeInTheDocument();
+    expect(screen.queryByText("Pending")).not.toBeInTheDocument();
+  });
+
   it("opens a day with a stored lunch and shows its entries, with no way to set No lunch", async () => {
     const calls = stubTimesheet({
       rows: [day({ unpaid_meal_minutes: "30.00" })],

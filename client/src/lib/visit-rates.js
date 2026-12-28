@@ -82,10 +82,12 @@ export const pickSlugs = (visitId, line) => {
 };
 
 /** Forgets each pick its answer no longer gives this visit: its grass was corrected, or it became a follow-up. `uses`: product ids by
- *  answer asked about; a pick made since is left alone. One already on a saved finish screen stays there, with what was recorded for it. */
+ *  answer asked about; a pick made since is left alone. What a pick put on a saved finish screen is still known as its own, so that screen can take it off. */
 export function dropOldPicks(visitId, line, uses) {
-  const { picks = [], slugs = {} } = picksFor(visitId, line);
-  picks.filter((id) => uses[slugs[id]] && !uses[slugs[id]].map(idKey).includes(id)).forEach((id) => forgetVisitPick(visitId, id));
+  const kept = picksFor(visitId, line);
+  const { picks = [], slugs = {} } = kept;
+  const still = picks.filter((id) => !uses[slugs[id]] || uses[slugs[id]].map(idKey).includes(id));
+  if (still.length < picks.length) writeVisit(picksOf(visitId), { at: kept.at, picks: still });
 }
 
 /** A finish screen opening with `here`, the ids it holds: what is picked, and what a pick put on it that was since taken back. */

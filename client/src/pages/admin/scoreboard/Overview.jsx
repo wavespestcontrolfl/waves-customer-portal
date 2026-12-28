@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 // Scoreboard, Overview: the day, the week, its challenge, the month's score and the level. What is not measured yet is left out.
 import { useState } from 'react';
-import SheetRows, { InfoSheet, OpenRow, RowCard } from '../../../components/protocols/SheetRows';
+import { InfoSheet, OpenRow, RowCard } from '../../../components/protocols/SheetRows';
 import { nextWin } from '../../../components/techRewards/ScoreboardGame';
 import { formatETTime } from '../../../lib/timezone';
 import WeeklyChallenge from './WeeklyChallenge';
@@ -46,10 +46,10 @@ function ScoreSheet({ board, onClose }) {
           {before.map(({ month, label, score, tier }) => <OpenRow key={month} name={label} note={TIERS[tier]} value={scoreText(score)} />)}
         </RowCard>
       )}
-      <SheetRows title="How it counts" lines={[
-        'Silver starts at 80 and Gold at 90. After the new-hire grace period, higher commission rates require a prior-month score of at least 80.',
-        'Missing office data gets full credit. If there is too little work, the other factors carry more weight.',
-      ]} />
+      <RowCard title="Levels">
+        <OpenRow name="Gold" value="90 and up" />
+        <OpenRow name="Silver" value="80 to 89.9" />
+      </RowCard>
     </InfoSheet>
   );
 }

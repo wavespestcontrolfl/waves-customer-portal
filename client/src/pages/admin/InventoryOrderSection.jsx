@@ -156,24 +156,25 @@ function useSendAsk(onSent, setError) {
   return { sending, send };
 }
 
-// typed: the words in the search box, so nobody types them twice.
-function AskForm({ typed, onCancel, onSent }) {
+// typed: the words in the search box, so nobody types them twice. only: the one kind this form is for (the truck check asks
+// for equipment), so there is nothing to pick.
+export function AskForm({ typed = "", only = "", onCancel, onSent }) {
   const [name, setName] = useState(typed);
-  const [kind, setKind] = useState(""); // no default: a tool sent as a product would open the wrong form for the office
+  const [kind, setKind] = useState(only); // no default: a tool sent as a product would open the wrong form for the office
   const [count, setCount] = useState("1");
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
   const draft = useDraftPhotos(setError);
   const { sending, send } = useSendAsk(onSent, setError);
   // A slow upload left halfway would lose the photos, and a second try could reach the office twice.
-  const edited = [name, kind, count, reason].join("\n") !== [typed, "", "1", ""].join("\n");
+  const edited = [name, kind, count, reason].join("\n") !== [typed, only, "1", ""].join("\n");
   useUnsavedLeaveGuard(edited || sending || draft.preparing || draft.photos.length > 0, "Leave? This ask has not been sent.");
   const ready = name.trim() && kind && Number(count) >= 1 && !draft.preparing;
   return (
     <form className="grid gap-3" aria-label="Ask for something not listed"
       onSubmit={(e) => { e.preventDefault(); if (ready && !sending) send({ name: name.trim(), kind, quantity: count, reason: reason.trim() }, draft.photos); }}>
       <Field label="What is it?"><Input value={name} maxLength={120} disabled={sending} onChange={(e) => setName(e.target.value)} /></Field>
-      <KindPicker value={kind} onChange={setKind} disabled={sending} />
+      {!only && <KindPicker value={kind} onChange={setKind} disabled={sending} />}
       <div className="flex items-center justify-between gap-3">
         <span>How many</span>
         <CountStepper value={count} onChange={setCount} disabled={sending} />

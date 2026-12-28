@@ -18,7 +18,7 @@ const logger = require('../services/logger');
 const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const { SNAP_ID_MODE_LIST, analyzeSnapId } = require('../services/tech-snap-id');
 const { usesFor } = require('../services/diagnose-answers');
-const { readDiagnosis } = require('../services/diagnose-read');
+const { checkLabel, readDiagnosis } = require('../services/diagnose-read');
 const { noteRead, saveRead, visitPhoto } = require('../services/diagnose-reads');
 const { diagnoseVisit } = require('../services/diagnose-visit');
 const { technicianServicesCustomer } = require('../services/technician-visit-scope');
@@ -110,14 +110,16 @@ const answer = (what, run) => async (req, res) => {
 };
 
 // POST /api/tech/snap-id/read: what the photos could be, each with the approved answer for this stop. It counts as one read.
+// `label`: the words of a label already read, to check for another job with no photo read.
 router.post('/read', requireSnapIdGate, ownerFirst, snapIdLimiter, answer('read', async (req) => {
-  const { images, line, grassType, visitId, labelJob } = req.body || {};
+  const { images, line, grassType, visitId, labelJob, label } = req.body || {};
   if (visitId && !UUID_RE.test(visitId)) return { status: 400, error: 'Invalid visit' };
   const readAt = new Date().toISOString(); // an order changed after this shows as changed
   const visit = visitId ? await diagnoseVisit(req, visitId) : null;
   if (visitId && !visit) return { status: 404, error: 'That visit was not found.' };
   const viewer = { isAdmin: req.techRole === 'admin', actorId: req.technicianId };
-  const outcome = await readDiagnosis({ images, line: short(line), grassType: short(grassType), labelJob: labelJob && { line: short(labelJob.line), grassType: short(labelJob.grassType) }, visit, viewer });
+  const ask = { line: short(line), grassType: short(grassType), labelJob: labelJob && { line: short(labelJob.line), grassType: short(labelJob.grassType) }, visit };
+  const outcome = label ? checkLabel({ ...ask, label }) : await readDiagnosis({ ...ask, images, viewer });
   if (!outcome.ok) return { status: outcome.status, error: outcome.error };
   const { photos, result, line: readAs } = outcome;
   // A label or a gate code is only read, never kept.

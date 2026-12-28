@@ -73,7 +73,7 @@ Use for: "what products did we use on the Henderson property last time?", "servi
     description: `Look up any product we carry: our rate for each use, how much to put in a tank, the water, the yearly limit, active ingredient, MOA group, safety notes, and how much is on hand.
 Use for: "how much Arena in half a gallon?", "what's the rate for Demand CS?", "how much Talak do we have left?", "what MOA group is Celsius?"
 Pass water_gal or area_sqft when one is named and read back amount as written; never work an amount out yourself. Give the rate marked start_here first, and yearly_limit, conditions and every warning with it.
-If it returns candidates or close_names, ask which product is meant and give no rate. If it returns rate_note or not_used, give no rate. water_note says when there is no tank amount.`,
+If it returns candidates or close_names, ask which product is meant and give no rate. If it returns rate_note or not_used, give no rate.`,
     input_schema: {
       type: 'object',
       properties: {

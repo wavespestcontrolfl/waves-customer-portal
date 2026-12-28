@@ -51,7 +51,7 @@ function LevelCard({ game, ladder }) {
       <div className="h-full waves-progress-fill" style={{ width: `${(game.intoLevel / game.levelPoints) * 100}%` }} />
     </div>
     <strong className="game-next">Next win: {nextWin(game, ladder)}</strong>
-    <span className="text-ink-secondary">Review {values.review} · Recurring plan {values.plan}. Points are for levels, not pay.</span>
+    <span className="text-ink-secondary">Review {values.review} · Recurring plan {values.plan}</span>
   </Card>;
 }
 
@@ -132,7 +132,7 @@ export function SendPerk({ technician, perks, onSent }) {
   return <Card className="grid gap-3 p-4" aria-label="Perks">
     <h3 className="m-0 text-ui-title font-semibold waves-heading">Perks</h3>
     <form className="grid gap-3" onSubmit={send}>
-      <Field label="Perk" error={error} help="Pops up on their scoreboard. Cash and gift cards count as pay, so send those through payroll.">
+      <Field label="Perk" error={error} help="Cash and gift cards count as pay. Send those through payroll.">
         <Input value={title} maxLength={80} placeholder="Lunch is on Waves" onChange={(event) => setTitle(event.target.value)} />
       </Field>
       <Button type="submit" variant="primary" className="w-full" disabled={busy || !title.trim()}>Send</Button>

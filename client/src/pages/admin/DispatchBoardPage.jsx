@@ -11,7 +11,7 @@ import useIsMobile from "../../hooks/useIsMobile";
 import { adminFetch } from "../../utils/admin-fetch";
 import BoardRoster from "./board/BoardRoster";
 import TechnicianSheet from "./board/TechnicianSheet";
-import { useArrivals, useRoutes } from "./board/routes";
+import { useArrivals, useRoads, useRoutes } from "./board/routes";
 import { OVER } from "./board/whereabouts";
 
 const ALL = "all";
@@ -60,7 +60,7 @@ function useDrop({ selectedJobId, refreshTechs }) {
   return { dragging, said: useBetweenDrags(said, dragging), saved, drop, start: () => setDragging(true), end: () => setDragging(false) };
 }
 
-function BoardParts({ board, routes, arrivals, shown, onShow, dropped, wide }) {
+function BoardParts({ board, routes, roads, arrivals, shown, onShow, dropped, wide }) {
   const { jobs, jobsById, selectedJobId, setSelectedJobId, refreshTechs } = board;
   const { dragging, said, saved, drop, start, end } = dropped;
   const late = useBetweenDrags(useLasting(board.boardStatus !== "live", LATE_MS), dragging);
@@ -75,7 +75,7 @@ function BoardParts({ board, routes, arrivals, shown, onShow, dropped, wide }) {
       {unread && <ActionFeedback error className="mb-4" onRetry={arrivals.read}>The arrival times did not load.</ActionFeedback>}
       <div className="flex flex-1 flex-col gap-4 lg:grid lg:grid-cols-[22rem_minmax(0,1fr)] lg:items-start lg:gap-6">
         <Card className="relative h-[22rem] shrink-0 overflow-hidden lg:sticky lg:top-40 lg:order-last lg:h-[calc(100dvh-16.5rem)]">
-          <DispatchMap routes={one ? [one] : routes} done={done} loose={loose} shown={shown} gestureHandling={wide ? "auto" : "greedy"}
+          <DispatchMap routes={one ? [one] : routes} roads={roads} done={done} loose={loose} shown={shown} gestureHandling={wide ? "auto" : "greedy"}
             onOpenTech={onShow} onOpenJob={setSelectedJobId} drag={wide && !one ? { start, end, drop } : undefined} />
         </Card>
         {one
@@ -107,6 +107,7 @@ export default function DispatchBoardPage({ renderHubHeader }) {
   // Times kept from before a failed read may be old: none is said then. The rows keep still during a drag.
   const known = useBetweenDrags(arrivals.failed ? null : arrivals.data, dropped.dragging);
   const routes = useRoutes({ techs: board.techs, jobs: board.jobs, arrivals: known, colors: TECH_COLORS });
+  const roads = useRoads(routes);
   const shown = routes.some((route) => route.tech.id === params.get("tech")) ? params.get("tech") : ALL;
   const show = (next) => setParams((had) => {
     const kept = new URLSearchParams(had);
@@ -121,7 +122,7 @@ export default function DispatchBoardPage({ renderHubHeader }) {
       {renderHubHeader(routes.length ? views : {})}
       {board.loading || board.error
         ? <BoardNotRead board={board} />
-        : <BoardParts board={board} routes={routes} arrivals={arrivals} shown={shown} onShow={show} dropped={dropped} wide={wide} />}
+        : <BoardParts board={board} routes={routes} roads={roads} arrivals={arrivals} shown={shown} onShow={show} dropped={dropped} wide={wide} />}
     </UiSurface>
   );
 }

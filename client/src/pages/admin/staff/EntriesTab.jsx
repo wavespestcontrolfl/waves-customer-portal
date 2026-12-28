@@ -9,7 +9,7 @@ import {
 } from "../../../components/ui";
 import useIsMobile from "../../../hooks/useIsMobile";
 import { AddShiftDialog, EditEntryDialog, ENTRY_TYPES } from "./EntryDialogs";
-import { STATUS_TONE, adminFetch, entryDay, fmtHrs, sentenceCase, timeRange } from "./staffShared";
+import { PHONE_HIDDEN, STATUS_TONE, adminFetch, entryDay, fmtHrs, sentenceCase, timeRange } from "./staffShared";
 
 const AUTO_CLOCK_IN_SOURCES = new Set(["truck_gps", "geofence_auto"]);
 const ENTRY_STATUSES = ["active", "completed", "edited", "voided"];
@@ -39,7 +39,7 @@ function EntryRow({ entry: e, onEdit, onVoid }) {
       <TD data-label="Time" className="min-[1101px]:whitespace-nowrap">{e.clock_in ? timeRange(e) : "--"}</TD>
       <TD data-label="Hours" nums align="right">{e.duration_minutes ? fmtHrs(e.duration_minutes) : "--"}</TD>
       <TD data-label="Job">{job || "--"}</TD>
-      <TD data-label="Notes">
+      <TD data-label="Notes" className={e.notes ? "" : PHONE_HIDDEN}>
         <span className="min-[1101px]:line-clamp-2 min-[1101px]:max-w-64">{e.notes || "--"}</span>
       </TD>
       <TD data-label="Status">

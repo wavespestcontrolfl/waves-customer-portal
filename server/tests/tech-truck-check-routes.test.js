@@ -60,10 +60,10 @@ test('POST passes the page\'s idempotency key through', async () => {
 test('POST records a check for the signed-in technician and answers 201', async () => {
   truckKit.recordTruckCheck.mockResolvedValue({ check: { id: 'k1' } });
   const results = [{ equipmentId: 'e1', state: 'present' }];
-  const res = await run('post', { body: { results } });
+  const res = await run('post', { body: { vehicleId: 'v1', results } });
   expect(res.statusCode).toBe(201);
   expect(res.body).toEqual({ check: { id: 'k1' } });
-  expect(truckKit.recordTruckCheck).toHaveBeenCalledWith({ technicianId: 'tech-1', results, clientKey: null });
+  expect(truckKit.recordTruckCheck).toHaveBeenCalledWith({ technicianId: 'tech-1', vehicleId: 'v1', results, clientKey: null });
 });
 
 test('POST maps the service errors: no truck 404, bad results 400, changed kit 409 with the kit', async () => {

@@ -36,7 +36,7 @@ const SERVICE_FLAG_LABELS = [
   ['svcFireAnt', 'Fire Ant'],
   ['svcTickControl', 'Tick Control'],
   ['svcWasp', 'Wasp / Hornet'],
-  ['svcRoach', 'German Roach'],
+  ['svcRoach', 'Cockroach Treatment'],
   ['svcBedbug', 'Bed Bug'],
   ['svcExclusion', 'Rodent Exclusion'],
   ['svcRodentGuarantee', 'Rodent Guarantee'],
@@ -46,6 +46,7 @@ const FLAG_TO_LABEL = new Map(SERVICE_FLAG_LABELS);
 const LABEL_TO_FLAG = new Map(SERVICE_FLAG_LABELS.map(([flag, label]) => [label, flag]));
 // Keep backward-compatible lookup for earlier notes saved with "Termite".
 LABEL_TO_FLAG.set('Termite', 'svcTermiteBait');
+LABEL_TO_FLAG.set('German Roach', 'svcRoach');
 
 const SERVICE_FLAG_RE = /^svc[A-Z][A-Za-z0-9]*$/;
 

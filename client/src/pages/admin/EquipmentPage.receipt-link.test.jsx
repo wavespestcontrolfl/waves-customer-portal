@@ -38,7 +38,7 @@ function Shell() {
 }
 function mount(entry) {
   render(<MemoryRouter initialEntries={[entry]}><Routes>
-    <Route element={<Shell />}><Route path="/" element={<EquipmentPage />} /></Route>
+    <Route element={<Shell />}><Route path="/" element={<EquipmentPage />} /><Route path="/admin/dispatch" element={null} /></Route>
   </Routes></MemoryRouter>);
 }
 
@@ -60,6 +60,17 @@ describe('receipt link on the Assets tab', () => {
     expect(lastSearch).not.toContain('name=');
   });
 
+  it('truck=<id>, from the truck check, opens a new tool on that truck and goes back to the check once saved', async () => {
+    mount('/?tab=assets&new=1&truck=v1');
+    await screen.findByRole('group', { name: 'New equipment' });
+    fireEvent.change(screen.getByLabelText('Name *'), { target: { value: 'Spill kit' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]).toMatchObject({ method: 'POST', body: { name: 'Spill kit', assigned_vehicle_id: 'v1' } });
+    expect(writes[0].body).not.toHaveProperty('item_ask_id');
+    await waitFor(() => expect(lastSearch).toBe('?tab=truck&check=1'));
+  });
+
   it('edit=<row> opens that row with the link; a save without the link sends no receipt_line_id', async () => {
     mount(`/?tab=assets&edit=e1&receipt_line=${LINE}`);
     await screen.findByRole('group', { name: 'Synthetic moisture meter' });
@@ -79,7 +90,7 @@ describe('receipt link on the Assets tab', () => {
 
   it('a technician never opens the form from the link', async () => {
     render(<MemoryRouter initialEntries={[`/?tab=assets&new=1&name=x&receipt_line=${LINE}`]}><Routes>
-      <Route element={<Outlet context={{ user: { role: 'technician' } }} />}><Route path="/" element={<EquipmentPage />} /></Route>
+      <Route element={<Outlet context={{ user: { role: 'technician' } }} />}><Route path="/" element={<EquipmentPage />} /><Route path="/admin/dispatch" element={null} /></Route>
     </Routes></MemoryRouter>);
     await screen.findByText('Synthetic moisture meter');
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();

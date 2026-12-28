@@ -37,7 +37,7 @@ afterEach(() => {
 });
 
 // The alert's row: its text on top, its actions under it.
-const rowOf = (title) => within(screen.getByText(title).closest('[class*="border-b"]'));
+const rowOf = (title) => within(screen.getByText(title.replace(/ \(truck check by .*/, '')).closest('[class*="border-b"]'));
 
 describe('truck-check alert outcomes', () => {
   it('offers Found / Lost on a missing tool, Repaired / Retired on a damaged one, Dismiss elsewhere', async () => {

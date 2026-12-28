@@ -421,6 +421,23 @@ test.each([
   'TriStar 30 SG', 'AzProp G Select', 'Azoxy D Select', 'Surf-AC 820', 'Turflon Ester', 'Alligare Triclopyr 3', 'DiPel DF', 'Vulcan Black Nitrile Gloves (box)',
 ])('%s stays without a picture', (name) => { expect(productThumb(name)).toBeNull(); });
 
+// What was still blank in Equipment and Inventory (owner 2026-12-27: "ok lets get pictures").
+test.each([
+  ['NOCO battery box (truck)', 'noco-battery-box-truck'], ['Battery disconnect switch, red (truck)', 'battery-disconnect-switch-red-truck'],
+  ['LivTee auto trim removal tools (set of 5)', 'livtee-auto-trim-removal-tools-set-of-5'],
+  ['Advance termite station spider access tool', 'advance-termite-station-spider-access-tool'],
+  ['TotalMount remote holders, white (set of 2)', 'totalmount-remote-holders-white-set-of-2'],
+  ['Wireless UP/DOWN remotes, blue (set of 2)', 'wireless-up-down-remotes-blue-set-of-2'], ['Summit Mosquito Bits', 'summit-mosquito-bits'],
+  ['4X Surfactant + Spray Pattern Indicator', '4x-surfactant-spray-pattern-indicator'],
+  ['Salmut hardware cloth, 1/4 in mesh', 'salmut-hardware-cloth-1-4-in-mesh'],
+  ['YAGJIA copper mesh for rodent exclusion', 'yagjia-copper-mesh-for-rodent-exclusion'],
+  ['Self-tapping screw assortment', 'self-tapping-screw-assortment'], ['Rhodes American steel wool, grade #2', 'rhodes-american-steel-wool-grade-2'],
+  ['Rubber-backed sealing washers', 'rubber-backed-sealing-washers'],
+  ['Milwaukee INKZALL marker, black, fine point', 'milwaukee-inkzall-marker-black-fine-point'],
+  ['Ferroxx Slug & Snail Bait', 'ferroxx-slug-snail-bait'], ['Avenue South Broadleaf Herbicide', 'avenue-south-broadleaf-herbicide'],
+ 
+])('%s has its own picture', (name, id) => { expect(productThumb(name)).toBe(link(id)); });
+
 test.each(['Acelepryn G', 'Dismiss South', 'Termidor HE', '', null])('%s has no picture', (name) => {
   expect(productThumb(name)).toBeNull();
 });
