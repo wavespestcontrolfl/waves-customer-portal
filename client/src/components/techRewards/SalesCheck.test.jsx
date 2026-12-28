@@ -145,6 +145,17 @@ describe('SalesCheck', () => {
     expect(posts()[0][1]).not.toHaveProperty('flatValueCents');
   });
 
+  it('locks the form while the review loads, so what is saved is what was shown', async () => {
+    render(<SalesCheck />);
+    await fillCheck();
+    let finish;
+    answers = [new Promise(resolve => { finish = resolve; })];
+    press('Review');
+    expect(screen.getByLabelText('First-year value ($)')).toBeDisabled();
+    finish({ ok: true, json: async () => ({ rateBps: 500 }) });
+    expect(await screen.findByText('Taylor Sample earns 5%')).toBeInTheDocument();
+  });
+
   it('names both rates of a mixed quote in the review', async () => {
     render(<SalesCheck />);
     await fillCheck();

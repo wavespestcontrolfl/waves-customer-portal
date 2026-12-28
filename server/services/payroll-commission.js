@@ -953,8 +953,8 @@ const entryRow = (sale, figure) => ({
 
 /**
  * The figures of the entries a sale already has. An entry of a one-time sale with no finish day was written before that day
- * was needed. Until the job qualifies it is worth no more than was already paid on it. Then a paid one stays as it was, and
- * one never paid is dated like new money. Refunds are followed all along.
+ * was needed. Until the job qualifies it is worth no more than was already paid on it. Then it is dated like new money, but
+ * what was already paid on it is never taken back for that. Refunds are followed all along.
  */
 async function countedFigures(trx, { sale, existing, waiting, paidByEntry }, weekEnd, today, techState) {
   if (waiting) {
@@ -964,13 +964,16 @@ async function countedFigures(trx, { sale, existing, waiting, paidByEntry }, wee
       return { ...figure, commission: paid, counted: paid ? figure.counted : 0n };
     });
   }
-  const isOld = (entry) => sale.one_time && !entry.job_done_on && !paidByEntry.has(entry.id);
+  const isOld = (entry) => sale.one_time && !entry.job_done_on;
   const old = existing.filter(isOld);
-  const figures = await entryFigures(trx, sale, existing.filter((entry) => !isOld(entry)), weekEnd, today, techState);
-  const requalified = old.map((entry) => ({
+  const [figures, asWritten, dated] = await Promise.all([existing.filter((entry) => !isOld(entry)), old, old.map((entry) => ({
     ...entry, job_done_on: sale.jobDoneOn, payment_on: laterDay(entry.payment_on, sale.jobDoneOn), requalified: true,
+  }))].map((entries) => entryFigures(trx, sale, entries, weekEnd, today, techState)));
+  const kept = new Map(asWritten.map((figure) => {
+    const paid = paidByEntry.get(figure.entry.id) || 0n;
+    return [figure.entry.id, figure.commission < paid ? figure : { ...figure, commission: paid }];
   }));
-  return [...figures, ...await entryFigures(trx, sale, requalified, weekEnd, today, techState)];
+  return [...figures, ...dated.map((figure) => (kept.get(figure.entry.id)?.commission > figure.commission ? kept.get(figure.entry.id) : figure))];
 }
 
 /**

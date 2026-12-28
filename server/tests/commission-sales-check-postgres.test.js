@@ -319,6 +319,27 @@ postgres('sales check', () => {
     await expect(step(id, { cancelledOn: '2027-01-20', cancelReason: 'nope' })).rejects.toThrow('Choose why they cancelled.');
   });
 
+  it('reads the visits booked for the yearly term, and waits for its open invoice', async () => {
+    setToday('2027-01-25');
+    const id = await sale(await seller(), '2027-01-08');
+    await save(id, { ...CHECK, isAnnualPrepay: true });
+    const { customer_id: customerId } = await trx('estimates').where({ id }).first('customer_id');
+    const invoiceId = idOf((await trx('invoices').insert({
+      customer_id: customerId, invoice_number: 'SAMPLE-SC-10', token: randomUUID(), status: 'sent', subtotal: '600.00', total: '600.00', line_items: '[]',
+    }).returning('id'))[0]);
+    const termId = idOf((await trx('annual_prepay_terms').insert({
+      customer_id: customerId, source_estimate_id: id, prepay_invoice_id: invoiceId, term_start: '2027-01-11', term_end: '2028-01-10', status: 'payment_pending',
+    }).returning('id'))[0]);
+    const first = await visit(id, '2027-01-12', { source_estimate_id: null, annual_prepay_term_id: termId });
+    await visit(id, '2027-01-19', { source_estimate_id: null, recurring_parent_id: first.id });
+    expect(await itemFor('2027-01-25', id)).toMatchObject({ step: 'first', due: true, suggestedOn: '2027-01-12' });
+    await step(id, { firstCompletedOn: '2027-01-12' });
+    expect(await itemFor('2027-01-25', id)).toMatchObject({ step: 'second', due: false });
+    await expect(step(id, { secondPaidOn: '2027-01-19' })).rejects.toThrow('The first or second visit still has an unpaid bill.');
+    await trx('invoices').where({ id: invoiceId }).update({ status: 'paid', paid_at: '2027-01-21T16:00:00Z' });
+    expect(await itemFor('2027-01-25', id)).toMatchObject({ due: true, suggestedOn: '2027-01-21' });
+  });
+
   it('keeps a cancelled plan listed until what it earned first is recorded', async () => {
     const paidPlan = async (tech, cancelledOn) => {
       const id = await sale(tech, '2027-01-08');

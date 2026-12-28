@@ -32,12 +32,15 @@ const CLOSED_INVOICE = "('paid', 'prepaid', 'void', 'canceled', 'cancelled', 're
 const PLAN_VISIT = `ss.is_callback IS NOT TRUE AND ss.followup_included IS NOT TRUE
   AND (ss.is_recurring OR (ss.is_recurring IS NULL AND ss.recurring_parent_id IS NOT NULL))`;
 
+// The quote a plan visit belongs to: its own, its series', or that of the yearly term it was booked for.
+const PLAN_ESTIMATE = 'COALESCE(ss.source_estimate_id, parent.source_estimate_id, term.source_estimate_id)';
+
 const VISIT_INVOICE = `(i.scheduled_service_id = ss.id
   OR i.id IN (SELECT k.invoice_id FROM visit_completion_packet_items k WHERE k.scheduled_service_id = ss.id)
   OR i.id IN (SELECT ldj.invoice_id FROM linked_day_jobs ldj WHERE ldj.scheduled_service_id = ss.id)
   OR i.id = ss.first_application_invoice_id
   OR i.id IN (SELECT apt.prepay_invoice_id FROM annual_prepay_terms apt
-    WHERE apt.source_estimate_id = COALESCE(ss.source_estimate_id, parent.source_estimate_id)))`;
+    WHERE apt.source_estimate_id = ${PLAN_ESTIMATE}))`;
 
 // The first two plan visit days on record for each plan, and the day each was paid: its own invoice, the shared invoice of
 // visits finished together, the combined first-application invoice, the plan's yearly invoice, or money taken ahead that covers the whole price (complete-scheduled-service.js
@@ -49,7 +52,7 @@ async function readVisitDays(conn, estimateIds) {
   if (!estimateIds.length) return new Map();
   const { rows } = await conn.raw(`
     WITH done AS (
-      SELECT COALESCE(ss.source_estimate_id, parent.source_estimate_id) AS estimate_id,
+      SELECT ${PLAN_ESTIMATE} AS estimate_id,
              (COALESCE(ss.completed_at AT TIME ZONE '${STAFF_TIME_ZONE}', ss.scheduled_date))::date AS done_on,
              ss.is_recurring, ss.payer_id, COALESCE(ss.estimated_price, 0) > 0 AS priced,
              COALESCE(ss.estimated_price = 0 AND ss.primary_line_price > 0, false) AS free,
@@ -63,8 +66,9 @@ async function readVisitDays(conn, estimateIds) {
         FROM scheduled_services ss
         JOIN customers c ON c.id = ss.customer_id
         LEFT JOIN scheduled_services parent ON parent.id = ss.recurring_parent_id
+        LEFT JOIN annual_prepay_terms term ON term.id = COALESCE(ss.annual_prepay_term_id, parent.annual_prepay_term_id)
        WHERE ${PERFORMED} AND ${PLAN_VISIT}
-         AND COALESCE(ss.source_estimate_id, parent.source_estimate_id) = ANY(?::uuid[])
+         AND ${PLAN_ESTIMATE} = ANY(?::uuid[])
     ), days AS (
       SELECT estimate_id, done_on, MAX(paid_on) AS paid_on, BOOL_AND(NOT owes AND (free OR paid_on IS NOT NULL)) AS covered,
              BOOL_OR(owes) AS owes, BOOL_OR(is_recurring) AS is_recurring,
@@ -169,7 +173,9 @@ async function readJobDoneDays(conn, estimateIds) {
         FROM job JOIN scheduled_services ss ON ss.id = job.id
        WHERE ss.is_callback IS NOT TRUE
        GROUP BY job.estimate_id
-      HAVING BOOL_AND(ss.status IN ('cancelled', 'skipped', 'no_show') OR (ss.status = 'completed' AND ${OUTCOME} <> 'incomplete'))
+      HAVING BOOL_AND(ss.status IN ('cancelled', 'skipped', 'no_show', 'rescheduled') OR (ss.status = 'completed' AND ${OUTCOME} <> 'incomplete'))
+         -- A visit moved by booking a new one stays behind as 'rescheduled' on its old day. Later than the last visit done, it is still to come.
+         AND COALESCE(MAX(ss.scheduled_date) FILTER (WHERE ss.status = 'rescheduled') <= MAX(ss.scheduled_date) FILTER (WHERE ${PERFORMED}), TRUE)
     )
     SELECT sold.estimate_id, ${day('COALESCE(counted.done_on, p.visit_1_completed_on, done.done_on)', 'done_on')},
            CASE WHEN COALESCE(counted.done_on, p.visit_1_completed_on) IS NULL THEN done.without_followup END AS without_followup

@@ -788,6 +788,32 @@ postgres('payroll commission ledger', () => {
         expect((await cents()).sort()).toEqual([500, 500]);
       });
 
+      it('pays nothing more on a paid old entry when the technician left before the job was finished', async () => {
+        const { tech, cust, est, pay } = await job();
+        const id = await visit(cust, est, done('2026-08-18'));
+        await trx('payments').where({ id: pay }).update({ refund_amount: '100.00' });
+        await approvedWeek(tech, '2026-08-17');
+        expect((await finalize((await draft('2026-08-17')).body.run.id)).status).toBe(200);
+        await trx('commission_entries').update({ job_done_on: null });
+        await trx('payments').where({ id: pay }).update({ refund_amount: null });
+        await set(id, done('2026-09-02'));
+        await trx('technician_employment_periods').insert({ technician_id: tech, started_on: '2026-08-01', ended_on: '2026-08-25' });
+        for (let i = 0; i < 2; i += 1) await syncTo('2026-09-06');
+        expect(await cents()).toEqual([500]);
+        expect(Number((await entries())[0].commission_cents)).toBe(500);
+      });
+
+      it('ignores the old row of a moved visit, but waits for one moved to a later day', async () => {
+        const { cust, est } = await job();
+        const moved = await visit(cust, est, { scheduled_date: '2026-08-25', status: 'rescheduled' });
+        await visit(cust, est, done('2026-08-20'));
+        await syncTo('2026-08-23');
+        expect(await cents()).toEqual([]);
+        await set(moved, { scheduled_date: '2026-08-18' });
+        await syncTo('2026-08-23');
+        expect(await cents()).toEqual([1000]);
+      });
+
       it('follows a refund made while an old entry waits, past the 12 months too', async () => {
         const { cust, est, pay } = await job();
         const id = await visit(cust, est, done('2026-08-18'));
