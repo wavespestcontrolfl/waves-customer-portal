@@ -2395,8 +2395,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     // (retiredSaleKeysVouchedByAcceptedEstimate), so they stay. A quote owned
     // by another customer is unlinked, lines and all, by the estimate effect
     // below (codex r2 on #4855). A German roach cleanout is honored at any status.
-    const keptQuote = defaultEstimateId && linkedEstimate
-      && (!linkedEstimate.customerId || String(linkedEstimate.customerId) === String(customerId || ''))
+    const keptQuote = defaultEstimateId && linkedEstimate && (!linkedEstimate.customerId || String(linkedEstimate.customerId) === String(customerId || ''))
       ? String(linkedEstimate.id)
       : null;
     const honored = (line) => linkedEstimate.status === 'accepted' || [line.serviceKey, retiredSaleKeyForLabel(line.name)].includes('german_roach');
