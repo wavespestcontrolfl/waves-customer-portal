@@ -1192,6 +1192,24 @@ function activeIngredientsFromSupport(context = {}, question = '') {
 // people/pets — that's re-entry wording.
 const FORCE_FALLBACK_QUESTION_PATTERN = /\b(safe|pets?|dogs?|cats?|kids?|child|children|precautions?|chemical|product|products|spray|label|applied|application|lawn|turf|weed|fungus|fertil|pest|roach(?:es)?|cockroach(?:es)?|ants?|spider|inside|interior|outside|exterior|irrigat\w*|sprinkl\w*|rain[-\s]?fast|rain[-\s]?proof|re-?ent(?:er|ry|ering)\w*|dry|dries|dried|drying)\b|\bkeep\s+(?:people|pets?|kids?|children|dogs?|cats?|everyone|family)\s+off\b|\bkeep\s+off\b|\b(?<!standing\s)(?<!breeding\s)water(?:ing|ed|s)?\b(?!\s+bugs?\b)(?=[^.?!]{0,40}\b(?:after|before|until|lawn|turf|grass|yard|plants?|treat\w*|appl\w*|spray\w*|dry|dries|dried)\b)|\b(?:after|before|until|once|when|how\s+soon|how\s+long)\b[^.?!]{0,40}\b(?<!standing\s)(?<!breeding\s)water(?:ing|ed|s)?\b(?!\s+bugs?\b)|\brains?\s+(?:right\s+)?after\s+(?:(?:the|my|a|an|our|your|you|we)\s+)?(?:(?:lawn|turf|grass|yard|pest|bug|mosquito|termite|rodent|flea|tick|tree|shrub|weed|fungus|perimeter|barrier|care|control|quarterly|monthly|first|next|initial)\s+){0,3}(?:treat\w*|appl\w*|spray\w*|services?|visits?)\b|\bafter\s+(?:(?:the|my|a|an|our|your|you|we)\s+)?(?:(?:lawn|turf|grass|yard|pest|bug|mosquito|termite|rodent|flea|tick|tree|shrub|weed|fungus|perimeter|barrier|care|control|quarterly|monthly|first|next|initial)\s+){0,3}(?:treat\w*|appl\w*|spray\w*|services?|visits?)\b[^.?!]{0,40}\brains?\b|\b(?:treat|appl|spray)\w*\b[^.?!]{0,40}\bafter\s+(?:it\s+|the\s+)?rains?\b|\brain\s+wash\w*\b/i;
 
+// Product and safety wording the list above misses ("What pesticides do you
+// use?", "Is it toxic?"). These get the reviewed label answer, never a model.
+const PRODUCT_SAFETY_QUESTION = /\b(safe|safely|safety|pesticides?|insecticides?|herbicides?|fungicides?|termiticides?|rodenticides?|chemicals?|products?|ingredients?|glyphosate|organic|(?:non-?)?toxic\w*|poison(?:s|ed|ing|ous)?(?!\s+ivy)|harm|harmful|hazard\w*|hurt|sick|allerg\w*|asthma|pregnan\w*|baby|babies|infants?|toddlers?|fish)\b|\b(?:what|which)\s+sprays?\b|\bwhat\s+(?:do|does|will|would)\s+(?:you|they|the\s+tech\w*)\s+(?:use|put|apply|spray)\b/i;
+const MONEY_QUESTION = /\b(prices?|costs?|bill(?:s|ed|ing)?|pay(?:s|ing|ments?)?|paid|charg\w*|fees?|discounts?)\b/i;
+// "Is it safe to enter my card here?" asks about paying or this page. Any word
+// about treatments, people, pets or the property keeps it a label question.
+const SAFE_OR_SECURE = /\b(safe|safely|secure|securely|security(?!\s+deposit)|encrypt\w*)\b/i;
+const PAYING_OR_THIS_PAGE = /\b(cards?|debit|bank|pay(?:ing|ments?)?|password|accept(?:ing)?|sign(?:ing)?|online|web\s?site|web\s?page|this\s+(?:page|site|link)|personal\s+info\w*)\b/i;
+const TREATMENT_OR_HOME = /\b(pesticides?|insecticides?|herbicides?|chemicals?|products?|toxic\w*|poison\w*|spray\w*|treat\w*|appl(?:y|ied|ying|ications?)|pets?|dogs?|cats?|kids?|child|children|baby|babies|pregnan\w*|family|fish|plants?|lawn|yard|grass|house|home|inside|outside|dry|re-?enter(?:ing)?(?!\s+(?:my|your|the)\s+(?:password|card|payment|credit)))\b/i;
+
+function asksIfPayingIsSafe(question) {
+  return SAFE_OR_SECURE.test(question) && PAYING_OR_THIS_PAGE.test(question) && !TREATMENT_OR_HOME.test(question);
+}
+
+function needsFixedAnswer(question) {
+  return FORCE_FALLBACK_QUESTION_PATTERN.test(question) || PRODUCT_SAFETY_QUESTION.test(question) || asksIfPayingIsSafe(question);
+}
+
 // Generic treatment vocabulary says nothing about WHICH product a question
 // targets, so it never counts as naming one.
 // Broad product-category nouns ("the herbicide") — weaker targeting than a
@@ -1918,6 +1936,36 @@ function serviceTermsAnswer(context = {}, phone, noGuaranteeAnswer) {
   return `This estimate’s written service scope and terms are what apply. ${lines.join(' ')} Each of those terms applies to that service only. I do not see an estimate-wide callback or money-back guarantee listed; call or text Waves at ${phone} if you want the team to confirm coverage for a specific service.`;
 }
 
+function labelSafetyAnswer(question, context, phone) {
+  const activeIngredients = activeIngredientsFromSupport(context, question);
+  const labelSafetyFacts = labelSafetyFactsFromSupport(context, question);
+  const labelCopy = 'Your technician will follow the product label directions for every application.';
+  if (activeIngredients.length) {
+    return [
+      `${treatmentApproachForQuestion(question, context)} Active ingredients/classes in the admin catalog for this service type include ${activeIngredients.join(', ')}.`,
+      labelSafetyFacts,
+      `${labelCopy} If you have pets, kids, sensitivities, or want the exact product for your home that day, call or text Waves at ${phone}.`,
+    ].filter(Boolean).join(' ');
+  }
+  return [
+    `${treatmentApproachForQuestion(question, context)}`,
+    labelSafetyFacts,
+    `${labelCopy} If you have pets, kids, sensitivities, or a specific product question, call or text Waves at ${phone} so the team can give instructions for your home.`,
+  ].filter(Boolean).join(' ');
+}
+
+// Safety wording comes before the "what is included" and price answers, which
+// match on words like "plan" and "pay". A product question that names a price
+// still gets the price answer.
+function safetyIntentAnswer(question, context, phone) {
+  if (asksIfPayingIsSafe(question)) {
+    return `Card payments are encrypted and processed by Stripe. If you have a question before you pay or accept, call or text Waves at ${phone}.`;
+  }
+  const asksSafety = /\bsafe(?:ly|ty)?\b/i.test(question);
+  const asksProduct = PRODUCT_SAFETY_QUESTION.test(question) && !MONEY_QUESTION.test(question);
+  return asksSafety || asksProduct ? labelSafetyAnswer(question, context, phone) : '';
+}
+
 function answerEstimateQuestionFallback(question, context = {}) {
   const q = cleanText(question).toLowerCase();
   const phone = context.company?.phone || COMPANY.phone;
@@ -1963,6 +2011,9 @@ function answerEstimateQuestionFallback(question, context = {}) {
     && (estimateContextIsMistingOnly(context) || isMistingSystemQuestion(q))) {
     return mistingSystemFallbackAnswer(question, phone);
   }
+
+  const safetyAnswer = safetyIntentAnswer(question, context, phone);
+  if (safetyAnswer) return safetyAnswer;
 
   if (/\b(include|included|cover|coverage|what.*get|plan)\b/.test(q)) {
     return [
@@ -2015,21 +2066,7 @@ function answerEstimateQuestionFallback(question, context = {}) {
   // re-entry/dry wording. "water bugs"/"standing water"/"keep mosquitoes
   // off" are service questions and belong to the branches below.
   if (/\b(safe|pets?|dogs?|cats?|kids?|child|children|precautions?|chemical|product|products|spray|label|applied|application|irrigat\w*|sprinkl\w*|rain[-\s]?fast|rain[-\s]?proof|re-?ent(?:er|ry|ering)\w*|dry|dries|dried|drying)\b|\bkeep\s+(?:people|pets?|kids?|children|dogs?|cats?|everyone|family)\s+off\b|\bkeep\s+off\b|\b(?<!standing\s)(?<!breeding\s)water(?:ing|ed|s)?\b(?!\s+bugs?\b)(?=[^.?!]{0,40}\b(?:after|before|until|lawn|turf|grass|yard|plants?|treat\w*|appl\w*|spray\w*|dry|dries|dried)\b)|\b(?:after|before|until|once|when|how\s+soon|how\s+long)\b[^.?!]{0,40}\b(?<!standing\s)(?<!breeding\s)water(?:ing|ed|s)?\b(?!\s+bugs?\b)|\brains?\s+(?:right\s+)?after\s+(?:(?:the|my|a|an|our|your|you|we)\s+)?(?:(?:lawn|turf|grass|yard|pest|bug|mosquito|termite|rodent|flea|tick|tree|shrub|weed|fungus|perimeter|barrier|care|control|quarterly|monthly|first|next|initial)\s+){0,3}(?:treat\w*|appl\w*|spray\w*|services?|visits?)\b|\bafter\s+(?:(?:the|my|a|an|our|your|you|we)\s+)?(?:(?:lawn|turf|grass|yard|pest|bug|mosquito|termite|rodent|flea|tick|tree|shrub|weed|fungus|perimeter|barrier|care|control|quarterly|monthly|first|next|initial)\s+){0,3}(?:treat\w*|appl\w*|spray\w*|services?|visits?)\b[^.?!]{0,40}\brains?\b|\b(?:treat|appl|spray)\w*\b[^.?!]{0,40}\bafter\s+(?:it\s+|the\s+)?rains?\b|\brain\s+wash\w*\b/.test(q)) {
-    const activeIngredients = activeIngredientsFromSupport(context, question);
-    const labelSafetyFacts = labelSafetyFactsFromSupport(context, question);
-    const labelCopy = 'Your technician will follow the product label directions for every application.';
-    if (activeIngredients.length) {
-      return [
-        `${treatmentApproachForQuestion(question, context)} Active ingredients/classes in the admin catalog for this service type include ${activeIngredients.join(', ')}.`,
-        labelSafetyFacts,
-        `${labelCopy} If you have pets, kids, sensitivities, or want the exact product for your home that day, call or text Waves at ${phone}.`,
-      ].filter(Boolean).join(' ');
-    }
-    return [
-      `${treatmentApproachForQuestion(question, context)}`,
-      labelSafetyFacts,
-      `${labelCopy} If you have pets, kids, sensitivities, or a specific product question, call or text Waves at ${phone} so the team can give instructions for your home.`,
-    ].filter(Boolean).join(' ');
+    return labelSafetyAnswer(question, context, phone);
   }
 
   if (/\b(lawn|turf|weed|fungus|grass|fertil)\b/.test(q)) {
@@ -2203,7 +2240,7 @@ async function answerEstimateQuestion({
   // must not move pesticide/product/safety questions onto the live model when
   // the remaining support lookups return nothing (e.g. a DB outage), so the
   // route stays unconditional — the same behavior as before, stated directly.
-  if (FORCE_FALLBACK_QUESTION_PATTERN.test(cleanQuestion)) {
+  if (needsFixedAnswer(cleanQuestion)) {
     return {
       answer: answerEstimateQuestionFallback(cleanQuestion, context),
       source: 'fallback',
@@ -2250,4 +2287,5 @@ module.exports = {
   cleanAssistantAnswer,
   selectPricingFrequency,
   FORCE_FALLBACK_QUESTION_PATTERN,
+  needsFixedAnswer,
 };
