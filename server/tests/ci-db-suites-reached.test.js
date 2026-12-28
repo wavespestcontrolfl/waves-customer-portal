@@ -15,20 +15,22 @@
  * with the top-level declarations it reads, against the environment of every
  * CI command that names the file (by path, by a `grep -l '<text>'` lane whose
  * text the file contains, or in a node-spawned jest call). The suite reaches
- * CI when one command runs every gate that reads a database variable. A gate
- * that cannot be evaluated here (its declarations call require, say) counts
- * as running when the command sets one of the database variables it reads.
+ * CI when one command runs every gate that reads an environment variable,
+ * whatever its name, in the file itself or in a ./helpers module it uses. A
+ * gate that cannot be evaluated here (its declarations call require, say)
+ * counts as running when the command sets one of the variables it reads.
  * Deterministic, filesystem only, no DB.
  */
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const yaml = require('js-yaml');
-const { DB_VAR, skipGates, gateRuns } = require('./helpers/db-skip-gates');
+const { DB_VAR, skipGates, suiteGates, readsOnlyEnv, gateRuns } = require('./helpers/db-skip-gates');
 
 const SERVER_ROOT = path.join(__dirname, '..');
 const WORKFLOW_PATH = path.join(SERVER_ROOT, '..', '.github', 'workflows', 'tests.yml');
 const BASELINE_PATH = path.join(__dirname, 'fixtures', 'ci-db-suites-not-run.json');
+const DB_NAMED = /[.-](?:db|postgres|pg)\.test\.js$/;
 const SUITE_PATH = /tests\/[\w./-]+\.test\.js/g;
 // What a node-spawned step's generated `waves_qa_<32 hex>` database name stands for.
 const SPAWNED_QA_NAME = `waves_qa_${'0'.repeat(32)}`;
@@ -115,14 +117,15 @@ function suitesNotRun() {
   for (const file of walk(path.join(SERVER_ROOT, 'tests'))) {
     const rel = path.relative(SERVER_ROOT, file).split(path.sep).join('/');
     const source = fs.readFileSync(file, 'utf8');
-    if (!/\b(?:describe|test|it)\.skip\b/.test(source)) continue;
     let gates = [];
-    try { gates = skipGates(source).filter((gate) => gate.dbVars.length); } catch { gates = []; }
+    try { gates = suiteGates(file); } catch { gates = []; }
     if (!gates.length) {
-      // No readable gate names a database variable: fall back to every one the file reads.
-      const dbVars = [...new Set([...source.matchAll(/process\.env\.([A-Z][A-Z0-9_]*)/g)].map((m) => m[1]))].filter((n) => DB_VAR.test(n));
-      if (!dbVars.length) continue;
-      gates = [{ code: null, skipWhenTrue: false, dbVars }];
+      // No readable gate: fall back to every database variable the file reads. A file named for a database has to be
+      // in a CI step even when it reads none (an early `return` instead of a skip shows green too).
+      const skips = /\b(?:describe|test|it)\.skip\b/.test(source);
+      const dbVars = [...new Set([...source.matchAll(/process\.env\.([A-Z][A-Z0-9_]*)/g)].map((m) => m[1]))].filter((n) => skips && DB_VAR.test(n));
+      if (!dbVars.length && !DB_NAMED.test(rel)) continue;
+      gates = dbVars.length ? [{ code: null, skipWhenTrue: false, dbVars }] : [];
     }
     const reached = commands.some((command) => names(command, rel, source) && gates.every((gate) => gateRuns(gate, command.env)));
     if (!reached) notRun.push(rel);
@@ -157,6 +160,27 @@ test('a gate is the skip condition, not every database variable the file mention
   const audit = skipGates("(process.env.DATABASE_URL?.includes('waves_audit_') ? describe : describe.skip)('y', () => {});")[0];
   expect(gateRuns(audit, { DATABASE_URL: 'postgresql://localhost/waves_test' })).toBe(false);
   expect(gateRuns(audit, { DATABASE_URL: 'postgresql://localhost/waves_audit_ci' })).toBe(true);
+});
+
+// #7246 B1: two suites waited on a `*_QA_URL` and a third took its variable from a helper, so none was seen.
+test.each([
+  ['a variable with any name', "const url = process.env.SOME_QA_URL;\n(url ? describe : describe.skip)('x', () => {});", 'SOME_QA_URL'],
+  ['a variable a helper reads', "const { databaseUrl } = require('./helpers/property-db');\n(databaseUrl ? describe : describe.skip)('x', () => {});", 'IB_TEST_DATABASE_URL'],
+  ['a gate a helper exports', "const { describeDb } = require('./helpers/scheduling-capacity-db');\ndescribeDb('x', () => {});", 'SCHEDULING_CAPACITY_TEST_DATABASE_URL'],
+])('the guard sees %s', (_name, source, envVar) => {
+  const read = fs.readFileSync;
+  const spy = jest.spyOn(fs, 'readFileSync').mockImplementation((file, ...rest) => (file === path.join(__dirname, 'made-up.test.js') ? source : read(file, ...rest)));
+  try {
+    const gates = suiteGates(path.join(__dirname, 'made-up.test.js'));
+    expect(gates.map((gate) => gate.envVars)).toEqual([[envVar]]);
+    expect(gateRuns(gates[0], {})).toBe(false);
+    expect(gateRuns(gates[0], { [envVar]: 'postgresql://localhost/waves_test' })).toBe(true);
+  } finally { spy.mockRestore(); }
+});
+
+test('a condition that is not only about the environment is left alone', () => {
+  const [gate] = skipGates("const ok = !require('child_process').spawnSync(process.env.FFMPEG_PATH).error;\n(ok ? describe : describe.skip)('x', () => {});");
+  expect(readsOnlyEnv(gate)).toBe(false);
 });
 
 test('the guard sees the lanes it relies on', () => {
