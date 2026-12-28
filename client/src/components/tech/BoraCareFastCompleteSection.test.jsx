@@ -308,6 +308,22 @@ describe('Bora-Care Fast Complete routing, 1-tap concentrate chip & guards (owne
     expect(within(line('Bora-Care')).getByText('12 gal mixed')).toBeInTheDocument();
   });
 
+  it('on a phone the open editor has the button to the gallons', async () => {
+    const width = window.innerWidth;
+    window.innerWidth = 390;
+    try {
+      const { request } = makeBoraCareRequest();
+      render(<FastCompleteSheet service={BORA_SERVICE} request={request} voiceFillEnabled={false} onClose={() => {}} onCompleted={() => {}} />);
+      await screen.findByLabelText('Attic floor, sq ft');
+      if (!screen.queryByRole('group', { name: 'Bora-Care' })) fireEvent.click(screen.getByRole('button', { name: /^Bora-Care/ }));
+      const editor = await screen.findByRole('group', { name: 'Bora-Care' });
+      expect(within(editor).queryByLabelText('Gallons of mix sprayed')).toBeNull();
+      fireEvent.click(within(editor).getByRole('button', { name: 'Change amount' }));
+      fireEvent.change(within(editor).getByLabelText('Gallons of mix sprayed'), { target: { value: '12' } });
+      expect(within(editor).getByText('6 gal Bora-Care + 6 gal water')).toBeInTheDocument();
+    } finally { window.innerWidth = width; }
+  });
+
   it('with no attic size on file Complete waits for the gallons, typed in the open box', async () => {
     const { request } = makeBoraCareRequest({ hintsOverride: { atticFloorSqFt: null, estimatedFinishedGal: null } });
     render(<FastCompleteSheet service={BORA_SERVICE} request={request} voiceFillEnabled={false} onClose={() => {}} onCompleted={() => {}} />);

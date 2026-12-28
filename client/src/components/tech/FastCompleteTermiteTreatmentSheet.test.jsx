@@ -101,12 +101,12 @@ describe('termite treatment short form', () => {
     expect(sent.expectedVisit).toBeTruthy();
   });
 
-  test('no termite type in the note reminds and never holds; a foam job asks no feet', async () => {
+  test('no termite type in the note asks nothing; a foam job asks no feet', async () => {
     const { body } = await open({ bookedWork: 'foam' });
     note('Foamed the wall void.');
     expect(screen.queryByLabelText('Feet treated')).toBeNull();
     fireEvent.change(amountIn(productLine('Termidor Foam')), { target: { value: '20' } });
-    expect(screen.getByText(/doesn’t say which termites/)).toBeTruthy();
+    expect(screen.queryByText(/which termites/)).toBeNull();
     expect(footer().disabled).toBe(false);
     fireEvent.click(footer());
     await screen.findByText('Service complete');
@@ -154,10 +154,9 @@ describe('termite treatment short form', () => {
     expect(screen.getByLabelText('Feet treated')).toBeTruthy();
   });
 
-  test('a wrong read is tapped off, and an unknown product asks its strength and EPA number', async () => {
+  test('an unknown product asks its strength and EPA number', async () => {
     const { body } = await open({ bookedWork: 'spot' });
     note('Treated the garage for drywood termites.');
-    tap('Garage / slab edge');
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search products' }), { target: { value: 'Newguard' } });
     fireEvent.click(await screen.findByRole('button', { name: /Newguard/ }));
     fireEvent.change(amountIn(productLine('Newguard Termiticide')), { target: { value: '3' } });
@@ -169,7 +168,6 @@ describe('termite treatment short form', () => {
     await screen.findByText('Service complete');
     const { values } = body().structuredFindings;
     expect(values).toMatchObject({ target_termite: 'Drywood termites', percent_solution: '0.05%', epa_registration: '1-23' });
-    expect(values).not.toHaveProperty('areas_treated');
   });
 
   test('the feet the estimate priced come before the home’s, and the tech’s own trace before both', async () => {

@@ -2,7 +2,7 @@
 // client/src/components/tech/FastCompleteVoiceFill.jsx
 //
 // Fast Complete voice fill (GATE_FAST_COMPLETE_VOICE_FILL), the sheet half: the
-// "Tell me what you did" mic, the Confirm and Check lists, the muted "Heard: ..."
+// "Tell me what you did" mic, the Check list,
 // lines and the office note. The mic's recording goes to hooks/useVoiceFill.js
 // (our own transcriber, never the browser's speech recognition); the answer
 // becomes taps through lib/fast-complete-voice-plan.js and the sheet's own state
@@ -26,18 +26,16 @@ const VOICE_SHEET = 'pest_reservice';
 // OFFICE_NOTE_MAX_CHARS); the box never holds more.
 export const OFFICE_NOTE_MAX_CHARS = 800;
 
-// The sheet's voice-fill state: Checks, Heard lines, the office note, and
+// The sheet's voice-fill state: Checks, the office note, and
 // `apply`, which turns one fill into taps. `sheet` carries the sheet's own
 // pieces: { ops, ctx, products, form, setForm, chooseMethod, appendNote }.
 export function useVoiceFillSheet({ enabled, request, serviceId, sheet }) {
   const { fillFromClip, status, error, unavailable } = useVoiceFill({ request, serviceId, sheet: VOICE_SHEET });
   const [checks, setChecks] = useState([]);
-  // What the fill set, until the tech taps ✓ or changes it (one tap per product,
-  // visit taps too: owner 2026-10-02).
-  const [confirms, setConfirms] = useState([]);
-  const [heard, setHeard] = useState({ products: {}, visit: '' });
   const [officeNote, setOfficeNote] = useState('');
   const nextId = useRef(0);
+  // The visit fields a fill set, so newer words can correct them.
+  const filledForm = useRef({});
   // The fill lands later than it was asked for: plan it against the sheet as
   // it is when it arrives, so a tap made meanwhile is kept.
   const latest = useRef(sheet);
@@ -45,19 +43,14 @@ export function useVoiceFillSheet({ enabled, request, serviceId, sheet }) {
 
   const apply = useCallback((result) => {
     const { ops, ctx, products, form, setForm, chooseMethod, appendNote } = latest.current;
-    const plan = planVoiceFill({ fill: result, rows: products.rows, form, ctx, ops });
+    const plan = planVoiceFill({ fill: result, rows: products.rows, form, ctx, ops, filled: filledForm.current });
     products.applyFill(plan.added, plan.patches);
     const { method, ...visitPatch } = plan.formPatch;
     if (Object.keys(visitPatch).length) setForm((prev) => ({ ...prev, ...visitPatch }));
     if (method) chooseMethod(method);
     if (plan.customerNote) appendNote(plan.customerNote);
     if (plan.officeNote) setOfficeNote((prev) => (prev.trim() ? `${prev.trimEnd()}\n${plan.officeNote}` : plan.officeNote));
-    // a newer fill of the same field replaces the older confirm
-    setConfirms((prev) => [
-      ...prev.filter((old) => !plan.confirms.some((next) => next.watch === old.watch)),
-      ...plan.confirms.map((confirm) => ({ ...confirm, id: ++nextId.current })),
-    ]);
-    setHeard((prev) => ({ products: { ...prev.products, ...plan.heard.products }, visit: plan.heard.visit || prev.visit }));
+    filledForm.current = { ...filledForm.current, ...plan.formPatch };
     setChecks((prev) => [...prev, ...plan.checks.map((check) => ({ ...check, id: ++nextId.current }))]);
   }, []);
 
@@ -70,48 +63,23 @@ export function useVoiceFillSheet({ enabled, request, serviceId, sheet }) {
   // Fixing the field a Check points at clears it.
   const { rows } = sheet.products;
   const { form } = sheet;
-  // Changing what a confirm points at is the tech's own tap: it is confirmed.
   useEffect(() => {
     setChecks((prev) => (prev.length ? unresolvedChecks(prev, rows, form) : prev));
-    setConfirms((prev) => (prev.length ? unresolvedChecks(prev, rows, form) : prev));
   }, [rows, form]);
 
   const dismiss = useCallback((id) => setChecks((prev) => prev.filter((check) => check.id !== id)), []);
-  // ✓ on a product row makes the row the tech's own: its way (even the standard
-  // one) is then a pick a later fill raises a Check against, never replaces.
-  // An added product's way is stored as picked (like the picker's own pick with
-  // voice fill on); a house-mix row has no picker and keeps following How.
-  const confirmsRef = useRef(confirms);
-  confirmsRef.current = confirms;
-  const confirm = useCallback((id) => {
-    const item = confirmsRef.current.find((entry) => entry.id === id);
-    const [kind, key] = String(item?.watch || '').split(':');
-    if (kind === 'row') {
-      const { ops, products } = latest.current;
-      const row = products.rows.find((r) => String(r.productId) === key);
-      // the confirmed amount is the tech's too
-      // ...and so is its own way, when it has one (a bait, a granule). A spray row
-      // that follows How keeps following it: How has its own confirm.
-      const ownWay = row?.added && !ops.followsVisitMethod(row);
-      if (row) products.updateRow(row.productId, ownWay ? { amountPicked: true, methodPicked: true } : { amountPicked: true });
-    }
-    setConfirms((prev) => prev.filter((entry) => entry.id !== id));
-  }, []);
 
   // A 404 later (gate turned off) takes the mic away, never what is already on
-  // the sheet: open Checks, confirms and the office note stay reachable while
+  // the sheet: open Checks and the office note stay reachable while
   // they hold Complete.
-  const pending = checks.length > 0 || confirms.length > 0 || officeNote.trim() !== '';
+  const pending = checks.length > 0 || officeNote.trim() !== '';
   return {
     enabled: enabled && (!unavailable || pending),
     micEnabled: enabled && !unavailable,
     filling: status === 'filling',
     error,
     checks,
-    confirms,
-    confirm,
     officeNoteTooLong: officeNote.length > OFFICE_NOTE_MAX_CHARS,
-    heard,
     officeNote,
     setOfficeNote,
     dismiss,
@@ -262,19 +230,16 @@ const withFill = (rows, added, patches) => {
 export const PRODUCT_READ_FAILED = "I couldn't read the products from your note. Add any product you applied (Products, Edit).";
 
 // The products the note names, read when the report is written and applied as
-// unconfirmed rows: `read(note)` asks, `settle(fill, sprayMethod)` turns the answer
+// rows: `read(note)` asks, `settle(fill, sprayMethod)` turns the answer
 // into taps and answers the rows as they then stand (the report is written from
-// those; `note` is the note that was read). Confirms and Checks hold Send and finish until the tech answers each.
+// those; `note` is the note that was read). Checks hold Send and finish until the tech answers each.
 // `products` is the sheet's useProductRows; `ops` its row rules.
 // `sprayFromNote` (a plain pest visit): a spray's way is the note's own read, so a
 // product's spoken spray way is not a tap. A specialty visit has no such read: its
 // rows take the way said for each.
-// `talk` (the talk-first pest sheet, useTalkProducts.js): the words also bring the usual mix and Crosscheck's surfactant,
-// and the list itself is what the technician checks, so no row waits on a ✓ (owner 2026-12-26).
+// `talk` (the talk-first pest sheet, useTalkProducts.js): the words also bring the usual mix and Crosscheck's surfactant.
 export function useProductVoiceFill({ enabled, request, serviceId, products, ctx, ops, sprayFromNote = true, talk = NO_TALK }) {
   const [checks, setChecks] = useState([]);
-  const [confirms, setConfirms] = useState([]);
-  const [heard, setHeard] = useState({ products: {}, visit: '' });
   const [unavailable, setUnavailable] = useState(false);
   const nextId = useRef(0);
   // A Check the tech already answered is not raised again by the next read of the
@@ -332,11 +297,6 @@ export function useProductVoiceFill({ enabled, request, serviceId, products, ctx
     const filled = withFill(said.kept, plan.added, plan.patches);
     rowsRef.current = filled;
     for (const row of filled.filter((item) => (talkRules.on || item.added) && (plan.added.includes(item) || plan.patches[item.productId]?.active))) addedByFill.current.set(String(row.productId), noteKey(note));
-    if (!talkRules.on) setConfirms((prev) => [
-      ...prev.filter((old) => !plan.confirms.some((next) => next.watch === old.watch)),
-      ...plan.confirms.map((confirm) => ({ ...confirm, id: ++nextId.current })),
-    ]);
-    setHeard((prev) => ({ ...prev, products: { ...prev.products, ...plan.heard.products } }));
     setChecks((prev) => {
       const open = new Set(prev.map((check) => check.text));
       const fresh = plan.checks.filter((check) => !open.has(check.text) && !answered.current.has(check.text));
@@ -345,7 +305,7 @@ export function useProductVoiceFill({ enabled, request, serviceId, products, ctx
     return filled;
   }, []);
 
-  // Fixing the row a Check or a confirm points at answers it.
+  // Fixing the row a Check points at answers it.
   const { rows } = products;
   useEffect(() => {
     const form = { method: '' };
@@ -356,7 +316,6 @@ export function useProductVoiceFill({ enabled, request, serviceId, products, ctx
       declined.current.set(id, readFrom);
     }
     setChecks((prev) => (prev.length ? unresolvedChecks(prev, rows, form) : prev));
-    setConfirms((prev) => (prev.length ? unresolvedChecks(prev, rows, form) : prev));
   }, [rows]);
 
   const dismiss = useCallback((id) => setChecks((prev) => {
@@ -364,44 +323,26 @@ export function useProductVoiceFill({ enabled, request, serviceId, products, ctx
     if (check) answered.current.add(check.text);
     return prev.filter((entry) => entry.id !== id);
   }), []);
-  const confirmsRef = useRef(confirms);
-  confirmsRef.current = confirms;
-  // ✓ makes the row the tech's own: a later read raises a Check against it, never
-  // replaces it.
-  const confirm = useCallback((id) => {
-    const item = confirmsRef.current.find((entry) => entry.id === id);
-    const key = String(item?.watch || '').split(':')[1];
-    const { products: sheetProducts, ops: sheetOps } = latest.current;
-    const row = rowsRef.current.find((r) => String(r.productId) === key);
-    const ownWay = row?.added && !sheetOps.followsVisitMethod(row);
-    if (row) sheetProducts.updateRow(row.productId, ownWay ? { amountPicked: true, methodPicked: true } : { amountPicked: true });
-    setConfirms((prev) => prev.filter((entry) => entry.id !== id));
-  }, []);
 
-  const pending = checks.length > 0 || confirms.length > 0;
+  const pending = checks.length > 0;
   return {
     // what is already on the sheet stays reachable if the gate turns off later
     enabled: enabled && (!unavailable || pending),
     read: on ? read : null,
     settle,
     checks,
-    confirms,
-    confirm,
     dismiss,
-    heard,
   };
 }
 
 // ── The lawn re-service sheet ─────────────────────────────────────────────
 // One screen, no report step: the tech taps "Fill products from my note" and the
 // read lands on the sheet's own rows (a tile turned on, a product added, an amount,
-// a way), each waiting on a ✓. `products` is that sheet's useProductRows (with
+// a way). `products` is that sheet's useProductRows (with
 // `applyVoiceFill` and `makeRow`); `ctx` its loaded context.
 export const LAWN_FILL_ERROR = "Couldn't read the products from your note. Pick them by hand.";
 export function useLawnVoiceFill({ enabled, request, serviceId, products, ctx }) {
   const [checks, setChecks] = useState([]);
-  const [confirms, setConfirms] = useState([]);
-  const [heard, setHeard] = useState({ products: {}, visit: '' });
   const [status, setStatus] = useState({ filling: false, error: '', unavailable: false });
   const nextId = useRef(0);
   const answered = useRef(new Set());
@@ -444,9 +385,7 @@ export function useLawnVoiceFill({ enabled, request, serviceId, products, ctx })
     sheetProducts.applyVoiceFill(plan.added, plan.patches);
     const filled = new Map([...rows.map((r) => [String(r.productId), plan.patches[String(r.productId)] ? { ...r, ...plan.patches[String(r.productId)] } : r]), ...plan.added.map((r) => [String(r.productId), r])]);
     const held = (item) => (item.watch ? { ...item, baseline: lawnRowWatch(filled.get(item.watch)) } : item);
-    for (const item of plan.confirms) setByFill.current.set(item.watch, noteKey(note));
-    setConfirms((prev) => [...prev.filter((o) => !plan.confirms.some((n) => n.watch === o.watch)), ...plan.confirms.map((i) => ({ ...held(i), id: ++nextId.current }))]);
-    setHeard((prev) => ({ ...prev, products: { ...prev.products, ...plan.heard } }));
+    for (const key of [...plan.added.map((row) => String(row.productId)), ...Object.keys(plan.patches)]) setByFill.current.set(key, noteKey(note));
     setChecks((prev) => {
       const open = new Set(prev.map((c) => c.text));
       const fresh = plan.checks.filter((c) => !open.has(c.text) && !answered.current.has(c.text));
@@ -456,7 +395,7 @@ export function useLawnVoiceFill({ enabled, request, serviceId, products, ctx })
 
   const fill = useCallback(async (note) => { const answer = await read(note); if (answer?.status === 'read') settle(answer, '', note); }, [read, settle]);
 
-  // Changing the row a confirm or a Check points at answers it.
+  // Changing the row a Check points at answers it.
   const { rows } = products;
   useEffect(() => {
     const byKey = new Map(rows.map((row) => [String(row.productId), row]));
@@ -471,7 +410,6 @@ export function useLawnVoiceFill({ enabled, request, serviceId, products, ctx })
       return open.length === list.length ? list : open;
     };
     setChecks(stillOpen);
-    setConfirms(stillOpen);
   }, [rows]);
 
   const dismiss = useCallback((id) => setChecks((prev) => {
@@ -479,18 +417,8 @@ export function useLawnVoiceFill({ enabled, request, serviceId, products, ctx })
     if (check) answered.current.add(check.text);
     return prev.filter((entry) => entry.id !== id);
   }), []);
-  const confirmsRef = useRef(confirms);
-  confirmsRef.current = confirms;
-  // ✓ makes the row's amount the tech's own (no longer "last time's"): a later
-  // read that hears another amount raises a Check, never replaces it.
-  const confirm = useCallback((id) => {
-    const item = confirmsRef.current.find((entry) => entry.id === id);
-    const row = latest.current.products.rows.find((r) => String(r.productId) === item?.watch);
-    if (row) latest.current.products.updateRow(row.productId, { fromLast: false });
-    setConfirms((prev) => prev.filter((entry) => entry.id !== id));
-  }, []);
 
-  const pending = checks.length > 0 || confirms.length > 0;
+  const pending = checks.length > 0;
   return {
     enabled: enabled && (!status.unavailable || pending),
     fillEnabled: enabled && !status.unavailable,
@@ -500,10 +428,7 @@ export function useLawnVoiceFill({ enabled, request, serviceId, products, ctx })
     read,
     settle,
     checks,
-    confirms,
-    confirm,
     dismiss,
-    heard,
   };
 }
 
@@ -620,38 +545,6 @@ function ChecksSection({ checks, locked, onDismiss }) {
   );
 }
 
-// What the fill set, each waiting on the tech's ✓ (or a change to it).
-function ConfirmSection({ confirms, locked, onConfirm }) {
-  if (!confirms.length) return null;
-  return (
-    <section className="tech-visit-choice-section" aria-label="Confirm what I filled">
-      <div className="tech-visit-section-head">
-        <h3 className="tech-visit-section-title">Confirm what I filled</h3>
-        <span className="tech-visit-muted">{confirms.length === 1 ? '1 to confirm' : `${confirms.length} to confirm`}</span>
-      </div>
-      <ul className="tech-visit-check-list">
-        {confirms.map((item) => (
-          <li key={item.id} className="tech-visit-check">
-            <span className="tech-visit-check-text">
-              {item.text}
-              {item.heard && <span className="tech-visit-heard">{`Heard: \u201C${item.heard}\u201D`}</span>}
-            </span>
-            <Button type="button" variant="primary" className="tech-visit-action" disabled={locked} aria-label={`Confirm ${item.text}`} onClick={() => onConfirm(item.id)}>
-              {'✓ Right'}
-            </Button>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-// A small muted "Heard: ..." under what the words filled.
-function HeardLine({ children }) {
-  if (!children) return null;
-  return <p className="tech-visit-heard">Heard: {children}</p>;
-}
-
 // The three places the sheet shows voice fill; each shows nothing with it off.
 
 // The mic sits OUTSIDE the sheet's form block: while it is live that whole block
@@ -662,30 +555,16 @@ export function VoiceFillMicBar({ voice, locked, onPendingChange }) {
   return <VoiceFillMic locked={locked} filling={voice.filling} error={voice.error} onClip={voice.onClip} onPendingChange={onPendingChange} />;
 }
 
-// Inside the form block: what the fill set (to confirm) and could not settle.
+// Inside the form block: what the fill could not settle.
 export function VoiceFillReview({ voice, locked }) {
   if (!voice.enabled) return null;
   const failed = voice.failedLine && voice.checks.find((check) => check.text === PRODUCT_READ_FAILED);
   return (
     <>
-      <ConfirmSection confirms={voice.confirms} locked={locked} onConfirm={voice.confirm} />
       {failed && <FailedRead retrying={voice.retrying} locked={locked} onRetry={voice.retry} onSkip={() => voice.dismiss(failed.id)} />}
       <ChecksSection checks={failed ? voice.checks.filter((check) => check !== failed) : voice.checks} locked={locked} onDismiss={voice.dismiss} />
     </>
   );
-}
-
-// One line per filled product row still on the sheet.
-export function ProductHeardLines({ voice, rows }) {
-  if (!voice.enabled) return null;
-  return rows.filter((row) => voice.heard.products[row.productId]).map((row) => (
-    <HeardLine key={row.productId}>{`\u201C${voice.heard.products[row.productId]}\u201D`}</HeardLine>
-  ));
-}
-
-export function VisitHeardLine({ voice }) {
-  if (!voice.enabled || !voice.heard.visit) return null;
-  return <HeardLine>{`\u201C${voice.heard.visit}\u201D`}</HeardLine>;
 }
 
 // Internal: for the office, never on the customer report.

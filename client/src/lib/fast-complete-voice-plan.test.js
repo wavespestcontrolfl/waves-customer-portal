@@ -37,13 +37,13 @@ const texts = (result) => result.checks.map((c) => c.text);
 describe('amounts', () => {
   test('a spoken amount in a unit the row offers sets the empty row', () => {
     const result = plan({ rows: [row('a')], products: [product('a', { amount: 6, unit: 'gal' })] });
-    expect(result.patches.a).toEqual({ totalAmount: '6', amountUnit: 'gal' });
+    expect(result.patches.a).toMatchObject({ totalAmount: '6', amountUnit: 'gal' });
     expect(result.checks).toEqual([]);
   });
 
   test('the house mix\'s starting amount is not a tap: the spoken one replaces it', () => {
     const result = plan({ products: [product('a', { amount: 6, unit: 'fl_oz' })] });
-    expect(result.patches.a).toEqual({ totalAmount: '6', amountUnit: 'fl_oz' });
+    expect(result.patches.a).toMatchObject({ totalAmount: '6', amountUnit: 'fl_oz' });
     expect(result.checks).toEqual([]);
   });
 
@@ -53,24 +53,24 @@ describe('amounts', () => {
     expect(result.checks).toEqual([]);
   });
 
-  test('an amount the tech typed is kept; the difference is a Check', () => {
+  test('an amount the tech typed is kept, and nothing is asked', () => {
     const typed = [row('b', { totalAmount: '3', amountUnit: 'gal' })];
     const result = plan({ rows: typed, products: [product('b', { amount: 5, unit: 'gal' })] });
     expect(result.patches).toEqual({});
-    expect(texts(result)).toEqual(['You entered 3 gal; heard 5 gal for Product b.']);
+    expect(texts(result)).toEqual([]);
   });
 
   test('a house amount the tech edited is the tech\'s too', () => {
     const edited = [houseRow('a', { totalAmount: '8' })];
     const result = plan({ rows: edited, products: [product('a', { amount: 6, unit: 'fl_oz' })] });
     expect(result.patches).toEqual({});
-    expect(texts(result)).toEqual(['You entered 8 fl oz; heard 6 fl oz for Product a.']);
+    expect(texts(result)).toEqual([]);
   });
 
   test('a unit the row does not offer: no amount, a Check that says to enter it', () => {
     const result = plan({ rows: [row('a')], products: [product('a', { amount: 6, unit: 'lb', heard: 'six pounds of a' })] });
     expect(result.patches).toEqual({});
-    expect(texts(result)).toEqual(['Heard “six pounds of a” — enter the amount for Product a.']);
+    expect(texts(result)).toEqual(['Enter the amount for Product a.']);
     expect(result.checks[0].watch).toBe('amount:a');
   });
 
@@ -83,14 +83,14 @@ describe('amounts', () => {
   test('a product that is not in the catalog is a Check, never a row', () => {
     const result = plan({ products: [product('zzz', { amount: 2, unit: 'gal', heard: 'the zed' })] });
     expect(result.added).toEqual([]);
-    expect(texts(result)).toEqual(['Heard “the zed” — that product is not on this list.']);
+    expect(texts(result)).toEqual(['“the zed”: that product is not on this list.']);
   });
 
-  test('a house row the tech turned off stays off: a Check, no amount', () => {
+  test('a house row the tech turned off stays off', () => {
     const off = [houseRow('a', { active: false })];
     const result = plan({ rows: off, products: [product('a', { amount: 6, unit: 'fl_oz' })] });
     expect(result.patches).toEqual({});
-    expect(texts(result)).toEqual(['You turned off Product a; heard “heard a”.']);
+    expect(texts(result)).toEqual([]);
   });
 });
 
@@ -101,23 +101,23 @@ describe('"same as last time"', () => {
     expect(result.checks).toEqual([]);
   });
 
-  test('a house row the tech changed: kept, with a Check', () => {
+  test('a house row the tech changed is kept', () => {
     const result = plan({ rows: [houseRow('a', { totalAmount: '8' })], products: [product('a', { sameAsLast: true })] });
     expect(result.patches).toEqual({});
-    expect(texts(result)).toEqual(['You entered 8 fl oz; heard 4 fl oz for Product a.']);
+    expect(texts(result)).toEqual([]);
   });
 
   test('a picked product with a usual amount takes it', () => {
     const ctx = { commonProducts: [{ productId: 'b', usualAmount: 2, usualUnit: 'gal' }] };
     const result = plan({ rows: [row('b')], products: [product('b', { sameAsLast: true })], ctx });
-    expect(result.patches.b).toEqual({ totalAmount: '2', amountUnit: 'gal' });
+    expect(result.patches.b).toMatchObject({ totalAmount: '2', amountUnit: 'gal' });
     expect(result.checks).toEqual([]);
   });
 
   test('a picked product the sheet has no last-time amount for: a Check, blank stays blank', () => {
     const result = plan({ rows: [row('b')], products: [product('b', { sameAsLast: true, heard: 'same as last time' })] });
     expect(result.patches).toEqual({});
-    expect(texts(result)).toEqual(['Heard “same as last time” — enter the amount for Product b.']);
+    expect(texts(result)).toEqual(['Enter the amount for Product b.']);
   });
 
   test('a usual amount in a unit the row does not offer is no last-time amount', () => {
@@ -137,20 +137,19 @@ describe('the visit', () => {
     expect([...result.formPatch.pests].sort()).toEqual(['Ants', 'Fleas']);
     expect([...result.formPatch.areas].sort()).toEqual(['Inside', 'Outside']);
     expect(result.checks).toEqual([]);
-    expect(result.heard.visit).toBe('what was said');
   });
 
   test('a choice that is not on the sheet is a Check, not a tap', () => {
     const result = plan({ visit: visit({ pests: ['Dragons'] }) });
     expect(result.formPatch.pests).toBeUndefined();
-    expect(texts(result)).toEqual(['Heard “what was said” — Dragons is not a choice on this sheet.']);
+    expect(texts(result)).toEqual(['Dragons is not a choice on this sheet.']);
   });
 
-  test('activity: set when empty, kept (with a Check) when the tech tapped another, ignored when the sheet has none', () => {
+  test('activity: set when empty, kept when the tech tapped another, ignored when the sheet has none', () => {
     expect(plan({ visit: visit({ activity: 'light' }) }).formPatch.activity).toBe('light');
     const tapped = plan({ form: { ...FORM, activity: 'heavy' }, visit: visit({ activity: 'light' }) });
     expect(tapped.formPatch.activity).toBeUndefined();
-    expect(texts(tapped)).toEqual(['You tapped Heavy; heard Light.']);
+    expect(texts(tapped)).toEqual([]);
     const same = plan({ form: { ...FORM, activity: 'light' }, visit: visit({ activity: 'light' }) });
     expect(same.checks).toEqual([]);
     const none = plan({ ctx: { rating: { allowed: false } }, visit: visit({ activity: 'light' }) });
@@ -158,7 +157,7 @@ describe('the visit', () => {
     expect(none.checks).toEqual([]);
   });
 
-  test('the other pest and the linear feet: set when empty, a Check when the tech has a different value', () => {
+  test('the other pest and the linear feet: set when empty, kept when the tech has a different value', () => {
     const empty = plan({ visit: visit({ pests: ['Other'], otherPest: 'palmetto bugs', linearFt: 120 }) });
     expect(empty.formPatch).toMatchObject({ otherPest: 'palmetto bugs', linearFt: '120' });
     const typed = plan({
@@ -167,16 +166,16 @@ describe('the visit', () => {
     });
     expect(typed.formPatch.otherPest).toBeUndefined();
     expect(typed.formPatch.linearFt).toBeUndefined();
-    expect(texts(typed)).toEqual(['You named “crickets”; heard “palmetto bugs”.', 'You entered 90 ft; heard 120 ft.']);
+    expect(texts(typed)).toEqual([]);
     const same = plan({ form: { ...FORM, linearFt: '120.0' }, visit: visit({ linearFt: 120 }) });
     expect(same.checks).toEqual([]);
   });
 
-  test('the How row: set while it is still the sheet\'s starting pick, kept with a Check once the tech chose', () => {
+  test('the How row: set while it is still the sheet\'s starting pick, kept once the tech chose', () => {
     expect(plan({ visit: visit({ method: 'perimeter_spray' }) }).formPatch.method).toBe('perimeter_spray');
     const chosen = plan({ form: { ...FORM, method: 'perimeter_spray' }, visit: visit({ method: 'spot_treatment' }) });
     expect(chosen.formPatch.method).toBeUndefined();
-    expect(texts(chosen)).toEqual(['You tapped Perimeter spray; heard Spot treatment.']);
+    expect(texts(chosen)).toEqual([]);
   });
 });
 
@@ -190,14 +189,14 @@ describe('a product\'s method', () => {
   test('a way the added product goes down is set on that row, and its rate is cleared', () => {
     const baitRow = row('b', { catalogMethod: 'bait_placement' });
     const result = plan({ rows: [baitRow], products: [product('b', { method: 'granular_broadcast' })] });
-    expect(result.patches.b).toEqual({ methodInput: 'granular_broadcast', rateInput: null });
+    expect(result.patches.b).toEqual({ methodInput: 'granular_broadcast', methodFilled: 'granular_broadcast', rateInput: null });
   });
 
-  test('a way the tech picked for the row is kept, with a Check', () => {
+  test('a way the tech picked for the row is kept', () => {
     const picked = row('b', { catalogMethod: 'bait_placement', methodInput: 'granular_broadcast' });
     const result = plan({ rows: [picked], products: [product('b', { method: 'bait_placement' })] });
     expect(result.patches).toEqual({});
-    expect(texts(result)).toEqual(['You picked granular broadcast; heard bait placement for Product b.']);
+    expect(texts(result)).toEqual([]);
   });
 
   test('a way a house row cannot be set to is a Check', () => {
@@ -207,10 +206,10 @@ describe('a product\'s method', () => {
   });
 });
 
-describe('server unclear items, notes and Heard', () => {
+describe('server unclear items and notes', () => {
   test('each unclear item is a Check in plain English', () => {
     const result = plan({ unclear: [{ heard: 'the fuzzy one', reason: 'ambiguous_product' }] });
-    expect(texts(result)).toEqual(['Heard “the fuzzy one” — it could be more than one product.']);
+    expect(texts(result)).toEqual(['“the fuzzy one”: it could be more than one product.']);
     expect(result.checks[0].watch).toBeUndefined();
   });
 
@@ -220,11 +219,10 @@ describe('server unclear items, notes and Heard', () => {
     expect(plainReason('weird_new_code')).toBe('I could not match it to a choice');
   });
 
-  test('both notes and the Heard lines come back for the sheet to place', () => {
+  test('both notes come back for the sheet to place', () => {
     const result = plan({ customerNote: ' Treated the garage. ', officeNote: ' Gate is stuck. ', products: [product('a', { amount: 4, unit: 'fl_oz' })] });
     expect(result.customerNote).toBe('Treated the garage.');
     expect(result.officeNote).toBe('Gate is stuck.');
-    expect(result.heard.products).toEqual({ a: 'heard a' });
   });
 
   test('no fill at all plans nothing', () => {
@@ -244,48 +242,52 @@ describe('Checks that watch a field', () => {
     expect(unresolvedChecks(checks, [row('b', { totalAmount: '2' })], FORM).map((c) => c.id)).toEqual([0]);
   });
 
-  test('a Check about a tap clears when the tap changes, whichever way', () => {
-    const tapped = plan({ form: { ...FORM, activity: 'heavy' }, visit: { ...NO_VISIT, activity: 'light', heard: 'light' } });
-    const checks = tapped.checks.map((check, index) => ({ ...check, id: index }));
-    expect(unresolvedChecks(checks, [], { ...FORM, activity: 'heavy' })).toBe(checks);
-    expect(unresolvedChecks(checks, [], { ...FORM, activity: 'light' })).toEqual([]);
-  });
 });
 
-describe('confirm taps (owner 2026-10-02: one tap per product, visit taps too)', () => {
-  test('every row the fill changed or added and every visit field it set waits on a confirm', () => {
-    const result = plan({
-      rows: [row('a')],
-      products: [product('a', { amount: 6, unit: 'gal', heard: 'six gallons of a' }), product('b', { amount: 2, unit: 'gal' })],
-      visit: { ...NO_VISIT, pests: ['Ants'], areas: ['Outside'], activity: 'light', heard: 'ants outside light' },
-    });
-    const byWatch = Object.fromEntries(result.confirms.map((c) => [c.watch, c]));
-    expect(byWatch['row:a']).toMatchObject({ text: 'Product a — 6 gal', heard: 'six gallons of a' });
-    expect(byWatch['row:b']).toMatchObject({ text: 'Product b — 2 gal' });
-    expect(byWatch['form:pests']).toMatchObject({ text: 'Pests: Ants', heard: 'ants outside light' });
-    expect(byWatch['form:areas']).toMatchObject({ text: 'Where: Outside' });
-    expect(byWatch['form:activity']).toMatchObject({ text: 'Activity: Light' });
+describe('the tech is trusted (owner 2026-12-28): newer words correct a fill, never the tech', () => {
+  const applied = (rows, result) => rows.map((r) => ({ ...r, ...result.patches[r.productId] }));
+
+  test('a fill hands back no confirms and no quotes', () => {
+    const result = plan({ rows: [row('a')], products: [product('a', { amount: 6, unit: 'gal' })], visit: { ...NO_VISIT, pests: ['Ants'], heard: 'ants' } });
+    expect(Object.keys(result).sort()).toEqual(['added', 'checks', 'customerNote', 'formPatch', 'officeNote', 'patches']);
+    expect(result.checks).toEqual([]);
   });
 
-  test('a value the sheet already had and the fill left alone needs no confirm', () => {
-    const result = plan({ products: [product('a', { amount: 4, unit: 'fl_oz' })] });
-    expect(result.confirms).toEqual([]);
+  test('an amount a fill set follows the corrected words; one the tech then typed stays', () => {
+    const rows = applied([row('a')], plan({ rows: [row('a')], products: [product('a', { amount: 6, unit: 'gal' })] }));
+    const corrected = plan({ rows, products: [product('a', { amount: 5, unit: 'gal' })] });
+    expect(corrected.patches.a).toMatchObject({ totalAmount: '5', amountUnit: 'gal' });
+    const typed = plan({ rows: [{ ...rows[0], totalAmount: '7' }], products: [product('a', { amount: 5, unit: 'gal' })] });
+    expect(typed.patches).toEqual({});
+    expect(typed.checks).toEqual([]);
   });
 
-  test('a confirm clears when the tech changes what it points at', () => {
-    const result = plan({ rows: [row('a')], products: [product('a', { amount: 6, unit: 'gal' })] });
-    const filled = [row('a', { totalAmount: '6', amountUnit: 'gal' })];
-    expect(unresolvedChecks(result.confirms, filled, FORM)).toHaveLength(1);
-    expect(unresolvedChecks(result.confirms, [row('a', { totalAmount: '5', amountUnit: 'gal' })], FORM)).toHaveLength(0);
-    expect(unresolvedChecks(result.confirms, [row('a', { totalAmount: '6', amountUnit: 'gal', active: false })], FORM)).toHaveLength(0);
+  test('a way a fill set follows the corrected words', () => {
+    const start = [row('b', { catalogMethod: 'bait_placement' })];
+    const rows = applied(start, plan({ rows: start, products: [product('b', { method: 'granular_broadcast' })] }));
+    expect(plan({ rows, products: [product('b', { method: 'bait_placement' })] }).patches.b).toMatchObject({ methodInput: null });
+  });
+
+  test('a visit field a fill set follows the corrected words; one the tech changed stays', () => {
+    const visit = { ...NO_VISIT, activity: 'light', linearFt: 120 };
+    const run = (form) => planVoiceFill({
+      fill: { products: [], visit, unclear: [] }, rows: [], form, ctx: { rating: { allowed: true }, rows: [], products: [], commonProducts: [] }, ops: OPS,
+      filled: { activity: 'heavy', linearFt: '90' },
+    }).formPatch;
+    expect(run({ ...FORM, activity: 'heavy', linearFt: '90' })).toMatchObject({ activity: 'light', linearFt: '120' });
+    expect(run({ ...FORM, activity: 'moderate', linearFt: '80' })).toEqual({});
+  });
+
+  test.each(['duplicate_product', 'negated_product'])('%s lost nothing, so nothing is asked', (reason) => {
+    expect(plan({ unclear: [{ heard: 'the same one', reason }] }).checks).toEqual([]);
   });
 });
 
 describe('a How the tech tapped themselves', () => {
-  test('is never replaced, even when it is the default way: the difference is a Check', () => {
+  test('is never replaced, even when it is the default way', () => {
     const result = plan({ form: { ...FORM, methodPicked: true }, visit: { ...NO_VISIT, method: 'perimeter_spray', heard: 'perimeter' } });
     expect(result.formPatch.method).toBeUndefined();
-    expect(texts(result)).toContain('You tapped Spot treatment; heard Perimeter spray.');
+    expect(texts(result)).toEqual([]);
   });
 
   test('the untouched default is still filled', () => {
@@ -309,14 +311,14 @@ test('a product said as the current How still holds when the fill changes How', 
     visit: { ...NO_VISIT, method: 'perimeter_spray', heard: 'perimeter' },
   });
   expect(result.formPatch.method).toBe('perimeter_spray');
-  expect(texts(result)).toContain('Heard “spot treated with a” — Product a went down a different way from the How row.');
+  expect(texts(result)).toContain('Product a went down a different way from the How row.');
 });
 
-test('a product\'s standard way the tech picked themselves is kept; the difference is a Check', () => {
+test('a product\'s standard way the tech picked themselves is kept', () => {
   const picked = [row('b', { catalogMethod: 'bait_placement', methodInput: null, methodPicked: true })];
   const result = plan({ rows: picked, products: [product('b', { method: 'granular_broadcast' })] });
   expect(result.patches).toEqual({});
-  expect(texts(result)).toEqual(['You picked bait placement; heard granular broadcast for Product b.']);
+  expect(texts(result)).toEqual([]);
   // untouched, the same fill sets it
   const untouched = plan({ rows: [row('b', { catalogMethod: 'bait_placement' })], products: [product('b', { method: 'granular_broadcast' })] });
   expect(untouched.patches.b).toMatchObject({ methodInput: 'granular_broadcast' });
@@ -326,19 +328,14 @@ test('a spray row whose way the tech picked (stored, sticky) is not moved by a d
   const picked = [row('b', { catalogMethod: 'spot_treatment', methodInput: 'spot_treatment', methodPicked: true })];
   const result = plan({ rows: picked, products: [product('b', { method: 'perimeter_spray', heard: 'b around the perimeter' })], visit: { ...NO_VISIT, method: 'perimeter_spray', heard: 'perimeter' } });
   expect(result.patches).toEqual({});
-  expect(texts(result)).toContain('You picked spot treatment; heard perimeter spray for Product b.');
+  expect(texts(result)).toEqual([]);
 });
 
 test('an amount the tech typed is kept even when it equals the starting amount', () => {
   const typed = [houseRow('a', { amountPicked: true })];
   const result = plan({ rows: typed, products: [product('a', { amount: 6, unit: 'fl_oz' })] });
   expect(result.patches).toEqual({});
-  expect(texts(result)).toEqual(['You entered 4 fl oz; heard 6 fl oz for Product a.']);
-});
-
-test('a way the fill sets on a product shows on its confirm', () => {
-  const result = plan({ rows: [row('b', { catalogMethod: 'bait_placement', totalAmount: '2', amountUnit: 'gal' })], products: [product('b', { method: 'granular_broadcast' })] });
-  expect(result.confirms.map((c) => c.text)).toEqual(['Product b — 2 gal · Granular broadcast']);
+  expect(texts(result)).toEqual([]);
 });
 
 describe('a description the product list already answers (owner 2026-12-26)', () => {

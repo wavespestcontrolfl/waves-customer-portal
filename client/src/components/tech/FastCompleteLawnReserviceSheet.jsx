@@ -78,7 +78,7 @@ import { VisitCustomer } from './TalkVisitLines';
 import { ProductSlides } from './ProductList';
 import ProductsHead from './ProductsHead';
 import {
-  NoteProductsFill, ProductHeardLines, VoiceFillReview, useLawnVoiceFill, useNoteClip,
+  NoteProductsFill, VoiceFillReview, useLawnVoiceFill, useNoteClip,
 } from './FastCompleteVoiceFill';
 import { useDictationOutcome } from '../../lib/dictationOutcome';
 import {
@@ -359,6 +359,7 @@ function useProductRows(ctx) {
         // tech typed is no longer a fact the sheet filled in.
         ...('totalAmount' in patch || 'amountUnit' in patch ? { fromLast: false } : {}),
         ...('area' in patch ? { areaFrom: '' } : {}),
+        ...('method' in patch ? { methodPicked: true } : {}),
       };
       if ('totalAmount' in patch) {
         next.amountEntered = patch.totalAmount !== '' && patch.totalAmount != null;
@@ -438,7 +439,6 @@ function missingRequirement({ rows, ctx, dictationPending, voice = null }) {
     // Voice fill: the note is still being read, a product it set waits on the
     // tech's ✓, or something it could not settle is still open.
     [voice?.filling, 'Reading your note…'],
-    [voice?.confirms > 0, 'Confirm the products I filled.'],
     [voice?.checks > 0, 'Check what I couldn\'t fill.'],
   ].find(([missing]) => missing) || [];
   return reason;
@@ -581,7 +581,7 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
   const previewGuard = usePreviewGuardCheck(ctx, locked);
   const missingReason = previewGuard.missingReason(withAsksHold(missingRequirement({
     rows, ctx, dictationPending,
-    voice: voice.enabled ? { filling: voice.filling, confirms: voice.confirms.length, checks: voice.checks.length } : null,
+    voice: voice.enabled ? { filling: voice.filling, checks: voice.checks.length } : null,
   }), asks));
   // "Update inventory, then tap Check stock": the tech re-reads the stock here
   // instead of closing the sheet and losing the note and taps.
@@ -627,7 +627,7 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
           <VisitCapture service={service} request={request} work="lawn" onNote={appendNote} locked={locked} /><VisitPhotoReview visit={service} locked={locked} />
           <NoteProductsFill voice={voice} note={form.note} locked={locked} busy={dictationPending} />
           <VoiceFillReview voice={voice} locked={locked} />
-          <ProductsSection ctx={ctx} products={products} locked={locked || voice.filling} fullForm={{ open: onFullForm, disabled: dictationPending }} other={picker.button} popover={picker.popover} search={picker.inlineSearch} heardLines={<ProductHeardLines voice={voice} rows={rows.filter((row) => row.active)} />} />
+          <ProductsSection ctx={ctx} products={products} locked={locked || voice.filling} fullForm={{ open: onFullForm, disabled: dictationPending }} other={picker.button} popover={picker.popover} search={picker.inlineSearch} />
           <VisitCustomer value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
           <CloseoutExtras wrapUp={wrapUp} clip={{ service, request, locked }} />
         </fieldset>
@@ -673,7 +673,7 @@ const activeText = (row) => {
 };
 
 // The last lawn visit's products as suggestions, then anything the tech adds.
-function ProductsSection({ ctx, products, locked, fullForm, other, popover, search, heardLines = null }) {
+function ProductsSection({ ctx, products, locked, fullForm, other, popover, search }) {
   const { rows, updateRow, activate } = products;
   const grassOf = useQuiet(mixingOnly);
   const warningsOf = (row) => grassWarningsForProduct(ctx.grassProductWarnings, row.name).map(grassOf).filter(Boolean);
@@ -694,7 +694,6 @@ function ProductsSection({ ctx, products, locked, fullForm, other, popover, sear
         {ctx.weedMixes.map((mix) => <WeedMixLine key={mixKeyOf(mix.items)} mix={mix} ctx={ctx} products={products} locked={locked} warningsOf={warningsOf} />)}
         {rows.filter((row) => !isMixRow(row)).map(plainLine)}
       </ProductSlides>
-      {heardLines}
       {!search && <OtherProductButton {...other} popover={popover} />}
     </section>
   );

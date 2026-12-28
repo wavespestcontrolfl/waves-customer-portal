@@ -5,7 +5,7 @@
 // (termite type, evidence, areas treated). The termite inspection's record and
 // areas are at the end. The note is read on the phone with plain phrases, never a
 // paid AI call, and only what the tech plainly wrote is kept: a denied, doubtful
-// or unclear mention stays blank. Everything read is shown and can be tapped off.
+// or unclear mention stays blank. It goes on the record as said.
 import shortForm from '../../../shared/termite-short-form.json';
 import { lookupPretreatProduct, soilRunGallons } from './termitePretreatRates';
 import { submittedAmount } from './measure-units';
@@ -198,7 +198,8 @@ const WORK_DONE = [
 
 export const sentencesOf = (note) => String(note || '').split(/[.;!?\n]+(?=\s|$)/);
 // A clause that opens with its own verb starts a new statement, so an earlier "no" does not reach it.
-const NEW_STATEMENT = /^\s*(?:(?:and|then|also|i|we)\s+)*(?:treated|trenched|rodded|drilled|foamed|injected|sprayed|applied|saw|found|noted|noticed|prevent)/i;
+// So does "only": "no live termites, old damage only" found old damage.
+const NEW_STATEMENT = /^\s*(?:(?:and|then|also|i|we)\s+)*(?:treated|trenched|rodded|drilled|foamed|injected|sprayed|applied|saw|found|noted|noticed|prevent|only|just)|\bonly\s*$/i;
 
 // "No live termites, frass, or wood damage" denies all three: a denial carries
 // along the commas until "but" or a new statement. A doubtful one stays blank.
@@ -261,17 +262,17 @@ function termiteTypeIn(note, clauses) {
 const onlyOne = (names) => (names.length === 1 ? names[0] : '');
 
 /** `{ termite, evidence, areas, work }` as the note plainly states them; `off` holds what the tech tapped off. */
-export function readTermiteNote(note, off = new Set()) {
+export function readTermiteNote(note) {
   const text = String(note || '');
   const clauses = sentencesOf(text).flatMap(clausesOf);
   const evidence = namesStated(clauses, EVIDENCE);
   if (!evidence.length && PREVENTIVE.test(text) && /\bno\s+(?:live\s+|active\s+|signs?\s+of\s+)?(?:termites?|activity)\b/i.test(text)) evidence.push(PREVENTIVE_EVIDENCE);
   const termite = termiteTypeIn(text, clauses);
   return {
-    termite: off.has(termite) ? '' : termite,
-    evidence: evidence.filter((name) => !off.has(name)),
+    termite,
+    evidence,
     work: onlyOne(namesStated(clauses, WORK_DONE)),
-    areas: namesStated(placeClauses(text, { did: TREATED, other: OBSERVED, areas: AREAS }), AREAS).filter((name) => !off.has(name)),
+    areas: namesStated(placeClauses(text, { did: TREATED, other: OBSERVED, areas: AREAS }), AREAS),
   };
 }
 
@@ -342,12 +343,26 @@ const DOUBT = /\b(?:possibl[ey]|maybe|might|may|could\s+be|unsure|not\s+sure|sus
 // "Termite inspection" names the visit, not a termite.
 const VISIT_ITSELF = /\btermites?\s+(?:inspections?|notice|letter|report|check)\b/gi;
 
+// "No drywood termites, live subterranean in the garage": a dated sign after a denial that is not plainly
+// one of the denied list ("no live termites, old damage, or frass") could be a find, so the note leaves it open.
+const DATED_SIGN = new RegExp(`${OLD_SIGN.source}|${LIVE_SIGN.source}`, 'i');
+const OR_LIST = /(?:^|,)\s*n?or\b/i;
+function maybeFound(sentence) {
+  return sentence.split(/\bbut\b|\bhowever\b|\bthough\b/i).some((part) => {
+    const [first, ...rest] = part.split(/,|\band\b/i);
+    return DENIED_BEFORE.test(first) && !OR_LIST.test(part)
+      && rest.some((piece) => DATED_SIGN.test(piece) && !DENIED_BEFORE.test(piece) && !NEW_STATEMENT.test(piece));
+  });
+}
+
 function resultIn(note) {
-  const sentences = sentencesOf(note.replace(VISIT_ITSELF, 'visit')).filter((sentence) => !ADVICE.test(sentence));
+  // Advice run together with a find ("live termites in the wall, recommend treatment") is cut off, not the find.
+  const sentences = sentencesOf(note.replace(VISIT_ITSELF, 'visit')).map((sentence) => sentence.split(ADVICE_START)[0]).filter((sentence) => !ADVICE.test(sentence));
   if (sentences.some((sentence) => DOUBT.test(sentence) && SEEN.test(sentence))) return '';
   const clauses = sentences.flatMap(clausesOf);
   const says = (phrase) => clauses.some((clause) => states(clause, phrase));
   if (says(LIVE_SIGN)) return ACTIVE;
+  if (sentences.some(maybeFound)) return '';
   // "Old damage" goes, so a sign left over is one the note gives no age.
   const undated = clauses.some((clause) => states(clause.replace(new RegExp(OLD_SIGN, 'gi'), ' '), SEEN));
   if (undated) return '';
@@ -369,16 +384,13 @@ function uncheckedIn(note) {
   return { notChecked: all ? 'None' : '', uncheckedRefused: '' };
 }
 
-const RESULT_LINES = { [NOTHING_FOUND]: 'No termites found', [OLD_DAMAGE]: 'Old damage only', [ACTIVE]: 'Active termites' };
-const uncheckedLine = (notChecked) => (notChecked === 'None' ? 'Checked everywhere' : notChecked);
 
-/** What the note plainly says: where the tech looked, what was found, and the lines the report quotes. `off` holds what the tech tapped off. */
-export function readInspectionNote(note, off = new Set()) {
+/** What the note plainly says: where the tech looked, what was found, and the lines the report quotes. */
+export function readInspectionNote(note) {
   const text = String(note || '');
   const parts = placeClauses(text, { did: INSPECTED, areas: INSPECTED_AREAS });
   // The verb is spent on naming the part, so "looked in the garage" is a place, not a search for something.
   const clauses = parts.map((part) => part.replace(INSPECTED, ' '));
-  const kept = (names) => names.filter((name) => !off.has(name));
   const { found, advice, refused } = reportLines(text);
   const result = resultIn(text);
   const { notChecked, uncheckedRefused } = uncheckedIn(text);
@@ -386,19 +398,14 @@ export function readInspectionNote(note, off = new Set()) {
   const types = namesStated(sentencesOf(text).flatMap(clausesOf), INSPECTION_TERMITES);
   const named = types.filter((name) => name !== 'Eastern subterranean' || !types.includes('Formosan'));
   return {
-    areas: kept(namesStated(clauses, INSPECTED_AREAS)),
+    areas: namesStated(clauses, INSPECTED_AREAS),
     // A line about what couldn't be checked has its own place on the report.
-    found: kept(found.filter((line) => !UNCHECKED.test(line))), advice: kept(advice), refused,
-    result: off.has(RESULT_LINES[result]) ? '' : result,
+    found: found.filter((line) => !UNCHECKED.test(line)), advice, refused,
+    result,
     termite: named.length === 1 ? named[0] : '',
-    notChecked: off.has(uncheckedLine(notChecked)) ? '' : notChecked, uncheckedRefused,
+    notChecked, uncheckedRefused,
   };
 }
-
-/** The lines the report will say: what was found is quoted only when something was. */
-export const inspectionReportLines = ({ result, found, advice, notChecked }) => [
-  RESULT_LINES[result], ...(foundTermites(result) ? found : []), uncheckedLine(notChecked), ...advice,
-].filter(Boolean);
 
 /** The typed termite_inspection record. `heard` is readInspectionNote's. */
 export function inspectionFindings({ notice, heard }) {

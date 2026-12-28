@@ -89,10 +89,8 @@ describe('termite inspection short form', () => {
     holds('without “customer”');
     note('Live termites on the garage wall. Couldn’t check the attic, boxes in the way. Recommend treating the garage.');
     expect(footer().disabled).toBe(false); // the notice opens on Yes
-    expect(screen.getByText(/doesn’t say which termites/)).toBeTruthy();
-    tap('Active termites'); // a wrong read is tapped off, and the form asks again
-    holds('no termites, old damage, or live termites');
-    tap('Active termites');
+    // The tech is trusted (owner 2026-12-28): what was read is not listed back.
+    expect(document.querySelector('.tech-visit-form-area').textContent).not.toMatch(/From your note|report will say|which termites/i);
     answer('Notice posted?', 'No');
     holds('Post the notice, then tap Yes.');
     answer('Notice posted?', 'Yes');
@@ -115,7 +113,7 @@ describe('termite inspection short form', () => {
     expect(body().offerInspectionCredit).toBe(false);
   });
 
-  test('a refused word is named without holding; a line the server refuses can be tapped off and sent again', async () => {
+  test('a refused word is named without holding; a line the server refuses is changed in the note and sent again', async () => {
     const refusal = Object.assign(new Error('This completion contains wording we can\'t put on a customer report (odd).'), { status: 422, code: 'typed_recommendations_banned_copy' });
     const { body } = await open({ refuse: [refusal] });
     note('Active infestation in the garage. Checked everywhere. Recommend an odd treatment.');
@@ -123,7 +121,7 @@ describe('termite inspection short form', () => {
     expect(footer().disabled).toBe(false);
     fireEvent.click(footer());
     await screen.findByText(/wording we can't put on a customer report/);
-    tap('Recommend an odd treatment.');
+    note('Active infestation in the garage. Checked everywhere.');
     fireEvent.click(footer());
     await screen.findByText('Service complete');
     expect(body().structuredFindings.values).not.toHaveProperty('treatment_recommendation');

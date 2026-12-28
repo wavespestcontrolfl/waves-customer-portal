@@ -8,11 +8,11 @@
 // The visit stays a TYPED termite_inspection completion through the full
 // /admin/dispatch/:id/complete, so every server rule still runs. The state's
 // report must say what was found and what could not be inspected and why (FS 482.226).
-// Both are read from the note (owner 2026-12-28), shown as "The report will say", and
+// Both are read from the note (owner 2026-12-28) and
 // never assumed: Complete waits until the note says them. The notice is a tap that opens on Yes.
 // No product section: an inspection applies nothing.
 import React, { useState } from 'react';
-import { TERMITE_INSPECTION_TYPE, foundTermites, inspectionFindings, inspectionReportLines, readInspectionNote } from '../../lib/termite-short-form';
+import { TERMITE_INSPECTION_TYPE, inspectionFindings, readInspectionNote } from '../../lib/termite-short-form';
 import { ChoiceChips, TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
 import { InspectionCreditToggle } from './FastCompleteReport';
 
@@ -36,10 +36,8 @@ function missingAnswer({ note, notice }, { result, notChecked, uncheckedRefused 
   ].find(Boolean) || '';
 }
 
-function reminderFor({ result, termite, refused }) {
-  if (refused) return `The report can’t say “${refused}”, so that line is left off. Reword it if the customer should see it.`;
-  return foundTermites(result) && !termite && 'Your note doesn’t say which termites. Add it if you know.';
-}
+const reminderFor = ({ refused }) => (refused
+  ? `The report can’t say “${refused}”, so that line is left off. Reword it if the customer should see it.` : '');
 
 export default function FastCompleteTermiteInspectionSheet(props) {
   return <TermiteSheet {...props} contextPath="termite-inspection" form={InspectionForm} />;
@@ -48,7 +46,7 @@ export default function FastCompleteTermiteInspectionSheet(props) {
 function InspectionForm(props) {
   const { service, locked } = props;
   const state = useTermiteForm({ service, initial: NO_ANSWERS, readNote: readInspectionNote });
-  const { form, setField, said, heard } = state;
+  const { form, setField, heard } = state;
   // Shown where the full form shows it (offersInspectionCredit), and on until the tech turns it off.
   const creditShown = service?.inspectionCredit === true;
   const [offerCredit, setOfferCredit] = useState(true);
@@ -66,8 +64,6 @@ function InspectionForm(props) {
       slots={PHOTO_SLOTS}
       capture="termite_inspection"
       state={state}
-      heardNames={said.areas}
-      reportLines={inspectionReportLines(said)}
       missing={missingAnswer(form, heard)}
       reminder={reminderFor(heard)}
       record={record}

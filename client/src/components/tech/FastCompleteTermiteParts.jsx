@@ -18,7 +18,7 @@ import VisitPhotoReview from './VisitPhotoReview';
 import { customerMessagesFromContext } from './CustomerMessages';
 import {
   CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, RecoveredCompletion, SavedView, SheetHeader, TimeOnSite,
-  VisitBody, VisitNote, detailsHandler, refusalWithoutContext, offersFullForm, submissionHolds, toggleInSet, useDictationSources,
+  VisitBody, VisitNote, detailsHandler, refusalWithoutContext, offersFullForm, submissionHolds, useDictationSources,
   useFastCompleteCloseGuard, visitChangedSinceSchedule,
   SEND_LABEL,
 } from './FastCompleteParts';
@@ -171,19 +171,16 @@ function SheetBody({ form: Form, operatorId, ...props }) {
   );
 }
 
-/** The form's answers (`initial` are the sheet's own) and what `readNote(note, off)` finds in the note. */
+/** The form's answers (`initial` are the sheet's own) and what `readNote(note)` finds in the note. */
 export function useTermiteForm({ service, initial, readNote }) {
   const [form, setForm] = useState(() => ({ note: '', tipId: '', customTip: '', blogPost: null, customerHome: service?.initialCustomerHome || DEFAULT_CUSTOMER_HOME, ...initial }));
   const setField = useCallback((key, value) => setForm((prev) => ({ ...prev, [key]: value })), []);
   const appendNote = useCallback((text) => {
     setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text }));
   }, []);
-  // What the note plainly says, less anything the tech tapped off.
-  const [off, setOff] = useState(() => new Set());
-  const said = useMemo(() => readNote(form.note), [readNote, form.note]);
-  const heard = useMemo(() => readNote(form.note, off), [readNote, form.note, off]);
-  const toggleHeard = useCallback((name) => setOff((prev) => toggleInSet(prev, name)), []);
-  return { form, setForm, setField, appendNote, said, heard, off, toggleHeard };
+  // What the note plainly says goes on the record as said, with nothing to confirm (owner 2026-12-28).
+  const heard = useMemo(() => readNote(form.note), [readNote, form.note]);
+  return { form, setForm, setField, appendNote, heard };
 }
 
 function completionPhotosOf(slots, list) {
@@ -266,16 +263,15 @@ function useTermiteCompletion({ service, request, ctx, submission, locked, dicta
 
 /**
  * The form every one of these sheets shows, with the sheet's own questions as `children` between
- * the photos and the customer. `state` is useTermiteForm's, `heardNames` the chips
- * read from the note, `reportLines` the sentences the report quotes from it, `missing` the sheet's own hold ('' when none), `reminder` a
+ * the photos and the customer. `state` is useTermiteForm's, `missing` the sheet's own hold ('' when none), `reminder` a
  * line that never holds, `visitOutcome` how it ended (completed unless the sheet asks), `record()` its /complete fields and `picker` its product
  * search, if any. `capture` names what its Video and Photos read (visit-capture/work.js); a sheet with those buttons on a card of its own
  * leaves it out and says when they show (`captureElsewhere`).
  */
-export function TermiteVisitForm({ placeholder, state, heardNames, reportLines, reminder, picker = null, capture, captureElsewhere, children, ...props }) {
+export function TermiteVisitForm({ placeholder, state, reminder, picker = null, capture, captureElsewhere, children, ...props }) {
   const { service, request, ctx, submission, locked, dictationPending, slots } = props;
   const phase1 = ctx.fastCompletePhase1 === true;
-  const { form, setField, off, toggleHeard } = state;
+  const { form, setField } = state;
   const dictating = useDictationSources(props.onDictationPending);
   const tipAndPost = useTipAndPost({ service, request, form, setForm: state.setForm });
   const { photos, takeSlot, previewGuard, addonCheck, wrapUp, missingReason, submit } = useTermiteCompletion({ ...props, form, tipAndPost });
@@ -288,8 +284,6 @@ export function TermiteVisitForm({ placeholder, state, heardNames, reportLines, 
           <HandoffAndMessages enabled={phase1} ctx={ctx} />
           <CustomerRequestStrip enabled={phase1} request={ctx.customerRequest} />
           <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={state.appendNote} onDictationPending={dictating.note} serviceId={service?.id} locked={locked} micInside placeholder={placeholder} />
-          <HeardSection title="From your note" names={heardNames} off={off} locked={locked} onToggle={toggleHeard} />
-          <HeardSection title="The report will say" columns={1} names={reportLines} off={off} locked={locked} onToggle={toggleHeard} />
           <VisitPhotoReview visit={service} locked={locked} />
           <PhotosSection slots={slots} photos={photos} captureFor={{ service, request, work: capture, onNote: state.appendNote, onSlot: takeSlot }} captureElsewhere={captureElsewhere} locked={locked} busy={dictationPending} />
           {children}
@@ -322,16 +316,6 @@ export function ChoiceChips({ title, columns, choices, value, locked, onPick }) 
   return (
     <ChoiceSection title={title} columns={columns}>
       {choices.map((choice) => <Chip key={choice.value} label={choice.label} disabled={locked} pressed={value === choice.value} onClick={() => onPick(choice.value)} />)}
-    </ChoiceSection>
-  );
-}
-
-// What the record will say from the note, so a wrong read can be tapped off.
-function HeardSection({ title, columns, names = [], off, locked, onToggle }) {
-  if (!names.length) return null;
-  return (
-    <ChoiceSection title={title} columns={columns}>
-      {names.map((name) => <Chip key={name} label={name} disabled={locked} pressed={!off.has(name)} onClick={() => onToggle(name)} />)}
     </ChoiceSection>
   );
 }

@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Input } from '../ui';
+import { Button, Input } from '../ui';
 import { gallonsOf } from '../../lib/lawn-weed-gallons';
 import { gallonsText } from '../../lib/pest-tanks';
 import AmountTile, { useAmountTap } from './AmountTile';
-import { ProductSlides } from './ProductList';
+import { ProductSlides, useSlide } from './ProductList';
 import { Chip } from './FastCompleteParts';
 import SlideRow from './SlideRow';
 
@@ -352,6 +352,9 @@ function MixGallonsBox({ state, locked, onMix }) {
 // Bora-Care's own line: how strong, how many gallons of mix, and the concentrate and water in them.
 function BoraCareLine({ state, row, planned, locked, onMix, onTile }) {
   const { groupRef, open, tap } = useAmountTap(BORA_LINE);
+  // On a phone the tile opens this editor, so the way to the gallons is in it.
+  const slide = useSlide(BORA_LINE);
+  const asksGallons = state.gallonsOther || !planned;
   const on = row?.active === true;
   const mix = findDilutionOption(state.dilutionLabel);
   return (
@@ -369,7 +372,8 @@ function BoraCareLine({ state, row, planned, locked, onMix, onTile }) {
             ))}
           </SlideRow>
           {/* The gallons follow the attic's size. A tap on the amount opens the box to correct them (owner 2026-12-28). */}
-          {(state.gallonsOther || !planned) && <MixGallonsBox state={state} locked={locked} onMix={onMix} />}
+          {asksGallons && <MixGallonsBox state={state} locked={locked} onMix={onMix} />}
+          {!asksGallons && slide && <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={() => onMix({ gallonsOther: true })}>Change amount</Button>}
           {on && Number(state.concentrateGal) > 0 && <p className="tech-weed-result">{`${fmtGal(state.concentrateGal)} gal Bora-Care + ${fmtGal(state.concentrateGal * mix.waterParts)} gal water`}</p>}
         </div>
       )}

@@ -6,24 +6,22 @@
 // applies through its own state setters. Pure: no state, no requests.
 //
 // Rules (owner 2026-10-02):
-//  - the fill only ADDS or SETS EMPTY fields. A value the tech already set is
-//    kept, and the difference becomes a Check ("You entered A; heard B");
+//  - the fill ADDS, sets empty fields, and corrects what an earlier fill set. What the tech
+//    tapped or typed is kept, and nothing is asked about it: the tech is trusted
+//    (owner 2026-12-28: no confirm taps, no quotes of what was said);
 //  - an amount is set only in a unit the row offers; else it stays as it is
 //    and a Check asks for it. "Same as last time" fills only a last-time
 //    amount the sheet really has (the house mix's own amount, or a picked
 //    product's usual amount); else a Check;
 //  - the activity level is ignored when the sheet shows none;
-//  - every Check that points at a field clears itself when the tech changes
-//    that field (unresolvedChecks), and the rest are dismissed by hand;
-//  - one tap per product, and visit taps too (owner 2026-10-02): every product
-//    row and visit value the fill sets starts UNCONFIRMED (`confirms`, shown
-//    with its "Heard" words) until the tech taps ✓ or changes it, and
-//    Complete waits on them like a Check;
+//  - a Check is only for something said that could not be recorded. One that points at
+//    a field clears itself when the tech changes that field (unresolvedChecks), and
+//    the rest are dismissed by hand;
 //  - a How the tech tapped themselves (form.methodPicked) is never replaced,
 //    even when it is the default way.
 import { houseMixKey } from './fast-complete-dosage';
 import { inUsageUnit } from './lawn-sheet-rows';
-import { UNIT_CHOICES, amountText, hasAmount, usualAmountFor } from './fast-complete-products';
+import { UNIT_CHOICES, hasAmount, usualAmountFor } from './fast-complete-products';
 import { submittedAmount } from './measure-units';
 
 // The plain-English reason for each code the server's `unclear` items carry.
@@ -33,8 +31,6 @@ const REASON_TEXT = {
   not_on_sheet: 'it is not on this sheet',
   not_heard: 'it did not match your words',
   product_not_heard: 'the product name was not clear',
-  duplicate_product: 'it was mentioned twice',
-  negated_product: 'you said you did not use it',
   too_many_products: 'too many products at once',
   unclear_amount: 'the amount was not clear',
   amount_invalid: 'the amount was not a usable number',
@@ -59,6 +55,9 @@ const REASON_TEXT = {
   note_company_name: 'the company is Waves Pest Control',
   note_over_cap: 'the note was too long for this line',
 };
+// Nothing was lost: the product is on the list once, or the tech's own pick stands.
+const SETTLED_REASONS = new Set(['duplicate_product', 'negated_product']);
+const openItems = (fill) => (Array.isArray(fill?.unclear) ? fill.unclear : []).filter((item) => !SETTLED_REASONS.has(item?.reason));
 const FALLBACK_REASON = 'I could not match it to a choice';
 
 export function plainReason(reason) {
@@ -72,7 +71,6 @@ const words = (value) => String(value || '').replace(/_/g, ' ');
 const quoted = (heard) => `“${heard}”`;
 const rowAmount = (row) => ({ amount: row.totalAmount, unit: row.amountUnit });
 const offers = (row, unit) => (UNIT_CHOICES[row.dimension] || []).some((choice) => choice.value === unit);
-const textOf = (a) => amountText(a.amount, a.unit);
 
 function sameAmount(a, b) {
   const x = submittedAmount(a.amount, a.unit);
@@ -84,10 +82,7 @@ function sameAmount(a, b) {
 // A Check about a field records that field's value when it was raised; the
 // tech changing it (to anything) is the fix.
 const WATCHERS = {
-  row: (row) => (row ? `${row.totalAmount ?? ''}|${row.amountUnit}|${row.active}|${row.methodInput ?? ''}` : 'gone'),
   amount: (row) => (row ? `${row.totalAmount ?? ''}|${row.amountUnit}` : 'gone'),
-  active: (row) => (row ? String(row.active) : 'gone'),
-  rowMethod: (row) => (row ? String(row.methodInput ?? '') : 'gone'),
 };
 
 export function watchValue(watch, rowsByKey, form) {
@@ -110,7 +105,8 @@ const DESCRIPTION_REASONS = new Set(['unknown_product', 'ambiguous_product', 'pr
 const isSurfactant = (row) => /surfactant/i.test(row.name || '');
 
 function unclearCheck({ heard, reason }) {
-  const check = { text: `Heard ${quoted(heard || '…')} — ${plainReason(reason)}.` };
+  const why = plainReason(reason);
+  const check = { text: heard ? `${quoted(heard)}: ${why}.` : `${why.charAt(0).toUpperCase()}${why.slice(1)}.` };
   if (!DESCRIPTION_REASONS.has(reason)) return check;
   const said = String(heard || '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).join(' ');
   if (DESCRIBED_SURFACTANT_RE.test(said)) return { ...check, describes: 'surfactant' };
@@ -131,7 +127,7 @@ export function unresolvedChecks(checks, rows, form) {
 }
 
 // ── The plan under construction ───────────────────────────────────────────
-function newPlan({ rows, form, ctx, ops }) {
+function newPlan({ rows, form, ctx, ops, filled }) {
   const keyed = (list, key) => new Map(list.map((item) => [String(item[key]), item]));
   return {
     ops,
@@ -141,12 +137,11 @@ function newPlan({ rows, form, ctx, ops }) {
     catalog: keyed(ctx.products || [], 'id'),
     common: keyed(ctx.commonProducts || [], 'productId'),
     form: { ...form },
+    filled,
     newKeys: new Set(),
     patches: {},
     formPatch: {},
-    heard: { products: {}, visit: '' },
     checks: [],
-    confirms: [],
     sprayHints: [],
   };
 }
@@ -175,10 +170,13 @@ function lastTimeAmount(plan, key, row) {
   return usual && offers(row, usual.unit) ? usual : null;
 }
 
-// The tech's own entry: an amount that is not the house mix's starting one.
+const stampOf = (row) => `${row.totalAmount}|${row.amountUnit}`;
+
+// The tech's own entry: an amount that is not the house mix's starting one, nor one an earlier fill set.
 function amountIsTechs(plan, key, row) {
-  // typed (or confirmed) by the tech, even when it equals the starting amount
+  // typed by the tech, even when it equals the starting amount
   if (row.amountPicked) return true;
+  if (row.amountFilled === stampOf(row)) return false;
   const initial = plan.initial.get(key);
   return !(initial && hasAmount(initial) && sameAmount(rowAmount(row), rowAmount(initial)));
 }
@@ -202,16 +200,14 @@ function applyAmount(plan, key, p) {
   const row = plan.rows.get(key);
   const want = wantedAmount(plan, key, row, p);
   if (!want) {
-    addCheck(plan, `Heard ${quoted(p.heard)} — enter the amount for ${row.name}.`, `amount:${key}`);
+    addCheck(plan, `Enter the amount for ${row.name}.`, `amount:${key}`);
     return;
   }
   const current = rowAmount(row);
   if (hasAmount(row) && sameAmount(current, want)) return;
-  if (hasAmount(row) && amountIsTechs(plan, key, row)) {
-    addCheck(plan, `You entered ${textOf(current)}; heard ${textOf(want)} for ${row.name}.`, `amount:${key}`);
-    return;
-  }
-  patchRow(plan, key, { totalAmount: String(want.amount), amountUnit: want.unit, ...(saidNumber && row.rateAutoSized && NOT_SIZED) });
+  if (hasAmount(row) && amountIsTechs(plan, key, row)) return;
+  const said = { totalAmount: String(want.amount), amountUnit: want.unit };
+  patchRow(plan, key, { ...said, amountFilled: stampOf(said), ...(saidNumber && row.rateAutoSized && NOT_SIZED) });
 }
 
 // A product's method: a spray on a row that follows the How row is a hint for
@@ -224,21 +220,19 @@ function applyProductMethod(plan, key, p) {
   // A spray on a row that follows How is a hint even when it matches How now:
   // the visit's How is settled after every product (planVisitMethod).
   if (ops.followsVisitMethod(row) && ops.sprayMethods.has(p.method)) {
-    plan.sprayHints.push({ method: p.method, heard: p.heard, name: row.name });
+    plan.sprayHints.push({ method: p.method, name: row.name });
     return;
   }
   if (ops.rowMethod(row, plan.form.method) === p.method) return;
   if (!row.added) {
-    addCheck(plan, `Heard ${quoted(p.heard)} — ${row.name} has no way to set that; check how it went down.`);
+    addCheck(plan, `${row.name} can’t be recorded as ${words(p.method)}.`);
     return;
   }
   // the tech's own pick, including the row's standard way (methodPicked)
-  if (row.methodInput || row.methodPicked) {
-    addCheck(plan, `You picked ${words(ops.rowMethod(row, plan.form.method))}; heard ${words(p.method)} for ${row.name}.`, `rowMethod:${key}`);
-    return;
-  }
+  if (row.methodPicked || (row.methodInput && row.methodInput !== row.methodFilled)) return;
   const standard = ops.sprayMethods.has(row.catalogMethod) ? plan.form.method : row.catalogMethod;
-  patchRow(plan, key, { methodInput: p.method === standard ? null : p.method, rateInput: null });
+  const methodInput = p.method === standard ? null : p.method;
+  patchRow(plan, key, { methodInput, methodFilled: methodInput, rateInput: null });
 }
 
 // The row for a product: the one on the sheet, or the catalog product added
@@ -247,7 +241,7 @@ function rowFor(plan, key, p) {
   if (plan.rows.has(key)) return plan.rows.get(key);
   const product = plan.catalog.get(key);
   if (!product) {
-    addCheck(plan, `Heard ${quoted(p.heard)} — that product is not on this list.`);
+    addCheck(plan, `${quoted(p.heard)}: that product is not on this list.`);
     return null;
   }
   plan.rows.set(key, plan.ops.makeRow(product, { common: plan.common.get(key), visitMethod: plan.form.method }));
@@ -259,76 +253,57 @@ function planProduct(plan, p) {
   const key = String(p.productId);
   const row = rowFor(plan, key, p);
   if (!row) return;
-  plan.heard.products[key] = p.heard;
   // A product still waiting for its first tap was never turned off, and one the technician added and took off comes back when it is
   // said again, as it would from the search.
   if (!row.active && row.waiting) patchRow(plan, key, { active: true, waiting: false });
   else if (!row.active && row.added) patchRow(plan, key, { active: true, totalAmount: '', amountPicked: false, sprayedGallons: '', gallonsOther: false });
-  else if (!row.active) {
-    addCheck(plan, `You turned off ${row.name}; heard ${quoted(p.heard)}.`, `active:${key}`);
-    return;
-  }
+  // Turned off by the tech: it stays off.
+  else if (!row.active) return;
   applyAmount(plan, key, p);
   applyProductMethod(plan, key, p);
 }
 
 // ── The visit ─────────────────────────────────────────────────────────────
-function addToSet(plan, field, values, allowed, heard) {
+function addToSet(plan, field, values, allowed) {
   const known = values.filter((value) => allowed.includes(value));
   for (const value of values.filter((v) => !known.includes(v))) {
-    addCheck(plan, `Heard ${quoted(heard || value)} — ${value} is not a choice on this sheet.`);
+    addCheck(plan, `${value} is not a choice on this sheet.`);
   }
   const fresh = known.filter((value) => !plan.form[field].has(value));
   if (fresh.length) setField(plan, field, new Set([...plan.form[field], ...fresh]));
 }
 
-// A single-value field: set when empty, left alone when it already says the
-// same, a Check when the tech has a different value.
-function setOrCheck(plan, { field, want, same, label }) {
+// A single-value field: set when empty or still what an earlier fill set. The tech's own value stays.
+function setOpenField(plan, field, want) {
   const current = plan.form[field];
-  if (!String(current).trim()) {
-    setField(plan, field, want);
-  } else if (!same(current, want)) {
-    addCheck(plan, `You ${label.verb} ${label.show(current)}; heard ${label.show(want)}.`, `form:${field}`);
-  }
+  if (!String(current).trim() || current === plan.filled[field]) setField(plan, field, want);
 }
 
-const sameText = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
-const sameNumber = (a, b) => Math.abs(Number(a) - Number(b)) < 1e-6;
-const titled = (value) => {
-  const text = words(value);
-  return text.charAt(0).toUpperCase() + text.slice(1);
-};
 
 function planVisitMethod(plan, visit) {
   const hints = plan.sprayHints;
   const wanted = visit.method || hints[0]?.method || '';
   if (!wanted) return;
   const current = plan.form.method;
-  if (current === wanted) {
-    // already how it is
-  } else if (current === plan.ops.defaultMethod && !plan.form.methodPicked) {
-    setField(plan, 'method', wanted);
-  } else {
-    addCheck(plan, `You tapped ${titled(current)}; heard ${titled(wanted)}.`, 'form:method');
-  }
+  const open = current === plan.filled.method || (current === plan.ops.defaultMethod && !plan.form.methodPicked);
+  if (current !== wanted && open) setField(plan, 'method', wanted);
   for (const hint of hints.filter((h) => h.method !== wanted)) {
-    addCheck(plan, `Heard ${quoted(hint.heard)} — ${hint.name} went down a different way from the How row.`, 'form:method');
+    addCheck(plan, `${hint.name} went down a different way from the How row.`, 'form:method');
   }
 }
 
 function planVisitFields(plan, visit) {
   const { ops } = plan;
-  addToSet(plan, 'pests', visit.pests || [], ops.pests, visit.heard);
-  addToSet(plan, 'areas', visit.areas || [], ops.areas, visit.heard);
+  addToSet(plan, 'pests', visit.pests || [], ops.pests);
+  addToSet(plan, 'areas', visit.areas || [], ops.areas);
   if (visit.otherPest && plan.form.pests.has('Other')) {
-    setOrCheck(plan, { field: 'otherPest', want: visit.otherPest, same: sameText, label: { verb: 'named', show: (v) => quoted(v) } });
+    setOpenField(plan, 'otherPest', visit.otherPest);
   }
   if (visit.linearFt != null) {
-    setOrCheck(plan, { field: 'linearFt', want: String(visit.linearFt), same: sameNumber, label: { verb: 'entered', show: (v) => `${v} ft` } });
+    setOpenField(plan, 'linearFt', String(visit.linearFt));
   }
   if (plan.ratingAllowed && ops.activityValues.includes(visit.activity)) {
-    setOrCheck(plan, { field: 'activity', want: visit.activity, same: (a, b) => a === b, label: { verb: 'tapped', show: titled } });
+    setOpenField(plan, 'activity', visit.activity);
   }
 }
 
@@ -336,32 +311,6 @@ function planVisit(plan, visit) {
   const safe = visit && typeof visit === 'object' ? visit : {};
   planVisitFields(plan, safe);
   planVisitMethod(plan, safe);
-  if (safe.heard) plan.heard.visit = safe.heard;
-}
-
-// ── Confirm taps ──────────────────────────────────────────────────────────
-// What the fill SET (a row added or changed, a visit field filled) is a
-// suggestion until the tech confirms it. A value the tech had already set and
-// the fill left alone needs nothing.
-const VISIT_LABELS = { pests: 'Pests', areas: 'Where', otherPest: 'Other pest', linearFt: 'Linear feet', activity: 'Activity', method: 'How' };
-function visitValueText(field, value) {
-  if (value instanceof Set) return [...value].join(', ');
-  if (field === 'linearFt') return `${value} ft`;
-  return titled(value);
-}
-function addConfirms(plan) {
-  for (const key of new Set([...plan.newKeys, ...Object.keys(plan.patches)])) {
-    const row = plan.rows.get(key);
-    if (!row) continue;
-    const amount = hasAmount(row) ? ` — ${textOf(rowAmount(row))}` : '';
-    // a way the fill set on the row is part of what the tech confirms
-    const setWay = plan.newKeys.has(key) ? row.methodInput : plan.patches[key]?.methodInput;
-    const way = setWay ? ` · ${titled(setWay)}` : '';
-    plan.confirms.push({ text: `${row.name}${amount}${way}`, heard: plan.heard.products[key] || '', watch: `row:${key}` });
-  }
-  for (const field of Object.keys(plan.formPatch)) {
-    plan.confirms.push({ text: `${VISIT_LABELS[field] || titled(field)}: ${visitValueText(field, plan.formPatch[field])}`, heard: plan.heard.visit, watch: `form:${field}` });
-  }
 }
 
 /**
@@ -370,23 +319,20 @@ function addConfirms(plan) {
  *   patches    { [productId]: patch } for rows already there
  *   formPatch  the visit fields to set (`method` is applied through the How tap)
  *   customerNote / officeNote  text to append to each note
- *   heard      { products: { [productId]: words }, visit: words }
- *   checks     [{ text, watch?, baseline? }] to show as Check chips
- *   confirms   [{ text, heard, watch, baseline }] what the fill set, each held
- *              unconfirmed until the tech taps ✓ or changes it
+ *   checks     [{ text, watch?, baseline? }] what was said and could not be recorded
  * `rows` and `form` are the sheet's state right now; `ctx` its loaded context;
+ * `filled` the visit fields earlier fills set ({ [field]: value }), which newer words may correct;
  * `ops` the sheet's own row rules (see FastCompleteSheet.jsx VOICE_SHEET_OPS).
  */
-export function planVoiceFill({ fill, rows, form, ctx, ops }) {
-  const plan = newPlan({ rows, form, ctx, ops });
-  for (const item of Array.isArray(fill?.unclear) ? fill.unclear : []) {
+export function planVoiceFill({ fill, rows, form, ctx, ops, filled = {} }) {
+  const plan = newPlan({ rows, form, ctx, ops, filled });
+  for (const item of openItems(fill)) {
     plan.checks.push(unclearCheck(item));
   }
   for (const p of Array.isArray(fill?.products) ? fill.products : []) planProduct(plan, p);
   planVisit(plan, fill?.visit);
-  addConfirms(plan);
   plan.checks = plan.checks.filter((check) => !answeredByList(check, [...plan.rows.values()]));
-  for (const check of [...plan.checks, ...plan.confirms]) {
+  for (const check of plan.checks) {
     if (check.watch) check.baseline = watchValue(check.watch, plan.rows, plan.form);
   }
   return {
@@ -395,9 +341,7 @@ export function planVoiceFill({ fill, rows, form, ctx, ops }) {
     formPatch: plan.formPatch,
     customerNote: String(fill?.customerNote || '').trim(),
     officeNote: String(fill?.officeNote || '').trim(),
-    heard: plan.heard,
     checks: plan.checks,
-    confirms: plan.confirms,
   };
 }
 
@@ -405,40 +349,34 @@ export function planVoiceFill({ fill, rows, form, ctx, ops }) {
 // Its rows differ from the pest sheet's: a suggestion tile is off until tapped,
 // every row picks its own way (none follows a How row), and an amount starts only
 // from what the last visit recorded (`fromLast`). The same rules apply: the fill
-// only turns on, adds or sets what the tech has not set; a value the tech set is
-// kept and the difference is a Check; everything the fill sets waits on a ✓.
+// only turns on, adds or sets what the tech has not set, and a value the tech set is kept.
 
-/** What a lawn row's confirm or Check watches: the tech changing any of it answers it. */
+/** What a lawn row's Check watches: the tech changing any of it answers it. */
 export const lawnRowWatch = (row) => (row ? `${row.totalAmount ?? ''}|${row.amountUnit}|${row.active}|${row.method ?? ''}` : 'gone');
 
 function lawnAmountPatch(row, p, techsRow, checks, key) {
   if (p.amount == null || !p.unit) {
     // "Same as last time" is the amount the tile already shows from last time.
-    if (p.sameAsLast && !(hasAmount(row) && row.fromLast)) checks.push({ text: `Heard ${quoted(p.heard)} — enter the amount for ${row.name}.`, watch: key });
+    if (p.sameAsLast && !(hasAmount(row) && row.fromLast)) checks.push({ text: `Enter the amount for ${row.name}.`, watch: key });
     return {};
   }
   if (!offers(row, p.unit)) {
-    checks.push({ text: `Heard ${quoted(p.heard)} — enter the amount for ${row.name}.`, watch: key });
+    checks.push({ text: `Enter the amount for ${row.name}.`, watch: key });
     return {};
   }
-  // Heard in ounces, shown in the one unit the product is used in.
+  // Said in ounces, shown in the one unit the product is used in.
   const want = rowAmount(inUsageUnit({ ...row, totalAmount: p.amount, amountUnit: p.unit }));
   if (hasAmount(row) && sameAmount(rowAmount(row), want)) return {};
-  // An amount on a row the tech turned on and typed is the tech's own (planned/last-visit defaults can be updated by voice).
-  if (techsRow && hasAmount(row) && !row.fromLast && !row.fromPlan) {
-    checks.push({ text: `You entered ${textOf(rowAmount(row))}; heard ${textOf(want)} for ${row.name}.`, watch: key });
-    return {};
-  }
-  return { totalAmount: String(want.amount), amountUnit: want.unit, fromLast: false };
+  // An amount on a row the tech turned on and typed is the tech's own. The plan's, the last visit's and an earlier fill's can be updated by voice.
+  if (techsRow && hasAmount(row) && !row.fromLast && !row.fromPlan && row.amountFilled !== stampOf(row)) return {};
+  const said = { totalAmount: String(want.amount), amountUnit: want.unit };
+  return { ...said, amountFilled: stampOf(said), fromLast: false };
 }
 
-function lawnWayPatch(row, p, techsRow, methods, checks, key) {
+// A way the tech picked by hand (methodPicked) stays; the plan's or an earlier fill's follows what the tech says.
+function lawnWayPatch(row, p, methods) {
   if (!p.method || !methods.includes(p.method) || row.method === p.method) return {};
-  if (techsRow && row.method) {
-    checks.push({ text: `You picked ${words(row.method)}; heard ${words(p.method)} for ${row.name}.`, watch: key });
-    return {};
-  }
-  return { method: p.method };
+  return row.methodPicked ? {} : { method: p.method };
 }
 
 /**
@@ -446,8 +384,7 @@ function lawnWayPatch(row, p, techsRow, methods, checks, key) {
  *   added     rows to add (a catalog product not yet on the sheet), each on
  *   patches   { [productId]: patch } for rows already there (a tile turned on,
  *             an amount, a way)
- *   heard     { [productId]: words }
- *   checks    [{ text, watch? }]   confirms  [{ text, heard, watch }]
+ *   checks    [{ text, watch? }]
  * `watch` is a product id; the sheet's hook holds each against lawnRowWatch.
  * `rows` are the sheet's rows now; `catalog` its products; `methods` the way
  * values it offers; `makeRow(product)` builds a row the way "+ Other product" does.
@@ -455,8 +392,8 @@ function lawnWayPatch(row, p, techsRow, methods, checks, key) {
 export function planLawnVoiceFill({ fill, rows, catalog, methods, makeRow }) {
   const byKey = new Map(rows.map((row) => [String(row.productId), row]));
   const products = new Map((catalog || []).map((product) => [String(product.id), product]));
-  const plan = { added: [], patches: {}, heard: {}, checks: [], confirms: [] };
-  for (const item of Array.isArray(fill?.unclear) ? fill.unclear : []) {
+  const plan = { added: [], patches: {}, checks: [] };
+  for (const item of openItems(fill)) {
     plan.checks.push(unclearCheck(item));
   }
   for (const p of Array.isArray(fill?.products) ? fill.products : []) {
@@ -464,16 +401,15 @@ export function planLawnVoiceFill({ fill, rows, catalog, methods, makeRow }) {
     const existing = byKey.get(key);
     const product = products.get(key);
     if (!existing && !product) {
-      plan.checks.push({ text: `Heard ${quoted(p.heard)} — that product is not on this list.` });
+      plan.checks.push({ text: `${quoted(p.heard)}: that product is not on this list.` });
       continue;
     }
     const row = existing || makeRow(product);
     // A row already on is the tech's: what it holds is kept (Regular Lawn rows omit `active` and are always on).
     const techsRow = !!existing && existing.active !== false;
-    plan.heard[key] = p.heard;
     const patch = {
       ...lawnAmountPatch(row, p, techsRow, plan.checks, key),
-      ...lawnWayPatch(row, p, techsRow, methods, plan.checks, key),
+      ...lawnWayPatch(row, p, methods),
       ...(row.active === false ? { active: true } : {}),
     };
     // A row already on that the read leaves as it is needs nothing. A product
@@ -484,9 +420,6 @@ export function planLawnVoiceFill({ fill, rows, catalog, methods, makeRow }) {
     if (existing) plan.patches[key] = patch;
     else plan.added.push(filled);
     byKey.set(key, filled);
-    const amount = hasAmount(filled) ? ` — ${textOf(rowAmount(filled))}` : '';
-    const way = patch.method ? ` · ${titled(patch.method)}` : '';
-    plan.confirms.push({ text: `${filled.name}${amount}${way}`, heard: p.heard, watch: key });
   }
   plan.checks = plan.checks.filter((check) => !answeredByList(check, [...byKey.values()]));
   return plan;

@@ -43,7 +43,6 @@ const PHOTO_SLOTS = [
 
 // The tech's words for the typed form's posted_notice options.
 const NOTICE_CHOICES = [{ value: 'Yes', label: 'Yes' }, { value: 'No', label: 'No' }];
-const TYPE_REMINDER = 'Your note doesn’t say which termites. Add it if you know. You can still finish.';
 
 // `active` is null until the tech taps the product: it is on while the work is what it is `usualFor`.
 function productRow(product, { usualFor = [], added = false } = {}) {
@@ -126,7 +125,7 @@ export default function FastCompleteTermiteTreatmentSheet(props) {
 function TreatmentForm(props) {
   const { service, ctx, locked, dictationPending, onFullForm, isMobile } = props;
   const state = useTermiteForm({ service, initial: { feet: String(ctx.feet), depth: ctx.depth, notice: 'Yes' }, readNote: readTermiteNote });
-  const { setField, said, heard } = state;
+  const { setField, heard } = state;
   const form = useMemo(() => ({ ...state.form, work: heard.work || ctx.work }), [state.form, heard.work, ctx.work]);
   const products = useProductRows(ctx, form);
   const { active } = products;
@@ -142,9 +141,7 @@ function TreatmentForm(props) {
       slots={PHOTO_SLOTS}
       capture="termite_treatment"
       state={state}
-      heardNames={[said.termite, ...said.evidence, ...said.areas].filter(Boolean)}
       missing={missingTreatment(form, active)}
-      reminder={heard.termite ? '' : TYPE_REMINDER}
       record={record}
       summary={active.map((row) => row.name).join(', ')}
       applicationsRecorded={active.length > 0}

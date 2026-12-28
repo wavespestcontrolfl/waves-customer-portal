@@ -1142,6 +1142,7 @@ function useProductRows(ctx, catalog, initialDraft = null) {
         ...('totalAmount' in patch || 'amountUnit' in patch ? { fromPlan: false, rateChanged: true } : {}),
         // The tech typed (or dictated) this row's amount: the one amount a spot-rule row keeps.
         ...('totalAmount' in patch ? { amountEntered: patch.totalAmount !== '' && patch.totalAmount != null } : {}),
+        ...('method' in patch ? { methodPicked: true } : {}),
       };
     }));
   }, [spotRules]);

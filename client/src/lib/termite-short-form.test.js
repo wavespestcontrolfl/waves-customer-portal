@@ -174,10 +174,6 @@ describe('the note', () => {
     expect(read('Preventive treatment, no activity inside. Live termites at the patio.').evidence).toEqual(['Live termites observed']);
   });
 
-  test('what the tech taps off is not recorded', () => {
-    expect(readTermiteNote('Drywood termites. Foamed the wall void.', new Set(['Wall void', 'Drywood termites']))).toMatchObject({ termite: '', areas: [] });
-  });
-
   test('every value it can read is one the typed form accepts', () => {
     const all = read('Formosan. Live termites, active tubes, inactive tubes, wood damage, swarmers, frass, previous treatment. Treated the foundation, exterior perimeter, garage, slab penetrations, plumbing, expansion joints, wall void, attic, crawlspace, exposed wood.');
     expect(all.evidence).toHaveLength(7);
@@ -207,10 +203,9 @@ describe('termite inspection note and record', () => {
     expect(looked(`Checked the garage, ${extra}`)).toEqual(['Garage']);
   });
 
-  test('checked all but one place leaves that one out, and a chip tapped off is not recorded', () => {
+  test('checked all but one place leaves that one out', () => {
     expect(looked('Checked the garage but not the attic.')).toEqual(['Garage']);
     expect(looked('Checked everything except the attic.')).toEqual([]);
-    expect(readInspectionNote('Checked the garage and attic.', new Set(['Attic'])).areas).toEqual(['Garage']);
   });
 
   test('what was found and what is recommended are quoted for the report, run together or not', () => {
@@ -222,7 +217,6 @@ describe('termite inspection note and record', () => {
     for (const no of ['I don’t recommend treating the attic', 'We do not really recommend treating the attic', 'Would not recommend treating the attic',
       'We are not going to recommend treatment', 'We wouldn’t at this point in time recommend treatment', 'There is nothing to recommend', 'If tubes come back we recommend treatment', 'No tubes in the attic, I recommend a yearly check']) expect(readInspectionNote(`${no}.`).advice).toEqual([`${no}.`]);
     expect(readInspectionNote('Annual inspections recommended. Mulch should be pulled back.').advice).toEqual(['Annual inspections recommended.', 'Mulch should be pulled back.']);
-    expect(readInspectionNote('Live tubes on the wall. Recommend treating.', new Set(['Recommend treating.']))).toMatchObject({ found: ['Live tubes on the wall.'], advice: [] });
     const record = (result) => inspectionFindings({ notice: 'Yes', heard: { areas: [], result, termite: 'Drywood', notChecked: 'None', ...lines } });
     expect(record('Active infestation')).toMatchObject({ infestation_extent: lines.found[0], treatment_recommendation: lines.advice[0] });
     expect(record('No activity')).not.toHaveProperty('infestation_extent');
@@ -250,6 +244,17 @@ describe('termite inspection note and record', () => {
       expect(customerCopyViolations(line)).toEqual([]);
     }
   });
+
+  test.each([
+    ['Live termites in the wall, recommend treatment. Checked everywhere.', 'Active infestation'],
+    ['No live termites found, old damage only. Checked everywhere.', 'Old / inactive damage'],
+    ['No live termites but old damage in the attic.', 'Old / inactive damage'],
+    ['No termites found, recommend yearly inspection.', 'No activity'],
+    ['No live termites, old damage, or frass.', 'No activity'],
+    // The sentence leaves these open, so the tech is asked.
+    ['No live termites, old damage in the garage.', ''],
+    ['No drywood termites, live subterranean termites in the garage.', ''],
+  ])('advice or a second finding in the same sentence: %j', (note, result) => { expect(readInspectionNote(note).result).toBe(result); });
 
   test('every result and termite type is one the typed form accepts', () => {
     const accepted = (values) => validateTypedFindings({ type: 'termite_inspection', values, expectedType: 'termite_inspection', enforceRequired: true });
