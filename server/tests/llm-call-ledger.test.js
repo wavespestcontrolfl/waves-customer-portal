@@ -323,7 +323,7 @@ describe('llm call ledger', () => {
     });
 
     it('an answer that broke its JSON schema (HTTP 200) is a failed leg, never read', async () => {
-
+      const { call } = load();
       mockAnthropicCreate.mockResolvedValue({ ...ANTHROPIC_MESSAGE, stop_reason: 'schema_enforcement_failed', content: [{ type: 'text', text: '{"c":1}' }] });
       expect(await call.callAnthropic({ model: 'a', text: 't', jsonSchema: { type: 'object', properties: { c: { type: 'number' } } } })).toMatchObject({ ok: false, reason: 'anthropic_schema' });
     });
