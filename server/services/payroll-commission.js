@@ -51,6 +51,11 @@
  * the invoice's total over the positive totals of the statement's invoices that are not void, so a sold invoice on a
  * statement gets its own entry (statement_part_cents over statement_total_cents), fixed like the rest of the snapshot.
  *
+ * One-time jobs (owner 2026-12-28): nothing counts until the job is finished (commission-visits.js readJobDoneDays). Money
+ * collected before that waits. It is earned on the later of the two days, and the technician must be employed on that
+ * day. The finish day is fixed on the entry when a payment is first counted (job_done_on, and payment_on is then the day it
+ * was earned), so a visit reopened or added later never takes earned pay back.
+ *
  * Deposits: an estimate deposit has no payments row. Each application of it, the deposit_credit an invoice carries for
  * one estimate, counts as a payment on that invoice, shared by every sale with lines on it (payment_source
  * 'estimate_deposit', payment_id = the deposit's estimate id, invoice_id = the invoice). The deposit ledger
@@ -74,6 +79,7 @@
 const { readSalesPilotStart, OFFER_V11_EFFECTIVE_ON } = require('./dynamic-sales-ladder');
 const { lockLadderStartShared } = require('./payroll-lock');
 const { loadMilestonePlanEvents, syncMilestoneAutoRefunds, buildMilestoneEntries } = require('./payroll-commission-milestones');
+const { SOLD_RECURRING_SQL, readJobDoneDays } = require('./commission-visits');
 const { recordAuditEvent } = require('./audit-log');
 const { stackDocumentDiscounts } = require('./discount-stack');
 const { roundDiv } = require('./payroll-calc');
@@ -118,13 +124,13 @@ const rowsOf = (result) => (result && result.rows) || [];
  * and every self-booked website quote-wizard estimate credited to a W-2 print slot (first
  * non-cancelled booked visit by weekEnd) that has none.
  */
-function salesRateTermsSql(date, unverifiedNonRecurringSql = "e.accepted_service_mode = 'one_time'") {
-  // A scanned Quote QR sale never pays until an admin verified this very sale (owner 2026-12-21).
-  // Exclude recurring 2-half milestone plans & unverified 2027+ recurring sales; 2027+ non-recurring fallback is 500 bps.
+function salesRateTermsSql(date) {
+  // A scanned Quote QR sale (owner 2026-12-21) or a one-time sale (owner 2026-12-28) never pays until an admin verified
+  // this very sale. Recurring 2-half milestone plans and every other unverified sale from 2027 stay out.
   return `
       LEFT JOIN commission_plan_events p ON p.estimate_id = e.id
       CROSS JOIN LATERAL (SELECT CASE
-        WHEN e.sold_by_source = 'scan'
+        WHEN (e.sold_by_source = 'scan' OR NOT p.is_recurring OR (p.id IS NULL AND NOT ${SOLD_RECURRING_SQL}))
              AND (p.technician_id, p.customer_id, p.accepted_on) IS DISTINCT FROM (t.id, e.customer_id, ${date}) THEN NULL
         WHEN p.id IS NOT NULL AND p.is_recurring
              AND (COALESCE(p.first_year_value_cents, 0) > 0
@@ -142,8 +148,7 @@ function salesRateTermsSql(date, unverifiedNonRecurringSql = "e.accepted_service
                           (p.service_category IN ('pest', 'mosquito') OR (p.service_category = 'lawn' AND p.locked_rate_bps <= 1300))))))
                THEN p.locked_rate_bps END
         WHEN ${date} >= ?::date THEN
-          CASE WHEN (p.id IS NOT NULL AND NOT p.is_recurring) OR (p.id IS NULL AND ${unverifiedNonRecurringSql})
-               THEN CASE WHEN coalesce(p.locked_rate_bps, 500) = 500 THEN 500 END END
+          CASE WHEN NOT p.is_recurring AND p.locked_rate_bps = 500 THEN 500 END
         WHEN coalesce(p.locked_rate_bps, 1000) = 1000 THEN 1000
       END AS bps) rate`;
 }
@@ -195,15 +200,12 @@ async function addSales(trx, weekEnd) {
       FROM estimates e
       JOIN technicians t ON t.id = e.sold_by_technician_id
       JOIN LATERAL (
-        SELECT (MIN(ss.created_at) AT TIME ZONE ?)::date AS booked_on,
-               BOOL_OR(COALESCE(ss.is_recurring, FALSE)
-                 OR (NULLIF(TRIM(COALESCE(ss.recurring_pattern, '')), '') IS NOT NULL
-                     AND LOWER(TRIM(ss.recurring_pattern)) NOT IN ('one_time', 'once'))) AS has_recurring_visit
+        SELECT (MIN(ss.created_at) AT TIME ZONE ?)::date AS booked_on
           FROM scheduled_services ss
          WHERE ss.source_estimate_id = e.id
            AND ss.status <> 'cancelled'
       ) d ON d.booked_on IS NOT NULL
-      ${terms('d.booked_on', "(NOT d.has_recurring_visit AND e.accepted_service_mode IS DISTINCT FROM 'recurring')")}
+      ${terms('d.booked_on')}
      WHERE rate.bps IS NOT NULL AND e.id = ANY(?::uuid[])
        AND e.accepted_at IS NULL
        AND e.source = 'quote_wizard'
@@ -227,11 +229,13 @@ async function addSales(trx, weekEnd) {
 
 const loadSales = (trx, weekEnd) => trx('commission_sales as s')
   .leftJoin('customers as c', 'c.id', 's.customer_id')
+  .leftJoin('commission_plan_events as p', 'p.estimate_id', 's.estimate_id')
   .where('s.accepted_on', '<=', weekEnd)
   .orderBy([{ column: 's.accepted_on' }, { column: 's.id' }])
   .select('s.id', 's.estimate_id', 's.technician_id', 's.customer_id', 's.rate_bps',
     trx.raw("to_char(s.accepted_on, 'YYYY-MM-DD') as accepted_on"),
     trx.raw("to_char(s.window_end, 'YYYY-MM-DD') as window_end"),
+    trx.raw('(p.is_recurring IS FALSE) as one_time'),
     'c.first_name', 'c.last_name');
 
 // ---- 2. Lineage of an estimate: its visits, its add-ons, the invoices that carry them
@@ -426,6 +430,10 @@ async function estimateInvoices(trx, sale, lineage) {
   return result;
 }
 
+const laterDay = (a, b) => (b && b > a ? b : a);
+// Money for a one-time job is earned once the job is finished too (sale.jobDoneOn), so employment is judged on that day.
+const employedWhenEarned = (techState, day, sale) => isEmployedOnDate(techState, laterDay(day, sale?.jobDoneOn));
+
 const etDateOf = (value) => etDateString(value instanceof Date ? value : new Date(value));
 
 // ---- 2b. Deposits
@@ -573,7 +581,7 @@ function sumEligibleDepositSlices(slices, made, techState, sale) {
     allocatedTotal += sliceCents;
     const receivedOn = deposit.receivedOn || made;
     if (sale?.window_end && receivedOn > sale.window_end) continue;
-    if (techState && !isEmployedOnDate(techState, receivedOn)) continue;
+    if (techState && !employedWhenEarned(techState, receivedOn, sale)) continue;
     const sliceRefund = deposit.applied > 0n ? roundDiv(sliceCents * deposit.reversed, deposit.applied) : sliceCents;
     eligibleBase += sliceCents;
     eligibleRefund += sliceRefund;
@@ -585,10 +593,10 @@ function sumEligibleDepositSlices(slices, made, techState, sale) {
 function hasEmployedDeposit(ledger, made, techState, sale) {
   if (!techState) return true;
   const rows = ledger?.rows || [];
-  if (!rows.length) return isEmployedOnDate(techState, made);
+  if (!rows.length) return employedWhenEarned(techState, made, sale);
   return rows.some((r) => {
     const receivedOn = r.receivedOn || made;
-    return (!sale?.window_end || receivedOn <= sale.window_end) && isEmployedOnDate(techState, receivedOn);
+    return (!sale?.window_end || receivedOn <= sale.window_end) && employedWhenEarned(techState, receivedOn, sale);
   });
 }
 
@@ -809,7 +817,7 @@ async function newFigures(trx, sale, weekEnd, skip, techState = null) {
   const add = (payment, source, { invoice, part, of }) => {
     const snap = { preTax: invoice.preTax, tax: invoice.tax, own: invoice.share.own, all: invoice.share.all, part, of };
     const refund = refundedNow(payment);
-    figures.push({ source, paymentId: payment.id, paymentOn: payment.payment_on, invoiceId: invoice.id, snap, refund, ...commissionOf(payment, refund, snap, sale.rate_bps) });
+    figures.push({ source, paymentId: payment.id, paymentOn: laterDay(payment.payment_on, sale.jobDoneOn), invoiceId: invoice.id, snap, refund, ...commissionOf(payment, refund, snap, sale.rate_bps) });
   };
   const to = sale.window_end < weekEnd ? sale.window_end : weekEnd;
   const applications = [...invoices.values()].filter((invoice) => !VOIDED_INVOICE.includes(invoice.status))
@@ -828,7 +836,7 @@ async function newFigures(trx, sale, weekEnd, skip, techState = null) {
   const totals = await statementTotals(trx, statementIds);
   for (const payment of payments) {
     const settledOn = settledPaymentDateOf(payment) || payment.payment_on;
-    if (techState && !isEmployedOnDate(techState, settledOn)) continue;
+    if (techState && !employedWhenEarned(techState, settledOn, sale)) continue;
     for (const paid of paidInvoices(payment, invoices, customerInvoices, totals)) add(payment, 'payment', paid);
   }
   return figures;
@@ -898,12 +906,13 @@ function evaluatePaymentEntry(entry, payment, sale, today, techState) {
   const liveDate = payment?.payment_on || entry.payment_on;
   const settledOn = settledPaymentDateOf(payment) || liveDate;
   const outOfWindow = Boolean(liveDate < sale.accepted_on || liveDate > sale.window_end);
-  const ineligible = Boolean(techState && !isEmployedOnDate(techState, settledOn));
+  const paymentOn = laterDay(liveDate, entry.job_done_on);
+  const ineligible = Boolean(techState && !employedWhenEarned(techState, settledOn, sale));
   if (ineligible || outOfWindow || !payment || !COUNTED_STATUSES.includes(payment.status) || !settledStatementRow(payment)) {
-    return { entry, counted: 0n, commission: 0n, refund: previous, paymentOn: liveDate };
+    return { entry, counted: 0n, commission: 0n, refund: previous, paymentOn };
   }
   const refund = countedRefund(payment, previous, sale, today);
-  return { entry, refund, paymentOn: liveDate, ...commissionOf(payment, refund, snapOf(entry), sale.rate_bps) };
+  return { entry, refund, paymentOn, ...commissionOf(payment, refund, snapOf(entry), sale.rate_bps) };
 }
 
 async function entryFigures(trx, sale, entries, weekEnd, today, techState = null) {
@@ -924,19 +933,27 @@ const entryRow = (sale, figure) => ({
   invoice_id: figure.invoiceId, share_own_cents: figure.snap.own.toString(), share_all_cents: figure.snap.all.toString(),
   pre_tax_cents: figure.snap.preTax.toString(), tax_cents: figure.snap.tax.toString(),
   statement_part_cents: textOrNull(figure.snap.part), statement_total_cents: textOrNull(figure.snap.of),
+  job_done_on: sale.jobDoneOn || null,
 });
 
 /**
  * Writes the entries of one sale. A payment seen late still gets its entries, with the invoices and shares it has then;
  * that attribution is fixed from then on. An entry follows its payment row (see countedRefund for which refunds count),
- * so a refund inside the 12 months comes off the next commission.
+ * so a refund inside the 12 months comes off the next commission. `doneOn` is the day a one-time job was finished, if it is.
  */
-async function syncEntries(trx, sale, weekEnd, today, techState = null) {
-  const existing = await trx('commission_entries').where({ sale_id: sale.id })
+async function syncEntries(trx, sold, weekEnd, today, techState = null, doneOn = null) {
+  const existing = await trx('commission_entries').where({ sale_id: sold.id })
     .select('id', 'payment_id', 'payment_source', 'invoice_id', 'counted_cents', 'commission_cents', 'refund_counted_cents', 'share_own_cents', 'share_all_cents',
-      'pre_tax_cents', 'tax_cents', 'statement_part_cents', 'statement_total_cents', trx.raw("to_char(payment_on, 'YYYY-MM-DD') as payment_on"));
+      'pre_tax_cents', 'tax_cents', 'statement_part_cents', 'statement_total_cents', trx.raw("to_char(payment_on, 'YYYY-MM-DD') as payment_on"),
+      trx.raw("to_char(job_done_on, 'YYYY-MM-DD') as job_done_on"));
+  // One finish day per sale: the one its first counted payment fixed. Only a one-time sale has one.
+  const fixedDoneOn = existing.find((entry) => entry.job_done_on)?.job_done_on;
+  const alreadyCounted = { ...sold, jobDoneOn: fixedDoneOn };
+  const sale = { ...sold, jobDoneOn: fixedDoneOn || doneOn };
+  // No finish day yet compares false, so the sale waits.
+  const waiting = sold.one_time && !(sale.jobDoneOn <= weekEnd);
   const ofSource = (source) => existing.filter((entry) => entry.payment_source === source);
-  const figures = await newFigures(trx, sale, weekEnd, {
+  const figures = waiting ? [] : await newFigures(trx, sale, weekEnd, {
     payments: new Set(ofSource('payment').map((entry) => entry.payment_id)),
     deposits: new Set(ofSource('estimate_deposit').map((entry) => depositKey(entry.payment_id, entry.invoice_id))),
   }, techState);
@@ -945,7 +962,7 @@ async function syncEntries(trx, sale, weekEnd, today, techState = null) {
   const inserts = figures.map((figure) => entryRow(sale, figure));
   if (inserts.length) await trx('commission_entries').insert(inserts);
   let updated = 0;
-  for (const { entry, counted, commission, refund, paymentOn } of await entryFigures(trx, sale, existing, weekEnd, today, techState)) {
+  for (const { entry, counted, commission, refund, paymentOn } of await entryFigures(trx, alreadyCounted, existing, weekEnd, today, techState)) {
     const nextDate = paymentOn || entry.payment_on;
     if (BigInt(entry.counted_cents) === counted && BigInt(entry.commission_cents) === commission
       && BigInt(entry.refund_counted_cents) === refund && entry.payment_on === nextDate) continue;
@@ -967,7 +984,7 @@ function noteOf(entry) {
   const first = String(entry.first_name || '').trim().slice(0, 60);
   const last = String(entry.last_name || '').trim().slice(0, 1).toUpperCase();
   const who = first ? `${first}${last ? ` ${last}.` : ''}` : 'customer';
-  return `Commission: ${who}, payment ${monthDay(entry.payment_on)}`;
+  return `Commission: ${who}, ${entry.job_done_on === entry.payment_on ? 'job done' : 'payment'} ${monthDay(entry.payment_on)}`;
 }
 
 /**
@@ -1046,6 +1063,7 @@ const loadEntries = (trx) => trx('commission_entries as n')
   .join('technicians as t', 't.id', 'n.technician_id')
   .where('t.employment_type', 'w2')
   .select('n.id', 'n.technician_id', 'n.commission_cents', 'c.first_name', 'c.last_name',
+    trx.raw("to_char(n.job_done_on, 'YYYY-MM-DD') as job_done_on"),
     trx.raw("to_char(n.payment_on, 'YYYY-MM-DD') as payment_on"),
     trx.raw("to_char(s.accepted_on, 'YYYY-MM-DD') as accepted_on"));
 
@@ -1158,10 +1176,11 @@ async function syncCommissionLines(trx, { weekEnd, lock = false, actorId = null 
   await syncMilestoneAutoRefunds(trx, milestoneEvents, weekEnd, today, attributedRefundCentsForEstimate);
   const techIds = [...new Set([...loadedSales.map((s) => s.technician_id), ...milestoneEvents.map((e) => e.technician_id)])];
   const employmentByTech = await loadEmploymentStateByTech(trx, techIds);
+  const jobsDone = await readJobDoneDays(trx, loadedSales.filter((s) => s.one_time).map((s) => s.estimate_id));
   let entriesAdded = 0;
   let entriesUpdated = 0;
   for (const sale of loadedSales) {
-    const done = await syncEntries(trx, sale, weekEnd, today, employmentByTech.get(sale.technician_id) || null);
+    const done = await syncEntries(trx, sale, weekEnd, today, employmentByTech.get(sale.technician_id) || null, jobsDone.get(sale.estimate_id));
     entriesAdded += done.added;
     entriesUpdated += done.updated;
   }

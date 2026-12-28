@@ -1,0 +1,157 @@
+'use strict';
+
+/**
+ * What the visits on record say about a technician's sale: when the first two visits of a plan were done and paid, and
+ * when a one-time job was finished. Read only. The sales list (commission-sales-check.js), the check itself
+ * (verified-commission-plan.js) and payroll (payroll-commission.js) all ask here, so they cannot disagree.
+ */
+const { ANNUAL_PREPAY_PREPAID_METHOD, membershipDuesCoverVisit } = require('./billing-lane');
+const { applyCollectedDuesPaymentFilter, applyStampedDuesInvoiceFilter } = require('./monthly-dues-evidence');
+const { TWO_TREATMENT_PACKAGE_KEYS } = require('./typed-followup-obligation');
+const { STAFF_TIME_ZONE } = require('../utils/staff-time-work-date');
+
+const day = (column, alias) => `to_char(${column}, 'YYYY-MM-DD') AS ${alias}`;
+
+// True when the records show the customer took a plan: the accepted choice, or without one a recurring visit booked from the
+// quote. Anything else may be a one-time job, which never pays until the office has checked it. `e` is estimates.
+const SOLD_RECURRING_SQL = `COALESCE(e.accepted_service_mode = 'recurring', EXISTS (SELECT 1 FROM scheduled_services rv
+  WHERE rv.source_estimate_id = e.id AND rv.status <> 'cancelled' AND (COALESCE(rv.is_recurring, FALSE)
+    OR LOWER(TRIM(COALESCE(rv.recurring_pattern, ''))) NOT IN ('', 'one_time', 'once'))))`;
+
+// A visit the plan counts, as isPlanSeriesRow (recurring-series-cancel-reseed.js) decides it: never a callback, an included
+// follow-up, a booster or a one-off.
+const PLAN_VISIT = `ss.is_callback IS NOT TRUE AND ss.followup_included IS NOT TRUE
+  AND (ss.is_recurring OR (ss.is_recurring IS NULL AND ss.recurring_parent_id IS NOT NULL))`;
+
+const VISIT_INVOICE = `(i.scheduled_service_id = ss.id
+  OR i.id IN (SELECT k.invoice_id FROM visit_completion_packet_items k WHERE k.scheduled_service_id = ss.id)
+  OR i.id IN (SELECT ldj.invoice_id FROM linked_day_jobs ldj WHERE ldj.scheduled_service_id = ss.id)
+  OR i.id = ss.first_application_invoice_id
+  OR i.id IN (SELECT apt.prepay_invoice_id FROM annual_prepay_terms apt
+    WHERE apt.source_estimate_id = COALESCE(ss.source_estimate_id, parent.source_estimate_id)))`;
+
+// The first two plan visit days on record for each plan, and the day each was paid: its own invoice, the shared invoice of
+// visits finished together, the combined first-application invoice, the plan's yearly invoice, or money taken ahead that covers the whole price (complete-scheduled-service.js
+// prepaidCovered; a yearly prepay stamp is judged by its invoice and plan instead). Monthly dues come after, in addDuesPayments.
+// A day with several services is paid once every one of them is: a service left unpaid (unless discounted to $0) or an
+// invoice still open holds it back. A day with nothing to pay has no payment, and the first half comes
+// after payment for both visits, so it is shown as unpaid for the office to decide. Offered to the admin, never saved alone.
+async function readVisitDays(conn, estimateIds) {
+  if (!estimateIds.length) return new Map();
+  const { rows } = await conn.raw(`
+    WITH done AS (
+      SELECT COALESCE(ss.source_estimate_id, parent.source_estimate_id) AS estimate_id,
+             (COALESCE(ss.completed_at AT TIME ZONE '${STAFF_TIME_ZONE}', ss.scheduled_date))::date AS done_on,
+             ss.is_recurring, ss.payer_id, COALESCE(ss.estimated_price, 0) > 0 AS priced,
+             COALESCE(ss.estimated_price = 0 AND ss.primary_line_price > 0, false) AS free,
+             EXISTS (SELECT 1 FROM invoices i WHERE i.status NOT IN ('paid', 'prepaid', 'void', 'canceled', 'cancelled', 'refunded')
+               AND ${VISIT_INVOICE}) AS owes,
+             COALESCE((SELECT MIN(COALESCE(i.paid_at, i.prepaid_at) AT TIME ZONE '${STAFF_TIME_ZONE}')::date FROM invoices i
+               WHERE i.status IN ('paid', 'prepaid') AND ${VISIT_INVOICE}),
+               CASE WHEN COALESCE(ss.payer_id, c.payer_id) IS NULL AND ss.prepaid_method IS DISTINCT FROM ?
+                 AND ss.estimated_price > 0 AND ss.prepaid_amount >= ss.estimated_price
+                 THEN (ss.prepaid_at AT TIME ZONE '${STAFF_TIME_ZONE}')::date END) AS paid_on
+        FROM scheduled_services ss
+        JOIN customers c ON c.id = ss.customer_id
+        LEFT JOIN scheduled_services parent ON parent.id = ss.recurring_parent_id
+       WHERE ss.status = 'completed' AND ${PLAN_VISIT}
+         AND COALESCE(ss.source_estimate_id, parent.source_estimate_id) = ANY(?::uuid[])
+    ), days AS (
+      SELECT estimate_id, done_on, CASE WHEN BOOL_AND(NOT owes AND (free OR paid_on IS NOT NULL)) THEN MAX(paid_on) END AS paid_on,
+             BOOL_OR(owes) AS owes, BOOL_OR(is_recurring) AS is_recurring,
+             MAX(payer_id) AS payer_id, BOOL_OR(priced) AS priced, ROW_NUMBER() OVER (PARTITION BY estimate_id ORDER BY done_on) AS n
+        FROM done GROUP BY estimate_id, done_on
+    )
+    SELECT estimate_id, n::int AS n, ${day('done_on', 'done_on')}, ${day('GREATEST(done_on, paid_on)', 'settled_on')},
+           paid_on IS NOT NULL AS paid, owes, is_recurring, payer_id, priced
+      FROM days WHERE n <= 2`, [ANNUAL_PREPAY_PREPAID_METHOD, estimateIds]);
+  const byEstimate = new Map();
+  for (const row of rows) byEstimate.set(row.estimate_id, { ...byEstimate.get(row.estimate_id), [row.n]: row });
+  return byEstimate;
+}
+
+// The day settled monthly dues paid for a member's visit, which has no invoice of its own. Coverage is the billing
+// lane's own decision; an active card or money still processing is not a payment here.
+async function readDuesPaidOn(conn, row, visit) {
+  const covered = membershipDuesCoverVisit({
+    visitIsPayerBilled: Boolean(visit.payer_id || row.payer_id), perApplicationBilling: row.billing_mode === 'per_application',
+    annualPrepayBilling: row.billing_mode === 'annual_prepay' || row.is_annual_prepay, customerAutopayActive: false,
+    duesCollectedThisMonth: true, hasVisitPrice: visit.priced, isRecurring: visit.is_recurring === true,
+    waveguardTier: row.waveguard_tier, monthlyRate: row.monthly_rate, billingMode: row.billing_mode,
+  });
+  if (!covered) return null;
+  const month = visit.done_on.slice(0, 7);
+  const payment = await applyCollectedDuesPaymentFilter(conn('payments').where({ customer_id: row.customer_id }), month, { statuses: ['paid'] })
+    .orderBy('payment_date').first(conn.raw(day('payment_date', 'paid_on')));
+  if (payment) return payment.paid_on;
+  const invoice = await applyStampedDuesInvoiceFilter(conn('invoices').where({ customer_id: row.customer_id }), month, { openInvoiceCovers: false, settledOnly: true })
+    .first(conn.raw(day(`COALESCE(paid_at, prepaid_at) AT TIME ZONE '${STAFF_TIME_ZONE}'`, 'paid_on')));
+  return invoice?.paid_on || null;
+}
+
+async function addDuesPayments(conn, rows, visits) {
+  for (const row of rows) {
+    for (const visit of Object.values(visits.get(row.estimate_id) || {})) {
+      if (row.second_on || visit.paid || visit.owes) continue;
+      const paidOn = await readDuesPaidOn(conn, row, visit);
+      if (paidOn) Object.assign(visit, { paid: true, settled_on: paidOn > visit.done_on ? paidOn : visit.done_on });
+    }
+  }
+}
+
+/** The first two plan visits of each sale, { 1, 2 }, with the day each was done and paid. Rows as readOpenSales gives them. */
+async function readPlanVisits(conn, rows) {
+  const visits = await readVisitDays(conn, rows.map((row) => row.estimate_id));
+  await addDuesPayments(conn, rows, visits);
+  return visits;
+}
+
+// A yearly prepaid plan pays no visit on its own, so a visit with no open bill counts from the day it was done.
+const isSettled = (row, visit) => Boolean(visit && !visit.owes && (visit.paid || row.is_annual_prepay));
+
+/** The day both of the first two visits were done and paid, or null: the day the first half is earned. */
+function bothSettledOn(row, visits) {
+  if (!isSettled(row, visits?.[1]) || !isSettled(row, visits?.[2])) return null;
+  return visits[1].settled_on > visits[2].settled_on ? visits[1].settled_on : visits[2].settled_on;
+}
+
+/**
+ * The day each one-time job was finished: Map estimate id -> day, without the jobs still under way. The day the office
+ * recorded wins (visit_1_completed_on of a one-time sale). Otherwise every visit planned for the job is over, at least one
+ * was done, and the day is the last one done. The job is the visits booked from the quote, the visits its add-ons are on, and
+ * the second treatment of a two-treatment package, which is owed even before it is booked. Callbacks are not part of it.
+ */
+async function readJobDoneDays(conn, estimateIds) {
+  if (!estimateIds.length) return new Map();
+  const packages = [...TWO_TREATMENT_PACKAGE_KEYS];
+  const { rows } = await conn.raw(`
+    WITH sold AS (SELECT unnest(?::uuid[]) AS estimate_id),
+    own AS (
+      SELECT sold.estimate_id, ss.id FROM sold JOIN scheduled_services ss
+        ON ss.source_estimate_id = sold.estimate_id OR ss.area_addon_scope->>'sourceEstimateId' = sold.estimate_id::text
+      UNION SELECT sold.estimate_id, a.scheduled_service_id FROM sold JOIN scheduled_service_addons a
+        ON a.area_addon_scope->>'sourceEstimateId' = sold.estimate_id::text
+    ), job AS (
+      SELECT estimate_id, id FROM own
+      UNION SELECT own.estimate_id, f.id FROM own JOIN scheduled_services o ON o.id = own.id
+        JOIN scheduled_services f ON o.id IN (f.followup_source_service_id, f.parent_service_id)
+          AND (f.followup_included OR o.service_key_snapshot = ANY(?::text[]))
+    ), done AS (
+      SELECT job.estimate_id, MAX((COALESCE(ss.completed_at AT TIME ZONE '${STAFF_TIME_ZONE}', ss.scheduled_date))::date)
+               FILTER (WHERE ss.status = 'completed') AS done_on
+        FROM job JOIN scheduled_services ss ON ss.id = job.id
+       WHERE ss.is_callback IS NOT TRUE
+       GROUP BY job.estimate_id
+      HAVING BOOL_AND(ss.status IN ('completed', 'cancelled', 'skipped', 'no_show'))
+         AND NOT BOOL_OR(ss.status = 'completed' AND COALESCE(ss.service_key_snapshot, '') = ANY(?::text[])
+           AND ss.followup_included IS NOT TRUE AND ss.followup_source_service_id IS NULL
+           AND NOT EXISTS (SELECT 1 FROM scheduled_services f WHERE ss.id IN (f.followup_source_service_id, f.parent_service_id)
+             AND f.status NOT IN ('cancelled', 'skipped', 'no_show')))
+    )
+    SELECT sold.estimate_id, ${day('COALESCE(p.visit_1_completed_on, done.done_on)', 'done_on')}
+      FROM sold LEFT JOIN done USING (estimate_id) LEFT JOIN commission_plan_events p USING (estimate_id)
+     WHERE COALESCE(p.visit_1_completed_on, done.done_on) IS NOT NULL`, [estimateIds, packages, packages]);
+  return new Map(rows.map((row) => [row.estimate_id, row.done_on]));
+}
+
+module.exports = { SOLD_RECURRING_SQL, readPlanVisits, isSettled, bothSettledOn, readJobDoneDays };

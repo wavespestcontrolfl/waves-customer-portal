@@ -32,7 +32,8 @@ async function fillCheck() {
   expect(screen.getByRole('button', { name: 'Review' })).toBeDisabled();
   fireEvent.click(screen.getByLabelText('Taylor Sample brought in this customer'));
   fireEvent.click(screen.getByLabelText('Sold at full price'));
-  type('Service', 'pest'); type('Plan', 'recurring'); type('First-year value ($)', '$1,058.50'); type('Proof (call, message or invoice number)', ' call 1042 ');
+  type('Service', 'pest'); type('Plan', 'recurring'); type('First-year value ($)', '$1,058.50'); type('Lawn, tree and shrub part of that ($)', '300');
+  type('Proof (call, message or invoice number)', ' call 1042 ');
 }
 
 describe('SalesCheck', () => {
@@ -54,7 +55,7 @@ describe('SalesCheck', () => {
     const onSaved = vi.fn();
     render(<SalesCheck onSaved={onSaved} />);
     await fillCheck();
-    answers = [reply({ rateBps: 500, previewBps: 750 }), reply({ rateBps: 500, applied: true })];
+    answers = [reply({ rateBps: 500, previewBps: 750, flatValueCents: 30000 }), reply({ rateBps: 500, applied: true })];
     press('Review');
     expect(await screen.findByText('Taylor Sample earns 5%')).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('The sales ladder is off. With it on, this sale would earn 7.5%.');
@@ -65,7 +66,7 @@ describe('SalesCheck', () => {
     expect(onSaved).toHaveBeenCalledTimes(1);
     const body = {
       kind: 'check', originationVerified: true, priceListVerified: true, serviceCategory: 'pest', isRecurring: true,
-      isAnnualPrepay: false, firstYearValueCents: 105850, evidenceRef: 'call-1042',
+      isAnnualPrepay: false, firstYearValueCents: 105850, flatValueCents: 30000, evidenceRef: 'call-1042',
     };
     expect(posts()).toEqual([
       ['/admin/tech-rewards-scoreboard/sales-check/e1', { ...body, apply: false }],
@@ -112,13 +113,52 @@ describe('SalesCheck', () => {
     expect(await screen.findByText(/Second visit done Apr 13, 2027, no payment found/)).toBeInTheDocument();
   });
 
+  it('says when the first visit is the one with no payment', async () => {
+    items = [{ ...PLAN, due: false, suggestedOn: null, doneOn: '2027-04-13', firstUnpaidOn: '2027-01-12' }];
+    render(<SalesCheck />);
+    expect(await screen.findByText(/First visit done Jan 12, 2027, no payment found/)).toBeInTheDocument();
+  });
+
+  it('asks for the lawn part only on a plan that climbs the ladder, and needs an answer', async () => {
+    render(<SalesCheck />);
+    await fillCheck();
+    const part = 'Lawn, tree and shrub part of that ($)';
+    expect(screen.getByRole('button', { name: 'Review' })).toBeEnabled();
+    for (const bad of ['', '1058.50']) { type(part, bad); expect(screen.getByRole('button', { name: 'Review' })).toBeDisabled(); }
+    type('Service', 'lawn');
+    expect(screen.queryByLabelText(part)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Review' })).toBeEnabled();
+  });
+
+  it('names both rates of a mixed quote in the review', async () => {
+    render(<SalesCheck />);
+    await fillCheck();
+    answers = [reply({ rateBps: 1000, flatValueCents: 30000 })];
+    press('Review');
+    expect(await screen.findByText('Taylor Sample earns 10% and 5%')).toBeInTheDocument();
+    expect(screen.getByText(/\$300.00 is lawn, tree and shrub at 5%/)).toBeInTheDocument();
+  });
+
+  it('takes the day a one-time job was finished', async () => {
+    items = [{ ...SALE, estimateId: 'e4', customerName: 'Jo Sample', mode: 'one_time', step: 'job', due: false }];
+    render(<SalesCheck />);
+    expect(await screen.findByText(/Waiting for the job to be finished/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Update Jo Sample' }));
+    type('Date', '2027-01-15');
+    type('Proof (call, message or invoice number)', 'WPC-9');
+    answers = [reply({ rateBps: 500 })];
+    press('Review');
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0][1]).toEqual({ kind: 'step', firstCompletedOn: '2027-01-15', evidenceRef: 'WPC-9', apply: false });
+  });
+
   it('warns before a cancellation hides a second visit with no payment found', async () => {
     items = [{ ...PLAN, due: false, suggestedOn: null, doneOn: '2027-04-13' }];
     render(<SalesCheck />);
     fireEvent.click(await screen.findByRole('button', { name: 'Update Morgan Sample' }));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     type('Step', 'cancel');
-    expect(screen.getByRole('alert')).toHaveTextContent('If it was paid before they cancelled, save that first.');
+    expect(screen.getByRole('alert')).toHaveTextContent('If both visits were paid before they cancelled, save that first.');
   });
 
   it('offers only the earned step on a plan already cancelled', async () => {

@@ -133,6 +133,8 @@ function classifyPlanForWindow(norm, windowStart, asOfDate) {
     if (!inRollingWindow(norm.cancelledOn, windowStart, asOfDate)) return 'ignore';
     return norm.exempt ? 'exempt_cancel' : 'early_cancel';
   }
+  // Cancelled after visit 2: the first half stays earned, but the plan stops counting from its cancel day.
+  if (norm.cancelledOn) return 'ignore';
   return inRollingWindow(norm.acceptedOn, windowStart, asOfDate) ? 'active' : 'ignore';
 }
 
@@ -247,11 +249,15 @@ function minBigInt(a, b) {
   return a < b ? a : b;
 }
 
+// A plan whose lawn or tree & shrub part pays 5% while the rest pays more: one rate alone would misstate it.
+const paysTwoRates = (rateBps, flatValueCents) => Number(flatValueCents) > 0 && Number(rateBps) > STARTER_FLOOR_BPS;
+
+const day180From = (visit1CompletedOn) => addStaffWorkDays(visit1CompletedOn, MILESTONE_DAY_180_DAYS);
+
 function parseMilestoneDates(input) {
-  const acceptedOn = optDateOnly(input.acceptedOn);
   const visit2PaidOn = optDateOnly(input.visit2PaidOn);
-  const rawDay180 = optDateOnly(input.day180On)
-    || (acceptedOn ? addStaffWorkDays(acceptedOn, MILESTONE_DAY_180_DAYS) : null);
+  // Counted from visit 1 when that visit is recorded (day180From). Without a visit 1 there is no day 180.
+  const rawDay180 = optDateOnly(input.day180On);
   const half2TriggerDate = visit2PaidOn && rawDay180 && rawDay180 < visit2PaidOn
     ? visit2PaidOn
     : rawDay180;
@@ -293,14 +299,16 @@ function splitMilestoneEarned(fullOnKept, half1Original, half2Original, { half1T
   return {
     half1Earned: half1Triggered ? half1Pool : 0n,
     half2Earned: half2Triggered ? half2Pool : 0n,
+    half2Pool,
   };
 }
 
 /**
  * Offer Letter v11 unified 2-half recurring milestone payout calculator (pure, exact BigInt cents).
  * Covers monthly memberships, per-visit recurring plans, and annual prepays uniformly:
- *   - Half 1 (50%): earned on visit2PaidOn when completed & paid while employed (not cancelled before Visit #2).
+ *   - Half 1 (50%): earned on visit2PaidOn, the day both of the first two visits are done and paid, while employed.
  *   - Half 2 (50%): earned on max(day180On, visit2PaidOn) when plan remains active through day180On while employed.
+ *   - flatValueCents, the lawn and tree & shrub part of a mixed quote, pays 5%; the rest pays rateBps.
  *   - Proportional refund adjustment reduces unpaid Half 2 first, then reduces Half 1 (future commission offset only; $0 wage clawback).
  */
 function computeRecurringMilestoneSchedule(input = {}) {
@@ -308,6 +316,7 @@ function computeRecurringMilestoneSchedule(input = {}) {
   const refunded = toBigIntCents(input.refundedCashCents ?? 0, 'refundedCashCents');
   const bps = toBigIntCents(input.rateBps ?? STARTER_FLOOR_BPS, 'rateBps');
   if (bps > 10000n) throw new Error('rateBps cannot exceed 10000');
+  const flat = toBigIntCents(input.flatValueCents ?? 0, 'flatValueCents');
 
   const dates = parseMilestoneDates(input);
   const employedOnVisit2 = input.employedOnVisit2 !== false;
@@ -315,13 +324,15 @@ function computeRecurringMilestoneSchedule(input = {}) {
   const flags = evaluateMilestoneFlags(dates, { employedOnVisit2, employedOnDay180 });
 
   const keptCash = fyv > refunded ? fyv - refunded : 0n;
-  const fullOriginal = roundDiv(fyv * bps, 10000n);
-  const fullOnKept = roundDiv(keptCash * bps, 10000n);
+  // Each part at its own rate. A refund takes the same share off both.
+  const weighted = (fyv - flat) * bps + flat * BigInt(STARTER_FLOOR_BPS);
+  const fullOriginal = roundDiv(weighted, 10000n);
+  const fullOnKept = fyv > 0n ? roundDiv(weighted * keptCash, 10000n * fyv) : 0n;
   const half1Original = roundDiv(fullOriginal, 2n);
   const half2Original = fullOriginal - half1Original;
-  const { half1Earned, half2Earned } = splitMilestoneEarned(fullOnKept, half1Original, half2Original, flags);
-  const openHalf2 = !flags.cancelledBeforeVisit2 && flags.activeAtDay180 && !flags.half2Met && employedOnDay180 && fullOnKept > half1Original;
-  const awaitingHalf2 = openHalf2 ? minBigInt(fullOnKept - half1Original, half2Original) : 0n;
+  const { half1Earned, half2Earned, half2Pool } = splitMilestoneEarned(fullOnKept, half1Original, half2Original, flags);
+  const openHalf2 = !flags.cancelledBeforeVisit2 && flags.activeAtDay180 && !flags.half2Met && employedOnDay180;
+  const awaitingHalf2 = openHalf2 ? half2Pool : 0n;
 
   return {
     keptCashCents: Number(keptCash),
@@ -547,6 +558,8 @@ module.exports = {
   computeEffectivePlanCount,
   resolveCommissionRateBps,
   resolveEffectiveCommissionRateForSale,
+  paysTwoRates,
+  day180From,
   computeRecurringMilestoneSchedule,
   computeAnnualPrepaySchedule,
   readTechnicianLadderSnapshot,

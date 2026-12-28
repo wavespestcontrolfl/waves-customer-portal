@@ -9,7 +9,7 @@
  */
 const { readWeekShareSummary, MAX_PER_SHIFT_BAR_SHIFTS } = require('./production-share');
 const { whereFieldIdle, readFieldPauseReason } = require('./tech-field-activity');
-const { LADDER_TIERS, OFFER_V11_EFFECTIVE_ON, readTechnicianLadderSnapshot, QUALITY_GATE_MIN_SCORE, STARTER_FLOOR_BPS, darkFloorBpsForDate, resolveCommissionRateBps, newHireGrace } = require('./dynamic-sales-ladder');
+const { LADDER_TIERS, OFFER_V11_EFFECTIVE_ON, readTechnicianLadderSnapshot, QUALITY_GATE_MIN_SCORE, STARTER_FLOOR_BPS, darkFloorBpsForDate, resolveCommissionRateBps, newHireGrace, paysTwoRates } = require('./dynamic-sales-ladder');
 const { readArrivalOnTime } = require('./tech-scorecard-arrival');
 const { readCloseoutInTwoHours } = require('./tech-scorecard-closeout');
 const v2Calc = require('./tech-scorecard-v2-calc');
@@ -168,7 +168,7 @@ function classifyCommissionSettlements(entries, paidByEntry) {
     due -= openCents;
     const offsetSettledCents = remaining - openCents;
     const status = commCents === 0 && refundCountedCents > 0 ? 'refunded' : (openCents > 0 ? 'open' : (offsetSettledCents > 0 ? 'offset_settled' : 'paid'));
-    return { id: e.id, paymentOn: e.payment_on, acceptedOn: e.accepted_on, planLabel: planLabelOf(e.service_category), basisType: e.basis_type || 'collected', milestoneLabel: e.milestone_label || null, rateBps: Number(e.rate_bps) || STARTER_FLOOR_BPS, countedCents: Number(e.counted_cents) || 0, commissionCents: commCents, refundCountedCents, paidCents, openCents, offsetSettledCents, status };
+    return { id: e.id, paymentOn: e.payment_on, acceptedOn: e.accepted_on, planLabel: planLabelOf(e.service_category), basisType: e.basis_type || 'collected', milestoneLabel: e.milestone_label || null, rateBps: Number(e.rate_bps) || STARTER_FLOOR_BPS, mixedRate: paysTwoRates(e.rate_bps, e.flat_value_cents), countedCents: Number(e.counted_cents) || 0, commissionCents: commCents, refundCountedCents, paidCents, openCents, offsetSettledCents, status };
   });
 }
 

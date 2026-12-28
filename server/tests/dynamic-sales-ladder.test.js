@@ -9,6 +9,7 @@ const {
   resolveCommissionRateBps,
   resolveEffectiveCommissionRateForSale,
   computeRecurringMilestoneSchedule,
+  day180From,
   computeAnnualPrepaySchedule,
   readTechnicianLadderSnapshot,
   recordRouteCancelAudit,
@@ -82,9 +83,9 @@ describe('Dynamic Sales Commission Ladder & 4-Layer Cancellation Guards (PR 2)',
     const plans = [
       // 6 active verified recurring plans in rolling 90d
       ...Array.from({ length: 6 }, () => ({ is_recurring: true, accepted_on: '2027-02-01', visit_2_paid_on: null, cancelled_on: null })),
-      // 1 plan cancelled AFTER Visit #2 -> still counts as an active 90d plan (+1 => 7 active)
+      // 1 plan cancelled AFTER Visit #2 -> stops counting from its cancel day, and is no early cancel
       { is_recurring: true, accepted_on: '2027-01-10', visit_2_paid_on: '2027-02-20', cancelled_on: '2027-03-01', cancel_reason_code: 'price' },
-      // 1 non-exempt cancel BEFORE Visit #2 -> drops out of active count ONCE (stays 7, NOT 6!)
+      // 1 non-exempt cancel BEFORE Visit #2 -> drops out of active count ONCE (stays 6, NOT 5!)
       { is_recurring: true, accepted_on: '2027-01-15', visit_2_paid_on: null, cancelled_on: '2027-02-25', cancel_reason_code: 'results_pest' },
       // 2 exempt cancels BEFORE Visit #2 -> drop out without extra penalty
       { is_recurring: true, accepted_on: '2027-01-20', visit_2_paid_on: null, cancelled_on: '2027-03-05', cancel_reason_code: 'moving_or_property_change' },
@@ -99,26 +100,29 @@ describe('Dynamic Sales Commission Ladder & 4-Layer Cancellation Guards (PR 2)',
     ];
     const res = computeEffectivePlanCount(plans, asOf);
     expect(res).toMatchObject({
-      activePlans90d: 7,
+      activePlans90d: 6,
       earlyCancels90d: 1,
       exemptCancels90d: 2,
-      effectivePlans90d: 7,
+      effectivePlans90d: 6,
       tier: 'pro',
       tierRateBps: 1000,
       nextTier: 'closer',
-      plansToNextTier: 5,
+      plansToNextTier: 6,
     });
+    // The day before it cancelled, it counted.
+    expect(computeEffectivePlanCount([plans[6]], '2027-02-28').activePlans90d).toBe(1);
+    expect(computeEffectivePlanCount([plans[6]], '2027-03-01')).toMatchObject({ activePlans90d: 0, earlyCancels90d: 0 });
   });
 
   test('GUARD 3B (Offer v11 2-half recurring milestone payout): 50% after Visit #2 paid + 50% after Day 180 active, proportional refund offset, employment check', () => {
     // $558 recurring plan at 15% = $83.70 total ($41.85 Half 1 after Visit #2, $41.85 Half 2 after Day 180)
     const beforeV2 = computeRecurringMilestoneSchedule({
-      firstYearValueCents: 55800, rateBps: 1500, acceptedOn: '2027-01-10', visit2PaidOn: null, asOfDate: '2027-02-20',
+      firstYearValueCents: 55800, rateBps: 1500, day180On: '2027-07-09', visit2PaidOn: null, asOfDate: '2027-02-20',
     });
     expect(beforeV2).toMatchObject({ half1EarnedCents: 0, half2EarnedCents: 0, half1Date: null, half2Date: null });
 
     const afterV2 = computeRecurringMilestoneSchedule({
-      firstYearValueCents: 55800, rateBps: 1500, acceptedOn: '2027-01-10', visit2PaidOn: '2027-02-15', asOfDate: '2027-02-21',
+      firstYearValueCents: 55800, rateBps: 1500, day180On: '2027-07-09', visit2PaidOn: '2027-02-15', asOfDate: '2027-02-21',
     });
     expect(afterV2).toMatchObject({
       half1EarnedCents: 4185, half2EarnedCents: 0, half1Date: '2027-02-15', half2Date: null, awaitingHalf2Cents: 4185, wageClawbackCents: 0,
@@ -126,15 +130,15 @@ describe('Dynamic Sales Commission Ladder & 4-Layer Cancellation Guards (PR 2)',
 
     // Past Day 180 WITHOUT explicit active verification -> Half 2 MUST NOT auto-pay!
     const unverifiedDay180 = computeRecurringMilestoneSchedule({
-      firstYearValueCents: 55800, rateBps: 1500, acceptedOn: '2027-01-10', visit2PaidOn: '2027-02-15', asOfDate: '2027-07-11',
+      firstYearValueCents: 55800, rateBps: 1500, day180On: '2027-07-09', visit2PaidOn: '2027-02-15', asOfDate: '2027-07-11',
     });
     expect(unverifiedDay180).toMatchObject({
       half1EarnedCents: 4185, half2EarnedCents: 0, half1Date: '2027-02-15', half2Date: null, awaitingHalf2Cents: 4185,
     });
 
-    // Verified active on Day 180 (2027-01-10 + 180d = 2027-07-09) -> releases second half ($41.85)
+    // Verified active on Day 180 (visit 1 on 2027-01-10 + 180d = 2027-07-09) -> releases second half ($41.85)
     const afterDay180 = computeRecurringMilestoneSchedule({
-      firstYearValueCents: 55800, rateBps: 1500, acceptedOn: '2027-01-10', visit2PaidOn: '2027-02-15',
+      firstYearValueCents: 55800, rateBps: 1500, day180On: '2027-07-09', visit2PaidOn: '2027-02-15',
       day180ActiveVerifiedOn: '2027-07-09', asOfDate: '2027-07-11',
     });
     expect(afterDay180).toMatchObject({
@@ -143,36 +147,56 @@ describe('Dynamic Sales Commission Ladder & 4-Layer Cancellation Guards (PR 2)',
 
     // Cancelled between Visit #2 and Day 180 (no refund) -> Half 1 kept, Half 2 closes at $0
     const cancelMidTerm = computeRecurringMilestoneSchedule({
-      firstYearValueCents: 55800, rateBps: 1500, acceptedOn: '2027-01-10', visit2PaidOn: '2027-02-15', cancelledOn: '2027-05-01', asOfDate: '2027-07-11',
+      firstYearValueCents: 55800, rateBps: 1500, day180On: '2027-07-09', visit2PaidOn: '2027-02-15', cancelledOn: '2027-05-01', asOfDate: '2027-07-11',
     });
     expect(cancelMidTerm).toMatchObject({ half1EarnedCents: 4185, half2EarnedCents: 0, awaitingHalf2Cents: 0, wageClawbackCents: 0 });
 
     // Early cancel before Visit #2 -> $0 both halves
     const cancelEarly = computeRecurringMilestoneSchedule({
-      firstYearValueCents: 55800, rateBps: 1500, acceptedOn: '2027-01-10', visit2PaidOn: null, cancelledOn: '2027-02-01', asOfDate: '2027-07-11',
+      firstYearValueCents: 55800, rateBps: 1500, day180On: '2027-07-09', visit2PaidOn: null, cancelledOn: '2027-02-01', asOfDate: '2027-07-11',
     });
     expect(cancelEarly).toMatchObject({ half1EarnedCents: 0, half2EarnedCents: 0 });
 
     // $400 refund after Visit #2 ($158 kept -> $23.70 earned vs $41.85 paid Half 1) -> reduces Half 1 earned to 2370 ($0 wage clawback)
     const refunded = computeRecurringMilestoneSchedule({
       firstYearValueCents: 55800, refundedCashCents: 40000, rateBps: 1500,
-      acceptedOn: '2027-01-10', visit2PaidOn: '2027-02-15', cancelledOn: '2027-04-01', asOfDate: '2027-07-11',
+      day180On: '2027-07-09', visit2PaidOn: '2027-02-15', cancelledOn: '2027-04-01', asOfDate: '2027-07-11',
     });
     expect(refunded).toMatchObject({ keptCashCents: 15800, fullCommissionOnKeptCents: 2370, half1EarnedCents: 2370, half2EarnedCents: 0, wageClawbackCents: 0 });
 
     // Tech left before Day 180 even with active verification -> Half 1 stays 4185, Half 2 pays 0
     const departed = computeRecurringMilestoneSchedule({
-      firstYearValueCents: 55800, rateBps: 1500, acceptedOn: '2027-01-10', visit2PaidOn: '2027-02-15',
+      firstYearValueCents: 55800, rateBps: 1500, day180On: '2027-07-09', visit2PaidOn: '2027-02-15',
       day180ActiveVerifiedOn: '2027-07-09', asOfDate: '2027-07-11', employedOnVisit2: true, employedOnDay180: false,
     });
     expect(departed).toMatchObject({ half1EarnedCents: 4185, half2EarnedCents: 0 });
 
     // Rehired tech (not employed on Visit #2, rehired by Day 180) on a half-refunded plan -> refund ate Half 2 first -> $0 both halves!
     const rehiredHalfRefunded = computeRecurringMilestoneSchedule({
-      firstYearValueCents: 55800, refundedCashCents: 27900, rateBps: 1500, acceptedOn: '2027-01-10', visit2PaidOn: '2027-02-15',
+      firstYearValueCents: 55800, refundedCashCents: 27900, rateBps: 1500, day180On: '2027-07-09', visit2PaidOn: '2027-02-15',
       day180ActiveVerifiedOn: '2027-07-09', asOfDate: '2027-07-11', employedOnVisit2: false, employedOnDay180: true,
     });
     expect(rehiredHalfRefunded).toMatchObject({ half1EarnedCents: 0, half2EarnedCents: 0 });
+  });
+
+  test('Day 180 counts from visit 1, and a plan with no visit 1 has none', () => {
+    expect(day180From('2027-01-12')).toBe('2027-07-11');
+    // Accepted long ago and confirmed active, but no visit 1 on record: nothing for the second half.
+    expect(computeRecurringMilestoneSchedule({
+      firstYearValueCents: 55800, rateBps: 1500, acceptedOn: '2027-01-10', visit2PaidOn: '2027-02-15',
+      day180ActiveVerifiedOn: '2027-07-09', asOfDate: '2027-12-31',
+    })).toMatchObject({ half1EarnedCents: 4185, half2EarnedCents: 0, half2Date: null });
+  });
+
+  test('a mixed quote pays each part at its own rate, and a refund takes the same share off both', () => {
+    const plan = {
+      firstYearValueCents: 100000, flatValueCents: 40000, rateBps: 1000, day180On: '2027-07-09', visit2PaidOn: '2027-02-15',
+      day180ActiveVerifiedOn: '2027-07-09', asOfDate: '2027-07-11',
+    };
+    // $600 at 10% + $400 at 5% = $80, never $100.
+    expect(computeRecurringMilestoneSchedule(plan)).toMatchObject({ fullOriginalCommissionCents: 8000, half1EarnedCents: 4000, half2EarnedCents: 4000 });
+    // A quarter of the cash back takes a quarter of the $80.
+    expect(computeRecurringMilestoneSchedule({ ...plan, refundedCashCents: 25000 })).toMatchObject({ half1EarnedCents: 4000, half2EarnedCents: 2000 });
   });
 
   test('GUARD 4 (Annual prepay 50/50 split & proportional refund offset): paid stays paid on Visit #1, unpaid half closes on early cancel, refunds offset future commissions only', () => {

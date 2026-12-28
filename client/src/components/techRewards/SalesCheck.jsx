@@ -19,6 +19,8 @@ const SERVICES = {
   pest: 'Pest', mosquito: 'Mosquito', termite: 'Termite', rodent: 'Rodent', lawn: 'Lawn', tree_shrub: 'Tree and shrub',
   commercial: 'Commercial', one_time: 'One-time service',
 };
+// These climb the sales ladder. A plan of anything else pays 5%, so it has no separate 5% part.
+const LADDER_SERVICES = ['pest', 'mosquito', 'termite', 'rodent'];
 const PLANS = { recurring: 'Recurring, pays each visit', prepaid: 'Recurring, paid for the year', one_time: 'One-time' };
 const SOURCES = {
   flag: 'They flagged the work on site.', office: 'The office set them as the seller.', print: 'The customer used their printed code.',
@@ -26,7 +28,8 @@ const SOURCES = {
 };
 const STEPS = {
   first: { field: 'firstCompletedOn', label: 'First visit done' },
-  second: { field: 'secondPaidOn', label: 'Second visit done and paid' },
+  second: { field: 'secondPaidOn', label: 'First two visits done and paid' },
+  job: { field: 'firstCompletedOn', label: 'Job finished' },
   day180: { field: 'day180ActiveVerifiedOn', label: 'Still a customer after day 180' },
   cancel: { field: 'cancelledOn', label: 'Cancelled' },
 };
@@ -48,7 +51,9 @@ function rowFact(item) {
   if (item.tooLate) return 'Cannot be checked: a newer sale was checked first';
   if (item.step === 'check') return `Sold ${dayLabel(item.soldOn)}`;
   if (item.step === 'day180') return `Day 180 ${item.due ? 'was' : 'is'} ${dayLabel(item.dueOn)}`;
+  if (item.step === 'job') return 'Waiting for the job to be finished';
   if (item.due) return `${STEPS[item.step].label} ${dayLabel(item.suggestedOn)}`;
+  if (item.firstUnpaidOn) return `First visit done ${dayLabel(item.firstUnpaidOn)}, no payment found`;
   if (item.doneOn) return `Second visit done ${dayLabel(item.doneOn)}, no payment found`;
   return item.step === 'first' ? 'Waiting for the first visit' : 'Waiting for the second paid visit';
 }
@@ -58,11 +63,14 @@ const cents = text => {
   return /^\d+(\.\d{1,2})?$/.test(clean) ? Math.round(Number(clean) * 100) : null;
 };
 
+const hasFlatPart = form => form.plan !== 'one_time' && LADDER_SERVICES.includes(form.service);
+
 function checkBody(form) {
   const isRecurring = form.plan !== 'one_time';
   return {
     kind: 'check', originationVerified: form.brought, priceListVerified: form.fullPrice, serviceCategory: form.service,
     isRecurring, isAnnualPrepay: form.plan === 'prepaid', ...(isRecurring ? { firstYearValueCents: cents(form.value) } : {}),
+    ...(hasFlatPart(form) ? { flatValueCents: cents(form.flat) } : {}),
   };
 }
 
@@ -70,11 +78,13 @@ function stepBody(form) {
   return { kind: 'step', [STEPS[form.step].field]: form.date, ...(form.step === 'cancel' ? { cancelReason: form.reason } : {}) };
 }
 
-const checkReady = form => form.brought && form.fullPrice && form.service && form.plan && (form.plan === 'one_time' || cents(form.value) > 0);
+const flatReady = form => !hasFlatPart(form) || (cents(form.flat) != null && cents(form.flat) < cents(form.value));
+const checkReady = form => form.brought && form.fullPrice && form.service && form.plan
+  && (form.plan === 'one_time' || (cents(form.value) > 0 && flatReady(form)));
 const stepReady = form => form.date && (form.step !== 'cancel' || form.reason);
 
 const blankForm = item => ({
-  brought: false, fullPrice: false, service: '', plan: item.mode === 'one_time' ? 'one_time' : '', value: '', proof: '',
+  brought: false, fullPrice: false, service: '', plan: item.mode === 'one_time' ? 'one_time' : '', value: '', flat: '', proof: '',
   step: item.step, date: item.suggestedOn || '', reason: '',
 });
 
@@ -86,10 +96,13 @@ function CheckFields({ item, form, set }) {
       <p className="m-0 text-ui-caption text-ink-secondary">{SOURCES[item.source]}</p>
     </div>
     <Checkbox id="sale-price" label="Sold at full price" checked={form.fullPrice} onChange={e => set({ fullPrice: e.target.checked })} />
-    <Field label="Service"><Select value={form.service} onChange={e => set({ service: e.target.value })}><option value="">Choose</option><Options from={SERVICES} /></Select></Field>
+    <Field label="Service" help="If the quote also has lawn or tree and shrub, choose the other one."><Select value={form.service} onChange={e => set({ service: e.target.value })}><option value="">Choose</option><Options from={SERVICES} /></Select></Field>
     <Field label="Plan"><Select value={form.plan} onChange={e => set({ plan: e.target.value })}><option value="">Choose</option><Options from={plans} /></Select></Field>
     {form.plan && form.plan !== 'one_time' && <Field label="First-year value ($)" help={item.estimateAnnualCents ? `The estimate says ${centsToDollars(item.estimateAnnualCents)} a year.` : undefined}>
       <Input inputMode="decimal" autoComplete="off" value={form.value} onChange={e => set({ value: e.target.value })} />
+    </Field>}
+    {form.plan && hasFlatPart(form) && <Field label="Lawn, tree and shrub part of that ($)" help="This part pays 5%. Enter 0 if there is none.">
+      <Input inputMode="decimal" autoComplete="off" value={form.flat} onChange={e => set({ flat: e.target.value })} />
     </Field>}
   </>;
 }
@@ -100,7 +113,7 @@ function StepFields({ item, form, set, today }) {
   return <>
     <Field label="Step"><Select value={form.step} onChange={e => set({ step: e.target.value, date: e.target.value === item.step ? item.suggestedOn || '' : '' })}><Options from={steps} /></Select></Field>
     {item.cancelledOn && <p className="m-0">They cancelled {dayLabel(item.cancelledOn)}, after this was earned.</p>}
-    {unpaidSecond && <p role="alert" className="m-0 text-alert-fg">The second visit was done {dayLabel(item.doneOn)}. If it was paid before they cancelled, save that first.</p>}
+    {unpaidSecond && <p role="alert" className="m-0 text-alert-fg">The second visit was done {dayLabel(item.doneOn)}. If both visits were paid before they cancelled, save that first.</p>}
     {form.step === 'day180' && !item.cancelledOn && item.customerActive === false && <p className="m-0 text-ui-caption text-alert-fg">This customer is marked inactive.</p>}
     <Field label="Date"><Input type="date" min={item.soldOn} max={item.cancelledOn || today} value={form.date} onChange={e => set({ date: e.target.value })} /></Field>
     {form.step === 'cancel' && <Field label="Reason"><Select value={form.reason} onChange={e => set({ reason: e.target.value })}><option value="">Choose</option><Options from={REASONS} /></Select></Field>}
@@ -110,8 +123,8 @@ function StepFields({ item, form, set, today }) {
 function Review({ item, form, result }) {
   if (item.step !== 'check') return <p className="m-0">{STEPS[form.step].label}: {dayLabel(form.date)}. This date cannot change once saved.</p>;
   return <>
-    <p className="m-0 text-ui-title font-semibold">{item.technicianName} earns {percent(result.rateBps)}</p>
-    <p className="m-0">{SERVICES[form.service]}, {PLANS[form.plan].toLowerCase()}{form.plan === 'one_time' ? '' : `, ${centsToDollars(cents(form.value))} first year`}. This cannot change once saved.</p>
+    <p className="m-0 text-ui-title font-semibold">{item.technicianName} earns {percent(result.rateBps)}{result.flatValueCents > 0 && result.rateBps > 500 ? ' and 5%' : ''}</p>
+    <p className="m-0">{SERVICES[form.service]}, {PLANS[form.plan].toLowerCase()}{form.plan === 'one_time' ? '' : `, ${centsToDollars(cents(form.value))} first year`}{result.flatValueCents > 0 ? `, of which ${centsToDollars(result.flatValueCents)} is lawn, tree and shrub at 5%` : ''}. This cannot change once saved.</p>
     {result.previewBps > result.rateBps && <p role="alert" className="m-0 text-alert-fg">The sales ladder is off. With it on, this sale would earn {percent(result.previewBps)}.</p>}
   </>;
 }
@@ -158,7 +171,9 @@ function SaleDialog({ item, older, today, onClose, onSaved }) {
   </Dialog>;
 }
 
+// A one-time sale can be checked in any order.
 const olderUnchecked = (items, item) => items.find(other => item.step === 'check' && other.step === 'check' && !other.tooLate
+  && item.mode !== 'one_time' && other.mode !== 'one_time'
   && other.technicianId === item.technicianId && other.soldOn < item.soldOn);
 
 export default function SalesCheck({ onSaved, refresh = 0 }) {
