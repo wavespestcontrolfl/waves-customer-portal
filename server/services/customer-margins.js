@@ -30,11 +30,10 @@ const groupBy = (list, keyOf) => {
   return groups;
 };
 
-/** What a booked visit will bill, in cents. Its price answers for most; a prepaid or unpriced one is looked up. */
+/** What a booked visit will bill, in cents, by job costing's own rule. */
 async function billedAhead(db, visit) {
-  const lookUp = visit.annual_prepay_term_id || !(num(visit.estimated_price) > 0);
   const customer = { monthly_rate: visit.monthly_rate };
-  const ownRevenue = lookUp ? await jobCosting.loadOwnRevenueSources(db, visit, null, { customer }) : { prepayShare: 0 };
+  const ownRevenue = await jobCosting.loadOwnRevenueSources(db, visit, null, { customer });
   return toCents(jobCosting.deriveRevenueFromOwnSources({ scheduledService: visit, customer, ownRevenue }));
 }
 
