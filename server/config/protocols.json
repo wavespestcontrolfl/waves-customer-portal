@@ -3479,7 +3479,7 @@
     "name": "Palm Injection Protocol",
     "notes": [
       "Every palm hole is permanent: palms cannot seal a wound. Every injection needs a reason (owner 2026-11-25, D8).",
-      "Main service: Arbor-OTC lethal bronzing prevention, when lethal bronzing is on or near the property, on a susceptible palm (Sylvester, Canary Island date, pygmy date, queen, Sabal, Bismarck, Christmas, coconut). Every 3 months for at least 2 years.",
+      "Main service: Arbor-OTC lethal bronzing prevention, when lethal bronzing is on or near the property, on a susceptible palm (Sylvester, Canary Island date, pygmy date, queen, Sabal, Bismarck, Christmas). No Arbor-OTC on coconut palms until the office confirms the label. Every 3 months for at least 2 years.",
       "Protection, never a cure, never a guarantee: no trial has tested Arbor-OTC on lethal bronzing (UF/IFAS PP163). Remove a palm only on its own positive test; hold and test a palm with symptoms first (other problems look alike).",
       "Insects, palmetto weevil, coconut bud rot, nutrients: inject only after a diagnosis. Insects: soil drench first (no hole). Nutrients: only after soil fertilizer fails.",
       "First lethal bronzing visit: test before the first dose. UF Plant Diagnostic Center: $60 a palm, or $100 for a pool of up to 10; the fee goes on the invoice. Results in about a week. A positive pool names no palm: test each palm in it before any removal.",
@@ -3646,7 +3646,7 @@
             "product": "Arborjet Arbor OTC Fungicide 5 oz",
             "where": "Lethal bronzing prevention after negative UF test and assessment approval",
             "dose": "Assessment-only reference: dose by clear trunk height per approved EPA 74578-7 label table after negative test and office approval.",
-            "limit": "Non-food palms only — never inject palms whose fruit or nuts anyone eats, sells, or gives away (including coconut palms). Store below 77°F.",
+            "limit": "Non-food palms only — never inject palms whose fruit or nuts anyone eats, sells, or gives away. No Arbor-OTC on coconut palms until the office confirms the label. Store below 77°F.",
             "epa": "74578-7"
           },
           {
@@ -3796,7 +3796,7 @@
             "product": "Arborjet Arbor OTC Fungicide 5 oz",
             "where": "Trunk injection for lethal bronzing prevention (non-food palms only, negative UF test first)",
             "dose": "2.8 g in 5 tsp purified water. Clear trunk <6 ft: 3¼ tsp; 6–15 ft: ~5¼ tsp; >15 ft: 7 tsp. Shift one size for unusually thin/thick trunk.",
-            "limit": "Store in office below 77°F, never in the truck. Non-food palms only; every 3 months for at least 2 years.",
+            "limit": "Store in office below 77°F, never in the truck. Non-food palms only. No Arbor-OTC on coconut palms until the office confirms the label. Every 3 months for at least 2 years.",
             "epa": "74578-7"
           }
         ]

@@ -102,6 +102,7 @@ const InjectCheck = ({ visit }) => <>
 const OtcMix = ({ otc, picture, counts, onCounts }) => {
   const batches = otcBatches(otc, counts);
   return <>
+    <RowCard title="Do not use Arbor-OTC"><OpenRow name="Coconut palm" note="Not until the office confirms the label" /></RowCard>
     <section aria-label="Palms, by clear trunk">
       <h3 className="m-0 mb-2 text-18 font-medium text-zinc-900">Palms, by clear trunk</h3>
       <div className="grid grid-cols-3 gap-3">

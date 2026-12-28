@@ -8,5 +8,5 @@ The owner saw the drawing and answered: "Yes, go ahead and build it."
 - Lethal bronzing: the technician counts the palms by clear trunk and the card gives the powder and the water.
 - The sample for the test follows UF's own sawdust directions: two holes, on opposite sides.
 - The card lists all of its equipment, so the Brief's Equipment row leaves those pieces out.
-- Coconut palms and Arbor-OTC wait on the owner: the program says both yes and no. The card says only not to inject a palm whose fruit or nuts anyone eats, sells or gives away.
+- No Arbor-OTC on coconut palms until the office confirms the label (owner 2026-12-28). The card says it where the palms are counted, on both injection visits, and the program says it too. The other products and the rule about fruit or nuts anyone eats, sells or gives away did not change.
 - A finished visit keeps the words saved that day. The PDF keeps the full written steps.

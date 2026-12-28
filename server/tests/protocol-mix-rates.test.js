@@ -104,6 +104,12 @@ describe('protocol card mix rates', () => {
     expect(palmRows).toHaveLength(6);
     expect(palmRows.every((r) => !r.perGallon && /assessment-only reference/i.test(r.dose))).toBe(true);
     expect(row('palm_injection', 2, 'Arborjet Arbor OTC Fungicide 5 oz').limit).toMatch(/non-food palms only/i);
+    // Owner 2026-12-28: no Arbor-OTC on coconut palms until the office confirms the label. No line may list coconut as one of its palms.
+    const coconut = 'No Arbor-OTC on coconut palms until the office confirms the label.';
+    for (const visit of [2, 4]) expect(row('palm_injection', visit, 'Arborjet Arbor OTC Fungicide 5 oz').limit).toContain(coconut);
+    const mainService = protocols.palm_injection.notes.find((line) => line.startsWith('Main service: Arbor-OTC'));
+    expect(mainService).toContain(coconut);
+    expect(mainService.replace(coconut, '')).not.toMatch(/coconut/i);
   });
 
   // Owner 2026-12-26: the label (EPA 100-1483) starts cockroaches at 2.3 lb on the Mole Cricket Bait version and 1.15 lb on the

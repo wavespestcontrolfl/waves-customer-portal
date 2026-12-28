@@ -70,6 +70,21 @@ it("says on every injection who not to inject and what to wear", () => {
   }
 });
 
+it("keeps Arbor-OTC off coconut palms wherever its palms are counted, and off no other product", () => {
+  show(4);
+  tab("Mix");
+  expect(card("Do not use Arbor-OTC").getByText("Coconut palm")).toBeInTheDocument();
+  expect(card("Do not use Arbor-OTC").getByText("Not until the office confirms the label")).toBeInTheDocument();
+  cleanup();
+  show(2);
+  tab("Mix");
+  fireEvent.click(screen.getByRole("button", { name: /Lethal bronzing nearby/ }));
+  expect(card("Do not use Arbor-OTC").getByText("Coconut palm")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
+  fireEvent.click(screen.getByRole("button", { name: /Royal palm bug/ }));
+  expect(screen.queryByText("Coconut palm")).not.toBeInTheDocument();
+});
+
 it("on visit 2 what was found picks the product, its dose for the trunk and the next step", () => {
   show(2);
   tab("Mix");
