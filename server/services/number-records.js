@@ -1,0 +1,116 @@
+'use strict';
+
+/**
+ * Four records that lose money or proof quietly, looked at once a week (owner's brief 2026-12-28). Part of number-checks.js: the same shape and
+ * the same 5:30 AM email, on Mondays. Read-only. Names stay in brackets: dashboard-reader.js drops those before a model reads a line.
+ * Label limits are not here: every finished visit is judged as it closes (completion-label-audit.js).
+ */
+const { addETDays, etDateString } = require('../utils/datetime-et');
+const { dateOnlyString } = require('../utils/date-only');
+const { whereNotInternalTestCustomer } = require('./internal-test-customers');
+const { coveredTermsAsOf } = require('./annual-prepay-renewals');
+const { finished, serviceKeyOf } = require('./real-margins');
+const TaxCalculator = require('./tax-calculator');
+
+const DAYS = 90;
+const WEEK = 7;
+const DEAD_BILL = ['draft', 'void', 'cancelled', 'canceled'];
+const LIVE_VISIT = ['pending', 'confirmed', 'rescheduled', 'en_route', 'on_site'];
+
+const cents = (dollars) => Math.round(Number(dollars || 0) * 100);
+const many = (n, noun) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+const usd = (inCents) => `$${Math.round(inCents / 100).toLocaleString('en-US')}`;
+const sum = (list, valueOf) => list.reduce((total, item) => total + valueOf(item), 0);
+const since = (now, days) => etDateString(addETDays(now, -days));
+const nameOf = (conn) => conn.raw("TRIM(CONCAT(c.first_name, ' ', c.last_name)) AS name");
+const some = (rows) => {
+  const names = [...new Set(rows.map((row) => row.name))];
+  return ` (${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''})`;
+};
+const answer = (name, wrong, fine) => ({ off: wrong.length > 0, line: `${name}: ${wrong.length ? wrong.join('; ') : fine}.` });
+
+// Finished visits booked at $0, against the reasons a visit can be free: a return, a look, a follow-up sold with the job, a paid year.
+async function freeVisits(conn, now) {
+  const rows = await finished(conn).join('customers as c', 'c.id', 'jc.customer_id').whereBetween('jc.service_date', [since(now, DAYS), since(now, 1)])
+    .whereRaw('COALESCE(jc.revenue, 0) = 0 AND ss.annual_prepay_term_id IS NULL AND COALESCE(ss.followup_included, false) = false')
+    .select(nameOf(conn), 'jc.revenue', 'jc.service_type', 'ss.estimated_price', 'ss.followup_included', 'ss.service_key_snapshot', 'ss.service_category_snapshot',
+      conn.raw('(COALESCE(ss.is_callback, false) OR COALESCE(sr.is_callback, false)) AS is_callback'));
+  const paid = rows.filter((row) => !['returns', 'assessments'].includes(serviceKeyOf(row)));
+  const [priced, free] = [paid.filter((row) => cents(row.estimated_price) > 0), paid.filter((row) => !(cents(row.estimated_price) > 0))];
+  return answer(`Visits at $0, ${DAYS} days`, [
+    priced.length && `${priced.length} with a price on the visit but $0 in the job costs${some(priced)}`,
+    free.length && `${free.length} with no price and no reason${some(free)}`,
+  ].filter(Boolean), 'each one has a reason');
+}
+
+// Products logged on finished visits, against the rate: one typed, or an amount over an area.
+async function treatmentRates(conn, now) {
+  const rows = await conn('property_application_history as p').join('products_catalog as c', 'c.id', 'p.product_id').whereNull('p.retracted_at')
+    .whereBetween('p.application_date', [since(now, WEEK), since(now, 1)]).modify(whereNotInternalTestCustomer, 'p.customer_id')
+    .select('c.name', conn.raw('(COALESCE(p.application_rate, 0) > 0 OR (COALESCE(p.quantity_applied, 0) > 0 AND COALESCE(p.area_treated_sqft, 0) > 0)) AS rated')).orderBy('c.name');
+  const none = rows.filter((row) => !row.rated);
+  return answer('Treatment records, 7 days', none.length ? [`${none.length} of ${rows.length} products logged with no rate${some(none)}`] : [], `all ${rows.length} products have a rate`);
+}
+
+/** The visits of one paid year: the plan's own service, inside its dates, linked to it or not (the first one often is not). */
+const visitsOf = (term, visits) => visits.filter((visit) => visit.customer_id === term.customer_id && visit.key === term.key && visit.day >= term.start && visit.day <= term.end);
+
+function judgeTerm(term, visits) {
+  const own = visitsOf(term, visits);
+  const done = own.filter((visit) => visit.status === 'completed');
+  const share = cents(term.prepay_amount) / term.sold;
+  return { ...term, done: done.length, planned: own.length, over: sum(done, (visit) => cents(visit.revenue)) - Math.round(share * done.length), share };
+}
+
+// Paid years, against their visits: how many were sold, what the job costs book for them, and visits after the year ended.
+async function prepaidPlans(conn, now) {
+  const terms = (await coveredTermsAsOf(conn, null).join('customers as c', 'c.id', 't.customer_id').where('t.coverage_visit_count', '>', 0).where('t.prepay_amount', '>', 0)
+    .where('t.term_end', '>=', since(now, 365)).modify(whereNotInternalTestCustomer, 't.customer_id')
+    .select('t.customer_id', 't.term_start', 't.term_end', 't.prepay_amount', 't.coverage_visit_count', 't.coverage_service_type', nameOf(conn)))
+    .map((row) => ({ ...row, sold: Number(row.coverage_visit_count), start: dateOnlyString(row.term_start), end: dateOnlyString(row.term_end), key: serviceKeyOf({ service_type: row.coverage_service_type, revenue: 1 }) }));
+  const visits = (await conn('scheduled_services as s').leftJoin('job_costs as jc', 'jc.scheduled_service_id', 's.id').join('customers as c', 'c.id', 's.customer_id')
+    .whereIn('s.customer_id', terms.map((term) => term.customer_id)).whereIn('s.status', ['completed', ...LIVE_VISIT])
+    .whereRaw('COALESCE(s.is_callback, false) = false AND COALESCE(s.followup_included, false) = false')
+    .select('s.customer_id', 's.status', 's.scheduled_date', 's.service_type', 'jc.revenue', nameOf(conn),
+      conn.raw('EXISTS (SELECT 1 FROM invoices i WHERE i.scheduled_service_id = s.id AND i.status <> ALL(?)) AS billed', [DEAD_BILL])))
+    .map((row) => ({ ...row, day: dateOnlyString(row.scheduled_date), key: serviceKeyOf({ ...row, revenue: 1 }) }));
+  const today = etDateString(now);
+  const judged = terms.map((term) => judgeTerm(term, visits));
+  const short = judged.filter((term) => term.end >= today && term.planned < term.sold);
+  const more = judged.filter((term) => term.done > term.sold);
+  const twice = judged.filter((term) => term.over > term.share);
+  const lastEnd = (customer, key) => terms.filter((term) => term.customer_id === customer && term.key === key).map((term) => term.end).sort().at(-1);
+  const after = visits.filter((visit) => visit.status === 'completed' && !visit.billed && visit.day > (lastEnd(visit.customer_id, visit.key) || visit.day));
+  return answer('Prepaid plans', [
+    short.length && `${short.length} with fewer visits done and booked than were sold${some(short)}`,
+    more.length && `${more.length} with more visits done than were sold${some(more)}`,
+    twice.length && `${twice.length} with ${usd(sum(twice, (term) => term.over))} too much in the job costs, the year's price and its shares both${some(twice)}`,
+    after.length && `${many(after.length, 'visit')} after the paid year ended, with no bill${some(after)}`,
+  ].filter(Boolean), `all ${terms.length} match the visits sold and paid`);
+}
+
+// Bills with no sales tax, against the property they were for: the portal's own tax rule, told that the property is commercial.
+async function salesTax(conn, now) {
+  const bills = await conn('invoices as i').join('customers as c', 'c.id', 'i.customer_id').leftJoin('scheduled_services as s', 's.id', 'i.scheduled_service_id')
+    .leftJoin('customer_properties as p', 'p.id', 's.property_id').whereNotIn('i.status', DEAD_BILL).where('i.total', '>', 0).whereNull('i.payer_id')
+    .whereRaw("(i.created_at AT TIME ZONE 'America/New_York')::date BETWEEN ? AND ?", [since(now, DAYS), since(now, 1)]).modify(whereNotInternalTestCustomer, 'i.customer_id')
+    .select('i.customer_id', 'i.total', 'i.tax_amount', 'i.scheduled_service_id', 's.service_type', nameOf(conn), conn.raw("COALESCE(NULLIF(p.property_type, ''), NULLIF(c.property_type, '')) AS kind"));
+  const untaxed = [];
+  for (const bill of bills.filter((row) => ['commercial', 'business'].includes(row.kind) && cents(row.tax_amount) === 0)) {
+    const due = await TaxCalculator.calculateTax(bill.customer_id, bill.service_type, Number(bill.total), { database: conn, isCommercial: true, scheduledServiceId: bill.scheduled_service_id });
+    if (cents(due.amount) > 0) untaxed.push({ ...bill, due: cents(due.amount) });
+  }
+  const unknown = bills.filter((row) => !row.kind);
+  return answer(`Sales tax, ${DAYS} days`, [
+    untaxed.length && `${many(untaxed.length, 'bill')} for a commercial property with no tax, about ${usd(sum(untaxed, (bill) => bill.due))}${some(untaxed)}`,
+    unknown.length && `${unknown.length} of ${bills.length} bills with no property type on file, so tax cannot be judged${some(unknown)}`,
+  ].filter(Boolean), `all ${bills.length} bills have a property type, and the commercial ones their tax`);
+}
+
+/** In the shape of number-checks.js' CHECKS. */
+const WEEKLY_CHECKS = [
+  ['number_free', 'Visits at $0', freeVisits], ['number_rates', 'Treatment records', treatmentRates],
+  ['number_prepaid', 'Prepaid plans', prepaidPlans], ['number_tax', 'Sales tax', salesTax],
+];
+
+module.exports = { WEEKLY_CHECKS };

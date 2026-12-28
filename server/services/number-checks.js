@@ -2,12 +2,13 @@
 
 /**
  * Eleven numbers the owner runs the business on, each held against a second record that something else wrote, then costs and
- * margins (number-costs.js), then the numbers several screens show, held against each other (number-screens.js) (owner 2026-12-26).
+ * margins (number-costs.js), then the numbers several screens show, held against each other (number-screens.js) (owner 2026-12-26), and on
+ * Mondays the records looked at once a week (number-records.js).
  * Plain code inside the 5:30 AM Morning Ops email; read-only, no email, alert or screen of its own.
  * A check answers { off, line }: `off` when the two records differ, `line` says both. One that cannot run throws, and the email
  * lists it under CHECK BROKE. Two reads of one field prove nothing, so each check names its other record in its comment.
  */
-const { addETDays, etDateString, parseETDateTime } = require('../utils/datetime-et');
+const { addETDays, etDateString, etParts, parseETDateTime } = require('../utils/datetime-et');
 const { SPEED_TO_LEAD_FRESH_START } = require('../utils/speed-to-lead-fresh-start');
 const { KNOWN_CALLER_PHONE_COLS } = require('../utils/known-caller-phone');
 const { scopeToProspects } = require('./lead-statuses');
@@ -17,6 +18,7 @@ const { coveredTermsAsOf } = require('./annual-prepay-renewals');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { COST_CHECKS } = require('./number-costs');
 const { SCREEN_CHECKS } = require('./number-screens');
+const { WEEKLY_CHECKS } = require('./number-records');
 
 const TEN = (column) => `RIGHT(REGEXP_REPLACE(COALESCE(${column}, ''), '\\D', '', 'g'), 10)`;
 const NAME = "TRIM(CONCAT(c.first_name, ' ', c.last_name))";
@@ -305,10 +307,12 @@ const CHECKS = [
   ...SCREEN_CHECKS,
 ];
 
-/** Every number, each on its own: one that breaks takes no other down. */
+const checksOf = (now) => (etParts(now).dayOfWeek === 1 ? [...CHECKS, ...WEEKLY_CHECKS] : CHECKS);
+
+/** Every number of the day, each on its own: one that breaks takes no other down. */
 async function runNumberChecks(conn, nowDate, runCheck) {
   const done = [];
-  for (const [key, label, check] of CHECKS) done.push(await runCheck(key, label, async () => ({ meta: { number: await check(conn, nowDate) } })));
+  for (const [key, label, check] of checksOf(nowDate)) done.push(await runCheck(key, label, async () => ({ meta: { number: await check(conn, nowDate) } })));
   return done;
 }
 
@@ -318,7 +322,8 @@ function numberSection(checks) {
   if (!ran.length) return [];
   const off = ran.filter((number) => number.off);
   const same = ran.length - off.length;
-  const lines = [...off.map((number) => number.line), `${same} of ${CHECKS.length} numbers agree.`];
+  const weekly = checks.filter((check) => WEEKLY_CHECKS.some(([key]) => key === check.key)).length;
+  const lines = [...off.map((number) => number.line), `${same} of ${CHECKS.length + weekly} numbers agree.`];
   return [{ title: 'DO THE NUMBERS AGREE', lines, need: off.length ? 'fix' : undefined }];
 }
 
