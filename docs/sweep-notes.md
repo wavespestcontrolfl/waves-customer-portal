@@ -16,6 +16,26 @@ not re-flag it. Rebuttals and owner rulings go into this file in the same
 session. A weekly ops check rings when a sweep issue is missing or an open one
 has no "Triage done" comment.
 
+## Findings expire after 14 days
+
+This covers every finding: a sweep issue, an audit file, an old report or a note
+from another session.
+
+- A finding is good for 14 days from the day it was last checked. After that,
+  check it again before anyone builds it or asks Adam about it.
+- Check three things: the current code on fresh `origin/main`, the current docs
+  (start with `docs/whats-true-now.md`, then `docs/design/decisions/`), and the
+  gate. The repo does not show if a gate is on: look at production or say it was
+  not looked up.
+- A question to Adam says how it was checked, in one line: "Checked today: still
+  in `file:line`, nothing retired it, switch X is on in production." With no such
+  line, the question is not ready.
+- Fixed or retired: say so on the issue with the PR or the ruling, and drop it.
+  Do not close the issue without Adam's yes.
+
+Why: on 2026-12-28 Adam was asked about refunds of estimate deposits, which he
+had retired on 2026-08-10. The code said so in its first lines.
+
 ## Rebutted findings (do not re-flag)
 
 - A bell-policy silence of an owner-phone `internal_alert` send is audited:
@@ -59,7 +79,7 @@ has no "Triage done" comment.
   that loses calls passes with its old baseline, so parallel conversion PRs
   never conflict on the fixture (test header). CLAUDE.md rule 21 now says so.
   (sweep #7246 B3, triaged 2026-10-31)
-- AGENTS.md sits just under its 30 KiB budget on purpose: `check:domain-rules`
+- AGENTS.md sits just under its budget (26 KiB now) on purpose: `check:domain-rules`
   fails the PR that adds a line, and that PR trims. (sweep #7246 B4, triaged
   2026-10-31)
 - 64 gates read `isProd ? strict : on unless 'false'`, so local development
@@ -125,7 +145,9 @@ has no "Triage done" comment.
 - Merges are gated by the local merge guard (a clean Codex verdict and green
   `tests` on the head), not by GitHub: `main` has no branch protection or
   ruleset, and owner stopping-rule merges use a logged override. A required
-  GitHub check is the owner's call. (sweep #6273 A1, triaged 2026-10-31)
+  GitHub check is the owner's call. (sweep #6273 A1, triaged 2026-10-31) No longer
+  true since 2026-12-23: `main` is protected and `ready to merge` is a required
+  check (`docs/merge-lock.md`).
 - Test-suite false-confidence audit 2026-07-12: the missing CI test-run and
   DB-suite-wiring subclaims are resolved by
   [`.github/workflows/tests.yml`](../.github/workflows/tests.yml), which
