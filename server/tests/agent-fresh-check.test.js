@@ -1,0 +1,99 @@
+const { execFileSync, spawnSync } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const SCRIPT = path.resolve(__dirname, '../../scripts/agent-fresh-check.js');
+const { check, pushDir, TICK_MS } = require(SCRIPT);
+
+let root;
+let remote;
+let work;
+// Git hooks export GIT_DIR and friends; a test repo must not inherit them.
+const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
+const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd, env, encoding: 'utf8' });
+
+function commit(cwd, file, text) {
+  fs.mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true });
+  fs.writeFileSync(path.join(cwd, file), text);
+  git(cwd, 'add', '--', file);
+  git(cwd, 'commit', '-q', '--no-verify', '-m', file);
+}
+
+const hook = (mode, input) => spawnSync('node', [SCRIPT, mode], { cwd: work, env, encoding: 'utf8', input: JSON.stringify({ cwd: work, ...input }) });
+const push = (command = 'git push -u origin topic') => hook('push', { hook_event_name: 'PreToolUse', tool_input: { command } });
+
+beforeEach(() => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'fresh-check-'));
+  remote = path.join(root, 'remote');
+  work = path.join(root, 'work');
+  fs.mkdirSync(remote);
+  git(remote, 'init', '-q', '-b', 'main');
+  commit(remote, 'CLAUDE.md', 'one');
+  commit(remote, 'server/a.js', 'one');
+  git(root, 'clone', '-q', remote, work);
+  git(work, 'checkout', '-q', '-b', 'topic');
+  commit(work, 'server/a.js', 'mine');
+});
+afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+test('a new session is pointed to the page and told how far behind it is', () => {
+  commit(remote, 'CLAUDE.md', 'two');
+  const out = JSON.parse(hook('start', { hook_event_name: 'SessionStart' }).stdout).hookSpecificOutput;
+  expect(out.hookEventName).toBe('SessionStart');
+  expect(out.additionalContext).toContain('docs/whats-true-now.md');
+  expect(out.additionalContext).toContain('1 commits behind main');
+  expect(out.additionalContext).toContain('Read them again: CLAUDE.md');
+});
+
+test('a push stops once for a rule change and once for a shared file, then goes through', () => {
+  expect(push().status).toBe(0);
+  commit(remote, 'CLAUDE.md', 'two');
+  commit(remote, 'server/a.js', 'theirs');
+  const stopped = push();
+  expect(stopped.status).toBe(2);
+  expect(stopped.stderr).toContain('CLAUDE.md');
+  expect(stopped.stderr).toContain('server/a.js');
+  expect(push().status).toBe(0);
+});
+
+test('changes to other files, and other commands, never stop a push', () => {
+  commit(remote, 'server/other.js', 'x');
+  expect(push().status).toBe(0);
+  commit(remote, 'CLAUDE.md', 'two');
+  expect(push('git stash push').status).toBe(0);
+  expect(push('npm test').status).toBe(0);
+});
+
+test('a file change the branch already merged is not reported', () => {
+  check('push', work);
+  commit(remote, 'server/a.js', 'theirs');
+  git(work, 'fetch', '-q', 'origin');
+  git(work, 'merge', '-q', '-X', 'ours', '--no-edit', 'origin/main');
+  expect(push().status).toBe(0);
+});
+
+test('the check while working waits 20 minutes between looks', () => {
+  const now = Date.now();
+  check('start', work, now);
+  commit(remote, 'CLAUDE.md', 'two');
+  expect(check('tick', work, now + TICK_MS - 1)).toEqual([]);
+  expect(check('tick', work, now + TICK_MS).join()).toContain('CLAUDE.md');
+  expect(check('tick', work, now + 2 * TICK_MS)).toEqual([]);
+});
+
+test('a dead network or a folder without git is quiet and lets work go on', () => {
+  fs.renameSync(remote, `${remote}-gone`);
+  expect(push().status).toBe(0);
+  const outside = hook('start', { hook_event_name: 'SessionStart', cwd: root });
+  expect([outside.status, outside.stdout]).toEqual([0, '']);
+});
+
+test('a push is checked in the folder it runs in', () => {
+  const other = path.join(root, 'other');
+  fs.mkdirSync(other);
+  expect(pushDir(`cd ${other} && FOO=1 git push`, work)).toBe(other);
+  expect(pushDir('git -C ../other push origin x', work)).toBe(other);
+  expect(pushDir('git add a && git push', work)).toBe(work);
+  expect(pushDir('git log --grep push', work)).toBeNull();
+});
