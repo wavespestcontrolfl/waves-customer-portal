@@ -215,7 +215,7 @@ function buildRows() {
 
   add('cockroach_treatment', () => rangeRow({
     key: 'cockroach_treatment',
-    name: 'Cockroach Treatment (native / palmetto / German knockdown)',
+    name: 'Cockroach Treatment (any roach, German included)',
     unit: 'per treatment',
     // Standalone and recurring-plan-attached knockdowns, regular and German
     // scales, on typical homes.
@@ -240,21 +240,9 @@ function buildRows() {
     notes: 'Single knockdown visit; larger or more complex homes price higher. A recurring plan prices lower per application.',
   }));
 
-  add('german_roach_cleanout', () => rangeRow({
-    key: 'german_roach_cleanout',
-    name: 'German Roach Cleanout Service',
-    unit: 'per program',
-    values: sweepValues(
-      TYPICAL_FOOTPRINTS,
-      (f) => sp.priceGermanRoach({ footprint: f }),
-      (r) => r.total ?? r.price),
-    notes: 'One price for homes; two visits included.',
-  }));
-
-  // No german_roach_initial row (owner 2026-10-25, "retire"): the legacy
-  // $100 three-visit initial series is no longer sold. German roach work is
-  // the cleanout above, or the first-visit cockroach line on a recurring plan.
-  // The engine still prices it so stored estimates replay as sent.
+  // No German roach row (owner 2026-12-27, one Cockroach Treatment): German
+  // work is the cockroach row above. The engine still prices the retired
+  // cleanout and initial series so stored estimates replay as sent.
 
   add('bed_bug_treatment', () => rangeRow({
     key: 'bed_bug_treatment',

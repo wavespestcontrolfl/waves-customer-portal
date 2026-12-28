@@ -7353,17 +7353,16 @@ public payload is byte-identical today. The gate also feeds the payload's
 cache signature and the blog price-card exclusion like the other gated rows.
 German roach initial row retired (2026-10-25, owner "retire"): the payload no
 longer carries `german_roach_initial` (the legacy $100 "German Roach Initial
-Service (3-Visit)"). German roach work publishes only as
-`german_roach_cleanout`; the engine still prices the legacy series so stored
+Service (3-Visit)"). The engine still prices the legacy series so stored
 estimates replay as sent. The Astro JSON-LD offer map and its fallback
 snapshot drop the key in the paired astro PR.
 German roach cleanout folded into the Cockroach Treatment (2026-12-27, owner): `german_roach`
 leaves `/api/public/services/menu` and stays accepted on `/api/public/quote/calculate` as a
-quote on request (cached pages). The `german_roach_cleanout` row stays in
-`/api/public/pricing-ranges`, since the website's saved price cards name it; its price is the
-Cockroach Treatment's. On `/api/estimates/:token/data` a one-price cockroach row carries
-`pricingModel: "cockroach_flat"` and the `cockroach_treatment` page copy; rows of quotes sent
-before are unchanged. Online booking of `cockroach_control` still needs no advance notice.
+quote on request (cached pages). `/api/public/pricing-ranges` no longer carries
+`german_roach_cleanout`: German roach work publishes as `cockroach_treatment` (the paired astro PR drops
+the key from its snapshot first; no blog price card names it). On `/api/estimates/:token/data` a
+one-price cockroach row carries `pricingModel: "cockroach_flat"` and the `cockroach_treatment` page copy;
+rows of quotes sent before are unchanged. Online booking of `cockroach_control` still needs no advance notice.
 Turf Specialties Pricing V2 (`GATE_TURF_PRICING_V2`, dark, owner 2026-12-02):
 off = `/api/public/pricing-ranges`, `/api/public/services/menu`, and
 `/api/public/quote/calculate` stay byte-identical; on = `lawn_plugging` sweeps

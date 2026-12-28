@@ -1,4 +1,4 @@
-const { NATIVE_CARD_KEY, roachCardKey, roachPick } = require('../services/roach-kind');
+const { NATIVE_CARD_KEY, roachCardKey, roachPick, roachTipKey } = require('../services/roach-kind');
 const { followupVisitMatch, matchServiceProtocol } = require('../services/protocol-matcher');
 const { resolveServiceProtocol } = require('../services/protocol-service-library');
 const protocols = require('../config/protocols.json');
@@ -18,6 +18,19 @@ describe('which roach a cockroach visit treats', () => {
     expect(await roachCardKey(noRead, {}, 'cockroach_control')).toBeNull();
     expect(await roachCardKey(noRead, { roach_kind: 'native' }, 'vehicle_german_roach')).toBeNull();
     expect(await roachCardKey(noRead, { roach_kind: 'native' }, 'pest_general_quarterly')).toBeNull();
+  });
+
+  test('the report tips are for the roach on the screen: an unpicked Cockroach Treatment opens on German', async () => {
+    const key = (visit, own = 'cockroach_control', read = noRead) => roachTipKey(read, visit, own);
+    expect(await key({})).toBe('german_roach');
+    expect(await key({ roach_kind: 'german' })).toBe('german_roach');
+    expect(await key({ roach_kind: 'native' })).toBe('cockroach_control');
+    expect(await key({ roach_kind: 'native' }, 'german_roach')).toBe('cockroach_control');
+    expect(await key({ roach_kind: 'german' }, 'pest_initial_palmetto_knockdown')).toBe('german_roach');
+    const first = () => ({ whereIn: () => ({ whereNotNull: () => ({ first: async () => ({ roach_kind: 'native' }) }) }) });
+    expect(await key({ followup_source_service_id: 'v1' }, 'cockroach_control', first)).toBe('cockroach_control');
+    // Every other booking keeps its own tips.
+    for (const own of ['pest_initial_palmetto_knockdown', 'german_roach_initial', 'vehicle_german_roach', 'pest_general_quarterly', null]) expect(await key({}, own)).toBe(own);
   });
 
   test('a native second treatment does not get the German follow-up card', () => {

@@ -12,6 +12,10 @@ visits, for any roach. Owner: "for roach cleanouts and the cockroach treatment, 
 - Online booking needs no advance notice, unlike the cleanout. Owner 2026-12-28: "No, I don't think they need 2 days notice for online
   booking."
 
+- The website's price list carries one cockroach row.
+- The report tips a technician is offered follow the roach on the visit's screen: the German tips for German, the native tips for
+  native. An unpicked Cockroach Treatment opens on German, so it gets the German tips.
+
 **Left as they are:** restaurants and other businesses (their own four-visit cleanout), vehicle roach treatments, and the first-visit roach
 fee a pest plan adds.
 
