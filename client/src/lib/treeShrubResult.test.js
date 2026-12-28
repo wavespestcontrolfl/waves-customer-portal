@@ -57,7 +57,8 @@ describe("offering both programs, 4 and 6 visits", () => {
 
   it("is for the office's own home quotes, not technicians, walk-ups, moves or commercial jobs", () => {
     expect(shrubProgramOffer(office).both).toBe(true);
-    expect(shrubProgramOffer(office).help).toMatch(/pick 4 or 6 visits/);
+    expect(shrubProgramOffer(office).label).toBe("Program picked first");
+    expect(shrubProgramOffer({ ...office, isAdminOperator: false }).label).toBe("Program");
     expect(shrubProgramOffer({ ...office, form: {} }).both).toBe(undefined);
     expect(shrubProgramOffer({ ...office, isAdminOperator: false }).both).toBe(undefined);
     expect(shrubProgramOffer({ ...office, commercial: true }).both).toBe(undefined);

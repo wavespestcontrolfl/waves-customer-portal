@@ -16,10 +16,10 @@ export function sentWithOneShrubProgram(source) {
 }
 
 // Whether the customer gets both programs, 4 and 6 visits, to pick from (owner 2026-12-28), and what
-// the Program field then says. Technicians, walk-up quotes, moves and commercial jobs quote one program.
+// the program field is then called. Technicians, walk-up quotes, moves and commercial jobs quote one program.
 export function shrubProgramOffer({ form, isAdminOperator, commercial, moves, editMode }) {
   const both = form.svcTs && isAdminOperator && !commercial && !moves.some(Boolean) && !editMode?.oneShrubProgram;
-  return both ? { both: true, help: "The customer can pick 4 or 6 visits. This one is picked first." } : {};
+  return both ? { both: true, label: "Program picked first" } : { label: "Program" };
 }
 
 function countOf(n, noun) {

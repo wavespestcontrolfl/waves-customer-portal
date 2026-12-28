@@ -7609,7 +7609,7 @@ function EstimateToolViewV2({
                           and the payload builder submits 6x to match. 4x
                           (four_x, owner 2026-12-22) is a full-product
                           program, listed last and only for the office. */}
-                      <Field label="Program" id="estimate-tsTier" className="mb-4" help={shrubOffer.help}>
+                      <Field label={shrubOffer.label} id="estimate-tsTier" className="mb-4">
                         <SelectV2 k="tsTier" options={treeShrubProgramOptions({ walkup: isWalkupScope })} />
                       </Field>
                       <Field label="Access" id="estimate-tsAccess" className="mb-4">

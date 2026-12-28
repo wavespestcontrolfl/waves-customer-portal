@@ -89,7 +89,7 @@ it("does not let staff pick a retired program's row on an old quote", async () =
   const row = await screen.findByText(/\/app x 4$/);
   fireEvent.click(row.parentElement);
   expect(calculated()).toHaveLength(0);
-  expect(screen.getByLabelText("Program")).toHaveValue("standard");
+  expect(screen.getByLabelText("Program picked first")).toHaveValue("standard");
 });
 
 it("hides an old 9x price row that carries no program key, unless it was the plan quoted", async () => {
