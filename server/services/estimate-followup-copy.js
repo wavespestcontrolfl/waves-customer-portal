@@ -403,7 +403,7 @@ function itemIsMultiVisitOneTime(item) {
 
 function inputObjectHasMultiVisit(obj) {
   if (!obj || typeof obj !== 'object') return false;
-  return ['germanRoach', 'pestInitialRoach', 'flea', 'bedBug', 'rodentTrapping'].some((key) => {
+  return ['germanRoach', 'vehicleRoach', 'pestInitialRoach', 'flea', 'bedBug', 'rodentTrapping'].some((key) => {
     const val = obj[key];
     return val === true || (Boolean(val) && typeof val === 'object' && val.enabled !== false);
   });

@@ -118,7 +118,7 @@ Use for: every standard residential quote (pest, lawn, mosquito, tree & shrub, t
         operatorPriceAdjustment: OPERATOR_PRICE_ADJUSTMENT_SCHEMA,
         services: {
           type: 'object',
-              description: 'Only services requested in this quote. The server selects the approved React presentation from priced line items. Recurring keys: pest, lawn, mosquito, treeShrub, termiteBait, rodentBait. One-time/specialty keys: oneTimePest, oneTimeLawn, lawnPestControl, oneTimeMosquito, germanRoach (multi-visit cleanout), pestInitialRoach (standalone cockroach treatment), flea, bedBug, stinging, rodentTrapping, trenching, boraCare, preSlabTermiticide. Never substitute generic pest for a specifically requested one-time or cockroach program.',
+              description: 'Only services requested in this quote. The server selects the approved React presentation from priced line items. Recurring keys: pest, lawn, mosquito, treeShrub, termiteBait, rodentBait. One-time/specialty keys: oneTimePest, oneTimeLawn, lawnPestControl, oneTimeMosquito, germanRoach (multi-visit cleanout), pestInitialRoach (standalone cockroach treatment), vehicleRoach (cockroach treatment for a car, truck or van), flea, bedBug, stinging, rodentTrapping, trenching, boraCare, preSlabTermiticide. Never substitute generic pest for a specifically requested one-time or cockroach program.',
           properties: {
             pest: { type: 'object' },
             lawn: { type: 'object' },
@@ -137,6 +137,7 @@ Use for: every standard residential quote (pest, lawn, mosquito, tree & shrub, t
             oneTimeMosquito: { type: 'object' },
             germanRoach: { type: 'object' },
             pestInitialRoach: { type: 'object' },
+            vehicleRoach: { type: 'object' },
             flea: { type: 'object' },
             bedBug: { type: 'object' },
             stinging: { type: 'object' },
@@ -1260,6 +1261,8 @@ const APPROVED_REACT_SERVICE_TEMPLATES = Object.freeze({
   germanRoach: 'cockroach_control',
   german_roach: 'german_roach_cleanout',
   pestInitialRoach: 'cockroach_control',
+  vehicleRoach: 'vehicle_german_roach',
+  vehicle_german_roach: 'vehicle_german_roach',
   pest_initial_roach: 'cockroach_control',
   flea: 'flea_control',
   flea_package: 'flea_control',
@@ -1532,7 +1535,7 @@ const AGENT_ALLOWED_SERVICE_KEYS = new Set([
   'pest', 'lawn', 'mosquito', 'treeShrub', 'termite', 'termiteBait', 'trenching',
   'boraCare', 'preSlabTermiticide', 'preSlabTermidor', 'rodentBait', 'oneTimePest',
   'oneTimeLawn', 'lawnPestControl', 'oneTimeMosquito', 'germanRoach',
-  'pestInitialRoach', 'flea', 'bedBug', 'stinging',
+  'pestInitialRoach', 'vehicleRoach', 'flea', 'bedBug', 'stinging',
   'rodentTrapping', 'palm',
 ]);
 

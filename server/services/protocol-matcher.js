@@ -114,7 +114,7 @@ const MATCH_RULES = [
     visit: 4,
     reason: 'vehicle_roach',
     serviceKeys: ['vehicle_german_roach'],
-    terms: ['vehicle german roach', 'vehicle roach', 'vehicle cockroach'],
+    terms: ['vehicle german roach', 'vehicle roach', 'vehicle cockroach', 'cockroach treatment service vehicle'],
   },
   {
     programKey: 'cockroach',

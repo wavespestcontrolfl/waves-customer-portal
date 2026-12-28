@@ -27,7 +27,7 @@ describe('admin estimate roach UI copy', () => {
 
     // One home price (owner 2026-12-26): the form no longer asks how bad it is.
     expect(source).not.toMatch(/germanRoachSeverity|Infestation Severity|\$450|\$550/);
-    expect(source).toContain('Two visits, $350. ');
+    expect(source).toMatch(/<Field label="Where"[^>]*id="estimate-roachPlace"/);
 
     expect(source).toContain('standaloneRoachTreatment');
     expect(source).toContain('germanRoachCleanoutSelected');

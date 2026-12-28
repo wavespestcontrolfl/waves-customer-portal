@@ -72,7 +72,7 @@ function evaluateBookingSlotPolicy({ serviceKeys = [], serviceLabels = [], date,
 const filterSlotsByServicePolicy = (slots = [], opts = {}) => (Array.isArray(slots) && slots.length ? slots.filter((slot) => slot && evaluateBookingSlotPolicy({ ...opts, date: slot.date, startTime: slot.start_time || slot.windowStart || slot.startTime || slot.start || null }).ok) : []);
 const UNLOCKED_SHORT_FUNNEL_SPECS = Object.freeze([
   ['cockroach_control', 45, 'pest_control', 'Cockroach Treatment Service', ['cockroach treatment']], ['german_roach', 45, 'pest_control', 'German Roach Cleanout Service', []],
-  ['vehicle_german_roach', 30, 'pest_control', 'Vehicle German Roach Treatment', []], ['flea_tick', 45, 'pest_control', 'Flea & Tick Treatment Service', []],
+  ['vehicle_german_roach', 30, 'pest_control', 'Cockroach Treatment Service (Vehicle)', ['vehicle german roach treatment']], ['flea_tick', 45, 'pest_control', 'Flea & Tick Treatment Service', []],
   ['tick_control', 45, 'pest_control', 'Tick Control Service', []], ['wdo_inspection', 90, 'inspection', 'WDO Inspection Service', []],
   ['mud_dauber_removal', 30, 'pest_control', 'Mud Dauber Nest Removal', []], ['rodent_dead_animal_removal', 90, 'rodent', 'Dead Rodent Removal', ['dead rodent removal & odor control', 'dead rodent removal & odor treatment']],
   ['area_addon_web_sweep', 30, 'pest_control', 'Web Sweep Service', []], ['area_addon_fire_ant_yard', 60, 'lawn_care', 'Fire Ant Yard Treatment', []],
