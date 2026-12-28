@@ -191,10 +191,25 @@ describe("ToolHealthPage foundation migration", () => {
     expect(within(screen.getByText("PDFs, last hour").parentElement.parentElement).getByText("Failed").nextElementSibling).toHaveTextContent(/^1$/);
     expect(screen.getByRole("columnheader", { name: "Avg (ms)" })).toBeInTheDocument();
     expect(container).not.toHaveTextContent(/\dms\b/);
-    expect(document.querySelector('[aria-controls="tool-context-0"]')).toHaveTextContent("2 tools · 12 calls · 3 failed (25%)");
+    expect(document.querySelector('[aria-controls="tool-context-0"]')).toHaveTextContent(/2 tools · 12 calls · 3 failedCritical$/);
     expect(document.querySelector('[aria-controls="tool-context-1"]')).toHaveTextContent(/1 tool · 8 calls(?! ·)/);
     // A call refused because its tool was shut off says so in the page's own word.
     expect(screen.getByText("Shut off")).toBeInTheDocument();
+  });
+
+  it("what is wrong comes right after the status, and a failure has one name on every card", async () => {
+    fetch.mockImplementation(async () => ({ ok: true, json: async () => ({ ...runtime, liveCircuitBreakers: { anyOpen: true } }) }));
+    const { container } = mount();
+    await screen.findByText("Overall status");
+    expect(Array.from(container.querySelectorAll("h3"), (title) => title.textContent).slice(0, 3))
+      .toEqual(["Overall status", "Active alerts", "PDFs, last hour"]);
+    // Overall, PDFs and the failing agent's card all say "Failed"; the tool table's header says it too.
+    expect(screen.getAllByText("Failed")).toHaveLength(4);
+    expect(screen.queryByText("Failures")).toBeNull();
+    expect(screen.queryByText("Errors")).toBeNull();
+    // A tool that is off right now is the alert's news: the count's label does not say it again.
+    expect(screen.getByText("Shut-offs").nextElementSibling).toHaveTextContent(/^1$/);
+    expect(container).not.toHaveTextContent("one is off now");
   });
 
   it("a tool row names its source the way the agent card does, and leaves out failures it does not have", async () => {

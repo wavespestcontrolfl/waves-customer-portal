@@ -198,9 +198,7 @@ function PdfRendererCard({ pdfRenderer }) {
 }
 
 function ToolHealthContent({ data, stale, expanded, setExpanded }) {
-  const { overallStatus, summary, agents, contexts, pdfRenderer, recentErrors, alerts, liveCircuitBreakers } =
-    data;
-  const liveCircuitOpen = Boolean(liveCircuitBreakers?.anyOpen);
+  const { overallStatus, summary, agents, contexts, pdfRenderer, recentErrors, alerts } = data;
   // A tool's source reads by the name its agent card carries, not by its stored key.
   const sourceNames = Object.fromEntries(agents.map((agent) => [agent.source, agent.label]));
 
@@ -224,17 +222,15 @@ function ToolHealthContent({ data, stale, expanded, setExpanded }) {
           items={[
             ["Total calls", some(summary.total)],
             ["Success rate", pct(1 - summary.errorRate, summary.total)],
-            ["Failures", some(summary.failed), true],
-            liveCircuitOpen
-              ? ["Shut-offs (one is off now)", summary.circuitOpenCount, true]
-              : ["Shut-offs", some(summary.circuitOpenCount), true],
+            ["Failed", some(summary.failed), true],
+            // A tool that is off right now is the first alert below; it is not said again here.
+            ["Shut-offs", some(summary.circuitOpenCount), true],
             ["Avg duration (ms)", some(summary.avgDurationMs)],
           ]}
         />
       </Card>
 
-      <PdfRendererCard pdfRenderer={pdfRenderer} />
-
+      {/* What is wrong comes right after the status that says something is. */}
       {alerts.length > 0 && (
         <Card>
           <CardHeader>
@@ -264,6 +260,8 @@ function ToolHealthContent({ data, stale, expanded, setExpanded }) {
         </Card>
       )}
 
+      <PdfRendererCard pdfRenderer={pdfRenderer} />
+
       <section aria-labelledby="agent-health-heading">
         <h2 id="agent-health-heading" className="mb-3 text-18 leading-[1.35] font-medium text-zinc-900">
           Agent health
@@ -281,7 +279,7 @@ function ToolHealthContent({ data, stale, expanded, setExpanded }) {
                 className="grid grid-cols-3 gap-3"
                 items={[
                   ["Calls", some(agent.total)],
-                  ["Errors", some(agent.failed), true],
+                  ["Failed", some(agent.failed), true],
                   ["Avg (ms)", some(agent.avgDurationMs)],
                 ]}
               >
@@ -398,7 +396,7 @@ function ContextCard({ context, sourceNames, panelId, isOpen, onToggle }) {
             </span>
             <span className="mt-1 block text-ui-caption font-normal text-ink-secondary u-nums">
               {count(context.toolsUsed, "tool")} · {count(context.total, "call")}
-              {context.failed > 0 && ` · ${context.failed} failed (${pct(context.errorRate, context.total)})`}
+              {context.failed > 0 && ` · ${context.failed.toLocaleString()} failed`}
             </span>
           </span>
           <Badge tone={statusTone(status)} dot className="shrink-0">
@@ -429,7 +427,7 @@ function ContextCard({ context, sourceNames, panelId, isOpen, onToggle }) {
                     <TD data-label="Source" className="text-ink-secondary">{sourceNames[tool.source] || tool.source}</TD>
                     <TD data-label="Calls" nums>{tool.total.toLocaleString()}</TD>
                     <TD data-label="Failed" nums className={cn("text-alert-fg", DROP_EMPTY)}>{some(tool.failed)}</TD>
-                    <TD data-label="Error rate" nums className={cn("text-alert-fg", DROP_EMPTY)}>
+                    <TD data-label="Error rate" nums className={DROP_EMPTY}>
                       {tool.failed > 0 ? pct(tool.errorRate, tool.total) : null}
                     </TD>
                     <TD data-label="Avg (ms)" nums className={DROP_EMPTY}>{some(tool.avgDurationMs)}</TD>
