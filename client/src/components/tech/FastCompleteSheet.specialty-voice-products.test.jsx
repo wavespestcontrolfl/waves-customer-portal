@@ -2,7 +2,7 @@
 // Voice fill on a specialty visit's report flow (GATE_FAST_COMPLETE_VOICE_FILL;
 // owner 2026-10-03 "do item 2": bed bug, cockroach, flea, mosquito and the rest).
 // A lane or typed visit's own read fills its record, never its products, so:
-//  - the products the note names are read and land as rows the tech confirms,
+//  - the products the note names are read and land as rows,
 //    like on a pest visit;
 //  - such a sheet opens with no product, so Generate reads the note for products
 //    FIRST; a note that names none is written without one, and Complete waits for
@@ -124,11 +124,8 @@ describe('a specialty visit, voice fill on', () => {
     const written = request.bodies('generate-report')[0];
     expect(written.products).toEqual([expect.objectContaining({ productId: 'temprid' })]);
     expect(written.productsApplied).toBe('Temprid FX');
-    // the row waits on ✓ before the send
-    const confirms = screen.getByRole('region', { name: 'Confirm what I filled' });
-    expect(within(confirms).getByText(/Temprid FX — 1 fl oz/)).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm Temprid FX — 1 fl oz' }));
+    // the tech is trusted: nothing to confirm
+    expect(screen.queryByRole('button', { name: /^Confirm/ })).toBeNull();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
@@ -176,7 +173,6 @@ describe('a specialty visit, voice fill on', () => {
     await generate();
     await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
     expect(request.bodies('generate-report')[0].products[0].applicationMethod).toBe('broadcast_spray');
-    expect(within(screen.getByRole('region', { name: 'Confirm what I filled' })).getByText(/Temprid FX — 1 fl oz · Broadcast spray/)).toBeTruthy();
   });
 
   test('Crosscheck said in the note works out from the tested sprayer strength when the gallons are picked', async () => {

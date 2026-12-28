@@ -18,8 +18,8 @@ const MOST_PLANNED_GALLONS = 8;
 const CARDS = {
   flea_service: { strengths: [[/\bantapex\b/i, 10], [/\btekko\b/i, 0.66]], sharedTank: true, sqFtPerGallon: 1000 },
   flea_followup: { strengths: [[/\bonslaught\b/i, 0.5]], optional: true },
-  bed_bug_treatment: { strengths: [[/\bcrossfire\b/i, 13], [/\bantapex\b/i, 20]] },
-  bed_bug_followup: { strengths: [[/\bcrossfire\b/i, 13], [/\bantapex\b/i, 20]], optional: true },
+  bed_bug_treatment: { strengths: [[/\bcrossfire\b/i, 13]] },
+  bed_bug_followup: { strengths: [[/\bcrossfire\b/i, 13]], optional: true },
 };
 const cardOf = (response) => CARDS[response?.matchedVisit?.reason] || null;
 
@@ -35,6 +35,8 @@ function floorGallons(card, homeSqft) {
   const gallons = Math.round((Number(homeSqft) / card.sqFtPerGallon) * 2) / 2;
   return gallons > 0 ? Math.min(gallons, MOST_PLANNED_GALLONS) : null;
 }
+/** The gallons a first flea treatment plans for a home, the same on its card as on the Complete sheet. */
+export const fleaGallons = (homeSqft) => floorGallons(CARDS.flea_service, homeSqft);
 
 // The server sends a blank rate when no one strength holds: another booked card mixes the product differently, or its registration
 // or catalog rate does not match the card (server/utils/protocol-label-rate.js).
@@ -53,7 +55,7 @@ function cardRow(row, response, plannedGallons) {
   // The technician enters its amount.
   if (row.mixRate === '' || rateWithheld(response, row.productId)) return { ...row, ...NO_RATE, mixRate: '' };
   return {
-    ...row, methodInput: 'spot_treatment', mixRate: String(strength), amountUnit: row.dimension === 'weight' ? 'g' : 'fl_oz',
+    ...row, methodInput: 'spot_treatment', mixRate: String(strength), rateInput: row.rateInput ?? String(strength), amountUnit: row.dimension === 'weight' ? 'g' : 'fl_oz',
     ...(card.sharedTank && { sharedTank: true }),
     ...(plannedGallons && { plannedGallons, totalAmount: String(Math.round(plannedGallons * strength * 100) / 100) }),
   };
@@ -90,7 +92,7 @@ export function protocolRows({ rows, card: response, products, makeRow, home, bl
   if (own) return own;
   const card = cardOf(response);
   if (!card) return rows;
-  if (!card.optional) return rows.map((row) => cardRow(row, response, card.sqFtPerGallon ? floorGallons(card, home?.dosageHints?.homeSqft) : null));
-  return card.strengths.map(([name]) => products.find((product) => name.test(String(product?.name || '')))).filter(Boolean)
-    .map((product) => ({ ...cardRow(makeRow(product), response, null), active: false }));
+  if (!card.optional) return atMixedRate(rows.map((row) => cardRow(row, response, card.sqFtPerGallon ? floorGallons(card, home?.dosageHints?.homeSqft) : null)), visitId);
+  return atMixedRate(card.strengths.map(([name]) => products.find((product) => name.test(String(product?.name || '')))).filter(Boolean)
+    .map((product) => ({ ...cardRow(makeRow(product), response, null), active: false })), visitId);
 }

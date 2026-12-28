@@ -493,11 +493,11 @@ function escalationReply({ isPortal, teamNotified, firstName, newEmail, say = ''
   // A confirmed email change: the team makes the change, the chat never does.
   if (newEmail) {
     return teamNotified
-      ? `${thanks}. I've sent your new email address, ${newEmail}, to our team. They'll update your account and reply ${teamReplyChannels()}, usually within one business hour between 8 AM and 8 PM. Until then our emails go to the address on file. Is there anything else you'd like me to pass along?`
+      ? `${thanks}. I've sent your new email address, ${newEmail}, to our team. They'll update your account and reply ${teamReplyChannels()} as soon as they can. Until then our emails go to the address on file. Is there anything else you'd like me to pass along?`
       : `${thanks}. I've saved your email change request for our team. If it can't wait, please call us at ${WAVES_SUPPORT_PHONE_DISPLAY}.`;
   }
   return teamNotified
-    ? `${thanks}. I've sent this to our team, and they'll reply ${teamReplyChannels()}, usually within one business hour between 8 AM and 8 PM.${say ? ` ${say}` : ''} Is there anything else you'd like me to pass along?`
+    ? `${thanks}. I've sent this to our team, and they'll reply ${teamReplyChannels()} as soon as they can.${say ? ` ${say}` : ''} Is there anything else you'd like me to pass along?`
     : `${thanks}. I've saved your request for our team. If it can't wait, please call us at ${WAVES_SUPPORT_PHONE_DISPLAY}.`;
 }
 

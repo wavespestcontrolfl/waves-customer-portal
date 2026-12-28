@@ -312,7 +312,7 @@ describe('Commercial compliance, Hillsborough tax, and manual gating', () => {
     });
   });
 
-  describe('oneTimeMosquito $199 floor discount metadata parity', () => {
+  describe('oneTimeMosquito $199 floor (a quote made before the $149 minimum) discount metadata parity', () => {
     test('reports 0%, partial, and full 15% effectiveDiscount cleanly across floor boundary', () => {
       const smallEst = generateEstimate({
         homeSqFt: 1800,
@@ -323,6 +323,7 @@ describe('Commercial compliance, Hillsborough tax, and manual gating', () => {
         priorQualifyingServices: ['pest_control'],
         features: { shrubs: 'moderate', trees: 'moderate', complexity: 'standard' },
         services: { oneTimeMosquito: true },
+        legacyOneTimeMosquitoMin199: true,
         paymentMethod: 'card',
       });
       const smallLine = smallEst.lineItems.find((i) => i.service === 'one_time_mosquito');
@@ -342,6 +343,7 @@ describe('Commercial compliance, Hillsborough tax, and manual gating', () => {
         priorQualifyingServices: ['pest_control'],
         features: { shrubs: 'moderate', trees: 'moderate', complexity: 'standard' },
         services: { oneTimeMosquito: true },
+        legacyOneTimeMosquitoMin199: true,
         paymentMethod: 'card',
       });
       const partialLine = partialEst.lineItems.find((i) => i.service === 'one_time_mosquito');
@@ -368,6 +370,7 @@ describe('Commercial compliance, Hillsborough tax, and manual gating', () => {
         priorQualifyingServices: ['pest_control'],
         features: { shrubs: 'moderate', trees: 'moderate', complexity: 'standard' },
         services: { oneTimeMosquito: true },
+        legacyOneTimeMosquitoMin199: true,
         paymentMethod: 'card',
       });
       const largeLine = largeEst.lineItems.find((i) => i.service === 'one_time_mosquito');

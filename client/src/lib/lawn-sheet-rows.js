@@ -65,6 +65,19 @@ export function lawnRateText(row, rate) {
   return `${said} per ${/gal/i.test(per || '') ? 'gallon' : '1,000 sq ft'}`;
 }
 
+// As the server's own rule (spreader-settings.json rateTolerance): a dial number is only for the rate it was printed at.
+const DIAL_ROOM = 0.03 + 1e-9;
+
+/** "Dial 9½", the push spreader's number for the pounds this row puts down; '' with none on file for that rate. */
+export function dialText(row, rate) {
+  const [unit, per] = String(rate?.unit || '').split('/');
+  if (/gal/i.test(per || '')) return '';
+  const pounds = convertAmount(rate?.rate, unit.trim().toLowerCase().replace(/\s+/g, '_'), 'lb', row.dimension);
+  const near = (row.product?.dial_rates || []).find(({ lbPer1000 }) => Math.abs(lbPer1000 - pounds) / lbPer1000 <= DIAL_ROOM);
+  if (!near) return '';
+  return `Dial ${near.dial}${near.walkFt ? `, walk ${near.walkFt} ft apart` : ''}`;
+}
+
 /** More than any lawn takes: anything above is a typing slip. */
 export const MOST_LAWN_GALLONS = 1000;
 

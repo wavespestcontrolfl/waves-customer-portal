@@ -33,7 +33,6 @@ const REQUESTS = [
   ["channelMix", "/admin/dashboard/channel-mix", "growth", true],
   ["callsThisMonth", "/admin/dashboard/calls-this-month", "growth"],
   ["callPipeline", "/admin/call-recordings/stats", "growth"],
-  ["routeCalibration", "/ai/admin/calls/route-calibration?days=30", "growth"],
   ["leadFunnel", "/admin/dashboard/lead-funnel", "growth", true],
   ["serviceLines", "/admin/dashboard/service-lines", "growth", true],
   ["ebitda", "/admin/dashboard/ebitda-bridge", "profit"],
@@ -45,6 +44,7 @@ const REQUESTS = [
   ["reportEngagement", "/admin/dashboard/report-engagement", "retention"],
   ["billing", "/admin/billing-health", "cash"],
   ["cashForecast", "/admin/dashboard/cash-runway", ["cash", "key"]],
+  ["chartHeadlines", "/admin/dashboard/chart-headlines", "key"],
 ];
 const OPERATIONAL_KEYS = new Set(["today"]);
 // A feed may only show data, and above all an empty backlog or a zero, after
@@ -59,7 +59,6 @@ const REQUIRED_SHAPE = {
   data: (value) => isRecord(value.kpis),
   callsThisMonth: (value) => Array.isArray(value.sources),
   callPipeline: (value) => value.processing != null,
-  routeCalibration: (value) => Array.isArray(value.byAction),
   opsMetrics: (value) => isRecord(value.errors),
   buyerView: isBuyerViewPayload,
   revenueByMonth: (value) => Array.isArray(value.months),

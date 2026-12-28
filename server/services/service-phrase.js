@@ -35,13 +35,50 @@ function servicesPhrase(names) {
   return `${list.join(', ')} and ${/service$/i.test(last) ? `${last}s` : `${last} services`}`;
 }
 
-/** "… services with Waves is booked" → "are booked". Any other wording an admin saved is left alone. */
+/** A customer's several jobs of one day, said as a count: "3 services" (owner 2026-12-28 "Yes."). */
+const countedServices = (count) => `${count} services`;
+const isCounted = (label) => /^\d+ services$/.test(label || '');
+const withWaves = (label) => label.replace(' services', ' Waves services');
+
+/** What an invoice was for, to the customer: the count its title carries when it bills a day's linked jobs, else its service. */
+const invoiceServiceName = (invoice) => (isCounted(invoice?.title) ? invoice.title : invoice?.service_type);
+
+/**
+ * "take care of your Quarterly Pest Control service", "… of your 3 services": a concrete type reads naturally, and an invoice
+ * with none says "your recent service".
+ */
+function invoiceServicePhrase(invoice) {
+  const name = invoiceServiceName(invoice);
+  if (isCounted(name)) return `your ${name}`;
+  return name ? `your ${name} service` : 'your recent service';
+}
+
+/**
+ * "… services with Waves is booked" → "are booked"; a count reads "your 3 Waves services", not "your Waves 3 services visit".
+ * Any other wording an admin saved is left alone.
+ */
 function agreeWithServices(body, label) {
   if (!body || !/services$/i.test(label || '')) return body;
+  if (isCounted(label)) {
+    const said = withWaves(label);
+    return body.replaceAll(`Waves ${label} visit`, said).replaceAll(`Waves ${label}`, said)
+      .replaceAll(`${said} is `, `${said} are `).replaceAll(`${label} with Waves is `, `${label} with Waves are `);
+  }
   return [' is ', ' with Waves is '].reduce((text, verb) => text.replace(`${label}${verb}`, () => `${label}${verb.replace('is', 'are')}`), body);
 }
 
 /** The emails say "Your {service_type} visit is …": the names alone, since it is one visit. */
-const servicesForVisitSentence = (label) => String(label || '').replace(/ services$/, '').replace(/-Services$/, '-Service');
+const servicesForVisitSentence = (label) => (isCounted(label) ? withWaves(label)
+  : String(label || '').replace(/ services$/, '').replace(/-Services$/, '-Service'));
 
-module.exports = { distinctNames, shortNames, servicesPhrase, agreeWithServices, servicesForVisitSentence };
+/** The email twin of a count: a block's "{{service_type}} visit is" reads "3 Waves services are". Any other service: unchanged. */
+function blocksForCount(blocks, serviceType) {
+  if (!/^\d+ Waves services$/.test(serviceType || '') || !Array.isArray(blocks)) return blocks;
+  const reword = (text) => text.replace(/(\{\{\s*service_type\s*\}\}) visit is\b/g, '$1 are').replace(/(\{\{\s*service_type\s*\}\}) visit\b/g, '$1');
+  return blocks.map((block) => (typeof block?.content === 'string' ? { ...block, content: reword(block.content) } : block));
+}
+
+module.exports = {
+  distinctNames, shortNames, servicesPhrase, agreeWithServices, servicesForVisitSentence, countedServices, invoiceServiceName, invoiceServicePhrase,
+  blocksForCount,
+};

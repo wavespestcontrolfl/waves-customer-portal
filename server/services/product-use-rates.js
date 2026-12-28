@@ -177,12 +177,15 @@ function calcGranularBagMath(productName, totalLb, catalogBagLb, overrideBagLb) 
   return { bagWeightLb, wholeBags, leftoverLb };
 }
 
+// Under a pound (a bait, a dust) is weighed in ounces: in pounds, two decimals would round it to nothing.
+const formatDryLb = (lb) => (lb < 1 ? formatFieldAmount(lb * 16, 'oz') : `${round(lb, 2)} lb`);
+
 function calcPer1000({ product, site, rate, gallons, sqft, carrier, bagWeightLb }) {
   if (/^lbs?$/i.test(site.unit) && !site.carrierGalPer1000) {
     if (!(sqft > 0)) return { error: 'Enter lawn area in sq ft (> 0).' };
-    const totalLb = round((sqft / 1000) * rate, 2);
+    const totalLb = round((sqft / 1000) * rate, 4);
     return {
-      amount: totalLb, unit: 'lb', formattedAmount: `${totalLb} lb`, areaSqft: Math.round(sqft),
+      amount: totalLb, unit: 'lb', formattedAmount: formatDryLb(totalLb), areaSqft: Math.round(sqft),
       ...calcGranularBagMath(product.name, totalLb, product.net_bag_weight_lb, bagWeightLb),
       spreader: spreaderSetting({ names: [product.name], lbPer1000: rate }),
       formula: `${sqft} sq ft ÷ 1,000 × ${rate} lb`,

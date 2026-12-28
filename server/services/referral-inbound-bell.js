@@ -373,5 +373,7 @@ module.exports = {
   syncReferralInboundBells,
   closeReferralInboundBell,
   buttonHandler,
+  confirmLabel,
+  fitWhy,
   _private: { composeCard, sureReferrer, confirmEarnsMilestone, syncCard, runButton, KEY_PREFIX, LINK, CATEGORY, CLOSE_RESOLUTIONS },
 };

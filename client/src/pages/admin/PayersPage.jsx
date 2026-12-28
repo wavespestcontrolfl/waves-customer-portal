@@ -339,7 +339,7 @@ export default function PayersPage() {
           <ActionSlider
             label="Payer actions"
             actions={[
-              { key: "new", label: <><Plus size={17} strokeWidth={2} aria-hidden="true" />New payer</>, onClick: openNew },
+              { key: "new", label: <><Plus size={17} strokeWidth={2} aria-hidden="true" />Payer</>, "aria-label": "New payer", onClick: openNew },
               { key: "unpaid", label: "Unpaid statements", onClick: openUnpaidStatements },
             ]}
           />

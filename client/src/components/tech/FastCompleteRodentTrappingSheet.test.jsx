@@ -64,14 +64,14 @@ async function open({ serviceKey = 'rodent_trapping', trapsOut = false, maps = n
 }
 const tap = (name) => fireEvent.click(screen.getByRole('button', { name }));
 const type = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
-const note = (value) => fireEvent.change(screen.getByPlaceholderText(/where the traps are/), { target: { value } });
+const note = (value) => fireEvent.change(screen.getByPlaceholderText('What did you find?'), { target: { value } });
 const footer = () => document.querySelector('.tech-visit-complete');
 const page = () => document.querySelector('.tech-visit-form-area').textContent;
 async function addPhoto(label) {
   fireEvent.change(screen.getByLabelText(`${label} photo file`), { target: { files: [new File(['x'], `${label}.jpg`, { type: 'image/jpeg' })] } });
   await screen.findByRole('button', { name: `Retake ${label} photo` });
 }
-const finish = async () => { fireEvent.click(footer()); await screen.findByText('Rodent trapping complete'); };
+const finish = async () => { fireEvent.click(footer()); await screen.findByText('Service complete'); };
 const accepted = (values) => validateTypedFindings({ type: 'rodent_trapping', values, expectedType: 'rodent_trapping', enforceRequired: true });
 
 const NO_MAP = [new Error('network')];

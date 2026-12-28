@@ -248,7 +248,7 @@ function VisitNameRow({ service, onViewCustomer, owesCompletion, showPrepaid = t
       {owesCompletion?.(service) && <CloseoutOwedChip />}
       {showPrepaid && service.prepaidAmount != null && Number(service.prepaidAmount) > 0 && (
         <span
-          className="inline-flex items-center shrink-0 rounded-full uppercase tracking-label font-medium"
+          className="inline-flex items-center shrink-0 rounded-full font-medium"
           style={{ height: 18, padding: '0 6px', background: 'var(--waves-tint-success-bg)', color: 'var(--waves-tint-success-ink)', fontSize: 14 }}
           title="Prepaid"
         >$</span>
@@ -413,7 +413,7 @@ function AnytimeStrip({ services, dayLabel, scheduledDate, onEdit, onTreatmentPl
       style={{ height: ANYTIME_HEADER_HEIGHT, borderBottom: '1px solid var(--border-default, #e4e4e7)' }}
     >
       {services.length > 0 && (
-        <div className="text-14 uppercase tracking-label text-ink-tertiary">
+        <div className="text-14 text-ink-tertiary">
           Any time
         </div>
       )}
@@ -685,7 +685,7 @@ function UnassignedRail({ items, onEdit, onTreatmentPlan, onViewCustomer, owesCo
           </button>
         ) : (
           <>
-            <span className="uppercase tracking-label text-ink-tertiary font-medium text-14">Unassigned</span>
+            <span className="text-ink-tertiary font-medium text-14">Unassigned</span>
             <div className="flex items-center gap-2">
               {/* Count rendered in waves-blue + bold so the dispatcher can
                   spot a non-zero unassigned backlog at a glance. */}

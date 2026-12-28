@@ -217,7 +217,7 @@ async function contactDevicesAllowed(subs, purpose, customerId, database = db) {
   const ContactPrefs = require('./contact-notification-prefs');
   if (!purpose.allowed || !ContactPrefs.contactPrefsLive()) return holderSubs;
   const {
-    findServiceContactSlotByPhoneKey, contactSlotMayLogIn, slotWithheldFromReports, withAccountPrimaryContact,
+    findServiceContactSlotByPhoneKey, contactSlotMayLogIn, serviceReportWithheldFromSlot, withAccountPrimaryContact,
     getServiceContactSlots, phoneKeyOf,
   } = require('./customer-contact');
   const kept = [];
@@ -250,7 +250,7 @@ async function contactDevicesAllowed(subs, purpose, customerId, database = db) {
     if (!contactSlotMayLogIn(customer, sub.contact_phone_key)) continue;
     const key = phoneKeyOf(sub.contact_phone_key);
     const slots = getServiceContactSlots(customer).filter((s) => s.phone && phoneKeyOf(s.phone) === key);
-    if (purpose.column === 'service_completed' && slots.some((s) => slotWithheldFromReports(customer, s))) continue;
+    if (purpose.column === 'service_completed' && slots.some((s) => serviceReportWithheldFromSlot(customer, s))) continue;
     // Push rides the contact's TEXT choice: a purpose they declined, texts
     // off, or an email-only delivery choice all hold the push too.
     if (!ContactPrefs.contactAllows(prefRows.get(id).get(String(sub.contact_phone_key)) || null, purpose.column, 'sms')) continue;

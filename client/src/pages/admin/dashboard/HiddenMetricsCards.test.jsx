@@ -23,6 +23,7 @@ describe("OpsScoreboardCard", () => {
     );
     const vmVal = screen.getByText("25%");
     expect(vmVal.className).toContain("text-alert-fg");
+    expect(screen.getByText("5 VM · 10 AI · 3 staff · 2 transferred")).toBeInTheDocument();
     expect(screen.getByText("11.4m")).toBeInTheDocument();
     expect(screen.getByText(/313 van mi/)).toBeInTheDocument();
     expect(screen.getByText("40%")).toBeInTheDocument();

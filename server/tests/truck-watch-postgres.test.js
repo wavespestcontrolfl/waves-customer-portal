@@ -29,17 +29,10 @@ describeDb('truck watch', () => {
   const customerIds = [];
   const imeis = [];
   const saved = { hours: process.env.GATE_TECH_SHIFT_HOURS, days: process.env.GATE_TECH_WORK_DAYS };
-  let watch;
-  const run = (when) => watch.runTruckWatch(when);
+  const run = (when) => require('../services/truck-watch').runTruckWatch(when);
 
   beforeEach(() => {
     jest.clearAllMocks();
-    // The morning list remembers the day it sent: a new copy of the module for each test, on the same database.
-    jest.isolateModules(() => {
-      jest.doMock('../models/db', () => db);
-      jest.doMock('../services/logger', () => logger);
-      watch = require('../services/truck-watch');
-    });
     process.env.GATE_TECH_SHIFT_HOURS = 'true';
     process.env.GATE_TECH_WORK_DAYS = 'true';
   });
@@ -99,14 +92,16 @@ describeDb('truck watch', () => {
     });
     return id;
   };
+  // `first`: the oldest position that reached us, when that is not the start; `said: false`: the trip-start never came.
   // `last`: the newest position that reached us, when that is not the end; `endAt`: the trip-end's own position.
-  const drive = async (tech, from, to, start, end, { ended = true, last = [to, end], endAt } = {}) => {
+  const drive = async (tech, from, to, start, end, { ended = true, said = true, first = [from, start], last = [to, end], endAt } = {}) => {
     const transactionId = randomUUID();
     const log = (event_type, payload, received_at) => db('bouncie_webhook_log').insert({
       event_type, vehicle_imei: tech.imei, received_at, dedupe_key: randomUUID(), payload: JSON.stringify({ transactionId, ...payload }),
     });
     const point = (place, when) => ({ timestamp: when.toISOString(), gps: { lat: place.lat, lon: place.lng } });
-    await log('trip-data', { data: [point(from, start), point(...last)] }, end);
+    if (said) await log('trip-start', { start: { timestamp: start.toISOString() } }, start);
+    await log('trip-data', { data: [point(...first), point(...last)] }, end);
     if (ended) await log('trip-end', { end: { timestamp: end.toISOString(), ...(endAt && { gps: { lat: endAt.lat, lon: endAt.lng } }) } }, end);
   };
   const told = (tech) => db('notifications').where({ recipient_type: 'admin' })
@@ -198,9 +193,9 @@ describeDb('truck watch', () => {
       await db('time_entries').insert({ technician_id: tech.id, entry_type: 'shift', status: 'completed', clock_in: at('09:00'), clock_out: at('19:00'), source: 'manual' });
       await drive(tech, HOME, CUSTOMER, at('07:00'), at('07:40'));
       await run(at('07:41'));
-      await drive(tech, CUSTOMER, SHOP, at('18:50'), at('19:10'));
+      await drive(tech, CUSTOMER, SUPPLIER, at('18:50'), at('19:10'));
       await run(at('19:11'));
-      await drive(tech, SHOP, HOME, at('20:30'), at('20:50')); // late, but the way home
+      await drive(tech, SUPPLIER, HOME, at('20:30'), at('20:50')); // late, but the way home
       await run(at('20:51'));
       expect(await titles(tech)).toEqual([]);
       await drive(tech, HOME, SHOP, at('21:30'), at('21:50'));
@@ -252,7 +247,7 @@ describeDb('truck watch', () => {
     await makeVisit(tech, { status: 'completed', lat: SHOP.lat, lng: SHOP.lng });
     await drive(tech, HOME, SHOP, at('08:30'), at('09:00'));
     await drive(tech, SHOP, HOME, at('10:00'), at('10:30'));
-    await run(at('07:01', NEXT));
+    await run(at('10:31'));
     expect(await titles(tech)).toEqual([]);
   });
 
@@ -264,30 +259,65 @@ describeDb('truck watch', () => {
       await drive(tech, HOME, CUSTOMER, at('08:30'), at('09:00'));
       await drive(tech, CUSTOMER, HOME, at('10:00'), at('10:30'));
       await drive(tech, HOME, CUSTOMER, at('11:30'), at('12:00'));
-      await run(at('07:01', NEXT));
+      await run(at('12:01'));
       expect(await titles(tech)).toEqual([]);
     } finally {
       await db('geo_fences').where({ id: fence.id }).del();
     }
   });
 
-  test('the morning list names only the long stops that were nowhere we work, once', async () => {
+  test('a long stop that was nowhere we work is told when the truck leaves it, once', async () => {
     const tech = await makeTech();
     await makeVisit(tech, { status: 'completed' });
     await drive(tech, HOME, CUSTOMER, at('08:30'), at('09:00'));
     await drive(tech, CUSTOMER, SHOP, at('11:00'), at('11:30'));
+    await run(at('12:14')); // still parked there
+    expect(await titles(tech)).toEqual([]);
     await drive(tech, SHOP, CUSTOMER, at('12:15'), at('12:45'));
+    await run(at('12:46'));
+    await run(at('12:48'));
+    const [row, ...more] = await told(tech);
+    expect([row.title, row.body, more]).toEqual(['Schedule — Mike made a stop not on the route', 'Wed, Mar 12, 11:30 AM to 12:15 PM, near Venice', []]);
+    expect(row.detail).toContain(`maps?q=${SHOP.lat.toFixed(5)}`);
     await drive(tech, CUSTOMER, SHOP, at('14:00'), at('14:30'));
     await drive(tech, SHOP, SUPPLIER, at('14:38'), at('15:10')); // eight minutes: gas
     await drive(tech, SUPPLIER, HOME, at('15:35'), at('16:10'));
-    await run(at('06:30', NEXT));
+    await run(at('16:11'));
+    await run(at('07:30', NEXT));
+    expect(await titles(tech)).toHaveLength(1);
+    // A second one the same day is its own notice.
+    await drive(tech, HOME, SHOP, at('16:15'), at('16:20'));
+    await drive(tech, SHOP, HOME, at('16:40'), at('16:55'));
+    await run(at('16:56'));
+    expect(await titles(tech)).toHaveLength(2);
+  });
+
+  test('a stop is measured by the times the tracker states, never by which positions came first', async () => {
+    const tech = await makeTech();
+    await makeVisit(tech, { status: 'completed' });
+    await drive(tech, CUSTOMER, SHOP, at('11:00'), at('11:30'));
+    await drive(tech, SHOP, CUSTOMER, at('11:40'), at('12:10'), { first: [SHOP, at('11:50')] }); // ten minutes, not twenty
+    await run(at('12:11'));
+    await run(at('13:20'));
     expect(await titles(tech)).toEqual([]);
-    await run(at('07:01', NEXT));
-    await run(at('07:03', NEXT));
-    const rows = await told(tech);
-    expect(rows.map((row) => [row.title, row.body])).toEqual([
-      ['Schedule — Mike made 1 stop not on the route', 'Wed, Mar 12: 11:30 AM for 45 min near Venice'],
-    ]);
-    expect(rows[0].detail).toContain(`maps?q=${SHOP.lat.toFixed(5)}`);
+  });
+
+  test('a stop whose trip-start never came waits an hour for late positions, then is told', async () => {
+    const tech = await makeTech();
+    await makeVisit(tech, { status: 'completed' });
+    await drive(tech, CUSTOMER, SHOP, at('11:00'), at('11:30'));
+    await drive(tech, SHOP, CUSTOMER, at('12:15'), at('12:45'), { said: false });
+    await run(at('12:46'));
+    expect(await titles(tech)).toEqual([]);
+    await run(at('13:16'));
+    expect(await titles(tech)).toEqual(['Schedule — Mike made a stop not on the route']);
+  });
+
+  test('a stop on a day off is told as the drive, not as a stop too', async () => {
+    const tech = await makeTech({ work_days: [1, 2, 4] });
+    await drive(tech, HOME, SHOP, at('10:00'), at('10:30'));
+    await drive(tech, SHOP, HOME, at('11:30'), at('12:00'));
+    await run(at('12:01'));
+    expect(await titles(tech)).toEqual(['Schedule — Mike drove the truck on a day off']);
   });
 });

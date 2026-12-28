@@ -10,9 +10,9 @@ const call = (date, hour, over = {}) => ({ date, hour, minute: 5, answered: true
 const band = (low, high) => ({ calls: { low, mid: low, high } });
 const base = {
   today: '2026-12-22', plan: { ...PLAN, end: RUN_END, openWeekBudget: 1000 }, doneDays: 0, weekBudget: 300.02, expected: { enough: band(6, 11), few: band(0, 3) }, performanceMax: false, otherBudget: null,
-  matt: { places: 44, weeks: [{ week: '2027-01-04', booked: 21, open: 23, rideAlong: true }, { week: '2027-01-18', booked: 18, open: 26, rideAlong: false }] },
+  matt: { places: 44, weeks: [{ week: '2027-01-18', booked: 21, open: 23, rideAlong: true }, { week: '2027-02-01', booked: 18, open: 26, rideAlong: false }] },
 };
-const MATT_LINE = 'Matt, week of Jan 4 (ride-along): 21 of 44 places booked, 23 open';
+const MATT_LINE = 'Matt, week of Jan 18 (ride-along): 21 of 44 places booked, 23 open';
 const practice = {
   kind: 'practice', days: [{ date: '2026-12-20', darkAt: null, spend: 0 }, { date: '2026-12-21', darkAt: { hour: 14, minute: 27 }, spend: 60 }, { date: '2026-12-22', darkAt: null, spend: 0 }],
   calls: [call('2026-12-21', 14, { minute: 27, answered: false })], totals: { calls: 1, spend: 60, missed: 1, customers: 0 },
@@ -61,20 +61,20 @@ describe('lsa simulation: the lines of the morning email', () => {
     expect(lines[5]).toBe('There is a Performance Max campaign in the account. Its calls and cost may not be in these numbers');
   });
 
-  test('from Jan 4 it names the limit that Google has now, and an own week of Matt is no ride-along', () => {
-    const data = { ...base, today: '2027-01-12', doneDays: 15, weekBudget: 1000.02, ad: real(), matt: { places: 44, weeks: base.matt.weeks.slice(1) } };
-    expect(formatLsaSimulationLines(data).slice(-2)).toEqual(['The LSA limit is now $1,000 a week', 'Matt, week of Jan 18: 18 of 44 places booked, 26 open']);
-    expect(formatLsaSimulationLines({ ...data, today: '2027-01-03' }).join()).not.toContain('The LSA limit is now');
+  test('from Jan 18 it names the limit that Google has now, and an own week of Matt is no ride-along', () => {
+    const data = { ...base, today: '2027-01-26', doneDays: 29, weekBudget: 1000.02, ad: real(), matt: { places: 44, weeks: base.matt.weeks.slice(1) } };
+    expect(formatLsaSimulationLines(data).slice(-2)).toEqual(['The LSA limit is now $1,000 a week', 'Matt, week of Feb 1: 18 of 44 places booked, 26 open']);
+    expect(formatLsaSimulationLines({ ...data, today: '2027-01-17' }).join()).not.toContain('The LSA limit is now');
   });
 
-  test('ends on its own: no email line and no read after the last day, no panel after January', async () => {
+  test('ends on its own: no email line and no read after the last day, no panel after Feb 14', async () => {
     let reads = 0;
     const conn = { raw: () => { reads += 1; return Promise.reject(new Error('read after the last day')); } };
-    expect(formatLsaSimulationLines({ ...base, today: '2027-01-19', ad: practice })).toEqual([]);
-    expect(await loadLsaSimulationLines(conn, new Date('2027-01-19T10:30:00Z'))).toEqual([]);
-    expect(await buildLsaSimulation({ conn, now: new Date('2027-02-01T12:00:00Z') })).toBeNull();
+    expect(formatLsaSimulationLines({ ...base, today: '2027-02-02', ad: practice })).toEqual([]);
+    expect(await loadLsaSimulationLines(conn, new Date('2027-02-02T10:30:00Z'))).toEqual([]);
+    expect(await buildLsaSimulation({ conn, now: new Date('2027-02-15T12:00:00Z') })).toBeNull();
     expect(reads).toBe(0);
-    expect([EMAIL_LAST_DAY, LAST_DAY]).toEqual(['2027-01-18', '2027-01-31']);
+    expect([EMAIL_LAST_DAY, LAST_DAY]).toEqual(['2027-02-01', '2027-02-14']);
   });
 
   test('a database problem never blocks the email', async () => {
@@ -128,41 +128,41 @@ describe('lsa simulation: rows from the database', () => {
   });
 
   test("Matt's next five weeks: from the ride-along, later from this week; more stops than places is 0 open", async () => {
-    const matt = [{ week: '2027-01-04', booked: 21 }, { week: '2027-01-18', booked: 50 }];
+    const matt = [{ week: '2027-01-18', booked: 21 }, { week: '2027-02-01', booked: 50 }];
     const read = async (now) => (await buildLsaSimulation({ conn: fakeConn({ callers: dailyCallers('2026-12-23', 120), matt }), now: new Date(now) })).matt.weeks;
     expect(await read('2026-12-23T17:00:00Z')).toEqual([
-      { week: '2027-01-04', booked: 21, open: 23, rideAlong: true }, { week: '2027-01-11', booked: 0, open: 44, rideAlong: true },
-      { week: '2027-01-18', booked: 50, open: 0, rideAlong: false }, { week: '2027-01-25', booked: 0, open: 44, rideAlong: false }, { week: '2027-02-01', booked: 0, open: 44, rideAlong: false },
+      { week: '2027-01-18', booked: 21, open: 23, rideAlong: true }, { week: '2027-01-25', booked: 0, open: 44, rideAlong: true },
+      { week: '2027-02-01', booked: 50, open: 0, rideAlong: false }, { week: '2027-02-08', booked: 0, open: 44, rideAlong: false }, { week: '2027-02-15', booked: 0, open: 44, rideAlong: false },
     ]);
-    expect((await read('2027-01-31T17:00:00Z'))[0].week).toBe('2027-01-25'); // a Sunday belongs to the week that ends
+    expect((await read('2027-02-14T17:00:00Z'))[0].week).toBe('2027-02-08'); // a Sunday belongs to the week that ends
   });
 
-  test('until Jan 3 another limit is a warning; from Jan 4 the simulation follows the limit that Google has', async () => {
-    const callers = dailyCallers('2027-01-12', 150, [10, 15]).map((c, i) => ({ ...c, pick: 0.25 + i / 1e6 }));
+  test('until Jan 17 another limit is a warning; from Jan 18 the simulation follows the limit that Google has', async () => {
+    const callers = dailyCallers('2027-01-26', 150, [10, 15]).map((c, i) => ({ ...c, pick: 0.25 + i / 1e6 }));
     const read = async (now, daily) => {
       const { otherBudget, text, expected } = await buildLsaSimulation({ conn: fakeConn({ callers, campaign: { status: 'active', daily_budget_current: daily } }), now: new Date(now) });
       return [otherBudget, text.limit, expected.enough.calls.high];
     };
-    expect(await read('2027-01-03T17:00:00Z', '142.86')).toEqual([1000, null, 6]); // 6 days, one call a day as planned
-    expect(await read('2027-01-12T17:00:00Z', '142.86')).toEqual([null, 'The LSA limit is now $1,000 a week', 23]); // 7 days of one call, 8 days of two
-    expect(await read('2027-01-12T17:00:00Z', '42.86')).toEqual([null, 'The LSA limit is now $300 a week', 15]); // never raised
+    expect(await read('2027-01-17T17:00:00Z', '142.86')).toEqual([1000, null, 20]); // 20 days, one call a day as planned
+    expect(await read('2027-01-26T17:00:00Z', '142.86')).toEqual([null, 'The LSA limit is now $1,000 a week', 37]); // 21 days of one call, 8 days of two
+    expect(await read('2027-01-26T17:00:00Z', '42.86')).toEqual([null, 'The LSA limit is now $300 a week', 29]); // never raised
   });
 
   test('a budget that Google did not send is unknown, never $0: no false warning, and no comparison that needs it', async () => {
-    const read = (now) => buildLsaSimulation({ conn: fakeConn({ callers: dailyCallers('2027-01-12', 150), campaign: { status: 'active', daily_budget_current: null } }), now: new Date(now) });
-    const before = await read('2027-01-03T17:00:00Z'); // these days follow the plan
-    expect([before.weekBudget, before.otherBudget, before.text.warnings, before.expected.enough.calls.high]).toEqual([null, null, [], 6]);
-    const after = await read('2027-01-12T17:00:00Z');
+    const read = (now) => buildLsaSimulation({ conn: fakeConn({ callers: dailyCallers('2027-01-26', 150), campaign: { status: 'active', daily_budget_current: null } }), now: new Date(now) });
+    const before = await read('2027-01-17T17:00:00Z'); // these days follow the plan
+    expect([before.weekBudget, before.otherBudget, before.text.warnings, before.expected.enough.calls.high]).toEqual([null, null, [], 20]);
+    const after = await read('2027-01-26T17:00:00Z');
     expect([after.text.limit, after.expected]).toEqual([null, null]);
     expect(formatLsaSimulationLines(after).join()).not.toMatch(/expected by now|LSA limit/);
   });
 
-  test('the comparison ends on Jan 17 and is gone after the last email: a new limit would not fit those days', async () => {
-    const read = (now) => buildLsaSimulation({ conn: fakeConn({ callers: dailyCallers('2027-01-20', 160), campaign: { status: 'active' }, syncedAt: now }), now: new Date(now) });
-    const last = await read('2027-01-18T10:30:00Z');
-    expect([last.doneDays, last.ad.days.at(-1).date, last.expected.enough.calls.high]).toEqual([21, '2027-01-17', 21]);
-    const after = await read('2027-01-19T10:30:00Z');
-    expect([after.doneDays, after.ad.days.length, after.expected]).toEqual([21, 21, null]);
+  test('the comparison ends on Jan 31 and is gone after the last email: a new limit would not fit those days', async () => {
+    const read = (now) => buildLsaSimulation({ conn: fakeConn({ callers: dailyCallers('2027-02-03', 160), campaign: { status: 'active' }, syncedAt: now }), now: new Date(now) });
+    const last = await read('2027-02-01T10:30:00Z');
+    expect([last.doneDays, last.ad.days.at(-1).date, last.expected.enough.calls.high]).toEqual([35, '2027-01-31', 35]);
+    const after = await read('2027-02-02T10:30:00Z');
+    expect([after.doneDays, after.ad.days.length, after.expected]).toEqual([35, 35, null]);
   });
 
   test('the real ad: totals stop at yesterday, and the cost stops at the last day Google has sent', async () => {

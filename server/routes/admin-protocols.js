@@ -46,13 +46,14 @@ const { isLaterPackageVisit } = require('../services/protocol-package-stage');
 const { activeProtocolProducts } = require('../services/lawn-protocol-retired');
 const { fertilizerSafetyRules } = require('../services/lawn-fertilizer-safety');
 const jobCard = require('../services/job-card');
-const { loadVisitSop } = require('../services/visit-sop');
+const { loadVisitSop, withPriceList, withServiceCard } = require('../services/visit-sop');
 const { withGearPhotos } = require('../services/visit-gear');
 const { programToRead, visitToRead } = require('../config/protocol-step-instructions');
 const stepReports = require('../services/sop-step-reports');
 const { currentStockOutlook } = require('../services/procurement/stock-outlook');
 const pestPhotos = require('../services/pest-id-photos');
 const diagnoseAnswers = require('../services/diagnose-answers');
+const diagnoseReads = require('../services/diagnose-reads');
 const { MAX_UPLOAD_BYTES } = require('../services/estimate-walkthrough-photos');
 const { ibFullAccess, requireFullAccess } = require('../services/intelligence-bar/ib-access');
 const multer = require('multer');
@@ -91,7 +92,7 @@ const {
   renderServiceSopPdf,
 } = require('../services/protocol-service-library');
 
-// Only a spreader card (not a hand-shaker bait, a sprayed product or a SKIP line) gets a spreader number.
+// Only a spreader card (not a hand-spreader bait, a sprayed product or a SKIP line) gets a spreader number.
 const spreaderForTankLine = (product, line, amounts) => (amounts?.application === 'spreader' && amounts.applicator === 'spreader'
   ? spreaderForLine({ productName: product.name, raw: line.raw, rate: amounts.ratePer1000, rateUnit: amounts.rateUnit, substituted: Boolean(line.substitution) })
   : null);
@@ -968,6 +969,21 @@ const answerWrite = (write) => async (req, res, next) => {
 router.post('/diagnose-answers/:slug/approve', requireFullAccess, answerWrite(diagnoseAnswers.approveAnswer));
 router.delete('/diagnose-answers/:slug/approve', requireFullAccess, answerWrite(diagnoseAnswers.holdAnswer));
 
+// The photo reads Diagnose saved, and the owner's own name for each: how they are proven before a technician is alone with them.
+router.get('/diagnose-reads', requireFullAccess, async (_req, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ sections: await diagnoseReads.readsForOwner() });
+  } catch (err) { next(err); }
+});
+router.post('/diagnose-reads/:id', requireFullAccess, async (req, res, next) => {
+  try {
+    if (!UUID_RE.test(req.params.id)) return res.status(400).json({ error: 'Invalid id' });
+    const { statusCode, ...body } = await diagnoseReads.nameRead({ id: req.params.id, answer: req.body?.answer });
+    return res.status(statusCode).json(body);
+  } catch (err) { return next(err); }
+});
+
 // GET /api/admin/protocols/seasonal-index
 router.get('/seasonal-index', async (req, res, next) => {
   try {
@@ -1113,7 +1129,8 @@ function protocolCatalogForViewer(req, payload) {
 // A SOP, with the stock picture of each piece of its equipment. Added for the screen only: a saved SOP never holds a picture.
 function sopForViewer(req, sop) {
   const shown = protocolCatalogForViewer(req, sop);
-  return shown.gear ? { ...shown, gear: withGearPhotos(shown.gear) } : shown;
+  // Customer prices are for every technician (owner 2026-12-23), so the list is put back whole after the cost words are taken out.
+  return { ...shown, ...(shown.gear && { gear: withGearPhotos(shown.gear) }), ...(sop.priceList && { priceList: sop.priceList }) };
 }
 
 function stripLawnMixItemPricing(item) {
@@ -2485,7 +2502,7 @@ async function handleServiceLibraryQuery(req, res, protocols) {
       res.status(400).json({ error: 'Valid serviceId is required.' });
       return true;
     }
-    const detail = await loadFieldServiceDetail(db, protocols, serviceId, { month, visit, grass });
+    const detail = await withPriceList(await loadFieldServiceDetail(db, protocols, serviceId, { month, visit, grass }));
     if (detail.notFound) {
       res.status(404).json({ error: 'Service not found.' });
       return true;
@@ -2498,7 +2515,7 @@ async function handleServiceLibraryQuery(req, res, protocols) {
       await sendSopPdf(res, detail);
       return true;
     }
-    res.json(sopForViewer(req, detail));
+    res.json(sopForViewer(req, await withServiceCard(detail, db)));
     return true;
   }
   const list = await listFieldServices(db, protocols, { month, grass });

@@ -358,12 +358,6 @@ function parseJsonObject(value, fallback = {}) {
   }
 }
 
-function parseBoundedInt(value, fallback, min, max) {
-  const parsed = Number.parseInt(value, 10);
-  if (!Number.isFinite(parsed)) return fallback;
-  return Math.max(min, Math.min(max, parsed));
-}
-
 const HERMES_LOGIN_DISCOVERY_CONNECTION_TYPES = [
   'portal_connector',
   'approved_feed',
@@ -371,20 +365,6 @@ const HERMES_LOGIN_DISCOVERY_CONNECTION_TYPES = [
   'workwave_marketplace',
 ];
 const HERMES_LOGIN_DISCOVERY_TERMINAL_STATUSES = ['completed'];
-const HERMES_QUEUE_PRESERVED_VENDOR_STATUSES = [
-  'configured',
-  'not_required',
-  'manual',
-  'needs_rep_setup',
-  'needs_api_key',
-];
-
-function isOpenLoginDiscoveryJob(loginDiscovery = {}) {
-  if (loginDiscovery.status === 'queued') return true;
-  if (loginDiscovery.status !== 'running') return false;
-  const claimedUntil = Date.parse(loginDiscovery.claimedUntil || '');
-  return Number.isFinite(claimedUntil) && claimedUntil > Date.now();
-}
 
 function isTerminalLoginDiscoveryJob(loginDiscovery = {}) {
   return HERMES_LOGIN_DISCOVERY_TERMINAL_STATUSES.includes(String(loginDiscovery.status || '').toLowerCase());
@@ -400,23 +380,11 @@ function isLoginDiscoveryConnection(connection = {}) {
     && HERMES_LOGIN_DISCOVERY_CONNECTION_TYPES.includes(connection.connection_type);
 }
 
-function findOpenLoginDiscoveryConnection(connections = []) {
-  return connections.find((connection) => (
-    isLoginDiscoveryConnection(connection)
-    && isOpenLoginDiscoveryJob(loginDiscoveryFromConnection(connection) || {})
-  )) || null;
-}
-
 function hasTerminalLoginDiscoveryResult(connections = []) {
   return connections.some((connection) => (
     isLoginDiscoveryConnection(connection)
     && isTerminalLoginDiscoveryJob(loginDiscoveryFromConnection(connection) || {})
   ));
-}
-
-function vendorCredentialStatusWhileQueued(status) {
-  const normalized = String(status || '').toLowerCase();
-  return HERMES_QUEUE_PRESERVED_VENDOR_STATUSES.includes(normalized) ? status : 'needs_login';
 }
 
 function vendorHasLoginIdentity(vendor = {}) {
@@ -446,66 +414,6 @@ function vendorNeedsLoginDiscovery(vendor = {}, connections = [], includePublic 
   if (!hasLoginUrl || !hasLoginIdentity) return true;
   if (['needs_login', 'needs_rep_setup', 'needs_api_key', 'missing', 'failed', 'expired'].includes(credentialStatus)) return true;
   return Boolean(accountConnection && accountConnection.credential_status !== 'configured');
-}
-
-async function ensureLoginDiscoveryConnection(trx, vendor) {
-  const existingConnections = await trx('vendor_connections')
-    .where({ vendor_id: vendor.id })
-    .whereIn('connection_type', HERMES_LOGIN_DISCOVERY_CONNECTION_TYPES)
-    .orderByRaw(`
-      CASE connection_type
-        WHEN 'portal_connector' THEN 0
-        WHEN 'workwave_marketplace' THEN 1
-        WHEN 'approved_feed' THEN 2
-        WHEN 'api' THEN 3
-        ELSE 4
-      END
-    `);
-  const activeConnection = existingConnections.find((connection) => connection.is_active !== false);
-  if (activeConnection) return activeConnection;
-  if (existingConnections.length) {
-    const inactiveConnection = existingConnections[0];
-    const config = parseJsonObject(inactiveConnection.config_json, {});
-    const [connection] = await trx('vendor_connections')
-      .where({ id: inactiveConnection.id })
-      .update({
-        approval_status: inactiveConnection.approval_status === 'approved' ? 'approved' : 'requested',
-        credential_status: inactiveConnection.credential_status === 'configured' ? 'configured' : 'missing',
-        supports_account_pricing: true,
-        supports_inventory: true,
-        supports_branch_availability: true,
-        is_active: true,
-        config_json: JSON.stringify({
-          ...config,
-          reactivatedFrom: config.reactivatedFrom || 'hermes_login_discovery',
-        }),
-        failure_reason: null,
-        updated_at: new Date(),
-      })
-      .returning('*');
-    return connection;
-  }
-
-  const [connection] = await trx('vendor_connections')
-    .insert({
-      vendor_id: vendor.id,
-      connection_type: 'portal_connector',
-      approval_status: 'requested',
-      credential_status: 'missing',
-      supports_account_pricing: true,
-      supports_public_pricing: false,
-      supports_inventory: true,
-      supports_branch_availability: true,
-      supports_bulk_pricing: false,
-      config_json: JSON.stringify({
-        seededFrom: 'hermes_login_discovery',
-      }),
-      is_active: true,
-      created_at: new Date(),
-      updated_at: new Date(),
-    })
-    .returning('*');
-  return connection;
 }
 
 function parseDecimalOrNull(value) {
@@ -1523,132 +1431,6 @@ router.get('/price-sync/vendors', async (req, res, next) => {
     }
 
     res.json({ vendors: Array.from(grouped.values()) });
-  } catch (err) { next(err); }
-});
-
-router.post('/price-sync/hermes-login-discovery', async (req, res, next) => {
-  try {
-    if (!(await db.schema.hasTable('vendor_connections'))) {
-      return res.status(404).json({ error: 'Vendor connection table is not available. Run database migrations first.' });
-    }
-
-    const limit = parseBoundedInt(req.body?.limit, 50, 1, 200);
-    const includePublic = req.body?.includePublic === true;
-    const retryTerminal = req.body?.retryTerminal === true;
-    const requestedBy = req.adminUser?.id || req.adminUser?.email || req.adminUser?.name || 'admin';
-
-    const vendors = await db('vendors')
-      .where(function activeVendors() {
-        this.where('active', true).orWhereNull('active');
-      })
-      .where(function notCompetitorReference() {
-        this.whereNull('type').orWhereNot('type', 'competitor_reference');
-      })
-      .orderByRaw(`
-        CASE
-          WHEN credential_status IN ('needs_login', 'needs_rep_setup', 'needs_api_key', 'missing', 'failed', 'expired') THEN 0
-          WHEN login_url IS NULL THEN 1
-          ELSE 2
-        END
-      `)
-      .orderBy('name');
-
-    const vendorIds = vendors.map((vendor) => vendor.id);
-    const connectionRows = vendorIds.length
-      ? await db('vendor_connections').whereIn('vendor_id', vendorIds)
-      : [];
-    const connectionsByVendor = new Map();
-    for (const connection of connectionRows) {
-      const key = String(connection.vendor_id);
-      if (!connectionsByVendor.has(key)) connectionsByVendor.set(key, []);
-      connectionsByVendor.get(key).push(connection);
-    }
-
-    let queued = 0;
-    let duplicates = 0;
-    const jobs = [];
-    const candidates = [];
-    for (const vendor of vendors) {
-      const connections = connectionsByVendor.get(String(vendor.id)) || [];
-      if (!vendorNeedsLoginDiscovery(vendor, connections, includePublic, { retryTerminal })) continue;
-      const openConnection = findOpenLoginDiscoveryConnection(connections);
-      if (openConnection) {
-        const existing = loginDiscoveryFromConnection(openConnection) || {};
-        duplicates += 1;
-        jobs.push({
-          vendorId: vendor.id,
-          vendorName: vendor.name,
-          connectionId: openConnection.id,
-          status: existing.status,
-          duplicate: true,
-        });
-        continue;
-      }
-      candidates.push(vendor);
-      if (candidates.length >= limit) break;
-    }
-
-    await db.transaction(async (trx) => {
-      for (const vendor of candidates) {
-        const connection = await ensureLoginDiscoveryConnection(trx, vendor);
-        const config = parseJsonObject(connection.config_json, {});
-        const existing = config.loginDiscovery || {};
-        if (isOpenLoginDiscoveryJob(existing)) {
-          duplicates += 1;
-          jobs.push({
-            vendorId: vendor.id,
-            vendorName: vendor.name,
-            connectionId: connection.id,
-            status: existing.status,
-            duplicate: true,
-          });
-          continue;
-        }
-
-        const loginDiscovery = {
-          status: 'queued',
-          requestedAt: new Date().toISOString(),
-          requestedBy,
-          source: 'admin_inventory_price_sync',
-        };
-        await trx('vendor_connections').where({ id: connection.id }).update({
-          approval_status: connection.approval_status === 'approved' ? 'approved' : 'requested',
-          credential_status: connection.credential_status === 'configured' ? 'configured' : 'missing',
-          config_json: JSON.stringify({
-            ...config,
-            loginDiscovery,
-          }),
-          failure_reason: null,
-          updated_at: new Date(),
-        });
-
-        const nextCredentialStatus = vendorCredentialStatusWhileQueued(vendor.credential_status);
-        await trx('vendors').where({ id: vendor.id }).update({
-          credential_status: nextCredentialStatus,
-          updated_at: new Date(),
-        });
-
-        queued += 1;
-        jobs.push({
-          vendorId: vendor.id,
-          vendorName: vendor.name,
-          connectionId: connection.id,
-          connectionType: connection.connection_type,
-          status: 'queued',
-        });
-      }
-    });
-
-    res.status(202).json({
-      success: true,
-      queued,
-      duplicates,
-      candidateCount: candidates.length,
-      jobs,
-      message: queued
-        ? `Queued ${queued} vendor login discovery job${queued === 1 ? '' : 's'} for Hermes.`
-        : 'No new vendor login discovery jobs needed.',
-    });
   } catch (err) { next(err); }
 });
 
@@ -3319,7 +3101,8 @@ router.get('/order-cart', requireAdmin, async (req, res, next) => {
   try {
     const { techCartOrdersLive, readOfficeApprovals, readOfficeOrders } = require('../services/procurement/tech-cart');
     const cart = await require('../services/procurement/order-cart').buildOrderCart();
-    res.json({ ...cart, ...(techCartOrdersLive() ? { techs: await readOfficeApprovals() } : {}), ...await readOfficeOrders({ lines: cart.lines }) });
+    const amazon = await require('../services/procurement/amazon-orders').readAmazonCarts();
+    res.json({ ...cart, ...(techCartOrdersLive() ? { techs: await readOfficeApprovals() } : {}), ...await readOfficeOrders({ lines: cart.lines }), amazon });
   } catch (err) { next(err); }
 });
 router.get('/order-cart/low', requireAdmin, async (req, res, next) => {
@@ -3349,13 +3132,27 @@ router.post('/order-cart/buy', requireAdmin, techCartRoute((techCart, req) => {
   if (!UUID_RE.test(req.body?.quoteId)) throw Object.assign(new Error('Invalid cart'), { statusCode: 400 });
   return techCart.buyQuote({ quoteId: req.body.quoteId, totalCents: req.body.totalCents, payCard: req.body.payCard, adminId: req.technicianId });
 }, 'anyCartOrdersLive'));
+// Amazon Business (services/procurement/amazon-orders.js), office only. start: Amazon's page to shop on, buys nothing. buy: sends one
+// cart once, at the total shown; needs GATE_AMAZON_PUNCHOUT. remove and answer (was the unclear order there?) work with it off too.
+const amazonRoute = (work) => async (req, res, next) => {
+  try {
+    if (req.params.id && !UUID_RE.test(req.params.id)) return res.status(400).json({ error: 'Invalid cart' });
+    return res.json(await work(require('../services/procurement/amazon-orders'), req));
+  } catch (err) {
+    return err.statusCode ? res.status(err.statusCode).json({ error: err.message, code: err.code }) : next(err);
+  }
+};
+router.post('/amazon-carts/start', requireAdmin, amazonRoute((amazon, req) => amazon.startShopping({ adminId: req.technicianId })));
+router.post('/amazon-carts/:id/buy', requireAdmin, amazonRoute((amazon, req) => amazon.buyCart({ cartId: req.params.id, totalCents: req.body.totalCents, maxCents: req.body.maxCents, adminId: req.technicianId })));
+router.post('/amazon-carts/:id/remove', requireAdmin, amazonRoute((amazon, req) => amazon.removeCart({ cartId: req.params.id })));
+router.post('/amazon-carts/:id/answer', requireAdmin, amazonRoute((amazon, req) => amazon.answerOrder({ cartId: req.params.id, answer: req.body.answer, version: req.body.version, adminId: req.technicianId })));
 router.get('/tech-cart', (req, res, next) => (require('../config/feature-gates').techCartOrdersLive() ? next() : res.json({ enabled: false })), techCartRoute((techCart, req) => techCart.readTechCart({ techId: req.technicianId })));
 // A line in the technician's own cart is not an ask yet, so the office hears nothing.
 router.post('/tech-cart/lines', techCartRoute((techCart, req) => require('../services/inventory-order-sizes').createOrderScreenRequest({
   db, inventoryOperations, withoutOrderDetails, body: req.body, isAdmin: false,
   actorId: req.technicianId, actorName: req.technician?.name, techSource: techCart.SOURCE_TECH_CART,
 })));
-router.post('/tech-cart/order', techCartRoute((techCart, req, requestIds) => techCart.orderCart({ requestIds, branchId: req.body.branchId, techId: req.technicianId, techName: req.technician?.name })));
+router.post('/tech-cart/order', techCartRoute((techCart, req, requestIds) => techCart.orderCart({ requestIds, branchId: req.body.branchId, buy: req.body.buy, techId: req.technicianId, techName: req.technician?.name })));
 router.post('/tech-cart/decide', requireAdmin, techCartRoute((techCart, req, requestIds) => techCart.decideCart({ requestIds, approve: req.body.approve === true, adminId: req.technicianId })));
 router.post('/tech-cart/:id/count', techCartRoute((techCart, req) => techCart.changeTechLine({
   requestId: req.params.id, techId: req.technicianId, count: req.body?.count, sizeKey: req.body?.sizeKey, expectedQuantity: req.body?.expectedQuantity,
@@ -3399,8 +3196,8 @@ router.post('/restock-requests', async (req, res, next) => {
   }
 });
 
-// POST /item-asks — a technician asks for something that is not in Inventory or Equipment (multipart, up to 4 `photos`).
-// Pinned to the signed-in technician. The office adds items itself, so an admin login is refused.
+// POST /item-asks — puts something that is not in Inventory or Equipment on the Order list (multipart, up to 4 `photos`).
+// Pinned to the signed-in login. A technician's rings the office; the office's own rings nobody. Buys nothing.
 const itemAskRoute = (work) => async (req, res, next) => {
   try {
     res.json(await work(req));
@@ -3409,9 +3206,10 @@ const itemAskRoute = (work) => async (req, res, next) => {
     return next(err);
   }
 };
-const technicianOnly = (req, res, next) => (req.techRole === 'technician' ? next() : res.status(403).json({ error: 'Only a technician asks here.' }));
-router.post('/item-asks', technicianOnly, require('../middleware/staff-chat-upload'),
-  itemAskRoute((req) => itemAsks.createAsk({ login: req.technician, body: req.body, files: req.files })));
+router.post('/item-asks', require('../middleware/staff-chat-upload'),
+  itemAskRoute((req) => itemAsks.createAsk({ login: req.technician, isAdmin: req.techRole === 'admin', body: req.body, files: req.files })));
+// PUT /item-asks/:id — { name, quantity, reason, price, storeUrl, deciding } (admin-only): the office's changes to an open line. Buys nothing.
+router.put('/item-asks/:id', requireAdmin, itemAskRoute((req) => itemAsks.updateAsk({ id: req.params.id, body: req.body })));
 // POST /item-asks/:id/action — { action: bought | decline } (admin-only). Buys nothing.
 router.post('/item-asks/:id/action', requireAdmin,
   itemAskRoute((req) => itemAsks.closeAsk({ id: req.params.id, action: req.body?.action, adminId: req.technicianId })));
@@ -4712,13 +4510,6 @@ router._test = {
   buildAutoMapRow,
   aiProposeVendorMappings,
   calculateMappingConfidenceCap,
-  findOpenLoginDiscoveryConnection,
-  hasTerminalLoginDiscoveryResult,
-  isOpenLoginDiscoveryJob,
-  isTerminalLoginDiscoveryJob,
-  loginDiscoveryFromConnection,
-  vendorCredentialStatusWhileQueued,
-  vendorNeedsLoginDiscovery,
   recalcBestPrice,
   vendorRowPricePerOz,
   approvedPerOzFields,

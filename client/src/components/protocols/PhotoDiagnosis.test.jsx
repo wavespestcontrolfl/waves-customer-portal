@@ -4,12 +4,14 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { adminFetch } from "../../lib/adminFetch";
+import { adminFetch as sendForm } from "../../utils/admin-fetch";
 import { visitPicks, visitRate } from "../../lib/visit-rates";
 import { fileToImagePart } from "../../utils/ibImages";
 import PhotoDiagnosis from "./PhotoDiagnosis";
 
 const setCount = vi.fn();
 vi.mock("../../lib/adminFetch", () => ({ adminFetch: vi.fn() }));
+vi.mock("../../utils/admin-fetch", () => ({ adminFetch: vi.fn() }));
 vi.mock("../../utils/ibImages", () => ({ fileToImagePart: vi.fn() }));
 vi.mock("../schedule/StockOrders", () => ({ useStockOrders: () => ({ isAdmin: true, setCount, stateOf: ({ order }) => ({ order, busy: false, error: "" }) }) }));
 
@@ -30,6 +32,7 @@ let answers;
 beforeEach(() => {
   localStorage.clear();
   setCount.mockReset();
+  sendForm.mockReset().mockResolvedValue({ id: "ask" });
   result = { shows: "problem", grass: "unknown", lawnGrass: null, text: null, check: "Look at the body color", open: null, rows: [GHOST, PHARAOH] };
   answers = {
     "/tech/snap-id/read": async () => reply({ id: "r1", readAt: "2026-12-27T12:00:00Z", result }),
@@ -104,6 +107,57 @@ it("off a visit there is Order and no Use", async () => {
   expect(setCount).toHaveBeenCalledWith(expect.objectContaining({ productId: "GEL", ordersReadAt: "2026-12-27T12:00:00Z" }), ORDER, 1);
 });
 
+const FLOWZONE = { key: "backpack_sprayer", name: "FlowZone backpack", flow: "Up to 1.12 gal/min", photo: null, asked: null };
+const DUSTER = { key: "bulb_duster", name: "Bulb duster", note: "With the extension", photo: null, asked: null, missing: true };
+const geared = (row, ...gear) => ({ ...row, answer: { ...row.answer, gear } });
+const asks = () => sendForm.mock.calls.map(([path, { method, body }]) => [path, method, Object.fromEntries(body)]);
+
+it("shows the equipment we have, either one where two do it, with nothing to order", async () => {
+  result.rows = [geared(GHOST, FLOWZONE, { ...FLOWZONE, key: "bg_sprayer", name: "B&G sprayer", flow: "Large pin" })];
+  await diagnose({ line: "pest", isAdmin: true });
+  await tap(/^Ghost Ant/);
+  expect(within(screen.getByRole("list", { name: "Equipment" })).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["FlowZone backpack", "or B&G sprayer"]);
+  expect(screen.queryByRole("button", { name: /^Order (FlowZone|B&G)/ })).toBeNull();
+});
+
+it("orders equipment we do not have, once, and still says so when the row is opened again", async () => {
+  result.rows = [geared(GHOST, DUSTER)];
+  await diagnose({ line: "pest", isAdmin: true });
+  await tap(/^Ghost Ant/);
+  expect(screen.getByText("Not in Equipment")).toBeVisible();
+  await tap("Order Bulb duster");
+  expect(asks()).toEqual([["/admin/inventory/item-asks", "POST", { clientId: expect.any(String), name: "Bulb duster", kind: "equipment", quantity: "1", reason: "From Diagnose" }]]);
+  await tap(/^Ghost Ant/);
+  await tap(/^Ghost Ant/);
+  expect(screen.getByText("On the list")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Order Bulb duster" })).toBeNull();
+});
+
+it("a technician asks for it, and one that does not go can be sent again as the same ask", async () => {
+  result.rows = [geared(GHOST, DUSTER)];
+  sendForm.mockRejectedValueOnce(new Error("offline"));
+  await diagnose({ line: "pest" });
+  await tap(/^Ghost Ant/);
+  await tap("Ask Bulb duster");
+  expect(screen.getByRole("alert")).toHaveTextContent("Not sent. Check your signal and try again.");
+  await tap(/^Ghost Ant/); // closed and opened again: its answer may only have been lost on the way back
+  await tap(/^Ghost Ant/);
+  await tap("Ask Bulb duster");
+  expect(screen.getByText("Asked")).toBeVisible();
+  const [first, second] = asks().map(([, , fields]) => fields.clientId);
+  expect(second).toBe(first);
+});
+
+it("a better product with no stock unit is ordered by its name", async () => {
+  const better = { line: "Works better.", products: [{ id: "K", name: "Kieserite", order: { orderSize: null, onList: null, byName: true } }], amount: "3 lb per palm", grass: [] };
+  result.rows = [{ ...GHOST, answer: { ...GHOST.answer, better } }];
+  await diagnose({ line: "pest", isAdmin: true });
+  await tap(/^Ghost Ant/);
+  await tap("Order Kieserite");
+  expect(asks()[0][2]).toMatchObject({ name: "Kieserite", kind: "product", quantity: "1" });
+  expect(setCount).not.toHaveBeenCalled();
+});
+
 it("a yearly limit reached is said beside the product, and Use stays", async () => {
   result.rows = [{ ...FIRE, answer: { ...FIRE.answer, use: { ...FIRE.answer.use, products: [{ ...FIRE.answer.use.products[0], yearUse: { text: "1 of 1 used", alert: "Yearly limit reached.", details: [] } }] } } }];
   await diagnose({ line: "pest", visitId: "v1" });
@@ -146,6 +200,19 @@ it("on the owner's login it reads Save, and sends no message", async () => {
   expect(screen.getByRole("status")).toHaveTextContent("Saved");
   expect(sent("/tech/snap-id/read/r1").at(-1)).toEqual({ ownerSlug: "not-sure" });
   expect(sent("/tech/office-chat")).toEqual([]);
+});
+
+it("the owner can save any name without using its product, and a technician is not offered it", async () => {
+  await diagnose({ line: "pest", visitId: "v1", isAdmin: true });
+  await tap(/^Ghost Ant/);
+  await tap("Save");
+  expect(screen.getByRole("status")).toHaveTextContent("Saved");
+  expect(sent("/tech/snap-id/read/r1").at(-1)).toEqual({ ownerSlug: "ghost-ant" });
+  expect(visitPicks("v1", "pest")).toEqual([]);
+  cleanup();
+  await diagnose({ line: "pest", visitId: "v1" });
+  await tap(/^Ghost Ant/);
+  expect(screen.queryByRole("button", { name: /^(Save|Ask Adam)$/ })).toBeNull();
 });
 
 it("a read that was not kept says so to the owner, with nothing to tap that cannot work", async () => {
@@ -259,7 +326,13 @@ it("on a lawn whose grass is not on file a label waits for the grass, and is che
   expect(screen.queryByLabelText("Service")).toBeNull(); // the stop says it is a lawn
   fireEvent.change(screen.getByLabelText("Grass type"), { target: { value: "bahia" } });
   await tap("Check");
-  expect(adminFetch).toHaveBeenLastCalledWith("/tech/snap-id/read", expect.objectContaining({ body: expect.objectContaining({ visitId: "v1", labelJob: { line: "lawn", grassType: "bahia" } }) }));
+  const { body } = adminFetch.mock.lastCall[1];
+  expect(body).toMatchObject({ visitId: "v1", label: { name: "LESCO Crosscheck Plus", text: "EPA Reg. No. 10404-120" }, labelJob: { line: "lawn", grassType: "bahia" } });
+  expect(body).not.toHaveProperty("images"); // the words already read, so no second paid read
+  answers["/tech/snap-id/read"] = async () => reply({ error: "Try again." }, false);
+  await tap("Check");
+  expect(screen.getByRole("alert")).toHaveTextContent("Try again.");
+  expect(screen.getByText("LESCO Crosscheck Plus")).toBeVisible(); // still there to check again
 });
 
 it("another photo drops the answer; a read that failed keeps the photos", async () => {
@@ -271,4 +344,103 @@ it("another photo drops the answer; a read that failed keeps the photos", async 
   await tap("Diagnose");
   expect(screen.getByRole("alert")).toHaveTextContent("Could not read the photos. Try again.");
   expect(screen.getAllByRole("img")).toHaveLength(2);
+});
+
+const noSignal = async () => { throw new TypeError("Failed to fetch"); };
+const WAITS = "No signal. The photos wait on this phone. Open Diagnose here again to read them.";
+const signalBack = () => act(async () => { answers["/tech/snap-id/read"] = async () => reply({ id: "r1", readAt: "2026-12-27T12:00:00Z", result }); window.dispatchEvent(new Event("online")); });
+const reads = () => sent("/tech/snap-id/read").length;
+
+it("with no signal the photos wait, and are read once when it is back", async () => {
+  answers["/tech/snap-id/read"] = noSignal;
+  await diagnose({ line: "pest", visitId: "wait-1" }, "a", "b");
+  expect(screen.getByRole("alert")).toHaveTextContent(WAITS);
+  await signalBack();
+  expect(await screen.findByRole("button", { name: /^Ghost Ant/ })).toBeVisible();
+  expect(sent("/tech/snap-id/read")[1]).toEqual(sent("/tech/snap-id/read")[0]);
+  await act(async () => { window.dispatchEvent(new Event("online")); });
+  expect(reads()).toBe(2);
+});
+
+it("photos left waiting are read when Diagnose is next opened on that visit, and on no other", async () => {
+  answers["/tech/snap-id/read"] = noSignal;
+  await diagnose({ line: "pest", visitId: "wait-2" });
+  cleanup();
+  await signalBack();
+  render(<PhotoDiagnosis line="pest" visitId="wait-3" onClose={vi.fn()} />);
+  await act(async () => {});
+  expect(reads()).toBe(1);
+  cleanup();
+  render(<PhotoDiagnosis line="pest" visitId="wait-2" onClose={vi.fn()} />);
+  expect(await screen.findByRole("button", { name: /^Ghost Ant/ })).toBeVisible();
+  expect(screen.getByAltText("Photo 1")).toBeVisible();
+  cleanup();
+  render(<PhotoDiagnosis line="pest" visitId="wait-2" onClose={vi.fn()} />);
+  await act(async () => {});
+  expect(reads()).toBe(2); // read once, so nothing waits any more
+});
+
+it("another login never gets photos left waiting, and one taken off is not read", async () => {
+  localStorage.setItem("waves_admin_user", JSON.stringify({ id: "adam" }));
+  answers["/tech/snap-id/read"] = noSignal;
+  await diagnose({ line: "pest", visitId: "wait-4" });
+  cleanup();
+  localStorage.setItem("waves_admin_user", JSON.stringify({ id: "matt" }));
+  await signalBack();
+  render(<PhotoDiagnosis line="pest" visitId="wait-4" onClose={vi.fn()} />);
+  await act(async () => {});
+  expect(reads()).toBe(1);
+  cleanup();
+  answers["/tech/snap-id/read"] = noSignal;
+  await diagnose({ line: "pest", visitId: "wait-5" });
+  await tap("Remove photo 1");
+  await signalBack();
+  expect(reads()).toBe(2);
+});
+
+it("a read the server refused does not wait: it was no signal problem", async () => {
+  answers["/tech/snap-id/read"] = async () => reply({ error: "Could not read the photos. Try again." }, false);
+  await diagnose({ line: "pest", visitId: "wait-6" });
+  await signalBack();
+  expect(reads()).toBe(1);
+});
+
+it("waiting photos the server then refuses are not sent again without a tap, unless the sign-in ran out", async () => {
+  const reopen = async (visitId) => { cleanup(); render(<PhotoDiagnosis line="pest" visitId={visitId} onClose={vi.fn()} />); await act(async () => {}); };
+  const refuse = (status) => { answers["/tech/snap-id/read"] = async () => ({ ...reply({ error: "Not now." }, false), status }); };
+  answers["/tech/snap-id/read"] = noSignal;
+  await diagnose({ line: "pest", visitId: "wait-7" });
+  refuse(503);
+  await reopen("wait-7");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Not now.");
+  expect(screen.getByAltText("Photo 1")).toBeVisible(); // still there for a tap
+  await act(async () => { window.dispatchEvent(new Event("online")); });
+  await reopen("wait-7");
+  expect(reads()).toBe(2);
+  cleanup();
+  answers["/tech/snap-id/read"] = noSignal;
+  await diagnose({ line: "pest", visitId: "wait-8" });
+  refuse(401);
+  await reopen("wait-8");
+  await reopen("wait-8");
+  expect(reads()).toBe(5);
+});
+
+it("photos stay with the login that sent them when it signs out before the read fails", async () => {
+  const login = (id) => localStorage.setItem("waves_admin_user", JSON.stringify({ id }));
+  let fail;
+  login("adam");
+  answers["/tech/snap-id/read"] = () => new Promise((_ok, no) => { fail = () => no(new TypeError("Failed to fetch")); });
+  await diagnose({ line: "pest", visitId: "wait-9" });
+  login("matt");
+  await act(async () => { fail(); });
+  cleanup();
+  await signalBack();
+  render(<PhotoDiagnosis line="pest" visitId="wait-9" onClose={vi.fn()} />);
+  await act(async () => {});
+  expect(reads()).toBe(1);
+  cleanup();
+  login("adam");
+  render(<PhotoDiagnosis line="pest" visitId="wait-9" onClose={vi.fn()} />);
+  expect(await screen.findByRole("button", { name: /^Ghost Ant/ })).toBeVisible();
 });

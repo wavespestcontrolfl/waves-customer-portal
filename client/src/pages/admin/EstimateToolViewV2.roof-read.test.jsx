@@ -82,7 +82,10 @@ afterEach(() => {
 
 const roofPosts = () => fetchMock.mock.calls.filter(([url, init]) => String(url).endsWith("/admin/roof-entry-read") && init?.method === "POST");
 const panel = () => screen.queryByTestId("roof-read-panel");
-const tickExclusion = () => fireEvent.click(screen.getByRole("checkbox", { name: "Rodent Exclusion Service" }));
+const tickExclusion = () => {
+  fireEvent.click(screen.getByRole("checkbox", { name: "Rodent Exclusion Service" }));
+  fireEvent.change(document.getElementById("estimate-exclStandardWireMesh"), { target: { value: "1" } });
+};
 async function lookUp() {
   fireEvent.click(screen.getByRole("button", { name: "Property Lookup", exact: true }));
   await screen.findByRole("region", { name: "Property lookup results" });

@@ -20,12 +20,9 @@ const CLOSE_NAME = 0.7;
 const MAX_CLOSE_NAMES = 3;
 
 const BACKPACK_GAL = 4;
-const NO_WATER = 'Our water for this one depends on the job. Give the rate, no tank amount, and send them to the visit\'s mix sheet.';
 
-// Water per 1,000 sq ft: a backpack's own where the label asks for more (Strobe Pro). The calculator starts a program product
-// that has no water on file at 2 gal for the person to change; nobody can change it here, so it is left out.
+// Water per 1,000 sq ft: a backpack's own where the label asks for more (Strobe Pro).
 function waterOf(use, gallons) {
-  if (use.site === 'lawn_program' && use.carrierGalPer1000 === 2) return null;
   return (gallons > 0 && gallons <= BACKPACK_GAL && use.spotGalPer1000) || use.carrierGalPer1000 || null;
 }
 
@@ -47,6 +44,14 @@ function rateOf(use, rate) {
   return use.basis === 'direct' ? `${said} (${use.rateText})` : use.rateText;
 }
 
+// A rate kept in mL per 1,000 sq ft (Acelepryn Xtra) is given in fluid ounces; mL is never read out.
+const ML_PER_FL_OZ = 29.5735;
+const flOz = (ml) => ml && Number((ml / ML_PER_FL_OZ).toFixed(3));
+function inFluidOunces(use) {
+  if (use.unit !== 'mL' || use.basis !== 'per_1000') return use;
+  return { ...use, unit: 'fl oz', rateMin: flOz(use.rateMin), defaultRate: flOz(use.defaultRate), rateMax: flOz(use.rateMax), ...(use.steps && { steps: use.steps.map((step) => ({ ...step, rate: flOz(step.rate) })) }) };
+}
+
 function useCard(product, use, asked) {
   if (use.warn && !(use.defaultRate > 0)) return { use: use.siteLabel, warning: use.warn };
   const water = waterOf(use, asked.gallons);
@@ -54,7 +59,6 @@ function useCard(product, use, asked) {
   return {
     use: use.siteLabel,
     water: water ? `${water} gal per 1,000 sq ft` : undefined,
-    water_note: use.carrierGalPer1000 && !water ? NO_WATER : undefined,
     warning: use.warn,
     sprayer: use.sprayer ? `Mix it only in the ${use.sprayer} gal sprayer.` : undefined,
     rates: steps.map(({ label, rate, note, gal }) => ({
@@ -90,7 +94,7 @@ function productRateCard(product, { gallons, sqft, forTech = false } = {}) {
   const asked = { gallons: Number(gallons) || 0, sqft: Number(sqft) || 0 };
   // The catalog's bare per-1,000 figure is a planning rate on some products, whatever its stamp, so it is never given.
   const onFile = resolveProductUseSites(product).sites.filter((site) => site.site !== 'catalog_default' || site.basis !== 'per_1000');
-  const uses = calculatorUses(product.name, onFile).filter((use) => use.basis in BASIS && (use.defaultRate > 0 || use.warn) && !/ml/i.test(use.unit));
+  const uses = calculatorUses(product.name, onFile).map(inFluidOunces).filter((use) => use.basis in BASIS && (use.defaultRate > 0 || use.warn) && !/ml/i.test(use.unit));
   if (!uses.length) return { warnings };
   return {
     rate_note: undefined, // the catalog's own rate may be blank; these are the rates

@@ -495,13 +495,13 @@ describe("Finance workflow preservation", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Payout 7\/19\/2026/ }));
     expect(screen.getByRole("group", { name: "Match the payout arriving 7/21/2026" })).toBeInTheDocument();
   });
-  it("says the Dashboard charts are unavailable when they cannot be read, never $0, and reads them again on Retry", async () => {
+  it("says once that the Dashboard charts could not be read, never $0, and reads them again on Retry", async () => {
     const key = "GET /api/admin/banking/charts";
     overrides.set(key, () => response({ error: "no" }, 500));
     open(BankingPage);
     fireEvent.click(within(screen.getByRole("navigation", { name: "Banking section" })).getByRole("button", { name: "Dashboard" }));
     await screen.findByText("The charts could not be loaded.");
-    expect(screen.getAllByText("Unavailable")).toHaveLength(2);
+    expect(screen.queryByText("Unavailable")).toBeNull();
     expect(screen.queryByText(/came in/)).toBeNull();
     overrides.delete(key);
     fireEvent.click(screen.getByRole("button", { name: "Retry", exact: true }));
@@ -535,7 +535,7 @@ describe("Finance workflow preservation", () => {
     open(TaxPage);
     await taxSection("Expenses");
     fireEvent.click(
-      await screen.findByRole("button", { name: "+ Add expense", exact: true }),
+      await screen.findByRole("button", { name: "Add expense", exact: true }),
     );
     edit("Description *", "Synthetic expense");
     edit("Amount *", "85.50");
@@ -877,7 +877,7 @@ describe("Finance workflow preservation", () => {
     );
     open(TaxPage);
     await taxSection("Expenses");
-    await screen.findByRole("button", { name: "+ Add expense" });
+    await screen.findByRole("button", { name: "Add expense" });
     expect(
       screen.queryByRole("button", { name: "Import", exact: true }),
     ).not.toBeInTheDocument();
@@ -1361,7 +1361,7 @@ describe("Banking: phone-first layout", () => {
       response({ total_available: 1500, total_pending: 100, total_instant_available: 0 }),
     );
     const dialog = await bankDialog();
-    expect(dialog.getByRole("button", { name: /Instant.*Unavailable/ })).toBeDisabled();
+    expect(dialog.getByRole("button", { name: /Instant.*\$0\.00 to send/ })).toBeDisabled();
     expect(dialog.getByRole("button", { name: /Standard.*No instant fee/ })).toHaveAttribute("aria-pressed", "true");
   });
 

@@ -6,8 +6,9 @@
  * Owner 2026-12-24: "the glasses should have all the functionality of the intelligence bar, and when we add capability
  * to either, they both get the updates". So no list of abilities here, and nothing that takes a tool away.
  *
- * What is this file's own: which sentence is said aloud, how a card may be confirmed, the money of a long answer, and
- * the log. It never logs or returns the words.
+ * What is this file's own: a bare "undo" (glasses-undo.js), which sentence is said aloud, how a card may be confirmed, the
+ * money of a long answer, and the log. It never logs the words, and returns them only to the iPhone that sent them late
+ * (glasses-late-words.js).
  */
 const db = require('../models/db');
 const logger = require('./logger');
@@ -16,11 +17,16 @@ const Wallet = require('./intelligence-bar/spoken-wallet');
 const { UUID_RE } = require('./intelligence-bar/task-context');
 const { etDateString } = require('../utils/datetime-et');
 const { barAuthorization } = require('./glasses-pass');
+const Late = require('./glasses-late-words');
+const { readSos, answerSos } = require('./glasses-sos');
+const { glassesPressFinishLive, glassesSosLive } = require('../config/feature-gates');
+const Undo = require('./glasses-undo');
 
 const FULL_LANE = 'glasses_full_bar';
 const KEPT_FOR_SHORT_PATH_USD = 2;
 const ANSWERS_WITHIN = '3 minutes';
 const PRESS_WITHIN = '60 seconds'; // the phone gives him 15 seconds after the sentence; this is the server's own limit
+const PRESS_ANSWER_MS = 3500; // the phone waits 5 seconds for the answer to a press; finishing a visit can take longer
 const LONGEST_SAID = 300;
 const CHOICES_SAID = 3;
 
@@ -34,12 +40,14 @@ const SAY = {
   failed: 'That did not work. Look at your phone.',
   later: "That takes longer. I'll send it to your phone.",
   done: 'Done.',
+  working: 'Working on it. Your phone tells you if something goes wrong.',
   notDone: 'That did not go through. Look at your phone.',
   notSure: 'I could not check that. Look at your phone.',
 };
 
-/** How a card ends: 'press' (press twice on the glasses) or 'phone'. This is the one place that decides; today, always the phone. */
-const endsFor = () => 'phone';
+/** What is said before pressing twice confirms the card (owner "Yes." 2026-12-28), or null: it waits on the phone. The card's own
+ * words decide (plain-card.js `aloud`): a card without them, or a second card beside it, never takes a press. */
+const pressWords = (cards) => (cards.length === 1 && glassesPressFinishLive() && cards[0].contract?.plain?.aloud) || null;
 
 // ── What is said aloud ──────────────────────────────────────────────
 
@@ -48,13 +56,15 @@ const orList = (items) => (items.length > 1 ? `${items.slice(0, -1).join('; ')};
 const ONLY_ASKS = /^(?:which|what|who|whose|when|where|how|do|does|did|is|are|was|should|shall|can|could|would|will)\b[^.!?]*\?$/i;
 
 /** Whether a line of the full bar may be said: every tool behind it worked and is marked for that (action-policy.json,
- * say_aloud). Looking for a tool or offering choices looks nothing up: then only a question is said, never a claim. */
+ * say_aloud). Looking for a tool, offering choices, or a change that still needs something (asks_aloud) looks nothing up:
+ * then only a question is said, never a claim. */
 function mayBeSaid(payload, line) {
   const { actions, DISCOVERY_TOOL } = require('./intelligence-bar/action-registry');
   const { OFFER_CHOICES_TOOL_NAME } = require('./intelligence-bar/choice-tools');
   const steps = payload.toolActivity.filter((step) => step.tool !== DISCOVERY_TOOL.name);
-  if (!steps.every((step) => step.status === 'done' && actions.get(step.tool)?.say_aloud === true)) return false;
-  return steps.some((step) => step.tool !== OFFER_CHOICES_TOOL_NAME) || ONLY_ASKS.test(line);
+  const asking = (step) => glassesPressFinishLive() && actions.get(step.tool)?.asks_aloud === true;
+  if (!steps.every((step) => asking(step) || (step.status === 'done' && actions.get(step.tool)?.say_aloud === true))) return false;
+  return (!steps.some(asking) && steps.some((step) => step.tool !== OFFER_CHOICES_TOOL_NAME)) || ONLY_ASKS.test(line);
 }
 
 /** The first line of a full answer when it is one sentence for the ear, else null. Never a cut sentence. */
@@ -68,11 +78,11 @@ function firstSentence(text) {
 function cardAnswer(payload) {
   const cards = payload.pendingActions;
   const [card] = cards;
-  const ends = cards.length === 1 ? endsFor(payload) : 'phone';
+  const aloud = pressWords(cards);
   const label = card.contract?.plain?.title || card.contract?.action_label;
   const what = payload.voiceFast ? payload.response.replace(/ Nothing changes until you confirm\.$/, '') : label && `${label.replace(/[.?!]$/, '')}.`;
-  const say = cards.length > 1 ? `${cards.length} changes wait on your phone.` : [what, ends === 'phone' && SAY.card].filter(Boolean).join(' ');
-  return { outcome: 'card', say, ends, cardId: card.id, cardHash: card.contract_hash, action: card.tool };
+  const say = cards.length > 1 ? `${cards.length} changes wait on your phone.` : [what, SAY.card].filter(Boolean).join(' ');
+  return { outcome: 'card', say: aloud || say, ends: aloud ? 'press' : 'phone', cardId: card.id, cardHash: card.contract_hash, action: card.tool };
 }
 
 /** The short path's own question, with its choices when there are few enough to hear. */
@@ -105,8 +115,9 @@ function answerFor(payload, status) {
 
 // ── The run ─────────────────────────────────────────────────────────
 
-/** The conversation, when he answers a question he just heard. Every other command starts a new one. */
-async function conversation(passId, seq) {
+/** The conversation, when he answers a question he just heard. Every other command starts a new one, a late one always. */
+async function conversation(passId, seq, lateFrom) {
+  if (lateFrom) return {};
   const last = await db('glasses_commands').where({ pass_id: passId }).where('seq', '<', seq).orderBy('seq', 'desc')
     .first('task_id', 'asked_aloud', db.raw(`created_at > now() - interval '${ANSWERS_WITHIN}' AS recent`));
   if (!last?.asked_aloud || !last.recent) return {};
@@ -121,10 +132,12 @@ function asHeard({ conversationHistory: turns = [], ...saved }) {
   return [...turns.slice(0, -1), { ...last, content: last.content.replace(saved.response, () => shortQuestion(saved).say) }];
 }
 
-/** The part of a request the bar reads. `spokenBudget` is asked before the long, dearer path may start. */
-function barRequest(holder, body, spokenBudget) {
+/** The part of a request the bar reads. `spokenBudget` is asked before the long, dearer path may start; `spokenEarlier` =
+ * { at, visitId } of late words: few changes may be proposed (glasses-late-words.js), and the stop he is at now stays out of
+ * it; `spokenPhotoAt` = when he took his last photo at this visit, null for none (photo-label-tools.js). */
+function barRequest(holder, body, { spokenBudget, spokenEarlier = null, spokenPhotoAt = null } = {}) {
   return { body, headers: { authorization: barAuthorization(holder) }, params: {}, query: {}, get: () => undefined,
-    technician: holder.tech, technicianId: holder.tech.id, techRole: holder.tech.role, spokenBudget };
+    technician: holder.tech, technicianId: holder.tech.id, techRole: holder.tech.role, spokenBudget, spokenEarlier, spokenPhotoAt };
 }
 
 /** Runs one of the bar's handlers and returns what it answered: { status, body }. */
@@ -147,10 +160,10 @@ async function tellLimitReached() {
 }
 
 /** The words through the bar. A long answer pays for each step before it (voice-spend.js) and ends where the money does. */
-async function askBar(holder, body, wallet) {
+async function askBar(holder, body, wallet, spoken) {
   const { queryHandler } = require('../routes/admin-intelligence-bar');
   try {
-    const answered = await Wallet.within(wallet, () => answerOf(queryHandler, barRequest(holder, body, (taskId) => Spend.openWallet(wallet, taskId))));
+    const answered = await Wallet.within(wallet, () => answerOf(queryHandler, barRequest(holder, body, { ...spoken, spokenBudget: (taskId) => Spend.openWallet(wallet, taskId) })));
     if (!wallet.refused) return answered;
   } catch (err) {
     if (!wallet.refused) throw err;
@@ -161,25 +174,61 @@ async function askBar(holder, body, wallet) {
   return { status: 200, body: { spokenLimit: true, taskId: wallet.taskId } };
 }
 
-/** One command: { answer, seq, asksAloud }, `answer` = what the phone gets. */
-async function run(holder, { id, words, visitId }) {
+const repeatIt = (words, lateFrom) => ({ answer: { say: Late.sayAgain({ words, at: lateFrom }), ends: null, again: true } });
+
+/** Late words that did not run: he hears them, and says them once more. */
+async function sayAgain({ seq, words, lateFrom, startedAt, taskId = null }) {
+  await db('glasses_commands').where({ seq }).update({ outcome: 'say_again', task_id: taskId, total_ms: Date.now() - startedAt });
+  return repeatIt(words, lateFrom);
+}
+
+/** The same id once more: it runs nothing. When the answer "say it again" was lost on its way, he gets it now. */
+async function hadAlready(holder, { id, words, lateFrom }) {
+  const first = await db('glasses_commands').where({ pass_id: holder.passId, request_id: id }).first('outcome');
+  return lateFrom && first?.outcome === 'say_again' ? repeatIt(words, lateFrom) : { answer: { say: Late.fromEarlier(lateFrom, SAY.repeat), ends: 'phone' } };
+}
+
+/** Whether late words came to nothing: they asked for a change that may not run late, or they need an answer from him. The
+ * cards that were made on the way are taken back. */
+async function cameTooLate(holder, earlier, { asksAloud }, cards = []) {
+  if (!earlier.at || !(earlier.refused || asksAloud)) return false;
+  for (const { id } of cards) await require('./intelligence-bar/pending-actions').cancelPendingAction(id, holder.tech.id);
+  return true;
+}
+
+/** One command: { answer, seq, asksAloud }, `answer` = what the phone gets. A call for help also says what its notification
+ * reads. `lateFrom` = when he said it, for one that had no signal: it answers no question asked since, and only a few
+ * things may run (glasses-late-words.js). */
+async function run(holder, { id, words, visitId, photoAt, lateFrom }) {
+  const sos = glassesSosLive() ? readSos(words) : null; // before any model and any limit
+  if (sos && !lateFrom) return answerSos(holder, sos, { id, words, visitId });
   const startedAt = Date.now();
   const [row] = await db('glasses_commands').insert({ pass_id: holder.passId, request_id: id }).onConflict(['pass_id', 'request_id']).ignore().returning('seq');
-  if (!row) return { answer: { say: SAY.repeat, ends: 'phone' } };
-  let answered = { status: 500, body: null };
+  if (!row) return hadAlready(holder, { id, words, lateFrom });
+  if (!Late.mayRun({ words, visitId, at: lateFrom })) return sayAgain({ seq: row.seq, words, lateFrom, startedAt });
+  if (Undo.asked(words)) {
+    const undone = await Undo.answer(holder);
+    await db('glasses_commands').where({ seq: row.seq }).update({ ...logged(undone), total_ms: Date.now() - startedAt });
+    return { seq: row.seq, asksAloud: false, answer: { say: undone.say, ends: undone.ends } };
+  }
+  const earlier = { at: lateFrom, visitId };
+  let answered = { status: 500, body: {} };
   const wallet = { lane: FULL_LANE, keepUsd: KEPT_FOR_SHORT_PATH_USD };
   try {
     answered = await askBar(holder, { prompt: words, context: 'schedule', session_id: holder.passId, request_key: id,
       // Always, whatever the phone sends: this mark puts a card on every change (owner-direct.js, DICTATED WORDS).
       dictation_used: true,
-      pageData: { route: '/admin/schedule', ...(visitId ? { appointment_id: visitId } : {}) }, ...await conversation(holder.passId, row.seq) }, wallet);
+      pageData: { route: '/admin/schedule', ...(visitId ? { appointment_id: visitId } : {}) }, ...await conversation(holder.passId, row.seq, lateFrom) }, wallet, { spokenEarlier: earlier, spokenPhotoAt: photoAt });
   } catch (err) {
     logger.error(`[glasses-commands] command failed (${err.code || err.name || 'error'})`);
   }
-  const answer = spokenAnswer(answered.body, answered.status);
-  await db('glasses_commands').where({ seq: row.seq }).update({ ...logged(answer), task_id: answered.body?.taskId || wallet.taskId || null, total_ms: Date.now() - startedAt });
+  const answer = await require('./glasses-answers').answerAloud(holder, answered)
+    .catch((err) => logger.warn(`[glasses-commands] no sentence made (${err.code || err.name || 'error'})`)) || spokenAnswer(answered.body, answered.status);
+  const taskId = answered.body.taskId || wallet.taskId;
+  if (await cameTooLate(holder, earlier, answer, answered.body.pendingActions)) return sayAgain({ seq: row.seq, words, lateFrom, startedAt, taskId });
+  await db('glasses_commands').where({ seq: row.seq }).update({ ...logged(answer), task_id: taskId, total_ms: Date.now() - startedAt });
   return { seq: row.seq, asksAloud: answer.asksAloud === true,
-    answer: { say: answer.say, ends: answer.ends, ...(answer.cardId ? { cardId: answer.cardId, cardHash: answer.cardHash } : {}) } };
+    answer: { say: Late.fromEarlier(lateFrom, answer.say), ends: answer.ends, ...(answer.cardId ? { cardId: answer.cardId, cardHash: answer.cardHash } : {}) } };
 }
 
 /** This answer goes to a phone that still waits. Only a question he hears may be answered by the next command. */
@@ -197,8 +246,20 @@ async function press(holder, { cardId, cardHash }) {
   const [row] = await db('glasses_commands as c').where({ 'c.pass_id': holder.passId, 'c.card_id': cardId, 'c.card_hash': cardHash, 'c.ends': 'press' })
     .whereNull('c.pressed_at').where('c.press_until', '>', db.fn.now())
     .whereNotExists(db('glasses_commands as newer').where({ 'newer.pass_id': holder.passId }).whereRaw('newer.seq > c.seq').select(db.raw('1')))
-    .update({ pressed_at: db.fn.now() }).returning('seq');
-  if (!row) return { done: false, say: SAY.notDone };
+    .update({ pressed_at: db.fn.now() }).returning(['seq', 'request_id']);
+  if (!row || !glassesPressFinishLive()) return { done: false, say: SAY.notDone };
+  const work = confirm(holder, row.seq, { cardId, cardHash });
+  const late = new Promise((resolve) => { setTimeout(resolve, PRESS_ANSWER_MS).unref(); });
+  const answer = await Promise.race([work, late]);
+  if (answer) return answer;
+  // He is told now, and hears of it again only when something went wrong.
+  void work.then(({ done, say }) => done || tellPhone(holder, row.request_id, { body: say.replace(/ Look at your phone\.$/, ''), silent: false }))
+    .catch((err) => logger.warn(`[glasses-commands] the phone was not told (${err.code || err.name || 'error'})`));
+  return { done: true, say: SAY.working };
+}
+
+/** The card's change itself, and what is said about it. Never throws once it ran. */
+async function confirm(holder, seq, { cardId, cardHash }) {
   let result = null;
   try {
     const { commitPendingAction } = require('../routes/admin-intelligence-bar');
@@ -208,25 +269,27 @@ async function press(holder, { cardId, cardHash }) {
     logger.error(`[glasses-commands] confirm failed (${err.code || err.name || 'error'})`);
   }
   const outcome = result?.body?.outcome || (result ? 'refused' : 'outcome_unknown');
-  await db('glasses_commands').where({ seq: row.seq }).update({ press_outcome: outcome });
-  const say = { completed: SAY.done, outcome_unknown: SAY.notSure }[outcome] || SAY.notDone;
-  return { done: outcome === 'completed', say };
+  await db('glasses_commands').where({ seq }).update({ press_outcome: outcome })
+    .catch((err) => logger.warn(`[glasses-commands] outcome not saved (${err.code || err.name || 'error'})`));
+  const { aloud: trouble, said } = { said: SAY.done, ...result?.body?.result }; // `aloud`: it went through, but he has to look
+  const say = { completed: trouble || said, outcome_unknown: SAY.notSure }[outcome] || SAY.notDone;
+  return { done: outcome === 'completed' && !trouble, say };
 }
 
 // ── The answer came after the phone stopped waiting ─────────────────
 
-/** One quiet notification on the iPhone that asked, under the sign-in of its pass. It names nobody and opens this command
+/** One notification, quiet unless something went wrong, on the iPhone that asked, under the sign-in of its pass. It names nobody and opens this command
  * (`requestId`), also when he has said another one since. The page's own sign-in lasts 12 hours, the pass a week: here the pass must stand, also now that the answer is ready. */
-async function tellPhone(holder, requestId) {
+async function tellPhone(holder, requestId, { body = 'Your answer is ready.', silent = true } = {}) {
   const apns = require('./apns');
   const rows = await require('./tech-visit-notifications').namedDeviceRows(holder.tech.id, db, 'true')
     .whereRaw("ps.subscription_data::jsonb->>'session_sid' = ?", [holder.sid])
     .whereExists(db('glasses_passes').where({ id: holder.passId, session_sid: holder.sid }).whereNull('ended_at').where('expires_at', '>', db.fn.now()).select(db.raw('1')));
   for (const row of rows) {
     const { topic, environment } = typeof row.subscription_data === 'string' ? JSON.parse(row.subscription_data) : row.subscription_data;
-    await apns.send(row.device_token, { title: 'Waves', body: 'Your answer is ready.', url: `/admin/schedule?spoken=${requestId}`, silent: true, tag: 'glasses-answer' },
+    await apns.send(row.device_token, { title: 'Waves', body, url: `/admin/schedule?spoken=${requestId}`, silent, tag: 'glasses-answer' },
       { topic, production: environment === 'production' });
   }
 }
 
-module.exports = { UUID_RE, SAY, run, willBeHeard, press, tellPhone, spokenAnswer, FULL_LANE };
+module.exports = { UUID_RE, SAY, answerOf, run, willBeHeard, press, tellPhone, spokenAnswer, FULL_LANE };

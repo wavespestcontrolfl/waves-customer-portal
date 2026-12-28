@@ -55,7 +55,7 @@ describe('Agent Estimate recognized customer account', () => {
     expect(screen.getByText('Lawn Care')).toBeInTheDocument();
     expect(screen.getByText('$67')).toBeInTheDocument();
     expect(screen.getAllByText(/last paid invoice/)).toHaveLength(2);
-    expect(screen.getByText(/Current services and their paid prices stay unchanged/)).toBeInTheDocument();
+    expect(screen.queryByText(/stay unchanged/)).not.toBeInTheDocument();
   });
 
   it('labels a scheduled price as fallback instead of actual paid spend', () => {

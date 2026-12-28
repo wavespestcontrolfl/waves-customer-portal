@@ -15,6 +15,8 @@ const SHORT_FOLLOW_UP_WORDS = 12;
 
 // Most specific first: the first MAX_LIKELY tools win.
 const INTENTS = [
+  [/\b(?:finish(?:ed)?|complete|close out)\b.*\b(?:visit|stop|job|service|re-?service)\b/, ['complete_visit']],
+  [/\b(?:customer|they|homeowner)\b.*\b(?:declined (?:the )?(?:service|treatment|visit)|(?:turned|sent) (?:me|us) away)\b/, ['complete_visit']],
   [/\b(?:payers?|bill[- ]?to)\b|\bbills?\b.*\b(?:to|instead)\b/, ['set_customer_bill_to']],
   [/\b(?:stop|pause|cancel|hold)\b.*\b(?:texts?|messages?|reminders?)\b/, ['list_queued_messages', 'cancel_queued_message', 'search_messages']],
   [/\b(?:truck|van|mileage|driven)\b/, ['get_truck_status', 'get_truck_trips']],
@@ -30,6 +32,7 @@ const INTENTS = [
   [/\b(?:primary|secondary|extra|second|another) contact\b/, ['set_customer_service_contact']],
   [/\b(?:accept(?:ed|s)?|per application|annual prepay|said yes)\b/, ['accept_estimate', 'get_closeout_bill_preview']],
   [/\b(?:polic(?:y|ies)|handbook|sops?|procedures?|staff documents?|pto|paid time off|time off|holidays?|dress code|uniforms?)\b/, ['search_staff_documents']],
+  [/\bdraft\b.*\b(?:polic(?:y|ies)|handbook|sops?|procedures?|staff documents?)\b/, ['read_staff_document', 'draft_staff_document']],
   [/\b(?:label|mix(?:es|ed|ing)?|fl oz|ounces?|grams?|gallons?|per (?:1,?000|thousand|gallon)|flow ?zone|backpack|sprayer|rates?)\b/, ['get_product_info']],
   [/\b(?:texts?|texted|sms|messages?|messaged)\b/, ['send_sms', 'search_messages']],
   [/\bemails?\b|\binbox\b|\S@\S/, ['search_emails', 'get_email_thread']],

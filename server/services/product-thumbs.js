@@ -94,6 +94,7 @@ const ALSO = {
   'dipel-pro-df': ['dipel pro df biological insecticide'],
   'turflon-ester-ultra': ['corteva turflon ester ultra'],
   sertay: ['atticus sertay'],
+  dynomyco: ['dynomyco mycorrhizae granular'],
   'surf-ac-910': ['surf ac 910 nonionic surfactant'],
   'southern-ag-surfactant-for-herbicides': ['southern ag surfactant for herbicides non ionic'],
   'vulcan-blue-nitrile-gloves': ['vulcan blue nitrile gloves box'],
@@ -176,6 +177,42 @@ const ALSO = {
   'oscillating-multi-tool-blades': ['lenox oscillating multi tool blades pack'],
 };
 
+// The Buy list only (owner 2026-12-28: "they'll need to have pictures"), by the line's whole name. Where no model is picked, a product of
+// that kind stands in, so these never reach the catalog, where a picture is always the product itself. The truck is a public domain photo
+// of a white 2015-2017 regular cab by Bull-Doser on Wikimedia Commons. The WDO notice is drawn: none is printed yet.
+const TO_BUY = {
+  'Ford F-150 XL, 8 ft bed': 'ford-f-150-xl',
+  'B&G N124-S sprayer, 1 gal, 9 in': 'b-g-n124-s',
+  'Gregson-Clark V-100 ST spray rig, 100 gal': 'gregson-clark-v-100-st-spray-rig',
+  'LESCO 80 lb broadcast spreader': 'lesco-80-lb-broadcast-spreader-stainless',
+  'Romotech water tank, 50 gal': 'romotech-water-tank-50-gal',
+  'Kuat Pivot V2 swing away, passenger side': 'kuat-pivot-v2-swing-away',
+  'Low-pressure tip for the LESCO MAG1 gun': 'teejet-floodjet-tip',
+  'Locking, leakproof chemical box': 'buyers-products-locking-truck-box',
+  'Fire extinguisher, 2.5 lb': 'amerex-2-5-lb-fire-extinguisher',
+  'Eyewash': 'radians-personal-eyewash-station',
+  'Half-mask respirator with OV/P100 filters': '3m-half-face-respirator-pink-yellow-cartridges',
+  'Telescoping ladder, 12.5 ft': 'xtend-climb-12-5-ft-telescoping-ladder',
+  'First aid kit': 'first-aid-only-auto-first-aid-kit',
+  'Rain jacket': 'frogg-toggs-stormwatch-jacket',
+  'WDO inspection notice stickers, roll, 5.45 x 4 in': 'wdo-inspection-notice-sticker',
+  'Red Kap PT2L pants, charcoal, 36x34 and 38x34': 'red-kap-pt2l-pants',
+  'BRUNT Costello pants, charcoal, 36x34': 'brunt-costello-pants',
+  'Van 1 yard signs with stakes, first 1,000': 'waves-yard-sign',
+  'Barrier laminate gloves': 'silver-shield-barrier-laminate-gloves',
+  'Nitrile gloves, 14 mil': 'gemplers-15-mil-nitrile-gloves',
+  'Galvanized hardware cloth, 19 gauge, 1/4 in': 'salmut-hardware-cloth-1-4-in-mesh',
+  'Stainless screws for rodent exclusion': 'stainless-hex-head-self-drilling-screws',
+  'Stainless steel fill mesh': 'xcluder-stainless-fill-fabric',
+  'OSI Quad Max exterior sealant': 'osi-quad-max-sealant',
+  'Business cards, 500': 'waves-business-card',
+  'Door hangers, 500': 'printkeg-door-hangers',
+  'Technician badge': 'badge-holder-vertical',
+  'Termite notice stickers, 5.5 x 4 in': 'termite-protection-notice-sticker',
+  'Advance termite inspection cartridges': 'advance-termite-inspection-cartridge',
+  'Advion ant gel': 'advion-ant-bait-gel',
+};
+
 const wordsOf = (name) => String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
 let pictures;
@@ -201,12 +238,19 @@ const dataLink = (file) => `data:image/webp;base64,${fs.readFileSync(file).toStr
 
 // The picture as a data link (about 3 KB), so it needs no address a customer could open. null: no picture.
 // `#name` at its end says a large one exists; a screen asks for that one by name when someone enlarges the picture.
-function productThumb(name) {
-  const words = wordsOf(name);
-  const picture = load().find((entry) => entry.names.some((start) => fits(words, start)));
+function link(picture) {
   if (!picture) return null;
   picture.url ??= `${dataLink(picture.file)}${picture.hasLarge ? `#${picture.id}` : ''}`;
   return picture.url;
+}
+
+function productThumb(name) {
+  const words = wordsOf(name);
+  return link(load().find((entry) => entry.names.some((start) => fits(words, start))));
+}
+
+function buyListPicture(name) {
+  return productThumb(name) || link(load().find((entry) => entry.id === TO_BUY[name]));
 }
 
 // The large picture by that name, or null. Only a name on our own list reaches the disk.
@@ -215,4 +259,4 @@ function largeProductPicture(id) {
   return picture ? dataLink(path.join(LARGE_DIR, `${picture.id}.webp`)) : null;
 }
 
-module.exports = { largeProductPicture, productThumb };
+module.exports = { buyListPicture, largeProductPicture, productThumb };

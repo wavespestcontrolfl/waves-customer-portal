@@ -1,12 +1,13 @@
 // The customer's last five completed visits, every service line, on the tech Visit Brief
 // (facts.past_visits from GET /admin/schedule/:id/visit-brief; owner 2026-11-26). Read-only:
-// date, service, the note written that day, product names and a free return visit mark.
+// date, service, the note written that day, what was diagnosed, product names and a free return visit mark.
 // No prices. The panel shows this in place of its single "Last visit" block; this component
 // owns that choice: it renders its children (the old block) only when NO member's facts carry
 // the past_visits key (old server, read failure). An empty list is a confirmed "no earlier
 // visits" and renders nothing. Tech portal style rule: inline styles only.
 import { formatETDateOnly } from '../../lib/timezone';
 import { useState } from 'react';
+import VisitDiagnoses from '../../components/VisitDiagnoses';
 
 const INITIAL_SHOWN = 3;
 
@@ -37,6 +38,7 @@ function PastVisit({ visit }) {
         {visit.callback ? <span style={{ color: 'var(--tfx-amber, #854d0e)' }}> · Free return visit</span> : null}
       </p>
       {visit.notes && <p style={mutedStyle}>{visit.notes}</p>}
+      <VisitDiagnoses diagnoses={visit.diagnoses} />
       {names.length > 0 && (
         <p style={rowStyle}>
           <span style={{ color: 'var(--tfx-muted, #57534e)' }}>Products: </span>

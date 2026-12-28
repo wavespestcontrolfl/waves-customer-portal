@@ -13,6 +13,7 @@ const {
   WAVEGUARD,
 } = require('./constants');
 const { newRuleListPrice } = require('./one-time-pest-price');
+const { oneTimeMinimum } = require('./one-time-minimum');
 const { normalizeConstruction, normalizeFoundation, wdoWallColumn, foundationIsCrawlClass } = require('./structural-facts');
 const { areaAddOnLimitVerdict, limitText } = require('./area-addon-limits');
 const { areaAddOnKnobsFor } = require('./area-addon-config');
@@ -42,6 +43,7 @@ const {
 // at the floor without re-deriving cadence math from constants.
 const { pestProgramFloorPerVisit, pestProgramFloorAnnual } = require('./discount-engine');
 const { deriveModifiers } = require('./modifiers');
+const { footerJob } = require('../../../shared/estimate-termite-scope.cjs');
 const {
   sanitizePricerOptions, sanitizePreSlabOptions, sanitizeTrenchingCall, resolveWireMeshMultipliers,
   allowedPricerKnobs, allowedPricerFlag, allowedPricerValue, allowedBedBugSubcontractCost,
@@ -787,7 +789,24 @@ function resolveBoraCareSurfaceSqFt(input, options = {}) {
   };
 }
 
-function resolvePreSlabSqFt(input, options = {}) {
+// Footers only (owner 2026-12-28): priced as the slab that takes the same gallons, 1 gal per 10 sq ft. Any slab size is ignored.
+function resolveFooterSqFt(options) {
+  const footers = footerJob(options.footers || {});
+  const problems = footers ? [] : ['missing_footer_measurement'];
+  return {
+    value: footers ? footers.gallons * 10 : null,
+    source: 'footer_measurement',
+    sizes: { slabSqFt: null, footers, detail: footers?.text },
+    wasDefaulted: false,
+    wasManualOverride: false,
+    requiresMeasurement: !footers,
+    requiresManualReview: !footers,
+    manualReviewReasons: problems,
+    warnings: problems,
+  };
+}
+
+function resolveSlabSqFt(input, options) {
   if (typeof input !== 'object' && hasValue(input)) {
     const parsed = parsePositiveMeasurement(input);
     if (parsed !== null) {
@@ -826,6 +845,13 @@ function resolvePreSlabSqFt(input, options = {}) {
       ['property_alias', property.newConstructionSlabSqFt],
     ],
   });
+}
+
+// `value` is what prices the job; `sizes` is what the line reports. Footers never report slab square feet: the certificate prints those.
+function resolvePreSlabSqFt(input, options = {}) {
+  if (options.footers) return resolveFooterSqFt(options);
+  const slab = resolveSlabSqFt(input, options);
+  return { ...slab, sizes: { slabSqFt: slab.value } };
 }
 
 function normalizePreSlabVolumeDiscount(value) {
@@ -1927,11 +1953,11 @@ function roachInitialCostModel({ roachType, standalone, treatments, price }) {
   };
 }
 
-function germanRoachCleanoutCostModel(visits, price) {
+function germanRoachCleanoutCostModel(visits, price, first = 'germanRoach') {
   const { SERVICE_TIME_STANDARDS } = require('../scheduling/service-time-standards');
   const count = Math.max(1, Number(visits) || 1);
-  const totalOnSiteMin = SERVICE_TIME_STANDARDS.germanRoach.workMinutes
-    + Math.max(0, count - 1) * SERVICE_TIME_STANDARDS.germanRoachFollowUp.workMinutes;
+  const totalOnSiteMin = SERVICE_TIME_STANDARDS[first].workMinutes
+    + Math.max(0, count - 1) * SERVICE_TIME_STANDARDS[`${first}FollowUp`].workMinutes;
   const totalDriveMin = count * reportingDriveMinutes();
   const materialCost = roundMoney(count * 11.27 + 5.50); // Advion $7.46 + Antapex $2.81 + boards $1.00 per visit + Tekko Pro $5.50 once
   const onSiteLaborCost = roundMoney(GLOBAL.LABOR_RATE * totalOnSiteMin / 60);
@@ -1944,13 +1970,23 @@ function germanRoachCleanoutCostModel(visits, price) {
   };
 }
 
+// One service for German and native roaches (owner 2026-12-27). Gel bait is optional, so it is not promised here.
+const COCKROACH_TREATMENT_DETAIL = 'Treatment for German roaches (the small kitchen and bathroom kind) and the larger native roaches, matched to the kind we find. The second visit is about 14 days after the first.';
+// The first-visit fee of a pest plan, and a stand-alone quote sold by home size.
+const NATIVE_ROACH_DETAIL = 'Heavier treatment for SWFL native roaches (American / palmetto, smoky brown, Australian, Florida woods) — interior spray, bait at hot spots, and perimeter granular.';
+const SIZED_ROACH_DETAIL = {
+  german: 'Heavier treatment for German roaches (the small indoor / kitchen kind) — interior spray, gel bait at hot spots, and a growth regulator to break the breeding cycle.',
+  regular: NATIVE_ROACH_DETAIL,
+  regular_standalone: NATIVE_ROACH_DETAIL,
+};
+
 // The list price of a cockroach line, with the size evidence behind it. A new stand-alone treatment is one price for a home, the
 // German cleanout's (owner 2026-12-27), so size neither prices it nor holds it, on the quote or on any replay of it. The first-visit
 // fee a pest plan adds reads its size scale, and so does a stand-alone quote sold by size (soldTerms.sized, from
 // estimate-german-roach-replay.js), which keeps its stored price when it has one.
 function roachListPrice(property, { scaleKey, soldTerms, buildingSizeMeasured }) {
   if (scaleKey === 'regular_standalone' && !soldTerms?.sized) {
-    return { price: soldTerms?.price || SPECIALTY.germanRoach.price, reviewReasons: [], warnings: [], fields: { pricingModel: 'cockroach_flat' } };
+    return { price: soldTerms?.price || SPECIALTY.germanRoach.price, detail: COCKROACH_TREATMENT_DETAIL, reviewReasons: [], warnings: [], fields: { pricingModel: 'cockroach_flat', catalogServiceKey: 'cockroach_control' } };
   }
   const scale = PEST.pestInitialRoach?.[scaleKey];
   if (!Array.isArray(scale) || scale.length === 0) return null;
@@ -1958,6 +1994,7 @@ function roachListPrice(property, { scaleKey, soldTerms, buildingSizeMeasured })
   const bracket = scale.find((b) => size.footprint < b.sqft) || scale[scale.length - 1];
   return {
     price: soldTerms?.price || bracket.price,
+    detail: SIZED_ROACH_DETAIL[scaleKey],
     reviewReasons: [...size.manualReviewReasons, ...(buildingSizeMeasured === false ? ['building_size_unmeasured_pest_footprint'] : [])],
     warnings: size.warnings,
     fields: {
@@ -2029,7 +2066,7 @@ function pricePestInitialRoach(property, options = {}) {
     ...roachMeta.roachWarnings,
     ...severityMeta.warnings,
     ...(severityMeta.severity === 'severe' && isGerman
-      ? ['Severe German roach activity should use German Roach Cleanout, not only the one-time German Cockroach Treatment.']
+      ? ['Severe German roach activity should use the two-visit Cockroach Treatment, not only the one-time German Cockroach Treatment.']
       : []),
     ...(overrideProvided && !overrideValid
       ? ['Ignoring invalid initial roach fee override — the bracket price applies. Enter a positive dollar amount to override.']
@@ -2050,14 +2087,11 @@ function pricePestInitialRoach(property, options = {}) {
       ? Math.round(Number(displayConfig.treatments))
       : 1);
   const treatmentsNote = `Includes ${treatments} treatment visit${treatments === 1 ? '' : 's'}.`;
-  const baseDetail = isGerman
-    ? 'Heavier treatment for German roaches (the small indoor / kitchen kind) — interior spray, gel bait at hot spots, and a growth regulator to break the breeding cycle.'
-    : 'Heavier treatment for SWFL native roaches (American / palmetto, smoky brown, Australian, Florida woods) — interior spray, bait at hot spots, and perimeter granular.';
   const roachCosting = roachInitialCostModel({ roachType, standalone, treatments, price });
   return {
     service: 'pest_initial_roach',
     label,
-    detail: `${baseDetail} ${treatmentsNote}`,
+    detail: `${list.detail} ${treatmentsNote}`,
     treatments,
     // Emitted under its OWN name: `serviceKey` is an engine-family field
     // other pricers already use (priceFlea → 'flea'), never a catalog key
@@ -7152,7 +7186,8 @@ function priceOneTimePest(property, options = {}) {
   // and visit-1 clamp below are the same for both.
   const newRule = legacy ? null : newRuleListPrice(base);
   // The new rule's floor is a code constant too (ONE_TIME.pest.newRule.floor); a legacy quote keeps the live onetime_pest.floor.
-  const otFloor = newRule ? ONE_TIME.pest.newRule.floor : ONE_TIME.pest.floor;
+  // A plan customer's new quote goes down to $149 instead (one-time-minimum.js).
+  const otFloor = oneTimeMinimum(newRule ? ONE_TIME.pest.newRule.floor : ONE_TIME.pest.floor, options.planCustomerMinimum);
   const multiplier = newRule
     ? newRule.multiplier
     : (Number.isFinite(Number(ONE_TIME.pest.multiplier)) && Number(ONE_TIME.pest.multiplier) > 0
@@ -7178,7 +7213,7 @@ function priceOneTimePest(property, options = {}) {
   // multiple already clears it (guaranteed by the db-bridge invariant).
   const recurringVisitOneCost = Math.round((base + (PEST.initialFee || 0)) * 100) / 100;
   // Existing WaveGuard recurring members do not pay the $99 setup fee, so when GATE_ONE_TIME_PEST_MEMBER_PERK_UNCLAMP
-  // is on they receive their full 15% perk down to the $199 one-time floor instead of being clamped at Visit 1 + $1.
+  // is on they receive their full 15% perk down to the one-time floor instead of being clamped at Visit 1 + $1.
   const clamped = applyOneTimeMemberPerkClamp({
     price,
     recurringVisitOneCost,
@@ -7399,7 +7434,8 @@ function priceOneTimePestUnitBand(property, options = {}) {
   const discountBaseCents = Math.round(preUrgencyCents * urgencyMultiplier);
   const recurringCustomerDiscountRate = isRecurringCustomer ? (WAVEGUARD.recurringCustomerOneTimePerk || 0) : 0;
   const discountedCents = Math.round(discountBaseCents * (1 - recurringCustomerDiscountRate));
-  const floorCents = Math.round((ONE_TIME.pest.floor || 0) * 100);
+  const selectedFloor = oneTimeMinimum(ONE_TIME.pest.floor || 0, options.planCustomerMinimum);
+  const floorCents = Math.round(selectedFloor * 100);
   let priceCents = Math.max(floorCents, discountedCents);
   const recurringPerVisit = Number(options.recurringPerVisit) > 0 ? Number(options.recurringPerVisit) : null;
   const recurringVisitOneCost = recurringPerVisit === null
@@ -7423,7 +7459,7 @@ function priceOneTimePestUnitBand(property, options = {}) {
     recurringIncentiveClampApplied,
     baseSource: 'unit_band_row',
     baselinePestBasePrice: null,
-    selectedFloor: ONE_TIME.pest.floor,
+    selectedFloor,
     floorAppliedBeforeUrgency: false,
     floorAppliedAfterDiscount: priceCents > discountedCents,
     requestedRoachType: 'none',
@@ -7649,9 +7685,10 @@ function priceOneTimeMosquito(property, options = {}) {
     isRecurringCustomer: !!options.isRecurringCustomer,
   });
   // The $199 list minimum (owner 2026-10-25) binds after the recurring-customer
-  // perk, the same order as one-time pest: a member's small-yard visit is
-  // $199, not $169. 0 = no minimum.
-  const selectedFloor = Math.max(0, Number(ONE_TIME.mosquito.floor) || 0);
+  // perk, the same order as one-time pest. A plan customer's new quote goes
+  // down to $149 instead (one-time-minimum.js), so a small yard is $169.
+  // 0 = no minimum.
+  const selectedFloor = oneTimeMinimum(Math.max(0, Number(ONE_TIME.mosquito.floor) || 0), options.planCustomerMinimum);
   const price = applyOneTimeFloor(discounted.price, selectedFloor);
   const detailParts = [];
   if (stationCount > 0) detailParts.push(`${stationCount} mosquito station${stationCount === 1 ? '' : 's'} (+$${Math.round(stationAddOnTotal)})`);
@@ -8654,7 +8691,7 @@ function resolvePreSlabLargeRulesMeta(options, measurement, largeCfg) {
   const preSlabLargeRules = typeof options.preSlabLargeRules === 'boolean'
     ? options.preSlabLargeRules
     : Boolean(require('../../config/feature-gates').preSlabLargeRulesLive?.());
-  const largeSlabAdvisory = measurement.value !== null && measurement.value > largeCfg.thresholdSqFt
+  const largeSlabAdvisory = measurement.sizes.slabSqFt > largeCfg.thresholdSqFt
     ? ['Large slab (>5,000 sq ft): verify footings, penetrations, pour count, final exterior perimeter, and commercial warranty terms.']
     : [];
   return { preSlabLargeRules, largeSlabAdvisory };
@@ -8751,7 +8788,7 @@ function pricePreSlabTermiticide(input, options = {}) {
     activeIngredient: product.activeIngredient,
     chemistryType: product.chemistryType,
     positioning: product.positioning,
-    slabSqFt: measurement.value,
+    ...measurement.sizes,
     slabSqFtSource: measurement.source,
     slabSqFtWasManualOverride: measurement.wasManualOverride,
     productOzPer10SqFt,
@@ -8829,7 +8866,7 @@ function pricePreSlabTermiticide(input, options = {}) {
       labelManualReviewReasons.length > 0,
     manualReviewReasons,
     measurements: {
-      slabSqFt: measurementObject(measurement.value, measurement.source),
+      slabSqFt: measurementObject(measurement.sizes.slabSqFt, measurement.source),
     },
     inputSourceSummary: {
       slabSqFt: measurement.source,
@@ -8901,7 +8938,7 @@ function pricePreSlabTermiticide(input, options = {}) {
     fullContainerProductCost: roundMoney(fullContainerProductCost),
     laborHrs: roundMoney(laborHrs),
     // Read-only calibrated duration by treated slabSqFt (never mutates laborCost or customer price).
-    estimatedOnSiteMinutes: require('./service-duration')._internals.preSlabOnSiteMinutes({ slabSqFt, laborHrs }),
+    estimatedOnSiteMinutes: require('./service-duration')._internals.preSlabOnSiteMinutes({ ...measurement.sizes, laborHrs }),
     laborCost: roundMoney(laborCost),
     complianceAdminCost: roundMoney(complianceAdminCost),
     driveCost: roundMoney(driveCost),
@@ -9219,6 +9256,25 @@ function priceGermanRoach(property, options = {}) {
     costs,
     margin,
     marginFloorOk: margin >= GLOBAL.MARGIN_FLOOR,
+    warnings: [],
+  };
+}
+
+// Cockroach Treatment for a car, truck or van. Its own line, so a saved vehicle price is never read as a home's.
+function priceVehicleRoach() {
+  const { price, visits } = SPECIALTY.vehicleRoach;
+  const { costs, margin } = germanRoachCleanoutCostModel(visits, price, 'vehicleRoach');
+  return {
+    service: 'vehicle_german_roach',
+    catalogServiceKey: 'vehicle_german_roach',
+    label: 'Cockroach Treatment Service (Vehicle)',
+    detail: 'Treatment inside one car, truck or van. Two visits, about 14 days apart.',
+    price,
+    total: price,
+    visits,
+    noRecurringDiscount: true,
+    costs,
+    margin,
     warnings: [],
   };
 }
@@ -12378,7 +12434,7 @@ module.exports = {
   priceOneTimePest, priceOneTimeLawn, priceOneTimeMosquito,
   pricePestControlUnitBand, priceOneTimePestUnitBand, unitBandQuoteRequiredLine,
   priceTrenching, priceBoraCare, pricePreSlabTermiticide, pricePreSlabTermidor,
-  priceGermanRoach, priceCommercialGermanRoach, priceGermanRoachInitial,
+  priceGermanRoach, priceVehicleRoach, priceCommercialGermanRoach, priceGermanRoachInitial,
   priceFireAntYardStandalone, priceTickControl, priceBedBug, priceBedBugTreatment, priceWDO, priceFlea, priceFleaExterior,
   priceAreaAddOn,
   priceAreaAddOnList,

@@ -171,7 +171,7 @@ function CustomerSearch({ value, onChange, onSecondaryNav }) {
     if (!onSecondaryNav) return undefined;
     onSecondaryNav({
       actions: [
-        { key: "new-assessment", label: "New Assessment", icon: Plus, onClick: () => searchRef.current?.focus() },
+        { key: "new-assessment", label: "Assessment", "aria-label": "New Assessment", icon: Plus, onClick: () => searchRef.current?.focus() },
       ],
     });
     return () => onSecondaryNav(null);

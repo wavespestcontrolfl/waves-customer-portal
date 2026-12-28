@@ -502,6 +502,16 @@ describe('required taps', () => {
 });
 
 describe('the /complete body', () => {
+  test('Customer is one line, as on every other service, and the answer tapped is the one sent', async () => {
+    const request = makeRequest();
+    await readyVisit(request);
+    const line = screen.getByRole('group', { name: 'Customer' });
+    expect(line.textContent).toBe('CustomerHome, spoke with them');
+    fireEvent.click(within(line).getByRole('button'));
+    fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
+    expect((await completeBody(request)).customerInteraction).toBe('not_home_full_access');
+  });
+
   test('is typed one_time_lawn_treatment findings with each row\'s own method (and sqft where needed) and the full form\'s customer-text defaults', async () => {
     const request = makeRequest();
     await readyVisit(request);
@@ -526,6 +536,7 @@ describe('the /complete body', () => {
         values: {},
       },
       technicianNotes: 'Spot-treated the driveway edge.',
+      customerInteraction: 'tech_home_spoke_with_them',
       sendCompletionSms: true,
       requestReview: false,
       includePayLink: true,
@@ -552,7 +563,7 @@ describe('the /complete body', () => {
     await openSheet(request, { onCompleted });
     fireEvent.click(tile('Celsius WG'));
     fireEvent.click(completeButton());
-    expect(await screen.findByRole('heading', { name: 'Lawn re-service complete' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Service complete' })).toBeTruthy();
     expect(screen.queryByText('Celsius WG · Dollarweed')).toBeNull();
     await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole('button', { name: 'Next stop' })).toBeNull();

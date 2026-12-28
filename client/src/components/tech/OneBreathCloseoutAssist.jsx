@@ -49,8 +49,8 @@ function computeCloseoutHold({ enabled, extracting, note, officeNote, internalCh
   if (officeNote.length > OFFICE_NOTE_MAX_CHARS) return 'Shorten the office note.';
   if (internalChecks.length > 0) return 'Check the flagged internal note item first.';
   if (pendingEstimate) return 'Confirm or dismiss the staged estimate request.';
-  if (productVoice?.confirms?.length > 0 || productVoice?.checks?.length > 0) {
-    return 'Confirm the products I filled before writing the report.';
+  if (productVoice?.checks?.length > 0) {
+    return 'Check what I couldn\'t fill.';
   }
   return '';
 }
@@ -62,11 +62,11 @@ function canStageInBar(intent, wrapUp) {
 
 function resolveEstimateIntent(intent, wrapUp) {
   const extras = Array.isArray(intent?.extras) ? intent.extras.map((e) => e.label).filter(Boolean) : [];
-  const lines = extras.length ? [`Heard estimate request: ${extras.join(', ')}`] : [];
+  const lines = extras.length ? [`Estimate request: ${extras.join(', ')}`] : [];
   const primary = intent?.primary || null;
   if (!primary) return { pending: null, officeLines: lines };
   if (canStageInBar(intent, wrapUp)) return { pending: primary, officeLines: lines };
-  lines.push(`Heard estimate request: ${primary.label}`);
+  lines.push(`Estimate request: ${primary.label}`);
   return { pending: null, officeLines: lines };
 }
 
@@ -115,11 +115,10 @@ function resolveEnabled({ enabled, gate, oneTap, mode, productVoice }) {
   return Boolean(gate && productVoice?.read && !oneTap && !mode);
 }
 
-function applyGapAnswerToSheet(prompt, heard, { onUpdateRow, latestRef, setGapNote, runExtract }) {
+function applyGapAnswerToSheet(prompt, heard, { onUpdateRow, latestRef, runExtract }) {
   const parsed = parseDeterministicGapAnswer(prompt, heard);
   if (parsed.matched && typeof onUpdateRow === 'function') {
     onUpdateRow(parsed.productId, parsed.patch);
-    setGapNote(`Filled ${prompt.productName || 'row'} from "${parsed.heard}" — review before sending.`);
     return;
   }
   if (typeof latestRef.current.setNote !== 'function') return;
@@ -147,13 +146,12 @@ export function useOneBreathCloseout(opts) {
   const [officeNote, setOfficeNote] = useState(() => initialOffice);
   const [internalChecks, setInternalChecks] = useState([]);
   const [pendingEstimate, setPendingEstimate] = useState(null);
-  const [gapNote, setGapNote] = useState('');
   const prevDictatingRef = useRef(dictationPending);
   const reqSeqRef = useRef(0);
   latestRef.current = { note, setNote: updateNote, productVoice, wrapUp, defaultMethod };
 
   useEffect(() => {
-    setExtractedHash(''); setOfficeNote(initialOffice); setInternalChecks([]); setPendingEstimate(null); setGapNote('');
+    setExtractedHash(''); setOfficeNote(initialOffice); setInternalChecks([]); setPendingEstimate(null);
   }, [serviceId, initialOffice]);
 
   const runExtract = useCallback(async (explicitNote) => {
@@ -161,7 +159,7 @@ export function useOneBreathCloseout(opts) {
     const source = String(explicitNote ?? curNote ?? '').trim();
     if (!enabled || !source || !pv?.read) return null;
     const seq = ++reqSeqRef.current;
-    setExtracting(true); setGapNote('');
+    setExtracting(true);
     const res = await pv.read(source);
     if (seq !== reqSeqRef.current) return null;
     setExtracting(false);
@@ -186,11 +184,11 @@ export function useOneBreathCloseout(opts) {
     const w = latestRef.current.wrapUp;
     if (w?.view?.set && !w.view?.choice?.spotFlag?.serviceKey) {
       w.view.set('spotFlag')({ serviceKey: pendingEstimate.serviceKey, observationKey: pendingEstimate.observationKey || '', note: pendingEstimate.safeNote || '' });
-    } else setOfficeNote((prev) => appendOfficeLine(prev, `Heard estimate request: ${pendingEstimate.label}`));
+    } else setOfficeNote((prev) => appendOfficeLine(prev, `Estimate request: ${pendingEstimate.label}`));
     setPendingEstimate(null);
   }, [pendingEstimate]);
 
-  const answerGap = useCallback((prompt, heard) => applyGapAnswerToSheet(prompt, heard, { onUpdateRow, latestRef, setGapNote, runExtract }), [onUpdateRow, runExtract]);
+  const answerGap = useCallback((prompt, heard) => applyGapAnswerToSheet(prompt, heard, { onUpdateRow, latestRef, runExtract }), [onUpdateRow, runExtract]);
   const gapPrompts = useMemo(() => (enabled && extractedHash ? buildCloseoutGapPrompts({ activeRows, needsProduct, hasAmountFn }) : []), [enabled, extractedHash, activeRows, needsProduct, hasAmountFn]);
   const ownHold = computeCloseoutHold({ enabled, extracting, note, officeNote, internalChecks, pendingEstimate, productVoice });
   const curHash = hashCloseoutNote(note);
@@ -205,7 +203,7 @@ export function useOneBreathCloseout(opts) {
     ...buildReadGuards(enabled, extractedHash, productVoice),
     holdReason: (baseReason) => ownHold || baseReason, runExtract: () => void runExtract(),
     internalChecks, dismissInternalCheck: (idx) => setInternalChecks((p) => p.filter((_, i) => i !== idx)),
-    pendingEstimate, confirmEstimate, dismissEstimate: () => setPendingEstimate(null), gapPrompts, gapNote, answerGap,
+    pendingEstimate, confirmEstimate, dismissEstimate: () => setPendingEstimate(null), gapPrompts, answerGap,
   };
 }
 
@@ -231,7 +229,6 @@ function EstimateStageCard({ pending, locked, onDismiss, onConfirm }) {
     <div className="px-3 py-2 bg-zinc-50 border border-zinc-300 rounded-sm text-ui-label text-zinc-900 flex flex-wrap items-center justify-between gap-2" data-testid="one-breath-estimate-prompt">
       <div>
         <strong>Stage Send an estimate: {pending.label}</strong>
-        {pending.heard && <p className="text-12 text-ink-secondary m-0">Heard: &ldquo;{pending.heard}&rdquo;</p>}
       </div>
       <div className="flex items-center gap-2">
         <Button type="button" size="sm" variant="secondary" disabled={locked} onClick={onDismiss}>Dismiss</Button>
@@ -278,7 +275,6 @@ export function OneBreathCloseoutStrip({ closeout, locked = false }) {
               <li key={`${chk.reason}-${idx}`} className="tech-visit-check" data-testid="one-breath-internal-check">
                 <span className="tech-visit-check-text">
                   {chk.text}
-                  {chk.heard && <span className="tech-visit-heard block mt-0.5">{`Heard: \u201C${chk.heard}\u201D`}</span>}
                 </span>
                 <Button type="button" variant="primary" className="tech-visit-action" disabled={locked} onClick={() => closeout.dismissInternalCheck(idx)}>✓ Done</Button>
               </li>
@@ -287,7 +283,6 @@ export function OneBreathCloseoutStrip({ closeout, locked = false }) {
         </section>
       )}
       <GapPromptsCard prompts={closeout.gapPrompts} serviceId={closeout.serviceId} locked={locked} onAnswer={closeout.answerGap} />
-      {closeout.gapNote && <p className="tech-visit-muted" role="status">{closeout.gapNote}</p>}
       <OfficeNote voice={officeVoice} locked={locked} />
     </div>
   );

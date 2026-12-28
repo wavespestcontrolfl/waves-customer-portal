@@ -65,4 +65,4 @@ function adminOrTechnician(req, res, next) {
   return next();
 }
 
-module.exports = { adminOrTechnician };
+module.exports = { adminOrTechnician, detailsIn };

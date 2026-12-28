@@ -209,6 +209,7 @@ const RESIDENTIAL_SERVICE_KEY_FAMILY = new Map([
   ['pest_control', 'pest'],
   ['one_time_pest', 'pest'],
   ['german_roach', 'pest'],
+  ['vehicle_german_roach', 'pest'],
   ['pest_initial_roach', 'pest'],
   ['flea_package', 'pest'],
   ['bed_bug', 'pest'],

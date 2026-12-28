@@ -15,6 +15,8 @@
 const { isIP } = require('node:net');
 const jwt = require('jsonwebtoken');
 const config = require('../config');
+const { verifyMcpAdminKey } = require('../services/mcp-admin-key');
+const { isAdminReadRequest } = require('../utils/redact-request-url');
 
 function ipFallbackKey(ip) {
   if (!ip) return ip;
@@ -63,4 +65,20 @@ function unauthenticatedAuthLimitKey(req) {
   return ipFallbackKey(req?.ip);
 }
 
-module.exports = { ipFallbackKey, rateLimitKey, unauthenticatedAuthLimitKey };
+// The owner's Claude key has no request limit (owner 2026-12-28: "Just make it
+// unlimited"): a request to /api/mcp-admin with a signed, unexpired key, and the
+// GETs read_admin_data makes back to this server on the owner's login, which
+// would otherwise use up the allowance his own portal runs on.
+function isClaudeKeyRequest(req) {
+  if (req.method === 'GET' && isAdminReadRequest(req)) return true;
+  if (!/^\/api\/mcp-admin\/?(\?|$)/.test(req.originalUrl || '')) return false;
+  const header = req.headers.authorization || '';
+  if (!header.startsWith('Bearer ')) return false;
+  try {
+    return Boolean(verifyMcpAdminKey(header.slice(7), config.jwt.secret));
+  } catch {
+    return false;
+  }
+}
+
+module.exports = { isClaudeKeyRequest, ipFallbackKey, rateLimitKey, unauthenticatedAuthLimitKey };

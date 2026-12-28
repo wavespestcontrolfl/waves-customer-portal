@@ -1,13 +1,12 @@
 // admin-ui-standard: v1
-// The Order tab's "add" half: search, then the products people usually need. The office adds; a technician asks.
+// The Buy tab's "add" half: search, then the products people usually need. The office adds; a technician asks.
 import { ProductPhotoById } from "../../components/ProductPhoto";
 import { useEffect, useRef, useState } from "react";
 import { Camera, Minus, Plus } from "lucide-react";
 import { PhotoTray, useDraftPhotos } from "../../components/admin/StaffChat";
 import { ActionFeedback, Button, Card, Field, Input, Radio, SearchInput, cn } from "../../components/ui";
-import { adminFetch as adminFetchFile } from "../../utils/admin-fetch";
+import { useSendAsk } from "../../hooks/useSendAsk";
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
-import { uuid } from "../../utils/ibSession";
 import { readStock } from "../../lib/dry-ounces";
 import { LoadRetry, adminFetch, unitText } from "./inventoryCompactHelpers";
 
@@ -27,7 +26,7 @@ function StockLeft({ product }) {
 }
 
 // How many containers: one less, the number (tap it to type a big one), one more.
-function CountStepper({ value, onChange, disabled }) {
+export function CountStepper({ value, onChange, disabled }) {
   const step = (by) => onChange(String(Math.max(1, (Number(value) || 0) + by)));
   return (
     <div className="flex items-center gap-1">
@@ -97,7 +96,7 @@ function OrderProductRow({ product, canAuthor, onAdded, showToast }) {
   );
 }
 
-// ── "Not listed? Ask for it": a technician asks for something that is not in Inventory or Equipment. ──
+// ── "Not listed?": something that is not in Inventory or Equipment. A technician asks for it; the office adds it to the list. ──
 const KINDS = [["product", "Product"], ["equipment", "Equipment"]];
 const MAX_PHOTOS = 4;
 
@@ -132,73 +131,67 @@ function AddPhotos({ draft, disabled }) {
   );
 }
 
-// A failed send keeps everything. Sent again unchanged it keeps its id, so the office never gets it twice.
-function useSendAsk(onSent, setError) {
-  const [sending, setSending] = useState(false);
-  const attempt = useRef({});
-  const send = async (fields, photos) => {
-    const words = JSON.stringify(fields);
-    if (attempt.current.words !== words || attempt.current.photos !== photos) attempt.current = { id: uuid(), words, photos };
-    const form = new FormData();
-    form.append("clientId", attempt.current.id);
-    Object.entries(fields).forEach(([key, value]) => form.append(key, value));
-    photos.forEach((photo) => form.append("photos", photo.file));
-    setSending(true);
-    setError("");
-    try {
-      await adminFetchFile("/admin/inventory/item-asks", { method: "POST", body: form });
-      onSent();
-    } catch (err) {
-      setError(err?.status < 500 ? err.message : "Not sent. Check your signal and tap Ask again.");
-      setSending(false);
-    }
-  };
-  return { sending, send };
+// What the office adds to an item that is not listed: whether it is a yes yet, about what one costs, and where to buy it.
+export const NO_OFFICE = { deciding: false, price: "", storeUrl: "" };
+export function OfficeFields({ value, onChange, disabled }) {
+  const set = (key, next) => onChange({ ...value, [key]: next });
+  return (
+    <>
+      <div role="radiogroup" aria-label="To buy or deciding" className="flex gap-6">
+        {[[false, "To buy"], [true, "Deciding"]].map(([deciding, label]) => (
+          <label key={label} className="flex min-h-11 items-center gap-2">
+            <Radio name="item-ask-deciding" checked={value.deciding === deciding} disabled={disabled} onChange={() => set("deciding", deciding)} />
+            {label}
+          </label>
+        ))}
+      </div>
+      <Field label="Price each ($)"><Input inputMode="decimal" maxLength={12} value={value.price} disabled={disabled} onChange={(e) => set("price", e.target.value)} /></Field>
+      <Field label="Store link"><Input type="url" inputMode="url" maxLength={500} value={value.storeUrl} disabled={disabled} onChange={(e) => set("storeUrl", e.target.value)} /></Field>
+    </>
+  );
 }
 
-// typed: the words in the search box, so nobody types them twice.
-function AskForm({ typed, onCancel, onSent }) {
+// typed: the words in the search box, so nobody types them twice. only: the one kind this form is for (the truck check asks
+// for equipment), so there is nothing to pick.
+export function AskForm({ typed = "", only = "", canAuthor = false, onCancel, onSent }) {
   const [name, setName] = useState(typed);
-  const [kind, setKind] = useState(""); // no default: a tool sent as a product would open the wrong form for the office
+  const [kind, setKind] = useState(only); // no default: a tool sent as a product would open the wrong form for the office
   const [count, setCount] = useState("1");
   const [reason, setReason] = useState("");
+  const [office, setOffice] = useState(NO_OFFICE);
   const [error, setError] = useState("");
   const draft = useDraftPhotos(setError);
   const { sending, send } = useSendAsk(onSent, setError);
   // A slow upload left halfway would lose the photos, and a second try could reach the office twice.
-  const edited = [name, kind, count, reason].join("\n") !== [typed, "", "1", ""].join("\n");
-  useUnsavedLeaveGuard(edited || sending || draft.preparing || draft.photos.length > 0, "Leave? This ask has not been sent.");
+  const edited = [name, kind, count, reason, ...Object.values(office)].join("\n") !== [typed, only, "1", "", ...Object.values(NO_OFFICE)].join("\n");
+  useUnsavedLeaveGuard(edited || sending || draft.preparing || draft.photos.length > 0, "Leave? This has not been sent.");
   const ready = name.trim() && kind && Number(count) >= 1 && !draft.preparing;
   return (
     <form className="grid gap-3" aria-label="Ask for something not listed"
-      onSubmit={(e) => { e.preventDefault(); if (ready && !sending) send({ name: name.trim(), kind, quantity: count, reason: reason.trim() }, draft.photos); }}>
+      onSubmit={(e) => { e.preventDefault(); if (ready && !sending) send({ name: name.trim(), kind, quantity: count, reason: reason.trim(), ...(canAuthor && office) }, draft.photos); }}>
       <Field label="What is it?"><Input value={name} maxLength={120} disabled={sending} onChange={(e) => setName(e.target.value)} /></Field>
-      <KindPicker value={kind} onChange={setKind} disabled={sending} />
+      {!only && <KindPicker value={kind} onChange={setKind} disabled={sending} />}
       <div className="flex items-center justify-between gap-3">
         <span>How many</span>
         <CountStepper value={count} onChange={setCount} disabled={sending} />
       </div>
-      <Field label="Why (optional)"><Input value={reason} maxLength={500} disabled={sending} onChange={(e) => setReason(e.target.value)} /></Field>
+      <Field label="What for (optional)"><Input value={reason} maxLength={500} disabled={sending} onChange={(e) => setReason(e.target.value)} /></Field>
+      {canAuthor && <OfficeFields value={office} onChange={setOffice} disabled={sending} />}
       <AddPhotos draft={draft} disabled={sending} />
       {error && <ActionFeedback error>{error}</ActionFeedback>}
       <div className="grid grid-cols-2 gap-2">
         <Button variant="ghost" disabled={sending} onClick={onCancel}>Cancel</Button>
-        <Button type="submit" variant="primary" disabled={sending || !ready}>{sending ? "Asking…" : "Ask"}</Button>
+        <Button type="submit" variant="primary" loading={sending} disabled={sending || !ready}>{canAuthor ? "Add" : "Ask"}</Button>
       </div>
     </form>
   );
-}
-
-// Always there; the next step when a search finds nothing.
-function NotListedButton({ noHits, onClick }) {
-  return <Button variant={noHits ? "primary" : "ghost"} className="mt-3 w-full" onClick={onClick}>Not listed? Ask for it</Button>;
 }
 
 export function OrderAddCard({ usual, canAuthor, refreshKey, onAdded, showToast }) {
   const [query, setQuery] = useState("");
   const [found, setFound] = useState({ products: null, error: "" });
   const [attempt, setAttempt] = useState(0);
-  const [asking, setAsking] = useState(false); // a technician is asking for something that is not listed
+  const [asking, setAsking] = useState(false); // for something that is not listed
   const text = query.trim();
 
   useEffect(() => {
@@ -218,13 +211,13 @@ export function OrderAddCard({ usual, canAuthor, refreshKey, onAdded, showToast 
     const sent = () => {
       setAsking(false);
       setQuery("");
-      showToast("Asked. The office sees it now.");
+      showToast(canAuthor ? "Added to the list." : "Asked. The office sees it now.");
       onAdded();
     };
     return (
       <Card className="p-4 mb-3">
-        <h2 className="inv-detail-title">Ask for an item</h2>
-        <AskForm typed={text} onCancel={() => setAsking(false)} onSent={sent} />
+        <h2 className="inv-detail-title">{canAuthor ? "Add an item" : "Ask for an item"}</h2>
+        <AskForm typed={text} canAuthor={canAuthor} onCancel={() => setAsking(false)} onSent={sent} />
       </Card>
     );
   }
@@ -243,7 +236,7 @@ export function OrderAddCard({ usual, canAuthor, refreshKey, onAdded, showToast 
           ))}
         </ul>
       </div>
-      {!canAuthor && <NotListedButton noHits={products?.length === 0} onClick={() => setAsking(true)} />}
+      <Button variant="primary" className="mt-3 w-full" onClick={() => setAsking(true)}>{canAuthor ? "+ Item" : "Not listed? Ask for it"}</Button>
     </Card>
   );
 }

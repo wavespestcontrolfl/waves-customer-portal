@@ -149,7 +149,7 @@ describe('PR 2A: 1-tap Screen 1 Send and finish + quiet 60s Undo pill', () => {
     await waitFor(() => expect(completeBtn.disabled).toBe(false));
     expect(previewBtn.disabled).toBe(false);
 
-    fireEvent.change(screen.getByPlaceholderText(/what you treated/i), {
+    fireEvent.change(screen.getByPlaceholderText('What did you do?'), {
       target: { value: 'Sprayed exterior perimeter around home and swept spider webs off eaves.' },
     });
     fireEvent.click(completeBtn);
@@ -179,7 +179,7 @@ describe('PR 2A: 1-tap Screen 1 Send and finish + quiet 60s Undo pill', () => {
     );
 
     const previewBtn = await screen.findByRole('button', { name: 'Preview report' });
-    fireEvent.change(screen.getByPlaceholderText(/what you treated/i), {
+    fireEvent.change(screen.getByPlaceholderText('What did you do?'), {
       target: { value: 'Treated outside perimeter for ants along the patio.' },
     });
     fireEvent.click(previewBtn);
@@ -345,7 +345,7 @@ describe('PR 2A: 1-tap Screen 1 Send and finish + quiet 60s Undo pill', () => {
       />,
     );
 
-    const noteInput = await screen.findByLabelText(/Tell me about the visit|What you treated/i);
+    const noteInput = await screen.findByLabelText(/Tell me about the visit/i);
     expect(noteInput.value).toBe('Treated foundation and swept spider webs off back lanai.');
     expect(noteInput.disabled).toBe(false);
     // Durable draft MUST remain in IndexedDB while editing (never deleted on mount).
@@ -419,7 +419,7 @@ describe('PR 2A: 1-tap Screen 1 Send and finish + quiet 60s Undo pill', () => {
     expect(rowAmountText(restored({ totalAmount: 8, amountUnit: 'each' }))).toBe('8 blocks');
   });
 
-  test('buildVisitFooterConfig blocks one-tap Send and finish when voiceHolds has pending product confirms or checks', () => {
+  test('buildVisitFooterConfig blocks one-tap Send and finish when voiceHolds has pending checks', () => {
     const baseCfg = {
       ctx: { undoSend: { oneTapSend: true, directAllowed: true }, houseMix: true, traceOnReport: true },
       mode: null,
@@ -454,11 +454,9 @@ describe('PR 2A: 1-tap Screen 1 Send and finish + quiet 60s Undo pill', () => {
       followsVisitMethod: () => true,
       rowRate: () => ({}),
     };
-    const confirmHeld = buildVisitFooterConfig({ ...baseCfg, voiceHolds: { confirms: 1, checks: 0 } });
-    expect(confirmHeld.footer.reason).toBe('Confirm the products I filled.');
-    const checkHeld = buildVisitFooterConfig({ ...baseCfg, voiceHolds: { confirms: 0, checks: 1 } });
+    const checkHeld = buildVisitFooterConfig({ ...baseCfg, voiceHolds: { checks: 1 } });
     expect(checkHeld.footer.reason).toBe('Check what I couldn\'t fill.');
-    const clean = buildVisitFooterConfig({ ...baseCfg, voiceHolds: { confirms: 0, checks: 0 } });
+    const clean = buildVisitFooterConfig({ ...baseCfg, voiceHolds: { checks: 0 } });
     expect(clean.footer.reason).toBe('');
     expect(clean.footer.label).toBe('Send and finish');
 
@@ -466,7 +464,7 @@ describe('PR 2A: 1-tap Screen 1 Send and finish + quiet 60s Undo pill', () => {
     const storageBypass = buildVisitFooterConfig({
       ...baseCfg,
       submission: { ...baseCfg.submission, storageWarning: 'Could not save a local copy on this device.', storageBypassPending: true },
-      voiceHolds: { confirms: 0, checks: 0 },
+      voiceHolds: { checks: 0 },
     });
     expect(storageBypass.footer.error).toBe('Could not save a local copy on this device.');
     expect(storageBypass.footer.label).toBe('Send anyway');

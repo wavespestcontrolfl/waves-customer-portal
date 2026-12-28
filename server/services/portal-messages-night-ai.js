@@ -33,7 +33,7 @@
  *   column has no CHECK), agent_name 'Waves AI', message_type 'portal_ai_reply'. It is NOT an answer by the
  *   office: saveReply restores the thread's last_message_at after the insert, so openMessageScope (which
  *   compares it with last_inbound_at) keeps the thread open for every reader (Portal tab, counts, Mark
- *   handled, the late re-ring, the lead staleness sweep). Only a staff answer or Mark handled closes it.
+ *   handled, the lead staleness sweep). Only a staff answer or Mark handled closes it.
  * - The office-hours step-in (portal-messages-day-ai.js, GATE_PORTAL_MESSAGES_DAY_AI) takes the same turn on a
  *   message that waited 120 open minutes with no answer from a person. It shares the claim, the outcome record,
  *   the turn, the save and the notice below (exported under __private), with its own metadata key, and sends

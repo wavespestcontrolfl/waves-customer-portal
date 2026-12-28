@@ -52,7 +52,7 @@ describeDb('May Tetrino chinch rate through PostgreSQL', () => {
     const [window] = await knex('lawn_protocol_windows').insert({ lawn_protocol_id: staged.id, month: 5, window_key: 'may_v13_tetrino_hose', title: 'May', visit_type: 'hose' }).returning('*');
     await knex('lawn_protocol_products').insert({
       lawn_protocol_window_id: window.id, product_id: tet.id, product_name: TET, role: 'insecticide', application_mode: 'broadcast',
-      default_in_plan: true, rate_per_1000: 0.367, rate_unit: 'fl oz', gates: JSON.stringify({ sunnyTurfOnly: true, minDistanceFromWaterFt: 25, applyAlone: true }),
+      default_in_plan: true, rate_per_1000: 0.367, rate_unit: 'fl oz', carrier_gal_per_1000: 2, gates: JSON.stringify({ sunnyTurfOnly: true, minDistanceFromWaterFt: 25, applyAlone: true }),
     });
     const [equipment] = await knex('equipment_systems').insert({ name: 'Fixture rig', system_type: 'skid', tank_capacity_gal: 110, active: true }).returning('*');
     await knex('equipment_calibrations').insert({ equipment_system_id: equipment.id, carrier_gal_per_1000: 1, active: true });
@@ -105,6 +105,15 @@ describeDb('May Tetrino chinch rate through PostgreSQL', () => {
     } finally { spy.mockRestore(); }
   });
 
+  test('the plan sizes Tetrino\'s water on its own row, 2 gal per 1,000 sq ft, not the 1 gal rig (owner 2026-12-28)', async () => {
+    const result = await plan(await mayVisit([]));
+    expect(result.mixCalculator.carrierGalPer1000).toBe(1);
+    for (const { mix } of [tetOf(result.mixCalculator.items), tetOf(result.completionDefaults.items)]) {
+      expect(mix.amount).toBeCloseTo(3.67, 2);
+      expect((mix.carrierGallons * 1000) / mix.treatedSqft).toBeCloseTo(2, 5);
+    }
+  });
+
   test('sunlight and an active or resolved map alone never select Tetrino; ordinary current chinch evidence selects only 0.367', async () => {
     for (const area of [{ type: 'chinch' }, { type: 'chinch', status: 'cleared', clearedDaysAgo: 10 }]) {
       const visit = await mayVisit([area]);
@@ -150,7 +159,7 @@ describeDb('May Tetrino chinch rate through PostgreSQL', () => {
     for (const result of [gateOff, areasOff]) {
       const item = tetOf(result.mixCalculator.items);
       expect(item.mix.ratePer1000).toBe(0.367);
-      expect(item.raw).toMatch(/^Tetrino Insecticide — 0\.367 fl oz per 1,000 sq ft, optional after/);
+      expect(item.raw).toMatch(/^Tetrino Insecticide — 0\.367 fl oz per 1,000 sq ft, in 2 gal per 1,000 sq ft, optional after/);
       expect(JSON.stringify(result)).not.toContain('chinchTetrinoRate');
     }
     // The same visit with the gate off equals the same visit at a lawn whose chinch is not mapped: nothing else moved.
@@ -210,7 +219,7 @@ describeDb('May Tetrino chinch rate through PostgreSQL', () => {
       const result = await planned([{ type: 'chinch' }], [['2027-01-05', 0.735], ['2027-02-16', 0.3]]);
       const item = tetOf(result.mixCalculator.items);
       expect(item.mix.ratePer1000).toBe(0.367);
-      expect(item.raw).toMatch(/^Tetrino Insecticide \u2014 0\.367 fl oz per 1,000 sq ft, optional after/);
+      expect(item.raw).toMatch(/^Tetrino Insecticide \u2014 0\.367 fl oz per 1,000 sq ft, in 2 gal per 1,000 sq ft, optional after/);
       expect(JSON.stringify(item.gateNotes)).not.toContain('chinchTetrinoRate');
       expect(tetOf(result.completionDefaults.items).mix.ratePer1000).toBe(0.367);
       expect(result.propertyGate.blocks.map((block) => block.code)).not.toContain('lawn_v13_annual_limit');

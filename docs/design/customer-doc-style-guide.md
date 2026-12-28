@@ -10,6 +10,16 @@
 - Use the homeowner's words, never a name from our code or systems.
 - Never cut prices, what is included, dates, deadlines, legal terms, permission wording for texts and calls, or product and safety information. Shorter words must still be true.
 
+## Charts (McKinsey style, owner 2026-12-28)
+
+This covers every chart of a customer's own numbers, on the web and in a PDF ([decision](decisions/2026-12-28-mckinsey-style-charts-everywhere.md)). Admin charts follow rule 24 of the [admin contract](admin-ui-consistency-contract.md).
+
+- Open with the point in one full sentence: "Water was 0.9\" below the weekly target", never "Water Gap". The chart's name goes in the gray line under it.
+- Fixed rules in `components/report/chartHeadlines.js` write the sentence from the chart's own numbers. It states what was measured. It never promises a result, and it never disagrees with a status shown on the same page. With nothing to say, the chart keeps its name.
+- Say the point once: no status tag that repeats the headline.
+- Things over time are a line, things compared are bars. Put the number beside its bar or point, and never let labels touch.
+- Drawings that show no measurement, such as a treatment diagram, keep their titles.
+
 ## Field document standard (owner approved 2026-10-25)
 
 The **Field** design is the layout of the PDFs: white cards on a pale blue

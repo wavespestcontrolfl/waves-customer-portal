@@ -43,7 +43,7 @@ const ENABLED = () => process.env.CONTACT_DICTATION_ENABLED !== 'false';
 // var is the documented instant-rollback lever for the V2 extractor, and a
 // rollback there must not silently downgrade the mishear-recovery decoder.
 const DECODER_MODEL = () => process.env.GEMINI_CONTACT_DECODER_MODEL
-  || 'gemini-2.5-pro';
+  || 'gemini-3.8-flash';
 // Adopt a decoded email only when the decoder returned exactly one usable
 // candidate at or above this confidence. Below it (or with 2+ candidates) the
 // value rides the review card instead of the customer record.

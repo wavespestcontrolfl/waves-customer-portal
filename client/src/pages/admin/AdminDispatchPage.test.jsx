@@ -163,7 +163,7 @@ describe("AdminDispatchPage", () => {
     expect(screen.queryByText(/Dispatch workspace/)).toBeNull();
     expect(screen.getByTestId("location-search").textContent).toBe("/admin/dispatch?tab=follow-ups");
     expect(screen.getByRole("button", { name: "Follow-ups" })).toHaveAttribute("aria-current", "page");
-    expect(screen.queryByRole("button", { name: "Add Appointment" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Appointment" })).toBeNull();
   });
 
   it("has Follow-ups beside Schedule with how many there are, and no number for none", async () => {
@@ -231,14 +231,14 @@ describe("AdminDispatchPage", () => {
 
   it("offers Add Appointment to an admin only (creating a visit is office-only on the server)", () => {
     renderSchedule("/admin/dispatch?tab=schedule");
-    expect(screen.getByRole("button", { name: "Add Appointment" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Appointment" })).toBeInTheDocument();
     cleanup();
 
     localStorage.setItem("waves_admin_user", JSON.stringify({ role: "technician" }));
     renderSchedule("/admin/dispatch?tab=schedule");
     expect(screen.getByRole("button", { name: "Schedule" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Add Appointment" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Add Reminder" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Appointment" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reminder" })).toBeInTheDocument();
   });
 
   it("keeps a technician on the scoreboard while its check runs", async () => {
@@ -302,7 +302,7 @@ describe("AdminDispatchPage", () => {
     expect(screen.getByRole("button", { name: "Gates" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("navigation", { name: "Gate codes view" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "+ New gate code" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Add Appointment" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Appointment" })).not.toBeInTheDocument();
   });
 
   it.each(["admin", "technician"])("opens Truck as a Schedule tab under one header for %s, and leaves its truck behind", async (role) => {
@@ -366,7 +366,7 @@ describe("AdminDispatchPage", () => {
     renderSchedule("/admin/dispatch?tab=protocols");
     expect(await screen.findByText("SOPs workspace")).toBeInTheDocument();
     expect(screen.queryByText(/Dispatch workspace:/)).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Add Appointment" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Appointment" })).not.toBeInTheDocument();
     const scheduleTabs = screen.getByRole("navigation", { name: "Schedule section" });
     expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
     expect(scheduleTabs).toBeInTheDocument();

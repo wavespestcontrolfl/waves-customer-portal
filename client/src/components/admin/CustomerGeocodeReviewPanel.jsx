@@ -610,7 +610,7 @@ function ReviewContents({ customerId, onSelectCustomer, model }) {
               }
               await load({ preserveDraft: Boolean(activeId) });
             }}
-          >Refresh</Button>
+          >Retry</Button>
         </div>
       )}
       {detailLoading && <div className="pt-3 border-t border-hairline border-zinc-200 text-14 text-ink-secondary">Loading address review…</div>}

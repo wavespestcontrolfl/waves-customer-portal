@@ -1092,7 +1092,7 @@ async function runDictationPilotPurge() {
   }
 }
 
-// Diagnose photos and reads are kept one year (owner 2026-12-27), whatever GATE_CRON_JOBS says: reads are saved with it off too.
+// Diagnose photos and reads that are on no visit are kept one year (owner 2026-12-28), whatever GATE_CRON_JOBS says: reads are saved with it off too.
 async function runDiagnoseReadsPurge() {
   try {
     await runExclusive('diagnose-reads-purge', () => require('./diagnose-reads').purgeOldReads());
@@ -1133,6 +1133,14 @@ async function runDailyForgottenMoneyCron() {
     }
   }
   await runUnsentDraftAgingCron();
+  try {
+    await runExclusive('payer-statement-autoclose', async () => {
+      const result = await require('./payer-statement-autoclose').runMonthEndStatements();
+      logger.info(`Month-end company statements: ${JSON.stringify(result)}`);
+    });
+  } catch (err) {
+    logger.error(`Month-end company statements failed: ${err.message}`);
+  }
 }
 
 async function runUnsentDraftAgingCron() {
@@ -1323,6 +1331,27 @@ async function runWeeklyTaxReport() {
     logger.warn(`Tax Advisor weekly report partial (${result.gaps?.join(', ') || 'alert sync failed'})`);
   } else {
     logger.info('Tax Advisor weekly report generated');
+  }
+}
+
+async function runGoogleLsaSyncTick() {
+  try {
+    const googleLsa = require('./ads/google-lsa');
+    if (!googleLsa.isConfigured()) return;
+    const sync = () => runExclusive('google-lsa-sync', async () => {
+      logger.info('Running: Google Local Services daily sync');
+      await googleLsa.runDailySync();
+      logger.info('Google Local Services daily sync complete');
+    });
+    try {
+      await sync();
+    } catch (err) {
+      logger.warn(`Google Local Services sync failed, trying again in 5 minutes: ${err.message}`);
+      await new Promise((resolve) => setTimeout(resolve, 5 * 60000));
+      await sync();
+    }
+  } catch (err) {
+    logger.error(`Google Local Services sync failed: ${err.message}`);
   }
 }
 
@@ -1682,15 +1711,11 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
-  // DAILY 12:07 AM ET — pay rate steps (owner 2026-11-05: $23.00, then $25 in the first full pay week after day 90).
-  // Applies every step whose Monday has come, so the staff record shows the new rate that day. It catches up: any
-  // due step, not only today's. A pay run applies due steps too. No gate, no message to anyone.
+  // DAILY 12:07 AM ET — due pay rate steps (owner 2026-11-05: $23.00, then $25 in the first full pay week after day 90; every
+  // step whose Monday has come, not only today's; no gate), then the draft of last week's pay run (GATE_PAYROLL). No message to anyone.
   cron.schedule('7 0 * * *', async () => {
     try {
-      await runExclusive('payroll-rate-steps', async () => {
-        const applied = await require('./payroll-rate-steps').applyDueStepsDaily();
-        if (applied.length) logger.info(`[payroll-rate-steps] ${applied.length} pay rate step(s) applied`);
-      });
+      await runExclusive('payroll-rate-steps', () => require('./payroll-runs').runNightly());
     } catch (err) {
       logger.error(`[payroll-rate-steps] tick failed: ${err.message}`);
     }
@@ -2434,8 +2459,8 @@ function initScheduledJobs() {
           }
         }
         try {
-          const dispatched = await runExclusive('vendor-order-dispatch', () =>
-            require('./procurement/order-dispatch').runVendorOrderDispatch());
+          await runExclusive('amazon-order-recovery', () => require('./procurement/amazon-orders').markDeadOrders()).catch((err) => logger.error(`Amazon order recovery failed: ${err.message}`)); // red on its own row
+          const dispatched = await runExclusive('vendor-order-dispatch', () => require('./procurement/order-dispatch').runVendorOrderDispatch());
           // Nested under the sequence lease this cannot be held elsewhere; a
           // skip is an error to surface, not a silent day's delay.
           if (dispatched?.skipped === true) throw new Error(`vendor order dispatch skipped (${dispatched.reason || 'lease held'})`);
@@ -3769,12 +3794,11 @@ function initScheduledJobs() {
 
   // EVERY 15 MIN — the new-referral bell (owner 2026-10-29 "ok go"): one admin row per card waiting in
   // Referrals → Queue, with Confirm / Not a referral buttons; a row whose card was answered or left the list
-  // closes. The lease keeps one sweep at a time;
-  // each card's row is written under its own advisory lock. Logs counts only, never a name.
+  // closes. Then the friend-joined rows (referral-joined-bell.js). One sweep at a time; logs counts only, never a name.
   cron.schedule('12,27,42,57 * * * *', async () => {
     try {
-      const result = await runExclusive('referral-inbound-bell', () => require('./referral-inbound-bell').syncReferralInboundBells());
-      if (result && (result.raised || result.closed || result.failed)) logger.info(`[referral-inbound-bell] ${JSON.stringify(result)}`);
+      const result = await runExclusive('referral-inbound-bell', async () => [await require('./referral-inbound-bell').syncReferralInboundBells(), await require('./referral-joined-bell').syncReferralJoinedBells()]);
+      if ([result].flat().some((r) => r?.raised || r?.closed || r?.failed)) logger.info(`[referral-bells] ${JSON.stringify(result)}`);
     } catch (err) {
       logger.error(`[referral-inbound-bell] sweep failed: ${err.message}`);
     }
@@ -4764,6 +4788,8 @@ function initScheduledJobs() {
   // (purchase_receipt_lines' own UNIQUE constraint is the hard backstop).
   // =========================================================================
   cron.schedule('*/15 * * * *', async () => {
+    // Technicians who buy on their own: what the order Mac left undecided or untold when it stopped (it logs its own errors).
+    await require('./procurement/tech-auto-buy').settleTechBuys().catch(() => {});
     if (!gateEnvValue('GATE_PURCHASE_RECEIPT_RESTOCK')) return;
     try {
       await runExclusive('purchase-receipt-restock', async () => {
@@ -4783,8 +4809,7 @@ function initScheduledJobs() {
         // right after the sweep, so it never races another tick over the
         // same lines. Self-gated (also cheap to check twice).
         if (gateEnvValue('GATE_INVENTORY_AGENT')) {
-          const { runInventoryAgent } = require('./purchase-receipts/inventory-agent');
-          const agentResult = await runInventoryAgent();
+          const agentResult = await require('./purchase-receipts/inventory-agent').runInventoryAgent();
           if (!agentResult.skipped && shouldLogInventoryAgentSummary(agentResult)) {
             logger.info(`[inventory-agent] ${agentResult.logged} logged, ${agentResult.held} held for a person, `
               + `${agentResult.ignored} ignored, ${agentResult.stillPending} still pending, ${agentResult.errors} error(s)`);
@@ -8619,12 +8644,10 @@ function initScheduledJobs() {
         if (result.blogCount > 0 || result.socialCount > 0) {
           logger.info(`Content scheduler: ${result.blogCount} blog(s), ${result.socialCount} social post(s) published`);
         }
-        if (result.socialSkipped) {
-          // social portion was skipped by feature flag — don't log noise
-        }
         // Re-drive newsletter social shares stranded by a crash between
         // send-completion and the fire-and-forget share in sendCampaign.
         await ContentScheduler.retryStrandedNewsletterShares();
+        await require('./social-videos/review').postFinished();
       });
     } catch (err) {
       logger.error(`Content scheduler failed: ${err.message}`);
@@ -8691,9 +8714,10 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
-  // EVERY 2 HOURS — Adjust ad budgets based on capacity
+  // EVERY 2 HOURS at :05 — Adjust ad budgets based on capacity. Five past, so the 6 AM run reads the spend after the
+  // 6:00 Google Ads sync has finished (it takes about a minute) instead of while it runs.
   // =========================================================================
-  cron.schedule('0 */2 * * *', async () => {
+  cron.schedule('5 */2 * * *', async () => {
     logger.info('Running: ad budget adjustment');
     try {
       const BudgetManager = require('./ads/budget-manager');
@@ -8873,21 +8897,12 @@ function initScheduledJobs() {
   // one ad_campaigns row and its ad_performance_daily days (platform='google_lsa'), so the Ads page
   // shows its cost and its charged leads. Read-only; it runs before the 6:25
   // cost allocation. runExclusive records job_health ('google-lsa-sync'). A
-  // failed step throws with Google's reason, so the job reads failed.
+  // failed step throws with Google's reason, so the job reads failed. A failed
+  // run tries once more five minutes later (still before 5:30 and 6:25): one
+  // short Google outage at 6:10 left the spend marked stale until the next day
+  // (2026-12-27). The lock is not held while it waits.
   // =========================================================================
-  cron.schedule('10 5,6 * * *', async () => {
-    try {
-      const googleLsa = require('./ads/google-lsa');
-      if (!googleLsa.isConfigured()) return;
-      await runExclusive('google-lsa-sync', async () => {
-        logger.info('Running: Google Local Services daily sync');
-        await googleLsa.runDailySync();
-        logger.info('Google Local Services daily sync complete');
-      });
-    } catch (err) {
-      logger.error(`Google Local Services sync failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
+  cron.schedule('10 5,6 * * *', runGoogleLsaSyncTick, { timezone: 'America/New_York' });
 
   // =========================================================================
   // HOURLY :12 — Google Local Services lead match, step A (owner 2026-11-23)
@@ -9539,8 +9554,8 @@ function initScheduledJobs() {
     logger.info('Running: Sunbiz annual-report reminder');
     try {
       await runExclusive('sunbiz-annual-report-reminder', async () => {
-        const { runSunbizAnnualReportReminder } = require('./sunbiz-annual-report-reminder');
-        await runSunbizAnnualReportReminder();
+        await require('./sunbiz-annual-report-reminder').runSunbizAnnualReportReminder();
+        await require('./yearly-tax-dates').addYearlyTaxDates(); // sales tax, estimated tax and the federal return
       });
     } catch (err) {
       logger.error(`Sunbiz annual-report reminder failed: ${err.message}`);
@@ -11207,7 +11222,7 @@ function initScheduledJobs() {
 }
 
 // DAILY 5:30 AM ET (6:00 AM ET catch-up) — Morning Ops & Money Audit email
-// to contact@wavespestcontrol.com ($0 spend, idempotent per ET day; owner 2026-12-19).
+// to contact@wavespestcontrol.com (no paid calls except the AI read behind GATE_DASHBOARD_READER, idempotent per ET day; owner 2026-12-19).
 // Piggybacks on existing 5:30 AM event-expiry and 6:00 AM estimate-sweep crons (0 new cron slots).
 function runMorningOpsAuditTick() {
   return runExclusive('morning-ops-audit-email', async () => {

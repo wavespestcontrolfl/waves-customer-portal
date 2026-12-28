@@ -1,12 +1,13 @@
-import React, { useState } from 'react';
+import React, { useContext, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { CalendarClock, Mail, MessageSquare, Phone } from 'lucide-react';
 import { directionsHref } from '../../lib/directionsHref';
 import { formatPhone } from '../../lib/formatPhone';
 import { keepsClassicCompleteSheet } from '../../lib/classic-complete-sheet';
-import { VisitDetailsAction, resolveHeaderContact } from './FastCompleteHeaderParts';
+import { CustomerRecordContext, VisitDetailsAction, resolveHeaderContact } from './FastCompleteHeaderParts';
 import { buttonStyles } from '../ui/Button';
 import CallBridgeLink from '../admin/CallBridgeLink';
+import { useCustomerSms } from '../admin/customer360/CustomerSmsPanel';
 import useEmailTo from '../../pages/admin/email/useEmailTo';
 
 const newTab = { target: '_blank', rel: 'noopener noreferrer' };
@@ -40,6 +41,14 @@ function textLink(role, phone, customerId) {
   return `/admin/communications?${params}#tab=sms`;
 }
 
+// The conversation opens over the sheet. The link is for a page with no conversation to open.
+function TextAction({ href, customer }) {
+  const openMessages = useCustomerSms();
+  const words = <><MessageSquare size={16} aria-hidden />Text</>;
+  if (openMessages) return <button type="button" className={action} onClick={() => openMessages(customer, { layout: 'sheet' })}>{words}</button>;
+  return <a className={action} href={href} {...newTab}>{words}</a>;
+}
+
 function ContactActions({ customerId, name, phone, email, showNumber }) {
   const { user, techRole } = useOutletContext() || {};
   const [notice, setNotice] = useState('');
@@ -55,11 +64,7 @@ function ContactActions({ customerId, name, phone, email, showNumber }) {
             <Phone size={16} aria-hidden />{showNumber ? formatPhone(phone) : 'Call'}
           </CallBridgeLink>
         ) : <span>{formatPhone(phone)}</span>)}
-        {href && (
-          <a className={action} href={href} {...newTab}>
-            <MessageSquare size={16} aria-hidden />Text
-          </a>
-        )}
+        {href && <TextAction href={href} customer={{ id: customerId || null, firstName: name, phone }} />}
         {email && (admin && user?.id
           ? <EmailAction key={user.id} userId={user.id} email={email} setNotice={setNotice} />
           : <span>{email}</span>)}
@@ -87,7 +92,12 @@ export default function CompleteServiceContactBlock({
   const name = visit?.customerName || service.customerName || 'Customer';
   const serviceType = visit?.serviceType || service.serviceType;
   const profile = customerId ? `/admin/customers?customerId=${encodeURIComponent(customerId)}` : null;
-  const profileLink = label => profile ? <a href={profile} {...newTab}>{label}</a> : label;
+  const openRecord = useContext(CustomerRecordContext);
+  const profileLink = (label) => {
+    if (!profile) return label;
+    if (openRecord) return <button type="button" className="tech-visit-header-link" onClick={() => openRecord(customerId)}>{label}</button>;
+    return <a href={profile} {...newTab}>{label}</a>;
+  };
   return (
     <div className="waves-cs-contact">
       <strong>{profileLink(name)}</strong>

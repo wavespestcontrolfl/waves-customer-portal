@@ -38,6 +38,8 @@ import {
 import LedgerInboxTab from "./tax/LedgerInboxTab";
 import TaxIncome from "./tax/TaxIncome";
 import SharedBillsPanel from "./tax/SharedBillsPanel";
+import { BarRows, Exhibit } from "../../components/dashboard/exhibits";
+import { bankCoverageHeadline } from "../../lib/moneyHeadlines";
 import ChartsTab from "../../components/dashboard/ChartsTab";
 import { taxSlides } from "./tax-slides";
 import ReturnTab from "./tax/ReturnTab";
@@ -576,9 +578,9 @@ export function EquipmentTab() {
           type="button"
           variant="primary"
           className="min-w-11"
-          disabled={!!pendingAction}
+          aria-label="Add equipment" disabled={!!pendingAction}
         >
-          + Add equipment
+          + Equipment
         </MobileCreateAction>
       </div>
       {/* Summary */}
@@ -1103,14 +1105,14 @@ export function ExpensesTab() {
             {`AI-categorize (${uncategorizedCount} uncategorized)`}
           </Button>
         )}{" "}
-        <MobileCreateAction
+        <MobileCreateAction aria-label="Add expense"
           onClick={() => setShowAdd(!showAdd)}
           type="button"
           variant="primary"
           className="min-w-11"
           disabled={!!pendingAction}
         >
-          + Add expense
+          + Expense
         </MobileCreateAction>{" "}
       </div>{" "}
       {expenseTotal > 0 && (
@@ -4060,50 +4062,12 @@ export function BankImportTab() {
             marginBottom: 16,
           }}
         >
-          {coverage.map((m, i) => (
-            <div
-              key={m.month}
-              style={{
-                marginBottom: i < coverage.length - 1 ? 10 : 0,
-              }}
-            >
-              <div
-                style={{
-                  fontSize: 14,
-                  color: "var(--text-secondary)",
-                  marginBottom: 6,
-                }}
-              >
-                {m.month} ledger coverage:{" "}
-                <span
-                  style={{
-                    color: "var(--text-primary)",
-                    fontWeight: 500,
-                  }}
-                >
-                  {m.pct == null ? "—" : `${m.pct}%`}
-                </span>{" "}
-                of bank outflow is in the expenses ledger ·{" "}
-                {fmtM(m.unexplained)} unexplained
-              </div>
-              <div
-                style={{
-                  height: 6,
-                  background: "var(--border-default)",
-                  borderRadius: 3,
-                  overflow: "hidden",
-                }}
-              >
-                <div
-                  style={{
-                    height: "100%",
-                    width: `${m.pct || 0}%`,
-                    background: (m.pct || 0) >= 90 ? "var(--text-primary)" : "var(--text-secondary)",
-                  }}
-                />
-              </div>
-            </div>
-          ))}
+          <Exhibit card={false} headline={bankCoverageHeadline(coverage)}>
+            <BarRows max={100} rows={coverage.map((m) => ({
+              key: m.month, label: formatETDateOnly(`${m.month}-01`, { month: "long" }), amount: m.pct || 0,
+              value: m.pct == null ? "—" : `${m.pct}% · ${fmtM(m.unexplained)} not in the books`,
+            }))} />
+          </Exhibit>
         </Card>
       )}
 
@@ -4971,9 +4935,7 @@ export default function TaxPage() {
                 alert: Boolean(unpaid && unpaid.total_outstanding > 500),
                 sub: unpaid
                   ? `${unpaid.invoice_count} unpaid ›`
-                  : unpaidRead.error
-                    ? "Unavailable"
-                    : "Loading…",
+                  : !unpaidRead.error && "Loading…",
                 accentSub: Boolean(unpaid),
                 extra:
                   unpaid?.aging?.over_90 > 0 ? (

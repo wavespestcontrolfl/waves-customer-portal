@@ -2,7 +2,8 @@
 // The equipment a visit calls for: its checklist, its products and the protocol's own steps. Synthetic products.
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
-const { gearFor, gearForCard, gearForVisit, gearPhotos, withGearPhotos, GEAR, VISIT_GEAR } = require('../services/visit-gear');
+const { gearFor, gearForCard, gearForVisit, gearPhotos, withGearPhotos, withLawnRig, GEAR, VISIT_GEAR } = require('../services/visit-gear');
+const { EQUIPMENT_STEPS } = require('../config/equipment-steps');
 const { withoutBaitGun } = require('../models/migrations/20261224200000_no_bait_gun');
 const { withSoilToolsOptional } = require('../models/migrations/20261226234000_lawn_sprinkler_gauges_not_soil_tools');
 const protocols = require('../config/protocols.json');
@@ -53,7 +54,8 @@ describe('visit gear', () => {
 
   test('a sprayer the mix names is added only when none brought fits it', () => {
     const spray = (sprayers) => ({ products: [use({ name: 'Sample' }, { sprayers })] });
-    expect(keys('Bed Bug Treatment', spray(['bg_1_gal', 'flowzone_4_gal']))).toEqual(['vacuum', 'flashlight', 'bg_sprayer']);
+    expect(keys('Bed Bug Treatment', spray(['bg_1_gal', 'flowzone_4_gal']))).toEqual(['vacuum', 'flashlight', 'bulb_duster', 'gloves', 'respirator', 'safety_glasses', 'bg_sprayer']);
+    expect(keys('Flea Control Service', spray(['bg_1_gal']))).toEqual(['antapex_cup', 'flashlight', 'gloves', 'respirator', 'safety_glasses', 'bg_sprayer']);
     expect(keys('Quarterly Pest Control', { ...spray(['bg_1_gal', 'flowzone_4_gal']), required: [tool('backpack_sprayer')] })).toEqual(['backpack_sprayer', 'flowzone_battery']);
   });
 
@@ -94,9 +96,29 @@ describe('visit gear', () => {
     expect(flows(withGearPhotos(gear.map(({ key, name }) => ({ key, name }))))).toEqual(flows(gear));
   });
 
+  test('a product whose label asks for a glove the disposable ones are not brings that glove, and says which product it is for', () => {
+    const labelled = (name, epa_reg_number, over) => use({ name, epa_reg_number }, over);
+    const gloves = (...products) => gearFor({ services: [{ name: 'Quarterly Pest Control' }], required: [[]], products })
+      .filter(({ key }) => /gloves/.test(key)).map(({ name, note }) => [name, note]);
+    // A distributor's number is the same label, and one product listed twice is said once.
+    const trinity = labelled('Trinity', '7969-295-1234');
+    expect(gloves(trinity, trinity, labelled('Medallion SC', '100-1448'))).toEqual([['14 mil nitrile gloves', 'For Trinity, Medallion SC']]);
+    // The owner left these off the list.
+    expect(gloves(labelled('Taurus SC', '53883-279'), labelled('Termidor SC', '7969-210'), labelled('Navigator SC', '93182-23'))).toEqual([]);
+    // Bora-Care's label gives no thickness; the owner chose the 14 mil pair for it.
+    expect(gloves(labelled('Bora-Care', '64405-1'))).toEqual([['14 mil nitrile gloves', 'For Bora-Care']]);
+    // Used only if the pest is found: the gloves still have to be on the truck.
+    expect(gloves(labelled('Fusilade II', '100-1084', { selected: false }))).toEqual([['14 mil nitrile gloves', 'For Fusilade II']]);
+    // The owner chose the blue ones for Distance. Its label does not list them, so the line names no product.
+    expect(gloves(labelled('Distance IGR', '59639-96'))).toEqual([['Gloves', undefined]]);
+    // Stonewall 4L's label has no glove rule, a longer number is another product, and some products have no number.
+    expect(gloves(labelled('LESCO Stonewall 4L', '10404-122'), labelled('Sample', '7969-2100'), labelled('Sample fertilizer', null), use({ name: 'Unknown' }))).toEqual([]);
+  });
+
   test('every gear has a picture, and two tools that look alike have their own', () => {
     const photos = gearPhotos();
     expect(Object.keys(GEAR).filter((key) => !photos[key])).toEqual([]);
+    expect(photos.gloves).not.toBe(photos.nitrile_gloves_14);
     expect(photos.driver).not.toBe(photos.drill);
     expect(photos.bait_station_key).not.toBe(photos.station_key);
   });
@@ -124,13 +146,47 @@ describe('visit gear', () => {
     expect(await gearForVisit({ facts: { serviceId: 'v', serviceType: 'Quarterly Pest Control' }, products: [], conn })).toBeNull();
   });
 
-  test('a cockroach card gets its gear with pictures; another program gets none and reads nothing', async () => {
+  test('a cockroach card gets all its gear with pictures; another program gets only what has steps to open', async () => {
     const conn = () => { const q = { where: () => q, whereIn: () => q, whereNull: () => q, andWhere: () => q, orderBy: () => q, select: async () => [], first: async () => null, then: (ok) => Promise.resolve([]).then(ok) }; return q; };
     const facts = { serviceId: 'v', serviceType: 'Cockroach Treatment Service' };
     const gear = await gearForCard({ facts, procedure: { programKey: 'cockroach', visitNumber: 1 }, products: [], conn });
     expect(gear.map(({ name }) => name)).toEqual(['B&G sprayer', 'Pro-Trade 1 gal sprayer', 'Antapex cup (10, 20, 30 g)', 'Gloves', 'P100 respirator', 'Safety glasses', 'Hoover vacuum', 'AlorAir fan', 'Glue boards', 'Flashlight']);
     expect(gear.every(({ photo }) => /^data:image\/webp/.test(photo))).toBe(true);
-    const unread = () => { throw new Error('read'); };
-    expect(await gearForCard({ facts, procedure: { programKey: 'pest', visitNumber: 1 }, products: [], conn: unread })).toBeNull();
+    const pest = await gearForCard({ facts: { serviceId: 'v', serviceType: 'Quarterly Pest Control' }, procedure: { programKey: 'pest', visitNumber: 1 }, products: [use({ name: 'Sample' }, { sprayers: ['flowzone_4_gal'] })], conn });
+    expect(pest.map(({ key, steps }) => [key, steps[0].title])).toContainEqual(['backpack_sprayer', 'Safety']);
+    expect(pest.every(({ steps }) => steps?.length)).toBe(true);
+    // The gloves its products need are on the Brief too, with their picture; the blue ones name no product.
+    const special = [use({ name: 'Trinity', epa_reg_number: '7969-295' }), use({ name: 'Distance IGR', epa_reg_number: '59639-96' })];
+    const gloved = await gearForCard({ facts: { serviceId: 'v', serviceType: 'Quarterly Pest Control' }, procedure: { programKey: 'pest', visitNumber: 1 }, products: special, conn });
+    expect(gloved.filter(({ key }) => /gloves/.test(key)).map(({ name, note, photo }) => [name, note, /^data:image\/webp/.test(photo)])).toEqual([['14 mil nitrile gloves', 'For Trinity', true], ['Gloves', undefined, true]]);
+    expect(pest.some(({ key }) => key === 'gloves')).toBe(false);
+    const down = () => { throw new Error('read'); };
+    expect(await gearForCard({ facts, procedure: { programKey: 'pest', visitNumber: 1 }, products: [], conn: down })).toBeNull();
+  });
+
+  test('a flea Brief leaves its own equipment to its card, and keeps what an add-on brings', async () => {
+    const conn = () => { const q = { where: () => q, whereIn: () => q, whereNull: () => q, andWhere: () => q, orderBy: () => q, select: async () => [], first: async () => null, then: (ok) => Promise.resolve([]).then(ok) }; return q; };
+    const brief = (visitNumber, products) => gearForCard({ facts: { serviceId: 'v', serviceType: 'Flea Control Service' }, procedure: { programKey: 'flea', visitNumber }, products, conn });
+    const own = use({ name: 'Sample' }, { sprayers: ['bg_1_gal'] });
+    expect(await brief(1, [own])).toEqual([]);
+    expect(await brief(2, [own])).toEqual([]);
+    expect((await brief(1, [own, use({ name: 'Trinity', epa_reg_number: '7969-295' })])).map(({ key }) => key)).toEqual(['nitrile_gloves_14']);
+  });
+
+  test('the pump leads the equipment of a lawn it sprays, and Truck never lists it', () => {
+    const tank = [use({ name: 'Sample liquid' }, { tank: true })];
+    const lawn = (products) => gearFor({ services: [{ name: 'Lawn Care' }], required: [[]], products, isLawn: true });
+    expect(lawn(tank).map(({ key }) => key)).not.toContain('lawn_rig');
+    expect(withLawnRig(lawn(tank))).toEqual([{ key: 'lawn_rig', name: 'Udor KAPPA-55/GR5 Pump + Honda GX160' }, ...lawn(tank)]);
+    expect(withLawnRig(lawn([]))).toEqual(lawn([]));
+  });
+
+  test('every page of steps belongs to a real piece of equipment, and says nothing that is not tested', () => {
+    expect(Object.keys(EQUIPMENT_STEPS).filter((key) => !GEAR[key])).toEqual(['tank_2_pump']);
+    for (const page of Object.values(EQUIPMENT_STEPS)) for (const { title, rows, lines } of page) expect([title, (rows || lines).length > 0]).toEqual([title, true]);
+    const settings = (key) => Object.fromEntries(EQUIPMENT_STEPS[key].find(({ title }) => title === 'Settings').rows);
+    expect(settings('lawn_rig')).toEqual({ Tip: 'Yellow, 2 gal/min' });
+    expect(settings('mist_blower')).toEqual({ Fuel: 'TruFuel 50:1, add no oil' });
+    expect(JSON.stringify(EQUIPMENT_STEPS.hand_spreader)).not.toMatch(/dial/i); // no setting is tested
   });
 });

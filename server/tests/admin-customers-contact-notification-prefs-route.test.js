@@ -46,7 +46,7 @@ jest.mock('../models/db', () => {
     q.forUpdate = jest.fn(() => { mockState.locked.push(name); if (mockState.onLock) mockState.onLock(name); return q; });
     q.first = jest.fn(async () => matching()[0] || null);
     q.select = jest.fn(async () => matching());
-    q.update = jest.fn(async () => 0);
+    q.update = jest.fn(async (patch) => { if (name !== 'customers') return 0; Object.assign(mockState.customer, patch); return 1; });
     q.insert = jest.fn((row) => ({
       onConflict: () => ({
         merge: async (patch) => {
@@ -206,5 +206,34 @@ describe('PUT /:id/contact-notification-prefs/:slot', () => {
     };
     expect((await put(1, { techEnRoute: false })).status).toBe(404);
     expect(mockState.contactRows).toEqual([]);
+  });
+});
+
+describe('PUT /:id/contacts/:slot/tenant-reports', () => {
+  const putOk = (slot, body) => run('put', '/:id/contacts/:slot/tenant-reports', { slot, body });
+
+  test('records the customer\'s yes for that tenant, says who, and takes it back', async () => {
+    const yes = await putOk(2, { ok: true, expectedPerson: '9415550303' });
+    expect(yes.status).toBe(200);
+    expect(yes.body.contacts[1]).toMatchObject({ name: 'Terry Tenant', reportsWithheld: false });
+    expect(mockState.locked).toContain('customers');
+    expect(JSON.parse(mockState.customer.service_preferences).tenant_report_oks).toEqual([{ person_key: '9415550303', by: 'admin-1', at: expect.any(String) }]);
+    expect(recordAuditEvent).toHaveBeenCalledWith(expect.objectContaining({ action: 'customer.tenant_reports.update', metadata: { slot: 2, ok: true } }));
+    expect((await putOk(2, { ok: false, expectedPerson: '9415550303' })).body.contacts[1].reportsWithheld).toBe(true);
+  });
+
+  test.each([
+    ['a contact who is not a tenant', 1, { ok: true, expectedPerson: '9415550202' }, 409],
+    ['another person now in the slot', 2, { ok: true, expectedPerson: '9415550999' }, 409],
+    ['an empty slot', 3, { ok: true, expectedPerson: '9415550303' }, 409],
+    ['no answer', 2, { expectedPerson: '9415550303' }, 400],
+  ])('refuses %s and writes nothing', async (_name, slot, body, status) => {
+    expect((await putOk(slot, body)).status).toBe(status);
+    expect(mockState.customer.service_preferences).toBeUndefined();
+  });
+
+  test('is the office\'s alone', () => {
+    const layer = router.stack.find((e) => e.route?.path === '/:id/contacts/:slot/tenant-reports');
+    expect(layer.route.stack.map((s) => s.handle)).toContain(require('../middleware/admin-auth').requireAdmin);
   });
 });

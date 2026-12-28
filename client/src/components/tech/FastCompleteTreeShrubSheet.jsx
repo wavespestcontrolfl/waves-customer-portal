@@ -53,8 +53,10 @@ import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import { CustomerContact } from './FastCompleteLawnSheet';
 import useVisitPicks from './useVisitPicks';
 import { ProductWarning, useProductWarnings, useWarned } from '../ProductWarnings';
+import { CaptureButtons } from './VisitCapture';
+import useVisitCapture from '../../hooks/useVisitCapture';
 import VisitPhotoReview from './VisitPhotoReview';
-import { GuidedQueueClearer, PhotoSlot, VisitPhotoIdentityContext, buildVisitPhotoIdentity, usePhotoSlotState } from './FastCompletePhotoSlots';
+import { GuidedQueueClearer, PhotoSlot, VisitPhotoIdentityContext, buildVisitPhotoIdentity, slotsToShow, usePhotoSlotState } from './FastCompletePhotoSlots';
 import { defaultApplicationMethodForLine } from '../../lib/product-rate-prefill';
 import {
   UNIT_CHOICES, amountText, hasAmount, measureUnit, productUnits, stockHolds,
@@ -72,7 +74,8 @@ import {
 import VisitTipAndPost, { useTipAndPost } from './VisitTipAndPost';
 import ProductList, { ProductNote, useOpenProduct } from './ProductList';
 import ProductsHead from './ProductsHead';
-import { CollectPayment, CustomerHomeSection, DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
+import { CollectPayment, DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
+import { VisitCustomer } from './TalkVisitLines';
 import { PestCheckSection, usePestCheck } from './FastCompleteTreeShrubPestCheck';
 import { WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
 import CloseoutExtras from './CloseoutExtras';
@@ -604,7 +607,7 @@ export default function FastCompleteTreeShrubSheet({ service, request, operatorI
 
   return (
     <FastCompleteFrame isMobile={isMobile} details={{ open: detailsHandler(ctx, onViewDetails, done), disabled: locked || dictationPending }} dialogRef={dialogRef} titleId={titleId} onDismiss={close} suspended={sheetSuspended} dialogClassName="tech-lawn-sheet" {...frameProps}>
-      <SheetHeader titleId={titleId} title={done ? 'Tree & shrub complete' : 'Complete tree & shrub'} service={service} visit={ctx.visit} done={!!done} locked={locked} dictationPending={dictationPending} submitting={submitting || wrapChecking} onFullForm={onFullForm} fullFormOffered={offersFullForm(ctx)} onClose={close} bodyContact />
+      <SheetHeader titleId={titleId} service={service} visit={ctx.visit} done={!!done} locked={locked} dictationPending={dictationPending} submitting={submitting || wrapChecking} onFullForm={onFullForm} fullFormOffered={offersFullForm(ctx)} onClose={close} bodyContact />
       <SheetBody service={service} operatorId={operatorId} request={request} ctx={ctx} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={setDictationPending} onCompleted={onCompleted} onFullForm={onFullForm} isMobile={isMobile} onWrapChecking={setWrapChecking} collectOnSheet={collectOnSheet} onPaymentOpen={setPaymentOpen} />
     </FastCompleteFrame>
   );
@@ -730,11 +733,11 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
           {ctx.reminders.map((text) => <p key={text} className="tech-visit-muted" role="status">{text}</p>)}
           <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={appendNote} onDictationPending={dictating.note} serviceId={service?.id} locked={locked} micInside />
           <VisitPhotoReview visit={service} locked={locked} />
-          <PhotosSection photos={photos} lastPhotos={ctx.lastVisitPhotos} previewCurrent={previewCurrent} locked={locked || dictationPending} />
+          <PhotosSection photos={photos} lastPhotos={ctx.lastVisitPhotos} previewCurrent={previewCurrent} locked={locked || dictationPending} service={service} request={request} onNote={appendNote} />
           <ProductsSection ctx={ctx} products={products} form={form} setField={setField} neonicLines={neonicCap.lines} locked={locked} other={picker.button} popover={picker.popover} inlineSearch={picker.inlineSearch} />
           {insect && <PestCheckSection state={pestCheck} locked={locked} onRemoveBlocked={removeBlocked} />}
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
-          <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
+          <VisitCustomer value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
           <CloseoutExtras wrapUp={wrapUp} optional={tipAndPost.optional} clip={{ service, request, locked }}>
             <VisitTipAndPost offer={tipAndPost} serviceId={service?.id} locked={locked} onDictationPending={dictating.tip} />
           </CloseoutExtras>
@@ -816,20 +819,31 @@ function usePhotoRead({ base, request, list }) {
 function usePhotoSlots({ base, request }) {
   const photos = usePhotoSlotState({ base, slots: PHOTO_SLOTS });
   const read = usePhotoRead({ base, request, list: photos.list });
-  return { ...photos, ...read };
+  // An empty named photo takes a picture found in the video or photos.
+  const takeSlot = (key, file) => {
+    if (photos.slots[key] || !SLOT_KEYS.has(key)) return false;
+    photos.addPhoto(key, file);
+    return true;
+  };
+  return { ...photos, ...read, takeSlot };
 }
 
-function PhotosSection({ photos, lastPhotos, previewCurrent, locked }) {
+function PhotosSection({ photos, lastPhotos, previewCurrent, locked, service, request, onNote }) {
+  const capture = useVisitCapture({ serviceId: service?.id, request, work: 'tree_shrub', onNote, onSlot: photos.takeSlot });
+  const shown = slotsToShow(PHOTO_SLOTS, photos, capture.enabled);
   const count = photos.list.length;
   const result = previewCurrent ? photos.preview.result : null;
   return (
     <section className="tech-visit-choice-section">
-      <div className="tech-visit-section-head">
-        <h3 className="tech-visit-section-title">Photos</h3>
-        <span className="tech-visit-muted">{`${count} added`}</span>
-      </div>
+      {shown.length > 0 && (
+        <div className="tech-visit-section-head">
+          <h3 className="tech-visit-section-title">Photos</h3>
+          {count > 0 && <span className="tech-visit-muted">{`${count} added`}</span>}
+        </div>
+      )}
+      <CaptureButtons capture={capture} locked={locked} />
       <div className="tech-ts-slots u-scroll-strip" role="group" aria-label="Photos">
-        {PHOTO_SLOTS.filter((slot) => !slot.retired || photos.slots[slot.key]).map((slot) => (
+        {shown.map((slot) => (
           <PhotoSlot
             key={slot.key}
             slot={slot}

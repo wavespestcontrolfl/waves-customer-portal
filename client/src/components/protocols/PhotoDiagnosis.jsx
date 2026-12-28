@@ -3,7 +3,9 @@
 // Names, signs and amounts are the approved library's and the approved answers' own, never the model's. A read is paid, so it starts
 // only with Diagnose. Staff only; for now only the owner's login has it.
 import React, { useEffect, useRef, useState } from "react";
+import { useSendAsk } from "../../hooks/useSendAsk";
 import { adminFetch } from "../../lib/adminFetch";
+import { dropWaiting, keepPhotos, photoOwner, waitingPhotos } from "../../lib/diagnose-waiting";
 import { keepVisitPick, visitPicks } from "../../lib/visit-rates";
 import { uuid } from "../../utils/ibSession";
 import { OrderControl } from "../schedule/StockOrderRow";
@@ -21,11 +23,49 @@ const NOT_SURE = "not-sure";
 const RED = { color: "var(--waves-ring-alert)" };
 
 async function readPhotos(photos, ask) {
-  const body = { ...ask, images: photos.map(({ data, mediaType }) => ({ data, mediaType })) };
-  const res = await adminFetch("/tech/snap-id/read", { method: "POST", body }).catch(() => { throw new Error("Check your connection and try again."); });
+  // A label already read is checked again by its words, never by a second paid read.
+  const body = ask.label ? ask : { ...ask, images: photos.map(({ data, mediaType }) => ({ data, mediaType })) };
+  const res = await adminFetch("/tech/snap-id/read", { method: "POST", body }).catch(() => { throw Object.assign(new Error("Check your connection and try again."), { noSignal: true }); });
   const answer = await res.json().catch(() => ({}));
-  if (!res.ok || !answer.result) throw new Error(answer.error || "Could not read the photos. Try again.");
+  if (!res.ok || !answer.result) throw Object.assign(new Error(answer.error || "Could not read the photos. Try again."), { signedOut: res.status === 401 });
   return { ...answer, shownAt: Date.now() };
+}
+
+// The photos of a read with no signal wait on this phone. They are read once the signal is back, or when Diagnose is next opened here.
+// Diagnose was already tapped for them, and each try is one read.
+function useWaiting(ask, { photos, busy, diagnose }) {
+  const place = { visitId: ask.visitId, line: ask.line };
+  const now = useRef({});
+  now.current = { photos, busy, diagnose, ask };
+  useEffect(() => {
+    let here = true;
+    const readWaiting = async () => {
+      const waiting = await waitingPhotos(place).catch(() => []);
+      const { photos: shown, busy: working, diagnose: read, ask: current } = now.current;
+      // Photos added since wait for their own tap on Diagnose.
+      const same = !shown.length || shown.map(({ id }) => id).join() === waiting.map(({ id }) => id).join();
+      if (here && waiting.length && same && !working) read(current, waiting);
+    };
+    readWaiting();
+    window.addEventListener("online", readWaiting);
+    return () => { here = false; window.removeEventListener("online", readWaiting); };
+  }, [place.visitId, place.line]);
+}
+
+// Once the server has answered, even with a no, another try is another tap: it can be another paid read. Only a sign-in that ran out keeps
+// them waiting, since nothing was read.
+async function readOrKeep(photos, ask) {
+  if (ask.label) return readPhotos(photos, ask);
+  const owner = photoOwner();
+  try {
+    const answer = await readPhotos(photos, ask);
+    await dropWaiting(ask);
+    return answer;
+  } catch (err) {
+    if (!err.noSignal && !err.signedOut) await dropWaiting(ask);
+    if (err.noSignal && await keepPhotos(ask, photos, owner)) throw new Error("No signal. The photos wait on this phone. Open Diagnose here again to read them.", { cause: err });
+    throw err;
+  }
 }
 
 // Kept beside the read: what was tapped, how fast, and what was used. A note that does not land never stops the work.
@@ -49,8 +89,26 @@ function UseButton({ visitId, line, slug, use, onUse }) {
   return <Button className="min-h-11 flex-1" variant={used ? "row" : "primary"} onClick={tap}>{used ? "Added" : "Use"}</Button>;
 }
 
-function OrderButton({ product, ordersReadAt, named }) {
+const NO_PHOTOS = [];
+// Equipment we do not have, or a product with no stock unit: one goes on the Order list by its name. `tries`: by name, what was sent
+// since the read, so a closed row opens with it still said and a second try is the same ask.
+function AskButton({ item: { kind, name, asked }, tries, isAdmin, className }) {
+  if (!tries.has(name)) tries.set(name, { current: {}, sent: false });
+  const tried = tries.get(name);
+  const [error, setError] = useState("");
+  const [now, setNow] = useState(tried.sent);
+  const { sending, send } = useSendAsk(() => { tried.sent = true; setNow(true); }, setError, tried);
+  if (asked || now) return <span role="status" className="text-14 text-ink-secondary">{asked || (isAdmin ? "On the list" : "Asked")}</span>;
+  const verb = isAdmin ? "Order" : "Ask";
+  return <div className={className}>
+    {error && <div role="alert" className="mb-2 text-14" style={RED}>{error}</div>}
+    <Button variant="row" className="min-h-11 w-full" loading={sending} disabled={sending} aria-label={`${verb} ${name}`} onClick={() => send({ name, kind, quantity: 1, reason: "From Diagnose" }, NO_PHOTOS)}>{verb}</Button>
+  </div>;
+}
+
+function OrderButton({ product, ordersReadAt, named, ask }) {
   const stockOrders = useStockOrders();
+  if (product.order?.byName) return ask({ kind: "product", name: product.name, asked: product.order.onList }, "flex-1");
   if (!stockOrders || !product.order) return null;
   const item = { productId: product.id, name: product.name, order: product.order, ordersReadAt };
   const state = stockOrders.stateOf(item);
@@ -64,13 +122,13 @@ function OrderButton({ product, ordersReadAt, named }) {
   );
 }
 
-function Actions({ part, better, visitId, line, slug, readAt, onUse }) {
+function Actions({ part, better, visitId, line, slug, readAt, onUse, ask }) {
   const single = part.products.length === 1;
   return <>
     {part.products.map(({ id, yearUse }) => <YearUse key={id} yearUse={yearUse} red="var(--waves-ring-alert)" muted="inherit" />)}
     <div className={single ? "mt-3 flex items-center gap-2" : "mt-3 space-y-2"}>
       {!better && visitId && <UseButton visitId={visitId} line={line} slug={slug} use={part} onUse={onUse} />}
-      {part.products.map((product) => <OrderButton key={product.id} product={product} ordersReadAt={readAt} named={!single} />)}
+      {part.products.map((product) => <OrderButton key={product.id} product={product} ordersReadAt={readAt} named={!single} ask={ask} />)}
     </div>
   </>;
 }
@@ -104,6 +162,7 @@ function Rows({ read, photos, visitId, line, isAdmin }) {
   const [open, setOpen] = useState(opened);
   const timed = useRef(false);
   const used = useRef(new Set());
+  const tries = useRef(new Map());
   const use = (slug, on) => {
     used.current[on ? "add" : "delete"](slug);
     // Two names can share a product: one taken back is off both.
@@ -119,6 +178,7 @@ function Rows({ read, photos, visitId, line, isAdmin }) {
     timed.current = true;
   };
   const names = rows.map(({ name }) => name).join(", ") || "nothing on the list fits";
+  const order = (item, className) => <AskButton item={item} tries={tries.current} isAdmin={isAdmin} className={className} />;
   const ask = (slug, about) => <AskAdam read={{ ...read, tapped: slug }} photos={photos} about={about} stopKey={visitId && `row:${visitId}`} isAdmin={isAdmin} />;
   return (
     <RowCard>
@@ -126,8 +186,8 @@ function Rows({ read, photos, visitId, line, isAdmin }) {
         <OpenRow key={slug} picture={photo && <PestPhotoThumb photo={photo} large />} name={name} note={note} expanded={open === slug} onOpen={() => tap(slug)}>
           <div className="px-4 pb-4">
             {caution && <div className="mb-3">{caution}</div>}
-            <DiagnoseAnswer answer={answer} actions={(part, better) => <Actions part={part} better={better} visitId={visitId} line={line} slug={slug} readAt={readAt} onUse={(on) => use(slug, on)} />} />
-            {answer.answer === "adam" && ask(slug, name)}
+            <DiagnoseAnswer answer={answer} order={order} actions={(part, better) => <Actions part={part} better={better} visitId={visitId} line={line} slug={slug} readAt={readAt} onUse={(on) => use(slug, on)} ask={order} />} />
+            {(isAdmin || answer.answer === "adam") && ask(slug, name)}
           </div>
         </OpenRow>
       ))}
@@ -178,18 +238,20 @@ function PhotoPicker({ photos, busy, read, onAdd, onRemove, onRead }) {
 /** `line`: the service line it was opened from. `visitId` and `grass`: the stop's own; off a stop there is no Use. */
 export default function PhotoDiagnosis({ line = "", grass = "st_augustine", visitId = null, isAdmin = false, other, layer, onClose }) {
   const lawnGrass = (line === "lawn" && grass) || "";
-  const { photos, busy, error, answer: read, add, remove, diagnose } = useDiagnosis(readPhotos);
+  const diagnosis = useDiagnosis(readOrKeep);
+  const { photos, busy, error, answer: read, add, remove, diagnose } = diagnosis;
   const [job, setJob] = useState({ serviceType: line, grassType: visitId ? "" : lawnGrass });
   const ask = { line, grassType: lawnGrass, ...(visitId && { visitId }) };
+  useWaiting(ask, diagnosis);
   const answers = useRef(null);
   useEffect(() => { if (read) answers.current?.focus({ preventScroll: true }); }, [read]);
   return (
     <InfoSheet title="Diagnose" layer={layer} onClose={onClose}>
-      <PhotoPicker photos={photos} busy={busy} read={read} onAdd={add} onRemove={remove} onRead={() => diagnose(ask)} />
+      <PhotoPicker photos={photos} busy={busy} read={read} onAdd={add} onRemove={(id) => { dropWaiting(ask); remove(id); }} onRead={() => diagnose(ask)} />
       {error && <ActionFeedback error>{error}</ActionFeedback>}
       <div ref={answers} tabIndex={-1} aria-live="polite" className="space-y-5 outline-none empty:hidden">{read && <Answer key={read.shownAt} read={read} photos={photos} visitId={visitId} line={line} isAdmin={isAdmin} />}</div>
       {/* On a visit the read already checked the label for that visit, unless its service or its grass is not known. */}
-      {read?.result.pickJob && <SheetRows title="Check for" lines={[<LabelJob key="job" job={job} known={read.result.pickJob} onJob={setJob} onCheck={() => diagnose({ ...ask, labelJob: { line: job.serviceType, grassType: job.grassType } })} />]} />}
+      {read?.result.pickJob && <SheetRows title="Check for" lines={[<LabelJob key="job" job={job} known={read.result.pickJob} onJob={setJob} onCheck={() => diagnose({ ...ask, label: { name: read.result.text.name, text: read.result.text.extractedText }, labelJob: { line: job.serviceType, grassType: job.grassType } })} />]} />}
       {read && other}
     </InfoSheet>
   );

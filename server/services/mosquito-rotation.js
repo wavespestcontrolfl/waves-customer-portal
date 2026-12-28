@@ -16,6 +16,7 @@
  */
 const logger = require('./logger');
 const { cardKeyFor } = require('./reservice-pest-card');
+const { roachCardKey } = require('./roach-kind');
 const { addDateOnlyDays, dateOnlyString, diffDateOnlyDays, formatDateOnly } = require('../utils/date-only');
 
 const PLAN_KEYS = new Set(['mosquito_monthly', 'mosquito_seasonal']);
@@ -105,10 +106,10 @@ async function mosquitoRotation(dbh, visit, serviceKey) {
   return { step: rotationStep({ ...facts, callback: isCallback(visit) }), note: rotationNote(facts) };
 }
 
-/** A booked visit's card key, the rotation's for a mosquito plan visit and else cardKeyFor's, and what the card must warn of. */
+/** A booked visit's card key, the rotation's for a mosquito plan visit, the picked roach's for a cockroach one and else cardKeyFor's, and what the card must warn of. */
 async function bookedCard(dbh, visit, serviceKey) {
   const rotation = await mosquitoRotation(dbh, visit, serviceKey);
-  return { cardKey: CARD_KEYS[rotation?.step] || cardKeyFor(visit, serviceKey), cardNote: rotation?.note || null };
+  return { cardKey: CARD_KEYS[rotation?.step] || await roachCardKey(dbh, visit, serviceKey) || cardKeyFor(visit, serviceKey), cardNote: rotation?.note || null };
 }
 const bookedCardKey = async (...args) => (await bookedCard(...args)).cardKey;
 

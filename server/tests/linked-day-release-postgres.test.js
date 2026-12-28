@@ -62,8 +62,15 @@ jest.setTimeout(180000);
 
 postgres('linked jobs of one day: one invoice, one charge, one text, one email (postgres)', () => {
   const env = { ...process.env };
-  const { etDateString, addETDays } = require('../utils/datetime-et');
-  const today = etDateString();
+  const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
+  let today;
+  // Every test needs one Eastern day from start to end, so none starts in the last 20 seconds before midnight.
+  async function startOfOneDay() {
+    const midnight = parseETDateTime(`${etDateString(addETDays(new Date(), 1))}T00:00`).getTime();
+    const left = midnight - Date.now();
+    if (left < 20000) await new Promise((resolve) => { setTimeout(resolve, left + 50); });
+    today = etDateString();
+  }
   let sendCustomerMessage; let sendTemplate; let Stripe; let releaseDueGroups; let f;
 
   const texts = () => sendCustomerMessage.mock.calls.map(([input]) => input).filter((input) => input.purpose === 'service_completion');
@@ -132,6 +139,7 @@ postgres('linked jobs of one day: one invoice, one charge, one text, one email (
   });
   afterAll(async () => { process.env = env; if (mockPg) await mockPg.destroy(); });
   beforeEach(async () => {
+    await startOfOneDay();
     jest.clearAllMocks();
     sendCustomerMessage.mockImplementation(async () => ({ sent: true, channel: 'sms', sid: `SM${randomUUID().replace(/-/g, '').slice(0, 32)}` }));
     sendTemplate.mockImplementation(async () => ({ sent: true }));
@@ -152,6 +160,11 @@ postgres('linked jobs of one day: one invoice, one charge, one text, one email (
     const [bill, ...more] = await invoices();
     expect(more).toEqual([]);
     expect(Number(bill.subtotal)).toBe(200.5);
+    // Every later notice says how many services it bills; the service it is booked under stays the first job's.
+    expect(bill.title).toBe('3 services');
+    expect(bill.service_type).toBe((await mockPg('scheduled_services').where({ id: bill.scheduled_service_id }).first()).service_type);
+    expect(require('../services/invoice').chooseInvoiceSmsTemplate(bill, { first_name: 'Fixture' }, { payUrl: 'x' }).vars.service_type).toBe('3 services');
+    expect((await require('../services/billing-email-details').invoiceServiceDetails(bill)).label).toBe('3 services');
     expect(bill.line_items.map((line) => [Number(line.amount), line.property_address.address_line1])).toEqual([[100, '12 Test Palm Ave'], [60.5, '48 Test Shell St'], [40, '12 Test Palm Ave']]);
     expect(texts()).toHaveLength(1);
     expect(texts()[0].body).toMatch(/^Hi Fixture, your 3 Waves services today are done\.\n\nReports: \S+\nInvoice: \S+$/);
@@ -221,10 +234,10 @@ postgres('linked jobs of one day: one invoice, one charge, one text, one email (
     await nothingWentOut();
   });
 
-  test.each([['cancelled', { status: 'cancelled' }], ['moved to another day', { scheduled_date: etDateString(addETDays(new Date(), 1)) }], ['a no-show', { status: 'no_show' }]])(
+  test.each([['cancelled', { status: 'cancelled' }], ['moved to another day', { scheduled_date: 'tomorrow' }], ['a no-show', { status: 'no_show' }]])(
     'the last open job is %s: the finished ones go out', async (_what, change) => {
       await close(0); await close(1); await sweep(); await nothingWentOut();
-      await mockPg('scheduled_services').where({ id: f.jobs[2] }).update(change);
+      await mockPg('scheduled_services').where({ id: f.jobs[2] }).update(change.scheduled_date ? { scheduled_date: etDateString(addETDays(new Date(), 1)) } : change);
       await sweep();
       expect((await invoices()).map((bill) => Number(bill.subtotal))).toEqual([160.5]);
       expect(texts().map((input) => input.body.slice(0, 40))).toEqual(['Hi Fixture, your 2 Waves services today ']);

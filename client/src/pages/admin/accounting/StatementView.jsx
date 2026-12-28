@@ -3,6 +3,7 @@ import React, { useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { ActionFeedback, Card, cn } from "../../../components/ui";
 import useIsMobile from "../../../hooks/useIsMobile";
+import { keepWords } from "../tax-slides";
 import { formatCents } from "./api";
 import { AccountRow, DisclosureRow, FigureRow } from "./LedgerRows";
 
@@ -31,6 +32,7 @@ function RevenueSplit({ parts, revenue }) {
 function StatementSummary({ model }) {
   return (
     <Card className="space-y-3 p-4">
+      {model.split ? <h2 className="m-0 text-22 font-semibold leading-tight text-[var(--waves-navy)]">{keepWords({ revenue: model.revenue, profit: model.amount }).say}</h2> : null}
       <div className="flex flex-wrap items-center gap-x-10 gap-y-4">
         <div>
           <div className="text-14 text-[var(--text-secondary)]">{model.headline}</div>

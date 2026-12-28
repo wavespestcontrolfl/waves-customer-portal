@@ -114,10 +114,12 @@ import { pickedFeetByStop, shownTanks } from "../../lib/pest-tanks";
 import { bandOf, pestBandNote } from "../../lib/spray-gallons";
 import JobCardLawnGrass from "../../components/schedule/JobCardLawnGrass";
 import JobCardLawnTreatment from "../../components/schedule/JobCardLawnTreatment";
+import JobCardRoachKind from "../../components/schedule/JobCardRoachKind";
 import TreeShrubMixSheet from "../../components/admin/TreeShrubMixSheet";
 import MixSheet from "../../components/protocols/MixSheet";
 import VisitDiagnose, { OVER_VISIT } from "../../components/admin/VisitDiagnose";
 import ServiceMixSheet from "../../components/admin/ServiceMixSheet";
+import EquipmentSection from "../../components/schedule/EquipmentSection";
 import { OnSiteContactSection } from "../../components/schedule/OnSiteContactRow";
 import { ScheduleAccessSection } from "../../components/schedule/ScheduleAccess";
 import LawnMixSheet from "../../components/admin/LawnMixSheet";
@@ -244,7 +246,6 @@ import {
 } from "../../lib/service-completion-presets";
 import { LAWN_DEFAULT_AREAS, LAWN_FIELD_ACTIONS, isLawnFindingSelection, lawnPlanSelections, reconcileLawnPlanSelections, lawnPlanActionOptions, knownLawnArea, withdrawLawnPlanSuggestions } from "../../lib/lawn-completion";
 import { lawnPhotosOptional } from "../../components/lawn/lawnPhotoRequirement";
-import LawnFindingPicker from "../../components/tech/LawnFindingPicker";
 import { useZeroChemPrompt } from "../../lib/closeout-zero-chem-prompt";
 import ZeroChemPromptBanner from "../../components/ZeroChemPromptBanner";
 import CancelVisitDialog from "../../components/schedule/CancelVisitDialog";
@@ -614,15 +615,10 @@ function markerTexts(notes, tags) {
   return markerLines(notes).filter((entry) => wanted.has(entry.tag)).map((entry) => entry.text);
 }
 // Lane and typed voice fill (GATE_LANE_VOICE_FILL, GATE_TYPED_VOICE_FILL):
-// the words a field was filled from on Generate, shown under the field while
-// it still holds the filled value; or, for a field the notes left unclear
-// and nobody picked, an ask to pick (one, or what applies for a list).
-function LaneHeardLine({ quotes, unclear, color, ask = "Pick one." }) {
-  if (quotes?.length) {
-    return <div style={{ fontSize: 14, color, marginTop: 4 }}>Heard: {quotes.map((quote) => `“${quote}”`).join(" · ")}</div>;
-  }
-  if (unclear) return <div style={{ fontSize: 14, color, marginTop: 4 }}>The notes didn’t make this clear. {ask}</div>;
-  return null;
+// for a field the notes left open and nobody picked, an ask to pick (one, or
+// what applies for a list).
+function LeftOpenLine({ unclear, color, ask = "Pick one." }) {
+  return unclear ? <div style={{ fontSize: 14, color, marginTop: 4 }}>{ask}</div> : null;
 }
 export function labelsPresentInMarkerNotes(notes, labels) {
   const markerValues = new Set(markerLines(notes).map((entry) => entry.text.toLowerCase()));
@@ -1856,7 +1852,6 @@ const EDIT_FALLBACK_SERVICES = [
     items: [
       { name: "Pest Control Service", serviceKey: "one_time_pest_control" },
       { name: "Mosquito Control Service", serviceKey: "mosquito_one_time" },
-      { name: "Tick Control Service", serviceKey: "tick_control" },
       { name: "Wasp Control Service", serviceKey: "bee_wasp_removal" },
       { name: "Quarterly Pest Control Service", serviceKey: "pest_general_quarterly" },
       { name: "Bi-Monthly Pest Control Service", serviceKey: "pest_general_bimonthly" },
@@ -1866,7 +1861,7 @@ const EDIT_FALLBACK_SERVICES = [
   {
     category: "rodent",
     items: [
-      { name: "Rodent Control Service", serviceKey: "rodent_general_one_time" },
+      { name: "Rodent Inspection Service", serviceKey: "rodent_inspection" },
       { name: "Rodent Trapping Service", serviceKey: "rodent_trapping" },
       { name: "Rodent Exclusion Service", serviceKey: "rodent_exclusion_only" },
       { name: "Dead Rodent Removal", serviceKey: "rodent_dead_animal_removal" },
@@ -1886,10 +1881,9 @@ const EDIT_FALLBACK_SERVICES = [
   {
     category: "termite",
     items: [
-      { name: "Termite Monitoring Service", serviceKey: "termite_monitoring" },
       { name: "Quarterly Termite Active Bait Station Service", serviceKey: "termite_active_bait_quarterly" },
       { name: "Termite Spot Treatment Service", serviceKey: "termite_spot_treatment" },
-      { name: "Termite Trenching Service", serviceKey: "termite_trenching" },
+      { name: "Termite Liquid Treatment Service", serviceKey: "termite_liquid" },
     ],
   },
   {
@@ -6048,7 +6042,6 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               )}
               {!comboTogether && (
                 <SeriesMoveNotice
-                  tone="inline"
                   preview={seriesPreview.preview}
                   loading={seriesPreview.loading}
                   stale={seriesStale}
@@ -7480,9 +7473,20 @@ function VisitSheetButtons({ card, onOpen, D }) {
   const sheets = [
     !card.hideTank && ["tank", "Tank"],
     ["mix", "Other products"],
-    ["lawn", "tree_shrub", "pest"].includes(mixLineOf(card)) && ["photo", "Diagnose"],
   ].filter(Boolean);
   return sheets.map(([sheet, label]) => <button key={sheet} type="button" onClick={() => onOpen(sheet)} style={{ ...D.action, flex: "1 0 auto", whiteSpace: "nowrap" }}>{label}</button>);
+}
+
+// Right under Ask, where the technician is when they spot something (owner 2026-12-28).
+function DiagnoseButton({ card, D }) {
+  const [open, setOpen] = useState(null);
+  if (!["lawn", "tree_shrub", "pest"].includes(mixLineOf(card))) return null;
+  return (
+    <>
+      <button type="button" onClick={() => setOpen("photo")} style={{ ...D.action, width: "100%", marginTop: 10, fontSize: 16 }}>Diagnose</button>
+      <VisitSheets open={open} onOpen={setOpen} card={card} D={D} />
+    </>
+  );
 }
 
 // What those buttons open, over the visit. The rates set in them are kept for its finish screen.
@@ -7527,6 +7531,7 @@ export function JobCardTab({ card, service, dayServices, loading, error, D, lawn
     <div>
       {/* The customer and the home are the Brief's; only what changes the spraying is said here too (owner 2026-12-26). */}
       <JobCardLawnTreatment lawnTreatment={card.lawnTreatment} {...grassBox} serviceId={card.serviceId} request={adminFetch} D={D} />
+      <JobCardRoachKind roach={card.roach} serviceId={card.serviceId} request={adminFetch} onSaved={onInfoChanged} D={D} />
       <JobCardLawnGrass {...grassBox} lawnGrass={card.lawnGrass} request={adminFetch} D={D} />
       <JobCardCareful notes={notes} service={service} dayServices={dayServices} D={D} />
       <JobCardWeatherSection card={card} products={products} D={D} />
@@ -7555,6 +7560,7 @@ export function JobCardTab({ card, service, dayServices, loading, error, D, lawn
       </OrderProductContext.Provider>
       </OpenProductContext.Provider>
       </VisitRatesContext.Provider>
+      <div style={{ margin: "18px 0" }}><EquipmentSection gear={card.equipment} layer={OVER_VISIT} /></div>
       {lawn && !pending && <LawnNitrogen plan={lawn.plan} D={D} />}
       {card.protocol?.enabled && !pending ? <VisitProtocol key={card.serviceId} card={card} D={D} action={sheetButtons} reference={<StopLookFor card={card} request={adminFetch} D={D} />} /> : <div className="u-scroll-strip" style={{ display: "flex", gap: 8, marginBottom: 20 }}>{sheetButtons}</div>}
       {opened && <StopSheet title={jobCardProductTitle(opened)} onClose={closeSheet} D={D}>{productCard(opened, ProductSheetBody)}</StopSheet>}
@@ -7998,13 +8004,13 @@ export function ProtocolPanel({ service, onClose, dayServices, onOpenDetails, in
             context="dispatch"
             buildPageData={() => ({
               appointment_id: service.id, visit_protocol: visitProtocolForAsk(jobCard, cardPending, pestSize.picked, productWarnings),
-              customer_id: service.customerId,
-              serviceType: panelServiceType,
+              customer_id: service.customerId, serviceType: panelServiceType,
               date: service.scheduledDate || service.date || null,
             })}
             dictationContext={{ customerId: service.customerId }}
             placeholder="Ask about this stop"
           />
+          <DiagnoseButton card={jobCard} D={D} />
         </div>
       )}
       {!jobCardEnabled && !jobCardLoading && <div
@@ -9314,7 +9320,7 @@ export function StandardWordingCard({ wording }) {
         gap: 8,
       }}
     >
-      <div style={{ fontSize: 11, fontWeight: 500, letterSpacing: "0.06em", textTransform: "uppercase", color: CP_M.ink4 }}>
+      <div style={{ fontSize: 14, fontWeight: 500, color: CP_M.ink4 }}>
         Report the customer will see · standard wording
       </div>
       {wording.headline && <p style={text}>{wording.headline}</p>}
@@ -9339,14 +9345,9 @@ export function TypedFindingsSection({
   insectEvidencePath: controlledInsectEvidencePath,
   onInsectEvidencePathChange,
   frozen = false,
-  // Typed voice fill (GATE_TYPED_VOICE_FILL): the words each filled field
-  // came from ({ key: { value, quotes } }) and the fields the notes left
-  // unclear (keys). Null off.
-  heard = null,
+  // Typed voice fill (GATE_TYPED_VOICE_FILL): the fields the notes left
+  // unclear (keys, null off), and whether they left the rating unclear.
   unclear = null,
-  // The technician's own rating heard from the notes ({ value, quote }) and
-  // whether the notes left it unclear (step 4). Null off.
-  heardScore = null,
   scoreUnclear = false,
   // Step 5: whether Generate fills this form from the notes (a notice
   // question then says it is always a tap), and the record fields the visit
@@ -9457,7 +9458,6 @@ export function TypedFindingsSection({
   const leftUnclear = (f) => !!unclear?.includes(f.key) && !holdsValue(f);
   const staysPrimary = (f) => !f.detail || typedFieldRequiredNow(f, values) || holdsValue(f) || leftUnclear(f);
   // The words a field was filled from, while it still holds that value.
-  const heardQuotes = (f) => (heard?.[f.key] && heard[f.key].value === values?.[f.key] ? heard[f.key].quotes : null);
   // Where the visit filled a field from (its products or its trace), while it
   // still holds that value.
   const sourceOf = (f) => (sources?.[f.key]?.value && sources[f.key].value === values?.[f.key] ? sources[f.key].source : null);
@@ -9499,8 +9499,7 @@ export function TypedFindingsSection({
         onChange={(value) => onFieldChange(field.key, value)}
         inputStyle={{ width: "100%", boxSizing: "border-box" }}
       />
-      <LaneHeardLine
-        quotes={heardQuotes(field)}
+      <LeftOpenLine
         unclear={leftUnclear(field)}
         color={mutedColor}
         ask={({ chips: "Pick what applies.", count: "Enter the number.", text: "Type it in." })[field.type] || "Pick one."}
@@ -9625,8 +9624,7 @@ export function TypedFindingsSection({
                 ? `Prefills from findings: ${scoreLabels[activityScore] || activityScore} — choose to confirm or change`
                 : "Prefills from findings until you choose"}
           </div>
-          <LaneHeardLine
-            quotes={heardScore && activityScore === heardScore.value ? [heardScore.quote] : []}
+          <LeftOpenLine
             unclear={scoreUnclear && activityScore == null}
             color={mutedColor}
           />
@@ -10622,19 +10620,6 @@ export function TreeShrubCloseoutBlock({
           {blocks.length > 4 ? ` ${blocks.length - 4} more warning(s).` : ""} Warning only — you can still complete this visit.
         </div>
       )}
-      <div
-        style={{
-          background: colors.card,
-          border: `1px solid ${colors.border}`,
-          borderRadius: 10,
-          padding: 10,
-          color: colors.muted,
-          fontSize: 12,
-          lineHeight: 1.4,
-        }}
-      >
-        Recommended for Tree &amp; Shrub closeout: ordinance, plant inventory, pollinator status, pest/life stage, YTD Snapshot/fertilizer, product actuals, and photos. Missing items warn without blocking closeout.
-      </div>
       <select
         value={value.ordinanceZone || fertilizerContext?.ordinanceZone || "other_unknown"}
         onChange={(e) => setField("ordinanceZone", e.target.value)}
@@ -11117,7 +11102,8 @@ export function StationMarkingStep({
   // counts can never claim a pin the registry will refuse
   maxStations = 80,
   program = "termite", // 'termite' | 'rodent' | 'trapping' — labels only, mechanics shared
-  disabled = false,
+  hint, // the resting instruction, in place of the default
+  disabled,
   dark = false,
   // A declared trap SETUP cannot carry serviced pins (the server rejects
   // the completion) — hide the chip so the conflict can't be created by
@@ -11363,9 +11349,9 @@ export function StationMarkingStep({
           ? "Tap open ground to add pins, or drag any pin to fine-tune its spot."
           : armedMoveKey
             ? `Tap the photo to place ${programUi.noun} ${stations.find((s) => s.key === armedMoveKey)?.number ?? ""}.`
-            : showStatuses
+            : hint ?? (showStatuses
               ? `${programUi.hint} Drag any pin to move it.`
-              : "Drag any pin to move it, tap a pin to nudge or retire, or add more."}
+              : "Drag any pin to move it, tap a pin to nudge or retire, or add more.")}
       </div>
       {moveHint && (
         <div role="status" style={{ fontSize: 12, color: dark ? "#fca5a5" : "#b91c1c", margin: "0 0 6px" }}>
@@ -11374,10 +11360,9 @@ export function StationMarkingStep({
       )}
       {stale.length > 0 && !addMode && !armedMoveKey && (
         <div style={{ fontSize: 11, color: "#f59e0b", fontWeight: 500, margin: "0 0 8px", display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-          <span>
-            The satellite image changed — re-pin {programUi.noun}{stale.length === 1 ? "" : "s"}{" "}
-            {stale.map((station) => station.number).join(", ")}:
-          </span>
+          {/* One with no id is new and was never on a map. */}
+          {stale.some((station) => station.id) && (
+            <span>The satellite image changed — re-pin {stale.map((station) => `#${station.number}`).join(", ")}:</span>)}
           {stale.map((station) => (
             <button
               key={station.key}
@@ -11867,6 +11852,11 @@ function completionOutcomeLine({ typedDeliveryMode, completionSmsStatus: sms, co
   return "SMS + Report sent";
 }
 
+// A full form under the customer's record or Details: out of sight, with everything typed in it kept.
+const waitingBehind = (suspended) => (suspended
+  ? { style: { display: "none" }, inert: "" }
+  : { style: { display: "contents" } });
+
 export function CompletionPanel({
   service,
   products,
@@ -11875,7 +11865,7 @@ export function CompletionPanel({
   // The stop sheet prepares every canonical form before one visit submit.
   onPrepared,
   preparedDraft,
-  onViewDetails,
+  onViewDetails, suspended,
   // Typed specialty completion (PR 4): parent-owned success-screen
   // follow-up CTA (the button only renders when provided).
   onScheduleFollowup,
@@ -12240,7 +12230,7 @@ export function CompletionPanel({
   const [success, setSuccess] = useState(false);
   // Keep nested trace/capture state mounted if the viewport rotates mid-form.
   const [isMobile] = useState(() => window.innerWidth < 640);
-  const panelRef = useModalFocus(true, () => onClose(success));
+  const panelRef = useModalFocus(!suspended, () => onClose(success));
   const successRef = useModalFocus(success, () => onClose(true));
   useLockBodyScroll();
   const [submitError, setSubmitError] = useState("");
@@ -13021,11 +13011,11 @@ export function CompletionPanel({
     observations: selectedObservationLabels,
     recommendations: selectedRecommendationLabels,
   });
-  // Lane voice fill (GATE_LANE_VOICE_FILL): what the last Generate filled
-  // from the notes (each field's words) and the groups it left for a person.
-  const [laneHeard, setLaneHeard] = useState(null);
-  // Typed voice fill: { values: { key: { value, quotes } }, unclear: [keys] }.
-  const [typedHeard, setTypedHeard] = useState(null);
+  // Lane voice fill (GATE_LANE_VOICE_FILL): the groups
+  // the last Generate left for a person.
+  const [laneOpen, setLaneOpen] = useState(null);
+  // Typed voice fill: { unclear: [keys], scoreUnclear }.
+  const [typedOpen, setTypedOpen] = useState(null);
   // The fill's picks land on the next render; Generate then writes the
   // report from them.
   const [generateQueued, setGenerateQueued] = useState(0);
@@ -13995,7 +13985,6 @@ export function CompletionPanel({
     reviewCustomAt,
     preview: reviewSendPreview,
     reviewAwaitsPayment,
-    customerPhone: service?.customerPhone,
   });
   const smsPreview = [
     smsRecapPreview(customerRecap),
@@ -16267,8 +16256,8 @@ export function CompletionPanel({
     if (note && heard?.status !== "read") return;
     if (!heard) {
       // No notes to read leaves no group unclear: the asks were about words
-      // that are gone. Words beside values still standing stay.
-      setLaneHeard((prev) => (prev?.unclear?.length ? { ...prev, unclear: [] } : prev));
+      // that are gone.
+      setLaneOpen(null);
       return;
     }
     // A value fills only an unpicked group and only beside what is chosen:
@@ -16294,13 +16283,7 @@ export function CompletionPanel({
     }
     const areas = areasServiced.length ? [] : heard.areas.filter((entry) => areaOptions.includes(entry.area));
     if (findings.length || areas.length) applyLaneFill(findings, areas);
-    // Words heard earlier stay beside values still standing; a group or
-    // area filled again takes its new words.
-    setLaneHeard((prev) => ({
-      areas: [...(prev?.areas || []).filter((entry) => !areas.some((next) => next.area === entry.area)), ...areas],
-      findings: [...(prev?.findings || []).filter((entry) => !findings.some((next) => next.group === entry.group)), ...findings],
-      unclear: [...unclear],
-    }));
+    setLaneOpen({ unclear: [...unclear] });
   }
   // A fill changes the record an installed report was written from, as a
   // tap does: the report goes and the tech's own notes, with their marker
@@ -16342,7 +16325,7 @@ export function CompletionPanel({
       // or found nothing left to fill) leaves no field unclear: the asks
       // always reflect the latest Generate (pre-push P1). Words beside
       // values still standing stay.
-      setTypedHeard((prev) => (prev?.unclear?.length || prev?.scoreUnclear ? { ...prev, unclear: [], scoreUnclear: false } : prev));
+      setTypedOpen((prev) => (prev?.unclear?.length || prev?.scoreUnclear ? { ...prev, unclear: [], scoreUnclear: false } : prev));
       return;
     }
     const fills = Object.entries(heard.values || {}).filter(([key, value]) => (
@@ -16352,20 +16335,9 @@ export function CompletionPanel({
     // (step 4), fills the gauge only while nobody has set it.
     const activity = typedFindingsSchema?.activity;
     const heardScore = activity && !activity.deriveField && !typedActivityTouched && typedActivityScore == null
-      && Number.isInteger(heard.score?.value) ? heard.score : null;
-    if (fills.length || heardScore) applyTypedFill(fills, heardScore?.value ?? null);
-    // Words heard earlier stay beside values still standing; a field filled
-    // again takes its new words.
-    setTypedHeard((prev) => ({
-      values: {
-        ...(prev?.values || {}),
-        // One quote per words heard: two values said in the same words show them once.
-        ...Object.fromEntries(fills.map(([key, value]) => [key, { value, quotes: [...new Set((heard.heard?.[key] || []).map((entry) => entry.quote))] }])),
-      },
-      unclear: Array.isArray(heard.unclearFields) ? heard.unclearFields : [],
-      score: heardScore ? { value: heardScore.value, quote: heardScore.quote } : prev?.score || null,
-      scoreUnclear: heard.scoreUnclear === true,
-    }));
+      && Number.isInteger(heard.score?.value) ? heard.score.value : null;
+    if (fills.length || heardScore != null) applyTypedFill(fills, heardScore);
+    setTypedOpen({ unclear: Array.isArray(heard.unclearFields) ? heard.unclearFields : [], scoreUnclear: heard.scoreUnclear === true });
   }
   // A fill changes what an installed report was written from, as a typed
   // edit does (the report goes and the notes come back). It writes the
@@ -17248,11 +17220,6 @@ export function CompletionPanel({
     setAreasServiced((prev) =>
       prev.includes(area) ? prev.filter((a) => a !== area) : [...prev, area],
     );
-    // A person's tick is theirs: the words the lane fill heard for this place
-    // go with it.
-    setLaneHeard((prev) => (prev?.areas?.some((entry) => entry.area === area)
-      ? { ...prev, areas: prev.areas.filter((entry) => entry.area !== area) }
-      : prev));
   }
   const maxCompletionPhotos = maxCompletionPhotosFor(treeShrubCloseoutOn);
   async function handlePhotoSelect(e) {
@@ -18771,12 +18738,6 @@ export function CompletionPanel({
       };
     }));
   }
-  function handleLawnFindingAdd(text) {
-    if (generating || photoAnalyzing || activeSelectedLabels(selectedObservationLabels).includes(text)) return;
-    const detached = invalidateGeneratedReportOnTypedEdit();
-    appendUniqueLabel(setSelectedObservationLabels, text);
-    if (!detached) addChipNote("Found", text);
-  }
   function handleSpecialtyFindingChange(group, value) {
     if (generating || photoAnalyzing) return;
     const groupValues = new Set((group?.options || []).map((item) => item.value));
@@ -18821,12 +18782,6 @@ export function CompletionPanel({
         .trim());
     }
     setSelectedObservationLabels(reconciled);
-    // A person's pick is theirs: the edited group's heard words go, and so do
-    // those of a value the pick reconciled away, even when the filled value
-    // is picked again later (Codex P2 r3 on #5632, the typed fill's rule).
-    setLaneHeard((prev) => (prev
-      ? { ...prev, findings: prev.findings.filter((entry) => entry.group !== group?.key && reconciled.includes(entry.value)) }
-      : prev));
   }
   function markTypedFirstFieldTouch() {
     if (!completionTelemetryRef.current.firstFieldTouchedAt) {
@@ -18969,12 +18924,6 @@ export function CompletionPanel({
     invalidateGeneratedReportOnTypedEdit();
     markTypedFirstFieldTouch();
     setFindingsValues((prev) => ({ ...prev, [key]: value }));
-    // A person's edit is theirs: the words a fill stood on no longer show
-    // beside the field, even when the same value is picked again (Codex P2
-    // r3 on #5632).
-    setTypedHeard((prev) => (prev?.values?.[key]
-      ? { ...prev, values: Object.fromEntries(Object.entries(prev.values).filter(([field]) => field !== key)) }
-      : prev));
     // Derived prefill (contract §4): while the picker is untouched, the
     // score recomputes from the derive-field select on every change.
     const activity = typedFindingsSchema?.activity;
@@ -18994,8 +18943,6 @@ export function CompletionPanel({
     // First tap pins technician-set, even when the value doesn't change.
     setTypedActivityTouched(true);
     setTypedActivityScore(n);
-    // A person's pick is theirs: the words a heard rating stood on go.
-    setTypedHeard((prev) => (prev?.score ? { ...prev, score: null } : prev));
   }
   function handleTypedRecommendationsChange(value) {
     // While a Generate request is in flight the snapshot must stay what the
@@ -19131,7 +19078,7 @@ export function CompletionPanel({
   const photoReconcileHandedOff = completionResult?.completionPhotoUpload?.handedOff === true;
   const photoRecoveryNotice = (completionResult?.completionPhotoUpload?.failed > 0 || photoReconcileOwed) && (
     <div role="status" style={{ marginTop: 16, padding: 16, width: "100%", maxWidth: 360, boxSizing: "border-box",
-      color: "#111111", background: "#FFFFFF", border: "1px solid #E5E5E5", borderRadius: 12, fontSize: 14, lineHeight: 1.5 }}>
+      color: CP_M.ink, background: CP_M.card, border: `1px solid ${CP_M.hairline}`, borderRadius: 14, fontSize: 14, lineHeight: 1.5 }}>
       <p style={{ margin: "0 0 12px" }}>
         {photoReconcileHandedOff
           ? "The visit is saved. Report repair was handed to the office because your access changed."
@@ -19143,23 +19090,23 @@ export function CompletionPanel({
       {draftStorageStatus}
       {!photoRetryConflict && !photoReconcileHandedOff && (
         <button type="button" onClick={retryCompletionPhotos} disabled={photoRetrying}
-          style={{ padding: "12px 16px", borderRadius: 24, border: "none", background: "#111111", color: "#FFFFFF", fontSize: 14 }}>
+          style={{ padding: "12px 16px", borderRadius: 10, border: "none", background: CP_M.actionBg, color: CP_M.actionFg, fontSize: 14 }}>
           {photoRetrying ? (photoReconcileOwed ? "Updating report…" : "Uploading photos…") : (photoReconcileOwed ? "Finish report update" : "Retry")}
         </button>
       )}
       {!photoReconcileOwed && (
         <button type="button" onClick={discardRetainedCompletionPhotos} disabled={photoRetrying}
-          style={{ marginLeft: photoRetryConflict ? 0 : 8, padding: "12px 16px", borderRadius: 24, border: "none", background: "#111111", color: "#FFFFFF", fontSize: 14 }}>
+          style={{ marginLeft: photoRetryConflict ? 0 : 8, padding: "12px 16px", borderRadius: 10, border: "none", background: "transparent", color: CP_M.ink, fontSize: 14 }}>
           Discard retained photos
         </button>
       )}
       {photoReconcileHandedOff && (
         <button type="button" onClick={discardRetainedCompletionPhotos}
-          style={{ padding: "12px 16px", borderRadius: 24, border: "none", background: "#111111", color: "#FFFFFF", fontSize: 14 }}>
+          style={{ padding: "12px 16px", borderRadius: 10, border: "none", background: "transparent", color: CP_M.ink, fontSize: 14 }}>
           Dismiss local recovery
         </button>
       )}
-      <button type="button" onClick={() => onClose(true)} style={{ marginLeft: 8, padding: 12, border: "none", background: "transparent", color: "#111111", fontSize: 14 }}>
+      <button type="button" onClick={() => onClose(true)} style={{ marginLeft: 8, padding: 12, border: "none", background: "transparent", color: CP_M.ink, fontSize: 14 }}>
         Later
       </button>
     </div>
@@ -19287,7 +19234,7 @@ export function CompletionPanel({
     const Chip = CPChip;
 
     return createPortal(
-      <>
+      <div {...waitingBehind(suspended)}>
         {dialog}
         <div
           role="presentation"
@@ -20007,15 +19954,13 @@ export function CompletionPanel({
                     onChange={(value) => handleSpecialtyFindingChange(group, value)}
                     inputStyle={{ width: "100%", boxSizing: "border-box" }}
                   />
-                  <LaneHeardLine
-                    quotes={laneHeard?.findings.filter((entry) => entry.group === group.key && entry.value === selected).map((entry) => entry.quote)}
-                    unclear={!selected && laneHeard?.unclear.includes(group.key)}
+                  <LeftOpenLine
+                    unclear={!selected && laneOpen?.unclear.includes(group.key)}
                     color={M.ink3}
                   />
                 </Field>
               );
             })}
-            {completionImprovements && isLawn && <LawnFindingPicker disabled={generating || photoAnalyzing} onAdd={handleLawnFindingAdd} />}
             {!isTypedFindings && !hideProtocolActionsField && (
               <details open={!(completionImprovements && isLawn) || undefined}>
                 {completionImprovements && isLawn && <summary style={{ fontSize: 14, cursor: "pointer", padding: "12px 0" }}>Additional work{selectedProtocolActionCount ? ` · ${selectedProtocolActionCount} recorded` : ""}</summary>}
@@ -20555,10 +20500,8 @@ export function CompletionPanel({
                 onActivityTap={handleTypedActivityTap}
                 recommendations={typedRecommendations}
                 onRecommendationsChange={handleTypedRecommendationsChange}
-                heard={typedVoiceFill ? typedHeard?.values : null}
-                unclear={typedVoiceFill ? typedHeard?.unclear : null}
-                heardScore={typedVoiceFill ? typedHeard?.score : null}
-                scoreUnclear={typedVoiceFill && typedHeard?.scoreUnclear === true}
+                unclear={typedVoiceFill ? typedOpen?.unclear : null}
+                scoreUnclear={typedVoiceFill && typedOpen?.scoreUnclear === true}
                 voiceFill={typedVoiceFill}
                 sources={termiteRecord}
                 priorTrapsSet={priorTrapsSet}
@@ -21002,10 +20945,6 @@ export function CompletionPanel({
                     [...added, ...removed].forEach((area) => toggleArea(area));
                   }}
                   inputStyle={{ width: "100%", boxSizing: "border-box" }}
-                />
-                <LaneHeardLine
-                  quotes={[...new Set((laneHeard?.areas || []).filter((entry) => areasServiced.includes(entry.area)).map((entry) => entry.quote))]}
-                  color={M.ink3}
                 />
               </Field>
             )}
@@ -21705,7 +21644,7 @@ export function CompletionPanel({
             </button>{" "}
           </div>{" "}
         </div>{" "}
-      </>,
+      </div>,
       document.body,
     );
   }
@@ -21724,7 +21663,7 @@ export function CompletionPanel({
    
   const inputStyle = CP_DESKTOP_INPUT;
   return createPortal(
-    <>
+    <div {...waitingBehind(suspended)}>
       {dialog}
       <div
         onClick={(event) => { event.stopPropagation(); onClose(false); }}
@@ -21921,8 +21860,6 @@ export function CompletionPanel({
                     fontSize: 10,
                     fontWeight: 500,
                     color: D.teal,
-                    textTransform: "uppercase",
-                    letterSpacing: 0.5,
                   }}
                 >
                   Time on-site
@@ -22407,15 +22344,13 @@ export function CompletionPanel({
                     onChange={(value) => handleSpecialtyFindingChange(group, value)}
                     inputStyle={inputStyle}
                   />
-                  <LaneHeardLine
-                    quotes={laneHeard?.findings.filter((entry) => entry.group === group.key && entry.value === selected).map((entry) => entry.quote)}
-                    unclear={!selected && laneHeard?.unclear.includes(group.key)}
+                  <LeftOpenLine
+                    unclear={!selected && laneOpen?.unclear.includes(group.key)}
                     color={D.muted}
                   />
                 </div>
               );
             })}
-            {completionImprovements && isLawn && <LawnFindingPicker disabled={generating || photoAnalyzing} onAdd={handleLawnFindingAdd} />}
             {!isTypedFindings && !hideProtocolActionsField && (
             <details open={!(completionImprovements && isLawn) || undefined}>
                 {completionImprovements && isLawn && <summary style={{ fontSize: 14, cursor: "pointer", padding: "12px 0" }}>Additional work{selectedProtocolActionCount ? ` · ${selectedProtocolActionCount} recorded` : ""}</summary>}
@@ -22662,7 +22597,7 @@ export function CompletionPanel({
           )}
           {!quickComplete && <StandardWordingCard wording={standardWording} />}
           {!quickComplete && generatedReportCleared && (
-            <div style={{ fontSize: 13, color: "#B45309", marginTop: -14, marginBottom: 18 }}>
+            <div style={{ fontSize: 14, color: CP_M.warn, marginTop: -14, marginBottom: 18 }}>
               Findings changed after the AI report was generated — the draft
               was cleared. Generate again to include the updated findings.
             </div>
@@ -22914,10 +22849,8 @@ export function CompletionPanel({
               onActivityTap={handleTypedActivityTap}
               recommendations={typedRecommendations}
               onRecommendationsChange={handleTypedRecommendationsChange}
-              heard={typedVoiceFill ? typedHeard?.values : null}
-              unclear={typedVoiceFill ? typedHeard?.unclear : null}
-              heardScore={typedVoiceFill ? typedHeard?.score : null}
-              scoreUnclear={typedVoiceFill && typedHeard?.scoreUnclear === true}
+              unclear={typedVoiceFill ? typedOpen?.unclear : null}
+              scoreUnclear={typedVoiceFill && typedOpen?.scoreUnclear === true}
               voiceFill={typedVoiceFill}
               sources={termiteRecord}
               priorTrapsSet={priorTrapsSet}
@@ -23342,10 +23275,6 @@ export function CompletionPanel({
                 }}
                 inputStyle={{ width: "100%", boxSizing: "border-box" }}
               />
-              <LaneHeardLine
-                quotes={[...new Set((laneHeard?.areas || []).filter((entry) => areasServiced.includes(entry.area)).map((entry) => entry.quote))]}
-                color={D.muted}
-              />
             </div>
           )}
           {/* Customer recap + SMS preview removed (desktop) — the report summary is
@@ -23458,11 +23387,11 @@ export function CompletionPanel({
               style={{
                 padding: "10px 12px",
                 marginBottom: 8,
-                background: "#FFF7ED",
-                border: "1px solid #FDBA74",
-                borderRadius: 8,
-                fontSize: 13,
-                color: "#9A3412",
+                background: CP_M.warnBg,
+                border: `1px solid ${CP_M.warn}`,
+                borderRadius: 10,
+                fontSize: 14,
+                color: CP_M.warn,
               }}
             >
               {payerBanner}
@@ -23762,8 +23691,6 @@ export function CompletionPanel({
                   fontSize: 12,
                   fontWeight: 500,
                   color: D.muted,
-                  textTransform: "uppercase",
-                  letterSpacing: 0.5,
                   marginBottom: 6,
                 }}
               >
@@ -23895,7 +23822,7 @@ export function CompletionPanel({
           </button>{" "}
         </div>{" "}
       </div>{" "}
-    </>,
+    </div>,
     document.body,
   );
   }
@@ -23906,8 +23833,6 @@ const labelStyle = {
   fontSize: 12,
   fontWeight: 500,
   color: D.muted,
-  textTransform: "uppercase",
-  letterSpacing: 0.8,
   marginBottom: 8,
 };
 const checkboxRow = {
@@ -24282,7 +24207,7 @@ function ProtocolMixSummary({ protocol, mixItems = [], carrierGalPer1000, invent
       ) : null}
       {rows.length ? (
         <div style={{ marginTop: 10 }}>
-          <div style={{ fontFamily: t.font, fontSize: 11, fontWeight: 500, color: t.muted, textTransform: "uppercase", letterSpacing: 0.3 }}>
+          <div style={{ fontFamily: t.font, fontSize: 14, fontWeight: 500, color: t.muted }}>
             Mix for a {PROTOCOL_TANK_GAL}-gal tank
           </div>
           <div style={{ marginTop: 6, display: "flex", flexDirection: "column", gap: 5 }}>
@@ -24691,10 +24616,8 @@ function TechTipPicker({
                 <div
                   style={{
                     fontFamily: theme.font,
-                    fontSize: 11,
+                    fontSize: 14,
                     fontWeight: 500,
-                    letterSpacing: "0.3px",
-                    textTransform: "uppercase",
                     color: theme.labelColor,
                     padding: "12px 14px 5px",
                     background: theme.groupBg,

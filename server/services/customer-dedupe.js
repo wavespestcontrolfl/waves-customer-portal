@@ -8009,11 +8009,9 @@ async function revertMerge({ journalId, performedBy, performedById }) {
       .onConflict(['customer_id_a', 'customer_id_b'])
       .ignore();
     await require('./home-people').restoreTiesAfterUndo(trx, [winnerId, loserId]);
+    await require('./corrects-visit').dropLinksAcrossCustomers(trx, [winnerId, loserId]);
 
-    await trx('customer_merge_journal').where({ id: journalId }).update({
-      undone_at: trx.fn.now(),
-      undone_by: performedBy || 'unknown',
-    });
+    await trx('customer_merge_journal').where({ id: journalId }).update({ undone_at: trx.fn.now(), undone_by: performedBy || 'unknown' });
 
     // ID-only in plaintext logs — the full staff identity lives in the
     // journal's undone_by audit column, never the log stream.

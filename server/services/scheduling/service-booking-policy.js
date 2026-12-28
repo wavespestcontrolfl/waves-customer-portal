@@ -72,7 +72,7 @@ function evaluateBookingSlotPolicy({ serviceKeys = [], serviceLabels = [], date,
 const filterSlotsByServicePolicy = (slots = [], opts = {}) => (Array.isArray(slots) && slots.length ? slots.filter((slot) => slot && evaluateBookingSlotPolicy({ ...opts, date: slot.date, startTime: slot.start_time || slot.windowStart || slot.startTime || slot.start || null }).ok) : []);
 const UNLOCKED_SHORT_FUNNEL_SPECS = Object.freeze([
   ['cockroach_control', 45, 'pest_control', 'Cockroach Treatment Service', ['cockroach treatment']], ['german_roach', 45, 'pest_control', 'German Roach Cleanout Service', []],
-  ['vehicle_german_roach', 30, 'pest_control', 'Vehicle German Roach Treatment', []], ['flea_tick', 45, 'pest_control', 'Flea & Tick Treatment Service', []],
+  ['vehicle_german_roach', 30, 'pest_control', 'Cockroach Treatment Service (Vehicle)', ['vehicle german roach treatment']], ['flea_tick', 45, 'pest_control', 'Flea & Tick Treatment Service', []],
   ['tick_control', 45, 'pest_control', 'Tick Control Service', []], ['wdo_inspection', 90, 'inspection', 'WDO Inspection Service', []],
   ['mud_dauber_removal', 30, 'pest_control', 'Mud Dauber Nest Removal', []], ['rodent_dead_animal_removal', 90, 'rodent', 'Dead Rodent Removal', ['dead rodent removal & odor control', 'dead rodent removal & odor treatment']],
   ['area_addon_web_sweep', 30, 'pest_control', 'Web Sweep Service', []], ['area_addon_fire_ant_yard', 60, 'lawn_care', 'Fire Ant Yard Treatment', []],
@@ -104,6 +104,16 @@ async function isSelfBookingCatalogBookable(conn, { serviceKey, catalogKeys = UN
   for (const key of keys) if (!(await checkCatalogKeyStatus(conn, key, catalogKeys)).ok) return false;
   return true;
 }
+// Work off the list since 2026-12-27 books online only from a quote that carries it.
+async function removedServicesAreQuoted(conn, { serviceKey, estimateId }) {
+  const { REMOVED_SERVICES } = require('../pricing-engine/retired-sale-catalog');
+  const removed = splitFunnelKeys(serviceKey).filter((key) => REMOVED_SERVICES[key]);
+  if (!removed.length) return true;
+  if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(estimateId || ''))) return false;
+  const quote = await conn('estimates').where({ id: estimateId }).first('id', 'status', 'estimate_data');
+  const vouched = require('../../routes/admin-schedule')._test.retiredSaleKeysVouchedByAcceptedEstimate(quote);
+  return removed.every((key) => vouched.has(key));
+}
 const hasVisitCol = async (trx, col) => { try { return typeof trx.schema?.hasColumn === 'function' ? await trx.schema.hasColumn('scheduled_services', col) : false; } catch { return false; } };
 const stampToAddress = (s) => [s?.service_address_line1, s?.service_address_line2, s?.service_address_city, s?.service_address_state, s?.service_address_zip].filter(Boolean).join(', ');
 const customerRowToStamp = (c) => (c?.address_line1 ? { service_address_line1: c.address_line1, service_address_line2: c.address_line2 || null, service_address_city: c.city || null, service_address_state: c.state || null, service_address_zip: c.zip || null } : {});
@@ -125,12 +135,12 @@ async function resolveLimitPlace(trx, { keys, customerId, propertyId, sourceEsti
   if (!pid && !sourceEstimateId && !addr) throw opConflictError('AREA_ADDON_HISTORY_UNAVAILABLE', 'We could not confirm the treatment address for this yard treatment. Please contact our office and we will finish booking.');
   return { propertyId: pid, address: addr, visitStamp: fallback.visitStamp };
 }
-async function resolveSelfBookingCatalogLink(trx, { callbackVisit, serviceKey, catalogKeys, customerId, propertyId, sourceEstimateId, address, addressStamp, phone, date }) {
+async function resolveSelfBookingCatalogLink(trx, { callbackVisit, serviceKey, catalogKeys, customerId, propertyId, sourceEstimateId, quoteId = sourceEstimateId, address, addressStamp, phone, date }) {
   if (callbackVisit || !serviceKey) return {};
   const keys = splitFunnelKeys(serviceKey);
   if (keys.length > 1 && hasUnsupportedPackageCombo(keys, keys.length)) throw opConflictError('PACKAGE_COMBO_UNSUPPORTED', PACKAGE_COMBO_MSG);
   const status = keys.length > 1 ? { ok: await isSelfBookingCatalogBookable(trx, { serviceKey, catalogKeys }), row: null } : await checkCatalogKeyStatus(trx, keys[0], catalogKeys);
-  if (!status.ok) throw opConflictError('SERVICE_NOT_BOOKABLE', NOT_BOOKABLE_MSG);
+  if (!status.ok || !(await removedServicesAreQuoted(trx, { serviceKey, estimateId: quoteId }))) throw opConflictError('SERVICE_NOT_BOOKABLE', NOT_BOOKABLE_MSG);
   const place = await resolveLimitPlace(trx, { keys, customerId, propertyId, sourceEstimateId, address, addressStamp });
   await require('../area-addon-limits').assertSelfBookingAddOnLimits(trx, { keys, customerId, propertyId: place.propertyId, address: place.address, phone, appliedOn: date });
   return { ...place.visitStamp, ...(status.row?.id ? { service_id: status.row.id, ...((await hasVisitCol(trx, 'service_key_snapshot')) ? { service_key_snapshot: status.row.service_key } : {}) } : {}) };
@@ -144,5 +154,5 @@ module.exports = {
   SELF_BOOK_MAX_MINUTES, SERVICE_SEASON_WINDOWS, ATTIC_HEAT_SERVICE_KEYS, ATTIC_LATEST_START_MINUTES, SERVICE_PREP_LEAD_HOURS, POLICY_REFUSAL_CODES,
   PACKAGE_FOLLOWUP_FUNNEL_KEYS, UNLOCKED_FUNNEL_CATALOG_KEYS, UNLOCKED_FUNNEL_DURATIONS, UNLOCKED_FUNNEL_CATEGORIES, UNLOCKED_FUNNEL_LABELS, UNLOCKED_FUNNEL_ALIASES,
   normalizePolicyKeys, checkServiceSeason, violatesAtticMorningRule, requiredPrepLeadMinutes, violatesPrepLeadTime, hasOfficeOnlyWizardQuote,
-  evaluateBookingSlotPolicy, filterSlotsByServicePolicy, isSelfBookingCatalogBookable, resolveSelfBookingCatalogLink, assertSelfBookingPolicy,
+  evaluateBookingSlotPolicy, filterSlotsByServicePolicy, isSelfBookingCatalogBookable, removedServicesAreQuoted, resolveSelfBookingCatalogLink, assertSelfBookingPolicy,
 };

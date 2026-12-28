@@ -2395,7 +2395,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
     dbh.raw = (sql) => sql;
     const protocols = { pest: { visits: [{ visit: 1, month: 'Any', primary: 'Demand CS 0.4 fl oz/gal' }] }, area_addon: require('../config/protocols.json').area_addon };
     const out = await jobCard.mixForProduct('sn', 1, { serviceId: 'svc1', dbh, deps: { buildPlan: jest.fn(), protocols }, now: new Date('2026-09-03T14:00:00Z') });
-    expect(out).toMatchObject({ amount: null, tankMixable: false, ratePer1000: 3.45, unit: 'lb', rateSource: 'governed' });
+    expect(out).toMatchObject({ amount: null, tankMixable: false, ratePer1000: 3.4, unit: 'lb', rateSource: 'governed' });
     expect(out.warnings.join(' ')).toMatch(/Not a tank mix/);
   });
 
@@ -2684,7 +2684,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
   // Owner 2026-11-26: two services that each declare their own tank rate (Antapex 20 g on a bed bug card, 10 g on the flea card)
   // are a conflict like two label rates: one labeled amount per service.
   test('a bed bug visit with a flea add-on shows one Antapex amount per service', async () => {
-    const protocols = require('../config/protocols.json');
+    const protocols = require('./fixtures/antapex-20g-card');
     const antapex = { id: 'antapex', name: 'Atticus Antapex WSG', default_rate: '10-30', default_unit: 'g/gal', label_verified_at: '2026-07-12' };
     const rows = { scheduled_services: [{ customer_id: 'c1', scheduled_date: '2026-12-09', service_type: 'Bed Bug Treatment Service', service_category: 'specialty', service_key: 'bed_bug_treatment' }], products_catalog: [antapex], equipment_calibrations: [], product_aliases: [],
       scheduled_service_addons: [{ service_name: 'Flea Control Service', category: 'specialty', service_key: 'flea_tick' }] };
@@ -2706,7 +2706,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
 
   // Owner 2026-11-26: an "if needed" line keeps its card's exact rate; the selection warning rides beside it.
   test('an "if needed" Antapex line shows the card rate, not the whole catalog band', async () => {
-    const protocols = require('../config/protocols.json');
+    const protocols = require('./fixtures/antapex-20g-card');
     const antapex = { id: 'antapex', name: 'Atticus Antapex WSG', default_rate: '10-30', default_unit: 'g/gal', label_verified_at: '2026-07-12' };
     const rows = { scheduled_services: [{ customer_id: 'c1', scheduled_date: '2026-12-09', service_type: 'Bed Bug Treatment Service', service_category: 'specialty', service_key: 'bed_bug_treatment', followup_source_service_id: 'first' }], products_catalog: [antapex], equipment_calibrations: [], product_aliases: [], scheduled_service_addons: [] };
     const dbh = (t) => {
@@ -2741,8 +2741,8 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
     };
     dbh.raw = (sql) => sql;
     const out = await jobCard.mixForProduct('sn', 1, { serviceId: 'svc1', dbh, deps: { buildPlan: jest.fn(), protocols }, now: new Date('2026-01-14T14:00:00Z') });
-    expect(out.governedRates).toEqual([expect.objectContaining({ service: 'Bed Pre-Emergent Treatment', ratePer1000: 3.45, rateUnit: 'lb' })]);
-    expect(out.governedRates[0].text).toContain('3.45 lb per 1,000 sq ft');
+    expect(out.governedRates).toEqual([expect.objectContaining({ service: 'Bed Pre-Emergent Treatment', ratePer1000: 3.4, rateUnit: 'lb' })]);
+    expect(out.governedRates[0].text).toContain('3.4 lb per 1,000 sq ft');
   });
 
   // Owner 2026-11-26: the real April line states its rate in the same clause as its condition; the search still reads it.
@@ -2790,7 +2790,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
 
   // Owner 2026-11-26: an "if needed" line of the same product on another booked service is a row of its own, marked for confirmation.
   test('a bed bug follow-up with a flea add-on shows the conditional Antapex row beside the flea row', async () => {
-    const protocols = require('../config/protocols.json');
+    const protocols = require('./fixtures/antapex-20g-card');
     const antapex = { id: 'antapex', name: 'Atticus Antapex WSG', default_rate: '10-30', default_unit: 'g/gal', label_verified_at: '2026-07-12' };
     const rows = { scheduled_services: [{ customer_id: 'c1', scheduled_date: '2026-12-09', service_type: 'Bed Bug Treatment Service', service_category: 'specialty', service_key: 'bed_bug_treatment', followup_source_service_id: 'first' }], products_catalog: [antapex], equipment_calibrations: [], product_aliases: [],
       scheduled_service_addons: [{ service_name: 'Flea Control Service', category: 'specialty', service_key: 'flea_tick' }] };
@@ -3225,7 +3225,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
         text[cfg.serviceKey] = [card.name, card.line, card.governed.rate, card.governed.area, card.governed.limit, card.governed.safety];
       }
       expect(text).toEqual({
-        area_addon_bed_pre_emergent: ['Snapshot 2.5TG', 'Granular pre-emergent on the beds, then water in.', '3.45 lb per 1,000 sq ft of bed (label range 2.3 to 4.6). Granular; water in.', 'Bed square feet treated.', 'Label limit 600 lb per acre (13.8 lb per 1,000 sq ft) in 12 months: 4 applications, counting any lawn or Tree & Shrub program application. At least 60 days between applications.', 'Technician instruction: clear existing weeds from the beds before you apply. Snapshot does not kill weeds that are already up.'],
+        area_addon_bed_pre_emergent: ['Snapshot 2.5TG', 'Granular pre-emergent on the beds, then water in.', '1 cup per 100 sq ft of bed, about 3.4 lb per 1,000 sq ft of bed (label range 2.3 to 4.6). Granular; water in.', 'Bed square feet treated.', 'Label limit 600 lb per acre (13.8 lb per 1,000 sq ft) in 12 months: 4 applications, counting any lawn or Tree & Shrub program application. At least 60 days between applications.', 'Technician instruction: clear existing weeds from the beds before you apply. Snapshot does not kill weeds that are already up.'],
         area_addon_lawn_insect_spot: ['Arena 50 WDG', 'Spray the damaged area and the green edge into the thatch.', '6.2 g per 1,000 sq ft in 4 gal of water per 1,000 sq ft. St. Augustine only.', 'Treated square feet: the damaged area plus the green edge.', 'Once a year on each lawn. The label\'s yearly limit is 8.3 g per 1,000 sq ft (12.8 oz per acre).', 'Keep it off blooming plants. Children and pets off until the spray has dried.'],
         area_addon_fire_ant_yard: ['Topchoice Granular Insecticide', 'Broadcast the granules over the lawn.', '2 lb per 1,000 sq ft (87 lb per acre), broadcast.', 'Lawn square feet treated.', 'Once per 12 months.', 'Restricted-use product: only a certified applicator applies it. Closeout checks the technician\'s license after the visit.'],
         area_addon_lawn_insect_preventive: ['Acelepryn Insecticide', 'Yearly preventive spray over the lawn.', '0.184 fl oz per 1,000 sq ft (8 fl oz per acre).', 'Lawn square feet treated.', 'Once in 12 months.', null],
@@ -3334,7 +3334,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
 
       test('the card says what was sold and, for the insect spot, the grass on the estimate', async () => {
         const bed = await cardFor('area_addon_bed_pre_emergent', { areaSqFt: 1450, tierSqFt: 2000, grassType: null });
-        expect(bed.governed).toMatchObject({ sold: 'Sold: up to 2,000 sq ft of bed', grass: null, rate: expect.stringMatching(/3\.45/) });
+        expect(bed.governed).toMatchObject({ sold: 'Sold: up to 2,000 sq ft of bed', grass: null, rate: expect.stringMatching(/3\.4 lb/) });
         const stAug = await cardFor(spot, { areaSqFt: 800, tierSqFt: 1000, grassType: 'st_augustine' });
         expect(stAug.governed).toMatchObject({ sold: 'Sold: up to 1,000 sq ft of treated lawn', grass: 'Grass on the estimate: St. Augustine', rate: expect.stringMatching(/^6\.2 g/), rateNote: null });
       });
@@ -3387,7 +3387,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
         expect(host.source).toBeNull();
         expect(host.line).toMatch(/^Snapshot 2\.5TG/);
         // The add-on card: its governed rate, the sold scope, its source label.
-        expect(addOn.governed).toMatchObject({ sold: 'Sold: up to 2,000 sq ft of bed', rate: expect.stringMatching(/3\.45 lb/), area: expect.any(String), limit: expect.any(String) });
+        expect(addOn.governed).toMatchObject({ sold: 'Sold: up to 2,000 sq ft of bed', rate: expect.stringMatching(/3\.4 lb/), area: expect.any(String), limit: expect.any(String) });
         expect(addOn.addOnKey).toBe(BED);
         expect(addOn.source).toBe('Bed Pre-Emergent Treatment');
         expect(addOn.line).toMatch(/^Bed Pre-Emergent Treatment: /);
@@ -3734,7 +3734,7 @@ describe('rodent trap work: steps only, with the safety rules', () => {
     for (const [serviceType, serviceKey] of [['Rodent Trap Check - Additional', 'rodent_trap_check_additional'], ['Standard Retainer Service', 'trap_only_retainer_standard']]) {
       const out = await card({ serviceType, serviceKey });
       expect([serviceKey, out.visit.visit, out.lines, out.note]).toEqual([serviceKey, 4, [], 'Trap and exclusion work: steps only, no products on this card']);
-      expect(out.procedure.steps[0]).toBe("Rodent Trap Check (on the customer's report, the final check after sealing, or a retainer's scheduled check)");
+      expect(out.procedure.steps[0]).toBe("Rodent Trap Check (on the customer's report or pickup request, or a retainer's scheduled check)");
       expect(out.procedure.safety.join(' ')).toMatch(/P100/);
     }
     const setup = await card({ serviceType: 'Rodent Trapping Service', serviceKey: 'rodent_trapping' });
@@ -3767,7 +3767,7 @@ describe('rodent trap work: steps only, with the safety rules', () => {
     // Traps stay in on sealing day: pulling them then would lock a rat inside with no trap.
     const exclusion = await card({ serviceType: 'Rodent Exclusion Service', serviceKey: 'rodent_exclusion_only' });
     expect(exclusion.visit.visit).toBe(3);
-    expect(exclusion.procedure.steps.join('\n')).toMatch(/Traps already set: .*rebait[^\n]*\nLeave them in until the final check/);
+    expect(exclusion.procedure.steps.join('\n')).toMatch(/Traps already set: .*rebait[^\n]*\nAsk the customer: leave the traps in/);
     expect(exclusion.procedure.steps.join('\n')).not.toMatch(/remove every trap/i);
     // The combined service places traps: its follow-up is a trap check.
     const combinedFollow = await card({ serviceType: 'Rodent Exclusion & Trapping Service', serviceKey: 'rodent_exclusion', isFollowup: true });

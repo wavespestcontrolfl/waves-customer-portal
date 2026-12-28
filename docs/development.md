@@ -180,6 +180,8 @@ Start with the [UI contract](design/admin-ui-consistency-contract.md), [navigati
 | Header, action row or section sliders | `node scripts/qa/admin-header-actions.cjs` | `.tmp/admin-header-actions/report.json` |
 | Shared controls, density or theme | `node scripts/qa/design-system.cjs` | `.tmp/design-system/browser/report.json` |
 
+The navigation command also runs in the `browser-previews` CI job. A change to the menu, tabs or page names updates its expectations in the same PR.
+
 Run the focused client checks from `client/` with `./node_modules/.bin/vitest run --maxWorkers=1 src/config/adminNavigation.test.js src/__tests__/admin-ui-standard-guard.test.js src/__tests__/admin-waves-theme-guard.test.js`.
 
 Open `/admin/_design-system` in development to try the notes example and the microphone preview. Changes stay in the page and reset on reload. The microphone preview simulates the visual states without recording audio.

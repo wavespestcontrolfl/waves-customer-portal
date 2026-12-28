@@ -1,11 +1,11 @@
 // admin-ui-standard: v1
 // Scoreboard, Overview: the day, the week, its challenge, the month's score and the level. What is not measured yet is left out.
 import { useState } from 'react';
-import SheetRows, { InfoSheet, OpenRow, RowCard } from '../../../components/protocols/SheetRows';
+import { InfoSheet, OpenRow, RowCard } from '../../../components/protocols/SheetRows';
 import { nextWin } from '../../../components/techRewards/ScoreboardGame';
 import { formatETTime } from '../../../lib/timezone';
 import WeeklyChallenge from './WeeklyChallenge';
-import { CARD, TIERS, fullPoints, scoreNote, scoreText } from './words';
+import { CARD, TASK_WORDS, TIERS, fullPoints, scoreNote, scoreText } from './words';
 
 // After clocking out the day's numbers stand still, so the heading says until when they count.
 function Today({ rings }) {
@@ -24,7 +24,7 @@ function Today({ rings }) {
   );
 }
 
-const PACE = { above_bar: 'Above bar. Payroll confirms any route share.', on_pace: 'On pace' };
+const PACE = { above_bar: 'Above bar. Payroll confirms any production share.', on_pace: 'On pace' };
 
 function Week({ pace }) {
   if (!pace?.configured || !pace.shiftsWorked) return null;
@@ -46,10 +46,10 @@ function ScoreSheet({ board, onClose }) {
           {before.map(({ month, label, score, tier }) => <OpenRow key={month} name={label} note={TIERS[tier]} value={scoreText(score)} />)}
         </RowCard>
       )}
-      <SheetRows title="How it counts" lines={[
-        'Silver starts at 80 and Gold at 90. After the new-hire grace period, higher commission rates require a prior-month score of at least 80.',
-        'Missing office data gets full credit. If there is too little work, the other factors carry more weight.',
-      ]} />
+      <RowCard title="Levels">
+        <OpenRow name="Gold" value="90 and up" />
+        <OpenRow name="Silver" value="80 to 89.9" />
+      </RowCard>
     </InfoSheet>
   );
 }
@@ -62,6 +62,9 @@ function PartSheet({ part, onClose }) {
         <OpenRow name="Goal" note={part.target} />
         <OpenRow name="Weight" value={`${part.weight}%`} />
       </RowCard>
+      {part.tasks?.length > 0 && <RowCard title="This month">
+        {part.tasks.map(({ key, label, state }) => <OpenRow key={key} name={label} value={TASK_WORDS[state]} />)}
+      </RowCard>}
     </InfoSheet>
   );
 }

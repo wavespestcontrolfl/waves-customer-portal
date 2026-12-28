@@ -345,6 +345,11 @@ app.use('/api/public/form-steps', require('./routes/public-form-steps'));
 // (generic 404 before limiter/parser while off); ends in a terminal 404.
 app.use('/api/public/visit-check', require('./routes/public-visit-check'));
 
+// Amazon Business sends a filled cart back here, as a form post from amazon.com in the staff member's browser
+// (GATE_AMAZON_PUNCHOUT, dark) — routes/amazon-cart-return.js. Whole router above cors() (which would answer for the
+// foreign origin), the global limiter and the body parsers; it answers every request itself.
+app.use('/api/public/amazon-cart', require('./routes/amazon-cart-return'));
+
 // /book "Can't find a time?" preferred-time request (GATE_BOOK_PREFERRED_TIME,
 // dark). The guard (no-store/noindex/no-referrer headers + the generic
 // unknown-route 404 while the gate is off) is mounted ABOVE the global cors()
@@ -447,6 +452,7 @@ app.use(staffMaintenance);
 const {
   rateLimitKey,
   unauthenticatedAuthLimitKey,
+  isClaudeKeyRequest,
 } = require('./middleware/rate-limit-key');
 
 const limiter = rateLimit({
@@ -459,7 +465,9 @@ const limiter = rateLimit({
   // window must not turn email links into 429 JSON). The route enforces
   // its own soft ATTRIBUTION budget and always redirects.
   skip: (req) => process.env.NODE_ENV !== 'production'
-    || (req.method === 'GET' && String(req.originalUrl || '').startsWith('/api/public/newsletter/e/')),
+    || (req.method === 'GET' && String(req.originalUrl || '').startsWith('/api/public/newsletter/e/'))
+    // The owner's Claude key is unlimited (owner 2026-12-28).
+    || isClaudeKeyRequest(req),
 });
 // The disabled payer-statement-pay surface must ALWAYS look like Not Found —
 // even ahead of the global /api/ limiter — so an IP that already exhausted the
@@ -690,8 +698,7 @@ app.use(['/api/estimates', '/api/pay', '/api/public/secure-card', '/api/public/c
 app.use('/api/pay', require('./routes/pay-v2').darkRoutePreGuard);
 // The reschedule page's request box (GATE_RESCHEDULE_REQUEST_BOX): 404 while dark, ahead of the global limiter.
 app.use('/api/public/reschedule', require('./routes/reschedule-public').requestBoxPreGuard);
-// Dark Hermes worker lanes (GATE_HERMES_COMMITMENTS, GATE_HERMES_WATCHDOG): the lane's own 404 lands before the global limiter.
-app.use('/api/integrations/commitments-worker', require('./routes/integrations-commitments-worker').commitmentsDarkGuard);
+// Dark watchdog lane (GATE_HERMES_WATCHDOG): its own 404 lands before the global limiter.
 app.use('/api/integrations/watchdog-worker', require('./routes/integrations-watchdog-worker').watchdogGate);
 // Staff roof read (GATE_ROOF_ENTRY_READ): the router's own first middleware, answered here before the global limiter.
 app.use('/api/admin/roof-entry-read', require('./routes/admin-roof-entry-read').gateOn);
@@ -813,8 +820,8 @@ app.use('/api/social/series', ...require('./routes/social-series-ingest').ingest
 // body parsing, then parse with its own 256kb cap — same reason as staff
 // auth above; unauthenticated callers must not force big JSON parse work.
 app.use('/api/mcp', ...require('./routes/mcp').mcpPreParsers);
-// Owner MCP admin reads (routes/mcp-admin.js): gate + key check + per-login
-// rate limit BEFORE any body parsing, then a 64kb capped parse.
+// Owner MCP admin reads (routes/mcp-admin.js): gate + key check
+// BEFORE any body parsing, then a 64kb capped parse.
 app.use('/api/mcp-admin', ...require('./routes/mcp-admin').mcpAdminPreParsers);
 
 // Commands from the glasses: pass + limit for one pass BEFORE any body parsing, then a 16kb capped parse.
@@ -1166,6 +1173,7 @@ app.use('/api/admin/schedule/blocks', require('./routes/admin-schedule-blocks'))
 app.use('/api/admin/schedule/:visitId/visit-notes', require('./routes/admin-visit-notes'));
 app.use('/api/admin/schedule/:visitId/prepaid-year', require('./routes/admin-prepaid-year'));
 app.use('/api/admin/schedule/:visitId/same-day-jobs', require('./routes/admin-same-day-jobs'));
+app.use('/api/admin/schedule/:visitId/corrects-visit', require('./routes/admin-corrects-visit'));
 app.use('/api/admin/schedule', require('./routes/admin-schedule'));
 // Standalone technicians list — used by CreateAppointmentModal and other components.
 // Assignable rows only: the modal's picker feeds the save-time eligibility
@@ -1191,6 +1199,7 @@ app.use('/api/admin/gbp', require('./routes/admin-gbp'));
 app.use('/api/admin/automations', require('./routes/admin-automations'));
 app.use('/api/admin/social-media', require('./routes/admin-social-media'));
 app.use('/api/admin/social-videos', require('./routes/admin-social-videos'));
+app.use('/api/admin/visit-captures', require('./routes/admin-visit-captures'));
 app.use('/api/admin/call-recordings', require('./routes/admin-call-recordings'));
 app.use('/api/admin/call-screen-pop', require('./routes/admin-call-screen-pop'));
 app.use('/api/admin/triage', require('./routes/admin-triage'));
@@ -1234,11 +1243,9 @@ app.use('/api/admin/equipment-systems', require('./routes/admin-equipment-system
 app.use('/api/admin/analytics', require('./routes/admin-analytics'));
 app.use('/api/admin/token-health', require('./routes/admin-token-health'));
 app.use('/api/admin/integrations', require('./routes/admin-integrations'));
-app.use('/api/integrations/backlink-worker', require('./routes/integrations-backlink-worker'));
-// External agent watchdog (Hermes, key hermes_watchdog) — PII-free health
+// Outside uptime check (the MacBook Air, key hermes_watchdog) — PII-free health
 // snapshot; dark behind GATE_HERMES_WATCHDOG.
 app.use('/api/integrations/watchdog-worker', require('./routes/integrations-watchdog-worker'));
-app.use('/api/integrations/commitments-worker', require('./routes/integrations-commitments-worker'));
 // MCP read-only knowledge tools — machine auth (MCP_SERVICE_TOKEN), gated.
 app.use('/api/mcp', require('./routes/mcp'));
 // Owner MCP admin reads — Intelligence Bar read tools under an mcp_read key, gated.
@@ -1247,14 +1254,14 @@ app.use('/api/mcp-admin', require('./routes/mcp-admin'));
 app.use('/api/glasses', require('./routes/glasses-commands'));
 // The signed-in page and the glasses pass of its iPhone, gated.
 app.use('/api/admin/glasses', require('./routes/admin-glasses'));
+// Settings > Access: the owner's Claude key and the areas it reaches.
+app.use('/api/admin/claude-access', require('./routes/admin-claude-access'));
 // External ops-cron findings → ops_digest bell rows — machine auth
 // (OPS_DIGEST_INGEST_TOKEN); 404 until the token is set.
 app.use('/api/ops/digest', require('./routes/ops-digest-ingest'));
 // Weekly series posts from the owner's other Mac → scheduled FB/IG/GBP rows —
 // machine auth (SOCIAL_SERIES_INGEST_TOKEN); 404 until the token is set.
 app.use('/api/social/series', require('./routes/social-series-ingest'));
-app.use('/api/integrations/vendor-login-worker', require('./routes/integrations-vendor-login-worker'));
-app.use('/api/integrations/vendor-price-worker', require('./routes/integrations-vendor-price-worker'));
 app.use('/api/admin/kb', require('./routes/admin-kb'));
 app.use('/api/admin/company-facts', require('./routes/admin-company-facts'));
 app.use('/api/admin/notifications', require('./routes/admin-notifications'));

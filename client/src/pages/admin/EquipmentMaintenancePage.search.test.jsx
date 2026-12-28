@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 // Admin audit 2026-12-19 (Equipment, Maintenance tab): search comes before the
 // filters, the Status filter offers only what the list holds, an asset nobody
-// rated shows no condition, and the two forms say why they will not save. Synthetic rows only.
+// rated or not shows no condition, and the two forms say why they will not save. Synthetic rows only.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import EquipmentMaintenancePage, { MaintenanceForm, MileageForm } from './EquipmentMaintenancePage';
+import EquipmentMaintenancePage, { MaintenanceForm } from './EquipmentMaintenancePage';
 
 const ok = (body) => ({ ok: true, json: async () => body });
 const TRUCK = { id: 'v1', name: 'Service truck', make: 'Example', model: 'T-250', asset_tag: 'VEH-001', category: 'vehicle', status: 'active', condition_rating: 6 };
@@ -102,14 +102,10 @@ describe('search and filters', () => {
 });
 
 describe('condition', () => {
-  it('an asset nobody rated shows no condition, and sorts after the rated ones', async () => {
+  it('is not shown or sorted by, on a rated item either (owner 2026-12-27)', async () => {
     mount();
-    const row = (await screen.findByText(REEL.name)).closest('li');
-    expect(within(row).queryByText(/Condition/)).not.toBeInTheDocument();
-    expect(screen.getByText('Condition 3/10').className).toContain('text-alert-fg');
-    expect(screen.getByText('Condition 6/10').className).not.toContain('text-alert-fg');
-    fireEvent.change(screen.getByRole('combobox', { name: 'Sort by' }), { target: { value: 'condition' } });
-    expect(cards()).toEqual([SPRAYER.name, TRUCK.name, REEL.name]);
+    await screen.findByText(SPRAYER.name);
+    expect(screen.queryByText(/Condition/)).not.toBeInTheDocument();
   });
 });
 
@@ -142,68 +138,20 @@ describe('toast', () => {
 describe('record maintenance form', () => {
   it('does not save a task name of only spaces', () => {
     render(<MaintenanceForm equipmentId="eq-1" schedules={[]} onDone={() => {}} />);
-    fireEvent.change(inputAfter('Task Name *'), { target: { value: '   ' } });
+    fireEvent.change(screen.getByLabelText('Task *'), { target: { value: '   ' } });
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
-    fireEvent.change(inputAfter('Task Name *'), { target: { value: 'Oil change' } });
+    fireEvent.change(screen.getByLabelText('Task *'), { target: { value: 'Oil change' } });
     expect(screen.getByRole('button', { name: 'Save' })).not.toBeDisabled();
   });
 
   it('a follow-up needs its date: without one the nightly reminder never fires', () => {
     render(<MaintenanceForm equipmentId="eq-1" schedules={[]} onDone={() => {}} />);
-    fireEvent.change(inputAfter('Task Name *'), { target: { value: 'Oil change' } });
+    fireEvent.change(screen.getByLabelText('Task *'), { target: { value: 'Oil change' } });
     fireEvent.click(screen.getByLabelText('Follow-up needed'));
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     expect(screen.getByText('Needed for the reminder')).toBeInTheDocument();
-    fireEvent.change(inputAfter('Follow-up Date'), { target: { value: '2027-01-15' } });
+    fireEvent.change(inputAfter('Follow-up date'), { target: { value: '2027-01-15' } });
     expect(screen.getByRole('button', { name: 'Save' })).not.toBeDisabled();
     expect(screen.queryByText('Needed for the reminder')).not.toBeInTheDocument();
-  });
-});
-
-describe('log mileage form', () => {
-  it('says why it will not save when the end reading is not above the start', () => {
-    render(<MileageForm vehicleId="v-1" currentMiles={1000} onDone={() => {}} />);
-    expect(screen.getByRole('button', { name: 'Save Mileage' })).toBeDisabled();
-    expect(screen.queryByText('Must be above the start reading')).not.toBeInTheDocument();
-    fireEvent.change(inputAfter('Odometer End'), { target: { value: '990' } });
-    expect(screen.getByText('Must be above the start reading')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Save Mileage' })).toBeDisabled();
-  });
-
-  it('does not save with a blank start reading: the trip would be the whole end reading', () => {
-    render(<MileageForm vehicleId="v-1" currentMiles={null} onDone={() => {}} />);
-    expect(inputAfter('Odometer Start')).toHaveValue(null);
-    fireEvent.change(inputAfter('Odometer End'), { target: { value: '28500' } });
-    expect(screen.getByText('Enter the start reading')).toBeInTheDocument();
-    expect(screen.queryByText(/Business:/)).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Save Mileage' })).toBeDisabled();
-    fireEvent.change(inputAfter('Odometer Start'), { target: { value: '28450' } });
-    expect(screen.queryByText('Enter the start reading')).not.toBeInTheDocument();
-    expect(screen.getByText(/Business:\s*50 miles/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Save Mileage' })).not.toBeDisabled();
-  });
-
-  it('refuses personal miles outside the trip and shows no negative business miles', () => {
-    render(<MileageForm vehicleId="v-1" currentMiles={1000} onDone={() => {}} />);
-    fireEvent.change(inputAfter('Odometer End'), { target: { value: '1050' } });
-    expect(screen.getByText(/Business:\s*50 miles/)).toBeInTheDocument();
-    fireEvent.change(inputAfter('Personal Miles'), { target: { value: '80' } });
-    expect(screen.getByText("Must be between 0 and the trip's miles")).toBeInTheDocument();
-    expect(screen.queryByText(/Business:/)).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Save Mileage' })).toBeDisabled();
-    fireEvent.change(inputAfter('Personal Miles'), { target: { value: '-5' } });
-    expect(screen.getByRole('button', { name: 'Save Mileage' })).toBeDisabled();
-    fireEvent.change(inputAfter('Personal Miles'), { target: { value: '10' } });
-    expect(screen.getByText(/Business:\s*40 miles/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Save Mileage' })).not.toBeDisabled();
-  });
-
-  it('keeps a start reading of zero and saves the trip', async () => {
-    render(<MileageForm vehicleId="v-1" currentMiles={0} onDone={() => {}} />);
-    expect(inputAfter('Odometer Start')).toHaveValue(0);
-    fireEvent.change(inputAfter('Odometer End'), { target: { value: '12' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save Mileage' }));
-    await vi.waitFor(() => expect(posts).toHaveLength(1));
-    expect(posts[0][1]).toMatchObject({ odometerStart: 0, odometerEnd: 12, personalMiles: 0 });
   });
 });

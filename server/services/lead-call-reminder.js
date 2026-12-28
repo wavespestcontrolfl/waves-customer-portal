@@ -99,7 +99,7 @@ function dueItems(rows, now) {
 }
 
 // A person reached the lead after the bell's latest event (the witnesses' anchor).
-const reached = (bundle) => [bundle.textAt, bundle.backAt, bundle.inAt, bundle.replyAt, bundle.visitAt]
+const reached = (bundle) => [bundle.textAt, bundle.backAt, bundle.inAt, bundle.replyAt, bundle.portalAt, bundle.visitAt]
   .some((at) => at && new Date(at).getTime() > bundle.anchor.getTime());
 
 // An estimate handed off to the lead's customer after the bell: the promise lane's own witness.

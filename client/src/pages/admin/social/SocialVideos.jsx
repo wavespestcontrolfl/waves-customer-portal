@@ -24,14 +24,14 @@ async function send(path, body) {
 }
 
 function useSocialVideos() {
-  const [list, setList] = useState({ videos: [], platforms: [] });
+  const [list, setList] = useState({ videos: [] });
   const [failed, setFailed] = useState(false);
   const load = useCallback(async () => {
     try {
       const reply = await adminFetch("/admin/social-videos");
       const off = reply.status === 404;
       if (!reply.ok && !off) throw new Error(`HTTP ${reply.status}`);
-      setList(off ? { videos: [], platforms: [] } : await reply.json());
+      setList(off ? { videos: [] } : await reply.json());
       setFailed(false);
     } catch {
       setFailed(true);
@@ -74,7 +74,8 @@ function usePress(video, load) {
   return { button, reject, error: state.error, presses: state.presses };
 }
 
-function ReadyVideo({ video, platforms, load }) {
+function ReadyVideo({ video, load }) {
+  const { platforms } = video;
   const [caption, setCaption] = useState(video.caption || "");
   const [left, setLeft] = useState([]);
   const { button, reject, error } = usePress(video, load);
@@ -83,6 +84,7 @@ function ReadyVideo({ video, platforms, load }) {
     <>
       <video controls playsInline preload="none" src={video.video} poster={video.poster} aria-label="Video" className="mx-auto aspect-[9/16] w-full max-w-[280px] rounded-md object-cover md:mx-0" />
       <div {...swipeHold(caption !== (video.caption || ""))} className="flex min-w-0 flex-1 flex-col gap-3">
+        {video.problems.length > 0 && <div className="text-alert-fg">{video.problems.map(problemWords).join(" ")}</div>}
         <BoxWithTools value={caption} tools={(
           <DictationButton title="Dictate caption" size={38} onAppend={(words) => setCaption((prev) => (prev.trim() ? `${prev.trimEnd()} ${words}` : words))} />
         )}>
@@ -157,7 +159,7 @@ function WaitingVideo({ video, load }) {
 }
 
 export default function SocialVideos() {
-  const { videos, platforms, failed, load } = useSocialVideos();
+  const { videos, failed, load } = useSocialVideos();
   return (
     <>
       {failed && <ActionFeedback error onRetry={load} className="mb-4">Videos did not load.</ActionFeedback>}
@@ -167,7 +169,7 @@ export default function SocialVideos() {
           <Card key={video.id} role="group" aria-label={`Video from ${video.technician || "a visit"}`} className="mb-4 p-4 text-14">
             <h2 className="mb-3 mt-0 text-16 font-medium text-ink-primary">{video.technician || "Video"}</h2>
             <div className={ready ? "flex flex-col gap-4 md:flex-row" : "flex gap-4"}>
-              {ready ? <ReadyVideo video={video} platforms={platforms} load={load} /> : <WaitingVideo video={video} load={load} />}
+              {ready ? <ReadyVideo video={video} load={load} /> : <WaitingVideo video={video} load={load} />}
             </div>
           </Card>
         );

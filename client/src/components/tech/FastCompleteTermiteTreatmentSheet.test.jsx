@@ -52,7 +52,7 @@ async function open(context = {}, props = {}) {
 }
 const tap = (name) => fireEvent.click(screen.getByRole('button', { name }));
 const type = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
-const note = (value) => fireEvent.change(screen.getByPlaceholderText(/What you treated/), { target: { value } });
+const note = (value) => fireEvent.change(screen.getByPlaceholderText('What did you do?'), { target: { value } });
 const line = () => productLine('Termidor SC').textContent;
 const footer = () => document.querySelector('.tech-visit-complete');
 async function addPhoto(label) {
@@ -88,7 +88,7 @@ describe('termite treatment short form', () => {
     await addPhoto('Posted notice');
     expect(screen.queryByText(/doesn’t say which termites/)).toBeNull();
     fireEvent.click(footer());
-    await screen.findByText('Termite treatment complete');
+    await screen.findByText('Service complete');
 
     const sent = body();
     expect(sent.structuredFindings.type).toBe('termite_treatment');
@@ -101,25 +101,24 @@ describe('termite treatment short form', () => {
     expect(sent.expectedVisit).toBeTruthy();
   });
 
-  test('no termite type in the note reminds and never holds; a foam job asks no feet', async () => {
+  test('no termite type in the note asks nothing; a foam job asks no feet', async () => {
     const { body } = await open({ bookedWork: 'foam' });
     note('Foamed the wall void.');
     expect(screen.queryByLabelText('Feet treated')).toBeNull();
     fireEvent.change(amountIn(productLine('Termidor Foam')), { target: { value: '20' } });
-    tap('Not needed');
-    expect(screen.getByText(/doesn’t say which termites/)).toBeTruthy();
+    expect(screen.queryByText(/which termites/)).toBeNull();
     expect(footer().disabled).toBe(false);
     fireEvent.click(footer());
-    await screen.findByText('Termite treatment complete');
+    await screen.findByText('Service complete');
     const { values } = body().structuredFindings;
     expect(values).not.toHaveProperty('target_termite');
     expect(accepted(values)).toEqual({ ok: true, errors: [], missing: [] });
   });
 
-  test('a trench job waits for the notice; the notice is never read from the note', async () => {
+  test('the notice opens on Yes; a trench job marked No waits, and the note never answers it', async () => {
     await open({ tracedFeet: 160 });
-    note('Posted the notice. Trenched the house.');
-    expect(screen.getByRole('button', { name: 'Yes' }).getAttribute('aria-pressed')).toBe('false');
+    note('Notice not posted. Trenched the house.');
+    expect(screen.getByRole('button', { name: 'Yes' }).getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByLabelText('Feet treated').value).toBe('160');
     // Tapped off and back on, it keeps the gallons.
     tapProduct('Termidor SC');
@@ -132,12 +131,11 @@ describe('termite treatment short form', () => {
     type('Gallons sprayed', '60');
     type('Treatment depth (ft)', '2');
     expect(line()).toContain('60 gal · 48 fl oz');
-    expect(screen.getByText('Was the notice posted?')).toBeTruthy();
-    for (const answer of ['No', 'Not needed']) {
-      tap(answer);
-      expect(screen.getByText('Post the notice, then tap Yes.')).toBeTruthy();
-      expect(footer().disabled).toBe(true);
-    }
+    expect(footer().disabled).toBe(false);
+    expect(screen.queryByRole('button', { name: 'Not needed' })).toBeNull();
+    tap('No');
+    expect(screen.getByText('Post the notice, then tap Yes.')).toBeTruthy();
+    expect(footer().disabled).toBe(true);
     tap('Yes');
     expect(footer().disabled).toBe(false);
   });
@@ -156,10 +154,9 @@ describe('termite treatment short form', () => {
     expect(screen.getByLabelText('Feet treated')).toBeTruthy();
   });
 
-  test('a wrong read is tapped off, and an unknown product asks its strength and EPA number', async () => {
+  test('an unknown product asks its strength and EPA number', async () => {
     const { body } = await open({ bookedWork: 'spot' });
     note('Treated the garage for drywood termites.');
-    tap('Garage / slab edge');
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search products' }), { target: { value: 'Newguard' } });
     fireEvent.click(await screen.findByRole('button', { name: /Newguard/ }));
     fireEvent.change(amountIn(productLine('Newguard Termiticide')), { target: { value: '3' } });
@@ -167,12 +164,10 @@ describe('termite treatment short form', () => {
     type('Strength', '0.05%');
     expect(screen.getByText('Enter the EPA number for Newguard Termiticide.')).toBeTruthy();
     type('EPA number', '1-23');
-    tap('Not needed');
     fireEvent.click(footer());
-    await screen.findByText('Termite treatment complete');
+    await screen.findByText('Service complete');
     const { values } = body().structuredFindings;
     expect(values).toMatchObject({ target_termite: 'Drywood termites', percent_solution: '0.05%', epa_registration: '1-23' });
-    expect(values).not.toHaveProperty('areas_treated');
   });
 
   test('the feet the estimate priced come before the home’s, and the tech’s own trace before both', async () => {
@@ -190,9 +185,8 @@ describe('termite treatment short form', () => {
     tapProduct('Termidor SC');
     tapGallons('Termidor SC', '2');
     expect(line()).toContain('2 gal · 1.6 fl oz');
-    tap('Not needed');
     fireEvent.click(footer());
-    await screen.findByText('Termite treatment complete');
+    await screen.findByText('Service complete');
     expect(body().products).toEqual([expect.objectContaining({ productId: 'sc', totalAmount: 1.6, rate: 0.8 })]);
   });
 

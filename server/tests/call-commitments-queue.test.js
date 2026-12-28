@@ -44,14 +44,19 @@ describe('isOverdue / selectOverdue', () => {
     expect(isOverdue({ status: 'open', party: 'waves', kind: 'callback', due_at: daysAgo(1) }, NOW)).toBe(true);
     expect(isOverdue({ status: 'open', party: 'waves', kind: 'callback', due_at: new Date(NOW.getTime() + 3600000).toISOString() }, NOW)).toBe(false);
   });
-  test('with no due time the implicit deadline keeps what the replaced lanes enforced: an estimate within 24 hours, a callback by the end of the call\'s ET day, the other prompt kinds within the implicit window', () => {
+  test('with no due time the implicit deadline keeps what the replaced lanes enforced: an estimate, a report or paperwork within 24 hours, a callback by the end of the call\'s ET day, the other prompt kinds within the implicit window', () => {
     expect(isOverdue({ status: 'open', party: 'waves', kind: 'send_estimate', due_at: null, call_started_at: hoursAgo(OVERDUE_IMPLICIT_ESTIMATE_HOURS + 1) }, NOW)).toBe(true);
     expect(isOverdue({ status: 'open', party: 'waves', kind: 'send_estimate', due_at: null, call_started_at: hoursAgo(OVERDUE_IMPLICIT_ESTIMATE_HOURS - 1) }, NOW)).toBe(false);
     // A callback asked for yesterday evening was owed by midnight ET; one from this morning still has the day.
     expect(isOverdue({ status: 'open', party: 'waves', kind: 'callback', due_at: null, call_started_at: '2026-09-04T22:00:00-04:00' }, NOW)).toBe(true);
     expect(isOverdue({ status: 'open', party: 'waves', kind: 'callback', due_at: null, call_started_at: '2026-09-05T09:00:00-04:00' }, NOW)).toBe(false);
     expect(implicitDueAt({ party: 'waves', kind: 'callback', call_started_at: '2026-09-04T22:00:00-04:00' }).toISOString()).toBe(new Date('2026-09-05T00:00:00-04:00').toISOString());
-    for (const kind of [...PROMPT_KINDS].filter((k) => k !== 'send_estimate' && k !== 'callback')) {
+    // Paperwork and a report too (owner 2026-12-28).
+    for (const kind of ['send_report', 'send_paperwork']) {
+      expect(isOverdue({ status: 'open', party: 'waves', kind, due_at: null, call_started_at: hoursAgo(25) }, NOW)).toBe(true);
+      expect(isOverdue({ status: 'open', party: 'waves', kind, due_at: null, call_started_at: hoursAgo(23) }, NOW)).toBe(false);
+    }
+    for (const kind of [...PROMPT_KINDS].filter((k) => !['send_estimate', 'callback', 'send_report', 'send_paperwork'].includes(k))) {
       expect(isOverdue({ status: 'open', party: 'waves', kind, due_at: null, call_started_at: daysAgo(OVERDUE_IMPLICIT_DAYS + 1) }, NOW)).toBe(true);
       expect(isOverdue({ status: 'open', party: 'waves', kind, due_at: null, call_started_at: daysAgo(OVERDUE_IMPLICIT_DAYS - 1) }, NOW)).toBe(false);
     }
@@ -109,6 +114,21 @@ describe('isOverdue / selectOverdue', () => {
     await listOpenCommitments(fakeConn);
     expect(orderClauses).toHaveLength(1);
     expect(orderClauses[0]).toMatch(/CASE WHEN cc\.party = 'waves' AND .* < NOW\(\) THEN 0 ELSE 1 END/);
+  });
+  test.each([
+    ['the number on file', { direction: 'inbound', from_phone: '+15555550123' }, '(555) 555-0123', true],
+    ['another number', { direction: 'inbound', from_phone: '+15555550199' }, '(555) 555-0123', false],
+    ['a different callback number', { direction: 'inbound', from_phone: '+15555550123', phone: '+15555550199' }, '(555) 555-0123', false],
+    ['an outbound call to the number on file', { direction: 'outbound-api', from_phone: '+15555550100', to_phone: '+15555550123' }, '5555550123', true],
+    ['no number on file', { direction: 'inbound', from_phone: null }, null, false],
+  ])('listOpenCommitments says whether %s is the customer\'s, and never returns the number on file', async (_name, call, onFile, expected) => {
+    const q = new Proxy({}, { get: (_t, key) => {
+      if (key === 'then') return (resolve) => resolve([{ id: 'p1', party: 'waves', kind: 'callback', status: 'open', customer_id: 'c1', customer_phone: onFile, ...call }]);
+      return key === 'modify' ? (fn) => { fn(q); return q; } : () => q;
+    } });
+    const [row] = await listOpenCommitments(Object.assign(() => q, { raw: (sql) => sql }));
+    expect(row.phone_on_file).toBe(expected);
+    expect(row).not.toHaveProperty('customer_phone');
   });
 });
 

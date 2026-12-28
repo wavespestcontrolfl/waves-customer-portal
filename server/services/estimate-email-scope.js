@@ -82,6 +82,8 @@ function preSlabScope(data, container, estimate) {
   if (!items.length) return '';
 
   const parts = [];
+  const footers = pickField(items, (item) => item.footers?.text || null);
+  if (footers) parts.push(footers);
   const rawSqft = pickField(items, (item) => {
     const n = Number(item.slabSqFt);
     return Number.isFinite(n) && n > 0 ? n : null;

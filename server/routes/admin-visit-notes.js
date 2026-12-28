@@ -3,7 +3,7 @@
 /**
  * "Before you go" on one stop (services/visit-call-notes.js), mounted at /api/admin/schedule/:visitId/visit-notes.
  * GET = the box. POST { callId, key, action } = one tap. Staff only; a technician reaches only a visit assigned to them, gets
- * no phone, price, code or offer, and may only mark a line done, wrong or not done. Sends nothing.
+ * no price, code or offer, a contact's phone only when they hold a Waves line, and may only mark a line done, wrong or not done. Sends nothing.
  */
 const express = require('express');
 const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');

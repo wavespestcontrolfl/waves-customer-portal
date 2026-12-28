@@ -13,7 +13,7 @@ const order = { photoUrl: null, orderSize: { key: 'k', label: '10 oz bottle', un
 const stock = [{ productId: 'p1', name: 'Product A', status: 'hold', share: 0, note: 'Out of stock', order }];
 const products = [{ productId: 'p1', name: 'Product A', need: 0.6, unit: 'oz' }];
 const visit = (id, technicianId, technicianName) => ({ id, technicianId, technicianName, status: 'confirmed', serviceType: 'Lawn care', windowStart: '08:00:00', city: 'Venice', customerId: `c${id}`, customerName: 'Sample Customer', customerPhone: '+12025550100' });
-const kit = { truck: { id: 'v1', name: 'Sample truck' }, kit: [{ id: 'e1', name: 'Moisture meter', asset_tag: null, open_issue: null }] };
+const kit = { truck: { id: 'v1', name: 'Sample truck' }, truckParts: [], kit: [{ id: 'e1', name: 'Moisture meter', asset_tag: null, open_issue: null }] };
 const truck = (technicianId, name) => ({ id: name, name, technicianId, technicianName: null, toolsListed: true, missingTools: [] });
 
 let answers;
@@ -165,6 +165,15 @@ describe('TruckPage', () => {
     fireEvent.click(check.getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(screen.getByTestId('address').textContent).toBe('?tab=truck&tech=t1');
+  });
+
+  it.each(['admin', 'technician'])('Photos opens the truck photos (%s)', async (role) => {
+    mount(role);
+    fireEvent.click(await screen.findByRole('button', { name: 'Photos' }));
+    const photos = within(await screen.findByRole('dialog', { name: 'Truck photos' }));
+    expect(await photos.findByLabelText('Take Chemical box')).toBeTruthy();
+    fireEvent.click(photos.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
   it('leaves out what has no reading, and says so when nothing loads', async () => {

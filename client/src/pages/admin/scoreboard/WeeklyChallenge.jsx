@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 // The week's challenge (owner 2026-12-22): one pick a week out of three, then how far it is. Missing it costs nothing.
+// Only the technician picks: with no `onPicked`, the owner reads it.
 import { useState } from 'react';
 import { OpenRow, RowCard } from '../../../components/protocols/SheetRows';
 import { challengeTarget, postScoreboard } from '../../../components/techRewards/ScoreboardGame';
@@ -39,7 +40,8 @@ export default function WeeklyChallenge({ game, onPicked }) {
     <div className={CARD}>
       <RowCard title="Weekly challenge">
         {game.challenge && <Picked game={game} />}
-        {game.options.map((option) => (
+        {!onPicked && !game.challenge && <OpenRow name="Not picked yet" />}
+        {onPicked && game.options.map((option) => (
           <OpenRow key={option.key} name={option.label} note={optionNote(option)} action={(
             <Button className="shrink-0" aria-label={`Pick ${option.label}`} loading={picking === option.key} disabled={Boolean(picking)} onClick={() => pick(option.key)}>Pick</Button>
           )} />

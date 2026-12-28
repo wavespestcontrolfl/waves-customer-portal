@@ -476,6 +476,43 @@ async function getNwsActiveAlerts(lat, lng, { fetchTimeoutMs: askedMs, cacheOnly
   return alerts;
 }
 
+// The warnings that mean danger right now, the worst first. Watches, advisories and river floods, which last for days, are not here.
+const STORM_WARNINGS = ['Tornado Warning', 'Extreme Wind Warning', 'Hurricane Warning', 'Severe Thunderstorm Warning', 'Flash Flood Warning', 'Tropical Storm Warning'];
+// Manatee, Sarasota and Charlotte.
+const COUNTIES = new Set(['012081', '012115', '012015']);
+// NWS asks for no more than one request in 30 seconds, answered or not. When it does not answer, what it last said counts for 5 minutes.
+const STORM_ASK_MS = 60 * 1000;
+const STORM_KEEP_MS = 5 * 60 * 1000;
+let _storms = { at: 0, value: null };
+let _stormsAsk = { at: 0, done: null };
+
+// The outlines as NWS draws them, [[{ lat, lng }]]. A hurricane's names counties only and has none.
+function outlinesOf(geometry) {
+  const shapes = { Polygon: [geometry?.coordinates], MultiPolygon: geometry?.coordinates }[geometry?.type] || [];
+  return shapes.map(([outer]) => outer.map(([lng, lat]) => ({ lat, lng })));
+}
+
+async function fetchStormWarnings() {
+  const events = encodeURIComponent(STORM_WARNINGS.join(','));
+  const data = await fetchJson(`${NWS_BASE}/alerts/active?status=actual&area=FL&event=${events}`, 'storm warnings');
+  if (!Array.isArray(data?.features)) return null;
+  return data.features
+    .filter(({ properties }) => STORM_WARNINGS.includes(properties?.event) && properties.geocode?.SAME?.some((county) => COUNTIES.has(county)))
+    .map(({ geometry, properties: { id, event, ends, expires } }) => ({ id, event, ends: ends || expires || null, areas: outlinesOf(geometry) }))
+    .sort((a, b) => STORM_WARNINGS.indexOf(a.event) - STORM_WARNINGS.indexOf(b.event));
+}
+
+/** The storm warnings in force in our three counties: [{ id, event, ends, areas }]. Null when that is not known, which is never "none". */
+async function getStormWarnings(now = Date.now()) {
+  if (now - _stormsAsk.at >= STORM_ASK_MS) {
+    const done = fetchStormWarnings().catch(() => null).then((value) => { if (value) _storms = { at: now, value }; });
+    _stormsAsk = { at: now, done };
+  }
+  await _stormsAsk.done;
+  if (!_storms.value || now - _storms.at >= STORM_KEEP_MS) return null;
+  return _storms.value.filter(({ ends }) => !ends || Date.parse(ends) > now);
+}
+
 // True when an NWS alert's active interval [onset, expires] overlaps [startMs, endMs].
 // Missing onset/expires fails open as active across the current/near window so a warning with
 // an open-ended expiration is never silently ignored.
@@ -728,6 +765,7 @@ module.exports = {
   getNwsHourlyRainPatient,
   getOpenMeteoHourlyBackup,
   getNwsActiveAlerts,
+  getStormWarnings,
   classifyNwsAlertEvent,
   classifyWeatherHazard,
   alertOverlapsWindow,

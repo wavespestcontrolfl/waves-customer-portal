@@ -188,3 +188,20 @@ it.each([["pest", true], ["gate_code", false]])("offers the owner to keep a %s p
   const [, { body }] = adminFetch.mock.calls.at(-1);
   expect(body.get("photo")).toBeInstanceOf(File);
 });
+
+it("with no signal Diagnose still opens for a login that has it, until that login signs out", async () => {
+  const { clearStaffDeviceData } = await import("../../lib/adminAuth");
+  const Tools = () => { const tools = useIdentify(); return <p>{tools === undefined ? "Loading" : `Diagnose ${Boolean(tools?.diagnose)}`}</p>; };
+  const says = async (server) => { adminFetch.mockReset().mockImplementation(server); render(<Tools />); await act(async () => {}); const { textContent } = screen.getByText(/^Diagnose/); cleanup(); return textContent; };
+  const offline = async () => { throw new TypeError("Failed to fetch"); };
+  const gives = (diagnose) => async () => ({ ok: true, json: async () => ({ enabled: true, diagnose }) });
+  localStorage.clear();
+  expect(await says(offline)).toBe("Diagnose false");
+  await says(gives(true));
+  expect(await says(offline)).toBe("Diagnose true");
+  await says(gives(false));
+  expect(await says(offline)).toBe("Diagnose false");
+  await says(gives(true));
+  clearStaffDeviceData();
+  expect(await says(offline)).toBe("Diagnose false");
+});

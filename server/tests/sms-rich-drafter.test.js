@@ -43,6 +43,14 @@ describe('sms-rich-drafter', () => {
     expect(detectSensitiveHold('There are ants everywhere in the kitchen')).toBeNull();
   });
 
+  test('the drafter is told never to ask a texter for their phone number or whether they are a customer', async () => {
+    const mockDispatch = jest.fn(async () => ({ ok: true, text: JSON.stringify({ draft: 'Happy to take a look.', extractedServices: [] }) }));
+    await draftRichSmsReply(baseCtx(), { dispatchWithFallback: mockDispatch, leadAutoDraft: true });
+    const { system } = mockDispatch.mock.calls[0][1];
+    expect(system).toContain('NEVER ask for a phone number');
+    expect(system).toContain('NEVER ask whether they are already a Waves customer');
+  });
+
   test('hardcoded sensitive hold checks FULL untruncated inbound texts BEFORE any model call', async () => {
     const mockDispatch = jest.fn();
     const longLateThreat = `${'We had a visit last week and wanted to follow up. '.repeat(12)}If not fixed I am calling my attorney.`;

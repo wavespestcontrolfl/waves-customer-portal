@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { OpenRow, RowCard } from '../../../components/protocols/SheetRows';
 import { appointmentUrl, finishVisitUrl } from '../../../components/schedule/visitActions';
 import { onboardingLink } from '../../../components/staffDocuments/OnboardingCard';
-import { TRUCK_CHECK_LINK } from '../../../components/tech/TechTruckCheckCard';
+import { TRUCK_CHECK_LINK, TRUCK_PHOTOS_LINK } from '../../../components/tech/TechTruckCheckCard';
 import { Button, buttonStyles } from '../../../components/ui';
 import { formatETDateOnly } from '../../../lib/timezone';
 
@@ -14,8 +14,8 @@ function Go({ label, name, to }) {
   return <Link to={to} aria-label={`${label} ${name}`} className={buttonStyles({ density: 'comfortable', className: 'shrink-0 no-underline' })}>{label}</Link>;
 }
 
-export default function ToDoRows({ visits, week, documents, truckDue, busy, onSign }) {
-  if (!visits.length && !week && !documents.length && !truckDue) return null;
+export default function ToDoRows({ visits, week, documents, truckDue, photosDue, busy, onSign }) {
+  if (![visits.length, week, documents.length, truckDue, photosDue].some(Boolean)) return null;
   return (
     <RowCard>
       {visits.map(({ id, customerName, scheduledDate }) => (
@@ -30,6 +30,7 @@ export default function ToDoRows({ visits, week, documents, truckDue, busy, onSi
         <OpenRow key={doc.version_id} name={doc.title} action={<Go label="Sign" name={doc.title} to={onboardingLink(doc)} />} />
       ))}
       {truckDue && <OpenRow name="Truck check" action={<Go label="Check" name="truck" to={TRUCK_CHECK_LINK} />} />}
+      {photosDue && <OpenRow name="Truck photos" action={<Go label="Take" name="truck photos" to={TRUCK_PHOTOS_LINK} />} />}
     </RowCard>
   );
 }

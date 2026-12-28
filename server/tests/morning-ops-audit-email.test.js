@@ -256,7 +256,16 @@ describe('Morning Ops & Money Audit Email', () => {
     expect(shortName('', '')).toBe('Customer');
   });
 
-  test('Matt launch watch is auto-quiet outside Jan 4–31, 2027', async () => {
+  test('Matt launch watch: a solo stop is early until Feb 1, his first day alone', async () => {
+    const raw = jest.fn(async (sql) => ({ rows: [{ cnt: sql.includes('scheduled_services') ? 2 : 0 }] }));
+    const riding = await checkMattLaunchWatch({ raw }, new Date('2027-01-31T15:00:00Z'));
+    expect(riding.items.map((i) => i.title)).toEqual(['2 solo stops assigned to Matt before Feb 1']);
+    expect(raw.mock.calls[0][1]).toEqual(['2027-01-31', '2027-02-01']);
+    expect((await checkMattLaunchWatch({ raw }, new Date('2027-02-01T15:00:00Z'))).items).toEqual([]);
+    expect((await checkMattLaunchWatch({ raw }, new Date('2027-01-17T15:00:00Z'))).meta.skipped).toBe('outside_window');
+  });
+
+  test('Matt launch watch is auto-quiet outside Jan 18 – Feb 14, 2027', async () => {
     const raw = jest.fn();
     const res = await checkMattLaunchWatch({ raw }, SAMPLE_DATE);
     expect(res.meta.skipped).toBe('outside_window');
@@ -537,6 +546,13 @@ describe('Morning Ops & Money Audit Email', () => {
 
     const rawClean = jest.fn().mockResolvedValueOnce({ rows: [{ cnt: 0 }] });
     expect((await checkUnreadCriticalBells({ raw: rawClean }, SAMPLE_DATE)).items).toEqual([]);
+  });
+
+  test('the AI check of the numbers has its own section, whatever it says', () => {
+    const readerLines = [{ title: 'AI CHECK OF THE NUMBERS', lines: ['Money owed is $900 twice. Likely cause: A payment was not matched.'], need: 'fix' }];
+    const { text } = composeMorningOpsAuditEmail({ checks: [{ key: 'a', label: 'A', ok: true, items: [], meta: {} }], isFriday: false, priorState: { seenKeys: [] }, readerLines });
+    expect(text).toContain('AI CHECK OF THE NUMBERS');
+    expect(text).toContain('Money owed is $900 twice. Likely cause: A payment was not matched.');
   });
 
   test('the LSA simulation lines ride along on a quiet morning without changing isQuiet or seenKeys', () => {

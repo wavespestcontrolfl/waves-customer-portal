@@ -61,7 +61,7 @@ it('a new expense is dated today, even on a page left open overnight, and a pick
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-23T18:00:00Z') });
   try {
     mount();
-    const toggle = () => screen.getByRole('button', { name: '+ Add expense' });
+    const toggle = () => screen.getByRole('button', { name: 'Add expense' });
     await waitFor(toggle);
     vi.setSystemTime(new Date('2026-12-24T18:00:00Z'));
     fireEvent.click(toggle());

@@ -63,7 +63,7 @@ describe('20260903000020 Tier C rows leave the public quote menu', () => {
 
   test('CONTRACT: every hidden key stays accepted on /calculate as quote-on-request (cached pages, stale snapshot)', () => {
     expect([...FORMERLY_PUBLIC_KEYS].sort()).toEqual(
-      [...hide.HIDE_KEYS, retire6x.SERVICE_KEY, retireTsQuarterly.SERVICE_KEY, retireTs6week.SERVICE_KEY, 'palm_injection', 'wildlife_trapping'].sort(),
+      [...hide.HIDE_KEYS, retire6x.SERVICE_KEY, retireTsQuarterly.SERVICE_KEY, retireTs6week.SERVICE_KEY, 'palm_injection', 'wildlife_trapping', 'termite_trenching', 'rodent_exclusion', 'german_roach', 'area_addon_fire_ant_yard', 'area_addon_web_sweep'].sort(),
     );
   });
 

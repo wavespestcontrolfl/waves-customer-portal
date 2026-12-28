@@ -1,7 +1,8 @@
 // A card line may declare its tank's own rate inside the catalog band (tankRatePerGallon). The completion form starts a
-// per-gallon rate at the bottom of the band, so the bed bug card's Antapex (20 g per gallon, band 10-30) started at 10.
+// per-gallon rate at the bottom of the band, so a card's Antapex at 20 g per gallon (band 10-30) started at 10.
 // The card's rate now goes along as the start of the rate (cardStartRate); the band's top stays the review ceiling.
-const protocols = require('../config/protocols.json');
+const protocols = require('./fixtures/antapex-20g-card');
+const liveProtocols = require('../config/protocols.json');
 const { cardStartRateFields } = require('../utils/protocol-label-rate');
 const { resolveCompletionProductDefaults } = require('../services/completion-product-defaults');
 
@@ -22,12 +23,12 @@ function fakeDb(tables) {
   dbFn.raw = (sql) => sql;
   return dbFn;
 }
-const defaults = (serviceType, serviceKey, { catalog = [ANTAPEX, CROSSFIRE, TEKKO], addons = [], followup = false } = {}) => resolveCompletionProductDefaults({
+const defaults = (serviceType, serviceKey, { catalog = [ANTAPEX, CROSSFIRE, TEKKO], addons = [], followup = false, cards = protocols } = {}) => resolveCompletionProductDefaults({
   db: fakeDb({
     products_catalog: catalog, product_aliases: [], scheduled_service_addons: addons,
     scheduled_services: [{ id: 's', service_id: null, service_type: serviceType, service_key_snapshot: serviceKey, scheduled_date: '2026-12-01', ...(followup ? { followup_source_service_id: 'src' } : {}) }],
   }),
-  serviceId: 's', protocols,
+  serviceId: 's', protocols: cards,
 });
 const byId = (result, id) => result.products.find((product) => product.id === id) || null;
 const rateOf = (result, id) => (result.cardRates || []).find((rate) => rate.id === id) || null;
@@ -60,7 +61,14 @@ describe('cardStartRateFields', () => {
 });
 
 describe('the close-out\'s starting products', () => {
-  test('bed bug treatment 1: Crossfire and Antapex, with Antapex starting at the card\'s 20 g per gallon', async () => {
+  test('bed bug treatment 1 on the live card: Crossfire alone, its amount left to the technician', async () => {
+    const result = await defaults('Bed Bug Treatment Service', 'bed_bug_treatment', { cards: liveProtocols });
+    expect(result).toMatchObject({ source: 'protocol_visit', programKey: 'bed_bug', matchedVisit: { visit: 2 } });
+    expect(result.products.map((product) => product.name)).toEqual(['MGK Crossfire Bed Bug Concentrate']);
+    expect(result.cardRates).toBeUndefined();
+  });
+
+  test('a card with Crossfire and Antapex, with Antapex starting at the card\'s 20 g per gallon', async () => {
     const result = await defaults('Bed Bug Treatment Service', 'bed_bug_treatment');
     expect(result).toMatchObject({ source: 'protocol_visit', programKey: 'bed_bug', matchedVisit: { visit: 2 } });
     expect(result.products.map((product) => product.name)).toEqual(['MGK Crossfire Bed Bug Concentrate', 'Atticus Antapex WSG']);

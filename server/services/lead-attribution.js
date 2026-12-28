@@ -11,6 +11,7 @@ const { normalizePhone } = require('../utils/phone');
 const { startOfETMonth, etDateString } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
 const { bridgeLeadFunnelStage } = require('./lead-funnel-bridge');
+const { PAID_CHANNELS } = require('./ad-cost-allocation');
 
 // ---------------------------------------------------------------------------
 // 2. markConverted
@@ -258,21 +259,42 @@ function monthShares(from, to) {
 // `channelSpend` is the SHARED channel budget in it, for allocatePooledChannelCost: 'ad_spend' plus 'monthly_fee' (the Log
 // Cost default, how Google spend is normally recorded). One-off classes (setup, domain_renewal, content, other) stay with
 // their row. A month with no shared budget logged is charged the source's own monthly_cost, even beside a one-off cost.
+// In a month its ad platform told us the spend (syncedAdSpend), what was typed for it does not count. That spend is one budget
+// for all the platform's sources, so only calculateAllSourceROI can add it.
 const SHARED_BUDGET_CATEGORIES = new Set(['ad_spend', 'monthly_fee']);
 async function sourceCosts(source, from, to) {
+  const paid = POOLED_COST_SOURCE_TYPES.has(source.source_type) && (await syncedAdSpend(from, to)).get(source.source_type);
   const logged = await db('lead_source_costs').where('lead_source_id', source.id)
     .where('month', '>=', `${from.slice(0, 7)}-01`).where('month', '<=', to);
   let totalCost = 0;
   let channelSpend = 0;
   for (const [month, share] of monthShares(from, to)) {
-    const costs = logged.filter((cost) => dateOnlyString(cost.month).slice(0, 7) === month);
+    const synced = paid && paid.months.has(month);
+    const costs = logged.filter((cost) => dateOnlyString(cost.month).slice(0, 7) === month
+      && !(synced && SHARED_BUDGET_CATEGORIES.has(cost.cost_category)));
     const sum = (rows) => rows.reduce((all, row) => all + parseFloat(row.cost_amount || 0), 0);
     const shared = sum(costs.filter((cost) => SHARED_BUDGET_CATEGORIES.has(cost.cost_category)));
-    const standIn = shared > 0 ? 0 : parseFloat(source.monthly_cost || 0);
+    const standIn = synced || shared > 0 ? 0 : parseFloat(source.monthly_cost || 0);
     totalCost += (sum(costs) + standIn) * share;
     channelSpend += (shared + standIn) * share;
   }
   return { totalCost, channelSpend };
+}
+
+// What the ad platforms charged from..to (Eastern days), as their daily syncs saved it: source_type → { spend, months },
+// `months` being those with any spend. A source_type of a paid channel is its ad_campaigns.platform.
+async function syncedAdSpend(from, to) {
+  const rows = await db('ad_performance_daily as apd').join('ad_campaigns as ac', 'ac.id', 'apd.campaign_id')
+    .whereIn('ac.platform', [...POOLED_COST_SOURCE_TYPES])
+    .whereRaw("to_char(apd.date, 'YYYY-MM') BETWEEN ? AND ?", [from.slice(0, 7), to.slice(0, 7)])
+    .groupByRaw("ac.platform, to_char(apd.date, 'YYYY-MM')").havingRaw('SUM(apd.cost) > 0')
+    .select('ac.platform', db.raw("to_char(apd.date, 'YYYY-MM') AS month"), db.raw('SUM(apd.cost) FILTER (WHERE apd.date BETWEEN ?::date AND ?::date) AS spend', [from, to]));
+  const byType = new Map();
+  for (const { platform, month, spend } of rows) {
+    const known = byType.get(platform) || { spend: 0, months: new Set() };
+    byType.set(platform, { spend: known.spend + Number(spend || 0), months: known.months.add(month) });
+  }
+  return byType;
 }
 
 async function calculateSourceROI(leadSourceId, startDate, endDate, { revenueSourceByCustomer, excludeCustomerNames = [] } = {}) {
@@ -516,21 +538,24 @@ async function calculateAllSourceROI(startDate, endDate, { includeInactive = fal
   const sourcesToCompute = allSources.filter(
     (s) => returnIds.has(s.id) || POOLED_COST_SOURCE_TYPES.has(s.source_type),
   );
+  const synced = await syncedAdSpend(etDateString(start), etDateString(end));
   const results = [];
   for (const source of sourcesToCompute) {
     const roi = await calculateSourceROI(source.id, start, end, { revenueSourceByCustomer, excludeCustomerNames });
     if (roi) results.push(roi);
   }
-  return allocatePooledChannelCost(results).filter((r) => returnIds.has(r.source.id));
+  return allocatePooledChannelCost(results, synced).filter((r) => returnIds.has(r.source.id));
 }
 
 // ---------------------------------------------------------------------------
 // 7b. allocatePooledChannelCost
 // ---------------------------------------------------------------------------
 // Google Ads is ONE budget surfaced through several lead_sources rows (the
-// call-extension number, the call-reporting bridge, the web form). Spend is
-// logged (lead_source_costs / monthly_cost) on whichever row the operator
-// picked, but conversions land on the row matching the surface. Left as-is,
+// call-extension number, the call-reporting bridge, the web form), and so are
+// Local Services and Facebook. Spend comes from the platform for the channel as
+// a whole (`synced`, see syncedAdSpend); for a month it has none, it is what was
+// logged (lead_source_costs / monthly_cost) on whichever row the operator picked,
+// but conversions land on the row matching the surface. Left as-is,
 // the spend-bearing row looks artificially expensive and every other row
 // reports revenue at $0 cost (ROI 9999) — codex P1 on #3525.
 //
@@ -538,15 +563,24 @@ async function calculateAllSourceROI(startDate, endDate, { includeInactive = fal
 // the Log Cost UI's default 'monthly_fee' category + the monthly_cost
 // fallback — see calculateSourceROI) per pooled source_type and re-allocate
 // it across those rows in proportion to their lead counts (equal split when
-// the pool has no leads). One-off row-specific costs (setup, domain_renewal,
+// the pool has no leads, among the active ones if any). One-off row-specific costs (setup, domain_renewal,
 // content, other) stay with their row. Then recompute the cost-derived
-// fields. Sum of cost is unchanged; rows stay separable by surface; no
+// fields. Rows stay separable by surface; no
 // row's conversions ride on $0 spend.
 // Pure — exported for its unit test. Declared before calculateAllSourceROI
 // uses it (function hoisting covers the call; the Set is read at call time).
-const POOLED_COST_SOURCE_TYPES = new Set(['google_ads']);
+const POOLED_COST_SOURCE_TYPES = new Set(PAID_CHANNELS.map(({ source }) => source));
 
-function allocatePooledChannelCost(results) {
+// Each source's part of the pool: by its leads, or evenly over the active ones when none has a lead.
+function poolShares(rows) {
+  const leads = rows.reduce((sum, r) => sum + (r.totalLeads || 0), 0);
+  if (leads > 0) return rows.map((r) => (r.totalLeads || 0) / leads);
+  const active = rows.filter((r) => r.source.is_active !== false);
+  const even = active.length ? active : rows;
+  return rows.map((r) => (even.includes(r) ? 1 / even.length : 0));
+}
+
+function allocatePooledChannelCost(results, synced = new Map()) {
   const groups = new Map();
   for (const r of results) {
     const type = r?.source?.source_type;
@@ -554,17 +588,17 @@ function allocatePooledChannelCost(results) {
     if (!groups.has(type)) groups.set(type, []);
     groups.get(type).push(r);
   }
-  for (const rows of groups.values()) {
-    if (rows.length < 2) continue;
+  for (const [type, rows] of groups) {
+    const syncedSpend = synced.get(type)?.spend || 0;
+    if (rows.length < 2 && !syncedSpend) continue;
     // Work in integer cents so the allocated rows sum EXACTLY to the pool:
     // floor each row's share, then hand the leftover cents one at a time to
     // the rows with the largest fractional remainder (ties → input order).
     // CPL / CPA / ROI derive from the allocated cents, so displayed cost and
     // ratio never disagree.
-    const pooledCents = rows.reduce((sum, r) => sum + Math.round((r.channelSpend || 0) * 100), 0);
+    const pooledCents = rows.reduce((sum, r) => sum + Math.round((r.channelSpend || 0) * 100), Math.round(syncedSpend * 100));
     if (pooledCents <= 0) continue;
-    const pooledLeads = rows.reduce((sum, r) => sum + (r.totalLeads || 0), 0);
-    const shares = rows.map((r) => (pooledLeads > 0 ? (r.totalLeads || 0) / pooledLeads : 1 / rows.length));
+    const shares = poolShares(rows);
     const exact = shares.map((share) => pooledCents * share);
     const cents = exact.map((c) => Math.floor(c));
     let leftover = pooledCents - cents.reduce((a, b) => a + b, 0);

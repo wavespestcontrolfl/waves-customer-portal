@@ -424,6 +424,8 @@ const SCOPE_SNAPSHOT = {
     'read_admin_data',
     // list_field_dev_notes returns free-form owner notes and context IDs across customers.
     'list_field_dev_notes',
+    // read_staff_document returns the stored wording of any staff document.
+    'read_staff_document',
   ],
   scoped: ['draft_email_reply', 'get_email_thread', 'get_schedule_view', 'get_stale_leads', 'match_existing_customer', 'query_customers', 'query_leads', 'search_emails'],
   actor_wide: ['search_ib_history'],
@@ -441,7 +443,7 @@ const SCOPE_SNAPSHOT = {
     'get_customer_invoices', 'get_invoice_detail',
     // one customer's messages, by customer selector
     'trace_message',
-    'get_stop_details', 'get_mix_sheet', 'get_lawn_stop_context', 'query_revenue', 'search_messages', 'list_queued_messages',
+    'get_stop_details', 'get_mix_sheet', 'get_visit_prices', 'get_customer_billing', 'get_customer_texts', 'get_lawn_stop_context', 'query_revenue', 'search_messages', 'list_queued_messages',
     // writes: specific customer records proven by validateRecordTarget
     // block_sender carries no record id; validateSenderBlock binds it to the task customer's own address.
     // merge_customers' winner/loser ids are mapped to the customer collection by validateRecordTarget
@@ -506,10 +508,18 @@ const SCOPE_SNAPSHOT = {
     'mark_en_route',
     // split_visit carries appointment_id: the visit is that customer's own.
     'split_visit',
+    // label_visit_photo carries appointment_id: the photo is on that customer's own visit.
+    'label_visit_photo',
     // complete_visit carries appointment_id: the visit is that customer's own.
     'complete_visit',
     // add_house_note carries customer_id: the note is that customer's own.
     'add_house_note',
+    // message_office carries an optional service_id: one of the technician's own visits.
+    'message_office',
+    // add_customer references no record: it makes one.
+    'add_customer',
+    // book_visit carries service_id or customer_id: the app books it only for that customer.
+    'book_visit',
     // remember_customer_decision carries customer_id, and its targets must be that customer's own (planDecision).
     'remember_customer_decision',
     // The Agent Review draft cards carry decision_id: a decision_id is a task record (validateRecordTarget binds the decision's customer to the task customer).

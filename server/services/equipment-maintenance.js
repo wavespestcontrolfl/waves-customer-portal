@@ -1,25 +1,39 @@
 /**
  * Equipment Maintenance & Fleet Tracking Service
  *
- * Handles maintenance scheduling, mileage tracking, cost analysis,
+ * Handles maintenance scheduling, cost analysis,
  * and alert generation for the Waves equipment fleet.
  */
 const db = require('../models/db');
 const logger = require('./logger');
 const { v4: uuidv4 } = require('uuid');
 const { etDateString, etYearStart, etCalendarDaysUntil, etCalendarDayOf, addETDays, parseETDateTime } = require('../utils/datetime-et');
+const { truckUse, oneTruck } = require('./vehicle-mileage');
 const { addDateOnlyDays, addMonthsSameDay, validDateOnly } = require('../utils/date-only');
 
 // Overdue or due soon, by date, miles or hours, whichever comes first. `current_miles` and
-// `current_hours` are the equipment's own readings.
+// `current_hours` are the equipment's own readings. `nearest` is the reading that says so: { unit, left }.
 function dueStateOf({ next_due_at: at, next_due_miles: miles, next_due_hours: hours, notify_days_before: notice, current_miles: milesNow, current_hours: hoursNow }) {
-  const left = [
-    [at ? etCalendarDaysUntil(at) : Infinity, notice || 7],
-    [miles && milesNow ? miles - milesNow : Infinity, 500],
-    [hours && hoursNow ? parseFloat(hours) - parseFloat(hoursNow) : Infinity, 10],
-  ];
-  const isOverdue = left.some(([remaining]) => remaining <= 0);
-  return { isOverdue, isDueSoon: !isOverdue && left.some(([remaining, soon]) => remaining <= soon) };
+  const due = [
+    ['days', at ? etCalendarDaysUntil(at) : Infinity, notice || 7],
+    ['miles', miles && milesNow ? miles - milesNow : Infinity, 500],
+    ['hours', hours && hoursNow ? parseFloat(hours) - parseFloat(hoursNow) : Infinity, 10],
+  ].filter(([, left, soon]) => left <= soon).sort((a, b) => a[1] / a[2] - b[1] / b[2]);
+  const nearest = due.length ? { unit: due[0][0], left: due[0][1] } : null;
+  const isOverdue = Boolean(nearest) && nearest.left <= 0;
+  return { isOverdue, isDueSoon: Boolean(nearest) && !isOverdue, nearest };
+}
+
+// The service one truck is due for, as its technician reads it: [{ task, unit, left }], the most urgent first.
+async function servicesDueOn(equipmentId, conn = db) {
+  const schedules = await conn('maintenance_schedules')
+    .join('equipment', 'maintenance_schedules.equipment_id', 'equipment.id')
+    .where({ 'maintenance_schedules.is_active': true, 'equipment.id': equipmentId })
+    .orderBy('maintenance_schedules.task_name')
+    .select('maintenance_schedules.*', 'equipment.current_miles', 'equipment.current_hours');
+  return schedules.map((schedule) => ({ task: schedule.task_name, ...dueStateOf(schedule).nearest }))
+    .filter(({ unit }) => unit)
+    .sort((a, b) => Number(a.left > 0) - Number(b.left > 0));
 }
 
 // ─── Nightly Maintenance Check ───────────────────────────────────
@@ -249,87 +263,11 @@ async function recordMaintenance({
   }
 }
 
-// ─── Log Mileage ─────────────────────────────────────────────────
-/**
- * Upsert daily mileage for a vehicle. Calculates IRS deduction at $0.70/mile.
- */
-async function logMileage({
-  vehicleId, logDate, odometerStart, odometerEnd,
-  businessMiles, personalMiles = 0, fuelGallons, fuelCost,
-  jobsServiced, jobIds, source = 'manual', loggedBy, notes,
-}) {
-  const tag = '[equipment-maintenance] logMileage';
-  try {
-    const totalMiles = odometerEnd - odometerStart;
-    if (totalMiles < 0) throw new Error('Odometer end must be greater than start');
-
-    const bMiles = businessMiles != null ? parseFloat(businessMiles) : totalMiles - parseFloat(personalMiles || 0);
-    const pMiles = parseFloat(personalMiles || 0);
-    const businessPct = totalMiles > 0 ? Math.round((bMiles / totalMiles) * 10000) / 100 : 100;
-    const irsRate = 0.70;
-    const irsDeduction = Math.round(bMiles * irsRate * 100) / 100;
-    const fuelPricePerGallon = fuelGallons && fuelCost
-      ? Math.round((parseFloat(fuelCost) / parseFloat(fuelGallons)) * 1000) / 1000
-      : null;
-
-    const data = {
-      vehicle_id: vehicleId,
-      log_date: logDate,
-      odometer_start: odometerStart,
-      odometer_end: odometerEnd,
-      total_miles: totalMiles,
-      source,
-      business_miles: bMiles,
-      personal_miles: pMiles,
-      business_pct: businessPct,
-      fuel_gallons: fuelGallons || null,
-      fuel_cost: fuelCost || null,
-      fuel_price_per_gallon: fuelPricePerGallon,
-      jobs_serviced: jobsServiced || null,
-      job_ids: jobIds ? JSON.stringify(jobIds) : null,
-      irs_standard_rate: irsRate,
-      irs_deduction_amount: irsDeduction,
-      logged_by: loggedBy || null,
-      notes: notes || null,
-      updated_at: db.fn.now(),
-    };
-
-    // Upsert: update if exists for this vehicle+date, insert otherwise
-    const existing = await db('vehicle_mileage_log')
-      .where({ vehicle_id: vehicleId, log_date: logDate })
-      .first();
-
-    let result;
-    if (existing) {
-      [result] = await db('vehicle_mileage_log')
-        .where('id', existing.id)
-        .update(data)
-        .returning('*');
-    } else {
-      data.created_at = db.fn.now();
-      [result] = await db('vehicle_mileage_log')
-        .insert(data)
-        .returning('*');
-    }
-
-    // A trip logged late carries an older reading: the truck's miles never go down for it.
-    await db('equipment')
-      .where('id', vehicleId)
-      .update({ current_miles: db.raw('GREATEST(COALESCE(current_miles, 0), ?::int)', [parseInt(odometerEnd, 10)]), updated_at: db.fn.now() });
-
-    logger.info(`${tag} Logged ${totalMiles} miles for ${vehicleId} on ${logDate}`);
-    return result;
-  } catch (err) {
-    logger.error(`${tag} Error:`, err);
-    throw err;
-  }
-}
-
 // ─── Cost of Ownership ──────────────────────────────────────────
 /**
- * Calculate total cost of ownership for an equipment item.
+ * Calculate total cost of ownership for an equipment item. `useOf` answers an item's miles and fuel; a list passes one read of all the trucks.
  */
-async function costOfOwnership(equipmentId) {
+async function costOfOwnership(equipmentId, useOf = oneTruck) {
   const tag = '[equipment-maintenance] costOfOwnership';
   try {
     const equipment = await db('equipment').where('id', equipmentId).first();
@@ -345,20 +283,11 @@ async function costOfOwnership(equipmentId) {
       )
       .first();
 
-    // Fuel costs (vehicles only)
-    const fuelAgg = await db('vehicle_mileage_log')
-      .where('vehicle_id', equipmentId)
-      .select(
-        db.raw('COALESCE(SUM(fuel_cost), 0) as total_fuel'),
-        db.raw('COALESCE(SUM(total_miles), 0) as total_miles'),
-        db.raw('COALESCE(SUM(business_miles), 0) as total_business_miles'),
-        db.raw('COALESCE(SUM(irs_deduction_amount), 0) as total_irs_deduction')
-      )
-      .first();
+    const use = await useOf(equipmentId);
 
     const purchasePrice = parseFloat(equipment.purchase_price || 0);
     const totalMaintenance = parseFloat(maintenanceAgg.total_maintenance);
-    const totalFuel = parseFloat(fuelAgg.total_fuel);
+    const totalFuel = use.total_fuel_cost;
     const totalCost = purchasePrice + totalMaintenance + totalFuel;
 
     // Age in months
@@ -367,8 +296,9 @@ async function costOfOwnership(equipmentId) {
     const ageMonths = Math.max(1, (now.getFullYear() - purchaseDate.getFullYear()) * 12 + (now.getMonth() - purchaseDate.getMonth()));
     const monthlyCost = Math.round((totalCost / ageMonths) * 100) / 100;
 
-    const totalMiles = parseFloat(fuelAgg.total_miles);
-    const costPerMile = totalMiles > 0 ? Math.round((totalCost / totalMiles) * 100) / 100 : null;
+    const totalMiles = use.total_miles;
+    const milesDriven = Number(equipment.current_miles) || totalMiles; // the odometer: trips are only known since the tracker went in
+    const costPerMile = milesDriven > 0 ? Math.round((totalCost / milesDriven) * 100) / 100 : null;
 
     return {
       equipment_id: equipmentId,
@@ -385,8 +315,8 @@ async function costOfOwnership(equipmentId) {
       monthly_cost: monthlyCost,
       cost_per_mile: costPerMile,
       total_miles: totalMiles,
-      total_business_miles: parseFloat(fuelAgg.total_business_miles),
-      total_irs_deduction: parseFloat(fuelAgg.total_irs_deduction),
+      total_business_miles: use.business_miles,
+      total_irs_deduction: use.total_irs_deduction,
       total_downtime_hours: parseFloat(maintenanceAgg.total_downtime_hours),
       condition_rating: equipment.condition_rating,
       salvage_value: parseFloat(equipment.salvage_value || 0),
@@ -499,16 +429,8 @@ async function getFleetOverview() {
       .select(db.raw('COALESCE(SUM(total_cost), 0) as total'))
       .first();
 
-    const ytdMileage = await db('vehicle_mileage_log')
-      .where('log_date', '>=', yearStart)
-      .select(
-        db.raw('COALESCE(SUM(total_miles), 0) as total_miles'),
-        db.raw('COALESCE(SUM(business_miles), 0) as business_miles'),
-        db.raw('COALESCE(SUM(fuel_cost), 0) as total_fuel'),
-        db.raw('COALESCE(SUM(fuel_gallons), 0) as total_gallons'),
-        db.raw('COALESCE(SUM(irs_deduction_amount), 0) as total_irs_deduction')
-      )
-      .first();
+    const { trucks, fuelCost } = await truckUse({ from: yearStart });
+    const ytd = (field) => trucks.reduce((sum, truck) => sum + truck[field], 0);
 
     const activeDowntime = await db('equipment_downtime_log')
       .whereNull('ended_at')
@@ -530,11 +452,11 @@ async function getFleetOverview() {
       total_assets: parseInt(totalAssets.count),
       overdue_maintenance: parseInt(overdueSchedules.count),
       ytd_maintenance_spend: parseFloat(ytdMaintenance.total),
-      ytd_total_miles: parseFloat(ytdMileage.total_miles),
-      ytd_business_miles: parseFloat(ytdMileage.business_miles),
-      ytd_fuel_cost: parseFloat(ytdMileage.total_fuel),
-      ytd_fuel_gallons: parseFloat(ytdMileage.total_gallons),
-      ytd_irs_deduction: parseFloat(ytdMileage.total_irs_deduction),
+      ytd_total_miles: ytd('total_miles'),
+      ytd_business_miles: ytd('business_miles'),
+      ytd_fuel_cost: fuelCost,
+      ytd_fuel_gallons: ytd('total_fuel_gallons'),
+      ytd_irs_deduction: ytd('total_irs_deduction'),
       active_downtime: parseInt(activeDowntime.count),
       open_alerts: parseInt(alerts.count),
       low_condition_count: parseInt(lowCondition.count),
@@ -599,6 +521,26 @@ async function reportEquipmentIssue({ equipmentId, technicianId, description, se
 /**
  * Check for warranties expiring within 30 days. Called weekly.
  */
+const WARRANTY_MILES_NOTICE = 1000;
+
+// A truck whose warranty ends by miles is alerted once, and that one rings: it is the last chance for a free repair.
+async function warnMilesWarranties() {
+  const ending = await db('equipment').where({ category: 'vehicle' }).whereNotIn('status', ['retired', 'sold', 'lost'])
+    .whereRaw('warranty_miles > current_miles AND warranty_miles - current_miles <= ?', [WARRANTY_MILES_NOTICE])
+    .whereNotExists(db('maintenance_alerts').whereRaw('maintenance_alerts.equipment_id = equipment.id').where('alert_type', 'warranty_miles'))
+    .select('id', 'name', 'current_miles', 'warranty_miles');
+  for (const truck of ending) {
+    const left = truck.warranty_miles - truck.current_miles;
+    const [alert] = await db('maintenance_alerts').insert({
+      equipment_id: truck.id, alert_type: 'warranty_miles', severity: 'high', status: 'new',
+      title: `Warranty ends soon: ${truck.name}`,
+      description: `Warranty ends at ${truck.warranty_miles.toLocaleString('en-US')} miles, ${left.toLocaleString('en-US')} from now.`,
+    }).returning('*');
+    await require('./service-due-bell').noteWarrantyEnding({ alert, truck, left });
+  }
+  return ending.length;
+}
+
 async function checkWarrantyExpirations() {
   const tag = '[equipment-maintenance] checkWarrantyExpirations';
   try {
@@ -636,6 +578,7 @@ async function checkWarrantyExpirations() {
       alertCount++;
     }
 
+    alertCount += await warnMilesWarranties();
     logger.info(`${tag} ${alertCount} warranty expiration alerts generated`);
     return { alertCount };
   } catch (err) {
@@ -647,10 +590,10 @@ async function checkWarrantyExpirations() {
 module.exports = {
   checkMaintenanceDue,
   recordMaintenance,
-  logMileage,
   costOfOwnership,
   generateMaintenanceAlert,
   getFleetOverview,
   reportEquipmentIssue,
   checkWarrantyExpirations,
+  servicesDueOn,
 };

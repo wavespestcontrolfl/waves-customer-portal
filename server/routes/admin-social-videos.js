@@ -6,7 +6,7 @@
  * POST   /visits/:visitId/clip       the video itself as the body -> { clip }
  * DELETE /visits/:visitId/clip/:id   take the clip off the visit
  *
- * GET    /                 { videos, platforms }: videos waiting for the office, and the sites open for posting
+ * GET    /                 { videos }: videos waiting for the office, each with the sites that can take it
  * POST   /:id/post         { platforms, caption }; also posts again to a site that failed
  * POST   /:id/blur         smear what the check saw and check again
  * POST   /:id/retry        make a failed video again

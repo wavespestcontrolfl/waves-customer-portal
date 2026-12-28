@@ -519,7 +519,7 @@ describe('answerReportQuestionWithAI', () => {
     expect(await answerReportQuestionWithAI(base, { callModel: make() })).toBeNull();
   });
 
-  test('the default call goes through TEXT_POLICIES.reportAsk on the Sonnet 5.5 entry', async () => {
+  test('the default call goes through TEXT_POLICIES.reportAsk on the Sonnet 5.6 entry', async () => {
     dispatchWithFallback.mockResolvedValueOnce(ok('We treated the kitchen cracks for the cockroach.'));
     const out = await answerReportQuestionWithAI(base);
     expect(out.answer).toMatch(/cockroach/);
@@ -527,7 +527,7 @@ describe('answerReportQuestionWithAI', () => {
     expect(dispatchWithFallback.mock.calls[0][0]).toBe(MODELS.TEXT_POLICIES.reportAsk);
     expect(MODELS.TEXT_POLICIES.reportAsk.primary).toMatchObject({ provider: 'anthropic', model: MODELS.REPORT_ASK });
     expect(MODELS.TEXT_POLICIES.reportAsk.fallback.provider).toBe('openai');
-    expect(MODELS.REPORT_ASK).toBe('claude-sonnet-5-5');
+    expect(MODELS.REPORT_ASK).toBe('claude-sonnet-5-6');
   });
 
   test('the question text is never logged', async () => {

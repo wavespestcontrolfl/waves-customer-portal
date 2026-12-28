@@ -3,7 +3,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { formatETTime } from "../../../lib/timezone";
 import { addStaffCalendarDays as addDays } from "../../../lib/staffTimeDate";
 import { Badge, Button, Card, Table, TBody, TD, TH, THead, TR, UiSurface } from "../../../components/ui";
-import { DAYS, STATUS_TONE, adminFetch, dayWords, fmtHrs, paidMinutesOf, sentenceCase, unpaidMinutesOf, weekWords } from "./staffShared";
+import { DAYS, PHONE_HIDDEN, STATUS_TONE, adminFetch, dayWords, fmtHrs, paidMinutesOf, sentenceCase, unpaidMinutesOf, weekWords } from "./staffShared";
 
 // =============================================================================
 // THE WEEK BY DAY, on Staff > Timesheets under the approval cards. It lists every
@@ -147,12 +147,12 @@ export function TimesheetTab({ weekStart, showToast }) {
               const totalMin = worked.reduce((sum, d) => sum + paidMinutesOf(d), 0);
               const totalOT = worked.reduce((sum, d) => sum + parseFloat(d.overtime_minutes || 0), 0);
               const statuses = worked.map((d) => d.status);
-              // A pending or edited day leaves the week pending, like a week with no day at all.
+              // A pending or edited day leaves the week pending.
               const weekStatus = statuses.includes("disputed")
                 ? "disputed"
                 : statuses.includes("rejected")
                   ? "rejected"
-                  : statuses.length > 0 && statuses.every((s) => s === "approved" || s === "exported")
+                  : statuses.every((s) => s === "approved" || s === "exported")
                     ? "approved"
                     : "pending";
               return (
@@ -166,7 +166,7 @@ export function TimesheetTab({ weekStart, showToast }) {
                     const lunchNote = lunchMin > 0 ? `lunch -${(lunchMin / 60).toFixed(1)}` : d?.no_lunch ? "no lunch" : "";
                     const isOpen = expanded?.techId === tech.id && expanded.date === dt;
                     return (
-                      <TD key={dt} data-label={dayWords(dt)} className="items-baseline">
+                      <TD key={dt} data-label={dayWords(dt)} className={`items-baseline ${d ? "" : PHONE_HIDDEN}`}>
                         {/* A button, so the day opens from the keyboard too. */}
                         <button
                           type="button"
@@ -181,11 +181,11 @@ export function TimesheetTab({ weekStart, showToast }) {
                       </TD>
                     );
                   })}
-                  <TD nums align="right" data-label="Total"><span className="font-semibold">{(totalMin / 60).toFixed(1)}</span></TD>
-                  <TD nums align="right" data-label="OT">
+                  <TD nums align="right" data-label="Total" className={worked.length ? "" : PHONE_HIDDEN}><span className="font-semibold">{(totalMin / 60).toFixed(1)}</span></TD>
+                  <TD nums align="right" data-label="OT" className={worked.length ? "" : PHONE_HIDDEN}>
                     <span className={totalOT > 0 ? "font-semibold text-alert-fg" : "text-ink-secondary"}>{(totalOT / 60).toFixed(1)}</span>
                   </TD>
-                  <TD data-label="Status"><Badge tone={STATUS_TONE[weekStatus]}>{sentenceCase(weekStatus)}</Badge></TD>
+                  <TD data-label="Status">{worked.length ? <Badge tone={STATUS_TONE[weekStatus]}>{sentenceCase(weekStatus)}</Badge> : <span className="text-ink-secondary">No time</span>}</TD>
                 </TR>
               );
             })}

@@ -21,6 +21,9 @@ import { PROJECT_TYPES } from '../../../../server/services/project-types.js';
 import { keepExtrasOpen } from './openExtrasInTests';
 import { keepVisitPick, keepVisitRates } from '../../lib/visit-rates';
 
+const openCustomer = () => fireEvent.click(within(screen.getByRole('group', { name: 'Customer' })).getAllByRole('button')[0]);
+const pickCustomer = (name) => { openCustomer(); fireEvent.click(screen.getByRole('button', { name })); };
+
 keepExtrasOpen();
 
 vi.mock('./TechTreatmentZoneModal', () => ({
@@ -524,7 +527,7 @@ describe('opening the sheet', () => {
 describe('the screen', () => {
   test('shows the note first, then the photos, then the products, and one Complete button (Phase 1 off by default)', async () => {
     await openSheet();
-    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn photos', 'Products', 'Treatment zone map', 'Customer']);
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn photos', 'Products', 'Treatment zone map']);
     expect(screen.queryByRole('region', { name: 'Tip, blog & zone map' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Quick visit notes' })).toBeNull();
     expect(document.querySelectorAll('.tech-visit-footer .tech-visit-complete')).toHaveLength(1);
@@ -533,7 +536,7 @@ describe('the screen', () => {
 
   test('Phase 1 on (fastCompletePhase1: true): keeps optional extras visible without starter notes', async () => {
     await openSheet({ request: makeRequest({ ctx: { ...context(), fastCompletePhase1: true } }) });
-    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn photos', 'Products', 'Treatment zone map', 'Customer']);
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn photos', 'Products', 'Treatment zone map']);
     expect(screen.queryByRole('region', { name: 'Tip, blog & zone map' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Quick visit notes' })).toBeNull();
   });
@@ -550,8 +553,8 @@ describe('the screen', () => {
     expect(screen.queryByText(/Re-check last visit/)).toBeNull();
     expect(screen.queryByText('Photo findings')).toBeNull();
     expect(request.mock.calls.some(([path]) => /watering-preview/.test(path))).toBe(false);
-    // The only button in the header without a Details handler: the round Back arrow (no X).
-    expect(within(screen.getByRole('dialog').querySelector('header')).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Back']);
+    // The only button in the header without a Details handler: the X.
+    expect(within(screen.getByRole('dialog').querySelector('header')).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Close']);
   });
 
   test('before adding photos: three quick slots, no score to enter, and nothing to confirm', async () => {
@@ -954,6 +957,18 @@ describe('products', () => {
     await analyze();
     await submit();
     expect(completeCalls()[0].body.products[0]).toMatchObject({ totalAmount: 0.5, amountUnit: 'fl_oz' });
+  });
+
+  test('a granule shows its spreader dial for the pounds going down, and none for another rate', async () => {
+    const dial = [{ lbPer1000: 2.3, dial: '9½', walkFt: null }, { lbPer1000: 3, dial: '10½', walkFt: 8 }];
+    await openSheet({ request: makeRequest({ ctx: ONE_TIME() }), props: { catalog: RATED.map((product) => (product.name === 'Green Granules' ? { ...product, dial_rates: dial } : product)) } });
+    await addProductByName('Green Granules');
+    const granules = editorFor('Green Granules');
+    expect(granules.textContent).toContain('3 lb per 1,000 sq ft · Dial 10½, walk 8 ft apart');
+    fireEvent.change(amountIn(granules), { target: { value: '11.5' } });
+    expect(editorFor('Green Granules').textContent).toContain('2.3 lb per 1,000 sq ft · Dial 9½');
+    fireEvent.change(amountIn(editorFor('Green Granules')), { target: { value: '25' } });
+    expect(editorFor('Green Granules').textContent).not.toContain('Dial');
   });
 
   test('a tiny liquid dose is rounded once, to the record\'s precision, and still recorded (never zeroed by a two-decimal pre-round)', async () => {
@@ -1515,7 +1530,7 @@ describe('a one-time lawn service (owner 2026-12-24)', () => {
 
   test('completes with no photos and no lawn condition, and claims no assessment', async () => {
     await openSheet({ request: makeRequest({ ctx: oneTime() }) });
-    expect(headings()).toEqual(['Tell me about the visit', 'Lawn photos', 'Products', 'Treatment zone map', 'Customer']);
+    expect(headings()).toEqual(['Tell me about the visit', 'Lawn photos', 'Products', 'Treatment zone map']);
     expect(screen.queryByText(/· Required/)).toBeNull();
     await addProductByName('Iron Plus');
     await waitFor(() => expect(completeButton().disabled).toBe(false));
@@ -1603,6 +1618,8 @@ describe('the submit body', () => {
   // Owner 2026-10-04: customer home is the default (replaces 2026-10-01).
   test('Customer is preset to home, spoke with them, sits after the products before the tips, and rides /complete as customerInteraction', async () => {
     await openSheet();
+    expect(within(screen.getByRole('group', { name: 'Customer' })).getByRole('button').textContent).toBe('CustomerHome, spoke with them');
+    openCustomer();
     const chips = within(screen.getByRole('heading', { name: 'Customer' }).closest('section')).getAllByRole('button');
     expect(chips.map((b) => b.textContent)).toEqual([
       'Home — spoke with them',
@@ -1617,7 +1634,7 @@ describe('the submit body', () => {
 
   test('a different customer choice is the one sent', async () => {
     await openSheet();
-    fireEvent.click(screen.getByRole('button', { name: 'Not home — partial access' }));
+    pickCustomer('Not home — partial access');
     await analyzeAndComplete();
     expect(completeCalls()[0].body.customerInteraction).toBe('not_home_partial_access');
   });
@@ -1716,7 +1733,7 @@ describe('tips from your tech', () => {
     await openSheet();
     await openLawnExtras();
     await takeOffTip();
-    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn photos', 'Products', 'Treatment zone map', 'Customer', 'Tips']);
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn photos', 'Products', 'Treatment zone map', 'Tips']);
     fireEvent.change(await screen.findByLabelText('Search tips'), { target: { value: 'sedge' } });
     expect(screen.queryByRole('button', { name: /Mow high/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Sedge/ }));
@@ -1818,7 +1835,7 @@ describe('the blog post for the customer', () => {
     await openSheet();
     await openLawnExtras();
     await screen.findByRole('heading', { name: 'Blog' });
-    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn photos', 'Products', 'Treatment zone map', 'Customer', 'Tips', 'Blog']);
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn photos', 'Products', 'Treatment zone map', 'Tips', 'Blog']);
   });
 
   test('a failed availability read is no section', async () => {
@@ -1943,8 +1960,9 @@ describe('the note box', () => {
     // The mic shares the textarea's own wrapper, so it sits in the text area's corner.
     const field = note.closest('.tech-visit-note-field');
     expect(field.querySelector('.tech-visit-note-mic')).not.toBeNull();
-    // The textarea leads its wrapper, and the wrapper leads the row: nothing to its left.
-    expect(field.firstElementChild).toBe(note);
+    // Only the Waves face comes before the textarea, and the wrapper leads the row.
+    expect(note.previousElementSibling.dataset.icon).toBe('waves-face');
+    expect(field.firstElementChild).toBe(note.previousElementSibling);
     expect(row.firstElementChild).toBe(field);
   });
 });
@@ -2138,13 +2156,12 @@ describe('text size and look', () => {
 
 // ── the full form's mobile page look: header, Details, customer block ───────
 describe('header and customer block, as on the full form\'s Complete service page', () => {
-  test('the title is Complete service, with a round Back arrow that closes, and no X', async () => {
+  test('the title is Complete service, with an X that closes, as on every other service', async () => {
     const onClose = vi.fn();
     await openSheet({ props: { onClose } });
     expect(screen.getByRole('heading', { name: 'Complete service' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
-    expect(screen.queryByText('×')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 

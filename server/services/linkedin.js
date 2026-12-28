@@ -36,6 +36,7 @@ const AUTH_BASE = 'https://www.linkedin.com/oauth/v2/authorization';
 const TOKEN_URL = 'https://www.linkedin.com/oauth/v2/accessToken';
 const POSTS_URL = 'https://api.linkedin.com/rest/posts';
 const IMAGES_URL = 'https://api.linkedin.com/rest/images';
+const VIDEOS_URL = 'https://api.linkedin.com/rest/videos';
 const ORG_ACLS_URL = 'https://api.linkedin.com/rest/organizationAcls';
 // Article thumbnails are our own CDN-rehosted heroes (~100-300 KB); anything
 // bigger is a misconfiguration, not a legitimate thumbnail.
@@ -62,6 +63,9 @@ const API_VERSION = process.env.LINKEDIN_API_VERSION || '202606';
 const ENGAGEMENT_SCOPE = 'r_organization_social_feed';
 const SCOPES = (process.env.LINKEDIN_SCOPES || `w_organization_social r_organization_social ${ENGAGEMENT_SCOPE}`)
   .split(/[\s,]+/).filter(Boolean);
+// Two minutes for LinkedIn to process a video.
+const VIDEO_LOOKS = 24;
+const VIDEO_LOOK_EVERY_MS = 5000;
 const ACCESS_TOKEN_SKEW_MS = 5 * 60 * 1000; // refresh a bit before actual expiry
 
 function parseJsonObject(value) {
@@ -532,14 +536,7 @@ class LinkedInService {
     if (!commentary) throw new Error('LinkedIn post requires text');
 
     const token = await this._getValidAccessToken();
-    const body = {
-      author: `urn:li:organization:${this.companyId}`,
-      commentary,
-      visibility: 'PUBLIC',
-      distribution: { feedDistribution: 'MAIN_FEED', targetEntities: [], thirdPartyDistributionChannels: [] },
-      lifecycleState: 'PUBLISHED',
-      isReshareDisabledByAuthor: false,
-    };
+    const body = this._postBody(commentary);
     const article = linkedinArticleCard({ link, title, description });
     if (article) {
       // Best-effort thumbnail: a failed upload logs and posts without a
@@ -565,6 +562,27 @@ class LinkedInService {
       }
     }
 
+    const postId = await this._publish(body, token);
+    // imageUrl is present ONLY when the picture upload succeeded (article
+    // thumbnail or single-image media) — a best-effort miss posts without a
+    // picture, and consumers (studio legacy-card alert) must not assume the
+    // image shipped.
+    const pictureShipped = !!(body.content?.article?.thumbnail || body.content?.media?.id);
+    return { platform: 'linkedin', postId, success: true, ...(pictureShipped ? { imageUrl } : {}) };
+  }
+
+  _postBody(commentary) {
+    return {
+      author: `urn:li:organization:${this.companyId}`,
+      commentary,
+      visibility: 'PUBLIC',
+      distribution: { feedDistribution: 'MAIN_FEED', targetEntities: [], thirdPartyDistributionChannels: [] },
+      lifecycleState: 'PUBLISHED',
+      isReshareDisabledByAuthor: false,
+    };
+  }
+
+  async _publish(body, token) {
     const res = await fetch(POSTS_URL, {
       method: 'POST',
       headers: {
@@ -580,12 +598,49 @@ class LinkedInService {
     }
     const postId = res.headers.get('x-restli-id') || res.headers.get('x-linkedin-id') || null;
     logger.info(`[linkedin] company post created: ${postId}`);
-    // imageUrl is present ONLY when the picture upload succeeded (article
-    // thumbnail or single-image media) — a best-effort miss posts without a
-    // picture, and consumers (studio legacy-card alert) must not assume the
-    // image shipped.
-    const pictureShipped = !!(body.content?.article?.thumbnail || body.content?.media?.id);
-    return { platform: 'linkedin', postId, success: true, ...(pictureShipped ? { imageUrl } : {}) };
+    return postId;
+  }
+
+  // ── Publish a video to the company page (Videos API, then the Posts API) ──
+  // Until the post itself is sent LinkedIn shows nothing, so an error before it carries `uploadStarted: false`.
+  async createVideoPost({ text, title, buffer }) {
+    const token = await this._getValidAccessToken().catch((err) => { throw Object.assign(err, { uploadStarted: false }); });
+    const video = await this._uploadVideo(buffer, token).catch((err) => { throw Object.assign(err, { uploadStarted: false }); });
+    const postId = await this._publish({ ...this._postBody(text), content: { media: { id: video, title } } }, token);
+    return { platform: 'linkedin', postId, success: true, mediaType: 'video' };
+  }
+
+  async _videos(path, token, body) {
+    const res = await fetch(`${VIDEOS_URL}${path}`, {
+      method: body ? 'POST' : 'GET',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'LinkedIn-Version': API_VERSION, 'X-Restli-Protocol-Version': '2.0.0' },
+      body: body && JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error(`LinkedIn Videos API ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    return res;
+  }
+
+  // Start, send the parts LinkedIn asks for, finish, and wait until it can be posted.
+  async _uploadVideo(buffer, token) {
+    const owner = `urn:li:organization:${this.companyId}`;
+    const started = await this._videos('?action=initializeUpload', token, {
+      initializeUploadRequest: { owner, fileSizeBytes: buffer.length, uploadCaptions: false, uploadThumbnail: false },
+    });
+    const { value: { video, uploadToken, uploadInstructions } } = await started.json();
+    const uploadedPartIds = [];
+    for (const { uploadUrl, firstByte, lastByte } of uploadInstructions) {
+      const res = await fetch(uploadUrl, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: buffer.subarray(firstByte, lastByte + 1) });
+      if (!res.ok) throw new Error(`LinkedIn video part ${res.status}`);
+      uploadedPartIds.push(res.headers.get('etag'));
+    }
+    await this._videos('?action=finalizeUpload', token, { finalizeUploadRequest: { video, uploadToken: uploadToken || '', uploadedPartIds } });
+    for (let look = 0; look < VIDEO_LOOKS; look += 1) {
+      const { status } = await (await this._videos(`/${encodeURIComponent(video)}`, token)).json();
+      if (status === 'AVAILABLE') return video;
+      if (status === 'PROCESSING_FAILED') throw new Error('LinkedIn could not process the video');
+      await new Promise((resolve) => { setTimeout(resolve, VIDEO_LOOK_EVERY_MS); });
+    }
+    throw new Error('LinkedIn was still processing the video');
   }
 }
 

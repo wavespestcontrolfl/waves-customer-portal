@@ -26,8 +26,8 @@ it('counts from the truck and the clock, one stop after the other', () => {
   const stops = arrivalsOf([row('a', '09:00', A, { status: 'en_route' }), row('b', '10:00', B)], day(at(9, 40)));
   const reached = at(9, 40) + driveMin(TRUCK, A);
   expect(stops).toEqual([
-    { job_id: 'a', arrival_min: reached, late: false },
-    { job_id: 'b', arrival_min: reached + 60 + driveMin(A, B), late: false },
+    { job_id: 'a', arrival_min: reached, late: false, leave_by: null, left: false },
+    { job_id: 'b', arrival_min: reached + 60 + driveMin(A, B), late: false, leave_by: null, left: false },
   ]);
 });
 
@@ -38,7 +38,7 @@ it('waits for the time a customer was given', () => {
 it('counts from the stop they are at once its work is done, and never from before now', () => {
   const rows = (arrived) => [row('a', '09:00', A, { status: 'on_site', arrived_at: arrived }), row('b', '09:00', B)];
   const working = arrivalsOf(rows(et(9, 10)), day(at(9, 30)));
-  expect(working[0]).toEqual({ job_id: 'a', arrival_min: null, late: false });
+  expect(working[0]).toEqual({ job_id: 'a', arrival_min: null, late: false, leave_by: null, left: false });
   expect(working[1].arrival_min).toBe(at(10, 10) + driveMin(A, B));
   expect(arrivalsOf(rows(et(8)), day(at(9, 30)))[1].arrival_min).toBe(at(9, 30) + driveMin(A, B));
 });
@@ -97,4 +97,32 @@ it('says no time where it cannot know one: nothing booked, or a stop with no pin
   const stops = byId(arrivalsOf([row('a', '09:00', A), row('any', null, B), row('nopin', '10:00', null), row('c', '11:00', C)], day(at(9))));
   expect(stops.a.arrival_min).toEqual(expect.any(Number));
   expect([stops.any, stops.nopin, stops.c].map((stop) => stop.arrival_min)).toEqual([null, null, null]);
+});
+
+it('says when they have to set off for their next stop, in the last half hour before that is too late', () => {
+  // Promised 9 to 11.
+  const by = at(11) - driveMin(TRUCK, A);
+  const leave = (nowMin, more) => arrivalsOf([row('a', '09:00', A, more), row('b', '09:00', B)], day(nowMin)).map((stop) => [stop.leave_by, stop.late]);
+  expect(leave(by - 31)[0]).toEqual([null, false]);
+  expect(leave(by - 30)).toEqual([[by, false], [null, expect.any(Boolean)]]);
+  expect(leave(by)[0]).toEqual([by, false]);
+  expect(leave(by + 1)[0]).toEqual([null, true]);
+  expect(leave(by, { status: 'en_route' })[0]).toEqual([null, false]);
+});
+
+it('a stop the truck left open is nobody\'s place: the rest counts from the truck', () => {
+  const rows = [row('a', '09:00', A, { status: 'on_site', arrived_at: et(9) }), row('b', '10:00', B)];
+  const [left, next] = arrivalsOf(rows, day(at(10), { left: new Set(['a']) }));
+  expect(left).toEqual({ job_id: 'a', arrival_min: null, late: false, leave_by: null, left: true });
+  expect(next.arrival_min).toBe(at(10) + driveMin(TRUCK, B));
+});
+
+it('every service of a stop the truck left was left with it, and a visit on its own was not', () => {
+  const there = { status: 'on_site', arrived_at: et(9) };
+  const rows = [row('a', '09:00', A, { ...there, visit_id: 'g' }), row('b', '09:00', A, { ...there, visit_id: 'g' }), row('c', '10:00', B)];
+  const answer = arrivalsOf(rows, day(at(10), { left: new Set(['a']) }));
+  expect(answer.map((stop) => stop.left)).toEqual([true, true, false]);
+  expect(answer[2].arrival_min).toBe(at(10) + driveMin(TRUCK, B));
+  const alone = [row('a', '09:00', A, there), row('b', '09:00', A, there)];
+  expect(arrivalsOf(alone, day(at(10), { left: new Set(['a']) })).map((stop) => stop.left)).toEqual([true, false]);
 });

@@ -484,8 +484,10 @@ function normalizeRestTrip(trip, imei) {
   const route = routeEndpointsFromGps(trip.gps);
   const durationSeconds = trip.duration || trip.tripTime ||
     (trip.startTime && trip.endTime ? Math.max(0, Math.round((new Date(trip.endTime) - new Date(trip.startTime)) / 1000)) : 0);
-  const distanceMeters = Number.isFinite(Number(trip.distance)) ? Number(trip.distance) : 0;
-  const distanceMiles = parseFloat((distanceMeters / 1609.344).toFixed(2));
+  // Bouncie's GET /trips sends `distance` in miles (docs.bouncie.dev/openapi.json).
+  const miles = Number.isFinite(Number(trip.distance)) ? Number(trip.distance) : 0;
+  const distanceMiles = parseFloat(miles.toFixed(2));
+  const distanceMeters = miles * 1609.344;
   return {
     tripId: trip.transactionId || trip.id || `${imei}-${trip.startTime || trip.endTime}`,
     vehicleId: imei,

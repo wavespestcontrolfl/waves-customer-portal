@@ -869,8 +869,17 @@ describe('R5 owner ruling 2026-09-24: per-kind default deadlines', () => {
     });
   });
 
-  test('any Waves basis=promise obligation defaults to +48h regardless of kind', () => {
-    for (const kind of [...Object.keys(DEFAULT_DEADLINE_HOURS), 'send_reschedule_link']) {
+  test('paperwork, a report and a technician follow-up are due in 24 hours, asked for or promised (owner 2026-12-28)', () => {
+    for (const kind of ['send_paperwork', 'send_report', 'technician_follow_up']) {
+      for (const basis of ['request', 'promise']) {
+        expect(resolveDueDeadline({ party: 'waves', kind, basis, due_at: null }, at).due_at).toBe('2040-03-11T15:00:00.000Z');
+      }
+    }
+  });
+
+  test('any other Waves basis=promise obligation defaults to +48h regardless of kind', () => {
+    const day = ['send_paperwork', 'send_report', 'technician_follow_up'];
+    for (const kind of [...Object.keys(DEFAULT_DEADLINE_HOURS), 'send_reschedule_link'].filter((k) => !day.includes(k))) {
       expect(resolveDueDeadline({ party: 'waves', kind, basis: 'promise', due_at: null }, at)).toEqual({
         due_at: new Date(at.getTime() + PROMISE_DEFAULT_DEADLINE_HOURS * 3600000).toISOString(), due_basis: 'default_kind',
       });
@@ -1673,20 +1682,27 @@ describe('R2 payment evidence (owner ruling 2026-09-25): money landing (a paid i
     expect(await verifySmsFulfillment(ask, { records: [first], failures: [] }, { eventOnly: true })).toMatchObject({ verdict: 'open' });
     // A text with no person's mark is never the shortcut; the model sees it as context.
     await verifySmsFulfillment(ask, { records: [reply('bare', '2040-03-11T15:00:00Z', 'You got it', { operator_sent: false })], failures: [] });
-    // A customer's text asking for a call back (owner 2026-10-03): a call back
-    // that reached the customer, or a call in a person answered, closes it
-    // without the model; a text does not, and a call with no proof a person
-    // spoke stays the model's to judge.
+    // A customer asking for a call back (owner 2026-10-03, 2026-12-28): a call
+    // back that reached them, a call in a person answered, or a person's text,
+    // email or portal message closes it without the model; an automatic text
+    // does not, and a call with no proof a person spoke stays the model's.
     const callback = { ...ask, kind: 'callback' };
+    for (const row of [first, { id: 'mail', ref: 'email_reply:mail', type: 'email_reply', received_at: '2040-03-11T15:00:00Z', text: 'Hello' },
+      { id: 'pm', ref: 'portal_message:pm', type: 'portal_message', created_at: '2040-03-11T15:00:00Z', text: 'Hello' }]) {
+      for (const one of [ask, callback, { ...callback, sms_context: { ...ask.sms_context, channel: 'email' } }]) {
+        expect(await verifySmsFulfillment(one, { records: [row], failures: [] })).toMatchObject({ verdict: 'fulfilled', record_id: row.id, basis: 'person_reply' });
+      }
+    }
+    expect(admissibleWitness(reply('auto', '2040-03-11T15:00:00Z', 'On our way', { operator_sent: false }), callback)).toBe(false);
     expect(await verifySmsFulfillment(callback, { records: [first, call], failures: [] }))
       .toMatchObject({ verdict: 'fulfilled', record_type: 'call', record_id: 'call-1', basis: 'person_reply' });
     const callIn = { id: 'call-in', ref: 'call:call-in', type: 'call', direction: 'inbound', status: 'completed', answered_by: 'human',
       duration_seconds: 40, created_at: '2040-03-11T14:30:00Z', text: '' };
     expect(await verifySmsFulfillment(callback, { records: [callIn], failures: [] }))
       .toMatchObject({ verdict: 'fulfilled', record_id: 'call-in', basis: 'person_reply' });
-    // A call in is no evidence at all for a promise Waves made, or for an email ask.
+    // A call in is no evidence at all for a promise Waves made; it answers an email ask too.
     expect(admissibleWitness(callIn, { ...callback, sms_context: { ...ask.sms_context, basis: 'promise' } })).toBe(false);
-    expect(admissibleWitness(callIn, { ...callback, sms_context: { ...ask.sms_context, channel: 'email' } })).toBe(false);
+    expect(admissibleWitness(callIn, { ...callback, sms_context: { ...ask.sms_context, channel: 'email' } })).toBe(true);
     await verifySmsFulfillment(callback, { records: [{ ...call, source: 'collections_voice' }], failures: [] });
     // A promise Waves made: a text a PERSON wrote after it closes it without the
     // model (owner 2026-10-01; a call back or an automated notice stays the

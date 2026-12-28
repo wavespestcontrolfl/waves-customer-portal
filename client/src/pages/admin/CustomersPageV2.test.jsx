@@ -139,7 +139,7 @@ describe('CustomersPageV2 workflow state', () => {
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
     expect(screen.getAllByRole('button', { name: 'New customer' })).toHaveLength(1);
     expect(newCustomer).toHaveClass('ui-btn-primary');
-    expect(newCustomer).toHaveTextContent(/^New$/);
+    expect(newCustomer).toHaveTextContent(/^Customer$/);
     expect(controls.getByRole('link', { name: 'Duplicates' })).toHaveClass('ui-btn-primary');
     expect(newCustomer.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(controls.queryByRole('button', { name: 'List options' })).toBeNull();
@@ -396,7 +396,7 @@ describe('CustomersPageV2 workflow state', () => {
     render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
     expect(screen.queryByRole('button', { name: 'Opportunities', exact: true })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'New customer', exact: true })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'New customer', exact: true })).toHaveTextContent(/^Customer$/);
   });
 
   it('counts exact results and suggestions apart when the server returns sound-alike rows', async () => {

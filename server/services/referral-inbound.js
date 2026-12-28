@@ -510,6 +510,7 @@ async function dismissInboundReferral({ customerId, reviewedBy = null }) {
 
 module.exports = {
   CODE_RE,
+  ON_PLAN_SQL,
   customerForCode,
   sameHousehold,
   previewTerms,

@@ -18,7 +18,7 @@
  * All approval hosts use the same controls and follow the active staff theme.
  */
 import { Button } from "../ui/Button";
-import { Countdown, NO_ANSWER, NO_OUTCOME, PlainCard, SavedRecord, showsPlain } from "./PlainActionCard";
+import { ASK_AGAIN, Countdown, NO_ANSWER, NO_OUTCOME, PlainCard, SavedRecord, showsPlain } from "./PlainActionCard";
 import { useEffect, useRef, useState } from "react";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -123,7 +123,7 @@ function ContractView({ contract, showApproval = true }) {
       </div>}
       {groupEffects(contract.effects).map(([kind, items]) => (
         <div key={kind} className="mb-1.5">
-          <div className="text-[14px] text-zinc-500 uppercase tracking-wide">
+          <div className="text-[14px] text-zinc-500">
             {KIND_LABEL[kind] || kind}
           </div>
           {items.map((e, i) => (
@@ -154,41 +154,41 @@ function ContractView({ contract, showApproval = true }) {
 // Stock cards (an adjust_stock card or its product picker) can be shown again.
 const SHOW_AGAIN_TOOLS = new Set(["adjust_stock"]);
 
-// An expired card that was never decided. A stock card can be proposed afresh
-// by the server (Show again). A task's card is proposed afresh by continuing
-// its task, so it points at the task's Continue action. Every other card
-// keeps the earlier rule: ask again. `inTask`: false, or { onRefresh } when the task must be read again first. `waiting`: a spoken request still waiting
-// (VoiceWaiting), where every card can be shown again or dropped.
+// The one step that brings a new card. A stock card can be proposed afresh by
+// the server (Show again). A task's card is proposed afresh by continuing its
+// task: `inTask` is false, or { onRefresh } when the task must be read again
+// before its Continue shows. `waiting`: a spoken request still waiting
+// (VoiceWaiting), where every card can be shown again or dropped. Every other
+// card keeps the earlier rule: ask again.
 function ExpiredControls({ tool, reshowing, onShowAgain, onDrop, inTask, waiting }) {
-  if (!waiting && (inTask || !SHOW_AGAIN_TOOLS.has(tool))) {
+  if (waiting || (!inTask && SHOW_AGAIN_TOOLS.has(tool))) {
     return (
-      <>
-        <div className="text-[14px] font-medium text-zinc-500">
-          {inTask
-            ? `This card expired. ${inTask.onRefresh ? "Refresh" : "Continue"} to get a new one.`
-            : "Expired — this proposal is no longer confirmable. Ask again to re-propose it."}
-        </div>
-        {/* Continue shows once the task is read again after the card ended. */}
-        {inTask.onRefresh && <Button variant="primary" density="comfortable" type="button" className="mt-2" onClick={inTask.onRefresh}>Refresh</Button>}
-      </>
-    );
-  }
-  return (
-    <div className="flex flex-col gap-2">
-      <div className="text-[14px] font-medium text-zinc-500">
-        {waiting ? "This card ended. Show it again to get a new one." : "Expired — this proposal is no longer confirmable."}
-      </div>
-      <div className="flex items-center gap-2">
-        <Button variant="primary" density="comfortable"
-          type="button"
-          disabled={reshowing}
-          onClick={onShowAgain}
-        >
+      <div className="mt-2 flex items-center gap-2">
+        <Button variant="primary" density="comfortable" type="button" disabled={reshowing} onClick={onShowAgain}>
           {reshowing ? "Showing again…" : "Show again"}
         </Button>
         {/* Far from Show again, so a thumb does not drop a request by mistake. */}
         {waiting && <Button variant="ghost" density="comfortable" type="button" className="ml-auto" disabled={reshowing} onClick={onDrop}>Drop it</Button>}
       </div>
+    );
+  }
+  if (!inTask) return <div className="text-[14px] text-zinc-800">{ASK_AGAIN}</div>;
+  return inTask.onRefresh ? <Button variant="primary" density="comfortable" type="button" className="mt-2" onClick={inTask.onRefresh}>Refresh</Button> : null;
+}
+
+// A card that ran out of time here. It does not claim nothing changed: another
+// device may have confirmed it. It says what
+// it was for, with no details to approve.
+function ExpiredCard({ action, number, detail, ...controls }) {
+  const { contract } = action;
+  return (
+    <div className={number > 1 ? "border-t border-zinc-300 pt-3" : ""}>
+      <div className="text-18 font-semibold leading-tight text-zinc-900">This card expired.</div>
+      <div className="mt-1.5 text-[14px] text-zinc-600 break-words">
+        {contract?.plain?.title?.replace(/\?$/, "") || contract?.action_label || action.summary || action.tool}
+      </div>
+      {detail && <div className="mt-1.5 text-[14px] text-alert-fg break-words">{detail}</div>}
+      <ExpiredControls tool={action.tool} {...controls} />
     </div>
   );
 }
@@ -502,7 +502,9 @@ export default function PendingActionsCard({ actions, onResolved, inTask = false
         // one it is, and its buttons are described by that title (their names stay Confirm and Cancel). One card reads as before.
         const several = shown.length > 1;
         const titleId = `pending-card-title-${action.id}`;
-        if (!expired && showsPlain(action.contract, status)) {
+        if (expired) return <ExpiredCard key={action.id} action={action} number={cardIndex + 1} detail={detail} inTask={inTask} waiting={waiting}
+          reshowing={reshowingById[action.id] === true} onShowAgain={() => showAgain(action)} onDrop={() => decide(action, "cancel")} />;
+        if (showsPlain(action.contract, status)) {
           return (
             <PlainCard key={action.id} plain={action.contract.plain} status={status} detail={detail} receipt={savedReceipt} titleId={titleId}
               remaining={remaining} number={cardIndex + 1} total={shown.length}
@@ -522,10 +524,10 @@ export default function PendingActionsCard({ actions, onResolved, inTask = false
               id={several ? titleId : undefined}
               className="text-[14px] text-zinc-900 font-medium mb-1.5"
             >
-              {expired ? "Expired proposal: " : settled ? "Action result: " : previewOnly ? "Preview only: " : several ? `Awaiting your confirmation (card ${cardIndex + 1} of ${shown.length}): ` : "Awaiting your confirmation: "}{action.contract?.action_label || action.tool}
+              {settled ? "Action result: " : previewOnly ? "Preview only: " : several ? `Awaiting your confirmation (card ${cardIndex + 1} of ${shown.length}): ` : "Awaiting your confirmation: "}{action.contract?.action_label || action.tool}
             </div>
 
-            {settled || expired ? <details className="mb-2 text-14">
+            {settled ? <details className="mb-2 text-14">
               <summary className="min-h-11 cursor-pointer pt-2">Action details</summary>
               <ContractView contract={action.contract} showApproval={false} />
             </details> : <ContractView contract={action.contract} />}
@@ -564,9 +566,7 @@ export default function PendingActionsCard({ actions, onResolved, inTask = false
               </Button>
             )}
 
-            {expired ? (
-              <ExpiredControls tool={action.tool} inTask={inTask} reshowing={reshowingById[action.id] === true} waiting={waiting} onShowAgain={() => showAgain(action)} onDrop={() => decide(action, "cancel")} />
-            ) : !settled && choices ? (
+            {!settled && choices ? (
               <ProductPickerControls actionId={action.id} choices={choices} picked={picked} busy={busy} status={status}
                 remaining={remaining}
                 onPick={(productId) => setPickedById((previous) => ({ ...previous, [action.id]: productId }))}

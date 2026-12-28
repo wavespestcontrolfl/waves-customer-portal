@@ -329,8 +329,9 @@ function serviceReportEmailOptedOut(prefs) {
   return prefs?.email_enabled === false || prefs?.service_completed === false;
 }
 
-// Service contacts who never get the visit's findings (reports, report
-// links): a contact recorded as a tenant, a real estate agent / listing agent,
+// Service contacts who do not get the visit's findings (reports, report
+// links): a contact recorded as a tenant (service reports open to them once
+// the customer says yes, serviceReportWithheldFromSlot below), a real estate agent / listing agent,
 // or a home seller (owner 2026-12-15 "fix" — keeps seller/transaction agents
 // out of a buyer's paid inspection and service reports), and every on-site
 // contact on a property-manager account unless that contact is recorded as a
@@ -365,6 +366,38 @@ function slotWithheldFromReports(customer, slot) {
   const role = String(slot?.contactRole || '').trim().toLowerCase();
   if (REPORT_WITHHELD_SLOT_ROLES.has(role)) return true;
   return managedAccount(customer) && !REPORT_ALLOWED_ROLES_ON_MANAGED_ACCOUNT.has(role);
+}
+
+// The person in a contact slot: their phone, or their email when the slot has no phone.
+function slotPersonKey(slot) {
+  return phoneKeyOf(slot?.phone) || cleanEmail(slot?.email);
+}
+
+function tenantReportOks(customer) {
+  const oks = parsedServicePrefs(customer || {}).tenant_report_oks;
+  return (Array.isArray(oks) ? oks : []).filter((entry) => entry && entry.person_key && entry.by && entry.at);
+}
+
+// Whether a visit's SERVICE REPORT is withheld from this slot. The rule above, except that a tenant may have the
+// reports once the customer has said yes (owner 2026-12-28) and the office recorded it on Customer 360. The yes
+// belongs to the person (slotPersonKey), so a new tenant in the same slot starts at no, and a row read without
+// service_preferences counts as no. It opens service reports only: project reports, the account's live tracker link
+// (it carries the invoice) and full app access still follow slotWithheldFromReports.
+function serviceReportWithheldFromSlot(customer, slot) {
+  if (!slotWithheldFromReports(customer, slot)) return false;
+  if (String(slot?.contactRole || '').trim().toLowerCase() !== 'tenant') return true;
+  const person = slotPersonKey(slot);
+  return !person || !tenantReportOks(customer).some((entry) => entry.person_key === person);
+}
+
+// The service_preferences value with the customer's yes for this tenant recorded, or taken back.
+function withTenantReportOk(customer, slot, { ok, by }) {
+  const person = slotPersonKey(slot);
+  const others = tenantReportOks(customer).filter((entry) => entry.person_key !== person);
+  return {
+    ...parsedServicePrefs(customer),
+    tenant_report_oks: ok ? [...others, { person_key: person, by, at: new Date().toISOString() }] : others,
+  };
 }
 
 // Report-withheld service contacts (tenants, real estate / listing agents,
@@ -409,7 +442,7 @@ function getServiceReportEmailRecipients(customer, prefs = {}) {
   // Deny wins: an address recorded on any withheld slot is withheld, even when
   // another slot carries it too.
   const slots = getServiceContactSlots(customer);
-  const withheldEmails = new Set(slots.filter((slot) => slot.email && slotWithheldFromReports(customer, slot))
+  const withheldEmails = new Set(slots.filter((slot) => slot.email && serviceReportWithheldFromSlot(customer, slot))
     .map((slot) => cleanEmail(slot.email)));
   for (const slot of slots) {
     const distinct = !!slot.email && !sameEmail(slot.email, primary.email);
@@ -737,6 +770,9 @@ module.exports = {
   isServiceContactRole,
   markServiceContactSlotsAsTenant,
   slotWithheldFromReports,
+  serviceReportWithheldFromSlot,
+  withTenantReportOk,
+  slotPersonKey,
   slotExcludedFromAppointments,
   excludedAppointmentIdentities,
   contactWithheldFromReports,

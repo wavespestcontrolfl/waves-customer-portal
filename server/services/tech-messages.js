@@ -122,7 +122,7 @@ async function callsForLogin(req, calls) {
   if (!isTechnicianRequest(req)) return calls;
   const closed = await closedProfiles(req, calls.map((call) => call.customer_id));
   return calls.map(({ twilio_call_sid, related_lead, ...call }) => ({
-    ...call, metadata: callMetadata(call.metadata), routeDecision: null, routeFeedback: null,
+    ...call, metadata: callMetadata(call.metadata), routeDecision: null,
     ...(call.related_visits ? { related_visits: call.related_visits.map((visit) => ({ ...visit, invoices: [] })) } : {}),
     ...(closed.has(String(call.customer_id)) ? { profile_closed: true } : {}),
   }));

@@ -3,7 +3,7 @@ import { ChevronDown } from 'lucide-react';
 import { Select } from '../ui';
 import { formatMeasuredAmount, formatMeasuredRange } from '../../lib/mix-amount';
 import ProtocolMixTable, { rowWarningInfo } from './ProtocolMixTable';
-import { formatGenericTag } from '../../lib/approved-product-generics';
+import { genericFirst } from '@generic-first';
 import { shortRate } from '../../lib/visit-product-rates';
 import { unreadOnly } from '../../lib/quiet-notes';
 import { useProductWarnings, useQuiet } from '../ProductWarnings';
@@ -187,6 +187,11 @@ const VisitTools = ({ tools }) => <dl className="space-y-2">{tools.map(({ tool, 
 const ROOT = 'bg-white text-ink-primary leading-relaxed [&_*]:box-border [&_p]:m-0 [&_h2]:mt-0 [&_h3]:mt-0 [&_h4]:m-0 [&_dl]:mb-0 [&_dd]:ml-0 [&_ul]:my-0';
 const gallonsOf = tank => TANKS.find(t => t.id === tank).gallons;
 
+function ProductNames({ product }) {
+  const { name, tag } = genericFirst(product.name, product.generic);
+  return <><span className="font-medium">{name}</span><span className="text-ink-secondary">{tag}</span></>;
+}
+
 // One product on a stop: name, when and where, amounts, warnings. A tap opens the label details.
 function StopProduct({ guide, row, title, products, tank, setTank, expanded, onToggle, first }) {
   const panelId = useId();
@@ -197,7 +202,7 @@ function StopProduct({ guide, row, title, products, tank, setTank, expanded, onT
     <button type="button" aria-expanded={expanded} aria-controls={panelId} onClick={onToggle}
       className="appearance-none border-0 bg-transparent px-0 w-full min-h-11 text-left py-3 flex items-start justify-between gap-3 u-focus-ring">
       <span className="min-w-0">
-        <span className="font-medium">{product.name}</span>{product.generic && <span className="text-ink-secondary">{formatGenericTag(product.generic)}</span>}
+        <ProductNames product={product} />
         <span className="block text-ink-secondary">{row.where}</span>
         {warningOf(product.mixWarning) && <span role="alert" className="block text-alert-fg">Warning: {warningOf(product.mixWarning)}</span>}
         <TechRates product={product} rows={rows} gallons={gallonsOf(tank)} products={products} warningsOnly={givenOnJobTab(rows)} />
@@ -272,7 +277,7 @@ function MonthGuide({ guide, safetyRules, products }) {
         return <div key={key} className="border-b border-hairline border-t-0 border-x-0 border-solid border-zinc-200">
           <button type="button" aria-expanded={expanded} aria-controls={panelId} onClick={() => setOpen(expanded ? null : key)}
             className={`appearance-none border-0 bg-transparent px-0 w-full min-h-11 text-left py-3 u-focus-ring ${showDesktopMixGrid ? 'md:grid md:grid-cols-[minmax(180px,2fr)_repeat(2,minmax(100px,1fr))] md:gap-3 md:items-center' : ''}`}>
-            <span className="block"><span className="font-medium">{product.name}</span>{product.generic ? <span className="font-normal text-ink-secondary">{formatGenericTag(product.generic)}</span> : null}<span aria-hidden="true" className="ml-2">{expanded ? '−' : '+'}</span><span className="block text-ink-secondary">{row.where}</span>{product.mixWarning && <span role="alert" className="block text-alert-fg">Warning: {product.mixWarning}</span>}</span>
+            <span className="block"><ProductNames product={product} /><span aria-hidden="true" className="ml-2">{expanded ? '−' : '+'}</span><span className="block text-ink-secondary">{row.where}</span>{product.mixWarning && <span role="alert" className="block text-alert-fg">Warning: {product.mixWarning}</span>}</span>
             <span className="block text-ink-secondary md:hidden">{amountFor(product, gallons)}</span>
             {showDesktopMixGrid && (product.mix ? TANKS.map(t => <span className="hidden md:block tabular-nums" key={t.id}>{amountFor(product, t.gallons)}</span>) : <span className="hidden md:block md:col-span-2 text-ink-secondary">{product.summary}</span>)}
           </button>

@@ -33,6 +33,12 @@ async function zoneHourlyOutlooks(zones, zoneCoords, { nwsOnly = false } = {}) {
   return Object.fromEntries(pairs);
 }
 
+/** The row of an outlook for the hour that "HH:MM" falls in on `date`, or null. */
+function hourAt(hours, date, time) {
+  const key = hourKey(date, time);
+  return (key && Array.isArray(hours) && hours.find((h) => String(h?.startTime || '').slice(0, 13) === key)) || null;
+}
+
 /**
  * Sets `rainAtStop` (0–100 or null) in place on each service from its zone's
  * hourly outlook at its window-start hour on `date`. `zoneOf` names the
@@ -42,10 +48,7 @@ function attachStopRain(services, date, hourlyByZone, zoneOf = (s) => s.zone) {
   for (const s of services || []) {
     s.rainAtStop = null;
     if (NOT_A_STOP.has(s.status)) continue;
-    const key = hourKey(date, s.windowStart);
-    const hours = hourlyByZone?.[zoneOf(s)];
-    if (!key || !Array.isArray(hours)) continue;
-    const hour = hours.find((h) => String(h?.startTime || '').slice(0, 13) === key);
+    const hour = hourAt(hourlyByZone?.[zoneOf(s)], date, s.windowStart);
     if (hour && Number.isFinite(hour.rainChance)) s.rainAtStop = hour.rainChance;
   }
 }
@@ -75,4 +78,4 @@ async function weatherNow(lat, lng, nowMs = Date.now()) {
   };
 }
 
-module.exports = { attachStopRain, zoneHourlyOutlooks, weatherNow, hourKey };
+module.exports = { attachStopRain, zoneHourlyOutlooks, weatherNow, hourAt, hourKey };

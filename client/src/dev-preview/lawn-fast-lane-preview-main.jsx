@@ -30,11 +30,14 @@
 import '../index.css';
 import '../styles/brand-tokens.css';
 import '../styles/admin-waves.css';
+import '../styles/admin-dark.css';
+import { withVisitCapture } from './visit-capture-preview';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { AdminPortalShellContext } from '../components/tech/fieldPortal';
 import FastCompleteLawnSheet from '../components/tech/FastCompleteLawnSheet';
 import FastCompleteLawnReserviceSheet from '../components/tech/FastCompleteLawnReserviceSheet';
+import { servePictures } from './sample-product-pictures';
 
 document.documentElement.classList.add('admin-app');
 document.body.style.margin = '0';
@@ -62,7 +65,7 @@ const IDS = {
 };
 const CATALOG = [
   { id: IDS.celsius, name: 'Celsius WG', category: 'herbicide', formulation: 'WG', inventory_on_hand: '120.0000', inventory_unit: 'oz' },
-  { id: IDS.headway, name: 'Headway G', category: 'fungicide', formulation: 'granular', inventory_on_hand: '300.0000', inventory_unit: 'lb' },
+  { id: IDS.headway, name: 'Headway G', category: 'fungicide', formulation: 'granular', dial_rates: [{ lbPer1000: 3, dial: '9½', walkFt: null }], inventory_on_hand: '300.0000', inventory_unit: 'lb' },
   { id: IDS.primo, name: 'Primo Maxx', category: 'pgr', formulation: 'SC', inventory_on_hand: '90.0000', inventory_unit: 'fl_oz' },
   { id: IDS.prodiamine, name: 'Prodiamine 65 WDG', category: 'pre-emergent', formulation: 'WDG', inventory_on_hand: '200.0000', inventory_unit: 'oz' },
   { id: IDS.dismiss, name: 'Dismiss NXT', category: 'herbicide', formulation: 'SC', inventory_on_hand: '60.0000', inventory_unit: 'fl_oz' },
@@ -279,6 +282,7 @@ async function request(path, options = {}) {
   }
   return {};
 }
+const captureRequest = withVisitCapture(request, { note: 'Chinch bug damage along the driveway. Thin near the oak.', slots: ['front', 'close_up', 'trouble'] });
 
 // ── photos: placeholder pictures instead of the file picker ─────────────────
 const SHOT_COLORS = ['#a3b18a', '#8fa876', '#b7c9a0', '#7f9c68', '#a9bd93'];
@@ -341,6 +345,7 @@ async function arrange() {
     post?.click();
   }
 }
+servePictures(CATALOG);
 
 function Preview() {
   const [closed, setClosed] = React.useState(null);
@@ -357,7 +362,7 @@ function Preview() {
   return (
     <Sheet
       service={STATE === 'reservice' ? { ...SERVICE, serviceType: 'Lawn Re-Service' } : SERVICE}
-      request={request}
+      request={captureRequest}
       catalog={CATALOG}
       onClose={() => setClosed('Closed without completing.')}
       onCompleted={() => setClosed('Visit completed (preview: nothing was saved).')}

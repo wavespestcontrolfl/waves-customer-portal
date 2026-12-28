@@ -88,4 +88,35 @@ postgres('service due bell on PostgreSQL', () => {
     expect(await alerts()).toHaveLength(1);
     expect(await bells()).toHaveLength(0);
   });
+
+  test('the technician reads what is due on their truck, overdue first, by miles or by date', async () => {
+    await due('Oil Change', 30400);
+    await due('Air Filter', 29900);
+    await due('Coolant Flush', 200000);
+    expect(await maintenance.servicesDueOn(truckId)).toEqual([
+      { task: 'Air Filter', unit: 'miles', left: -100 }, { task: 'Oil Change', unit: 'miles', left: 400 }]);
+    await db('maintenance_schedules').where({ equipment_id: truckId }).update({ is_active: false });
+    expect(await maintenance.servicesDueOn(truckId)).toEqual([]);
+  });
+
+  test('a warranty that ends by miles rings once at 1,000 left, closes when resolved, and never rings again', async () => {
+    const at = (miles) => db('equipment').where({ id: truckId }).update({ warranty_miles: 36000, current_miles: miles });
+    for (const miles of [34999, 36000, 41000]) {
+      await at(miles);
+      await maintenance.checkWarrantyExpirations();
+    }
+    expect(await alerts()).toEqual([]);
+    await at(35000);
+    await maintenance.checkWarrantyExpirations();
+    await maintenance.checkWarrantyExpirations();
+    const [bell, ...more] = await bells();
+    expect(more).toEqual([]);
+    expect(bell).toMatchObject({ title: expect.stringContaining('use the warranty on'), body: expect.stringContaining('1,000 miles') });
+    expect(await alerts()).toHaveLength(1);
+    await alerts().update({ status: 'resolved' });
+    await maintenance.checkWarrantyExpirations();
+    await maintenance.checkMaintenanceDue();
+    expect(await alerts()).toHaveLength(1);
+    expect((await bells())[0].done_at).toBeTruthy();
+  });
 });

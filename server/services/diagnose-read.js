@@ -8,7 +8,7 @@ const { dispatchWithFallback } = require('./llm/call');
 const { answersFor, sameAct } = require('./diagnose-answers');
 const { PROBLEMS, detailText, listText, lookAlikesOf, photoSettles, withLookAlikes } = require('./diagnose-library');
 const { staffEntry } = require('./species-staff-entry');
-const { GRASSES, checkRequest, textResult, textOf } = require('./tech-diagnose');
+const { GRASSES, checkRequest, lineError, textResult, textOf } = require('./tech-diagnose');
 
 const LANE = 'tech_snap_id';
 const PROMPT_VERSION = 'diagnose-read-v1';
@@ -125,6 +125,14 @@ function textFor(json, stop, asked, job) {
   };
 }
 
+/** A label already read, checked for the job now picked: the words of that read, so no photo is read twice. */
+function checkLabel({ label: { name, text }, line, grassType, labelJob, visit }) {
+  const json = { shows: 'label', text_name: name, text };
+  const error = lineError(labelJob?.line || line) || (!NEEDS.label(json) && 'Read the label again.');
+  if (error) return { ok: false, status: 400, error };
+  return { ok: true, line, photos: [], result: { shows: 'label', grass: 'unknown', lawnGrass: null, check: null, open: null, rows: [], ...textFor(json, visit, { line, grassType }, labelJob) } };
+}
+
 /** Reads one to five photos of one problem. `visit`: what the stop is (diagnose-visit.js), or null off a visit; `viewer`: who may order.
  *  On a stop its own service and grass count, never the request's, but for `labelJob`, picked for a label the stop cannot place. `photos` comes back empty when they may not be kept. */
 async function readDiagnosis({ images, line: askedLine = '', grassType: askedGrass = '', labelJob = null, visit = null, viewer }) {
@@ -143,4 +151,4 @@ async function readDiagnosis({ images, line: askedLine = '', grassType: askedGra
   };
 }
 
-module.exports = { readDiagnosis };
+module.exports = { checkLabel, readDiagnosis };

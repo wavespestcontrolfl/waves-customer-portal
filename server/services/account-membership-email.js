@@ -443,10 +443,9 @@ async function sendAccountUpdated({
   });
 }
 
-// The reply time a portal request's confirmation text and email give (owner 2026-11-02, "match"): the same one
-// business hour between 8 AM and 8 PM the portal chat gives, urgent or routine. The text reads "We'll review it
-// within {response_time}, then follow up."; the email shows it as "Expected response".
-const REQUEST_RESPONSE_TIME = 'one business hour (8 AM to 8 PM)';
+// What a portal request's confirmation email shows as "Expected response", urgent or routine: no promised time, like
+// the portal chat and the confirmation text (owner 2026-12-28).
+const REQUEST_RESPONSE_TIME = 'As soon as we can';
 
 async function sendRequestReceived({
   customerId,

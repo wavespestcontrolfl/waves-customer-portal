@@ -212,7 +212,7 @@ describe('FastCompleteSheet photos', () => {
   test('the sheet is inert and hidden from assistive tech while the photo manager is open', async () => {
     const request = makeRequest();
     await openSheet(request);
-    const sheet = screen.getByRole('dialog', { name: 'Complete re-service' });
+    const sheet = screen.getByRole('dialog', { name: 'Complete service' });
     expect(sheet.hasAttribute('inert')).toBe(false);
 
     fireEvent.click(screen.getByRole('button', { name: 'Photos' }));

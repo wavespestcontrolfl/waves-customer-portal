@@ -963,15 +963,15 @@ describe('create_appointment — the visit carries a price like a Schedule-scree
     // and one-time) — a first match would price and bill the wrong one.
     const lawn = [
       { id: 'svc-lq', name: 'Quarterly Lawn Care Service', short_name: 'Lawn Care', service_key: 'lawn_care_quarterly', base_price: null, category: 'lawn', billing_type: 'recurring' },
-      { id: 'svc-lo', name: 'One-Time Lawn Care Service', short_name: 'Lawn Care', service_key: 'lawn_care_one_time', base_price: '95.00', category: 'lawn', billing_type: 'one_time' },
+      { id: 'svc-lo', name: 'One-Time Lawn Weed Control Service', short_name: 'Lawn Care', service_key: 'lawn_weed_one_time', base_price: '95.00', category: 'lawn', billing_type: 'one_time' },
     ];
     wireDb({ customers: [chain({ first: jest.fn().mockResolvedValue(PER_VISIT) })], services: [catalog(lawn)] });
     const result = await book({ service_type: 'Lawn Care' });
-    expect(result.error).toMatch(/names several catalog services \(Quarterly Lawn Care Service, One-Time Lawn Care Service\)/);
+    expect(result.error).toMatch(/names several catalog services \(Quarterly Lawn Care Service, One-Time Lawn Weed Control Service\)/);
     expect(db.transaction).not.toHaveBeenCalled();
     // The exact name still resolves its one row.
     const insertChain = wirePriced({ rows: lawn });
-    const ok = await book({ service_type: 'One-Time Lawn Care Service', _booking_price: 95, _booking_service_id: 'svc-lo' });
+    const ok = await book({ service_type: 'One-Time Lawn Weed Control Service', _booking_price: 95, _booking_service_id: 'svc-lo' });
     expect(ok.success).toBe(true);
     expect(insertChain.insert.mock.calls[0][0]).toMatchObject({ estimated_price: 95, service_id: 'svc-lo' });
   });
@@ -1529,7 +1529,7 @@ describe('create_appointment — the visit carries a price like a Schedule-scree
       services: [chain({ select: jest.fn().mockResolvedValue([MOSQUITO]) })],
     });
     const { priceOneTimeMosquito } = require('../services/pricing-engine');
-    const memberExpected = priceOneTimeMosquito({ lotSqFt: 12000 }, { isRecurringCustomer: true }).price;
+    const memberExpected = priceOneTimeMosquito({ lotSqFt: 12000 }, { isRecurringCustomer: true, planCustomerMinimum: true }).price;
     const nonMemberExpected = priceOneTimeMosquito({ lotSqFt: 12000 }, { isRecurringCustomer: false }).price;
     expect(memberExpected).toBeLessThan(nonMemberExpected);
 

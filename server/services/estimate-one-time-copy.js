@@ -59,7 +59,10 @@ function searchText(item = {}) {
 // one_time_pest row whose detail mentions fleas must never inherit the
 // flea package's scope or guarantee — codex pre-push P1).
 const SERVICE_KEY_TO_COPY = {
-  german_roach: 'german_roach',
+  german_roach: (item) => (isCommercialGermanRoachItem(item) ? 'commercial_german_roach' : 'german_roach'),
+  // Only the one-price treatment: the first-visit fee of a pest plan and a quote sold by home size keep their own text.
+  pest_initial_roach: (item) => (item.pricingModel === 'cockroach_flat' ? 'cockroach_treatment' : null),
+  vehicle_german_roach: 'vehicle_cockroach_treatment',
   flea_package: 'flea',
   bed_bug: 'bed_bug',
   bed_bug_chemical: 'bed_bug',
@@ -189,8 +192,8 @@ function oneTimeCopyKeyFor(item = {}) {
   const service = String(item.service || '').toLowerCase().trim();
   if (service === 'area_addon') return areaAddOnCopyKey(item);
   if (service) {
-    const mapped = SERVICE_KEY_TO_COPY[service] || null;
-    if (mapped === 'german_roach' && isCommercialGermanRoachItem(item)) return 'commercial_german_roach';
+    const entry = SERVICE_KEY_TO_COPY[service] || null;
+    const mapped = typeof entry === 'function' ? entry(item) : entry;
     if (mapped === 'plugging' && item.pluggingV2 === true) return 'plugging_v2';
     return mapped;
   }
@@ -216,7 +219,7 @@ function fillVisits(str, visits) {
 // tail a legacy roach label carries (codex #3823 pre-push P1 — stored rows
 // predate the visits field).
 function rowVisits(item = {}) {
-  const stored = Number(item.visits) || 0;
+  const stored = Number(item.visits) || (item.pricingModel === 'cockroach_flat' ? Number(item.treatments) || 0 : 0);
   if (stored > 0) return stored;
   const label = [item.name, item.label, item.displayName, item.detail, item.det].filter(Boolean).join(' ');
   const m = /\b(\d+|one|two|three|four)\s*[- ]?visit/i.exec(label);

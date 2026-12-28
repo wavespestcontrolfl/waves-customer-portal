@@ -256,9 +256,9 @@ copy rule 9).
   below), and `planned_slugs` (empty — see "Cross-worker slugs" below).
 - `entries/<group>.json` — one JSON array per **group** (not per subgroup),
   e.g. `entries/ants.json` holds every ant entry regardless of which ant
-  subgroup it's in. The catalog ships 392 entries (253 pest + 78 plant + 61
-  condition): 375 owner-approved, and 17 drafts of 2026-09-30 no engine or
-  staff list can name. The loader merges every file in the directory, so **adding a
+  subgroup it's in. The catalog ships 393 entries (253 pest + 78 plant + 62
+  condition), all owner-approved (the last 17 on 2026-12-28). A new draft stays
+  unnamed by every engine and staff list until he approves it. The loader merges every file in the directory, so **adding a
   species never requires touching the loader**.
 
 ## How to add a species
@@ -289,10 +289,15 @@ files: `<id>.webp` (at most 900 px) and `<id>-sm.webp` (168 px square). The
 first record for a slug is the list picture. Confirm the license on the source
 page. `pest-id-photos.test.js` fails a picture without full credit.
 
-An AI picture (owner 2026-12-26) is only for an entry with no free photo. Its
+An AI picture (owner 2026-12-26) is only for an entry with no free photo, one
+whose only free photo shows another plant (owner 2026-12-28), or one whose free
+photos miss the damage a tech looks for; there it goes after the real ones. Its
 record has `aiMade: true` in place of `author`, `license` and `source`; both
 files carry a stamp, and the screen says it is not a real case. Take it out when
-a real photo of the entry is added.
+a real photo of the same thing is added. This repo is public, so a customer's
+photo never goes in without the owner's yes. A photo from a yard we service has
+`ourPhoto: true` in place of the credit fields, says so in its caption, and is
+cropped so no name, house number, face or plate shows.
 
 ### Staff field checks
 

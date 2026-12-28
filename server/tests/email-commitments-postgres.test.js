@@ -648,7 +648,7 @@ postgres('Email commitments on PostgreSQL', () => {
     expect((await ownSubjectsInThreads(mockPg, [sent])).get(sent.id)).toBe('Booked you for Friday');
   });
 
-  test('with the email gate off, a staff Gmail reply is no evidence for a live SMS ask (dark launch)', async () => {
+  test('with the email gate off, a staff Gmail reply is no evidence for a promise by text (dark launch), and always is for the customer\'s ask (owner 2026-12-28)', async () => {
     const sourceAt = new Date();
     const inbound = await insertEmail({ customer_id: customerId, classification: 'customer_request', received_at: new Date(sourceAt.getTime() - 60000) });
     const reply = await insertEmail({ gmail_thread_id: inbound.gmail_thread_id, to_address: 'customer@example.invalid',
@@ -656,9 +656,11 @@ postgres('Email commitments on PostgreSQL', () => {
       label_ids: JSON.stringify(['SENT']), received_at: new Date(sourceAt.getTime() + 60000) });
     const { loadSmsFulfillmentEvidence } = require('../services/sms-commitment-fulfillment');
     const message = { id: randomUUID(), customer_id: customerId, direction: 'inbound', from_phone: '+12025550101', to_phone: '+19418889999', created_at: sourceAt };
-    const commitment = { kind: 'other', party: 'waves', sms_context: { basis: 'request' } };
+    const commitment = { kind: 'other', party: 'waves', sms_context: { basis: 'promise' } };
     const at = new Date(reply.received_at.getTime() + 2000);
     process.env.GATE_EMAIL_OPERATIONAL_ACTIONS = 'false';
+    const ask = { ...commitment, sms_context: { basis: 'request' } };
+    expect((await loadSmsFulfillmentEvidence(mockPg, ask, message, at)).records.some((r) => r.type === 'email_reply' && r.id === reply.id)).toBe(true);
     expect((await loadSmsFulfillmentEvidence(mockPg, commitment, message, at)).records.some((r) => r.type === 'email_reply')).toBe(false);
     process.env.GATE_EMAIL_OPERATIONAL_ACTIONS = 'true';
     delete process.env.GATE_EMAIL_OPERATIONAL_ACTIONS_SINCE;

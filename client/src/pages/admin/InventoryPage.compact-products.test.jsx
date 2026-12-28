@@ -215,7 +215,7 @@ describe('Inventory compact layout and products controls', () => {
 
     // A queue shortcut opens its tab. The tab names carry the two queue counts there.
     fireEvent.click(screen.getByRole('button', { name: /1 Order/ }));
-    const restock = await screen.findByRole('button', { name: 'Order (1)' });
+    const restock = await screen.findByRole('button', { name: 'Buy (1)' });
     expect(restock).toHaveAttribute('aria-current', 'page');
     expect(screen.queryByRole('button', { name: 'Counts' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^2 Pending Approvals/ })).not.toBeInTheDocument();

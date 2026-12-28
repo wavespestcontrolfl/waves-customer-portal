@@ -232,7 +232,7 @@ function LawnAssessmentCompletionBlock({
   // ({ analyze, confirm, openPhotoPicker }) lets the sheet's bottom button run
   // the same step as the in-flow button, with the same disabled rules. The full
   // completion form passes neither and is unchanged.
-  compact = false, photosOptional, // photosOptional: a one-time lawn service (owner 2026-12-24)
+  compact = false, photosOptional, hasCapture, // a one-time lawn service (owner 2026-12-24); Video and Photos stand above it
   onProgress,
   // The lawn sheet's treatment guide (GATE_LAWN_TREATMENT_GUIDE): one soft prompt for a close-up of
   // the blades and crown when the photos include a problem area. Off everywhere else.
@@ -344,11 +344,10 @@ function LawnAssessmentCompletionBlock({
     };
   }, [serviceId]);
 
-  async function addPhotos(event) {
+  async function addPhotos(event, pendingZone) {
     const files = Array.from(event.target.files || []);
     // A shot's own "Add" button tags the photos it brings in; only set while
     // the shot list is on, so this is null (every photo untagged) off.
-    const pendingZone = pendingShotRef.current;
     pendingShotRef.current = null;
     // Shot list off keeps its original pre-read cut at the 3-photo cap and its
     // all-at-once decode. On, the batch is bounded BEFORE any file is decoded
@@ -391,13 +390,13 @@ function LawnAssessmentCompletionBlock({
         ...photosRef.current,
         ...assignMissingRequiredZones(photosRef.current, outcome.photos.slice(photosRef.current.length), pendingZone, compact),
       ];
-      const message = describeAddResult({ rejected: [...skipped, ...outcome.rejected], untagged: outcome.untagged });
-      if (message) setError(message);
+      setError((prev) => describeAddResult({ rejected: [...skipped, ...outcome.rejected], untagged: outcome.untagged }) || prev);
       if (taggedPhotos.length === photosRef.current.length) return;
       setPhotos(taggedPhotos);
       setResult(null);
       setConfirmedId(null);
       onConfirmed?.(null);
+      return true;
     } catch (err) {
       setError(err.message || "Photo read failed");
     } finally {
@@ -498,7 +497,7 @@ function LawnAssessmentCompletionBlock({
 
   const hasResult = !!result?.assessment?.id;
   const confirmed = !!confirmedId;
-  const { photosReady, missingPhotoLabel, slots } = lawnPhotoReadiness(photos, { compact, hasResult, photosOptional });
+  const { photosReady, missingPhotoLabel, slots } = lawnPhotoReadiness(photos, { compact, hasResult, photosOptional, hasCapture, readingShots });
   const autoCompare = useAutoLawnComparison({
     // It starts by itself only once Front and Close-up are both in, so one optional photo never cuts the second short.
     active: { compact, hasResult, confirmed, photosReady: hasRequiredLawnPhotos(photos), confirming, disabled },
@@ -514,6 +513,8 @@ function LawnAssessmentCompletionBlock({
   useImperativeHandle(ref, () => ({
     confirm: () => { if (can.confirm) confirm(); },
     openPhotoPicker: () => { if (can.addPhoto) openPhotoPicker(); },
+    // A picture found in the visit's video or photos, for a named photo that is still empty; false when not taken.
+    takePhoto: (zone, file) => can.addPhoto && photosRef.current.every((photo) => photo.zone !== zone) && addPhotos({ target: { files: [file] } }, zone),
   }));
   useEffect(() => {
     onProgress?.({ photos: photos.length + readsInFlight, assessed: hasResult, photosReady, missingPhotoLabel, canAddPhoto: can.addPhoto, canAnalyze: false, canConfirm: can.confirm, analyzing: false, confirming });
@@ -552,7 +553,7 @@ function LawnAssessmentCompletionBlock({
         aria-label="Add turf photos"
         accept="image/*"
         multiple
-        onChange={addPhotos}
+        onChange={(event) => addPhotos(event, pendingShotRef.current)}
         className="hidden"
       />
       <div className="flex flex-wrap items-center gap-2">

@@ -1,0 +1,22 @@
+[
+  {
+    "id": "54953d5dd73ac19ac6b04248",
+    "module": "shared admin",
+    "ui": {
+      "file": "client/src/components/schedule/JobCardRoachKind.jsx",
+      "line": 19,
+      "handler": "pick"
+    },
+    "operation": {
+      "method": "PUT",
+      "endpoint": "/admin/schedule/:param/roach-kind",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "FpKfiVuEyUfyfxxkKJKeijeZZekRyKfoax9O7eszTtM",
+    "exception": {
+      "review": "client/src/components/schedule/JobCardRoachKind.test.jsx; server/tests/roach-kind.db.test.js",
+      "reason": "Saves which roach (German or native) the cockroach visit on screen treats. It changes the products, equipment and steps shown, not the service, price or number of visits, and sends nothing. No Intelligence Bar tool writes it, so it stays unsupported/unverified; it is not claimed as covered."
+    }
+  }
+]

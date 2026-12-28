@@ -70,6 +70,22 @@ async function uploadStopPhoto(item, visit, token) {
   return true;
 }
 
+/** Puts photos on an open visit, as many as it has room for: [{ file, caption, capturedAt }]. Resolves to how many it could not. */
+export async function saveVisitPhotos(serviceId, photos) {
+  if (!photos.length) return 0;
+  const token = getAdminAuthToken();
+  let saved = 0;
+  try {
+    const { visit, photos: held = [] } = await getServicePhotos(serviceId, token);
+    for (const { file, caption, capturedAt } of photos.slice(0, Math.max(0, MAX_VISIT_PHOTOS - held.length))) {
+      await postServicePhoto({ file, photoType: 'progress', caption: caption || '', capturedAt, expectedVisit: visit, openVisitOnly: true }, serviceId, token);
+      saved += 1;
+    }
+  } catch { /* the rest are counted as not saved */ }
+  if (saved) window.dispatchEvent(new CustomEvent(STOP_PHOTOS_EVENT, { detail: { serviceId } }));
+  return photos.length - saved;
+}
+
 async function uploadForStop(stopId, items, token) {
   let current;
   try { current = await getServicePhotos(stopId, token); } catch { return; }

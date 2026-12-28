@@ -604,6 +604,8 @@ async function previewCloseoutBill(serviceId, deps = {}) {
   const holdWanted = gates.GATE_UNMINTED_SETUP_FEE_PARK && !!obligation && !obligation.firstVisitAlreadyCompleted
     && !f.setup.parkedElsewhere && !f.invoices.terminal && !f.invoices.existing;
   const { input, autopayCoversVisit, annualPrepayCovered, prepaidCovered } = mintInputs(f, { invoiceAmount }, holdWanted);
+  // An inspection-only or declined closeout (complete-visit-outcomes.js): the completion passes the same `false`.
+  input.visitPerformed = deps.visitPerformed !== false;
   const { shouldAutoInvoiceCompletion } = require('./complete-scheduled-service');
   const willMint = shouldAutoInvoiceCompletion(input);
   // The decision with only the setup-fee hold cleared: tells a held visit from one that never bills.

@@ -534,7 +534,9 @@ function expectOneTimePest({ homeSqFt, stories = 1, features = {}, propertyType 
   const mult = afterHours ? (u.afterHours || u.standard || 1) : (u.standard || 1);
   const perkRate = isRecurringCustomer ? constants.WAVEGUARD.recurringCustomerOneTimePerk : 0;
   const discounted = Math.round(preUrgency * mult * (1 - perkRate));
-  let price = Math.max(O.newRule.floor, discounted);
+  // A customer already on a plan goes down to $149 on a new quote (owner 2026-12-28).
+  const { PLAN_CUSTOMER_MINIMUM } = require('../server/services/pricing-engine/one-time-minimum');
+  let price = Math.max(isRecurringCustomer ? PLAN_CUSTOMER_MINIMUM : O.newRule.floor, discounted);
   const visitOne = round2(q.basePrice + constants.PEST.initialFee);
   const clamped = price <= visitOne;
   if (clamped) price = visitOne + 1;

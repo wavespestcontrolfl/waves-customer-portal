@@ -13,6 +13,8 @@ const protocols = require('../config/protocols.json');
 const truckKit = require('./truck-kit');
 const { matchServiceProtocol } = require('./protocol-matcher');
 const { productThumb } = require('./product-thumbs');
+const { labelGloves } = require('../config/label-gloves');
+const { EQUIPMENT_STEPS } = require('../config/equipment-steps');
 
 // Gear key -> its short name and, where there is one, the name in Equipment or the picture file (product-thumbs.js) it is shown with.
 // A name equal to a product's in Inventory also lists that product under these services (product-services.js), so gloves and the spray
@@ -29,8 +31,10 @@ const GEAR = {
   // The gun stays on the truck (owner 2026-12-26); its screw-on tip is what to bring. Yellow is LESCO's 2 gpm tip (009510) for this gun
   // (007433), the one the lawn tank's 2 gal per 1,000 sq ft is set for.
   lawn_gun_tip: { name: 'Yellow 2 gpm tip, lawn broadcast', machine: 'LESCO yellow 2 gpm lawn gun tip' },
+  // The pump stays on the truck, so no Bring list has it: only the Brief and the SOP do, for how to run them (owner 2026-12-28).
+  lawn_rig: { name: 'Udor KAPPA-55/GR5 Pump + Honda GX160', machine: 'Udor KAPPA-55/GR5 Pump + Honda GX160' },
   sprinkler_gauges: { name: 'Sprinkler gauges', machine: 'NYKKOLA sprinkler gauge' },
-  push_spreader: { name: 'LESCO spreader', machine: 'LESCO 50 lb broadcast spreader' },
+  push_spreader: { name: 'LESCO spreader', machine: 'LESCO 80 lb broadcast spreader (stainless)' },
   hand_spreader: { name: 'Hand spreader', machine: 'LESCO 5 lb handheld spreader' },
   mist_blower: { name: 'Invatech sprayer', machine: 'Invatech Italia Mister Duster' },
   eye_ear_protection: { name: 'Eye and ear protection', machine: 'eye-and-ear-protection' },
@@ -48,11 +52,13 @@ const GEAR = {
   glue_boards: { name: 'Glue boards', machine: 'Catchmaster 288i' },
   rat_traps: { name: 'Rat snap traps', machine: 'Victor Expanded Trigger Rat Snap Trap' },
   peanut_butter: { name: 'Peanut butter', machine: 'Peanut butter' },
-  driver: { name: 'Driver, screws and zip ties', machine: 'Milwaukee M18 impact driver' },
+  driver: { name: 'Driver, screws, washers and zip ties', machine: 'Milwaukee M18 impact driver' },
   marker: { name: 'Marker and hatch tag', machine: 'permanent-marker' },
-  exclusion: { name: 'Hardware cloth, copper mesh, sealant and snips', machine: 'Craftsman tin snips' },
+  exclusion: { name: 'Hardware cloth, copper mesh, steel wool, sealant and snips', machine: 'Craftsman tin snips' },
   headlamp: { name: 'Headlamp or Milwaukee light', machine: 'Milwaukee M18 Rover work light' },
   gloves: { name: 'Gloves', machine: 'Vulcan blue nitrile gloves' },
+  // The gloves a product's label asks for by name (config/label-gloves.js): the green pair we have (owner 2026-12-28).
+  nitrile_gloves_14: { name: '14 mil nitrile gloves', machine: 'flocked-nitrile-gloves' },
   safety_glasses: { name: 'Safety glasses', machine: 'safety-goggles' },
   bleach: { name: 'Bleach spray and contractor bags', machine: 'trigger-spray-bottle' },
   respirator: { name: 'P100 respirator', machine: '3M half-face respirator with pink/yellow cartridges' },
@@ -66,6 +72,10 @@ const GEAR = {
   bags: { name: 'Contractor bags', machine: 'contractor-bags' },
   spill_kit: { name: 'Spill kit', machine: 'spill-kit' },
   drill: { name: 'Drill, 3/8 in bit and #4 plugs', machine: 'Milwaukee M18 drill driver' },
+  // What Diagnose names beside the sprayers and spreaders (diagnose-gear.js).
+  bulb_duster: { name: 'Bulb duster', machine: 'B&G Bulb Dust-R hand duster' },
+  soil_injector: { name: 'Soil injector', machine: 'FlowZone soil injector kit' },
+  bucket: { name: 'Measured bucket', machine: 'epackagesupply-5-gal-bucket-with-screw-on-lid' },
   injector: { name: 'Air injector', machine: 'Arborjet QUIK-jet Air' },
 };
 
@@ -84,13 +94,22 @@ const OPTIONAL = 'Optional';
 const ROACH_NOTES = { handheld_sprayer: 'Instead of the B&G', vacuum: OPTIONAL, fan: OPTIONAL, glue_boards: OPTIONAL, flashlight: OPTIONAL };
 const INDOOR_ROACH = [...new Set(['bg_sprayer', 'handheld_sprayer', ...ROACH_MIXING, ...Object.keys(ROACH_NOTES)])];
 
+// Bed bug treatments spray and dust, flea treatments spray inside; what to wear is each program's own safety rule (owner 2026-12-28).
+// A follow-up card seeds no product, so it names its sprayer: day 14 always sprays a bed bug job, and a flea job where fleas are found.
+const PROTECTION = ['gloves', 'respirator', 'safety_glasses'];
+const BED_BUG = ['vacuum', 'flashlight', 'bulb_duster', ...PROTECTION];
+const SPRAY_INSIDE = ['flashlight', ...PROTECTION];
+// What the flea card's Bring step lists (flea-card.js), by its visit. The first treatment's sprayer comes from its mix rows.
+const FLEA_CARD_GEAR = { 1: ['bg_sprayer', 'antapex_cup', ...SPRAY_INSIDE], 2: ['bg_sprayer', ...SPRAY_INSIDE] };
+
 // Program and protocol visit number -> gear. `only`: the job is all indoors with the B&G, so the rest of the pest checklist (the
 // backpack, the web duster) stays on the shelf.
 const only = (keys) => ({ keys, only: true });
 const indoorRoach = { ...only(INDOOR_ROACH), notes: ROACH_NOTES };
 const VISIT_GEAR = {
   'cockroach/1': indoorRoach, 'cockroach/2': { keys: ['handheld_sprayer', ...ROACH_MIXING], notes: ROACH_NOTES }, 'cockroach/3': indoorRoach, 'cockroach/4': indoorRoach, 'cockroach/5': indoorRoach,
-  'bed_bug/1': { keys: ['flashlight'] }, 'bed_bug/2': { keys: ['vacuum', 'flashlight'] }, 'bed_bug/3': { keys: ['flashlight'] },
+  'bed_bug/1': { keys: ['flashlight'] }, 'bed_bug/2': { keys: BED_BUG }, 'bed_bug/3': { keys: ['bg_sprayer', ...BED_BUG] },
+  'flea/1': { keys: ['antapex_cup', ...SPRAY_INSIDE] }, 'flea/2': { keys: FLEA_CARD_GEAR[2] },
   'bee_wasp/1': { keys: ['scraper', 'bags', 'ladder'] }, 'bee_wasp/2': { keys: ['scraper', 'bags', 'ladder'] },
   'mosquito/1': { keys: ['eye_ear_protection'] }, 'mosquito/3': { keys: ['eye_ear_protection'] },
   'mosquito/6': { keys: ['eye_ear_protection'] }, 'mosquito/7': { keys: ['eye_ear_protection'] },
@@ -142,8 +161,19 @@ function gearOfProducts(uses, keys, isLawn) {
   return out;
 }
 
+// The gloves the products' labels name -> "For Taurus SC, Navigator SC". Every product the visit names counts, one used only if the pest
+// is found too: the gloves have to be on the truck when it is. The blue ones name no product (config/label-gloves.js).
+function glovesOfProducts(uses) {
+  const names = new Map();
+  for (const { product } of uses) {
+    const key = labelGloves(product);
+    if (key) names.set(key, new Set([...(names.get(key) || []), product.name]));
+  }
+  return [...names].map(([key, of]) => [key, key !== 'gloves' && `For ${[...of].join(', ')}`]);
+}
+
 /**
- * Pure: the gear of one visit, [{ key, name, checklist, note }]. `note` ("Optional") goes when another service there needs the tool. `services`: the visit's service, then its add-ons. `required`: the
+ * Pure: the gear of one visit, [{ key, name, checklist, note }]. `note` ("Optional", "For Taurus SC") goes when another service there needs the tool. `services`: the visit's service, then its add-ons. `required`: the
  * keyed tools of their checklists ({ kit_key, label }, truck-kit.js), per service. `products`: every product its protocol names
  * ({ product, selected, sprayers, tank }); once they are known, a visit with no granules leaves the spreader behind.
  */
@@ -164,6 +194,7 @@ function gearFor({ services, required, products, isLawn = false }) {
   });
   if (products.length && !products.some(({ product }) => isGranular(product))) SPREADERS.forEach((key) => keys.delete(key));
   gearOfProducts(products.filter((use) => use.selected), keys, isLawn).forEach((key) => keys.add(key));
+  glovesOfProducts(products).forEach(([key, note]) => { keys.add(key); if (note) notes.set(key, note); });
   pairedWith(keys, isLawn).forEach((key) => keys.add(key));
   return [...keys].sort((a, b) => (notes.get(a) === OPTIONAL) - (notes.get(b) === OPTIONAL))
     .map((key) => ({ key, name: GEAR[key]?.name || labels.get(key), checklist: labels.get(key) || null, flow: GEAR[key]?.flow, ...(notes.has(key) && { note: notes.get(key) }) }));
@@ -190,14 +221,21 @@ async function gearForVisit({ facts, products, conn = db }) {
 /** Gear key -> its stock picture, where there is one. */
 const gearPhotos = () => Object.fromEntries(Object.entries(GEAR).map(([key, { machine }]) => [key, productThumb(machine)]).filter(([, url]) => url));
 
-/** The same gear, each with its stock picture or null and its flow, for a screen. */
-const withGearPhotos = (gear) => { const photos = gearPhotos(); return gear.map((item) => ({ ...item, photo: photos[item.key] || null, flow: GEAR[item.key]?.flow })); };
+/** The same gear, each with its stock picture or null, its flow and how to run it, for a screen. */
+const withGearPhotos = (gear) => { const photos = gearPhotos(); return gear.map((item) => ({ ...item, photo: photos[item.key] || null, flow: GEAR[item.key]?.flow, steps: EQUIPMENT_STEPS[item.key] })); };
 
-/** A cockroach visit's gear with its pictures, for the stop's Products screen (owner 2026-12-27); every other program's is on Truck alone. */
+/** Pure: the gear, led by the pump that sprays a lawn whenever the lawn gun's tip is out. A pre-treat's pump is on its own card (pretreat-card.js). */
+const withLawnRig = (gear) => (gear.some(({ key }) => key === 'lawn_gun_tip') ? [{ key: 'lawn_rig', name: GEAR.lawn_rig.name }, ...gear] : gear);
+
+/** A visit's gear for its Brief: all of it on a cockroach visit (owner 2026-12-27), and on every other what has steps to open and the gloves its products need (owner 2026-12-28); the rest is on Truck. A flea visit's own is on its card (flea-card.js). */
 async function gearForCard({ facts, procedure, products, conn = db }) {
-  if (procedure?.programKey !== 'cockroach') return null;
-  const gear = await gearForVisit({ facts: { ...facts, protocolVisit: `cockroach/${procedure.visitNumber}` }, products, conn });
-  return gear && withGearPhotos(gear);
+  const roach = procedure?.programKey === 'cockroach';
+  const gear = await gearForVisit({ facts: roach ? { ...facts, protocolVisit: `cockroach/${procedure.visitNumber}` } : facts, products, conn });
+  if (!gear) return null;
+  const shown = withGearPhotos(withLawnRig(gear));
+  const gloves = new Set(products.map(({ product }) => labelGloves(product)));
+  const onCard = (procedure?.programKey === 'flea' && FLEA_CARD_GEAR[procedure.visitNumber]) || [];
+  return roach ? shown : shown.filter(({ key, steps }) => (steps || gloves.has(key)) && !onCard.includes(key));
 }
 
-module.exports = { gearFor, gearForCard, gearForVisit, gearPhotos, withGearPhotos, GEAR, VISIT_GEAR };
+module.exports = { gearFor, gearForCard, gearForVisit, gearPhotos, withGearPhotos, withLawnRig, GEAR, VISIT_GEAR, FLEA_CARD_GEAR };

@@ -40,6 +40,8 @@ import {
   Textarea,
   UiSurface,
 } from "../../components/ui";
+import { BarRows, Exhibit } from "../../components/dashboard/exhibits";
+import { linkTextHeadline, linkTextRows } from "../../lib/adsHeadlines";
 import { VisitsExhibit, useVisits } from "./seo/SeoExhibits";
 const SEODashboardPage = lazyPanel(() => import("./SEODashboardPage"));
 // Pillar 3 V2 — real Google-map heat map overlay. Lazy so the Maps SDK only
@@ -1097,41 +1099,9 @@ function BacklinkOverviewPanel({ data }) {
   return (
     <>
       {data.anchorDistribution && (
-        <UiCard className="p-6">
-          {" "}
-          <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-            Anchor text distribution
-          </div>
-          {Object.entries(data.anchorDistribution).map(([type, count]) => (
-            <div
-              key={type}
-              className="flex items-center [gap:10px] [margin-bottom:6px]"
-            >
-              {" "}
-              <div className="[width:100px] text-ui-body text-zinc-900 text-right">
-                {type.replace("_", " ")}
-              </div>{" "}
-              <div className="[flex:1] [height:14px] bg-zinc-100 rounded-xs">
-                {" "}
-                <div
-                  style={{
-                    background:
-                      type === "branded"
-                        ? "var(--waves-ring-quality)"
-                        : type === "keyword_rich"
-                          ? "var(--waves-ring-gold)"
-                          : "var(--waves-ocean)",
-                    width: `${Math.min(100, (count / Math.max(data.total, 1)) * 100)}%`,
-                  }}
-                  className="[height:100%] rounded-xs"
-                />{" "}
-              </div>{" "}
-              <div className="[width:30px] text-ui-body text-ink-secondary">
-                {count}
-              </div>{" "}
-            </div>
-          ))}
-        </UiCard>
+        <Exhibit headline={linkTextHeadline(data.anchorDistribution)}>
+          <BarRows rows={linkTextRows(data.anchorDistribution)} />
+        </Exhibit>
       )}
       {(data.recentToxic || []).length > 0 && (
         <UiCard className="p-6">
@@ -2260,7 +2230,7 @@ function LinkBuildingBoard({ canRun }) {
         </div>
         {canRun && (
           <div className="flex [gap:8px]">
-            <MobileCreateAction hideOnMobile={view === "approvals"} onClick={() => setAdding((a) => !a)}>+ Add prospect</MobileCreateAction>
+            <MobileCreateAction aria-label="Add prospect" hideOnMobile={view === "approvals"} onClick={() => setAdding((a) => !a)}>+ Prospect</MobileCreateAction>
             <Button onClick={runVerify} disabled={busy}>
               {busy ? "Verifying..." : "Verify"}
             </Button>

@@ -27,7 +27,8 @@ const technician = (id, conn = require('../models/db')) => conn('technicians').w
 
 /**
  * One admin notification for what a technician would have been told. `say(who, tech)` is the headline after "Schedule — ",
- * `why(tech)` the line under it. `banner: false` for what never rang a phone, `expiresAt` when a banner is too old to show.
+ * `why(tech)` the line under it. `banner: false` for what never rang a phone, `expiresAt` when a banner is too old
+ * to show, `bannerMeta` for one that rings at any hour.
  * `textSid`: about this text, so it is filed with the texts and reading the conversation marks it read (inbound-sms-read.js).
  * `trx`: saved with the caller's own row. True when it is on record; never throws. Most of these happen once, so a write that
  * fails is tried twice more (the caller's transaction is not: it is over).
@@ -40,7 +41,7 @@ async function tellOffice(notice) {
   return false;
 }
 
-async function writeNotice({ technicianId, customer = '', customerId, say, why, detail, link = SCHEDULE_URL, key, subject, banner = true, expiresAt, trx, textSid }) {
+async function writeNotice({ technicianId, customer = '', customerId, say, why, detail, link = SCHEDULE_URL, key, subject, banner = true, bannerMeta, expiresAt, trx, textSid }) {
   try {
     const { cutAtWord, MAX_WHY_CHARS, raiseAdminAlert } = require('./admin-alert-compose');
     const tech = firstName(await technician(technicianId, trx || undefined));
@@ -53,7 +54,7 @@ async function writeNotice({ technicianId, customer = '', customerId, say, why, 
     const opts = {
       bell: true, fyiRow: true, dedupeKey: key, detail, ...(trx && { trx }), ...(banner && { bannerKind: OFFICE_KIND }),
       metadata: {
-        technicianId, choiceKey: OFFICE_KIND, ...(customerId && { customerId }), ...(expiresAt && { bannerExpiresAt: expiresAt }),
+        technicianId, choiceKey: OFFICE_KIND, ...(customerId && { customerId }), ...(expiresAt && { bannerExpiresAt: expiresAt }), ...bannerMeta,
         ...(textSid && { payload: { twilioSid: textSid } }),
       },
     };
@@ -139,18 +140,45 @@ async function tellOfficeOfLateStop(notice, checkCurrent = null) {
 // False = it could not be saved. A stop nobody is to hear of is settled.
 async function tellLateStop(notice, checkCurrent) {
   if (checkCurrent && (await checkCurrent(require('../models/db'))) === false) return true;
-  const { technicianId, visitId, cardId, revivedAt, customer, pushBody, promisedWindow, url } = notice;
+  const { technicianId, visitId } = notice;
   if (!require('./no-show-tracking-rules').isOwnerTechnician(await technician(technicianId))) return true;
   const [stop] = await realVisits([notice]);
   if (!stop) return true;
-  return tellOffice({
-    technicianId, customerId: stop.customerId, customer: customer || 'the next visit', say: (who) => (Date.parse(promisedWindow?.end_at) > Date.now() ? `leave now for ${who}` : `arrival window passed for ${who}`),
+  const conn = require('../models/db');
+  // One stop, one "leave now": a stop with three services has three cards within seconds (owner 2026-12-27).
+  return conn.transaction(async (trx) => {
+    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))', ['tech-late-stop', `${technicianId}:${stop.customerId}`]);
+    if (await stopToldAlready(trx, { technicianId, visitId })) return true;
+    return tellOffice({ ...lateStopNotice(notice, stop), trx });
+  });
+}
+
+// Another visit of the same stop (this customer, day and address, on this route) has its "leave now", open or just rung.
+async function stopToldAlready(trx, { technicianId, visitId }) {
+  const told = await trx('scheduled_services as here')
+    .join('scheduled_services as other', function sameStop() {
+      this.on('other.customer_id', 'here.customer_id').on('other.scheduled_date', 'here.scheduled_date').on('other.id', '<>', 'here.id');
+    })
+    .join('notifications as n', trx.raw("n.metadata->'subject'->>'id' = other.id::text"))
+    .where({ 'here.id': visitId, 'n.recipient_type': 'admin' })
+    .whereRaw('other.property_id IS NOT DISTINCT FROM here.property_id')
+    .whereRaw("lower(concat_ws('|', other.service_address_line1, NULLIF(other.service_address_line2, ''), other.service_address_zip)) = lower(concat_ws('|', here.service_address_line1, NULLIF(here.service_address_line2, ''), here.service_address_zip))")
+    .whereRaw("starts_with(n.metadata->>'dedupeKey', 'tech-late-stop:')").whereRaw("n.metadata->>'technicianId' = ?", [String(technicianId)])
+    .where((q) => q.whereNull('n.done_at').orWhere('n.created_at', '>', new Date(Date.now() - LATE_STOP_LIFE_MS))).first('n.id');
+  return Boolean(told);
+}
+
+function lateStopNotice({ technicianId, visitId, cardId, revivedAt, customer, pushBody, promisedWindow, url }, stop) {
+  const canMakeIt = Date.parse(promisedWindow?.end_at) > Date.now();
+  return {
+    technicianId, customerId: stop.customerId, customer: customer || 'the next visit', say: (who) => (canMakeIt ? `leave now for ${who}` : `arrival window passed for ${who}`),
     why: () => pushBody || 'The arrival window is almost over',
     link: url, subject: { type: 'visit', id: String(visitId) },
     // The same card comes back when the visit returns to this route: that is a new late stop.
     key: [lateStopKey(cardId), revivedAt && new Date(revivedAt).getTime()].filter(Boolean).join(':'),
-    expiresAt: new Date(Date.now() + LATE_STOP_LIFE_MS).toISOString(),
-  });
+    // Minutes matter, also before 7 AM; a window already missed can wait.
+    bannerMeta: { bannerAnyHour: canMakeIt }, expiresAt: new Date(Date.now() + LATE_STOP_LIFE_MS).toISOString(),
+  };
 }
 
 module.exports = { OFFICE_KIND, SCHEDULE_URL, techAlertsOn, silenced, ringsTechnicians, realVisits, keyOfCards, tellOffice, tellOfficeOfVisits, tellOfficeOfRun, tellOfficeOfLateStop, closeOfficeLateStop };

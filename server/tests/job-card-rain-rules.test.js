@@ -358,6 +358,13 @@ describe('buildSprayCheck with rain rules', () => {
     expect(at(14)).toMatchObject({ verdict: 'caution', kind: 'wind', reason: '14 mph wind at 2 PM. No spraying near water above 10 mph.' });
   });
 
+  test('Empero: its own label says 15 mph, where SedgeHammer says 10', () => {
+    const empero = { id: 'e', name: 'Empero Herbicide', category: 'herbicide', epa_reg_number: '91234-31' };
+    const at = (windMph) => buildSprayCheck({ products: [empero], hourly: hours([0, 0, 0, 0, 0], { windMph }), now: NOW, rainRules: rulesOn([empero], PEST) }).verdicts[0];
+    expect(at(14).verdict).toBe('ok');
+    expect(at(16)).toMatchObject({ verdict: 'caution', kind: 'wind' });
+  });
+
   test('Halo heat: no tank mix above 92°F', () => {
     const halo = { id: 'h', name: 'Halo 75WDG Select', category: 'herbicide', epa_reg_number: '89442-34' };
     const at = (temps) => buildSprayCheck({ products: [halo], hourly: hours([0, 0, 0, 0, 0]).map((h, i) => ({ ...h, temperatureF: temps[i] ?? 85 })), now: NOW, rainRules: rulesOn([halo], PEST) }).verdicts[0];

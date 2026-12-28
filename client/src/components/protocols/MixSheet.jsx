@@ -9,6 +9,7 @@ import { ProductPhotoById } from "../ProductPhoto";
 import { RateSlider } from "../admin/MixParts";
 import { VisitRatesContext } from "../admin/useVisitRate";
 import { useShownYear, yearWords } from "../admin/YearUse";
+import { measureWith } from "../../lib/measure-with";
 import { mixingOnly } from "../../lib/quiet-notes";
 import { ProductWarning, useQuiet, useStepNote } from "../ProductWarnings";
 import { keepVisitRates, visitRate } from "../../lib/visit-rates";
@@ -31,9 +32,11 @@ const PER = { per_1000: "per 1,000 sq ft", per_100_bed: "per 100 sq ft", per_gal
 
 const cautions = ({ burnOrSiteWarning, compatibilityNotes }) => [burnOrSiteWarning, compatibilityNotes];
 
-function Size({ size, sizes, offered, onSizes }) {
+function Size({ use, size, sizes, offered, onSizes }) {
   const field = (label, name, help) => <NumberField label={label} help={help} value={sizes[name]} onChange={(value) => onSizes({ [name]: value })} />;
-  if (size !== "gallons") return size && field(SIZE_NAMES[size], size);
+  // A dust for cracks or an attic has no lawn.
+  const indoors = size === "sqft" && !use?.serviceLines?.some((line) => line === "lawn" || line === "general");
+  if (size !== "gallons") return size && field(indoors ? "Area (sq ft)" : SIZE_NAMES[size], size);
   const pick = ({ target: { value } }) => onSizes(value === "other" ? { sprayer: value, gallons: sizes.gallons } : { sprayer: value, gallons: value });
   // A size kept from before that is no longer a sprayer's own shows as another amount.
   const sprayer = offered.some(([gallons]) => gallons === String(sizes.sprayer)) ? String(sizes.sprayer) : "other";
@@ -139,10 +142,11 @@ const addTitle = (use, size) => (use.sprayer ? `Add to ${SPRAYERS.find(([gallons
 // What to add, and what it covers.
 function AddCard({ product, use, size, mix, rate, onRate, onCarrier, water, whole, carrier, labelWater }) {
   const picture = <ProductPhotoById productId={product.id} size={44} enlarge={product.name} />;
+  const measure = size === "gallons" && measureWith(product.name, mix.formatted);
   return (
     <RowCard title={addTitle(use, size)}>
       {water && <OpenRow name="Water" value={water.text} />}
-      <OpenRow name={<span className="flex items-center gap-3">{picture}{product.name}</span>} value={<output>{mix.formatted}</output>} />
+      <OpenRow name={<span className="flex items-center gap-3">{picture}{product.name}</span>} note={measure && `Measure with: ${measure}`} value={<output>{mix.formatted}</output>} />
       {size === "sqft" && product.spreader && <DialRows spreader={product.spreader} rate={Number(rate)} />}
       {mix.wholeBags > 0 && <OpenRow name={`${mix.bagWeightLb} lb bags`} note={mix.leftoverLb > 0 && `${mix.leftoverLb} lb left over`} value={mix.wholeBags} />}
       {use.rateText && <OpenRow name="Rate" value={mix.limit || use.rateText} />}
@@ -175,7 +179,7 @@ function UseMix({ product, use, chosen, lines, offered, forVisit, sizes: picked,
   const slide = (to) => { setRate(to.rate); if (to.gal) setCarrier(String(to.gal)); };
   return <>
     {place.either && <WayPicker way={place.way} onPick={(way) => onSizes({ way })} />}
-    {!use.sprayer && <Size size={place.whole ? "sqft" : size} sizes={sizes} offered={offered} onSizes={onSizes} />}
+    {!use.sprayer && <Size use={use} size={place.whole ? "sqft" : size} sizes={sizes} offered={offered} onSizes={onSizes} />}
     {use.perAcre && <NumberField label="Area covered (sq ft)" value={covers} onChange={(typed) => onSizes({ covers: typed })} />}
     {use.steps && <StepSlider use={use} rate={rate} name={product.name} onPick={slide} />}
     <YearCheck visitId={forVisit} productId={product.id} {...(byArea(use) && { rate, unit: use.unit })} />

@@ -11,7 +11,7 @@ import { Link } from "react-router-dom";
 import {
   Phone,
   MessageSquare,
-  FilePlus2,
+  Plus,
   ExternalLink,
   ChevronLeft,
   PhoneCall,
@@ -381,7 +381,7 @@ export default function CustomerEstimatesPanel({
                 </Button>
               )}
               <Link
-                to={prefillHref}
+                to={prefillHref} aria-label="New estimate"
                 className={buttonStyles({
                   variant: "primary",
                   density: "comfortable",
@@ -389,8 +389,8 @@ export default function CustomerEstimatesPanel({
                 })}
               >
                 {" "}
-                <FilePlus2 size={14} strokeWidth={1.75} />
-                New estimate
+                <Plus size={14} strokeWidth={1.75} />
+                Estimate
               </Link>{" "}
               <Link
                 to={`/admin/customers?customerId=${encodeURIComponent(c.id)}`}

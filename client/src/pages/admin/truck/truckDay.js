@@ -57,10 +57,13 @@ function stockOf(checks) {
   return [...byId.values()].sort((a, b) => (b.status === 'hold') - (a.status === 'hold'));
 }
 
-// Each tool once. One a visit may leave behind ("Optional") stays so only when no other visit needs it.
+// Each tool once. A note ("Optional", "For Taurus SC") stays only when every visit that brings the tool has the same one.
 function toolsOnce(items) {
   const byKey = new Map();
-  for (const item of items) if (!byKey.has(item.key) || !item.note) byKey.set(item.key, item);
+  for (const { note, ...item } of items) {
+    const said = byKey.get(item.key);
+    byKey.set(item.key, note && (!said || said.note === note) ? { ...item, note } : item);
+  }
   return [...byKey.values()];
 }
 

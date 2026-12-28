@@ -20,7 +20,7 @@ function Harness({ onRelease = () => {}, onError = () => {}, actioning = null, i
   return (
     <>
       <HeldLinesChip held={held} isAdmin={isAdmin} />
-      <HeldLinesPanel held={held} isAdmin={isAdmin} triageMode actioning={actioning} onRelease={onRelease} />
+      <HeldLinesPanel held={held} isAdmin={isAdmin} actioning={actioning} onRelease={onRelease} />
     </>
   );
 }
@@ -52,13 +52,11 @@ describe('useHeldLines + HeldLinesPanel', () => {
     expect(row.textContent).toContain('open "not my number" card'); // the line\'s flag, from the server
   });
 
-  it('shows nothing when closed or outside triage mode, and the empty state when no line is held', async () => {
+  it('shows nothing when closed, and the empty state when no line is held', async () => {
     adminFetch.mockResolvedValue({ lines: [] });
-    const { rerender } = render(<HeldLinesPanel held={{ open: true, lines: [], loading: false }} isAdmin triageMode={false} onRelease={() => {}} />);
+    const { rerender } = render(<HeldLinesPanel held={{ open: false, lines: [], loading: false }} isAdmin onRelease={() => {}} />);
     expect(screen.queryByText('Held lines')).toBeNull();
-    rerender(<HeldLinesPanel held={{ open: false, lines: [], loading: false }} isAdmin triageMode onRelease={() => {}} />);
-    expect(screen.queryByText('Held lines')).toBeNull();
-    rerender(<HeldLinesPanel held={{ open: true, lines: [], loading: false }} isAdmin triageMode onRelease={() => {}} />);
+    rerender(<HeldLinesPanel held={{ open: true, lines: [], loading: false }} isAdmin onRelease={() => {}} />);
     expect(screen.getByText('No held lines.')).toBeInTheDocument();
   });
 
@@ -66,7 +64,7 @@ describe('useHeldLines + HeldLinesPanel', () => {
     adminFetch.mockResolvedValue({ lines: [line] });
     const { rerender } = render(<Harness isAdmin={false} />);
     expect(screen.queryByRole('button', { name: /held lines/i })).toBeNull();
-    rerender(<HeldLinesPanel held={{ open: true, lines: [line], loading: false }} isAdmin={false} triageMode onRelease={() => {}} />);
+    rerender(<HeldLinesPanel held={{ open: true, lines: [line], loading: false }} isAdmin={false} onRelease={() => {}} />);
     expect(screen.queryByText('Held lines')).toBeNull();
     expect(adminFetch).not.toHaveBeenCalled();
   });

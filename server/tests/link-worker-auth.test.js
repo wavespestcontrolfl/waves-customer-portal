@@ -57,8 +57,9 @@ const {
 } = require('../middleware/link-worker-auth');
 
 const SECRET = 'test-secret';
+const DEFAULT_URL = '/api/integrations/watchdog-worker/status?type=outreach&n=5';
 
-function makeReq({ method = 'GET', url = '/api/integrations/backlink-worker/claim?type=outreach&n=5', headers = {}, rawBody } = {}) {
+function makeReq({ method = 'GET', url = DEFAULT_URL, headers = {}, rawBody } = {}) {
   const [path, qs = ''] = url.split('?');
   const query = Object.fromEntries(new URLSearchParams(qs).entries());
   const [baseUrl, tail] = [path.split('/').slice(0, 4).join('/'), '/' + path.split('/').slice(4).join('/')];
@@ -72,7 +73,7 @@ function makeRes() {
   return res;
 }
 
-function signedHeaders({ method = 'GET', url, body, timestamp, nonce, keyId = 'hermes', secret = SECRET }) {
+function signedHeaders({ method = 'GET', url, body, timestamp, nonce, keyId = 'hermes_watchdog', secret = SECRET }) {
   const ts = timestamp || new Date().toISOString();
   const n = nonce || crypto.randomBytes(8).toString('hex');
   const bodyHash = crypto.createHash('sha256').update(body || Buffer.alloc(0)).digest('hex');
@@ -86,7 +87,7 @@ function signedHeaders({ method = 'GET', url, body, timestamp, nonce, keyId = 'h
   return { 'x-waves-key-id': keyId, 'x-waves-timestamp': ts, 'x-waves-nonce': n, 'x-waves-signature': signature };
 }
 
-async function drive(req, endpoint = 'claim') {
+async function drive(req, endpoint = 'watchdog') {
   const res = makeRes();
   const next = jest.fn();
   await linkWorkerAuth(endpoint)(req, res, next);
@@ -97,67 +98,66 @@ beforeEach(() => {
   nonceInserts.length = 0;
   auditRows.length = 0;
   nonceInsertShouldConflict = false;
-  process.env.LINK_WORKER_SECRET_HERMES = SECRET;
-  process.env.HERMES_SERVICE_TOKEN = 'legacy-bearer';
+  process.env.LINK_WORKER_SECRET_HERMES_WATCHDOG = SECRET;
   isEnabled.mockReturnValue(true);
 });
 
 describe('link-worker-auth HMAC', () => {
   test('a signed bodyless GET verifies and writes an authenticated audit row', async () => {
-    const url = '/api/integrations/backlink-worker/claim?type=outreach&n=5';
+    const url = '/api/integrations/watchdog-worker/status?type=outreach&n=5';
     const req = makeReq({ url, headers: signedHeaders({ url }) });
     const { res, next } = await drive(req);
     expect(next).toHaveBeenCalledWith();
     expect(res.statusCode).toBe(200);
-    expect(req.linkWorker).toEqual({ provider: 'hermes', authScheme: 'hmac', keyId: 'hermes' });
+    expect(req.linkWorker).toEqual({ provider: 'hermes', authScheme: 'hmac', keyId: 'hermes_watchdog' });
     expect(req.linkWorkerRequestId).toBe('req-1');
     expect(nonceInserts).toHaveLength(1);
   });
 
   test('query-param order does not matter, but a CHANGED query is rejected', async () => {
-    const signedUrl = '/api/integrations/backlink-worker/claim?type=outreach&n=5';
-    const reordered = '/api/integrations/backlink-worker/claim?n=5&type=outreach';
+    const signedUrl = '/api/integrations/watchdog-worker/status?type=outreach&n=5';
+    const reordered = '/api/integrations/watchdog-worker/status?n=5&type=outreach';
     const headers = signedHeaders({ url: signedUrl });
     const ok = await drive(makeReq({ url: reordered, headers }));
     expect(ok.next).toHaveBeenCalledWith();
     // same signature replayed with a different mode/type → 401
-    const tampered = '/api/integrations/backlink-worker/claim?n=5&type=signup';
+    const tampered = '/api/integrations/watchdog-worker/status?n=5&type=signup';
     const bad = await drive(makeReq({ url: tampered, headers: signedHeaders({ url: signedUrl }) }));
     expect(bad.res.statusCode).toBe(401);
   });
 
   test('the signature covers the RAW body bytes — a re-serialized body fails', async () => {
-    const url = '/api/integrations/backlink-worker/report';
+    const url = '/api/integrations/watchdog-worker/status';
     const body = Buffer.from('{"prospect_id": "x",  "outcome": "placed"}'); // extra whitespace
     const headers = signedHeaders({ method: 'POST', url, body });
     const okReq = makeReq({ method: 'POST', url, headers: { ...headers, 'content-length': String(body.length) }, rawBody: body });
-    const ok = await drive(okReq, 'report');
+    const ok = await drive(okReq);
     expect(ok.next).toHaveBeenCalledWith();
 
     const reserialized = Buffer.from(JSON.stringify({ prospect_id: 'x', outcome: 'placed' }));
     const badReq = makeReq({ method: 'POST', url, headers: { ...signedHeaders({ method: 'POST', url, body }), 'content-length': String(reserialized.length) }, rawBody: reserialized });
-    const bad = await drive(badReq, 'report');
+    const bad = await drive(badReq);
     expect(bad.res.statusCode).toBe(401);
   });
 
   test('a body-bearing request without captured raw bytes is rejected', async () => {
-    const url = '/api/integrations/backlink-worker/report';
+    const url = '/api/integrations/watchdog-worker/status';
     const body = Buffer.from('{"a":1}');
     const req = makeReq({ method: 'POST', url, headers: { ...signedHeaders({ method: 'POST', url, body }), 'content-length': '7' } });
-    const { res } = await drive(req, 'report');
+    const { res } = await drive(req);
     expect(res.statusCode).toBe(401);
   });
 
   test('a chunked body (no content-length) without captured raw bytes is rejected', async () => {
-    const url = '/api/integrations/backlink-worker/report';
+    const url = '/api/integrations/watchdog-worker/status';
     const body = Buffer.from('a=1');
     const req = makeReq({ method: 'POST', url, headers: { ...signedHeaders({ method: 'POST', url, body }), 'transfer-encoding': 'chunked', 'content-type': 'application/x-www-form-urlencoded' } });
-    const { res } = await drive(req, 'report');
+    const { res } = await drive(req);
     expect(res.statusCode).toBe(401);
   });
 
   test('a replayed nonce is rejected by the insert-first consumption', async () => {
-    const url = '/api/integrations/backlink-worker/claim';
+    const url = '/api/integrations/watchdog-worker/status';
     const headers = signedHeaders({ url });
     const first = await drive(makeReq({ url, headers }));
     expect(first.next).toHaveBeenCalledWith();
@@ -168,14 +168,14 @@ describe('link-worker-auth HMAC', () => {
   });
 
   test('a stale timestamp is rejected', async () => {
-    const url = '/api/integrations/backlink-worker/claim';
+    const url = '/api/integrations/watchdog-worker/status';
     const stale = new Date(Date.now() - 6 * 60 * 1000).toISOString();
     const { res } = await drive(makeReq({ url, headers: signedHeaders({ url, timestamp: stale }) }));
     expect(res.statusCode).toBe(401);
   });
 
   test('nonce rows are persisted with the SIGNED timestamp (sweep runs on it)', async () => {
-    const url = '/api/integrations/backlink-worker/claim';
+    const url = '/api/integrations/watchdog-worker/status';
     const future = new Date(Date.now() + 4 * 60 * 1000).toISOString();
     const { next } = await drive(makeReq({ url, headers: signedHeaders({ url, timestamp: future }) }));
     expect(next).toHaveBeenCalledWith();
@@ -183,91 +183,48 @@ describe('link-worker-auth HMAC', () => {
   });
 
   test('an unknown key id is 401; a known key without its env is 503', async () => {
-    const url = '/api/integrations/backlink-worker/claim';
+    const url = '/api/integrations/watchdog-worker/status';
     const unknown = await drive(makeReq({ url, headers: signedHeaders({ url, keyId: 'nope' }) }));
     expect(unknown.res.statusCode).toBe(401);
-    delete process.env.LINK_WORKER_SECRET_HERMES;
+    delete process.env.LINK_WORKER_SECRET_HERMES_WATCHDOG;
     const unconfigured = await drive(makeReq({ url, headers: signedHeaders({ url }) }));
     expect(unconfigured.res.statusCode).toBe(503);
   });
 
-  test('a key cannot reach an endpoint outside its capability set', async () => {
-    const url = '/api/integrations/vendor-price-worker/report';
-    const { res } = await drive(makeReq({ method: 'POST', url, headers: signedHeaders({ method: 'POST', url }) }), 'vendor_price');
-    expect(res.statusCode).toBe(403); // hermes key: claim/report only
-  });
-
-  test('commitments reader is HMAC-only and cannot enter other lanes', async () => {
-    process.env.LINK_WORKER_SECRET_HERMES_COMMITMENTS = 'commitments-test';
-    const url = '/api/integrations/commitments-worker/open?limit=2&offset=0';
-    const headers = signedHeaders({ url, keyId: 'hermes_commitments', secret: 'commitments-test' });
-    expect((await drive(makeReq({ url, headers }), 'commitments_read')).next).toHaveBeenCalledWith();
-    for (const endpoint of ['claim', 'report', 'watchdog', 'vendor_price', 'vendor_login']) {
-      expect((await drive(makeReq({ url, headers }), endpoint)).res.statusCode).toBe(403);
-    }
-    expect((await drive(makeReq({ url, headers: signedHeaders({ url }) }), 'commitments_read')).res.statusCode).toBe(403);
-    expect((await drive(makeReq({ url, headers: { authorization: 'Bearer legacy-bearer' } }), 'commitments_read')).res.statusCode).toBe(403);
-    expect((await drive(makeReq({ url, headers: signedHeaders({ url, keyId: 'hermes_commitments' }) }), 'commitments_read')).res.statusCode).toBe(401);
-    delete process.env.LINK_WORKER_SECRET_HERMES_COMMITMENTS;
-    expect((await drive(makeReq({ url, headers }), 'commitments_read')).res.statusCode).toBe(503);
-  });
-
-  test('the hermes_watchdog key reaches ONLY the watchdog endpoint and has its own secret', async () => {
-    process.env.LINK_WORKER_SECRET_HERMES_WATCHDOG = 'watchdog-secret';
+  test('the key reaches only its own endpoint', async () => {
     const url = '/api/integrations/watchdog-worker/status';
-    const req = makeReq({ url, headers: signedHeaders({ url, keyId: 'hermes_watchdog', secret: 'watchdog-secret' }) });
-    const ok = await drive(req, 'watchdog');
-    expect(ok.next).toHaveBeenCalledWith();
-    expect(req.linkWorker).toEqual({ provider: 'hermes', authScheme: 'hmac', keyId: 'hermes_watchdog' });
-
-    // the backlink secret does not sign for the watchdog key
-    const crossSigned = await drive(makeReq({ url, headers: signedHeaders({ url, keyId: 'hermes_watchdog' }) }), 'watchdog');
-    expect(crossSigned.res.statusCode).toBe(401);
-    // the watchdog key cannot claim prospects
-    const claimUrl = '/api/integrations/backlink-worker/claim';
-    const escalate = await drive(makeReq({ url: claimUrl, headers: signedHeaders({ url: claimUrl, keyId: 'hermes_watchdog', secret: 'watchdog-secret' }) }), 'claim');
-    expect(escalate.res.statusCode).toBe(403);
-    // the backlink key cannot read the watchdog snapshot
-    const backlinkKey = await drive(makeReq({ url, headers: signedHeaders({ url }) }), 'watchdog');
-    expect(backlinkKey.res.statusCode).toBe(403);
-    // and the legacy bearer is not extended to the new lane
-    const bearer = await drive(makeReq({ url, headers: { authorization: 'Bearer legacy-bearer' } }), 'watchdog');
-    expect(bearer.res.statusCode).toBe(403);
-    delete process.env.LINK_WORKER_SECRET_HERMES_WATCHDOG;
-    const unconfigured = await drive(makeReq({ url, headers: signedHeaders({ url, keyId: 'hermes_watchdog', secret: 'watchdog-secret' }) }), 'watchdog');
-    expect(unconfigured.res.statusCode).toBe(503);
-  });
-});
-
-describe('link-worker-auth bearer transition', () => {
-  test('the legacy bearer is still accepted and audited as bearer', async () => {
-    const req = makeReq({ headers: { authorization: 'Bearer legacy-bearer' } });
-    const { next } = await drive(req);
-    expect(next).toHaveBeenCalledWith();
-    expect(req.linkWorker).toEqual({ provider: 'hermes', authScheme: 'bearer', keyId: 'hermes-bearer' });
+    expect((await drive(makeReq({ url, headers: signedHeaders({ url }) }), 'claim')).res.statusCode).toBe(403);
   });
 
-  test('bearer works on the vendor endpoints too (shared hermesAuth successor)', async () => {
-    const req = makeReq({ url: '/api/integrations/vendor-login-worker/claim', headers: { 'x-hermes-token': 'legacy-bearer' } });
-    const { next } = await drive(req, 'vendor_login');
-    expect(next).toHaveBeenCalledWith();
+  test.each(['hermes', 'hermes_vendor', 'hermes_commitments'])('the removed %s key is unknown, even with its old secret still set', async (keyId) => {
+    const url = '/api/integrations/watchdog-worker/status';
+    const name = `LINK_WORKER_SECRET_${keyId.toUpperCase()}`;
+    process.env[name] = 'old-secret';
+    const { res, next } = await drive(makeReq({ url, headers: signedHeaders({ url, keyId, secret: 'old-secret' }) }));
+    delete process.env[name];
+    expect(res.statusCode).toBe(401);
+    expect(next).not.toHaveBeenCalled();
   });
 
-  test('bearer mismatch is 401, unset token is 503, gate off is 403', async () => {
-    const bad = await drive(makeReq({ headers: { authorization: 'Bearer wrong' } }));
-    expect(bad.res.statusCode).toBe(401);
+  test('the removed bearer token is refused, even with its old value still set', async () => {
+    process.env.HERMES_SERVICE_TOKEN = 'legacy-bearer';
+    for (const headers of [{ authorization: 'Bearer legacy-bearer' }, { 'x-hermes-token': 'legacy-bearer' }]) {
+      const { res, next } = await drive(makeReq({ headers }));
+      expect(res.statusCode).toBe(401);
+      expect(next).not.toHaveBeenCalled();
+    }
     delete process.env.HERMES_SERVICE_TOKEN;
-    const unconfigured = await drive(makeReq({ headers: {} }));
-    expect(unconfigured.res.statusCode).toBe(503);
+  });
+
+  test('gate off is 403', async () => {
     isEnabled.mockReturnValue(false);
-    const gated = await drive(makeReq({ headers: { authorization: 'Bearer legacy-bearer' } }));
-    expect(gated.res.statusCode).toBe(403);
+    expect((await drive(makeReq({ headers: signedHeaders({ url: DEFAULT_URL }) }))).res.statusCode).toBe(403);
   });
 });
 
 describe('audit finalization', () => {
   test('finalizeWorkerRequest updates the pre-inserted row', async () => {
-    const req = makeReq({ headers: { authorization: 'Bearer legacy-bearer' } });
+    const req = makeReq({ headers: signedHeaders({ url: DEFAULT_URL }) });
     await drive(req);
     await finalizeWorkerRequest(req, 'empty_claim');
     expect(auditRows.some((r) => r.finalized === req.linkWorkerRequestId && r.result === 'empty_claim')).toBe(true);
@@ -275,7 +232,7 @@ describe('audit finalization', () => {
 
   test('finalize without an audit row is a no-op (false), a persisted update resolves true, and update failures resolve false — never throw', async () => {
     await expect(finalizeWorkerRequest({}, 'leased')).resolves.toBe(false);
-    const req = makeReq({ headers: { authorization: 'Bearer legacy-bearer' } });
+    const req = makeReq({ headers: signedHeaders({ url: DEFAULT_URL }) });
     await drive(req);
     await expect(finalizeWorkerRequest(req, 'empty_claim')).resolves.toBe(true);
     mockDb.mockImplementationOnce(() => ({ where: () => ({ update: async () => { throw new Error('db down'); } }) }));
@@ -293,7 +250,7 @@ describe('canonicalTarget encoding', () => {
     expect(canonicalTarget('/x?q=a+b')).toBe('/x?q=a%20b');
   });
   test('a request signed over a reserved-punctuation query verifies', async () => {
-    const url = "/api/integrations/backlink-worker/claim?note=don't(stop)*now!";
+    const url = "/api/integrations/watchdog-worker/status?note=don't(stop)*now!";
     const { next } = await drive(makeReq({ url, headers: signedHeaders({ url }) }));
     expect(next).toHaveBeenCalledWith();
   });
@@ -302,7 +259,7 @@ describe('canonicalTarget encoding', () => {
 describe('rawBodyVerify scope', () => {
   test('captures bytes only for worker routes', () => {
     const buf = Buffer.from('{"a":1}');
-    const workerReq = { originalUrl: '/api/integrations/backlink-worker/report' };
+    const workerReq = { originalUrl: '/api/integrations/watchdog-worker/status' };
     rawBodyVerify(workerReq, {}, buf);
     expect(workerReq.rawBody.equals(buf)).toBe(true);
     const otherReq = { originalUrl: '/api/requests' };

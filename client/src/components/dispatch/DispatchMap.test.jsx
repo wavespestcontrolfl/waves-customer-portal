@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 // Google's map is a stand-in: a marker is a button with its title, and its drag is called by hand.
-const google = vi.hoisted(() => ({ map: null, markers: {}, lines: [], loader: { isLoaded: true } }));
+const google = vi.hoisted(() => ({ map: null, markers: {}, lines: [], areas: [], loader: { isLoaded: true } }));
 vi.mock('@react-google-maps/api', () => ({
   useJsApiLoader: () => google.loader,
   GoogleMap: function GoogleMap({ children, onLoad }) {
@@ -14,6 +14,7 @@ vi.mock('@react-google-maps/api', () => ({
   },
   MarkerF: (props) => { google.markers[props.title] = props; return <button type="button" onClick={props.onClick}>{`dot ${props.title}`}</button>; },
   OverlayViewF: ({ children }) => children,
+  PolygonF: ({ path }) => { google.areas.push(path); return null; },
   PolylineF: ({ path, options }) => { google.lines.push([options.strokeColor, path]); return null; },
 }));
 
@@ -27,7 +28,7 @@ const map = (props) => <DispatchMap routes={[]} done={[]} shown="all" onOpenTech
 const words = () => screen.getAllByRole('button').map((button) => button.getAttribute('aria-label')).filter(Boolean);
 
 beforeEach(() => {
-  Object.assign(google, { map: { fitBounds: vi.fn() }, markers: {}, lines: [], loader: { isLoaded: true } });
+  Object.assign(google, { map: { fitBounds: vi.fn(), overlayMapTypes: { push: vi.fn(), removeAt: vi.fn(), getArray: () => [] } }, markers: {}, lines: [], areas: [], loader: { isLoaded: true } });
   vi.stubGlobal('google', { maps: { Size: class {}, Point: class {}, LatLngBounds: class { extend() {} } } });
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -135,4 +136,35 @@ it('keeps a sideways finger on the map for the map, not the page swipe', () => {
   expect(openSection).not.toHaveBeenCalled();
   swipe(screen.getByText('Rows'));
   expect(openSection).toHaveBeenCalledWith('schedule');
+});
+
+it('the line follows the road where it is known, and the map is fitted to it once more when it comes', () => {
+  const road = [{ lat: 27.5, lng: -82.5 }, { lat: 27.9, lng: -82.5 }, { lat: 27.4, lng: -82.4 }];
+  const props = { routes: [route('111', 'Ann', [stop('a', 'Stop A.')])] };
+  const { rerender } = render(map(props));
+  expect(google.lines.at(-1)[1]).toHaveLength(2);
+  rerender(map({ ...props, roads: { 111: road } }));
+  expect(google.lines.at(-1)[1]).toEqual(road);
+  expect(google.map.fitBounds).toHaveBeenCalledTimes(2);
+  // Lost and back, or shorter: the map stays where the finger left it.
+  rerender(map(props));
+  rerender(map({ ...props, roads: { 111: road.slice(1) } }));
+  expect(google.map.fitBounds).toHaveBeenCalledTimes(2);
+});
+
+it('outlines a storm warning, and does not move the map for it', () => {
+  const storm = [{ lat: 27.6, lng: -82.3 }, { lat: 27.7, lng: -82.2 }, { lat: 27.5, lng: -82.1 }];
+  const props = { routes: [route('111', 'Ann', [stop('a', 'Stop A.')])] };
+  const { rerender } = render(map(props));
+  rerender(map({ ...props, storms: [storm] }));
+  expect(google.areas).toEqual([storm]);
+  expect(google.map.fitBounds).toHaveBeenCalledTimes(1);
+});
+
+it('the line does not go back to a stop the truck left open, and nobody has to have a next stop', () => {
+  render(map({ routes: [route('111', 'Ann', [stop('a', 'Stop A.', { left: true, arrival: null }), stop('b', 'Stop B.'), stop('c', 'Stop C.')])] }));
+  expect(google.lines.at(-1)[1]).toHaveLength(3);
+  cleanup();
+  render(map({ routes: [{ ...route('111', 'Ann', [stop('a', 'Stop A.', { left: true, arrival: null })]), next: undefined }] }));
+  expect(words()).toEqual(['Ann Sample']);
 });

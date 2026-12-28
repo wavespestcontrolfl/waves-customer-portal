@@ -22,24 +22,27 @@ jest.mock('../models/db', () => {
   return db;
 });
 
+jest.mock('../services/vehicle-mileage', () => ({ truckUse: jest.fn(async () => ({ trucks: [], fuelCost: 0 })), oneTruck: jest.fn() }));
+
 const db = require('../models/db');
+const { truckUse } = require('../services/vehicle-mileage');
 const { getFleetOverview, generateMaintenanceAlert, recordMaintenance } = require('../services/equipment-maintenance');
 
 afterEach(() => { jest.useRealTimers(); db.calls.length = 0; db.noOpenAlert = false; db.firstRows = null; });
 
 // performed_at is a timestamp, so its YTD bound is the instant of midnight ET
-// on Jan 1 (05:00 UTC in winter); log_date is a DATE and takes the day.
+// on Jan 1 (05:00 UTC in winter); trips and charges are dated by day.
 test.each([
   ['10 PM ET on Dec 31 (already Jan 1 in UTC)', '2027-01-01T03:00:00Z', '2026-01-01', '2026-01-01T05:00:00.000Z'],
   ['12:01 AM ET on Jan 1', '2027-01-01T05:01:00Z', '2027-01-01', '2027-01-01T05:00:00.000Z'],
 ])('YTD starts at the ET year: %s', async (_label, now, yearStart, etMidnight) => {
   jest.useFakeTimers({ now: new Date(now) });
   await getFleetOverview();
-  const ytd = db.calls.filter(([table, name, args]) => name === 'where' && ['maintenance_records', 'vehicle_mileage_log'].includes(table) && args[1] === '>=');
+  const ytd = db.calls.filter(([table, name, args]) => name === 'where' && table === 'maintenance_records' && args[1] === '>=');
   expect(ytd.map(([table, , args]) => [table, args[0], args[2]])).toEqual([
     ['maintenance_records', 'performed_at', new Date(etMidnight)],
-    ['vehicle_mileage_log', 'log_date', yearStart],
   ]);
+  expect(truckUse).toHaveBeenLastCalledWith({ from: yearStart });
 });
 
 // The next due date counts from today's ET date: at 10:30 PM ET on Oct 30 the

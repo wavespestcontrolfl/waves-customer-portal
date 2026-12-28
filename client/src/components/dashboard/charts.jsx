@@ -3,6 +3,8 @@
 // green = revenue and healthy, blue = main data, amber = soft warning, red = failing only.
 
 import { useState } from 'react';
+import { channelHeadline } from '../../lib/adsHeadlines';
+import { BarRows, Exhibit } from './exhibits';
 import {
   Area,
   AreaChart,
@@ -609,12 +611,11 @@ export function AttributionScorecard({ callsBySource, leadsBySource, channelMix,
       </Button>
       {channels.length > 0 && (
         <div className="mt-4 border-0 border-t border-solid border-[var(--border-default)] pt-4">
-          <div className="mb-3 text-14 font-medium text-ink-secondary">Channel mix · first contact</div>
-          <ul className="m-0 list-none space-y-3 p-0">
-            {channels.map((c) => (
-              <BarRow as="li" key={c.channel} label={<span className="capitalize">{c.channel}</span>} value={`${fmtInt(c.leads)} · ${c.pctOfTotal}%`} share={c.pctOfTotal} />
-            ))}
-          </ul>
+          <Exhibit card={false} headline={channelHeadline(channels)}>
+            <BarRows max={100} rows={channels.map((c) => (
+              { key: c.channel, label: <span className="capitalize">{c.channel.replace(/_/g, ' ')}</span>, amount: c.pctOfTotal, value: `${fmtInt(c.leads)} · ${c.pctOfTotal}%` }
+            ))} />
+          </Exhibit>
         </div>
       )}
     </UiSurface>

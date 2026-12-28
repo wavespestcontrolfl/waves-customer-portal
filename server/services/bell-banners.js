@@ -58,7 +58,7 @@ const BELL_BANNER_KINDS = Object.freeze({
   // A chargeback opened (routes/stripe-webhook.js, owner 2026-12-24): days to answer it, so no banner at night.
   dispute_opened: Object.freeze({ nightQuiet: true }),
   // What a technician's own phone would have said (tech-alerts.js, owner 2026-12-26): at the hour it happens, as it was.
-  tech_alert_office: Object.freeze({ nightQuiet: false }),
+  tech_alert_office: Object.freeze({ nightQuiet: true }),
 });
 
 const QUIET_FROM_HOUR = 21;
@@ -143,7 +143,8 @@ async function committedRing({ id, rungAt }) {
 async function sendBanner(ring, triggerKey, caller) {
   try {
     // The hour is judged now, when the banner would go, not when the row was written.
-    if (BELL_BANNER_KINDS[triggerKey].nightQuiet && isNightQuiet(new Date())) return null;
+    // `bannerAnyHour`: the writer's own alert can not wait ("leave now" for a stop due in minutes).
+    if (BELL_BANNER_KINDS[triggerKey].nightQuiet && !caller.bannerAnyHour && isNightQuiet(new Date())) return null;
     const stored = await committedRing(ring);
     if (!stored) return null;
     const { triggerNotification } = require('./notification-triggers');

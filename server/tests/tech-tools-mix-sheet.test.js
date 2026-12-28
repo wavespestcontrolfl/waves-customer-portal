@@ -48,13 +48,13 @@ test('with no input it reads the stop they are at, else the next one', async () 
   expect(await ask({})).toMatchObject({ stop: { service_id: 'v-next', service: 'Pest' }, note: 'sheet of v-next' });
 });
 
-test('the answer carries product warnings only while the technician alerts are on', async () => {
+test('the answer never carries product warnings, technician alerts on or off', async () => {
   const had = process.env.GATE_TECH_ALERTS;
   try {
     for (const on of [false, true]) {
       process.env.GATE_TECH_ALERTS = String(on);
       await ask({});
-      expect(stopMixSheet).toHaveBeenLastCalledWith('v-next', { productWarnings: on });
+      expect(stopMixSheet).toHaveBeenLastCalledWith('v-next', { productWarnings: false });
     }
   } finally {
     if (had === undefined) delete process.env.GATE_TECH_ALERTS; else process.env.GATE_TECH_ALERTS = had;

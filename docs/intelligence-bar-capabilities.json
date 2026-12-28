@@ -98,7 +98,7 @@
     {"id":"e7d77e001d0615f0ec2d42af","module":"AuthenticatedCallAudio.jsx","ui":{"file":"client/src/components/admin/AuthenticatedCallAudio.jsx","line":153,"handler":"fetchRecording"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"uO7EZpg19LQklMn881rflDb_WCzIGdwDvHpUXkZN2TU","evidence":["client/src/pages/admin/OwnLineMissedCalls.test.jsx","server/tests/tech-line-calls-postgres.test.js"],"exception":{"review":"Technician's own Waves number (owner 2026-12-21): the office path is unchanged (admin-only call audio); a technician's path is GET /tech/line/missed-calls/:id/voicemail, limited to their own number.","reason":"Read-only audio playback. Writes nothing and claims no Intelligence Bar capability."}},
     {"id":"10668b5a5df987d064228013","module":"DispatchPageV2.jsx","ui":{"file":"client/src/pages/admin/DispatchPageV2.jsx","line":568,"handler":"useTechnicianSender"},"operation":{"method":"GET","endpoint":"/admin/communications/sender","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"3CjNRL0Yetse9jCfqsD199Tbze3Qo5mDA_ugs3fNxA8","evidence":["client/src/pages/admin/DispatchPageV2.message-in-place.test.jsx"],"exception":{"review":"Technician's own Waves number (owner 2026-12-21): the same GET /admin/communications/sender read the Messages composer makes, with the server's technician limits.","reason":"Read-only: names the number a technician's text will leave from. Sends nothing and claims no Intelligence Bar capability."}},
     {"id":"d8a0e9883789fd6396eddf34","module":"OwnLineMissedCalls.jsx","ui":{"file":"client/src/pages/admin/OwnLineMissedCalls.jsx","line":13,"handler":"OwnLineMissedCalls"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"3oNSHuMUNqQk2_QdDAJJ5btY3Mczxcln66xbzKD3FSg","evidence":["client/src/pages/admin/OwnLineMissedCalls.test.jsx","server/tests/tech-line-calls-postgres.test.js"],"exception":{"review":"Technician's own Waves number (owner 2026-12-21): traced to GET /tech/line/missed-calls, which returns calls to the signed-in technician's own number only.","reason":"Read-only list of the technician's own missed calls and voicemails. Writes nothing and claims no Intelligence Bar capability."}},
-    {"id":"69fed8e8549c3c0ac905a723","module":"shared admin","ui":{"file":"client/src/components/schedule/techLineCall.js","line":21,"handler":"callFromTechLine"},"operation":{"method":"POST","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"7n0USZkBd3RZZ5cK4OIYTqbOkTQnXDFVx-0CX1tNs1Q","evidence":["client/src/components/schedule/techLineCall.test.js","server/tests/tech-line.test.js"],"exception":{"review":"Technician's own Waves number (owner 2026-12-21): traced to the existing POST /tech/line/call, which checks the visit belongs to the signed-in technician and rings that technician first.","reason":"A technician taps Call on their own stop. No Intelligence Bar tool places this call, so it stays unsupported/unverified; it is not claimed as covered."}},
+    {"id":"69fed8e8549c3c0ac905a723","module":"shared admin","ui":{"file":"client/src/components/schedule/techLineCall.js","line":21,"handler":"callFromTechLine"},"operation":{"method":"POST","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"YCdQFjVCy79WastLE4g2j-5RXk2RQ80p9Fa_kvGyGNU","evidence":["client/src/components/schedule/techLineCall.test.js","server/tests/tech-line.test.js"],"exception":{"review":"Technician's own Waves number (owner 2026-12-21): traced to the existing POST /tech/line/call (the customer, or the visit's on-site contact), which checks the visit belongs to the signed-in technician and rings that technician first.","reason":"A technician taps Call on their own stop. No Intelligence Bar tool places this call, so it stays unsupported/unverified; it is not claimed as covered."}},
     {"id":"baa37fd4b8e511b0d790e0bf","module":"shared admin","ui":{"file":"client/src/components/schedule/techLineCall.js","line":15,"handler":"callFromTechLine"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"vvGrXGGTSjdbR3_M_V0uYf9rj0bGsEdbUBk1ypzq8RA","evidence":["client/src/components/schedule/techLineCall.test.js"],"exception":{"review":"Technician's own Waves number (owner 2026-12-21): the same GET /tech/line read other technician screens make; the route answers for the signed-in technician only.","reason":"Read-only: asks whether the technician has their own number before a call is placed. Claims no Intelligence Bar capability."}},
     {"id":"0a07a33e9167cd68241ed28b","module":"shared admin","ui":{"file":"client/src/hooks/useTechnicianSenders.js","line":17,"handler":"useTechnicianSenders"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"vvGrXGGTSjdbR3_M_V0uYf9rj0bGsEdbUBk1ypzq8RA","evidence":["client/src/pages/admin/CommunicationsPageV2.technician-composer.test.jsx"],"exception":{"review":"Technician's own Waves number (owner 2026-12-21): the same GET /tech/line read other technician screens make; the route answers for the signed-in technician only.","reason":"Read-only: asks which Waves number is the technician's own, to list it first in the composer. Sends nothing, writes nothing and claims no Intelligence Bar capability."}},
     {"id":"09aa9996cb2892970dc2f5bc","module":"shared admin","ui":{"file":"client/src/pages/tech/TechWalkupEstimatePage.jsx","line":318,"handler":"TechWalkupEstimatePage"},"operation":{"method":"GET","endpoint":"/admin/today","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"lgG5RST81iri7KCi9sT5zxSZBCbrS8lZKNjYAe_Fqbk","exception":{"review":"PR #10038 Quote QR hand-phone walk-up navigation between /admin/today and /admin/walkup-estimate/:intakeId.","reason":"Client-side React Router navigation for technician walk-up flow; not an Intelligence Bar server tool."}},
@@ -364,26 +364,6 @@
       "exception": {
         "review": "Blog audit 2026-10-30 (BLOG-12): the Registry inventory read adds an offset so Previous / Next can reach every filtered row; the server already paged by offset and returned the filtered total. Covered by ContentRegistryPage.test.jsx.",
         "reason": "Existing authenticated read-only GET /admin/content-registry; it only gains an offset query parameter. Method, authorization and server contract are unchanged, and it writes nothing."
-      }
-    },
-    {
-      "id": "014bb22a7cbdfcaf168c457f",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/techRewards/ProtocolAudit.jsx",
-        "line": 20,
-        "handler": "call"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/tech-protocol-audits:param",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "8_nVNUD6xcDpfrgnW3oqeNYxKZS40G9sb06CTicqCKg",
-      "exception": {
-        "review": "Tech Rewards Plan D5-3 owner protocol audit (owner ruling 2026-11-20), traced in-session UI -> server/routes/admin-tech-protocol-audit.js (admin only) -> services/tech-protocol-audit.js -> tech_protocol_audits; server/tests/admin-tech-protocol-audit-route.test.js covers 401/403 and error mapping, tech-protocol-audit-postgres.test.js covers eligibility, the stable sample, the one-row upsert and that visits and records stay untouched, ProtocolAudit.test.jsx covers the tab.",
-        "reason": "Admin-only screen: GET the month board and PUT one match/mismatch mark on a sampled visit. It writes only tech_protocol_audits, changes no visit or record and sends nothing. Intelligence Bar action support remains unverified, with no tool parity claim."
       }
     },
     {
@@ -4873,7 +4853,7 @@
       "module": "AdminInvoicesPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/AdminInvoicesPage.jsx",
-        "line": 2567,
+        "line": 2943,
         "handler": "openAttachment"
       },
       "operation": {
@@ -4882,7 +4862,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "IzWxWiVPVw7hQFJ1cjLkBks4eKu3RA8nYISoSNwQ8no",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "EW4_toIwFLFVzaF3p665C4VaaP_WecAcZXxmYgo5EqE",
+      "exception": {
+        "review": "client/src/pages/admin/AdminInvoicesPage.test.jsx; docs/design/decisions/2026-12-28-nine-fewer-trips-and-add-files.md",
+        "reason": "Same request for the same invoice; the id now arrives as invoiceId because the code moved into useInvoiceFiles. Endpoint, method and effect are unchanged. No Intelligence Bar tool does this, so it stays unsupported/unverified."
+      }
     },
     {
       "id": "1c7bf6827b4286845353121f",
@@ -9565,27 +9550,6 @@
       "exception": {
         "review": "PR #4474; AgentShadowDraftsPage.foundation.test.jsx covers successful writes followed by failed refreshes for both sealed-exam actions and verifies GET-only retry.",
         "reason": "Existing sealed-exam GET is now called separately after sealing items and starting a run so failed refreshes can be retried without repeating either POST. Same authenticated read, response and permissions; no new mutation or Intelligence Bar capability. Parity remains unsupported/unverified."
-      }
-    },
-    {
-      "id": "3793a6a62572e63c551bf2f0",
-      "module": "CallLogTabV2.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/CallLogTabV2.jsx",
-        "line": 725,
-        "handler": "handleRouteFeedback"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/calls/:param/route-feedback",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "uWeQoGISDKBVVvjDu4uF0Y4eBa368an2_OxO4fAXbLM",
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "y8a3zVx6G6abfc2Tp0Hcs6bZCgsJ8qc1auSfiID9VRE",
-      "exception": {
-        "review": "PR #5446 (auto-routed verdict binding): the calls-tab route-feedback POST now also sends routeDecisionRevision (the decision row's xmin, which changes on every update) beside routeDecisionId; the server rejects a stale displayed decision with 409 and the tab reloads the call.",
-        "reason": "Same existing request, method and handler; the payload gains the displayed decision id and its revision (the row's xmin) so the server can refuse a verdict on a decision refreshed or superseded since it rendered (409 STALE_ROUTE_DECISION). No new Intelligence Bar tool or verified capability is introduced: this site remains unsupported/unverified."
       }
     },
     {
@@ -14779,7 +14743,7 @@
       "reviewedFingerprint": "4aa2t13jwmpQVWOwc3_NkGGylB2n9s4HL_PbrNGlfwU",
       "exception": {
         "review": "PR #6976 (Undo last manual payment); server/services/invoice-manual-payment-undo.js; server/tests/invoice-manual-payment-undo-postgres.test.js, client/src/pages/admin/AdminInvoicesFoundation.test.jsx",
-        "reason": "New Invoices page write: Undo the last manual payment (cash, check, Zelle, Venmo, PayPal, other) the same Eastern day, before any receipt, reminder or later event (undoManualPayment), dark behind GATE_UNDO_MANUAL_PAYMENT. The Intelligence Bar has no undo tool and cannot undo a payment; that is a later PR. Parity remains unverified."
+        "reason": "New Invoices page write: Undo the last manual payment (cash, check, Zelle, Venmo, PayPal, other), also on a later day or after a receipt or reminder (undoManualPayment), dark behind GATE_UNDO_MANUAL_PAYMENT. The Intelligence Bar has no undo tool and cannot undo a payment; that is a later PR. Parity remains unverified."
       }
     },
     {
@@ -16570,30 +16534,6 @@
       },
       "baselineFingerprint": "TeYbfmK2bOn9__XiFDUbyw9-qfQBrx8ePX1TSWp3WW0",
       "status": "unmapped"
-    },
-    {
-      "id": "63665ddcbc1eb9baa9cd87bf",
-      "module": "Customer360ProfileV2.jsx",
-      "ui": {
-        "file": "client/src/components/admin/Customer360ProfileV2.jsx",
-        "line": 9268,
-        "handler": "save"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/customers/:param/contact-notification-prefs/:param",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "FwmrUnyqHfvgg0oAY1ajaEWr0CipVupGDPJeafKDdow",
-      "evidence": [
-        "server/tests/admin-customers-contact-notification-prefs-route.test.js",
-        "client/src/components/admin/Customer360ProfileV2.contact-notification-choices.test.jsx"
-      ],
-      "exception": {
-        "review": "PR #6364 contact login follow-ups: the panel's Edit saves one slot through PUT /admin/customers/:id/contact-notification-prefs/:slot (adminAuthenticate + requireAdmin). Route tests cover the narrowing upsert, the audit event with field names only, CONSENT_REQUIRED when a save would turn texts on for a contact who has not agreed in the app, email-only delivery refused without an address, an empty or bad slot, and an unknown field; the client test covers the optimistic save, the refused save and the locked rows.",
-        "reason": "Staff narrowing of an on-location contact's own notification choices (purpose off, delivery choice, master switches); staff never stamp the contact's attestation. Admin-only, sends nothing to the customer, audits slot + field names only. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
-      }
     },
     {
       "id": "636bcd7ad236b3ecdc535918",
@@ -19527,7 +19467,7 @@
       "module": "AdminInvoicesPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/AdminInvoicesPage.jsx",
-        "line": 3024,
+        "line": 2957,
         "handler": "deleteAttachment"
       },
       "operation": {
@@ -19537,10 +19477,10 @@
       },
       "baselineFingerprint": "-ebn5UHoLOmB_T99qgXgoJWdxvpUg-vVqRd6UFFsOj8",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "jHeWKa3NjPPMPnpDoME4sFApKb8SK9amBu1GgGX7szA",
+      "reviewedFingerprint": "9_j31Rz4gAb2AUN2C-WTg1lJK7fc80FZJfCEK2oSfVk",
       "exception": {
-        "review": "docs/design/admin-financial-ui-request-census-2026-09-09.md#invoices; PR #4323 focused tests and synthetic browser workflow evidence",
-        "reason": "The request/export call has an identical normalized AST to main 82c09751c; only source formatting changed during the shared-control migration. Endpoints, methods and payloads are unchanged. Intelligence Bar parity remains unverified."
+        "review": "client/src/pages/admin/AdminInvoicesPage.test.jsx; docs/design/decisions/2026-12-28-nine-fewer-trips-and-add-files.md",
+        "reason": "Same request for the same invoice; the id now arrives as invoiceId because the code moved into useInvoiceFiles. Endpoint, method and effect are unchanged. No Intelligence Bar tool does this, so it stays unsupported/unverified."
       }
     },
     {
@@ -20379,35 +20319,6 @@
       },
       "baselineFingerprint": "pcZZXt9AEUJTOA4-aqTIfzY9DTeNYmDoajoEMUBNv88",
       "status": "unmapped"
-    },
-    {
-      "id": "7afad9018025d0d294150851",
-      "module": "MailProspectsPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/MailProspectsPage.jsx",
-        "line": 40,
-        "handler": "readMail"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/prospects/mail",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "VCJEgb8oxaP-MEctZ5eyjXCc9ygowknPp7nx4h-bepU",
-      "tools": [],
-      "evidence": [
-        "server/tests/mail-list.db.test.js",
-        "server/tests/admin-prospects-routes.test.js",
-        "client/src/pages/admin/MailProspectsPage.test.jsx"
-      ],
-      "permission": "Existing adminAuthenticate + requireAdmin at router level (server/routes/admin-prospects.js)",
-      "approval": "None: read-only fetch when the Mail tab opens, the view changes or Try again is pressed.",
-      "inputsAndEffects": "The view (homes, not eligible or no match yet). Returns the new-home buyers from the county deed list with their counts, reasons and the time of the last check; changes nothing.",
-      "exception": {
-        "review": "Mail list (read only): the service, route, database and page tests cover the three views, the counts, the 300-row cut, the empty and no-run states and the error states.",
-        "reason": "Staff-only read of the county's public deed list, matched to parcels and new-home permits, so the owner can see who the postcard mailer would reach. It sends nothing to anyone, calls no AI, writes nothing, returns no sale price, seller, parcel number or permit number, and introduces no Intelligence Bar tool or claimed parity; this surface remains unsupported/unverified in the capability denominator."
-      }
     },
     {
       "id": "7b063ba271c9bf2d69ce7730",
@@ -30181,22 +30092,6 @@
       }
     },
     {
-      "id": "b5a973430662dd0c4778b6ea",
-      "module": "TriageInboxTabV2.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/TriageInboxTabV2.jsx",
-        "line": 342,
-        "handler": "TriageInboxTabV2"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": null,
-        "resolution": "unresolved"
-      },
-      "baselineFingerprint": "mkEWg5GxLQXTY2bn4urpe5SJWPaF8VLZyrAiTvXJk8Q",
-      "status": "unmapped"
-    },
-    {
       "id": "b5cba6efe7bc71e07313a9a9",
       "module": "OwedTabV2.jsx",
       "ui": {
@@ -33868,7 +33763,7 @@
         "reason": "The initial authenticated source-list GET moved from the inline Sources view into KnowledgeSources with the same response projection. Loading, error, and retry UI add no server effect; Intelligence Bar parity remains unsupported and unverified."
       }
     },
-    {"id":"25fb0752039fed2aff52ab58","module":"staff","ui":{"file":"client/src/pages/admin/staff/TeamForm.jsx","line":211,"handler":"sendTechnician"},"operation":{"method":"PUT","endpoint":"/admin/timetracking/technicians/:param","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"IPx-Xu58Jq7VMwdGRt353AzbcIgwkeYAsX6WLSySSPY","exception":{"review":"Re-reviewed 2026-12-22 for billing by a technician (#10403, GATE_TECH_BILLING, owner 2026-12-22): the PUT also carries canManageBilling, only when the admin changed the switch; covered by TimeTrackingTeam.create-estimates.test.jsx. Earlier review: Moved from client/src/pages/admin/staff/TeamTab.jsx (cac61e37bf883998ad33e433) to client/src/pages/admin/staff/TeamForm.jsx when the Add/Edit technician form became a dialog in the new admin look (2026-12-21); the method, endpoint and request body do not change. Earlier review: PR #6435 technician start points (owner 2026-10-22), re-reviewed for GATE_TECH_WORK_DAYS (owner 2026-10-25) GATE_TECH_SHIFT_HOURS (owner 2026-11-19) and the supply store (owner 2026-11-27; sent only when the admin changes it): route validation tests (admin-timetracking-supply-store.test.js) and Team-tab work-days and shift-hours vitest, admin-only fields, no logging. Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx during the Staff tab decomposition. 2026-12-22 technician office messages: Vitest and fixture browser checks.","reason":"Existing admin Team-tab Update now also sends workDays (the weekdays the tech works, null = every day, only while GATE_TECH_WORK_DAYS is on), shiftHours (the hours of each work day as { start, end } HH:MM, null = no set hours; only while GATE_TECH_SHIFT_HOURS is on and only when the admin changed the times) startPoint (where the tech starts the day: null = office, or address + lat + lng) and supplyStore (the supplier branch the tech buys from, free text, null = none; sent on Edit only) and canManageBilling (whether the technician may handle billing, sent only when the switch changed). Staff-only HR record edit on the same PUT; since 2026-12-24 staff_login (owner login, GATE_IB_STAFF_LOGINS) changes the sign-in email through the same handler and none of these other fields, and the start address is staff PII kept admin-only."}},
+    {"id":"25fb0752039fed2aff52ab58","module":"staff","ui":{"file":"client/src/pages/admin/staff/TeamForm.jsx","line":219,"handler":"sendTechnician"},"operation":{"method":"PUT","endpoint":"/admin/timetracking/technicians/:param","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"Q6c5tEHbNPLJ04jDXCxqX6DddeA5Bw4tLKeJjAvsFyE","exception":{"review":"Re-reviewed 2026-12-28 for a technician who buys supplies alone (owner 2026-12-26): the PUT also carries canBuySupplies, shown to and accepted from the owner login only, and only when it changed; covered by TimeTrackingTeam.create-estimates.test.jsx and tech-auto-buy.db.test.js. Earlier review: Re-reviewed 2026-12-22 for billing by a technician (#10403, GATE_TECH_BILLING, owner 2026-12-22): the PUT also carries canManageBilling, only when the admin changed the switch; covered by TimeTrackingTeam.create-estimates.test.jsx. Earlier review: Moved from client/src/pages/admin/staff/TeamTab.jsx (cac61e37bf883998ad33e433) to client/src/pages/admin/staff/TeamForm.jsx when the Add/Edit technician form became a dialog in the new admin look (2026-12-21); the method, endpoint and request body do not change. Earlier review: PR #6435 technician start points (owner 2026-10-22), re-reviewed for GATE_TECH_WORK_DAYS (owner 2026-10-25) GATE_TECH_SHIFT_HOURS (owner 2026-11-19) and the supply store (owner 2026-11-27; sent only when the admin changes it): route validation tests (admin-timetracking-supply-store.test.js) and Team-tab work-days and shift-hours vitest, admin-only fields, no logging. Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx during the Staff tab decomposition. 2026-12-22 technician office messages: Vitest and fixture browser checks.","reason":"Existing admin Team-tab Update now also sends workDays (the weekdays the tech works, null = every day, only while GATE_TECH_WORK_DAYS is on), shiftHours (the hours of each work day as { start, end } HH:MM, null = no set hours; only while GATE_TECH_SHIFT_HOURS is on and only when the admin changed the times) startPoint (where the tech starts the day: null = office, or address + lat + lng) and supplyStore (the supplier branch the tech buys from, free text, null = none; sent on Edit only) and canManageBilling (whether the technician may handle billing, sent only when the switch changed) and canBuySupplies (whether they buy supplies without the office; owner login only, 403 for anyone else, never set through the Intelligence Bar because it spends money). Staff-only HR record edit on the same PUT; since 2026-12-24 staff_login (owner login, GATE_IB_STAFF_LOGINS) changes the sign-in email through the same handler and none of these other fields, and the start address is staff PII kept admin-only."}},
     {
       "id": "cada7ff47949e760e729cf98",
       "module": "SEOPage.jsx",
@@ -36121,24 +36016,6 @@
       }
     },
     {
-      "id": "d96c3b40de6a9de0e2813126",
-      "module": "CallLogTabV2.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/CallLogTabV2.jsx",
-        "line": 502,
-        "handler": "loadCalls"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/calls/route-calibration",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "MvZ4mJ4rudBJLuh4YaG4Eg01yHhXNr4KJWZlvCHS9dU",
-      "reviewedFingerprint": "4wS9u8i4Cpl8FYb7_vH8pGgXDasTng16pSm10jLU3Z0",
-      "status": "reviewed_unmapped",
-      "exception": {"review":"2026-12-22 technician office messages: Vitest and fixture browser checks.","reason":"Read-only call list. A technician skips the routing review and pipeline reads the server would refuse. No write or Intelligence Bar action."}
-    },
-    {
       "id": "d97a6da8ae132b6593f3e995",
       "module": "PricingStrategyPage.jsx",
       "ui": {
@@ -36366,27 +36243,6 @@
       "exception": {
         "review": "Admin audit 2026-12-19 (Reports lane): the first send says so (expected_sent: false), so the server refuses a second copy. Endpoint and method are unchanged.",
         "reason": "Sends a customer message after a staff confirm or a saved-card charge. No Intelligence Bar parity is claimed."
-      }
-    },
-    {
-      "id": "dabfee7ff116a992c03b7a6f",
-      "module": "TriageInboxTabV2.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/TriageInboxTabV2.jsx",
-        "line": 394,
-        "handler": "recordVerdict"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": null,
-        "resolution": "unresolved"
-      },
-      "baselineFingerprint": "leuQzP-sN7LIOqNHt0ccqBAXwP8NSz9MZTK27W8iLpo",
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "ACQlve3rEXnlpDtrR-4uhY_R1Y8Fjla9SJJJ-jzo6UY",
-      "exception": {
-        "review": "PR #5446 (auto-routed verdict binding): the auto-routed verdict POST now also sends route_decision_id and route_decision_revision (the decision row's xmin); the client reloads the list on a 409 STALE_ROUTE_DECISION.",
-        "reason": "Same existing request, method and handler; the payload gains the displayed decision id and its revision (the row's xmin) so the server can refuse a verdict on a decision refreshed or superseded since it rendered (409 STALE_ROUTE_DECISION). No new Intelligence Bar tool or verified capability is introduced: this site remains unsupported/unverified."
       }
     },
     {
@@ -42485,9 +42341,9 @@
       },
       "baselineFingerprint": "bD_41INF407Nfe5lkbpyWSOyxmkFJFySU41hFSaJVG0",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "g2suWWmd8J3_gZVofZdOcV889U17bsdn7KrwcfE7TRI",
+      "reviewedFingerprint": "G_kLdJD656n-Jzk1cpuSHENz3U64oukP9igEfOKA17c",
       "exception": {
-        "review": "PR #11376 (2026-12-26): the form tests cover the day sent with the record; equipment-past-work-postgres.test.js covers what the server does with it.",
+        "review": "PR #11376 (2026-12-26): the form tests cover the day sent with the record; equipment-past-work-postgres.test.js covers what the server does with it. 2026-12-28: the two condition ratings left the form (docs/design/decisions/2026-12-28-truck-service-and-warranty.md).",
         "reason": "Same endpoint, method and permission. The record now carries the day the work was done (today by default). Staff bookkeeping; no Intelligence Bar tool or claimed parity; this surface remains unsupported/unverified in the capability denominator."
       }
     },
@@ -51209,12 +51065,6 @@
           "guards": []
         },
         {
-          "line": 1282,
-          "method": "GET",
-          "path": "/qr/:locationId",
-          "guards": []
-        },
-        {
           "line": 1317,
           "method": "GET",
           "path": "/competitors",
@@ -53789,18 +53639,6 @@
           "line": 549,
           "method": "POST",
           "path": "/:id/verdict",
-          "guards": []
-        },
-        {
-          "line": 772,
-          "method": "GET",
-          "path": "/auto-routed",
-          "guards": []
-        },
-        {
-          "line": 821,
-          "method": "POST",
-          "path": "/auto-routed/:callLogId/verdict",
           "guards": []
         }
       ]

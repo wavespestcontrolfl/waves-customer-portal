@@ -35,13 +35,16 @@ export function missingLawnPhotosLabel(missingSlots = []) {
 // A re-service shares the one-time findings form and keeps its own rule.
 export const lawnPhotosOptional = (profile) => profile?.findingsType === 'one_time_lawn_treatment' && profile.serviceKey !== 'lawn_re_service';
 
-export function lawnPhotoReadiness(photos = [], { compact = false, hasResult = false, photosOptional = false } = {}) {
+export function lawnPhotoReadiness(photos = [], { compact = false, hasResult = false, photosOptional = false, hasCapture = false, readingShots = [] } = {}) {
   const slotsNeeded = compact && !photosOptional;
   const missing = slotsNeeded && !hasResult ? missingRequiredLawnSlots(photos) : [];
+  const slots = photosOptional ? OPTIONAL_LAWN_SLOTS : LAWN_QUICK_SLOTS;
+  // Video and Photos stand above them, so an empty photo that is not required is left out (owner 2026-12-28).
+  const asked = (slot) => slot.required || slotSatisfied(photos, slot) || readingShots.includes(slot.key);
   return {
     photosReady: slotsNeeded ? missing.length === 0 : (Array.isArray(photos) && photos.length > 0),
     missingPhotoLabel: missingLawnPhotosLabel(missing),
-    slots: photosOptional ? OPTIONAL_LAWN_SLOTS : LAWN_QUICK_SLOTS,
+    slots: hasCapture ? slots.filter(asked) : slots,
   };
 }
 

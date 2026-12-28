@@ -412,7 +412,7 @@ async function requestQuote(customerId, input, { open = false } = {}, turn = nul
 
 // ── the moving request ──────────────────────────────────────────────────
 
-const MOVE_INSTRUCTION = 'The move is now with the team. Tell the customer the team will check that the new home is in the service area, price it, and confirm by text or email, usually within one business hour between 8 AM and 8 PM. Do not promise a price, a date, or that the new address is served. If the address or date is missing, ask for it.';
+const MOVE_INSTRUCTION = 'The move is now with the team. Tell the customer the team will check that the new home is in the service area, price it, and confirm by text or email as soon as they can. Do not promise a price, a date, a reply time, or that the new address is served. If the address or date is missing, ask for it.';
 const MOVE_FAILED_INSTRUCTION = 'The move could not be saved. Call escalate with topic account_change and put the new address and move date in the reason.';
 
 // request_move: the hand-off item itself is written by assistant.js

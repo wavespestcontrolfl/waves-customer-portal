@@ -27,6 +27,11 @@ jest.mock('../services/admin-alert-contact-witnesses', () => ({
 // The quiet request & chat resolves the portal item classes run after a close (their SQL runs in the Postgres suite).
 const mockResolveRequest = jest.fn(async () => 1);
 const mockResolveChat = jest.fn(async () => 1);
+// Our own texts that only promised something, by notification id (admin-alert-open-promises.js; its SQL is in the -db suite).
+let mockOpenPromises = new Map();
+jest.mock('../services/admin-alert-open-promises', () => ({
+  ...jest.requireActual('../services/admin-alert-open-promises'), loadOpenTextPromises: async () => mockOpenPromises,
+}));
 jest.mock('../services/portal-inbox', () => ({
   resolveRequestQuietly: (...args) => mockResolveRequest(...args),
   resolveChatQuietly: (...args) => mockResolveChat(...args),
@@ -214,7 +219,10 @@ async function reasonFor(row) {
   const cls = classify(row);
   if (!cls) return { cls: null, reason: null };
   const data = await loadSubjects([row]);
-  return { cls: cls.key, reason: cls.rule(subjectFor(row, data, TODAY)) || null };
+  const subject = subjectFor(row, data, TODAY);
+  // The repeat-form alert closes on contact too, so it is judged as the sweep does (its contact bundle is the -db suite's).
+  if (cls.key === 'lead_repeat_form') subject.contact = { anchor: new Date(row.created_at) };
+  return { cls: cls.key, reason: (cls.key === 'lead_repeat_form' ? judge(cls, subject).reason : cls.rule(subject)) || null };
 }
 
 const staleNote = (id, over = {}) => note({ id, category: 'alert', metadata: { dedupeKey: `stale-visit:${id}`, scheduled_service_id: VISIT, customer_id: CUST, ...over } });
@@ -836,6 +844,12 @@ describe('class rules', () => {
     // never does (a later form re-rings the row and moves its time).
     mockTables.sms_log = [{ customer_id: CUST, direction: 'outbound', message_type: 'manual', latest_created_at: AFTER_BELL }];
     expect((await reasonFor(repeat())).reason).toBe('Lead was contacted');
+    const promised = repeat();
+    const seen = subjectFor(promised, await loadSubjects([promised]), TODAY);
+    const verdict = (over) => judge(classify(promised), { ...seen, contact: { anchor: new Date(promised.created_at) }, ...over }).reason;
+    expect(verdict({ openPromise: { quoteAt: new Date(AFTER_BELL) } })).toBeNull(); // that text only promised a quote
+    expect(verdict({ contact: null })).toBeNull(); // the contact read failed
+    expect(verdict({ meta: { ...seen.meta, keptOpenAt: new Date(new Date(AFTER_BELL).getTime() + 1000).toISOString() } })).toBeNull(); // put back since
     expect((await reasonFor({ ...repeat(), created_at: new Date('2026-09-27T16:00:00Z') })).reason).toBeNull();
     // An automated text, or another customer's staff text, never counts.
     mockTables.sms_log = [
@@ -1597,6 +1611,40 @@ describe('customer-contact classes', () => {
     const data = await loadSubjects([row]);
     return { cls: cls?.key ?? null, ...judge(cls, subjectFor(row, data, TODAY)) };
   };
+
+  // Owner 2026-12-27: a text that only promises keeps the alert open until it is done.
+  describe('our text only promised something', () => {
+    const { waitsOnPromise } = require('../services/admin-alert-open-promises');
+    afterEach(() => { mockOpenPromises = new Map(); });
+    const promised = (row, promise) => { mockOpenPromises = new Map([[String(row.id), promise]]); };
+
+    test('an answered text waits for the calendar, and closes once the promise is done', async () => {
+      const row = smsThread();
+      expect((await verdictFor(row, { pending: false, textAt: at(10) })).reason).toBeTruthy();
+      promised(row, { calendarAt: at(10) });
+      expect((await verdictFor(row, { pending: false, textAt: at(10) })).reason ?? null).toBeNull();
+    });
+
+    test('a call-back ask still clears on any contact (owner 2026-12-26)', async () => {
+      const row = voicemail();
+      promised(row, { calendarAt: at(10) });
+      expect((await verdictFor(row, { textAt: at(10) })).reason).toBeTruthy();
+    });
+
+    test('an urgent caller reached is reached, whatever else we still owe them', () => {
+      const cls = { key: 'relay_hot_lead', contactRule: () => 'Called back' };
+      expect(judge(cls, { openPromise: { quoteAt: at(10) } }).reason).toBe('Called back');
+      expect(judge({ ...cls, key: 'inbound_sms' }, { openPromise: { quoteAt: at(10) } }).reason).toBeNull();
+    });
+
+    test('a later promise never reopens an earlier close, and an unread text holds only an open alert', () => {
+      expect(waitsOnPromise({ quoteAt: at(10) })).toBe(true);
+      expect(waitsOnPromise({ calendarAt: at(10) }, at(20))).toBe(true);
+      expect(waitsOnPromise({ calendarAt: at(30) }, at(20))).toBe(false);
+      expect(waitsOnPromise({ unreadAt: at(10) }, at(20))).toBe(false);
+      expect(waitsOnPromise({ unreadAt: at(10) })).toBe(true);
+    });
+  });
 
   test('the classes match by the emitter\'s trigger (a missed-call bell has no class here: missed-call-bell.js owns it; the promise chaser keeps its own)', () => {
     const rows = { sms: smsThread(), voicemail: voicemail(), email: email(), tracking: trackingText() };
@@ -2692,6 +2740,23 @@ describe('customer-contact classes', () => {
         mockTables.scheduled_services = [];
         mockTables.estimates = [{ id: EST, customer_id: CUST }];
         expect(await reasonFor(nextStepRow)).toEqual({ cls: 'live_call_next_step', reason: 'Estimate was sent' });
+      });
+
+      test('live_call_next_step also closes once every promise of the call is kept, never while one is open (owner 2026-12-27)', async () => {
+        const row = note({ category: 'live_call_next_step', metadata: { dedupeKey: `live-call-next-step:${SID}`, callSid: SID, customerId: CUST } });
+        mockTables['call_log as cl'] = [{ twilio_call_sid: SID, customer_id: CUST, started_at: CALL_START }];
+        mockTables.scheduled_services = [];
+        mockTables.estimates = [];
+        mockTables.call_log = [{ id: CALL, twilio_call_sid: SID, status: 'completed' }];
+        const promise = (status) => ({ id: uid(status.length), call_log_id: CALL, party: 'waves', status });
+        mockTables.call_commitments = [promise('fulfilled'), promise('open')];
+        expect((await reasonFor(row)).reason).toBeNull();
+        mockTables.call_commitments = [promise('fulfilled'), promise('dismissed')];
+        expect((await reasonFor(row)).reason).toBeNull();
+        mockTables.call_commitments = [promise('fulfilled')];
+        expect((await reasonFor(row)).reason).toBe('Everything promised on the call was done');
+        mockTables.call_commitments = [];
+        expect((await reasonFor(row)).reason).toBeNull();
       });
 
       test('sms_quote_sent closes on accepted/declined/archived estimate or booked visit and fails closed on shared phones', async () => {

@@ -643,7 +643,7 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-dialog-compact:not(.tech-fiel
   .admin-shell-v2 .waves-slides { scroll-behavior: smooth; }
 }
 @keyframes waves-chart-rise { from { clip-path: inset(100% 0 0 0); } to { clip-path: inset(0); } }
-.admin-shell-v2 .waves-bar-track { background-color: var(--waves-bar-track); }
+html.admin-app:has(.admin-shell-v2) .waves-bar-track { background-color: var(--waves-bar-track); }
 .admin-shell-v2 .waves-slides { display: flex; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none; }
 .admin-shell-v2 .waves-slides::-webkit-scrollbar { display: none; }
 .admin-shell-v2 .waves-slides > * { flex: 0 0 100%; min-width: 0; scroll-snap-align: start; scroll-snap-stop: always; }
@@ -679,9 +679,6 @@ html.admin-app:has(.admin-shell-v2) .waves-fig-swipe > div:only-child { flex-bas
 .admin-shell-v2 .waves-ring-ocean { stroke: var(--waves-ocean); }
 .admin-shell-v2 .waves-ring-quality { stroke: var(--waves-ring-quality); }
 .admin-shell-v2 .waves-ring-reports { stroke: var(--waves-ring-reports); }
-.admin-shell-v2 .waves-ring-tier-gold { stroke: var(--waves-ring-gold); }
-.admin-shell-v2 .waves-ring-tier-silver { stroke: var(--waves-ocean); }
-.admin-shell-v2 .waves-ring-tier-none { stroke: var(--text-tertiary); }
 .admin-shell-v2 .waves-ring-ink { color: var(--waves-navy); }
 .admin-shell-v2 .tech-field .waves-ring-track { stroke: var(--tf-line, #d4d4d8); }
 .admin-shell-v2 .tech-field .waves-ring-ocean { stroke: var(--tf-ink, #18181b); }
@@ -752,8 +749,6 @@ html.admin-app:has(.admin-shell-v2) .waves-fig-swipe > div:only-child { flex-bas
   --tech-wrapup-chip-border: var(--border-default);
   --tech-wrapup-chip-bg: var(--surface-primary);
   --tech-wrapup-preview-bg: var(--surface-page);
-  --tech-lawn-header-bg: var(--surface-primary);
-  --tech-lawn-header-border: var(--border-default);
   --tech-lawn-card-radius: 14px;
   --tech-lawn-control-radius: 10px;
   --tech-lawn-btn-radius: 10px;
@@ -1010,7 +1005,7 @@ html.admin-app:has(.admin-shell-v2) .waves-fig-swipe > div:only-child { flex-bas
   overflow-wrap: anywhere;
 }
 .admin-shell-v2 .waves-cs-contact strong { font-size: 17px; font-weight: 600; }
-.admin-shell-v2 .waves-cs-contact a:not(.waves-cs-contact-btn) {
+.admin-shell-v2 .waves-cs-contact :is(a:not(.waves-cs-contact-btn), .tech-visit-header-link) {
   color: var(--tech-link-color, var(--waves-ocean));
   text-decoration: underline;
   text-underline-offset: 3px;

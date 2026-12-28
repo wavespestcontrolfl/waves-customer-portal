@@ -392,6 +392,7 @@ const DISALLOWED_OPERATOR_INPUT_KEYS = Object.freeze([
     'legacyMosquitoWaterFlat',
     'legacyMosquitoPlanPrices',
     'legacySealSpotPrice',
+    ...require('./one-time-minimum').STAMPS,
   ]),
 ]);
 

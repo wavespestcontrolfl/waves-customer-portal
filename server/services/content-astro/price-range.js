@@ -40,7 +40,6 @@ const RODENT_FAMILY = ['rodent_bait_program', 'rodent_trapping', 'rodent_exclusi
 const GENERAL_PEST = ['general_pest_quarterly', 'one_time_pest'];
 const MOSQUITO = ['mosquito_program', 'one_time_mosquito'];
 const LAWN = ['lawn_care_program', 'one_time_lawn'];
-const GERMAN_ROACH = ['german_roach_cleanout'];
 
 // Canonical service phrase → the feed rows that price exactly that service.
 // Phrases are in normalized form (lowercase, "&" → "and", punctuation and
@@ -96,8 +95,8 @@ const CANONICAL_PRICE_PHRASES = Object.freeze({
   'cockroach control': ['cockroach_treatment'],
   'roach control': ['cockroach_treatment'],
   'cockroach treatment': ['cockroach_treatment'],
-  'german roach treatment': GERMAN_ROACH,
-  'german cockroach treatment': GERMAN_ROACH,
+  'german roach treatment': ['cockroach_treatment'],
+  'german cockroach treatment': ['cockroach_treatment'],
   'palm injection': ['palm_injection'],
   'palm tree injection': ['palm_injection'],
 });
@@ -166,8 +165,8 @@ function mappedKeys(frontmatter) {
   return CANONICAL_PRICE_PHRASES[servicePhrase(source)] || [];
 }
 
-// A row whose feed unit is a per-month / per-year plan total (the trap-only
-// retainer; tree & shrub moved to per application 2026-10-30) cannot go on
+// A row whose feed unit is a per-month / per-year plan total (none today: tree
+// & shrub moved to per application, the trap-only plan is retired) cannot go on
 // the card: customer-facing prices are per application or per job, never a combined "$X/mo" or
 // "$X/yr" plan total (AGENTS.md "Per application" price copy). Read from the
 // row's own `unit`, so a row that changes unit is handled without a list.

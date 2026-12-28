@@ -6,8 +6,7 @@ const { computePublicPricingRanges, _internals } = require('../services/pricing-
 const EXPECTED_KEYS = [
   'general_pest_quarterly',
   'cockroach_treatment',
-  'german_roach_cleanout',
-  // No german_roach_initial: retired 2026-10-25 (owner), never published.
+  // No German roach row: one Cockroach Treatment for any roach (owner 2026-12-27).
   'bed_bug_treatment',
   'mosquito_program',
   'wasp_hornet_removal',
@@ -27,9 +26,7 @@ const EXPECTED_KEYS = [
   'one_time_pest',
   'one_time_mosquito',
   'bora_care',
-  'rodent_wire_mesh',
-  'rodent_bird_boxes',
-  'trap_only_retainer',
+  // No wire mesh, roof cover or trap-only row: not sold on their own since 2026-12-28.
   'recurring_foam',
   'rodent_inspection',
   'rodent_guarantee',
@@ -44,7 +41,6 @@ const EXPECTED_KEYS = [
 const MONTHLY_BILLED_KEYS = new Set([
   'rodent_bait_program',
   'tree_shrub_care',
-  'trap_only_retainer',
 ]);
 
 describe('public pricing ranges', () => {

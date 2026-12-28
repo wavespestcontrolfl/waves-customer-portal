@@ -279,8 +279,7 @@ suite('spoken requests wait until the evening (scripted model)', () => {
   ])('%s does not wait', async (label, start, change) => {
     const asked = await start();
     await change(asked);
-    const list = await api('/waiting');
-    expect(label === 'the switch off' ? list.status : list.body.waiting).toEqual(label === 'the switch off' ? 404 : []);
+    expect(await waiting()).toEqual([]);
     expect(await showAgain(asked.card)).toMatchObject({ status: 409, body: { code: 'ask_again' } });
     expect(await row(asked.card.id)).toMatchObject({ status: 'pending' });
   }, 40000);

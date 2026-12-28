@@ -32,3 +32,12 @@
 .stop-brief-photo { display: block; width: 100%; aspect-ratio: 4 / 3; padding: 0; overflow: hidden; border: 1px solid var(--border-default); border-radius: 10px; background: var(--surface-active); }
 button.stop-brief-photo { cursor: pointer; }
 .stop-brief-photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.stop-price-group { margin: 0; }
+.stop-price-group + .stop-price-group { border-top: 1px solid var(--border-default); }
+.stop-price-name { margin: 0; padding-top: 10px; font-size: 16px; font-weight: 600; }
+.stop-price-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 8px 0; }
+.stop-price-row + .stop-price-row { border-top: 1px solid var(--border-subtle); }
+.stop-price-row dt { min-width: 0; overflow-wrap: anywhere; }
+.stop-price-row dd { flex-shrink: 0; max-width: 65%; margin: 0; font-weight: 500; text-align: right; overflow-wrap: anywhere; }
+.stop-price-total { font-size: 18px; font-weight: 600; }
+.stop-price-total dd { font-weight: 600; }

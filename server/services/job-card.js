@@ -82,6 +82,7 @@ const { attachProductFacts } = require('./product-card-facts');
 const { loadPrefsForVisit } = require('./call-notes-by-house');
 const { bandMixRow, bandForRows, bandOfRows, bandWarning } = require('./pest-band-sprayer');
 const { oneTimeLawnVisit, treatmentPick, treatmentIssue } = require('./one-time-lawn-visit');
+const { isPickable: roachIsPickable, roachPick } = require('./roach-kind');
 const { treatmentLines, treatmentSheet } = require('./one-time-lawn-products');
 
 // Office fallback when a property has no coordinates — the same point the
@@ -644,7 +645,7 @@ async function loadJobCardFacts(serviceId, dbh = db, deps = {}, { displayContext
       // irrigation.
       dbh.raw(`(${stampedDivergesSql('ss', 'c')}) as address_diverges`),
       'c.waveguard_tier',
-      'ss.customer_request', 'ss.customer_request_source', 'ss.customer_request_pests', 'ss.area_addon_scope', 'ss.is_callback',
+      'ss.customer_request', 'ss.customer_request_source', 'ss.customer_request_pests', 'ss.area_addon_scope', 'ss.is_callback', 'ss.roach_kind',
     )
     .first();
   if (!svc) return null;
@@ -708,7 +709,7 @@ async function loadJobCardFacts(serviceId, dbh = db, deps = {}, { displayContext
     scheduledDate: etCalendarDayOf(svc.scheduled_date),
     serviceType: svc.service_type,
     serviceCategory: svc.service_category || null,
-    serviceKey: svc.service_key || null, ...await bookedCard(dbh, svc, svc.service_key),
+    serviceKey: svc.service_key || null, ...await bookedCard(dbh, svc, svc.service_key), roachPickable: roachIsPickable(svc),
     // Booked as a follow-up of a finished visit, or a later visit of a package booked up front: the card is the program's
     // follow-up card, not the first visit's.
     isFollowup: svc.followup_source_service_id != null || await isLaterPackageVisit(dbh, svc, { protocols: deps.protocols }),
@@ -2707,7 +2708,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
   const [awayWatch, packSizes, reference] = await Promise.all([
     awayWatchCardLines(dbh, serviceId),
     loadPackSizes(dbh, products.map((p) => p.id)),
-    stopReference(facts, procedure, dbh),
+    stopReference(facts, procedure, dbh), require('./pretreat-card').attachPretreatCards(procedureEntries.map((entry) => entry.procedure), serviceId, dbh), require('./flea-card').attachFleaCards(procedureEntries.map((entry) => entry.procedure), serviceId, dbh),
   ]);
   // A chemical area add-on's card also says how many applications of its product the property has had in 12 months.
   const cards = await attachProductFacts(await require('./area-addon-limits').attachLimitUse(
@@ -2751,7 +2752,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
     planBlocks: blocks,
     // A lawn visit at the primary home: the grass type and size box at the top of the Job tab.
     lawnGrass,
-    ...visitProtocolSummary(facts.serviceKey, { visit, note, addons, procedure: require('./pest-tank-sizing').withinTaurusYear(procedure, pestSizing) }), ...treatmentPick(facts), ...reference,
+    ...visitProtocolSummary(facts.serviceKey, { visit, note, addons, procedure: require('./pest-tank-sizing').withinTaurusYear(procedure, pestSizing) }), ...treatmentPick(facts), ...roachPick(facts, procedure), ...reference,
   };
 }
 

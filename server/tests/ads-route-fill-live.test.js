@@ -181,6 +181,26 @@ describe('live autonomous 2-tick throttle, restoreCeilingCents recovery, and saf
     expect(mockBudgetManager.setMode).not.toHaveBeenCalled();
   });
 
+  test('a stopped campaign with room is not raised back to base while a spend sync is stale, though its ZIPs match', async () => {
+    mockLoadCapacity14d.mockResolvedValueOnce(capBundle(15, '2026-12-22T12'));
+    const { conn } = fakeConn({
+      campaigns: [
+        campaign({
+          budget_mode: 'stop', daily_budget_base: 30, daily_budget_current: 0.3,
+          metadata: { route_line: 'pest', route_fill_stop: { stoppedAt: TICK2.toISOString(), restoreCeilingCents: 1000, appliedStopCents: 30 } },
+        }),
+        { ...campaign(), id: 'lsa-1', platform: 'google_lsa', metadata: null },
+      ],
+      jobHealthRows: [
+        { job_name: 'google-ads-sync', last_status: 'success', last_success_at: NEXT_DAY_24H.toISOString() },
+        { job_name: 'google-lsa-sync', last_status: 'failed', last_success_at: NEXT_DAY_24H.toISOString() },
+      ],
+    });
+    const out = await routeFill.recordRun({ now: NEXT_DAY_24H, conn });
+    expect(out.campaigns[0]).toMatchObject({ push_skipped: 'preflight_failed', targets: { ok: true } });
+    expect(mockBudgetManager.setMode).not.toHaveBeenCalled();
+  });
+
   test('skips recovery cleanly without overwriting when owner manually edited Google budget (live_budget_mismatch)', async () => {
     mockLoadCapacity14d.mockResolvedValueOnce(capBundle(15, '2026-12-22T12'));
     mockBudgetManager.setMode.mockRejectedValueOnce(Object.assign(new Error('drifted'), { code: 'live_budget_mismatch', observedBudget: 5 }));

@@ -189,6 +189,8 @@ async function applyAppointmentAddress(trx, plan, actorId) {
   // in S3 unreferenced, as when a visit is deleted.
   const movedIds = addressRows.filter((row) => String(row.property_id ?? '') !== String(property.id)).map((row) => row.id);
   if (movedIds.length) await trx('treatment_zone_maps').whereIn('scheduled_service_id', movedIds).del();
+  // Update Details links them itself, once the day and service it also saves are written.
+  await require('./corrects-visit').syncReserviceLinks(trx, movedIds.filter(() => !plan.editedVisit));
   if (futureDefault) {
     await trx('scheduled_services').where({ id: futureDefault.id, customer_id: plan.anchor.customer_id }).update({
       recurring_template_overrides: trx.raw(

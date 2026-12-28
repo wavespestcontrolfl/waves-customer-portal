@@ -21,7 +21,7 @@ function PutDownRow({ product, dose, plan }) {
     <Row>
       <ProductName product={product} amount={dose.lb ? `Spread ${amountText(dose)}` : null} />
       <div style={{ ...MUTED, display: "flex", justifyContent: "space-between", gap: 12 }}>
-        <span>{palms ? "Spread under the whole canopy, not at the trunk. Under 8 ft wide: half a small." : "Spread over all the beds, then water in."}</span>
+        <span>{palms ? "Spread under the whole canopy, not at the trunk. Under 8 ft wide: half a small." : `Spread ${dose.cups ? `${dose.cups} ` : ""}over all the beds, then water in.`}</span>
         <span style={{ whiteSpace: "nowrap" }}>{poundsBeside(dose)}</span>
       </div>
       {palms && <PalmLines plan={plan} />}

@@ -19,6 +19,9 @@ test.each([
   [{ name: 'Home Depot', website: 'https://www.homedepot.com' }, '/brands/home-depot.ico'],
   [{ name: 'Costco', website: 'https://www.costco.com' }, '/brands/costco.svg'],
   [{ name: 'MyPestWarehouse', website: 'https://mypestwarehouse.com' }, '/brands/mypestwarehouse.jpg'],
+  [{ name: 'Ninja Patches', website: 'https://ninjapatches.com' }, '/brands/ninja-patches.png'],
+  [{ name: 'Ninja Transfers', website: 'https://ninjatransfers.com' }, '/brands/ninja-transfers.png'],
+  [{ name: 'Jiffy', website: 'https://www.jiffy.com' }, '/brands/jiffy.jpg'],
 ])('finds the logo for %o', (vendor, file) => expect(brandLogo(vendor)).toBe(file));
 
 test.each([
@@ -94,6 +97,17 @@ test.each([
   ['Bayer / Roundup', '/brands/roundup.png'],
   ['Kirkland Signature', '/brands/costco.svg'],
   ['Quest for Green', null],
+  ['Sparta', '/brands/carlisle.png'],
+  ['Echo', '/brands/echo.png'],
+  ['Echo backpack blower replacement straps', null],
+  ["Grandpa Gus's", '/brands/grandpa-gus.png'],
+  ['Red Devil', '/brands/red-devil.png'],
+  ['Swan', null],
+  ['TCP Global', '/brands/tcp-global.png'],
+  ['Utopia Bedding', '/brands/utopia.png'],
+  ['WORKPRO', '/brands/workpro.png'],
+  ['Zoecon', '/brands/zoecon.svg'],
+  ['Red Wolf', null],
   ['Vulcan', null],
   [undefined, null],
 ])('finds the maker of %s', (text, logo) => expect(makerLogo(text)).toBe(logo));

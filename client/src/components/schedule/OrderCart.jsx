@@ -12,14 +12,16 @@ import ProductPhoto from '../ProductPhoto';
 import TechApprovals from './TechApprovals';
 import SentOrders from './SentOrders';
 import TechCart from './TechCart';
+import AmazonCart, { amazonLines, amazonOrdering, amazonSent } from './AmazonCart';
 import { useStockOrders } from './StockOrders';
 import './OrderCart.css';
 
 // Said before the tap, because it changes when the order goes out.
 const MAC_TROUBLE = { offline: 'The Mac is not running. Prices and orders wait until it is.', failing: 'The Mac could not order. Check Chrome on it.' };
 
-// What the Mac is working on for this cart: a price, or an order.
-const macWorks = ({ quotes, techs, sent }) => [...Object.values(quotes || {}), ...Object.values(techs?.quotes || {})].some((quote) => quote.state === 'asked') || Boolean(sent?.some((line) => line.state === 'ordering'));
+// What the Mac is working on for this cart: a price, or an order, a technician's own included.
+const macWorks = ({ quotes, techs, sent }) => [...Object.values(quotes || {}), ...Object.values(techs?.quotes || {})].some((quote) => quote.state === 'asked') || Boolean(sent?.some((line) => line.state === 'ordering') || techs?.asked?.some((line) => line.auto));
+const stillWorks = (data) => macWorks(data) || amazonOrdering(data);
 
 // Ordering through the portal: the branch, then Order, then the store's own total with Buy. The answer is for one branch, so
 // picking another needs a new one. Order is last in the one row of actions: when it goes, a late second tap lands on Open.
@@ -126,6 +128,7 @@ function CartDialog({ cart, sent, stockOrders, onClose }) {
   // Order or Buy was refused (too many products, already on order, a limit): Bought and Open stay until the cart closes.
   const [refused, setRefused] = useState(false);
   const lines = cart.data?.lines || [];
+  const all = [...lines, ...amazonLines(cart.data)];
 
   const send = async (key, work) => {
     setBuying(key);
@@ -152,10 +155,11 @@ function CartDialog({ cart, sent, stockOrders, onClose }) {
   }));
   const buy = (quote) => send(`buy:${quote.id}`, () => buyAt(quote));
   const orders = (group) => (cart.data.orderStores?.includes(group.store?.id) ? order : null);
+  const nothing = !all.length && !sent.length;
   return (
     <Dialog open onClose={onClose}>
       <DialogHeader className="flex items-center justify-between gap-3">
-        <DialogTitle>{['Cart', totalText(lines)].filter(Boolean).join(' ')}</DialogTitle>
+        <DialogTitle>{['Cart', totalText(all)].filter(Boolean).join(' ')}</DialogTitle>
         <CloseButton onClick={onClose} />
       </DialogHeader>
       <DialogBody>
@@ -163,9 +167,10 @@ function CartDialog({ cart, sent, stockOrders, onClose }) {
         {cart.error && <ReadFailed error={cart.error} onRetry={cart.reload} />}
         {cart.data?.techs && <TechApprovals techs={cart.data.techs} onDone={() => { cart.reload(); stockOrders.reread(); }} />}
         {MAC_TROUBLE[cart.data?.mac] && (cart.data.orderStores.length > 0 || macWorks(cart.data)) && <ActionFeedback>{MAC_TROUBLE[cart.data.mac]}</ActionFeedback>}
-        {byStore(lines).map((group, _, all) => <StoreGroup key={group.key} group={group} only={all.length === 1} trouble={refused || cart.data.mac} readAt={cart.data.readAt} stockOrders={stockOrders} onBought={(bought) => act(bought, 'mark_ordered')} onOrder={orders(group)} onBuy={buy} pickup={cart.data.pickup} answer={cart.data.quotes?.[group.store?.id]} buying={buying} />)}
+        {byStore(lines).map((group) => <StoreGroup key={group.key} group={group} only={all.length === group.lines.length} trouble={refused || cart.data.mac} readAt={cart.data.readAt} stockOrders={stockOrders} onBought={(bought) => act(bought, 'mark_ordered')} onOrder={orders(group)} onBuy={buy} pickup={cart.data.pickup} answer={cart.data.quotes?.[group.store?.id]} buying={buying} />)}
+        <AmazonCart data={cart.data} onDone={cart.reload} />
         <SentOrders sent={sent} busy={buying} onAct={act} />
-        {cart.data && <LowGroup alone={!lines.length && !sent.length} stockOrders={stockOrders} />}
+        {cart.data && <LowGroup alone={nothing && !cart.data.amazon?.on} stockOrders={stockOrders} />}
       </DialogBody>
     </Dialog>
   );
@@ -174,7 +179,7 @@ function CartDialog({ cart, sent, stockOrders, onClose }) {
 function OfficeCart({ stockOrders }) {
   const [params, setParams] = useSearchParams();
   const [open, setOpen] = useState(false);
-  const cart = useCart('/admin/inventory/order-cart', true, stockOrders.saves, open ? macWorks : undefined);
+  const cart = useCart('/admin/inventory/order-cart', true, stockOrders.saves, open ? stillWorks : undefined);
   // The low-stock alert links here with ?cart=1. The link opens it once: closing and going back does not.
   const linked = params.get('cart') === '1';
   useEffect(() => {
@@ -182,11 +187,11 @@ function OfficeCart({ stockOrders }) {
     setOpen(true);
     setParams((had) => { const next = new URLSearchParams(had); next.delete('cart'); return next; }, { replace: true });
   }, [linked, setParams]);
-  const lines = cart.data?.lines || [];
+  const lines = [...(cart.data?.lines || []), ...amazonLines(cart.data)];
   const sent = cart.data?.sent || [];
   return (
     <>
-      <CartBar cart={cart} open={open} count={lines.length + (cart.data?.techs?.asked.length || 0)} total={totalText(lines)} sent={sent.length} spent={(cart.data?.techs?.spent || []).reduce((sum, tech) => sum + tech.cents, 0)} onOpen={() => { cart.reload(); setOpen(true); }} />
+      <CartBar cart={cart} open={open} count={lines.length + (cart.data?.techs?.asked.length || 0)} total={totalText(lines)} sent={sent.length + amazonSent(cart.data)} always={cart.data?.amazon?.on} spent={(cart.data?.techs?.spent || []).reduce((sum, tech) => sum + tech.cents, 0)} onOpen={() => { cart.reload(); setOpen(true); }} />
       {open && <CartDialog cart={cart} sent={sent} stockOrders={stockOrders} onClose={() => setOpen(false)} />}
     </>
   );

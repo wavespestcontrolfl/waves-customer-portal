@@ -53,14 +53,27 @@ async function assertBookingRefusals(page, ctx) {
   }), 400);
 }
 
-async function openBookingSteps(page, baseUrl) {
+async function openServiceBooking(page, baseUrl) {
   // A signed-in customer at a bare /book sees their own visits and is never asked for a service.
   await page.goto(`${baseUrl}/book`);
   await page.getByRole('heading', { name: 'Your visits', exact: true }).waitFor();
   await page.getByRole('heading', { name: /^(Next visits?|No visits scheduled)$/ }).waitFor();
   assert.equal(await page.getByRole('button', { name: /Find my best times/ }).count(), 0);
-  // A link that names a service still opens the booking steps.
+  // A link that names a service opens that service on one screen: the saved address, its times and Book.
+  const offered = page.waitForResponse((res) => res.url().includes('/api/booking/availability') && res.status() === 200);
   await page.goto(`${baseUrl}/book?service=pest_control`);
+  const availability = await (await offered).json();
+  await page.getByRole('heading', { name: 'Pest Control', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Change', exact: true }).waitFor();
+  return availability;
+}
+
+async function pickTime(page, date, startTime) {
+  const dayLabel = new Date(`${date}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' });
+  const [hour, minute] = startTime.split(':').map(Number);
+  const start = `${hour % 12 || 12}${minute ? `:${String(minute).padStart(2, '0')}` : ''}`;
+  await page.getByRole('button', { name: dayLabel, exact: true }).click();
+  await page.getByRole('button', { name: new RegExp(`^${dayLabel}, Arriving ${start}[ –]`) }).first().click();
 }
 
 function pickSharedSlot(primaryAvailability, siblingAvailability) {
@@ -114,33 +127,21 @@ module.exports = {
         if (refreshToken) localStorage.setItem('waves_refresh_token', refreshToken);
       }, { token: ctx.customerToken, refreshToken: ctx.customerRefreshToken || '' });
 
-      await openBookingSteps(page, baseUrl);
-      await page.getByText(/Using your saved address/).waitFor();
-
-      const availResponsePromise = page.waitForResponse((res) => res.url().includes('/api/booking/availability') && res.status() === 200);
-      await page.getByRole('button', { name: /Find my best times/ }).click();
-      const availData = await (await availResponsePromise).json();
+      const availData = await openServiceBooking(page, baseUrl);
       const siblingAvail = await json(await page.request.get(`${baseUrl}/api/booking/availability?address=200+Example+Court&city=Parrish&state=FL&zip=34219&service_type=pest_control`, {
         headers: { Authorization: `Bearer ${ctx.customerToken}` },
       }));
       const paired = pickSharedSlot(availData, siblingAvail);
       assert.ok(paired, 'Expected primary and sibling properties to share at least one offered slot with distinct signatures');
 
-      if (paired.day.date !== availData?.days?.[0]?.date && paired.day.fullDate) {
-        await page.getByRole('option', { name: new RegExp(paired.day.fullDate) }).click();
-      }
-      await page.getByRole('button', { name: new RegExp(`^Choose ${paired.primarySlot.start_label}`) }).first().click();
-      await page.getByRole('button', { name: /Continue/ }).click();
-
-      const confirmBtn = page.getByRole('button', { name: 'Confirm booking', exact: true });
-      await confirmBtn.waitFor();
+      await pickTime(page, paired.day.date, paired.primarySlot.start_time);
+      const confirmBtn = page.getByRole('button', { name: /^Book / });
       const confirmPromise = page.waitForResponse((res) => res.url().endsWith('/api/booking/confirm'));
       await confirmBtn.click();
       const confirmed = await json(await confirmPromise, 200);
       assert.match(confirmed.confirmationCode || '', /^WPC-/);
 
-      await page.getByRole('heading', { name: "You're booked!", exact: true }).waitFor();
-      await page.getByText(confirmed.confirmationCode, { exact: true }).waitFor();
+      await page.getByRole('heading', { name: 'You\u2019re booked', exact: true }).waitFor();
       await waitForFonts(page);
       await page.screenshot({ path: path.join(artifactDir, 'public-book-confirmed-mobile.png'), fullPage: false });
 

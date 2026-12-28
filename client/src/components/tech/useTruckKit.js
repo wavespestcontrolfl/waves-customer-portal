@@ -3,7 +3,7 @@ import useReadAgain from '../../hooks/useReadAgain';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 
 const API = import.meta.env.VITE_API_URL || '';
-export const TRUCK_KIT_ERROR = { truck: null, kit: [], lastCheck: null, due: false, intervalDays: 7, gaps: [] };
+export const TRUCK_KIT_ERROR = { truck: null, truckParts: [], kit: [], lastCheck: null, due: false, photosDue: false, intervalDays: 7, gaps: [] };
 
 // GET /api/tech/truck-check: the signed-in technician's truck, its kit, the
 // last check and whether one is due. A failure throws so a page can offer a

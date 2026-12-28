@@ -5,6 +5,12 @@ const state = {
   products_catalog: [],
 };
 
+// Every shipped entry is approved, so these tests hold one back as a draft would be.
+const mockHeld = new Set(['laurel-wilt']);
+jest.mock('../services/species-catalog-approval', () => {
+  const actual = jest.requireActual('../services/species-catalog-approval');
+  return { ...actual, isApproved: (entry) => !mockHeld.has(entry?.slug) && actual.isApproved(entry) };
+});
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/knowledge/wiki-qa', () => ({ query: jest.fn(), lookup: jest.fn() }));
 jest.mock('../middleware/admin-auth', () => ({
@@ -202,7 +208,7 @@ describe('GET /api/tech/knowledge/reference', () => {
       // Species: approved entries, each with its fully credited pictures
       const ant = body.species.find((s) => s.id === 'ghost-ant');
       expect(ant.libraryPhotos.length).toBeGreaterThan(0);
-      for (const photo of body.species.flatMap((s) => s.libraryPhotos).filter((p) => !p.aiMade)) {
+      for (const photo of body.species.flatMap((s) => s.libraryPhotos).filter((p) => !p.aiMade && !p.ourPhoto)) {
         expect(photo.author).toBeTruthy();
         expect(photo.license).toMatch(/^(CC|Public domain)/);
         expect(photo.licenseUrl).toMatch(/^https:/);

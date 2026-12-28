@@ -169,7 +169,7 @@ it('asks before it saves the vehicle method, and sends nothing on Cancel', async
 
 it('Add equipment with no purchase date says what is missing beside Save and sends nothing; with all three it saves', async () => {
   render(<EquipmentTab />);
-  fireEvent.click(await screen.findByRole('button', { name: '+ Add equipment' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Add equipment' }));
   fireEvent.change(screen.getByLabelText('Name *'), { target: { value: 'Sample spreader' } });
   fireEvent.change(screen.getByLabelText('Cost *'), { target: { value: '450' } });
   const save = screen.getByRole('button', { name: 'Save' });
@@ -188,7 +188,7 @@ it('Add equipment with no purchase date says what is missing beside Save and sen
 
 it('Save on an expense with no amount says what is missing beside Save and sends nothing', async () => {
   render(<MemoryRouter><ExpensesTab /></MemoryRouter>);
-  fireEvent.click(await screen.findByRole('button', { name: '+ Add expense' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Add expense' }));
   fireEvent.change(screen.getByLabelText('Description *'), { target: { value: 'Sample hose reel' } });
   expect(screen.getByLabelText('Date *')).toHaveValue(etDateString());
   const save = screen.getByRole('button', { name: 'Save' });

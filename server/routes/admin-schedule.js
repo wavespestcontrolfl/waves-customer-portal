@@ -3432,11 +3432,15 @@ async function resolveLineDiscount(input, baseAmount, customer, serviceContext =
 // tiered/dues member does, not the flat nonmember price. The caller is
 // responsible for only ever setting this from evidence that already passed
 // the active-customer guard (activeCustomerHasLiveRecurringCoverage).
+// alreadyOnPlan: that same live-coverage evidence, for the minimum. A customer already on a plan pays at least $149, as on an
+// estimate (owner 2026-12-28 "Yes", one-time-minimum.js); one buying a first plan with this booking keeps $199.
 // Returns null when the caller's own catalog fallback should apply as-is.
-function mosquitoOneTimeDefaultPrice(customer, catalogBasePrice = null, { recurringOverride = false } = {}) {
-  const isRecurringCustomer = !!recurringOverride || hasMembership(customer || {});
+function mosquitoOneTimeDefaultPrice(customer, catalogBasePrice = null, { recurringOverride = false, alreadyOnPlan } = {}) {
+  const isMember = hasMembership(customer || {});
+  const isRecurringCustomer = !!recurringOverride || isMember;
+  const planCustomerMinimum = customer?.active !== false && (isMember || alreadyOnPlan === true);
   const lotSqFt = Number(customer?.lot_sqft);
-  if (Number.isFinite(lotSqFt) && lotSqFt > 0) {
+  if (lotSqFt > 0) {
     try {
       const { priceOneTimeMosquito } = require('../services/pricing-engine');
       // Gross lot only: the customer row has no footprint source —
@@ -3446,23 +3450,24 @@ function mosquitoOneTimeDefaultPrice(customer, catalogBasePrice = null, { recurr
       // therefore sit one step above the estimate path for the same
       // property; the estimate path stays the precise one and the operator
       // can always override the price.
-      const quote = priceOneTimeMosquito({ lotSqFt }, { isRecurringCustomer });
+      const quote = priceOneTimeMosquito({ lotSqFt }, { isRecurringCustomer, planCustomerMinimum });
       const price = Number(quote?.price);
-      if (Number.isFinite(price) && price > 0) return price;
+      if (price > 0) return price;
     } catch (e) {
       logger.warn(`[schedule] mosquito ladder default failed, using catalog price: ${e.message}`);
     }
   }
   const base = Number(catalogBasePrice);
-  if (!Number.isFinite(base) || base <= 0) return null;
+  if (!(base > 0)) return null;
   if (!isRecurringCustomer) return null;
   const { WAVEGUARD, ONE_TIME } = require('../services/pricing-engine/constants');
-  const rate = Number(WAVEGUARD?.recurringCustomerOneTimePerk) || 0;
+  const rate = Number(WAVEGUARD.recurringCustomerOneTimePerk);
   if (!(rate > 0)) return null;
   // The one-time minimum binds after the perk here too, as in the engine
-  // (owner 2026-10-25: a member's visit is $199, not $169), but never lifts a
+  // ($199, or $149 for a customer already on a plan), but never lifts a
   // member above the catalog price a non-member pays.
-  const floor = Math.max(0, Number(ONE_TIME?.mosquito?.floor) || 0);
+  const { oneTimeMinimum } = require('../services/pricing-engine/one-time-minimum');
+  const floor = oneTimeMinimum(Math.max(0, Number(ONE_TIME.mosquito.floor) || 0), planCustomerMinimum);
   return Math.min(base, Math.max(floor, Math.round(base * (1 - rate))));
 }
 
@@ -3519,7 +3524,9 @@ async function assertWdoTableHomeUnchanged(table, { customerId, propertyId = nul
 // booking price the same home the same way.
 async function blankLineServerPrice(service, context) {
   if (service?.service_key === 'mosquito_one_time') {
-    return mosquitoOneTimeDefaultPrice(context.customer, service.base_price, { recurringOverride: context.recurringMembershipBooking });
+    return mosquitoOneTimeDefaultPrice(context.customer, service.base_price, {
+      recurringOverride: context.recurringMembershipBooking, alreadyOnPlan: context.alreadyOnPlan,
+    });
   }
   if (!isWdoInspectionService(service) || !context.customer?.id) return null;
   if (context.wdoTable === undefined) {
@@ -3548,7 +3555,7 @@ router.get('/mosquito-onetime-quote', requireAdmin, async (req, res, next) => {
     }
     const customer = await db('customers')
       .where({ id: customerId })
-      .first('id', 'lot_sqft', 'waveguard_tier', 'monthly_rate');
+      .first('id', 'active', 'lot_sqft', 'waveguard_tier', 'monthly_rate');
     if (!customer) throw httpError(404, 'Customer not found');
     const catalogRow = await db('services')
       .where({ service_key: 'mosquito_one_time' })
@@ -3735,7 +3742,7 @@ function bookingCreatesWaveGuardCoverage({ isRecurring, isCallback, serviceType,
   return uniqueServiceFamilies(detectWaveGuardPlanKeys(row)).length > 0;
 }
 
-async function buildAppointmentPricing({ serviceRecord, serviceType, serviceId, estimatedPrice, primaryLinePrice, primaryLineDiscount, serviceAddons, discountId, discountType, discountAmount, customer, recurringMembershipBooking = false, refillContext = null, wdoTable, wdoExpectedPrice, conn = db }) {
+async function buildAppointmentPricing({ serviceRecord, serviceType, serviceId, estimatedPrice, primaryLinePrice, primaryLineDiscount, serviceAddons, discountId, discountType, discountAmount, customer, recurringMembershipBooking = false, alreadyOnPlan, refillContext = null, wdoTable, wdoExpectedPrice, conn = db }) {
   if (discountType && !discountId) {
     throw httpError(400, 'discountId is required for appointment-level discounts');
   }
@@ -3762,7 +3769,7 @@ async function buildAppointmentPricing({ serviceRecord, serviceType, serviceId, 
   // reads it again. A booking screen that showed a blank WDO line's price
   // passes it as `wdoExpectedPrice`: a different price, or no WDO line to
   // check it against, refuses (409) before any write (wdoPriceCheck).
-  const serverPricing = { customer, recurringMembershipBooking, refillContext, conn, wdoTable };
+  const serverPricing = { customer, recurringMembershipBooking, alreadyOnPlan, refillContext, conn, wdoTable };
   const wdoCheck = wdoPriceCheck(wdoExpectedPrice);
   // The main line at a base price: its line discount and its net.
   const priceMainLine = async (base) => {
@@ -6279,7 +6286,7 @@ async function loadAddonsByServiceId(serviceIds) {
     for (const row of rows) {
       const key = row.scheduled_service_id;
       if (!map.has(key)) map.set(key, []);
-      map.get(key).push(mapAddonRow(row));
+      map.get(key).push({ ...mapAddonRow(row), ...require('../services/nest-addon').closeoutNests(row, key) });
     }
     return map;
   } catch (e) {
@@ -7215,11 +7222,11 @@ router.get('/held-visits', requireAdmin, async (req, res) => {
 });
 
 // GET /api/admin/schedule/unassigned — every upcoming visit nobody has yet, who may take each and the suggested one
-// (owner 2026-12-26). Reads only; PUT /:id/assign gives it to someone.
+// (owner 2026-12-26). `?today=true` is today's only, for the Board. Reads only; PUT /:id/assign gives it to someone.
 router.get('/unassigned', requireAdmin, async (req, res, next) => {
   try {
     res.set('Cache-Control', 'private, no-store');
-    return res.json({ visits: await require('../services/unassigned-visits').listUnassignedVisits() });
+    return res.json({ visits: await require('../services/unassigned-visits').listUnassignedVisits({ todayOnly: req.query.today === 'true' }) });
   } catch (err) { return next(err); }
 });
 
@@ -11114,9 +11121,7 @@ async function scheduleCreateHandler(req, res, next) {
               excludeStatuses: ADMIN_OCCUPANCY_EXCLUDE_STATUSES,
               technicianId: boosterData.technician_id || null, // see the parent probe
             });
-            if (boosterClash.length) {
-              bookingWarnings.push(slotOverlapWarning(boosterDate));
-            }
+            if (boosterClash.length) bookingWarnings.push(slotOverlapWarning(boosterDate));
           }
           const [boosterRow] = await trx('scheduled_services').insert(boosterData).returning('*');
           approvalRows.push(boosterRow);
@@ -11127,6 +11132,7 @@ async function scheduleCreateHandler(req, res, next) {
           createdAppointments.push({ id: boosterRow.id, date: boosterDate, confirmation: false });
         }
       }
+      await require('../services/corrects-visit').linkIfReservice(trx, approvalRows);
 
       // Prepaid stamping records financial state, so it belongs in the same
       // transaction as the appointment series. If it fails, no appointment rows
@@ -15319,7 +15325,8 @@ function retiredGateInputsForVisitEdit({
 // it: booking its visits is honoring that sale, not making a new one. An
 // open (sent/viewed) quote vouches for nothing, except an office 4x shrub sale
 // (four_x, owner 2026-12-22): that program is sold today, and its visits use
-// the same quarterly catalog row.
+// the same quarterly catalog row. A German roach cleanout quote vouches at any
+// status: one made before 2026-12-27, or a restaurant's, is honored as sold.
 const VOUCHED_ESTIMATE_FAMILY_PREFIX = {
   tree_shrub: 'tree & shrub',
   lawn_care: 'lawn care',
@@ -15334,18 +15341,22 @@ function retiredSaleKeysVouchedByAcceptedEstimate(linkedEstimate) {
   // accepted legacy 12x Premium T&S quote vouches for nothing while accepted
   // retired T&S or 4x/6x Lawn quotes vouch only for their exact retired key.
   const { acceptanceServiceLists, recurringServiceKey, soldOfficeFourVisits } = require('./estimate-public');
-  const { retiredSaleServiceKeys, retiredSaleKeyForLabel } = require('../services/pricing-engine/retired-sale-catalog');
+  const { REMOVED_SERVICES, retiredSaleServiceKeys, retiredSaleKeyForLabel } = require('../services/pricing-engine/retired-sale-catalog');
   const activeRetired = retiredSaleServiceKeys();
   const vouched = new Set();
-  const rows = acceptanceServiceLists(data).recurringSvcList || [];
+  const { recurringSvcList: rows, oneTimeList } = acceptanceServiceLists(data);
+  if (require('../services/estimate-german-roach-replay').soldGermanCleanout(data)) vouched.add('german_roach');
+  // One-time work off the list since 2026-12-27: whoever was quoted it can still be booked for it.
+  oneTimeList.flatMap((row) => [row.catalogServiceKey, `area_addon_${row.addOnKey}`, row.service, retiredSaleKeyForLabel(row.name), { one_time_lawn: 'lawn_care_one_time' }[row.treatmentType || row.service]])
+    .filter((key) => REMOVED_SERVICES[key]).forEach((key) => vouched.add(key));
   for (const svc of linkedEstimate.status === 'accepted' ? rows : rows.filter((row) => recurringServiceKey(row) === 'tree_shrub' && soldOfficeFourVisits(data))) {
     const prefix = VOUCHED_ESTIMATE_FAMILY_PREFIX[recurringServiceKey(svc)];
     if (!prefix) continue;
-    for (const key of [svc?.service, svc?.serviceKey, svc?.service_key]) {
+    for (const key of [svc.service, svc.serviceKey, svc.service_key]) {
       if (activeRetired.has(key)) vouched.add(key);
     }
-    const visits = [svc?.visitsPerYear, svc?.visits_per_year, svc?.visits].map(Number).find((n) => Number.isFinite(n) && n > 0);
-    const text = [svc?.name, svc?.label, svc?.displayName, svc?.serviceType, svc?.frequency, svc?.tier, visits ? `${visits}x` : '']
+    const visits = [svc.visitsPerYear, svc.visits_per_year, svc.visits].map(Number).find((n) => Number.isFinite(n) && n > 0);
+    const text = [svc.name, svc.label, svc.displayName, svc.serviceType, svc.frequency, svc.tier, visits ? `${visits}x` : '']
       .filter((v) => typeof v === 'string' || typeof v === 'number').join(' ');
     const key = retiredSaleKeyForLabel(`${prefix} ${text}`);
     if (key) vouched.add(key);
@@ -15427,6 +15438,13 @@ router.put('/:id/price', async (req, res, next) => {
     const { status, json } = await require('../services/tech-price-changes').changeVisitPrice(req, updateVisitDetails);
     res.status(status).json(json);
   } catch (err) { next(err); }
+});
+// The mud dauber nests removed on this visit, set as the technician finishes (services/nest-addon.js).
+router.put('/:id/nests', async (req, res, next) => {
+  const nestAddon = require('../services/nest-addon');
+  try {
+    res.json({ nests: await nestAddon.setRemovedNests(req) });
+  } catch (err) { nestAddon.sendNestError(err, res, next); }
 });
 // "Nobody home" from the stop menu: rings the office and changes nothing on the visit (services/tech-no-show.js).
 router.post('/:id/no-show-report', async (req, res, next) => {
@@ -18905,9 +18923,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
           const date = dateOnly(row.scheduled_date);
           if (!lockedRecurrenceDates.has(date)
             || !arrivalRouteFenceKeys.has(`${row.technician_id || 'unassigned'}:${date}`)) {
-            throw Object.assign(httpError(409, 'Appointments changed routes while saving — reload and save again.'), {
-              code: 'VISIT_CHANGED_RETRY',
-            });
+            throw Object.assign(httpError(409, 'Appointments changed routes while saving — reload and save again.'), { code: 'VISIT_CHANGED_RETRY' });
           }
           const start = normalizeHHMM(row.window_start);
           if (!start) continue;
@@ -18939,6 +18955,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
         await require('../services/scheduling/arrival-route').placeMovedVisit(trx, { serviceId: req.params.id, staffSave: true, lateDays: true });
       }
       await require('../services/scheduling/same-hour-tie-order').reconcileSameHourTiesAfterStaffEdit(trx, { scheduleMoveForNotice, assignmentNeedsChange, routeNumberTyped, commsPeek });
+      await require('../services/corrects-visit').syncReserviceLinks(trx, [req.params.id, ...addressUpdatedIds], { wholePlan: true });
       onSiteContactChanged = (await require('../services/onsite-contact').saveOnSiteContactInTx(trx, { scheduledServiceId: req.params.id, parsed: parsedEditOnSiteContact, updatedBy: req.technicianId })).changed;
       // Every refusal in this handler has passed: only now do the Stripe cancels of the planned session
       // release run (they are external and cannot roll back with a rejected edit).
@@ -25881,9 +25898,19 @@ router.get(['/:id/visit-brief', '/:id/wdo-brief'], async (req, res, next) => {
       }
       return next;
     };
+    // What this visit costs the customer (services/visit-price.js), for the Brief's Price section (?price=1). A failed read only
+    // omits the key. finalRecheck covers it: the visit may have gone to another technician meanwhile.
+    const priceAsked = req.query.price === '1';
+    const withPrice = async (payload) => {
+      if (!priceAsked) return payload;
+      const price = await require('../services/visit-price').visitPrice(svc).catch((err) => {
+        logger.warn(`[admin-schedule] visit-brief price failed for ${svc.id}: ${err.message}`);
+      });
+      return price ? { ...payload, price } : payload;
+    };
     const finalRecheck = async (payload) => {
       const techHoldingCodes = isTechnicianRequest(req) && allowTechBriefAccessCodes;
-      if (!(techHoldingCodes || homeNoteLooked || PrevisitBrief.visitFactsGateEnabled() || require('../services/away-watch').awayWatchLive() || require('../config/feature-gates').visitAccessCardsLive())) return payload;
+      if (!(techHoldingCodes || priceAsked || homeNoteLooked || PrevisitBrief.visitFactsGateEnabled() || require('../services/away-watch').awayWatchLive() || require('../config/feature-gates').visitAccessCardsLive())) return payload;
       try {
         const recheckQ = db('scheduled_services')
           .where({ 'scheduled_services.id': svc.id, 'scheduled_services.customer_id': svc.customer_id })
@@ -25908,7 +25935,7 @@ router.get(['/:id/visit-brief', '/:id/wdo-brief'], async (req, res, next) => {
         return { brief: null };
       }
     };
-    const answer = async (payload) => res.json(await finalRecheck(withVisitTexts(await withHomeNote(await withAwayWatch(await withAccessFlags(await withFacts(payload)))))));
+    const answer = async (payload) => res.json(await finalRecheck(withVisitTexts(await withPrice(await withHomeNote(await withAwayWatch(await withAccessFlags(await withFacts(payload))))))));
     if (!svc.pre_service_brief) return answer({ brief: null });
     // The kill switch outranks persisted state: with GATE_PREVISIT_BRIEF
     // off, generic visit briefs cached while the gate was on are WITHDRAWN
@@ -26063,6 +26090,18 @@ router.delete('/:id/home-note/photos/:photoId', require('../services/home-note')
 router.put('/:id/lawn-treatment', async (req, res, next) => {
   try {
     res.json(await require('../services/one-time-lawn-visit').saveLawnTreatment(req, req.params.id, req.body?.treatment));
+  } catch (err) {
+    if (err.status && err.code) return res.status(err.status).json({ error: err.message, code: err.code });
+    next(err);
+  }
+});
+
+// PUT /api/admin/schedule/:id/roach-kind   body { kind: 'german' | 'native' }
+// The roach picked on a cockroach visit's screen (services/roach-kind.js). A technician reaches only their own open visit. Changes
+// no price and sends nothing.
+router.put('/:id/roach-kind', async (req, res, next) => {
+  try {
+    res.json(await require('../services/roach-kind').saveRoachKind(req, req.params.id, req.body?.kind));
   } catch (err) {
     if (err.status && err.code) return res.status(err.status).json({ error: err.message, code: err.code });
     next(err);
@@ -30406,10 +30445,8 @@ router.get('/services-dropdown', async (req, res, next) => {
           S('Mold Remediation Service'),
           S('Mosquito Control Service'),
           S('Mud Dauber Nest Removal Service'),
-          S('Tick Control Service'),
           S('Yellow Jacket Control Service'),
           S('Wasp Control Service'),
-          S('Wildlife Trapping Service', 60, 'wildlife_trapping'),
           // Recurring
           S('Semiannual Pest Control Service', 60, 'pest_general_semiannual'),
           S('Quarterly Pest Control Service', 60, 'pest_general_quarterly'),
@@ -30418,13 +30455,9 @@ router.get('/services-dropdown', async (req, res, next) => {
         ]},
         { category: 'rodent', items: [
           // One-Time
-          S('Rodent Control Service'),
           S('Rodent Trapping Service', 60, 'rodent_trapping'),
           S('Rodent Exclusion Service', 60, 'rodent_exclusion_only'), S('Dead Rodent Removal', 45, 'rodent_dead_animal_removal'), S('Dead Rodent Removal & Sanitation', 165, 'rodent_dead_animal_sanitation'),
-          S('Rodent Trapping & Exclusion Service', 60, 'rodent_trapping_exclusion'),
-          S('Rodent Trapping & Sanitation Service', 60, 'rodent_trapping_sanitation'),
-          S('Rodent Trapping, Exclusion & Sanitation Service', 60, 'rodent_trapping_exclusion_sanitation'),
-          S('Rodent Pest Control', 60, 'rodent_general_one_time'),
+          S('Rodent Inspection Service', 60, 'rodent_inspection'),
           // Recurring
           S('Rodent Bait Station Service', 60, 'rodent_bait_quarterly'),
         ]},
@@ -30433,17 +30466,15 @@ router.get('/services-dropdown', async (req, res, next) => {
           { name: 'Termite Bond (Billed Quarterly | 10-Year Term)', duration: 60, priceMin: 45, priceMax: 45, serviceKey: 'termite_bond_10yr', excludedFromPercentDiscount: true },
           { name: 'Termite Bond (Billed Quarterly | 5-Year Term)', duration: 60, priceMin: 54, priceMax: 54, serviceKey: 'termite_bond_5yr', excludedFromPercentDiscount: true },
           { name: 'Termite Bond (Billed Quarterly | 1-Year Term)', duration: 60, priceMin: 60, priceMax: 60, serviceKey: 'termite_bond_1yr', excludedFromPercentDiscount: true },
-          // Recurring - Monitoring
-          { name: 'Termite Monitoring Service', duration: 60, priceMin: 99, priceMax: 99, serviceKey: 'termite_monitoring', excludedFromPercentDiscount: false },
+          // Recurring - Active bait
           { name: 'Annual Termite Active Bait Station Service', duration: 60, priceMin: 199, priceMax: 199, serviceKey: 'termite_active_annual', excludedFromPercentDiscount: false },
           S('Quarterly Termite Active Bait Station Service', 60, 'termite_active_bait_quarterly'),
           S('Termite Installation Setup', 60, 'termite_installation_setup'),
           // One-Time
           S('Termite Spot Treatment Service', 60, 'termite_spot_treatment'),
-          S('Termite Pretreatment Service', 60, 'termite_pretreatment'),
-          S('Termite Trenching Service', 60, 'termite_trenching'),
+          S('Termite Liquid Treatment Service', 60, 'termite_liquid'),
           { name: 'Termite Bait Station Cartridge Replacement', duration: 60, priceMin: 20, priceMax: 20, serviceKey: 'termite_cartridge_replacement', excludedFromPercentDiscount: false },
-          S('Slab Pre-Treat Termite'),
+          S('Slab Pre-Treat Termite Service', 60, 'termite_slab_pretreat'),
         ]},
         { category: 'lawn_care', items: [
           S('Lawn Care Service'),

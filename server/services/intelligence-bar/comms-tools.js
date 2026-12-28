@@ -1283,11 +1283,13 @@ async function getOpenCommitments(input) {
     party: party || 'all',
     customer: customerLabel,
     // The implicit-deadline rules the queue applies when no time was stated
-    // (Codex #3733 P2): estimates use elapsed hours, callbacks use the active
+    // (Codex #3733 P2): estimates, reports and paperwork use elapsed hours, callbacks use the active
     // callback policy, and other prompts use OVERDUE_IMPLICIT_DAYS.
     // Each row also carries its own effective_due_at below.
     implicit_due_rules: {
       send_estimate: `${OVERDUE_IMPLICIT_ESTIMATE_HOURS} hours after the call`,
+      send_report: `${OVERDUE_IMPLICIT_ESTIMATE_HOURS} hours after the call`,
+      send_paperwork: `${OVERDUE_IMPLICIT_ESTIMATE_HOURS} hours after the call`,
       callback: require('../callback-cards').enabled()
         ? 'four staffed hours after the call, using office hours and blackout dates'
         : "the end of the call's day (Eastern)",

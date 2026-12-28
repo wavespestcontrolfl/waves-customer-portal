@@ -56,6 +56,9 @@ const TECHNICIAN_ALLOW_LIST = [
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/access-codes\/visits\/[^/]+$/ },
   // The clip a technician adds on Complete service, on their own visit (the router scopes it).
   { bucket: 'own-visits', methods: ['GET', 'HEAD', 'POST', 'DELETE'], pattern: /^\/api\/admin\/social-videos\/visits\/[^/]+\/clip(\/.*)?$/ },
+  // Video and Photos on Complete service (GATE_VISIT_CAPTURE, owner 2026-12-27), on their own visit (the router scopes it).
+  { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/visit-captures\/visits\/[^/]+(\/captures\/[^/]+)?$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/visit-captures\/visits\/[^/]+\/(video|photos)$/ },
   // Schedule > Reports: past service reports of EVERY customer, read-only (owner 2026-12-20, "Yes, every
   // customer's report"). The route returns name, address, service and the report link: no price, no phone.
   { bucket: 'reports-read', methods: READ, pattern: /^\/api\/admin\/report-archive$/ },
@@ -76,6 +79,8 @@ const TECHNICIAN_ALLOW_LIST = [
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/snap-id\/(analyze|read)$/ },
   // What the person did with their own Diagnose read; the service pins it to the login that made it.
   { bucket: 'own-visits', methods: ['PATCH'], pattern: /^\/api\/tech\/snap-id\/read\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i },
+  // A photo of a past visit's diagnosis; the route checks the login services that customer.
+  { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/snap-id\/read\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/photo\/[^/]+$/i },
   // What Use picked, checked again for one of their own stops when its finish screen opens.
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/snap-id\/visit\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/uses$/i },
   // Morning route mix plan, SDS directory, and pure mix/spreader/T&S calculators:
@@ -295,6 +300,7 @@ const TECHNICIAN_ALLOW_LIST = [
   // vehicle assigned to req.technicianId), never from the body. Marking a tool
   // lost or retired stays an admin write on the alert.
   { bucket: 'own-truck', methods: ['GET', 'HEAD', 'POST'], pattern: /^\/api\/tech\/truck-check$/ },
+  { bucket: 'own-truck', methods: ['POST'], pattern: /^\/api\/tech\/truck-check\/photos$/ },
   // The Truck page: the route gives a technician only their own truck and visits.
   { bucket: 'own-truck', methods: READ, pattern: /^\/api\/tech\/truck-day$/ },
   // Its Count, Find gas and Add stop: the route acts on the login's own truck and day, whatever the request names (tech-truck-day.js).

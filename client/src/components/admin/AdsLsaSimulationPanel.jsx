@@ -1,9 +1,11 @@
 // admin-ui-standard: v1
 // LSA simulation, on top of the Route Fill tab (owner 2026-12-21). It shows the practice ad until Dec 27, and from Dec 28
-// to Jan 17 the real ad beside what the simulation expected. Read only. The server writes every sentence and sends null after
-// Jan 31, 2027. To remove it: delete this file, its test and its line in AdsRouteFillTab.
+// to Jan 31 the real ad beside what the simulation expected. Read only. The server writes every sentence and sends null after
+// Feb 14, 2027. To remove it: delete this file, its test and its line in AdsRouteFillTab.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionFeedback, Badge, Card, Table, TBody, TD, TH, THead, TR } from "../ui";
+import { Exhibit } from "../dashboard/exhibits";
+import { openPlacesHeadline } from "../../lib/adsHeadlines";
 import { formatETDateOnly, formatETTime } from "../../lib/timezone";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -63,8 +65,7 @@ function DayStrip({ ad, sentences }) {
 // Matt's next weeks, from the live calendar. While he has open places, the ad may cost more than $300 a week (owner 2026-12-21).
 function MattWeeks({ matt, sentences }) {
   return (
-    <div className="flex flex-col gap-1">
-      <h3 className="m-0 text-ui-body font-medium text-ink-primary">Matt's open places by week</h3>
+    <Exhibit card={false} headline={openPlacesHeadline(matt.weeks)}>
       {matt.weeks.map(({ week, booked, open }, i) => (
         <div key={week} role="img" aria-label={sentences[i]} title={sentences[i]} className="grid h-6 items-center gap-2" style={{ gridTemplateColumns: "84px minmax(0, 1fr) 60px" }}>
           <span className="whitespace-nowrap text-ui-body text-ink-secondary">{formatETDateOnly(week, { month: "short", day: "numeric" })}</span>
@@ -75,9 +76,9 @@ function MattWeeks({ matt, sentences }) {
         </div>
       ))}
       <div className="text-ui-body text-ink-secondary">
-        {matt.places} places a week, Monday to Thursday.{matt.weeks.some((w) => w.rideAlong) ? " Jan 4 to 15 is the ride-along: two people, one truck." : ""} More stops come in before a week starts.
+        {matt.places} places a week, Monday to Thursday.{matt.weeks.some((w) => w.rideAlong) ? " Jan 18 to 29 is the ride-along: two people, one truck." : ""} More stops come in before a week starts.
       </div>
-    </div>
+    </Exhibit>
   );
 }
 

@@ -14,7 +14,8 @@ const OUTCOMES = ['sop_changed', 'no_change'];
 const MAX_NOTE = 1000;
 const keyFor = (id) => `sop-step:${id}`;
 const refuse = (statusCode, error) => ({ statusCode, error });
-const stepsOf = (sop) => [...sop.safetyRules, ...sop.primaryLines, ...sop.secondaryLines, ...sop.notes];
+// The steps on the screen: the parts of a step card, else the written lines.
+const stepsOf = (sop) => (sop.pretreat || sop.treeShrub || sop.flea)?.parts || [...sop.safetyRules, ...sop.primaryLines, ...sop.secondaryLines, ...sop.notes];
 
 async function ring(trx, report, serviceName, technicianName) {
   await raiseAdminAlert('system', {

@@ -333,7 +333,7 @@ describe('Wave 2 admin alert guards', () => {
         jest.fn((table) => {
           const state = { table, whereRawSql: [] };
           const q = {
-            leftJoin: jest.fn(() => q),
+            leftJoin: jest.fn(() => q), join: jest.fn(() => q), groupBy: jest.fn(() => q),
             where: jest.fn(() => q),
             orWhere: jest.fn(() => q),
             whereIn: jest.fn(() => q),
@@ -353,7 +353,7 @@ describe('Wave 2 admin alert guards', () => {
             limit: jest.fn(() => q),
             select: jest.fn(() => q),
             first: jest.fn(async () => {
-              if (table === 'notifications' && state.whereRawSql.some((w) => (w.bindings || []).includes(`estimate_hot_view:${estId}`))) {
+              if (table === 'notifications' && state.whereRawSql.some((w) => (w.bindings || []).flat().includes(`estimate_hot_view:${estId}`))) {
                 return { id: 'hot-view-1' };
               }
               return null;
@@ -408,7 +408,9 @@ describe('Wave 2 admin alert guards', () => {
       expect(notifyFn.mock.calls[0][2].trx).toBe(trxConn);
       expect(supersededCalls).toHaveLength(1);
       expect(supersededCalls[0].patch.done_by).toBe('supersede');
-      expect(supersededCalls[0].whereRawSql.some((w) => (w.bindings || []).includes(`estimate_hot_view:${estId}`))).toBe(true);
+      // "X viewed their estimate" is the same thing to do (owner 2026-12-27).
+      expect(supersededCalls[0].whereRawSql.some((w) => (w.bindings || []).flat().includes(`estimate-viewed:${estId}`))).toBe(true);
+      expect(supersededCalls[0].whereRawSql.some((w) => (w.bindings || []).flat().includes(`estimate_hot_view:${estId}`))).toBe(true);
     });
 
     test('maybeRaiseHotViewAlert suppresses under shared advisory lock when quote rescue alert is already open', async () => {
@@ -466,7 +468,7 @@ describe('Wave 2 admin alert guards', () => {
         jest.fn((table) => {
           const state = { table, whereRawSql: [] };
           const q = {
-            leftJoin: jest.fn(() => q),
+            leftJoin: jest.fn(() => q), join: jest.fn(() => q), groupBy: jest.fn(() => q),
             where: jest.fn(() => q),
             orWhere: jest.fn(() => q),
             whereIn: jest.fn(() => q),
@@ -547,7 +549,7 @@ describe('Wave 2 admin alert guards', () => {
       const makeConn = () => Object.assign(
         jest.fn((table) => {
           const q = {
-            leftJoin: jest.fn(() => q), where: jest.fn(() => q), orWhere: jest.fn(() => q),
+            leftJoin: jest.fn(() => q), join: jest.fn(() => q), where: jest.fn(() => q), orWhere: jest.fn(() => q),
             whereIn: jest.fn(() => q), whereNotIn: jest.fn(() => q), whereNull: jest.fn(() => q),
             whereNotNull: jest.fn(() => q), whereNotExists: jest.fn(() => q), whereExists: jest.fn(() => q),
             whereRaw: jest.fn(() => q), orWhereRaw: jest.fn(() => q), modify: jest.fn((fn) => { fn(q); return q; }),

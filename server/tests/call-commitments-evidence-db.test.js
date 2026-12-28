@@ -303,6 +303,57 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
     for (const by of ['auto_dispatch', 'day_replan', 'booking_make_room', 'system', null]) expect([by, await counts(by)]).toEqual([by, false]);
   });
 
+  // Owner 2026-12-27: proof on record means not overdue, but only for the day we promised.
+  test('a technician who arrived on the promised day keeps the promise, though the visit was already on the books', async () => {
+    const { etDateString } = require('../utils/datetime-et');
+    const arrived = later(24 * 60);
+    const old = { created_at: new Date(Date.now() - 20 * DAY), arrived_at: arrived, scheduled_date: etDateString(arrived) };
+    const other = await world({ kind: 'technician_follow_up' });
+    await visit(other, old);
+    await cc.refreshFulfillment(db, other.call.id);
+    expect((await row(other.commitment.id)).status).toBe('open');
+    const w = await world({ kind: 'technician_follow_up' });
+    await db('call_commitments').where({ id: w.commitment.id }).update({ due_at: arrived });
+    const v = await visit(w, old);
+    expect(await cc.refreshFulfillment(db, w.call.id)).toMatchObject({ fulfilled: 1 });
+    expect((await row(w.commitment.id)).fulfillment).toMatchObject({ record_id: v.id });
+  });
+
+  test('a follow-up agreed for 3 PM: arriving a little early keeps it, hours early does not', async () => {
+    const { etDateString } = require('../utils/datetime-et');
+    const arrived = later(24 * 60);
+    const keptWhenDue = async (hoursAfterArrival) => {
+      const w = await world({ kind: 'technician_follow_up' });
+      const due = new Date(arrived.getTime() + hoursAfterArrival * 3600000);
+      if (etDateString(due) !== etDateString(arrived)) return null; // run near midnight: another day, another test
+      await db('call_commitments').where({ id: w.commitment.id }).update({ due_at: due, due_type: null });
+      await visit(w, { created_at: new Date(Date.now() - 20 * DAY), arrived_at: arrived, scheduled_date: etDateString(arrived) });
+      return (await cc.refreshFulfillment(db, w.call.id)).fulfilled === 1;
+    };
+    expect([true, null]).toContain(await keptWhenDue(0.5));
+    expect([false, null]).toContain(await keptWhenDue(3));
+  });
+
+  test.each([['come back for the ants', false], ['come back for the lawn and the pest control', false], ['come back for the lawn', true], ['call you with the results', false], ['come back and check', true]])('a lawn visit that day and "%s": kept %s', async (description, kept) => {
+    const { etDateString } = require('../utils/datetime-et');
+    const arrived = later(24 * 60);
+    const w = await world({ kind: 'technician_follow_up' });
+    await db('call_commitments').where({ id: w.commitment.id }).update({ due_at: arrived, description });
+    await visit(w, { created_at: new Date(Date.now() - 20 * DAY), arrived_at: arrived, scheduled_date: etDateString(arrived), service_type: 'Lawn Care' });
+    expect((await cc.refreshFulfillment(db, w.call.id)).fulfilled).toBe(kept ? 1 : 0);
+  });
+
+  test('no service named and two on the books: which one was meant is not known', async () => {
+    const { etDateString } = require('../utils/datetime-et');
+    const arrived = later(24 * 60);
+    const w = await world({ kind: 'technician_follow_up' });
+    await db('call_commitments').where({ id: w.commitment.id }).update({ due_at: arrived, description: 'come back and check' });
+    const old = { created_at: new Date(Date.now() - 20 * DAY), scheduled_date: etDateString(arrived) };
+    await visit(w, { ...old, arrived_at: arrived, service_type: 'Lawn Care' });
+    await visit(w, { ...old, scheduled_date: etDateString(new Date(arrived.getTime() + 20 * DAY)), service_type: 'Pest Control' });
+    expect((await cc.refreshFulfillment(db, w.call.id)).fulfilled).toBe(0);
+  });
+
   test('a visit staff booked while the caller was still on the line keeps a promise to schedule one', async () => {
     const w = await world({ kind: 'schedule_visit' });
     const v = await visit(w, { created_at: new Date(Date.now() - 3 * DAY + 45 * 1000) }); // 45 s into a 90 s call
@@ -490,9 +541,17 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
       made.emailIds.push(r.id);
       return r;
     };
+    const portalMessage = async (w, extra = {}) => {
+      const customerId = (await db('call_log').where({ id: w.call.id }).first('customer_id')).customer_id;
+      const [thread] = await db('conversations').insert({ customer_id: customerId, channel: 'portal', our_endpoint_id: 'portal' }).returning('id');
+      const [r] = await db('messages').insert({ conversation_id: thread.id, channel: 'portal', direction: 'outbound', author_type: 'admin',
+        body: 'Hello', created_at: later(), ...extra }).returning('id');
+      return r;
+    };
     test.each([
       ['a call in on which a person talked with them', (w) => talk(w), { kind: 'inbound_call', basis: 'callback_customer_called_in_and_talked' }],
       ['an email a person sent them', (w) => staffEmail(w), { kind: 'email_sent', basis: 'callback_answered_by_person_email' }],
+      ['a message a person wrote in their portal', (w) => portalMessage(w), { kind: 'portal_message', basis: 'callback_answered_by_person_portal_message' }],
     ])('is kept by %s', async (_what, seed, proof) => {
       const w = await world({ kind: 'callback' });
       const record = await seed(w);
@@ -510,6 +569,8 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
       ['a long wait and a pickup too short to talk', (w) => talk(w, { duration_seconds: 90, recording_duration_seconds: 24 })],
       ['a call from before the promise', (w) => talk(w, { created_at: new Date(Date.now() - 4 * DAY) })],
       ['an email from before the promise', (w) => staffEmail(w, { received_at: new Date(Date.now() - 4 * DAY) })],
+      ['the Waves AI answering in their portal', (w) => portalMessage(w, { author_type: 'agent' })],
+      ['a portal message from before the promise', (w) => portalMessage(w, { created_at: new Date(Date.now() - 4 * DAY) })],
       ['an email to somebody else', (w) => staffEmail(w, { to_address: 'other@example.invalid' })],
     ])('is not kept by %s', async (_what, seed) => {
       const w = await world({ kind: 'callback' });
@@ -548,6 +609,13 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
       expect(await cc.listLapsedEvidenceClosedCallIds(db)).toContain(w.call.id);
       expect(await cc.refreshFulfillment(db, w.call.id)).toMatchObject({ reopened: 1 });
       expect((await row(w.commitment.id)).status).toBe('open');
+    });
+    test('a callback-card attempt that never reached them does not stop a person\'s later text from keeping it (owner 2026-12-28)', async () => {
+      const w = await world({ kind: 'callback' });
+      await outboundCall(w, { metadata: JSON.stringify({ relatedCommitmentId: w.commitment.id, callback_policy: 'card', customer_leg: { status: 'no-answer' } }) });
+      const text = await staffText(w);
+      expect(await cc.refreshFulfillment(db, w.call.id)).toMatchObject({ fulfilled: 1 });
+      expect((await row(w.commitment.id)).fulfillment).toMatchObject({ basis: 'callback_returned_by_human_text', record_id: text.id });
     });
     test('a callback-card attempt that never reached them does not stop their own call in from keeping it', async () => {
       const w = await world({ kind: 'callback' });

@@ -22,6 +22,10 @@ const REVIEWED_PII_TOOL_NAMES = new Set([
   'switch_appointment_property',
   'update_property_access',
   'add_house_note',
+  // A technician's own words to the office, which can name a customer.
+  'message_office',
+  'add_customer',
+  'book_visit',
   'remember_customer_decision',
   // cancel_plan previews/results echo the customer's name and free-text note.
   'cancel_plan',
@@ -65,6 +69,8 @@ const REVIEWED_PII_TOOL_NAMES = new Set([
   'mark_en_route',
   // split_visit previews name the customer and the services at the stop.
   'split_visit',
+  // label_visit_photo previews name the customer and hold what he said about their home.
+  'label_visit_photo',
   // complete_visit previews name the customer and can quote what they reported.
   'complete_visit',
   // place_call previews name the person and show their number.
@@ -96,6 +102,10 @@ const REVIEWED_PII_TOOL_NAMES = new Set([
   'set_customer_service_contact',
   // get_lawn_stop_context names the customer and property irrigation settings.
   'get_lawn_stop_context',
+  // A customer's visit prices, bills and texts (tech-account-reads.js).
+  'get_visit_prices',
+  'get_customer_billing',
+  'get_customer_texts',
   // update_customer_irrigation previews name the customer, property address, and irrigation settings.
   'update_customer_irrigation',
   // The Agent Review draft tools name the customer, a masked number and the message bodies.
@@ -204,6 +214,8 @@ const REVIEWED_PII_TOOL_NAMES = new Set([
   'get_growthbook_experiments',
   // Owner Field Dev Inbox notes are free-form text + record IDs across customers.
   'list_field_dev_notes',
+  // The stored wording of a staff document, pay letters included.
+  'read_staff_document',
 ]);
 
 // Tools whose scope is `none` (they read no customer rows) but whose
@@ -216,6 +228,7 @@ const SCOPE_NONE_PII_TOOL_NAMES = new Set([
   'find_admin_edits',
   // Free-form owner field dev note writes can reference a customer name or address.
   'save_field_dev_note',
+  'draft_staff_document',
   // A refusal repeats the operator's words, which can hold a customer's name or address.
   'save_shelf_counts',
   // The request is the operator's own words.

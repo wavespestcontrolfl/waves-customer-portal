@@ -31,6 +31,11 @@ describe("SOP on the visit", () => {
     expect(calls(fetchMock).filter(([url]) => !url.includes("/photos"))).toEqual([["/admin/protocols/visit-sop/v1", "GET"]]);
   });
 
+  it("lists the service's prices when the SOP has them", async () => {
+    open(async () => answer({ ...sop, priceList: [{ title: "Trapping", rows: [{ label: "Each extra check", price: "$95" }] }] }));
+    expect(within(await screen.findByRole("region", { name: "Trapping" })).getByRole("listitem")).toHaveTextContent("Each extra check$95");
+  });
+
   it("shows each product and tool with its picture, and its label and SDS or that none is on file", async () => {
     forgetProductPhotos();
     const products = [{ id: "p1", product: "Fixture Bait", epa: "123-456", labelUrl: "https://example.test/label.pdf", sdsUrl: "https://example.test/sds.pdf" }, { id: "p2", product: "Fixture Dust" }];
@@ -81,6 +86,19 @@ describe("SOP on the visit", () => {
     open(async () => answer({ available: false, unavailableReason: "No grass type is on file." }));
     expect(await screen.findByText("No grass type is on file.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "This step is wrong" })).not.toBeInTheDocument();
+  });
+
+  it("offers the steps of the card on the screen, not the written ones it took the place of", async () => {
+    const treeShrub = { parts: ["Bring", "Spread: Snapshot 2.5TG", "Finish"], home: null, spread: [], finds: [], palmSizes: [], pictures: {} };
+    open(async () => answer({ ...sop, treeShrub }));
+    fireEvent.click(await screen.findByRole("button", { name: "This step is wrong" }));
+    expect([...screen.getByLabelText("Step").options].map(({ text }) => text)).toEqual(["Choose a step", ...treeShrub.parts]);
+    cleanup();
+    const piece = { name: "Fixture piece", photo: null };
+    const flea = { parts: ["Bring", "Check", "Finish"], visit: 2, products: [], gear: Object.fromEntries(["bg_sprayer", "flashlight", "gloves", "respirator", "safety_glasses"].map((key) => [key, piece])) };
+    open(async () => answer({ ...sop, flea }));
+    fireEvent.click(await screen.findByRole("button", { name: "This step is wrong" }));
+    expect([...screen.getByLabelText("Step").options].map(({ text }) => text)).toEqual(["Choose a step", ...flea.parts]);
   });
 
   it("reports one step with its revision, and keeps the words when the send fails", async () => {

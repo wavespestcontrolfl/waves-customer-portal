@@ -11,6 +11,8 @@ jest.mock('../models/db', () => {
   fn.transaction = jest.fn();
   return fn;
 });
+const mockDiagnoses = jest.fn(async () => new Map());
+jest.mock('../services/diagnose-reads', () => ({ diagnosesByVisit: (...args) => mockDiagnoses(...args) }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../services/llm/call', () => ({ dispatchWithFallback: jest.fn() }));
 const mockHistory = jest.fn();
@@ -139,12 +141,21 @@ describe('deterministicVisitFacts past_visits', () => {
   test('entry shape: date, service name, note, product names once each, free return mark; no money keys', async () => {
     const { past_visits: visits } = await facts();
     expect(visits[0]).toEqual({
-      date: '2026-11-10', type: 'Lawn Care Treatment', notes: 'Edged the bed near the gate.', products: [{ name: 'Example Herbicide' }], callback: false,
+      date: '2026-11-10', type: 'Lawn Care Treatment', notes: 'Edged the bed near the gate.', products: [{ name: 'Example Herbicide' }], callback: false, diagnoses: [],
     });
     expect(visits[1]).toEqual({
-      date: '2026-10-20', type: 'Pest Control Re-Service', notes: 'Ants back at the lanai door.', products: [{ name: 'Example Gel Bait' }], callback: true,
+      date: '2026-10-20', type: 'Pest Control Re-Service', notes: 'Ants back at the lanai door.', products: [{ name: 'Example Gel Bait' }], callback: true, diagnoses: [],
     });
     expect(JSON.stringify(visits)).not.toMatch(/price|total|amount|invoice|rate/i);
+  });
+
+  test('a diagnosis shows on the visit it was made on, and on no other', async () => {
+    const ant = { id: 'read-1', name: 'Ghost Ant', photos: 1 };
+    mockDiagnoses.mockResolvedValueOnce(new Map([['stop-r2', [ant]]]));
+    const visits = VISITS.map((v) => withMark(v, { scheduled_service_id: `stop-${v.id}` }));
+    const { past_visits: list } = await facts(SVC, { visits });
+    expect(mockDiagnoses).toHaveBeenLastCalledWith(expect.arrayContaining(['stop-r1', 'stop-r2']), expect.any(Function));
+    expect(list.map((v) => v.diagnoses)).toEqual([[], [ant], [], [], []]);
   });
 
   test('notes: one line, an access code masked (also split across lines), money removed (also a range)', async () => {

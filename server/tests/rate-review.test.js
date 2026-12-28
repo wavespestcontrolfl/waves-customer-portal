@@ -933,6 +933,7 @@ describe('anniversary and tenure', () => {
       'waveguard_initial_setup',
       'termite_installation_setup',
       'rodent_bait_setup',
+      'mud_dauber_removal',
     ]);
     const sched = require('fs').readFileSync(require('path').join(__dirname, '../routes/admin-schedule.js'), 'utf8');
     expect(sched).toMatch(/ONE_TIME_ADDON_SERVICE_KEYS[\s\S]*require\('\.\.\/services\/recurring-template-overrides'\)/); // single shared source stays in step

@@ -21,6 +21,8 @@ Fetched: 2026-12-22.
 | `intermountain-turf.jpg` | Intermountain Turf | `https://www.intermountainturf.com/cdn/shop/files/favicon_96x96.jpg?v=1723524966` |
 | `keystone-pest-solutions.ico` | Keystone Pest Solutions | `https://www.keystonepestsolutions.com/favicon.ico` |
 | `mypestwarehouse.jpg` | MyPestWarehouse | `https://mypestwarehouse.com/cdn/shop/files/mypestwarehouse-shield.png?v=1792185759&width=180` (fetched 2026-12-26) |
+| `ninja-patches.png` | Ninja Patches | `https://ninjapatches.com/cdn/shop/files/Ninja_Patches_Head_2x_b00a3788-0386-49c2-98b3-f9329a40b01a.png?width=180` (fetched 2026-12-27) |
+| `ninja-transfers.png` | Ninja Transfers | `https://ninjatransfers.com/cdn/shop/files/Ninja_Transfers_Head_2x_37a0a33c-929c-4dcf-be28-034b8e4c5682.png?width=180` (fetched 2026-12-27) |
 | `reinders.png` | Reinders | `https://www.reinders.com/media/favicon/stores/1/favicon.ico` |
 | `seed-world-usa.png` | Seed World USA | `https://www.seedworldusa.com/cdn/shop/files/SeedWorld-Logo_180x180.png?v=1614302276` |
 | `seedbarn.png` | SeedBarn | `https://seedbarn.com/cdn/shop/files/seed_barn_favicon_180x180.png?v=1796939610` |
@@ -133,5 +135,13 @@ From the maker's own website, or its own YouTube channel where the site could no
 | `roundup.png` | Roundup | `https://roundup.com/on/demandware.static/Sites-Roundup-Site/-/default/dw09cf0d45/images/favicon-180.png` (fetched 2026-12-26) |
 | `sepro.png` | SePRO | `https://www.seproscientific.com/apple-touch-icon.png` (fetched 2026-12-26) |
 | `sumitomo.png` | Sumitomo Biorational | `https://www.sumitomobiorational.com/wp-content/uploads/2026/02/favicon.png` (fetched 2026-12-26) |
+| `carlisle.png` | Sparta (Carlisle FoodService) | `https://www.carlislefsp.com/sites/all/themes/fsp_adaptive/images/touch-icons/default.png` (fetched 2026-12-27) |
+| `echo.png` | Echo | `https://www.youtube.com/@echousa` (channel picture, cropped; fetched 2026-12-27) |
+| `grandpa-gus.png` | Grandpa Gus's | `https://www.grandpagus.com/cdn/shop/files/Property_1_color_Property_2_positive_1.png` (resized; fetched 2026-12-27) |
+| `red-devil.png` | Red Devil | `https://www.reddevil.com/Portals/0/favicon.ico` (fetched 2026-12-27) |
+| `tcp-global.png` | TCP Global | `https://tcpglobal.com/cdn/shop/files/TCP-Favicon.png` (resized; fetched 2026-12-27) |
+| `utopia.png` | Utopia | `https://www.youtube.com/@UtopiaDeals` (channel picture, cropped; fetched 2026-12-27) |
+| `workpro.png` | WORKPRO | `https://workprotools.com/cdn/shop/files/334e4c439e4ffeba7281d27ec6db6cc.png` (resized; fetched 2026-12-27) |
+| `zoecon.svg` | Zoecon | `https://www.zoecon.com/-/media/project/oneweb/zoecon/images/home/zoecon-logo.svg` (fetched 2026-12-27) |
 
 From `simple-icons` 16.41.0 (CC0), in the brand's listed color: `ford.svg`, `honda.svg`.

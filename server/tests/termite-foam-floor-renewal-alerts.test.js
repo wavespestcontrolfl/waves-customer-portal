@@ -536,6 +536,8 @@ describe('Termite PR B: WDO draftQuoteLink, quote rescue alerts, exact test excl
       let rawArgs = [];
       const chain = {
         leftJoin() { return chain; },
+        join() { return chain; },
+        groupBy() { return chain; },
         where() { return chain; },
         whereIn(col, vals) { whereInCol = col; whereInVals = vals; return chain; },
         whereNull() { return chain; },
@@ -738,6 +740,8 @@ describe('Termite PR B: WDO draftQuoteLink, quote rescue alerts, exact test excl
       const rawArgs = [];
       const chain = {
         leftJoin() { return chain; },
+        join() { return chain; },
+        groupBy() { return chain; },
         where() { return chain; },
         whereIn(col, vals) { whereInCol = col; whereInVals = vals; return chain; },
         whereNull() { return chain; },

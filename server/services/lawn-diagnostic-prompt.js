@@ -64,7 +64,7 @@ const LAWN_CHALLENGE_MODEL = MODELS.LAWN_CHALLENGE;
 const OPENAI_RESPONSES_API = 'https://api.openai.com/v1/responses';
 // Dedicated writer override — deliberately NOT chained through the global OPENAI_MODEL
 // (which other services default to a mini tier), so the lawn writer stays GPT-5.5.
-const LAWN_WRITER_MODEL = process.env.LAWN_WRITER_MODEL || 'gpt-5.5';
+const LAWN_WRITER_MODEL = process.env.LAWN_WRITER_MODEL || 'gpt-6.2-sol';
 
 // ── RESULT TIMING, generated from the owner-approved expectation rows ──────────
 // One source of timing truth (lawn report rebuild P16, owner 2026-10-03): only a

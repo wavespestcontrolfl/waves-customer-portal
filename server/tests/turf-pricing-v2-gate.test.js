@@ -296,54 +296,26 @@ describe('GATE_TURF_PRICING_V2 — Fire Ant $129 min, Quoting Unblock, and Plugg
     expect(sanitized.services.plugging).toEqual({ area: 64 });
   });
 
-  test('unblocks website menu, Marin get_pricing, and lawn-lane Fire Ant routing under GATE_TURF_PRICING_V2', async () => {
+  test('Fire Ant and Web Sweep, no longer sold, have no price on the website or the phone, whatever the gate says', async () => {
     process.env.GATE_TURF_PRICING_V2 = 'true';
     process.env.VOICE_RELAY_CONTEXT_ENABLED = 'true';
 
-    const faMenu = menuItem({ service_key: 'area_addon_fire_ant_yard', name: 'Fire Ant Yard Treatment', category: 'lawn_care', billing_type: 'one_time' });
-    const wsMenu = menuItem({ service_key: 'area_addon_web_sweep', name: 'Web Sweep', category: 'pest_control', billing_type: 'one_time' });
-    expect(faMenu.public_instant_quote).toBe(true);
-    expect(wsMenu.public_instant_quote).toBe(true);
+    for (const [service_key, name] of [['area_addon_fire_ant_yard', 'Fire Ant Yard Treatment'], ['area_addon_web_sweep', 'Web Sweep']]) {
+      expect(menuItem({ service_key, name, category: 'pest_control', billing_type: 'one_time' }).public_instant_quote).toBe(false);
+      // A form saved before it came off the list still reaches the office.
+      const oldForm = Object.assign(() => ({ where: () => ({ first: async () => ({ service_key, name, billing_type: 'one_time', public_quote_selectable: false }) }) }), { schema: { hasColumn: async () => true } });
+      expect(await publicSelectableService(service_key, oldForm)).toMatchObject({ service_key, instant: false });
+    }
 
-    // Seeded catalog rows with public_quote_selectable=false become selectable + instant when GATE_TURF_PRICING_V2 is ON.
-    const fakeConn = Object.assign(
-      () => ({
-        where: () => ({
-          first: async () => ({
-            id: 'svc-fa', service_key: 'area_addon_fire_ant_yard', name: 'Fire Ant Yard Treatment',
-            billing_type: 'one_time', visits_per_year: null, frequency: null, booking_enabled: true, public_quote_selectable: false,
-          }),
-        }),
-      }),
-      { schema: { hasColumn: async () => true } },
-    );
-    expect(await publicSelectableService('area_addon_fire_ant_yard', fakeConn)).toMatchObject({
-      service_key: 'area_addon_fire_ant_yard',
-      instant: true,
-    });
-
-    const tools = activeTools();
-    const pricingTool = tools.find((t) => t.name === 'get_pricing');
-    expect(pricingTool.input_schema.properties.service.enum).toEqual(
-      expect.arrayContaining(['fire_ant_yard', 'web_sweep']),
-    );
-
-    const wsPrice = await pricingText({ service: 'web_sweep' });
-    expect(wsPrice).toContain('$89');
-    expect(wsPrice).toContain('$59');
-
-    const wsOversized = await pricingText({ service: 'web_sweep', home_sqft: 25000 });
-    expect(wsOversized).toMatch(/custom quote/i);
-
-    const faNeedArea = await pricingText({ service: 'fire_ant_yard' });
-    expect(faNeedArea).toMatch(/lawn_sqft/i);
-
-    const faPrice = await pricingText({ service: 'fire_ant_yard', lawn_sqft: 4000 });
-    expect(faPrice).toContain('$129');
-    expect(faPrice).toContain('$99');
-
-    const faOverMax = await pricingText({ service: 'fire_ant_yard', lawn_sqft: 25000 });
-    expect(faOverMax).toMatch(/custom quote/i);
+    const { activeRealtimeV2Tools } = require('../services/voice-agent/realtime-v2-tools');
+    const relay = activeTools().find((t) => t.name === 'get_pricing').input_schema;
+    const live = activeRealtimeV2Tools().find((t) => t.name === 'get_pricing').parameters;
+    for (const tool of [relay, live]) {
+      expect(tool.properties.service.enum).toContain('pest_control');
+      expect(tool.properties.service.enum).not.toEqual(expect.arrayContaining(['web_sweep']));
+      expect(tool.properties.service.enum).not.toEqual(expect.arrayContaining(['fire_ant_yard']));
+    }
+    for (const service of ['web_sweep', 'fire_ant_yard']) expect(await pricingText({ service, lawn_sqft: 4000 })).not.toContain('$');
 
     // Fire Ant lawn-lane routing in call-estimate-service-match, estimate-ai-context, and sms-service-intent
     expect(askedServiceLines({ service_request: { primary_service_category: 'fire_ant' } })).toEqual(['lawn']);
@@ -417,10 +389,10 @@ describe('GATE_TURF_PRICING_V2 — Fire Ant $129 min, Quoting Unblock, and Plugg
 
     process.env.GATE_TURF_PRICING_V2 = 'true';
 
-    // Narrowly enables Fire Ant + Web Sweep in staff estimator catalog without exposing other area add-ons
+    // The add-ons are no longer sold: the staff estimator has none to offer
     const avail = areaAddOnsAvailability();
     expect(avail.enabled).toBe(true);
-    expect(avail.items.map((item) => item.key).sort()).toEqual(['fire_ant_yard', 'web_sweep']);
+    expect(avail.items).toEqual([]);
 
     // Legacy browser-generated plugging row (name: 'Lawn Plugging Service', no service field) replays under V1 rules
     const browserSaved12 = {

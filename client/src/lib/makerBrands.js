@@ -10,11 +10,13 @@ const MAKERS = [
   ["basf.png", /^basf\b/],
   ["bg-equipment.jpg", /^b ?& ?g\b/],
   ["brandt.png", /^brandt\b/],
+  ["carlisle.png", /^sparta\b/], // Carlisle's own brush line
   ["classen.jpg", /^classen\b/],
   ["control-solutions.ico", /^control solutions\b/],
   ["corteva.ico", /^corteva\b/],
   ["costco.svg", /^kirkland signature\b/], // Costco's own brand
   ["drexel.png", /^drexel\b/],
+  ["echo.png", /^echo\b(?!.*\breplacement\b)/], // straps that only fit an Echo are not Echo's
   ["ecolawn.jpg", /^eco ?lawn\b/],
   ["envu.png", /^(bayer \/ )?envu\b/],
   ["espoma.jpg", /^espoma\b/],
@@ -23,6 +25,7 @@ const MAKERS = [
   ["ford.svg", /^ford\b/],
   ["gharda.png", /^gharda\b/],
   ["gowan.jpg", /^gowan\b/],
+  ["grandpa-gus.png", /^grandpa gus\b/],
   ["hannay.jpg", /^hannay\b/],
   ["honda.svg", /^honda\b/],
   ["hunter.jpg", /^hunter( industries)?$/],
@@ -36,15 +39,20 @@ const MAKERS = [
   ["quest-products.png", /^quest products\b/],
   ["rachio.png", /^rachio\b/],
   ["rain-bird.ico", /^rain ?bird\b/],
+  ["red-devil.png", /^red devil\b/],
   ["roundup.png", /^(bayer \/ )?roundup\b/],
   ["sepro.png", /^sepro\b/],
   ["siteone.jpg", /^lesco\b/], // SiteOne's own brand
   ["southern-ag.png", /^southern ag(ricultural)?\b/],
   ["sumitomo.png", /^sumitomo\b/],
   ["syngenta.png", /^syngenta\b/],
+  ["tcp-global.png", /^tcp global\b/],
   ["udor.jpg", /^udor\b/],
+  ["utopia.png", /^utopia\b/],
   ["valent.png", /^valent\b/],
   ["walmart.ico", /^great value\b/], // Walmart's own brand
+  ["workpro.png", /^workpro\b/],
+  ["zoecon.svg", /^zoecon\b/],
 ];
 
 export function makerLogo(text) {

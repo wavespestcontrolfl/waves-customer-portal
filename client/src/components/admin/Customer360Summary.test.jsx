@@ -256,6 +256,13 @@ describe("Customer360Summary visits", () => {
     expect(bookingUrl("account/a")).toBe("/admin/dispatch?tab=schedule&customer=account%2Fa&chooseTime=1");
   });
 
+  it("opens the last visit's own report for the office", () => {
+    renderSummary({ isAdmin: true, services: [{ id: "s1", service_type: "Lawn Care", service_date: "2026-11-10", report_view_token: "tok/1" }] });
+    const report = screen.getByRole("link", { name: "Report" });
+    expect(report).toHaveAttribute("href", "/report/tok%2F1");
+    expect(report).toHaveAttribute("target", "_blank");
+  });
+
   it("opens the service records from Last visit, and the other visits only when there are more", () => {
     const onViewServices = vi.fn();
     const visit = { id: "u1", service_type: "Quarterly Pest", scheduled_date: "2026-12-20", status: "pending" };

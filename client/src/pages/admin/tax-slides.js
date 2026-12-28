@@ -8,7 +8,7 @@ import { compact } from "./dashboard/money-cards";
 const COSTS = [["jobs", "Job costs"], ["office", "Running the office"], ["wear", "Wear on equipment"]];
 const moved = (part) => part.revenue !== 0 || COSTS.some(([key]) => part[key] !== 0);
 
-function keepWords({ revenue, profit }) {
+export function keepWords({ revenue, profit }) {
   if (Math.round(profit) < 0) return { say: `You lost ${money(-profit)}`, tone: "bad" };
   if (Math.round(profit) === 0) return { say: "You broke even" };
   const cents = Math.round((profit / revenue) * 100);

@@ -46,7 +46,6 @@ beforeEach(() => {
       if (server.slow) { const wait = server.slow; server.slow = null; await wait; }
       return answer;
     }
-    if (path === '/passes/p2') { server.phones = server.phones.filter((phone) => phone.id !== 'p2'); return reply(200, { ok: true }); }
     return reply(404);
   }));
 });
@@ -117,17 +116,11 @@ it('a sign-in too old to carry a pass gets the way out, not a dead switch', asyn
   expect(await screen.findByRole('alert')).toHaveTextContent('Sign out and in again, then turn this on.');
 });
 
-it('on a computer: nothing without an iPhone that has it; with one, only the way to turn that one off', async () => {
-  const { unmount } = render(<GlassesCommandsCard />);
-  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
-  expect(screen.queryByRole('region')).toBeNull();
-  unmount();
+it('on a computer: no switch, whatever iPhones have it', async () => {
   server.phones = [OTHER];
   render(<GlassesCommandsCard />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Turn off' }));
-  expect(screen.queryByRole('switch')).toBeNull();
-  await waitFor(() => expect(screen.queryByRole('region')).toBeNull());
-  expect(fetch).toHaveBeenCalledWith('/api/admin/glasses/passes/p2', expect.objectContaining({ method: 'DELETE' }));
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  expect(screen.queryByRole('region')).toBeNull();
 });
 
 it.each([['an app before 1.15', ['glasses'], 200], ['commands switched off in Waves', ['glasses', 'glassesCommands'], 404], ["a technician's login", ['glasses', 'glassesCommands'], 403]])('%s: no card', async (_label, capabilities, status) => {

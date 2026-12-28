@@ -338,17 +338,15 @@ const RECONCILIATION_EVIDENCE_LABELS = {
   assessment_booked: "Assessment booked",
   assessment_completed: "Assessment completed",
 };
-function LeadStatusReviewPanel({ reconciliation }) {
+function LeadStatusReviewPanel({ reconciliation, onRetry }) {
   if (!reconciliation) return null;
+  if (reconciliation.status === "unavailable") return <ActionFeedback error onRetry={onRetry} className="mb-[14px]">The status review could not be loaded.</ActionFeedback>;
   const isReview = reconciliation.status === "review";
-  const isUnavailable = reconciliation.status === "unavailable";
   const label = isReview
     ? "Review needed"
-    : isUnavailable
-      ? "Unavailable"
-      : reconciliation.status === "not_evaluated"
-        ? "Not evaluated"
-        : "No conflict";
+    : reconciliation.status === "not_evaluated"
+      ? "Not evaluated"
+      : "No conflict";
   return (
     <Card
       className={`mb-[14px] p-[14px] ${isReview ? "border-alert-fg" : "border-zinc-200"}`}
@@ -1456,9 +1454,8 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
           </div>
         </div>
         {leadReviewEnabled && (
-          <LeadStatusReviewPanel
-            reconciliation={leadStatusReview}
-          />
+          <LeadStatusReviewPanel reconciliation={leadStatusReview}
+            onRetry={() => loadLeadActivities(lead.id, { silent: true })} />
         )}
         <SuggestedReply lead={lead} activities={leadActivities} onReview={messageLead} />
         {/* Last and quiet: no other screen removes a lead. It opens its own confirm step. */}
@@ -1478,7 +1475,7 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
         outcomes={desk.outcomes(estimate, leadToClose(person, estimate))}
       >
         {estimates.length > 0 && <div className="mb-3">{estimates.map((e) => desk.renderEstimate(e, leadToClose(person, e)))}</div>}
-        {customerId && <Button variant="ghost" className="-ml-4" onClick={() => desk.openHistory(customerId)}>Customer</Button>}
+        {customerId && <AdminLink href={`/admin/customers?customerId=${encodeURIComponent(customerId)}`} className="inline-flex min-h-11 items-center font-medium text-[var(--waves-ocean)] no-underline u-focus-ring">Customer</AdminLink>}
         {lead && renderOpenLead(lead)}
       </PersonRow>
     );

@@ -24,7 +24,7 @@ export function ChartGrid({ slides, old, fit }) {
   );
 }
 
-/** `path` is the feed. `slides({ value, error })` answers its cards, also before it is read and when it cannot be. `after(value)` goes below them. */
+/** `path` is the feed. `slides({ value, error })` answers its cards, also before it is read. A failed read with nothing to show is its red line alone. `after(value)` goes below them. */
 export default function ChartsTab({ path, usual, slides, after }) {
   const [period, setPeriod] = usePeriod(usual);
   const charts = useRead(`${path}:${period}`, useCallback(() => readCharts(path, period), [path, period]), useSaves());
@@ -32,7 +32,7 @@ export default function ChartsTab({ path, usual, slides, after }) {
     <div className="grid gap-3">
       <div className="flex justify-end"><PeriodSelect period={period} onPick={setPeriod} /></div>
       {charts.error && <ActionFeedback error onRetry={charts.retry}>The charts could not be loaded.</ActionFeedback>}
-      <ChartGrid slides={slides(charts)} old={charts.old} fit />
+      {(charts.value || !charts.error) && <ChartGrid slides={slides(charts)} old={charts.old} fit />}
       {charts.value && after?.(charts.value)}
     </div>
   );

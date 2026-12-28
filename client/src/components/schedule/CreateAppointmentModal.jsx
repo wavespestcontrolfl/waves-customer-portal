@@ -54,7 +54,7 @@ import {
   percentageDiscountDollars,
 } from '../../lib/discountStack';
 import { useDiscountStackingState, ensureStackingFresh } from '../../hooks/useDiscountStacking';
-import { labelNamesRetiredSale, retiredSaleServiceKeys, setLawnStandardRetired } from '../../constants/retiredSaleLabels';
+import { REMOVED_SERVICES, labelNamesRetiredSale, retiredSaleKeyForLabel, retiredSaleServiceKeys, setLawnStandardRetired } from '../../constants/retiredSaleLabels';
 import { propertyRelationshipChip } from '../../lib/contact-roles';
 import { addressAskQuery, formatPickedAddress } from '../../lib/addressAsks';
 import AddressAskBox from './AddressAskBox';
@@ -1877,8 +1877,6 @@ function StackAppointmentDiscountButton({ isMobile, disabled, onExpand }) {
           alignItems: 'center',
           justifyContent: 'center',
           gap: 6,
-          textTransform: 'uppercase',
-          letterSpacing: 0.4,
           opacity: disabled ? 0.5 : 1,
         }}
       >+ Stack appointment discount</button>
@@ -2394,12 +2392,12 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     // the new customer) vouches for its own retired lines on the server
     // (retiredSaleKeysVouchedByAcceptedEstimate), so they stay. A quote owned
     // by another customer is unlinked, lines and all, by the estimate effect
-    // below (codex r2 on #4855).
-    const keptQuote = defaultEstimateId && linkedEstimate?.status === 'accepted'
-      && (!linkedEstimate.customerId || String(linkedEstimate.customerId) === String(customerId || ''))
+    // below (codex r2 on #4855). A German roach cleanout, and work off the list since 2026-12-27, is honored at any status.
+    const keptQuote = defaultEstimateId && linkedEstimate && (!linkedEstimate.customerId || String(linkedEstimate.customerId) === String(customerId || ''))
       ? String(linkedEstimate.id)
       : null;
-    const drops = (line) => lineIsRetiredSale(line) && !(keptQuote && String(line.sourceEstimateId ?? '') === keptQuote);
+    const honored = (line) => linkedEstimate.status === 'accepted' || [line.serviceKey, retiredSaleKeyForLabel(line.name)].some((key) => key === 'german_roach' || REMOVED_SERVICES[key]);
+    const drops = (line) => lineIsRetiredSale(line) && !(keptQuote && String(line.sourceEstimateId ?? '') === keptQuote && honored(line));
     setServices((arr) => (arr.some(drops) ? arr.filter((line) => !drops(line)) : arr));
     // The previous customer's search results (a retired row among them) are
     // not offered to the next one while their own search is in flight.
@@ -6673,8 +6671,6 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                               borderRadius: 999,
                               border: `1px solid ${D.border}`,
                               background: D.bg,
-                              textTransform: 'uppercase',
-                              letterSpacing: 0.5,
                               fontSize: 14,
                             }}>
                               {accepted ? 'Accepted' : 'Not yet accepted'}
@@ -6753,7 +6749,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                         });
                         return (
                           <div style={{ marginTop: 10 }}>
-                            <div style={{ fontSize: 14, textTransform: 'uppercase', letterSpacing: 0.5, color: D.muted, marginBottom: 6 }}>
+                            <div style={{ fontSize: 14, color: D.muted, marginBottom: 6 }}>
                               Billing on acceptance
                             </div>
                             <div style={{ display: 'flex', gap: 8 }}>
@@ -7380,7 +7376,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
             : (eligible ? `Annual prepay — invoices ${formatMoney(manualPrepay.prepayTotal)}` : 'Annual prepay');
           return (
             <div style={sectionStyle}>
-              <div style={{ fontSize: 14, textTransform: 'uppercase', letterSpacing: 0.5, color: D.muted, marginBottom: 6 }}>
+              <div style={{ fontSize: 14, color: D.muted, marginBottom: 6 }}>
                 Billing
               </div>
               <div style={{ display: 'flex', gap: 8 }}>

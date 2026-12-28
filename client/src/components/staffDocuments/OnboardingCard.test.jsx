@@ -3,8 +3,7 @@ import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { MemoryRouter } from 'react-router-dom';
-import OnboardingCard, { onboardingLink, outstandingLabel } from './OnboardingCard';
+import { onboardingLink, useOutstandingDocuments } from './OnboardingCard';
 import { request } from './common';
 
 vi.mock('./common', async () => ({ ...await vi.importActual('./common'), request: vi.fn() }));
@@ -13,30 +12,21 @@ afterEach(cleanup);
 
 const form = { document_id: 'doc-1', title: 'Vehicle agreement', kind: 'form', version_id: 'ver-1', due_at: '2026-10-15T12:00:00Z' };
 const policy = { document_id: 'doc-2', title: 'Handbook', kind: 'policy', version_id: 'ver-2', due_at: null };
-const card = (props = {}) => render(<MemoryRouter><OnboardingCard available {...props} /></MemoryRouter>);
-
-test('wording is singular for one document and plural for more', () => {
-  expect(outstandingLabel(1)).toBe('Sign 1 document to finish setup');
-  expect(outstandingLabel(3)).toBe('Sign 3 documents to finish setup');
-});
+function Titles({ available = true }) {
+  const documents = useOutstandingDocuments(available);
+  return documents.length ? <p data-testid="outstanding">{documents.map((d) => d.title).join(', ')}</p> : null;
+}
+const card = (props = {}) => render(<Titles {...props} />);
 
 test('the link opens the document under Staff, Team, Documents', () => {
   expect(onboardingLink(form)).toBe('/admin/timetracking?tab=documents&document=doc-1&version=ver-1');
 });
 
-test('shows the count and opens the first outstanding document', async () => {
-  request.mockResolvedValue({ enabled: true, documents: [form, policy], counts: { outstanding: 2, total: 2 } });
+test('lists what is left to sign', async () => {
+  request.mockResolvedValue({ enabled: true, documents: [form, policy] });
   card();
-  expect(await screen.findByText('Sign 2 documents to finish setup')).toBeInTheDocument();
+  expect(await screen.findByText('Vehicle agreement, Handbook')).toBeInTheDocument();
   expect(request).toHaveBeenCalledWith('/onboarding', undefined, expect.anything());
-  expect(screen.getByRole('link', { name: 'Open' })).toHaveAttribute('href', '/admin/timetracking?tab=documents&document=doc-1&version=ver-1');
-  expect(screen.getByTestId('onboarding-card')).toBeInTheDocument();
-});
-
-test('one outstanding document uses the singular wording', async () => {
-  request.mockResolvedValue({ enabled: true, documents: [policy], counts: { outstanding: 1, total: 2 } });
-  card();
-  expect(await screen.findByText('Sign 1 document to finish setup')).toBeInTheDocument();
 });
 
 test.each([
@@ -46,13 +36,13 @@ test.each([
   request.mockResolvedValue(payload);
   card();
   await waitFor(() => expect(request).toHaveBeenCalled());
-  expect(screen.queryByTestId('onboarding-card')).not.toBeInTheDocument();
+  expect(screen.queryByTestId('outstanding')).not.toBeInTheDocument();
 });
 
 test('hidden, and nothing is fetched, while staff documents are unavailable', () => {
   card({ available: false });
   expect(request).not.toHaveBeenCalled();
-  expect(screen.queryByTestId('onboarding-card')).not.toBeInTheDocument();
+  expect(screen.queryByTestId('outstanding')).not.toBeInTheDocument();
 });
 
 test('hidden when the read fails, until the signal is back', async () => {
@@ -60,7 +50,7 @@ test('hidden when the read fails, until the signal is back', async () => {
   card();
   await act(async () => {});
   expect(request).toHaveBeenCalledTimes(1);
-  expect(screen.queryByTestId('onboarding-card')).not.toBeInTheDocument();
+  expect(screen.queryByTestId('outstanding')).not.toBeInTheDocument();
   act(() => { window.dispatchEvent(new Event('online')); });
-  expect(await screen.findByTestId('onboarding-card')).toBeInTheDocument();
+  expect(await screen.findByTestId('outstanding')).toBeInTheDocument();
 });

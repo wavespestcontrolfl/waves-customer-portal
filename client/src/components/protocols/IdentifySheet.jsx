@@ -2,6 +2,7 @@
 // One photo, named: a pest, a weed or lawn problem, a product label or a gate code (owner 2026-12-24). Photos are never kept.
 // A label can also be checked against the job before it is mixed. Each photo is one paid read, so nothing is read twice by itself.
 import React, { useEffect, useRef, useState } from "react";
+import { PHOTO_TOOLS_KEY } from "../../lib/adminAuth";
 import { adminFetch } from "../../lib/adminFetch";
 import { fileToImagePart } from "../../utils/ibImages";
 import { ActionFeedback, Button, Select } from "../ui";
@@ -13,15 +14,27 @@ export const GRASSES = { st_augustine: "St. Augustine", bermuda: "Bermuda", zoys
 export const LEVELS = { high: "High", medium: "Medium", low: "Low" };
 const OFFLINE = "Check your connection and try again.";
 
-/** What the server says about the photo tools for this login: undefined until it answers, null when they are off or out of reach. */
+// Diagnose keeps photos for later with no signal, so what the server last said about it is kept for this login. Nothing else works then.
+const keepTools = (tools) => { try { localStorage.setItem(PHOTO_TOOLS_KEY, JSON.stringify(tools)); } catch { /* storage unavailable */ } };
+function keptTools() {
+  try { const tools = JSON.parse(localStorage.getItem(PHOTO_TOOLS_KEY)); return tools?.diagnose ? tools : null; } catch { return null; }
+}
+
+/** What the server says about the photo tools for this login: undefined until it answers, null when they are off. Out of reach: null too,
+ *  unless this login has Diagnose. */
 export function useIdentify() {
   const [identify, setIdentify] = useState();
   useEffect(() => {
     const controller = new AbortController();
     adminFetch("/tech/snap-id", { signal: controller.signal })
       .then((res) => (res.ok ? res.json() : null))
-      .then((answer) => { if (!controller.signal.aborted) setIdentify(answer?.enabled ? answer : null); })
-      .catch(() => { if (!controller.signal.aborted) setIdentify(null); });
+      .then((answer) => {
+        if (controller.signal.aborted) return;
+        const tools = answer?.enabled ? answer : null;
+        if (answer) keepTools(tools);
+        setIdentify(tools);
+      })
+      .catch(() => { if (!controller.signal.aborted) setIdentify(keptTools()); });
     return () => controller.abort();
   }, []);
   return identify;

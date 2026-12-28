@@ -1,5 +1,7 @@
 # 2026-12-27 — The admins hear when a truck has not started, or is used for something else
 
+**The morning list is replaced** by [2026-12-27-truck-stops-same-day.md](2026-12-27-truck-stops-same-day.md). The rest stands.
+
 **Decision:** Three admin notifications about a technician's truck (`server/services/truck-watch.js`), all "Route and clock changes" in the
 notification settings. Owner: "Yes" to the plan, "Just alert the admin notifications", and "Personal use is not allowed."
 

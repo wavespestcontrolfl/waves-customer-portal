@@ -5996,7 +5996,7 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
   if (sel.has('PRESLAB')) {
     services.preSlabTermiticide = {
       productKey: o.preslabProductKey || o.preSlabProductKey || o.productKey || 'termidor_sc',
-      slabSqFt: o.preslabSqft,
+      footers: o.preslabFooters, slabSqFt: o.preslabSqft, // with footers, the engine ignores the slab size
       measurements: preSlabMeasurements,
       volumeDiscount: o.preslabVolume && o.preslabVolume !== 'NONE' ? o.preslabVolume.toLowerCase() : 'none',
       jobContext: o.preslabJobContext || o.preSlabJobContext,
@@ -6086,9 +6086,8 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
       ? 'german'
       : o.standaloneRoachTreatment ? 'regular' : o.roachType || 'REGULAR'
   );
-  if (standaloneRoachMeta.roachWarnings.length) {
-    pricingMetadata.warnings.push(...standaloneRoachMeta.roachWarnings);
-  }
+  pricingMetadata.warnings.push(...standaloneRoachMeta.roachWarnings);
+  if (sel.has('VEHICLE_ROACH')) services.vehicleRoach = {};
   if (roachServiceSelected) {
     if (standaloneRoachMeta.roachType === 'german') {
       services.germanRoach = {};

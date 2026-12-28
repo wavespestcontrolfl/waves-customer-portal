@@ -211,9 +211,9 @@ describe('tech-snap-id — deterministic protocols.json grounding', () => {
     expect(roach.safetyRules.length).toBeGreaterThan(0);
 
     const bedBug = lookupWavesProtocol('bed_bug');
-    const bedBugAntapex = bedBug.approvedProducts.find((p) => p.name === 'Atticus Antapex WSG');
-    expect(bedBugAntapex).toBeDefined();
-    expect(bedBugAntapex.limit).toMatch(/never on a mattress/i);
+    // Crossfire is the only spray, and dust stays off the mattress (owner 2026-12-28).
+    expect(bedBug.approvedProducts.map((p) => p.name)).toEqual(['MGK Crossfire Bed Bug Concentrate', 'CimeXa Insecticide Dust']);
+    expect(bedBug.safetyRules.join(' ')).toMatch(/never on (a|the) mattress/i);
 
     const rodent = lookupWavesProtocol('rodent');
     expect(rodent.approvedProducts.length).toBeGreaterThan(0);

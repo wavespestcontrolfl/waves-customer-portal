@@ -223,9 +223,30 @@ describe('EstimateTalkPanel', () => {
     expect(calls.generate.mock.calls[0][0].lotSqFt).toBe('9000');
   });
 
+  it('takes 0 as the answer when a sanitation job has no debris', async () => {
+    render(<Screen form={{ svcRodentSanitation: true, sanitationArea: '400', sanitationDebris: '' }} />);
+    const box = await screen.findByRole('textbox', { name: /debris to haul away/ });
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    fireEvent.change(box, { target: { value: '0' } });
+    expect(calls.generate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(calls.generate).toHaveBeenCalled());
+    expect(calls.generate.mock.calls[0][0].sanitationDebris).toBe('0');
+  });
+
   it('needs no lot for a service priced from its own size', async () => {
     render(<Screen form={{ homeSqFt: '', lotSqFt: '', svcPreslab: true, preslabSqft: '2000' }} over={{ lookupStatus: { type: 'err' }, hasProfile: false, lawnSqFt: 0 }} />);
     await waitFor(() => expect(calls.generate).toHaveBeenCalled());
+  });
+
+  it('asks no size for a vehicle cockroach treatment, and still asks for a home', async () => {
+    const unknown = { lookupStatus: { type: 'err' }, hasProfile: false, lawnSqFt: 0 };
+    const { unmount } = render(<Screen form={{ homeSqFt: '', lotSqFt: '', svcRoach: true, roachPlace: 'VEHICLE' }} over={unknown} />);
+    await waitFor(() => expect(calls.generate).toHaveBeenCalledTimes(1));
+    unmount();
+    render(<Screen form={{ homeSqFt: '', lotSqFt: '', svcRoach: true, roachPlace: 'HOME' }} over={unknown} />);
+    expect(await screen.findByRole('textbox', { name: 'How many sq ft is the home?' })).toBeInTheDocument();
+    expect(calls.generate).toHaveBeenCalledTimes(1);
   });
 
   it('shows the lawn size with the plugging question, and says where it came from', async () => {

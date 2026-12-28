@@ -34,7 +34,7 @@ const mixReady = (item) => Boolean(item.selected && !item.unavailable && !item.f
 const mixesInto = (additive, base) => (additive.tankAmounts?.mixWithProductIds || []).includes(String(base.product.id));
 // A tankMixWith name the resolver could not tie to a product on this sheet: "No rule on file", never a guess.
 const unresolvedPartner = (item) => Boolean(item.tankAmounts?.mixWith) && !(item.tankAmounts?.mixWithProductIds || []).length;
-const GRANULAR_METHOD = { hand_shaker: "Hand shaker", spreader: "Spreader" };
+const GRANULAR_METHOD = { hand_spreader: "Hand spreader", spreader: "Spreader" };
 
 // The Bermuda removal step's shared tank, by product id from the server's step order (lawn-bermuda-removal.js mixOrderField:
 // water, Recognition, Fusilade II, the surfactant last). The server sends no order for a blocked step, and the line shows only

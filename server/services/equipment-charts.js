@@ -5,6 +5,7 @@
 const db = require('../models/db');
 const { etDateString } = require('../utils/datetime-et');
 const { chartWindow, inBucket } = require('./chart-window');
+const { truckUse } = require('./vehicle-mileage');
 
 const between = (column, { from, before }) => (query) => query.where(column, '>=', from).where(column, '<', before);
 const DOWN_END = "COALESCE(l.started_at + l.duration_hours * interval '1 hour', l.ended_at, ?::timestamptz)";
@@ -15,8 +16,7 @@ async function reads(window, first, last, now) {
   return Promise.all([
     db('maintenance_records as r').join('equipment as e', 'e.id', 'r.equipment_id').modify(between('r.performed_at', window)).where('r.total_cost', '>', 0)
       .select('e.id', 'e.name', 'r.performed_at', db.raw('r.total_cost::float as cost')),
-    db('vehicle_mileage_log as m').join('equipment as e', 'e.id', 'm.vehicle_id').whereBetween('m.log_date', [first, last]).where('m.fuel_cost', '>', 0)
-      .groupBy('e.id', 'e.name').select('e.id', 'e.name', db.raw('SUM(m.fuel_cost)::float as cost')),
+    truckUse({ from: first, to: last }).then(({ trucks }) => trucks.map(({ id, name, total_fuel_cost: cost }) => ({ id, name, cost }))),
     db('equipment_downtime_log as l').join('equipment as e', 'e.id', 'l.equipment_id').where('l.started_at', '<', until).whereRaw(`${DOWN_END} > ?`, [now, window.from])
       .groupBy('e.id', 'e.name').orderBy('hours', 'desc')
       .select('e.id', 'e.name', db.raw(`SUM(${DOWN_HOURS})::float as hours`, [now, until, window.from]),
@@ -24,10 +24,11 @@ async function reads(window, first, last, now) {
   ]);
 }
 
+// Fuel is below zero when refunds beat purchases, so everything is added up before items that cost nothing are left out.
 function costByItem(rows) {
   const items = new Map();
   for (const { id, name, cost } of rows) items.set(id, { id, name, cost: (items.get(id)?.cost || 0) + cost });
-  return [...items.values()].sort((a, b) => b.cost - a.cost);
+  return [...items.values()].filter(({ cost }) => cost > 0).sort((a, b) => b.cost - a.cost);
 }
 
 async function equipmentCharts(period, now = new Date()) {

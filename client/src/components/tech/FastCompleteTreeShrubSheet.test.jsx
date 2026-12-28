@@ -14,6 +14,9 @@ import { clearGuidedPhotoQueue, saveGuidedPhoto } from '../../lib/photo-local-qu
 import { DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
 import serverSlots from '../../../../server/config/tree-shrub-photo-slots.js';
 
+const openCustomer = () => fireEvent.click(within(screen.getByRole('group', { name: 'Customer' })).getAllByRole('button')[0]);
+const pickCustomer = (name) => { openCustomer(); fireEvent.click(screen.getByRole('button', { name })); };
+
 // The canvas downscale needs a browser; the slot only needs what it returns.
 vi.mock('../../lib/completion-photo', () => ({
   prepareCompletionPhoto: vi.fn(async (file) => ({
@@ -678,7 +681,7 @@ describe('findings and the body', () => {
     const text = JSON.stringify(body);
     expect(text).not.toContain('treatments_completed');
     for (const key of ['observed_conditions', 'palms_serviced', 'palm_condition', 'injection_recommended']) expect(text).not.toContain(key);
-    expect(await screen.findByText('Tree & shrub complete')).toBeTruthy();
+    expect(await screen.findByText('Service complete')).toBeTruthy();
   });
 });
 
@@ -740,8 +743,8 @@ describe('the lawn screen rulings', () => {
   test('Customer is preset to the shared default (home, spoke with them: owner 2026-10-04, #5889) and rides /complete as customerInteraction', async () => {
     const request = makeRequest();
     await readyVisit(request);
-    expect(screen.getByRole('button', { name: 'Home — spoke with them' }).getAttribute('aria-pressed')).toBe('true');
-    fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
+    expect(screen.getByRole('group', { name: 'Customer' }).textContent).toBe('CustomerHome, spoke with them');
+    pickCustomer('Not home — full access');
     const body = await completeBody(request);
     expect(body.customerInteraction).toBe('not_home_full_access');
   });
@@ -805,7 +808,7 @@ describe('suspended behind the appointment details sheet', () => {
     const { rerender } = render(<FastCompleteTreeShrubSheet service={SERVICE} request={request} onClose={() => {}} onViewDetails={() => {}} />);
     await screen.findByRole('button', { name: /^Merit 2F/ });
     const NOTE = 'Treated the front hedge for scale.';
-    fireEvent.change(screen.getByPlaceholderText('What you treated and saw'), { target: { value: NOTE } });
+    fireEvent.change(screen.getByPlaceholderText('What did you do?'), { target: { value: NOTE } });
     fireEvent.click(tile('Merit 2F'));
     const usedBefore = isOnVisit('Merit 2F');
 
@@ -817,7 +820,7 @@ describe('suspended behind the appointment details sheet', () => {
 
     rerender(<FastCompleteTreeShrubSheet service={SERVICE} request={request} onClose={() => {}} onViewDetails={() => {}} />);
     expect(document.querySelector('.tech-visit-overlay').style.display).toBe('');
-    expect(screen.getByPlaceholderText('What you treated and saw').value).toBe(NOTE);
+    expect(screen.getByPlaceholderText('What did you do?').value).toBe(NOTE);
     expect(isOnVisit('Merit 2F')).toBe(usedBefore);
   });
 });
@@ -990,7 +993,7 @@ describe('one-tap product helpers', () => {
     expect(isOnVisit('Heritage G')).toBe(true);
   });
 
-  test('Snapshot 3.45 lb/1k, 13-0-13 live 0.75 lb/100 sf cap, and Palm 1/2 lb chips fill only on tap', async () => {
+  test('Snapshot 1 cup/100 sq ft, 13-0-13 live 0.75 lb/100 sf cap, and Palm 1/2 lb chips fill only on tap', async () => {
     await readyVisit(makeRequest({
       context: {
         ...CONTEXT,
@@ -1007,8 +1010,8 @@ describe('one-tap product helpers', () => {
     fireEvent.click(tile('Snapshot 2.5 TG'));
     const snapGroup = screen.getByRole('group', { name: 'Snapshot 2.5 TG' });
     expect(within(snapGroup).getByLabelText('How much?').value).toBe('');
-    fireEvent.click(within(snapGroup).getByRole('button', { name: 'Use 6.9 lb · 3.45 lb/1k · 2,000 sq ft bed' }));
-    expect(within(snapGroup).getByLabelText('How much?').value).toBe('6.9');
+    fireEvent.click(within(snapGroup).getByRole('button', { name: 'Use 6.8 lb · 1 cup/100 sq ft · 2,000 sq ft bed' }));
+    expect(within(snapGroup).getByLabelText('How much?').value).toBe('6.8');
 
     fireEvent.click(tile('LESCO 13-0-13 60% PolyPlus Landscape'));
     const ornGroup = screen.getByRole('group', { name: 'LESCO 13-0-13 60% PolyPlus Landscape' });

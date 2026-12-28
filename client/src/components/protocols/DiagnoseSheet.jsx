@@ -47,9 +47,11 @@ export function useDiagnosis(read) {
     const error = (added.length < chosen.length && "Could not open every photo.") || (chosen.length < files.length && `Only ${MAX} photos at a time.`);
     finish({ error }, [...photos, ...added]);
   };
-  const diagnose = async (ask) => {
+  // `from`: photos to put here and read, in place of the ones that are.
+  const diagnose = async (ask, from = photos) => {
     const finish = start("read");
-    await read(photos, ask).then((answer) => finish({ answer }), (err) => finish({ error: err.message }));
+    setPhotos(from);
+    await read(from, ask).then((answer) => finish({ answer }, from), (err) => finish({ error: err.message, answer: ask?.label && state.answer }, from)); // a label check that failed keeps the label
   };
   const remove = (id) => start()({}, photos.filter((photo) => photo.id !== id));
   return { photos, ...state, add, remove, diagnose };

@@ -100,6 +100,7 @@ const CompletionAttempts = require('../services/completion-attempts');
 const PropertyZones = require('../services/property-zones');
 const TermiteStations = require('../services/termite-stations');
 const { saveStationMap, sendStationMapRefusal } = require('../services/station-map-save');
+const { keepStations } = require('../services/visit-capture');
 const { resolveZoneRowsImageDrift } = require('../services/service-report/zone-drift');
 
 const { assignDispatchJob, emitDispatchJobUpdate, flushDispatchQualityDates } = require('../services/dispatch-assignment');
@@ -108,6 +109,7 @@ const { detectServiceLine, getAdvisoryDefaults, SERVICE_LINE_IDS } = require('..
 const { loadActivityRatingSettings, activityRatingAllowed, ACTIVITY_SCALE_LABELS } = require('../services/technician-activity-rating');
 const { customerHasPriorVisitOnLine } = require('../services/visit-history/performed-visits');
 
+const { roachTipKey } = require('../services/roach-kind');
 const { TIPS, tipsForVisit, registryLineFor, lawnFindingsFromAssessment, lawnFindingsFromRun } = require('../services/service-report/tip-library');
 const { loadTechTipYard } = require('../services/service-report/tech-tip-yard');
 
@@ -731,7 +733,7 @@ router.get('/:serviceId/tech-tips', async (req, res, next) => {
         'current_property.address_line2 as current_property_address_line2',
         'current_property.city as current_property_city', 'current_property.zip as current_property_zip',
         'scheduled_services.service_id as service_id', 'scheduled_services.service_key_snapshot as service_key_snapshot',
-        'scheduled_services.is_recurring as is_recurring',
+        ...['is_recurring', 'roach_kind', 'followup_source_service_id', 'recurring_parent_id'].map((column) => `scheduled_services.${column}`),
       );
     if (!svc) return res.status(404).json({ error: 'Service not found' });
     // A technician reads only their own assigned visit (the customer's tip
@@ -779,7 +781,7 @@ router.get('/:serviceId/tech-tips', async (req, res, next) => {
     // loses that lead.
     const [serviceKey, addonKeys] = await Promise.all([
       resolveCompletionProfileForScheduledService(svc)
-        .then((profile) => profile?.serviceKey || null)
+        .then((profile) => roachTipKey(db, svc, profile?.serviceKey || null))
         .catch(() => null),
       addonServiceKeys(svc.id),
     ]);
@@ -1583,7 +1585,9 @@ router.put('/:serviceId/stations', async (req, res, next) => {
       .modify((q) => { if (isTechnicianRequest(req)) technicianCurrentVisitFilter(req, q); })
       .first('id', 'customer_id');
     if (!visit?.customer_id) return res.status(404).json({ error: 'Service not found' });
-    const summary = await saveStationMap(db, { customerId: visit.customer_id, body: req.body, strict: true });
+    const summary = await saveStationMap(db, { customerId: visit.customer_id, body: req.body, strict: true,
+      // The pictures of stations found in the visit's video or photos. The map is saved either way.
+      onSaved: (idOf) => keepStations({ visitId: visit.id, stations: req.body.stations, idOf }).catch((err) => logger.warn('[dispatch] station pictures not kept', { serviceId: visit.id, error: err.message })) });
     logger.info('[dispatch] station map saved from a visit', { serviceId: visit.id, technicianId: req.technicianId, ...summary });
     return res.json({ ok: true, summary });
   } catch (err) {
@@ -4080,6 +4084,7 @@ router.put('/reorder/bulk', async (req, res, next) => {
 // This route selected the raw row with none of that projection
 // (ADMIN-BUG-R43); pest-recap.js's own read of this same table already
 // avoids the trap with an explicit agronomic select list.
+const { dialRatesFor } = require('../services/spreader-settings');
 const CATALOG_OWNER_ONLY_FIELDS = [
   'best_price', 'best_vendor', 'best_vendor_pricing_id',
   'best_price_amount_cached', 'best_price_vendor_id_cached',
@@ -4101,7 +4106,8 @@ router.get('/products/catalog', async (req, res, next) => {
       .orderBy('category')
       .orderBy('name');
     const isAdminRequest = req.techRole === 'admin';
-    res.json({ products: isAdminRequest ? products : products.map(stripCatalogOwnerPricing) });
+    const shown = isAdminRequest ? products : products.map(stripCatalogOwnerPricing);
+    res.json({ products: shown.map((product) => ({ ...product, dial_rates: dialRatesFor(product.name) })) });
   } catch (err) { next(err); }
 });
 
@@ -5817,7 +5823,7 @@ router.post('/:serviceId/fast-complete/voice-fill/products', fastCompleteVoiceFi
       return res.json({ enabled: true, available: true, status: 'failed', reason: result.reason, products: [], unclear: [], ...extras });
     }
     logger.info(`[voice-fill] products service=${req.params.serviceId} tech=${req.technicianId} chars=${result.chars} ok=true products=${result.fill.products.length} unclear=${result.fill.unclear.length}`);
-    return res.json({ enabled: true, available: true, status: 'read', products: result.fill.products, unclear: result.fill.unclear, ...extras });
+    return res.json({ enabled: true, available: true, status: 'read', products: result.fill.products, notUsed: result.fill.notUsed, unclear: result.fill.unclear, ...extras });
   } catch (err) { next(err); }
 });
 
@@ -7929,13 +7935,38 @@ router.get('/board', requireAdmin, async (req, res, next) => {
 });
 
 // GET /api/admin/dispatch/arrivals: when each technician reaches the stops they still have today, in the order they drive them.
-// { arrivals: { [technicianId]: [{ job_id, arrival_min, late, rain }] } }. Apart from /board, which stays fast.
+// { arrivals: { [technicianId]: [{ job_id, arrival_min, late, leave_by, left, rain, storms, wind, heat }] } }. Apart from /board, which stays fast.
 router.get('/arrivals', requireAdmin, async (req, res, next) => {
   try {
     res.json({ arrivals: await require('../services/scheduling/live-arrivals').loadLiveArrivals() });
   } catch (err) {
     logger.error(`[dispatch/arrivals] lookup failed: ${err.message}`);
     next(err);
+  }
+});
+
+// GET /api/admin/dispatch/storm-warnings: what the National Weather Service warns of now in our counties, for Board.
+// { warnings: [{ id, event, ends, areas: [[{ lat, lng }]] }] }. Not known is a 503, never an empty list.
+router.get('/storm-warnings', requireAdmin, async (req, res, next) => {
+  try {
+    const warnings = await require('../services/weather-forecast').getStormWarnings();
+    return warnings ? res.json({ warnings }) : res.status(503).json({ error: 'The storm warnings did not load.' });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// POST /api/admin/dispatch/roads: the roads for the lines on Board's map. A POST for its size only: it changes nothing but the count of
+// paid Google requests. { routes: [{ id, from, stops }] } to { roads: { [id]: [{ lat, lng }] } }.
+router.post('/roads', requireAdmin, async (req, res, next) => {
+  const roads = require('../services/scheduling/roads');
+  const routes = roads.readRoutes(req.body);
+  if (!routes) return res.status(400).json({ error: 'routes is not a list of places' });
+  try {
+    return res.json({ roads: await roads.loadRoads(routes) });
+  } catch (err) {
+    logger.error(`[dispatch/roads] lookup failed: ${err.message}`);
+    return next(err);
   }
 });
 

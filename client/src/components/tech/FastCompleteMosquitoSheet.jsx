@@ -20,7 +20,6 @@ import ProductsHead from './ProductsHead';
 import { TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
 import { Input } from '../ui';
 
-const WORK = 'mosquito visit';
 // The barrier tank is sized from the yard, never from the feet around the home.
 const NO_HOUSE_MIX = {};
 const noMethod = () => '';
@@ -75,7 +74,7 @@ const reminderFor = (heard) => (heard.refused
   ? `The report can’t say “${heard.refused}”, so that line is left off. Reword it if the customer should see it.` : '');
 
 export default function FastCompleteMosquitoSheet(props) {
-  return <TermiteSheet {...props} work={WORK} contextPath="mosquito" contextExtra={mosquitoContext} serviceLine="mosquito" savedAs={MOSQUITO_SHORT_FORM} form={MosquitoForm} />;
+  return <TermiteSheet {...props} contextPath="mosquito" contextExtra={mosquitoContext} serviceLine="mosquito" savedAs={MOSQUITO_SHORT_FORM} form={MosquitoForm} />;
 }
 
 function MosquitoForm(props) {
@@ -89,8 +88,8 @@ function MosquitoForm(props) {
   return (
     <TermiteVisitForm
       {...props}
-      placeholder="What you sprayed and saw"
       slots={PHOTO_SLOTS}
+      capture="mosquito"
       state={state}
       missing={missingAnswer(active)}
       reminder={reminderFor(heard)}

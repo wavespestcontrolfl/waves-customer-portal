@@ -1999,6 +1999,54 @@ async function completedVisit(conn, { after, until, customerId, promisedFrom, pr
   return row ? { id: row.id, at: row.completed_at } : null;
 }
 
+// "We'll come back Tuesday" is kept once the technician arrived at the customer's visit that very day, whenever the visit was
+// made (owner 2026-12-27: a promise with proof on record is not overdue). The day must be the promise's own: its due day, or
+// the timing the call quoted at the end of the description ("... (Tuesday)"). Any other day proves nothing.
+const ARRIVED_BASIS = "technician_arrived_on_the_promised_day";
+async function arrivedOnPromisedDay(conn, commitment, call, { customerId, after }) {
+  const day = promisedVisitDay(commitment, call);
+  if (!day) return null;
+  // With several homes the visit must be at the one the call named; one it did not name settles nothing.
+  const proof = require("./schedule-visit-proof");
+  const home = await proof.promisedPropertyId(conn, { kind: "schedule_visit", call_log_id: call.id, customer_id: customerId });
+  if (!home && (await conn("customer_properties").where({ customer_id: customerId, active: true }).select("id")).length > 1) return null;
+  // "After 3 PM": a morning arrival is not it. Nor for a follow-up agreed for 3 PM, where up to an hour early still is.
+  const early = commitment.due_type === "floor" ? 0 : 3600000;
+  const stated = commitment.due_basis === "default_kind" ? after : associationFrom(commitment, after);
+  const arrivals = await conn("scheduled_services").where({ customer_id: customerId }).modify(proof.atProperty(home))
+    .where("arrived_at", ">", new Date(Math.max(after.getTime(), stated.getTime() - early))).whereNotIn("status", SLOT_OFF_BOOKS_STATUSES)
+    .whereRaw("(arrived_at AT TIME ZONE 'America/New_York')::date = ?::date", [day])
+    .orderBy("arrived_at", "asc").select("id", "arrived_at", "service_type");
+  const visit = await visitOfPromisedLine(conn, commitment, arrivals.filter((row) => row.arrived_at), { customerId, day });
+  return visit ? { kind: "visit_completed", record_type: "scheduled_service", record_id: visit.id, matched_at: visit.arrived_at, strength: "association", basis: ARRIVED_BASIS } : null;
+}
+
+// The day a promise puts the visit on, or null.
+function promisedVisitDay(commitment, call) {
+  const words = String(commitment.description || "");
+  // "Schedule the follow-up by (or after) Tuesday" times the booking, and "the technician will call you Tuesday" is no visit.
+  if (commitment.kind === "schedule_visit" && commitment.due_type) return null;
+  if (['call', 'sms', 'email'].includes(commitment.channel) || /\b(?:call|phone|text|email)\b/i.test(words)) return null;
+  const { etDateString, parseQuotedETDay } = require("../utils/datetime-et");
+  if (commitment.due_at && commitment.due_basis !== "default_kind") return etDateString(new Date(commitment.due_at));
+  return parseQuotedETDay(/\(([^()]{3,40})\)\s*$/.exec(words)?.[1], new Date(call.created_at));
+}
+
+// The first of `visits` in the promise's service line: a lawn visit never keeps a promise about pests. A promise that names
+// no line is judged only for a customer we serve in one: with two, which one was meant is not known.
+async function visitOfPromisedLine(conn, commitment, visits, { customerId, day }) {
+  if (!visits.length) return null;
+  const promised = linesOfServiceName(commitment.description);
+  if (promised.length) {
+    // Pest and lawn promised: both lines have to have been there.
+    const came = visits.filter((row) => linesOfServiceName(row.service_type).some((line) => promised.includes(line)));
+    return promised.every((line) => came.some((row) => linesOfServiceName(row.service_type).includes(line))) ? came.at(-1) : null;
+  }
+  const near = await conn("scheduled_services").where({ customer_id: customerId }).whereNotIn("status", SLOT_OFF_BOOKS_STATUSES)
+    .whereRaw("scheduled_date BETWEEN ?::date - 90 AND ?::date + 90", [day, day]).select("service_type");
+  return new Set(near.flatMap((row) => linesOfServiceName(row.service_type))).size > 1 ? null : visits[0];
+}
+
 // The live customer records carrying each number, kept only where they are
 // ONE person (same normalized first+last name: duplicate records, not a
 // household): Map<phoneDigits, customerId[]>. A number with two different
@@ -3107,20 +3155,20 @@ async function resolveCallback(ctx) {
   // an unlinked call keeps the phone-level match. No outer window: a
   // callback returned late was still returned. No card-policy attempt
   // — this promise's or any other's, whose parent-leg duration says
-  // nothing about the customer leg — is ever judged by this rule, and
-  // once one exists for this promise a text no longer stands in for the
-  // conversation it promised.
+  // nothing about the customer leg — is ever judged by this rule. A text
+  // closes it even after such an attempt, like an email (owner 2026-12-28).
   const outbound = phone ? await returnedOutboundCall(conn, { ...evidence, until: null }) : null;
   if (outbound) return { kind: "outbound_call", record_type: "call_log", record_id: outbound.id, matched_at: outbound.at, strength: "direct", basis: "callback_returned_connected_outbound_call" };
-  const cardAttempt = await conn('call_log').whereRaw(policyLink, policyBindings).first('id');
-  const text = phone && !cardAttempt ? await humanTextTo(conn, { ...evidence, until: null }) : null;
+  const text = phone ? await humanTextTo(conn, { ...evidence, until: null }) : null;
   // No local catch: a failed lookup must reach refreshFulfillment's
   // `failed` accounting so the watchdog leaves this call out of the bell.
   if (text) return { kind: "sms_sent", record_type: "sms_log", record_id: text.id, matched_at: text.at, strength: "direct", basis: "callback_returned_by_human_text" };
   // They called in and talked with a person, or a person emailed them (owner
-  // 2026-12-26). A card attempt that did not reach them takes neither away.
+  // 2026-12-26) or wrote to them in the portal. A card attempt that did not
+  // reach them takes none of these away.
   const contact = await contactKeepingCallback(conn, evidence, phoneWhere);
-  if (contact || cardAttempt) return contact;
+  if (contact) return contact;
+  if (await conn('call_log').whereRaw(policyLink, policyBindings).first('id')) return null;
   // Nothing else keeps a callback: not a visit booked, an estimate sent, or a
   // call in that no person answered.
   return associationProof(ctx, []);
@@ -3228,7 +3276,7 @@ async function resolveScheduleVisit(ctx) {
   const slotProof = slot && await slotBookingProof(conn, slot, { customerId, propertyId }, after);
   if (slotProof) return slotProof;
   const atHome = { ...associated, propertyId };
-  const proof = await associationProof({ ...ctx, associated: atHome }, [async () => {
+  const proof = await associationProof({ ...ctx, associated: atHome }, [() => arrivedOnPromisedDay(conn, commitment, call, { customerId, after }), async () => {
     const visit = await bookedVisit(conn, atHome);
     return visit ? { kind: "appointment_booked", record_type: "scheduled_service", record_id: visit.id, matched_at: visit.at, strength: "association", basis: `visit_booked_for_same_customer_within_${ASSOCIATION_WINDOW_DAYS}_days` } : null;
   }]);
@@ -3496,9 +3544,10 @@ const closedAtSql = (cc = "cc") => `(${cc}.fulfillment ->> 'closed_at')`;
 // association closes (associationCloses) — never one bound to a confirmed
 // slot (resolveScheduleVisit), nor a hint_only proof (a reused lead's
 // estimate). A customer who left dismisses any promise the portal may close,
-// whatever its kind: the promise is moot, not kept.
+// whatever its kind: the promise is moot, not kept. A technician who came on the promised day also keeps a promised
+// follow-up visit, which no other association closes.
 function closesOnAssociation(commitment, proof) {
-  if (proof.kind === CUSTOMER_LEFT) return evidenceCloseApplies(commitment);
+  if (proof.kind === CUSTOMER_LEFT || (proof.basis === ARRIVED_BASIS && !proof.slot_bound)) return evidenceCloseApplies(commitment);
   return proof.strength === "association" && !proof.slot_bound && !proof.hint_only && associationCloses(commitment);
 }
 
@@ -3954,9 +4003,10 @@ async function listLapsedAssociationCloses(conn) {
 // implicit deadline per kind preserves what the lanes this queue takes
 // over from already enforced, so handing a promise to the pager never
 // loosens it: an estimate is owed within 24 hours (the promised-estimate
-// watcher's grace), a callback by the end of the call's ET day (the
-// end-of-day unworked digest), the other prompt kinds (confirmation,
-// report, paperwork) within OVERDUE_IMPLICIT_DAYS. Follow-up visits and
+// watcher's grace), a report or paperwork within 24 hours too (owner
+// 2026-12-28), a callback by the end of the call's ET day (the
+// end-of-day unworked digest), a confirmation within
+// OVERDUE_IMPLICIT_DAYS. Follow-up visits and
 // scheduling without a date are not judged this way — they wait for the
 // office to set a time. The clock starts at the call for an AI row and at
 // the moment it was recorded for a human one (a promise the office adds to
@@ -3964,6 +4014,7 @@ async function listLapsedAssociationCloses(conn) {
 // `effectiveDueSql` is the same rule for the queue's SQL ordering.
 const OVERDUE_IMPLICIT_DAYS = 3;
 const OVERDUE_IMPLICIT_ESTIMATE_HOURS = 24;
+const DAY_KINDS = ['send_estimate', 'send_report', 'send_paperwork'];
 const PROMPT_KINDS = new Set(['send_estimate', 'send_appointment_confirmation', 'callback', 'send_report', 'send_paperwork']);
 
 // The first ET midnight after `date`.
@@ -3976,7 +4027,7 @@ function implicitDueAt(row) {
   const basis = row.source === 'human' ? row.created_at : (row.call_started_at || row.created_at);
   const from = basis ? new Date(basis) : null;
   if (!from || Number.isNaN(from.getTime())) return null;
-  if (row.kind === 'send_estimate') return new Date(from.getTime() + OVERDUE_IMPLICIT_ESTIMATE_HOURS * 60 * 60 * 1000);
+  if (DAY_KINDS.includes(row.kind)) return new Date(from.getTime() + OVERDUE_IMPLICIT_ESTIMATE_HOURS * 60 * 60 * 1000);
   // A callback card's staffed deadline; a card left undated (calendar or
   // configuration failure at preparation) keeps the legacy implicit
   // deadline — the end of the call's ET day — so it stays in the reminder
@@ -4014,7 +4065,7 @@ function effectiveDueSql(cc = 'cc', cl = 'cl') {
   const callbackDue = cardsEnabled ? `COALESCE(${cc}.callback_due_at, ${legacyCallbackDue})` : legacyCallbackDue;
   const deadline = `CASE WHEN ${cc}.due_at IS NOT NULL THEN ${cc}.due_at`
     + ` WHEN ${cc}.party <> 'waves' THEN NULL`
-    + ` WHEN ${cc}.kind = 'send_estimate' THEN (${basis}) + interval '${OVERDUE_IMPLICIT_ESTIMATE_HOURS} hours'`
+    + ` WHEN ${cc}.kind IN (${DAY_KINDS.map((k) => `'${k}'`).join(', ')}) THEN (${basis}) + interval '${OVERDUE_IMPLICIT_ESTIMATE_HOURS} hours'`
     + ` WHEN ${cc}.kind = 'callback' THEN ${callbackDue}`
     + ` WHEN ${cc}.kind IN (${promptKinds}) THEN (${basis}) + interval '${OVERDUE_IMPLICIT_DAYS} days'`
     + ' ELSE NULL END';
@@ -4150,10 +4201,12 @@ async function listOpenCommitments(conn, { party = null, kind = null, kinds = nu
       'cc.*',
       'cl.twilio_call_sid', 'cl.created_at as call_started_at', 'cl.direction', 'cl.from_phone', 'cl.to_phone',
       conn.raw("NULLIF(cl.metadata->'gpt_live'->>'callback_phone', '') as phone"),
-      'cl.customer_id', 'cu.first_name as customer_first_name', 'cu.last_name as customer_last_name',
+      'cl.customer_id', 'cu.first_name as customer_first_name', 'cu.last_name as customer_last_name', 'cu.phone as customer_phone',
       conn.raw(`${quietCallSql('cl')} as quiet_call`),
     );
-  return rows.map((r) => ({ ...normalizeRow(r), overdue: isOverdue(r, now) }));
+  // Only whether the caller's number is the customer's own leaves here, never the number on file.
+  return rows.map(({ customer_phone: onFile, ...r }) => ({ ...normalizeRow(r), overdue: isOverdue(r, now),
+    phone_on_file: Boolean(phoneDigits(onFile)) && phoneDigits(onFile) === phoneDigits(r.phone || contactPhoneOf(r)) }));
 }
 
 // The Waves promises the portal closed on its own in the last `days` days,

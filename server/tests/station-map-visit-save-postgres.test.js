@@ -72,6 +72,16 @@ postgres('station map saved from a visit (live Postgres)', () => {
     .select('id', 'station_number', 'program', 'is_active', 'owned_by', 'geometry_image');
   const seed = async () => { await put([{ shape: circle(0.1, 0.1) }, { shape: circle(0.2, 0.2) }]); return roster(); };
 
+  test('the save notes which trap each place found in the visit became, whatever it is called now', async () => {
+    const found = { note: '', pictures: [], places: [{ name: 'Attic', frame: 1 }, { name: 'Garage', frame: 2 }] };
+    const [capture] = await trx('visit_captures').insert({ scheduled_service_id: visitId, work: 'trapping', status: 'ready', result: JSON.stringify(found) }).returning('id');
+    const res = await put([{ label: 'Garage door', shape: circle(0.21, 0.21), from: { capture: capture.id, place: 1 } }]);
+    expect(res.statusCode).toBe(200);
+    const trap = await trx('termite_stations').where({ customer_id: customerId, label: 'Garage door' }).first('id');
+    const { result } = await trx('visit_captures').where(capture).first('result');
+    expect(result.places).toEqual([{ name: 'Attic', frame: 1 }, { name: 'Garage', frame: 2, station: trap.id }]);
+  });
+
   test('the visit\'s technician adds, moves and retires in one save; a retired number is never used again', async () => {
     const [one, two] = await seed();
     const res = await put([{ id: two.id, retire: true }, { id: one.id, shape: circle(0.5, 0.5) }, { shape: circle(0.8, 0.8) }]);
