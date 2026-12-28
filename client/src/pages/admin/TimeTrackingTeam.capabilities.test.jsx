@@ -21,7 +21,7 @@ const CAPABILITIES = {
     row('general.general_pest', 'General pest', 'qualified'),
     row('general.bed_bugs', 'Bed bugs', 'qualified'),
     row('mosquito.recurring', 'Recurring mosquito', 'unset'),
-    row('termite.liquid', 'Liquid & trenching', 'qualified'),
+    row('termite.foam_spot', 'Foam & spot treatment', 'qualified'),
     row('termite.slab', 'Slab pre-treat', 'off'),
     row('wdo', 'WDO inspection', 'off', { group: 'termite', clearance: true }),
   ],

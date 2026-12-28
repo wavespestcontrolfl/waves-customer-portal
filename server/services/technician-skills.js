@@ -18,29 +18,27 @@ const {
 } = require('./auto-dispatch/service-category');
 
 // Group -> its jobs in screen order: [job, label, the words that name it]. A new job is a migration
-// (technician_capabilities_category_check), not just a line here.
+// (technician_capabilities_category_check), not just a line here. The jobs are what is sold (owner 2026-12-26). Work off the list
+// (retired-sale-catalog.js REMOVED_SERVICES) stays in the words of the nearest job: a visit booked before still needs one.
 const JOBS = Object.freeze({
   general: [
-    ['general_pest', 'General pest', /\bpests?\b|\bgeneral\b|waveguard|web sweep|(?:native|palmetto) roach|property inspection/],
-    ['cleanout', 'Initial cleanout', /clean ?out/],
-    ['german_roach', 'German roach', /german|roach/],
+    ['general_pest', 'General pest', /\bpests?\b|\bgeneral\b|waveguard|web sweep|property inspection|fire ants?\b/],
+    ['cockroach', 'Cockroach', /german|roach|palmetto/],
     ['bed_bugs', 'Bed bugs', /bed ?bugs?\b/],
-    ['fleas_ticks', 'Fleas & ticks', /\bfleas?\b|\bticks?\b/],
-    ['fire_ants', 'Fire ants', /fire ants?\b/],
+    ['fleas', 'Fleas', /\bfleas?\b|\bticks?\b/],
     ['bees_wasps', 'Bees & wasps', /\bbees?\b|\bwasps?\b|hornet|yellow ?jacket|mud dauber|stinging/],
   ],
   mosquito: [
     ['recurring', 'Recurring mosquito', /mosquito|no ?see ?um|midge/],
-    ['event', 'Event spray', /\bevent\b|one ?time/],
+    ['one_time', 'One-time mosquito', /\bevent\b|one ?time/],
     ['misting', 'Misting systems', /misting/],
   ],
   lawn: [
-    ['lawn_care', 'Lawn care', /lawn|turf|grass|fertiliz/],
+    ['lawn_care', 'Lawn care', /lawn|turf|grass|fertiliz|aerat|de ?thatch/],
     ['weeds', 'Weed control', /weed|pre ?emergent/],
     ['fungus', 'Fungus', /fung/],
     ['insects', 'Lawn insects', /insect|fire ants?\b|lawn pest/],
     ['tree_shrub', 'Tree & shrub', /\btrees?\b|shrub|\bpalms?\b|ornamental|\bt ?& ?s\b/],
-    ['aeration', 'Aeration', /aerat|de ?thatch/],
     ['plugging', 'Plugging', /plug|top ?dress/],
   ],
   rodent: [
@@ -49,14 +47,13 @@ const JOBS = Object.freeze({
     ['bait_stations', 'Bait stations', /bait|monitor|station|pest ?(?:&|and)? ?rodent/],
   ],
   exclusion: [
-    ['sealing', 'Sealing', /exclusion|\bseal|\bplug|guarantee/],
-    ['mesh_covers', 'Wire mesh & roof covers', /wire ?mesh|bird ?box|roof ?entry/],
+    ['sealing', 'Sealing', /exclusion|\bseal|\bplug|guarantee|wire ?mesh|bird ?box|roof ?entry/],
     ['cleanup', 'Cleanup & sanitation', /sanitation|clean ?up|\bdead\b/],
     ['inspection', 'Rodent inspection', /inspect|general|rodent (?:pest )?control/],
   ],
   termite: [
     ['bait_stations', 'Bait stations', /bait|station|monitor|cartridge|installation setup|termite active/],
-    ['liquid', 'Liquid & trenching', /liquid|trench|foam|spot/],
+    ['foam_spot', 'Foam & spot treatment', /foam|spot|liquid|trench/],
     ['bora_care', 'Bora-Care', /bora/],
     ['slab', 'Slab pre-treat', /slab|pre ?treat|pre ?construction|soil/],
     // A bond or warranty visit is the yearly inspection.
@@ -64,18 +61,16 @@ const JOBS = Object.freeze({
   ],
 });
 
-// The order the jobs of a group are tried in when a name fits more than one ("German Roach Cleanout", "Wire Mesh
-// Exclusion"): the more exact word first. A group not listed is tried in reverse screen order.
+// The order the jobs of a group are tried in when a name fits more than one ("Pest Control, Cockroach", "Termite
+// Bait Inspection"): the more exact word first. A group not listed is tried in reverse screen order.
 const MATCH_ORDER = Object.freeze({
-  // A native roach is general pest work, so it is tried before the German roach word.
-  general: ['bed_bugs', 'fleas_ticks', 'fire_ants', 'bees_wasps', 'native_roach', 'german_roach', 'cleanout', 'general_pest'],
-  lawn: ['tree_shrub', 'fertilization', 'weeds', 'fungus', 'insects', 'aeration', 'plugging', 'lawn_care'],
-  exclusion: ['mesh_covers', 'sealing', 'cleanup', 'inspection'],
-  termite: ['bait_stations', 'slab', 'bora_care', 'liquid', 'inspection'],
+  general: ['bed_bugs', 'fleas', 'bees_wasps', 'cockroach', 'general_pest'],
+  lawn: ['tree_shrub', 'fertilization', 'weeds', 'fungus', 'insects', 'plugging', 'lawn_care'],
+  exclusion: ['sealing', 'cleanup', 'inspection'],
+  termite: ['bait_stations', 'slab', 'bora_care', 'foam_spot', 'inspection'],
 });
-// Two services a broader word would take: "Fertilization & Weed Control" is the lawn care visit.
+// "Fertilization & Weed Control" is the lawn care visit, which the weed word would take.
 const EXTRA_WORDS = Object.freeze({
-  general: { native_roach: ['general_pest', /native roach|palmetto/] },
   lawn: { fertilization: ['lawn_care', /fertiliz/] },
 });
 

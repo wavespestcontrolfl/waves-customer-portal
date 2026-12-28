@@ -15,6 +15,7 @@ const path = require('path');
 const { randomUUID } = require('node:crypto');
 const migration = require('../models/migrations/20261225040000_technician_clearances');
 const jobMigration = require('../models/migrations/20261226230000_technician_job_skills');
+const jobsNowMigration = require('../models/migrations/20261228220000_technician_job_skills_follow_sold_services');
 const clearedMigration = require('../models/migrations/20261226010000_technician_clearances_default_cleared');
 const { clearanceFor } = require('../services/auto-dispatch/service-category');
 const capabilities = require('../services/technician-capabilities');
@@ -129,7 +130,8 @@ describeDb('clearances on PostgreSQL', () => {
   test('the migration starts everyone not taking field work at Off, leaves the rest alone, and goes down and up', async () => {
     const prospective = await technician({ active: false, employment_status: 'prospective' });
     const notYetInField = await technician({ field_dispatchable: false });
-    await jobMigration.down(trx); // it came after this one, so it is undone first
+    await jobsNowMigration.down(trx); // these two came after this one, so they are undone first
+    await jobMigration.down(trx);
     await migration.down(trx);
     expect(await rowsOf(hire)).toEqual([]);
     await migration.up(trx);
@@ -150,7 +152,8 @@ describeDb('clearances on PostgreSQL', () => {
 
   test('the second migration clears every technician and keeps who verified a row already Cleared', async () => {
     const prospective = await technician({ active: false, employment_status: 'prospective' });
-    await jobMigration.down(trx); // it came after this one, so it is undone first
+    await jobsNowMigration.down(trx); // these two came after this one, so they are undone first
+    await jobMigration.down(trx);
     await migration.down(trx);
     await migration.up(trx);
     await capabilities.writeCapabilities(trx, hire, [{ service_category: 'wdo', state: 'qualified' }], owner);

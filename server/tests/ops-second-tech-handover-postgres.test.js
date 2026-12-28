@@ -336,7 +336,7 @@ describeDb('second-tech-handover readers on PostgreSQL', () => {
     const run = () => handover.planHandover(knex, { from: ownerJ, to: hireJ, start: START, today: TODAY });
     expect(new Set((await run()).ids.series)).toEqual(new Set([pest.id, roach.id, bait.id]));
 
-    await set('general.german_roach', 'off');
+    await set('general.cockroach', 'off');
     const plan = await run();
     expect(new Set(plan.ids.series)).toEqual(new Set([pest.id, bait.id]));
     expect(plan.skipped.other_line).toEqual({ series: 1, visits: 1 });

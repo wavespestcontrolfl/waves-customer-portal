@@ -12,8 +12,10 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 
 const path = require('path');
 const { randomUUID } = require('node:crypto');
-const migration = require('../models/migrations/20261226230000_technician_job_skills');
+const firstJobs = require('../models/migrations/20261226230000_technician_job_skills');
+const jobsNow = require('../models/migrations/20261228220000_technician_job_skills_follow_sold_services');
 const { JOB_SKILLS, jobsOf, skillNeeds } = require('../services/technician-skills');
+const { RETIRED_SALE_SERVICE_KEYS } = require('../services/pricing-engine/retired-sale-catalog');
 const { CAPABILITY_CATEGORIES } = require('../services/auto-dispatch/service-category');
 const capabilities = require('../services/technician-capabilities');
 const { capabilityOffWarningsFor } = require('../services/technician-eligibility');
@@ -29,25 +31,43 @@ const jobOf = (serviceType) => skillNeeds({ serviceType })[0];
 
 describe('which job a service is', () => {
   test('the migration and the code hold the same jobs', () => {
-    expect([...migration.JOBS].sort()).toEqual([...JOB_SKILLS].sort());
+    expect([...jobsNow.JOBS].sort()).toEqual([...JOB_SKILLS].sort());
     expect(new Set(JOB_SKILLS.map((skill) => skill.split('.')[0]))).toEqual(new Set(CAPABILITY_CATEGORIES));
   });
 
   test.each([
     ['Quarterly Pest Control Service', 'general.general_pest'],
-    ['Initial Native Roach Knockdown Service', 'general.general_pest'],
-    ['German Roach Cleanout Service', 'general.german_roach'],
-    ['Initial Pest Cleanout Service', 'general.cleanout'],
+    ['Cockroach Treatment Service', 'general.cockroach'],
+    ['Cockroach Treatment Service (Vehicle)', 'general.cockroach'],
     ['Bed Bug Treatment Service', 'general.bed_bugs'],
-    ['Tick Control Service', 'general.fleas_ticks'],
+    ['Flea Control Service', 'general.fleas'],
+    ['One-Time Mosquito Control Service', 'mosquito.one_time'],
     ['Every 6 Weeks Lawn Care Service', 'lawn.lawn_care'],
     ['Lawn Fertilization & Weed Control Service', 'lawn.lawn_care'],
     ['Lawn Care + Pest Control', 'lawn.lawn_care'],
     ['Tree & Shrub Care Service', 'lawn.tree_shrub'],
     ['Rodent Trap Check', 'rodent.trap_checks'],
-    ['Rodent Wire Mesh Exclusion Service', 'exclusion.mesh_covers'],
+    ['Rodent Exclusion Service', 'exclusion.sealing'],
     ['Slab Pre-Treat Termite Service', 'termite.slab'],
+    ['Termite Foam Service', 'termite.foam_spot'],
+    ['Termite Spot Treatment Service', 'termite.foam_spot'],
   ])('%s is %s', (name, job) => expect(jobOf(name)).toBe(job));
+
+  // Off the list, and still on the books of whoever has one.
+  test.each([
+    ['Initial Native Roach Knockdown Service', 'general.cockroach'],
+    ['German Roach Cleanout Service', 'general.cockroach'],
+    ['pest_initial_german_knockdown', 'general.cockroach'],
+    ['Initial Pest Cleanout Service', 'general.general_pest'],
+    ['Fire Ant Treatment Service', 'general.general_pest'],
+    ['Tick Control Service', 'general.fleas'],
+    ['Core Aeration Service', 'lawn.lawn_care'],
+    ['Rodent Wire Mesh Exclusion Service', 'exclusion.sealing'],
+    ['Roof-Entry Cover / Bird Box Service', 'exclusion.sealing'],
+    ['Termite Pretreatment Service', 'termite.slab'],
+    ['Termite Liquid Treatment Service', 'termite.foam_spot'],
+    ['Termite Trenching Service', 'termite.foam_spot'],
+  ])('booked before, %s is %s', (name, job) => expect(jobOf(name)).toBe(job));
 
   test('a combined visit needs every job it names in the group', () => {
     expect(skillNeeds({ serviceType: 'Lawn Care + Tree & Shrub' })).toEqual(['lawn.lawn_care', 'lawn.tree_shrub', 'lawn']);
@@ -132,6 +152,13 @@ describeDb('jobs on PostgreSQL', () => {
     expect(without.map((row) => row.service_key)).toEqual(['lawn_inspection']);
   });
 
+  test('every job is work that is still sold', async () => {
+    const rows = await trx('services').where({ is_active: true, is_archived: false }).select('service_key', 'category', 'name');
+    const sold = rows.filter((row) => !RETIRED_SALE_SERVICE_KEYS.has(row.service_key));
+    const jobs = new Set(sold.map((row) => skillNeeds({ catalog: row, serviceKey: row.service_key, serviceType: row.name })[0]));
+    expect(JOB_SKILLS.filter((job) => !jobs.has(job))).toEqual([]);
+  });
+
   test('Off for bed bugs keeps bed bug work from him everywhere, and the rest of pest stays his', async () => {
     await set([{ service_category: 'general.bed_bugs', state: 'off' }]);
     const pick = (service) => pickLineTechnician(trx, { serviceType: service.service_type, date: DAY });
@@ -188,13 +215,17 @@ describeDb('jobs on PostgreSQL', () => {
     expect((await capabilities.listCapabilities(trx, hire)).find((c) => c.service_category === 'general').notes).toBe('Rides along until March');
   });
 
-  test("the migration gives each job its group's setting and who set it, and goes down and up", async () => {
+  test("the two migrations give each job its group's setting and who set it, and goes down and up", async () => {
     await set([{ service_category: 'lawn', state: 'off' }, { service_category: 'general', state: 'qualified' }]);
     const before = await states();
-    await migration.down(trx);
+    await jobsNow.down(trx);
+    expect(await trx('technician_capabilities').where({ technician_id: hire, service_category: 'lawn.aeration' }).first('active')).toEqual({ active: false });
+    await firstJobs.down(trx);
     expect((await states())['lawn.fungus']).toBe('unset');
-    await migration.up(trx);
-    await migration.up(trx);
+    await firstJobs.up(trx);
+    await jobsNow.up(trx);
+    await jobsNow.up(trx);
+    expect(await trx('technician_capabilities').whereIn('service_category', firstJobs.JOBS.filter((job) => !jobsNow.JOBS.includes(job)))).toEqual([]);
     expect(await states()).toEqual(before);
     expect(await trx('technician_capabilities').where({ technician_id: hire, service_category: 'lawn.fungus' }).first('source', 'verified_by', 'notes'))
       .toEqual({ source: 'admin', verified_by: owner, notes: null });
