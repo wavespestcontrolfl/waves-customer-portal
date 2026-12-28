@@ -529,12 +529,15 @@ function classifyOpenBookingMiss(call, slot, bookedRows, openRows, { now, namesa
     const cancelled = cleared.status === 'cancelled' ? ', later cancelled' : '';
     return result('booked', cleared, { closes: closeAll(`Visit booked${on}${cancelled}`) });
   }
-  // The office dismissed the call's held row on Dispatch: it will not book it, so no bell stands.
-  if (call.held_visit_dismissed_at) return result('dismissed', null, { closes: closeAll(DISMISSED_ON_DISPATCH) });
-  if (call.customer_left_at) return result('customer_left', null, { closes: closeAll(CUSTOMER_LEFT) });
-  // GATE_CALL_AGREED_ONE_TIME_JOB: the call now has the office's one-time job task (its
-  // own admin notification), so an older miss bell is replaced by it and nothing rings.
-  if (officeTask) return result('office_task', null, { closes: closeAll(REPLACED_BY_OFFICE_TASK) });
+  // Nothing is left to book, first reason first: the office dismissed the call's held row on Dispatch, the customer
+  // left since the call, or (GATE_CALL_AGREED_ONE_TIME_JOB) the call now has the office's one-time job task, its own
+  // admin notification, which replaces an older miss bell.
+  const setAside = [
+    [call.held_visit_dismissed_at, 'dismissed', DISMISSED_ON_DISPATCH],
+    [call.customer_left_at, 'customer_left', CUSTOMER_LEFT],
+    [officeTask, 'office_task', REPLACED_BY_OFFICE_TASK],
+  ].find(([applies]) => applies);
+  if (setAside) return result(setAside[1], null, { closes: closeAll(setAside[2]) });
 
   // A later visit answers the call only when it is for the service the call agreed (a
   // routine lawn visit must never close or relabel a pest booking miss), on the call's
