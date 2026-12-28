@@ -7583,7 +7583,7 @@ const ReviewService = {
     } catch (err) {
       // The drafted touch repeats an earlier one or hit recent customer friction:
       // held, never reworded. Nothing was sent; the cadence moves to its next step.
-      if (err?.heldTouch) return err.heldTouch.complaintOpen ? waitForOpenComplaint(seq, step, err.heldTouch) : skipStep(heldTouchSkipReason(err.heldTouch), err.heldTouch);
+      if (err.heldTouch) return err.heldTouch.complaintOpen ? waitForOpenComplaint(seq, step, err.heldTouch) : skipStep(heldTouchSkipReason(err.heldTouch), err.heldTouch);
       // The claim above cleared next_run_at; if the touch throws BEFORE handling
       // its own outcome (e.g. the review_requests insert or short-link fails),
       // restore a retry time so the cron picks the sequence up again instead of

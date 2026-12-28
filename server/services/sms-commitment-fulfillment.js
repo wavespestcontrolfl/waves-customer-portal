@@ -14,6 +14,7 @@ const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-re
 // ledger's callback proof (staff-contact.js).
 const { operatorReply, personCallBack, connectedOutboundCall, smsDelivered, smsContactSelects, callContactSelects, connectedCallSelects, personPortalMessages } = require('./staff-contact');
 const { etDateString, dateOnlyString } = require('../utils/datetime-et');
+const { POST_CALL_ROW_SOURCES } = require('../utils/call-timeline');
 const { personSentFilter, emailCustomerLink, extractEmailAddresses, CUSTOMER_EMAIL_COLS, customerContactEmails } = require('./email/email-customer-link');
 const { stripQuotedAndSignature, emailPlainText, ownSubjectsInThreads } = require('./email/email-strip');
 const { gateEnvValue, gateEnvTimestamp, promiseRecordEvidenceMode } = require('../config/feature-gates');
@@ -492,10 +493,8 @@ async function loadCustomerEvidence(conn, commitment, message, now) {
       // (callInCounts). Every other row reads outbound calls only, with
       // exactly the fields it read before, so its evidence hash is unchanged.
       const callIn = callInCounts(commitment);
-      const { POST_CALL_ROW_SOURCES } = require('../utils/call-timeline');
       const rows = await conn('call_log').where({ customer_id: customerId })
-        .where((q) => (callIn
-          ? q.where('direction', 'outbound')
+        .where((q) => q.where('direction', 'outbound')
             // A call in counts only when it BEGAN after the text: its row is
             // inserted when the call starts. Whatever happened on an earlier
             // call after the text (a hold, voicemail, a dropped leg) is not
@@ -508,11 +507,10 @@ async function loadCustomerEvidence(conn, commitment, message, now) {
             // must carry the end Twilio reported (metadata.ended_at, stamped
             // by /call-status), after the text: a row with none (a call-sheet
             // import, which marks every row answered) proves no live call.
-            .orWhere((w) => w.where({ direction: 'inbound', status: 'completed', answered_by: 'human' })
+            .modify((either) => callIn && either.orWhere((w) => w.where({ direction: 'inbound', status: 'completed', answered_by: 'human' })
               .whereRaw(`COALESCE(call_log.metadata->>'source', '') NOT IN (${[...POST_CALL_ROW_SOURCES].map((source) => `'${source}'`).join(', ')})`)
               .whereRaw(`CASE WHEN call_log.metadata->>'ended_at' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]{8,12}Z$'
-                THEN CAST(call_log.metadata->>'ended_at' AS timestamptz) END > ?`, [after]))
-          : q.where('direction', 'outbound')))
+                THEN CAST(call_log.metadata->>'ended_at' AS timestamptz) END > ?`, [after]))))
         // A call back reaches the customer on ANY of their phones (primary,
         // alternate, service contact), and a call in may come from any of
         // them. The query is already scoped to the customer's own call rows,
@@ -548,8 +546,7 @@ async function loadCustomerEvidence(conn, commitment, message, now) {
       if (!emailSince || (!ask && !gateEnvValue('GATE_EMAIL_OPERATIONAL_ACTIONS'))) return [];
       const candidates = await conn('emails as er')
         .whereRaw(personSentFilter('er'))
-        .where('er.received_at', '>', after).where('er.received_at', '<=', now)
-        .where('er.received_at', '>=', emailSince)
+        .where('er.received_at', '>', after).where('er.received_at', '<=', now).where('er.received_at', '>=', emailSince)
         .where((q) => q.whereExists(function threadLink() {
           this.select(1).from('emails as inbound').whereRaw('inbound.gmail_thread_id = er.gmail_thread_id')
             .where('inbound.customer_id', customerId);
@@ -594,8 +591,7 @@ async function loadCustomerEvidence(conn, commitment, message, now) {
       rows.truncated = candidates.length > EMAIL_REPLY_RAW_LIMIT || rows.length > LIMIT;
       return rows;
     },
-    // A message a person wrote in the customer's portal thread, for a
-    // customer's ask only: every other row keeps the evidence it had.
+    // A person's portal message, for a customer's ask only: every other row keeps the evidence it had.
     ...(contactAsk(commitment) ? { portal_message: () => personPortalMessages(conn).where('pc.customer_id', customerId)
       .where('pm.created_at', '>', after).where('pm.created_at', '<=', now).orderBy('pm.created_at', 'desc').limit(LIMIT + 1)
       .select('pm.id', 'pm.created_at', 'pm.body as body_text') } : {}),

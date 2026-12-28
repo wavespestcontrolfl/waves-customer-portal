@@ -119,6 +119,23 @@ postgres('automatic review asks', () => {
     expect(texts()).toBe(1);
   });
 
+  test('an overdue bill does not hold the ask either; a cadence started before the switch still waits for it', async () => {
+    const gates = require('../config/feature-gates');
+    const real = gates.isEnabled;
+    // The overdue-bill hold runs with the tech-voice asks, as in production.
+    const spy = jest.spyOn(gates, 'isEnabled').mockImplementation((gate) => gate === 'reviewAskTechVoice' || real(gate));
+    try {
+      await add('invoices', { customer_id: who, invoice_number: `T-${randomUUID().slice(0, 8)}`, token: randomUUID(), status: 'overdue', total: 100, subtotal: 100, title: 'Service', due_date: etDateString(ago(24 * 10)), sent_at: ago(24 * 20), created_at: ago(24 * 20) });
+      const before = await cadence(ago(2));
+      expect(await tick(before)).toMatchObject({ deferred: true });
+      expect((await row(before)).payment_hold_since).not.toBeNull();
+      expect(texts()).toBe(0);
+      await trx('review_sequences').where({ id: before }).del();
+      await tick(await cadence());
+      expect(texts()).toBe(1);
+    } finally { spy.mockRestore(); }
+  });
+
   test('a cadence started before the switch keeps the old holds: nothing held is let go when it is turned on', async () => {
     const paying = await cadence(ago(2));
     await failedPayment();

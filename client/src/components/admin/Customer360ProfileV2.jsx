@@ -7996,18 +7996,13 @@ function CustomerContactNotificationChoices({ customerId, isAdmin, refreshKey })
   }, [customerId, refreshKey]);
   const contacts = state.data?.contacts || [];
   if (!state.loading && !state.error && !contacts.length) return null;
-  const save = async (slot, patch, contactPhone = "") => {
+  const save = async (path, body) => {
     if (!isAdmin || saving) return;
     const seq = seqRef.current;
     setSaving(true);
     setSaveErr("");
     try {
-      const { tenantReports, ...choices } = patch;
-      const payload = tenantReports || (contactPhone ? { ...choices, expectedPhoneKey: contactPhone } : choices);
-      const response = await adminFetch(`/admin/customers/${customerId}/${tenantReports ? `contacts/${slot}/tenant-reports` : `contact-notification-prefs/${slot}`}`, {
-        method: "PUT",
-        body: JSON.stringify(payload),
-      });
+      const response = await adminFetch(`/admin/customers/${customerId}/${path}`, { method: "PUT", body: JSON.stringify(body) });
       if (seqRef.current === seq && response?.contacts) setState({ loading: false, error: "", data: response });
     } catch (err) {
       if (seqRef.current === seq) setSaveErr(err.message || "Could not save this contact's notification choices");
@@ -8039,6 +8034,8 @@ function CustomerContactNotificationChoices({ customerId, isAdmin, refreshKey })
       )}
       {contacts.map((contact) => {
         const open = openSlot === contact.slot;
+        const who = contact.name || `contact ${contact.slot}`;
+        const choose = (patch) => save(`contact-notification-prefs/${contact.slot}`, { ...patch, expectedPhoneKey: contact.phone });
         const [way, look, face] = open ? ["Close", "ghost", <X key="x" size={20} aria-hidden />] : ["Edit", "primary", "Edit"];
         return (
           <div key={contact.slot} className="px-3 py-2 bg-surface-sunken border-hairline border-zinc-200 rounded-md mb-2">
@@ -8057,30 +8054,24 @@ function CustomerContactNotificationChoices({ customerId, isAdmin, refreshKey })
                 )}
               </div>
               {isAdmin && contact.phone && (
-                <Button variant={look} onClick={() => { setSaveErr(""); setOpenSlot(open ? null : contact.slot); }} aria-label={`${way} notification choices for ${contact.name || `contact ${contact.slot}`}`}>{face}</Button>
+                <Button variant={look} onClick={() => { setSaveErr(""); setOpenSlot(open ? null : contact.slot); }} aria-label={`${way} notification choices for ${who}`}>{face}</Button>
               )}
             </div>
             {contact.tenantPerson && (
               <div className="flex items-center justify-between gap-2 py-1">
                 <span className="text-14 text-ink-secondary min-w-0">Customer said yes to service reports</span>
                 <Switch aria-label={`Customer said yes to service reports for contact ${contact.slot}`} checked={!contact.reportsWithheld} disabled={!isAdmin || saving}
-                  onChange={(next) => save(contact.slot, { tenantReports: { ok: !!next, expectedPerson: contact.tenantPerson } })} />
+                  onChange={(next) => save(`contacts/${contact.slot}/tenant-reports`, { ok: !!next, expectedPerson: contact.tenantPerson })} />
               </div>
             )}
             {open && (
               <div className="mt-2 border-t border-hairline border-zinc-200 pt-2">
-                <div className="flex items-center justify-between py-1">
-                  <span className="text-14 text-ink-secondary">Text messages</span>
-                  <Switch aria-label={`Text messages for ${contact.name || `contact ${contact.slot}`}`} checked={contact.preferences?.smsEnabled !== false} disabled={saving}
-                    onChange={(next) => save(contact.slot, { smsEnabled: !!next }, contact.phone)} />
-                </div>
-                {contact.emailAvailable && (
-                  <div className="flex items-center justify-between py-1">
-                    <span className="text-14 text-ink-secondary">Email messages</span>
-                    <Switch aria-label={`Email messages for ${contact.name || `contact ${contact.slot}`}`} checked={contact.preferences?.emailEnabled !== false} disabled={saving}
-                      onChange={(next) => save(contact.slot, { emailEnabled: !!next }, contact.phone)} />
+                {[["Text messages", "smsEnabled"], ["Email messages", "emailEnabled"]].filter(([, key]) => key === "smsEnabled" || contact.emailAvailable).map(([label, key]) => (
+                  <div key={key} className="flex items-center justify-between py-1">
+                    <span className="text-14 text-ink-secondary">{label}</span>
+                    <Switch aria-label={`${label} for ${who}`} checked={contact.preferences?.[key] !== false} disabled={saving} onChange={(next) => choose({ [key]: !!next })} />
                   </div>
-                )}
+                ))}
                 {CONTACT_CHOICE_ROWS.filter((row) => row.key !== "serviceCompleted" || !contact.reportsWithheld).map((row) => {
                   const holderOff = contact.accountOff?.[row.key] === true;
                   const on = !holderOff && contact.preferences?.[row.key] !== false;
@@ -8092,13 +8083,13 @@ function CustomerContactNotificationChoices({ customerId, isAdmin, refreshKey })
                         {holderOff && <span className="block text-14 text-ink-secondary">Off at account level</span>}
                       </span>
                       <div className="flex items-center gap-2 shrink-0">
-                        <Select className="!w-auto" aria-label={`Delivery for ${row.label} (${contact.name || `contact ${contact.slot}`})`}
+                        <Select className="!w-auto" aria-label={`Delivery for ${row.label} (${who})`}
                           value={contact.preferences?.[row.channelKey] || "both"} disabled={saving || holderOff || !on}
-                          onChange={(e) => save(contact.slot, { [row.channelKey]: e.target.value }, contact.phone)}>
+                          onChange={(e) => choose({ [row.channelKey]: e.target.value })}>
                           {channels.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                         </Select>
-                        <Switch aria-label={`${row.label} for ${contact.name || `contact ${contact.slot}`}`} checked={on} disabled={saving || holderOff}
-                          onChange={(next) => save(contact.slot, { [row.key]: !!next }, contact.phone)} />
+                        <Switch aria-label={`${row.label} for ${who}`} checked={on} disabled={saving || holderOff}
+                          onChange={(next) => choose({ [row.key]: !!next })} />
                       </div>
                     </div>
                   );

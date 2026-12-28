@@ -671,7 +671,7 @@ async function loadContactBundles(items, { conn, bookedVisits }) {
       shared: item.kind === 'sms' ? own : null,
       pending: item.kind === 'sms' ? [...ident.peers].some((peer) => pendingPeers.has(peer)) : null,
       textAt: own ? latestFor(replyRows, ident, ownMatch) : latestFor(textRows, ident, matches),
-      portalAt: customerId ? asDate(portalAt.get(customerId)) : null,
+      portalAt: asDate(portalAt.get(customerId)),
       backAt: latestFor(backRows, ident, matches),
       inAt: latestFor(inRows, ident, matches),
       aiInAt: latestFor(aiInRows, ident, matches),

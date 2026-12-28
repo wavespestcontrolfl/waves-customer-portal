@@ -444,8 +444,12 @@ const DEFAULT_DEADLINE_HOURS = Object.freeze({
 // most likely to embarrass him if it slips, so it always gets the tighter
 // 48h window — overriding the per-kind table above, regardless of kind.
 const PROMISE_DEFAULT_DEADLINE_HOURS = 48;
-// Kinds whose own 24 hours (owner 2026-12-28) hold for a promise too.
-const DAY_KINDS = ['send_report', 'send_paperwork', 'technician_follow_up'];
+// The kinds whose own 24 hours (owner 2026-12-28) hold for a promise too keep them. Every kind a Waves promise
+// can carry is in the per-kind table (the extractor's promiseKind).
+const PROMISE_DEADLINE_HOURS = Object.freeze({
+  ...Object.fromEntries(Object.keys(DEFAULT_DEADLINE_HOURS).map((kind) => [kind, PROMISE_DEFAULT_DEADLINE_HOURS])),
+  send_report: 24, send_paperwork: 24, technician_follow_up: 24,
+});
 
 // due_basis: 'stated' when the extractor grounded an explicit deadline in
 // the source text; 'default_kind' when either this per-kind/basis table or
@@ -531,7 +535,7 @@ function resolveDueDeadline(item, messageCreatedAt) {
     const messageDate = new Date(messageCreatedAt);
     return { due_at: endOfBusinessDay(etDateString(messageDate), messageDate).toISOString(), due_basis: 'default_kind' };
   }
-  const hours = item.basis === 'promise' && !DAY_KINDS.includes(item.kind) ? PROMISE_DEFAULT_DEADLINE_HOURS : DEFAULT_DEADLINE_HOURS[item.kind];
+  const hours = (item.basis === 'promise' ? PROMISE_DEADLINE_HOURS : DEFAULT_DEADLINE_HOURS)[item.kind];
   if (hours == null) return { due_at: null, due_basis: null };
   return { due_at: new Date(new Date(messageCreatedAt).getTime() + hours * 3600000).toISOString(), due_basis: 'default_kind' };
 }

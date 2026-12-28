@@ -1815,12 +1815,19 @@ async function checkRecentFriction(customer, { now = new Date(), complaintRecord
   const reqCatHit = reqs.find((r) => [...recordKinds, "billing", "cancellation"].includes(String(r.category || "").toLowerCase()));
   if (reqCatHit) return { source: "service_request", signal: reqCatHit.category, at: reqCatHit.date ? new Date(reqCatHit.date).toISOString() : null };
   const inboundCalls = (calls || []).filter((c) => ownAccountCall(c, own));
-  return firstTextFriction(reqs, "service_request", (r) => `${r.subject} ${r.description}`, (r) => r.date, cutoff, resolvedAt)
-    || firstTextFriction(sms.filter((m) => m.direction === "customer"), "sms", (m) => m.body, (m) => m.date, cutoff, resolvedAt)
-    || firstTextFriction(emails, "email", (e) => `${e.subject} ${e.text}`, (e) => e.date, cutoff, resolvedAt)
-    || firstTextFriction(portalMsgs.filter((m) => m.fromCustomer), "portal_message", (m) => m.body, (m) => m.date, cutoff, resolvedAt)
-    || firstTextFriction(portalChat.filter((m) => m.fromCustomer), "portal_chat", (m) => m.text, (m) => m.date, cutoff, resolvedAt)
-    || firstTextFriction(inboundCalls, "call", (c) => callerTurns(c.transcript, c.direction), (c) => c.created_at, cutoff, resolvedAt);
+  const written = [
+    ["service_request", reqs, (r) => `${r.subject} ${r.description}`, (r) => r.date],
+    ["sms", sms.filter((m) => m.direction === "customer"), (m) => m.body, (m) => m.date],
+    ["email", emails, (e) => `${e.subject} ${e.text}`, (e) => e.date],
+    ["portal_message", portalMsgs.filter((m) => m.fromCustomer), (m) => m.body, (m) => m.date],
+    ["portal_chat", portalChat.filter((m) => m.fromCustomer), (m) => m.text, (m) => m.date],
+    ["call", inboundCalls, (c) => callerTurns(c.transcript, c.direction), (c) => c.created_at],
+  ];
+  for (const [source, items, textOf, dateOf] of written) {
+    const hit = firstTextFriction(items, source, textOf, dateOf, cutoff, resolvedAt);
+    if (hit) return hit;
+  }
+  return null;
 }
 
 function isSubstantiveSnippet(text) {
