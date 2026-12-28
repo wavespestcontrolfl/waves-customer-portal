@@ -17,6 +17,7 @@ const SRC_ROOT = resolve(HERE, '..');
 
 const MIGRATED_ADMIN_FILES = [
   'components/ConsultationOutcomeSheet.jsx',
+  'components/admin/KnowledgeGapPrompt.jsx',
   'components/admin/PestProductionDiagnosticsPanel.jsx',
   'components/schedule/ArrivalAlertHeader.jsx',
   'components/schedule/AvailabilityStrip.jsx',
