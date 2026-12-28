@@ -876,6 +876,19 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
     expect(await row(off.commitment.id)).toMatchObject({ status: 'open', fulfillment: null });
   });
 
+  test('customer left on the day of the call: the cancel time decides', async () => {
+    const callAt = (w) => new Date(w.call.created_at);
+    const day = (at) => require('../utils/datetime-et').etDateString(at);
+    const stage = (at, changedAt) => ({ pipeline_stage: 'churned', churned_at: day(at), pipeline_stage_changed_at: changedAt });
+    const cancelled = await world({ kind: 'send_estimate' });
+    const calledBack = await world({ kind: 'send_estimate' });
+    await db('customers').where({ id: cancelled.customerId }).update(stage(callAt(cancelled), new Date(callAt(cancelled).getTime() + 10 * 60000)));
+    await db('customers').where({ id: calledBack.customerId }).update(stage(callAt(calledBack), new Date(callAt(calledBack).getTime() - 10 * 60000)));
+    for (const w of [cancelled, calledBack]) await cc.refreshFulfillment(db, w.call.id);
+    expect(await row(cancelled.commitment.id)).toMatchObject({ status: 'dismissed', fulfillment: { kind: 'customer_left' } });
+    expect(await row(calledBack.commitment.id)).toMatchObject({ status: 'open', fulfillment: null });
+  });
+
   test('the stored proof is the EARLIEST follow-up across evidence types, not the first type looked up', async () => {
     const w = await world({ kind: 'send_report' });
     const mail = await reportEmail(w, { sent_at: later(10) }); // the report email 10 minutes after the call (looked up second)

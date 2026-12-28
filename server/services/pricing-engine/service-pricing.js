@@ -470,7 +470,8 @@ function resolveTermiteBaitPerimeter(property = {}, options = {}) {
 
   const propertyPerimeterWarnings = [];
   const propertyPerimeterReasons = [];
-  const propertyPerimeterSources = [
+  // A lookup's own estimate is not a measurement, so the footprint and layout on the quote decide.
+  const propertyPerimeterSources = options.measurements?.propertyPerimeterEstimated === true ? [] : [
     ['property_perimeter', property.perimeterLF],
     ['property_perimeter', property.perimeterLf],
     [property.perimeterSource || 'property_perimeter', property.perimeter],

@@ -63,6 +63,8 @@
  *   - for a confirmed row, the booking-miss bell's own verdict says the visit is on another day or time, is done,
  *     or the agreed day is long past (classifyOpenBookingMiss), so the list and the bell agree;
  *   - the office closed the call's triage cards;
+ *   - the call's customer has left since the call (loadCustomerLeft, owner 2026-12-28): a cancelled plan takes its visits
+ *     off the calendar, which used to bring the call's old promise back;
  *   - the office pressed Dismiss on the row (owner 2026-11-01): dismissHeldVisit stamps
  *     call_log.metadata.held_visit_dismissed, and the call never shows again on any day.
  *   - for a day_only or needs_time row only (owner 2026-12-23): the call's linked customer has the quote to book from,
@@ -90,6 +92,7 @@ const {
   NAMESAKE_LIVE_STATUSES: LIVE_STATUSES,
 } = require('./call-booking-miss-watchdog');
 const { etDateString } = require('../utils/datetime-et');
+const { loadCustomerLeft } = require('./customer-stages');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { callEndedWithNothingToDo } = require('./call-triage-flags');
 
@@ -371,7 +374,7 @@ function computeHeldVisits(calls, bookedRows, triageRows, {
   dateET, namesakes = new Map(), customerNames = new Map(), customerPins = new Map(), quotedCallIds = new Set(), promisedCallIds = new Set(), overdueDates = [], now = new Date(),
 } = {}) {
   return heldCandidates(calls, dateET, now, { promisedCallIds, overdueDates })
-    .filter(({ call }) => !call.held_visit_dismissed_at)
+    .filter(({ call }) => !call.held_visit_dismissed_at && !call.customer_left_at)
     .filter(({ call }) => !quotedCallIds.has(call.id))
     .filter((candidate) => !clearedByBooking(candidate, bookedRows, { now, namesakes }))
     .filter(({ call }) => !officeClosedCall(triageRows.filter((r) => r.call_log_id === call.id)))
@@ -458,6 +461,7 @@ async function listHeldVisits(dateET, { now = new Date() } = {}) {
       db.raw("metadata->'held_visit_dismissed'->>'at' AS held_visit_dismissed_at"));
   const candidates = heldCandidates(calls, dateET, now, { promisedCallIds, overdueDates });
   if (!candidates.length) return [];
+  await loadCustomerLeft(db, candidates.map((c) => c.call));
 
   const confirmed = candidates.filter((c) => c.kind === 'confirmed');
   const { namesakes } = confirmed.length ? await loadNamesakeAccounts(confirmed) : { namesakes: new Map() };

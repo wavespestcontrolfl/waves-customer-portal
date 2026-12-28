@@ -2300,6 +2300,8 @@ function buildTermiteGenerateOptions(form, termiteRentalAvailable) {
     ...(plan ? { termitePlan: plan } : {}),
     termiteBondTerm: plan === "annual_monitoring" ? "none" : (form.termiteBondTerm || "none"),
     termiteOwnership: (plan !== "annual_monitoring" && termiteRentalAvailable && form.termiteOwnership === "rent") ? "rent" : "own",
+    // The Perimeter LF (trenching) box holds the lookup's own estimate, so bait does not count on it.
+    trenchingPerimeterEstimated: form._trenchingPerimeterAuto === true,
   };
 }
 

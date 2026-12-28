@@ -31,11 +31,41 @@ const ALL_PIPELINE_STAGES = [
   'negotiating', 'won', 'active_customer', 'at_risk', 'churned', 'past_customer', 'lost', 'dormant',
 ];
 
-const { etDateString } = require('../utils/datetime-et');
+const { etDateString, parseETDateTime } = require('../utils/datetime-et');
+const { dateOnlyString, validDateOnly } = require('../utils/date-only');
 
 // A live customer right now = in a customer stage AND active AND not soft-deleted.
 function whereLiveCustomer(qb) {
   return qb.where('active', true).whereNull('deleted_at').whereIn('pipeline_stage', CUSTOMER_STAGES);
+}
+
+// When the customer churned, if that was after `since` (a call, a text, a promise), else null: whatever staff still
+// owed them from before is moot. churned_at is a DATE, so a churn on the same ET day as `since` is told apart by
+// pipeline_stage_changed_at, which is the churn's own time only while the stage is still 'churned'. Callers decide
+// whether the customer is gone NOW (churned_at is history a returned customer can still carry).
+// Needs: churned_at, pipeline_stage, pipeline_stage_changed_at.
+function churnedAfter(customer, since) {
+  const churnDay = dateOnlyString(customer?.churned_at);
+  const from = since ? new Date(since) : null;
+  if (!validDateOnly(churnDay) || !from || Number.isNaN(from.getTime())) return null;
+  const sinceDay = etDateString(from);
+  if (churnDay !== sinceDay) return churnDay > sinceDay ? parseETDateTime(`${churnDay}T12:00`) : null;
+  if (customer.pipeline_stage !== 'churned' || !customer.pipeline_stage_changed_at) return null;
+  const changedAt = new Date(customer.pipeline_stage_changed_at);
+  return changedAt > from ? changedAt : null;
+}
+
+// Marks each call_log row ({ customer_id, created_at }) whose linked customer has left since the call with
+// `customer_left_at`: nothing agreed on it is still to be booked (owner 2026-12-28). A call after the churn (a
+// customer coming back) and an unlinked call are never marked. Returns the same rows.
+async function loadCustomerLeft(conn, calls) {
+  const ids = [...new Set(calls.map((call) => call.customer_id).filter(Boolean))];
+  if (!ids.length) return calls;
+  const churned = await conn('customers').whereIn('id', ids).where({ pipeline_stage: 'churned' })
+    .select('id', 'churned_at', 'pipeline_stage', 'pipeline_stage_changed_at');
+  const byId = new Map(churned.map((customer) => [customer.id, customer]));
+  for (const call of calls) call.customer_left_at = churnedAfter(byId.get(call.customer_id), call.created_at);
+  return calls;
 }
 
 // Conversion date for KPI windows (an ET DATE): member_since (the "became a
@@ -161,6 +191,7 @@ async function promoteCustomerOnBooking(database, customerId, { serviceType = nu
 }
 
 module.exports = {
+  churnedAfter, loadCustomerLeft,
   CUSTOMER_STAGES, FORMER_CUSTOMER_STAGES, ALL_PIPELINE_STAGES, whereLiveCustomer,
   CONVERSION_DATE_SQL, stageLifecycleStamps, promoteCustomerOnBooking,
 };
