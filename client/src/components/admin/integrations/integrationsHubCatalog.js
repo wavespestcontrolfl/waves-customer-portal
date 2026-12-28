@@ -3,7 +3,7 @@ import { formatETDate } from "../../../lib/timezone";
 
 export const INTEGRATION_CATEGORIES = [
   { key: "all", label: "All" },
-  { key: "needs_attention", label: "Needs attention" },
+  { key: "needs_attention", label: "Attention" },
   { key: "messaging", label: "Messaging" },
   { key: "marketing", label: "Marketing" },
   { key: "operations", label: "Operations" },
@@ -144,7 +144,6 @@ const HUB_META = {
     tags: ["Bank sync"],
     usedBy: ["Banking", "Taxes"],
     externalRoute: { to: "/admin/tax?tab=bankimport", label: "Open Banking" },
-    connectionHint: "Bank sign-in stays on the Banking screen so Plaid can resume after bank login.",
   },
   google_ads: {
     name: "Google Ads",
@@ -520,8 +519,9 @@ function dedupeEnv(envLists) {
   return Array.from(byKey.values());
 }
 
+// A count of zero shows no line. A count that could not be read says so, never as a zero.
 function resolveActivityText(activity) {
-  if (!activity || !activity.tracked) return "";
+  if (!activity || !activity.tracked || activity.count === 0) return "";
   if (activity.available && activity.label) return activity.label.replace(/\(30d\)$/, "in 30 days");
   return "No count yet";
 }
@@ -529,11 +529,10 @@ function resolveActivityText(activity) {
 function resolveMetaActivityText(metaEntries) {
   const tracked = metaEntries.map((e) => e.activity).filter((a) => a && a.tracked);
   if (!tracked.length) return "";
-  const labels = tracked
-    .filter((a) => a.available && a.label)
-    .map((a) => a.label.replace(/\s*\(30d\)$/, ""));
-  if (!labels.length) return "No count yet";
-  return `${labels.join(" · ")} in 30 days`;
+  const counted = tracked.filter((a) => a.available && a.label);
+  if (!counted.length) return "No count yet";
+  const labels = counted.filter((a) => a.count !== 0).map((a) => a.label.replace(/\s*\(30d\)$/, ""));
+  return labels.length ? `${labels.join(" · ")} in 30 days` : "";
 }
 
 function buildMetaGroupItem(metaEntries) {
@@ -799,7 +798,6 @@ function resolveItemMeta(integration, gates) {
       signin: curated.signin || null,
       connectionLabel: curated.connectionLabel || null,
       externalRoute: curated.externalRoute || null,
-      connectionHint: curated.connectionHint || null,
       syncOnly: Boolean(curated.syncOnly),
     };
   }
@@ -813,7 +811,6 @@ function resolveItemMeta(integration, gates) {
     signin: null,
     connectionLabel: null,
     externalRoute: null,
-    connectionHint: null,
     syncOnly: false,
   };
 }

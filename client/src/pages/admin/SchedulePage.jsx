@@ -6912,9 +6912,12 @@ function VisitStock({ readiness, children }) {
   const stock = useMemo(() => new Map((readiness?.stock || []).map((item) => [String(item.productId), { ...item, ordersReadAt: readiness.ordersReadAt }])), [readiness]);
   return <VisitStockContext.Provider value={stock}>{children}</VisitStockContext.Provider>;
 }
+// The newer of two reads of one product's place on the order list.
+const newerRead = (a, b) => (!a?.order || (b?.order && b.ordersReadAt > a.ordersReadAt) ? b : a);
 export function JobCardOrderButton(props) {
   const stockOrders = useStockOrders();
-  const item = useContext(VisitStockContext)?.get(String(props.productId));
+  // The card says it for every product, low or not (`order.cart`, owner 2026-12-26).
+  const item = newerRead(useContext(VisitStockContext)?.get(String(props.productId)), props.order?.cart);
   if (!stockOrders || !item?.order) return <RestockRequestButton {...props} />;
   const state = stockOrders.stateOf(item);
   return (

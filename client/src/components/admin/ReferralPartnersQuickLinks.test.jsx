@@ -221,4 +221,33 @@ describe("Referral Partners in Quick Links", () => {
     finish({ ok: true });
     await waitFor(() => expect(pauses[1]).toBeEnabled());
   });
+
+  it("an empty partner list shows the title and the add form only: no filler line, no example text", () => {
+    render(<MemoryRouter><ReferralPartnersCard partners={[]} onChanged={() => {}} /></MemoryRouter>);
+    expect(screen.getByText("Referral partners")).toBeInTheDocument();
+    expect(screen.queryByText("No partners yet")).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/Business name/i)).toBeInTheDocument();
+    expect(document.querySelectorAll("[placeholder]")).toHaveLength(0);
+  });
+
+  it("confirms a new partner in one short line, and says a partner's heads-up consent once", async () => {
+    adminFetch.mockResolvedValue({ ok: true });
+    render(
+      <MemoryRouter>
+        <ReferralPartnersCard partners={[{ ...SAMPLE_PARTNER_ROW, active: true, notifySmsEnabled: true }]} onChanged={() => {}} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("button", { name: "Heads-up: On" })).toBeInTheDocument();
+    expect(screen.queryByText("Heads-up SMS OK")).not.toBeInTheDocument();
+    // The remove X is a full 44 px tap target.
+    expect(screen.getByRole("button", { name: "Remove Suncoast Mowing Test" }).className).toContain("min-w-11");
+
+    fireEvent.change(screen.getByLabelText(/Business name/i), { target: { value: "Bay Wildlife Test" } });
+    fireEvent.change(screen.getByLabelText(/Trade \/ service/i), { target: { value: "Wildlife Removal" } });
+    fireEvent.change(screen.getByLabelText(/^Phone/i), { target: { value: "9415550188" } });
+    const add = screen.getByRole("button", { name: "Add referral partner" });
+    fireEvent.click(add);
+    expect(await screen.findByText("Bay Wildlife Test added.")).toBeInTheDocument();
+    expect(add).toHaveTextContent("Add referral partner");
+  });
 });

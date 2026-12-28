@@ -32,7 +32,7 @@ async function fillCheck() {
   expect(screen.getByRole('button', { name: 'Review' })).toBeDisabled();
   fireEvent.click(screen.getByLabelText('Taylor Sample brought in this customer'));
   fireEvent.click(screen.getByLabelText('Sold at full price'));
-  type('Service', 'pest'); type('Plan', 'recurring'); type('First-year value ($)', '$1,058.50'); type('Lawn, tree and shrub part of that ($)', '300');
+  type('Service', 'pest'); type('Plan', 'recurring'); type('First-year value ($)', '$1,058.50'); type('Lawn, tree, shrub and one-time part of that ($)', '300');
   type('Proof (call, message or invoice number)', ' call 1042 ');
 }
 
@@ -122,7 +122,7 @@ describe('SalesCheck', () => {
   it('asks for the lawn part only on a plan that climbs the ladder, and needs an answer', async () => {
     render(<SalesCheck />);
     await fillCheck();
-    const part = 'Lawn, tree and shrub part of that ($)';
+    const part = 'Lawn, tree, shrub and one-time part of that ($)';
     expect(screen.getByRole('button', { name: 'Review' })).toBeEnabled();
     for (const bad of ['', '1058.50']) { type(part, bad); expect(screen.getByRole('button', { name: 'Review' })).toBeDisabled(); }
     type('Service', 'lawn');
@@ -151,7 +151,15 @@ describe('SalesCheck', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Check Pat Sample' }));
     type('Service', 'pest'); type('Plan', 'recurring');
     expect(screen.getByLabelText('First-year value ($)')).toBeInTheDocument();
-    expect(screen.queryByLabelText('Lawn, tree and shrub part of that ($)')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Add the price of any one-time job/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Lawn, tree, shrub and one-time part of that ($)')).not.toBeInTheDocument();
+  });
+
+  it('tells the office to add a one-time job of the same quote to the plan value, a lawn plan too', async () => {
+    render(<SalesCheck />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Check Pat Sample' }));
+    type('Service', 'lawn'); type('Plan', 'recurring');
+    expect(screen.getByText(/Add the price of any one-time job on the same quote\./)).toBeInTheDocument();
   });
 
   it('locks the form while the review loads, so what is saved is what was shown', async () => {
@@ -171,7 +179,7 @@ describe('SalesCheck', () => {
     answers = [reply({ rateBps: 1000, flatValueCents: 30000 })];
     press('Review');
     expect(await screen.findByText('Taylor Sample earns 10% and 5%')).toBeInTheDocument();
-    expect(screen.getByText(/\$300.00 is lawn, tree and shrub at 5%/)).toBeInTheDocument();
+    expect(screen.getByText(/\$300.00 pays 5%/)).toBeInTheDocument();
   });
 
   it('takes the day a one-time job was finished', async () => {

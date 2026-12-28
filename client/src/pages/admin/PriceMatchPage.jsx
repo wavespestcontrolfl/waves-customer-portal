@@ -4,24 +4,19 @@ import {
   Send,
   XCircle,
   RotateCcw,
-  ChevronRight,
-  ExternalLink,
   AlertTriangle,
   X,
 } from "lucide-react";
 import ActionSlider from "../../components/admin/ActionSlider";
-import { BrandName } from "../../components/admin/BrandLogo";
+import PriceMatchDraft, { DraftRow } from "../../components/admin/PriceMatchDraft";
 import PriceMatchWeek from "../../components/admin/PriceMatchWeek";
 import {
   UiSurface,
   Button,
-  Badge,
   Card,
   CardHeader,
   CardBody,
   ActionFeedback,
-  buttonStyles,
-  cn,
 } from "../../components/ui";
 import { adminFetch } from "../../utils/admin-fetch";
 
@@ -33,55 +28,95 @@ const FILTERS = [
   { key: "all", label: "All" },
 ];
 
-// What staff call each state. The stored word never shows.
-const STATE = { pending: "Waiting", sending: "Sending", sent: "Sent", dismissed: "Dismissed", superseded: "Out of date" };
 const isWaiting = (draft) => draft.status === "pending" || draft.status === "sending";
 
-// When a draft reached its state: "sent Dec 7, 6:02 AM". One that went out of date has no day of its own.
-function when(draft) {
-  if (draft.status === "sent") return `sent ${fmt(draft.sent_at)}`;
-  if (draft.status === "dismissed") return `dismissed ${fmt(draft.dismissed_at)}`;
-  return `created ${fmt(draft.created_at)}`;
-}
-const capital = (text) => text[0].toUpperCase() + text.slice(1);
-const items = (count) => `${count} item${count === 1 ? "" : "s"}`;
-// Why a draft is closed, said once. One dismissed after a send was tried may have reached Mark: it never says "not sent".
-// A scan takes a waiting draft off when its prices no longer hold, with or without a new one in its place.
-function closedLine(draft) {
-  if (draft?.status === "superseded") return "Out of date, not sent.";
-  if (draft?.status !== "dismissed") return null;
-  return draft.send_attempted_at ? `Dismissed after a send was tried. It may have reached ${draft.recipient}.` : "Dismissed, not sent.";
-}
 // The server frees a stuck send only when its claim is older than this. A claim with no time is never freed.
 const STALE_CLAIM_MS = 10 * 60 * 1000;
-const claimAge = (draft) => (draft?.claimed_at ? Date.now() - new Date(draft.claimed_at).getTime() : NaN);
+const claimAge = (draft) => (draft.claimed_at ? Date.now() - new Date(draft.claimed_at).getTime() : NaN);
 
-function fmt(ts) {
-  if (!ts) return "—";
-  try {
-    return new Date(ts).toLocaleString("en-US", {
-      timeZone: "America/New_York",
-      month: "short",
-      day: "numeric",
-      hour: "numeric",
-      minute: "2-digit",
-    });
-  } catch {
-    return String(ts);
-  }
-}
-
-// Defensive parse — the column is jsonb (returns an array), but tolerate a string.
-function parseMatches(m) {
-  if (Array.isArray(m)) return m;
-  if (typeof m === "string") {
-    try {
-      return JSON.parse(m);
-    } catch {
-      return [];
-    }
-  }
-  return [];
+// What can be done with a waiting draft.
+// The backend protects a fresh claim: reset/dismiss only act once claimed_at is
+// older than the stale window (server STALE_CLAIM_MS). Gate the recovery controls
+// on the same window so a fresh 'sending' row shows a wait state instead of a
+// button that just 409s. (Recomputed as the draft list updates.)
+function DraftActions({ draft, busy, confirmSend, setConfirmSend, act }) {
+  const age = claimAge(draft);
+  const staleElapsed = age > STALE_CLAIM_MS;
+  const staleInMin = Math.max(1, Math.ceil((STALE_CLAIM_MS - age) / 60000)) || 10;
+  return (
+    <>
+      {draft.status === "pending" && !confirmSend && (
+        <>
+          <Button disabled={busy} onClick={() => setConfirmSend(true)}>
+            <Send size={16} aria-hidden="true" />
+            Send to rep…
+          </Button>
+          <Button variant="ghost" disabled={busy} onClick={() => act(draft.id, "dismiss")}>
+            <XCircle size={16} aria-hidden="true" />
+            Dismiss
+          </Button>
+        </>
+      )}
+      {draft.status === "pending" && confirmSend && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="basis-full break-words text-ui-body font-medium">
+            Email this price-match request to {draft.recipient}?
+          </span>
+          <Button disabled={busy} onClick={() => act(draft.id, "send")}>
+            <Send size={16} aria-hidden="true" />
+            {busy ? "Sending…" : "Confirm send"}
+          </Button>
+          <Button variant="ghost" disabled={busy} onClick={() => setConfirmSend(false)}>
+            Cancel
+          </Button>
+        </div>
+      )}
+      {draft.status === "sending" && !draft.send_attempted_at && (
+        <>
+          <span className="flex items-start gap-2 text-ui-body font-medium text-alert-fg">
+            <AlertTriangle
+              size={18}
+              aria-hidden="true"
+              className="shrink-0"
+            />{" "}
+            Claimed but the send wasn't attempted
+            {staleElapsed
+              ? " — if it's stuck, reset to re-review."
+              : ` — a send may be in progress. Reset becomes available in ~${staleInMin}m.`}
+          </span>
+          {staleElapsed && (
+            <Button variant="ghost" disabled={busy} onClick={() => act(draft.id, "reset")}>
+              <RotateCcw size={16} aria-hidden="true" />
+              Reset
+            </Button>
+          )}
+        </>
+      )}
+      {draft.status === "sending" && draft.send_attempted_at && (
+        <>
+          <span className="flex items-start gap-2 text-ui-body font-medium text-alert-fg">
+            <AlertTriangle
+              size={18}
+              aria-hidden="true"
+              className="shrink-0"
+            />{" "}
+            A send was attempted — it may already have reached{" "}
+            {draft.recipient}. Verify in SendGrid before acting; if
+            it went out, dismiss it (never resend).
+            {staleElapsed
+              ? ""
+              : ` Dismiss becomes available in ~${staleInMin}m.`}
+          </span>
+          {staleElapsed && (
+            <Button variant="ghost" disabled={busy} onClick={() => act(draft.id, "dismiss")}>
+              <XCircle size={16} aria-hidden="true" />
+              Dismiss
+            </Button>
+          )}
+        </>
+      )}
+    </>
+  );
 }
 
 export default function PriceMatchPage() {
@@ -287,20 +322,6 @@ export default function PriceMatchPage() {
     }
   }, []);
 
-  const matches = detail ? parseMatches(detail.matches) : [];
-  const proofRows = matches.filter(
-    (m) => m && m.competitor && m.competitor.source_url,
-  );
-
-  // The backend protects a fresh claim: reset/dismiss only act once claimed_at is
-  // older than the stale window (server STALE_CLAIM_MS). Gate the recovery controls
-  // on the same window so a fresh 'sending' row shows a wait state instead of a
-  // button that just 409s. (Recomputed as the draft list updates.)
-  const age = claimAge(detail);
-  const staleElapsed = age > STALE_CLAIM_MS;
-  const staleInMin = Math.max(1, Math.ceil((STALE_CLAIM_MS - age) / 60000)) || 10;
-  const closed = closedLine(detail);
-
   return (
     <UiSurface density="comfortable" className="mx-auto max-w-[1300px]">
       <PriceMatchWeek />
@@ -376,40 +397,7 @@ export default function PriceMatchPage() {
             )
           ) : (
             drafts.map((d) => (
-              <Button
-                key={d.id}
-                variant="ghost"
-                aria-pressed={selectedId === d.id}
-                onClick={() => selectDraft(d.id)}
-                className={cn(
-                  "h-auto w-full justify-start whitespace-normal rounded-none border-b border-l-2 border-hairline border-zinc-200 p-4 text-left",
-                  selectedId === d.id
-                    ? "border-l-zinc-900 bg-zinc-100"
-                    : "border-l-transparent",
-                )}
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="mb-1 flex flex-wrap items-center gap-2">
-                    <Badge tone={d.status === "sending" ? "strong" : "neutral"}>
-                      {STATE[d.status]}
-                    </Badge>
-                    <span className="text-ui-caption font-normal text-ink-secondary u-nums">
-                      {items(d.included_count)}
-                    </span>
-                  </div>
-                  <div className="break-words text-ui-body font-medium text-ink-primary">
-                    {d.subject}
-                  </div>
-                  <div className="mt-1 text-ui-caption font-normal text-ink-secondary u-nums">
-                    {capital(when(d))}
-                  </div>
-                </div>
-                <ChevronRight
-                  size={18}
-                  aria-hidden="true"
-                  className="shrink-0 text-ink-secondary"
-                />
-              </Button>
+              <DraftRow key={d.id} draft={d} pressed={selectedId === d.id} onClick={() => selectDraft(d.id)} />
             ))
           )}
         </Card>
@@ -437,168 +425,9 @@ export default function PriceMatchPage() {
             </CardBody>
           ) : (
             <CardBody>
-              <div className="mb-2 flex flex-wrap items-center gap-2">
-                <Badge
-                  tone={detail.status === "sending" ? "strong" : "neutral"}
-                >
-                  {STATE[detail.status]}
-                </Badge>
-                <span className="break-words text-ui-caption text-ink-secondary u-nums">
-                  To {detail.recipient} · {items(detail.included_count)} · {when(detail)}
-                  {detail.sent_by ? ` by ${detail.sent_by}` : ""}
-                </span>
-              </div>
-              <h3 className="mb-3 break-words text-ui-body font-medium">
-                {detail.subject}
-              </h3>
-              <div className="ui-record-actions mb-4">
-                {detail.status === "pending" && !confirmSend && (
-                  <>
-                    <Button
-                      disabled={busy}
-                      onClick={() => setConfirmSend(true)}
-                    >
-                      <Send size={16} aria-hidden="true" />
-                      Send to rep…
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      disabled={busy}
-                      onClick={() => act(detail.id, "dismiss")}
-                    >
-                      <XCircle size={16} aria-hidden="true" />
-                      Dismiss
-                    </Button>
-                  </>
-                )}
-                {detail.status === "pending" && confirmSend && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="basis-full break-words text-ui-body font-medium">
-                      Email this price-match request to {detail.recipient}?
-                    </span>
-                    <Button
-                      disabled={busy}
-                      onClick={() => act(detail.id, "send")}
-                    >
-                      <Send size={16} aria-hidden="true" />
-                      {busy ? "Sending…" : "Confirm send"}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      disabled={busy}
-                      onClick={() => setConfirmSend(false)}
-                    >
-                      Cancel
-                    </Button>
-                  </div>
-                )}
-                {detail.status === "sending" && !detail.send_attempted_at && (
-                  <>
-                    <span className="flex items-start gap-2 text-ui-body font-medium text-alert-fg">
-                      <AlertTriangle
-                        size={18}
-                        aria-hidden="true"
-                        className="shrink-0"
-                      />{" "}
-                      Claimed but the send wasn't attempted
-                      {staleElapsed
-                        ? " — if it's stuck, reset to re-review."
-                        : ` — a send may be in progress. Reset becomes available in ~${staleInMin}m.`}
-                    </span>
-                    {staleElapsed && (
-                      <Button
-                        variant="ghost"
-                        disabled={busy}
-                        onClick={() => act(detail.id, "reset")}
-                      >
-                        <RotateCcw size={16} aria-hidden="true" />
-                        Reset
-                      </Button>
-                    )}
-                  </>
-                )}
-                {detail.status === "sending" && detail.send_attempted_at && (
-                  <>
-                    <span className="flex items-start gap-2 text-ui-body font-medium text-alert-fg">
-                      <AlertTriangle
-                        size={18}
-                        aria-hidden="true"
-                        className="shrink-0"
-                      />{" "}
-                      A send was attempted — it may already have reached{" "}
-                      {detail.recipient}. Verify in SendGrid before acting; if
-                      it went out, dismiss it (never resend).
-                      {staleElapsed
-                        ? ""
-                        : ` Dismiss becomes available in ~${staleInMin}m.`}
-                    </span>
-                    {staleElapsed && (
-                      <Button
-                        variant="ghost"
-                        disabled={busy}
-                        onClick={() => act(detail.id, "dismiss")}
-                      >
-                        <XCircle size={16} aria-hidden="true" />
-                        Dismiss
-                      </Button>
-                    )}
-                  </>
-                )}
-                {detail.status === "sent" && (
-                  <span className="break-all text-ui-body font-medium">
-                    Sent{detail.message_id ? ` · ${detail.message_id}` : ""}
-                  </span>
-                )}
-                {closed && (
-                  <span className="text-ui-body text-ink-secondary">
-                    {closed}
-                  </span>
-                )}
-              </div>
-              {proofRows.length > 0 && (
-                <Card className="mb-4 overflow-hidden">
-                  <CardHeader>
-                    <h4 className="text-ui-body font-medium">Proof links</h4>
-                  </CardHeader>
-                  {proofRows.map((m, i) => (
-                    <div
-                      key={i}
-                      className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline border-zinc-200 p-3 last:border-b-0"
-                    >
-                      <span className="min-w-0 break-words text-ui-body">
-                        {m.product ||
-                          (m.competitor && m.competitor.name) ||
-                          "Item"}
-                        {m.competitor && m.competitor.vendor ? (
-                          <span className="text-ink-secondary">
-                            {" "}
-                            · <BrandName name={m.competitor.vendor} />
-                          </span>
-                        ) : null}
-                      </span>
-                      <a
-                        href={m.competitor.source_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className={buttonStyles({
-                          variant: "ghost",
-                          density: "comfortable",
-                        })}
-                      >
-                        View listing{" "}
-                        <ExternalLink size={16} aria-hidden="true" />
-                      </a>
-                    </div>
-                  ))}
-                </Card>
-              )}
-              <h4 className="mb-2 text-ui-body font-medium">Email preview</h4>
-              <iframe
-                title="Price-match email preview"
-                srcDoc={detail.html}
-                sandbox=""
-                className="h-[560px] w-full rounded-md border border-hairline border-zinc-200 bg-white"
-              />
+              <PriceMatchDraft draft={detail}>
+                <DraftActions draft={detail} busy={busy} confirmSend={confirmSend} setConfirmSend={setConfirmSend} act={act} />
+              </PriceMatchDraft>
             </CardBody>
           )}
         </Card>

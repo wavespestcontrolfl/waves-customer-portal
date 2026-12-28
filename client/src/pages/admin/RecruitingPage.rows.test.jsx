@@ -7,9 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import RecruitingPage from './RecruitingPage';
 
-// The applicant dialog's contact actions and pre-hire tools: each set is one row that slides sideways when it
-// would wrap (the owner's button rule), in the one action style (yellow; ghost only for a way out), with one
-// width per row (the owner's equal-width ruling, `u-action-row`).
+// The applicant dialog's contact and pre-hire tools. The phone number and the email are lines beside their marks, as
+// on the Team roster (rule 23). Text and Edit are a pair that shares the phone width. The pre-hire tools are one row
+// that slides sideways when it would wrap (the owner's button rule), in the one action style (yellow; ghost only for
+// a way out), with one width per row (the owner's equal-width ruling, `u-action-row`).
 // Synthetic applicant only.
 const json = (body) => ({ ok: true, json: async () => body });
 const DETAIL = {
@@ -52,26 +53,42 @@ describe('Recruiting applicant dialog rows', () => {
     localStorage.clear();
   });
 
-  it('puts call, text, email and Edit contact in one sliding row, with the stage and town above it', async () => {
+  it('shows the phone number and the email as lines beside their marks, then Text and Edit as a yellow pair', async () => {
     const dialog = await openApplicant();
+    const call = within(dialog).getByRole('link', { name: '(941) 555-0142' });
+    expect(call).toHaveAttribute('href', 'tel:9415550142');
+    expect(call.querySelector('img')).toHaveAttribute('src', '/integrations/phone.svg');
+    const email = within(dialog).getByRole('link', { name: 'sample@example.com' });
+    expect(email).toHaveAttribute('href', 'https://mail.google.com/mail/?view=cm&fs=1&to=sample%40example.com');
+    expect(email).toHaveAttribute('target', '_blank');
+    expect(email.querySelector('img')).toHaveAttribute('src', '/integrations/gmail.svg');
+    for (const line of [call, email]) expect(line).not.toHaveClass('ui-btn-primary');
+
     const row = within(dialog).getByRole('group', { name: 'Contact' });
-    expect(names(row)).toEqual(['(941) 555-0142', 'Text', 'sample@example.com', 'Edit']);
-    expect(row).toHaveClass('u-mobile-slider', 'u-action-row');
-    for (const control of row.querySelectorAll('a, button')) expect(control).toHaveClass('ui-btn-primary');
-    expect(within(row).queryByText('Reviewed')).not.toBeInTheDocument();
-    expect(within(row).queryByText('Bradenton')).not.toBeInTheDocument();
+    expect(names(row)).toEqual(['Text', 'Edit']);
+    expect(row).toHaveClass('u-action-row');
+    for (const control of row.querySelectorAll('a, button')) expect(control).toHaveClass('ui-btn-primary', 'max-md:flex-1');
+    expect(within(row).getByRole('link', { name: 'Text' })).toHaveAttribute('href', 'sms:9415550142');
     expect(within(dialog).getByText('Reviewed')).toBeInTheDocument();
     expect(within(dialog).getByText('Bradenton')).toBeInTheDocument();
   });
 
-  it('swaps the contact row for the editor while editing, and back on Cancel', async () => {
+  it('names the applicant alone in the title, and the role only when it is not technician', async () => {
+    const dialog = await openApplicant();
+    expect(within(dialog).getByRole('heading', { name: 'Sample Applicant' })).toBeInTheDocument();
+    expect(within(dialog).queryByText(/Technician/)).not.toBeInTheDocument();
+  });
+
+  it('swaps the contact lines for the form while editing, and back on Cancel', async () => {
     const dialog = await openApplicant();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Edit' }));
     expect(within(dialog).queryByRole('group', { name: 'Contact' })).not.toBeInTheDocument();
-    expect(within(dialog).getByText('Edit contact details')).toBeInTheDocument();
+    expect(within(dialog).queryByRole('link', { name: '(941) 555-0142' })).not.toBeInTheDocument();
+    expect(within(dialog).getByRole('form', { name: 'Contact' })).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Phone')).toHaveValue('9415550142');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(within(dialog).getByRole('group', { name: 'Contact' })).toBeInTheDocument();
-    expect(within(dialog).queryByText('Edit contact details')).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('form', { name: 'Contact' })).not.toBeInTheDocument();
   });
 
   it('puts Copy name, the Part 2 form and the six public lookups in one sliding row', async () => {

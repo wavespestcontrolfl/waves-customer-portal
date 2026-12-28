@@ -93,6 +93,12 @@ const blankForm = item => ({
   step: item.step, date: item.suggestedOn || '', reason: '',
 });
 
+// A one-time job on a plan quote pays only as part of the plan value, so the office has to add it (offer letter v16).
+const valueHelp = item => [
+  item.estimateAnnualCents && `The estimate says ${centsToDollars(item.estimateAnnualCents)} a year.`,
+  !item.oneRate && 'Add the price of any one-time job on the same quote.',
+].filter(Boolean).join(' ') || undefined;
+
 function CheckFields({ item, form, set }) {
   const plans = Object.fromEntries(Object.entries(PLANS).filter(([key]) => !item.mode || (key === 'one_time') === (item.mode === 'one_time')));
   return <>
@@ -103,10 +109,10 @@ function CheckFields({ item, form, set }) {
     <Checkbox id="sale-price" label="Sold at full price" checked={form.fullPrice} onChange={e => set({ fullPrice: e.target.checked })} />
     <Field label="Service" help="If the quote also has lawn or tree and shrub, choose the other one."><Select value={form.service} onChange={e => set({ service: e.target.value })}><option value="">Choose</option><Options from={SERVICES} /></Select></Field>
     <Field label="Plan"><Select value={form.plan} onChange={e => set({ plan: e.target.value })}><option value="">Choose</option><Options from={plans} /></Select></Field>
-    {form.plan && hasValue(form, item) && <Field label="First-year value ($)" help={item.estimateAnnualCents ? `The estimate says ${centsToDollars(item.estimateAnnualCents)} a year.` : undefined}>
+    {form.plan && hasValue(form, item) && <Field label="First-year value ($)" help={valueHelp(item)}>
       <Input inputMode="decimal" autoComplete="off" value={form.value} onChange={e => set({ value: e.target.value })} />
     </Field>}
-    {form.plan && hasFlatPart(form, item) && <Field label="Lawn, tree and shrub part of that ($)" help="This part pays 5%. Enter 0 if there is none.">
+    {form.plan && hasFlatPart(form, item) && <Field label="Lawn, tree, shrub and one-time part of that ($)" help="This part pays 5%. Enter 0 if there is none.">
       <Input inputMode="decimal" autoComplete="off" value={form.flat} onChange={e => set({ flat: e.target.value })} />
     </Field>}
   </>;
@@ -129,7 +135,7 @@ function Review({ item, form, result }) {
   if (item.step !== 'check') return <p className="m-0">{STEPS[form.step].label}: {dayLabel(form.date)}. This date cannot change once saved.</p>;
   return <>
     <p className="m-0 text-ui-title font-semibold">{item.technicianName} earns {rateText(result.rateBps, result)}</p>
-    <p className="m-0">{SERVICES[form.service]}, {PLANS[form.plan].toLowerCase()}{hasValue(form, item) ? `, ${centsToDollars(cents(form.value))} first year` : ''}{result.flatValueCents > 0 ? `, of which ${centsToDollars(result.flatValueCents)} is lawn, tree and shrub at 5%` : ''}. This cannot change once saved.</p>
+    <p className="m-0">{SERVICES[form.service]}, {PLANS[form.plan].toLowerCase()}{hasValue(form, item) ? `, ${centsToDollars(cents(form.value))} first year` : ''}{result.flatValueCents > 0 ? `, of which ${centsToDollars(result.flatValueCents)} pays 5%` : ''}. This cannot change once saved.</p>
     {result.previewBps > result.rateBps && <p role="alert" className="m-0 text-alert-fg">The sales ladder is off. With it on, this sale would earn {rateText(result.previewBps, result)}.</p>}
   </>;
 }

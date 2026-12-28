@@ -219,9 +219,7 @@ function OAuthReturnBanners({ banner }) {
   return (
     <>
       {banner.gbpConnected && (
-        <ActionFeedback>
-          Connected {banner.gbpConnected}. Status below may take a moment to refresh.
-        </ActionFeedback>
+        <ActionFeedback>Connected {banner.gbpConnected}.</ActionFeedback>
       )}
       {banner.gbpFailed && (
         <ActionFeedback error>
@@ -229,9 +227,7 @@ function OAuthReturnBanners({ banner }) {
         </ActionFeedback>
       )}
       {banner.linkedinConnected && (
-        <ActionFeedback>
-          LinkedIn connected. Status below may take a moment to refresh.
-        </ActionFeedback>
+        <ActionFeedback>LinkedIn connected.</ActionFeedback>
       )}
       {banner.linkedinFailed && (
         <ActionFeedback error>
@@ -260,7 +256,7 @@ function InlineCategoryRow({ activeKey, onChange }) {
   );
 }
 
-function HubContent({ loading, loadError, retryHealth, visibleItems, activeCategory, query, onClearQuery, onOpen }) {
+function HubContent({ loading, loadError, retryHealth, visibleItems, query, onClearQuery, onOpen }) {
   if (loading) return <ActionFeedback className="min-h-20">Loading integrations...</ActionFeedback>;
   if (loadError) {
     return (
@@ -270,16 +266,13 @@ function HubContent({ loading, loadError, retryHealth, visibleItems, activeCateg
     );
   }
   if (visibleItems.length === 0) {
-    const emptyText = activeCategory === "needs_attention" && !query.trim()
-      ? "Nothing needs attention."
-      : "No integrations match your search.";
+    // An empty tab shows nothing. A search with no match says so.
+    if (!query.trim()) return null;
     return (
       <Card>
         <CardBody className="flex flex-col items-center gap-3 py-10 text-center">
-          <p className="text-ui-body text-ink-secondary">{emptyText}</p>
-          {query.trim() && (
-            <Button variant="ghost" onClick={onClearQuery}>Clear</Button>
-          )}
+          <p className="text-ui-body text-ink-secondary">No integrations match your search.</p>
+          <Button variant="ghost" onClick={onClearQuery}>Clear</Button>
         </CardBody>
       </Card>
     );
@@ -293,30 +286,33 @@ function HubContent({ loading, loadError, retryHealth, visibleItems, activeCateg
   );
 }
 
-function HubToolbar({ summaryText, query, onQueryChange, mobileActionTarget, checking, onCheckAll }) {
-  const checkLabel = checking ? "Checking..." : "Check all";
+function HubToolbar({ counts, query, onQueryChange, mobileActionTarget, checking, onCheckAll }) {
+  // A count of zero is left out. There are no counts while the list loads or fails: the list itself says so.
+  const summaryText = counts && [
+    counts.connected > 0 && `${counts.connected} connected.`,
+    counts.needsAttention > 0 && `${counts.needsAttention} ${counts.needsAttention === 1 ? "needs" : "need"} attention.`,
+  ].filter(Boolean).join(" ");
   return (
     <div className="flex flex-col gap-3 md:flex-row md:flex-wrap md:items-center md:justify-between">
-      <div className="order-2 text-ui-body text-ink-secondary u-nums md:order-1">
+      <div className="order-2 text-ui-body text-ink-secondary u-nums empty:hidden md:order-1">
         {summaryText}
       </div>
-      <div className="order-1 flex flex-col gap-2.5 md:order-2 md:flex-row md:items-center">
+      <div className="order-1 flex flex-col gap-2.5 md:order-2 md:ml-auto md:flex-row md:items-center">
         <SearchInput
           value={query}
           onChange={(event) => onQueryChange(event.target.value)}
           aria-label="Search integrations"
           className="w-full md:w-72"
         />
+        {/* The phone header button has no spinner, so its word says a check is running. */}
         <AdminMobileAction
           target={mobileActionTarget}
-          label={checkLabel}
+          label={checking ? "Checking..." : "Check all"}
           icon={NoIcon}
           onClick={onCheckAll}
           disabled={checking}
         >
-          <Button variant="primary" loading={checking} onClick={onCheckAll}>
-            {checkLabel}
-          </Button>
+          <Button variant="primary" loading={checking} onClick={onCheckAll}>Check all</Button>
         </AdminMobileAction>
       </div>
     </div>
@@ -356,10 +352,6 @@ export default function IntegrationsHubTab({
   );
   const counts = useMemo(() => summarizeHubCounts(allItems), [allItems]);
   const selectedItem = allItems.find((item) => item.id === selectedId) || null;
-  const attentionWord = counts.needsAttention === 1 ? "needs" : "need";
-  const summaryText = !data.loading && !data.loadError
-    ? `${counts.connected} connected. ${counts.needsAttention} ${attentionWord} attention.`
-    : "Checking integrations...";
 
   const openDetail = (id) => {
     actions.setConnectError(null);
@@ -377,7 +369,7 @@ export default function IntegrationsHubTab({
         <InlineCategoryRow activeKey={activeCategory} onChange={handleCategoryChange} />
       )}
       <HubToolbar
-        summaryText={summaryText}
+        counts={data.loading || data.loadError ? null : counts}
         query={query}
         onQueryChange={setQuery}
         mobileActionTarget={mobileActionTarget}
@@ -389,7 +381,6 @@ export default function IntegrationsHubTab({
         loadError={data.loadError}
         retryHealth={data.retryHealth}
         visibleItems={visibleItems}
-        activeCategory={activeCategory}
         query={query}
         onClearQuery={() => setQuery("")}
         onOpen={openDetail}
