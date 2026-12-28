@@ -122,6 +122,12 @@ describe('Customer 360 → contacts\' own notification choices', () => {
       expect(fetchMock.mock.calls.some(([u, o]) => String(u).endsWith('/admin/customers/customer-a/contact-notification-prefs/1') && o?.method === 'PUT' && JSON.parse(o.body).techEnRoute === false)).toBe(true);
     });
     await waitFor(() => expect(within(panel).getByRole('switch', { name: 'On the way for Sam Spouse' })).toHaveAttribute('aria-checked', 'false'));
+    for (const [name, key] of [['Text messages', 'smsEnabled'], ['Email messages', 'emailEnabled']]) {
+      fireEvent.click(within(panel).getByRole('switch', { name: `${name} for Sam Spouse` }));
+      await waitFor(() => expect(within(panel).getByRole('switch', { name: `${name} for Sam Spouse` })).toHaveAttribute('aria-checked', 'false'));
+      const put = fetchMock.mock.calls.filter(([, o]) => o?.method === 'PUT').pop();
+      expect(JSON.parse(put[1].body)).toEqual({ [key]: false, expectedPhoneKey: '+19415550202' });
+    }
     expect(within(panel).getByText(/4 of 6 alerts · Own choices/)).toBeInTheDocument();
   });
 
