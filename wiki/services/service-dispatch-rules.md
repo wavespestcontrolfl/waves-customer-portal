@@ -60,7 +60,7 @@
 - **Who:** Adam today; the second tech first once he runs his own route (January 18, 2027), Adam for overflow. Arborjet injection needs its training first
 - **License required:** Lawn & Ornamental; Arborjet cert for injections
 - **Estimated time:** 45–90 min
-- **Recurring:** 6x (Standard default) or 9x (Enhanced upsell) per year (4x Light retired for new sales; owner 2026-09-24)
+- **Recurring:** 6 a year (standard), or 4 a year quoted by the office (owner 2026-12-28)
 - **Upsell flags:** Palm trunk injections (assessment-only for public requests; read live pricing settings — never quote prices from this page), whitefly treatment, fungicide rotation
 - **Hard rule:** Arborjet palm injection is for a trained tech only (Adam today)
 

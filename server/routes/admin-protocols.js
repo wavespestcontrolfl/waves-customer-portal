@@ -46,8 +46,7 @@ const { isLaterPackageVisit } = require('../services/protocol-package-stage');
 const { activeProtocolProducts } = require('../services/lawn-protocol-retired');
 const { fertilizerSafetyRules } = require('../services/lawn-fertilizer-safety');
 const jobCard = require('../services/job-card');
-const { loadVisitSop, withPriceList } = require('../services/visit-sop');
-const { withPretreatCard } = require('../services/pretreat-card');
+const { loadVisitSop, withPriceList, withServiceCard } = require('../services/visit-sop');
 const { withGearPhotos } = require('../services/visit-gear');
 const { programToRead, visitToRead } = require('../config/protocol-step-instructions');
 const stepReports = require('../services/sop-step-reports');
@@ -2500,7 +2499,7 @@ async function handleServiceLibraryQuery(req, res, protocols) {
       await sendSopPdf(res, detail);
       return true;
     }
-    res.json(sopForViewer(req, await withPretreatCard(detail, db)));
+    res.json(sopForViewer(req, await withServiceCard(detail, db)));
     return true;
   }
   const list = await listFieldServices(db, protocols, { month, grass });

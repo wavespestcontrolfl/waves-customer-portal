@@ -184,7 +184,7 @@ const DEFAULTS = Object.freeze({
   VOICE: 'claude-sonnet-5',
   VISION: 'claude-opus-5-5',
   DEEP: 'claude-opus-5-5',
-  EXTREME: 'claude-fable-5-1',
+  EXTREME: 'claude-fable-5-2',
   LAWN_CHALLENGE: 'claude-opus-5-5',
   // Live-call upset-caller check (owner 2026-11-16 "use haiku"): a tiny classifier read, Haiku 5.5.
   LIVE_CALL: 'claude-haiku-5-5',
@@ -246,10 +246,10 @@ const DEFAULTS = Object.freeze({
   // GATE_LAWN_ASSESSMENT_REFEREE.
   LAWN_ASSESSMENT_REFEREE: 'claude-fable-5-1',
   // Weekly Google Ads campaign advisor (owner 2026-10-01; moved to weekly 2026-11-27):
-  // Claude Fable 5.1 at high effort writes the report. requires:'deep' in
+  // Claude Fable 5.2 at high effort writes the report (5.1 until 2026-12-28; 5.2 costs a fifth less). requires:'deep' in
   // MODEL_CATALOG; dispatched through services/llm/call.js, which floors
   // max_tokens for always-thinking models and reads past thinking blocks.
-  ADS_ADVISOR: 'claude-fable-5-1',
+  ADS_ADVISOR: 'claude-fable-5-2',
   // SMS scheduling decide step (owner ruling 2026-10-02, "try one agent for
   // now"): Claude Sonnet 5.5 reads the customer's reply to a recorded offer
   // and names the slot they accepted, if any. Bake-off 09-29: Sonnet 5.5
@@ -327,6 +327,9 @@ const DEFAULTS = Object.freeze({
   // Own selectors, never LAWN_VISION_MODEL. Override with MODEL_GEMINI_LAWN_CARDS / MODEL_LAWN_CARDS_EXPERT.
   GEMINI_LAWN_CARDS: 'gemini-4-neon',
   LAWN_CARDS_EXPERT: 'claude-opus-5-6',
+  // Dashboard headlines and the morning number check (dashboard-reader.js, owner 2026-12-28: Opus 5.6, once a day, at most
+  // $0.50 a day). Dark behind GATE_DASHBOARD_READER. Override with MODEL_DASHBOARD_READER.
+  DASHBOARD_READER: 'claude-opus-5-6',
   // App lawn + tree/shrub/palm Photo ID (owner 2026-10-02, "same as pest"):
   // the model for photoIdPlantV2's one Gemini read; set from the 27-photo eval.
   GEMINI_PHOTO_ID_PLANT: 'gemini-3.6-flash',
@@ -334,7 +337,7 @@ const DEFAULTS = Object.freeze({
   // the owner's chinch bug photo 3.6 Flash named it 4/4 in ~1.7 s through
   // the engine; 3.8 Flash gave chinch, seed bug and carpenter ant.
   GEMINI_PHOTO_ID_PEST: 'gemini-3.6-flash',
-  GEMINI_TEXT_BEST: 'gemini-3.5-flash',
+  GEMINI_TEXT_BEST: 'gemini-3.6-flash',
   GEMINI_VISION_FALLBACK: 'gemini-3.8-flash',
   OPENAI_EMBEDDING: 'text-embedding-3-small',
   OPENAI_SMS_DRAFT: 'gpt-5.6-luna',
@@ -342,8 +345,8 @@ const DEFAULTS = Object.freeze({
   // The message box's star (Rewrite), which also cleans up dictation (owner 2026-12-24: Opus 5.6).
   SMS_TONE_REWRITE: 'claude-opus-5-6',
   GEMINI_IMAGE_PRO: 'gemini-3-pro-image',
-  GEMINI_IMAGE_BEST: 'gemini-3.1-flash-image-preview',
-  GEMINI_IMAGE_STABLE: 'gemini-2.5-flash-image',
+  GEMINI_IMAGE_BEST: 'gemini-3.1-flash-image',
+  GEMINI_IMAGE_STABLE: 'gemini-3.1-flash-lite-image',
   // TypeSafe Jev: a decision-only model (yes/no, choice, score answers; no
   // free text). Production PINS a dated version: the `jev-latest` alias moves
   // under us, so the adapter refuses any model that is not jev-N.N.N.
@@ -518,6 +521,7 @@ const GEMINI_WALKTHROUGH_PHOTOS = WALKTHROUGH_PHOTO_AI_ALLOWED_MODELS.includes(p
   : DEFAULTS.GEMINI_WALKTHROUGH_PHOTOS;
 const GEMINI_LAWN_CARDS = process.env.MODEL_GEMINI_LAWN_CARDS || DEFAULTS.GEMINI_LAWN_CARDS;
 const LAWN_CARDS_EXPERT = process.env.MODEL_LAWN_CARDS_EXPERT || DEFAULTS.LAWN_CARDS_EXPERT;
+const DASHBOARD_READER = process.env.MODEL_DASHBOARD_READER || DEFAULTS.DASHBOARD_READER;
 
 // Gemini TEXT drafting — MEASUREMENT-ONLY today: the sealed-eval exam's
 // experimental third leg drafts with it so Gemini can be ranked against the
@@ -605,13 +609,16 @@ const MODEL_CATALOG = {
   // WORKHORSE / FAST / VOICE pickers, whose call sites were not migrated —
   // same containment as Opus 5.5 above.
   'claude-sonnet-5-5': { label: 'Claude Sonnet 5.5', provider: 'anthropic', caps: ['text', 'vision'], status: 'current', requires: 'deep', voice: { thinking: 'between_tools' } },
+  // Sonnet 5.6 also rejects `between_tools`, so it has no `voice` entry.
+  'claude-sonnet-5-6': { label: 'Claude Sonnet 5.6', provider: 'anthropic', caps: ['text', 'vision'], status: 'current', requires: 'deep' },
   // Fable's thinking blocks + refusal semantics are handled only by
   // services/llm/deep.js, so only DEEP / EXTREME selectors may take it.
+  'claude-fable-5-2': { label: 'Claude Fable 5.2', provider: 'anthropic', caps: ['text', 'vision'], status: 'current', requires: 'deep' },
   'claude-fable-5-1': { label: 'Claude Fable 5.1', provider: 'anthropic', caps: ['text', 'vision'], status: 'current', requires: 'deep' },
-  'claude-fable-5': { label: 'Claude Fable 5', provider: 'anthropic', caps: ['text', 'vision'], status: 'legacy', requires: 'deep' },
   'claude-haiku-5-5': { label: 'Claude Haiku 5.5', provider: 'anthropic', caps: ['text', 'vision'], status: 'current' },
   'claude-haiku-4-5-20251001': { label: 'Claude Haiku 4.5', provider: 'anthropic', caps: ['text', 'vision'], status: 'current' },
   'gpt-6.2-sol': { label: 'GPT-6.2 Sol', provider: 'openai', caps: ['text', 'vision'], status: 'current' },
+  'gpt-6.3-astra': { label: 'GPT-6.3 Astra', provider: 'openai', caps: ['text', 'vision'], status: 'current' },
   'gpt-6-astra': { label: 'GPT-6 Astra', provider: 'openai', caps: ['text', 'vision'], status: 'current' },
   // `voice` marks a model eligible for the gated voice-relay OpenAI adapter
   // (server/services/voice-agent/relay-openai-client.js) AND carries its
@@ -627,18 +634,16 @@ const MODEL_CATALOG = {
   'gpt-6-sol': { label: 'GPT-6 Sol', provider: 'openai', caps: ['text', 'vision'], status: 'current', voice: { reasoning: 'low' } },
   // Released 2026-09-22. No vision leg documented yet — text only.
   'gpt-6-luna': { label: 'GPT-6 Luna', provider: 'openai', caps: ['text'], status: 'current', voice: { reasoning: 'low' } },
+  'gpt-6.1-terra': { label: 'GPT-6.1 Terra', provider: 'openai', caps: ['text', 'vision'], status: 'current' },
   'gpt-5.6-sol': { label: 'GPT-5.6 Sol', provider: 'openai', caps: ['text', 'vision'], status: 'current' },
   'gpt-5.6-terra': { label: 'GPT-5.6 Terra', provider: 'openai', caps: ['text', 'vision'], status: 'current', voice: { reasoning: 'none' } },
   'gpt-5.6-luna': { label: 'GPT-5.6 Luna', provider: 'openai', caps: ['text', 'vision'], status: 'current', voice: { reasoning: 'none' } },
   'gpt-5.5': { label: 'GPT-5.5', provider: 'openai', caps: ['text', 'vision'], status: 'current' },
-  'gpt-5-mini': { label: 'GPT-5 mini', provider: 'openai', caps: ['text', 'vision'], status: 'current' },
   'gemini-4-carbon': { label: 'Gemini 4 Carbon', provider: 'gemini', caps: ['text', 'vision'], status: 'current' },
   'gemini-4-neon': { label: 'Gemini 4 Neon', provider: 'gemini', caps: ['text', 'vision'], status: 'current' },
+  'gemini-4-hydrogen': { label: 'Gemini 4 Hydrogen', provider: 'gemini', caps: ['text', 'vision'], status: 'current' },
   'gemini-3.8-flash': { label: 'Gemini 3.8 Flash', provider: 'gemini', caps: ['text', 'vision'], status: 'current' },
   'gemini-3.6-flash': { label: 'Gemini 3.6 Flash', provider: 'gemini', caps: ['text', 'vision'], status: 'current' },
-  'gemini-3.5-flash': { label: 'Gemini 3.5 Flash', provider: 'gemini', caps: ['text', 'vision'], status: 'current' },
-  'gemini-2.5-pro': { label: 'Gemini 2.5 Pro', provider: 'gemini', caps: ['text', 'vision'], status: 'legacy' },
-  'gemini-2.5-flash': { label: 'Gemini 2.5 Flash', provider: 'gemini', caps: ['text', 'vision'], status: 'legacy' },
   // TypeSafe Jev answers typed questions only (noul / choice / score); it never
   // writes text, so its only cap is 'decision' and no text/vision picker may
   // offer it.
@@ -723,6 +728,8 @@ const ROUTES = Object.freeze({
   lawnCardsLook: Object.freeze({ provider: PROVIDER.GEMINI, model: GEMINI_LAWN_CARDS }),
   lawnCardsExpert: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: LAWN_CARDS_EXPERT, effort: 'medium' }),
   lawnCardsWriter: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: LAWN_CARDS_EXPERT, effort: 'low' }),
+  // Dashboard headlines and number check (dashboard-reader.js): no backup leg, the page's fixed rules write any headline it misses.
+  dashboardReader: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: DASHBOARD_READER, effort: 'medium' }),
 });
 
 // Generated-text policies always cross providers. The shared LLM dispatcher
@@ -1116,6 +1123,7 @@ module.exports = {
   GEMINI_WALKTHROUGH_PHOTOS,
   GEMINI_LAWN_CARDS,
   LAWN_CARDS_EXPERT,
+  DASHBOARD_READER,
   WALKTHROUGH_PHOTO_AI_ALLOWED_MODELS,
   GEMINI_PHOTO_ID_PLANT,
   GEMINI_TEXT_BEST,
@@ -1146,19 +1154,19 @@ module.exports = {
 //                                  (services/call-contact-pass.js)
 //                                  default: gemini-transcribe-1, then gpt-transcribe
 //   GEMINI_TRANSCRIPTION_MODEL     long-call verifier / transcription fallback
-//                                  default: gemini-3.5-flash (call-recording-processor.js)
+//                                  default: gemini-3.6-flash (call-recording-processor.js)
 //   OPENAI_VOICE_FILL_TRANSCRIBE_MODEL  Fast Complete voice fill speech-to-text
 //                                  (services/fast-complete-voice-fill.js; goes through
 //                                  call-recording-processor's transcribeWithOpenAI)
 //                                  default: gpt-transcribe (32-clip test 2026-10-03)
 //   OPENAI_TRANSCRIPT_LABEL_MODEL  post-transcription Agent/Caller relabeling
-//                                  default: gpt-5-mini (falls back to OPENAI_MODEL)
+//                                  default: gpt-6.1-terra (falls back to OPENAI_MODEL)
 //   CALL_EXTRACTION_PROVIDER /     V2 call-extraction route primary
 //   CALL_EXTRACTION_MODEL          default: openai / gpt-5.6-sol (25-call bake-off
 //                                  winner 2026-07-18), Claude Opus 4.8 fallback via
 //                                  dispatchWithFallback; kill = CALL_EXTRACTION_PROVIDER=gemini
 //   GEMINI_EXTRACTION_MODEL        the route's gemini-leg model (legacy env name)
-//                                  default: gemini-2.5-pro
+//                                  default: gemini-3.8-flash
 //
 // Do NOT move these into the tier registry without also updating that
 // processor's provider-specific validation, fallback, and output-shape

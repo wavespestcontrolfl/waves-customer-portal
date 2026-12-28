@@ -67,4 +67,4 @@ async function dosePlanForCard(facts, cards, dbh = db) {
   }
 }
 
-module.exports = { dosePlanForCard };
+module.exports = { dosePlanForCard, BED_LB_PER_1000 };

@@ -99,3 +99,15 @@ test('Gentrol Complete has the label\'s three rates; regular Gentrol is one fixe
   expect(regular.steps).toBeUndefined();
   expect(regular).toMatchObject({ rateMin: 1, defaultRate: 1, rateMax: 1, unit: 'fl oz' });
 });
+
+test('a dry rate said in words is the rate the amount is worked out from', () => {
+  const said = /^([\d./]+) (oz|lb) (?:per ([\d,]+) sq ft|an acre)$/;
+  const uses = Object.values(require('../config/target-rates')).flat().filter(({ basis, unit, rateText }) => basis === 'per_1000' && unit === 'lb' && rateText);
+  expect(uses.length).toBeGreaterThan(3);
+  for (const { rateText, defaultRate } of uses) {
+    const [, amount, unit, area] = rateText.match(said);
+    const [top, bottom = 1] = amount.split('/').map(Number);
+    const pounds = top / bottom / (unit === 'oz' ? 16 : 1);
+    expect([rateText, ((pounds / (area ? Number(area.replace(',', '')) : 43560)) * 1000).toFixed(4)]).toEqual([rateText, defaultRate.toFixed(4)]);
+  }
+});

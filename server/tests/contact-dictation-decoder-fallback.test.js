@@ -36,7 +36,7 @@ describe('decoder fallback chain', () => {
     expect(out.emails[0].candidates[0].value).toBe('brighton@gmail.com');
     expect(fetchSpy).not.toHaveBeenCalled();
     const [route, payload, options] = dispatchWithFallback.mock.calls[0];
-    expect(route.primary).toMatchObject({ provider: 'gemini', model: 'gemini-2.5-pro' });
+    expect(route.primary).toMatchObject({ provider: 'gemini', model: 'gemini-3.8-flash' });
     expect(route.fallback.provider).toBe('openai');
     expect(payload).toMatchObject({ jsonMode: true, temperature: 0 });
     // The chain reads its budget from the payload (llm/call.js runFallbackChain),
