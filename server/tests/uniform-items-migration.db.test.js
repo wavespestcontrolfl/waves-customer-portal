@@ -1,9 +1,9 @@
-// Migrations 20261228230000 and 20261228230100 on real Postgres. Each test runs inside a transaction that is always rolled back.
+// Migrations 20261228230000, 20261228230100 and 20261228230200 on real Postgres. Each test runs inside a transaction that is always rolled back.
 const SKIP = !process.env.DATABASE_URL;
 
 (SKIP ? describe.skip : describe)('uniform pants, belt, shirt and patches (real PG)', () => {
   const migration = require('../models/migrations/20261228230000_uniform_items');
-  const MATCH = "(name ~* 'modern ambition|jukmo|k110ls|polo|uniform|(tactical|work) belt|(waves|logo).*patch')";
+  const MATCH = "(name ~* 'modern ambition|jukmo|k110ls|k540ls|polo|uniform|(tactical|work) belt|(waves|logo).*patch')";
   const PANTS = 'Waves uniform pants, black, 36 x 34 (Modern Ambition 5-Pocket)';
   const BELT = 'Waves uniform belt, blue (JUKMO Tactical Belt)';
   const SHIRT = 'Waves uniform polo shirt, long sleeve, Rich Red, L, with logo (Port Authority K110LS)';
@@ -111,6 +111,31 @@ const SKIP = !process.env.DATABASE_URL;
       await migration.up(trx);
       await each.up(trx);
       expect((await item('JUKMO belt')).container_size).toBe('1 belt');
+    });
+  });
+
+  describe('the 3 counted shirts are K540LS', () => {
+    const k540 = require('../models/migrations/20261228230200_counted_shirts_are_k540ls');
+    const K540 = 'Waves uniform polo shirt, long sleeve, Red, L, with logo (Port Authority K540LS)';
+
+    test('the 3 move to their own item once; K110LS keeps its prices and has none on hand', async () => {
+      await migration.up(trx);
+      await k540.up(trx);
+      await k540.up(trx);
+      const [k110, counted] = [await item(SHIRT), await item(K540)];
+      expect([count(k110), count(counted)]).toEqual([0, 3]);
+      expect(await moves(k110.id)).toEqual(expect.arrayContaining([[3, 3, 'each'], [-3, 0, 'each']]));
+      expect(await moves(counted.id)).toEqual([[3, 3, 'each']]);
+      expect([Number(k110.best_price), counted.best_price, counted.needs_pricing, await prices(counted.id)]).toEqual([15.95, null, true, []]);
+      expect([counted.category, counted.customer_visibility, counted.sku, counted.auto_reorder_enabled, counted.low_stock_threshold]).toEqual(['supplies', 'internal_only', 'K540LS', false, null]);
+      expect(counted.label_source_note).not.toMatch(/Dry Zone|UPF/);
+    });
+
+    test('a shirt count the office made, or stock that has moved since, stays', async () => {
+      await trx('products_catalog').insert({ name: SHIRT, category: 'supplies', inventory_on_hand: 3, inventory_unit: 'each' });
+      await migration.up(trx);
+      await k540.up(trx);
+      expect([count(await item(SHIRT)), await item(K540)]).toEqual([3, undefined]);
     });
   });
 });
