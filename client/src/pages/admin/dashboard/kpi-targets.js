@@ -27,7 +27,7 @@ export const KPI_METRIC_LABELS = {
   csat_avg: "CSAT (0-10)",
   retention_pct: "Retention (%)",
   collection_rate: "Collection rate (%)",
-  recurring_autopay_pct: "Autopay coverage — recurring plans (%)",
+  recurring_autopay_pct: "Autopay coverage of recurring plans (%)",
   net_customers: "Net customers (month)",
   net_mrr: "Net plan revenue (month, $)",
 };

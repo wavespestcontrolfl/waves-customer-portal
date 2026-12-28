@@ -1352,6 +1352,12 @@ describe("Settings look pass (2026-12-28 audit)", () => {
     expect(after(failed, screen.getByText("Weekly days off"))).toBe(true);
   });
 
+  it("a target's name carries no dash", async () => {
+    mount("kpi-targets");
+    expect(await screen.findByLabelText("Autopay coverage of recurring plans (%) target")).toBeInTheDocument();
+    for (const label of Object.values(KPI_METRIC_LABELS)) expect(label).not.toMatch(/[\u2014\u2013]| - /);
+  });
+
   it("a blank target is refused by name, and a target nobody changed shows no filler words", async () => {
     const [metric, label] = Object.entries(KPI_METRIC_LABELS)[0];
     const sent = [];
