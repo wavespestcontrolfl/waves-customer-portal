@@ -1013,10 +1013,13 @@ function hasSplitHome(plan) {
 function joinPlan(env, plan, { rows, techId }) {
   try {
     if (!dayReplanJoinSameHomeLive() || !hasSplitHome(plan)) return null;
+    // What the try came to, for the plan row's close_gaps: the nightly audit reads it (same-home-audit.js).
+    plan.join = { reason: 'join_failed' };
     const joined = planEntries({ ...env, plannerOptions: { joinAllowanceMin: JOIN_MAX_EXTRA_MIN } }, {
       rows, entries: plan.entries, blocks: plan.effectiveBlocks || plan.blocks, origin: plan.origin, techId, dayContext: plan.dayContext,
     });
     const { accepted, reason, savedMin } = joined.verdict;
+    plan.join = { reason };
     logger.info(`[day-replan] ${plan.dayContext.dateStr} tech ${techId}: same-home join ${accepted ? 'planned' : 'not possible'} (${reason}, saved ${Math.round(savedMin)} min)`);
     return accepted && joined.result.changes.length ? { ...plan, ...joined } : null;
   } catch (err) {
@@ -1269,6 +1272,7 @@ async function measureCloseGaps(conn, env, plan, { techId }) {
       s1: await replayOrNull(conn, env, plan, { techId, bounds }),
       gaps: lockedGaps(nowFig, new Map(plan.entries.map((e) => [String(e.row.id), e.why]))),
       ...(sharedWindows ? { shared_windows: sharedWindows } : {}),
+      ...(plan.join ? { join: plan.join } : {}),
     };
   } catch (err) {
     logger.warn(`[day-replan] close-gaps measurement failed (${err.message}); the plan row is written without it`);

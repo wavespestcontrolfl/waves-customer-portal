@@ -74,6 +74,7 @@ describe('the gate', () => {
     expect(night.hours).toEqual(STAYED);
     expect(night.plan.accepted).toBe(false);
     expect(logger.info.mock.calls.flat().join('\n')).not.toMatch(/same-home join/);
+    expect(JSON.parse(night.plan.close_gaps)).not.toHaveProperty('join');
   });
 });
 
@@ -106,6 +107,8 @@ describe('the night run', () => {
     const night = await runNight(splitDay({ pest: lock, b: lock, lawn: lock }));
     expect(night.hours).toEqual(STAYED);
     expect(night.plan.reason).not.toBe('same_home_joined');
+    // The audit reads why from the plan row.
+    expect(JSON.parse(night.plan.close_gaps).join).toEqual({ reason: 'no_feasible_order' });
   });
 
   test('a locked home visit keeps its hour; the rest of the day moves around it', async () => {

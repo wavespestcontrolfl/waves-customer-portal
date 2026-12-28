@@ -34,6 +34,58 @@ const refusedPlan = (over = {}) => ({
   changes: [], apply_status: 'skipped', apply_reason: 'visit_not_movable:reminder_24h_sent', created_at: '2026-12-22T09:40:04Z', ...over,
 });
 
+describe('same-home bunching in the audit', () => {
+  const GATE = 'GATE_DAY_REPLAN_JOIN_SAME_HOME';
+  const saved = process.env[GATE];
+  beforeEach(() => { process.env[GATE] = 'true'; });
+  afterAll(() => { if (saved === undefined) delete process.env[GATE]; else process.env[GATE] = saved; });
+
+  const joined = (over = {}) => refusedPlan({
+    id: 'j1', service_date: '2026-12-29', reason: 'same_home_joined', saved_min: '-6.00', apply_status: 'applied', apply_reason: 'applied',
+    changes: [{ id: 's1', from: '10:00', to: '09:00' }], close_gaps: { join: { reason: 'same_home_joined' } }, ...over,
+  });
+  const left = (reason, over = {}) => refusedPlan({
+    id: `l-${reason}`, service_date: '2026-12-31', accepted: false, reason: 'saving_below_floor', apply_status: null, apply_reason: null,
+    close_gaps: JSON.stringify({ join: { reason } }), ...over,
+  });
+  const split = (over = {}) => ({ scheduled_date: '2026-12-31', technician_id: 't1', tech: 'Sam', customer: 'Sample Zeta', city: 'Parrish', start_a: '08:00', start_b: '13:00', ...over });
+
+  test('says what was put back to back, what it cost in drive, and what was left and why', async () => {
+    const email = compose({ dayReplan: await loadReplan([joined(), left('no_feasible_order')], [{ id: 's1', customer_id: 'c1', first_name: 'Sample', last_name: 'Eta', city: 'Venice' }]) });
+    expect(email.text).toContain('Same-home bunching: put visits back to back on 1 day; left 1 day as booked (no order fit the locks, promised times and limits).');
+    expect(email.text).toMatch(/Spent ~\$\d+ \(\+6 min estimated\) putting same-home visits back to back on 1 day\./);
+    expect(email.text).not.toContain('Added ~$');
+    expect(email.text).toContain('Same-home visits put back to back. Drive +6 min (est.).');
+    expect(email.html).toContain('Same-home bunching: put visits back to back on 1 day');
+    expect(email.issues).toEqual([]);
+  });
+
+  test('a pair still split says why bunching left it, only for its own day and technician', async () => {
+    const dayReplan = await loadReplan([left('join_drive_over_limit')]);
+    const email = compose({ dayReplan, splitVisits: [split(), split({ technician_id: 't2' }), split({ scheduled_date: '2027-01-02' })] });
+    expect(email.issues.map((i) => i.why)).toEqual(['join_drive_over_limit', undefined, undefined]);
+    expect(email.issues[0].text).toMatch(/with another stop in between\. Bunching left it: it would add more than 10 minutes of drive\.$/);
+    expect(email.issues[1].text).toMatch(/with another stop in between\.$/);
+  });
+
+  test('a plan that was not saved, and a step that failed, are issues', async () => {
+    const dayReplan = await loadReplan([joined({ apply_status: 'skipped', apply_reason: 'slot_taken' }), left('join_failed')]);
+    const email = compose({ dayReplan, splitVisits: [split({ scheduled_date: '2026-12-29' })] });
+    expect(email.issues.map((i) => [i.type, i.date])).toEqual(expect.arrayContaining([
+      ['plan_not_saved', '2026-12-29'], ['same_home_join_failed', '2026-12-31'], ['split_same_home', '2026-12-29'],
+    ]));
+    expect(email.issues.find((i) => i.type === 'split_same_home').text).toContain('Bunching found a fix that was not saved.');
+    expect(email.text).toContain('1 day planned but not saved');
+  });
+
+  test('on with nothing to join says so; off says nothing; shadow says would', async () => {
+    expect(compose({ dayReplan: await loadReplan([]) }).text).toContain('Same-home bunching: nothing to join.');
+    expect(compose({ dayReplan: await loadReplan([joined({ mode: 'shadow', apply_status: null })]) }).text).toContain('would put visits back to back on 1 day');
+    delete process.env[GATE];
+    expect(compose({ dayReplan: await loadReplan([]) }).text).not.toContain('bunching');
+  });
+});
+
 describe('the issue line in the logs', () => {
   const logger = require('../services/logger');
   const { runAutoDispatchAuditEmail } = require('../services/auto-dispatch/nightly-audit-email');
@@ -56,7 +108,7 @@ describe('the issue line in the logs', () => {
     const lines = await logged(night({
       dayReplan: await loadReplan([refusedPlan()]),
       failures: [{ first_name: 'Sample', last_name: 'Zeta', city: 'Parrish', old_scheduled_date: '2026-12-29', error_message: 'Sample Zeta failed' }],
-      splitVisits: [{ first_name: 'Sample', last_name: 'Zeta', city: 'Parrish', scheduled_date: '2026-12-31', start_a: '08:00', start_b: '13:00' }],
+      splitVisits: [{ customer: 'Sample Zeta', city: 'Parrish', scheduled_date: '2026-12-31', start_a: '08:00', start_b: '13:00' }],
     }));
     const line = lines.find((l) => l.startsWith('[auto-dispatch-audit] issues 2026-12-22: '));
     expect(line).toContain('{"type":"move_failed","severity":"high","date":"2026-12-29"}');
