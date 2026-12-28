@@ -17,7 +17,7 @@ const EXPECTED_KEYS = [
   'rodent_exclusion',
   'termite_bait_install',
   'termite_bait_monitoring',
-  'termite_trenching',
+  // No trenching row: liquid termite treatment is no longer sold (owner 2026-12-28).
   'pre_slab_termiticide',
   'wdo_inspection',
   'lawn_care_program',
