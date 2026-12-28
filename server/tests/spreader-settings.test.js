@@ -123,8 +123,8 @@ describe('the spreader field for one line', () => {
     expect(spreaderForLine({ productName: 'LESCO 24-0-11 with PolyPlus OPTI', raw, rate: 4.17, rateUnit: 'lb' }).setting).toBe(11);
     expect(spreaderForLine({ productName: 'LESCO 24-0-11 with PolyPlus OPTI', raw, rate: 0.75, rateUnit: 'lb_n' }).setting).toBe(9.5);
   });
-  test('a hand-shaker bait and a product on the no-number list get no spreader field', () => {
-    expect(spreaderForLine({ productName: 'Synthetic bait', raw: 'Synthetic bait — 3 lb per 1,000 sq ft by hand shaker', rate: 3, rateUnit: 'lb' })).toBeNull();
+  test('a hand-spreader bait and a product on the no-number list get no spreader field', () => {
+    expect(spreaderForLine({ productName: 'Synthetic bait', raw: 'Synthetic bait — 3 lb per 1,000 sq ft by hand spreader', rate: 3, rateUnit: 'lb' })).toBeNull();
     expect(spreaderForLine({ productName: 'Advion Insect Granule', raw: 'Advion Insect Granule — 3 lb per 1,000 sq ft', rate: 3, rateUnit: 'lb' })).toBeNull();
   });
 });
@@ -133,7 +133,7 @@ describe('the spreader field for one line', () => {
 // the rate it puts down, or its product is on the config's no-number list with a reason. A new granular line cannot ship
 // without one. A line that states no rate takes its catalog rate (the 20261005130000 catalog row) from CATALOG_LB below.
 const CATALOG_LB = { 'Dylox 6.2 G Granular Insecticide': 3 };
-const GRANULAR = /\bspreader\b|hand\s*shaker|\bgranul|\blbs?\s+per\s+1,?000/i;
+const GRANULAR = /\bspreader\b|hand\s*spreader|\bgranul|\blbs?\s+per\s+1,?000/i;
 function programLines(node, out = []) {
   if (Array.isArray(node)) node.forEach((child) => programLines(child, out));
   else if (node && typeof node === 'object') {
@@ -155,8 +155,8 @@ describe('every granular line in lawn-protocol-v13.json', () => {
   test.each(lines.map((line) => [line.slice(0, 70), line]))('%s', (_, line) => {
     const name = line.split(' — ')[0];
     const listed = config.noNumber.find((entry) => name.toLowerCase().includes(entry.productMatch.toLowerCase()));
-    if (listed || /hand\s*shaker/i.test(line)) {
-      expect((listed?.reason || 'hand shaker').length).toBeGreaterThan(5);
+    if (listed || /hand\s*spreader/i.test(line)) {
+      expect((listed?.reason || 'hand spreader').length).toBeGreaterThan(5);
       return;
     }
     const rate = lineLbPer1000(line) ?? CATALOG_LB[name];
@@ -186,7 +186,7 @@ describe('spreader catalog, product lookup, and mix-row enrichment', () => {
     expect(snapshot.rows).toEqual([]);
     expect(snapshot.weighTestOnly.reason).toMatch(/3 cups/);
     const advion = spreaderInfoForProduct('Advion Insect Granule');
-    expect(advion.noNumber.reason).toMatch(/hand shaker/i);
+    expect(advion.noNumber.reason).toMatch(/hand spreader/i);
   });
 
   test('spreaderForMixRow skips sprayed rows and enriches single-rate, multi-rate, and weigh-test granules', () => {
@@ -198,7 +198,7 @@ describe('spreader catalog, product lookup, and mix-row enrichment', () => {
     expect(spreaderForMixRow({ product: 'Snapshot 2.5TG', dose: '3.45 lb per 1,000 sq ft' }))
       .toMatchObject({ basis: 'weigh_test', text: expect.stringMatching(/3 cups/) });
     expect(spreaderForMixRow({ product: 'Advion Insect Granule', dose: '3 lb per 1,000 sq ft' }))
-      .toMatchObject({ basis: 'no_spreader', text: expect.stringMatching(/hand shaker/i) });
+      .toMatchObject({ basis: 'no_spreader', text: expect.stringMatching(/hand spreader/i) });
   });
 });
 

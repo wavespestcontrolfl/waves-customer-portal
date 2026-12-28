@@ -64,7 +64,7 @@ describe('the rate a recipe line states', () => {
   });
 });
 
-describe('a several-use line and a hand-shaker bait', () => {
+describe('a several-use line and a hand-spreader bait', () => {
   const VELISTA_OCT = 'Velista — mapped large patch at 2 gal per 1,000 sq ft, with Artavia on a lawn mapped for large patch alone; fairy ring, 0.5 to 0.7 oz per 1,000 sq ft every 14 to 21 days, with a wetting agent; dollar spot on bermuda and zoysia, 0.3 to 0.5 oz per 1,000 sq ft';
   const velista = { name: 'Velista', default_rate_per_1000: 0.5, rate_unit: 'oz', mixing_order_category: 'dry_wg_wdg_wp_df' };
   test('October Velista: 2 gal per 1,000 sq ft is the large patch use\'s own fill; the other uses take the sprayer\'s volume', () => {
@@ -84,10 +84,10 @@ describe('a several-use line and a hand-shaker bait', () => {
     const ref = tankReference({ product: kflow, item: { raw: 'IF soil K >80 ppm: SKIP K-Flow', role: 'conditional', conditional: true, scope: 'INSPECTION_ONLY' }, rig: TANK, backpack: BACKPACK });
     expect(ref).toMatchObject({ skipped: true, per100Gal: null, fullTank: null, backpack4Gal: null, useFills: [], volumeChecks: [], backpackMissing: false });
   });
-  test('a bait the line puts down by hand shaker is a hand-shaker card; another granular is a spreader', () => {
+  test('a bait the line puts down by hand spreader is a hand-spreader card; another granular is a spreader', () => {
     const advion = { name: 'Advion Insect Granule', default_rate_per_1000: 3, rate_unit: 'lb' };
-    expect(tankReference({ product: advion, item: conditional('Advion Insect Granule — mole cricket spots, 3 lb per 1,000 sq ft of treated area by hand shaker') }))
-      .toMatchObject({ application: 'spreader', applicator: 'hand_shaker', ratePer1000: 3 });
+    expect(tankReference({ product: advion, item: conditional('Advion Insect Granule — mole cricket spots, 3 lb per 1,000 sq ft of treated area by hand spreader') }))
+      .toMatchObject({ application: 'spreader', applicator: 'hand_spreader', ratePer1000: 3 });
     expect(tankReference({ product: advion, item: conditional('Topchoice — 2 lb per 1,000 sq ft with a spreader') })).toMatchObject({ applicator: 'spreader' });
   });
 });

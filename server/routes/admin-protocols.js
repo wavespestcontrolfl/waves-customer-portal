@@ -92,7 +92,7 @@ const {
   renderServiceSopPdf,
 } = require('../services/protocol-service-library');
 
-// Only a spreader card (not a hand-shaker bait, a sprayed product or a SKIP line) gets a spreader number.
+// Only a spreader card (not a hand-spreader bait, a sprayed product or a SKIP line) gets a spreader number.
 const spreaderForTankLine = (product, line, amounts) => (amounts?.application === 'spreader' && amounts.applicator === 'spreader'
   ? spreaderForLine({ productName: product.name, raw: line.raw, rate: amounts.ratePer1000, rateUnit: amounts.rateUnit, substituted: Boolean(line.substitution) })
   : null);

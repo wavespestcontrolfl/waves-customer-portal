@@ -186,8 +186,8 @@ function useFill({ use, carrier, raw }, { product, row, nutrientTargets, tankFil
   return { use, carrierGalPer1000: carrier, per100Gal: tankFills ? sized(BIG_TANK_GAL) : null, backpack4Gal: sized(BACKPACK_GAL) };
 }
 
-// How a granular product goes on: a hand shaker when the line says so (Advion bait on mole cricket tunnels), else a spreader.
-const granularApplicator = (raw) => (/hand\s*shaker/i.test(String(raw || '')) ? 'hand_shaker' : 'spreader');
+// How a granular product goes on: the hand spreader when the line says so (Advion bait on mole cricket tunnels), else a spreader.
+const granularApplicator = (raw) => (/hand\s*spreader/i.test(String(raw || '')) ? 'hand_spreader' : 'spreader');
 
 // The selected rig's full tank as its own line: its gallons when it is a tank of another size than 100 gal (the 100 gal line covers
 // that one), else 0.
@@ -203,7 +203,7 @@ function goesInBigTank(product, item, row) {
 }
 
 // A card with no tank fill: a SKIP or inspection line (the plan's INSPECTION_ONLY scope, "IF soil K >80 ppm: SKIP K-Flow") puts
-// nothing down; a granular product goes on by spreader or hand shaker at its rate.
+// nothing down; a granular product goes on by spreader or hand spreader at its rate.
 function noTankCard(base, { product, item, rate, percent, lineMeta }) {
   if (item.scope === 'INSPECTION_ONLY') return { ...base, skipped: true };
   if (!percent && isSpreaderProduct(product, rate.rateUnit)) return { ...base, application: 'spreader', applicator: granularApplicator(item.raw) };
