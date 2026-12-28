@@ -71,6 +71,41 @@ function matchedSecond(matchedAt) {
   return Math.floor(matchedAt.getTime() / 1000);
 }
 
+// A deploy starts the new server, then sends SIGTERM to this one. From then on
+// this process starts no scheduled run (the new server's own timers have them)
+// and shutdown waits for the runs already going. A run that was waiting for a
+// cron-lock slot counts as going: its tick may have fired before the new
+// server was up, so dropping it could lose a once-a-day job.
+let stopping = false;
+const inFlight = new Set();
+
+function startWork(run) {
+  if (stopping) {
+    logger.info('[scheduled-cron] server is stopping, run left to the new server');
+    return undefined;
+  }
+  const result = run();
+  if (typeof result?.finally !== 'function') return result;
+  // Hand back the derived promise, so a rejection still reaches the caller.
+  const tracked = result.finally(() => inFlight.delete(tracked));
+  inFlight.add(tracked);
+  return tracked;
+}
+
+function stopScheduledWork() {
+  stopping = true;
+  return inFlight.size;
+}
+
+// Resolves to how many runs were still going after maxMs (0 = all finished).
+async function waitForScheduledWork(maxMs) {
+  let timer;
+  const timeUp = new Promise((resolve) => { timer = setTimeout(resolve, maxMs); });
+  await Promise.race([Promise.allSettled([...inFlight]), timeUp]);
+  clearTimeout(timer);
+  return inFlight.size;
+}
+
 const ET_TIMEZONE = 'America/New_York';
 
 // About 70 jobs run every 2, 5, 10 or 15 minutes, and all of them started on second 0 of the same minute. On 2026-12-28 at
@@ -106,7 +141,7 @@ function schedule(expression, task, options) {
         return undefined;
       }
       if (second !== null) lastSecond = second;
-      return tickContext.run({ scheduled: true }, () => task(...args));
+      return startWork(() => runAsScheduledTick(() => task(...args)));
     },
     opts,
   );
@@ -124,10 +159,10 @@ function runAsScheduledTick(task) {
   return tickContext.run({ scheduled: true }, task);
 }
 function scheduleTimeout(task, ms) {
-  return setTimeout(() => runAsScheduledTick(task), ms);
+  return setTimeout(() => startWork(() => runAsScheduledTick(task)), ms);
 }
 function scheduleInterval(task, ms) {
-  return setInterval(() => runAsScheduledTick(task), ms);
+  return setInterval(() => startWork(() => runAsScheduledTick(task)), ms);
 }
 
-module.exports = { ...nodeCron, schedule, REPLAY_MAX_LATE_MS, isScheduledTick, runAsScheduledTick, scheduleTimeout, scheduleInterval };
+module.exports = { ...nodeCron, schedule, REPLAY_MAX_LATE_MS, isScheduledTick, runAsScheduledTick, scheduleTimeout, scheduleInterval, startWork, stopScheduledWork, waitForScheduledWork };
