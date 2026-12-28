@@ -57,6 +57,7 @@ const PUBLIC_QUOTE_REQUESTS = Object.freeze({
   pest_general_bimonthly: { pest: { frequency: 'bimonthly' } },
   pest_general_monthly: { pest: { frequency: 'monthly' } },
   one_time_pest_control: { oneTimePest: {} },
+  // Off the menu since 2026-12-27; a link or form saved before still gets the one-time pest price.
   pest_initial_cleanout: { oneTimePest: {} },
   lawn_care_recurring: { lawn: { tier: 'standard' } },
   lawn_care_6week: { lawn: { tier: 'enhanced' } },
@@ -94,11 +95,6 @@ const PUBLIC_QUOTE_REQUESTS = Object.freeze({
   // price only: the self-book funnel cannot carry the catalog identity the
   // second visit needs (public-quote NO_SELF_BOOK_LINE_SERVICES).
   cockroach_control: { pestInitialRoach: { roachType: 'regular' } },
-  // Turf Pricing V2 (GATE_TURF_PRICING_V2, owner 2026-12-02): Fire Ant Yard Treatment
-  // ($129 standalone min / $99 same-visit lawn member, L&O lawn lane) and Web Sweep
-  // ($89 standalone / $59 same-visit, Tech #2 pest lane). Instant only while gate is ON.
-  area_addon_fire_ant_yard: { fireAnt: {} },
-  area_addon_web_sweep: { areaAddOns: [{ key: 'web_sweep' }] },
 });
 // Selectable but NOT instant (quote-on-request), because the public engine
 // needs inputs the website does not collect or returns a manual line:
@@ -212,14 +208,6 @@ function mergeKeyedRequestOptions(request, bodyServices) {
   if (out.flea && FLEA_COMPLEXITIES.has(fleaComplexity)) out.flea.fleaComplexity = fleaComplexity;
   return out;
 }
-function turfPricingV2GateOn() {
-  const { turfPricingV2Live } = require('../config/feature-gates');
-  return Boolean(turfPricingV2Live && turfPricingV2Live());
-}
-const INSTANT_KEY_GATES = Object.freeze({
-  area_addon_fire_ant_yard: turfPricingV2GateOn,
-  area_addon_web_sweep: turfPricingV2GateOn,
-});
 function hiddenTierForRequest(req) {
   return Boolean((req?.lawn?.tier && LAWN_TIERS[req.lawn.tier]?.hidden)
     || (req?.treeShrub?.tier && TREE_SHRUB.tiers[req.treeShrub.tier]?.hidden));
@@ -231,8 +219,6 @@ function instantForRow(row, { packageCountVerified = false } = {}) {
   if (!PUBLIC_INSTANT_QUOTE_KEYS.has(row.service_key) || !requestMatchesCatalogRow(row.service_key, row)) return false;
   const req = PUBLIC_QUOTE_REQUESTS[row.service_key];
   if (req?.pestInitialRoach && packageCountVerified !== true) return false;
-  const gateCheck = INSTANT_KEY_GATES[row.service_key];
-  if (gateCheck && !gateCheck()) return false;
   return !hiddenTierForRequest(req);
 }
 
@@ -265,8 +251,6 @@ function menuItem(row, opts = {}) {
   return item;
 }
 
-const TURF_PRICING_V2_MENU_KEYS = ['area_addon_fire_ant_yard', 'area_addon_web_sweep'];
-
 async function loadPublicServicesMenu(conn = db) {
   if (!(await conn.schema.hasColumn('services', 'public_quote_selectable'))) return [];
   // A retired-for-sale row is never advertised, even if an admin re-selects
@@ -274,18 +258,9 @@ async function loadPublicServicesMenu(conn = db) {
   // the authority for "never offered as a new sale"; FORMERLY_PUBLIC_KEYS
   // below is only cached-form compatibility for keys already posted.
   const { retiredSaleServiceKeys } = require('./pricing-engine/retired-sale-catalog');
-  const turfV2On = turfPricingV2GateOn();
-  const query = conn('services')
-    .where({ is_active: true, is_archived: false })
-    .whereNotIn('service_key', [...retiredSaleServiceKeys()]);
-  if (turfV2On) {
-    query.where(function selectableOrTurfV2() {
-      this.where('public_quote_selectable', true).orWhereIn('service_key', TURF_PRICING_V2_MENU_KEYS);
-    });
-  } else {
-    query.where({ public_quote_selectable: true });
-  }
-  const rows = await query
+  const rows = await conn('services')
+    .where({ is_active: true, is_archived: false, public_quote_selectable: true })
+    .whereNotIn('service_key', [...retiredSaleServiceKeys()])
     .orderBy([{ column: 'category' }, { column: 'sort_order' }, { column: 'name' }])
     .select('service_key', 'name', 'category', 'billing_type', 'frequency', 'visits_per_year');
   // One targeted read of the persisted count per menu build (only when the
@@ -319,6 +294,7 @@ const FORMERLY_PUBLIC_KEYS = new Set([
   'rodent_trapping_exclusion_sanitation', 'rodent_wire_mesh', 'rodent_bird_box', 'rodent_general_one_time',
   'rodent_sanitation_light', 'rodent_sanitation_standard', 'rodent_sanitation_heavy',
   'lawn_care_recurring', 'tree_shrub_quarterly', 'tree_shrub_6week', 'wildlife_trapping',
+  'area_addon_fire_ant_yard', 'area_addon_web_sweep', // no longer sold (owner 2026-12-27)
 ]);
 
 async function publicSelectableService(serviceKey, conn = db) {
@@ -329,8 +305,7 @@ async function publicSelectableService(serviceKey, conn = db) {
       .where({ service_key: serviceKey, is_active: true, is_archived: false })
       .first('id', 'service_key', 'name', 'billing_type', 'visits_per_year', 'frequency', 'booking_enabled', 'public_quote_selectable');
     if (!row) return null;
-    const selectable = row.public_quote_selectable === true
-      || (turfPricingV2GateOn() && TURF_PRICING_V2_MENU_KEYS.includes(row.service_key));
+    const selectable = row.public_quote_selectable === true;
     if (!selectable && !FORMERLY_PUBLIC_KEYS.has(serviceKey)) return null;
     // booking_enabled rides along so /calculate never mints a self-book slot
     // for a product the Service Library has turned off (GH codex #3585).

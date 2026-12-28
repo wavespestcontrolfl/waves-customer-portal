@@ -18,6 +18,7 @@ function initEquipmentCrons() {
     } catch (err) {
       logger.error('[equipment-cron] Nightly maintenance check failed:', err);
     }
+    await require('./truck-miles-check').checkTruckMiles();
   }, { timezone: 'America/New_York' });
 
   // ─── Weekly Monday 5:00 AM ET — Warranty expiration check ────

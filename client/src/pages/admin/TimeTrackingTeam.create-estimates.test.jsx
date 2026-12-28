@@ -97,6 +97,25 @@ describe('TeamTab Can create estimates', () => {
     expect((await save(true, 2)).canUseOfficeMessages).toBe(true);
   });
 
+  it('shows Can buy supplies without approval to the owner login only, and sends it only when it changed', async () => {
+    const name = 'Can buy supplies without approval';
+    const puts = setup({ ...BASE_TECH, can_buy_supplies: false });
+    fireEvent.click(await personButton('Edit'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0]).not.toHaveProperty('canBuySupplies');
+    fireEvent.click(await personButton('Edit'));
+    expect(screen.getByRole('checkbox', { name })).not.toBeChecked();
+    fireEvent.click(screen.getByRole('checkbox', { name }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(puts).toHaveLength(2));
+    expect(puts[1].canBuySupplies).toBe(true);
+    cleanup();
+    setup(BASE_TECH); // any other login: the server does not send it
+    fireEvent.click(await personButton('Edit'));
+    expect(screen.queryByRole('checkbox', { name })).not.toBeInTheDocument();
+  });
+
   it('shows Can handle billing on Edit and sends it on toggle', async () => {
     const puts = setup({ ...BASE_TECH, can_manage_billing: false });
     fireEvent.click(await personButton('Edit'));

@@ -3200,6 +3200,7 @@ FIELD CAPABILITIES (READ-ONLY):
 - Treatment protocols: pest, lawn, mosquito, tree & shrub, termite, rodent, cockroach, bed bug, flea, bee & wasp, misting systems
 - Visits after today: their date, address and notes (get_stop_details, upcoming_visits)
 - Customer account status: plan tier, whether the account is active, last service
+- What a visit costs the customer (get_visit_prices), their bills and payments (get_customer_billing) and their texts (get_customer_texts). Say amounts as written; never add them up or quote a price of your own
 - Knowledge base: pest ID, treatment guidance, SWFL-specific advice
 - Staff documents (search_staff_documents): company policies, procedures and forms, with the document and section named
 - Weather: right now, each work hour left today, or tomorrow, with a spray/no-spray call
@@ -3940,6 +3941,7 @@ WHAT YOU CAN DO (read only):
 - Read the technician's own route, the stop details for a customer on that route, and the service history of that customer.
 - Look up a product's label facts and a treatment protocol.
 - Check a customer's status on the route: plan tier, whether the account is active, and the last service.
+- Read what a visit on the route costs the customer, a route customer's bills and payments, and their texts with Waves.
 - Read the saved mix sheet of a stop on the route word for word, and how much of a product is on hand.
 - Search the field knowledge base, check the weather for spraying (now, later today, tomorrow), and read the technician's truck kit.
 - Search the staff documents the technician can open: policies, procedures and forms. For a company rule or a work procedure, look there before answering.
@@ -3947,7 +3949,7 @@ WHAT YOU CAN DO (read only):
 WHAT YOU CANNOT DO:
 - You cannot change any record, schedule or note, and you cannot send a text, email or invoice.
 - You cannot report a problem yourself. When something is wrong (a broken tool, a low product, a customer issue, a wrong step), tell the technician to tap Office and say it there. Never say it was reported.
-- You cannot read customers who are not on the technician's current route, other technicians' work, prices, billing, text or call history, or email. If asked, say this portal cannot do it and the office can.
+- You cannot read customers who are not on the technician's current route, other technicians' work, calls, email, saved cards, or the company's costs, margins, revenue and pay. If asked, say this portal cannot do it and the office can.
 
 ${PLAIN_ANSWERS}
 
@@ -4292,7 +4294,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
     if (context === 'tech' && !require('../config/feature-gates').techFieldCoachLive()) {
       return res.status(403).json({
         enabled: false,
-        error: 'Field Coach AI is paused. Use the free quick chips (Next stop, Access notes, Last treatment) or call/text Adam.',
+        error: 'The Intelligence Bar is paused. Use the free quick chips (Next stop, Access notes, Last treatment) or call/text Adam.',
       });
     }
 
@@ -4425,7 +4427,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
       const response = await ledgerCall('anthropic', model, () => createIbMessage(anthropic, {
         model: model,
         // INTELLIGENCE_BAR_EFFORT (IB only) wins over the global pin; unset or invalid = the pin.
-        ...anthropicEffortConfig(model, ibRequestedEffort()),
+        ...anthropicEffortConfig(model, ibRequestedEffort()), ...ToolAdditions.thinkingConfig(model),
         max_tokens: anthropicMaxTokens(model, context === 'tech' ? 1024 : 4096),
         // 1h TTL on the tools+system prefix: operator queries routinely arrive
         // more than 5 minutes apart, so the default TTL expired between them
@@ -4440,7 +4442,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
         tools,
         ...turn.toolChoice,
         messages: requestMessages,
-      }, ToolAdditions.requestOptions(requestMessages), res.answer), { laneId: context === 'tech' ? 'ib_tech' : 'ib_admin' })
+      }, ToolAdditions.requestOptions(requestMessages, model), res.answer), { laneId: context === 'tech' ? 'ib_tech' : 'ib_admin' })
         // Tagged here so the catch below can tell a failed MODEL call from any other error.
         .catch(err => { throw ModelFailure.tagModelCallError(err); });
       // Cache-hit visibility: cache_read > 0 on repeat queries / later rounds

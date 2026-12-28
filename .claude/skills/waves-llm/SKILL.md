@@ -53,7 +53,7 @@ text block. Read the answer with `anthropicText(response)` from
 `deep.js` — never `content[0].text`. Tool loops push `response.content` back
 whole (thinking blocks included) so the next turn stays valid.
 
-Opus 5.5 readiness (2026-09-25): request sizing lives in
+Opus 5.5 / 5.6 readiness (2026-09-25; both 5.6 models since 2026-12-28 take the same requests and also answer `stop_reason: 'schema_enforcement_failed'`, which `llm/call.js` fails): request sizing lives in
 `server/services/llm/anthropic-wire.js`. `anthropicMaxTokens(model, cap)` raises
 a cap to a thinking floor on models that think by default (Opus 5+, Fable,
 Mythos — thinking spends from `max_tokens` ahead of the text block) and leaves
@@ -244,7 +244,7 @@ no Claude vision leg, no parallel providers. It is still a two-provider
 only the fallback provider differs. Behind the dark `GATE_LAWN_ASSESSMENT_REFEREE`
 (owner 2026-09-29) `analyzeVisit` adds a Sol second opinion when Gemini's
 answer is unsure or serious (low/unknown-confidence or moderate/severe finding,
-unknown grass) and a Claude Fable 5.1 tie-break (`ROUTES.lawnAssessmentReferee`,
+unknown grass) and a Claude Fable 5.2 tie-break (`ROUTES.lawnAssessmentReferee`,
 `MODEL_LAWN_ASSESSMENT_REFEREE`, effort high, single leg, called through
 `llm/call.js#dispatch`) ONLY when Gemini and Sol disagree on a NAME (grass type
 or what a finding is); scores, severities and every other field always stay as

@@ -30,7 +30,7 @@ jest.mock('../services/intelligence-bar/circuit-breaker', () => ({
 }));
 jest.mock('../services/intelligence-bar/tool-events', () => ({ recordToolEvent: jest.fn() }));
 jest.mock('../services/audit-log', () => ({ recordAuditEvent: jest.fn(async () => 1) }));
-jest.mock('../config/models', () => ({ FLAGSHIP: 'test-model' }));
+jest.mock('../config/models', () => ({ FLAGSHIP: 'test-model', anthropicThinkingAlwaysOn: () => false }));
 jest.mock('../services/intelligence-bar/pending-actions', () => ({
   TTL_MINUTES: 10,
   createPendingAction: jest.fn(),

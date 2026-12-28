@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-// The estimates a technician made (owner 2026-12-26) and those of the customers on their route (owner 2026-12-27). The office has every estimate on the Quotes page.
+// A technician's own estimates (owner 2026-12-26). The office has every estimate on the Quotes page.
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FileText } from 'lucide-react';

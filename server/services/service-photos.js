@@ -504,6 +504,15 @@ async function uploadStagedServicePhotoBuffer({
 
 const visitConflict = (message, code) => Object.assign(new Error(message), { statusCode: 409, code, isOperational: true });
 
+// Under the visit's lock, so two photos at once cannot both take the last place. A photo it already has needs none.
+async function assertRoomForStagedPhoto(trx, { scheduledServiceId, buffer, maxStaged }) {
+  const held = await trx('scheduled_service_photo_staging').where({ scheduled_service_id: scheduledServiceId }).select('image_sha256');
+  const hash = hashBuffer(buffer);
+  if (held.length >= maxStaged && !held.some((row) => row.image_sha256 === hash)) {
+    throw visitConflict('The visit has no room for another photo.', 'visit_photos_full');
+  }
+}
+
 // One commit boundary for field-photo uploads. Locking scheduled_services
 // before deciding between staging and service_photos closes both races that
 // matter here: completion cannot pass the upload while it is staging, and a
@@ -515,6 +524,7 @@ async function uploadServicePhotoForVisit({
   expectedVisit,
   expectedServiceRecordId,
   openVisitOnly = false,
+  maxStaged = null,
   buffer,
   originalName,
   mimeType,
@@ -593,16 +603,16 @@ async function uploadServicePhotoForVisit({
         newlyUploadedObjects,
         knex: trx,
       });
-      const lockedVisit = servicePhotoVisitSnapshot(visit);
       return {
         photo,
         staged: false,
         reconcileRequired: true,
         serviceRecordId: serviceRecord.id,
-        visit: lockedVisit,
+        visit: servicePhotoVisitSnapshot(visit),
       };
     }
 
+    if (maxStaged) await assertRoomForStagedPhoto(trx, { scheduledServiceId, buffer, maxStaged });
     const photo = await uploadStagedServicePhotoBuffer({
       scheduledServiceId,
       technicianId: actor?.technicianId,
@@ -618,13 +628,12 @@ async function uploadServicePhotoForVisit({
       newlyUploadedObjects,
       knex: trx,
     });
-    const lockedVisit = servicePhotoVisitSnapshot(visit);
     return {
       photo,
       staged: true,
       reconcileRequired: false,
       serviceRecordId: null,
-      visit: lockedVisit,
+      visit: servicePhotoVisitSnapshot(visit),
     };
   });
 }

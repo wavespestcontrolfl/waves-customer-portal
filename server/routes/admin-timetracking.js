@@ -993,6 +993,8 @@ async function listTechnicians(req, res, next) {
         capability_summary: summaries.get(t.id),
         ...(callerIsAdmin ? hireStateFor(t) : {}),
       };
+      // Who buys supplies alone: only the owner login sees it, so only it gets the checkbox.
+      if (ibFullAccess(req)) return { ...sanitizeTechForAdmin(row), can_buy_supplies: Boolean(t.can_buy_supplies_at) };
       return callerIsAdmin ? sanitizeTechForAdmin(row) : sanitizeTechForNonAdmin(row, req.technicianId);
     }));
     res.json({
@@ -1423,6 +1425,32 @@ async function createTechnician(req, res, next) {
 
 router.post('/technicians', requireAdmin, createTechnician);
 
+// Team tab "Can buy supplies" (owner 2026-12-26): it spends money without an office tap, so only the owner login sets it.
+function canBuySuppliesInput(req) {
+  const { canBuySupplies: on } = req.body || {};
+  if (on === undefined) return { patch: {} };
+  if (typeof on !== 'boolean') return { status: 400, error: 'canBuySupplies must be a boolean' };
+  if (!ibFullAccess(req)) return { status: 403, error: 'Only the owner account can change who buys supplies.' };
+  return { patch: { can_buy_supplies_at: on ? new Date() : null, can_buy_supplies_by: on ? req.technicianId : null } };
+}
+
+// The Edit form's per-technician switches together: `{ patch }`, or the refusal.
+function switchesInput(req) {
+  const estimates = canCreateEstimatesInput(req.body || {});
+  if (estimates.error) return { ...estimates, status: 400 };
+  const buying = canBuySuppliesInput(req);
+  return buying.error ? buying : { patch: { ...estimates.patch, ...buying.patch } };
+}
+
+async function auditBuyingChange(trx, req, target, updates) {
+  if (!('can_buy_supplies_at' in updates)) return;
+  await recordAuditEvent({
+    trx, critical: true, actor_type: 'admin', actor_id: req.technicianId || null,
+    action: 'team.can_buy_supplies_changed', resource_type: 'technicians', resource_id: target.id,
+    metadata: { technician_id: target.id, can_buy_supplies: Boolean(updates.can_buy_supplies_at) },
+  });
+}
+
 // PUT /technicians/:id — update a technician. Admin only — same
 // reasoning as POST: techs must not be able to edit their own (or
 // anyone else's) pay rate, DOB, SSN, address, or emergency contact.
@@ -1445,8 +1473,8 @@ async function updateTechnician(req, res, next) {
     if (canMoveVisits !== undefined && typeof canMoveVisits !== 'boolean') {
       return res.status(400).json({ error: 'canMoveVisits must be a boolean' });
     }
-    const estimateSwitch = canCreateEstimatesInput(body);
-    if (estimateSwitch.error) return res.status(400).json({ error: estimateSwitch.error });
+    const switches = switchesInput(req);
+    if (switches.error) return res.status(switches.status).json({ error: switches.error });
     // Legacy `active` boolean input maps onto employment status; an explicit
     // employmentStatus wins when both are sent.
     const requestedStatus = employmentStatus !== undefined
@@ -1519,8 +1547,7 @@ async function updateTechnician(req, res, next) {
       if (requestedStatus !== undefined) Object.assign(updates, employmentPatch(requestedStatus));
       if (fieldDispatchable !== undefined) updates.field_dispatchable = fieldDispatchable;
       if (canMoveVisits !== undefined) updates.can_move_visits = canMoveVisits;
-      Object.assign(updates, estimateSwitch.patch);
-      Object.assign(updates, schedulePatches.patch);
+      Object.assign(updates, switches.patch, schedulePatches.patch);
       Object.assign(updates, startPoint.patch);
       Object.assign(updates, supplyStorePatch(body.supplyStore));
 
@@ -1540,6 +1567,7 @@ async function updateTechnician(req, res, next) {
       await trx('technicians').where({ id: target.id }).update(updates);
       await syncUpdatedTechPeriods(trx, target, updates, body);
       await auditPayRateChange(trx, req, target, updates);
+      await auditBuyingChange(trx, req, target, updates);
 
       const revokeAccess = credentialsChanged || active === false;
       if (revokeAccess) await PushService.deactivateStaffUser(target.id, trx);

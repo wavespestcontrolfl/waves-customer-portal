@@ -30,7 +30,7 @@ jest.mock('../services/intelligence-bar/circuit-breaker', () => ({
   })),
 }));
 jest.mock('../services/intelligence-bar/tool-events', () => ({ recordToolEvent: (...args) => mockToolEvent(...args) }));
-jest.mock('../config/models', () => ({ FLAGSHIP: 'test-model' }));
+jest.mock('../config/models', () => ({ FLAGSHIP: 'test-model', anthropicThinkingAlwaysOn: () => false }));
 jest.mock('../services/intelligence-bar/tasks', () => ({
   begin: jest.fn(async () => ({ created: true, task: { id: 'task-1', runner_token: 'runner-1', state: 'running', session_id: 'session-1' } })),
   checkpoint: (...args) => mockCheckpoint(...args),

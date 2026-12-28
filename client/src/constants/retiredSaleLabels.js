@@ -21,9 +21,37 @@ const GERMAN_ROACH_CLEANOUT_LABEL_RE = /\bgerman\s+(?:cock)?roach\s+clean[\s-]?o
 // Retired whatever the cadence.
 const RETIRED_WHOLE_SERVICES = [[GERMAN_ROACH_INITIAL_LABEL_RE, 'german_roach_initial'], [GERMAN_ROACH_CLEANOUT_LABEL_RE, 'german_roach'], [TOP_DRESSING_RE, 'top_dressing'], [DETHATCHING_RE, 'dethatching']];
 
+// Taken off the list by the owner (2026-12-27): nobody new is sold one, and whoever has one on the books keeps it. Each goes by its
+// whole name, with or without "Service", so work that only mentions one is not taken for it.
+export const REMOVED_SERVICES = {
+  lawn_care_one_time: 'One-Time Lawn Care',
+  area_addon_bed_pre_emergent: 'Bed Pre-Emergent Weed Control',
+  area_addon_lawn_insect_spot: 'Lawn Insect Spot Treatment',
+  area_addon_lawn_insect_preventive: 'Yearly Lawn Insect Preventive',
+  area_addon_hardscape_weed: 'Shell, Rock & Paver Weed Control',
+  area_addon_fire_ant_yard: 'Fire Ant Yard Treatment',
+  fire_ant: 'Fire Ant Treatment',
+  tick_control: 'Tick Control',
+  honey_bee_removal: 'Honey Bee Removal',
+  termite_monitoring: 'Termite Monitoring',
+  vehicle_roach_addon: 'Vehicle Roach Add-On',
+  new_customer_inspection: 'New Customer Property Inspection',
+  pest_inspection: 'Pest Inspection',
+  pest_initial_cleanout: 'Initial Pest Cleanout',
+  rodent_general_one_time: 'Rodent Pest Control',
+  area_addon_web_sweep: 'Web Sweep',
+  trap_only_retainer_standard: 'Standard Trap-Only Retainer',
+  trap_only_retainer_plus: 'Plus Trap-Only Retainer',
+  trap_only_retainer_monthly: 'Monthly Trap-Only Retainer',
+};
+const removedServiceKey = (text) => {
+  const name = text.trim().toLowerCase().replace(/\s+service$/, '');
+  return Object.keys(REMOVED_SERVICES).find((key) => REMOVED_SERVICES[key].toLowerCase() === name) || null;
+};
+
 // The catalog keys retired for new sales (server RETIRED_SALE_SERVICE_KEYS,
 // pinned by the same test).
-export const RETIRED_SALE_SERVICE_KEYS = new Set(['tree_shrub_quarterly', 'tree_shrub_6week', 'lawn_care_quarterly', 'german_roach_initial', 'german_roach', 'top_dressing', 'dethatching', 'lawn_care_recurring']);
+export const RETIRED_SALE_SERVICE_KEYS = new Set(['tree_shrub_quarterly', 'tree_shrub_6week', 'lawn_care_quarterly', 'german_roach_initial', 'german_roach', 'top_dressing', 'dethatching', ...Object.keys(REMOVED_SERVICES), 'lawn_care_recurring']);
 
 let lawnStandardRetired = true;
 
@@ -32,7 +60,7 @@ export function setLawnStandardRetired(retired) {
 }
 
 export function retiredSaleServiceKeys() {
-  const keys = new Set(['tree_shrub_quarterly', 'tree_shrub_6week', 'lawn_care_quarterly', 'german_roach_initial', 'german_roach', 'top_dressing', 'dethatching']);
+  const keys = new Set(['tree_shrub_quarterly', 'tree_shrub_6week', 'lawn_care_quarterly', 'german_roach_initial', 'german_roach', 'top_dressing', 'dethatching', ...Object.keys(REMOVED_SERVICES)]);
   if (lawnStandardRetired) keys.add('lawn_care_recurring');
   return keys;
 }
@@ -43,6 +71,8 @@ export function retiredSaleKeyForLabel(text) {
     return 'tree_shrub_quarterly';
   }
   if (TREE_SHRUB_LABEL_RE.test(text) && NINE_VISIT_CADENCE_RE.test(text)) return 'tree_shrub_6week';
+  const removed = removedServiceKey(text);
+  if (removed) return removed;
   const whole = RETIRED_WHOLE_SERVICES.find(([label]) => label.test(text));
   if (whole) return whole[1];
   if (LAWN_CARE_LABEL_RE.test(text)) {

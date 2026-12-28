@@ -44,7 +44,7 @@ jest.mock('../services/intelligence-bar/circuit-breaker', () => ({
   })),
 }));
 jest.mock('../services/intelligence-bar/tool-events', () => ({ recordToolEvent: (...args) => mockToolEvent(...args) }));
-jest.mock('../config/models', () => ({ FLAGSHIP: 'test-model' }));
+jest.mock('../config/models', () => ({ FLAGSHIP: 'test-model', anthropicThinkingAlwaysOn: () => false }));
 jest.mock('../services/intelligence-bar/pending-actions', () => ({
   TTL_MINUTES: 10,
   paramsHash: jest.requireActual('../services/intelligence-bar/pending-actions').paramsHash,

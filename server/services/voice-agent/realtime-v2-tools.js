@@ -36,12 +36,8 @@ const REALTIME_V2_TOOL_DEFS = Object.freeze([
 
 function activeRealtimeV2Tools({ officeOpen = null, practiceLine = false } = {}) {
   const allowTransfer = !practiceLine && require('./relay-transfer').isTransferAvailable(officeOpen);
-  const turfOn = Boolean(require('../../config/feature-gates').turfPricingV2Live?.());
   return REALTIME_V2_TOOL_DEFS
-    .filter((t) => (!practiceLine || PRACTICE_ALLOWED_TOOLS.has(t.name)) && (t.name !== 'transfer_to_office' || allowTransfer))
-    .map((t) => (t.name === 'get_pricing' && turfOn
-      ? { ...t, parameters: { ...t.parameters, properties: { ...t.parameters.properties, service: { type: 'string', enum: [...BASE_PRICING_SERVICES, 'fire_ant_yard', 'web_sweep'], description: t.parameters.properties.service.description } } } }
-      : t));
+    .filter((t) => (!practiceLine || PRACTICE_ALLOWED_TOOLS.has(t.name)) && (t.name !== 'transfer_to_office' || allowTransfer));
 }
 
 function formatArrivalRange(windowStart, fallbackLabel) {

@@ -6,7 +6,7 @@
  * keeps it in the Keychain of that iPhone.
  *
  * Its type is PASS_TYPE, never 'access', so every staff verifier refuses it with no change of its own, exactly as
- * mcp-admin-key.js explains: a new scope on an access token would still be a full staff sign-in. It opens two doors
+ * mcp-admin-key.js explains: a new scope on an access token would still be a full staff sign-in. It opens three doors
  * (routes/glasses-commands.js) and nothing else.
  *
  * Read again on every request: the row (one iPhone can be shut out alone), the sign-in it came from (sign-out ends it),

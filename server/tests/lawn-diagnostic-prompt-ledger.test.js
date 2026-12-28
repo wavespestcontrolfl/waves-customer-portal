@@ -146,7 +146,7 @@ describe('runWriter (Stage 3, OpenAI primary) — ledgerCall + empty-summary rej
       ok: true,
       status: 200,
       json: async () => ({
-        model: 'gpt-5.5',
+        model: 'gpt-6.2-sol',
         output_text: JSON.stringify({ customer_summary: 'Clear lawn summary.' }),
         usage: { input_tokens: 80, output_tokens: 20 },
       }),
@@ -162,7 +162,7 @@ describe('runWriter (Stage 3, OpenAI primary) — ledgerCall + empty-summary rej
       ok: true,
       status: 200,
       json: async () => ({
-        model: 'gpt-5.5',
+        model: 'gpt-6.2-sol',
         output_text: JSON.stringify({ customer_summary: '   ' }),
       }),
     }));

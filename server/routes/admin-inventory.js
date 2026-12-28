@@ -3354,7 +3354,7 @@ router.post('/tech-cart/lines', techCartRoute((techCart, req) => require('../ser
   db, inventoryOperations, withoutOrderDetails, body: req.body, isAdmin: false,
   actorId: req.technicianId, actorName: req.technician?.name, techSource: techCart.SOURCE_TECH_CART,
 })));
-router.post('/tech-cart/order', techCartRoute((techCart, req, requestIds) => techCart.orderCart({ requestIds, branchId: req.body.branchId, techId: req.technicianId, techName: req.technician?.name })));
+router.post('/tech-cart/order', techCartRoute((techCart, req, requestIds) => techCart.orderCart({ requestIds, branchId: req.body.branchId, buy: req.body.buy, techId: req.technicianId, techName: req.technician?.name })));
 router.post('/tech-cart/decide', requireAdmin, techCartRoute((techCart, req, requestIds) => techCart.decideCart({ requestIds, approve: req.body.approve === true, adminId: req.technicianId })));
 router.post('/tech-cart/:id/count', techCartRoute((techCart, req) => techCart.changeTechLine({
   requestId: req.params.id, techId: req.technicianId, count: req.body?.count, sizeKey: req.body?.sizeKey, expectedQuantity: req.body?.expectedQuantity,

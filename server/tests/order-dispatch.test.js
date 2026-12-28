@@ -726,6 +726,14 @@ test('an unreadable pack size parks no_pack_size — never a raw inventory amoun
   expect(notify.mock.calls[0][3].detail).toMatch(/pack size/);
 });
 
+test('vendorOrderQuantity: an amount rounded when it was saved is still the same number of packages', () => {
+  const packages = (requested_quantity, unit, quantity) => dispatch.vendorOrderQuantity({ adapter: { packagedQuantity: true }, request: { requested_quantity, unit }, pricing: { quantity } }).quantity;
+  // 78 fl oz is 0.609375 gal, saved as 0.6094
+  expect([1, 2, 3, 12].map((count) => packages((count * 0.6094).toFixed(4), 'gal', '78 fl oz'))).toEqual([1, 2, 3, 12]);
+  expect(packages('0.61', 'gal', '78 fl oz')).toBe(2); // really more than one
+  expect(packages('0.01', 'gal', '1 ml')).toBe(38); // a pack too small for four decimals is counted exactly
+});
+
 test('vendorOrderQuantity: packages by pack size in the same dimension; counts for a count vendor', () => {
   const s1 = { key: 'siteone', packagedQuantity: true };
   const sm = { key: 'stickermule', packagedQuantity: false };
