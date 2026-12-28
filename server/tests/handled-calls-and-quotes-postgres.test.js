@@ -18,6 +18,7 @@ const { listHeldVisits, dismissHeldVisit } = require('../services/call-held-visi
 const { handledByEstimateId, lastCalledAtByEstimateId } = require('../services/estimate-call-list');
 const { findAcceptedUnscheduledIds, findBookedSinceSentIds } = require('../services/accepted-unscheduled-estimates');
 const { churnedAfter, quoteCustomerLeftSql } = require('../services/customer-stages');
+const { STILL_DECIDING_ACTION } = require('../services/estimate-change-request');
 const { leadsWaitingForEstimate, loadStaleDraftsBucket } = require('../services/lead-followup-queue');
 const { loadActionableUnsentDrafts } = require('../services/estimate-stuck-alert');
 const { _private: { loadUnkeptPromises } } = require('../services/promised-estimate-watcher');
@@ -362,6 +363,16 @@ postgres('handled calls and quotes (PostgreSQL)', () => {
       await mockTrx('short_codes').insert({ code: randomUUID(), target_url: 'https://example.invalid/book', entity_type: 'estimates', entity_id: open, click_count: 1, last_clicked_at: hours(-6) });
       expect(await chased(open)).toBe(false);
       await mockTrx('short_codes').where({ entity_id: open }).update({ last_clicked_at: hours(-1) });
+      expect(await chased(open)).toBe(true);
+    });
+
+    test('a "still deciding" answer after they left brings it back; one from before does not', async () => {
+      const id = await customer();
+      const open = await quote(id, { created_at: hours(-60) });
+      await leaves(id, hours(-5));
+      await mockTrx('activity_log').insert({ customer_id: id, estimate_id: open, action: STILL_DECIDING_ACTION, description: 'Fixture', metadata: '{}', created_at: hours(-6) });
+      expect(await chased(open)).toBe(false);
+      await mockTrx('activity_log').where({ estimate_id: open }).update({ metadata: JSON.stringify({ reason: 'price', reason_at: hours(-1).toISOString() }) });
       expect(await chased(open)).toBe(true);
     });
 
