@@ -16,39 +16,43 @@
 const { createHash } = require('node:crypto');
 const db = require('../models/db');
 const logger = require('./logger');
-const { creditCategory, LOOKBACK_DAYS, PERFORMED_OUTCOME_SQL, SOURCES_SQL, SOURCE_OF_SQL } = require('./callback-credit');
+const { creditCategory, LOOKBACK_DAYS, PERFORMED_OUTCOME_SQL, SOURCES_SQL, SOURCE_OF_SQL, LINKED_SQL } = require('./callback-credit');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CHANGED = 'This visit changed. Check it and try again.';
 const refuse = (status, code, message) => Object.assign(new Error(message), { status, code, isOperational: true });
 
 /**
- * The visits `visitId` may put right, newest first: { id, date, service, technician, inWindow }. An
- * old record with no visit fits too (id null): it cannot be linked or picked, but it means another visit is not the only one. The visit it is linked to
- * now is listed even once the re-service has moved more than LOOKBACK_DAYS past it (inWindow false). A finished re-service is
- * read as the score reads it: the day and service of its newest completed, performed record.
+ * The visits `visitId` may put right, newest first: { id, date, service, technician, fits, inWindow }. The visit it is linked
+ * to is always listed while its link counts, even once the re-service has moved more than LOOKBACK_DAYS past it (inWindow
+ * false) or is another service or day (fits false), so the office can always see and change it. A finished re-service is read
+ * as the score reads it: the day and service of its newest completed, performed record. An old record with no visit fits too
+ * (id null): it cannot be linked or picked, but it means another visit is not the only one.
  */
 async function candidatesFor(conn, visitId) {
+  const callback = { customer: 'cv.customer_id', visit: 'cv.id', scheduled: 'cv', day: 'cb.day', recordedAt: 'cb.recorded_at' };
   const { rows } = await conn.raw(`
     SELECT src.scheduled_service_id AS id, to_char(src.service_date, 'YYYY-MM-DD') AS date, src.service_type AS service, t.name AS technician,
-           COALESCE(own.service_type, cv.service_type) AS callback_service, src.service_date >= cb.day - CAST(? AS integer) AS in_window
+           COALESCE(own.service_type, cv.service_type) AS callback_service, COALESCE(src.scheduled_service_id = cv.corrects_visit_id, false) AS linked,
+           (${SOURCE_OF_SQL('src', callback)}) AS earlier, src.service_date >= cb.day - CAST(? AS integer) AS in_window
       FROM scheduled_services cv
       LEFT JOIN LATERAL (SELECT r.service_date, r.service_type, r.created_at FROM service_records r
         WHERE r.scheduled_service_id = cv.id AND r.status = 'completed' AND ${PERFORMED_OUTCOME_SQL('r')} ORDER BY r.created_at DESC, r.id DESC LIMIT 1) own ON true
      CROSS JOIN LATERAL (SELECT COALESCE(own.service_date, cv.scheduled_date) AS day, COALESCE(own.created_at, cv.completed_at, now()) AS recorded_at) cb
       JOIN ${SOURCES_SQL} src
-        ON ${SOURCE_OF_SQL('src', { customer: 'cv.customer_id', visit: 'cv.id', scheduled: 'cv', day: 'cb.day', recordedAt: 'cb.recorded_at' })}
-       AND (src.service_date >= cb.day - CAST(? AS integer) OR src.scheduled_service_id = cv.corrects_visit_id)
+        ON (${LINKED_SQL('src', callback)})
+        OR (src.service_date >= cb.day - CAST(? AS integer) AND ${SOURCE_OF_SQL('src', callback)})
       LEFT JOIN technicians t ON t.id = src.technician_id
      WHERE cv.id = ?
      ORDER BY src.service_date DESC, src.created_at DESC`, [LOOKBACK_DAYS, LOOKBACK_DAYS, visitId]);
-  return rows.filter((row) => creditCategory(row.service) === creditCategory(row.callback_service))
-    .map((row) => ({ id: row.id, date: row.date, service: row.service, technician: row.technician, inWindow: row.in_window }));
+  return rows.map((row) => ({ ...row, fits: row.earlier && creditCategory(row.service) === creditCategory(row.callback_service) }))
+    .filter((row) => row.fits || row.linked)
+    .map(({ id, date, service, technician, fits, in_window: inWindow }) => ({ id, date, service, technician, fits, inWindow }));
 }
 
 /** The one visit that fits, or null when several or none do, or when it is an old record with no visit. */
 async function onlyCandidate(conn, visitId) {
-  const open = (await candidatesFor(conn, visitId)).filter((visit) => visit.inWindow);
+  const open = (await candidatesFor(conn, visitId)).filter((visit) => visit.fits && visit.inWindow);
   return open.length === 1 && open[0].id ? open[0] : null;
 }
 
@@ -61,7 +65,7 @@ const save = (trx, id, link, setBy) => trx('scheduled_services').where({ id }).u
 async function settle(trx, visit) {
   if (visit.is_callback !== true) return save(trx, visit.id, null, null);
   if (visit.corrects_visit_set_by === 'cleared') return null;
-  if (visit.corrects_visit_id && (await candidatesFor(trx, visit.id)).some(({ id }) => id === visit.corrects_visit_id)) return null;
+  if (visit.corrects_visit_id && (await candidatesFor(trx, visit.id)).some(({ id, fits }) => fits && id === visit.corrects_visit_id)) return null;
   const only = await onlyCandidate(trx, visit.id);
   const link = only && await isFree(trx, only.id) ? only.id : null;
   return link || visit.corrects_visit_set_by ? save(trx, visit.id, link, link && 'automatic') : null;

@@ -31,6 +31,7 @@
  */
 const { classifyServiceCategory } = require('./auto-dispatch/service-category');
 const { NON_PERFORMED_VISIT_OUTCOMES } = require('./visit-outcomes');
+const { STREET_SUFFIX_CANON, DIRECTIONAL_CANON, UNIT_DESIGNATOR_WORDS } = require('./customer-property-address-keys');
 
 const LOOKBACK_DAYS = 60;
 
@@ -46,8 +47,14 @@ const PERFORMED_OUTCOME_SQL = (alias) => `COALESCE(${alias}.structured_notes->>'
 const VISIT_IS_CALLBACK_SQL = (alias) => `(${alias}.is_callback IS TRUE OR (${alias}.scheduled_service_id IS NOT NULL AND EXISTS (
          SELECT 1 FROM service_records vcb WHERE vcb.scheduled_service_id = ${alias}.scheduled_service_id AND vcb.is_callback IS TRUE)))`;
 
-// SQL for an address as one comparable text: street, unit and ZIP.
-const ADDRESS_SQL = (line, zip) => `lower(concat_ws('|', btrim(${line}1), COALESCE(btrim(${line}2), ''), left(btrim(${zip}), 5)))`;
+// SQL for an address as one comparable text: the words of its street and unit, spelled as customer-property-address-keys.js
+// spells them ("Dr" = "Drive", "Apt 2" = "#2" = "2"), then the ZIP.
+const WORDS_SQL = Object.entries({ ...STREET_SUFFIX_CANON, ...DIRECTIONAL_CANON, ...Object.fromEntries([...UNIT_DESIGNATOR_WORDS].map((word) => [word, ''])) })
+  .map(([word, spelled]) => `('${word}', '${spelled}')`).join(', ');
+const ADDRESS_SQL = (line, zip) => `(SELECT string_agg(COALESCE(known.spelled, part.word), ' ' ORDER BY part.at) || '|' || COALESCE(left(btrim(${zip}), 5), '')
+             FROM regexp_split_to_table(lower(concat_ws(' ', ${line}1, ${line}2)), '[^a-z0-9]+') WITH ORDINALITY part(word, at)
+             LEFT JOIN (VALUES ${WORDS_SQL}) known(word, spelled) ON known.word = part.word
+            WHERE COALESCE(known.spelled, part.word) <> '')`;
 // SQL for the home a visit was at, as text: its property; else the address saved on it (a customer merge keeps one), as the
 // customer's property there, or the address itself when they have none; else the customer's primary home
 // (reservice-fold.js's rule). `visit` names the scheduled_services row, which may be missing.
@@ -73,6 +80,9 @@ const SOURCE_OF_SQL = (src, callback) => `${src}.customer_id = ${callback.custom
        AND (${callback.visit} IS NULL OR ${src}.scheduled_service_id IS DISTINCT FROM ${callback.visit})
        AND ${src}.home IS NOT DISTINCT FROM ${HOME_SQL(callback.customer, callback.scheduled)}
        AND (${src}.service_date < ${callback.day} OR (${src}.service_date = ${callback.day} AND ${src}.created_at < ${callback.recordedAt}))`;
+// SQL condition: that work is the visit this callback is linked to, still the same customer's and at the same home.
+const LINKED_SQL = (src, callback) => `${src}.scheduled_service_id = ${callback.scheduled}.corrects_visit_id AND ${src}.customer_id = ${callback.customer}
+       AND ${src}.home IS NOT DISTINCT FROM ${HOME_SQL(callback.customer, callback.scheduled)}`;
 
 const visitKey = (alias) => `COALESCE(${alias}.scheduled_service_id::text, ${alias}.id::text)`;
 const performedCompleted = (alias) => `
@@ -137,7 +147,7 @@ async function callbackCreditByTechnician(conn, {
       LEFT JOIN scheduled_services cv ON cv.id = cb.scheduled_service_id
       LEFT JOIN src
         ON src.id <> cb.id AND cv.corrects_visit_set_by IS DISTINCT FROM 'cleared'
-       AND ((src.scheduled_service_id = cv.corrects_visit_id AND src.customer_id = cb.customer_id AND src.home IS NOT DISTINCT FROM ${HOME_SQL('cb.customer_id', 'cv')})
+       AND ((${LINKED_SQL('src', { customer: 'cb.customer_id', scheduled: 'cv' })})
          OR (src.service_date >= cb.service_date - CAST(? AS integer) AND src.technician_id IS NOT NULL
              AND ${SOURCE_OF_SQL('src', { customer: 'cb.customer_id', visit: 'cb.scheduled_service_id', scheduled: 'cv', day: 'cb.service_date', recordedAt: 'cb.created_at' })}))
      WHERE ${side.where}
@@ -173,5 +183,5 @@ async function callbackCreditByTechnician(conn, {
 }
 
 module.exports = {
-  callbackCreditByTechnician, creditCategory, LOOKBACK_DAYS, PERFORMED_OUTCOME_SQL, VISIT_IS_CALLBACK_SQL, SOURCES_SQL, SOURCE_OF_SQL,
+  callbackCreditByTechnician, creditCategory, LOOKBACK_DAYS, PERFORMED_OUTCOME_SQL, VISIT_IS_CALLBACK_SQL, SOURCES_SQL, SOURCE_OF_SQL, LINKED_SQL,
 };
