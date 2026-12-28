@@ -116,3 +116,13 @@ it('a stop the truck left open is nobody\'s place: the rest counts from the truc
   expect(left).toEqual({ job_id: 'a', arrival_min: null, late: false, leave_by: null, left: true });
   expect(next.arrival_min).toBe(at(10) + driveMin(TRUCK, B));
 });
+
+it('every service of a stop the truck left was left with it, and a visit on its own was not', () => {
+  const there = { status: 'on_site', arrived_at: et(9) };
+  const rows = [row('a', '09:00', A, { ...there, visit_id: 'g' }), row('b', '09:00', A, { ...there, visit_id: 'g' }), row('c', '10:00', B)];
+  const answer = arrivalsOf(rows, day(at(10), { left: new Set(['a']) }));
+  expect(answer.map((stop) => stop.left)).toEqual([true, true, false]);
+  expect(answer[2].arrival_min).toBe(at(10) + driveMin(TRUCK, B));
+  const alone = [row('a', '09:00', A, there), row('b', '09:00', A, there)];
+  expect(arrivalsOf(alone, day(at(10), { left: new Set(['a']) })).map((stop) => stop.left)).toEqual([true, false]);
+});

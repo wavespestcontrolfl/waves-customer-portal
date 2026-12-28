@@ -95,6 +95,9 @@ function lastStart(row, drive) {
 const SOON_MIN = 30;
 const isSoon = (by, nowMin) => by != null && by >= nowMin && by - nowMin <= SOON_MIN;
 
+// The question names one visit of the stop; the others there were left with it.
+const leftStop = (row, open, ids) => open.some(({ id, visit_id: group }) => ids?.has(id) && (id === row.id || (group && group === row.visit_id)));
+
 const samePin = (a, b) => Boolean(a && b) && a.lat === b.lat && a.lng === b.lng;
 
 /**
@@ -105,7 +108,7 @@ const samePin = (a, b) => Boolean(a && b) && a.lat === b.lat && a.lng === b.lng;
  */
 function arrivalsOf(rows, day) {
   const open = rows.filter((row) => row.status !== 'completed');
-  const left = open.filter((row) => row.status === 'on_site' && day.left?.has(row.id));
+  const left = open.filter((row) => row.status === 'on_site' && leftStop(row, open, day.left));
   const here = open.filter((row) => row.status === 'on_site' && !left.includes(row));
   // The stop they are driving to comes before the rest of the route.
   const driving = open.filter((row) => row.status === 'en_route');

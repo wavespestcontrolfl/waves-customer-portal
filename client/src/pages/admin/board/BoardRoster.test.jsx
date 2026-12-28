@@ -133,12 +133,12 @@ describe('visits nobody has', () => {
   });
 });
 
-it('an open report is said by its customer, and not that they are still there', () => {
+it('an open report is said once by its customer, however many services are there, and not that they are still there', () => {
   const visit = job({ technician_id: 't1' });
   const on = tech({ status: 'on_site', current_job_id: 'j1' });
   render(
     <MemoryRouter>
-      <BoardRoster routes={[{ tech: on, name: 'Tech One', color: 'navy', stops: [{ job: visit, left: true }], next: undefined }]} jobs={[visit]} jobsById={new Map([['j1', visit]])} onOpenTech={vi.fn()} onOpenJob={vi.fn()} />
+      <BoardRoster routes={[{ tech: on, name: 'Tech One', color: 'navy', stops: [{ job: visit, left: true }, { job: { ...visit, id: 'j2' }, left: true }], next: undefined }]} jobs={[visit]} jobsById={new Map([['j1', visit]])} onOpenTech={vi.fn()} onOpenJob={vi.fn()} />
     </MemoryRouter>,
   );
   expect(techRow()).toHaveTextContent(/^Tech OneReport open: Sample A\.$/);

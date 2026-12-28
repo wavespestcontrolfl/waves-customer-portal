@@ -19,7 +19,7 @@ function RowNote({ route: { tech, next, stops }, job, old }) {
     <>
       {elsewhere && <span className="block">{whereabouts(tech, job)}</span>}
       {next && <span className="block">{timeOf(next.job)} {customerOf(next.job)}</span>}
-      {left.map((stop) => <span key={stop.job.id} className="block font-semibold text-alert-fg">Report open: {customerOf(stop.job)}</span>)}
+      {[...new Set(left.map((stop) => customerOf(stop.job)))].map((name) => <span key={name} className="block font-semibold text-alert-fg">Report open: {name}</span>)}
       {old && <span className="block text-alert-fg">{old}</span>}
     </>
   );

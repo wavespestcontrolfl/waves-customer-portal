@@ -10,7 +10,7 @@ import { useClosest } from './closest';
 const routes = [{ tech: { id: 't1' }, name: 'Ann' }];
 const job = (id, technician = null, status = 'confirmed') => ({ id, technician_id: technician, status, window_start: '14:00' });
 const closest = async (jobs) => {
-  const hook = renderHook((props) => useClosest(props.jobs, routes), { initialProps: { jobs } });
+  const hook = renderHook((props) => useClosest(props.jobs, props.routes || routes), { initialProps: { jobs } });
   await act(async () => {});
   return hook;
 };
@@ -33,4 +33,14 @@ it('names who would take each service of a stop and the driving it adds, and nob
 it('asks nothing while every visit has someone', async () => {
   const { result } = await closest([job('a', 't1'), job('b', null, 'completed')]);
   expect([result.current, adminFetch.mock.calls]).toEqual([{}, []]);
+});
+
+it('no longer names someone who is out, and asks again who else could', async () => {
+  adminFetch.mockResolvedValueOnce({ visits: [{ visitIds: ['a'], suggestedId: 't1', addedMinutes: 9 }] }).mockRejectedValueOnce(new Error('down'));
+  const { result, rerender } = await closest([job('a')]);
+  expect(result.current).toEqual({ a: 'Ann, 9 min more' });
+  rerender({ jobs: [job('a')], routes: [{ tech: { id: 't1', out_today: true }, name: 'Ann' }] });
+  await act(async () => {});
+  expect(adminFetch).toHaveBeenCalledTimes(2);
+  expect(result.current).toEqual({ a: undefined });
 });
