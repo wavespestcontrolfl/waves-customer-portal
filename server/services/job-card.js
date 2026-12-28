@@ -522,7 +522,7 @@ const ADDON_PROGRAMS = Object.freeze({
   // mosquito_misting program, which must be allowed here or the barrier fallback would hand the visit the barrier spray steps.
   mosquito: { any: ['mosquito', 'mosquito_misting'], fallback: 'mosquito' },
   // Beetle heat and vendor work applies no product.
-  termite: { any: ['termite'], fallback: 'termite', nonChemical: ['powderpost_beetle'] },
+  termite: { any: ['termite'], fallback: 'termite', nonChemical: ['powderpost_beetle', 'powderpost_beetle_furniture'] },
   rodent: {
     any: ['rodent'],
     fallback: 'rodent',

@@ -59,6 +59,7 @@ describe('PR 1 audit closeout truth, trap count-out & explicit routing', () => {
       expect(Object.keys(EXPLICIT_KEY_APPLICATION_LOG).sort()).toEqual([
         'plugging',
         'powderpost_beetle',
+        'powderpost_beetle_furniture',
         'rodent_bait_quarterly',
         'rodent_bait_setup',
         'rodent_general_one_time',

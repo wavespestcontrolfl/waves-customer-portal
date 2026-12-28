@@ -180,6 +180,7 @@ const ONE_TIME_GENERIC_BY_DESIGN = [
   'bora_care',
   // Beetle heat and vendor work (migration 20261228235500): no typed form records a heat treatment.
   'powderpost_beetle',
+  'powderpost_beetle_furniture',
   // Area add-on treatments (owner rulings 2026-10-08, migration
   // 20261008200000), generic for the same truthfulness rule: the typed
   // one_time_lawn_treatment form records fertilizer/pesticide/amendment/

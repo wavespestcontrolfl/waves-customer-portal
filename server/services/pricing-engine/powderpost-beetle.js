@@ -10,6 +10,8 @@
 const { POWDERPOST_BEETLE } = require('./constants');
 
 const LINE = { service: 'powderpost_beetle', catalogServiceKey: 'powderpost_beetle', warnings: [] };
+// Its own library row, so a booked visit says whether it is heat at the home or furniture sent out.
+const FURNITURE = { catalogServiceKey: 'powderpost_beetle_furniture' };
 const BARE_WOOD = new Set(['bare_floor', 'open_walls']);
 const HEAT_SCOPE = { finished_trim: 'finished trim or built-ins', finished_floor: 'raised wood floor' };
 const REVIEW_REASON = 'beetle_heat_price_needs_review';
@@ -50,9 +52,9 @@ function quoteLine(reason, extra = {}) {
 
 function priceFurniture(options) {
   const cost = options.operatorAdjustmentsAllowed === false ? null : positive(options.subcontractCost);
-  if (!cost) return quoteLine('Furniture is treated at an outside chamber. Enter their cost to price it.');
+  if (!cost) return quoteLine('Furniture is treated at an outside chamber. Enter their cost to price it.', FURNITURE);
   return {
-    ...LINE, treatment: 'CHAMBER',
+    ...LINE, ...FURNITURE, treatment: 'CHAMBER',
     price: Math.ceil(cost * POWDERPOST_BEETLE.subcontractMarkup),
     onSiteMinutes: POWDERPOST_BEETLE.furnitureOnSiteMinutes,
     detail: 'Furniture treated at an outside chamber', quoteRequired: false,

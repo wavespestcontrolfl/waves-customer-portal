@@ -314,6 +314,7 @@ const SERVICE_KEY_BINDINGS = Object.freeze({
   bora_care: ['termite_localized', null],
   // Not the termite module: a beetle report must not talk about termites.
   powderpost_beetle: ['other_targeted_pest', null],
+  powderpost_beetle_furniture: ['other_targeted_pest', null],
   cockroach_control: ['cockroach', 'cockroach'],
   german_roach: ['cockroach', 'cockroach'],
   german_roach_initial: ['cockroach', 'cockroach'],

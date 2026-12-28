@@ -549,8 +549,10 @@ function indexServicesForSchedule(rows = []) {
 // one engine key serves six rows, and "Fire Ant Yard Treatment" reads as the
 // generic fire ant or lawn service to a name matcher. No row for the key
 // means unmatched, not a guess (the visit then carries no add-on identity
-// and the job card withholds its governed rate). Every other line goes to the
-// name and key matcher below.
+// and the job card withholds its governed rate). A beetle line is the same:
+// heat and furniture sent out share one engine key and one name. Every other
+// line goes to the name and key matcher below.
+const FROZEN_CATALOG_KEY_SERVICES = new Set(['area_addon', 'powderpost_beetle']);
 const {
   reconcileLawnMosquitoMatch,
   soldLawnTreatmentRow,
@@ -559,7 +561,7 @@ const {
 } = require('../services/estimate-lawn-mosquito-match');
 
 function serviceCatalogMatch(line, serviceIndex, opts = {}) {
-  if (normalizeServiceKey(line?.service || '') === 'area_addon') {
+  if (FROZEN_CATALOG_KEY_SERVICES.has(normalizeServiceKey(line?.service || ''))) {
     return serviceIndex.byKey.get(normalizeServiceKey(line?.catalogServiceKey || '')) || null;
   }
   return soldLawnTreatmentRow(line, serviceIndex) || reconcileLawnMosquitoMatch(line, lineServiceCatalogMatch(line, serviceIndex), serviceIndex, opts, {

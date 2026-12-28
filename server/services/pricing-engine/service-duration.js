@@ -6,7 +6,7 @@
  * or completed-visit job-costing standards.
  */
 
-const { BED_BUG, RODENT, SPECIALTY } = require('./constants');
+const { BED_BUG, POWDERPOST_BEETLE, RODENT, SPECIALTY } = require('./constants');
 const {
   TERMITE_BAIT_INSTALL_OFFICE_REASON,
   roundToNearestHour,
@@ -496,7 +496,9 @@ const SERVICE_DURATION_HANDLERS = Object.freeze({
   rodent_sanitation: (line) => sanitationOnSiteMinutes(line),
   bed_bug: (line) => bedBugOnSiteMinutes(line),
   bed_bug_treatment: (line) => bedBugOnSiteMinutes(line),
-  powderpost_beetle: fixedOrExplicitMinutes(600),
+  // The booking copy of a line drops its minutes, so the library row it names says which job it is.
+  powderpost_beetle: (line) => explicitLineMinutes(line)
+    ?? (line.catalogServiceKey === 'powderpost_beetle_furniture' ? POWDERPOST_BEETLE.furnitureOnSiteMinutes : POWDERPOST_BEETLE.heat.onSiteMinutes),
   plugging: (line) => pluggingOnSiteMinutes(line),
   foam_drill: (line) => foamOnSiteMinutes(line),
   foam_recurring: (line) => foamOnSiteMinutes(line),

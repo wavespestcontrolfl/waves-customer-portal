@@ -184,6 +184,7 @@ const SERVICE_KEY_RULES = {
   lawn_soil_test: { eligible: false, reason: 'inspection_lane' },
   bora_care: { eligible: false, reason: 'localized_treatment_lane' },
   powderpost_beetle: { eligible: false, reason: 'localized_treatment_lane' },
+  powderpost_beetle_furniture: { eligible: false, reason: 'localized_treatment_lane' },
   // Area add-ons (20261008200000, owner rulings 2026-10-08). The two whole-
   // lawn broadcasts mirror fire_ant (the treated geometry is the lawn); the
   // rest treat beds, hard surfaces, a damaged-turf spot or webs - a lawn or

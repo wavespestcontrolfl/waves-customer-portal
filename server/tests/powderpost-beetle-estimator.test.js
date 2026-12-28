@@ -13,6 +13,8 @@ const { evaluateMultiHourOfficeSchedule } = require('../services/pricing-engine/
 const { bedBugMethodPrices } = require('../services/bed-bug-method-prices');
 const { classifyCatalogRow } = require('../config/completion-lane-registry');
 const migration = require('../models/migrations/20261228235500_powderpost_beetle_catalog');
+const furnitureMigration = require('../models/migrations/20261228235900_beetle_furniture_catalog');
+const { POWDERPOST_BEETLE } = require('../services/pricing-engine/constants');
 
 const PROFILE = { homeSqFt: 1400, lotSqFt: 7500, stories: 1 };
 const input = (options, selected = ['POWDERPOST_BEETLE']) => translateV2CallToV1Input(PROFILE, selected, options);
@@ -42,6 +44,12 @@ describe('beetle prices', () => {
   test('furniture is the vendor cost x 1.25, rounded up', () => {
     expect(line({ beetleItem: 'furniture', beetleSubcontractCost: '400' }).price).toBe(500);
     expect(line({ beetleItem: 'furniture', beetleSubcontractCost: '401' }).price).toBe(502);
+  });
+
+  test('furniture names its own library row, priced or not, and heat keeps the beetle row', () => {
+    expect(line({ beetleItem: 'furniture', beetleSubcontractCost: 400 }).catalogServiceKey).toBe('powderpost_beetle_furniture');
+    expect(line({ beetleItem: 'furniture' }).catalogServiceKey).toBe('powderpost_beetle_furniture');
+    expect(line(TRIM).catalogServiceKey).toBe('powderpost_beetle');
   });
 
   test('bare wood is sold as Bora-Care at its own price', () => {
@@ -87,10 +95,25 @@ describe('booking', () => {
     expect(booked(bedBug('CHEMICAL'))).toMatchObject({ multiHourOfficeSchedule: false, onSiteMinutes: 60 });
   });
 
+  test('furniture sent out is a one hour stop, still booked by the office', () => {
+    expect(booked(quote({ beetleItem: 'furniture', beetleSubcontractCost: 400 }))).toMatchObject({ multiHourOfficeSchedule: true, onSiteMinutes: 60 });
+  });
+
   test('the catalog row is staff-sold and reports on the generic form', () => {
     const { services, service_completion_profiles: profile } = migration.ROWS;
     expect(services).toMatchObject({ service_key: 'powderpost_beetle', booking_enabled: false, public_quote_selectable: false });
     expect(classifyCatalogRow({ ...services, findings_type: profile.project_type, project_type: profile.project_type }).lane).toBeTruthy();
+  });
+
+  test('the furniture row matches the heat row except for its name, its minutes and its engine key', () => {
+    const heat = migration.ROWS;
+    const furniture = furnitureMigration.ROWS;
+    expect(furniture.services).toMatchObject({ service_key: 'powderpost_beetle_furniture', default_duration_minutes: POWDERPOST_BEETLE.furnitureOnSiteMinutes });
+    expect(furniture.services.engine_keys).toBeUndefined();
+    const own = ['service_key', 'name', 'short_name', 'description', 'internal_notes', 'engine_keys', 'base_price', 'price_range_min', 'price_range_max', 'default_duration_minutes', 'max_duration_minutes', 'service_name_snapshot', 'service_label', 'notes'];
+    const shared = (row) => Object.fromEntries(Object.entries(row).filter(([column]) => !own.includes(column)));
+    for (const table of Object.keys(heat)) expect(shared(furniture[table])).toEqual(shared(heat[table]));
+    expect(classifyCatalogRow({ ...furniture.services, findings_type: null, project_type: null }).lane).toBe(classifyCatalogRow({ ...heat.services, findings_type: null, project_type: null }).lane);
   });
 });
 

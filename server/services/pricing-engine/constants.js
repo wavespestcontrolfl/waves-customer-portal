@@ -2837,6 +2837,7 @@ const WAVEGUARD = {
     bed_bug_heat: true,         // Legacy key; excluded with no flat credit
     bora_care: true,            // Excluded — no discount
     powderpost_beetle: true,    // Excluded — no discount (heat and vendor work, same as bed bugs)
+    powderpost_beetle_furniture: true, // Its library row for furniture sent out; carries no engine_keys
     pre_slab_termiticide: true, // Excluded — no discount
     pre_slab_termidor: true,    // Excluded — no discount
     foam_recurring: true,       // Recurring spot-foam: standalone, no WaveGuard tier or bundle % discount (cadence multiplier is its only discount)
