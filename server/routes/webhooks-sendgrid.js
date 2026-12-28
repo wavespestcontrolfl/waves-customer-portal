@@ -209,8 +209,9 @@ router.post('/events', express.raw({ type: '*/*', limit: '1mb' }), async (req, r
       // A rate review reconciliation that could not be recorded must be redelivered — and so
       // must ANY failure to process a bounce / dropped / blocked event (a lookup that failed
       // before the message was even classified would otherwise lose a failure the rate
-      // review letter's notice depends on). The event ledger dedupes what already committed.
-      if (retryCritical || (err && err.retryWebhook) || ['bounce', 'dropped', 'blocked'].includes(String(ev && ev.event || '').toLowerCase())) retryNeeded = true;
+      // review letter's notice depends on), and any failed spam report, or the address would keep
+      // getting email. The event ledger dedupes what already committed.
+      if (retryCritical || (err && err.retryWebhook) || ['bounce', 'dropped', 'blocked', 'spamreport'].includes(String(ev && ev.event || '').toLowerCase())) retryNeeded = true;
     }
   }
   res.status(retryNeeded ? 500 : 200).json({ received: events.length, processed });
@@ -581,16 +582,16 @@ async function handleEvent(ev) {
   // operational contact must reach a human. recordEmailSuppressionForEvent is
   // idempotent (update-else-insert), so webhook redeliveries are safe even
   // without the event ledger.
-  // HARD BOUNCES ONLY: a dead mailbox is dead for every stream, so the
-  // null-group (global) suppression this records is correct. Group-scoped
-  // events (unsubscribes, spam reports) are skipped here — without the
-  // send's stream context a null group_key would make a newsletter opt-out
-  // block unrelated transactional email.
-  // A failed write is NOT caught here: nothing else holds this bounce, so the
+  // Hard bounces and spam complaints: both are facts about the mailbox, so the
+  // null-group (global) suppression this records is correct, as it is on every
+  // tracked send. Unsubscribes are skipped here — without the send's stream
+  // context a null group_key would make a newsletter opt-out block unrelated
+  // transactional email.
+  // A failed write is NOT caught here: nothing else holds this event, so the
   // error reaches /events, which answers non-2xx and SendGrid redelivers it.
   // The alert waits for that redelivery too, since it says the address is
   // suppressed.
-  if (bounceRecovery.isHardBounceEvent(ev)) {
+  if (['bounce', 'spam_complaint'].includes(Object(suppressionForEmailEvent(ev)).suppression_type)) {
     await recordEmailSuppressionForEvent(ev, null, null, eventOccurredAt(ev));
   }
   alertUntrackedHardBounce();

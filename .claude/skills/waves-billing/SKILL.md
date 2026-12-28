@@ -28,7 +28,12 @@ payment path).
    rate (it's configured via basis points and has changed before). Displayed
    amount, PaymentIntent amount, and the recorded `payments.card_surcharge`
    must all come from the same call.
-2. **Deposit surcharge follows the 2026-07-13 owner ruling** (which REVERSED
+2. **New estimate deposits are retired (owner ruling 2026-08-10).** Nothing asks
+   for or charges one, and the four public deposit routes only answer "no
+   deposit is required" (`server/routes/estimate-slots-public.js`). The rest of
+   this item and item 3 explain how OLD deposits were charged and credited:
+   use them for those records only.
+   **Deposit surcharge follows the 2026-07-13 owner ruling** (which REVERSED
    the 2026-06-12 blanket exemption — do not cite the old "permanently
    exempt" rule; it's dead). Manual card entry on an estimate deposit DOES
    surcharge — credit funding only, priced via `computeChargeAmount` through

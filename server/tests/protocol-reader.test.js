@@ -21,6 +21,7 @@ describe('shared protocol reader', () => {
       'palm_injection',
       'pest',
       'rodent',
+      'specialty_pest',
       'termite',
       'tree_shrub',
     ]);

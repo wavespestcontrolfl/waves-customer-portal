@@ -636,10 +636,11 @@ async function planSeriesTemplates(dbh, rows, ctx) {
 
 // Write the approved plan's template rows in the caller's transaction. Each
 // root is re-read FOR UPDATE and must still yield EXACTLY its approved rows
-// (field, source, before, after): a changed price, or an override or marker
+// (field, source, before, after): a changed price, an override or marker
 // written since the re-plan (which changes WHICH value the scheduler reads),
-// throws and aborts the whole wind-down (tier demote included), exactly like
-// the per-application row CAS.
+// or a discount or add-on saved since it (templateBlockedReason) throws and
+// aborts the whole wind-down (tier demote included), exactly like the
+// per-application row CAS.
 async function applySeriesTemplates(trx, plan) {
   const approved = plan.templateRows || [];
   if (!approved.length) return;
@@ -650,11 +651,13 @@ async function applySeriesTemplates(trx, plan) {
   for (const r of approved) byRoot.set(String(r.rootId), [...(byRoot.get(String(r.rootId)) || []), r]);
   for (const [rootId, rows] of byRoot) {
     const root = await trx('scheduled_services').where({ id: rows[0].rootId }).forUpdate()
-      .first('id', 'recurring_template_overrides', 'estimated_price', 'primary_line_price');
+      .first('id', 'recurring_template_overrides', 'estimated_price', 'primary_line_price', ...TEMPLATE_DISCOUNT_FIELDS);
     const live = root ? templateRowsForRoot(root, rows[0].family, repricedIds, reprice) : [];
     if (live.map(rowKey).sort().join('|') !== rows.map(rowKey).sort().join('|')) {
       throw new Error(`series template CAS failed for root ${rootId} — template changed since the approved preview`);
     }
+    const blocked = await templateBlockedReason(trx, root);
+    if (blocked) throw new Error(`series template CAS failed for root ${rootId} — ${blocked} added since the approved preview`);
     const overrides = readTemplateOverrides(root.recurring_template_overrides);
     for (const r of rows) overrides[r.field] = r.after;
     await trx('scheduled_services').where({ id: rows[0].rootId })

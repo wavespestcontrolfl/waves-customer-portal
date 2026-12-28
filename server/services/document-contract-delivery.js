@@ -16,6 +16,7 @@ const {
   alertBlockedDocumentEmail,
   suppressionReason,
 } = require('./document-email-suppression');
+const { recordDocumentEmail } = require('./document-email-ledger');
 const {
   BUSINESS_PHONE,
   documentContractExpiresAt,
@@ -692,6 +693,7 @@ async function sendEmailDelivery({ contract, customer, recipient, signingUrl, ac
         asmGroupId: sendgrid.serviceGroupId(),
         suppressErrorLog: true,
       });
+      await recordDocumentEmail({ template: DOCUMENT_REQUEST_EMAIL, contract, to: recipient, subject: payload.subject, messageId: result.messageId });
       return { ok: true, provider: 'sendgrid', providerMessageId: result.messageId || null };
     } catch (err) {
       throw deliveryError(`Email delivery failed (status ${err.status || 'unknown'}).`, 422, 'EMAIL_DELIVERY_FAILED');

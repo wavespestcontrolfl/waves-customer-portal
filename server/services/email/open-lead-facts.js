@@ -1,0 +1,104 @@
+'use strict';
+
+/**
+ * What a reply draft may know about the estimate of a lead who writes back.
+ *
+ * A lead has no customer record, so the customer facts never load for them and the draft could not tell that we had
+ * already sent an estimate. These lines ride the TRUSTED system channel, so they hold only fixed service names, our own
+ * dates and our own status words: never a price, an address, or anything the lead typed.
+ *
+ * Read only for mail that provably came from the address on the lead. Fail-soft: any error drafts without the facts.
+ */
+const defaultDb = require('../../models/db');
+const logger = require('../logger');
+const { normalizeAddress, domainFromAddress } = require('./spam-blocker');
+const { formatETDayDate } = require('../../utils/datetime-et');
+const { inferEstimateServiceLines, SERVICE_LINE_LABELS } = require('../estimate-service-lines');
+const { extractEstimateLeadIds } = require('../composer-lead-estimate-link');
+const { applyOpenLeadPredicate } = require('../lead-statuses');
+
+const MAX_ESTIMATES = 3;
+
+// The sender passed strict authentication as their own From address, and a reply goes back to that same address.
+function provenSender(email) {
+  const from = normalizeAddress(email.from_address);
+  if (!from || email.reply_to_invalid !== false) return null;
+  if (normalizeAddress(email.reply_to || email.from_address) !== from) return null;
+  const { hasAlignedAuth } = require('./inbox-hygiene');
+  return hasAlignedAuth(email.authentication_results, domainFromAddress(from), { strict: true }) ? from : null;
+}
+
+// The lead this email joined or, for an email sorted as a request, the one open lead with this address.
+async function findSenderLead(conn, sender, leadId) {
+  const query = applyOpenLeadPredicate(conn('leads').whereNull('deleted_at').whereRaw('LOWER(TRIM(email)) = ?', [sender]));
+  if (leadId) query.where({ id: leadId });
+  const rows = await query.limit(2).select('id', 'estimate_id');
+  return rows.length === 1 ? rows[0] : null;
+}
+
+// An estimate is theirs when it names their address, or names no address and is tied to this lead alone.
+function belongsToSender(estimate, lead, sender) {
+  const addressed = normalizeAddress(estimate.customer_email);
+  if (addressed) return addressed === sender;
+  return extractEstimateLeadIds(estimate).every((id) => id === String(lead.id));
+}
+
+async function findSentEstimates(conn, lead, sender) {
+  const rows = await conn('estimates')
+    .whereNull('archived_at')
+    .whereNotNull('sent_at')
+    .whereIn('status', ['sent', 'viewed', 'expired'])
+    .where(function forThisLead() {
+      this.whereRaw('LOWER(TRIM(customer_email)) = ?', [sender])
+        .orWhereRaw("estimate_data ->> 'lead_id' = ?", [String(lead.id)])
+        .orWhereRaw("estimate_data ->> 'leadId' = ?", [String(lead.id)]);
+      if (lead.estimate_id) this.orWhere('id', lead.estimate_id);
+    })
+    .orderBy('sent_at', 'desc')
+    .limit(MAX_ESTIMATES)
+    .select('*');
+  const { estimateDeliverableUnderGate } = require('../pricing-authority-gate');
+  const theirs = [];
+  for (const row of rows) {
+    if (belongsToSender(row, lead, sender) && await estimateDeliverableUnderGate(conn, row)) theirs.push(row);
+  }
+  return theirs;
+}
+
+function estimateLine(estimate, now) {
+  const names = [...new Set(inferEstimateServiceLines(estimate).map((line) => SERVICE_LINE_LABELS[line.key]).filter(Boolean))];
+  const expires = estimate.expires_at ? new Date(estimate.expires_at) : null;
+  const expired = estimate.status === 'expired' || Boolean(expires && expires < now);
+  return `- ${[
+    names.length ? `includes ${names.join(', ')}` : 'services not listed here',
+    `sent ${formatETDayDate(new Date(estimate.sent_at))}`,
+    expired ? 'EXPIRED: it needs a new one before they can approve it' : 'open: they can approve it from the estimate we sent',
+  ].join(' | ')}`;
+}
+
+async function loadOpenLeadFacts(email, { leadId = null, db: conn = defaultDb, now = new Date() } = {}) {
+  try {
+    const sender = provenSender(email);
+    const lead = sender && await findSenderLead(conn, sender, leadId);
+    if (!lead) return '';
+    const estimates = await findSentEstimates(conn, lead, sender);
+    if (!estimates.length) return '';
+    return [
+      'ESTIMATE WE ALREADY SENT THIS PERSON (Waves records):',
+      ...estimates.map((estimate) => estimateLine(estimate, now)),
+      'Refer to it as "the estimate we sent". Its price is left out on purpose: never state or guess one, and point them to the estimate for it.',
+    ].join('\n');
+  } catch (err) {
+    logger.warn(`[open-lead-facts] estimate facts skipped (email ${email?.id}): ${err.message}`);
+    return '';
+  }
+}
+
+// Adds the facts for a lead who writes back, and for a request from someone who is not a customer yet.
+async function withOpenLeadFacts(prompt, { email, customer, tone, leadId }) {
+  if (tone !== 'open_lead' && (tone !== 'service' || customer)) return prompt;
+  const facts = await loadOpenLeadFacts(email, { leadId: leadId || email.lead_id || null });
+  return facts ? { ...prompt, system: `${prompt.system}\n${facts}` } : prompt;
+}
+
+module.exports = { loadOpenLeadFacts, withOpenLeadFacts };
