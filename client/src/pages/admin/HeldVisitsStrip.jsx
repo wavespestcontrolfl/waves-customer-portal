@@ -80,6 +80,13 @@ function fromCall(row) {
   return `Call from ${formatETDate(row.call_at, { weekday: 'short', month: 'short', day: 'numeric' })}, ${formatETTime(row.call_at)}`;
 }
 
+// What the caller did after that call, a cancel first: "Texted since, Mon, Dec 28, 2:10 PM" (owner 2026-12-28).
+const SINCE_CALL = { canceled: 'Canceled on a call', asked_to_cancel: 'Asked to cancel', texted: 'Texted since', called: 'Called since', emailed: 'Emailed since' };
+function sinceCall({ since_call: since }) {
+  if (!SINCE_CALL[since?.kind]) return null;
+  return `${SINCE_CALL[since.kind]}, ${formatETDate(since.at, { weekday: 'short', month: 'short', day: 'numeric' })}, ${formatETTime(since.at)}`;
+}
+
 // What Book opens the New appointment form on, from the row alone:
 //  - the time only when it is a whole hour (visits start on the hour; 2:00 for an agreed
 //    2:30 would book earlier than agreed). Otherwise the form must make the person pick one.
@@ -179,6 +186,7 @@ function Caller({ row, ...actions }) {
       <HeldBestTime row={row}>
         <span className={cn('block u-nums', row.overdue ? 'text-alert-fg' : 'text-ink-secondary')}>{heldWhen(row)}</span>
       </HeldBestTime>
+      {sinceCall(row) && <span className="text-ink-primary u-nums">{sinceCall(row)}</span>}
       <RowActions row={row} {...actions} />
     </li>
   );

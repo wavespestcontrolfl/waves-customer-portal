@@ -42,6 +42,15 @@ describe('HeldVisitsStrip', () => {
     expect(screen.queryByText(/Caller can meet/)).not.toBeInTheDocument();
   });
 
+  it('says what the caller did since the call, and nothing when they did nothing (owner 2026-12-28)', () => {
+    const at = '2026-10-13T14:30:00.000Z';
+    render(<HeldVisitsStrip onBook={() => {}} heldVisits={[
+      { ...timed, since_call: { kind: 'canceled', at } }, { ...dayOnly, since_call: { kind: 'texted', at } }, { ...dayOnly, call_log_id: 'call-3', since_call: null },
+    ]} />);
+    expect(screen.getByText('Canceled on a call, Tue, Oct 13, 10:30 AM')).toBeInTheDocument();
+    expect(screen.getAllByText(/since/)).toHaveLength(1);
+  });
+
   it('never calls a day-only row a promise', () => {
     render(<HeldVisitsStrip heldVisits={[dayOnly]} onBook={() => {}} />);
     expect(screen.getByText('No time set')).toBeInTheDocument();
