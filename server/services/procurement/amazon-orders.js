@@ -60,8 +60,11 @@ function settings(env = process.env) {
   return { ...found, live: env.AMAZON_PUNCHOUT_MODE === 'live', extraCents: Number(extra) };
 }
 
+/** The settings when ordering is on: the switch, and every setting right. Else null. */
+const orderingConfig = (env = process.env) => (amazonPunchoutLive(env) ? settings(env) : null);
+
 function mustBeOn(env) {
-  const config = amazonPunchoutLive(env) ? settings(env) : null;
+  const config = orderingConfig(env);
   if (!config) throw refuse('Amazon ordering is switched off.', 'switched_off');
   return config;
 }
@@ -106,8 +109,12 @@ async function receiveCart({ token, xml, now = new Date() }) {
   return stored === 1 ? { empty: false } : false;
 }
 
-// The most the order can cost: what Amazon lets it go over the cart, and 10% of the items when the cart does not say the tax.
-const countedCents = (cart, { extraCents }) => cart.total_cents + extraCents + (cart.tax_cents == null ? Math.ceil(cart.item_cents * 0.1) : 0);
+// The most the order can cost: what Amazon lets it go over the cart, and tax on whatever the cart gives no tax for. Florida's
+// sales tax with any county's is under 10%.
+const countedCents = (cart, { extraCents }) => {
+  const untaxed = extraCents + (cart.tax_cents == null ? cart.total_cents : 0);
+  return cart.total_cents + extraCents + Math.ceil(untaxed * 0.1);
+};
 
 /** The one limit check for Amazon orders, or null. Buy calls it under CAPS_LOCK_KEY. */
 async function limitCheck(conn, { now, env }) {
@@ -212,7 +219,7 @@ async function markDeadOrders({ conn = db, now = new Date() } = {}) {
  */
 const ANSWERS = { there: 'needs_review', not_there: 'needs_review', refused: 'placed' };
 async function answerOrder({ cartId, answer, adminId }) {
-  if (!Object.hasOwn(ANSWERS, answer)) throw refuse('Say if the order is on Amazon.', 'no_answer', 400);
+  if (typeof answer !== 'string' || !Object.hasOwn(ANSWERS, answer)) throw refuse('Say if the order is on Amazon.', 'no_answer', 400);
   const wentThrough = answer === 'there';
   return db.transaction(async (trx) => {
     await lockLimits(trx);
@@ -251,7 +258,7 @@ function cartView(row, { config, blocked, now }) {
 /** Amazon in the office's cart: `on`, waiting carts, and what was sent (an unclear one until a person answers). */
 async function readAmazonCarts({ env = process.env, now = new Date() } = {}) {
   await markDeadOrders({ now });
-  const config = amazonPunchoutLive(env) ? settings(env) : null;
+  const config = orderingConfig(env);
   const rows = await db('amazon_carts as c').leftJoin('vendor_orders as vo', 'vo.amazon_cart_id', 'c.id')
     .whereRaw("NULLIF(vo.evidence->>'revokedAt', '') IS NULL")
     .where((q) => q.where('c.status', 'returned').orWhere((sent) => sent.where('c.status', 'sent').where((s) => s.whereIn('vo.status', ['placing', 'needs_review']).orWhere('vo.updated_at', '>', new Date(now.getTime() - SHOWN_MS)))))
@@ -267,4 +274,4 @@ async function readAmazonCarts({ env = process.env, now = new Date() } = {}) {
   return { on: Boolean(config), carts: rows.map((row) => cartView(row, { config, blocked, now })) };
 }
 
-module.exports = { RETURN_PATH, startShopping, receiveCart, buyCart, removeCart, answerOrder, markDeadOrders, readAmazonCarts };
+module.exports = { RETURN_PATH, orderingConfig, startShopping, receiveCart, buyCart, removeCart, answerOrder, markDeadOrders, readAmazonCarts };

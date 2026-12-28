@@ -109,7 +109,7 @@
       "routes": [
         "POST /api/public/amazon-cart/:token",
         "USE /api/public/amazon-cart (inline function#99d21fa1)",
-        "USE /api/public/amazon-cart (inline function#f66cfe43)"
+        "USE /api/public/amazon-cart (inline function#279ba9a3)"
       ]
     },
     {

@@ -6,16 +6,15 @@
  * All it can do is store a waiting cart: it buys nothing, and its page says nothing about the cart.
  *
  * Mounted whole, above cors(), the global limiter and the body parsers (server/index.js): headers, then the generic 404
- * while GATE_AMAZON_PUNCHOUT is off or for any path that is not one token, then its own limiter and its own small parser.
+ * while ordering is off (GATE_AMAZON_PUNCHOUT, or a setting missing or wrong) or for any path that is not one token, then its own limiter and its own small parser.
  */
 const express = require('express');
 const rateLimit = require('express-rate-limit');
 const logger = require('../services/logger');
-const { amazonPunchoutLive } = require('../config/feature-gates');
 const { notFoundBody } = require('../middleware/errors');
 const { noStore } = require('../middleware/no-store');
 const { unauthenticatedAuthLimitKey } = require('../middleware/rate-limit-key');
-const { receiveCart } = require('../services/procurement/amazon-orders');
+const { orderingConfig, receiveCart } = require('../services/procurement/amazon-orders');
 const { renderConfirmPage } = require('./public-newsletter');
 
 const TOKEN_PATH = /^\/[0-9a-f]{64}\/?$/;
@@ -28,7 +27,7 @@ const notSaved = (res) => page(res, 404, 'Cart not saved', 'This cart could not 
 
 const router = express.Router();
 router.use(noStore);
-router.use((req, res, next) => (amazonPunchoutLive() && req.method === 'POST' && TOKEN_PATH.test(req.path) ? next() : res.status(404).json(notFoundBody(req))));
+router.use((req, res, next) => (orderingConfig() && req.method === 'POST' && TOKEN_PATH.test(req.path) ? next() : res.status(404).json(notFoundBody(req))));
 router.use(rateLimit({ windowMs: 60 * 1000, max: 10, standardHeaders: true, legacyHeaders: false, keyGenerator: unauthenticatedAuthLimitKey, message: { error: 'Too many requests. Try again in a minute.' } }));
 router.use(express.urlencoded({ extended: false, limit: '256kb', parameterLimit: 10, inflate: false }));
 

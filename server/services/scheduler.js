@@ -2442,8 +2442,8 @@ function initScheduledJobs() {
           }
         }
         try {
+          await runExclusive('amazon-order-recovery', () => require('./procurement/amazon-orders').markDeadOrders()).catch((err) => logger.error(`Amazon order recovery failed: ${err.message}`)); // red on its own row
           const dispatched = await runExclusive('vendor-order-dispatch', () => require('./procurement/order-dispatch').runVendorOrderDispatch());
-          await require('./procurement/amazon-orders').markDeadOrders(); // after the run: its failure cannot stop an order
           // Nested under the sequence lease this cannot be held elsewhere; a
           // skip is an error to surface, not a silent day's delay.
           if (dispatched?.skipped === true) throw new Error(`vendor order dispatch skipped (${dispatched.reason || 'lease held'})`);

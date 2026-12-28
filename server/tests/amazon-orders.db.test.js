@@ -39,7 +39,7 @@ const SKIP = !process.env.DATABASE_URL;
     await amazon.receiveCart({ token, xml: cartXml({ cookie, ...cart }) });
     return mockTrx('amazon_carts').where({ buyer_cookie: cookie }).first();
   };
-  const most = (cart, extra) => cart.total_cents + Number(extra) + (cart.tax_cents == null ? Math.ceil(cart.item_cents * 0.1) : 0);
+  const most = (cart, extra) => cart.total_cents + Number(extra) + Math.ceil((Number(extra) + (cart.tax_cents == null ? cart.total_cents : 0)) * 0.1);
   const buy = (cart, fetchImpl, over = {}) => amazon.buyCart({ cartId: cart.id, totalCents: cart.total_cents, maxCents: over.maxCents ?? most(cart, over.AMAZON_PUNCHOUT_MAX_EXTRA_CENTS || 0), adminId: admin, env: { ...env, ...over }, fetchImpl });
   const order = (cart) => mockTrx('vendor_orders').where({ amazon_cart_id: cart.id }).first();
   const shown = async (cart) => (await amazon.readAmazonCarts({ env })).carts.find(({ id }) => id === cart.id);
@@ -196,6 +196,18 @@ const SKIP = !process.env.DATABASE_URL;
       await expect(buy(cart, fetchImpl, { maxCents: 10000 })).rejects.toMatchObject({ code: 'cart_changed' });
       await expect(buy(cart, fetchImpl, { maxCents: 11000, AMAZON_PUNCHOUT_MAX_EXTRA_CENTS: '500' })).rejects.toMatchObject({ code: 'cart_changed' });
       expect(fetchImpl).not.toHaveBeenCalled();
+    });
+    test('what Amazon may add is counted with its tax', async () => {
+      const cart = await waiting();
+      await buy(cart, status(200), { AMAZON_PUNCHOUT_MAX_EXTRA_CENTS: '500' });
+      expect((await order(cart)).amount_cents).toBe(10700 + 500 + 50);
+    });
+    test.each([[['there']], [['not_there']], [true], [undefined], [{}], ['toString']])('an answer that is not one of ours (%j) changes nothing', async (answer) => {
+      const cart = await waiting();
+      await buy(cart, status(503));
+      await expect(amazon.answerOrder({ cartId: cart.id, answer, adminId: admin })).rejects.toMatchObject({ statusCode: 400 });
+      expect((await order(cart)).evidence.revokedAt).toBeUndefined();
+      expect(await shown(cart)).toMatchObject({ state: 'check' });
     });
     test('a removed cart cannot be bought', async () => {
       const cart = await waiting();
