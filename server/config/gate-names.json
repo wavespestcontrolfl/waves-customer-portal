@@ -224,6 +224,7 @@
   "GATE_CUSTOMER_RECURRING_DISPATCH": ["Customer picks first visit only", "The customer picks one visit and later plan visits are placed automatically within a few days."],
   "GATE_CUSTOMER_ROUTE_CHECK": ["Route check for customer time choices", "Hides customer time choices that would make another visit late, while a test setting only records them."],
   "GATE_CUSTOMER_TEXT_TO_VISIT_TECH": ["Text visit tech on customer replies", "A customer's text on the day of a visit also goes to that visit's technician."],
+  "GATE_DASHBOARD_READER": ["AI headlines and number check", "Paid AI writes the Dashboard's chart headlines each morning and emails which numbers look wrong."],
   "GATE_DATAFORSEO_RESOLVE_POISONED": ["Filter bad Google search results", "Search ranking lookups ask the data provider to repair scrambled Google results."],
   "GATE_DATA_HYGIENE_AUTO_APPLY": ["Data cleanup: auto-apply fixes", "Applies high-confidence customer record fixes automatically instead of waiting for review."],
   "GATE_DATA_HYGIENE_EXTRACTION": ["Data cleanup: read calls and texts", "Lets a staff-started cleanup scan use AI on calls and texts to suggest missing or corrected customer details."],

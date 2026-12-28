@@ -820,6 +820,8 @@ function anthropicSchema(schema) {
 // an OpenAI `incomplete` status is (Codex r7 on #3846).
 function anthropicVerdict(resp, maxTokens) {
   if (resp.stop_reason === 'refusal') return 'anthropic_refusal';
+  // The answer broke the JSON schema it was held to (HTTP 200, Opus and Sonnet 5.6): never read what it did write.
+  if (resp.stop_reason === 'schema_enforcement_failed') return 'anthropic_schema';
   if (resp.stop_reason !== 'max_tokens') return null;
   logger.warn(`[llm] Anthropic response stopped at max_tokens (${maxTokens})`);
   return 'anthropic_incomplete';

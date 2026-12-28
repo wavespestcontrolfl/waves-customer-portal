@@ -45,6 +45,7 @@ const REQUESTS = [
   ["reportEngagement", "/admin/dashboard/report-engagement", "retention"],
   ["billing", "/admin/billing-health", "cash"],
   ["cashForecast", "/admin/dashboard/cash-runway", ["cash", "key"]],
+  ["chartHeadlines", "/admin/dashboard/chart-headlines", "key"],
 ];
 const OPERATIONAL_KEYS = new Set(["today"]);
 // A feed may only show data, and above all an empty backlog or a zero, after

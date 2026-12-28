@@ -148,6 +148,7 @@ const SELECTORS = [
   { key: 'GEMINI_STATION_PLACEMENT', env: 'MODEL_GEMINI_STATION_PLACEMENT', description: 'Bait station placement from a county aerial photo, batch API (owner 2026-12-24; dark behind GATE_STATION_AI_PLACEMENT)', accepts: { providers: ['gemini'], cap: 'vision' }, lock: { kind: 'provider', label: 'Provider-specific', detail: 'batch photo reading' } },
   { key: 'GEMINI_LAWN_CARDS', env: 'MODEL_GEMINI_LAWN_CARDS', description: 'Lawn assessment cards: reads the photos (dark: GATE_LAWN_ASSESSMENT_CARDS)', accepts: { providers: ['gemini'], cap: 'vision' } },
   { key: 'LAWN_CARDS_EXPERT', env: 'MODEL_LAWN_CARDS_EXPERT', description: 'Lawn assessment cards: says what is wrong with the lawn and words it (dark: GATE_LAWN_ASSESSMENT_CARDS)', accepts: { providers: ['anthropic'], cap: 'vision', deep: true } },
+  { key: 'DASHBOARD_READER', env: 'MODEL_DASHBOARD_READER', description: 'Dashboard chart headlines and the morning number check (owner 2026-12-28: Opus 5.6; dark: GATE_DASHBOARD_READER)', accepts: { providers: ['anthropic'], cap: 'text', deep: true } },
   { key: 'GEMINI_WALKTHROUGH_PHOTOS', env: 'MODEL_GEMINI_WALKTHROUGH_PHOTOS', description: 'Estimate walkthrough photo AI caption drafts (allowlisted Gemini vision only; dark behind GATE_ESTIMATE_PHOTO_WALKTHROUGH_AI)', accepts: { providers: ['gemini'], cap: 'vision', catalogOnly: true, allowedIds: MODELS.WALKTHROUGH_PHOTO_AI_ALLOWED_MODELS } },
   { key: 'GEMINI_PHOTO_ID_PLANT', env: 'MODEL_GEMINI_PHOTO_ID_PLANT', description: 'App lawn + tree/shrub/palm Photo ID (Gemini-only, owner 2026-10-02)', accepts: { providers: ['gemini'], cap: 'vision' } },
   { key: 'GEMINI_VISION_FALLBACK', env: 'GEMINI_VISION_FALLBACK_MODEL', description: 'Gemini photo retry model', accepts: { providers: ['gemini'], cap: 'vision' } },
@@ -187,6 +188,7 @@ const ROUTE_SELECTOR = {
   lawnCardsLook: 'GEMINI_LAWN_CARDS',
   lawnCardsExpert: 'LAWN_CARDS_EXPERT',
   lawnCardsWriter: 'LAWN_CARDS_EXPERT',
+  dashboardReader: 'DASHBOARD_READER',
 };
 const POLICY_SELECTOR = {
   report: { primary: 'OPENAI_REPORT_WRITER', fallback: 'FLAGSHIP' },
@@ -404,6 +406,7 @@ const LANES = [
   L('job_screen', 'Job application screening', 'job-application-screen.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback'), { inbound: true }),
   L('fast_complete_voice_fill', 'Fast Complete voice fill', 'fast-complete-voice-fill.js', 'fastText', T('FAST'), null, { inbound: true, note: 'GATE_FAST_COMPLETE_VOICE_FILL; technician speech mapped onto sheet choices, validated in code' }),
   L('siteone_deal_end_date', 'SiteOne deals bell · offer end date', 'procurement/siteone-deal-end-date.js', 'fastText', T('DEAL_END_DATE'), null, { inbound: true, note: 'GATE_SITEONE_DEAL_AI_END_DATE; the quoted words must be in the email, checked in code' }),
+  L('dashboard_reader', 'Dashboard headlines and morning number check', 'dashboard-reader.js, dashboard-facts.js', 'deep', R('dashboardReader'), null, { note: 'GATE_DASHBOARD_READER, dark; once a day, at most $0.50; no answer = the fixed-rule headlines and no notes in the email' }),
   L('footprint_claim', 'Service-footprint claim classifier', 'content/footprint-claim-classifier.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback')),
   L('business_name_confirm', 'Competitor business-name confirmation', 'content/business-name-confirmer.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback')),
   L('photo_subject_confirm', 'Blog brief single-subject photo confirmation', 'content/photo-subject-confirmer.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback')),
@@ -846,6 +849,7 @@ const LANE_AREA = {
   job_screen: 'office',
   fast_complete_voice_fill: 'office',
   siteone_deal_end_date: 'office',
+  dashboard_reader: 'office',
 };
 // One line a person reads to know what the lane does.
 const LANE_DESCRIBE = {
@@ -1024,6 +1028,7 @@ const LANE_DESCRIBE = {
   job_screen: 'Screens job applications',
   fast_complete_voice_fill: 'Maps what a tech said onto the Fast Complete sheet',
   siteone_deal_end_date: 'Reads each SiteOne deal email\'s end date for the Monday deals bell (dark: GATE_SITEONE_DEAL_AI_END_DATE)',
+  dashboard_reader: 'Writes the Dashboard\'s chart headlines each morning and says which numbers look wrong (dark: GATE_DASHBOARD_READER)',
 };
 // Continuity = what catches a regression after a model switch.
 //   judged    an LLM judge / replay eval scores output against human truth

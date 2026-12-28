@@ -322,6 +322,12 @@ describe('llm call ledger', () => {
       expect(callRows().map((r) => [r.ok, r.error_code, r.error_class, r.input_tokens])).toEqual([[false, 'anthropic_refusal', 'instruction', 200], [false, 'anthropic_refusal', 'instruction', 200]]);
     });
 
+    it('an answer that broke its JSON schema (HTTP 200) is a failed leg, never read', async () => {
+
+      mockAnthropicCreate.mockResolvedValue({ ...ANTHROPIC_MESSAGE, stop_reason: 'schema_enforcement_failed', content: [{ type: 'text', text: '{"c":1}' }] });
+      expect(await call.callAnthropic({ model: 'a', text: 't', jsonSchema: { type: 'object', properties: { c: { type: 'number' } } } })).toMatchObject({ ok: false, reason: 'anthropic_schema' });
+    });
+
     it('a max_tokens stop is a FAILED leg in both modes — anthropic_incomplete recorded AND returned, like openai_incomplete', async () => {
       const { call } = load();
       mockAnthropicCreate.mockResolvedValue({ ...ANTHROPIC_MESSAGE, stop_reason: 'max_tokens', content: [{ type: 'text', text: '{"c":' }] });

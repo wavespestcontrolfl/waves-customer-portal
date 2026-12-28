@@ -327,6 +327,9 @@ const DEFAULTS = Object.freeze({
   // Own selectors, never LAWN_VISION_MODEL. Override with MODEL_GEMINI_LAWN_CARDS / MODEL_LAWN_CARDS_EXPERT.
   GEMINI_LAWN_CARDS: 'gemini-4-neon',
   LAWN_CARDS_EXPERT: 'claude-opus-5-6',
+  // Dashboard headlines and the morning number check (dashboard-reader.js, owner 2026-12-28: Opus 5.6, once a day, at most
+  // $0.50 a day). Dark behind GATE_DASHBOARD_READER. Override with MODEL_DASHBOARD_READER.
+  DASHBOARD_READER: 'claude-opus-5-6',
   // App lawn + tree/shrub/palm Photo ID (owner 2026-10-02, "same as pest"):
   // the model for photoIdPlantV2's one Gemini read; set from the 27-photo eval.
   GEMINI_PHOTO_ID_PLANT: 'gemini-3.6-flash',
@@ -518,6 +521,7 @@ const GEMINI_WALKTHROUGH_PHOTOS = WALKTHROUGH_PHOTO_AI_ALLOWED_MODELS.includes(p
   : DEFAULTS.GEMINI_WALKTHROUGH_PHOTOS;
 const GEMINI_LAWN_CARDS = process.env.MODEL_GEMINI_LAWN_CARDS || DEFAULTS.GEMINI_LAWN_CARDS;
 const LAWN_CARDS_EXPERT = process.env.MODEL_LAWN_CARDS_EXPERT || DEFAULTS.LAWN_CARDS_EXPERT;
+const DASHBOARD_READER = process.env.MODEL_DASHBOARD_READER || DEFAULTS.DASHBOARD_READER;
 
 // Gemini TEXT drafting — MEASUREMENT-ONLY today: the sealed-eval exam's
 // experimental third leg drafts with it so Gemini can be ranked against the
@@ -723,6 +727,8 @@ const ROUTES = Object.freeze({
   lawnCardsLook: Object.freeze({ provider: PROVIDER.GEMINI, model: GEMINI_LAWN_CARDS }),
   lawnCardsExpert: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: LAWN_CARDS_EXPERT, effort: 'medium' }),
   lawnCardsWriter: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: LAWN_CARDS_EXPERT, effort: 'low' }),
+  // Dashboard headlines and number check (dashboard-reader.js): no backup leg, the page's fixed rules write any headline it misses.
+  dashboardReader: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: DASHBOARD_READER, effort: 'medium' }),
 });
 
 // Generated-text policies always cross providers. The shared LLM dispatcher
@@ -1116,6 +1122,7 @@ module.exports = {
   GEMINI_WALKTHROUGH_PHOTOS,
   GEMINI_LAWN_CARDS,
   LAWN_CARDS_EXPERT,
+  DASHBOARD_READER,
   WALKTHROUGH_PHOTO_AI_ALLOWED_MODELS,
   GEMINI_PHOTO_ID_PLANT,
   GEMINI_TEXT_BEST,
