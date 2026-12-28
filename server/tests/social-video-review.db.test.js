@@ -157,7 +157,7 @@ postgres('the office reviewing social videos', () => {
       delete process.env.GATE_SOCIAL_VIDEOS;
       inStorage.mockRestore();
       await db('social_videos').del();
-      await db('scheduled_services').where({ id: visit }).del();
+      await db('scheduled_services').where({ customer_id: customer }).del();
       await db('customers').where({ id: customer }).del();
     });
 
@@ -171,6 +171,24 @@ postgres('the office reviewing social videos', () => {
       expect(mockLinkedIn).toHaveBeenCalledWith({ text: LONG, title: 'Wasps', buffer: Buffer.from('film') });
       expect(mockGoogle).toHaveBeenCalledWith(expect.any(String), 'https://storage.test/v.mp4', 'venice');
       expect(mockReady).toHaveBeenCalledWith('gbp', 'venice');
+    });
+
+    it('takes the office nearest where the visit was, not the customer\'s own address', async () => {
+      await db('scheduled_services').where({ id: visit }).update({ service_address_line1: '2 Other St', service_address_city: 'Parrish', service_address_zip: '34219' });
+      await atVisit();
+      await send({ ...BOTH, platforms: ['gbp'] });
+      expect(mockGoogle).toHaveBeenCalledWith(expect.any(String), 'https://storage.test/v.mp4', 'parrish');
+    });
+
+    it('asks each site whether it is ready once, however many videos wait', async () => {
+      await atVisit();
+      await waiting();
+      const once = mockReady.mock.calls.length;
+      const [{ id: second }] = await db('scheduled_services').insert({ customer_id: customer, scheduled_date: '2026-12-27', service_type: 'Pest Control', status: 'completed' }).returning('id');
+      await video({ seconds: 20, scheduled_service_id: second });
+      mockReady.mockClear();
+      expect((await waiting()).videos).toHaveLength(2);
+      expect(mockReady).toHaveBeenCalledTimes(once);
     });
 
     it.each([[30.1], [null]])('leaves Google out for a video of %s seconds', async (seconds) => {
