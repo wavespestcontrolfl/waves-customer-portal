@@ -355,6 +355,19 @@ function maybeFound(sentence) {
   });
 }
 
+// "Except the garage" belongs to what the sentence said last before it: a denial ("no live termites except
+// in the garage") or the look ("checked everywhere except the attic").
+const EXCEPTION = /\b(?:except\w*|excluding|other\s+than|apart\s+from|aside\s+from|besides)\b|\b(?:everywhere|everything|anywhere|areas)\s+but\b|\bbut\s+not\s+(?:in\s+)?the\b/i;
+const lastAt = (text, phrase) => Math.max(-1, ...[...text.matchAll(new RegExp(phrase.source, 'gi'))].map((match) => match.index));
+function exceptionTo(sentence) {
+  const at = sentence.search(EXCEPTION);
+  if (at < 0) return '';
+  const before = sentence.slice(0, at);
+  const [looked, denied] = [lastAt(before, INSPECTED), lastAt(before, NONE_SEEN)];
+  if (looked === denied) return '';
+  return looked > denied ? 'look' : 'denial';
+}
+
 function resultIn(note) {
   // Advice run together with a find ("live termites in the wall, recommend treatment") is cut off, not the find.
   const sentences = sentencesOf(note.replace(VISIT_ITSELF, 'visit')).map((sentence) => sentence.split(ADVICE_START)[0]).filter((sentence) => !ADVICE.test(sentence));
@@ -362,7 +375,7 @@ function resultIn(note) {
   const clauses = sentences.flatMap(clausesOf);
   const says = (phrase) => clauses.some((clause) => states(clause, phrase));
   if (says(LIVE_SIGN)) return ACTIVE;
-  if (sentences.some(maybeFound)) return '';
+  if (sentences.some((sentence) => maybeFound(sentence) || exceptionTo(sentence) === 'denial')) return '';
   // "Old damage" goes, so a sign left over is one the note gives no age.
   const undated = clauses.some((clause) => states(clause.replace(new RegExp(OLD_SIGN, 'gi'), ' '), SEEN));
   if (undated) return '';
@@ -374,9 +387,13 @@ function resultIn(note) {
 // What could not be checked, in the tech's words; "None" only when the note says everywhere was.
 const UNCHECKED = /\b(?:couldn['’]?t|could\s+not|can['’]?t|cannot|unable\s+to|didn['’]?t|did\s+not|wasn['’]?t\s+able\s+to)\s+(?:be\s+)?(?:check\w*|inspect\w*|access\w*|reach\w*|get|enter|look|open)\b|\b(?:inaccessible|not\s+accessible|no\s+access|not\s+(?:checked|inspected))\b/i;
 const CHECKED_ALL = /\b(?:checked|inspected|looked|walked|went)\s+(?:everywhere|everything|all\s+(?:accessible\s+)?areas)\b|\b(?:everywhere|everything|all\s+(?:accessible\s+)?areas)\s+(?:was\s+|were\s+)?(?:checked|inspected|accessible)\b/i;
+// "Attic excluded because insulation blocked it", never "no areas were excluded".
+const LEFT_OUT = /\b(?:excluded|skipped|blocked|obstructed)\b/i;
+const leftOut = (sentence) => sentence.split(/,|\band\b/i).some((piece) => LEFT_OUT.test(piece) && !DENIED_BEFORE.test(piece.slice(0, piece.search(LEFT_OUT))));
+const saysUnchecked = (part) => UNCHECKED.test(part) || leftOut(part) || exceptionTo(part) === 'look';
 
 function uncheckedIn(note) {
-  const parts = sentencesOf(note).map((part) => part.trim()).filter((part) => UNCHECKED.test(part));
+  const parts = sentencesOf(note).map((part) => part.trim()).filter(saysUnchecked);
   const refusedBy = (part) => (NOT_FOR_REPORT.exec(part) || REFUSED_WORDS.exec(part))?.[0].toLowerCase();
   const uncheckedRefused = parts.map(refusedBy).find(Boolean) || '';
   if (parts.length) return { notChecked: uncheckedRefused ? '' : parts.map(asSentence).join(' '), uncheckedRefused };

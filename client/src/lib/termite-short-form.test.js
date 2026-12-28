@@ -254,7 +254,19 @@ describe('termite inspection note and record', () => {
     // The sentence leaves these open, so the tech is asked.
     ['No live termites, old damage in the garage.', ''],
     ['No drywood termites, live subterranean termites in the garage.', ''],
+    ['No live termites except in the garage. Checked everywhere.', ''],
+    ['Old damage in the attic. No live termites, except in the garage.', ''],
+    ['No termites found, checked everywhere except the attic.', 'No activity'],
   ])('advice or a second finding in the same sentence: %j', (note, result) => { expect(readInspectionNote(note).result).toBe(result); });
+
+  test.each([
+    ['No live termites found. Checked everywhere, attic excluded because insulation blocked it.', 'Checked everywhere, attic excluded because insulation blocked it.'],
+    ['Checked everywhere. Skipped the attic, no hatch.', 'Skipped the attic, no hatch.'],
+    ['Checked everywhere except the attic, boxes in the way.', 'Checked everywhere except the attic, boxes in the way.'],
+    ['Checked everything but the crawlspace.', 'Checked everything but the crawlspace.'],
+    ['Checked everywhere. No areas were excluded.', 'None'],
+    ['Checked everywhere. No live termites except in the garage.', 'None'],
+  ])('a place left out is never reported as checked: %j', (note, notChecked) => { expect(readInspectionNote(note).notChecked).toBe(notChecked); });
 
   test('every result and termite type is one the typed form accepts', () => {
     const accepted = (values) => validateTypedFindings({ type: 'termite_inspection', values, expectedType: 'termite_inspection', enforceRequired: true });

@@ -1133,7 +1133,7 @@ function useProductRows(ctx, catalog, initialDraft = null) {
       // A row moved ONTO spot treatment under the spot rules drops the plan's quantity it still
       // holds, as a row created on it never had one (productRow).
       const toSpot = spotRules && row.fromPlan && !('totalAmount' in patch) && 'method' in patch && normalizeApplicationMethod(patch.method) === 'spot_treatment';
-      if (toSpot) return { ...row, ...patch, totalAmount: '', fromPlan: false };
+      if (toSpot) return { ...row, ...patch, totalAmount: '', fromPlan: false, methodPicked: true };
       return {
         ...row,
         ...patch, ...('method' in patch && { methodPicked: true }),
