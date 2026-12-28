@@ -1,5 +1,5 @@
-// GATE_TECH_ALERTS on the visit screens: GET /api/admin/feature-flags sends the switch itself as `tech_alerts`, so one person's row can
-// neither show nor hide the product warnings (client ProductWarnings.jsx). Same harness as day-only-promise-e-flag.test.js.
+// GET /api/admin/feature-flags always sends `tech_alerts` false, so neither the technician alerts' switch (GATE_TECH_ALERTS) nor one
+// person's row can show product warnings on the visit screens (client ProductWarnings.jsx; owner 2026-12-28). Same harness as day-only-promise-e-flag.test.js.
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret';
 
 jest.mock('../models/db', () => {
@@ -33,7 +33,7 @@ const handler = routeHandler(require('../routes/admin-feature-flags'), '/', 'get
 
 afterEach(() => { delete process.env.GATE_TECH_ALERTS; });
 
-test.each([[undefined, true, false], ['false', true, false], ['true', false, true]])('switch %s with the person\'s row %s sends %s', async (gate, row, sent) => {
+test.each([[undefined, true, false], ['false', true, false], ['true', false, false], ['true', true, false]])('switch %s with the person\'s row %s sends %s', async (gate, row, sent) => {
   if (gate) process.env.GATE_TECH_ALERTS = gate;
   db.mockImplementation(() => ({ where: () => ({ select: async () => [{ flag_key: 'tech_alerts', enabled: row }] }) }));
   const res = { json: jest.fn() };

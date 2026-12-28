@@ -4,7 +4,6 @@ const db = require('../models/db');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
 const { isValidFeatureFlagKey } = require('../services/feature-flags');
 const { soldByLive: commissionSoldByLive } = require('../services/estimate-sold-by');
-const { techAlertsOn } = require('../services/tech-alerts');
 const {
   VISUAL_SERVICE_NOTES_FLAG,
   getVisualServiceNotesSettings,
@@ -33,8 +32,9 @@ router.get('/', async (req, res, next) => {
     // Neighbor flag in the tech app (GATE_COMMISSION_SOLD_BY), the same way.
     if (commissionSoldByLive()) flags.commission_sold_by = true;
     else delete flags.commission_sold_by;
-    // Product warnings on the visit screens (client ProductWarnings.jsx): the technician alerts' own switch, never a person's row.
-    flags.tech_alerts = techAlertsOn();
+    // Product warnings on the visit screens (client ProductWarnings.jsx): always off, whoever's row or switch says otherwise. They go to
+    // admins as notifications (owner 2026-12-28, "Product warnings would be only admin"). The key keeps its first name for open tabs.
+    flags.tech_alerts = false;
     // "Customer asked for this time" box and the Told badge: always on. No current client reads this key; it stays true so a
     // browser tab still running an older client build (which hides the box and badge without it) keeps them. Remove it once
     // old builds are gone.
