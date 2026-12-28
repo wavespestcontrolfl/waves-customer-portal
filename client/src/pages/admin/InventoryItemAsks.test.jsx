@@ -161,6 +161,17 @@ describe('the office', () => {
     expect(JSON.parse(sent('/equipment/equipment')[0])).toMatchObject({ item_ask_id: ASK, purchase_price: 347.36 });
   });
 
+  it('still offers to add a bought tool whose form was closed, and nothing else', async () => {
+    asks = [officeAsk({ kind: 'equipment', name: 'Synthetic wand', status: 'bought', closedAt: '2026-12-24T14:00:00.000Z' })];
+    mount('admin', '/admin/equipment?tab=buy');
+    fireEvent.click(await screen.findByRole('button', { name: 'All' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Synthetic wand/ }));
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Not buying' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Add to Equipment' }));
+    expect(await screen.findByLabelText('Name *')).toHaveValue('Synthetic wand');
+  });
+
   it('shows a new ask when its alert opens over the list', async () => {
     asks = [officeAsk()];
     mount('admin');

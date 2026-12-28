@@ -86,17 +86,20 @@ function EditAsk({ ask, onDone }) {
 // What the office can open under a line: why, the photos, what is on file, and the rarer answers.
 function OfficeDetail({ ask, busy, onAdd, onDecline, onEdit }) {
   const store = safeExternalHref(ask.storeUrl);
+  const isOpen = ask.status === "open";
+  // A bought one stays here until it is added, so a form closed without saving can be opened again.
+  const canAdd = !ask.added && ask.status !== "declined";
   return (
     <div className="col-span-full grid gap-2 py-2 text-ink-secondary">
       {ask.reason && <div>{ask.reason}</div>}
       <StaffChatPhotos photos={ask.photos} />
       {ask.onFile && <div>Similar in {HOME[ask.kind]}: {ask.onFile.name}.{ask.onFile.hidden && " Technicians cannot see it."}</div>}
-      {ask.status === "open" && (
+      {(isOpen || canAdd) && (
         <div {...swipeHold(true)} className="flex gap-2 overflow-x-auto [&>*]:shrink-0">
-          {store && <a href={store} target="_blank" rel="noopener noreferrer" aria-label={`Open the store for ${ask.name}`} className={buttonStyles({ variant: "ghost", className: "no-underline" })}>Store</a>}
-          <Button variant="ghost" disabled={busy} onClick={onEdit}>Edit</Button>
-          {!ask.added && <Button variant="ghost" disabled={busy} onClick={onAdd}>Add to {HOME[ask.kind]}</Button>}
-          <Button variant="ghost" disabled={busy} onClick={onDecline}>Not buying</Button>
+          {isOpen && store && <a href={store} target="_blank" rel="noopener noreferrer" aria-label={`Open the store for ${ask.name}`} className={buttonStyles({ variant: "ghost", className: "no-underline" })}>Store</a>}
+          {isOpen && <Button variant="ghost" disabled={busy} onClick={onEdit}>Edit</Button>}
+          {canAdd && <Button variant="ghost" disabled={busy} onClick={onAdd}>Add to {HOME[ask.kind]}</Button>}
+          {isOpen && <Button variant="ghost" disabled={busy} onClick={onDecline}>Not buying</Button>}
         </div>
       )}
     </div>
