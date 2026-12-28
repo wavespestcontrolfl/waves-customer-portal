@@ -1,0 +1,158 @@
+'use strict';
+
+/**
+ * The self-clearing bells about a message that was cut off (owner 2026-12-28). Entries for attention-bell-kinds.js, in
+ * its format. These senders mark a message as taken before they send it, so a restart in between leaves the mark and no
+ * message, and nothing sends it again by itself. A person looks at what the customer got and decides.
+ *
+ * Read-only: nothing here sends, calls or clears a mark. A mark younger than IN_PROGRESS_MS is a send still running. A
+ * mark older than LOOKBACK_DAYS never rings; a bell already standing stays until its record is settled. The customer
+ * may have the message (the restart can land right after the hand-off), so the words never say that it was not sent.
+ */
+
+const db = require('../models/db');
+const { fitAction, fullName } = require('./admin-alert-names');
+const { INTERNAL_TEST_CUSTOMERS } = require('./internal-test-customers');
+const { etDateString } = require('../utils/datetime-et');
+
+const IN_PROGRESS_MS = 30 * 60 * 1000;
+const LOOKBACK_DAYS = 7;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const LIVE_VISITS = ['pending', 'confirmed'];
+const CLOSED_INVOICES = ['paid', 'prepaid', 'void', 'processing', 'refunded', 'canceled', 'cancelled'];
+const EMAILED = ['sent', 'delivered', 'opened', 'clicked', 'spam_report', 'unsubscribed'];
+
+const WHY = 'The send was cut off, so check what they already got before you send it again.';
+const possessive = (who) => `${who}${/s$/i.test(who) ? "'" : "'s"}`;
+const isTest = (name) => INTERNAL_TEST_CUSTOMERS.includes(name.toLowerCase());
+const customerLink = (row) => `/admin/customers?customerId=${row.customer_id}&tab=comms`;
+const customerSubject = (row) => ({ type: 'customer', id: String(row.customer_id) });
+
+// A text the provider took for this customer from this sender since the mark was made.
+const noTextSince = (query, sender, mark) => query.whereNotExists(function accepted() {
+  this.select(1).from('messaging_audit_log as a').where('a.entry_point', sender).whereNotNull('a.sent_at')
+    .whereRaw('a.customer_id = c.id').whereRaw('a.created_at >= ??', [mark]);
+});
+
+const withCustomer = (query, owner) => query.join('customers as c', 'c.id', owner).whereNull('c.deleted_at')
+  .select('c.id as customer_id', 'c.first_name', 'c.last_name');
+
+/*
+ * One entry per sender. `mark` is when the message was taken; `rows(conn)` are the records whose message was taken and
+ * never finished, for work that still matters.
+ */
+const SENDERS = [
+  {
+    prefix: 'stuck-invoice-reminder:', category: 'billing', area: 'Billing', what: 'bill reminder', id: 's.id', mark: 's.touch_claimed_at',
+    rows: (conn) => withCustomer(conn('invoice_followup_sequences as s').join('invoices as i', 'i.id', 's.invoice_id'), 's.customer_id')
+      .whereNotIn('i.status', CLOSED_INVOICES).whereNull('i.archived_at').where('s.status', '<>', 'stopped')
+      .whereNotExists(function accepted() {
+        this.select(1).from('messaging_audit_log as a').where('a.entry_point', 'invoice_followup_sequence').whereNotNull('a.sent_at')
+          .whereRaw('a.invoice_id = i.id::text').whereRaw('a.created_at >= s.touch_claimed_at');
+      }).select('i.id as invoice_id'),
+    link: (row) => `/admin/invoices?invoice=${row.invoice_id}`, subject: (row) => ({ type: 'invoice', id: String(row.invoice_id) }),
+  },
+  {
+    // appointment-card-request.js stamps the request's sent_at once a text left, may have left or is queued for the morning.
+    prefix: 'stuck-card-request:', category: 'billing', area: 'Billing', what: 'card request', id: 'v.id', mark: 'v.card_link_sent_at',
+    rows: (conn) => withCustomer(conn('scheduled_services as v'), 'v.customer_id')
+      .whereIn('v.status', LIVE_VISITS).where('v.scheduled_date', '>=', etDateString())
+      .whereNotExists(function finished() {
+        this.select(1).from('appointment_card_requests as r').whereRaw('r.scheduled_service_id = v.id')
+          .where((q) => q.whereNotNull('r.sent_at').orWhere('r.status', '<>', 'pending'));
+      }),
+  },
+  {
+    prefix: 'stuck-balance-reminder:', category: 'billing', area: 'Billing', what: 'balance reminder', id: 'v.id', mark: 'v.balance_reminder_sent_at',
+    rows: (conn) => noTextSince(withCustomer(conn('scheduled_services as v'), 'v.customer_id'), 'previsit_balance_reminder', 'v.balance_reminder_sent_at')
+      .whereIn('v.status', LIVE_VISITS).where('v.scheduled_date', '>=', etDateString())
+      .whereNotExists(function emailed() {
+        this.select(1).from('email_messages as e').whereRaw("e.idempotency_key = 'billing.previsit_balance:' || v.id::text").whereIn('e.status', EMAILED);
+      })
+      // An earlier try can have delivered it: the ledger keeps that on its own row.
+      .whereNotExists(function delivered() {
+        this.select(1).from('collections_contact_ledger as l').whereRaw('l.customer_id = v.customer_id').where('l.source', 'previsit_balance_reminder')
+          .whereRaw("l.metadata->>'scheduled_service_id' = v.id::text").whereRaw("l.metadata->>'delivered' = 'true'");
+      }),
+  },
+  {
+    prefix: 'stuck-review-reminder:', category: 'customer', area: 'Customers', what: 'review reminder', id: 'r.id', mark: 'r.followup_reserved_at',
+    rows: (conn) => noTextSince(withCustomer(conn('review_requests as r'), 'r.customer_id'), 'review_request_followup', 'r.followup_reserved_at')
+      .whereNull('r.followup_delivered_at'),
+  },
+  {
+    prefix: 'stuck-moving-text:', category: 'customer', area: 'Customers', what: 'moving text', id: 'm.id', mark: 'm.pause_reminder_at',
+    rows: (conn) => noTextSince(withCustomer(conn('customer_moves as m'), 'm.customer_id'), 'moving_address_reminder', 'm.pause_reminder_at')
+      .whereNull('m.pause_reminder_sent').whereNull('m.closed_at').whereNull('m.paused_at').where('m.move_out_date', '>=', etDateString()),
+  },
+  {
+    prefix: 'stuck-estimate-email:', category: 'estimate', area: 'Estimates', what: 'follow-up email', id: 'k.id', mark: 'k.updated_at',
+    rows: (conn) => conn('estimate_second_look_sends as k').join('estimates as e', 'e.id', 'k.estimate_id').where('k.status', 'claimed')
+      .whereNull('e.accepted_at').whereNull('e.archived_at').whereNotIn('e.status', ['accepted', 'declined'])
+      .select('e.id as estimate_id', 'e.customer_name as first_name'),
+    link: (row) => `/admin/estimates?estimateId=${row.estimate_id}`, subject: (row) => ({ type: 'estimate', id: String(row.estimate_id) }),
+  },
+  {
+    prefix: 'stuck-lead-email:', category: 'lead', area: 'Leads', what: 'follow-up email', id: 'k.id', mark: 'k.updated_at',
+    rows: (conn) => conn('lead_followup_winback_sends as k').join('leads as l', 'l.id', 'k.lead_id').where('k.status', 'claimed')
+      .whereNull('l.deleted_at').whereNull('l.converted_at').select('l.id as lead_id', 'l.first_name', 'l.last_name'),
+    link: (row) => `/admin/leads?lead=${row.lead_id}`, subject: (row) => ({ type: 'lead', id: String(row.lead_id) }),
+  },
+  {
+    prefix: 'stuck-payment-call:', category: 'billing', area: 'Billing', what: 'late payment call', id: 'k.id', mark: 'k.updated_at',
+    rows: (conn) => withCustomer(conn('collection_cases as k'), 'k.customer_id').where('k.current_state', 'dialing'),
+    action: (who) => `${possessive(who)} late payment call did not finish`,
+    why: 'It was cut off, so check if they were reached before anyone calls again.',
+  },
+  {
+    // The link is made right before the send, so a claim with a link and no "sent" event is the one never taken again.
+    prefix: 'stuck-document-reminder:', category: 'customer', area: 'Customers', what: 'document reminder', id: 'k.id', mark: 'k.created_at',
+    rows: (conn) => withCustomer(conn('customer_contract_events as k').join('customer_contracts as d', 'd.id', 'k.contract_id'), 'd.customer_id')
+      .where('k.event_type', 'reminder_claimed').whereIn('d.status', ['sent', 'viewed'])
+      .whereRaw('(d.share_token_expires_at IS NULL OR d.share_token_expires_at > now())')
+      .whereExists(function linked() {
+        this.select(1).from('customer_contract_events as x').whereRaw('x.contract_id = k.contract_id').where('x.event_type', 'share_link_created')
+          .whereRaw("x.metadata->>'action' = 'reminder'").whereRaw('x.created_at >= k.created_at');
+      })
+      .whereNotExists(function finished() {
+        this.select(1).from('customer_contract_events as x').whereRaw('x.contract_id = k.contract_id').whereRaw('x.created_at >= k.created_at')
+          .where('x.event_type', 'reminder_sent');
+      }),
+    link: (row) => `/admin/customers?customerId=${row.customer_id}&tab=contracts`,
+  },
+  {
+    // billing-text-leg-dedupe.js: the text claim of the notice that a termite renewal card was declined.
+    prefix: 'stuck-renewal-text:', category: 'billing', area: 'Billing', what: 'renewal card text', id: 'k.id', mark: 'k.created_at',
+    rows: (conn) => withCustomer(conn('sms_log as k'), 'k.customer_id').where('k.status', 'sending')
+      .whereRaw("k.metadata->>'billing_text_leg_claim' = 'true'").whereRaw("k.metadata->>'release_pending' IS DISTINCT FROM 'true'")
+      .whereRaw("k.metadata->>'acceptedProviderMessageId' IS NULL")
+      .whereRaw("starts_with(k.metadata->>'notificationEventKey', 'termite_annual_renewal_charge_failed:')"),
+  },
+];
+
+const stuck = (sender, conn) => sender.rows(conn).select(`${sender.id} as id`)
+  .where(sender.mark, '<', new Date(Date.now() - IN_PROGRESS_MS));
+
+function itemFor(sender, row) {
+  const templates = [sender.action || ((who) => `${possessive(who)} ${sender.what} may not have sent`), (who) => `check ${possessive(who)} ${sender.what}`];
+  const spec = {
+    area: sender.area, severity: 'needs-you', who: 'person', action: fitAction(sender.area, fullName(row) || 'A customer', templates),
+    why: sender.why || WHY, link: (sender.link || customerLink)(row), subject: (sender.subject || customerSubject)(row), doneWhen: 'message_settled',
+  };
+  return { id: String(row.id), spec, metadata: row.customer_id ? { customerId: row.customer_id } : {} };
+}
+
+const kindOf = (sender) => ({
+  prefix: sender.prefix,
+  category: sender.category,
+  load: async () => {
+    const rows = await stuck(sender, db).where(sender.mark, '>=', new Date(Date.now() - LOOKBACK_DAYS * DAY_MS));
+    return rows.filter((row) => !isTest(fullName(row) || '')).map((row) => itemFor(sender, row));
+  },
+  settled: async (conn, ids) => {
+    const waiting = new Set((await stuck(sender, conn).whereRaw('??::text = ANY(?::text[])', [sender.id, ids])).map((row) => String(row.id)));
+    return new Map(ids.filter((id) => !waiting.has(id)).map((id) => [id, 'The message was sent, or is no longer needed']));
+  },
+});
+
+module.exports = { STUCK_MESSAGE_KINDS: SENDERS.map(kindOf) };
