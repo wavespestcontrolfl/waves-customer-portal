@@ -21,7 +21,7 @@ const DEFAULT_CONFIG = {
   radiusMeters: 175,
   immediateRadiusMeters: 55,
   maxSpeedMph: 12,
-  immediateMaxSpeedMph: 20,
+  immediateMaxSpeedMph: 2, // standing still, not rolling in (owner 2026-12-28)
 };
 
 const CONFIG_CACHE_MS = 60 * 1000;
@@ -176,10 +176,11 @@ function buildSpeedDecision({ distance, speedMph, ignition, config }) {
 }
 
 // The engine-off point (a trip-end the receiver flagged) marks inside
-// the arrival radius, and the immediate-radius rule keeps marking: in October
-// 2026 it fired a median 12 s before the truck parked (p90 42 s), while the
-// slow-radius rule fired a median 1 min early at ~104 m (p90 3.1 min). A sample
-// only the slow rule would have marked is recorded as awaiting_engine_off.
+// the arrival radius, and so does a truck standing still inside the immediate
+// radius, so one left running (A/C) still arrives. A truck still rolling in never
+// marks: the time on site starts when it parks (owner 2026-12-28; at 20 mph the
+// immediate rule started it up to a minute early). A sample only the slow rule
+// would have marked is recorded as awaiting_engine_off.
 function buildArrivalDecision({ distance, speedMph, ignition, config, engineOff = false }) {
   if (distance == null) return { arrived: false, reason: 'invalid_distance' };
   if (engineOff) {

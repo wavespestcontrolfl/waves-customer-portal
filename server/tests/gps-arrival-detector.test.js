@@ -183,7 +183,7 @@ describe('gps-arrival-detector', () => {
       distance: 40,
       speedMph: 8,
       config,
-    })).toMatchObject({ arrived: true, reason: 'inside_immediate_radius' });
+    })).toMatchObject({ arrived: false, reason: 'awaiting_engine_off' });
 
     expect(detector._test.buildArrivalDecision({
       distance: 40,
@@ -212,7 +212,7 @@ describe('gps-arrival-detector', () => {
     const result = await detector.maybeMarkArrivedFromGps({
       techStatus: baseTechStatus(),
       point: basePoint({
-        speed_mph: 3,
+        speed_mph: 0,
         ignition: true,
       }),
       configOverride: detector._test.DEFAULT_CONFIG,
@@ -994,8 +994,18 @@ describe('gps-arrival-detector engine-off arrival', () => {
     expect(notMarkedWrites()[0].metadata.engine_off).toBeUndefined();
   });
 
-  test('the immediate-radius rule keeps marking (it fires within seconds of parking)', async () => {
-    const result = await run(baseService(), { point: basePoint({ speed_mph: 3, ignition: true }) });
+  test('a truck rolling into the driveway does not start the clock; parking there does (owner 2026-12-28)', async () => {
+    const rolling = await run(baseService(), { point: basePoint({ speed_mph: 8, ignition: true }) });
+    expect(rolling).toMatchObject({ ok: false, reason: 'awaiting_engine_off' });
+    expect(trackTransitions.markOnProperty).not.toHaveBeenCalled();
+
+    const parked = await run(baseService(), { point: engineOffPoint({ last_location_gap_s: 20 }) });
+    expect(parked).toMatchObject({ ok: true, arrivalMarked: true });
+    expect(trackTransitions.markOnProperty).toHaveBeenCalledTimes(1);
+  });
+
+  test('a truck standing still at the house with the engine running marks', async () => {
+    const result = await run(baseService(), { point: basePoint({ speed_mph: 0, ignition: true }) });
 
     expect(result).toMatchObject({ ok: true, arrivalMarked: true });
     expect(trackTransitions.markOnProperty).toHaveBeenCalledWith('svc-1', { actingTechId: 'tech-1' });
@@ -1150,15 +1160,17 @@ describe('gps-arrival-detector engine-off arrival', () => {
     expect(trackTransitions.markOnProperty).not.toHaveBeenCalled();
   });
 
-  test('buildArrivalDecision: judges the engine-off by radius and keeps the immediate rule', () => {
+  test('buildArrivalDecision: judges the engine-off by radius, and near the house a truck standing still', () => {
     const { buildArrivalDecision, DEFAULT_CONFIG } = detector._test;
     const on = { config: DEFAULT_CONFIG };
     expect(buildArrivalDecision({ ...on, distance: 170, speedMph: 0, ignition: false, engineOff: true }))
       .toEqual({ arrived: true, reason: 'engine_off_in_radius' });
     expect(buildArrivalDecision({ ...on, distance: 176, speedMph: 0, ignition: false, engineOff: true }))
       .toEqual({ arrived: false, reason: 'engine_off_outside_radius' });
-    expect(buildArrivalDecision({ ...on, distance: 40, speedMph: 3 }))
+    expect(buildArrivalDecision({ ...on, distance: 40, speedMph: 2 }))
       .toEqual({ arrived: true, reason: 'inside_immediate_radius' });
+    expect(buildArrivalDecision({ ...on, distance: 40, speedMph: 3 }))
+      .toEqual({ arrived: false, reason: 'awaiting_engine_off' });
     expect(buildArrivalDecision({ ...on, distance: 100, speedMph: 3 }))
       .toEqual({ arrived: false, reason: 'awaiting_engine_off' });
     expect(buildArrivalDecision({ ...on, distance: 210, speedMph: 3 }))
