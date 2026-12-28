@@ -124,7 +124,8 @@ function amountRows({ perGallon, smallSprayer }, gallons) {
 
 function Find({ find, pictures, onBack }) {
   const spray = find.rates.find((rate) => rate.perGallon);
-  const doses = sentences(find.rates.map((rate) => rate.dose).filter(Boolean));
+  // Two rates are two kinds of plant: each amount then says which it is for.
+  const forPlants = find.rates.length > 1;
   const gloves = GLOVES[find.gloves];
   return <>
     <RowCard title={find.see}>
@@ -133,8 +134,8 @@ function Find({ find, pictures, onBack }) {
       {find.labelUrl && <OpenRow name="Label" href={find.labelUrl} />}
     </RowCard>
     {find.skip && <RowCard title="Skip today"><OpenRow name={find.name} note={<ProductWarning of={find.skip}>{find.skip}</ProductWarning>} /></RowCard>}
-    {spray && SPRAYERS.map(([name, gallons]) => <RowCard key={name} title={name}>{amountRows(spray, gallons).map(([label, value]) => <OpenRow key={label} name={label} value={value} />)}</RowCard>)}
-    <SheetRows title="Amount" lines={doses} />
+    {spray && SPRAYERS.map(([name, gallons]) => <RowCard key={name} title={name}>{amountRows(spray, gallons).map(([label, value]) => <OpenRow key={label} name={label} note={forPlants && spray.where} value={value} />)}</RowCard>)}
+    {find.rates.filter((rate) => rate.dose).map(({ where, dose }) => <SheetRows key={where} title={forPlants ? where : "Amount"} lines={sentences([dose])} />)}
     {find.most.length > 0 && <RowCard title="No more than">{find.most.map(([name, value, note]) => <OpenRow key={name} name={name} note={note} value={value} />)}</RowCard>}
     <SheetRows title="How" lines={find.how} />
     {spray && <SheetRows title="Spray" lines={["Only the plants that have it", "Under the leaves first, then the tops", "People and pets out until it dries"]} />}

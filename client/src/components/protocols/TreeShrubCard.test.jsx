@@ -57,6 +57,19 @@ it("mixes a find for each sprayer inside the label's range, and goes back to the
   expect(screen.getByRole("tab", { name: "Finish" })).toHaveAttribute("aria-selected", "true");
 });
 
+it("says which plants each amount is for when a product has two", () => {
+  show({ finds: [find("Caterpillars", { name: "DiPel PRO DF", rates: [
+    { where: "Ornamental and shade trees", perGallon: { amount: 0.08, amountMax: 0.16, unit: "oz" }, smallSprayer: { tsp: 1, tspMax: 2 } },
+    { where: "Shrubs, flowers and bedding plants", dose: "0.2 to 0.7 oz of product per 1,000 sq ft treated" },
+  ] })] });
+  step("Treat");
+  fireEvent.click(screen.getByRole("button", { name: /Caterpillars/ }));
+  expect(part("B&G, 1 gal").getAllByText("Ornamental and shade trees")).toHaveLength(2);
+  expect(part("FlowZone, 4 gal").getAllByText("Ornamental and shade trees")).toHaveLength(2);
+  expect(part("Shrubs, flowers and bedding plants").getByText(/0.7 oz of product per 1,000 sq ft/)).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Amount" })).toBeNull();
+});
+
 it("says why a product is skipped, and never brings it or counts it as used", () => {
   show({ spread: [{ ...snapshot, skip: "Snapshot was applied less than 60 days ago." }, palm], home: { ...CARD.home, palms: { small: 0, medium: 0, large: 0 } } });
   expect(screen.queryByRole("region", { name: "Spread" })).toBeNull();

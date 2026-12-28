@@ -57,6 +57,9 @@ test('every month has a card whose finds are its own products, each with a pictu
       expect(find.stop.length).toBeGreaterThan(0);
       expect(find.rates.length).toBeGreaterThan(0);
       expect(find.rates.every((rate) => rate.dose || rate.perGallon)).toBe(true);
+      // The card mixes one spray per find, and names the plants of each of two rates.
+      expect(find.rates.filter((rate) => rate.perGallon).length).toBeLessThan(2);
+      expect(find.rates.every(({ where }) => where)).toBe(true);
     }
   }
   expect([...new Set(FINDS.flatMap(({ use }) => use))].sort()).toEqual(Object.keys(STOP).sort());
