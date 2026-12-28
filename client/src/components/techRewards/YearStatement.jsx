@@ -16,7 +16,7 @@ import { centsToDollars, dayLabel } from '../payroll/payrollFormat';
 // are the pay stub's. Nothing here changes pay or sends a message. No customer data is shown.
 
 // The parts of gross pay, in the pay stub's order. A part with nothing in the year is not shown.
-const PAY_ROWS = [
+export const PAY_ROWS = [
   ['regularPayCents', 'Regular pay'],
   ['overtimePayCents', 'Overtime pay'],
   ['ptoPayCents', 'Paid time off'],
