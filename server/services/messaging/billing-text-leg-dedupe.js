@@ -405,8 +405,7 @@ async function claimOrResolve(trx, customerId, notificationEventKey, input) {
 async function withBillingTextLegLock(input, send) {
   const metadata = input?.metadata || {};
   const guarded = metadata.billingDeliveryLeg === 'sms'
-    || GUARDED_PURPOSES.includes(input?.purpose)
-    || GUARDED_MESSAGE_TYPES.includes(metadata.original_message_type)
+    || [...GUARDED_PURPOSES, ...GUARDED_MESSAGE_TYPES].some((kind) => [input?.purpose, metadata.original_message_type].includes(kind))
     || (input?.purpose === 'payment_receipt' && metadata.dedupePaymentReceipt === true);
   if (!guarded) return send();
   const notificationEventKey = String(metadata.notificationEventKey || '').trim();
