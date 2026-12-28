@@ -8868,7 +8868,8 @@ dauber nests to remove at this visit. Body `{ count, was }`: whole numbers, `cou
 200 `{ nests: { count, unitPrice, max } }`. The visit's price moves by $10 a nest and its closeout bills it; the route charges
 and sends nothing. 404 for a bad token, a closed account, a visit that is not upcoming, or the gate off; 400 `NEST_COUNT`;
 409 `CHANGED` when the count is no longer `was`; 409 `NESTS_UNAVAILABLE` when the visit cannot take nests (not a pest visit,
-or one whose own price is not billed to this customer at closeout). 10 a minute for each link. `GET /:token` carries the same
+one whose own price is not billed to this customer at closeout,
+or a plan's first visit whose frozen price sets the later ones). The gate answers before the limiter. 10 a minute for each link. `GET /:token` carries the same
 `nests` object only when they are offered. The signed-in app's twin is `PUT /api/schedule/:id/nests` (the customer's own visit
 at the selected property), with `next.nests` on `GET /api/schedule/next`.
 

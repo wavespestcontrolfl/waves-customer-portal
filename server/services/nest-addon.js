@@ -51,9 +51,16 @@ async function isPestVisit(conn, visit) {
   return key ? PEST_KEY_RE.test(key) : PEST_NAME_RE.test(String(visit.service_type || '').trim());
 }
 
+// A plan's first visit can carry a frozen price that every later visit is priced from, less all of this visit's add-on lines:
+// nests here would lower the whole plan. Those customers can add nests from their second visit on.
+function pricesThePlan(visit) {
+  const frozen = visit.recurring_template_overrides || {};
+  return frozen.anchored_split_per_visit != null || frozen.estimated_price != null;
+}
+
 // Whether completing this visit bills its own price to this customer. Every unknown reads as no.
 async function billsItsOwnPrice(conn, visit) {
-  if (visit.is_callback === true || !(Number(visit.estimated_price) > 0) || !(await isPestVisit(conn, visit))) return false;
+  if (visit.is_callback === true || pricesThePlan(visit) || !(Number(visit.estimated_price) > 0) || !(await isPestVisit(conn, visit))) return false;
   const customer = await conn('customers').where({ id: visit.customer_id, active: true }).whereNull('deleted_at')
     .first('id', 'billing_mode', 'waveguard_tier', 'monthly_rate');
   if (!customer || !PER_VISIT_LANES.has(require('./billing-lane').resolveBillingLane(customer).mode)) return false;
@@ -171,15 +178,21 @@ function closeoutNests(row, visitId) {
 const offTheBill = (row) => (closeoutNests(row).nests?.count === 0 ? { offTheBill: true } : {});
 
 /** The customer routes' limiter: a few changes a minute for one customer or link. */
-const customerLimiter = (keyGenerator) => require('express-rate-limit')({
+const nestLimiter = (keyGenerator) => require('express-rate-limit')({
   windowMs: 60 * 1000, max: 10, standardHeaders: true, legacyHeaders: false, keyGenerator,
   message: { error: 'Too many attempts. Please try again in a minute.' },
 });
+
+// Off, the routes are a plain 404 before any limiter or read.
+const customerGuards = (keyGenerator) => [
+  (req, res, next) => (live() ? next() : res.status(404).json({ error: 'Not found' })),
+  nestLimiter(keyGenerator),
+];
 
 function sendNestError(err, res, next) {
   return err.isOperational ? res.status(err.status).json({ error: err.message, code: err.code }) : next(err);
 }
 
 module.exports = {
-  NEST_KEY, NEST_PRICE, nestField, setCustomerNests, setRemovedNests, closeoutNests, offTheBill, customerLimiter, sendNestError,
+  NEST_KEY, NEST_PRICE, nestField, setCustomerNests, setRemovedNests, closeoutNests, offTheBill, customerGuards, sendNestError,
 };

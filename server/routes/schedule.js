@@ -1191,7 +1191,7 @@ const visitPrepAppLimiter = require('express-rate-limit')({
 
 // PUT /:id/nests: the customer sets how many mud dauber nests to remove at their visit (GATE_MUD_DAUBER_ADDON). An unknown,
 // foreign or other-property visit is the same 404; the service refuses one that cannot take nests now.
-router.put('/:id/nests', nestAddon.customerLimiter((req) => `nests-app:${req.customerId}`), async (req, res, next) => {
+router.put('/:id/nests', nestAddon.customerGuards((req) => `nests-app:${req.customerId}`), async (req, res, next) => {
   try {
     if (!VISIT_ID_RE.test(String(req.params.id || ''))) return res.status(404).json({ error: 'Not found' });
     const rowQuery = db('scheduled_services').where({ id: req.params.id, customer_id: req.customerId });

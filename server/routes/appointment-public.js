@@ -1664,7 +1664,7 @@ router.post(
 
 // PUT /:token/nests: how many mud dauber nests to remove at this visit (GATE_MUD_DAUBER_ADDON). A bad token, a visit that is not
 // upcoming and a closed account are the same 404; the service judges the locked row.
-router.put('/:token/nests', nestAddon.customerLimiter((req) => `nests-link:${req.params.token}`), async (req, res, next) => {
+router.put('/:token/nests', nestAddon.customerGuards((req) => `nests-link:${req.params.token}`), async (req, res, next) => {
   try {
     const svc = TOKEN_RE.test(req.params.token || '') ? await loadByToken(req.params.token) : null;
     if (!svc || svc.customer_deleted_at || svc.customer_active !== true) return res.status(404).json({ error: 'Not found' });

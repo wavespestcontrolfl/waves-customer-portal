@@ -46,7 +46,7 @@ async function saveNests(addon, ans, setAnswer) {
 function addonHoldReason(addon, ans) {
   const name = addon.serviceName || 'add-on treatment';
   if (!ans || (ans.status !== 'done' && ans.status !== 'not_done')) return `Confirm ${name} (Done or Not done) before closing`;
-  if (nestsWaiting(addon, ans)) return 'Saving the nest count';
+  if (ans.saving || nestsWaiting(addon, ans)) return 'Saving the nest count';
   return ans.status === 'done' && !String(ans.doneNote || '').trim() ? `Add a short treatment note for ${name} before closing` : '';
 }
 

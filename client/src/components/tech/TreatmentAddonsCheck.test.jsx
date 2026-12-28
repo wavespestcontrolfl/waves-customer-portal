@@ -186,6 +186,23 @@ describe('Mud dauber nests at closeout', () => {
     await waitFor(() => expect(check.holdReason('')).toBe(''));
   });
 
+  it('a count changed back while the first save is still running holds the closeout until both have landed', async () => {
+    const replies = [];
+    const fetch = vi.fn(() => new Promise((resolve) => { replies.push(() => resolve({ ok: true, status: 200 })); }));
+    vi.stubGlobal('fetch', fetch);
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    fireEvent.click(screen.getByLabelText('One less nest'));
+    fireEvent.click(screen.getByLabelText('One more nest'));
+    expect(check.holdReason('')).toBe('Saving the nest count');
+    replies[0]();
+    await waitFor(() => expect(replies).toHaveLength(2));
+    expect(check.holdReason('')).toBe('Saving the nest count');
+    replies[1]();
+    await waitFor(() => expect(check.holdReason('')).toBe(''));
+    expect(sent(fetch).map(([, body]) => body)).toEqual([{ count: 2, was: 3 }, { count: 3, was: 2 }]);
+  });
+
   it('not done saves zero nests', async () => {
     const fetch = answering(true);
     fireEvent.click(screen.getByRole('button', { name: 'Not done' }));

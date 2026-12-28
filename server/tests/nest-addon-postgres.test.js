@@ -128,6 +128,8 @@ postgres('mud dauber nests on a booked pest visit', () => {
     ['a free callback', () => change('scheduled_services', ids.visit, { is_callback: true })],
     ['a visit with no price', () => change('scheduled_services', ids.visit, { estimated_price: null })],
     ['a visit already paid', () => change('scheduled_services', ids.visit, { prepaid_amount: 117 })],
+    ['a first visit whose frozen price sets the plan', () => change('scheduled_services', ids.visit, { recurring_template_overrides: JSON.stringify({ anchored_split_per_visit: 117 }) })],
+    ['a first visit whose edited price sets the plan', () => change('scheduled_services', ids.visit, { recurring_template_overrides: JSON.stringify({ estimated_price: 117 }) })],
     ['another service', () => change('scheduled_services', ids.visit, { service_id: catalog.mud_dauber_removal.id })],
     ['a rodent visit with pest in its name', () => change('scheduled_services', ids.visit, { service_id: null, service_type: 'Rodent Pest Control Service' })],
     ['a visit under way', () => change('scheduled_services', ids.visit, { status: 'en_route' })],
@@ -181,10 +183,21 @@ postgres('mud dauber nests on a booked pest visit', () => {
       expect((await call(token))[1].nests).toEqual({ count: 0, unitPrice: 10, max: 20 });
       expect(await call(`${token}/nests`, { count: 2, was: 0 })).toEqual([200, { nests: { count: 2, unitPrice: 10, max: 20 } }]);
       expect((await call(`${'b2'.repeat(32)}/nests`, { count: 1, was: 0 }))[0]).toBe(404);
+      delete process.env.GATE_MUD_DAUBER_ADDON;
+      const dark = await Promise.all(Array.from({ length: 12 }, () => call(`${token}/nests`, { count: 5, was: 2 })));
+      expect(new Set(dark.map(([status]) => status))).toEqual(new Set([404]));
+      process.env.GATE_MUD_DAUBER_ADDON = 'true';
       await change('customers', ids.customer, { active: false });
       expect((await call(`${token}/nests`, { count: 5, was: 2 }))[0]).toBe(404);
     } finally { await new Promise((done) => { server.close(done); }); }
     expect(Number((await visit()).estimated_price)).toBe(137);
+  });
+
+  test('nests on a plan\'s first visit do not change what its later visits cost', async () => {
+    const { calculateStoredVisitFinancials, resolveSeriesExtensionPriceTemplate } = require('../routes/admin-schedule')._test;
+    await customerSets(3, 0);
+    const template = await resolveSeriesExtensionPriceTemplate(trx, ids.visit, await visit());
+    expect(calculateStoredVisitFinancials(template, [], await lines()).price).toBe(117);
   });
 
   test('another customer cannot change the visit', async () => {
