@@ -38,6 +38,8 @@ describe('what stays on the phone', () => {
     ['that nobody is home', { special_instructions: null, access_notes: 'Away until Friday' }],
     ['a phone number', { parking_notes: 'call 941-555-0100' }],
     ['money', { pet_details: 'owes $12' }],
+    ['money without a dollar sign', { access_notes: 'Balance due 80 dollars' }],
+    ['a bill', { pet_details: 'Dog. Not paid yet' }],
     ['the visit facts\' own shape', { codes: { garage: '4821' }, accessNotes: 'use 4821' }],
     ['special instructions', { special_instructions: 'Do not mention the divorce' }],
   ])('%s', async (_label, property) => {

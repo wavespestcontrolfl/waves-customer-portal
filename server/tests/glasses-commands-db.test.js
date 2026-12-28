@@ -244,6 +244,20 @@ suite('commands from the glasses', () => {
         expect((await ask('get_my_route', {})).say).toBe('You have no more stops today.');
       }, 30000);
 
+      test('a visit on hold is no next stop, and asked for by name it is called on hold', async () => {
+        const [held, open] = [await visitFor('Oona', 0), await visitFor('Pia', 0)];
+        await db('scheduled_services').whereIn('id', [held.visitId, open.visitId]).update({ technician_id: owner });
+        await db('scheduled_services').where({ id: held.visitId }).update({ window_start: '07:00', held_at: new Date() });
+        process.env.GATE_VISIT_HOLD = 'true';
+        try {
+          expect((await ask('get_my_route', {})).say).toMatch(new RegExp(`^Your next stop is Pia ${name} .* It is your last one today\\.$`));
+          expect((await ask('get_stop_details', { customer_id: held.id })).say).toBe(`Oona ${name}, Quarterly Pest Control Service today at 7 AM, on hold.`);
+        } finally {
+          delete process.env.GATE_VISIT_HOLD;
+          await db('scheduled_services').whereIn('id', [held.visitId, open.visitId]).update({ status: 'cancelled' });
+        }
+      }, 30000);
+
       test('a stop: pets and access aloud, the code and the notes only on the phone', async () => {
         const { id, visitId } = await visitFor('Cal', 0);
         await db('scheduled_services').where({ id: visitId }).update({ notes: 'Unhappy about the last bill' });

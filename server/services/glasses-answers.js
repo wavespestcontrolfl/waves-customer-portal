@@ -7,6 +7,7 @@
  * something else. A code, a balance, a price, a phone number and staff notes are never said: people nearby can hear. He is
  * told that there is one, and it is on the phone.
  */
+const db = require('../models/db');
 const { actions, DISCOVERY_TOOL } = require('./intelligence-bar/action-registry');
 const { executeTechTool } = require('./intelligence-bar/tech-tools');
 const { redactFreeTextAccessCodes } = require('./technician-visit-scope');
@@ -15,6 +16,7 @@ const { longDay } = require('./intelligence-bar/voice-fields');
 const { glassesAnswersLive } = require('../config/feature-gates');
 const { etDateString } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
+const { visitHoldLive } = require('./visit-hold');
 
 const LONGEST = 300;
 const PRODUCTS_SAID = 3;
@@ -34,6 +36,9 @@ const DIGIT_WORD = '(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)';
 const TELLS_A_WAY_IN = new RegExp(`\\b(?:codes?|pins?|passcode|password|combo|combination|keys?|keypad|fob|lock ?box|alarm|hidden|hides?|unlocked|away|vacation|out of town|(?:not|nobody|no one)(?: is)?(?: at)? home|${DIGIT_WORD}[ ,-]+${DIGIT_WORD})\\b`, 'i');
 const LONG_NUMBER = /\d{3}|\d[\s.-]+\d|[$#*@]|\[redacted\]/i;
 
+// Money, also without a dollar sign.
+const MONEY = /\b(?:dollars?|bucks|cents|cash|balance|ow(?:e|es|ed|ing)|due|prices?|costs?|fees?|bill(?:s|ed|ing)?|invoices?|charg(?:e|es|ed|ing)|pa(?:y|ys|id|ying)|payments?|autopay|credits?|refund(?:s|ed)?|discounts?)\b/i;
+
 const wordsOf = (text) => String(text).toLowerCase().match(/[a-z0-9]+/g) || [];
 
 /** True when a note holds a saved code, also one that is an ordinary word, or any word of it. */
@@ -45,8 +50,11 @@ function holdsCode(note, codes) {
 /** A note as it may be said, or null: with a code, a way in, a phone number or money in it, it stays on the phone. */
 function sayable(note, codes) {
   const text = String(note || '').replace(/\s+/g, ' ').trim();
-  return text && !holdsCode(text, codes) && !LONG_NUMBER.test(redactFreeTextAccessCodes(text)) && !TELLS_A_WAY_IN.test(text) ? text : null;
+  return text && !MONEY.test(text) && !holdsCode(text, codes) && !LONG_NUMBER.test(redactFreeTextAccessCodes(text)) && !TELLS_A_WAY_IN.test(text) ? text : null;
 }
+
+/** The ids of these visits that are on hold. The lookups list one like any other: its status stays pending or confirmed. */
+const onHold = async (ids) => (visitHoldLive() ? db('scheduled_services').whereIn('id', ids).whereNotNull('held_at').pluck('id') : []);
 
 // ── His next stop ──
 
@@ -55,7 +63,8 @@ async function nextStop({ date }, { tech }) {
   if (date !== etDateString()) return null;
   const route = await executeTechTool('get_my_route', { date }, { techId: tech.id, techName: tech.name, techRole: 'technician' });
   if (!Array.isArray(route.stops)) return null;
-  const open = route.stops.filter((item) => !TERMINAL_APPOINTMENT_STATUSES.includes(item.status));
+  const held = await onHold(route.stops.map((item) => item.id));
+  const open = route.stops.filter((item) => !TERMINAL_APPOINTMENT_STATUSES.includes(item.status) && !held.includes(item.id));
   const next = open.find((item) => item.status !== 'on_site');
   if (!next) return { parts: [open.length ? 'This is your last stop today.' : 'You have no more stops today.'] };
   return { parts: [
@@ -93,15 +102,17 @@ function visitWords({ todays_service: today, upcoming_visits: later = [] }) {
   return next ? `${next.service_type} on ${longDay(next.date)}${atTime(next.time_window)}` : 'no visit coming up';
 }
 
-function stopDetails(result) {
+async function stopDetails(result) {
+  const visit = saidVisit(result);
+  const held = visit?.id ? await onHold([visit.id]) : [];
   const access = accessOf(result.property);
   const pets = noteParts('Pets', access.pets, access.codes);
   const way = noteParts('Access', access.access, access.codes);
-  const notes = access.other || pets.held || way.held || Boolean(saidVisit(result)?.notes || result.customer.notes);
+  const notes = access.other || pets.held || way.held || Boolean(visit?.notes || result.customer.notes);
   const waiting = [access.codes.length > 0 && 'a gate or door code', notes && 'notes'].filter(Boolean);
   return {
     // Safety first: what is cut for length is at the end.
-    parts: [stop(`${named(result.customer.name)}, ${visitWords(result)}`), access.sensitive && 'There is a chemical sensitivity on file, look at your phone.',
+    parts: [stop(`${named(result.customer.name)}, ${visitWords(result)}${held.length ? ', on hold' : ''}`), access.sensitive && 'There is a chemical sensitivity on file, look at your phone.',
       waiting.length > 0 && `On your phone: ${andList(waiting)}.`, pets.said, way.said],
     onPhone: access.sensitive || waiting.length > 0,
   };
