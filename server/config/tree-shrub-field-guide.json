@@ -1031,7 +1031,7 @@
     "hand": {
       "name": "LESCO handheld · 5 lb",
       "model": "1235445",
-      "detail": "Hand crank · 5 lb hopper · 1–5 dial never maps to 0–24 push dial; weigh dose for bed area and apply in two crossing passes"
+      "detail": "Hand crank · 5 lb hopper · 1–7 dial never maps to 0–24 push dial; weigh dose for bed area and apply in two crossing passes"
     },
     "push": {
       "name": "LESCO push · 50 lb",

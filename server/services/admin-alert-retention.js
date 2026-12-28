@@ -236,6 +236,8 @@ const RERING = [
     decision: 'expire: only a new held draft for the same lead (a new lead agent run) raises it again' },
   { emitter: 'autopay-hold-charge', files: ['services/invoice-followups.js'], prefixes: ['autopay_hold_charge:'], kind: 'event',
     decision: 'expire: only a new Auto Pay hold charge attempt raises it again; an attempt keeps its invoice out of the charge sweep, and a review (over the agreed price, no price, not performed, a payer, a refusal) re-rings only after the bill or visit price changes' },
+  { emitter: 'amazon-order', files: ['services/procurement/amazon-orders.js'], prefixes: ['amazon-order:'], kind: 'event',
+    decision: 'expire: only an answer from Amazon that comes after a person settled the order raises it again; until settled the cart itself asks' },
   { emitter: 'sms-account-match', files: ['services/sms-account-match.js'], prefixes: ['sms-account-match:'], kind: 'event',
     decision: 'expire: only a new text asking for service from the same number raises it again' },
   { emitter: 'dead-number', files: ['services/dead-number-alert.js'], prefixes: ['dead-number:'], kind: 'event',

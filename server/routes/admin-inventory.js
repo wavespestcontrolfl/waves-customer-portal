@@ -3318,7 +3318,8 @@ router.get('/order-cart', requireAdmin, async (req, res, next) => {
   try {
     const { techCartOrdersLive, readOfficeApprovals, readOfficeOrders } = require('../services/procurement/tech-cart');
     const cart = await require('../services/procurement/order-cart').buildOrderCart();
-    res.json({ ...cart, ...(techCartOrdersLive() ? { techs: await readOfficeApprovals() } : {}), ...await readOfficeOrders({ lines: cart.lines }) });
+    const amazon = await require('../services/procurement/amazon-orders').readAmazonCarts();
+    res.json({ ...cart, ...(techCartOrdersLive() ? { techs: await readOfficeApprovals() } : {}), ...await readOfficeOrders({ lines: cart.lines }), amazon });
   } catch (err) { next(err); }
 });
 router.get('/order-cart/low', requireAdmin, async (req, res, next) => {
@@ -3348,6 +3349,20 @@ router.post('/order-cart/buy', requireAdmin, techCartRoute((techCart, req) => {
   if (!UUID_RE.test(req.body?.quoteId)) throw Object.assign(new Error('Invalid cart'), { statusCode: 400 });
   return techCart.buyQuote({ quoteId: req.body.quoteId, totalCents: req.body.totalCents, payCard: req.body.payCard, adminId: req.technicianId });
 }, 'anyCartOrdersLive'));
+// Amazon Business (services/procurement/amazon-orders.js), office only. start: Amazon's page to shop on, buys nothing. buy: sends one
+// cart once, at the total shown; needs GATE_AMAZON_PUNCHOUT. remove and answer (was the unclear order there?) work with it off too.
+const amazonRoute = (work) => async (req, res, next) => {
+  try {
+    if (req.params.id && !UUID_RE.test(req.params.id)) return res.status(400).json({ error: 'Invalid cart' });
+    return res.json(await work(require('../services/procurement/amazon-orders'), req));
+  } catch (err) {
+    return err.statusCode ? res.status(err.statusCode).json({ error: err.message, code: err.code }) : next(err);
+  }
+};
+router.post('/amazon-carts/start', requireAdmin, amazonRoute((amazon, req) => amazon.startShopping({ adminId: req.technicianId })));
+router.post('/amazon-carts/:id/buy', requireAdmin, amazonRoute((amazon, req) => amazon.buyCart({ cartId: req.params.id, totalCents: req.body.totalCents, maxCents: req.body.maxCents, adminId: req.technicianId })));
+router.post('/amazon-carts/:id/remove', requireAdmin, amazonRoute((amazon, req) => amazon.removeCart({ cartId: req.params.id })));
+router.post('/amazon-carts/:id/answer', requireAdmin, amazonRoute((amazon, req) => amazon.answerOrder({ cartId: req.params.id, answer: req.body.answer, version: req.body.version, adminId: req.technicianId })));
 router.get('/tech-cart', (req, res, next) => (require('../config/feature-gates').techCartOrdersLive() ? next() : res.json({ enabled: false })), techCartRoute((techCart, req) => techCart.readTechCart({ techId: req.technicianId })));
 // A line in the technician's own cart is not an ask yet, so the office hears nothing.
 router.post('/tech-cart/lines', techCartRoute((techCart, req) => require('../services/inventory-order-sizes').createOrderScreenRequest({

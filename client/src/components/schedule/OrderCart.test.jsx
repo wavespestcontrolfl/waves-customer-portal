@@ -392,4 +392,32 @@ describe('the order cart', () => {
     await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/inventory/order-cart/order', { method: 'POST', body: JSON.stringify({ requestIds: ['r-a'], shownCents: 9400, branchId: '9' }) }));
     expect(screen.getByText('1 \u00d7 78 fl oz, Sarasota')).toBeTruthy();
   });
+
+  it('reads an open cart again while an Amazon order is still being sent', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const one = (state) => ({ amazon: { on: true, carts: [{ id: 'c1', state, why: null, poNumber: 'WAVES-1', totalCents: 1000, taxCents: 60, shippingCents: null, lines: [] }] } });
+      orders = one('ordering');
+      mount();
+      fireEvent.click(await screen.findByRole('button', { name: 'Orders 1' }));
+      expect(await screen.findByText('Ordering')).toBeTruthy();
+      orders = one('sent');
+      await vi.advanceTimersByTimeAsync(30000);
+      expect(await screen.findByText('Sent')).toBeTruthy();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('opens an empty cart when Amazon can be shopped from it, and counts an Amazon cart in the total', async () => {
+    orders = { amazon: { on: true, carts: [] } };
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Cart' }));
+    expect(await screen.findByRole('button', { name: 'Shop on Amazon' })).toBeTruthy();
+    expect(screen.queryByText('Nothing to buy.')).toBeNull();
+    cleanup();
+    lines = [line('a', 'A')];
+    orders = { amazon: { on: true, carts: [{ id: 'c1', state: 'waiting', why: null, totalCents: 1000, taxCents: 60, shippingCents: null, lines: [] }] } };
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Cart 2, $104.00' }));
+    expect(await screen.findByRole('heading', { name: 'Cart $104.00' })).toBeTruthy();
+  });
 });

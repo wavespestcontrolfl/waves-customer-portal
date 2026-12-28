@@ -52,7 +52,7 @@ export const ROACH_VISITS = {
   vehicle: visit('Vehicle German Roach Treatment', 'vehicle_german_roach', 'cockroach', card(4, 'vehicle_roach', [line('antapex'), line('tekko', 'spot_treatment', '2')])),
   flea: visit('Flea Control Service', 'flea_tick', 'flea', card(1, 'flea_service', [line('antapex'), line('tekko', 'spot_treatment', '0.66')], 'flea'), 'Flea Service'),
   flea2: visit('Flea Control Follow-Up', 'flea_tick', 'flea', card(2, 'flea_followup', [], 'flea'), 'Flea Service'),
-  bedbug: visit('Bed Bug Treatment', 'bed_bug_treatment', 'bed_bug', card(2, 'bed_bug_treatment', [line('crossfire'), line('antapex')], 'bed_bug'), 'Bed Bug'),
+  bedbug: visit('Bed Bug Treatment', 'bed_bug_treatment', 'bed_bug', card(2, 'bed_bug_treatment', [line('crossfire')], 'bed_bug'), 'Bed Bug'),
   bedbug2: visit('Bed Bug Follow-Up', 'bed_bug_treatment', 'bed_bug', card(3, 'bed_bug_followup', [], 'bed_bug'), 'Bed Bug'),
   fireant: laneVisit('Fire Ant Control Service', 'fire_ant', card(5, 'fire_ant_service', [line('topchoice', 'granular_broadcast')], 'pest')),
   wasp: laneVisit('Bee & Wasp Nest Removal', 'bee_wasp_removal', nestCard(1, 'bee_wasp_removal', ['dust', 'antapex', 'crosscheck', 'taurus'])),

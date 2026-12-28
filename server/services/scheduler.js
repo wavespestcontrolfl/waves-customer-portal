@@ -1690,15 +1690,11 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
-  // DAILY 12:07 AM ET — pay rate steps (owner 2026-11-05: $23.00, then $25 in the first full pay week after day 90).
-  // Applies every step whose Monday has come, so the staff record shows the new rate that day. It catches up: any
-  // due step, not only today's. A pay run applies due steps too. No gate, no message to anyone.
+  // DAILY 12:07 AM ET — due pay rate steps (owner 2026-11-05: $23.00, then $25 in the first full pay week after day 90; every
+  // step whose Monday has come, not only today's; no gate), then the draft of last week's pay run (GATE_PAYROLL). No message to anyone.
   cron.schedule('7 0 * * *', async () => {
     try {
-      await runExclusive('payroll-rate-steps', async () => {
-        const applied = await require('./payroll-rate-steps').applyDueStepsDaily();
-        if (applied.length) logger.info(`[payroll-rate-steps] ${applied.length} pay rate step(s) applied`);
-      });
+      await runExclusive('payroll-rate-steps', () => require('./payroll-runs').runNightly());
     } catch (err) {
       logger.error(`[payroll-rate-steps] tick failed: ${err.message}`);
     }
@@ -2442,8 +2438,8 @@ function initScheduledJobs() {
           }
         }
         try {
-          const dispatched = await runExclusive('vendor-order-dispatch', () =>
-            require('./procurement/order-dispatch').runVendorOrderDispatch());
+          await runExclusive('amazon-order-recovery', () => require('./procurement/amazon-orders').markDeadOrders()).catch((err) => logger.error(`Amazon order recovery failed: ${err.message}`)); // red on its own row
+          const dispatched = await runExclusive('vendor-order-dispatch', () => require('./procurement/order-dispatch').runVendorOrderDispatch());
           // Nested under the sequence lease this cannot be held elsewhere; a
           // skip is an error to surface, not a silent day's delay.
           if (dispatched?.skipped === true) throw new Error(`vendor order dispatch skipped (${dispatched.reason || 'lease held'})`);

@@ -84,7 +84,7 @@ describe('the spreader number for a rate', () => {
       expect(spreaderForLine({ productName: prod, raw: `${prod} — 2 lb per 1,000 sq ft`, rate: 2, rateUnit: 'lb' })).toBeNull();
       expect(spreaderInfoForProduct(prod).noNumber.reason.length).toBeGreaterThan(10);
     }
-    expect(config.handheldRule).toMatch(/1235445.*two crossing passes/i);
+    expect(config.handheldRule).toMatch(/1235445.*1-7 dial.*two crossing passes/i);
   });
   test('Headway G, Talstar XTRA, Arena 0.25G and T-Storm 2G at the rates their sheets print (owner 2026-12-28)', () => {
     const at = (name, lbPer1000) => spreaderSetting({ names: [name], lbPer1000 });
