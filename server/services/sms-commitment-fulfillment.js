@@ -1563,4 +1563,28 @@ async function checkSmsFulfillment(commitment, evidence, { eventOnly = false, re
   return groundFulfillment(result.json, evidence, commitment, { eventOnly });
 }
 
-module.exports = { DESCRIBES_CURRENT_SQL, loadSmsFulfillmentEvidence, loadCustomerEmails, UNLINKED_FROM_BARE_EMAIL_REGEX, admissibleWitness, withExtendedEvidence, extendedEvidence, FULFILLMENT_POLICY_PROMISE_RECORDS, replyFulfillment, groundFulfillment, verifySmsFulfillment, revalidateSmsFulfillment, fulfillmentFingerprint, FULFILLMENT_POLICY, SYSTEM_EVENT_TYPES, PROVIDER_RETRY_MS, WITNESS_TRANSITION_STATUSES, LOGGED_MOVE_SQL, PAYMENT_WITNESS_KINDS, paymentEvidenceRow };
+// "I was able to copy and paste. DONE!": the customer did what they had just asked for. Counts only for the one thing they
+// have open with us by text, asked within two hours before, never a visit, a quote or a call.
+// What they can do without us: a link, a form, the portal. Never a refund, a cancellation or work at the home.
+const SELF_SERVICE = /\b(?:link|log ?in|sign ?in|password|portal|app|page|form|website)\b/i;
+const SELF_DONE_WINDOW_MS = 2 * 3600000;
+async function customerDidIt(conn, current, message) {
+  if (current.kind !== 'other' || current.sms_context?.basis !== 'request' || message.direction !== 'inbound') return false;
+  const { hasSchedulingIntent } = require('./sms-intent');
+  const { isSelfDone, closesThread } = require('./sms-closed-thread');
+  if (!SELF_SERVICE.test(current.description) || /\b(?:refund|cancel|charge|bill|credit|correct|fix|wrong)/i.test(current.description) || hasSchedulingIntent(current.description)) return false;
+  const asked = new Date(message.created_at);
+  const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
+  const since = await excludeUnresolvedSendReservations(conn('sms_log'), 'sms_log')
+    .where({ customer_id: message.customer_id, direction: 'inbound', from_phone: message.from_phone, to_phone: message.to_phone })
+    .where('created_at', '>', asked).orderBy('created_at').orderBy('id').select('message_body', 'created_at');
+  // Everything they wrote after it: the first says it is done, and nothing but thanks follows ("Actually it still fails").
+  const [next, ...rest] = since;
+  if (!next || new Date(next.created_at) - asked > SELF_DONE_WINDOW_MS || !isSelfDone(next.message_body)) return false;
+  if (rest.some((text) => !closesThread(text.message_body, { awaitingAnswer: false }))) return false;
+  const others = await conn('call_commitments as cc').join('sms_log as s', 's.id', 'cc.sms_log_id')
+    .where({ 's.customer_id': message.customer_id, 'cc.status': 'open', 'cc.party': 'waves' }).whereNot('cc.id', current.id).first('cc.id');
+  return !others;
+}
+
+module.exports = { customerDidIt, DESCRIBES_CURRENT_SQL, loadSmsFulfillmentEvidence, loadCustomerEmails, UNLINKED_FROM_BARE_EMAIL_REGEX, admissibleWitness, withExtendedEvidence, extendedEvidence, FULFILLMENT_POLICY_PROMISE_RECORDS, replyFulfillment, groundFulfillment, verifySmsFulfillment, revalidateSmsFulfillment, fulfillmentFingerprint, FULFILLMENT_POLICY, SYSTEM_EVENT_TYPES, PROVIDER_RETRY_MS, WITNESS_TRANSITION_STATUSES, LOGGED_MOVE_SQL, PAYMENT_WITNESS_KINDS, paymentEvidenceRow };

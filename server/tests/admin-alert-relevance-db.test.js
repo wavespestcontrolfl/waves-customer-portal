@@ -385,6 +385,32 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
       expect(closed.metadata.retired).toMatchObject({ by: 'alert-relevance', reason: 'Answered by text' });
     });
 
+    test('our text only promised to take them off the schedule: the alert stays until the calendar shows it (owner 2026-12-27)', async () => {
+      const t0 = mins(new Date(), -120);
+      const customer = await customerWith('+15555558002');
+      const { row } = await text({ customer, phone: customer.phone, at: t0, body: 'Please skip tomorrow.' });
+      const sent = await staffText(customer, customer.phone, mins(t0, 5), { message_body: "No problem, I'll pull you off the schedule for tomorrow.", operational_analysis: JSON.stringify({ version: 'test' }) });
+      const [promise] = await db('call_commitments').insert({ sms_log_id: sent.id, commitment_key: 'waves:other:test', party: 'waves', kind: 'other', status: 'open',
+        description: 'pull you off the schedule for tomorrow', due_at: mins(new Date(), 60),
+        sms_context: JSON.stringify({ basis: 'promise', customer_id: customer.id, calendar: { type: 'remove', day: '2026-12-28' } }) }).returning('id'); // goes with its text
+      await sweep();
+      expect((await get(row.id)).done_at).toBeNull();
+      await db('call_commitments').where({ id: promise.id }).update({ status: 'fulfilled' });
+      await sweep();
+      expect(await get(row.id)).toMatchObject({ done_by: 'relevance', resolution: 'Answered by text' });
+    });
+
+    test('a live-call upset alert closes when the call ends (owner 2026-12-27)', async () => {
+      const callSid = sid('CAU');
+      const call = await insert('call_log', { direction: 'inbound', from_phone: '+15555558002', to_phone: BIZ, status: 'in-progress', twilio_call_sid: callSid });
+      const row = await bell({ category: 'live_call_upset', metadata: { dedupeKey: `live-call-upset:${callSid}` } });
+      await sweep();
+      expect((await get(row.id)).done_at).toBeNull();
+      await db('call_log').where({ id: call.id }).update({ status: 'completed' });
+      await sweep();
+      expect(await get(row.id)).toMatchObject({ done_by: 'relevance', resolution: 'The call ended' });
+    });
+
     test('Undo on a text somebody answered: the same answer never closes it again, the next one does (owner 2026-12-24)', async () => {
       const NotificationService = require('../services/notification-service');
       const t0 = mins(new Date(), -120);

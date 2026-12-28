@@ -1,0 +1,96 @@
+'use strict';
+
+// Two facts the alert sweep (admin-alert-relevance.js) asks before it closes an alert (owner 2026-12-27, "fix alerts"):
+//
+//   loadOpenTextPromises  our own text after the alert only PROMISED something: a visit, a move or a cancellation the
+//                         calendar does not show yet (sms_context.calendar, text-promise-calendar.js), or a quote not
+//                         sent. The alert waits until it is done, or until the promise has its own open alert, so the
+//                         office always has exactly one. A text the SMS reader has not read yet holds it for a while too.
+//   loadCallsSettled      the call behind a live-call alert: has it ended, and is everything we promised on it done?
+//
+// Reads only.
+
+const READ_WAIT_MS = 20 * 60000;
+// Words a promise is made with; any other text of ours needs no wait for the reader.
+const MAY_PROMISE = String.raw`\m(we|i)\s*('|’)?\s*(ll|will|m gonna|m going to|re going to|re gonna)\M|\mgonna\M|\mwill (be|get|have|send)\M|\mlet me\M`;
+
+const earlier = (a, b) => (!a || b < a ? b : a);
+
+/**
+ * @param {Array<{id: string, customerId: string, anchor: Date}>} items
+ * @returns {Promise<Map<string, { calendarAt, quoteAt, unreadAt }>>} when we made each, the first after the alert (a later one never hides it); an item with none is absent
+ */
+async function loadOpenTextPromises(conn, items, now = new Date()) {
+  const held = new Map();
+  if (!items.length) return held;
+  const customerIds = [...new Set(items.map((item) => item.customerId))];
+  const since = new Date(Math.min(...items.map((item) => item.anchor.getTime())));
+  const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
+  const promises = await conn('call_commitments as cc').join('sms_log as s', 's.id', 'cc.sms_log_id')
+    .whereIn('s.customer_id', customerIds).where({ 's.direction': 'outbound', 'cc.party': 'waves', 'cc.status': 'open' })
+    .whereNull('cc.human_state').where('s.created_at', '>', since)
+    .whereRaw("cc.sms_context->>'basis' = 'promise'")
+    .whereRaw("(jsonb_typeof(cc.sms_context->'calendar') = 'object' OR cc.kind = 'send_estimate')")
+    .whereRaw(`NOT EXISTS (SELECT 1 FROM notifications n WHERE n.recipient_type = 'admin' AND n.done_at IS NULL
+      AND n.metadata->>'triggerKey' = 'sms_operational_followup'
+      AND (n.metadata->>'commitment_id' = cc.id::text OR COALESCE(n.metadata->'commitment_ids', '[]'::jsonb) @> to_jsonb(cc.id::text)))`)
+    .select('s.customer_id', 's.created_at as at', 'cc.description', conn.raw("jsonb_typeof(cc.sms_context->'calendar') = 'object' as calendar"));
+  // A quote promise lets go when a quote was sent, and reached the customer, after THAT text: never one sent earlier and
+  // accepted since, and never a pest quote for a promised lawn one (call-estimate-service-match.js; unknown counts).
+  const { handedOffWithin, whereEstimateCustomerOwnership } = require('./call-commitments');
+  const { linesOfServiceName, estimatesCoverAskedLines } = require('./call-estimate-service-match');
+  const owed = [];
+  for (const row of promises) {
+    const sent = row.calendar ? []
+      : await whereEstimateCustomerOwnership(handedOffWithin(conn('estimates'), new Date(row.at)), row.customer_id)
+        .where('estimates.sent_at', '>', row.at).select('estimates.estimate_data', 'estimates.service_interest', 'estimates.pricing_authority');
+    if (!estimatesCoverAskedLines(linesOfServiceName(row.description), sent)) owed.push(row);
+  }
+  const { gateEnvValue } = require('../config/feature-gates');
+  const unread = gateEnvValue('GATE_SMS_COMMITMENT_FOLLOWUP')
+    ? await excludeUnresolvedSendReservations(conn('sms_log as s').where('s.direction', 'outbound'), 's')
+      .whereIn('s.customer_id', customerIds).whereNotNull('s.admin_user_id').whereNull('s.operational_analysis')
+      .where('s.created_at', '>', new Date(Math.max(since.getTime(), now.getTime() - READ_WAIT_MS)))
+      .whereRaw('s.message_body ~* ?', [MAY_PROMISE]).select('s.customer_id', 's.created_at as at')
+    : [];
+  const rows = [...owed.map((row) => ({ ...row, key: row.calendar ? 'calendarAt' : 'quoteAt' })), ...unread.map((row) => ({ ...row, key: 'unreadAt' }))];
+  for (const item of items) {
+    const found = {};
+    for (const row of rows) {
+      const at = new Date(row.at);
+      if (String(row.customer_id) === item.customerId && at > item.anchor) found[row.key] = earlier(found[row.key], at);
+    }
+    if (Object.keys(found).length) held.set(String(item.id), found);
+  }
+  return held;
+}
+
+/**
+ * Must the alert stay open although a person got in touch? `retiredAt`: the re-arm pass, judging a close already made;
+ * only a promise made before that close can put the alert back, and an unread text never does.
+ */
+function waitsOnPromise(promise, retiredAt = null) {
+  if (!promise) return false;
+  const counts = (at) => Boolean(at) && (!retiredAt || at <= retiredAt);
+  return counts(promise.calendarAt) || counts(promise.quoteAt) || (!retiredAt && Boolean(promise.unreadAt));
+}
+
+/** @returns {Promise<Map<string, { ended: boolean, promisesKept: boolean }>>} by Twilio call sid */
+async function loadCallsSettled(conn, callSids) {
+  const settled = new Map();
+  if (!callSids.length) return settled;
+  const { callEnded } = require('./live-call-upset-alert');
+  const calls = await conn('call_log').whereIn('twilio_call_sid', callSids).select('id', 'twilio_call_sid', 'status', 'metadata');
+  const promises = calls.length
+    ? await conn('call_commitments').whereIn('call_log_id', calls.map((call) => call.id)).where({ party: 'waves' })
+      .whereRaw(`NOT COALESCE(${require('./call-commitments').staleAiRowSql('call_commitments')}, false)`).select('call_log_id', 'status')
+    : [];
+  for (const call of calls) {
+    const own = promises.filter((row) => String(row.call_log_id) === String(call.id));
+    settled.set(call.twilio_call_sid, { ended: callEnded(call),
+      promisesKept: own.length > 0 && own.every((row) => row.status === 'fulfilled') });
+  }
+  return settled;
+}
+
+module.exports = { loadOpenTextPromises, waitsOnPromise, loadCallsSettled };

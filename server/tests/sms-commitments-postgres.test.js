@@ -5271,4 +5271,199 @@ postgres('SMS commitments on PostgreSQL', () => {
     });
   });
 
+  // Owner 2026-12-27: "we'll take you off tomorrow" is done when the calendar shows it, never by a later text.
+  describe('a promise only the calendar can keep', () => {
+    const { etDateString, addETDays } = require('../utils/datetime-et');
+    let tomorrow; let visitId;
+    const promise = async (description, extra = {}) => {
+      Object.assign(message, { direction: 'outbound', from_phone: message.to_phone, to_phone: message.from_phone, message_type: 'manual', status: 'delivered',
+        admin_user_id: '00000000-0000-4000-8000-000000000104', message_body: `No problem, we will ${description}.` });
+      await mockPg('sms_log').where({ id: message.id }).update({ direction: 'outbound', from_phone: message.from_phone, to_phone: message.to_phone,
+        message_type: 'manual', status: 'delivered', admin_user_id: message.admin_user_id, message_body: message.message_body });
+      context = await loadMessageContext(mockPg, message);
+      await recordMessageOperations(mockPg, message, { dropped: 0, facts: [], obligations: [{ party: 'waves', kind: 'other', basis: 'promise',
+        description, quote: message.message_body, property_id: null, due_text: null, due_at: null, ...extra }] }, context);
+      return mockPg('call_commitments').first();
+    };
+    const visit = (over = {}) => mockPg('scheduled_services').insert({ id: randomUUID(), customer_id: message.customer_id, scheduled_date: tomorrow,
+      service_type: 'Pest Control', status: 'confirmed', window_start: '09:00', window_end: '11:00', ...over }).returning('id');
+    const laterText = () => mockPg('sms_log').insert({ ...message, id: randomUUID(), message_body: 'Thanks!', created_at: new Date(message.created_at.getTime() + 60000) });
+    const tick = () => refreshSmsCommitments({ conn: mockPg, now: new Date(message.created_at.getTime() + 3 * 3600000), verify: jest.fn(async () => { throw new Error('no model for a calendar promise'); }) });
+    const state = async () => (await mockPg('call_commitments').first()).status;
+    beforeEach(async () => { tomorrow = etDateString(addETDays(new Date(), 1)); });
+
+    test('take them off the schedule: open while the visit stands, whatever we text; done once it is off', async () => {
+      [{ id: visitId }] = await visit();
+      const row = await promise('pull you off the schedule for tomorrow', { due_date: tomorrow });
+      expect(row.sms_context.calendar).toMatchObject({ type: 'remove', day: tomorrow });
+      await laterText();
+      await tick();
+      expect(await state()).toBe('open');
+      expect(NotificationService.notifyAdmin).toHaveBeenCalledTimes(1);
+      await mockPg('scheduled_services').where({ id: visitId }).update({ status: 'cancelled' });
+      await tick();
+      expect(await state()).toBe('fulfilled');
+    });
+
+    test('after 3 PM: a morning visit is not it', async () => {
+      [{ id: visitId }] = await visit();
+      await promise('be there tomorrow after 3 PM');
+      await tick();
+      expect(await state()).toBe('open');
+      await mockPg('scheduled_services').where({ id: visitId }).update({ window_start: '15:00', window_end: '17:00' });
+      await tick();
+      expect(await state()).toBe('fulfilled');
+    });
+
+    test('a visit done before the text is not the return visit it promises', async () => {
+      tomorrow = etDateString(new Date());
+      await visit({ status: 'completed', completed_at: new Date(message.created_at.getTime() - 60000) });
+      expect((await promise('come back out today')).sms_context.calendar).toMatchObject({ type: 'visit' });
+      await tick();
+      expect(await state()).toBe('open');
+    });
+
+    test('a visit that ran anyway is not a cancellation', async () => {
+      await visit({ status: 'completed', completed_at: new Date(message.created_at.getTime() + 3600000) });
+      await promise('pull you off the schedule for tomorrow', { due_date: tomorrow });
+      await tick();
+      expect(await state()).toBe('open');
+    });
+
+    test('move it to a day: only a move to that day keeps it', async () => {
+      const [y, m, d] = etDateString(addETDays(new Date(), 5)).split('-').map(Number);
+      [{ id: visitId }] = await visit();
+      const row = await promise(`move your visit to ${m}/${d}/${y}`);
+      expect(row.sms_context.calendar.day).toBe(etDateString(addETDays(new Date(), 5)));
+      const move = async (days) => {
+        const to = etDateString(addETDays(new Date(), days));
+        await mockPg('reschedule_log').insert({ scheduled_service_id: visitId, customer_id: message.customer_id, original_date: tomorrow, new_date: to, initiated_by: 'admin', created_at: new Date(message.created_at.getTime() + days * 1000) });
+        await mockPg('scheduled_services').where({ id: visitId }).update({ scheduled_date: to });
+      };
+      await mockPg('scheduled_services').where({ id: visitId }).update({ created_at: new Date(message.created_at.getTime() - 86400000) });
+      await move(3);
+      await tick();
+      expect(await state()).toBe('open');
+      await move(5);
+      await tick();
+      expect(await state()).toBe('fulfilled');
+    });
+
+    test('an unrelated new visit on the promised day is no move; the old one booked anew is', async () => {
+      const day = etDateString(addETDays(new Date(), 5));
+      const [y, m, d] = day.split('-').map(Number);
+      [{ id: visitId }] = await visit({ created_at: new Date(message.created_at.getTime() - 86400000) });
+      await promise(`move your visit to ${m}/${d}/${y}`);
+      await visit({ scheduled_date: day, service_type: 'Lawn Care', created_at: new Date(message.created_at.getTime() + 60000) });
+      await tick();
+      expect(await state()).toBe('open');
+      await mockPg('scheduled_services').where({ id: visitId }).update({ status: 'cancelled' });
+      await tick();
+      expect(await state()).toBe('fulfilled');
+    });
+
+    test('move the visit of one day: another visit moved to the promised day is not it', async () => {
+      const at = (days) => etDateString(addETDays(new Date(), days));
+      const word = (iso) => { const [y, m, d] = iso.split('-').map(Number); return `${m}/${d}/${y}`; };
+      const before = { created_at: new Date(message.created_at.getTime() - 86400000) };
+      await visit(before);
+      const [{ id: other }] = await visit({ ...before, scheduled_date: at(3) });
+      await promise(`move your ${word(tomorrow)} visit to ${word(at(5))}`);
+      await mockPg('reschedule_log').insert({ scheduled_service_id: other, customer_id: message.customer_id, original_date: at(3), new_date: at(5), initiated_by: 'admin', created_at: new Date(message.created_at.getTime() + 60000) });
+      await mockPg('scheduled_services').where({ id: other }).update({ scheduled_date: at(5) });
+      await tick();
+      expect(await state()).toBe('open');
+    });
+
+    test('a visit promised for the lawn: a pest visit that day is not it', async () => {
+      await visit();
+      await promise('come out for the lawn tomorrow', { due_date: tomorrow });
+      await tick();
+      expect(await state()).toBe('open');
+      await visit({ service_type: 'Lawn Care' });
+      await tick();
+      expect(await state()).toBe('fulfilled');
+    });
+
+    test('booked before the text was read: an unrelated new visit is still no move', async () => {
+      const day = etDateString(addETDays(new Date(), 5));
+      const [y, m, d] = day.split('-').map(Number);
+      await visit({ created_at: new Date(message.created_at.getTime() - 86400000) });
+      await visit({ scheduled_date: day, service_type: 'Lawn Care', created_at: new Date(message.created_at.getTime() + 1000) });
+      await promise(`move your visit to ${m}/${d}/${y}`);
+      await tick();
+      expect(await state()).toBe('open');
+    });
+
+    test('taken off and booked again the same day is not off', async () => {
+      [{ id: visitId }] = await visit({ created_at: new Date(message.created_at.getTime() - 86400000) });
+      await promise('pull you off the schedule for tomorrow', { due_date: tomorrow });
+      await mockPg('scheduled_services').where({ id: visitId }).update({ status: 'cancelled' });
+      await visit({ created_at: new Date(message.created_at.getTime() + 60000) });
+      await tick();
+      expect(await state()).toBe('open');
+    });
+
+    test('cancel the lawn visit: the pest visit that day stays and does not keep it open', async () => {
+      const [lawn] = await visit({ service_type: 'Lawn Care' });
+      await visit();
+      await promise('cancel your lawn visit tomorrow', { due_date: tomorrow });
+      await tick();
+      expect(await state()).toBe('open');
+      await mockPg('scheduled_services').where({ id: lawn.id }).update({ status: 'cancelled' });
+      await tick();
+      expect(await state()).toBe('fulfilled');
+    });
+
+    test('no day said, and a visit came off since the text: the next one is not the one meant', async () => {
+      await visit({ status: 'cancelled', updated_at: new Date(message.created_at.getTime() + 1000) });
+      await visit({ scheduled_date: etDateString(addETDays(new Date(), 30)) });
+      expect((await promise('take you off the schedule')).sms_context.calendar).toBeUndefined();
+    });
+
+    test.each([['be there tomorrow at 9 a.m.', false], ['pull you off the schedule for tomorrow', true]])('several homes: %s, stamped %s', async (words, stamped) => {
+      await mockPg('customer_properties').insert({ id: randomUUID(), customer_id: message.customer_id, address_line1: '200 Example Lane', city: 'Sarasota', zip: '34236', active: true });
+      expect(Boolean((await promise(words, { due_date: tomorrow })).sms_context.calendar)).toBe(stamped);
+    });
+
+    test('no day said: the visit they have next is the one to remove', async () => {
+      await visit();
+      expect((await promise('take you off the schedule')).sms_context.calendar).toMatchObject({ type: 'remove', day: tomorrow });
+    });
+
+    test('we will be there at 9: a visit whose window misses 9 is not it; one that holds 9 is', async () => {
+      [{ id: visitId }] = await visit({ window_start: '13:00', window_end: '15:00' });
+      await promise('be there tomorrow at 9 a.m.');
+      await laterText();
+      await tick();
+      expect(await state()).toBe('open');
+      await mockPg('scheduled_services').where({ id: visitId }).update({ window_start: null, window_end: null });
+      await tick();
+      expect(await state()).toBe('open');
+      await mockPg('scheduled_services').where({ id: visitId }).update({ window_start: '09:00', window_end: '11:00' });
+      await tick();
+      expect(await state()).toBe('fulfilled');
+    });
+  });
+
+  test('a request closes once the customer writes they did it; a second open ask keeps both', async () => {
+    const ask = async (kind = 'other') => recordMessageOperations(mockPg, message, { dropped: 0, facts: [], obligations: [
+      { party: 'waves', kind: 'other', basis: 'request', description: 'resend the link', quote: 'resend your link', property_id: null, due_text: null, due_at: null },
+      ...(kind === 'two' ? [{ party: 'waves', kind: 'callback', basis: 'request', description: 'call back', quote: 'call me', property_id: null, due_text: null, due_at: null }] : [])] }, context);
+    const verify = jest.fn(async () => ({ verdict: 'open' }));
+    const now = new Date(message.created_at.getTime() + 10 * 60000);
+    await mockPg('sms_log').insert({ ...message, id: randomUUID(), message_body: 'I was able to copy and paste. DONE!', created_at: new Date(message.created_at.getTime() + 60000) });
+    await ask('two');
+    const link = () => mockPg('call_commitments').where({ kind: 'other' }).first();
+    await refreshSmsCommitments({ conn: mockPg, now, verify, verifyThread: verify });
+    expect((await link()).status).toBe('open');
+    await mockPg('call_commitments').where({ kind: 'callback' }).delete();
+    const [after] = await mockPg('sms_log').insert({ ...message, id: randomUUID(), message_body: 'Actually it still fails', created_at: new Date(message.created_at.getTime() + 120000) }).returning('id');
+    await refreshSmsCommitments({ conn: mockPg, now: new Date(now.getTime() + 30000), verify, verifyThread: verify });
+    expect((await link()).status).toBe('open');
+    await mockPg('sms_log').where({ id: after.id }).delete();
+    await refreshSmsCommitments({ conn: mockPg, now: new Date(now.getTime() + 60000), verify, verifyThread: verify });
+    expect((await link()).status).toBe('fulfilled');
+  });
+
 });

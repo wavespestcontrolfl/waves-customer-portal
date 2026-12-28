@@ -303,6 +303,37 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
     for (const by of ['auto_dispatch', 'day_replan', 'booking_make_room', 'system', null]) expect([by, await counts(by)]).toEqual([by, false]);
   });
 
+  // Owner 2026-12-27: proof on record means not overdue, but only for the day we promised.
+  test('a technician who arrived on the promised day keeps the promise, though the visit was already on the books', async () => {
+    const { etDateString } = require('../utils/datetime-et');
+    const arrived = later(24 * 60);
+    const old = { created_at: new Date(Date.now() - 20 * DAY), arrived_at: arrived, scheduled_date: etDateString(arrived) };
+    const other = await world({ kind: 'technician_follow_up' });
+    await visit(other, old);
+    await cc.refreshFulfillment(db, other.call.id);
+    expect((await row(other.commitment.id)).status).toBe('open');
+    const w = await world({ kind: 'technician_follow_up' });
+    await db('call_commitments').where({ id: w.commitment.id }).update({ due_at: arrived });
+    const v = await visit(w, old);
+    expect(await cc.refreshFulfillment(db, w.call.id)).toMatchObject({ fulfilled: 1 });
+    expect((await row(w.commitment.id)).fulfillment).toMatchObject({ record_id: v.id });
+  });
+
+  test('a follow-up agreed for 3 PM: arriving a little early keeps it, hours early does not', async () => {
+    const { etDateString } = require('../utils/datetime-et');
+    const arrived = later(24 * 60);
+    const keptWhenDue = async (hoursAfterArrival) => {
+      const w = await world({ kind: 'technician_follow_up' });
+      const due = new Date(arrived.getTime() + hoursAfterArrival * 3600000);
+      if (etDateString(due) !== etDateString(arrived)) return null; // run near midnight: another day, another test
+      await db('call_commitments').where({ id: w.commitment.id }).update({ due_at: due, due_type: null });
+      await visit(w, { created_at: new Date(Date.now() - 20 * DAY), arrived_at: arrived, scheduled_date: etDateString(arrived) });
+      return (await cc.refreshFulfillment(db, w.call.id)).fulfilled === 1;
+    };
+    expect([true, null]).toContain(await keptWhenDue(0.5));
+    expect([false, null]).toContain(await keptWhenDue(3));
+  });
+
   test('a visit staff booked while the caller was still on the line keeps a promise to schedule one', async () => {
     const w = await world({ kind: 'schedule_visit' });
     const v = await visit(w, { created_at: new Date(Date.now() - 3 * DAY + 45 * 1000) }); // 45 s into a 90 s call

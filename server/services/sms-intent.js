@@ -535,4 +535,8 @@ module.exports = {
   isCourtesyOnly,
   courtesyTailWould,
   hasRescheduleOrAwayIntent,
+  KNOWN_ADDRESSEES,
+  COURTESY_TAIL_MAX_CHARS,
+  COURTESY_TAIL_REJECT_CHARS_RE,
+  COURTESY_TAIL_BLOCK_RE,
 };

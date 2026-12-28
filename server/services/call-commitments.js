@@ -1999,6 +1999,32 @@ async function completedVisit(conn, { after, until, customerId, promisedFrom, pr
   return row ? { id: row.id, at: row.completed_at } : null;
 }
 
+// "We'll come back Tuesday" is kept once the technician arrived at the customer's visit that very day, whenever the visit was
+// made (owner 2026-12-27: a promise with proof on record is not overdue). The day must be the promise's own: its due day, or
+// the timing the call quoted at the end of the description ("... (Tuesday)"). Any other day proves nothing.
+const ARRIVED_BASIS = "technician_arrived_on_the_promised_day";
+async function arrivedOnPromisedDay(conn, commitment, call, { customerId, after }) {
+  // "Schedule the follow-up by Tuesday" is a deadline for booking it, not the day of the visit.
+  if (commitment.kind === "schedule_visit" && commitment.due_type === "deadline") return null;
+  const { etDateString, parseQuotedETDay } = require("../utils/datetime-et");
+  const quoted = /\(([^()]{3,40})\)\s*$/.exec(String(commitment.description || ""))?.[1];
+  const day = commitment.due_at && commitment.due_basis !== 'default_kind' ? etDateString(new Date(commitment.due_at)) : parseQuotedETDay(quoted, new Date(call.created_at));
+  if (!day) return null;
+  // With several homes the visit must be at the one the call named; one it did not name settles nothing.
+  const proof = require("./schedule-visit-proof");
+  const home = await proof.promisedPropertyId(conn, { kind: "schedule_visit", call_log_id: call.id, customer_id: customerId });
+  if (!home && (await conn("customer_properties").where({ customer_id: customerId, active: true }).select("id")).length > 1) return null;
+  // "After 3 PM": a morning arrival is not it. Nor for a follow-up agreed for 3 PM, where up to an hour early still is.
+  const early = commitment.due_type === "floor" ? 0 : 3600000;
+  const stated = commitment.due_basis === "default_kind" ? after : associationFrom(commitment, after);
+  const from = new Date(Math.max(after.getTime(), stated.getTime() - early));
+  const visit = await conn("scheduled_services").where({ customer_id: customerId })
+    .modify(proof.atProperty(home)).where("arrived_at", ">", from).whereNotIn("status", SLOT_OFF_BOOKS_STATUSES)
+    .whereRaw("(arrived_at AT TIME ZONE 'America/New_York')::date = ?::date", [day])
+    .orderBy("arrived_at", "asc").first("id", "arrived_at");
+  return visit ? { kind: "visit_completed", record_type: "scheduled_service", record_id: visit.id, matched_at: visit.arrived_at, strength: "association", basis: ARRIVED_BASIS } : null;
+}
+
 // The live customer records carrying each number, kept only where they are
 // ONE person (same normalized first+last name: duplicate records, not a
 // household): Map<phoneDigits, customerId[]>. A number with two different
@@ -3228,7 +3254,7 @@ async function resolveScheduleVisit(ctx) {
   const slotProof = slot && await slotBookingProof(conn, slot, { customerId, propertyId }, after);
   if (slotProof) return slotProof;
   const atHome = { ...associated, propertyId };
-  const proof = await associationProof({ ...ctx, associated: atHome }, [async () => {
+  const proof = await associationProof({ ...ctx, associated: atHome }, [() => arrivedOnPromisedDay(conn, commitment, call, { customerId, after }), async () => {
     const visit = await bookedVisit(conn, atHome);
     return visit ? { kind: "appointment_booked", record_type: "scheduled_service", record_id: visit.id, matched_at: visit.at, strength: "association", basis: `visit_booked_for_same_customer_within_${ASSOCIATION_WINDOW_DAYS}_days` } : null;
   }]);
@@ -3496,9 +3522,10 @@ const closedAtSql = (cc = "cc") => `(${cc}.fulfillment ->> 'closed_at')`;
 // association closes (associationCloses) — never one bound to a confirmed
 // slot (resolveScheduleVisit), nor a hint_only proof (a reused lead's
 // estimate). A customer who left dismisses any promise the portal may close,
-// whatever its kind: the promise is moot, not kept.
+// whatever its kind: the promise is moot, not kept. A technician who came on the promised day also keeps a promised
+// follow-up visit, which no other association closes.
 function closesOnAssociation(commitment, proof) {
-  if (proof.kind === CUSTOMER_LEFT) return evidenceCloseApplies(commitment);
+  if (proof.kind === CUSTOMER_LEFT || (proof.basis === ARRIVED_BASIS && !proof.slot_bound)) return evidenceCloseApplies(commitment);
   return proof.strength === "association" && !proof.slot_bound && !proof.hint_only && associationCloses(commitment);
 }
 

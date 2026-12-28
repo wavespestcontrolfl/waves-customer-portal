@@ -5,7 +5,8 @@
  * customer back, send a quote, come back with a time) is due within ONE
  * HOUR, counted only between 8:00 AM and 8:00 PM ET — a 7:30 PM promise is
  * due 8:30 AM the next day. The missed list is a rolling 24 hours,
- * regardless of how many items it holds.
+ * regardless of how many items it holds. A callback already listed stays past
+ * the 24 hours until someone reaches the person (owner 2026-12-27).
  *
  * Why a separate pager: the daily watchers (call-commitments-watchdog,
  * promised-estimate-watcher, unworked-comms-watcher) all fired on the
@@ -810,6 +811,20 @@ function listAlert(onList, names, link, now) {
 // before this pager — the Owed queue, no bell. During a pager outage the watchdog covers them instead; a
 // promise it paged then may also appear on the list once the pager
 // recovers — a repeat, never a silence.
+const latestList = (conn) => conn('notifications').where({ recipient_type: 'admin' })
+  .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${ROLLING_KEY}:%`])
+  .orderBy('created_at', 'desc').first('id', 'metadata', 'read_at', 'done_at', 'done_by', 'title', 'body', 'detail', 'link');
+
+// What the latest list shows, and whether it is still open.
+function standingOf(latest) {
+  const meta = (latest && (typeof latest.metadata === 'string' ? JSON.parse(latest.metadata) : latest.metadata)) || {};
+  return { meta, shown: latest && !meta.emptied ? (meta.missed_commitment_ids || []).map(String) : [], open: Boolean(latest) && !latest.done_at };
+}
+
+// A callback already on the open list stays on it past the rolling 24 hours, until someone reaches the person (owner
+// 2026-12-27). It rings no more for that: staying listed is not a fresh miss. A list a person marked done keeps nothing.
+const staysUntilReached = (r, shown) => r.kind === 'callback' && isPagerScope(r) && r.status === 'open' && shown.includes(String(r.id));
+
 async function slaOwnedIds(conn, rows, now = new Date()) {
   const eligible = (rows || []).filter(isPagerScope);
   if (!eligible.length) return new Set();
@@ -823,7 +838,9 @@ async function slaOwnedIds(conn, rows, now = new Date()) {
   const endedById = new Map(calls.map((c) => [c.id, commitments.callEndedAt(c)]));
   const floor = now.getTime() - WINDOW_MS;
   const calendar = await loadSlaCalendar(conn, new Date(now.getTime() - LOOKBACK_MS), now);
+  const { shown, open } = standingOf(await latestList(conn));
   return new Set(nonV2Callbacks.filter((r) => {
+    if (open && staysUntilReached(r, shown)) return true;
     const due = slaDueAt({ ...r, call_ended_at: endedById.get(r.call_log_id) || null }, calendar);
     return due && due.getTime() > floor;
   }).map((r) => r.id));
@@ -867,14 +884,18 @@ async function pagerHealthy(conn, now = new Date()) {
 // still owed (open, still the pager's, not snoozed or superseded) with no
 // follow-up on record left the list unkept, usually by aging past the
 // rolling 24 hours, so the close never calls it followed up (call audit
-// 2026-10-29: two unkept lists had closed as "followed up").
+// 2026-10-29: two unkept lists had closed as "followed up"). Neither does it for one the nightly age-out expired
+// (promise-age-out.js, 30 days, owner 2026-11-16): that ends a callback nobody returned.
 async function emptiedResolution(conn, rows, shown, now) {
   const left = (rows || []).filter((r) => shown.includes(String(r.id)) && isPagerScope(r) && r.status === 'open');
   const owed = left.length ? await commitments.stillOpenIds(conn, left.map((r) => r.id), { now }) : new Set();
   const stillOwed = left.filter((r) => owed.has(r.id));
   const kept = stillOwed.length ? await settledIds(conn, stillOwed) : new Set();
   const unkept = stillOwed.filter((r) => !kept.has(r.id)).length;
-  return unkept ? `${unkept} not followed up; still open in Owed` : 'Every listed promise was followed up';
+  if (unkept) return `${unkept} not followed up; still open in Owed`;
+  const expired = await conn('call_commitments').whereIn('id', shown).where({ status: 'dismissed' })
+    .whereRaw("fulfillment->>'kind' = 'aged_out'").select('id');
+  return expired.length ? `${expired.length} expired after 30 days, never followed up` : 'Every listed promise was followed up';
 }
 
 async function runFollowUpSlaWatcher({ now = new Date() } = {}) {
@@ -990,7 +1011,13 @@ async function runInner({ now = new Date() } = {}) {
   const rows = await withAgreedTimes(db, listed.filter((r) => !(r.kind === 'callback' && v2Ids.has(r.call_log_id)))
     .map((r) => ({ ...r, call_ended_at: endedById.get(r.call_log_id) || null })));
   const calendar = await loadSlaCalendar(db, new Date(now.getTime() - LOOKBACK_MS), now);
+  const latest = await latestList(db);
+  const { meta, shown, open } = standingOf(latest);
   let candidates = selectMissed(rows, { now, calendar });
+  const inWindow = new Set(candidates.map((r) => r.id));
+  const lingering = open ? rows.filter((r) => !inWindow.has(r.id) && staysUntilReached(r, shown) && !isInternalTestCustomerId(r.customer_id)) : [];
+  // One whose time was moved ahead (a snooze, an edit) is not missed again yet.
+  candidates = [...candidates, ...lingering.map((r) => ({ ...r, sla_due_at: slaDueAt(r, calendar) })).filter((r) => r.sla_due_at && r.sla_due_at <= now)];
   // Refresh the proof for the candidate calls first — nothing stamps
   // fulfillment until someone opens the queue — and never page on a call
   // whose proof could not be checked.
@@ -1028,11 +1055,6 @@ async function runInner({ now = new Date() } = {}) {
   // fails job health).
   let alerted = 0;
   let changed = 0;
-  const latest = await db('notifications').where({ recipient_type: 'admin' })
-    .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${ROLLING_KEY}:%`])
-    .orderBy('created_at', 'desc').first('id', 'metadata', 'read_at', 'done_at', 'done_by', 'title', 'body', 'detail', 'link');
-  const meta = (latest && (typeof latest.metadata === 'string' ? JSON.parse(latest.metadata) : latest.metadata)) || {};
-  const shown = latest && !meta.emptied ? (meta.missed_commitment_ids || []).map(String) : [];
   // A promise held over this way still drops off when later activity
   // (booking, connected call, staff text) independently proves follow-up.
   const heldOver = liveCandidates.filter((r) => unverified.has(r.call_log_id) && shown.includes(String(r.id)));
