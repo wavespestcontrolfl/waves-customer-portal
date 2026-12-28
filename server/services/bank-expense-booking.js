@@ -13,7 +13,7 @@ const { dateCellStr } = require('./pnl-report');
 const { taxPeriodFor } = require('../utils/tax-period');
 
 const MAX_ALWAYS_PER_PASS = 100; // the next hourly sync continues
-const MAX_ALWAYS_READ = 1000;    // read past charges whose rule no longer matches them
+const ALWAYS_PAGE = 500;
 
 // A charge an Always rule may book without a person. It waits out the
 // matcher's date window first, so a receipt entered or emailed a few days
@@ -126,27 +126,37 @@ async function bookOneAlways({ row, rule }) {
   }
 }
 
-// The rule a row carries was judged when the row was last examined. The rules
-// are matched again here: an edited pattern, or another rule that now wins,
-// leaves the charge in the Inbox.
-async function bookableCharges() {
-  const rows = await db('bank_transactions')
+// One page of rows carrying an owner's Always expense rule, oldest first.
+function alwaysRowsPage(after) {
+  const page = db('bank_transactions')
     .join('tax_ledger_rules as r', db.raw("r.id::text = suggestion -> 'rule' ->> 'id'"))
     .where({ 'bank_transactions.status': 'unmatched', direction: 'debit' })
     .where({ 'r.source': ALWAYS_RULE.source, 'r.kind': ALWAYS_RULE.kind, 'r.enabled': ALWAYS_RULE.enabled })
     .whereRaw("r.category_id::text = suggestion ->> 'categoryId'")
     .whereRaw(ALWAYS_BOOKABLE_SQL)
     .orderBy('txn_date', 'asc').orderBy('bank_transactions.id', 'asc')
-    .limit(MAX_ALWAYS_READ)
+    .limit(ALWAYS_PAGE)
     .select('bank_transactions.*');
-  if (!rows.length) return [];
+  return after ? page.whereRaw('(txn_date, bank_transactions.id) > (?::date, ?::uuid)', [dateCellStr(after.txn_date), after.id]) : page;
+}
+
+// The rule a row carries was judged when the row was last examined. The rules
+// are matched again here: an edited pattern, or another rule that now wins,
+// leaves the charge in the Inbox. Every page is read until the pass is full,
+// so charges left behind this way never hold up the newer ones.
+async function bookableCharges() {
   const compiled = taxLedgerRules.compileRules(await taxLedgerRules.loadRules());
-  const matched = await taxLedgerRules.matchPage(compiled, rows.map((row) => row.description));
-  if (!matched) return []; // matching ran out of time: the next pass retries
-  return rows
-    .map((row, i) => ({ row, rule: taxLedgerRules.matchRule(row.description, compiled, row.direction, matched[i]) }))
-    .filter(({ row, rule }) => rule && rule.id === row.suggestion.rule.id)
-    .slice(0, MAX_ALWAYS_PER_PASS);
+  const charges = [];
+  let rows = [];
+  do {
+    rows = await alwaysRowsPage(rows.at(-1));
+    const matched = await taxLedgerRules.matchPage(compiled, rows.map((row) => row.description));
+    if (!matched) break; // matching ran out of time: the next pass retries
+    charges.push(...rows
+      .map((row, i) => ({ row, rule: taxLedgerRules.matchRule(row.description, compiled, row.direction, matched[i]) }))
+      .filter(({ row, rule }) => rule && rule.id === row.suggestion.rule.id));
+  } while (rows.length === ALWAYS_PAGE && charges.length < MAX_ALWAYS_PER_PASS);
+  return charges.slice(0, MAX_ALWAYS_PER_PASS);
 }
 
 // Runs after every rule pass, and is never a reason that pass (or the

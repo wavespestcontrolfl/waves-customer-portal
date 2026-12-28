@@ -115,6 +115,17 @@ describeDb('Always expenses book themselves', () => {
     expect((await row(id)).status).toBe('created_expense');
   });
 
+  test('charges another rule now claims do not hold up a newer one', async () => {
+    await trx.raw(`insert into bank_transactions (account_label, account_type, txn_date, description, amount, direction, row_hash, suggestion)
+      select 'sample-card', 'card', ?::date, 'ZZFUELSTOP SNACKS', 5, 'debit', 'stale-' || n, ?::jsonb from generate_series(1, 501) n`,
+    [daysAgo(20), JSON.stringify({ noMatch: true, categoryId, rulesAt: 'before', rule: { id: rule.id, kind: 'expense', source: 'owner', pattern: rule.pattern } })]);
+    await rules.createRule({ pattern: '\\bsnacks\\b', kind: 'personal', priority: 1 });
+    const id = await charge();
+    await importPass();
+    expect((await row(id)).status).toBe('created_expense');
+    expect(await trx('expenses').where({ category_id: categoryId })).toHaveLength(1);
+  });
+
   test('a filed tax year and a closed month are left for the owner', async () => {
     const day = daysAgo(10);
     const id = await charge({ txn_date: day });
