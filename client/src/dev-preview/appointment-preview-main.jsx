@@ -1,6 +1,6 @@
 /**
  * DEV HARNESS — the real AppointmentPage, with fictional data.
- * /preview-appointment.html (&day=1: the customer's whole day; &state=cancelled; &early=1: 72 hours out, hours withheld)
+ * /preview-appointment.html (&day=1: the customer's whole day; &state=cancelled; &early=1: 72 hours out, hours withheld; &nests=0 or a count: the mud dauber nests row)
  * Fetch stays in this browser. Not imported by the production entry point or build.
  */
 import React from 'react';
@@ -28,6 +28,7 @@ const payload = {
   rescheduleToken: TOKEN,
   canMoveOnline: true,
   calendarEligible: true,
+  ...(params.get('nests') ? { nests: { count: Number(params.get('nests')) || 0, unitPrice: 10, max: 20 } } : {}),
   ...(params.get('day') ? {
     dayVisits: [
       { address: '1200 Sample Lane', service: 'Quarterly Pest Control', arrivalWindow: hour('8:00 AM - 10:00 AM'), dayOnly: early, state: 'scheduled', thisVisit: true },
@@ -42,6 +43,10 @@ window.fetch = async (input, options = {}) => {
   const url = new URL(typeof input === 'string' ? input : input.url, window.location.origin);
   const known = url.pathname === `/api/public/appointment/${TOKEN}`;
   if (!known && !url.pathname.startsWith('/api/') && url.origin === window.location.origin) return realFetch(input, options);
+  if (url.pathname === `/api/public/appointment/${TOKEN}/nests`) {
+    payload.nests = { ...payload.nests, count: JSON.parse(options.body).count };
+    return new Response(JSON.stringify({ nests: payload.nests }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }
   return new Response(JSON.stringify(known ? payload : { error: 'Preview endpoint not mocked' }), {
     status: known ? 200 : 404, headers: { 'Content-Type': 'application/json' },
   });

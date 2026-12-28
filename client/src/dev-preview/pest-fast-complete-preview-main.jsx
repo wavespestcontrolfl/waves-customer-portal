@@ -23,6 +23,14 @@ document.body.style.background = '#fafafa';
 const previewRole = new URLSearchParams(window.location.search).get('role') === 'admin' ? 'admin' : 'technician';
 localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'preview-op', role: previewRole }));
 
+// &nests=3: mud dauber nests added to the visit. The count is saved over the network, so its one route is answered here.
+const nestCount = Number(new URLSearchParams(window.location.search).get('nests'));
+const NEST_ADDON = nestCount ? { treatmentAddons: [{ id: 'nest-addon', serviceKey: 'mud_dauber_removal', serviceName: `Mud Dauber Nest Removal (${nestCount} nests)`, nests: { visitId: 'svc-pest-preview', count: nestCount, unitPrice: 10, max: 20 } }] } : {};
+const realFetch = window.fetch.bind(window);
+window.fetch = (input, options) => (String(input).endsWith('/nests')
+  ? Promise.resolve(new Response(JSON.stringify({ nests: {} }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+  : realFetch(input, options));
+
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const PEST_ID = 'svc-pest-preview';
 const LAWN_ID = 'svc-lawn-preview';
@@ -157,7 +165,7 @@ async function request(path, options = {}) {
   const bare = path.split('?')[0];
   if (EXACT_PREVIEW_ROUTES[bare]) return EXACT_PREVIEW_ROUTES[bare];
   if (bare.endsWith('/lawn-fast/context')) return lawnContext();
-  if (bare.endsWith('/pest-recap/context')) return { ok: true, eligible: true, reportFlow: true, taurusYearly: TAURUS_YEARLY, propertySizedAutofill: true, dosageHints: { linearFtPerimeter: previewFeet }, service: PEST_VISIT, products: CATALOG, contact: { phone: '+19415550100', email: 'jordan.sample@example.com' }, oneTap: true, stockAdvisory: true, wrapUp: true, followupBooking: true };
+  if (bare.endsWith('/pest-recap/context')) return { ok: true, eligible: true, reportFlow: true, taurusYearly: TAURUS_YEARLY, propertySizedAutofill: true, dosageHints: { linearFtPerimeter: previewFeet }, service: PEST_VISIT, products: CATALOG, contact: { phone: '+19415550100', email: 'jordan.sample@example.com' }, ...NEST_ADDON, oneTap: true, stockAdvisory: true, wrapUp: true, followupBooking: true };
   if (bare.endsWith('/tech-rating-allowed')) return { allowed: true, firstVisit: false, scaleLabels: null };
   if (bare.endsWith('/tech-tips')) return { available: true, groups: [{ tips: [{ id: 'light_warm_bulbs', label: 'Warm porch bulbs', copy: 'A warm 2700K bulb draws far fewer insects to the door.' }, { id: 'mulch_back', label: 'Pull mulch back', copy: 'Keep mulch a few inches off the slab.' }] }], more: [] };
   if (bare.includes('/blog-posts')) return { available: true, posts: [{ id: 'b1', title: 'Why ghost ants come inside after rain', url: 'https://www.wavespestcontrol.com/blog/ghost-ants-after-rain/' }] };

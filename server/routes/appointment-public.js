@@ -38,6 +38,7 @@
 const express = require('express');
 const router = express.Router();
 const rateLimit = require('express-rate-limit');
+const nestAddon = require('../services/nest-addon');
 const multer = require('multer');
 const db = require('../models/db');
 const { visitPrepPhotosLive } = require('../config/feature-gates');
@@ -943,6 +944,8 @@ router.get('/:token', async (req, res, next) => {
       },
       weather,
       ...(await lawnPrepField(svc, state, visitMembers)),
+      // GATE_MUD_DAUBER_ADDON: key absent when nests are not offered on this visit.
+      ...(await nestAddon.nestField(svc.id)),
       rescheduleToken: pageRescheduleToken(svc, visitInfo),
       // Dead-link guard (C3/C6): the "See open times" CTA's own destination
       // (/reschedule/:token) refuses to MOVE a visit that already starts
@@ -1658,6 +1661,18 @@ router.post(
     }
   },
 );
+
+// PUT /:token/nests: how many mud dauber nests to remove at this visit (GATE_MUD_DAUBER_ADDON). A bad token, a visit that is not
+// upcoming and a closed account are the same 404; the service judges the locked row.
+router.put('/:token/nests', nestAddon.customerLimiter((req) => `nests-link:${req.params.token}`), async (req, res, next) => {
+  try {
+    const svc = TOKEN_RE.test(req.params.token || '') ? await loadByToken(req.params.token) : null;
+    if (!svc || svc.customer_deleted_at || svc.customer_active !== true) return res.status(404).json({ error: 'Not found' });
+    const { state } = await module.exports.pageStateForVisit(svc);
+    if (state !== 'upcoming') return res.status(404).json({ error: 'Not found' });
+    return res.json({ nests: await nestAddon.setCustomerNests({ visitId: svc.id, customerId: svc.customer_id, count: req.body?.count, was: req.body?.was }) });
+  } catch (err) { return nestAddon.sendNestError(err, res, next); }
+});
 
 router._test = {
   pageState,

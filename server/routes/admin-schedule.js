@@ -6286,7 +6286,7 @@ async function loadAddonsByServiceId(serviceIds) {
     for (const row of rows) {
       const key = row.scheduled_service_id;
       if (!map.has(key)) map.set(key, []);
-      map.get(key).push(mapAddonRow(row));
+      map.get(key).push({ ...mapAddonRow(row), ...require('../services/nest-addon').closeoutNests(row, key) });
     }
     return map;
   } catch (e) {
@@ -15438,6 +15438,13 @@ router.put('/:id/price', async (req, res, next) => {
     const { status, json } = await require('../services/tech-price-changes').changeVisitPrice(req, updateVisitDetails);
     res.status(status).json(json);
   } catch (err) { next(err); }
+});
+// The mud dauber nests removed on this visit, set as the technician finishes (services/nest-addon.js).
+router.put('/:id/nests', async (req, res, next) => {
+  const nestAddon = require('../services/nest-addon');
+  try {
+    res.json({ nests: await nestAddon.setRemovedNests(req) });
+  } catch (err) { nestAddon.sendNestError(err, res, next); }
 });
 // "Nobody home" from the stop menu: rings the office and changes nothing on the visit (services/tech-no-show.js).
 router.post('/:id/no-show-report', async (req, res, next) => {

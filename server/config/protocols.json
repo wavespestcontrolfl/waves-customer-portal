@@ -5361,7 +5361,7 @@
         "month": "Any",
         "visit_type": "Mud Dauber Nest Removal",
         "stepsOnly": true,
-        "primary": "Mud Dauber Nest Removal\nConfirm species from 15 ft back: mud dauber tubes vs active paper wasps or yellowjackets (if active aggressive wasps are present, follow Bee & Wasp protocol)\nWear eye protection and use a pole scraper or putty knife to knock down and remove dry mud tubes without gouging stucco or painted trim\nBrush loose mud dust from eaves, soffits, and walls; collect before and after photos",
+        "primary": "Mud Dauber Nest Removal\nCheck from 15 ft back that no wasps are active: mud dauber tubes vs active paper wasps or yellowjackets (if active aggressive wasps are present, follow Bee & Wasp protocol)\nPut on eye protection\nScrape off each nest with a pole scraper or putty knife without gouging stucco or painted trim\nScrub the surface with a medium brush, vinegar and water\nTake before and after photos",
         "secondary": "Tell the customer: mud daubers are solitary and dry tubes are removed mechanically without broadcast spray; faint mud staining on stucco or paint may remain\nLog nest locations and count; no broadcast chemical spray required",
         "material_cost": "0.00",
         "labor_cost": "standard",

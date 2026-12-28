@@ -55,6 +55,7 @@ const CONTACT_ROUTE_POLICY = Object.freeze([
     ['POST', '/api/schedule/:id/confirm'],
     ['POST', '/api/schedule/:id/reschedule'],
     ['POST', '/api/schedule/:id/prep-photos'],
+    ['PUT', '/api/schedule/:id/nests'],
     ['GET', '/api/documents/annual-plan/:id'],
     ['GET', '/api/documents/contract/:id/download'],
     ['GET', '/api/billing'],

@@ -79,6 +79,7 @@ import AppAlertsInvite from '../components/portal/AppAlertsInvite';
 import { VISIT_APP_CHANNEL_KEYS } from '../native/appAlerts';
 import { useGlassSurface } from '../glass/glass-engine';
 import VisitPrepPhotoSheet from '../components/visit-prep/VisitPrepPhotoSheet';
+import NestAddon from '../components/nest-addon/NestAddon';
 import VisitPrepGuidance from '../components/portal/VisitPrepGuidance';
 import AppliedProductsCard from '../components/portal/AppliedProductsCard';
 import ProgramGuideAction from '../components/portal/ProgramGuideAction';
@@ -2776,6 +2777,16 @@ function renderDashboardPickBar(nextService, customer, primaryStyle, secondarySt
 
 const nextVisitHeading = (dateLabel, nextService) => (nextService && !nextService.customerPickBy ? `Next visit: ${dateLabel}` : dateLabel);
 
+function NextVisitNests({ visit, onChanged }) {
+  if (!visit?.nests) return null;
+  return (
+    <div style={{ padding: '0 20px 12px', marginTop: -16 }}>
+      <NestAddon key={visit.id} nests={visit.nests} date={visit.date} isRecurring={visit.isRecurring}
+        onSave={(count, was) => api.setVisitNests(visit.id, count, was)} onChanged={onChanged} />
+    </div>
+  );
+}
+
 function DashboardTab({ customer, refreshCustomer, onSwitchTab, onOpenPlanService, onOpenPets, onOpenAccess, onRescheduleRequest, properties = [], activePropertyId, selectedProperty = null, onSavedScopeUnavailable, focusRequestId }) {
   // Saved-property scope: the entry this tab shows, for the scope-echo check.
   const dashboardEntry = properties.find((p) => p.id === (activePropertyId || customer?.id)) || null;
@@ -3132,9 +3143,7 @@ function DashboardTab({ customer, refreshCustomer, onSwitchTab, onOpenPlanServic
                   position: 'relative',
                 }}>Add to calendar</button>
               )}
-              {/* GATE_VISIT_PREP_PHOTOS (dark): shown only when the server's
-                  own eligibility says this visit currently takes photos —
-                  the same rule the appointment page's own block uses. */}
+              {/* GATE_VISIT_PREP_PHOTOS (dark): shown only when the server says this visit takes photos. */}
               {nextService.prepPhotos?.eligible && (
                 <button type="button" onClick={() => setVisitPrepSheetFor(nextService.id)} style={{
                   ...dashboardSecondaryButton,
@@ -3158,6 +3167,7 @@ function DashboardTab({ customer, refreshCustomer, onSwitchTab, onOpenPlanServic
               </div>
             </div>
           )}
+          <NextVisitNests visit={nextService} onChanged={nextRead.refresh} />
         </section>}
 
         {/* GATE_VISIT_PREP_PHOTOS (dark): fixed-position overlay, so its

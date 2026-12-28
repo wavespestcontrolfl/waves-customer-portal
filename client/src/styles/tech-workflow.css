@@ -980,6 +980,11 @@
 .tech-addon-pill { min-height: 44px; padding: 6px 12px; border: 1px solid var(--tech-border-strong); border-radius: var(--tech-btn-radius, 6px); background: var(--tech-btn-bg, #ffffff); color: var(--tech-text); font-size: 14px; font-weight: 500; cursor: pointer; }
 .tech-addon-pill.is-selected { background: var(--tech-selected-bg, #18181b); border-color: var(--tech-selected-border, #18181b); color: var(--tech-selected-fg, #ffffff); }
 .tech-addon-input { display: block; width: 100%; box-sizing: border-box; margin-top: 8px; min-height: 44px; padding: 8px 10px; border: 1px solid var(--tech-border-strong); border-radius: var(--tech-control-radius, 6px); font-size: 16px; background: var(--tech-input-bg, #ffffff); color: var(--tech-text); }
+.tech-addon-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--tech-border); font-size: 16px; }
+.tech-addon-count { display: inline-flex; align-items: center; gap: 12px; }
+.tech-addon-count strong { min-width: 24px; text-align: center; font-size: 18px; }
+.tech-addon-count .tech-addon-pill { min-width: 44px; font-size: 18px; }
+.tech-addon-warn { margin-top: 8px; font-size: 14px; font-weight: 600; color: var(--tech-warn-text); }
 .tech-preview-guard--check input {
   margin-top: 3px;
   min-width: 18px;

@@ -607,13 +607,14 @@
     {
       "router": "server/routes/appointment-public.js",
       "mount": "/api/public/appointment",
-      "reason": "Tokenized appointment confirm / calendar links from SMS/email; the USE entry is the router's 404-when-dark gate (always next() or 404) POST /:token/photos (GATE_VISIT_PREP_PHOTOS, dark): customer attaches up to 3 photos + a note to that visit; token-format gate, sub-gate 404 before its limiter, /64-keyed 6-per-min limiter, eligibility 404, multer only after all of that, stop-locked write; sends nothing.",
+      "reason": "Tokenized appointment confirm / calendar links from SMS/email; the USE entry is the router's 404-when-dark gate (always next() or 404) POST /:token/photos (GATE_VISIT_PREP_PHOTOS, dark): customer attaches up to 3 photos + a note to that visit; token-format gate, sub-gate 404 before its limiter, /64-keyed 6-per-min limiter, eligibility 404, multer only after all of that, stop-locked write; sends nothing. PUT /:token/nests (GATE_MUD_DAUBER_ADDON, dark): sets how many mud dauber nests to remove at that upcoming pest visit, $10 each, billed with the visit; per-link 10-per-min limiter, dark or not upcoming is a 404, row-locked write, audited; charges and sends nothing.",
       "routes": [
         "USE /api/public/appointment (inline function#43251846)",
         "GET /api/public/appointment/:token",
         "GET /api/public/appointment/:token/calendar.ics",
         "POST /api/public/appointment/:token/confirm",
-        "POST /api/public/appointment/:token/photos"
+        "POST /api/public/appointment/:token/photos",
+        "PUT /api/public/appointment/:token/nests"
       ]
     },
     {

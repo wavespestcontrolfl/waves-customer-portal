@@ -224,6 +224,7 @@ function contactVisit(visit) {
   if (!visit) return visit;
   const out = { ...visit, rescheduleUrl: null, calendarUrl: null, calendarExpiresAt: null };
   for (const key of PLAN_SIGNAL_KEYS) delete out[key];
+  delete out.nests; // a view-only contact cannot add work to the bill
   return out;
 }
 

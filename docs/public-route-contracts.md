@@ -8863,6 +8863,15 @@ bless a replacement slot the customer never saw. It never touches
 date/window/tech and sends NOTHING to the customer. calendar.ics is a read-only RFC 5545 file for
 the same visit, UID-stable per visit so re-downloading updates rather
 than duplicates.
+`PUT /:token/nests` (`GATE_MUD_DAUBER_ADDON`, dark; owner 2026-12-28, `server/services/nest-addon.js`) sets how many mud
+dauber nests to remove at this visit. Body `{ count, was }`: whole numbers, `count` 0 to 20, `was` the count the page showed.
+200 `{ nests: { count, unitPrice, max } }`. The visit's price moves by $10 a nest and its closeout bills it; the route charges
+and sends nothing. 404 for a bad token, a closed account, a visit that is not upcoming, or the gate off; 400 `NEST_COUNT`;
+409 `CHANGED` when the count is no longer `was`; 409 `NESTS_UNAVAILABLE` when the visit cannot take nests (not a pest visit,
+or one whose own price is not billed to this customer at closeout). 10 a minute for each link. `GET /:token` carries the same
+`nests` object only when they are offered. The signed-in app's twin is `PUT /api/schedule/:id/nests` (the customer's own visit
+at the selected property), with `next.nests` on `GET /api/schedule/next`.
+
 `POST /:token/photos` (dark server foundation, `GATE_VISIT_PREP_PHOTOS`,
 layered on `GATE_APPOINTMENT_PAGE` — this route rides the same router, so
 BOTH must be on): lets the customer attach up to 3 photos + a short note to
