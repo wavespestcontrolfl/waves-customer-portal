@@ -601,7 +601,8 @@ postgres('neighborhood gate codes from a visit', () => {
     });
     const [bell] = await bells(id);
     expect(bell).toMatchObject({ title: 'Schedule — check the gate code at Alder Run', body: 'Synthetic Tech changed a gate code.', read_at: null });
-    expect(JSON.stringify(bell)).not.toContain('5678');
+    // Its ids are random and can hold those four digits. Everything else, the link and the metadata included, must not.
+    expect(withoutIds(bell)).not.toContain('5678');
 
     // Read, then changed again: it rings again on the same row. The office's own answer closes it.
     await bells(id).update({ read_at: new Date() });
@@ -618,6 +619,16 @@ postgres('neighborhood gate codes from a visit', () => {
     await visit(n);
     await call('PATCH', `/mine/entries/${id}`, { code: '1234', gateLabel: 'Back gate', shown: '1234' });
     expect(await trx('neighborhood_access').where({ id }).first()).toMatchObject({ gate_label: 'Back gate', status: 'needs_confirm', source: 'office', last_confirmed_at: null });
+  });
+
+  test('a correction that sends no name, or an empty one, keeps the name of the entrance', async () => {
+    const n = await neighborhood('Alder Run');
+    const id = await entry(n, { gate_label: 'North gate' });
+    await visit(n);
+    expect((await call('PATCH', `/mine/entries/${id}`, { code: '5678', shown: '1234' })).status).toBe(200);
+    expect((await trx('neighborhood_access').where({ id }).first()).gate_label).toBe('North gate');
+    expect((await call('PATCH', `/mine/entries/${id}`, { code: '6789', gateLabel: '  ', shown: '5678' })).status).toBe(200);
+    expect(await trx('neighborhood_access').where({ id }).first()).toMatchObject({ code: '6789', gate_label: 'North gate' });
   });
 
   test('a code changed on Gates reaches the other open routes, and one refused does not', async () => {

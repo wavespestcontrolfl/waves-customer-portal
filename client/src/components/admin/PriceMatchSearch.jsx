@@ -41,7 +41,13 @@ const isListed = (ask) => (row) => (row.itemNumber && ask.itemNumber
 
 function AskMark({ ask: { offerId, ...ask }, list }) {
   if (list.rows.some(isListed(ask))) return <Quiet>On your list for Mark</Quiet>;
-  return <Button variant="primary" className="mt-2" disabled={list.busy} onClick={() => list.decide({ ...ask, status: "open" })}>Add to my list for Mark</Button>;
+  const at = `search ${offerId}`;
+  return (
+    <>
+      <Button variant="primary" className="mt-2" disabled={list.busy} onClick={() => list.decide({ ...ask, status: "open" }, at)}>Add to my list for Mark</Button>
+      {list.failed?.at === at && <p role="alert" className="mt-2 text-ui-body text-alert-fg">{list.failed.message}</p>}
+    </>
+  );
 }
 
 function Offer({ offer, best, ask, list }) {

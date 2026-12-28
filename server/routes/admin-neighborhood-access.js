@@ -3,7 +3,8 @@
  *
  * GET    /                          — neighborhoods with their gate entries
  *                                     (?q= search, ?filter=needs_confirm|missing_codes,
- *                                     ?include_retired=1, ?limit, ?offset); ?neighborhood=<id>
+ *                                     ?county= that county's only, ?include_retired=1, ?limit,
+ *                                     ?offset); ?neighborhood=<id>
  *                                     answers that one, an empty one too, with its homes
  * GET    /customers/:customerId/properties — the customer's active properties, each
  *                                     with its neighborhood and that neighborhood's live entries
@@ -19,7 +20,9 @@
  * GET    /unplaced                  — homes the directory cannot place (owner ruling
  *                                     2026-10-26)
  * PATCH  /entries/:id               — edit an entry (a new value counts as confirmed),
- *                                     or { action: 'confirm' | 'retire' }
+ *                                     or { action: 'confirm' | 'retire' }; a confirm that
+ *                                     sends `shown`, the code the office saw, is a 409 when
+ *                                     another code is on file by then
  *                                     Both take gate_location (a Google Maps link or
  *                                     "lat, lng"; null clears): where the gate is, so
  *                                     a visit's Directions link routes through it
@@ -286,6 +289,8 @@ function validateEntry(body, current) {
 
 // The office (or a fresh on-site code) answering a "this code is wrong" report.
 const WRONG_REPORT_CLEARED = { flagged_wrong_at: null, flagged_wrong_by: null };
+// Somebody else changed the code since this person read it: they see the new one before they answer for it.
+const CODE_CHANGED = { status: 409, body: { error: 'That code was changed. Check the new one.', code: 'entry_changed' } };
 // The time now, not when the transaction began: a confirmation that waited behind a wrong report is later than it.
 const clockNow = (trx) => trx.raw('clock_timestamp()');
 
@@ -612,12 +617,14 @@ router.patch('/mine/entries/:id', requireTechOrAdmin, (req, res) => {
   return writeOwn(req, res, false, hoodOf, async (trx, neighborhoodId, value) => {
     const row = await trx('neighborhood_access').where({ id, neighborhood_id: neighborhoodId, access_type: 'keypad' }).whereNot('status', 'retired').forUpdate().first('code');
     if (!row) return { status: 404, body: { error: 'Gate code not found' } };
-    if (row.code !== req.body.shown) return { status: 409, body: { error: 'That code was changed. Open it again for the new one.', code: 'entry_changed' } };
+    if (row.code !== req.body.shown) return CODE_CHANGED;
     if (await liveCodeTaken(trx, neighborhoodId, value.code, id)) return TAKEN;
     const corrected = value.code === row.code ? {} : {
       status: 'active', last_confirmed_at: clockNow(trx), source: 'tech', source_customer_id: null, source_technician_id: req.technicianId, ...WRONG_REPORT_CLEARED,
     };
-    await trx('neighborhood_access').where({ id }).update({ ...value, ...corrected, updated_at: trx.fn.now() });
+    // No name sent: the entrance keeps its own. "Main gate" is for a new one.
+    const named = typeof req.body.gateLabel === 'string' && req.body.gateLabel.trim();
+    await trx('neighborhood_access').where({ id }).update({ code: value.code, ...(named && { gate_label: value.gate_label }), ...corrected, updated_at: trx.fn.now() });
     return { status: 200, body: { id } };
   });
 });
@@ -625,7 +632,7 @@ router.patch('/mine/entries/:id', requireTechOrAdmin, (req, res) => {
 // ---- the directory (admin only) -----------------------------------------------
 router.use(requireAdmin);
 
-function buildDirectoryWhere({ q, filter, picker, onlyId, cutoff }) {
+function buildDirectoryWhere({ q, filter, picker, onlyId, cutoff, county }) {
   const bindings = [cutoff];
   // The picker, search, Missing codes and one asked for by id include active neighborhoods
   // even with zero homes and zero entries, so an empty one can be found, opened or reused.
@@ -641,6 +648,11 @@ function buildDirectoryWhere({ q, filter, picker, onlyId, cutoff }) {
     const search = directorySearchClause(likePattern(q), picker);
     where += search.sql;
     bindings.push(...search.bindings);
+  }
+  // A merge stays inside one county, so its search asks for that county's only.
+  if (COUNTIES.includes(county)) {
+    where += ' AND n.county = ?';
+    bindings.push(county);
   }
   return { where, bindings };
 }
@@ -662,7 +674,7 @@ router.get('/', async (req, res) => {
     const cutoff = staleCutoff();
     const picker = req.query.picker === '1';
     const { where, bindings } = buildDirectoryWhere({
-      q, filter: req.query.filter, picker, onlyId, cutoff,
+      q, filter: req.query.filter, picker, onlyId, cutoff, county: req.query.county,
     });
     const matched = `WITH matched AS (
       SELECT n.id, n.name, n.county, COALESCE(p.cnt, 0)::int AS property_count
@@ -896,6 +908,16 @@ router.post('/:neighborhoodId/entries', async (req, res) => {
   }
 });
 
+// Confirm answers for the code the office saw (`shown`). A technician's correction is live at once, so the code
+// on file may be another one by now: that one is shown first.
+async function confirmEntry(trx, row, shown) {
+  if (shown !== undefined && (row.code || null) !== (shown || null)) return CODE_CHANGED;
+  await trx('neighborhood_access').where({ id: row.id }).update({
+    status: 'active', last_confirmed_at: clockNow(trx), updated_at: trx.fn.now(), ...WRONG_REPORT_CLEARED,
+  });
+  return { status: 200, body: { id: row.id, status: 'active' } };
+}
+
 router.patch('/entries/:id', async (req, res) => {
   const { id } = req.params;
   if (!UUID_RE.test(id)) return res.status(404).json({ error: 'Entry not found' });
@@ -921,12 +943,7 @@ router.patch('/entries/:id', async (req, res) => {
         return { status: 200, body: { id, status: 'retired' } };
       }
       if (row.status === 'retired') return { status: 409, body: { error: 'This entry is retired; add a new one instead' } };
-      if (action === 'confirm') {
-        await trx('neighborhood_access').where({ id }).update({
-          status: 'active', last_confirmed_at: clockNow(trx), updated_at: trx.fn.now(), ...WRONG_REPORT_CLEARED,
-        });
-        return { status: 200, body: { id, status: 'active' } };
-      }
+      if (action === 'confirm') return confirmEntry(trx, row, body.shown);
 
       const checked = validateEntry(body, {
         gate_label: row.gate_label, access_type: row.access_type, code: row.code, instructions: row.instructions,

@@ -6,19 +6,19 @@
  *
  * Read → decide → contact, all owner-driven: the AI screen only ranks and
  * summarizes (best-first ordering, strengths/flags); every status change
- * is a click here, and contacting the applicant happens over tel:/sms:
- * links — the portal never messages applicants.
+ * is a click here. The move to Interview can text and email the applicant
+ * its scheduling link (GATE_RECRUITING_COMMS), after a preview of both
+ * messages; every other contact happens over tel:/sms:/mailto: links.
  *
  * Deep link: ?application=<id> opens that application's detail (the bell
  * notification links here).
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Phone, MessageSquare, Mail } from "lucide-react";
 import ActionSlider from "../../components/admin/ActionSlider";
 import AdminSectionNav from "../../components/admin/AdminSectionNav";
-import MobileListFilters from "../../components/admin/MobileListFilters";
-import useIsMobile from "../../hooks/useIsMobile";
+import { HoldUntilFresh } from "../../hooks/usePhoneListReturn";
 import { formatPhone } from "../../lib/formatPhone";
 import OfferDialog from "../../components/admin/recruiting/OfferDialog";
 import OfferSection from "../../components/admin/recruiting/OfferSection";
@@ -37,7 +37,6 @@ import {
   DialogFooter,
   Textarea,
   Input, SearchInput,
-  Select,
   Field,
   Checkbox,
   UiSurface,
@@ -174,6 +173,10 @@ export function inviteDelivered(app) {
   );
 }
 
+// A text held for the 8 AM–8 PM window is still on its way: it sends by itself, so nobody should send it again.
+const inviteHeld = (app) =>
+  (Array.isArray(app?.comms_history) ? app.comms_history : []).some((e) => e && e.stage === "interview_invite" && e.outcome === "deferred");
+
 const OUTCOME_LABEL = {
   deferred: "held for the 8 AM–8 PM ET window, sends automatically",
   stale: "not sent, the stage changed before the send",
@@ -185,10 +188,19 @@ const OUTCOME_LABEL = {
   uncertain: "uncertain, may have been delivered",
 };
 
-// "Text sent · Email sent" / "Text blocked" — joins only the channels that
-// were actually requested (PATCH reports 'not_requested' for the other).
+// A message can go out on this channel: the stage has one, sending is on, and the applicant can be reached there.
+const canSend = (preview, kind) => Boolean(preview.templated && preview.sending_enabled !== false && preview.channels?.[kind]?.available);
+
+// The yellow button of the stage dialog names what it does, idle and busy.
+const SEND_WORDS = ["Send", "Sending…"];
+const MOVE_WORDS = ["Move", "Moving…"];
+const SAVE_WORDS = ["Save", "Saving…"];
+
+// A move that asked for no text and no email (PATCH reports 'not_requested') has nothing to report: its dialog closes.
+const nothingRequested = (sent) => !sent || [sent.sms, sent.email].every((outcome) => !outcome || outcome === "not_requested");
+
+// "Text sent · Email sent" / "Text blocked" — joins only the channels that were actually requested.
 function summarizeSent(sent) {
-  if (!sent) return null;
   const parts = [];
   if (sent.sms && sent.sms !== "not_requested") {
     parts.push(`Text ${OUTCOME_LABEL[sent.sms] || sent.sms}`);
@@ -196,7 +208,7 @@ function summarizeSent(sent) {
   if (sent.email && sent.email !== "not_requested") {
     parts.push(`Email ${OUTCOME_LABEL[sent.email] || sent.email}`);
   }
-  return parts.length ? parts.join(" · ") : "No message sent.";
+  return parts.join(" · ");
 }
 
 function channelLabel(kind, channel) {
@@ -465,7 +477,7 @@ function StageChangeForm({
         <Textarea
           value={note}
           onChange={(e) => onNoteChange(e.target.value)}
-          placeholder="Optional note for this status change…"
+          maxLength={1000}
           rows={2}
         />
       </Field>
@@ -518,9 +530,11 @@ function StageChangeForm({
 
 // Preview-before-send: click a stage → GET stage-preview → this dialog.
 // Stacks above the detail Dialog (layer 130 over the default 120 — the
-// pattern in _DesignSystemExamples' NestedOverlaysExample). Confirm sends
-// the PATCH; on success the form gives way to a plain outcome summary and
-// a single Close button.
+// pattern in _DesignSystemExamples' NestedOverlaysExample). The yellow button
+// names what it does (Send when a text or an email goes out; when none does,
+// Move, or Save in a resend, which moves nobody) and sends the PATCH. A move
+// that sent nothing closes the dialog; any other gives way to a plain line
+// saying what was sent.
 function StageChangeDialog({
   open,
   title,
@@ -545,6 +559,8 @@ function StageChangeDialog({
   sendResult,
   busy,
   stale,
+  sends,
+  quietWords,
   refreshFailed,
   onRetryRefresh,
   offerNote,
@@ -560,13 +576,11 @@ function StageChangeDialog({
       <DialogBody>
         {refreshFailed && !sendResult && (
           <ActionFeedback error className="mb-3" onRetry={onRetryRefresh}>
-            This application could not be reloaded after the offer change, so its stage may be out of date. Confirm stays off until it loads.
+            This application could not be reloaded after the offer change, so its stage may be out of date. The move stays off until it loads.
           </ActionFeedback>
         )}
         {offerNote && !sendResult && <ActionFeedback className="mb-3">{offerNote}</ActionFeedback>}
-        {previewLoading && (
-          <div className="text-14 text-zinc-500 py-4 text-center">Loading preview…</div>
-        )}
+        {previewLoading && <div className="text-14 text-zinc-500 py-4 text-center">Loading preview…</div>}
         {/* Try again reads the same move's preview again; the note, the channels and any edited message stay. */}
         {previewError && (
           <ActionFeedback error className="mb-3" onRetry={onRetryPreview}>
@@ -603,7 +617,7 @@ function StageChangeDialog({
         <DialogFooter>
           <Button size="sm" variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
           <Button size="sm" onClick={onConfirm} disabled={busy || previewLoading || !preview || stale}>
-            {busy ? "Sending…" : "Confirm"}
+            {(sends ? SEND_WORDS : quietWords)[Number(busy)]}
           </Button>
         </DialogFooter>
       )}
@@ -648,6 +662,8 @@ function useStageChangeWorkflow(detail, tab, load, onApplicationUpdated, refresh
   // offer the applicant holds is the owner account's alone.
   const offerNote = preview ? stageMoveOfferNote(preview.offers, detail?.contact_snapshot?.name) : null;
   const held = stale || Boolean(refreshFailed) || Boolean(preview?.offers?.owner_only);
+  // The move sends a message. A channel is ticked only while the preview says one can go out on it (canSend).
+  const sends = !moveWithoutNotifying && (smsChecked || emailChecked);
 
   // Invalidates an in-flight preview fetch the same way detailSeq guards
   // openDetail — closing the dialog (or reopening it for a different
@@ -660,6 +676,8 @@ function useStageChangeWorkflow(detail, tab, load, onApplicationUpdated, refresh
   const fillCopy = useCallback((data) => {
     if (!data || copyFilled.current) return;
     copyFilled.current = true;
+    setSmsChecked(canSend(data, "sms"));
+    setEmailChecked(canSend(data, "email"));
     setSmsBody(data.sms_body || "");
     setEmailSubject(data.email_subject || "");
     setEmailBody(data.email_body || "");
@@ -686,11 +704,10 @@ function useStageChangeWorkflow(detail, tab, load, onApplicationUpdated, refresh
           throw new Error("The preview did not say what this move does to the job offers. Nothing was changed. Try again.");
         }
         setPreview(data);
-        // A channel this preview cannot reach is never selected. The dialog opens with
-        // every channel on, so this leaves on the ones it can reach; a re-read turns off
-        // one that closed since and keeps the owner's other choices.
-        setSmsChecked((on) => on && Boolean(data.templated && data.channels?.sms?.available));
-        setEmailChecked((on) => on && Boolean(data.templated && data.channels?.email?.available));
+        // A re-read turns off a channel that closed since and keeps the owner's other choices; the first read
+        // ticks every channel it can reach (fillCopy).
+        setSmsChecked((on) => on && canSend(data, "sms"));
+        setEmailChecked((on) => on && canSend(data, "email"));
         return data;
       } catch (err) {
         if (seq !== previewSeq.current) return null;
@@ -716,8 +733,8 @@ function useStageChangeWorkflow(detail, tab, load, onApplicationUpdated, refresh
       setStageError(null);
       setNote("");
       setMoveWithoutNotifying(false);
-      setSmsChecked(true);
-      setEmailChecked(true);
+      setSmsChecked(false);
+      setEmailChecked(false);
       copyFilled.current = false;
       fillCopy(await readPreview(status));
     },
@@ -755,11 +772,7 @@ function useStageChangeWorkflow(detail, tab, load, onApplicationUpdated, refresh
         note: note.trim(),
         resend: stageDialog.resend,
       };
-      const wantsNotify =
-        preview?.templated &&
-        !moveWithoutNotifying &&
-        (smsChecked || emailChecked);
-      if (wantsNotify) {
+      if (sends) { // the button's own word: Move never carries a message to send
         body.notify = {
           sms: smsChecked,
           email: emailChecked,
@@ -774,8 +787,8 @@ function useStageChangeWorkflow(detail, tab, load, onApplicationUpdated, refresh
       });
       if (seq !== submitSeq.current) return;
       onApplicationUpdated(data.application);
-      setSendResult(data.sent || null);
-      setNote("");
+      if (nothingRequested(data.sent)) closeStageDialog(); // nothing was sent: no second screen to close
+      else setSendResult(data.sent);
       await load(tab);
     } catch (err) {
       if (seq !== submitSeq.current) return;
@@ -823,17 +836,18 @@ function useStageChangeWorkflow(detail, tab, load, onApplicationUpdated, refresh
     setStageError(null);
   }, []);
 
-  const title = stageDialog
-    ? stageDialog.resend
-      ? "Resend interview link"
-      : `Move to ${STATUS_LABEL[stageDialog.status] || stageDialog.status}`
-    : "";
-
+  // The title, and the yellow button's words when no message goes out: a resend moves nobody, it saves the note.
+  const [title, quietWords] = !stageDialog
+    ? ["", MOVE_WORDS]
+    : stageDialog.resend
+      ? ["Resend interview link", SAVE_WORDS]
+      : [`Move to ${STATUS_LABEL[stageDialog.status] || stageDialog.status}`, MOVE_WORDS];
 
   return {
     stageDialog,
     title,
     stale: held,
+    sends, quietWords,
     offerNote,
     preview,
     previewLoading,
@@ -870,6 +884,12 @@ function useStageChangeWorkflow(detail, tab, load, onApplicationUpdated, refresh
 // component because this sub-tree carries most of the dialog's own
 // branching (the booked/unbooked split, the link-status copy).
 // disabled: the application could not be re-read, so its stage may be out of date.
+function inviteWords(detail, hasLink) {
+  if (inviteDelivered(detail)) return "Link sent, waiting for the applicant to pick a time.";
+  if (inviteHeld(detail)) return "Link held for the 8 AM–8 PM window. It sends by itself.";
+  return hasLink ? "Link created but not delivered. Resend it." : "No scheduling link sent yet.";
+}
+
 function InterviewSchedulingBlock({ detail, onOpenStageDialog, disabled }) {
   const hasLink = Boolean(detail.has_interview_link || detail.interview_url);
   const relevant = ["offer", "hired"].includes(detail.status)
@@ -905,11 +925,7 @@ function InterviewSchedulingBlock({ detail, onOpenStageDialog, disabled }) {
         // P1).
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <span className="text-14 text-zinc-600">
-            {inviteDelivered(detail)
-              ? "Link sent, waiting for the applicant to pick a time."
-              : hasLink
-                ? "Link created but not delivered. Resend it."
-                : "No scheduling link sent yet."}
+            {inviteWords(detail, hasLink)}
           </span>
           {detail.status === "interview" && (
             <Button
@@ -1222,74 +1238,16 @@ function ApplicationDetailContent({
   );
 }
 
-function RecruitingFilterBar({
-  searchInput,
-  searchQuery,
-  onSearchInputChange,
-  onSubmitSearch,
-  roleFilter,
-  onRoleFilterChange,
-  activeFilters,
-  onClear,
-  detailLoading,
-}) {
-  const isMobile = useIsMobile();
-  const roleSelect = (
-    <Select
-      aria-label="Filter by role"
-      value={roleFilter}
-      onChange={(e) => onRoleFilterChange(e.target.value)}
-      className={isMobile ? undefined : "max-w-44"}
-    >
-      <option value="">All roles</option>
-      {Object.entries(ROLE_LABELS).map(([key, label]) => (
-        <option key={key} value={key}>{label}</option>
-      ))}
-    </Select>
-  );
-  if (isMobile) {
-    const pendingSearch = searchInput.trim() !== String(searchQuery || "").trim();
-    return (
-      <form className="mb-4 space-y-2" onSubmit={onSubmitSearch}>
-        <MobileListFilters
-          search={searchInput}
-          onSearchChange={onSearchInputChange}
-          searchLabel="Search applicants"
-          activeFilterCount={roleFilter ? 1 : 0}
-          onClearFilters={() => onRoleFilterChange("")}
-        >
-          <Field label="Role">{roleSelect}</Field>
-        </MobileListFilters>
-        {(pendingSearch || detailLoading) && (
-          <div className="flex flex-wrap items-center gap-2">
-            {pendingSearch && <Button type="submit" size="sm">Search</Button>}
-            {detailLoading && (
-              <span className="text-14 text-zinc-500 ml-auto" role="status">
-                Loading applicant…
-              </span>
-            )}
-          </div>
-        )}
-      </form>
-    );
-  }
+// One search box at every width. The list follows the typed words (name, phone, email, town, role, AI summary).
+function RecruitingSearch({ value, onChange, onSubmit, detailLoading }) {
   return (
-    <form className="flex flex-wrap items-center gap-2 mb-4" onSubmit={onSubmitSearch}>
+    <form className="mb-4 flex flex-wrap items-center gap-2" onSubmit={onSubmit}>
       <SearchInput
         aria-label="Search applicants"
-        value={searchInput}
-        onChange={(e) => onSearchInputChange(e.target.value)}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
         className="w-full sm:w-64"
       />
-      {roleSelect}
-      <Button type="submit" size="sm">
-        Search
-      </Button>
-      {activeFilters && (
-        <Button type="button" size="sm" variant="ghost" onClick={onClear}>
-          Clear
-        </Button>
-      )}
       {detailLoading && (
         <span className="text-14 text-zinc-500 ml-auto" role="status">
           Loading applicant…
@@ -1346,43 +1304,46 @@ function ApplicantCard({ app, onOpen }) {
   );
 }
 
-function ApplicationListSection({ loading, loadedStatus, tab, applications, counts, loadingMore, onOpen, onLoadMore }) {
-  if (loading) {
+// A stage's first read shows the loading line. A later read of the same stage (a search, the reload after a save)
+// keeps the rows it had on screen, held, until the answer is in: the list does not jump at every typed word.
+function ApplicationListSection({ loading, listed, sameStage, tab, searching, applications, counts, loadingMore, onOpen, onLoadMore }) {
+  if (loading && !(sameStage && applications.length)) {
     return <div className="text-14 text-zinc-500 p-8 text-center">Loading applications…</div>;
   }
-  if (loadedStatus !== tab) return null;
+  if (!loading && !listed) return null;
   if (applications.length === 0) {
     return (
       <Card>
         <CardBody>
           <div className="text-14 text-zinc-500 text-center py-6">
-            No {STATUS_TABS.find((t) => t.key === tab)?.label.toLowerCase()} applications.
+            {searching ? "No matches" : `No ${STATUS_TABS.find((t) => t.key === tab)?.label.toLowerCase()} applications.`}
           </div>
         </CardBody>
       </Card>
     );
   }
   return (
-    <div className="flex flex-col gap-2">
-      {applications.map((app) => (
-        <ApplicantCard key={app.id} app={app} onOpen={onOpen} />
-      ))}
-      {applications.length < (counts[tab] || 0) && (
-        <div className="text-center mt-1">
-          <Button size="sm" disabled={loadingMore} onClick={onLoadMore}>
-            {loadingMore ? "Loading…" : `Load more (${applications.length} of ${counts[tab]})`}
-          </Button>
-        </div>
-      )}
-    </div>
+    <HoldUntilFresh held={loading}>
+      <div className="flex flex-col gap-2">
+        {applications.map((app) => (
+          <ApplicantCard key={app.id} app={app} onOpen={onOpen} />
+        ))}
+        {applications.length < (counts[tab] || 0) && (
+          <div className="text-center mt-1">
+            <Button size="sm" disabled={loadingMore} onClick={onLoadMore}>
+              {loadingMore ? "Loading…" : `Load more (${applications.length} of ${counts[tab]})`}
+            </Button>
+          </div>
+        )}
+      </div>
+    </HoldUntilFresh>
   );
 }
 
 const VALID_TAB_KEYS = new Set(STATUS_TABS.map((t) => t.key));
 
-function buildCareersListParams(status, { offset = 0, role, q }) {
+function buildCareersListParams(status, { offset = 0, q }) {
   const params = new URLSearchParams({ status, offset: String(offset) });
-  if (role) params.set("role", role);
   const trimmed = String(q || "").trim();
   if (trimmed) params.set("q", trimmed);
   return params;
@@ -1415,16 +1376,23 @@ export default function RecruitingPage() {
   const [tab, setTab] = useState(initialTab);
   const tabRef = useRef(tab);
   tabRef.current = tab;
-  const [roleFilter, setRoleFilter] = useState("");
+  // searchInput is what is typed; searchQuery is what the list was asked for, a pause after the last key or on Enter.
   const [searchInput, setSearchInput] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
-  const filterRef = useRef({ role: "", q: "" });
-  filterRef.current = { role: roleFilter, q: searchQuery };
+  const queryRef = useRef("");
+  queryRef.current = searchQuery;
+  useEffect(() => {
+    const timer = setTimeout(() => setSearchQuery(searchInput.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
   const [applications, setApplications] = useState([]);
-  // The status whose rows `applications` holds. A failed read for another
-  // tab must not show the previous tab's cards under it, or an empty state
-  // that no read confirmed (recruiting audit R3).
-  const [loadedStatus, setLoadedStatus] = useState(null);
+  const listedRef = useRef(applications);
+  listedRef.current = applications;
+  // The stage and the search whose rows `applications` holds ("new lee"). A failed
+  // read for another stage or other words must not show the rows before it under
+  // the error, or an empty state that no read confirmed (recruiting audit R3).
+  const [loadedKey, setLoadedKey] = useState("");
+  const listed = loadedKey === `${tab} ${searchQuery}`;
   const [counts, setCounts] = useState({});
   const [untouchedOver3d, setUntouchedOver3d] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -1443,18 +1411,23 @@ export default function RecruitingPage() {
   const requestSeq = useRef(0);
 
   const load = useCallback(
-    async (status, { offset = 0, append = false, role = filterRef.current.role, q = filterRef.current.q } = {}) => {
+    async (status, { offset = 0, append = false, q = queryRef.current } = {}) => {
       const seq = ++requestSeq.current;
       if (append) setLoadingMore(true);
       else setLoading(true);
       setError(null);
       try {
-        const params = buildCareersListParams(status, { offset, role, q });
+        const params = buildCareersListParams(status, { offset, q });
         const data = await adminFetch(`/admin/careers?${params.toString()}`);
         if (seq !== requestSeq.current) return; // superseded by a newer request
         const rows = data.applications || [];
+        // A next page that hands back a listed row means the list moved since: read it again from the top.
+        if (append && rows.some((row) => listedRef.current.some((had) => had.id === row.id))) {
+          load(status, { q });
+          return;
+        }
         setApplications((prev) => (append ? [...prev, ...rows] : rows));
-        if (!append) setLoadedStatus(status);
+        if (!append) setLoadedKey(`${status} ${q}`);
         setCounts(data.counts || {});
         setUntouchedOver3d(data.untouched_over_3d);
       } catch (err) {
@@ -1483,8 +1456,8 @@ export default function RecruitingPage() {
   );
 
   useEffect(() => {
-    load(tab, { role: roleFilter, q: searchQuery });
-  }, [tab, roleFilter, searchQuery, load]);
+    load(tab, { q: searchQuery });
+  }, [tab, searchQuery, load]);
 
   // Same monotonic guard as the list: a slow response for applicant A must
   // not replace an already-opened applicant B (a status/note could land on
@@ -1579,9 +1552,12 @@ export default function RecruitingPage() {
     });
     if (seq === detailSeq.current && detailIdRef.current === id) {
       applyStageAnswer(data.application);
+      // Read again in place, cancelling nothing in flight: the same-phone records and the offer card follow the change.
+      reloadOfferFor(id);
+      openDetail(id, { refresh: true });
     }
     load(tabRef.current);
-  }, [applyStageAnswer, load]);
+  }, [applyStageAnswer, load, openDetail, reloadOfferFor]);
 
   const savePrehireCheck = useCallback((id, updatedApp) => { if (detailIdRef.current === id) applyStageAnswer(updatedApp); load(tabRef.current); }, [applyStageAnswer, load]);
 
@@ -1595,8 +1571,6 @@ export default function RecruitingPage() {
     }
     load(tabRef.current);
   }, [applyStageAnswer, load]);
-
-  const activeFilters = useMemo(() => Boolean(roleFilter || searchQuery.trim()), [roleFilter, searchQuery]);
 
   // After any offer write, or one the server refused because something moved
   // on: re-read the offer, then the open application and the list in place. A
@@ -1633,39 +1607,25 @@ export default function RecruitingPage() {
     <UiSurface density="comfortable" className="mx-auto max-w-[1300px]">
       <StageNav counts={counts} tab={tab} onChange={handleTabChange} />
 
-      <RecruitingFilterBar
-        searchInput={searchInput} searchQuery={searchQuery}
-        onSearchInputChange={(v) => {
-          setSearchInput(v);
-          if (!v.trim() && searchQuery) setSearchQuery("");
-        }}
-        onSubmitSearch={(e) => {
-          e.preventDefault();
-          setSearchQuery(searchInput);
-        }}
-        roleFilter={roleFilter}
-        onRoleFilterChange={setRoleFilter}
-        activeFilters={activeFilters}
-        onClear={() => {
-          setRoleFilter("");
-          setSearchInput("");
-          setSearchQuery("");
-        }}
+      <RecruitingSearch
+        value={searchInput}
+        onChange={setSearchInput}
+        onSubmit={(e) => { e.preventDefault(); setSearchQuery(searchInput.trim()); }}
         detailLoading={detailLoading}
       />
 
-      <UntouchedApplicationsBanner count={untouchedOver3d} tab={tab} hasSearch={Boolean(searchQuery.trim())} onViewNew={() => { setSearchInput(""); setSearchQuery(""); handleTabChange("new"); }} />
+      <UntouchedApplicationsBanner count={untouchedOver3d} tab={tab} hasSearch={Boolean(searchQuery)} onViewNew={() => { setSearchInput(""); setSearchQuery(""); handleTabChange("new"); }} />
 
       {error && (
         <ActionFeedback
           error
           className="mb-3"
-          onRetry={!loading && loadedStatus !== tab ? () => load(tab) : undefined}
+          onRetry={!loading && !listed ? () => load(tab) : undefined}
         >
           {error}
         </ActionFeedback>
       )}
-      <ApplicationListSection loading={loading} loadedStatus={loadedStatus} tab={tab} applications={applications} counts={counts} loadingMore={loadingMore} onOpen={openDetail} onLoadMore={() => load(tab, { offset: applications.length, append: true })} />
+      <ApplicationListSection loading={loading} listed={listed} sameStage={loadedKey.startsWith(`${tab} `)} tab={tab} searching={Boolean(searchQuery)} applications={applications} counts={counts} loadingMore={loadingMore} onOpen={openDetail} onLoadMore={() => load(tab, { offset: applications.length, append: true })} />
 
       <Dialog open={Boolean(detail)} onClose={closeDetail}>
         {detail && (
@@ -1729,6 +1689,8 @@ export default function RecruitingPage() {
         sendResult={stageWorkflow.sendResult}
         busy={stageWorkflow.busy}
         stale={stageWorkflow.stale}
+        sends={stageWorkflow.sends}
+        quietWords={stageWorkflow.quietWords}
         refreshFailed={Boolean(detailRefreshError)}
         onRetryRefresh={() => openDetail(detail.id, { refresh: true })}
         offerNote={stageWorkflow.offerNote}

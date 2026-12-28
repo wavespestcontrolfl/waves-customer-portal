@@ -9,6 +9,7 @@
  */
 const { yearCommissionLines, LINE_DAY_SQL, lineEarnedOnBindings } = require('./tech-rewards-scoreboard');
 const { SOURCE_TYPE: COMMISSION_SOURCE_TYPE } = require('./payroll-commission');
+const { paysTwoRates } = require('./dynamic-sales-ladder');
 const { CATCHUP_SOURCE_TYPE } = require('./payroll-review-bonuses');
 const { TECH_REWARD_KINDS } = require('./payroll-pay-lines');
 
@@ -27,7 +28,7 @@ const planLabelOf = (category) => CATEGORY_LABELS[String(category || '').toLower
 // A commission line's source is '<entry id>:<n>'. The entry is a commission_entries row, or 'm1_<plan event id>' (the half paid at
 // the second visit) or 'm2_<plan event id>' (the half at day 180) from payroll-commission-milestones.js.
 const ENTRY_SQL = "lower(split_part(l.source_id, ':', 1))";
-const HALVES = Object.freeze({ m1: 'Second visit', m2: 'Day 180' });
+const HALVES = Object.freeze({ m1: 'First two visits', m2: 'Day 180' });
 
 function payLineOf(row) {
   const line = { id: row.id, kind: row.kind, status: row.status, cents: Number(row.amount_cents), date: row.earned_on, weekStart: row.week_start };
@@ -39,6 +40,7 @@ function payLineOf(row) {
     planLabel: row.rate_bps == null ? null : planLabelOf(row.service_category),
     half: HALVES[String(row.entry_id || '').split('_')[0]] || null,
     rateBps: row.rate_bps == null ? null : Number(row.rate_bps),
+    mixedRate: paysTwoRates(row.rate_bps, row.flat_value_cents),
   };
 }
 
@@ -55,7 +57,7 @@ async function describeLines(conn, query) {
     })
     .leftJoin('customers as c', 'c.id', conn.raw('COALESCE(s.customer_id, p.customer_id)'))
     .select(
-      'l.id', 'l.kind', 'l.status', 'l.amount_cents', 'l.source_type', 'c.first_name', 'c.last_name', 'p.service_category',
+      'l.id', 'l.kind', 'l.status', 'l.amount_cents', 'l.source_type', 'c.first_name', 'c.last_name', 'p.service_category', 'p.flat_value_cents',
       conn.raw(`${ENTRY_SQL} AS entry_id`),
       conn.raw('COALESCE(s.rate_bps, p.locked_rate_bps) AS rate_bps'),
       conn.raw(`to_char(${LINE_DAY_SQL}, 'YYYY-MM-DD') AS earned_on`, lineEarnedOnBindings()),

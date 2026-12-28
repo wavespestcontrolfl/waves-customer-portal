@@ -5,13 +5,19 @@ const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
-const { randomUUID } = require('node:crypto');
+const { randomInt, randomUUID } = require('node:crypto');
 const { autoFillSoldBy, creditCreator, setEstimateSoldBy } = require('../services/estimate-sold-by');
 const { checkWalkupScan, stampWalkupScan, ringWalkupScanReview } = require('../services/walkup-scan-credit');
 const alerts = require('../services/tech-walkup-alerts');
 
 jest.setTimeout(60000);
-const PHONE = '+19415550177';
+// Other suites share this database and leave customers on 941-555 numbers, so who is new here is a person made for this run.
+// 999 is no real area code. One house number for every street, because the matcher compares house number and ZIP.
+const [EXCHANGE, LINE] = [String(randomInt(200, 1000)), String(randomInt(0, 10000)).padStart(4, '0')];
+const PHONE = `+1999${EXCHANGE}${LINE}`;
+const PHONE_TYPED = `(999) ${EXCHANGE}-${LINE}`;
+const HOUSE = randomInt(20000, 90000);
+const EMAIL_TAG = randomUUID().slice(0, 8);
 
 postgres('Sold by from a scanned Quote QR code', () => {
   let database;
@@ -144,9 +150,9 @@ postgres('Sold by from a scanned Quote QR code', () => {
   describe('who counts as new', () => {
     // The form has saved its own customer when the check runs.
     const check = async (patch = {}) => (await checkWalkupScan({
-      walkupTech: { id: randomUUID(), name: 'Sample Alpha', role: 'technician' }, account: { created: true }, phoneFormatted: PHONE, email: 'sample.person@example.com',
-      customerId: await customer({ phone: PHONE, address_line1: '77 Sample Way', pipeline_stage: 'new_lead' }),
-      fullAddress: '77 Sample Way, Bradenton, FL 34202', zip: '34202', database: trx, ...patch,
+      walkupTech: { id: randomUUID(), name: 'Sample Alpha', role: 'technician' }, account: { created: true }, phoneFormatted: PHONE, email: `sample.person.${EMAIL_TAG}@example.com`,
+      customerId: await customer({ phone: PHONE, address_line1: `${HOUSE} Sample Way`, pipeline_stage: 'new_lead' }),
+      fullAddress: `${HOUSE} Sample Way, Bradenton, FL 34202`, zip: '34202', database: trx, ...patch,
     }))?.verdict;
 
     it('is a phone and an address no other customer has, with no open lead', async () => {
@@ -168,7 +174,7 @@ postgres('Sold by from a scanned Quote QR code', () => {
     });
 
     it('is neither of two forms sent at the same moment', async () => {
-      const second = await customer({ phone: PHONE, address_line1: '77 Sample Way', pipeline_stage: 'new_lead' });
+      const second = await customer({ phone: PHONE, address_line1: `${HOUSE} Sample Way`, pipeline_stage: 'new_lead' });
       expect(await check()).toBe('existing_customer');
       expect(await check({ customerId: second })).toBe('existing_customer');
     });
@@ -178,12 +184,12 @@ postgres('Sold by from a scanned Quote QR code', () => {
     });
 
     it.each([
-      ['a customer whose phone was typed another way', 'customers', { phone: '(941) 555-0177', address_line1: '5 Other St' }, 'existing_customer'],
-      ['a new phone and address with the email of a customer', 'customers', { phone: '+19415550123', address_line1: '5 Other St', email: 'Sample.Person@Example.com ' }, 'existing_customer'],
-      ['a new phone at a customer address', 'customers', { phone: '+19415550123', address_line1: '77 Sample Way' }, 'existing_customer'],
-      ['a phone with an open lead typed another way', 'leads', { first_name: 'Sample', phone: '(941) 555-0177', status: 'new', lead_type: 'inbound_call' }, 'open_lead'],
-      ['known when another street has that house number and ZIP', 'customers', { phone: '+19415550123', address_line1: '77 Orchard Ln' }, 'unknown'],
-      ['an email with an open lead on another phone', 'leads', { first_name: 'Sample', phone: '+19415550123', email: 'Sample.Person@Example.com', status: 'new', lead_type: 'inbound_call' }, 'open_lead'],
+      ['a customer whose phone was typed another way', 'customers', { phone: PHONE_TYPED, address_line1: '5 Other St' }, 'existing_customer'],
+      ['a new phone and address with the email of a customer', 'customers', { phone: '+19415550123', address_line1: '5 Other St', email: `Sample.Person.${EMAIL_TAG}@Example.com ` }, 'existing_customer'],
+      ['a new phone at a customer address', 'customers', { phone: '+19415550123', address_line1: `${HOUSE} Sample Way` }, 'existing_customer'],
+      ['a phone with an open lead typed another way', 'leads', { first_name: 'Sample', phone: PHONE_TYPED, status: 'new', lead_type: 'inbound_call' }, 'open_lead'],
+      ['known when another street has that house number and ZIP', 'customers', { phone: '+19415550123', address_line1: `${HOUSE} Orchard Ln` }, 'unknown'],
+      ['an email with an open lead on another phone', 'leads', { first_name: 'Sample', phone: '+19415550123', email: `Sample.Person.${EMAIL_TAG}@Example.com`, status: 'new', lead_type: 'inbound_call' }, 'open_lead'],
       ['a phone with an open lead', 'leads', { first_name: 'Sample', phone: PHONE, status: 'new', lead_type: 'inbound_call' }, 'open_lead'],
     ])('is not %s', async (_who, table, row, verdict) => {
       await (table === 'customers' ? customer(row) : insertId(table, row));

@@ -776,7 +776,7 @@ describe('RecruitingPage offer flow: owner actions, stale reads and applicant sw
     return (await screen.findByRole('heading', { name: 'Move to Reviewed' })).closest('[role="dialog"]');
   };
 
-  it('says before Confirm that moving out of Offer withdraws the offer that is out', async () => {
+  it('says before the move that moving out of Offer withdraws the offer that is out', async () => {
     setupFetch(
       { 'GET /admin/careers/app-1/stage-preview?status=reviewed': stagePreview({ held: true, draft: false, owner_only: false }) },
       { offer: offerPayload({ current: { ...sent, status: 'sent' } }), detail: detailFixture({ status: 'offer' }) },
@@ -785,10 +785,10 @@ describe('RecruitingPage offer flow: owner actions, stale reads and applicant sw
     await screen.findByTestId('offer-card');
     const stage = await openMove();
     expect(await within(stage).findByText('This move also withdraws the offer you sent to Jordan, so their link stops working.')).toBeInTheDocument();
-    expect(within(stage).getByRole('button', { name: 'Confirm' })).toBeEnabled();
+    expect(within(stage).getByRole('button', { name: 'Move' })).toBeEnabled();
   });
 
-  it('keeps Confirm off for a move only the owner account may make, and sends nothing', async () => {
+  it('keeps Move off for a move only the owner account may make, and sends nothing', async () => {
     const { calls } = setupFetch(
       { 'GET /admin/careers/app-1/stage-preview?status=reviewed': stagePreview({ held: true, draft: false, owner_only: true }) },
       { offer: offerPayload({ current: { ...sent, status: 'sent' }, viewer: { ownerActions: false } }), detail: detailFixture({ status: 'offer' }) },
@@ -797,7 +797,7 @@ describe('RecruitingPage offer flow: owner actions, stale reads and applicant sw
     await screen.findByTestId('offer-card');
     const stage = await openMove();
     expect(await within(stage).findByText('This application has a job offer out. Only the owner account can move it out of Offer.')).toBeInTheDocument();
-    const confirm = within(stage).getByRole('button', { name: 'Confirm' });
+    const confirm = within(stage).getByRole('button', { name: 'Move' });
     expect(confirm).toBeDisabled();
     fireEvent.click(confirm);
     expect(calls.some((c) => c.method === 'PATCH')).toBe(false);
@@ -815,7 +815,7 @@ describe('RecruitingPage offer flow: owner actions, stale reads and applicant sw
   });
 
   // The server checks a move against the offers its dialog showed only when the move carries their stamp: a preview
-  // without one would let Confirm withdraw an offer the dialog never named.
+  // without one would let the move withdraw an offer the dialog never named.
   it('refuses a stage preview without the job offers stamp like a failed read, and Try again loads one that has it', async () => {
     let stamped = false;
     setupFetch(
@@ -831,11 +831,11 @@ describe('RecruitingPage offer flow: owner actions, stale reads and applicant sw
     await screen.findByTestId('offer-card');
     const stage = await openMove();
     expect(await within(stage).findByText('The preview did not say what this move does to the job offers. Nothing was changed. Try again.')).toBeInTheDocument();
-    expect(within(stage).getByRole('button', { name: 'Confirm' })).toBeDisabled();
+    expect(within(stage).getByRole('button', { name: 'Move' })).toBeDisabled();
     stamped = true;
     fireEvent.click(within(stage).getByRole('button', { name: 'Retry' }));
     expect(await within(stage).findByText('This move also withdraws the offer you sent to Jordan, so their link stops working.')).toBeInTheDocument();
-    expect(within(stage).getByRole('button', { name: 'Confirm' })).toBeEnabled();
+    expect(within(stage).getByRole('button', { name: 'Move' })).toBeEnabled();
   });
 
   it('reads the preview again when the job offers changed since it, and sends the offers it showed', async () => {
@@ -857,12 +857,12 @@ describe('RecruitingPage offer flow: owner actions, stale reads and applicant sw
     const stage = await openMove();
     expect(await within(stage).findByText('This move also discards the unsent offer draft.')).toBeInTheDocument();
     const readsBefore = offerReads();
-    fireEvent.click(within(stage).getByRole('button', { name: 'Confirm' }));
+    fireEvent.click(within(stage).getByRole('button', { name: 'Move' }));
     expect(await within(stage).findByText('This move also withdraws the offer you sent to Jordan, so their link stops working.')).toBeInTheDocument();
     expect(within(stage).getByText('The job offer changed since this opened. Nothing was changed. Check the move again.')).toBeInTheDocument();
     expect(calls.find((c) => c.method === 'PATCH').body).toMatchObject({ status: 'reviewed', expected_status: 'offer', expected_offers: 'a'.repeat(32) });
     await waitFor(() => expect(offerReads()).toBeGreaterThan(readsBefore));
-    expect(within(stage).getByRole('button', { name: 'Confirm' })).toBeEnabled();
+    expect(within(stage).getByRole('button', { name: 'Move' })).toBeEnabled();
   });
 
   it('after the offers changed, the preview read again turns off a channel that closed since, and the move asks only for the other', async () => {
@@ -894,13 +894,13 @@ describe('RecruitingPage offer flow: owner actions, stale reads and applicant sw
     fireEvent.click(within(screen.getByRole('group', { name: 'Move to stage' })).getByRole('button', { name: 'Interview' }));
     const stage = (await screen.findByRole('heading', { name: 'Move to Interview' })).closest('[role="dialog"]');
     expect(await within(stage).findByRole('checkbox', { name: /^Text/ })).toBeChecked();
-    fireEvent.click(within(stage).getByRole('button', { name: 'Confirm' }));
+    fireEvent.click(within(stage).getByRole('button', { name: 'Send' }));
     expect(await within(stage).findByText(/withdraws the offer you sent to Jordan/)).toBeInTheDocument();
     const text = within(stage).getByRole('checkbox', { name: /^Text/ });
     expect(text).not.toBeChecked();
     expect(text).toBeDisabled();
     expect(within(stage).getByRole('checkbox', { name: /^Email/ })).toBeChecked();
-    fireEvent.click(within(stage).getByRole('button', { name: 'Confirm' }));
+    fireEvent.click(within(stage).getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(patches).toBe(2));
     const second = calls.filter((c) => c.method === 'PATCH')[1].body;
     expect(second).toMatchObject({ expected_offers: 'b'.repeat(32), notify: { sms: false, email: true } });
@@ -937,15 +937,15 @@ describe('RecruitingPage offer flow: owner actions, stale reads and applicant sw
     const stage = (await screen.findByRole('heading', { name: 'Move to Interview' })).closest('[role="dialog"]');
     fireEvent.change(await within(stage).findByLabelText('Note'), { target: { value: 'Call before noon.' } });
     fireEvent.change(within(stage).getByLabelText('Text message'), { target: { value: 'Hi Jordan, call me first: [interview link]' } });
-    fireEvent.click(within(stage).getByRole('button', { name: 'Confirm' }));
+    fireEvent.click(within(stage).getByRole('button', { name: 'Send' }));
     expect(await within(stage).findByText('The preview could not be loaded.')).toBeInTheDocument();
-    expect(within(stage).getByRole('button', { name: 'Confirm' })).toBeDisabled();
+    expect(within(stage).getByRole('button', { name: 'Send' })).toBeDisabled();
     failPreview = false;
     fireEvent.click(within(stage).getByRole('button', { name: 'Retry' }));
     expect(await within(stage).findByText(/withdraws the offer you sent to Jordan/)).toBeInTheDocument();
     expect(within(stage).getByLabelText('Note')).toHaveValue('Call before noon.');
     expect(within(stage).getByLabelText('Text message')).toHaveValue('Hi Jordan, call me first: [interview link]');
-    fireEvent.click(within(stage).getByRole('button', { name: 'Confirm' }));
+    fireEvent.click(within(stage).getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(patches).toBe(2));
     const second = calls.filter((c) => c.method === 'PATCH')[1].body;
     expect(second).toMatchObject({ expected_offers: 'b'.repeat(32), note: 'Call before noon.', notify: { sms: true, sms_body: 'Hi Jordan, call me first: [interview link]' } });
@@ -970,7 +970,7 @@ describe('RecruitingPage offer flow: owner actions, stale reads and applicant sw
     fireEvent.click(within(stage).getByRole('button', { name: 'Retry' }));
     expect(await within(stage).findByLabelText('Text message')).toHaveValue('Hi Jordan, pick a time: [interview link]');
     expect(within(stage).getByLabelText('Subject')).toHaveValue('Your interview');
-    expect(within(stage).getByRole('button', { name: 'Confirm' })).toBeEnabled();
+    expect(within(stage).getByRole('button', { name: 'Send' })).toBeEnabled();
   });
 
   it('re-reads the application after an offer action with ?peek=1, so no reply is marked read behind a dialog', async () => {
@@ -1090,7 +1090,7 @@ describe('RecruitingPage offer flow: owner actions, stale reads and applicant sw
     await waitFor(() => expect(releaseRead).toBeDefined());
     fireEvent.click(within(screen.getByRole('group', { name: 'Move to stage' })).getByRole('button', { name: 'Reviewed' }));
     const stage = (await screen.findByRole('heading', { name: 'Move to Reviewed' })).closest('[role="dialog"]');
-    const confirmButton = within(stage).getByRole('button', { name: 'Confirm' });
+    const confirmButton = within(stage).getByRole('button', { name: 'Move' });
     await waitFor(() => expect(confirmButton).not.toBeDisabled());
     fireEvent.click(confirmButton);
     await waitFor(() => expect(within(screen.getByRole('group', { name: 'Move to stage' })).queryByRole('button', { name: 'Reviewed' })).toBeNull());
@@ -1129,7 +1129,7 @@ describe('RecruitingPage offer flow: owner actions, stale reads and applicant sw
     fireEvent.click(screen.getByText('bell'));
     await waitFor(() => expect(releaseRead).toBeDefined());
     const stage = await openMove();
-    const confirmButton = within(stage).getByRole('button', { name: 'Confirm' });
+    const confirmButton = within(stage).getByRole('button', { name: 'Move' });
     await waitFor(() => expect(confirmButton).not.toBeDisabled());
     fireEvent.click(confirmButton);
     await waitFor(() => expect(within(screen.getByRole('group', { name: 'Move to stage' })).queryByRole('button', { name: 'Reviewed' })).toBeNull());
@@ -1258,7 +1258,7 @@ describe('RecruitingPage offer flow: owner actions, stale reads and applicant sw
     expect(calls.filter((c) => c.path === '/admin/careers/app-1/offer').length).toBeGreaterThan(readsBefore);
   });
 
-  it('a stage dialog opened while the re-read after an offer action is out holds Confirm when that re-read fails, until Try again reads', async () => {
+  it('a stage dialog opened while the re-read after an offer action is out holds Move when that re-read fails, until Try again reads', async () => {
     let current = offerRecord({ status: 'sent', timeline: [] });
     let holdRead = false;
     let failRead;
@@ -1292,11 +1292,11 @@ describe('RecruitingPage offer flow: owner actions, stale reads and applicant sw
     await waitFor(() => expect(failRead).toBeDefined());
     fireEvent.click(within(screen.getByRole('group', { name: 'Move to stage' })).getByRole('button', { name: 'Reviewed' }));
     const stage = (await screen.findByRole('heading', { name: 'Move to Reviewed' })).closest('[role="dialog"]');
-    const confirmButton = within(stage).getByRole('button', { name: 'Confirm' });
+    const confirmButton = within(stage).getByRole('button', { name: 'Move' });
     await waitFor(() => expect(confirmButton).not.toBeDisabled());
     failRead();
-    // The stage buttons behind the dialog turn off, and so does the dialog's own Confirm.
-    expect(await within(stage).findByText(/could not be reloaded after the offer change, so its stage may be out of date\. Confirm stays off until it loads\./)).toBeInTheDocument();
+    // The stage buttons behind the dialog turn off, and so does the dialog's own Move.
+    expect(await within(stage).findByText(/could not be reloaded after the offer change, so its stage may be out of date\. The move stays off until it loads\./)).toBeInTheDocument();
     expect(confirmButton).toBeDisabled();
     fireEvent.click(confirmButton);
     expect(patches).toHaveLength(0);
@@ -1682,7 +1682,7 @@ describe('RecruitingPage offer flow: guarded save, busy close and send outcome',
     await waitFor(() => expect(within(screen.getByRole('group', { name: 'Move to stage' })).getByRole('button', { name: 'Reviewed' })).not.toBeDisabled());
     expect(calls.filter((c) => c.path === '/admin/careers/app-1/offer')).toHaveLength(1);
     fireEvent.click(within(screen.getByRole('group', { name: 'Move to stage' })).getByRole('button', { name: 'Reviewed' }));
-    const confirmButton = await screen.findByRole('button', { name: 'Confirm' });
+    const confirmButton = await screen.findByRole('button', { name: 'Move' });
     await waitFor(() => expect(confirmButton).not.toBeDisabled());
     fireEvent.click(confirmButton);
     expect(await screen.findByText('Closed earlier')).toBeInTheDocument();
@@ -2197,7 +2197,7 @@ describe('RecruitingPage offer flow: guarded save, busy close and send outcome',
     // A stage change elsewhere triggers a background re-read of the offer.
     fireEvent.click(within(screen.getByRole('group', { name: 'Move to stage' })).getByRole('button', { name: 'Reviewed' }));
     const stage = (await screen.findByRole('heading', { name: 'Move to Reviewed' })).closest('[role="dialog"]');
-    const confirmButton = within(stage).getByRole('button', { name: 'Confirm' });
+    const confirmButton = within(stage).getByRole('button', { name: 'Move' });
     await waitFor(() => expect(confirmButton).not.toBeDisabled());
     fireEvent.click(confirmButton);
     expect(await screen.findByText('This draft changed. Review the new version.')).toBeInTheDocument();

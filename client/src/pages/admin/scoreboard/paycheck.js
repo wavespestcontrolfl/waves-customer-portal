@@ -40,7 +40,7 @@ export const saleRow = (line) => ({
   key: line.id,
   name: line.customerName || line.planLabel || 'Commission',
   cents: line.cents,
-  note: notes(line.customerName && line.planLabel, line.half, line.rateBps != null && `${line.rateBps / 100}%`, line.date ? day(line.date) : weekNote(line.weekStart)),
+  note: notes(line.customerName && line.planLabel, line.half, line.rateBps != null && `${line.rateBps / 100}%${line.mixedRate ? ' and 5%' : ''}`, line.date ? day(line.date) : weekNote(line.weekStart)),
 });
 export const reviewRow = (review, key) => ({
   key,

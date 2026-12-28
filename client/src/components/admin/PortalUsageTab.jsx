@@ -112,6 +112,7 @@ export default function PortalUsageTab({ canAdmin }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [attempt, setAttempt] = useState(0); // bumped by Retry after a failed read
 
   const labelMap = useMemo(buildLabelMap, []);
   const labelFor = (pageKey) => labelMap[pageKey] || prettifySlug(pageKey);
@@ -134,7 +135,7 @@ export default function PortalUsageTab({ canAdmin }) {
     return () => {
       cancelled = true;
     };
-  }, [days, scope]);
+  }, [days, scope, attempt]);
 
   const pages = data?.pages || [];
   const insights = useMemo(() => {
@@ -189,10 +190,8 @@ export default function PortalUsageTab({ canAdmin }) {
 
       {loading && <ActionFeedback className="min-h-20">Loading usage…</ActionFeedback>}
       {!loading && error && (
-        <ActionFeedback error>
-          {isRateLimitError(error)
-            ? "Too many requests — wait a few seconds and switch the window again."
-            : "Couldn't load usage data. Try again in a moment."}
+        <ActionFeedback error onRetry={() => setAttempt((n) => n + 1)}>
+          {isRateLimitError(error) ? "Too many requests. Wait a few seconds, then retry." : "Could not load usage data."}
         </ActionFeedback>
       )}
       {!loading && !error && !pages.length && (

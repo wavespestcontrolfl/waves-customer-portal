@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { InfoSheet, OpenRow, RowCard } from '../../../components/protocols/SheetRows';
 import { ActionFeedback, Button } from '../../../components/ui';
+import useOneAtATime from '../../../hooks/useOneAtATime';
 import { adminFetch } from '../../../utils/admin-fetch';
 import useOfficeList from '../followUps/useOfficeList';
 import HoodSearch from './HoodSearch';
@@ -29,8 +30,9 @@ const whyOf = ({ zip, countyLot }) => (countyLot ? `ZIP ${countyLot.zip} at the 
 function PlaceHome({ home: { propertyId, customerName, address, countyLot }, onDone, onClose }) {
   const [hood, setHood] = useState(countyLot?.community ? { name: countyLot.community, county: countyLot.county } : null);
   const [state, setState] = useState({}); // { busy, failed }
+  const once = useOneAtATime();
   const pick = (picked) => { setState({}); setHood(picked); };
-  const place = async () => {
+  const place = () => once(async () => {
     setState({ busy: true });
     try {
       await placeHome(propertyId, hood);
@@ -38,7 +40,7 @@ function PlaceHome({ home: { propertyId, customerName, address, countyLot }, onD
     } catch (error) {
       setState({ failed: `Not placed. ${reason(error)}` });
     }
-  };
+  });
   return (
     <InfoSheet title={customerName || 'Customer'} note={address} onClose={onClose}>
       <fieldset disabled={Boolean(state.busy)} className="m-0 min-w-0 space-y-5 border-0 p-0">
