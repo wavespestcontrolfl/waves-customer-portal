@@ -2708,7 +2708,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
   const [awayWatch, packSizes, reference] = await Promise.all([
     awayWatchCardLines(dbh, serviceId),
     loadPackSizes(dbh, products.map((p) => p.id)),
-    stopReference(facts, procedure, dbh),
+    stopReference(facts, procedure, dbh), require('./pretreat-card').attachPretreatCards(procedureEntries.map((entry) => entry.procedure), serviceId, dbh),
   ]);
   // A chemical area add-on's card also says how many applications of its product the property has had in 12 months.
   const cards = await attachProductFacts(await require('./area-addon-limits').attachLimitUse(
@@ -2721,7 +2721,6 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
   // mix now rides beside it as `mixWarning`. Weather never withheld (owner 2026-10-29): a caution shows the
   // mix, and so does an unknown that is only a missing forecast.
   attachFieldGuideWarnings([procedure, ...addons.map(addon => addon.procedure)], { blocks, catalog, products, sprayCheck, labelSources });
-  await require('./pretreat-card').attachPretreatCards([procedure, ...addons.map((addon) => addon.procedure)], facts.serviceId, dbh);
 
   const assignedSystemId = await resolveAssignedSystemId(dbh, facts.rig, calibrations);
   const nonSpray = isNonSprayVisit(facts, cards);

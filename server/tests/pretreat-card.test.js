@@ -3,7 +3,7 @@
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 const mockJob = jest.fn();
 jest.mock('../services/pretreat-estimate-job', () => ({ resolvePretreatEstimateJob: (...args) => mockJob(...args) }));
-const { attachPretreatCards, pretreatCard } = require('../services/pretreat-card');
+const { attachPretreatCards, pretreatCard, withPretreatCard } = require('../services/pretreat-card');
 
 const CATALOG = [{ epa_reg_number: '7969-210', label_url: 'https://example.test/termidor.pdf' }];
 const conn = (table) => (table === 'products_catalog'
@@ -54,4 +54,14 @@ test('every item has its picture, and the label opens when it is on file', async
 
 test('labels that cannot be read leave the card standing', async () => {
   expect(names(await pretreatCard(() => { throw new Error('down'); }))).toEqual(['Termidor SC', 'Taurus SC']);
+});
+
+test('an SOP shows the card for a pre-treat, and a finished visit keeps the words saved that day', async () => {
+  const sop = { available: true, service: { programKey: 'termite', visitNumber: 7 } };
+  mockJob.mockResolvedValue({ squareFootage: 900, productName: null });
+  expect((await withPretreatCard(sop, conn)).pretreat.slabSqFt).toBeNull();
+  expect((await withPretreatCard(sop, conn, 'v1')).pretreat.slabSqFt).toBe(900);
+  for (const other of [{ ...sop, savedThen: true }, { ...sop, service: { programKey: 'termite', visitNumber: 3 } }, { available: false }]) {
+    expect(await withPretreatCard(other, conn, 'v1')).toBe(other);
+  }
 });
