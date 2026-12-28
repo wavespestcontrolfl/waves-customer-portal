@@ -53,7 +53,7 @@ const formatAddress = (row) => (row ? cleanText([row.address_line1 || row.addres
 function callStateOf(call, nowMs) {
   const meta = parseMeta(call.metadata);
   const status = String(call.status || '').toLowerCase();
-  if ((status && TERMINAL_SET.has(status)) || meta.ended_at) return 'ended';
+  if ((status && TERMINAL_SET.has(status)) || hangupAt(call)) return 'ended';
   if (meta.forward_acceptance?.accepted_at || meta.conference_path?.accepted_leg_sid || meta.live_transcription?.live_at || status === 'in-progress') return 'live';
   const createdMs = Date.parse(call.created_at || '');
   if (Number.isFinite(createdMs) && nowMs - createdMs > POST_HANGUP_GRACE_MS && status !== 'ringing') return 'ended';

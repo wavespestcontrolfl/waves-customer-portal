@@ -476,6 +476,9 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
       global.fetch = failWith(404);
       await act(async () => { socketHandlers.connect(); });
       expect(bar()).toBeNull();
+      server.active = [payload()]; // an older list that still carries it
+      await act(async () => { socketHandlers.connect(); });
+      expect(bar()).toBeNull();
     });
 
     it('keeps a long live call open when the reconnect list no longer carries it', async () => {

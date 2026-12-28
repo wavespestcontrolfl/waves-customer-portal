@@ -131,7 +131,7 @@ export default function useCallScreenPop(enabled) {
       const json = await fetchPopJson(`/admin/call-screen-pop/${encodeURIComponent(callId)}${qs}`, controller.signal);
       if (controller.signal.aborted || seq !== detailSeqRef.current || dismissedRef.current.has(callId)) return;
       // The server no longer serves this call (a quarantined recording), so its card goes too.
-      if (json.gone) setActiveCall((prev) => (prev?.call_id === callId ? null : prev));
+      if (json.gone) { dismissedRef.current.add(callId); setActiveCall((prev) => (prev?.call_id === callId ? null : prev)); }
       if (!json.call) return;
       const c = json.call;
       activeCallIdRef.current = c.call_id;

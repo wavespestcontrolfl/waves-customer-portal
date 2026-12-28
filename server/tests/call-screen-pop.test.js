@@ -210,6 +210,8 @@ describe('call end signal', () => {
     const activeAt = async (now) => (await listActiveScreenPopCalls({ now: new Date(now), db: jest.fn((table) => makeChain(table === 'call_log' ? [accepted] : [])) })).calls;
     expect(await activeAt('2035-01-02T15:18:00Z')).toMatchObject([{ call_id: CALL_ID, state: 'ended', ended_at: '2035-01-02T15:04:00.000Z' }]);
     expect(await activeAt('2035-01-02T15:20:00Z')).toEqual([]);
+    accepted.status = 'in-progress'; // a late write put the finished call back in flight
+    expect(await activeAt('2035-01-02T15:20:00Z')).toEqual([]);
   });
 
   test('uses the current time when the row has no hang-up stamp, and stays silent when no call matches', async () => {
