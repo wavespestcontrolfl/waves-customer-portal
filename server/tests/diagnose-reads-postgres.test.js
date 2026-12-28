@@ -74,6 +74,15 @@ describeDb('saved Diagnose reads (PostgreSQL)', () => {
     expect(await nameRead({ id: mine, answer: 'other' })).toMatchObject({ statusCode: 404 });
   });
 
+  test('a read whose photos were not kept waits for no one, and still counts once he named it', async () => {
+    const ids = async () => (await readsForOwner()).flatMap(({ reads }) => reads.map(({ id }) => id));
+    const id = await saveRead({ technicianId: mine, visitId: null, line: 'pest', photos: [], result });
+    await mockPg('diagnose_reads').where({ id }).update({ created_at: mockPg.raw("now() + interval '1 minute'") });
+    expect(await ids()).not.toContain(id);
+    await noteRead({ id, technicianId: mine, ownerSlug: 'ghost-ant' });
+    expect(await ids()).toContain(id);
+  });
+
   test('a photo that would not store saves nothing and takes back what did', async () => {
     PhotoService.putPhotoBuffer.mockRejectedValue(new Error('no'));
     expect(await save()).toBeNull();

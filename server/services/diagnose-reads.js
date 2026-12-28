@@ -84,10 +84,12 @@ async function readCard(row) {
 }
 
 /** Every read by service for the owner: how many he named and how many of those were right, and the newest `limit` of each, the ones
- *  still to name first. A photo that could not be read teaches nothing, so it is left out. */
+ *  still to name first. A photo that could not be read teaches nothing, so it is left out, and so is
+ *  a read whose photos were not kept, unless he named it on the spot. */
 async function readsForOwner({ limit = 40 } = {}) {
-  const rows = await reads().leftJoin('technicians', 'technicians.id', 'diagnose_reads.technician_id').whereIn('shows', ['problem', 'nothing_wrong'])
+  const all = await reads().leftJoin('technicians', 'technicians.id', 'diagnose_reads.technician_id').whereIn('shows', ['problem', 'nothing_wrong'])
     .orderBy('diagnose_reads.created_at', 'desc').select('diagnose_reads.*', 'technicians.name as by');
+  const rows = all.filter((row) => row.photo_keys.length || wasRight(row) !== null);
   const sections = await Promise.all(SECTIONS.map(async (name) => {
     const mine = rows.filter((row) => sectionOf(row) === name);
     const [waiting, named] = [mine.filter((row) => wasRight(row) === null), mine.filter((row) => wasRight(row) !== null)];
