@@ -90,6 +90,37 @@ postgres('handled calls and quotes (PostgreSQL)', () => {
     expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('quote read failed'));
   });
 
+  test('a customer who cancelled after the call leaves the list, even though the cancel took their visits off the calendar', async () => {
+    const agreed = etDateString(hours(-48));
+    const promised = { status: 'confirmed', confirmed_start_at: `${agreed}T13:00:00` };
+    const id = await customer();
+    await call(id, promised);
+    await mockTrx('call_log').where({ customer_id: id }).update({ created_at: hours(-120) });
+    const visitId = await visit(id, { scheduled_date: agreed, window_start: '13:00:00' });
+    expect(await listHeldVisits(day, { now })).toHaveLength(0);
+    // The visit goes: a live customer is still owed it.
+    await mockTrx('scheduled_services').where({ id: visitId }).update({ status: 'cancelled' });
+    expect(await listHeldVisits(day, { now })).toHaveLength(1);
+    // The plan was cancelled: nothing is owed.
+    const leftAt = hours(-1);
+    await mockTrx('customers').where({ id }).update({ pipeline_stage: 'churned', active: false, churned_at: etDateString(leftAt), pipeline_stage_changed_at: leftAt });
+    expect(await listHeldVisits(day, { now })).toHaveLength(0);
+    // A call after they left is a new request.
+    await call(id, promised);
+    await mockTrx('call_log').where({ customer_id: id }).update({ created_at: hours(-0.5) });
+    expect(await listHeldVisits(day, { now })).not.toHaveLength(0);
+  });
+
+  test('an accepted quote whose customer then cancelled waits for no visit', async () => {
+    const id = await customer();
+    const won = await quote(id, { status: 'accepted', accepted_at: hours(-20) });
+    const waiting = async () => (await findAcceptedUnscheduledIds(mockTrx, await mockTrx('estimates').where({ id: won }))).has(won);
+    expect(await waiting()).toBe(true);
+    const leftAt = hours(-1);
+    await mockTrx('customers').where({ id }).update({ pipeline_stage: 'churned', active: false, churned_at: etDateString(leftAt), pipeline_stage_changed_at: leftAt });
+    expect(await waiting()).toBe(false);
+  });
+
   test('an old win already on the calendar hides no new request', async () => {
     const id = await customer();
     const won = await quote(id, { status: 'accepted', accepted_at: hours(-1000) });

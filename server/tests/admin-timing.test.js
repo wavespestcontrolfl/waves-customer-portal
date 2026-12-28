@@ -190,6 +190,7 @@ describe('adminTimingMiddleware', () => {
           route: '/api/admin/heavy',
           status: 200,
           queries: _internal.SLOW_QUERY_COUNT,
+          longestStallMs: expect.any(Number),
         }),
       );
       expect(JSON.stringify(logger.info.mock.calls)).not.toContain('SecretPerson');

@@ -149,7 +149,7 @@ it.each([
   fireEvent.click(screen.getByRole('button', {name:'Next', exact:true}));
   await screen.findByText('Grid date: '+nextDate);
   expect(screen.getByText(nextHeading)).toBeInTheDocument();
-  expect(adminFetch).toHaveBeenCalledWith('/admin/schedule?date='+nextDate, { signal: expect.any(AbortSignal) });
+  expect(adminFetch).toHaveBeenCalledWith('/admin/schedule?date='+nextDate, { dedup: true });
   fireEvent.click(screen.getByRole('button', {name:'Prev', exact:true}));
   await screen.findByText('Grid date: '+date);
   expect(screen.getByText(heading)).toBeInTheDocument();
@@ -163,7 +163,7 @@ it.each([
   fireEvent.click((await screen.findAllByRole('button', {name:mode, exact:true}))[0]);
   fireEvent.click(screen.getByRole('button', {name:'Next', exact:true}));
   (await screen.findAllByRole('button', {name:mode, exact:true}))[0];
-  expect(adminFetch).toHaveBeenCalledWith('/admin/schedule?date='+nextDate, { signal: expect.any(AbortSignal) });
+  expect(adminFetch).toHaveBeenCalledWith('/admin/schedule?date='+nextDate, { dedup: true });
 });
 
 it.each([

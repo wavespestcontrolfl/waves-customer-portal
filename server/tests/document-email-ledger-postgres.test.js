@@ -19,15 +19,16 @@ const { randomUUID } = require('crypto');
 (SKIP ? describe.skip : describe)('document email send record (PostgreSQL)', () => {
   const logger = require('../services/logger');
   const sendgrid = require('../services/sendgrid-mail');
-  const { DOCUMENT_REQUEST_EMAIL, DOCUMENT_SIGNED_COPY_EMAIL } = require('../services/document-email-suppression');
+  const { DOCUMENT_REQUEST_EMAIL, DOCUMENT_SIGNED_COPY_EMAIL, CUSTOMER_DOCUMENT_EMAIL } = require('../services/document-email-suppression');
   const emails = [];
   let db;
   let recordDocumentEmail;
+  let recordUploadedFileEmail;
   let handleEvent;
 
   beforeAll(() => {
     db = require('../models/db');
-    ({ recordDocumentEmail } = require('../services/document-email-ledger'));
+    ({ recordDocumentEmail, recordUploadedFileEmail } = require('../services/document-email-ledger'));
     ({ handleEvent } = require('../routes/webhooks-sendgrid'));
   });
   beforeEach(() => jest.clearAllMocks());
@@ -89,6 +90,30 @@ const { randomUUID } = require('crypto');
   test.each(['third_party', 'legacy_unverified'])('a %s recipient\'s record belongs to the contract, not the customer', async (recipientType) => {
     const sent = await send(DOCUMENT_REQUEST_EMAIL, { recipient_type: recipientType });
     expect(await sent.row()).toMatchObject({ recipient_type: 'contract_recipient', recipient_id: sent.contract.id });
+  });
+
+  test('an uploaded file: a bounce names the file, is not re-sent to a guessed address, and a block is not retried', async () => {
+    const upload = async () => {
+      const to = `doc-${randomUUID().slice(0, 8)}@gmial.com`;
+      emails.push(to);
+      const [customer] = await db('customers').insert({ first_name: 'Pat', last_name: 'Sample', email: to, phone: '+19415550100' }).returning('id');
+      const sent = { to, customerId: customer.id, documentId: randomUUID(), messageId: `sg-${randomUUID()}` };
+      await recordUploadedFileEmail({ template: CUSTOMER_DOCUMENT_EMAIL, subject: 'Your Waves document: Sample', ...sent });
+      return { ...sent, row: () => db('email_messages').where({ provider_message_id: sent.messageId }).first() };
+    };
+    const bounced = await upload();
+    await handleEvent(event(bounced, { event: 'bounce', type: 'bounce', reason: '550 no such mailbox' }));
+    const row = await bounced.row();
+    expect(row).toMatchObject({
+      status: 'bounced', trigger_event_id: `customer_document:${bounced.documentId}`, recipient_type: 'customer', recipient_id: bounced.customerId, html_snapshot: null,
+    });
+    const recovery = await until(() => db('email_bounce_recoveries').where({ original_message_id: row.id }).whereNot({ status: 'pending' }).first());
+    expect(recovery.status).toBe('has_attachments');
+    expect(sendgrid.sendOne).not.toHaveBeenCalled();
+
+    const blocked = await upload();
+    await handleEvent(event(blocked, { event: 'bounce', type: 'blocked', reason: '550 IP on a block list' }));
+    expect(await blocked.row()).toMatchObject({ status: 'failed', provider_retry_next_at: null });
   });
 
   test('a record that cannot be saved does not fail the send, and the log names no address', async () => {

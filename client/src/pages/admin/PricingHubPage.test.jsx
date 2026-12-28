@@ -21,6 +21,7 @@ vi.mock("./PricingLogicPage", () => ({
   ),
 }));
 vi.mock("./RealMargins", () => ({ default: () => <div>Real margins workspace</div> }));
+vi.mock("./MarginFindings", () => ({ default: () => <div>Margin findings</div> }));
 vi.mock("./CustomerMargins", () => ({ default: () => <div>Customer margins workspace</div> }));
 vi.mock("./AdminPriceChangePage", () => ({
   default: () => <div>Price notices workspace</div>,
