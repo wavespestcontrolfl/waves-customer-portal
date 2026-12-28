@@ -10,6 +10,8 @@ December 28, 2026. Rules: [the phone-first contract](../design/admin-ui-consiste
 4. **Seven places need an anti-slop pass:** Schedule's Complete and Edit pop-ups, the Fast Complete sheets, the estimate builder, Dashboard › Business, SEO (Links, Analytics, Sites), Reviews (Incentives, Requests), and Messages › Templates › Deliverability.
 5. **Four leftovers repeat across many sections** and each has one cause: "Unavailable" printed on every chart card, raw server text after a failure line, number tiles and rows of zeros, and icons or long labels on buttons.
 
+Done December 28: Messages › Templates › Deliverability shows its red line and Retry alone when the load fails, with no zeros.
+
 ## How it was checked
 
 - **Code scan.** All 869 admin files were read by a script: 612 carry the repo's "converted" mark, 257 do not; 788 are built from shared classes, 81 by hand.
@@ -40,7 +42,7 @@ Two columns are used below.
 | Schedule: Board, Follow-ups, Truck, SOPs, Gates, Reports | Yes (from code) | Not seen | When the page cannot load, SOPs shows six red lines, each with its own Retry. |
 | Schedule as a technician | Yes | Clean | |
 | Messages | Yes | Small | Email rows carry outlined pills ("Customer", "Lead", "Invoice"). "Invoice — not logged". Card "Email activity 7 unread · 12 today". Filter row All, Unanswered, Unread, Unknown, Spam sits beside search. "Nothing owed." Calls, Routing, text templates and Automations: not seen. |
-| Messages › Templates › Deliverability | Yes | **Needs a pass** | When the load fails it still shows tiles reading 0 and 0%. A failed number is shown as zero. `pages/admin/EmailTemplatesPanelV2.jsx:539` |
+| Messages › Templates › Deliverability | Yes | Small | Done December 28: a failed load shows its red line and Retry alone. It used to show tiles reading 0 and 0%, "Missing" beside both unsubscribe groups and "No sends in the last 30 days." Left: five number tiles, Title Case labels ("Provider Configuration", "Recent Status Counts"), stored words shown as kept ("spam_report"), and the sentence "SendGrid status lives in Settings > Integrations." `pages/admin/EmailTemplatesPanelV2.jsx` |
 | Quotes: Leads | Yes | Small | "Source unknown" with a question-mark icon. |
 | Quotes: Dashboard | Yes | Small | Failed load: one red line, then nine cards each headed "Unavailable". |
 | Quotes: estimate builder | Yes | **Needs a pass** | See [Estimate builder](#estimate-builder). |

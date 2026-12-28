@@ -123,6 +123,24 @@ it("offers Retry when suppressions fail to load, with no Refresh button", async 
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
+it("shows no numbers when deliverability fails to load, only the red line with Retry", async () => {
+  let fail = true;
+  vi.stubGlobal("fetch", vi.fn(async (url) => {
+    if (!String(url).includes("/deliverability")) return { ok: true, json: async () => ({ templates: [], groups: [] }) };
+    if (fail) return { ok: false, status: 503, json: async () => ({ error: "Deliverability offline" }) };
+    return { ok: true, json: async () => ({ health: { total_messages: 111 }, rates: { delivery_rate: 98.5 } }) };
+  }));
+  render(<EmailTemplatesPanelV2 />);
+  fireEvent.click(await screen.findByRole("button", { name: "Deliverability" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Deliverability offline");
+  for (const untrue of ["0", "0%", "Missing", "No sends in the last 30 days."]) expect(screen.queryAllByText(untrue)).toHaveLength(0);
+  fail = false;
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("98.5%")).toBeInTheDocument();
+  expect(screen.getByText("111")).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
 it("discards a stale template detail response when switching templates quickly", async () => {
   let resolveFirst;
   const tplA = { id: "t-a", template_key: "tpl_a", name: "Template A", mode: "service", status: "active" };
