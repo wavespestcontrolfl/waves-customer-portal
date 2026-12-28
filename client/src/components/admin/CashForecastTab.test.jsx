@@ -343,7 +343,8 @@ describe("Cash forecast tab", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Cash dips to $8,000 the week of Nov 9")).toBeInTheDocument();
     fail = true;
-    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(screen.queryByRole("button", { name: "Refresh" })).not.toBeInTheDocument();
+    fireEvent.focus(window);
     expect(await screen.findByText(/could not be read again: the forecast read failed\. These numbers are from the last read\./)).toBeInTheDocument();
     expect(screen.getByText("Cash dips to $8,000 the week of Nov 9")).toBeInTheDocument();
   });
