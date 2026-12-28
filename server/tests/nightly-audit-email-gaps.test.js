@@ -34,11 +34,48 @@ const refusedPlan = (over = {}) => ({
   changes: [], apply_status: 'skipped', apply_reason: 'visit_not_movable:reminder_24h_sent', created_at: '2026-12-22T09:40:04Z', ...over,
 });
 
+describe('the issue line in the logs', () => {
+  const logger = require('../services/logger');
+  const { runAutoDispatchAuditEmail } = require('../services/auto-dispatch/nightly-audit-email');
+  const night = (over) => ({
+    todayEt: TODAY, run: { status: 'completed', total_evaluated: 50, total_skipped: 47, total_failed: 0 },
+    moves: [], repackMoves: [], failures: [], proofreaderHolds: [], unexpectedSms: [], overlaps: [], splitVisits: [], ...over,
+  });
+  const logged = async (data) => {
+    const info = jest.spyOn(logger, 'info').mockImplementation(() => {});
+    try {
+      await runAutoDispatchAuditEmail({
+        nowDate: new Date('2026-12-22T09:45:00Z'), alreadySentToday: async () => false, loadData: async () => data,
+        sendgrid: { isConfigured: () => true, sendOne: async () => {} }, raiseAdminAlert: async () => {}, stampSentToday: async () => {},
+      });
+      return info.mock.calls.map((c) => String(c[0]));
+    } finally { info.mockRestore(); }
+  };
+
+  test('names each issue by type, severity and date, never by customer', async () => {
+    const lines = await logged(night({
+      dayReplan: await loadReplan([refusedPlan()]),
+      failures: [{ first_name: 'Sample', last_name: 'Zeta', city: 'Parrish', old_scheduled_date: '2026-12-29', error_message: 'Sample Zeta failed' }],
+      splitVisits: [{ first_name: 'Sample', last_name: 'Zeta', city: 'Parrish', scheduled_date: '2026-12-31', start_a: '08:00', start_b: '13:00' }],
+    }));
+    const line = lines.find((l) => l.startsWith('[auto-dispatch-audit] issues 2026-12-22: '));
+    expect(line).toContain('{"type":"move_failed","severity":"high","date":"2026-12-29"}');
+    expect(line).toContain('{"type":"split_same_home","severity":"medium","date":"2026-12-31"}');
+    expect(line).toContain('{"type":"plan_not_saved","severity":"medium","date":"2026-12-30"}');
+    expect(line).not.toContain('"type":"other"');
+    expect(lines.join('\n')).not.toMatch(/Zeta|Parrish/);
+  });
+
+  test('a clean night logs no issue line', async () => {
+    expect((await logged(night())).some((l) => l.includes('issues 2026-12-22:'))).toBe(false);
+  });
+});
+
 describe('a refused overnight plan', () => {
   test('is one medium issue with drive, end time and a plain reason, and shows in the status line', async () => {
     const email = compose({ dayReplan: await loadReplan([refusedPlan()]) });
     const line = 'Wed Dec 30: a shorter route was found but not saved (~228 to ~186 est. drive min, done by 3:16 PM instead of 4:20 PM). Reason: a visit on that day already had its day-before reminder.';
-    expect(email.issues).toEqual([{ severity: 'medium', text: line }]);
+    expect(email.issues).toEqual([{ type: 'plan_not_saved', date: '2026-12-30', severity: 'medium', text: line }]);
     expect(email.highCount).toBe(0);
     expect(email.subject).toMatch(/^Auto-Dispatch Audit .* 1 issue,/);
     expect(email.text).toContain('Overnight route re-plan: ran, 1 shorter route not saved.');
@@ -61,6 +98,12 @@ describe('a refused overnight plan', () => {
     const email = compose({ dayReplan: await loadReplan([refusedPlan({ reason: 'packed', planned_drive_min: '228.00' })]) });
     expect(email.issues[0].text).toContain('Wed Dec 30: a tighter schedule was found but not saved');
     expect(email.text).not.toContain('shorter route');
+  });
+
+  test('a refused same-home plan is named as one', async () => {
+    const email = compose({ dayReplan: await loadReplan([refusedPlan({ reason: 'same_home_joined' })]) });
+    expect(email.issues[0].text).toContain('a plan to put same-home visits back to back was found but not saved');
+    expect(email.text).toContain('1 same-home plan not saved');
   });
 
   test('a refused double-booking repair stays in its own section only, with the same reason words', async () => {
@@ -185,6 +228,8 @@ describe('a stop with no route number', () => {
   test('is its own medium issue and leaves the late figure', async () => {
     const email = compose({ projectedLateDays: await lateDays([stop('Seven', '07:00', null), stop('One', '13:00', 1), stop('Two', '14:00', 2)]) });
     expect(email.issues).toEqual([{
+      type: 'stop_without_route_number',
+      date: '2026-12-22',
       severity: 'medium',
       text: 'Tue Dec 22 (Adam): the 7 AM stop for Sample Seven (Bradenton) has no place in the route order, so some lists show it last.',
     }]);

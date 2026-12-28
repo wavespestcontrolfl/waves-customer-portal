@@ -58,7 +58,7 @@
 const crypto = require('crypto');
 const db = require('../../models/db');
 const logger = require('../logger');
-const { dayReplanMode } = require('../../config/feature-gates');
+const { dayReplanMode, dayReplanJoinSameHomeLive } = require('../../config/feature-gates');
 const { etDateString, etParts, addETDays, parseETDateTime } = require('../../utils/datetime-et');
 const { dateOnlyString } = require('../../utils/date-only');
 const { dayStopsQuery, guardedCoordSelects } = require('../scheduling/day-stops');
@@ -72,7 +72,7 @@ const { windowByKey } = require('../auto-dispatch/dry-time');
 const RouteOptimizer = require('../route-optimizer');
 const {
   planDay, DEFAULT_OPTIONS, OVERLAP_CLEAR_MAX_EXTRA_DRIVE_MIN,
-  OVERLAP_CLEAR_MAX_EXTRA_END_MIN, OVERLAP_CLEAR_MAX_HOUSEHOLDS_PER_OVERLAP,
+  OVERLAP_CLEAR_MAX_EXTRA_END_MIN, OVERLAP_CLEAR_MAX_HOUSEHOLDS_PER_OVERLAP, JOIN_MAX_EXTRA_MIN, countSplitStays,
 } = require('./planner');
 const { coVisitGroups, coVisitMinutes, appSimCheck, finalVerdict, planSequence } = require('./app-sim');
 const { movedRowsSplitSameHouse } = require('../auto-dispatch/placement-guards');
@@ -846,7 +846,8 @@ async function computeTechDay(conn, runEnv, { dateStr, techId, rows, dayContext 
       ...(env.maxPerHour > 1 ? { maxPerHour: env.maxPerHour } : {}),
     });
   }
-  return planned.verdict.accepted ? plan : withPackPlan(env, plan, { rows, techId });
+  if (planned.verdict.accepted) return plan;
+  return joinPlan(env, plan, { rows, techId }) || withPackPlan(env, plan, { rows, techId });
 }
 
 /**
@@ -877,8 +878,23 @@ function syncCoVisitReasons(groups) {
   }
 }
 
+/**
+ * The planner stops with a `homeKey`: one customer's stops at one home share it. The home is the app's own
+ * same-place rule (current-conflict.js samePlace: property, else the full address with its unit), so two units of one
+ * building, or a home whose address is not known, are never read as one.
+ */
+function withHomeKeys(stops, groups) {
+  const { samePlace } = require('../auto-dispatch/current-conflict');
+  const leads = groups.map((g) => g[0].row);
+  const firstAtHome = (row) => leads.find((other) => String(other.customer_id) === String(row.customer_id) && samePlace(other, row));
+  return stops.map((stop, i) => {
+    const first = leads[i].customer_id == null ? null : firstAtHome(leads[i]);
+    return first ? { ...stop, homeKey: String(first.id) } : stop;
+  });
+}
+
 function mergedPlannerOptions(env) {
-  if (env.plannerOptions?.packAllowanceMin != null) return env.plannerOptions;
+  if (env.plannerOptions?.packAllowanceMin != null || env.plannerOptions?.joinAllowanceMin != null) return env.plannerOptions;
   return {
     overlapClearAllowanceMin: OVERLAP_CLEAR_MAX_EXTRA_DRIVE_MIN,
     overlapClearMaxExtraEndMin: OVERLAP_CLEAR_MAX_EXTRA_END_MIN,
@@ -895,8 +911,8 @@ function planEntries(env, { rows, entries, blocks, origin, techId, dayContext })
   syncCoVisitReasons(groups);
   const leaderOf = new Map(rowGroups.flatMap((g) => g.map((r) => [String(r.id), g[0].id])));
   const { staleReasons, baselines } = baselinesFor(rows);
-  const stops = buildPlannerStops(groups);
   const plannerOptions = mergedPlannerOptions(env);
+  const stops = plannerOptions.joinAllowanceMin != null ? withHomeKeys(buildPlannerStops(groups), groups) : buildPlannerStops(groups);
   const result = planDay({
     stops,
     origin,
@@ -991,6 +1007,36 @@ function packPlan(env, plan, { rows, techId }) {
     rows, entries: plan.entries, blocks: plan.blocks, origin: plan.origin, techId, dayContext: plan.dayContext,
   });
   return { ...planned, origin: plan.origin, blocks: plan.blocks };
+}
+
+/** True when a stop of another home sits between two of one customer's stops at one home, in the day's current route. */
+function hasSplitHome(plan) {
+  const byId = new Map(plan.entries.map((e) => [String(e.row.id), e]));
+  const groups = plan.rowGroups.map((g) => g.map((r) => byId.get(String(r.id))));
+  const stops = withHomeKeys(plan.stops, groups);
+  const at = new Map(stops.map((s, i) => [String(s.id), i]));
+  return countSplitStays(stops, plan.result.current.order.map((id) => at.get(String(id)))) > 0;
+}
+
+/**
+ * GATE_DAY_REPLAN_JOIN_SAME_HOME (owner 2026-12-28): the plan that puts one customer's split same-home visits back to
+ * back, on a day the drive rule did not take, or null. It may cost up to JOIN_MAX_EXTRA_MIN of drive. Every lock,
+ * told-hour band, preference and promise is the drive plan's own. It goes before the pack plan, which never adds
+ * drive. A step that throws never fails the night: the day goes on without it.
+ */
+function joinPlan(env, plan, { rows, techId }) {
+  try {
+    if (!dayReplanJoinSameHomeLive() || !hasSplitHome(plan)) return null;
+    const joined = planEntries({ ...env, plannerOptions: { joinAllowanceMin: JOIN_MAX_EXTRA_MIN } }, {
+      rows, entries: plan.entries, blocks: plan.effectiveBlocks || plan.blocks, origin: plan.origin, techId, dayContext: plan.dayContext,
+    });
+    const { accepted, reason, savedMin } = joined.verdict;
+    logger.info(`[day-replan] ${plan.dayContext.dateStr} tech ${techId}: same-home join ${accepted ? 'planned' : 'not possible'} (${reason}, saved ${Math.round(savedMin)} min)`);
+    return accepted && joined.result.changes.length ? { ...plan, ...joined } : null;
+  } catch (err) {
+    logger.warn(`[day-replan] ${plan.dayContext.dateStr} tech ${techId}: the same-home join failed (${err.message}); the day is planned without it`);
+    return null;
+  }
 }
 
 /** Each planner stop whose hour a plan changes, expanded to every row in a moved co-visit group. */

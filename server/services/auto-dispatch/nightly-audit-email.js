@@ -239,7 +239,7 @@ async function stampSentToday(conn, nowDate) {
   }
 }
 
-const REPLAN_REASON_LABELS = { overlap_cleared: 'Fixed a double-booking', accepted: 'Shorter route', packed: 'Tighter schedule' };
+const REPLAN_REASON_LABELS = { overlap_cleared: 'Fixed a double-booking', accepted: 'Shorter route', packed: 'Tighter schedule', same_home_joined: 'Same-home visits put back to back' };
 const UNAPPLIED_REASON_LABELS = {
   changed_since_plan: 'schedule changed before save — not applied',
   slot_taken: 'target time was taken — not applied',
@@ -766,13 +766,13 @@ function rainIssueFor(row, kind, defectsByRun) {
     const dest = row.new_scheduled_date ? ` → ${fmtDate(row.new_scheduled_date)}` : '';
     const runDefects = Math.max(defectsByRun.get(rainRunKey(row)) || 0, Number(row._runDefectCount) || 0);
     const severity = (runDefects >= 2 || Number(rt.lead_days) === 3) ? 'high' : 'medium';
-    return { severity, text: `Rain move blocked for ${customerLabel(row)} (wet ${wetDate}${dest}): ${rainBlockReason(row)}.` };
+    return { type: 'rain_move_blocked', date: wetDate, severity, text: `Rain move blocked for ${customerLabel(row)} (wet ${wetDate}${dest}): ${rainBlockReason(row)}.` };
   }
   if (kind === 'last_night_no_dry') {
-    return { severity: 'medium', text: `Wet outdoor stop stayed on ${wetDate} (final automatic rain check) for ${customerLabel(row)}: no dry date inside flex window.` };
+    return { type: 'rain_no_dry_day', date: wetDate, severity: 'medium', text: `Wet outdoor stop stayed on ${wetDate} (final automatic rain check) for ${customerLabel(row)}: no dry date inside flex window.` };
   }
   if (kind === 'capacity') {
-    return { severity: 'medium', text: `Rain move held for ${customerLabel(row)} (wet ${wetDate}): ${rainBlockReason(row)}.` };
+    return { type: 'rain_move_held', date: wetDate, severity: 'medium', text: `Rain move held for ${customerLabel(row)} (wet ${wetDate}): ${rainBlockReason(row)}.` };
   }
   return null;
 }
@@ -812,18 +812,22 @@ function overlapLineText(o, tag = null) {
 }
 
 function runStatusIssues(data) {
-  if (!data.run) return [{ severity: 'high', text: `No auto-dispatch run recorded for ${data.todayEt}.` }];
+  if (!data.run) return [{ type: 'run_missing', date: data.todayEt, severity: 'high', text: `No auto-dispatch run recorded for ${data.todayEt}.` }];
   return data.run.status !== 'completed'
-    ? [{ severity: 'high', text: `Run finished with status "${data.run.status}" (${data.run.total_failed || 0} failed).` }]
+    ? [{ type: 'run_unhealthy', date: data.todayEt, severity: 'high', text: `Run finished with status "${data.run.status}" (${data.run.total_failed || 0} failed).` }]
     : [];
 }
 
 const buildFailureIssues = (failures = []) => failures.map((f) => ({
+  type: 'move_failed',
+  date: fmtDate(f.old_scheduled_date),
   severity: 'high',
   text: `Move failed for ${customerLabel(f)} (${fmtDate(f.old_scheduled_date)} → ${fmtDate(f.new_scheduled_date)}): ${f.error_message || f.reason_description || 'unknown error'}`,
 }));
 
 const buildSplitIssues = (splitVisits = []) => splitVisits.map((sp) => ({
+  type: 'split_same_home',
+  date: fmtDate(sp.scheduled_date),
   severity: 'medium',
   text: `Split same-house visits on ${fmtDate(sp.scheduled_date)} (${sp.tech || 'Tech'}): ${sp.customer}${sp.city ? ` (${sp.city})` : ''} at ${fmtTime(sp.start_a)} and ${fmtTime(sp.start_b)} with another stop in between.`,
 }));
@@ -864,17 +868,19 @@ function buildDayReplanIssues(dayReplan, todayEt) {
     failed: `Overnight route re-plan failed on ${todayEt}${lockNote}.`,
     did_not_run: `Overnight route re-plan did not run on ${todayEt}.`,
   };
-  return [{ severity: 'high', text: textByStatus[dayReplan.status] || textByStatus.did_not_run }];
+  return [{ type: `replan_${dayReplan.status}`, date: todayEt, severity: 'high', text: textByStatus[dayReplan.status] || textByStatus.did_not_run }];
 }
 
 function buildIssuesList(data) {
   const smsIssues = (data.unexpectedSms || []).map((s) => ({
+    type: 'unexpected_sms',
+    date: data.todayEt,
     severity: 'high',
     text: `Unexpected customer SMS sent during auto-dispatch for ${customerLabel(s)}.`,
   }));
   const overlapIssues = dedupeOverlaps(data.overlaps || [])
     .filter((o) => !isTodayOrLockedOverlap(o, data.todayEt))
-    .map((o) => ({ severity: 'high', text: overlapLineText(o, 'unresolved — needs person') }));
+    .map((o) => ({ type: 'double_booking', date: fmtDate(o.scheduled_date), severity: 'high', text: overlapLineText(o, 'unresolved — needs person') }));
   return [
     ...runStatusIssues(data), ...buildDayReplanIssues(data.dayReplan, data.todayEt),
     ...buildUnplannableDayIssues(data.dayReplan, data.todayEt),
@@ -1157,6 +1163,16 @@ async function supersedePriorAuditIssueBells(conn, todayEt, { keepToday = false 
   }
 }
 
+/**
+ * One log line with each issue's type, severity and date, so an audit can be read from the logs. Never the issue's
+ * text: it names the customer.
+ */
+function logIssueTypes({ issues }, todayEt) {
+  if (!issues.length) return;
+  const items = issues.map((i) => ({ type: i.type || 'other', severity: i.severity, date: i.date || null }));
+  logger.info(`[auto-dispatch-audit] issues ${todayEt}: ${items.length} ${JSON.stringify(items)}`);
+}
+
 async function deliverAuditEmail({ composed, to, mailer }) {
   if (typeof mailer.isConfigured === 'function' && !mailer.isConfigured()) {
     logger.warn('[auto-dispatch-audit] mailer not configured — skipping email send');
@@ -1212,6 +1228,7 @@ async function runAutoDispatchAuditEmail(opts = {}) {
   }
 
   const composed = composeNightlyAuditEmail(data);
+  logIssueTypes(composed, todayEt);
 
   if (auditDisabled()) {
     logger.info(`[auto-dispatch-audit] disabled — would send "${composed.subject}"`);
