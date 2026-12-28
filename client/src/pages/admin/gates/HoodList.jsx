@@ -22,7 +22,8 @@ export default function HoodList({ missing = false, own = false, words, version,
   const hoods = list.data?.neighborhoods || [];
   const tapped = ({ id, name }) => (missing ? { action: <Button aria-label={`Add to ${name}`} onClick={() => onOpen(id, true)}>Add</Button> }
     : { onOpen: () => onOpen(id) });
-  const nothing = own ? 'No neighborhood on your route now.' : 'No neighborhood is missing a code.';
+  // The office's whole list has nothing to say when it is empty.
+  const nothing = own ? 'No neighborhood on your route now.' : missing && 'No neighborhood is missing a code.';
   return (
     <>
       <ListState lists={[list, unplaced]} any={hoods.length + unplaced.homes.length > 0} none={words ? 'Nothing matches.' : nothing} />

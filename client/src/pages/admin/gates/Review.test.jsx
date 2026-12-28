@@ -153,8 +153,17 @@ it('Confirm keeps the code and its row goes; with nothing left it says so', asyn
   render(page());
   fireEvent.click(await screen.findByRole('button', { name: 'Confirm Sample Preserve, North gate' }));
   expect(await screen.findByText('Nothing to review.')).toBeInTheDocument();
-  expect(sent('confirm')).toEqual([['/admin/neighborhood-access/entries/e1', { action: 'confirm' }]]);
+  // With the code the row showed: the server confirms that one, and no other that came since.
+  expect(sent('confirm')).toEqual([['/admin/neighborhood-access/entries/e1', { action: 'confirm', shown: '#0000' }]]);
   expect(screen.queryByRole('region')).toBeNull();
+});
+
+it('Confirm of an entrance that has no code says that it showed none', async () => {
+  pairs = [];
+  hoods = [{ ...LAKES, entries: [entrance('e4', 'South gate', { accessType: 'guard', code: null, instructions: 'Say Waves', stale: true })] }];
+  render(page());
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirm Sample Lakes, South gate' }));
+  await waitFor(() => expect(sent('confirm')).toEqual([['/admin/neighborhood-access/entries/e4', { action: 'confirm', shown: null }]]));
 });
 
 it('a search asks the server for the codes and keeps the pairs it names; older rows never stand under it', async () => {

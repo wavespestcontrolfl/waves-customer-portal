@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -24,6 +24,8 @@ const HOMES = [
   { id: 'p2', customerId: 'c2', customerName: 'Sample Customer B', address: '102 Sample Street', unconfirmed: true },
 ];
 const refusal = (message, status = 400) => Object.assign(new Error(message), { status });
+// The server's answer to a code that somebody else changed since it was read.
+const changedSince = () => Object.assign(refusal('That code was changed. Check the new one.', 409), { code: 'entry_changed' });
 
 // What the server holds, and what each request to it was.
 let hood;
@@ -54,6 +56,8 @@ const card = (name) => within(screen.getByRole('region', { name }));
 const tap = (name, within_ = screen) => fireEvent.click(within_.getByRole('button', { name }));
 const type = (name, label, value) => fireEvent.change(card(name).getByLabelText(label), { target: { value } });
 const lines = (name) => card(name).getAllByRole('listitem').map((row) => row.textContent);
+// Two taps in one instant: the second comes before the button could go grey.
+const tapTwice = (name) => act(() => { const button = screen.getByRole('button', { name }); button.click(); button.click(); });
 
 it('shows the entrances with their codes, then the homes, each opening its customer', async () => {
   hood.mergedIn = [{ mergeId: 'm1', name: 'Old Lakes' }];
@@ -96,8 +100,27 @@ it('Confirm keeps the code, reads it again and tells the page', async () => {
   hood = { ...hood, entries: [entrance('e1', 'North gate')] };
   tap('Confirm North gate');
   await waitFor(() => expect(lines('Entrances')).toEqual(['North gateKeypad#0000']));
-  expect(sent()).toEqual([['PATCH', ENTRY('e1'), { action: 'confirm' }]]);
+  // With the code the office saw, so the server confirms that one and no other.
+  expect(sent()).toEqual([['PATCH', ENTRY('e1'), { action: 'confirm', shown: '#0000' }]]);
   expect(onChanged).toHaveBeenCalledTimes(1);
+});
+
+it('a Confirm for a code that somebody changed meanwhile shows the new one, still to confirm', async () => {
+  hood.entries = [entrance('e1', 'North gate', { status: 'needs_confirm' })];
+  await open();
+  hood = { ...hood, entries: [entrance('e1', 'North gate', { status: 'needs_confirm', code: '#2222' })] };
+  refuse = (path, options) => options && changedSince();
+  tap('Confirm North gate');
+  await waitFor(() => expect(lines('Entrances')).toEqual(['North gateKeypadNot confirmed#2222ConfirmNot confirmed. That code was changed. Check the new one.']));
+});
+
+it('two taps on Confirm in one instant send it once', async () => {
+  hood.entries = [entrance('e1', 'North gate', { status: 'needs_confirm' })];
+  await open();
+  hood = { ...hood, entries: [entrance('e1', 'North gate')] };
+  await tapTwice('Confirm North gate');
+  await waitFor(() => expect(lines('Entrances')).toEqual(['North gateKeypad#0000']));
+  expect(sent()).toHaveLength(1);
 });
 
 it('a refused or lost Confirm says so in its own row', async () => {
@@ -192,6 +215,32 @@ it('a refused save names the entrance, keeps what was typed, and does not send t
   tap('Save');
   await screen.findByRole('button', { name: 'Edit' });
   expect(sent().map(([, path]) => path)).toEqual([ENTRY('e2'), ENTRY('e1'), ENTRY('e1')]);
+});
+
+it('a refused save is said of the entrance by the name on its card, also while it is being renamed', async () => {
+  await open();
+  tap('Edit');
+  type('Main gate', 'Name', 'North gate');
+  refuse = (path, options) => options && refusal('A code like that is on file for another entrance', 409);
+  tap('Save');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Main gate was not saved. A code like that is on file for another entrance');
+});
+
+it('a name or a code of spaces alone is an empty box, which Save does not send', async () => {
+  await open();
+  tap('Edit');
+  type('Main gate', 'Name', '   ');
+  type('Main gate', 'Code', '  ');
+  expect(card('Main gate').getByLabelText('Name')).toHaveValue('');
+  expect(card('Main gate').getByLabelText('Name')).toBeInvalid();
+  expect(card('Main gate').getByLabelText('Code')).toBeInvalid();
+  // What gets in loses only the spaces in front.
+  type('Main gate', 'Name', '  North gate');
+  expect(card('Main gate').getByLabelText('Name')).toHaveValue('North gate');
+  type('South gate', 'How to get in', ' ');
+  expect(card('South gate').getByLabelText('How to get in')).toBeInvalid();
+  tap('Save');
+  expect(sent()).toEqual([]);
 });
 
 it('a pass is never stored as a code: its words go, and an old code does not', async () => {
@@ -314,6 +363,43 @@ it('a technician corrects a keypad code by its name and code alone, and sees no 
   tap('Save');
   await waitFor(() => expect(sent()).toEqual([['PATCH', '/admin/neighborhood-access/mine/entries/e1', { gateLabel: 'Main gate', code: '#1111', shown: '#0000' }]]));
   await waitFor(() => expect(onChanged).toHaveBeenCalled());
+});
+
+it("a technician's correction says which code it was typed over, and one that the office changed meanwhile shows the new code", async () => {
+  hood = { ...hood, properties: undefined };
+  await open({ own: true });
+  tap('Edit');
+  type('Main gate', 'Code', '#1111');
+  // The office changed it since: the server holds another code now.
+  hood = { ...hood, entries: [{ ...MAIN, code: '#2222' }, SOUTH] };
+  refuse = (path, options) => options && changedSince();
+  tap('Save');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Main gate was not saved. That code was changed. Check the new one.');
+  expect(sent()).toEqual([['PATCH', '/admin/neighborhood-access/mine/entries/e1', { gateLabel: 'Main gate', code: '#1111', shown: '#0000' }]]);
+  // The box shows the code on file, and the next correction is typed over that one.
+  expect(card('Main gate').getByLabelText('Code')).toHaveValue('#2222');
+  refuse = () => null;
+  type('Main gate', 'Code', '#3333');
+  tap('Save');
+  await waitFor(() => expect(sent().at(-1)[2]).toEqual({ gateLabel: 'Main gate', code: '#3333', shown: '#2222' }));
+});
+
+it('a correction says the code it was typed over, though another is on file since the neighborhood was read again', async () => {
+  hood = { ...hood, properties: undefined, entries: [MAIN, entrance('e3', 'West gate')] };
+  await open({ own: true });
+  tap('Edit');
+  type('West gate', 'Code', '#3333');
+  type('Main gate', 'Code', '12');
+  // West gate is saved and Main gate is refused, so both are read again: the office changed Main gate meanwhile.
+  refuse = (path, options) => options && path.endsWith('/e1') && refusal('A keypad code is 3 to 8 digits');
+  hood = { ...hood, entries: [{ ...MAIN, code: '#7777' }, entrance('e3', 'West gate', { code: '#3333' })] };
+  tap('Save');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Main gate was not saved.');
+  refuse = () => null;
+  type('Main gate', 'Code', '1234');
+  tap('Save');
+  // The technician typed over #0000 and never saw #7777: the server refuses that, where it would have taken "over #7777".
+  await waitFor(() => expect(sent().at(-1)).toEqual(['PATCH', '/admin/neighborhood-access/mine/entries/e1', { gateLabel: 'Main gate', code: '1234', shown: '#0000' }]));
 });
 
 it('a technician adds a code where no entrance is a keypad', async () => {

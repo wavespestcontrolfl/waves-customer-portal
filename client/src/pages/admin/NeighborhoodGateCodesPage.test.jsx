@@ -224,6 +224,16 @@ it("under Entrances New picks the neighborhood, then asks for one on the map; Sc
   expect(await screen.findByRole("button", { name: "Verify Found gate" })).toBeInTheDocument();
 });
 
+it("with no neighborhood on file the whole list says nothing about codes; Missing says that none lacks one", async () => {
+  rawAdminFetch.mockImplementation(() => response({ total: 0, neighborhoods: [], homes: [] }));
+  renderPage();
+  await waitFor(() => expect(listReads()).toHaveLength(1));
+  await waitFor(() => expect(screen.queryByText("Loading")).toBeNull());
+  expect(screen.queryByText("No neighborhood is missing a code.")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Missing" }));
+  expect(await screen.findByText("No neighborhood is missing a code.")).toBeInTheDocument();
+});
+
 it("a bell's link on a page that is open reads its lists again, each time; opening a neighborhood does not", async () => {
   const pines = { ...ALL.neighborhoods[1], mergedIn: [], properties: [] };
   rawAdminFetch.mockImplementation((path) => response(path.includes("neighborhood=") ? { total: 1, neighborhoods: [pines] } : ALL));

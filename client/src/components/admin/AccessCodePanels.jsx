@@ -3,14 +3,17 @@
  *
  * Presentational only. The two callers own the fetches (so each fetch site is
  * visible to the intelligence-bar coverage check) and hand these components
- * callbacks that return a promise. A callback that rejects shows the error's
- * message under the form; the server's messages for visit_required,
- * invalid_visit, expired and duplicate_active are already plain sentences.
+ * callbacks that return a promise. A callback that rejects shows the server's
+ * message under the form (its messages for visit_required, invalid_visit,
+ * expired and duplicate_active are already plain sentences), or says to check
+ * the connection when no answer came.
  *
  * Staff-only. Codes are shown to the office as typed; nothing here logs or
  * stores one.
  */
 import { useState } from "react";
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
+import useOneAtATime from "../../hooks/useOneAtATime";
 import { addETDays, etDateString, formatETDateOnly } from "../../lib/timezone";
 import { ActionFeedback, Badge, Button, Input, Select, Textarea, cn } from "../ui";
 import { swipeHold } from "./PageSwipe";
@@ -89,7 +92,8 @@ export function visitChoices(visits, fromAt = null, today = dayKey(new Date()), 
     }));
 }
 
-const errorText = (err, fallback) => err?.body?.error || err?.message || fallback;
+// The server's own sentence. With no answer at all the browser's words say nothing to the office.
+const errorText = (err, fallback) => (err?.status ? err.message || fallback : "Check your connection and try again.");
 
 function Label({ children }) {
   return <span className="ui-label text-ink-secondary mb-1 block">{children}</span>;
@@ -205,10 +209,14 @@ export function draftFromRow(row, choices) {
 
 const BLANK_DRAFT = { kind: "door", life: "standing", code: "", instructions: "", scheduledServiceId: "", propertyId: "" };
 
+// One thing at a time: a second tap while the first is on its way answers false. `sure` can still stop it: a question,
+// asked under the same hold, so that the second tap does not ask it again.
 function useGuarded() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const run = async (fn, fallback) => {
+  const once = useOneAtATime();
+  const run = (fn, fallback, sure = () => true) => once(async () => {
+    if (!(await sure())) return false;
     setBusy(true);
     setError("");
     try {
@@ -220,16 +228,17 @@ function useGuarded() {
     } finally {
       setBusy(false);
     }
-  };
+  });
   return { busy, error, run, setError };
 }
 
-// One active code. Retire asks inline (no browser dialog).
+// One active code. Retire asks first.
 export function ActiveCodeRow({ row, homes = [], onRetire }) {
   // On a multi-home account each code says which home it opens.
   const home = homes.length > 1 ? homes.find((h) => h.id === row.propertyId)?.label || "No home set" : null;
-  const [confirming, setConfirming] = useState(false);
   const { busy, error, run } = useGuarded();
+  const { ask, dialog } = useAdminDialogs();
+  const retire = () => run(() => onRetire(row), "Could not retire the code", () => ask("Retire this code?", { confirmLabel: "Retire" }));
   return (
     <div className="flex flex-wrap items-start justify-between gap-2 rounded-sm border-hairline border-zinc-200 px-3 py-2">
       <div className="min-w-0 basis-full flex-1 md:basis-auto">
@@ -243,31 +252,22 @@ export function ActiveCodeRow({ row, homes = [], onRetire }) {
         <div className="mt-1 text-ui-label text-ink-secondary">{sourceLabel(row)}</div>
         {error && <ActionFeedback error className="mt-1">{error}</ActionFeedback>}
       </div>
-      <div className="flex shrink-0 flex-wrap items-center gap-2">
-        {confirming ? (
-          <>
-            <span className="text-ui-label text-ink-secondary">Retire this code?</span>
-            <Button size="sm" disabled={busy} onClick={async () => { if (await run(() => onRetire(row), "Could not retire the code")) setConfirming(false); }}>
-              Yes, retire
-            </Button>
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirming(false)}>Keep</Button>
-          </>
-        ) : (
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirming(true)}>Retire</Button>
-        )}
-      </div>
+      <Button size="sm" variant="ghost" className="shrink-0" disabled={busy} onClick={retire}>Retire</Button>
+      {dialog}
     </div>
   );
 }
 
 // A code found in a text, waiting for the office. `visits` is the customer's
-// upcoming visits.
+// upcoming visits. Dismiss asks first: a dismissed code does not come back.
 export function FoundCodeCard({ row, visits, homes, onSave, onDismiss }) {
   const choices = visitChoices(visits, row.sourceAt, undefined, homes);
   const [draft, setDraft] = useState(() => draftFromRow(row, choices));
   const [touched, setTouched] = useState(false);
   const edit = (change) => { setTouched(true); setDraft(change); };
   const { busy, error, run } = useGuarded();
+  const { ask, dialog } = useAdminDialogs();
+  const dismiss = () => run(() => onDismiss(row), "Could not dismiss the code", () => ask("Dismiss this code?", { confirmLabel: "Dismiss" }));
   const typed = draft.code.trim() || draft.instructions.trim();
   return (
     <div {...swipeHold(touched)} className="grid gap-2 rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-3">
@@ -283,10 +283,9 @@ export function FoundCodeCard({ row, visits, homes, onSave, onDismiss }) {
         <Button size="sm" disabled={busy || !typed} onClick={() => run(() => onSave(row, bodyFromDraft(draft, row)), "Could not save the code")}>
           Save
         </Button>
-        <Button size="sm" variant="ghost" disabled={busy} onClick={() => run(() => onDismiss(row), "Could not dismiss the code")}>
-          Dismiss
-        </Button>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={dismiss}>Dismiss</Button>
       </div>
+      {dialog}
     </div>
   );
 }

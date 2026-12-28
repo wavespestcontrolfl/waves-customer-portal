@@ -377,6 +377,21 @@ postgres('admin neighborhood gate-code routes', () => {
     expect((await call('PATCH', `/entries/${randomUUID()}`, { action: 'confirm' })).status).toBe(404);
   });
 
+  test('confirm: answers for the code the office saw; another code on file by then is not confirmed', async () => {
+    const n = await neighborhood('Sumac Ridge');
+    const id = await entry(n, { code: '9191', status: 'needs_confirm', last_confirmed_at: null });
+    // A technician corrected it since the office read the list: the office saw 8080.
+    expect(await call('PATCH', `/entries/${id}`, { action: 'confirm', shown: '8080' })).toMatchObject({
+      status: 409, body: { code: 'entry_changed', error: 'That code was changed. Check the new one.' },
+    });
+    expect(await trx('neighborhood_access').where({ id }).first()).toMatchObject({ status: 'needs_confirm', last_confirmed_at: null });
+    expect(await call('PATCH', `/entries/${id}`, { action: 'confirm', shown: '9191' })).toMatchObject({ status: 200, body: { status: 'active' } });
+    // An entrance that has no code showed none.
+    const guard = await entry(n, { gate_label: 'Guard', access_type: 'guard', code: null, instructions: 'Say Waves', status: 'needs_confirm' });
+    expect((await call('PATCH', `/entries/${guard}`, { action: 'confirm', shown: '9191' })).status).toBe(409);
+    expect((await call('PATCH', `/entries/${guard}`, { action: 'confirm', shown: null })).status).toBe(200);
+  });
+
   test('edit: validates the merged entry, rejects a duplicate live code, never logs the value', async () => {
     const n = await neighborhood('Ulmus Pointe');
     const a = await entry(n, { code: '2468' });
@@ -466,6 +481,17 @@ postgres('admin neighborhood gate-code routes', () => {
     const added = await call('POST', `/${empty}/entries`, { access_type: 'keypad', code: '4242' });
     expect(added.status).toBe(201);
     expect((await list()).body.neighborhoods.map((x) => x.id)).toEqual([empty]);
+  });
+
+  test('list: ?county= keeps a search to that county, and a word that is no county narrows nothing', async () => {
+    await neighborhood('Hollow North');
+    const south = await neighborhood('Hollow South');
+    await trx('neighborhoods').where({ id: south }).update({ county: 'Sarasota' });
+    const found = async (query) => (await list(`?q=hollow&picker=1${query}`)).body.neighborhoods.map((x) => x.name).sort();
+    expect(await found('&county=Sarasota')).toEqual(['Hollow South']);
+    expect(await found('&county=Manatee')).toEqual(['Hollow North']);
+    expect(await found('&county=Elsewhere')).toEqual(['Hollow North', 'Hollow South']);
+    expect(await found('')).toEqual(['Hollow North', 'Hollow South']);
   });
 
   test('list: missing_codes filter returns active neighborhoods with no nonretired entries (including retired-only) and combines with search', async () => {

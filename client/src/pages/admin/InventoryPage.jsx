@@ -2625,6 +2625,8 @@ function ProductFacts({ product }) {
     ["Size", product.containerSize],
     ["Size (oz)", !product.containerSize && product.unitSizeOz],
     ["SKU", product.sku],
+    // On a supply this note says what it is; on a treatment product it is label research.
+    ["Specs", product.category === "supplies" && product.labelSourceNote],
     ["Stock", formatStockText(product)],
     ["Low at", product.lowStockThreshold != null && `${low.amount} ${unitText(low.unit)}`],
   ];

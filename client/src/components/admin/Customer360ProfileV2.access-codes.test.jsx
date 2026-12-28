@@ -3,9 +3,9 @@
  * Customer 360 -> Property -> Access codes block.
  * Staff-only: asks GET /admin/access-codes?customerId= and renders nothing at
  * all when the section is off (404) or the viewer is not a full admin (403).
- * Active codes retire with an inline confirm; codes found in texts are saved
- * (optionally edited, with a visit for a one-visit code) or dismissed; the
- * office can add a code. Every name and code here is synthetic.
+ * Active codes retire after a question; codes found in texts are saved
+ * (optionally edited, with a visit for a one-visit code) or, after a question,
+ * dismissed; the office can add a code. Every name and code here is synthetic.
  */
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
@@ -73,6 +73,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+// The shared question box, and its buttons.
+const question = () => screen.findByRole('dialog', { name: 'Confirmation' });
+const answer = async (label) => fireEvent.click(within(await question()).getByRole('button', { name: label }));
+const posted = () => calls.filter((c) => c.method === 'POST');
+
 describe('CustomerAccessCodesBlock', () => {
   it('labels a code mirrored from the profile "From the profile"', async () => {
     stubFetch(() => response({ visits: VISITS, active: [row({ id: 'p1', kind: 'garage', code: '2468', instructions: null, sourceType: 'profile', sourceId: null, sourceAt: null })], found: [] }));
@@ -119,8 +124,7 @@ active: [
     expect(container).toBeEmptyDOMElement();
   });
 
-  it('retire asks inline first (no browser dialog), then posts and reloads', async () => {
-    const confirmSpy = vi.spyOn(window, 'confirm');
+  it('Retire asks first, then posts and reloads', async () => {
     let listed = 0;
     stubFetch((path, init) => {
       if (init.method === 'POST') return response({ accessCode: row({ status: 'retired' }) });
@@ -130,21 +134,31 @@ active: listed === 1 ? [row()] : [], found: [] });
     });
     render(<CustomerAccessCodesBlock customerId="customer-a" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Retire' }));
-    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0);
-    fireEvent.click(screen.getByRole('button', { name: 'Yes, retire' }));
+    expect(await question()).toHaveTextContent('Retire this code?');
+    expect(posted()).toHaveLength(0);
+    await answer('Retire');
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Retire' })).not.toBeInTheDocument());
-    expect(calls.find((c) => c.method === 'POST').path).toBe('/admin/access-codes/c1/retire');
-    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(posted().map((c) => c.path)).toEqual(['/admin/access-codes/c1/retire']);
   });
 
-  it('Keep backs out of a retire without a request', async () => {
+  it('Cancel backs out of a retire without a request', async () => {
     stubFetch(() => response({ visits: VISITS,
 active: [row()], found: [] }));
     render(<CustomerAccessCodesBlock customerId="customer-a" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Retire' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Keep' }));
+    await answer('Cancel');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Confirmation' })).toBeNull());
     expect(screen.getByRole('button', { name: 'Retire' })).toBeInTheDocument();
     expect(calls).toHaveLength(1);
+  });
+
+  it('a save that got no answer says to check the connection, not the words of the browser', async () => {
+    stubFetch((path, init) => (init.method === 'POST' ? Promise.reject(new TypeError('Failed to fetch'))
+      : response({ visits: VISITS, active: [], found: [found()] })));
+    render(<CustomerAccessCodesBlock customerId="customer-a" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Check your connection and try again.')).toBeInTheDocument();
+    expect(screen.queryByText(/Failed to fetch/)).toBeNull();
   });
 
   it('saves a found code with the office edits and shows the server message when a visit is needed', async () => {
@@ -193,7 +207,7 @@ active: [], found: [found()] })));
     expect(await screen.findByText(message)).toBeInTheDocument();
   });
 
-  it('Dismiss posts and the card goes away on reload', async () => {
+  it('Dismiss asks first, then posts, and the card goes away on reload', async () => {
     let dismissed = false;
     stubFetch((path, init) => {
       if (init.method === 'POST') { dismissed = true; return response({ accessCode: found({ status: 'dismissed' }) }); }
@@ -202,8 +216,16 @@ active: [], found: dismissed ? [] : [found()] });
     });
     render(<CustomerAccessCodesBlock customerId="customer-a" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    expect(await question()).toHaveTextContent('Dismiss this code?');
+    await answer('Cancel');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Confirmation' })).toBeNull());
+    // The customer's code is still there, and nothing was sent.
+    expect(screen.getByText('Found in messages')).toBeInTheDocument();
+    expect(posted()).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    await answer('Dismiss');
     await waitFor(() => expect(screen.queryByText('Found in messages')).not.toBeInTheDocument());
-    expect(calls.find((c) => c.method === 'POST').path).toBe('/admin/access-codes/f1/dismiss');
+    expect(posted().map((c) => c.path)).toEqual(['/admin/access-codes/f1/dismiss']);
   });
 
   it('Add a code posts the customer id and the typed fields', async () => {
@@ -233,7 +255,7 @@ describe('visit picker dates', () => {
     render(<CustomerAccessCodesBlock customerId="customer-a" onChanged={onChanged} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Retire' }));
     expect(onChanged).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Yes, retire' }));
+    await answer('Retire');
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
   });
 
