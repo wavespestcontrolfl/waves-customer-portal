@@ -1650,7 +1650,8 @@ const ONE_TIME = {
   // still the price of every quote saved before the rule (legacyOneTimePestBuffer stamp, one-time-pest-price.js).
   // `newRule` is CODE, not a Setting: no pricing_config row, db-bridge or admin save reaches it, so an edit can never move the
   // price on a link already sent. A future change of these numbers is a new code rule with its own stamp. The new rule's floor is code too
-  // ($199, newRule.floor); only a quote saved before the rule reads the live `floor` below (its existing path, unchanged).
+  // ($199, newRule.floor); only a quote saved before the rule reads the live `floor` below (its existing path, unchanged). A customer
+  // already on a plan goes down to $149 on quotes made from 2026-12-28 (one-time-minimum.js).
   pest: {
     multiplier: 2.2,
     newRule: Object.freeze({ multiplier: 1.8, firstVisitBufferPct: 0.10, floor: r(199) }),
@@ -1713,7 +1714,8 @@ const ONE_TIME = {
     // 2026-10-25: "one time minimum for mosquito has to be 199"), the same
     // shape as ONE_TIME.pest.floor. It is an owner-set one-time minimum, not
     // one of the post-discount margin floors disarmed 2026-07-17. 0 turns it
-    // off (admin-editable as onetime_mosquito.floor).
+    // off (admin-editable as onetime_mosquito.floor). A customer already on a
+    // plan goes down to $149 on new quotes (one-time-minimum.js).
     floor: r(199),
     stationAddOn: r(75),
     dunkAddOn: r(15),

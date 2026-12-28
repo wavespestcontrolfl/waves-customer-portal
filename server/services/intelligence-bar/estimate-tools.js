@@ -1490,7 +1490,7 @@ async function termsSoldOnDraft(input, lead) {
   return {
     termitePlan: soldQuarterlyBait(saved) ? 'quarterly' : null,
     soldRoach: cleanoutTerms.germanRoachReplay ? 'cleanout' : (asksForGermanRoach(saved.engineInputs?.services) && 'german') || undefined,
-    quotedRules: { ...replay.quotedMosquitoRule(saved), ...replay.quotedSealRule(saved) },
+    quotedRules: { ...replay.quotedMosquitoRule(saved), ...replay.quotedSealRule(saved), ...replay.quotedOneTimeMinimums(saved) },
     cleanoutTerms,
   };
 }
