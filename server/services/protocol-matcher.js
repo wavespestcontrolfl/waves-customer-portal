@@ -750,7 +750,7 @@ function matchServiceProtocol(protocols, serviceType, { serviceKey = null, month
   // A picked native roach wins over the name's stage: "Treatment 2" is the German follow-up.
   const matchedRule = serviceKey === NATIVE_CARD_KEY ? keyRule : ruleFor(keyRule, rules, normalized, serviceType, fallbackProgramKey, !serviceKey);
   const programKey = matchedRule?.programKey || fallbackProgramKey;
-  const program = protocols?.[programKey] || null;
+  const program = protocols?.[programKey];
   if (!program) return { programKey, program: null, matchedVisit: null, matched: false, reason: 'program_missing' };
   // No protocol = no chemical plan (owner pick D18, 2026-11-25). "pest" is where a name that says nothing lands
   // (programKeyForService's last line), so a service no pest rule claims (mud dauber removal, a bird box, wildlife
