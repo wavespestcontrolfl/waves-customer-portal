@@ -102,7 +102,7 @@ function planChanges({ months }) {
     { text: `Lost in ${months.length} months: ${total('lost', 'count')} plans, ${money(total('lost', 'monthly'))} a month` },
     ...ranked(months, {
       amount: (row) => row.net, about: (row) => monthOf(row.month), running: (row) => isNow(row.month),
-      text: (row) => `${monthOf(row.month)}: ${money(row.net)} a month net, ${money(row.added.monthly)} added and ${money(row.lost.monthly)} lost`,
+      text: (row) => `${monthOf(row.month)}: ${money(row.net)} a month net`,
     }),
   ];
 }

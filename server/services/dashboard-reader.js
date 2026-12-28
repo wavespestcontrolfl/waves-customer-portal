@@ -29,6 +29,7 @@ const TIMEOUT_MS = 180000;
 const MAX_HEADLINE = 75; // three lines on a phone
 const MAX_NOTE = 260;
 const MAX_NOTES = 5;
+const MAX_CITED = 4;
 const OWNER_ONLY = /^cash\./; // the forecast is the owner's alone
 const TITLE = 'AI CHECK OF THE NUMBERS';
 
@@ -39,12 +40,12 @@ const SYSTEM = `You read a pest control and lawn care company's dashboard for it
 - At most ${MAX_HEADLINE} characters. Everyday words. No final period, no exclamation mark, no advice, no reason why.
 - Copy numbers exactly as a fact writes them. Never work out a new number, round one, or spell one as a word.
 - Say up, down, most or least only when a fact you cite says so. Do not call a month that is not over low or behind a full one.
-- When a number belongs to a month, service or channel, name it. List in "facts" the id of every fact you used, and no other.
+- Use one fact only, and give its id in "fact". Keep its numbers, and any months, in the order it has them. When it belongs to a month, service or channel, name that one.
 - If the chart has no point worth a sentence, leave the chart out.
 
 2. List the numbers that look wrong, at most ${MAX_NOTES}, the most important first: a number that cannot be right, two that disagree, a jump no business makes, a past month that changed overnight, or a check that found a difference.
 - "looks_wrong": what looks wrong, in one sentence. "likely_cause": the likeliest cause, in one sentence, as a guess to check.
-- Numbers exactly as the facts write them, with the ids you used in "facts".
+- Numbers exactly as the facts write them, with the ids you used in "facts", at most ${MAX_CITED}.
 - A small company has uneven months. A month that is not over is not a problem. An empty list is a good answer.`;
 
 const text = { type: 'string' };
@@ -52,78 +53,95 @@ const list = (properties) => ({ type: 'array', items: { type: 'object', properti
 const ids = { type: 'array', items: text };
 const SCHEMA = {
   type: 'object',
-  properties: { headlines: list({ chart: text, headline: text, facts: ids }), wrong: list({ looks_wrong: text, likely_cause: text, facts: ids }) },
+  properties: { headlines: list({ chart: text, headline: text, fact: text }), wrong: list({ looks_wrong: text, likely_cause: text, facts: ids }) },
   required: ['headlines', 'wrong'],
   additionalProperties: false,
 };
 
 // ── What it may say ──────────────────────────────────────────────────
-const NUMBER = /[−-]?\$?\d[\d,]*(?:\.\d+)?(?:%|x\b)?/g;
-const numbersIn = (words) => (String(words).match(NUMBER) || []).map((n) => n.replace(/[,−-]/g, ''));
+const NUMBER = /(?<!\w)[−-]?\$?\d[\d,]*(?:\.\d+)?(?:%|x\b)?/g;
+const numbersIn = (words) => (String(words).match(NUMBER) || []).map((n) => n.replace(/,/g, '').replace('−', '-'));
 const SPELLED = /\b(two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|dozen|half|third|quarter|double|doubled|triple|tripled|twice|hundred|thousand|million)\b/i;
 const CAUSE = /\b(because|due to|thanks to|driven by|caused)\b/i;
+const IS_COST = /for each plan customer|of each \$100/; // the most of these is not the best
 const CLAIMS = [
   [/\b(up|ahead|above|grew|grow|grows|growing|rose|rising|higher|gained|increased|improved|climbed|jumped)\b/i, (fact) => fact.dir === 'up'],
   [/\b(down|behind|below|fell|falling|dropped|shrank|shrink|shrinking|lower|declined|decreased|slipped|short)\b/i, (fact) => fact.dir === 'down'],
   [/\b(level|flat|steady|unchanged|even)\b/i, (fact) => fact.dir === 'level'],
-  [/\b(most|best|highest|biggest|largest|top|leads|strongest)\b/i, (fact) => fact.rank === 'most'],
-  [/\b(least|worst|lowest|fewest|smallest|weakest)\b/i, (fact) => fact.rank === 'least'],
+  [/\b(most|highest|biggest|largest)\b/i, (fact) => fact.rank === 'most'],
+  [/\b(least|lowest|fewest|smallest)\b/i, (fact) => fact.rank === 'least'],
+  [/\b(best|top|leads|led|strongest)\b/i, (fact) => fact.rank === 'most' && !IS_COST.test(fact.text)],
+  [/\b(worst|weakest)\b/i, (fact) => fact.rank === 'least' && !IS_COST.test(fact.text)],
+  [/\b(added|won|new)\b/i, (fact) => /\b(added|won|new)\b/i.test(fact.text) && !/no plan customer/.test(fact.text)],
+  [/\b(lost|gone|cancelled|canceled)\b/i, (fact) => /\b(lost|gone)\b/i.test(fact.text)],
 ];
 
-// Every month, service or channel the sentence names. The longest names first, so "Google Ads" is not also "Google".
-function namedIn(sentence, facts) {
-  let rest = sentence;
+// Every month, service or channel the words name, in order. The longest names first, so "Google Ads" is not also "Google".
+function namedIn(words, facts) {
+  let rest = words;
+  const found = [];
   const names = [...new Set(facts.map((fact) => fact.about).filter(Boolean))].sort((a, b) => b.length - a.length);
-  return names.filter((name) => {
-    if (!new RegExp(`(^|\\W)${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=\\W|$)`).test(rest)) return false;
-    rest = rest.split(name).join(' ');
-    return true;
-  });
+  for (const name of names) {
+    const at = rest.search(new RegExp(`(?<!\\w)${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!\\w)`));
+    if (at < 0) continue;
+    found.push({ name, at });
+    rest = rest.split(name).join('_'.repeat(name.length)); // the same length, so the places of the others hold
+  }
+  return found.sort((a, b) => a.at - b.at).map(({ name }) => name);
 }
 
-const holdsNumbers = (sentence, cited) => {
-  const held = new Set(cited.flatMap((fact) => numbersIn(fact.text)));
-  return numbersIn(sentence).every((n) => held.has(n));
-};
+// Whether everything said is held, in the same order: "up $4,000 to $9,000" is not "up $9,000 to $4,000".
+function inOrder(said, held) {
+  let from = 0;
+  return said.every((item) => { from = held.indexOf(item, from) + 1; return from > 0; });
+}
 
-/** Why a headline cannot be used, or null. A number must sit in a fact it cites, next to that fact's own name. */
-function headlineFault(sentence, cited, facts) {
+/** Why a headline cannot be used, or null. It rests on one fact, so no number can be put beside another month's or channel's name. */
+function headlineFault(sentence, fact, facts) {
   if (!sentence || sentence.length < 12 || sentence.length > MAX_HEADLINE || /[\n!]/.test(sentence)) return 'shape';
-  if (!cited.length || cited.some((fact) => !fact)) return 'no such fact';
+  if (!fact) return 'no such fact';
   if (SPELLED.test(sentence) || CAUSE.test(sentence)) return 'words';
-  if (!holdsNumbers(sentence, cited)) return 'number';
+  if (!inOrder(numbersIn(sentence), numbersIn(fact.text))) return 'number';
   const named = namedIn(sentence, facts);
-  const owned = cited.map((fact) => fact.about).filter(Boolean);
-  if (named.some((name) => !owned.includes(name)) || owned.some((name) => !named.includes(name))) return 'name';
-  return CLAIMS.some(([words, holds]) => words.test(sentence) && !cited.some(holds)) ? 'claim' : null;
+  if (!inOrder(named, namedIn(fact.text, facts)) || (fact.about && !named.includes(fact.about))) return 'name';
+  return CLAIMS.some(([words, holds]) => words.test(sentence) && !holds(fact)) ? 'claim' : null;
 }
 
 function keepHeadlines(answers, charts) {
   const kept = {};
-  for (const { chart: key, headline, facts: used } of answers) {
+  for (const { chart: key, headline, fact: used } of answers) {
     const chart = charts.find((c) => c.key === key);
     const say = String(headline || '').trim().replace(/\.$/, '');
-    const fault = chart ? headlineFault(say, used.map((id) => chart.facts.find((fact) => fact.id === id)), chart.facts) : 'no such chart';
+    const fault = chart ? headlineFault(say, chart.facts.find((fact) => fact.id === used), chart.facts) : 'no such chart';
     if (fault) logger.info(`[dashboard-reader] headline for ${chart?.key || 'an unknown chart'} not used (${fault})`);
     else kept[key] = { say, feed: chart.feed, basis: chart.basis };
   }
   return kept;
 }
 
+const holdsNumbers = (words, cited) => {
+  const held = new Set(cited.flatMap((fact) => numbersIn(fact.text)));
+  return numbersIn(words).every((n) => held.has(n));
+};
+
+// The facts it cites are printed after its words, so the reader sees whose number is whose.
 function keepNotes(answers, facts) {
   const notes = answers.slice(0, MAX_NOTES).map(({ looks_wrong: wrong, likely_cause: cause, facts: used }) => {
     const cited = used.map((id) => facts.find((fact) => fact.id === id));
     const line = `${String(wrong).trim()} Likely cause: ${String(cause).trim()}`.replace(/\s+/g, ' ');
-    return cited.length && cited.every(Boolean) && line.length <= MAX_NOTE && holdsNumbers(line, cited) ? line : null;
+    const usable = cited.length > 0 && cited.length <= MAX_CITED && cited.every(Boolean) && line.length <= MAX_NOTE;
+    return usable && holdsNumbers(line, cited) ? `${line} From: ${cited.map((fact) => fact.text.replace(/\.$/, '')).join('; ')}.` : null;
   });
   return { notes: notes.filter(Boolean), dropped: notes.filter((note) => !note).length };
 }
 
 // ── What it is sent ──────────────────────────────────────────────────
-// number-checks.js puts names and phones only in brackets. All between the first and the last goes, so a bracket in a name hides nothing.
+// number-checks.js puts names and phones only in brackets, except that its number_screens_* checks put screen names and their
+// numbers there, which are kept. All between the first and the last goes, so a bracket in a name hides nothing.
 const nameless = (line) => String(line).replace(/\(.*\)/s, '(…)');
+const SCREENS = /^number_screens_/;
 const checkFacts = (checks) => checks.filter((check) => check.meta?.number)
-  .map((check) => ({ text: `${check.label}: ${check.meta.number.off ? 'DIFFERS' : 'agrees'}. ${nameless(check.meta.number.line)}` }));
+  .map((check) => ({ text: `${check.label}: ${check.meta.number.off ? 'DIFFERS' : 'agrees'}. ${SCREENS.test(check.key) ? check.meta.number.line : nameless(check.meta.number.line)}` }));
 
 function numbered(charts, checks, before) {
   let next = 0;
@@ -193,7 +211,7 @@ async function readNow(conn, checks, { today, state, send, feeds }) {
 }
 
 function sectionOf({ notes, dropped, read, why }) {
-  if (!notes) return [{ title: TITLE, lines: [`Did not run: ${why}.`] }];
+  if (!notes) return [{ title: TITLE, lines: [`Did not run: ${why}.`], need: 'broken' }];
   const lines = notes.length ? [...notes] : [`Nothing looks wrong in ${read}.`];
   if (dropped) lines.push(`${dropped} more left out: ${dropped === 1 ? 'it did' : 'they did'} not match the numbers.`);
   return [{ title: TITLE, lines, need: notes.length ? 'fix' : undefined }];

@@ -55,7 +55,7 @@ describe('a headline', () => {
   const [year] = chartFacts(FEEDS);
   const [oct, nov] = ['October', 'November'].map((about) => year.facts.find((f) => f.about === about));
   const rise = year.facts.find((f) => f.dir === 'up');
-  const fault = (say, ...cited) => headlineFault(say, cited, year.facts);
+  const fault = (say, fact) => headlineFault(say, fact, year.facts);
 
   test('is used when its facts hold all of it', () => {
     expect(fault('November brought in the most, $9,000', nov)).toBeNull();
@@ -64,28 +64,41 @@ describe('a headline', () => {
   test.each([
     ['a number no fact holds', 'number', 'November brought in the most, $9,500', [nov]],
     ['another month’s number', 'name', 'October brought in $9,000', [nov]],
-    ['two months, one number', 'name', 'Collections reached $9,000', [oct, nov]],
+    ['no month beside a month’s number', 'name', 'Collections reached $9,000', [nov]],
+    ['two months’ numbers swapped', 'number', 'October brought in $9,000 and November $5,000', [oct]],
+    ['a second month', 'name', 'November beat October with $9,000', [nov]],
+    ['a change told backwards', 'number', 'Collections rose $9,000 to $4,000', [rise]],
+    ['months told backwards', 'name', 'October rose $4,000 over November', [rise]],
     ['the wrong direction', 'claim', 'Collections fell $4,000 to $9,000', [rise]],
     ['a best month that is not', 'claim', 'October was the best month, $5,000', [oct]],
-    ['a spelled-out number', 'words', 'November nearly doubled October', [oct, nov]],
+    ['a spelled-out number', 'words', 'November nearly doubled October', [nov]],
     ['a cause', 'words', 'November led because of $9,000 collected', [nov]],
     ['no fact at all', 'no such fact', 'November was a strong month', [undefined]],
     ['too many words', 'shape', `November brought in the most${' of all'.repeat(12)}`, [nov]],
   ])('is thrown away for %s', (_name, why, say, cited) => expect(fault(say, ...cited)).toBe(why));
 
+  test('keeps a minus sign, a cost apart from a win, and what was lost apart from what was added', () => {
+    const say = (words, fact) => headlineFault(words, fact, [fact]);
+    const loss = { about: 'November', text: 'November: -20% profit after the owner\'s pay' };
+    expect(say('November profit was 20%', loss)).toBe('number');
+    expect(say('November profit was −20%', loss)).toBeNull();
+    expect(say('Referral is the best, $300 for each customer', { about: 'Referral', rank: 'most', text: 'Referral: $300 for each plan customer' })).toBe('claim');
+    expect(say('You added 4 plans this month', { text: 'Lost this month: 4 plans, $160 a month' })).toBe('claim');
+  });
+
   test('naming Google Ads does not also name Google', () => {
     const chart = chartFacts(FEEDS).find((c) => c.key === 'customers.New');
     const ads = chart.facts.find((f) => f.about === 'Google Ads');
-    expect(headlineFault('Google Ads won the most plan customers, 9 of 15', [ads], chart.facts)).toBeNull();
+    expect(headlineFault('Google Ads won the most plan customers, 9 of 15', ads, chart.facts)).toBeNull();
   });
 });
 
 describe('the morning read', () => {
   const good = (prompt) => ({
     headlines: [
-      { chart: 'revenue.Year', headline: 'November brought in the most, $9,000.', facts: [idOf(prompt, 'November: $9,000')] },
-      { chart: 'customers.New', headline: 'Google won the most plan customers, 9 of 15', facts: [idOf(prompt, 'Google: 6')] },
-      { chart: 'cash.Weeks', headline: 'Cash from booked work gets as low as $1,500', facts: [idOf(prompt, 'Lowest cash')] },
+      { chart: 'revenue.Year', headline: 'November brought in the most, $9,000.', fact: idOf(prompt, 'November: $9,000') },
+      { chart: 'customers.New', headline: 'Google won the most plan customers, 9 of 15', fact: idOf(prompt, 'Google: 6') },
+      { chart: 'cash.Weeks', headline: 'Cash from booked work gets as low as $1,500', fact: idOf(prompt, 'Lowest cash') },
     ],
     wrong: [
       { looks_wrong: 'Money owed is $900 with 1 bill maybe paid.', likely_cause: 'A payment was not matched.', facts: [idOf(prompt, 'Money owed')] },
@@ -98,7 +111,7 @@ describe('the morning read', () => {
     const [section] = await run(answering(good), { conn });
     expect(section).toEqual({
       title: 'AI CHECK OF THE NUMBERS', need: 'fix',
-      lines: ['Money owed is $900 with 1 bill maybe paid. Likely cause: A payment was not matched.', '1 more left out: it did not match the numbers.'],
+      lines: ['Money owed is $900 with 1 bill maybe paid. Likely cause: A payment was not matched. From: Money owed: DIFFERS. Money owed: $900 on 3 open bills. 1 open bill may be paid already (…).', '1 more left out: it did not match the numbers.'],
     });
     const headlines = await writtenHeadlines({ owner: true }, conn);
     expect(Object.keys(headlines)).toEqual(['revenue.Year', 'cash.Weeks']);
@@ -112,6 +125,13 @@ describe('the morning read', () => {
     const { text } = send.mock.calls[0][1];
     expect(text).toContain('Money owed: DIFFERS. Money owed: $900 on 3 open bills. 1 open bill may be paid already (…).');
     expect(text).not.toMatch(/Pat|PJ|Doe|INV-7/);
+  });
+
+  test('keeps the numbers of screens that differ', async () => {
+    const send = answering(() => ({ headlines: [], wrong: [] }));
+    const line = 'Active customers: the screens differ (Dashboard 214, Waves AI 1,631).';
+    await run(send, { checks: [{ key: 'number_screens_customers', label: 'Active customers on every screen', meta: { number: { off: true, line } } }] });
+    expect(send.mock.calls[0][1].text).toContain(line);
   });
 
   test('shows a fact that reads differently than it did yesterday', async () => {
@@ -150,7 +170,7 @@ describe('the morning read', () => {
 
   test('says so when it breaks, and the email still goes out', async () => {
     const send = jest.fn(async () => { throw new Error('no network'); });
-    expect((await run(send))[0].lines).toEqual(['Did not run: something broke.']);
+    expect(await run(send)).toEqual([{ title: 'AI CHECK OF THE NUMBERS', lines: ['Did not run: something broke.'], need: 'broken' }]);
   });
 
   test('does nothing with the gate off, and an old morning’s headlines are not served', async () => {
