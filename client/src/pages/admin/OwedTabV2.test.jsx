@@ -62,6 +62,9 @@ vi.mock("../../components/admin/AdminFollowThroughCards", async () => {
   } };
 });
 
+const openMessages = vi.hoisted(() => vi.fn());
+vi.mock("../../components/admin/customer360/CustomerSmsPanel", () => ({ useCustomerSms: () => openMessages }));
+
 describe("OwedTabV2", () => {
   it("paints only the latest response: a filter change while an earlier load is pending is not overwritten when the older reply lands", async () => {
     let releaseFirst;
@@ -165,6 +168,19 @@ describe("OwedTabV2", () => {
     expect(box).toHaveValue("");
     await waitFor(() => expect(screen.getByText(/4 open/)).toBeInTheDocument());
     expect(screen.queryByText(/Call the caller back/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["the customer's own number", { phone_on_file: true }, { id: "cust-1", phone: "+15555550123" }],
+    ["another number, by itself", { phone_on_file: false }, { id: null, phone: "+15555550123" }],
+    ["the number the caller asked for", { phone_on_file: false, phone: "+15555550188" }, { id: null, phone: "+15555550188" }],
+  ])("Text goes to %s", async (_name, extra, expected) => {
+    openMessages.mockClear();
+    globalThis.fetch.mockImplementation(async (url) => (isAutoClosed(url) ? AUTO_CLOSED_EMPTY
+      : { ok: true, status: 200, json: async () => ({ commitments: [{ ...rows()[0], ...extra }] }) }));
+    render(<OwedTabV2 />);
+    fireEvent.click(await screen.findByRole("button", { name: "Text" }));
+    expect(openMessages).toHaveBeenCalledWith(expect.objectContaining(expected), { layout: "sheet" });
   });
 
   it("has one yellow button on a row: Call, before Done", async () => {

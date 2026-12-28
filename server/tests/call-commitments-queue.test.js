@@ -110,6 +110,21 @@ describe('isOverdue / selectOverdue', () => {
     expect(orderClauses).toHaveLength(1);
     expect(orderClauses[0]).toMatch(/CASE WHEN cc\.party = 'waves' AND .* < NOW\(\) THEN 0 ELSE 1 END/);
   });
+  test.each([
+    ['the number on file', { direction: 'inbound', from_phone: '+15555550123' }, '(555) 555-0123', true],
+    ['another number', { direction: 'inbound', from_phone: '+15555550199' }, '(555) 555-0123', false],
+    ['a different callback number', { direction: 'inbound', from_phone: '+15555550123', phone: '+15555550199' }, '(555) 555-0123', false],
+    ['an outbound call to the number on file', { direction: 'outbound-api', from_phone: '+15555550100', to_phone: '+15555550123' }, '5555550123', true],
+    ['no number on file', { direction: 'inbound', from_phone: null }, null, false],
+  ])('listOpenCommitments says whether %s is the customer\'s, and never returns the number on file', async (_name, call, onFile, expected) => {
+    const q = new Proxy({}, { get: (_t, key) => {
+      if (key === 'then') return (resolve) => resolve([{ id: 'p1', party: 'waves', kind: 'callback', status: 'open', customer_id: 'c1', customer_phone: onFile, ...call }]);
+      return key === 'modify' ? (fn) => { fn(q); return q; } : () => q;
+    } });
+    const [row] = await listOpenCommitments(Object.assign(() => q, { raw: (sql) => sql }));
+    expect(row.phone_on_file).toBe(expected);
+    expect(row).not.toHaveProperty('customer_phone');
+  });
 });
 
 describe('deriveRelayCommitments — the AI phone assistant\'s promises', () => {

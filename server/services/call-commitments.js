@@ -4150,10 +4150,12 @@ async function listOpenCommitments(conn, { party = null, kind = null, kinds = nu
       'cc.*',
       'cl.twilio_call_sid', 'cl.created_at as call_started_at', 'cl.direction', 'cl.from_phone', 'cl.to_phone',
       conn.raw("NULLIF(cl.metadata->'gpt_live'->>'callback_phone', '') as phone"),
-      'cl.customer_id', 'cu.first_name as customer_first_name', 'cu.last_name as customer_last_name',
+      'cl.customer_id', 'cu.first_name as customer_first_name', 'cu.last_name as customer_last_name', 'cu.phone as customer_phone',
       conn.raw(`${quietCallSql('cl')} as quiet_call`),
     );
-  return rows.map((r) => ({ ...normalizeRow(r), overdue: isOverdue(r, now) }));
+  // Only whether the caller's number is the customer's own leaves here, never the number on file.
+  return rows.map(({ customer_phone: onFile, ...r }) => ({ ...normalizeRow(r), overdue: isOverdue(r, now),
+    phone_on_file: Boolean(phoneDigits(onFile)) && phoneDigits(onFile) === phoneDigits(r.phone || contactPhoneOf(r)) }));
 }
 
 // The Waves promises the portal closed on its own in the last `days` days,

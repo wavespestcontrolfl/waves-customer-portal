@@ -168,9 +168,11 @@ export function whoLabel(row) {
 // The promise's own buttons. The first is the yellow one: Call, or Done for a login that cannot call.
 function PromiseButtons({ row, canCall, enabled, busy, on }) {
   const openMessages = useCustomerSms();
-  const phone = phoneOf(row);
+  // The number the caller asked to be reached on, else the one on the call.
+  const phone = row.phone || phoneOf(row);
   const call = canCall && phone;
-  const customer = { id: row.customer_id || null, firstName: row.customer_first_name || "", lastName: row.customer_last_name || "", phone };
+  // A customer's conversation only sends to the number on file; any other number is texted by itself.
+  const customer = { id: (row.phone_on_file && row.customer_id) || null, firstName: row.customer_first_name || "", lastName: row.customer_last_name || "", phone };
   return (
     <div className="flex md:flex-wrap gap-2 u-mobile-slider u-action-row">
       {call && <CallBridgeLink styledButton className={buttonStyles({ density: "comfortable" })} phone={phone} customerName={whoLabel(row)} customerIdHint={row.customer_id}>Call</CallBridgeLink>}
