@@ -1,4 +1,4 @@
-// Migration 20261228230000 on real Postgres. Each test runs inside a transaction that is always rolled back.
+// Migrations 20261228230000 and 20261228230100 on real Postgres. Each test runs inside a transaction that is always rolled back.
 const SKIP = !process.env.DATABASE_URL;
 
 (SKIP ? describe.skip : describe)('uniform pants, belt, shirt and patches (real PG)', () => {
@@ -87,5 +87,30 @@ const SKIP = !process.env.DATABASE_URL;
     await trx('vendor_pricing').insert({ product_id: shirt.id, vendor_id: jiffy.id, price: 17, quantity: '1 shirt' });
     await migration.up(trx);
     expect((await prices(shirt.id)).map((p) => [p.name, p.code, Number(p.price)])).toEqual([['jiffy', 29, 17], ['WebstaurantStore', 30, 15.95]]);
+  });
+
+  describe('sized "1 each"', () => {
+    const each = require('../models/migrations/20261228230100_uniform_items_counted_each');
+
+    test('every item is counted by the price calculator, and a later shirt price reaches the catalog', async () => {
+      await migration.up(trx);
+      await each.up(trx);
+      await each.up(trx);
+      const { parsePackCount } = require('../services/product-costing');
+      const rows = await found();
+      expect(rows.map((row) => parsePackCount(row.container_size))).toEqual(['each', 'each', 'pair', 'each'].map((unit) => ({ count: 1, unit })));
+      const { id } = await item(SHIRT);
+      await trx('vendor_pricing').where({ product_id: id, vendor_sku: '39B1394444' }).update({ price: 14, price_amount: 14, landed_cost: 14 });
+      await require('../routes/admin-inventory').recalcBestPrice(id, trx);
+      const shirt = await item(SHIRT);
+      expect([Number(shirt.best_price), shirt.best_vendor, shirt.needs_pricing, shirt.best_price_status]).toEqual([14, 'WebstaurantStore', false, 'current']);
+    });
+
+    test('a size the office wrote stays', async () => {
+      await trx('products_catalog').insert({ name: 'JUKMO belt', category: 'supplies', container_size: '1 belt' });
+      await migration.up(trx);
+      await each.up(trx);
+      expect((await item('JUKMO belt')).container_size).toBe('1 belt');
+    });
   });
 });
