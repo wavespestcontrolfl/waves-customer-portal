@@ -1,0 +1,222 @@
+/** Changes Claude asks for with the owner's key (services/claude-changes.js): the real key, card store, "Waiting for you"
+ * list and confirm route on real Postgres. No model runs. Needs DATABASE_URL. Made-up people only. */
+const crypto = require('crypto');
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+
+const SKIP = !process.env.DATABASE_URL;
+const suite = SKIP ? describe.skip : describe;
+
+suite('a change Claude asks for', () => {
+  const originalEnv = { ...process.env };
+  const owner = crypto.randomUUID();
+  const other = crypto.randomUUID();
+  const customer = crypto.randomUUID();
+  const IB = '/api/admin/intelligence-bar';
+  let db; let jwt; let server; let origin; let key;
+  const staff = (id = owner) => jwt.sign({ type: 'access', tokenVersion: 1, technicianId: id, role: 'admin', jti: crypto.randomUUID() }, process.env.JWT_SECRET, { expiresIn: '1h' });
+  const send = async (method, path, token, body) => {
+    const response = await fetch(`${origin}${path}`, { method, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    return { status: response.status, body: await response.json().catch(() => null) };
+  };
+  const rpc = async (method, params) => (await send('POST', '/api/mcp-admin', key, { jsonrpc: '2.0', id: 1, method, params })).body.result;
+  const use = async (name, args) => JSON.parse((await rpc('tools/call', { name, arguments: args })).content[0].text);
+  const access = (body) => send('PUT', '/api/admin/claude-access', staff(), body);
+  const rename = (city = 'Nokomis') => use('suggest_change', { change: 'update_customer', input: { customer_id: customer, updates: { city } }, why: 'Fix the city for Test Customer' });
+  const waiting = async (as = staff()) => (await send('GET', `${IB}/waiting`, as)).body.waiting;
+  const confirm = (card, token = staff()) => send('POST', `${IB}/confirm-action`, token, { pending_action_id: card.id, contract_hash: card.contract_hash });
+  const cityNow = async () => (await db('customers').where({ id: customer }).first('city')).city;
+
+  beforeAll(async () => {
+    Object.assign(process.env, { NODE_ENV: 'test', JWT_SECRET: crypto.randomBytes(32).toString('hex'), GATE_MCP_ADMIN_READ: 'true', GATE_IB_PLATFORM: 'true',
+      GATE_IB_VOICE_WAITING: 'false', IB_FULL_ACCESS_EMAILS: `owner-${owner.slice(0, 8)}@synthetic.test` });
+    delete process.env.IB_WRITES_DISABLED;
+    db = require('../models/db');
+    jwt = require('jsonwebtoken');
+    await db('technicians').insert([
+      { id: owner, name: 'Synthetic owner', email: process.env.IB_FULL_ACCESS_EMAILS, role: 'admin', active: true, auth_token_version: 1 },
+      { id: other, name: 'Synthetic office', email: `office-${other.slice(0, 8)}@synthetic.test`, role: 'admin', active: true, auth_token_version: 1 },
+    ]);
+    await db('customers').insert({ id: customer, first_name: 'Test', last_name: `Claudeask${customer.slice(0, 4)}`, phone: '+15550700001', address_line1: '1 Example Street', city: 'Venice', state: 'FL', zip: '34285', active: true });
+    const express = require('express');
+    const app = express();
+    const mcpAdmin = require('../routes/mcp-admin');
+    app.use('/api/mcp-admin', ...mcpAdmin.mcpAdminPreParsers);
+    app.use(express.json());
+    app.use('/api/mcp-admin', mcpAdmin);
+    app.use('/api/admin/claude-access', require('../routes/admin-claude-access'));
+    app.use(IB, require('../middleware/admin-auth').adminAuthenticate, require('../routes/admin-intelligence-bar'));
+    server = await new Promise((resolve) => { const running = app.listen(0, '127.0.0.1', () => resolve(running)); });
+    origin = `http://127.0.0.1:${server.address().port}`;
+  }, 60000);
+  beforeEach(async () => {
+    delete process.env.IB_WRITES_DISABLED;
+    await db('ib_pending_actions').where({ requested_by: owner }).del();
+    await db('ib_tasks').where({ actor_id: owner }).del();
+    await db('claude_access').where({ technician_id: owner }).del();
+    await db('customers').where({ id: customer }).update({ city: 'Venice' });
+    key = (await send('POST', '/api/admin/claude-access/key', staff())).body.key;
+  });
+  afterAll(async () => {
+    if (server) await new Promise((resolve) => { server.close(resolve); });
+    if (db) {
+      await db('ib_pending_actions').where({ requested_by: owner }).del();
+      await db('ib_tasks').where({ actor_id: owner }).del();
+      await db('audit_log').where({ actor_id: owner }).del().catch(() => {});
+      await db('customers').where({ id: customer }).del();
+      await db('technicians').whereIn('id', [owner, other]).del();
+      await db.destroy();
+    }
+    process.env = originalEnv;
+  });
+
+  test('changes nothing until the owner taps its card, then happens once', async () => {
+    const asked = await rename();
+    expect(asked.data).toMatchObject({ waiting_for_owner: true });
+    expect(await cityNow()).toBe('Venice');
+    const [item] = await waiting();
+    expect(item).toMatchObject({ said: 'Fix the city for Test Customer', byClaude: true, tool: 'update_customer' });
+    expect((await confirm(item.card)).body).toMatchObject({ success: true });
+    expect(await cityNow()).toBe('Nokomis');
+    expect(await waiting()).toEqual([]);
+    expect((await confirm(item.card)).status).toBe(409);
+  });
+
+  test('the key itself can neither read the list nor tap the card, and nobody else sees it', async () => {
+    await rename();
+    const [item] = await waiting();
+    expect((await confirm(item.card, key)).status).toBe(401);
+    expect((await send('GET', `${IB}/waiting`, key)).status).toBe(401);
+    expect(await waiting(staff(other))).toEqual([]);
+    expect((await confirm(item.card, staff(other))).status).toBe(403);
+    expect(await cityNow()).toBe('Venice');
+  });
+
+  test('a card that ran out is made again for a day, then it is gone', async () => {
+    await rename();
+    const [item] = await waiting();
+    await db('ib_pending_actions').where({ id: item.id }).update({ expires_at: new Date(Date.now() - 1000) });
+    const again = await send('POST', `${IB}/show-again`, staff(), { pending_action_id: item.id });
+    expect(again.status).toBe(200);
+    expect((await confirm(again.body.pendingAction)).body).toMatchObject({ success: true });
+    expect(await cityNow()).toBe('Nokomis');
+    await rename('Osprey');
+    await db('ib_tasks').where({ actor_id: owner }).update({ created_at: new Date(Date.now() - 25 * 3600 * 1000) });
+    expect(await waiting()).toEqual([]);
+  });
+
+  test('a request that waited through the nightly cleanup still opens as a fresh card', async () => {
+    await rename();
+    const [item] = await waiting();
+    await db('ib_pending_actions').where({ id: item.id }).update({ expires_at: new Date(Date.now() - 1000) });
+    await require('../services/intelligence-bar/tasks').purgeExpiredTasks();
+    expect((await db('ib_pending_actions').where({ id: item.id }).first('params')).params).not.toHaveProperty('_ib_task_context');
+    const again = await send('POST', `${IB}/show-again`, staff(), { pending_action_id: item.id });
+    expect(again.status).toBe(200);
+    expect((await confirm(again.body.pendingAction)).body).toMatchObject({ success: true });
+    expect(await cityNow()).toBe('Nokomis');
+  });
+
+  test('with the list it waits in switched off, nothing can be asked for and the look-ups stay', async () => {
+    process.env.GATE_IB_PLATFORM = 'false';
+    try {
+      const names = (await rpc('tools/list')).tools.map((tool) => tool.name);
+      expect(names).toContain('query_customers');
+      expect(names).not.toContain('suggest_change');
+      expect((await rename()).error).toContain('unknown tool');
+    } finally { process.env.GATE_IB_PLATFORM = 'true'; }
+  });
+
+  test('"Make changes" off leaves the look-ups and takes the asking away', async () => {
+    expect((await access({ changes: false })).body.changes).toBe(false);
+    const names = (await rpc('tools/list')).tools.map((tool) => tool.name);
+    expect(names).toContain('query_customers');
+    expect(names).not.toContain('suggest_change');
+    expect(await rename()).toEqual({ error: 'unknown tool: suggest_change' });
+    expect((await rpc('initialize', {})).instructions).toContain('look-ups only');
+    expect((await send('POST', '/api/admin/claude-access/key', staff())).body.access.changes).toBe(false);
+    expect((await access({ changes: 'yes' })).status).toBe(400);
+  });
+
+  test('an area that is off, the write pause, an unknown name and a wrong input each refuse with no card', async () => {
+    await access({ areasOff: ['money'] });
+    expect((await rename()).code).toBe('area_off');
+    expect((await use('find_changes', { words: 'customer city' })).data.every_change).not.toContain('update_customer');
+    await access({ areasOff: [] });
+    process.env.IB_WRITES_DISABLED = 'true';
+    expect((await rename()).code).toBe('writes_disabled');
+    delete process.env.IB_WRITES_DISABLED;
+    const ask = (change, input) => use('suggest_change', { change, input, why: 'Test' });
+    expect((await ask('query_customers', {})).code).toBe('unknown_change');
+    expect((await ask('request_instant_payout', {})).code).toBe('unknown_change');
+    expect((await ask('update_customer', { nope: true })).code).toBe('invalid_input');
+    expect((await use('suggest_change', { change: 'update_customer', input: { customer_id: customer, updates: { city: 'X' } } })).code).toBe('invalid_input');
+    expect((await ask('update_customer', { customer_id: crypto.randomUUID(), updates: { city: 'X' } })).error).toBeTruthy();
+    expect(await waiting()).toEqual([]);
+  });
+
+  test('finding a change names it with what it takes', async () => {
+    const found = (await use('find_changes', { words: 'move a visit to another day' })).data;
+    expect(found.changes.map((row) => row.change)).toContain('move_stops_to_day');
+    expect(found.changes[0].input_schema.type).toBe('object');
+    expect(found.every_change).toEqual(expect.arrayContaining(['send_sms', 'reschedule_appointment', 'adjust_stock']));
+  });
+
+  describe('a staff document', () => {
+    const paper = crypto.randomUUID();
+    const title = `Synthetic letter ${paper.slice(0, 8)}`;
+    const versions = () => db('document_template_versions').where({ template_id: paper }).orderBy('version_number').select('version_number', 'body', 'published_at');
+    const suggest = (edits) => use('suggest_change', { change: 'draft_staff_document', input: { document: title, edits }, why: 'New score wording' });
+    beforeAll(async () => {
+      process.env.GATE_CONTROLLED_STAFF_DOCUMENTS = 'true';
+      await db('document_templates').insert({ id: paper, template_key: `staff.${paper}`, name: title, category: 'staff', document_type: 'policy', audience: 'staff', staff_kind: 'policy', staff_access: 'admin', status: 'active' });
+    });
+    beforeEach(async () => {
+      await db('document_template_versions').where({ template_id: paper }).del();
+      await db('document_template_versions').insert({ template_id: paper, version_number: 1, title, body: '## Score {#score}\n\nThe limit is 79.\n\n## Phones {#phones}\n\nHands free. Hands free.',
+        staff_metadata: JSON.stringify({ owner_role: null, review_on: null, citations: [], fields: [] }), published_at: new Date(), effective_at: new Date() });
+    });
+    afterAll(() => db('document_templates').where({ id: paper }).del());
+
+    test('is read word for word, and the owner\'s tap saves a draft that is not issued', async () => {
+      expect((await use('read_staff_document', { document: title.toUpperCase() })).data).toMatchObject({ document: title, version: 1, waiting_draft: false, text: expect.stringContaining('The limit is 79.') });
+      const asked = await suggest([{ old_text: 'The limit is 79.', new_text: 'Truck care is 15%.' }]);
+      expect(asked.data).toMatchObject({ waiting_for_owner: true });
+      expect(await versions()).toHaveLength(1);
+      const [item] = await waiting();
+      expect(JSON.stringify(item.card.contract.plain)).toEqual(expect.stringMatching(/The limit is 79\..*Truck care is 15%\..*Nobody works from it until you issue it/));
+      expect((await confirm(item.card)).status).toBe(200);
+      const [first, second] = await versions();
+      expect(first.body).toContain('The limit is 79.');
+      expect(second).toMatchObject({ version_number: 2, published_at: null, body: first.body.replace('The limit is 79.', 'Truck care is 15%.') });
+      expect((await use('read_staff_document', { document: title })).data).toMatchObject({ version: 2, waiting_draft: true });
+    });
+
+    test('words that are missing or there twice make no card', async () => {
+      expect(JSON.stringify(await suggest([{ old_text: 'Not in there.', new_text: 'x' }]))).toContain('not in the document');
+      expect(JSON.stringify(await suggest([{ old_text: 'Hands free.', new_text: 'x' }]))).toContain('more than once');
+      expect(await waiting()).toEqual([]);
+    });
+
+    test('a version somebody saved after the card was made wins: the card saves nothing', async () => {
+      await suggest([{ old_text: 'The limit is 79.', new_text: 'Truck care is 15%.' }]);
+      const [item] = await waiting();
+      const [first] = await db('document_template_versions').where({ template_id: paper });
+      await db('document_template_versions').insert({ template_id: paper, version_number: 2, title, body: `${first.body} Edited.`, staff_metadata: JSON.stringify(first.staff_metadata) });
+      await confirm(item.card);
+      expect(await versions()).toHaveLength(2);
+    });
+  });
+
+  test('the equipment list, and one machine with its service and maintenance', async () => {
+    const tag = `Synthetic Fogger ${owner.slice(0, 8)}`;
+    const [kept] = await db('equipment').insert({ name: `${tag} A`, category: 'tool', status: 'active', purchase_price: 412.5, purchase_date: '2026-03-01' }).returning('id');
+    const [gone] = await db('equipment').insert({ name: `${tag} B`, category: 'tool', status: 'retired' }).returning('id');
+    try {
+      await db('maintenance_schedules').insert({ equipment_id: kept.id, task_name: 'Oil change', interval_days: 90, is_active: true });
+      await db('maintenance_records').insert({ equipment_id: kept.id, maintenance_type: 'preventive', task_name: 'Oil change', performed_at: '2026-09-01' });
+      expect((await use('get_equipment', { name: tag })).data.equipment).toMatchObject({ name: `${tag} A`, price: '412.50', bought_on: '2026-03-01', service: [{ task_name: 'Oil change' }], maintenance: [{ task_name: 'Oil change' }] });
+      expect((await use('get_equipment', { name: tag, include_gone: true })).data).toMatchObject({ count: 2 });
+      expect((await use('get_equipment', { name: '100%_none' })).data).toMatchObject({ count: 0 });
+    } finally { await db('equipment').whereIn('id', [kept.id, gone.id]).del(); }
+  });
+});

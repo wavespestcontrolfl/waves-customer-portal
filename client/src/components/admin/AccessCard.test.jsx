@@ -11,7 +11,7 @@ const area = (id, label, on = true) => ({ id, label, on });
 const KEY = { endsAt: '2027-01-27T17:00:00Z', lastUsedAt: null };
 
 beforeEach(() => {
-  server = { status: 200, phones: [], access: { on: true, key: null, areas: [area('money', 'Money'), area('staff', 'Staff', false)] }, sent: [] };
+  server = { status: 200, phones: [], access: { on: true, changes: true, key: null, areas: [area('money', 'Money'), area('staff', 'Staff', false)] }, sent: [] };
   vi.stubGlobal('fetch', vi.fn(async (url, { method = 'GET', body } = {}) => {
     const path = String(url).replace('/api/admin', '');
     if (method !== 'GET') server.sent.push([method, path, body ? JSON.parse(body) : null]);
@@ -22,7 +22,7 @@ beforeEach(() => {
     if (path === '/claude-access/key') { server.access = { ...server.access, key: null }; return reply(200, server.access); }
     if (method === 'PUT') {
       const change = JSON.parse(body);
-      server.access = { ...server.access, ...(change.on === undefined ? {} : { on: change.on }),
+      server.access = { ...server.access, ...(change.on === undefined ? {} : { on: change.on }), ...(change.changes === undefined ? {} : { changes: change.changes }),
         areas: server.access.areas.map((row) => (change.areasOff ? { ...row, on: !change.areasOff.includes(row.id) } : row)) };
     }
     return reply(server.status, server.access);
@@ -49,6 +49,14 @@ it('turns one area off and leaves the ones already off alone', async () => {
   fireEvent.click(await screen.findByRole('switch', { name: 'Money' }));
   await waitFor(() => expect(screen.getByRole('switch', { name: 'Money' })).toHaveAttribute('aria-checked', 'false'));
   expect(server.sent).toEqual([['PUT', '/claude-access', { areasOff: ['money', 'staff'] }]]);
+});
+
+it('turns changes off and leaves the look-ups on', async () => {
+  render(<AccessCard />);
+  fireEvent.click(await screen.findByRole('switch', { name: 'Make changes' }));
+  await waitFor(() => expect(screen.getByRole('switch', { name: 'Make changes' })).toHaveAttribute('aria-checked', 'false'));
+  expect(server.sent).toEqual([['PUT', '/claude-access', { changes: false }]]);
+  expect(screen.getByRole('switch', { name: 'Claude' })).toHaveAttribute('aria-checked', 'true');
 });
 
 it('a change that is not saved says so and leaves the switch on', async () => {

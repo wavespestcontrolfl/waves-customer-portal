@@ -230,6 +230,7 @@ export const ONE_TIME_MOSQUITO_FLOOR = 199;
 // visit on a new quote; mirrors server PLAN_CUSTOMER_MINIMUM
 // (pricing-engine/one-time-minimum.js, owner 2026-12-28).
 export const PLAN_CUSTOMER_MINIMUM = 149;
+const oneTimeMinimum = (usual, isRC) => (isRC ? PLAN_CUSTOMER_MINIMUM : usual);
 
 // One-time mosquito base price for a treatable area, mirroring the
 // server-authoritative band (server/services/pricing-engine/constants.js
@@ -753,7 +754,7 @@ function clientPestFootprintBrackets(useLargeHomeBrackets) {
 }
 
 function clientOneTimePestWithClamp(discountedOneTimePrice, quarterlyBase, inputs, isRC) {
-  const fp = Math.max(isRC ? PLAN_CUSTOMER_MINIMUM : ONE_TIME_PEST_NEW_RULE.floor, discountedOneTimePrice);
+  const fp = Math.max(oneTimeMinimum(ONE_TIME_PEST_NEW_RULE.floor, isRC), discountedOneTimePrice);
   const unclamp = isRC && inputs.oneTimePestMemberPerkUnclamped === true;
   return !unclamp && fp <= quarterlyBase + 99 ? quarterlyBase + 100 : fp;
 }
@@ -2573,11 +2574,8 @@ export function calculateEstimate(inputs) {
     // This fallback prices under the 2026-11-26 rules it mirrors (palm credit minimum, one-time lawn rise), so the
     // server's saved-estimate reader replays the saved quote under them (estimate-floor-signal-replay.js).
     legacyPricingRules: false,
-    // One-time pest for new quotes (2026-11-26): this fallback prices under the new rule.
-    legacyOneTimePestBuffer: false,
-    // The plan customer's $149 one-time minimum (2026-12-28): this fallback prices at it.
-    legacyOneTimePestMin199: false,
-    legacyOneTimeMosquitoMin199: false,
+    // One-time pest for new quotes (2026-11-26) and the plan customer's $149 one-time minimum (2026-12-28): this fallback prices under both.
+    legacyOneTimePestBuffer: false, legacyOneTimePestMin199: false, legacyOneTimeMosquitoMin199: false,
     // Pest above the 5,500 sq ft table (2026-11-26): the premium is server-only (its rate and start are code constants there; this
     // mirror keeps the table as a literal, so it cannot price the premium in step with the server). At or below 5,500 the premium is
     // zero and the fallback is the new rule (false). Above it with pest requested the fallback priced the flat top, so it does not
@@ -3410,7 +3408,7 @@ export function calculateEstimate(inputs) {
     const p = oneTimeMosquitoLadderPrice(treatableSqFt);
     const addOns = mosquitoStationCount * 75 + mosquitoDunkCount * 15;
     // The minimum applies after the recurring-customer perk, as on the server.
-    const fp = Math.max(isRC ? PLAN_CUSTOMER_MINIMUM : ONE_TIME_MOSQUITO_FLOOR, Math.round((p + addOns) * rD));
+    const fp = Math.max(oneTimeMinimum(ONE_TIME_MOSQUITO_FLOOR, isRC), Math.round((p + addOns) * rD));
     const detailParts = [];
     if (mosquitoStationCount > 0) detailParts.push(`${mosquitoStationCount} stations`);
     if (mosquitoDunkCount > 0) detailParts.push(`${mosquitoDunkCount} Bti dunks`);

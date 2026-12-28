@@ -334,7 +334,7 @@ const {
   COMMERCIAL_SCOPED_ONETIME_SERVICES,
   markCommercialOneTimeLine,
 } = require('./commercial-helpers');
-const { oneTimeMinimumStamps, legacyOneTimeMinimum, stampOneTimeMinimumOnLine } = require('./one-time-minimum');
+const { oneTimeMinimumStamps, usesPlanCustomerMinimum, stampOneTimeMinimumOnLine } = require('./one-time-minimum');
 const { resolveCommercialCadence, resolveCommercialPestCadenceOverride, resolveCommercialLawnCadenceOverride } = require('./commercial-risk-type');
 
 function shouldShareFireAntVisitCharges(input) {
@@ -2050,9 +2050,7 @@ function generateEstimate(rawInput, opts) {
     // Termite bait % discount exclusion stamp (owner 2026-11-28): true = priced before the exclusion (receives tier %).
     legacyTermiteBaitPercentDiscount: legacyTermiteBaitPercentDiscount(input),
     // Mosquito flat +10% water rule stamp (owner 2026-12-01): true = priced before flat-10 (graduated water + irrigation).
-    legacyMosquitoWaterFlat: legacyMosquitoWaterFlat(input), legacyMosquitoPlanPrices: legacyMosquitoPlanPrices(input), legacySealSpotPrice: require('./seal-spot-price').legacySealSpotPrice(input),
-    // The $149 one-time pest and mosquito minimum (owner 2026-12-28): true = made at the old $199.
-    ...oneTimeMinimumStamps(input),
+    legacyMosquitoWaterFlat: legacyMosquitoWaterFlat(input), legacyMosquitoPlanPrices: legacyMosquitoPlanPrices(input), legacySealSpotPrice: require('./seal-spot-price').legacySealSpotPrice(input), ...oneTimeMinimumStamps(input),
     // Bed bug subcontract 1.25x vendor floor stamp (2026-12-02): true = priced before floor after size modifiers.
     legacyBedBugSubcontractFloor: legacyBedBugSubcontractFloor(input),
     palmPricingV2: resolvePalmPricingV2(input), ...require('./exclusion-pricing-v2').exclusionPricingV2MetadataFields(input),
@@ -2765,8 +2763,7 @@ function generateEstimate(rawInput, opts) {
           // Same incentive clamp anchor as the footprint pricer: the
           // band-priced recurring line's per-visit, when one was priced.
           recurringPerVisit: lineItems.find(l => l.service === 'pest_control' && l.pricingBasis === 'caller_stated_bedroom_count')?.basePrice ?? null,
-          bedroomCount: input.unitBandPricing.bedroomCount,
-          planCustomerMinimum: isExistingRecurringMember && !legacyOneTimeMinimum(input, 'one_time_pest'),
+          bedroomCount: input.unitBandPricing.bedroomCount, planCustomerMinimum: usesPlanCustomerMinimum(input, 'one_time_pest', isExistingRecurringMember),
         })
         : oneTimeVerdict.status === 'untrusted'
         ? unitBandQuoteRequiredLine('one_time_pest', oneTimeVerdict.reason)
@@ -2798,8 +2795,7 @@ function generateEstimate(rawInput, opts) {
         // Only read when the visit prices its own quarterly baseline (no plan on the quote); with a plan it anchors on the plan line.
         legacyPestAboveTable: legacyPestAboveTable(input),
         pestLargeHomeBrackets: usePestLargeHomeBracketsForOneTime,
-        oneTimePestMemberPerkUnclamped: unclampOneTimePestMemberPerk,
-        planCustomerMinimum: isExistingRecurringMember && !legacyOneTimeMinimum(input, 'one_time_pest'),
+        oneTimePestMemberPerkUnclamped: unclampOneTimePestMemberPerk, planCustomerMinimum: usesPlanCustomerMinimum(input, 'one_time_pest', isExistingRecurringMember),
       });
       lineItems.push(result);
     }
@@ -2859,8 +2855,7 @@ function generateEstimate(rawInput, opts) {
     const result = priceOneTimeMosquito(property, {
       stationCount: services.oneTimeMosquito.stationCount,
       dunkCount: services.oneTimeMosquito.dunkCount,
-      isRecurringCustomer,
-      planCustomerMinimum: isExistingRecurringMember && !legacyOneTimeMinimum(input, 'one_time_mosquito'),
+      isRecurringCustomer, planCustomerMinimum: usesPlanCustomerMinimum(input, 'one_time_mosquito', isExistingRecurringMember),
       // Same caller contract as commercial mosquito: a synthesized lot
       // (public wizard sqft×4, lead automation default) arrives as
       // lotSizeMeasured:false and routes the line to review rather than
@@ -4307,8 +4302,7 @@ function generateEstimate(rawInput, opts) {
     if (line && LAWN_ONE_LANE_SERVICES.has(line.service)) line.legacyLawnOneLane = legacyLawnOneLane(input);
     stampLawnMinRaiseOnLine(line, input);
     stampTermiteBaitRuleOnLine(line, input);
-    stampMosquitoRulesOnLine(line, input);
-    stampOneTimeMinimumOnLine(line, input);
+    stampMosquitoRulesOnLine(line, input); stampOneTimeMinimumOnLine(line, input);
     if (line && PRICE_RULE_FIX_SERVICES.has(line.service)) line.legacyPricingRules = legacyPricingRules(input, line.service === 'commercial_pest' ? 'pest_control' : null);
   }
 

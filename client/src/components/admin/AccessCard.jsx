@@ -100,6 +100,9 @@ function ClaudeAccess({ access, setAccess, ask }) {
       {newKey ? <NewKey key={newKey} value={newKey} onClose={() => setNewKey("")} />
         : <ClaudeKey keyInfo={access.key} busy={busy} onMake={makeKey} onDelete={deleteKey} />}
       <div className="border-t border-hairline border-zinc-200 pt-2">
+        <Line label="Make changes">
+          <Switch aria-label="Make changes" checked={access.changes} disabled={busy || !access.on} onChange={(changes) => save({ changes })} />
+        </Line>
         {access.areas.map(({ id, label, on }) => (
           <Line key={id} label={label}>
             <Switch aria-label={label} checked={on} disabled={busy || !access.on} onChange={(next) => turnArea(id, next)} />

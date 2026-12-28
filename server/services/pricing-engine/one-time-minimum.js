@@ -29,8 +29,9 @@ function legacyMinimum(input, rule) {
 
 const oneTimeMinimumStamps = (input) => Object.fromEntries(RULES.map((rule) => [rule.stamp, legacyMinimum(input, rule)]));
 
-// Is this service's visit on a quote made at the old minimum?
-const legacyOneTimeMinimum = (input, service) => legacyMinimum(input, RULES.find((rule) => rule.service === service));
+// Does this service's visit go down to the plan customer's minimum? Only for a customer already on a plan, on a quote made at it.
+const usesPlanCustomerMinimum = (input, service, existingMember) => existingMember
+  && !legacyMinimum(input, RULES.find((rule) => rule.service === service));
 
 function stampOneTimeMinimumOnLine(line, input) {
   const rule = RULES.find((entry) => entry.service === line?.service);
@@ -40,4 +41,4 @@ function stampOneTimeMinimumOnLine(line, input) {
 // `usual` is the $199 of the service; a usual minimum set under $149 stays.
 const oneTimeMinimum = (usual, planCustomer) => (planCustomer === true ? Math.min(usual, PLAN_CUSTOMER_MINIMUM) : usual);
 
-module.exports = { PLAN_CUSTOMER_MINIMUM, RULES, STAMPS, oneTimeMinimumStamps, legacyOneTimeMinimum, stampOneTimeMinimumOnLine, oneTimeMinimum };
+module.exports = { PLAN_CUSTOMER_MINIMUM, RULES, STAMPS, oneTimeMinimumStamps, usesPlanCustomerMinimum, stampOneTimeMinimumOnLine, oneTimeMinimum };

@@ -57,9 +57,9 @@ const GEAR = {
   exclusion: { name: 'Hardware cloth, copper mesh, steel wool, sealant and snips', machine: 'Craftsman tin snips' },
   headlamp: { name: 'Headlamp or Milwaukee light', machine: 'Milwaukee M18 Rover work light' },
   gloves: { name: 'Gloves', machine: 'Vulcan blue nitrile gloves' },
-  // The gloves a product's label asks for by name (config/label-gloves.js). No pair is in Equipment yet, so they have no picture.
-  nitrile_gloves_14: { name: '14 mil nitrile gloves' },
-  laminate_gloves: { name: 'Barrier laminate gloves' },
+  // The gloves a product's label asks for by name (config/label-gloves.js): the green pair we have (owner 2026-12-28), and an example of a laminate pair.
+  nitrile_gloves_14: { name: '14 mil nitrile gloves', machine: 'flocked-nitrile-gloves' },
+  laminate_gloves: { name: 'Barrier laminate gloves', machine: 'silver-shield-barrier-laminate-gloves' },
   safety_glasses: { name: 'Safety glasses', machine: 'safety-goggles' },
   bleach: { name: 'Bleach spray and contractor bags', machine: 'trigger-spray-bottle' },
   respirator: { name: 'P100 respirator', machine: '3M half-face respirator with pink/yellow cartridges' },
@@ -226,13 +226,15 @@ const withGearPhotos = (gear) => { const photos = gearPhotos(); return gear.map(
 /** Pure: the gear, led by the pump that sprays a lawn whenever the lawn gun's tip is out. A pre-treat's pump is on its own card (pretreat-card.js). */
 const withLawnRig = (gear) => (gear.some(({ key }) => key === 'lawn_gun_tip') ? [{ key: 'lawn_rig', name: GEAR.lawn_rig.name }, ...gear] : gear);
 
-/** A visit's gear for its Brief: all of it on a cockroach visit (owner 2026-12-27), and on every other only what has steps to open; the rest is on Truck. */
+const LABEL_GLOVES = ['nitrile_gloves_14', 'laminate_gloves'];
+
+/** A visit's gear for its Brief: all of it on a cockroach visit (owner 2026-12-27), and on every other what has steps to open and the gloves its labels name (owner 2026-12-28); the rest is on Truck. */
 async function gearForCard({ facts, procedure, products, conn = db }) {
   const roach = procedure?.programKey === 'cockroach';
   const gear = await gearForVisit({ facts: roach ? { ...facts, protocolVisit: `cockroach/${procedure.visitNumber}` } : facts, products, conn });
   if (!gear) return null;
   const shown = withGearPhotos(withLawnRig(gear));
-  return roach ? shown : shown.filter(({ steps }) => steps);
+  return roach ? shown : shown.filter(({ key, steps }) => steps || LABEL_GLOVES.includes(key));
 }
 
 module.exports = { gearFor, gearForCard, gearForVisit, gearPhotos, withGearPhotos, withLawnRig, GEAR, VISIT_GEAR };

@@ -3,6 +3,7 @@
 // buttons. The office also gets the steps marked wrong and the Pest ID photos to approve, on All.
 import { useSearchParams } from 'react-router-dom';
 import DiagnoseAnswers from '../../components/protocols/DiagnoseAnswers';
+import DiagnoseReads from '../../components/protocols/DiagnoseReads';
 import DiagnoseSheet from '../../components/protocols/DiagnoseSheet';
 import IdentifySheet, { useIdentify } from '../../components/protocols/IdentifySheet';
 import MixSheet from '../../components/protocols/MixSheet';
@@ -50,6 +51,7 @@ export default function SopsPage({ renderHubHeader, isAdmin }) {
       {renderHubHeader({ actions, secondarySections: SOP_VIEWS, secondaryActiveKey: view, onSecondaryChange: setView, secondaryAriaLabel: 'SOPs view' })}
       {office && <SopStepReports />}
       {office && <DiagnoseAnswers />}
+      {office && <DiagnoseReads />}
       <SopLibrary searchParams={params} view={view}>{office && <PestPhotoLibrary />}</SopLibrary>
       {tool === 'Mix' && <MixSheet lines={LINES[view]} onClose={close} />}
       <PhotoTool tool={tool} identify={identify} isAdmin={isAdmin} line={LINES[view]?.[0]} onClose={close} />
