@@ -117,6 +117,23 @@ test('Velista starts at 14.2 g for large patch, Acelepryn is for caterpillars on
   expect((await card('Dismiss 64 oz'))[0].warning).toMatch(/sand with under 1% organic matter/);
 });
 
+test('Primo Maxx, Chelated Iron Plus and Dimension 18-0-10 give the label rates, under the catalog\'s names', async () => {
+  const DIMENSION = 'LESCO Dimension 0.21% 18-0-10 50% PolyPlus OPTI45 MOP Pre-Emergent Plus Fertilizer';
+  const card = async (name) => { mockCatalog = [{ name, active: true, label_verified_at: VERIFIED }]; return (await ask({ product_name: name, water_gal: 6 }, TECH)).uses; };
+  const ratesOf = ({ rates }) => rates.map(({ rate }) => parseFloat(rate));
+  for (const name of ['Primo Maxx', 'Primo Maxx Plant Growth Regulator for Turf']) {
+    const [use, ...others] = await card(name);
+    expect([use.use, others.length, ratesOf(use)]).toEqual(['St. Augustine lawn', 0, [0.1, 0.125, 0.15]]);
+    expect(use.rates[0]).toMatchObject({ start_here: true, covers_sqft: 3000 });
+  }
+  for (const name of ['LESCO Chelated Iron Plus', 'LESCO 12-0-0 Chelated Iron Plus']) {
+    const [use] = await card(name);
+    expect(ratesOf(use)).toEqual([6, 7.5, 9]);
+    expect(use.rates[0]).toMatchObject({ start_here: true, amount: '12 fl oz', covers_sqft: 2000 });
+  }
+  expect((await card(DIMENSION)).map((use) => [use.use, ...ratesOf(use)])).toEqual([['Before crabgrass comes up', 4.04], ['Crabgrass just coming up', 5.46]]);
+});
+
 test('Strobe Pro in a backpack takes the label\'s 5 gal per 1,000 sq ft, so it stays under 0.62 fl oz a gallon', async () => {
   const [name] = Object.entries(require('../config/target-rates')).find(([, uses]) => uses.some((use) => use.spotGalPer1000 === 5));
   mockCatalog = [{ name, active: true, label_verified_at: VERIFIED }];

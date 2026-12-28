@@ -200,7 +200,7 @@ it("shows the customer's photos once, marks them seen once opened, and has Detai
   const onOpenDetails = vi.fn();
   render(<MemoryRouter><StopBrief services={[VISIT, { ...VISIT, id: 'v2' }]} onOpenDetails={onOpenDetails} /></MemoryRouter>);
   await act(async () => {});
-  expect(adminFetch.mock.calls[0][0]).toMatch(/\?peek=1$/);
+  expect(adminFetch.mock.calls[0][0]).toMatch(/\?peek=1&price=1$/);
   expect(adminFetch).not.toHaveBeenCalledWith('/admin/schedule/v1/visit-brief');
   fireEvent.click(screen.getByRole('button', { name: /Customer photos/ }));
   await act(async () => {});
@@ -354,4 +354,27 @@ it('names the plan to offer when the home has none', async () => {
   render(show(VISIT));
   expect(await screen.findByText('No Lawn Care plan on file')).toBeVisible();
   expect(screen.getByText('Offer')).toBeVisible();
+});
+
+it('shows the price of every visit on the stop, what makes it up, what to collect, and a shared price list once', async () => {
+  const groups = [{ title: 'Trapping', rows: [{ label: 'Each extra check', price: '$95' }] }];
+  const prices = {
+    v1: { name: 'Rodent Sanitation', amount: '$790', rows: [{ label: 'Up to 750 sq ft', price: '$695' }], groups },
+    v2: { name: 'Rodent Trapping', amount: null, rows: [], groups },
+  };
+  adminFetch.mockImplementation(async (url) => ({ price: prices[url.split('/')[3]] }));
+  const { container } = render(<MemoryRouter><StopBrief onOpenDetails={vi.fn()} services={[{ ...VISIT, billingLane: { openBalance: 45 } }, { ...VISIT, id: 'v2' }]} /></MemoryRouter>);
+  await act(async () => {});
+  const price = screen.getByRole('region', { name: 'Price' });
+  expect([...price.querySelectorAll('.stop-price-row')].map((row) => row.textContent)).toEqual([
+    'Rodent Sanitation$790', 'Up to 750 sq ft$695', expect.stringMatching(/^Collect.*\$45/), 'Each extra check$95',
+  ]);
+  expect(container.textContent.match(/Collect/g)).toHaveLength(1);
+});
+
+it('has no Price section when the server sends no price and nothing is owed', async () => {
+  adminFetch.mockResolvedValue(brief({ text: 'Skip the back yard' }));
+  render(show(VISIT));
+  await act(async () => {});
+  expect(screen.queryByRole('region', { name: 'Price' })).toBeNull();
 });

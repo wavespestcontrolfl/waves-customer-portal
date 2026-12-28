@@ -25,7 +25,7 @@ const { TERMINAL_ROW_STATUSES } = require('../visit-context/statuses');
 const { UUID_RE } = require('./task-context');
 const { dateOnlyString } = require('../../utils/date-only');
 const { etDateString } = require('../../utils/datetime-et');
-const { METHOD_WORDS, AREAS, PEST, RESERVICE_KEYS, lineOf } = require('./complete-visit-lines');
+const { METHOD_WORDS, PRODUCT_METHOD_WORDS, AREAS, RODENTS, TRAP_ACTIONS, PEST, RESERVICE_KEYS, lineOf } = require('./complete-visit-lines');
 
 // Loaded on use: both reach a route file, which this module's own load must not.
 const pestRecap = () => require('../pest-recap');
@@ -37,7 +37,7 @@ const TSP_PER_FL_OZ = 6;
 const COMPLETE_VISIT_TOOLS = [
   {
     name: 'complete_visit',
-    description: `Complete ONE of today's regular pest control visits or pest re-services, or, where switched on, a regular tree & shrub visit or a lawn re-service, as its Complete sheet does. The first call returns a PREVIEW and changes nothing; the operator approves on the confirmation card.
+    description: `Complete ONE of today's regular pest control visits or pest re-services, or, where switched on, a regular tree & shrub visit, a lawn re-service, a rodent trapping visit or a mosquito visit, as its Complete sheet does. The first call returns a PREVIEW and changes nothing; the operator approves on the confirmation card.
 NEVER GUESS OR FILL IN: pass only products, amounts, units, methods and areas the operator said. Leave out what they did not say; the tool answers with what is missing, then ask them. Never take an amount from an earlier visit or a label.
 report is what the customer reads: write it only from what the operator said was done, in plain sentences, with no promises and no word like "safe" or "guaranteed". The card shows it word for word.
 Effects: records the visit and its products, takes them out of stock, makes the invoice or saved-card charge the card names, sends the customer their report, and asks for a review when one is due. The text and the review ask can't be turned off here: for that, or to add photos, the operator uses the visit's own sheet.
@@ -61,6 +61,21 @@ Use for: "complete Dana's visit, 4 ounces of Suspend SC, perimeter spray outside
               sqft: { type: 'number', description: 'Square feet treated with it, only when the tool asks and the operator said it ("the whole lawn" = the size the tool named)' },
             },
             required: ['name'],
+          },
+        },
+        tank_gallons: { type: 'number', description: 'Mosquito visits: gallons of the visit’s own barrier mix sprayed ("sprayed three gallons"). The tool works out the products. Never a gallon amount of one product.' },
+        traps: {
+          type: 'object',
+          description: 'Rodent trapping visits, only what was said. No products on these.',
+          properties: {
+            set: { type: 'integer', description: 'Traps they said they set or put out' },
+            checked: { type: 'integer', description: 'Traps already out that they said they checked' },
+            caught: { type: 'integer', description: 'Rodents caught. 0 only when they said none' },
+            caught_in: { type: 'array', maxItems: 99, items: { type: 'integer' }, description: 'Trap numbers on the map that caught something' },
+            not_reached: { type: 'array', maxItems: 99, items: { type: 'integer' }, description: 'Trap numbers on the map they could not reach' },
+            rodent: { type: 'string', enum: RODENTS },
+            actions: { type: 'array', items: { type: 'string', enum: TRAP_ACTIONS } },
+            from_truck: { type: 'integer', description: 'On a later visit: new traps taken off the truck, below zero for traps put back' },
           },
         },
         areas: { type: 'array', items: { type: 'string', enum: AREAS }, description: 'Pest visits: where they treated, as said' },
@@ -113,10 +128,10 @@ const wrongKind = () => ownSheet('That kind of visit can’t be completed from t
 
 // The recap's own answer for "a plain pest visit" (pest control, no typed form, no project, no area add-on), and the
 // one-tap report's own scope: a visit of a recurring series or a re-service (admin-dispatch.js pest-recap/context).
-function kindRefusal(ctx) {
+function kindRefusal(ctx, line) {
   if (!ctx.ok || ctx.catalogLoadFailed || ctx.existingRecordLoadFailed) return refusal('The visit could not be read. Try again.', 'unreadable');
   if (['catalog_unavailable', 'profile_unavailable'].includes(ctx.reason)) return refusal('The visit could not be read. Try again.', 'unreadable');
-  if (ctx.eligible !== true || !(ctx.service.isRecurring || isReservice(ctx.service))) return wrongKind();
+  if (ctx.eligible !== true || !(line.oneTime || ctx.service.isRecurring || isReservice(ctx.service))) return wrongKind();
   if (ctx.existingRecord) return ownSheet('That visit already has a service record.', 'has_record');
   return null;
 }
@@ -165,6 +180,7 @@ function matchProduct(name, catalog) {
 
 // How it went down, and the square feet where that needs them.
 function readApplication(said, row, { line, ctx }, missing) {
+  if (line.methodOf) return { method: line.methodOf(row) };
   const method = line.methods.includes(said.method) ? said.method : null;
   if (!method) missing.push(`how ${row.name} was applied (${line.methods.map((key) => METHOD_WORDS[key]).join(', ')})`);
   if (!line.needsSqft(row, method)) return method && { method };
@@ -180,7 +196,7 @@ function readProduct(said, kind, missing) {
     missing.push(options.length ? `which "${said.name}": ${options.join(', ')}` : `which product "${said?.name || ''}" is: no product in Inventory has that name`);
     return null;
   }
-  const measure = voice().productMeasure(row);
+  const measure = kind.line.counted(row) ? 'count' : voice().productMeasure(row);
   const units = voice().UNITS_BY_MEASURE[measure];
   const unit = voice().sheetUnit(said.unit, measure);
   const amount = Number(said.amount);
@@ -188,46 +204,57 @@ function readProduct(said, kind, missing) {
   if (!hasAmount) missing.push(`how much ${row.name}`);
   if (!unit) missing.push(`the unit for ${row.name} (${units.map(unitWords).join(', ')})`);
   const applied = readApplication(said, row, kind, missing);
-  return hasAmount && unit && applied ? { row, amount, unit, ...applied } : null;
+  return hasAmount && unit && applied ? { row, amount, unit, ...applied, tank: said.tank } : null;
+}
+
+// Where, and what for. Only the pest sheet records what a product was for.
+function readPlace(input, line, missing) {
+  const areas = line.areas.filter((area) => (input.areas || []).includes(area));
+  if (line.areas.length && !areas.length) missing.push('where they treated (inside, outside, garage)');
+  return { areas, pests: [...new Set((line === PEST && input.pests ? input.pests : []).map((pest) => String(pest).trim()).filter(Boolean))] };
 }
 
 // Everything the operator still has to say, asked in one go.
 function readWork(input, kind) {
   const missing = [];
-  const said = Array.isArray(input.products) ? input.products : [];
-  if (!said.length) missing.push('which products were used, and how much of each');
+  const { line } = kind;
+  // `tank` goes to the completion as it is, so it only ever comes from the visit's own mix, never from the call.
+  const named = (Array.isArray(input.products) ? input.products : []).map((entry) => ({ ...entry, tank: undefined }));
+  const said = [...line.mixed(input, { ctx: kind.ctx, named }, missing), ...named];
+  if (line.noProducts && said.length) return ownSheet('A product on that visit has to be added there.', 'own_questions');
+  if (!line.noProducts && !said.length) missing.push('which products were used, and how much of each');
   const products = said.map((entry) => readProduct(entry, kind, missing)).filter(Boolean);
-  const areas = kind.line.areas.filter((area) => (input.areas || []).includes(area));
-  if (kind.line.areas.length && !areas.length) missing.push('where they treated (inside, outside, garage)');
+  const { areas, pests } = readPlace(input, line, missing);
+  const counts = line.work(input, kind.ctx, missing);
   const report = String(input.report || '').trim();
   if (!report) missing.push('what was done, for the customer’s report');
   if (missing.length) return refusal(`Ask the operator: ${missing.join('; ')}.`, 'missing_details', { missing });
   if (new Set(products.map((p) => p.row.id)).size !== products.length) return refusal('The same product is listed twice. Ask for one total amount.', 'duplicate_product');
-  const own = products.map(({ row }) => kind.line.refuses(row)).find(Boolean);
+  const own = products.map(({ row }) => line.refuses(row)).find(Boolean) || line.workRefusal(kind.ctx, counts);
   if (own) return ownSheet(own, 'own_questions');
-  // Only the pest sheet records what a product was for.
-  const pests = [...new Set((kind.line === PEST && input.pests ? input.pests : []).map((pest) => String(pest).trim()).filter(Boolean))];
   const banned = report.length > REPORT_MAX ? ['too long'] : customerCopyViolations([report, ...pests].join('. '));
   if (banned.length) return refusal(`The report can’t go to a customer as written (${banned.join(', ')}). Reword it.`, 'report_wording');
-  return { products, areas, pests, report };
+  return { products, areas, pests, report, counts, counted: line.workWords(counts) };
 }
 
-function productLine(product, { areas, pests }) {
+function productLine(product, { areas, pests }, { line, ctx }) {
   const spoon = product.unit === 'tsp';
+  const targets = line.targets || pests;
   return {
     productId: product.row.id,
     applicationMethod: product.method,
-    ...(pests.length ? { targets: pests } : {}),
+    ...(targets.length ? { targets } : {}),
     totalAmount: spoon ? Math.round((product.amount / TSP_PER_FL_OZ) * 1000) / 1000 : product.amount,
     amountUnit: spoon ? 'fl_oz' : product.unit,
-    applicationArea: areas.join(', '),
+    applicationArea: line.areaOf ? line.areaOf(product.row, ctx) : areas.join(', '),
     ...(product.sqft ? { areaValue: product.sqft, areaUnit: 'sqft' } : {}),
+    ...product.tank,
   };
 }
 
 // A re-service: each thing the customer reported needs the operator's answer, as on the sheet.
-async function readAnswers(input, service, products) {
-  if (!isReservice(service) || !require('../../config/feature-gates').reserviceAsksLive()) return { items: [], body: {} };
+async function readAnswers(input, service, { products, noAsks }) {
+  if (noAsks || !isReservice(service) || !require('../../config/feature-gates').reserviceAsksLive()) return { items: [], body: {} };
   const asks = await require('../reservice-asks').gatherReserviceAsks(service.id);
   if (!asks.ok) return refusal('What the customer reported could not be read. Try again.', 'unreadable');
   if (!asks.items.length) return { items: [], body: {} };
@@ -284,11 +311,11 @@ async function buildPlan(input) {
   if (early) return early;
   const line = await lineOf(id);
   const ctx = await line.read(id);
-  const refused = kindRefusal(ctx) || await attachedRefusal(row, line);
+  const refused = kindRefusal(ctx, line) || await attachedRefusal(row, line);
   if (refused) return refused;
   const work = readWork(input, { line, ctx });
   if (work.error) return work;
-  const answers = await readAnswers(input, ctx.service, work.products);
+  const answers = await readAnswers(input, ctx.service, { products: work.products, noAsks: line.noAsks });
   if (answers.error) return answers;
   const bill = await readBill(id, row.customer_id);
   if (bill.error) return bill;
@@ -300,13 +327,13 @@ function planOf({ line, ctx, row, work, answers, bill }) {
   const body = {
     visitOutcome: 'completed',
     expectedVisit: identityOf(service, row),
-    products: work.products.map((product) => productLine(product, work)),
+    products: work.products.map((product) => productLine(product, work, { line, ctx })),
     areasServiced: work.areas,
     technicianNotes: work.report,
     // The report's own summary. Without it the completion writes one of its own from the notes.
     customerRecap: work.report,
     sendCompletionSms: true,
-    ...line.body({ reservice: isReservice(service), products: work.products, ctx }),
+    ...line.body({ reservice: isReservice(service), products: work.products, ctx, work: work.counts }),
     ...answers.body,
   };
   const { exceedsVisitLimit } = require('../complete-scheduled-service');
@@ -320,11 +347,12 @@ function planOf({ line, ctx, row, work, answers, bill }) {
     products: work.products.map((product, i) => ({
       name: product.row.name,
       amount: `${product.amount} ${unitWords(product.unit)}`,
-      method: `${METHOD_WORDS[product.method]}${product.sqft ? ` over ${product.sqft.toLocaleString('en-US')} square feet` : ''}`,
+      method: `${METHOD_WORDS[product.method] || PRODUCT_METHOD_WORDS[product.method]}${product.tank ? ` in ${product.tank.sprayedGallons} gallons of mix` : ''}${product.sqft ? ` over ${product.sqft.toLocaleString('en-US')} square feet` : ''}`,
       over_limit: exceedsVisitLimit({ amount: body.products[i].totalAmount, amountUnit: body.products[i].amountUnit, product: product.row }),
     })),
     areas: work.areas,
     pests: work.pests,
+    counted: work.counted,
     report: work.report,
     answers: answers.items,
     has_phone: service.hasPhone,
@@ -366,6 +394,7 @@ function cardLines(preview) {
     line('operational')(`Completes ${preview.service} for ${preview.customer_name} on ${preview.date}. It can’t be reopened from here`),
     ...preview.products.map((p) => `${p.name}: ${p.amount}, ${p.method}. Comes out of stock`).map(line('operational')),
     ...preview.products.filter((p) => p.over_limit).map((p) => `Check the amount: ${p.amount} of ${p.name} is more than one visit normally uses`).map(line('operational')),
+    ...preview.counted.map(line('operational')),
     ...treatedWords(preview, ', ').map((text) => `Treated: ${text}`).map(line('operational')),
     ...preview.answers.map(answerLine).map(line('operational')),
     line('comms')(`Report the customer reads: “${preview.report}”`),
@@ -404,6 +433,7 @@ function cardAloud(preview) {
   const said = [
     `Finish ${preview.service} for ${preview.customer_name}.`,
     ...preview.products.map((p) => `${p.amount.replace(/ (.+)$/, (_all, unit) => ` ${UNITS_ALOUD[unit.replace(/ /g, '_')] ?? unit}`).trim()} of ${p.name}, ${p.method}.`),
+    ...preview.counted.map(stop),
     ...treatedWords(preview, ' and ').map((text) => `Treated ${text.charAt(0).toLowerCase()}${text.slice(1)}.`),
     ...preview.answers.map((item) => stop(answerLine(item))),
     `The report says: ${stop(preview.report)}`,
