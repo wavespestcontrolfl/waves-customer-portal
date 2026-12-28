@@ -77,16 +77,18 @@ afterEach(() => {
 const question = () => screen.findByRole('dialog', { name: 'Confirmation' });
 const answer = async (label) => fireEvent.click(within(await question()).getByRole('button', { name: label }));
 const posted = () => calls.filter((c) => c.method === 'POST');
+// What one code's row says: its kind, life, code, directions, home and source.
+const rowOf = (code) => within(screen.getByText(code).parentElement);
 
 describe('CustomerAccessCodesBlock', () => {
   it('labels a code mirrored from the profile "From the profile"', async () => {
     stubFetch(() => response({ visits: VISITS, active: [row({ id: 'p1', kind: 'garage', code: '2468', instructions: null, sourceType: 'profile', sourceId: null, sourceAt: null })], found: [] }));
     render(<CustomerAccessCodesBlock customerId="customer-a" />);
-    const code = await screen.findByText('2468');
-    expect(within(code.closest('.rounded-sm')).getByText('From the profile')).toBeInTheDocument();
+    await screen.findByText('2468');
+    expect(rowOf('2468').getByText('From the profile')).toBeInTheDocument();
   });
 
-  it('lists active codes with kind, monospace code, directions, life and source, and found codes with the client sentence', async () => {
+  it('lists active codes with kind, code, directions, life and source, and found codes with the client sentence', async () => {
     stubFetch(() => response({ visits: VISITS,
 active: [
         row(),
@@ -97,18 +99,17 @@ active: [
       found: [found()],
     }));
     render(<CustomerAccessCodesBlock customerId="customer-a" />);
-    const code = await screen.findByText('1234');
+    await screen.findByText('1234');
     // a code the office accepted from a call says so
-    expect(within(screen.getByText('#4417').closest('.rounded-sm')).getByText('Call, Oct 3')).toBeInTheDocument();
+    expect(rowOf('#4417').getByText('Call, Oct 3')).toBeInTheDocument();
     // and one from an email says so too
-    expect(within(screen.getByText('#4821').closest('.rounded-sm')).getByText('Email, Oct 3')).toBeInTheDocument();
-    expect(code).toHaveClass('font-mono');
-    const first = within(code.closest('.rounded-sm'));
+    expect(rowOf('#4821').getByText('Email, Oct 3')).toBeInTheDocument();
+    const first = rowOf('1234');
     expect(first.getByText('On the back fence')).toBeInTheDocument();
     expect(first.getByText('Lockbox')).toBeInTheDocument();
     expect(first.getByText('Always')).toBeInTheDocument();
     expect(first.getByText('Text, Oct 3')).toBeInTheDocument();
-    const second = within(screen.getByText('5555').closest('.rounded-sm'));
+    const second = rowOf('5555');
     expect(second.getByText('This visit: Oct 8')).toBeInTheDocument();
     expect(second.getByText('Added by office')).toBeInTheDocument();
     expect(screen.getByText('The door code is 9876 for tomorrow')).toBeInTheDocument();
@@ -240,7 +241,7 @@ active: added ? [row({ id: 'n1', kind: 'call_box', code: '77' })] : [], found: [
     fireEvent.change(screen.getByLabelText('Kind'), { target: { value: 'call_box' } });
     fireEvent.change(screen.getByLabelText('Code'), { target: { value: '77' } });
     fireEvent.change(screen.getByLabelText('Directions'), { target: { value: 'Press the star key' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Add code' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
     await waitFor(() => expect(screen.getByText('Call box')).toBeInTheDocument());
     const post = calls.find((c) => c.method === 'POST');
     expect(post.path).toBe('/admin/access-codes');

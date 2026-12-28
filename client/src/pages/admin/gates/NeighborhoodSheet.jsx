@@ -64,7 +64,7 @@ export default function NeighborhoodSheet({ id, own = false, adding = false, onC
   const sure = (action) => !unsaved || ask(`${action} without saving?`, { confirmLabel: action });
   const leave = async (then) => { if (await sure('Leave')) then(); };
   return (
-    <InfoSheet title={hood?.name || 'Neighborhood'} note={hood && noteOf(hood)} swipeToClose={!boxes} onClose={() => leave(onClose)}>
+    <InfoSheet title={hood?.name || 'Neighborhood'} note={hood && noteOf(hood)} touch={own} swipeToClose={!boxes} onClose={() => leave(onClose)}>
       {dialog}
       <ReadState own={own} list={list} />
       {hood && boxes && <>

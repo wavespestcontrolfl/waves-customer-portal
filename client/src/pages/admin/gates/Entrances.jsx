@@ -90,7 +90,7 @@ export default function Entrances({ words, version, scan, addTo, onAddTo }) {
     <>
       {scan.said && <ActionFeedback className="mb-4">{scan.said}</ActionFeedback>}
       {scan.failed && <ActionFeedback error className="mb-4">{scan.failed}</ActionFeedback>}
-      <ListState lists={[list]} any={hoods.length + without.length > 0} none={words ? 'Nothing matches.' : 'No entrances yet.'} />
+      <ListState lists={[list]} any={hoods.length + without.length > 0} none={words && 'Nothing matches.'} />
       <div className="lg:columns-2 lg:gap-6">
         {without.length > 0 && (
           <RowCard title="No entrance" className="mb-5 break-inside-avoid">
