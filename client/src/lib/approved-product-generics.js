@@ -1,5 +1,7 @@
-// Display-only approved same-active generic equivalents shown beside canonical
-// brand names on protocol cards (owner ruling 2026-12-02 "update cards").
+import { genericFirst } from '@generic-first';
+
+// Display-only approved same-active generic equivalents shown with their
+// brand on protocol cards (owner ruling 2026-12-02 "update cards"). @generic-first says which name comes first.
 // Only the ones that cost less than their brand (owner 2026-12-28); generics-only-when-cheaper-migration.db.test.js holds this list to
 // approved_product_generics. Catalog usage names (products_catalog.name) and protocol line keys stay unchanged.
 
@@ -33,13 +35,6 @@ export function genericForProduct(name) {
   return GENERIC_BY_PRODUCT.get(String(name).trim().toLowerCase()) || null;
 }
 
-export function formatGenericTag(generic) {
-  if (!generic) return null;
-  const text = String(generic).trim();
-  if (!text) return null;
-  return /^formerly\b/i.test(text) ? ` (${text})` : ` (or ${text})`;
-}
-
 export function splitProtocolStepProduct(text) {
   const raw = String(text || "");
   const idx = raw.indexOf(" — ");
@@ -47,5 +42,5 @@ export function splitProtocolStepProduct(text) {
   const product = raw.slice(0, idx).trim();
   const generic = genericForProduct(product);
   if (!generic) return null;
-  return { product, genericTag: formatGenericTag(generic), rest: raw.slice(idx) };
+  return { ...genericFirst(product, generic), rest: raw.slice(idx) };
 }
