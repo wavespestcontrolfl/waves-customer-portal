@@ -33,17 +33,18 @@ const total = (list, valueOf) => list.reduce((sum, item) => sum + cents(valueOf(
 const apart = (a, b) => Math.abs(cents(a) - cents(b)) > NEAR_CENTS;
 const some = (names) => `${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`;
 const answer = (name, wrong, fine) => ({ off: wrong.length > 0, line: `${name}: ${wrong.length ? wrong.join('; ') : fine}.` });
-// The newest month the 5:35 AM job has stored by now: it writes the month just closed on the 2nd, after this check.
+// The newest month the 5:35 AM job must have stored by now: it writes the month just closed on the 2nd, after this check.
 const lastMonth = (now) => etMonthStart(addETDays(now, -2), -1).slice(0, 7);
-const costsScreen = (conn, now) => getBookCosts(conn, monthRange(lastMonth(now), now), now);
+const costsScreen = (conn, month, now) => getBookCosts(conn, monthRange(month, now), now);
 
 // The month's office bills on the Margins screen, on the Costs screen (through the P&L), and in the month the 5:35 AM job stored.
 async function officeCost(conn, now) {
-  const month = lastMonth(now);
-  const [margins, costs, stored] = [await getRealMargins(conn, { now }), await costsScreen(conn, now), await conn('monthly_financial_snapshots').where({ month: `${month}-01` }).first()];
-  if (!stored || margins.office?.month !== month) return { off: true, line: `Office cost in ${month}: the month was not saved.` };
+  const { office } = await getRealMargins(conn, { now });
+  if (!office || office.month < lastMonth(now)) return { off: true, line: `Office cost in ${lastMonth(now)}: the month was not saved.` };
+  const { month } = office; // the newest one stored
+  const [costs, stored] = [await costsScreen(conn, month, now), await conn('monthly_financial_snapshots').where({ month: `${month}-01` }).first()];
   const screens = {
-    Margins: total([margins.office.bills, margins.office.onVisits], (part) => part),
+    Margins: total([office.bills, office.onVisits], (part) => part),
     Costs: total(costs.lines.filter((line) => line.key === 'software' || OFFICE_CATEGORIES.includes(line.key)), (line) => line.amount),
     'the saved month': total([stored.office_cost, -stored.owner_allowance], (part) => part),
   };
@@ -58,7 +59,7 @@ async function everyExpense(conn, now) {
   const ledger = conn('expenses').leftJoin('expense_categories', 'expense_categories.id', 'expenses.category_id').whereBetween('expenses.expense_date', [start, end])
     .groupBy('expense_categories.name').select('expense_categories.name').sum('expenses.amount as amount');
   // While pay runs are the wages, the bank payment of one is not an expense on any screen.
-  const [booked, costs] = [await (featureGates.pnlPayRunWagesLive() ? leaveOutPayRunCategory(ledger) : ledger), await costsScreen(conn, now)];
+  const [booked, costs] = [await (featureGates.pnlPayRunWagesLive() ? leaveOutPayRunCategory(ledger) : ledger), await costsScreen(conn, lastMonth(now), now)];
   const lines = [...costs.lines, ...costs.leftOut].filter((line) => !NOT_BOOKED_AS_EXPENSES.includes(line.key));
   const [money, charges, shown] = [total(booked, (row) => row.amount), total(lines.flatMap((line) => line.charges), (charge) => charge.amount), total(lines, (line) => line.amount)];
   const unplaced = booked.filter((row) => cents(row.amount) !== 0 && ![...OFFICE_CATEGORIES, ...NOT_OFFICE].includes(row.name));
@@ -72,11 +73,12 @@ async function everyExpense(conn, now) {
 // The services against the job costs, and each month against the figures saved the morning before.
 async function margins(conn, now) {
   const value = await getRealMargins(conn, { now });
-  const moved = await movedMonths(conn, value, etDateString(now));
+  const { day, moved } = await movedMonths(conn, value, etDateString(now));
   return answer('Margins, 3 months', [
     !value.reconciled && 'the services do not add up to the job costs',
+    day && day < etDateString(addETDays(now, -1)) && `no figures saved since ${day}`,
     ...moved.map((row) => `${row.name} in ${row.month} went from ${Math.round(row.was)}% to ${Math.round(row.now)}% with the same visits`),
-  ].filter(Boolean), 'the services add up to the job costs and no month moved');
+  ].filter(Boolean), `the services add up to the job costs, and ${day ? `no month moved since ${day}` : 'no earlier day is saved to compare with yet'}`);
 }
 
 // The visits staff finished against the costs written for them, the products logged on them, and the prices those products have.
@@ -87,15 +89,15 @@ async function visitsCosted(conn, now) {
   const missing = await conn('scheduled_services as ss').where('ss.status', 'completed').whereBetween('ss.scheduled_date', [value.from, yesterday])
     .whereNotIn('ss.id', onMargins).modify(whereNotInternalTestCustomer, 'ss.customer_id').orderBy('ss.scheduled_date', 'desc').select('ss.scheduled_date as date', 'ss.service_type');
   const bare = await finished(conn).whereBetween('jc.service_date', [etDateString(addETDays(now, -PRODUCT_CHECK_DAYS)), yesterday])
-    .whereRaw('COALESCE(jc.products_cost, 0) = 0 AND jc.service_type !~* ?', [NO_PRODUCTS_EXPECTED.source]).orderBy('jc.service_date', 'desc').select('jc.service_date as date', 'jc.service_type');
+    .whereRaw('COALESCE(jc.products_cost, 0) = 0 AND COALESCE(jc.service_type, \'\') !~* ?', [NO_PRODUCTS_EXPECTED.source]).orderBy('jc.service_date', 'desc').select('jc.service_date as date', 'jc.service_type');
   const products = [...value.services, ...value.free].flatMap((service) => service.productLines);
   const named = (fits) => [...new Set(products.filter(fits).map((product) => product.name))];
-  const [stale, unpriced] = [named((product) => product.stale), named((product) => product.unpriced > 0)];
-  const visits = (rows) => some(rows.map((row) => `${row.service_type} ${dateOnlyString(row.date)}`));
+  const [stale, unpriced] = [named((product) => product.stale), named((product) => product.unpriced > 0 || product.price == null)];
+  const visits = (rows) => some(rows.map((row) => `${row.service_type || 'Visit'} ${dateOnlyString(row.date)}`));
   return answer('Costs of finished visits', [
     missing.length && `${missing.length} finished but not on Margins: no costs, or costs it cannot count: ${visits(missing)}`,
     bare.length && `${bare.length} in the last week with no products: ${visits(bare)}`,
-    unpriced.length && `${unpriced.length} used products counted at $0 on some visits: ${some(unpriced)}`,
+    unpriced.length && `${unpriced.length} used products with no price, now or on some visits: ${some(unpriced)}`,
     stale.length && `${stale.length} used products with an out-of-date price: ${some(stale)}`,
   ].filter(Boolean), 'every visit has its costs and products, at prices that are up to date');
 }

@@ -29,7 +29,7 @@ postgres('costs and margins against a second record (live Postgres)', () => {
     trx = await database.transaction();
     await trx('job_costs').del();
     await trx('service_margin_days').del();
-    await trx('pricing_config').insert({ config_key: 'global_labor_rate', name: 'Labor', category: 'global', data: JSON.stringify({ value: 30 }) }).onConflict('config_key').merge(['data']);
+    await trx('pricing_config').insert({ config_key: 'global_labor_rate', name: 'Labor', category: 'global', data: JSON.stringify({ value: 30.125 }) }).onConflict('config_key').merge(['data']);
     [customer_id, technician_id] = [randomUUID(), randomUUID()];
     await trx('customers').insert({ id: customer_id, first_name: 'Sample', last_name: 'Customer', phone: '+19415550142' });
     await trx('technicians').insert({ id: technician_id, name: 'Sample Tech' });
@@ -66,9 +66,12 @@ postgres('costs and margins against a second record (live Postgres)', () => {
     expect(await check('number_office')).toEqual({ off: true, line: 'Office cost in 2003-11: the screens differ (Margins $177.00, Costs $177.00, the saved month $1,107.00).' });
   });
 
-  test('office cost: a month is judged once the 2nd has stored it, and one never stored is named', async () => {
+  test('office cost: a month is judged from the 2nd, once it is stored, and one never stored is named', async () => {
     await store(40);
     expect((await check('number_office', new Date('2004-01-02T10:30:00Z'))).line).toContain('2003-11: the screens agree');
+    await store(40, '2003-12-01');
+    expect((await check('number_office', new Date('2004-01-02T11:00:00Z'))).line).toContain('2003-12: the screens agree');
+    await trx('monthly_financial_snapshots').where({ month: '2003-12-01' }).del();
     expect(await check('number_office', new Date('2004-01-03T10:30:00Z'))).toEqual({ off: true, line: 'Office cost in 2003-12: the month was not saved.' });
   });
 
@@ -104,8 +107,10 @@ postgres('costs and margins against a second record (live Postgres)', () => {
   test('margins: a month that moved with the very same visits is named, a changed visit is not', async () => {
     const lawn = await visit('2003-11-10', 'Lawn Care Service', { products_cost: 40, total_cost: 40 });
     const pest = await visit('2003-11-11', 'Pest Control Service');
+    expect(await check('number_margins')).toMatchObject({ off: false, line: expect.stringContaining('no earlier day is saved to compare with yet') });
     await saveMarginDay({ db: trx, now: new Date('2003-12-19T10:35:00Z') });
-    expect(await check('number_margins')).toEqual({ off: false, line: 'Margins, 3 months: the services add up to the job costs and no month moved.' });
+    expect(await check('number_margins')).toEqual({ off: false, line: 'Margins, 3 months: the services add up to the job costs, and no month moved since 2003-12-19.' });
+    expect(await check('number_margins', new Date('2003-12-22T10:30:00Z'))).toMatchObject({ off: true, line: expect.stringContaining('no figures saved since 2003-12-19') });
     await trx('job_costs').where({ id: lawn.id }).update({ products_cost: 44.99, total_cost: 44.99 });
     expect((await check('number_margins')).off).toBe(false);
     await trx('job_costs').where({ id: lawn.id }).update({ products_cost: 45, total_cost: 45 }); // five points exactly
@@ -139,12 +144,13 @@ postgres('costs and margins against a second record (live Postgres)', () => {
     await visit('2003-12-16', 'Mosquito Service', null);
     await visit('2003-12-13', 'Rodent Trapping Service', { service_date: '2002-12-13' }); // costed on a day Margins does not read
     await visit('2003-12-15', 'Pest Control Service', { products_cost: 0 });
+    await trx('job_costs').insert({ customer_id, service_date: '2003-12-14', service_type: null, products_cost: 0, total_cost: 5 }); // typed in with no name
     const product_id = randomUUID();
     await trx('products_catalog').insert({ id: product_id, name: 'Sample feed', best_price: 9, best_price_status: 'stale' });
     const free = randomUUID();
     await trx('products_catalog').insert({ id: free, name: 'Sample sticker' });
     await visit('2003-12-14', 'Lawn Care Service', { products_used: JSON.stringify([{ product_id, qty: 1, unit: 'oz', line: 5 }, { product_id: free, qty: 1, unit: 'each', line: 0 }]) });
     expect(await check('number_costed')).toEqual({ off: true, line: 'Costs of finished visits: 2 finished but not on Margins: no costs, or costs it cannot count: Mosquito Service 2003-12-16, Rodent Trapping Service 2003-12-13; '
-      + '1 in the last week with no products: Pest Control Service 2003-12-15; 1 used products counted at $0 on some visits: Sample sticker; 1 used products with an out-of-date price: Sample feed.' });
+      + '2 in the last week with no products: Pest Control Service 2003-12-15, Visit 2003-12-14; 1 used products with no price, now or on some visits: Sample sticker; 1 used products with an out-of-date price: Sample feed.' });
   });
 });

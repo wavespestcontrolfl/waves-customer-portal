@@ -4,6 +4,7 @@
  * that moved although its visits are the same ones.
  */
 const { etDateString } = require('../utils/datetime-et');
+const { dateOnlyString } = require('../utils/date-only');
 const { getRealMargins } = require('./real-margins');
 const logger = require('./logger');
 
@@ -42,13 +43,15 @@ function jumped(old, month) {
   return billedWas > 0 && billed > 0 && Math.abs(costWas * billed - cost * billedWas) * 100 >= JUMP_POINTS * billed * billedWas;
 }
 
-/** Months whose Buyer margin moved since the last save before today with the very same visits and the same rate: a cost, price or bill was changed after the fact. */
+/** { day, moved }: the last day saved before today (null = none), and the months whose Buyer margin moved since then with the very same visits
+ * and the same rate: a cost, price or bill was changed after the fact. */
 async function movedMonths(db, margins, today) {
   const saved = await db('service_margin_days').whereRaw('day = (SELECT MAX(day) FROM service_margin_days WHERE day < ?)', [today]);
   const before = new Map(saved.map((row) => [`${row.month}:${row.service_key}`, row]));
-  return allRows(margins).flatMap((service) => service.months.map((month) => ({ service, month, old: before.get(`${month.month}:${service.key}`) })))
-    .filter(({ month, old }) => old?.buyer_cost != null && old.visits_mark === month.mark && Number(old.buyer_rate) === margins.buyerRate && month.buyer && jumped(old, month))
+  const moved = allRows(margins).flatMap((service) => service.months.map((month) => ({ service, month, old: before.get(`${month.month}:${service.key}`) })))
+    .filter(({ month, old }) => old?.buyer_cost != null && old.visits_mark === month.mark && cents(old.buyer_rate) === cents(margins.buyerRate) && month.buyer && jumped(old, month))
     .map(({ service, month, old }) => ({ name: service.name, month: month.month, was: 100 - (old.buyer_cost / old.billed) * 100, now: month.buyer.marginPct }));
+  return { day: saved.length ? dateOnlyString(saved[0].day) : null, moved };
 }
 
 /** The 5:35 AM job: the monthly snapshots, then the day's margins, which are saved even when the snapshots failed. */
