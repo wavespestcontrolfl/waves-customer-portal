@@ -1289,8 +1289,7 @@ async function maybeHandleProofApproval(email) {
   // write, so ANY later edit (composer PATCH bumps updated_at) means the
   // owner approved content that was never proofed. Refuse, invalidate the
   // stale proof, and immediately issue a fresh one for the edited draft.
-  if (send.proof_sent_at && send.updated_at
-      && new Date(send.updated_at).getTime() > new Date(send.proof_sent_at).getTime()) {
+  if (send.proof_sent_at && new Date(send.updated_at).getTime() > new Date(send.proof_sent_at).getTime()) {
     logger.info(`[newsletter-proof] send ${send.id} was edited after its proof — refusing stale approval, re-proofing`);
     await notifyProof('newsletter_proof_blocked', { sendId: send.id,
       subject: send.subject,
