@@ -1,5 +1,5 @@
-/** Video and photos on Complete service, through the real routes, ffmpeg and PostgreSQL. Storage and the models are fakes; synthetic data. */
-const { execFileSync } = require('child_process');
+/** Video and photos on Complete service, through the real routes and PostgreSQL, with a real ffmpeg where one is installed. Storage and the models are fakes; synthetic data. */
+const { execFileSync, spawnSync } = require('child_process');
 const { randomUUID } = require('crypto');
 const { once } = require('events');
 const fs = require('fs');
@@ -13,6 +13,9 @@ const mockStaff = { techRole: 'technician', technicianId: null };
 const mockAsk = jest.fn();
 const mockHear = jest.fn();
 const mockCountyPhoto = jest.fn();
+const mockHasFfmpeg = !spawnSync('ffmpeg', ['-version']).error;
+const mockFfmpeg = jest.fn();
+const mockLap = {};
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: (req, _res, next) => { Object.assign(req, mockStaff); next(); },
@@ -21,6 +24,16 @@ jest.mock('../middleware/admin-auth', () => ({
 jest.mock('../services/llm/call', () => ({ ...jest.requireActual('../services/llm/call'), dispatchWithFallback: mockAsk }));
 jest.mock('../services/llm/gemini-transcribe', () => ({ transcribeGeminiClip: mockHear }));
 jest.mock('../services/station-placement-read', () => ({ ...jest.requireActual('../services/station-placement-read'), countyMapPhoto: mockCountyPhoto }));
+// Without ffmpeg (CI), a filmed lap is eight copies of one picture and some sound.
+jest.mock('../services/service-report/recap-transcode', () => {
+  const real = jest.requireActual('../services/service-report/recap-transcode');
+  const { writeFile } = require('fs').promises;
+  const fake = async (out) => {
+    if (!out.includes('%05d')) return writeFile(out, 'sound');
+    return Promise.all([1, 2, 3, 4, 5, 6, 7, 8].map((n) => writeFile(out.replace('%05d', `0000${n}`), mockLap.picture)));
+  };
+  return { ...real, runFfmpeg: (args) => { mockFfmpeg(args); return mockHasFfmpeg ? real.runFfmpeg(args) : fake(args.at(-1)); } };
+});
 jest.mock('../services/photos', () => ({ getViewUrl: async (key) => `https://storage.test/${key}`, CUSTOMER_DWELL_TTL_SECONDS: 60 }));
 jest.mock('@aws-sdk/client-s3', () => {
   const { Readable } = require('stream');
@@ -53,7 +66,7 @@ postgres('video and photos on Complete service', () => {
   const { MAX_BYTES, checkVideo, keepStations } = require('../services/visit-capture');
   const budget = require('../services/visit-capture/budget');
   const { saveStationMap } = require('../services/station-map-save');
-  const { pickFrames, wordsOf } = require('../services/visit-capture/media');
+  const { framesOf, pickFrames, wordsOf } = require('../services/visit-capture/media');
   const app = express();
   app.use(express.json({ limit: '20mb' }), require('../routes/admin-visit-captures'));
   const [mine, other] = [randomUUID(), randomUUID()];
@@ -81,12 +94,11 @@ postgres('video and photos on Complete service', () => {
   beforeAll(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'visit-capture-test-'));
     const file = path.join(dir, 'lap.mp4');
-    execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=10:duration=4', '-f', 'lavfi', '-i', 'sine=duration=4', '-pix_fmt', 'yuv420p', '-shortest', file]);
-    video = fs.readFileSync(file);
-    const still = path.join(dir, 'one.jpg');
-    execFileSync('ffmpeg', ['-loglevel', 'error', '-i', file, '-frames:v', '1', still]);
-    picture = `data:image/jpeg;base64,${fs.readFileSync(still, 'base64')}`;
-    mockCountyPhoto.mockResolvedValue({ name: PHOTO_NAME, buffer: fs.readFileSync(still) });
+    if (mockHasFfmpeg) execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=10:duration=4', '-f', 'lavfi', '-i', 'sine=duration=4', '-pix_fmt', 'yuv420p', '-shortest', file]);
+    video = mockHasFfmpeg ? fs.readFileSync(file) : Buffer.from('a lap');
+    mockLap.picture = await sharp({ create: { width: 320, height: 240, channels: 3, background: '#7a8' } }).jpeg().toBuffer();
+    picture = `data:image/jpeg;base64,${mockLap.picture.toString('base64')}`;
+    mockCountyPhoto.mockResolvedValue({ name: PHOTO_NAME, buffer: mockLap.picture });
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     config.s3 = { ...config.s3, bucket: 'test' };
@@ -115,9 +127,9 @@ postgres('video and photos on Complete service', () => {
   afterAll(async () => {
     delete process.env.GATE_VISIT_CAPTURE;
     fs.rmSync(dir, { recursive: true, force: true });
-    await db('technicians').whereIn('id', [mine, other]).del();
-    await new Promise((done) => { server.close(done); });
-    await db.destroy();
+    // Both are let go whatever failed before, or the run would hang.
+    server?.close();
+    await db('technicians').whereIn('id', [mine, other]).del().finally(() => db.destroy());
   });
 
   it('answers 404 with the gate off, and 403 for another technician’s visit', async () => {
@@ -168,13 +180,13 @@ postgres('video and photos on Complete service', () => {
   });
 
   it('listens only to the five minutes it looks at', async () => {
-    const long = path.join(dir, 'long.wav');
-    execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=sample_rate=16000:duration=330', long]);
-    await wordsOf(long, dir);
-    const heard = path.join(dir, 'heard.mp3');
-    fs.writeFileSync(heard, mockHear.mock.calls[0][0].buffer);
-    const seconds = Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', heard]));
-    expect(Math.round(seconds)).toBe(300);
+    const lap = path.join(dir, 'listen.mp4');
+    fs.writeFileSync(lap, video);
+    mockFfmpeg.mockClear();
+    await framesOf(lap, dir);
+    await wordsOf(lap, dir);
+    const read = mockFfmpeg.mock.calls.map(([args]) => args.slice(args.indexOf('-t'), args.indexOf('-i') + 2));
+    expect(read).toEqual([['-t', '300', '-i', lap], ['-t', '300', '-i', lap]]);
   });
 
   it('places no pins once the home has traps on its map', async () => {
