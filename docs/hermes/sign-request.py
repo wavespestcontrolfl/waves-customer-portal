@@ -63,7 +63,7 @@ def canonical_target(url: str) -> str:
     return parts.path + (f"?{query}" if query else "")
 
 
-def signed_headers(method: str, url: str, body: bytes = b"", key_id: str = "hermes") -> dict:
+def signed_headers(method: str, url: str, body: bytes = b"", key_id: str = "hermes_watchdog") -> dict:
     secret = read_secret(key_id)
     timestamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     nonce = secrets.token_hex(16)
@@ -85,5 +85,5 @@ if __name__ == "__main__":
 
     method, url = sys.argv[1], sys.argv[2]
     body = sys.stdin.buffer.read() if not sys.stdin.isatty() else b""
-    for k, v in signed_headers(method, url, body, os.environ.get("WAVES_KEY_ID", "hermes")).items():
+    for k, v in signed_headers(method, url, body, os.environ.get("WAVES_KEY_ID", "hermes_watchdog")).items():
         print(f"{k}: {v}")
