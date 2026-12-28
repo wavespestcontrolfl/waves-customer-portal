@@ -160,8 +160,8 @@ const isBrandOffer = (offer, brand) => !offer.generic && offer.name === brand &&
 // "1 lb" and "1 pt" are both 16 oz, but one is a weight. A size that does not say ("32 oz") goes by its product.
 const measureOf = (size, product) => packageMeasure({ container_size: size }) || packageMeasure(product);
 const isComparable = (one, other) => one.per === other.per && !(one.measure && other.measure && one.measure !== other.measure);
-// Costs less per ounce (or piece), not by a rounding of delivery over ounces. Never when either side is unknown.
-const isCheaper = (one, other) => Boolean(other) && isComparable(one, other) && one.rate < other.rate * (1 - 1e-6);
+// Costs less per ounce (or piece), by more than half a percent: sizes are rounded to a hundredth of an ounce. Never when either side is unknown.
+const isCheaper = (one, other) => Boolean(other) && isComparable(one, other) && one.rate < other.rate * 0.995;
 
 // What we last paid SiteOne for the brand itself. An invoice is proof of a price too, when no store's own listing of it is on file.
 function lastPaidForBrand(brand, items, now) {

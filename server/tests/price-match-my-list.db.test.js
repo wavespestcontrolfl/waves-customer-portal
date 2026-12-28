@@ -82,15 +82,16 @@ describeDb('the Price Match week through PostgreSQL', () => {
 
   test('a finding says to buy a generic only for the very offer the check calls cheaper; a warning to check the item stays', async () => {
     const url = 'https://example.com/quillmark';
-    const said = async (action, best = {}, cheaperOffers = [{ store: 'Seller', url, rate: 2.5, per: 'oz' }]) => {
+    const said = async (action, best = {}, cheaperOffers = [{ store: 'Seller', url, rate: 2.5, per: 'oz' }], on = true) => {
       setFindings([finding('A', { productId: 'b1', best: { price: 80, rate: 2.5, per: 'oz', vendor: 'Seller', url, generic: 'Quillmark SC', action, shipping: null, ...best } })]);
-      checkGenerics.mockResolvedValueOnce({ possible: [], pairs: [{ brandId: 'b1', genericId: 'g1', generic: 'Quillmark SC', cheaperOffers }] });
+      checkGenerics.mockResolvedValueOnce({ possible: [], pairs: [{ brandId: 'b1', genericId: 'g1', generic: 'Quillmark SC', on, cheaperOffers }] });
       return (await week()).week[0].best.action;
     };
     expect(await said('buy')).toBe('buy');
     expect(await said('buy', { rate: 2.7 })).toBe('ask_match'); // not the price the check saw
     expect(await said('buy', { vendor: 'Other', url: 'https://example.net/quillmark' })).toBe('ask_match'); // another store's
     expect(await said('buy', {}, [])).toBe('ask_match');
+    expect(await said('buy', {}, undefined, false)).toBe('ask_match'); // the pair is switched off
     expect(await said('check_item', {}, [])).toBe('check_item');
   });
 
