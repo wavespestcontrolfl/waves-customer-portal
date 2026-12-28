@@ -196,18 +196,19 @@ function buildRequestPath(endpoint, input, claude = false) {
   if (!entry || rules.denyReason(entry.endpoint)) {
     return { refusal: refusal('That endpoint is not on the hand-reviewed admin read list. Call find_admin_reads to get an exact endpoint pattern.', 'capability_unimplemented', { hint: 'find_admin_reads' }) };
   }
-  const filled = rules.fillPattern(entry.endpoint, input.params === undefined ? {} : input.params, entry.paramKinds || {});
+  const filled = rules.fillPattern(entry.endpoint, input.params === undefined ? {} : input.params, entry.paramKinds);
   if (filled.error) return { refusal: refusal(filled.error, 'invalid_input') };
   // Only the query keys the reviewed row declares are forwarded; the model
   // cannot add a filter the review did not see the handler read.
   const refused = undeclaredQueryKeys(entry, input.query);
-  if (refused) return { refusal: refusal(refused, 'invalid_input', { allowed_query: [...(entry.query || [])] }) };
+  if (refused) return { refusal: refusal(refused, 'invalid_input', { allowed_query: [...entry.query] }) };
   const search = rules.buildSearch(input.query);
   if (search.error) return { refusal: refusal(search.error, 'invalid_input') };
   const segments = rules.splitPath(filled.path);
   // A parameter value that spells a literal segment must not reach a route
-  // the catalog does not cover.
-  if (rules.denyReason(filled.path, { encodedParams: hasTextParam(entry) }) || (entry.blocked || BLOCKED_ROUTES).some(route => rules.collidesWithRoute(route, segments, entry.endpoint))) {
+  // the catalog does not cover. A Claude row lists every route its values could spell (`blocked`), so
+  // the word rules for route names do not judge its values: a template key may be `invoice.sent`.
+  if ((!entry.blocked && rules.denyReason(filled.path, { encodedParams: hasTextParam(entry) })) || (entry.blocked || BLOCKED_ROUTES).some(route => rules.collidesWithRoute(route, segments, entry.endpoint))) {
     return { refusal: refusal('That parameter value points outside the reviewed admin read catalog.', 'invalid_input') };
   }
   const paramIndexes = rules.splitPath(entry.endpoint).flatMap((segment, index) => (rules.isParam(segment) ? [index] : []));

@@ -66,11 +66,11 @@ test('a screen on neither list stays shut, and a value cannot spell another scre
   const [param] = rules.patternParams(KEYED.endpoint);
   const at = rules.splitPath(KEYED.endpoint).indexOf(`:${param}`);
   const spelled = rules.splitPath(KEYED.blocked[0])[at];
-  for (const value of [spelled, spelled.toUpperCase()]) {
+  for (const value of [spelled, spelled.toUpperCase(), '..', 'a/b', 'a?b']) {
     expect(await read({ endpoint: KEYED.endpoint, params: { [param]: value } })).toHaveProperty('error');
   }
   expect(global.fetch).not.toHaveBeenCalled();
-  for (const value of ['new_lead', '12']) {
+  for (const value of ['new_lead', '12', 'invoice.sent', 'session.export', 'report.pdf']) {
     expect(await read({ endpoint: KEYED.endpoint, params: { [param]: value } })).toMatchObject({ status: 200 });
   }
 });
