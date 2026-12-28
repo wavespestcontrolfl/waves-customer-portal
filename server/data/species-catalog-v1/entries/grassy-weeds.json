@@ -1032,12 +1032,7 @@
     "risk": "low",
     "action": "fix_conditions",
     "season_basis": "observed",
-    "verification": [
-      {
-        "claim": "Leaf-tip and seed-head description",
-        "note": "General botany, not stated in the EP141 lawn weed guide. Confirm against a UF/IFAS page at review."
-      }
-    ],
+    "verification": [],
     "slug": "annual-bluegrass",
     "common_name": "Annual Bluegrass",
     "aliases": [
@@ -1090,8 +1085,9 @@
       "https://ask.ifas.ufl.edu/ep141"
     ],
     "review": {
-      "status": "draft",
-      "notes": "Draft for owner catalog review (2026-09-30 yard-rotation species set). EP141 confirms the winter-annual life cycle, the wet or compacted soil preference and the late-October pre-emergent window. Owner brief listed bermuda and zoysia as the affected lawns; EP141 says it is a problem in multiple Florida turf types."
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-28, words and pictures. Boat-shaped leaf tips and whitish seed heads checked against the NC State plant page. Crinkled blades were not on that page. EP141 confirms the winter-annual life cycle, the wet or compacted soil preference and the late-October pre-emergent window. Owner brief listed bermuda and zoysia as the affected lawns; EP141 says it is a problem in multiple Florida turf types.",
+      "approval_hash": "f3e679434a53d927636bca6efb28d9c94113282a30beba0d2ddc38dee11aa4d2"
     },
     "plant": {
       "type": "grassy",
