@@ -44,6 +44,8 @@ describe("money charts", () => {
     expect(agingHeadline({ current: 10, over_90: 1200 })).toMatchObject({ say: "$1,200 is more than 90 days late", bad: true });
     expect(agingHeadline({ current: 10, days_60: 5, over_90: 0 }).say).toBe("Nothing is more than 90 days late");
     expect(agingHeadline({ current: 10 }).say).toBe("Nothing is late");
+    expect(agingHeadline({ current: 10, days_30: 0.4 }).say).toBe("Nothing is more than 90 days late");
+    expect(agingHeadline({ current: 10, over_90: 0.4 })).toMatchObject({ say: "Less than $1 is more than 90 days late", bad: true });
   });
 
   it("say which terms owe the most, and what the books are missing", () => {
@@ -51,6 +53,7 @@ describe("money charts", () => {
     expect(termsHeadline([{ label: "Net 30", amount: 75 }]).say).toBe("Money owed by terms");
     expect(bankCoverageHeadline([{ unexplained: 300 }, { unexplained: 0.2 }]).say).toBe("$300 of bank spending is not in the books");
     expect(bankCoverageHeadline([{ unexplained: 0 }]).say).toBe("All bank spending is in the books");
+    expect(bankCoverageHeadline([{ unexplained: 0.4 }]).say).toBe("Less than $1 of bank spending is not in the books");
   });
 });
 
