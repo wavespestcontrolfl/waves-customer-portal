@@ -10,12 +10,11 @@ const palmSizes = require('../../shared/palm-feed-sizes.json');
 const { reviewedAreas, resolveVisitPropertyId, savedPalmSizes } = require('./property-service-areas');
 const { sizingFromPropertyRow } = require('./property-sizing-sync');
 const { inferTreeShrubOrdinanceZone } = require('./tree-shrub-closeout');
-const { filterTreeShrubDefaults } = require('./tree-shrub-completion-defaults');
+const { SNAPSHOT_PROGRAM_LB_PER_1000, filterTreeShrubDefaults } = require('./tree-shrub-completion-defaults');
 const { dueKeyFor, lastPalmCount } = require('./tree-shrub-fast-context');
 
-// lb per 1,000 sq ft of bed: Snapshot's middle label rate (the rate the bed pre-emergent add-on is sold at) and the
-// 13-0-13 Waves rate, which is the county nitrogen limit.
-const BED_LB_PER_1000 = { snapshot: 3.45, f13013: 7.5 };
+// lb per 1,000 sq ft of bed: Snapshot's program rate and the 13-0-13 Waves rate, which is the county nitrogen limit.
+const BED_LB_PER_1000 = { snapshot: SNAPSHOT_PROGRAM_LB_PER_1000, f13013: 7.5 };
 const floorTo = (value, step) => Math.floor(value / step + 1e-9) * step;
 // A tiny bed keeps its hundredths: a tenth of a pound would round it to nothing.
 const amountOf = (lb) => ({ lb: Number(floorTo(lb, lb < 0.1 ? 0.01 : 0.1).toFixed(2)), scoops: floorTo(lb, 0.5) });

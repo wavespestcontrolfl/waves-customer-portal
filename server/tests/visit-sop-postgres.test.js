@@ -97,7 +97,7 @@ describeDb('SOP on the job (PostgreSQL)', () => {
     expect(card).toMatchObject({ month: 'Jun', perYear: 6, nextDay: '2026-08-10' });
     expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('[tree-shrub'));
     expect(card.home.beds.sqft).toBe(2000);
-    expect(card.spread.find(({ key }) => key === 'snapshot')).toMatchObject({ lb: 6.9, scoops: 6.5, skip: null });
+    expect(card.spread.find(({ key }) => key === 'snapshot')).toMatchObject({ lb: 6.8, scoops: 6.5, skip: null });
     // The office is told about a step of the card; a written line the card took the place of is refused.
     const { revision, primaryLines: [written] } = await loadVisitSop(id);
     const report = (step) => reportStep({ visitId: id, technicianId: null, revision, step, note: 'Fixture note' });

@@ -33,7 +33,7 @@ beforeEach(() => filterTreeShrubDefaults.mockReset().mockResolvedValue({ entries
 
 test('works out the pounds and level scoops for the beds and palms, never rounding up', async () => {
   const plan = await planFor(measured(home({ bed_sqft: 1200 }), { palms: { small: 1, medium: 2, large: 1 } }));
-  expect(dose(plan, 'snap')).toEqual({ productId: 'snap', ifNeeded: false, basis: 'beds', lb: 4.1, scoops: 4, skip: null });
+  expect(dose(plan, 'snap')).toEqual({ productId: 'snap', ifNeeded: false, basis: 'beds', lb: 4, scoops: 4, skip: null });
   expect(dose(plan, 'orn')).toMatchObject({ ifNeeded: true, lb: 9, scoops: 9 });
   expect(dose(plan, 'palm')).toMatchObject({ basis: 'palms', lb: 4.5, scoops: 4.5 });
   expect(plan.doses).toHaveLength(3);

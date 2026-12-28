@@ -3,7 +3,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../services/tree-shrub-dose-plan', () => ({ ...jest.requireActual('../services/tree-shrub-dose-plan'), dosePlanForCard: jest.fn() }));
 const { dosePlanForCard } = require('../services/tree-shrub-dose-plan');
 const { withTreeShrubCard, FINDS, STOP, MOST } = require('../services/tree-shrub-card');
-const { treeShrubDueReason } = require('../services/tree-shrub-completion-defaults');
+const { SNAPSHOT_PROGRAM_LB_PER_1000, treeShrubDueReason } = require('../services/tree-shrub-completion-defaults');
 const { tree_shrub: program } = require('../config/protocols.json');
 const YEAR = require('../../shared/tree-shrub-year.json');
 
@@ -22,7 +22,7 @@ test('January in the library: what goes down, what treats each find, and no amou
   const card = await cardOf('Jan');
   expect(card.home).toBeNull();
   expect(card.spread.map(({ name, use, kind, rate, lb }) => ({ name, use, kind, rate, lb }))).toEqual([
-    { name: 'Snapshot 2.5TG', use: 'Weed barrier', kind: 'beds', rate: 3.45, lb: null },
+    { name: 'Snapshot 2.5TG', use: 'Weed barrier', kind: 'beds', rate: 3.4, lb: null },
     { name: 'LESCO 8-0-12 #511542', use: 'Palm food', kind: 'palms', rate: undefined, lb: null },
   ]);
   expect(card.finds.map(({ see, name }) => [see, name])).toEqual([
@@ -86,7 +86,7 @@ test('another service keeps its SOP as it is', async () => {
   expect(await withTreeShrubCard(other, conn)).toBe(other);
 });
 
-test('the year of each plan spreads only what the spacing rules allow', () => {
+test('the year of each plan spreads only what the spacing rules and the yearly label limit allow', () => {
   for (const months of Object.values(YEAR)) {
     const history = [];
     for (const [month, spread] of Object.entries(months)) {
@@ -94,9 +94,8 @@ test('the year of each plan spreads only what the spacing rules allow', () => {
       const summer = /-0[6-9]-/.test(day);
       const names = { snapshot: 'Snapshot 2.5TG', palm: summer ? 'LESCO 0-0-16 Palm' : 'LESCO 8-0-12 Palm' };
       for (const product of spread) {
-        // A low Snapshot rate, so this reads the 60 days and the quarter, not the yearly pounds.
         expect([month, treeShrubDueReason(product === 'palm' ? 'f8012' : product, history, day, 'p1')]).toEqual([month, null]);
-        history.push({ product_name: names[product], property_id: 'p1', application_date: day, application_rate: 1, rate_unit: 'lb' });
+        history.push({ product_name: names[product], property_id: 'p1', application_date: day, application_rate: SNAPSHOT_PROGRAM_LB_PER_1000, rate_unit: 'lb' });
       }
     }
   }

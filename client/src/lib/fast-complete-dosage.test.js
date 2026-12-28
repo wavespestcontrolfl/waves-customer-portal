@@ -55,9 +55,9 @@ describe('suggestedSpecialtyDose', () => {
 });
 
 describe('suggestedTreeShrubDose & bait dosage', () => {
-  it('computes Snapshot 3.45 lb/1k, 13-0-13 0.75 lb/100 sf max cap, and Palm 1.5/3.0 lb helper', () => {
+  it('computes Snapshot 3.4 lb/1k, 13-0-13 0.75 lb/100 sf max cap, and Palm 1.5/3.0 lb helper', () => {
     expect(suggestedTreeShrubDose({ name: 'Snapshot 2.5 TG' }, { bedSqft: 2000 }))
-      .toEqual({ amount: '6.9', unit: 'lb', label: '3.45 lb/1k · 2,000 sq ft bed' });
+      .toEqual({ amount: '6.8', unit: 'lb', label: '3.4 lb/1k · 2,000 sq ft bed' });
 
     expect(suggestedTreeShrubDose({ name: 'LESCO 13-0-13 60% PolyPlus', areaValue: '800' }, { bedSqft: 2000 }))
       .toEqual({ amount: '6', unit: 'lb', label: '0.75 lb/100 sq ft max · 800 sq ft' });
