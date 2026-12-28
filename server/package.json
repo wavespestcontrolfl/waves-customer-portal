@@ -10,8 +10,8 @@
     "test:customer-coverage": "jest --ci --silent --runInBand --config jest.customer-coverage.config.js"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.1194.0",
-    "@aws-sdk/s3-request-presigner": "^3.1194.0",
+    "@aws-sdk/client-s3": "^3.1197.0",
+    "@aws-sdk/s3-request-presigner": "^3.1197.0",
     "@growthbook/growthbook": "^1.0.0",
     "@waves/irrigation-runtime": "1.0.0",
     "@waves/report-redaction": "1.0.0",
