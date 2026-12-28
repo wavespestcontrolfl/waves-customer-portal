@@ -83,7 +83,7 @@ async function addCustomer(input, _who, actionContext) {
   const wrong = problem || nanpPhoneProblem(sent.phone);
   if (wrong) return refusal(wrong, 'details_needed');
   if (input.confirmed !== true) return { preview: true, tool: 'add_customer', customer: sent, note: 'PREVIEW ONLY: nobody was added.' };
-  const { answer: saved, ...failed } = await callApp('POST', '/admin/customers', actionContext, sent);
+  const { answer: saved, ...failed } = await callApp('POST', '/api/admin/customers', actionContext, sent);
   return saved ? { success: true, customer_id: saved.id, name: nameOf(sent) } : failed;
 }
 const nameOf = (customer) => [customer.firstName, customer.lastName].filter(Boolean).join(' ');

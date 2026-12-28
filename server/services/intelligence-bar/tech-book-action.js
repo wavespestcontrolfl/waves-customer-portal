@@ -39,7 +39,7 @@ Use for: "book her a flea treatment Thursday at 10", "put them on quarterly pest
 
 /** The one service they mean, or a refusal that names the ones it could be. */
 async function serviceNamed(said, signIn) {
-  const { answer, ...failed } = await callApp('GET', '/admin/schedule/services-dropdown', signIn);
+  const { answer, ...failed } = await callApp('GET', '/api/admin/schedule/services-dropdown', signIn);
   if (!answer) return { failed };
   const sold = (answer.groups || []).flatMap((group) => group.items).filter((item) => item.id && !item.retiredForSale);
   const exact = sold.find((item) => item.name.toLowerCase() === said.trim().toLowerCase());
@@ -60,7 +60,7 @@ const clock = (start, minutes) => {
 async function timeWarnings({ date, start }, { service, customerId, propertyId, techId }, signIn) {
   const durationMinutes = Number(service.duration) > 0 ? Number(service.duration) : 60;
   const target = { date, window: { start, end: clock(start, durationMinutes) }, excludeServiceIds: [], technicianId: techId, customerId, propertyId: propertyId || undefined, durationMinutes };
-  const { answer } = await callApp('POST', '/admin/dispatch/slot-check', signIn, { targets: [target] });
+  const { answer } = await callApp('POST', '/api/admin/dispatch/slot-check', signIn, { targets: [target] });
   const found = answer?.results?.[0];
   if (!found) return ['Your other stops at that time could not be checked'];
   return [
@@ -74,7 +74,7 @@ const customerOf = (input) => (input.service_id
   ? db('scheduled_services').join('customers', 'customers.id', 'scheduled_services.customer_id').where('scheduled_services.id', input.service_id)
   : db('customers').where('customers.id', input.customer_id)).first('customers.id', 'customers.first_name', 'customers.last_name');
 
-const pathOf = (input) => `/admin/schedule/${input.service_id ? input.service_id : `new-customer/${input.customer_id}`}/next-visit`;
+const pathOf = (input) => `/api/admin/schedule/${input.service_id ? input.service_id : `new-customer/${input.customer_id}`}/next-visit`;
 
 async function preview(input, techId, signIn) {
   if (!input.service_id && !input.customer_id) return refusal('Ask which stop or new customer this is for.', 'which_customer');

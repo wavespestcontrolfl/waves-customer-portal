@@ -18,7 +18,7 @@ async function callApp(method, path, { staffAuthorization } = {}, body) {
   const unclear = method === 'GET' ? refusal('The app did not answer. Try again.', 'no_answer') : UNKNOWN;
   let response;
   try {
-    response = await fetch(`http://127.0.0.1:${config.port}/api${path}`, {
+    response = await fetch(`http://127.0.0.1:${config.port}${path}`, {
       method, redirect: 'manual', signal: AbortSignal.timeout(20000),
       headers: { Authorization: staffAuthorization, Accept: 'application/json', 'Content-Type': 'application/json', 'x-waves-field-view': 'technician' },
       ...(body ? { body: JSON.stringify(body) } : {}),
