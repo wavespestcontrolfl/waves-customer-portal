@@ -8,13 +8,13 @@
 // last 90 days come first with their usual amount, then every pest product
 // A–Z (the lawn line, `line="lawn"`, lists the lawn categories instead); the rest of the catalog waits behind "Show other products", and
 // search covers all of it. Items never applied to a property (supplies,
-// cleaner, traps, termite monitors) are not listed. A product already on the
+// cleaner, traps, termite monitors) are not listed, but a termite station visit (`line="stations"`) lists the monitors. A product already on the
 // sheet can't be added twice: /complete keeps only the first row per product.
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import useModalFocus from '../../hooks/useModalFocus';
 import { Button, SearchInput, cn } from '../ui';
 import {
-  byName, categoryLabel, lawnProductGroup, productGroup, rankProducts, usualAmountText,
+  byName, categoryLabel, lawnProductGroup, productGroup, rankProducts, stationProductGroup, usualAmountText,
 } from '../../lib/fast-complete-products';
 import { ProductPhotoById } from '../ProductPhoto';
 
@@ -52,6 +52,8 @@ function pickerLists(products, commonProducts, groupOf) {
     other: rest.filter((product) => groupOf(product) === 'other'),
   };
 }
+
+const GROUP_OF = { lawn: lawnProductGroup, stations: stationProductGroup };
 
 function optionDetail(product, common) {
   const usual = usualAmountText(product, common);
@@ -130,7 +132,7 @@ function BrowseLists({ lists, showOther, groupProps, titles }) {
 function InlineProductSearch({ line, products, commonProducts, onSheetIds, locked, onPick, title = null, tools = null }) {
   const [query, setQuery] = useState('');
   const lawn = line === 'lawn';
-  const lists = useMemo(() => pickerLists(products, commonProducts, lawn ? lawnProductGroup : productGroup), [products, commonProducts, lawn]);
+  const lists = useMemo(() => pickerLists(products, commonProducts, GROUP_OF[line] || productGroup), [products, commonProducts, line]);
   const q = query.trim().toLowerCase();
   const results = q ? rankProducts(lawn ? lists.primary : lists.listed, q) : null;
   const resultsRef = useRef(null);
@@ -185,7 +187,7 @@ function ProductPickerDialog({ variant, line = 'pest', products, commonProducts,
   const [query, setQuery] = useState('');
   const [showOther, setShowOther] = useState(false);
   const lawn = line === 'lawn';
-  const lists = useMemo(() => pickerLists(products, commonProducts, lawn ? lawnProductGroup : productGroup), [products, commonProducts, lawn]);
+  const lists = useMemo(() => pickerLists(products, commonProducts, GROUP_OF[line] || productGroup), [products, commonProducts, line]);
   const popover = variant === 'popover';
 
   // A popover takes the search box and closes on a press anywhere else. The

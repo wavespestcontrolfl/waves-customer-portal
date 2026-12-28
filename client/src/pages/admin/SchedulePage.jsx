@@ -80,7 +80,7 @@ import usePriorTrapsSet, { needsTrapCountOutRoster } from "../../hooks/usePriorT
 import useIsMobile from "../../hooks/useIsMobile";
 import useLockBodyScroll from "../../hooks/useLockBodyScroll";
 import { formatLabelRate, formatMeasuredAmount, formatMeasuredRange } from "../../lib/mix-amount";
-import { filterRankedProducts } from "../../lib/fast-complete-products";
+import { filterRankedProducts, noAmountNote } from "../../lib/fast-complete-products";
 import {
   STATION_TYPE_PROGRAM, TREATMENT_AREA_FIELD_KEYS, completionAreasForTypedFindings, isNoPesticideCloseoutAllowed, parseApplicationAreas,
   priorTrapCountFromStations, rodentTrapCountOutWarning,
@@ -19211,7 +19211,7 @@ export function CompletionPanel({
   const mixNotes = [quietLimit(taurusYearlyNote(taurusYearly, selectedProducts, {
     mixVisit: isRegularPestVisit && protocolCompletionDefaultsSettled,
     countChecked: protocolCompletionDefaultsSettled, service,
-  })), feetMissingNote(selectedProducts, service.id, protocolCompletionDefaults), ...warned([termiteMixNote(service, selectedProducts)]), pestBandNote(selectedProducts, { cardDefaults: protocolCompletionDefaults }), useMissedPicksNote(service, products, selectedProducts)].filter(Boolean);
+  })), noAmountNote(selectedProductsMissingActualAmount), feetMissingNote(selectedProducts, service.id, protocolCompletionDefaults), ...warned([termiteMixNote(service, selectedProducts)]), pestBandNote(selectedProducts, { cardDefaults: protocolCompletionDefaults }), useMissedPicksNote(service, products, selectedProducts)].filter(Boolean);
   if (isMobile) {
     const M = CP_M;
     const font = "'Roboto', Arial, sans-serif";

@@ -120,6 +120,7 @@ import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsC
 import { customerMessagesFromContext } from './CustomerMessages';
 import ProductsHead from './ProductsHead';
 import ProductList from './ProductList';
+import { useExclusionMaterials } from './ExclusionMaterials';
 import PestProductLines from './PestProductLines';
 import { blankRows, inOneUnit, insideSprayRows, pestTankOf, tapPatches } from '../../lib/pest-sheet-rows';
 import AreaAddOnAmounts from './AreaAddOnAmounts';
@@ -582,6 +583,7 @@ const wholeFeetOf = (text) => (/^\d+$/.test(String(text).trim()) && Number(text)
 // inspections are diagnostic-only (owner 2026-12-16): never auto-seed chemical
 // products, protocol picker pills, or property-sized spray/bait defaults.
 // What Video and Photos read on this sheet (server/services/visit-capture/work.js).
+const PICKER_LINE = { termite_bait_station: 'stations' };
 const captureFor = (service, stations = null) => stations || ({ work: routedTypedOf(service) === 'rodent_exclusion' ? 'exclusion' : 'general' });
 const isMechanicalTrappingVisit = (typedType) => typedType === 'rodent_trapping';
 const isDiagnosticInspectionVisit = (typedType) => typedType === 'rodent_inspection';
@@ -2368,7 +2370,7 @@ function ReportFlowForm({
   const [form, setForm] = useState(() => initialReportFormFromUndo(service, talk.on ? '' : diagnosticInspectionUi(service).initialCustomerHome));
   const pickCustomer = useCustomerFromNote({ enabled: talk.on, note: form.note, service, setForm });
   const noteOutcome = useDictationOutcome('visit_note', { key: service.id, text: form.note, submitted: submission.done, staged: submission.staged });
-  const [adjustedMinutes, setAdjustedMinutes] = useState(() => initialAdjustedMinutes(service));
+  const [adjustedMinutes, setAdjustedMinutes] = useState(() => initialAdjustedMinutes(service)); const materials = useExclusionMaterials({ enabled: routedTypedOf(service) === 'rodent_exclusion', products: ctx.products, restored: service.restoredFromUndo });
   const tips = useTipLibrary({ base, request });
   const diagUi = diagnosticInspectionUi(service, form, tips);
   const tipsAvailable = !!diagUi.tips;
@@ -2550,7 +2552,7 @@ function ReportFlowForm({
     form: formWithAddons, rows: boraCare.effectiveRows(diagUi.submittedRows(rows)), draft, perimeterFeet: oneTap && !trace.zone ? typedFeetValue : perimeterFeet, trace, visitIdentity: ctx.visitIdentity, tipsAvailable, customerText: wrapUp.fields(reportCustomerText(isReservice, ctx)),
     recordFields: recordState.inputs(record, draft?.facts),
     traceOnReport: ctx.traceOnReport, visitPhotos, adjustedMinutes,
-  }), ...laneNoPesticideField(lane, rows, ctx.visit), ...recordState.textFields, ...boraCare.completionField(rows), ...asks.field(), ...addonCheck.notDoneField(), ...outlineReuse.field(), ...oneBreath.completionOfficeField(draft) });
+  }), ...laneNoPesticideField(lane, rows, ctx.visit), ...recordState.textFields, ...boraCare.completionField(rows), ...materials.field(), ...asks.field(), ...addonCheck.notDoneField(), ...outlineReuse.field(), ...oneBreath.completionOfficeField(draft) });
   const visitFooter = buildVisitFooterConfig({ ctx, mode, lane, draft, submission, restoredFromUndo: service?.restoredFromUndo, holdInputs, voiceHolds, generateMissing, asks, addonCheck, formWithAddons, rows, oneTap, trace, typedFeetValue, perimeterFeet, tipsAvailable, wrapUp, isReservice, visitPhotos, summary, action, write, writing, preReading, photoHold, traceHold, setStep, reportFlowMissing, reportCustomerText, recordedApplication, followsVisitMethod, rowRate, outlineReuseField: outlineReuse.field(), timeOnSiteField: adjustedTimeOnSiteField(adjustedMinutes), oneBreath });
   // Complete also waits for every "They told us" item and treatment add-on to be answered (the full-form hold above stays on the original).
   const baseCompleteHeld = heldByAsks(completeMissing, asks);
@@ -2694,7 +2696,7 @@ function ReportFlowForm({
       footer={visitFooter.footer}
       writing={writing || preReading} warn={visitFooter.warn} stockButton={stockButton}
       stationBaits={stationBaits} baitAutoAdded={baitAutoAdded} diagUi={diagUi} boraCare={boraCare} adjustedMinutes={adjustedMinutes} onAdjustedMinutes={setAdjustedMinutes}
-      capture={recordState.capture} stationPlanCard={recordState.planCard([locked, preReading].some(Boolean))} inspectionFindingsCard={<><BothVisitsCard ctx={ctx} service={service} locked={locked} />{recordState.mapCard([locked, preReading].some(Boolean))}{boraCare.renderSection(locked)}{diagUi.findingsCard(recordState, draft, locked, preReading)}<OneBreathCloseoutStrip closeout={oneBreath} locked={locked} /></>} />
+      capture={recordState.capture} stationPlanCard={recordState.planCard([locked, preReading].some(Boolean))} inspectionFindingsCard={<><BothVisitsCard ctx={ctx} service={service} locked={locked} />{recordState.mapCard([locked, preReading].some(Boolean))}{boraCare.renderSection(locked)}{materials.card(locked)}{diagUi.findingsCard(recordState, draft, locked, preReading)}<OneBreathCloseoutStrip closeout={oneBreath} locked={locked} /></>} />
   );
 }
 
@@ -2891,7 +2893,7 @@ function VisitStep({
   const picker = useProductPicker({
     products: ctx.products,
     commonProducts: pickerCommonProducts,
-    rows: products.rows,
+    rows: products.rows, line: PICKER_LINE[routedTypedOf(service)],
     // A photo description's own mic may be recording: the picker never covers it (codex local r3 on #5624).
     locked: busy,
     isMobile,

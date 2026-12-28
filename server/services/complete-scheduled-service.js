@@ -9565,10 +9565,10 @@ async function completeScheduledService(completionInput, packetContext = null, l
           }
         }
 
-        // The traps a visit puts out or brings back have no product line (trap-stock-usage.js), so stock moves here.
-        inventoryDeductions.push(...await require('./trap-stock-usage').moveVisitTraps(trx, {
-          isIncompleteVisit, visitPerformed, trapsUsed: completionInput.body.trapsUsed, sections: [typedFindings, ...validatedCompanions], loggedProducts: [...completionCatalogRowsById.values()],
-          deduct: deductProductInventory, serviceRecord: record, scheduledService: svc,
+        // Traps, exclusion materials and new termite stations have no product line, so their stock moves here (visit-stock-usage.js).
+        inventoryDeductions.push(...await require('./visit-stock-usage').moveUnlistedStock(trx, {
+          isIncompleteVisit, visitPerformed, trapsUsed: completionInput.body.trapsUsed, materialsUsed: completionInput.body.materialsUsed, sections: [typedFindings, ...validatedCompanions], loggedProducts: [...completionCatalogRowsById.values()],
+          deduct: deductProductInventory, serviceRecord: record, scheduledService: svc, completionProfile, visitOutcome, stationEntries: termiteStations, stationRosterSeen,
         }));
 
         // 2b. FDACS compliance ledger (property_application_history) — the

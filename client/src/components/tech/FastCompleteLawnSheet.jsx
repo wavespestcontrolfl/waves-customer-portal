@@ -128,7 +128,7 @@ import { LAWN_DEFAULT_AREAS, knownLawnArea, lawnEstimated } from '../../lib/lawn
 import { normalizeApplicationMethod } from '@application-method';
 import { defaultApplicationMethodForLine, resolveRatePrefill } from '../../lib/product-rate-prefill';
 import {
-  UNIT_CHOICES, hasAmount, measureUnit, productUnits, stockHolds,
+  UNIT_CHOICES, hasAmount, measureUnit, noAmountNote, productUnits, stockHolds,
 } from '../../lib/fast-complete-products';
 import { submittedAmount } from '../../lib/measure-units';
 import {
@@ -1291,10 +1291,12 @@ const spotAsk = (row) => {
   return isGallonSpot(row) || row.gallonsOther ? `Pick how many gallons of ${row.name} you sprayed.` : amountAsk;
 };
 
+const isMissingSpot = (row) => !hasAmount(row) && (row.spotRule ? !row.spotExempt && !(row.spotArea > 0) : row.gallonsOther);
+
 function missingRequirement({ sodWait = '', tetrinoBusy, noProductOk = false, form, rows, guideHold, lawnSqft, areaHold, gaugeHeightIn, photosReady, missingPhotoLabel, photosSkipped, assessed, assessmentId, assessmentReady, ctx, unusable, dictationPending, stockRow }) {
   // A method that needs an area needs a positive one, from the plan.
   // So does a whole-lawn spray whose gallons were opened with Other and left empty.
-  const missingSpot = rows.find((row) => !hasAmount(row) && (row.spotRule ? !row.spotExempt && !(row.spotArea > 0) : row.gallonsOther));
+  const missingSpot = rows.find(isMissingSpot);
   const [, reason = ''] = [
     // The rooted tick is being saved, or the holds could not be read again after it.
     [sodWait, sodWait],
@@ -1327,6 +1329,11 @@ function missingAreaWarningsOf(rows, lawnSqft) {
     .filter((row) => requirementOf(row)?.unit === 'sqft' && !(areaOf(row, lawnSqft) > 0))
     .map((row) => `The lawn area is not on file for ${row.name}. Tell the office.`);
 }
+
+// A product recorded with no amount, unless its missing area is warned above or its spot already holds Complete.
+const blankAmountWarnings = (rows, lawnSqft) => [
+  noAmountNote(rows.filter((row) => !hasAmount(row) && !isMissingSpot(row) && !missingAreaWarningsOf([row], lawnSqft).length)),
+].filter(Boolean);
 
 // The guide's record: one entry per card the guide showed, plus the standing "Chinch bugs found at the edge of
 // damage" tap. That entry has no card, but adding its product IS the technician's find, so the record says
@@ -2060,7 +2067,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
   const addonCheck = useTreatmentAddonsCheck(ctx.treatmentAddons, ctx.treatmentAddonsUnavailable);
   const missingReason = oneBreath.holdReason(addonCheck.holdReason(previewGuard.missingReason(missingRequirement({ sodWait, tetrinoBusy: tetrinoScoutBusy, noProductOk: noProductOkOf(newSod) || tetrinoScoutOnly, form, rows, guideHold, lawnSqft, areaHold, gaugeHeightIn, photosReady: progress.photosReady, missingPhotoLabel: progress.missingPhotoLabel || ADD_PHOTO, photosSkipped, assessed: progress.assessed, canConfirm: progress.canConfirm, assessmentId, assessmentReady, ctx, unusable, dictationPending, stockRow }))));
   const barAction = barActionFor({ missingReason, dictationPending, progress, block });
-  const footerWarnings = [...lawnSizeWarnings(form.lawnSqft, propertyAreas.wholeLawn), ...tetrinoWarnings, ...missingAreaWarningsOf(rows, lawnSqft)];
+  const footerWarnings = [...lawnSizeWarnings(form.lawnSqft, propertyAreas.wholeLawn), ...tetrinoWarnings, ...missingAreaWarningsOf(rows, lawnSqft), ...blankAmountWarnings(rows, lawnSqft)];
   const buildBody = () => ({ ...completionBody({ newSod, form: addonCheck.withNote(form), rows, ctx: sheetCtx, assessmentId, gaugeHeightIn, lawnSqft, propertyAreas: propertyAreas.data, typed, tipsAvailable, guideCards: guideCardsOf(guide), guideChecks, chinchTap, tetrinoScout: sheetCtx.tetrinoScout && tetrinoRecorded ? tetrinoScout : null, customerText: wrapUp.fields(CUSTOMER_TEXT_FLAGS) }), ...addonCheck.notDoneField(), ...outlineReuse.field(), ...oneBreath.officeNoteField });
   usePrepareRecommendations({ base, request, ctx: sheetCtx, missingReason, locked, assessmentId, rows });
   const submit = async () => {
