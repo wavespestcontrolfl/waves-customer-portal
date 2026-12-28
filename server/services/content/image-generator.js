@@ -40,7 +40,7 @@
  * Cost (from OpenAI's published pricing — verify at deploy time):
  *   gpt-image-2 high landscape ≈ $0.165 per image
  *   gpt-image-1 high landscape ≈ $0.25
- *   gemini-2.5-flash image ≈ included w/ Gemini quota
+ *   gemini-3.1-flash-lite-image (watermarked, override only)
  *
  * NOTE on model availability: gpt-image-2 may not be released in every
  * account. The chain handles this automatically. capabilityCheck()
@@ -154,7 +154,7 @@ const MODEL_MAP = {
   'gemini-image-pro':  { api: 'gemini', model: GEMINI_IMAGE_PRO, imageAspect: true, pixelWatermark: 'synthid' },
   'gemini-image-best': { api: 'gemini', model: GEMINI_IMAGE_BEST, imageAspect: true, pixelWatermark: 'synthid' },
   'gemini-image':      { api: 'gemini', model: GEMINI_IMAGE_STABLE, imageAspect: true, pixelWatermark: 'synthid' },
-  'gemini':        { api: 'gemini', model: 'gemini-2.5-flash', pixelWatermark: 'synthid' },
+  'gemini':        { api: 'gemini', model: GEMINI_IMAGE_STABLE, pixelWatermark: 'synthid' },
 };
 
 // Owner directive 2026-09-24: no invisible watermarks on any published image.
