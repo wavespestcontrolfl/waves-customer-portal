@@ -8621,7 +8621,14 @@ out after the 12-hour access window still revokes both the access token `jti`
 and the matching staff member's `waves_admin_refresh` cookie `jti` in
 `staff_revoked_tokens`, clears `waves_admin_refresh`, `waves_staff_device`, and
 `waves_admin`, and disconnects only the live sockets opened with the departing
-token (matched by `jti`), while `/logout-all` and credential changes bump
+token (matched by `jti`). When that request never reached the server, the sign-in
+page finishes it: `POST /logout` with no `Authorization` header, with
+`X-Waves-Refresh: 1` and body `{ sid }`, revokes the login held by the
+`waves_admin_refresh` cookie only when that cookie is validly signed and its
+session id equals `sid`, clears `waves_staff_device` and `waves_admin`, and leaves
+the (now refused) refresh cookie so a late retry cannot remove a newer one; a
+missing or non-matching cookie changes nothing and also answers `{ ok: true }`.
+Without that header the request still needs the staff bearer. In contrast, `/logout-all` and credential changes bump
 `auth_token_version` and disconnect every socket for the account. Every staff
 authenticator (`adminAuthenticate`, `verifyStaffBearer`, `socketAuth`,
 `revalidateStaffSocket`, `authenticateTerminalToken`, `staffCanViewSuppressed`,

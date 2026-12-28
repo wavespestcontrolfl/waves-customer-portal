@@ -3,11 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   _resetRefreshSessionState,
   bindStaffSocketTokenExpiry,
+  finishPendingSignOut,
+  handleAdminUnauthorized,
   handleExpiredStaffToken,
   isSameStaffSessionRenewal,
   isTokenExpiredJwt,
   loadStaffOfflinePass,
   notifyServerLogout,
+  PENDING_SIGN_OUT_KEY,
   refreshAdminSession,
   subscribeAdminTokenRefresh,
   tokenExpiresWithin,
@@ -235,5 +238,59 @@ describe('adminAuth token expiry & silent refresh', () => {
     localStorage.setItem('waves_admin_token', otherUserTok);
     expect(await refreshAdminSession(oldTok)).toBeNull();
     expect(entryFetch).not.toHaveBeenCalled();
+  });
+});
+
+describe('sign-out that does not reach the server', () => {
+  const session = (sid) => `h.${btoa(JSON.stringify({ sid, exp: 9_999_999_999 }))}.s`;
+
+  it('remembers only the session id, retries by cookie, and forgets it once the server confirms', async () => {
+    const fetchMock = vi.fn(async () => { throw new TypeError('Failed to fetch'); });
+    vi.stubGlobal('fetch', fetchMock);
+    await notifyServerLogout(session('session-one'));
+    expect(localStorage.getItem(PENDING_SIGN_OUT_KEY)).toBe('session-one');
+
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 503 });
+    await finishPendingSignOut();
+    expect(localStorage.getItem(PENDING_SIGN_OUT_KEY)).toBe('session-one');
+
+    fetchMock.mockResolvedValueOnce({ ok: true, status: 200 });
+    await finishPendingSignOut();
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/admin/auth/logout', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', 'X-Waves-Refresh': '1' },
+      body: JSON.stringify({ sid: 'session-one' }),
+    });
+    expect(localStorage.getItem(PENDING_SIGN_OUT_KEY)).toBeNull();
+
+    const calls = fetchMock.mock.calls.length;
+    await finishPendingSignOut();
+    expect(fetchMock).toHaveBeenCalledTimes(calls);
+  });
+
+  it('leaves nothing to finish when the server confirmed the sign-out', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200 })));
+    await notifyServerLogout(session('session-one'));
+    expect(localStorage.getItem(PENDING_SIGN_OUT_KEY)).toBeNull();
+  });
+
+  it('a late confirmation for one login does not forget another', async () => {
+    let answer;
+    vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => { answer = resolve; })));
+    const first = notifyServerLogout(session('session-one'));
+    localStorage.setItem(PENDING_SIGN_OUT_KEY, 'session-two');
+    answer({ ok: true, status: 200 });
+    await first;
+    expect(localStorage.getItem(PENDING_SIGN_OUT_KEY)).toBe('session-two');
+  });
+
+  it('also remembers a login the app dropped after a 401', () => {
+    vi.stubGlobal('location', { pathname: '/admin/login', search: '', hash: '', href: '' });
+    const token = session('session-one');
+    localStorage.setItem('waves_admin_token', token);
+    handleAdminUnauthorized(token);
+    expect(localStorage.getItem('waves_admin_token')).toBeNull();
+    expect(localStorage.getItem(PENDING_SIGN_OUT_KEY)).toBe('session-one');
   });
 });
