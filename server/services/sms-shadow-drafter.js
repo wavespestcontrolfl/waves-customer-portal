@@ -617,8 +617,7 @@ function realAnswersHandoffBullets() {
 }
 
 // Compact, real, bookable OPEN TIMES for the facts block — read-only
-// (AvailabilityEngine.getAvailableSlots, the SAME call the check_availability
-// tool makes; see server/services/ai-assistant/tools-expanded.js). Gated on
+// (AvailabilityEngine.getAvailableSlots). Gated on
 // GATE_SMS_REAL_ANSWERS + a scheduling-related inbound + a known city; fully
 // fail-safe otherwise: no city, no scheduling intent, an error, or a timeout
 // all resolve to null (section omitted) — this must NEVER block drafting.
