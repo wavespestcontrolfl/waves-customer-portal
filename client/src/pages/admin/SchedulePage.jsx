@@ -16335,8 +16335,8 @@ export function CompletionPanel({
     // (step 4), fills the gauge only while nobody has set it.
     const activity = typedFindingsSchema?.activity;
     const heardScore = activity && !activity.deriveField && !typedActivityTouched && typedActivityScore == null
-      && Number.isInteger(heard.score?.value) ? heard.score : null;
-    if (fills.length || heardScore) applyTypedFill(fills, heardScore?.value ?? null);
+      && Number.isInteger(heard.score?.value) ? heard.score.value : null;
+    if (fills.length || heardScore != null) applyTypedFill(fills, heardScore);
     setTypedOpen({ unclear: Array.isArray(heard.unclearFields) ? heard.unclearFields : [], scoreUnclear: heard.scoreUnclear === true });
   }
   // A fill changes what an installed report was written from, as a typed
