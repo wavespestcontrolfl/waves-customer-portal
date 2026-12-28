@@ -7,7 +7,7 @@
 const dbModule = require('../../models/db');
 const { loadMatchCatalog } = require('../purchase-receipts/product-matcher');
 const { isGenericProduct } = require('./invoice-check');
-const { loadAllPrices, rankOffers, brandPriceOf, isProven, isCheaper } = require('./find-prices');
+const { loadAllPrices, rankOffers, brandPriceOf, isProven, isComparable, isCheaper, measureOf } = require('./find-prices');
 
 const SAME_STRENGTH = 0.02; // 40.7% and 40.8% are one strength
 
@@ -34,7 +34,7 @@ const shown = (offer) => offer && {
 };
 
 function verdictOf(brand, generic) {
-  if (!brand || !generic || brand.per !== generic.per) return 'no_price';
+  if (!brand || !generic || !isComparable(brand, generic)) return 'no_price';
   return isCheaper(generic, brand) ? 'cheaper' : 'not_cheaper';
 }
 
@@ -63,15 +63,8 @@ const sameStrengths = (a, b) => a.length === b.length && a.every(({ name, pct },
 
 function ownBest(product, context) {
   const offer = rankOffers(product, context).offers.find((one) => isProven(one) && one.name === product.name);
-  return offer && { ...offer, measure: measureOf(offer.pack, product.container_size) };
+  return offer && { ...offer, measure: offer.measure || measureOf(product.container_size) };
 }
-
-// "1 lb" and "1 pt" are both 16 oz, but one is a weight. Null when neither the pack nor the product's own size says which.
-const VOLUME_RE = /\b(?:fl|gal(?:lons?)?|quarts?|qt|pints?|pt|lit(?:er|re)s?|l|ml)\b/i;
-const WEIGHT_RE = /\b(?:lbs?|pounds?|kg|g|grams?)\b/i;
-const measureOf = (...sizes) => sizes.map((size) => String(size || '').replace(/(\d)([a-z])/gi, '$1 $2'))
-  .map((size) => (VOLUME_RE.test(size) && 'volume') || (WEIGHT_RE.test(size) && 'weight')).find(Boolean) || null;
-const isSameMeasure = (a, b) => a.per !== 'oz' || (a.measure !== null && a.measure === b.measure);
 
 // For what we bought and has no generic: products already on our list with the same actives at the same strength that cost less.
 // Only names for the owner to say yes to, after its label is read.
@@ -84,7 +77,7 @@ function possibleGenerics(spend, pairs, context) {
     if (!best) return [];
     return known.filter((other) => other.product.id !== product.id && sameStrengths(strengths, other.strengths))
       .map((other) => ({ other: other.product.name, offer: ownBest(other.product, context) }))
-      .filter(({ offer }) => offer && isSameMeasure(offer, best) && isCheaper(offer, best))
+      .filter(({ offer }) => offer && (offer.per !== 'oz' || (offer.measure && best.measure)) && isCheaper(offer, best))
       .map(({ other, offer }) => ({ product: product.name, possible: other, price: shown(best), possiblePrice: shown(offer), lessPct: 1 - offer.rate / best.rate }));
   });
 }
@@ -107,12 +100,12 @@ async function checkGenerics({ conn = dbModule, now = new Date(), items = [], sc
 }
 
 /** The generics' own products to look up at the stores this week: those of the brands we bought, the most bought first. */
-async function genericsToScan(conn, spend, { limit }) {
+async function genericsToScan(conn, spend) {
   const pairs = (await loadPairs(conn)).filter((pair) => pair.active && !pair.former_name && spend.get(pair.product_id) > 0)
     .sort((a, b) => spend.get(b.product_id) - spend.get(a.product_id));
   const products = await loadProducts(conn, pairs);
   const wanted = pairs.map((pair) => products.find((product) => product.id !== pair.product_id && isGenericProduct(product, pair))).filter(Boolean);
-  return [...new Set(wanted)].slice(0, limit);
+  return [...new Set(wanted)];
 }
 
 module.exports = { checkGenerics, genericsToScan, strengthsOf };

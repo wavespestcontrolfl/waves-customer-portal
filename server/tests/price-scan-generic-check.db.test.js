@@ -89,6 +89,16 @@ describeDb('approved generics against their brand', () => {
     expect((await paid({ title: 'SOMETHING ELSE 32 fl oz. Bottle' })).verdict).toBe('no_price');
   });
 
+  test('a pound is not compared with a pint, and a store that is called like the brand proves nothing', async () => {
+    await price(ids.generic, 80, { quantity: '2 lb' });
+    await knex('vendor_pricing').where({ product_id: ids.brand }).update({ quantity: '1 qt' });
+    expect((await check()).pairs).toMatchObject([{ verdict: 'no_price', cheaperOffers: [] }]);
+    await knex('vendor_pricing').where({ product_id: ids.generic }).update({ quantity: '32 fl oz' });
+    expect(await verdict()).toEqual(['cheaper']);
+    await knex('vendor_pricing').where({ product_id: ids.brand }).update({ vendor_product_url: 'https://zorvex.example/item/12' });
+    expect(await verdict()).toEqual(['no_price']);
+  });
+
   test('a pair switched off for its price is still asked about, also with its product off; one off for its label and a renamed product are not', async () => {
     await price(ids.generic, 80);
     await knex('products_catalog').where({ id: ids.generic }).update({ active: false });
@@ -118,7 +128,7 @@ describeDb('approved generics against their brand', () => {
   });
 
   test('the stores are asked for the generics of the brands we bought', async () => {
-    const wanted = async (spend) => (await genericsToScan(knex, new Map(spend), { limit: 10 })).map((product) => product.name);
+    const wanted = async (spend) => (await genericsToScan(knex, new Map(spend))).map((product) => product.name);
     expect(await wanted([[ids.brand, 500]])).toEqual(['Quillmark SC']);
     expect(await wanted([[ids.rival, 500]])).toEqual([]);
   });

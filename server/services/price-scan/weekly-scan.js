@@ -40,7 +40,6 @@ function realPackSize(v) {
 // across every scrapable vendor, so this bounds total live page loads.
 const DEFAULT_LIMIT = Number(process.env.PRICE_SCAN_MAX_PRODUCTS) || 25;
 const WEEKLY_LIMIT = 10;
-const GENERICS_LIMIT = 10; // approved generics of what we buy, looked up on top of DEFAULT_LIMIT: they take no product's turn
 const FIRST_MONDAY = new Date('2026-01-05T17:00:00Z'); // weeks are counted from here
 
 // The Monday this run belongs to, also for its rerun on Tuesday, else undefined: the catch-up also reruns a check that was
@@ -269,13 +268,13 @@ async function loadProductUrls(db, ids, vendors) {
 }
 
 // The approved generics of what we bought, to be priced at the same stores. A generic is a swap, not the same product: it has no
-// SiteOne price to match and never becomes an ask (`isGeneric`). Its price is only kept (keep-prices.js).
+// SiteOne price to match and never becomes an ask (`isGeneric`). Its price is only kept (keep-prices.js). As many as the owner approved: they take no product's turn.
 async function selectGenericSpecs(db, { siteoneSpecs, vendors, given = {} }) {
   if (given.specs) return given.genericSpecs || []; // a run told what to scan scans just that
   try {
     const ids = await db('approved_product_generics').whereNotNull('product_id').distinct().pluck('product_id');
     const already = new Set(siteoneSpecs.map((spec) => spec.product.product_id));
-    const products = (await genericsToScan(db, await rankingSpendByProduct(db, ids), { limit: GENERICS_LIMIT })).filter((product) => !already.has(product.id));
+    const products = (await genericsToScan(db, await rankingSpendByProduct(db, ids))).filter((product) => !already.has(product.id));
     const urls = await loadProductUrls(db, products.map((product) => product.id), vendors);
     return products.map((product) => toScanSpec(product, vendors, urls.get(product.id)))
       .map((spec) => ({ ...spec, product: { ...spec.product, baseline: null, isGeneric: true } })).filter((spec) => spec.vendors.length);
@@ -611,7 +610,10 @@ async function scanAndStage({ db, scanMany, create, specs, genericSpecs, vendors
   // Was this a real scan? A run the process signal cut short, or one where half the
   // products got no usable vendor answer because the fetches failed, is a failed run
   // even though scanMany returned. Fresh matches are still staged below.
-  const { failedProducts, degraded } = classifyFetchFailures(found, specs.length + genericSpecs.length);
+  // The products and their generics each count for themselves: one group that went well does not hide that the other failed.
+  const reads = [classifyFetchFailures(results, specs.length), classifyFetchFailures(found.filter((r) => r.product?.isGeneric), genericSpecs.length)];
+  const failedProducts = reads.flatMap((read) => read.failedProducts);
+  const degraded = reads.some((read) => read.degraded);
   summary.fetchFailed = failedProducts.length;
   const failure = interrupt.signal ? 'interrupted' : (degraded ? 'degraded' : null);
 
