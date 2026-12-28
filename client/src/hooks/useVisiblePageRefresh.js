@@ -8,10 +8,12 @@ const DEFAULT_INTERVAL_MS = 30_000;
 export default function useVisiblePageRefresh(refresh, { intervalMs = DEFAULT_INTERVAL_MS, enabled = true } = {}) {
   const refreshRef = useRef(refresh);
   const running = useRef(false);
+  const leftDuringRead = useRef(false);
   refreshRef.current = refresh;
 
   useEffect(() => {
     if (!enabled) return undefined;
+    let disposed = false;
     const run = async () => {
       if (document.visibilityState === "hidden" || navigator.onLine === false || running.current) return;
       // Do not interrupt text entry. Filter selects and checkboxes keep focus
@@ -26,9 +28,15 @@ export default function useVisiblePageRefresh(refresh, { intervalMs = DEFAULT_IN
       } finally {
         running.current = false;
       }
+      // The page was put away during that read: it may have failed or be old, and coming back did not start another.
+      if (leftDuringRead.current) {
+        leftDuringRead.current = false;
+        if (!disposed) run();
+      }
     };
     const resume = () => {
       if (document.visibilityState === "visible") run();
+      else leftDuringRead.current = running.current;
     };
     const restore = (event) => {
       if (event.persisted) run();
@@ -39,7 +47,6 @@ export default function useVisiblePageRefresh(refresh, { intervalMs = DEFAULT_IN
     window.addEventListener("focus", run);
     window.addEventListener("online", run);
     window.addEventListener("pageshow", restore);
-    let disposed = false;
     let nativeListener;
     if (isNativeApp()) {
       import("@capacitor/app")

@@ -5523,7 +5523,9 @@ function roofStyleFields(options) {
   return { roofStyle: style, barrelEaveFt };
 }
 
-function buildTermiteServiceInput(o, measurements) {
+function buildTermiteServiceInput(o, measured) {
+  // True when the Perimeter LF (trenching) box holds the lookup's own estimate: bait then follows the footprint and layout.
+  const measurements = { ...measured, ...(o.trenchingPerimeterEstimated === true ? { propertyPerimeterEstimated: true } : {}) };
   const plan = String(o.termitePlan || '').toLowerCase();
   // Saved quotes replay through here too: no plan on the form means the older quarterly program.
   if (plan === NEW_TERMITE_BAIT_OFFER.plan) {

@@ -3,6 +3,7 @@
 import { Link } from 'react-router-dom';
 import { dayLabel } from '../../../components/admin/customer360/activity';
 import { OpenRow, RowCard } from '../../../components/protocols/SheetRows';
+import { finishVisitUrl } from '../../../components/schedule/visitActions';
 import { ActionFeedback, Button, buttonStyles, cn } from '../../../components/ui';
 import { etDateString, formatETTime } from '../../../lib/timezone';
 
@@ -46,7 +47,11 @@ function WorkRow({ row, name = row.name, to = row.href, note, act, buttons, link
 
 const STARTED = { en_route: 'set out', on_site: 'arrived' };
 const billed = (status) => status && status !== 'none' && `invoice ${status}`;
-const closeLink = ({ id, day }) => `/admin/dispatch?${new URLSearchParams({ tab: 'schedule', date: day, completeService: id })}`;
+// Close opens what the Complete button opens. The office keeps the full form for a day that is over: only it can record a late closeout
+// quietly (no customer messages, no automatic charge). A technician has no such choice, so theirs always opens the usual way.
+const closeLink = ({ id, day }, own) => (own || day >= etDateString()
+  ? finishVisitUrl(id, day)
+  : `/admin/dispatch?${new URLSearchParams({ tab: 'schedule', date: day, completeService: id })}`);
 
 // The closeout is filled in already: it opens in the sheet it was made in. Over today, the day a phone still has with no signal; the
 // visit's own day may not load then.
@@ -64,7 +69,7 @@ function bookLink({ customerId, propertyId, due, technicianId }) {
 // A technician closes their own visit; moving it and calling it missed are the office's. Any missed visit gets a new time, which settles it. A no-show is over: it is booked again, and a person says when that is done.
 function visitButtons(row, act, onMove) {
   if (row.unsent) return [['Open', unsentLink(row)]];
-  if (act.own) return [['Close', closeLink(row)]];
+  if (act.own) return [['Close', closeLink(row, true)]];
   const undecided = row.flag && !row.missed && ['Missed', act.miss];
   if (row.status === 'no_show') return [['Book', bookLink(row)], undecided, row.flag && ['Done', act.handled]];
   return row.missed ? [['Move', onMove], ['Undo', act.undo]] : [row.arrived === false && !row.flag && ['Move', onMove], ['Close', closeLink(row)], undecided];

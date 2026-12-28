@@ -482,9 +482,11 @@ async function usageOfVisit(visit, usageByLabel, conn) {
   return { rows: mappings.filter((row) => !(isFollowup && usageOncePerPackage(row))), areaSqFt: areaForVisit(visit, resolveServiceKey(visit)) };
 }
 
-/** The same for finished visits by service record: `[{ id, service_date, rows, areaSqFt }]` (planned-costs.js). */
-async function usageOfRecords(conn, recordIds) {
-  const visits = (await conn.raw(`SELECT cr.id, cr.service_date, ${VISIT_COLUMNS} FROM service_records cr ${VISIT_JOINS} WHERE cr.id = ANY(?::uuid[])`, [recordIds])).rows;
+const BOOKED = '(SELECT id, id AS scheduled_service_id, customer_id, service_type, scheduled_date AS service_date FROM scheduled_services)';
+
+/** The same for finished visits by service record, or for `booked` ones by visit: `[{ id, service_date, rows, areaSqFt }]` (planned-costs.js). */
+async function usageOfRecords(conn, ids, { booked = false } = {}) {
+  const visits = (await conn.raw(`SELECT cr.id, cr.service_date, ${VISIT_COLUMNS} FROM ${booked ? BOOKED : 'service_records'} cr ${VISIT_JOINS} WHERE cr.id = ANY(?::uuid[])`, [ids])).rows;
   const usageByLabel = indexUsageRows(await readUsageRows(conn));
   const used = [];
   for (const visit of visits) used.push({ id: visit.id, service_date: visit.service_date, ...await usageOfVisit(visit, usageByLabel, conn) });

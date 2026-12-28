@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const nodeCron = require('node-cron');
 const { AsyncLocalStorage } = require('async_hooks');
 const logger = require('../services/logger');
@@ -70,7 +71,57 @@ function matchedSecond(matchedAt) {
   return Math.floor(matchedAt.getTime() / 1000);
 }
 
+// A deploy starts the new server, then sends SIGTERM to this one. From then on
+// this process starts no scheduled run (the new server's own timers have them)
+// and shutdown waits for the runs already going. A run that was waiting for a
+// cron-lock slot counts as going: its tick may have fired before the new
+// server was up, so dropping it could lose a once-a-day job.
+let stopping = false;
+const inFlight = new Set();
+
+function startWork(run) {
+  if (stopping) {
+    logger.info('[scheduled-cron] server is stopping, run left to the new server');
+    return undefined;
+  }
+  const result = run();
+  if (typeof result?.finally !== 'function') return result;
+  // Hand back the derived promise, so a rejection still reaches the caller.
+  const tracked = result.finally(() => inFlight.delete(tracked));
+  inFlight.add(tracked);
+  return tracked;
+}
+
+function stopScheduledWork() {
+  stopping = true;
+  return inFlight.size;
+}
+
+// Resolves to how many runs were still going after maxMs (0 = all finished).
+async function waitForScheduledWork(maxMs) {
+  let timer;
+  const timeUp = new Promise((resolve) => { timer = setTimeout(resolve, maxMs); });
+  await Promise.race([Promise.allSettled([...inFlight]), timeUp]);
+  clearTimeout(timer);
+  return inFlight.size;
+}
+
 const ET_TIMEZONE = 'America/New_York';
+
+// About 70 jobs run every 2, 5, 10 or 15 minutes, and all of them started on second 0 of the same minute. On 2026-12-28 at
+// 3:30 PM ET 50 of them queued for a lock at once and the first log lines came 8 seconds late: the web server was busy
+// starting jobs instead of answering screens. Each such job now starts on its own second (1 to 55) of the SAME minute, so
+// no job changes its minute, hour or day. The second comes from the job's own code: every instance picks the same one, and
+// it stays put when other jobs are added. An expression that names a minute, an hour or a day keeps its time exactly, and
+// so does '* * * * *' (messages scheduled for a minute go out at its start).
+const REPEATING = /^(?:0 )?(\*\/\d+ \* \* \* \*)$/;
+const LAST_SPREAD_SECOND = 55;
+function spreadStart(expression, task) {
+  const minutes = REPEATING.exec(expression)?.[1];
+  if (!minutes) return expression;
+  const hash = crypto.createHash('sha256').update(String(task)).digest().readUInt32BE(0);
+  return `${1 + (hash % LAST_SPREAD_SECOND)} ${minutes}`;
+}
 
 function schedule(expression, task, options) {
   if (options && options.timezone !== undefined && options.timezone !== ET_TIMEZONE) {
@@ -80,7 +131,7 @@ function schedule(expression, task, options) {
   const nowInZone = wallClock(opts.timezone);
   let lastSecond = null;
   return nodeCron.schedule(
-    expression,
+    spreadStart(expression, task),
     (...args) => {
       const second = matchedSecond(args[0]);
       if (second !== null && second === lastSecond) return undefined; // node-cron repeat of a tick that ran
@@ -90,7 +141,7 @@ function schedule(expression, task, options) {
         return undefined;
       }
       if (second !== null) lastSecond = second;
-      return tickContext.run({ scheduled: true }, () => task(...args));
+      return startWork(() => runAsScheduledTick(() => task(...args)));
     },
     opts,
   );
@@ -108,10 +159,10 @@ function runAsScheduledTick(task) {
   return tickContext.run({ scheduled: true }, task);
 }
 function scheduleTimeout(task, ms) {
-  return setTimeout(() => runAsScheduledTick(task), ms);
+  return setTimeout(() => startWork(() => runAsScheduledTick(task)), ms);
 }
 function scheduleInterval(task, ms) {
-  return setInterval(() => runAsScheduledTick(task), ms);
+  return setInterval(() => startWork(() => runAsScheduledTick(task)), ms);
 }
 
-module.exports = { ...nodeCron, schedule, REPLAY_MAX_LATE_MS, isScheduledTick, runAsScheduledTick, scheduleTimeout, scheduleInterval };
+module.exports = { ...nodeCron, schedule, REPLAY_MAX_LATE_MS, isScheduledTick, runAsScheduledTick, scheduleTimeout, scheduleInterval, startWork, stopScheduledWork, waitForScheduledWork };

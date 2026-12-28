@@ -9,6 +9,8 @@ const CHECKED = new Set(['pending', 'confirmed', 'rescheduled', 'en_route', 'on_
 const ON_KEY = 'waves_readiness_on';
 // The checks are read every minute. An older one is not shown while it is read again.
 const GOOD_FOR_MS = 2 * 60_000;
+// A page back on screen gets several events at once. One read answers them all.
+const SAME_RETURN_MS = 1000;
 
 function rememberedOn() {
   try { return localStorage.getItem(ON_KEY) === '1'; } catch { return false; }
@@ -54,8 +56,7 @@ export default function useDispatchReadiness({ services, date, active, held = fa
     const ids = [...visits.keys()];
     if (!ids.length) return;
     let cancelled = false;
-    let controller;
-    let timer;
+    let controller, timer, startedAt = 0;
 
     const publish = (enabledOf, batch, visitOf) => {
       const at = Date.now();
@@ -109,6 +110,7 @@ export default function useDispatchReadiness({ services, date, active, held = fa
     async function refresh() {
       clearTimeout(timer);
       controller?.abort();
+      startedAt = Date.now();
       const request = new AbortController();
       controller = request;
       // A page back from the background may still show checks past their age.
@@ -117,7 +119,7 @@ export default function useDispatchReadiness({ services, date, active, held = fa
     }
 
     function onVisible() {
-      if (document.visibilityState !== 'hidden') void refresh();
+      if (document.visibilityState !== 'hidden' && Date.now() - startedAt >= SAME_RETURN_MS) void refresh();
     }
     void refresh();
     document.addEventListener('visibilitychange', onVisible);

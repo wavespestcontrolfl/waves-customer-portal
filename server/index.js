@@ -1962,7 +1962,8 @@ primeGuardrails.then(() => httpServer.listen(PORT, process.env.WAVES_LOCAL_DEV =
     // an already-staged closeout never strands. No-op when table is empty/absent.
     if (config.nodeEnv !== 'test') {
       let stagedSweepRunning = false;
-      setInterval(async () => {
+      // startWork: it can bill and text, so a deploy waits for it like a scheduled job.
+      setInterval(() => scheduledCron.startWork(async () => {
         if (stagedSweepRunning) return;
         stagedSweepRunning = true;
         try {
@@ -1975,7 +1976,7 @@ primeGuardrails.then(() => httpServer.listen(PORT, process.env.WAVES_LOCAL_DEV =
         } finally {
           stagedSweepRunning = false;
         }
-      }, 5000).unref();
+      }), 5000).unref();
     }
 
     // Weekly: recompute all assessment analytics (product efficacy, protocol
@@ -2093,6 +2094,14 @@ primeGuardrails.then(() => httpServer.listen(PORT, process.env.WAVES_LOCAL_DEV =
 // error), then close the HTTP listener so in-flight requests finish.
 function shutdown(signal) {
   logger.info(`[shutdown] ${signal} received, draining sockets + closing server`);
+  // Start no more scheduled jobs and let the running ones finish. 19s, then up
+  // to 5s for the DB pool, stays inside the 25s forced exit below. A job still
+  // running after that is cut as before, and its lock goes with its connection.
+  const jobsRunning = scheduledCron.stopScheduledWork();
+  const jobsFinished = scheduledCron.waitForScheduledWork(19000).then((left) => {
+    if (left) logger.warn(`[shutdown] ${left} of ${jobsRunning} scheduled job(s) still running, not waiting longer`);
+    else logger.info(`[shutdown] scheduled jobs finished (${jobsRunning} were running)`);
+  });
   // New website leads waiting on the Lead Response agent get their standard
   // reply now rather than never (the fallback lives only in this process).
   // Flushed at once, and again after in-flight requests drain (a lead
@@ -2123,6 +2132,7 @@ function shutdown(signal) {
       await leadFallbacksFlushed;
       await flushLeadFallbacks();
       await callPassesMarked;
+      await jobsFinished;
       try {
         const db = require('./models/db');
         await Promise.race([

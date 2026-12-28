@@ -5,6 +5,7 @@ jest.mock('../models/db', () => {
   fn.raw = jest.fn((sql) => ({ __raw: sql }));
   return fn;
 });
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: (req, res, next) => {
     const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
@@ -117,6 +118,30 @@ describe('admin usage: auth gating', () => {
 });
 
 describe('admin usage: POST /track', () => {
+  test('logs how long known screens took to open, drops anything else, and keeps the page view either way', async () => {
+    const logger = require('../services/logger');
+    const track = async (opens) => {
+      logger.info.mockClear();
+      const chain = makeChain();
+      db.mockImplementation(() => chain);
+      await withServer(async (baseUrl) => {
+        const res = await fetch(`${baseUrl}/admin/usage/track`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer tech', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pageKey: 'customers', path: '/admin/customers', opens }),
+        });
+        expect(res.status).toBe(204);
+      });
+      expect(chain.calls.insert).not.toHaveProperty('opens');
+      return logger.info.mock.calls;
+    };
+    expect(await track([
+      { screen: 'schedule', ms: 412, note: 'Alice Smith' }, { screen: 'Alice Smith', ms: 5 }, { screen: 'customers', ms: '9' }, { screen: 'customers', ms: 1e9 }, null,
+    ])).toEqual([['[admin-timing] screen open', { screen: 'schedule', ms: 412 }]]);
+    expect(await track(Array(40).fill({ screen: 'schedule', ms: 1 }))).toHaveLength(10);
+    expect(await track('schedule')).toEqual([]);
+  });
+
   test('valid page view inserts a row for the authenticated staff member', async () => {
     const chain = makeChain();
     db.mockImplementation(() => chain);

@@ -36,6 +36,11 @@ jest.mock('../services/document-email-suppression', () => ({
   alertBlockedDocumentEmail: (...args) => mockAlertBlocked(...args),
 }));
 
+const mockRecordFileEmail = jest.fn(async () => {});
+jest.mock('../services/document-email-ledger', () => ({
+  recordUploadedFileEmail: (...args) => mockRecordFileEmail(...args),
+}));
+
 const mockRecordAudit = jest.fn(async () => {});
 jest.mock('../services/audit-log', () => ({
   recordAuditEvent: (...args) => mockRecordAudit(...args),
@@ -437,6 +442,11 @@ describe('Admin Customer Documents upload + dark-gated email delivery', () => {
     expect(idxPersist).toBeGreaterThan(idxEmail);
     // Final suppression recheck must read through the distinct handoff transaction, not bare mockDb.
     expect(mockSuppression).toHaveBeenCalledWith(expect.any(Object), 'alex@example.com', mockTrx);
+    // The send record that lets a bounce name this file.
+    expect(mockRecordFileEmail.mock.calls).toEqual([[expect.objectContaining({
+      documentId: DOC_ID, customerId: CUST_ID, to: 'alex@example.com', subject: sent.subject, messageId: 'sg-msg-1',
+      template: expect.objectContaining({ template_key: sent.categories[0] }),
+    })]]);
 
     const second = await apiJson('POST', `/api/admin/customers/${CUST_ID}/documents/${DOC_ID}/email`, {
       expectedEmail: 'alex@example.com',
@@ -478,6 +488,7 @@ describe('Admin Customer Documents upload + dark-gated email delivery', () => {
     });
     expect(r3.status).toBe(409);
     expect(mockSendOne).toHaveBeenCalledTimes(2);
+    expect(mockRecordFileEmail).not.toHaveBeenCalled();
   });
 
   test('GUARD: aborts at providerBoundaryCheck if customer email changes after S3 read (never sends)', async () => {
@@ -628,6 +639,7 @@ describe('Admin Customer Documents upload + dark-gated email delivery', () => {
     expect(res.status).toBe(502);
     expect(mockState.docs[0].email_send_state).toBe('uncertain');
     expect(mockState.docs[0].email_provider_message_id).toBe('sg-msg-1');
+    expect(mockRecordFileEmail).toHaveBeenCalledWith(expect.objectContaining({ documentId: DOC_ID, messageId: 'sg-msg-1' }));
   });
 
   test('GUARD: screens pesticide_record title/description with customerCopyViolations on upload and email', async () => {

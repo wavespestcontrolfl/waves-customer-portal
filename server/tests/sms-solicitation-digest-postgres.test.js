@@ -22,31 +22,16 @@ postgres('solicitation evidence in the unanswered digest (PostgreSQL)', () => {
     }
     database = require('knex')({ client: 'pg', connection, pool: { min: 0, max: 1 } });
     mockPg = await database.transaction();
+    // Empty copies with the migrated tables' own columns, so a column the read starts using is here too. Staff actions
+    // (a visit a person booked, a payment a person recorded) are always checked, so those tables are copied as well.
+    for (const table of ['scheduled_services', 'invoices', 'customers', 'conversations', 'messages', 'sms_log', 'message_drafts',
+      'messaging_audit_log', 'agent_decisions', 'blocked_numbers', 'inbound_sms_optout_receipts']) {
+      await mockPg.raw('CREATE TEMP TABLE ?? AS SELECT * FROM ?? WITH NO DATA', [table, `public.${table}`]);
+    }
     await mockPg.raw(`
-      -- the unanswered-text read always checks staff actions (a visit a person booked, a payment a person recorded)
-      CREATE TEMP TABLE scheduled_services (
-        id uuid PRIMARY KEY, customer_id uuid, created_at timestamptz NOT NULL DEFAULT now(),
-        recurring_parent_id uuid, source_action varchar(60), status varchar(30)
-      );
-      CREATE TEMP TABLE invoices (id uuid PRIMARY KEY, customer_id uuid, payment_recorded_at timestamptz, payment_recorded_by text);
-      CREATE TEMP TABLE customers (id uuid PRIMARY KEY, phone text, first_name text, last_name text, deleted_at timestamptz);
-      CREATE TEMP TABLE conversations (id uuid PRIMARY KEY, customer_id uuid, channel text,
-        contact_phone text, our_endpoint_id text);
-      CREATE TEMP TABLE messages (id uuid PRIMARY KEY, conversation_id uuid, channel text, direction text,
-        body text, media jsonb DEFAULT '[]', metadata jsonb DEFAULT '{}', message_type text,
-        delivery_status text, twilio_sid text, is_read boolean, created_at timestamptz);
-      CREATE TEMP TABLE sms_log (id uuid, customer_id uuid, direction text, from_phone text, to_phone text,
-        message_body text, metadata jsonb, created_at timestamptz, message_type text, status text, twilio_sid text);
-      CREATE TEMP TABLE message_drafts (id uuid PRIMARY KEY, sms_log_id uuid, customer_id uuid, flags jsonb,
-        intent text, sent_at timestamptz);
-      CREATE TEMP TABLE messaging_audit_log (id uuid DEFAULT gen_random_uuid(), provider_message_id text,
-        channel text, metadata jsonb, created_at timestamptz DEFAULT now());
-      CREATE TEMP TABLE agent_decisions (id uuid, workflow text, detected_intent text, status text,
-        entity_id uuid, customer_id uuid, created_at timestamptz, input_snapshot jsonb);
-      CREATE TEMP TABLE blocked_numbers (id uuid PRIMARY KEY, number varchar(32));
-      CREATE TEMP TABLE inbound_sms_optout_receipts (
-        message_sid text PRIMARY KEY, phone text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now()
-      );
+      ALTER TABLE pg_temp.messages ALTER media SET DEFAULT '[]', ALTER metadata SET DEFAULT '{}';
+      ALTER TABLE pg_temp.sms_log ALTER id SET DEFAULT gen_random_uuid();
+      ALTER TABLE pg_temp.messaging_audit_log ALTER id SET DEFAULT gen_random_uuid(), ALTER created_at SET DEFAULT now();
     `);
   });
   afterAll(async () => { await mockPg?.rollback(); await database?.destroy(); });

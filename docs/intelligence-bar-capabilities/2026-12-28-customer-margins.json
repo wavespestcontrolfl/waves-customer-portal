@@ -1,0 +1,3 @@
+[
+  {"id":"b3e21c0a0d7c55f1396174b1","module":"CustomerMargins.jsx","ui":{"file":"client/src/pages/admin/CustomerMargins.jsx","line":83,"handler":"CustomerMargins"},"operation":{"method":"GET","endpoint":"/admin/job-costs/margins/customers","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"g6iVB254vrvsZtSEwLodft2QJjj1yC1EPi5ujXnItAo","exception":{"review":"client/src/pages/admin/CustomerMargins.test.jsx; server/tests/customer-margins-postgres.test.js; docs/design/decisions/2026-12-28-real-margins-by-service.md","reason":"Reads what each customer keeps in a year for Pricing > Margins > Customers. Read only and admin only. The bar has no tool for it yet."}}
+]

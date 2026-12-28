@@ -855,6 +855,18 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
     expect(await row(theirs.commitment.id)).toMatchObject({ status: 'open', fulfillment: { record_id: back.id, strength: 'association' } });
   });
 
+  test('customer left: a promise about money, a complaint or our equipment stays open for a person (owner 2026-12-28)', async () => {
+    const owed = ['Refund the last visit', 'Pick up the bait stations', 'Remove the termite stations from the yard', 'Fix the double charge on the invoice'];
+    for (const description of owed) {
+      const w = await world({ kind: 'other', description, customerExtra: churnedStage(1) });
+      await cc.refreshFulfillment(db, w.call.id);
+      expect({ description, status: (await row(w.commitment.id)).status }).toEqual({ description, status: 'open' });
+    }
+    const moot = await world({ kind: 'schedule_visit', description: 'Set up the first pest visit', customerExtra: churnedStage(1) });
+    await cc.refreshFulfillment(db, moot.call.id);
+    expect(await row(moot.commitment.id)).toMatchObject({ status: 'dismissed', fulfillment: { kind: 'customer_left' } });
+  });
+
   test('customer left: a churn after the call dismisses the Waves promise with the proof and no human verdict; a churn before the call, a soft delete (a merge), or the customer\'s own promise does not', async () => {
     const churned = await world({ kind: 'send_report', customerExtra: churnedStage(1) });
     const deleted = await world({ kind: 'other', customerExtra: { deleted_at: new Date(Date.now() - 1 * DAY) } });
@@ -874,6 +886,19 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
     const off = await world({ kind: 'other', customerExtra: churnedStage(1) });
     await cc.refreshFulfillment(db, off.call.id);
     expect(await row(off.commitment.id)).toMatchObject({ status: 'open', fulfillment: null });
+  });
+
+  test('customer left on the day of the call: the cancel time decides', async () => {
+    const callAt = (w) => new Date(w.call.created_at);
+    const day = (at) => require('../utils/datetime-et').etDateString(at);
+    const stage = (at, changedAt) => ({ pipeline_stage: 'churned', churned_at: day(at), pipeline_stage_changed_at: changedAt });
+    const cancelled = await world({ kind: 'send_estimate' });
+    const calledBack = await world({ kind: 'send_estimate' });
+    await db('customers').where({ id: cancelled.customerId }).update(stage(callAt(cancelled), new Date(callAt(cancelled).getTime() + 10 * 60000)));
+    await db('customers').where({ id: calledBack.customerId }).update(stage(callAt(calledBack), new Date(callAt(calledBack).getTime() - 10 * 60000)));
+    for (const w of [cancelled, calledBack]) await cc.refreshFulfillment(db, w.call.id);
+    expect(await row(cancelled.commitment.id)).toMatchObject({ status: 'dismissed', fulfillment: { kind: 'customer_left' } });
+    expect(await row(calledBack.commitment.id)).toMatchObject({ status: 'open', fulfillment: null });
   });
 
   test('the stored proof is the EARLIEST follow-up across evidence types, not the first type looked up', async () => {
