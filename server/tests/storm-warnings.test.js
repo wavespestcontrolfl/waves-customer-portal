@@ -49,8 +49,6 @@ it('asks once a minute, however many boards are open, and drops one that is over
 });
 
 it('keeps what it knew for 5 minutes without an answer, then does not know: that is never "none"', async () => {
-  down();
-  expect(await getStormWarnings(NOW)).toBeNull();
   answer([warning('Severe Thunderstorm Warning')]);
   await getStormWarnings(NOW);
   down();
@@ -58,4 +56,14 @@ it('keeps what it knew for 5 minutes without an answer, then does not know: that
   expect(await getStormWarnings(later(5))).toBeNull();
   answer([]);
   expect(await getStormWarnings(later(6))).toEqual([]);
+});
+
+it('asks once a minute too while the weather service is down, and the boards that wait share its answer', async () => {
+  down();
+  const all = await Promise.all([getStormWarnings(NOW), getStormWarnings(NOW)]);
+  for (const second of [1, 2, 30, 59]) all.push(await getStormWarnings(NOW + second * 1000));
+  expect(all).toEqual(Array(6).fill(null));
+  expect(global.fetch).toHaveBeenCalledTimes(1);
+  answer([]);
+  expect(await getStormWarnings(later(1))).toEqual([]);
 });

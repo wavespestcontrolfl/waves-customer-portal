@@ -480,11 +480,11 @@ async function getNwsActiveAlerts(lat, lng, { fetchTimeoutMs: askedMs, cacheOnly
 const STORM_WARNINGS = ['Tornado Warning', 'Extreme Wind Warning', 'Hurricane Warning', 'Severe Thunderstorm Warning', 'Flash Flood Warning', 'Tropical Storm Warning'];
 // Manatee, Sarasota and Charlotte.
 const COUNTIES = new Set(['012081', '012115', '012015']);
-// NWS asks for no more than one request in 30 seconds. When it does not answer, what it last said counts for 5 minutes.
-const STORM_FRESH_MS = 60 * 1000;
+// NWS asks for no more than one request in 30 seconds, answered or not. When it does not answer, what it last said counts for 5 minutes.
+const STORM_ASK_MS = 60 * 1000;
 const STORM_KEEP_MS = 5 * 60 * 1000;
 let _storms = { at: 0, value: null };
-let _stormsInFlight = null;
+let _stormsAsk = { at: 0, done: null };
 
 // The outlines as NWS draws them, [[{ lat, lng }]]. A hurricane's names counties only and has none.
 function outlinesOf(geometry) {
@@ -504,11 +504,11 @@ async function fetchStormWarnings() {
 
 /** The storm warnings in force in our three counties: [{ id, event, ends, areas }]. Null when that is not known, which is never "none". */
 async function getStormWarnings(now = Date.now()) {
-  if (now - _storms.at >= STORM_FRESH_MS) {
-    _stormsInFlight ||= fetchStormWarnings().catch(() => null).finally(() => { _stormsInFlight = null; });
-    const value = await _stormsInFlight;
-    if (value) _storms = { at: now, value };
+  if (now - _stormsAsk.at >= STORM_ASK_MS) {
+    const done = fetchStormWarnings().catch(() => null).then((value) => { if (value) _storms = { at: now, value }; });
+    _stormsAsk = { at: now, done };
   }
+  await _stormsAsk.done;
   if (!_storms.value || now - _storms.at >= STORM_KEEP_MS) return null;
   return _storms.value.filter(({ ends }) => !ends || Date.parse(ends) > now);
 }
