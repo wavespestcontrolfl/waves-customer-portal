@@ -3,7 +3,8 @@
 const crypto = require('crypto');
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
-const suite = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const suite = SKIP ? describe.skip : describe;
 
 suite('the Claude key', () => {
   const originalEnv = { ...process.env };
