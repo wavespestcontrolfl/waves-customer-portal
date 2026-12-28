@@ -26071,6 +26071,18 @@ router.put('/:id/lawn-treatment', async (req, res, next) => {
   }
 });
 
+// PUT /api/admin/schedule/:id/roach-kind   body { kind: 'german' | 'native' }
+// The roach picked on a cockroach visit's screen (services/roach-kind.js). A technician reaches only their own open visit. Changes
+// no price and sends nothing.
+router.put('/:id/roach-kind', async (req, res, next) => {
+  try {
+    res.json(await require('../services/roach-kind').saveRoachKind(req, req.params.id, req.body?.kind));
+  } catch (err) {
+    if (err.status && err.code) return res.status(err.status).json({ error: err.message, code: err.code });
+    next(err);
+  }
+});
+
 // POST /api/admin/schedule/:id/access-flags/:questionId   body { verdict: 'right' | 'wrong', evidenceId }
 // The technician's tap on one visit access flag (GATE_VISIT_ACCESS_FLAGS=on; off or shadow = 404). `evidenceId` is
 // the stored state row the card was read from (it belongs to one customer): when it is no longer the visit's newest

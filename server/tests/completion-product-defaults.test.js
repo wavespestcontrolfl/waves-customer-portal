@@ -27,6 +27,7 @@ function fakeDb(tables) {
       leftJoin() {
         return builder;
       },
+      whereNotNull(col) { rows = rows.filter((row) => row[col] != null); return builder; },
       where(cond) {
         if (typeof cond === 'function') {
           const collected = {};

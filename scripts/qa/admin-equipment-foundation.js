@@ -1117,7 +1117,7 @@ async function views(page, server, state, report, device) {
   }
   await section(page, "Assets", null, "assets");
   for (const [label, key] of [
-    ["Add Equipment", "new-equipment"],
+    ["Add equipment", "new-equipment"],
     ["Edit", "edit-equipment"],
   ]) {
     const opener = page.getByRole("button", { name: label, exact: true });
@@ -1218,7 +1218,7 @@ async function writes(page, server, state, report, device) {
     "No empty toast",
   );
   await page
-    .getByRole("button", { name: "Add Equipment", exact: true })
+    .getByRole("button", { name: "Add equipment", exact: true })
     .click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "Save", exact: true }).click();

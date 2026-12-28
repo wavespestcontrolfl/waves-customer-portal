@@ -928,8 +928,7 @@ async function unlockWeek({ technicianId, weekStart, adminId, reason, reviewToke
       .where({ id: weekly.id, status: 'approved' })
       .update({
         status: 'pending',
-        approved_by: null,
-        approved_at: null,
+        approved_by: null, approved_at: null, approval_notes: null,
         tech_signed_at: null,
         tech_signature: null,
         updated_at: now,

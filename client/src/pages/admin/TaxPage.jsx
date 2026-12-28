@@ -576,9 +576,9 @@ export function EquipmentTab() {
           type="button"
           variant="primary"
           className="min-w-11"
-          disabled={!!pendingAction}
+          aria-label="Add equipment" disabled={!!pendingAction}
         >
-          + Add equipment
+          + Equipment
         </MobileCreateAction>
       </div>
       {/* Summary */}

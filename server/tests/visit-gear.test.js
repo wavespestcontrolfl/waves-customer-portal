@@ -94,9 +94,25 @@ describe('visit gear', () => {
     expect(flows(withGearPhotos(gear.map(({ key, name }) => ({ key, name }))))).toEqual(flows(gear));
   });
 
+  test('a product whose label asks for a glove the disposable ones are not brings that glove, and says which product it is for', () => {
+    const labelled = (name, epa_reg_number, over) => use({ name, epa_reg_number }, over);
+    const gloves = (...products) => gearFor({ services: [{ name: 'Quarterly Pest Control' }], required: [[]], products })
+      .filter(({ key }) => /gloves/.test(key)).map(({ name, note }) => [name, note]);
+    // A distributor's number is the same label, and one product listed twice is said once.
+    const taurus = labelled('Taurus SC', '53883-279-1234');
+    expect(gloves(taurus, taurus, labelled('Termidor SC', '7969-210'))).toEqual([['14 mil nitrile gloves', 'For Taurus SC, Termidor SC']]);
+    // Bora-Care's label gives no thickness; the owner chose the 14 mil pair for it.
+    expect(gloves(labelled('Bora-Care', '64405-1'))).toEqual([['14 mil nitrile gloves', 'For Bora-Care']]);
+    // Used only if the pest is found: the gloves still have to be on the truck.
+    expect(gloves(labelled('Distance IGR', '59639-96', { selected: false }))).toEqual([['Barrier laminate gloves', 'For Distance IGR']]);
+    // Stonewall 4L's label has no glove rule, a longer number is another product, and some products have no number.
+    expect(gloves(labelled('LESCO Stonewall 4L', '10404-122'), labelled('Sample', '7969-2100'), labelled('Sample fertilizer', null), use({ name: 'Unknown' }))).toEqual([]);
+  });
+
   test('every gear has a picture, and two tools that look alike have their own', () => {
     const photos = gearPhotos();
-    expect(Object.keys(GEAR).filter((key) => !photos[key])).toEqual([]);
+    // The two gloves a label asks for are not in Equipment yet, so they show the hand symbol.
+    expect(Object.keys(GEAR).filter((key) => !photos[key])).toEqual(['nitrile_gloves_14', 'laminate_gloves']);
     expect(photos.driver).not.toBe(photos.drill);
     expect(photos.bait_station_key).not.toBe(photos.station_key);
   });
