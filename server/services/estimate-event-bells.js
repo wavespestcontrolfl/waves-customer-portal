@@ -24,8 +24,19 @@ async function ring(prefix, estimate, template, detail) {
   }
 }
 
+// "Follow up on viewed quote" is open for this estimate: another look is the same thing to do (owner 2026-12-27).
+async function followUpAsked(estimate) {
+  try {
+    const { HOT_UNFOLLOWED_PREFIX } = require('./termite-quote-rescue-alerts');
+    return (await require('./admin-alert-episodes').openAdminAlertKeys(require('../models/db'), `${HOT_UNFOLLOWED_PREFIX}${estimate?.id}`)).length > 0;
+  } catch (err) {
+    logger.warn(`[estimate-event-bells] follow-up check failed: ${err.code || err.name}`);
+    return false;
+  }
+}
+
 // A quote the customer made themselves and nobody sent promises no follow-up (self-serve-estimates.js).
-const ringEstimateViewed = async (estimate) => (isUndeliveredSelfServe(estimate?.source, estimate?.estimate_data) ? null : ring('estimate-viewed:', estimate, (who) => `${who} viewed their estimate`, estimate?.address));
+const ringEstimateViewed = async (estimate) => (isUndeliveredSelfServe(estimate?.source, estimate?.estimate_data) || await followUpAsked(estimate) ? null : ring('estimate-viewed:', estimate, (who) => `${who} viewed their estimate`, estimate?.address));
 const ringEstimateDeclined = (estimate, reason) => ring('estimate-declined:', estimate, (who) => `${who} declined their estimate`, reason);
 
 module.exports = { ringEstimateViewed, ringEstimateDeclined };

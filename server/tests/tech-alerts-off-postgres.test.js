@@ -13,6 +13,13 @@ jest.mock('../services/twilio', () => ({ sendSMS: jest.fn(), isKnownOwnerPhone: 
 
 jest.mock('web-push', () => ({ ...jest.requireActual('web-push'), sendNotification: jest.fn(async () => ({ statusCode: 201 })) }));
 
+// Schedule banners rest from 9 PM to 7 AM (owner 2026-12-27); this suite runs at any hour, so the hour is set.
+let mockHour = 12;
+jest.mock('../utils/datetime-et', () => {
+  const actual = jest.requireActual('../utils/datetime-et');
+  return { ...actual, etParts: (date) => ({ ...actual.etParts(date), hour: mockHour }) };
+});
+
 const { randomUUID } = require('node:crypto');
 
 // A private clone or CI's own database only: it books visits and signs in fixture phones.
@@ -85,6 +92,7 @@ describeDb('technician alerts off', () => {
   });
   beforeEach(async () => {
     delete process.env.GATE_TECH_ALERTS;
+    mockHour = 12;
     jest.clearAllMocks();
     admin = await person('admin', 'Avery Office');
     tech = await person('technician', 'Terry Field');
@@ -191,6 +199,47 @@ describeDb('technician alerts off', () => {
     expect((await told(admin)).every((row) => row.done_at)).toBe(true);
     expect(banners(admin)).toHaveLength(2);
     expect(banners(tech)).toEqual([]);
+  });
+
+  test('one stop with three services is one leave now; another home is its own; both also ring before 7 AM', async () => {
+    const access = jest.spyOn(require('../services/intelligence-bar/ib-access'), 'isFullAccessEmail').mockReturnValue(true);
+    mockHour = 6;
+    const first = await visit(admin, 'Alpha');
+    const { customer_id: customerId, ...same } = await db('scheduled_services').where({ id: first }).first('customer_id', 'technician_id', 'scheduled_date', 'status', 'window_start', 'window_end');
+    const sibling = async (over = {}) => {
+      const id = randomUUID();
+      visitIds.push(id);
+      await db('scheduled_services').insert({ ...same, ...over, id, customer_id: customerId, service_type: 'Fixture Lawn' });
+      return id;
+    };
+    const stops = [first, await sibling(), await sibling(), await sibling({ service_address_line1: '200 Other Lane' })];
+    await Promise.all(stops.map((visitId) => visits.pushTrackingNotice({
+      technicianId: admin, visitId, stage: 1, cardId: randomUUID(), pushTitle: 'Leave now for your visit', pushBody: 'Fixture', customer: 'Fixture Alpha', url: '/admin/dispatch?tab=schedule',
+      promisedWindow: { start_at: new Date(Date.now() - 105 * 60000).toISOString(), end_at: new Date(Date.now() + 15 * 60000).toISOString() },
+    })));
+    await settle();
+    access.mockRestore();
+    expect(await told(admin)).toHaveLength(2);
+    expect(banners(admin)).toHaveLength(2);
+  });
+
+  test('a routine change at 4 AM is saved and rings no phone', async () => {
+    mockHour = 4;
+    await moved(await visit(tech, 'Alpha'), tech);
+    await visits.flushBundledPushes({ now: LATER() });
+    await settle();
+    expect(await told(tech)).toHaveLength(1);
+    expect(banners(admin)).toEqual([]);
+  });
+
+  test('a visit the customer moved is told once, by its own alert', async () => {
+    const id = await visit(tech, 'Alpha');
+    const [own] = await db('notifications').insert({ recipient_type: 'admin', category: 'ops_digest', title: 'Fixture', body: 'Fixture', metadata: JSON.stringify({ dedupeKey: `owner-alert:self-rescheduled:${id}:2026-12-30:9:00` }) }).returning('id');
+    await moved(id, tech);
+    await visits.flushBundledPushes({ now: LATER() });
+    await settle();
+    expect(await told(tech)).toEqual([]);
+    await db('notifications').where({ id: own.id }).del();
   });
 
   test.each([['old', { session_exp: 1 }], ['ended', { session_jti: 'qa-signed-out' }]])('a phone whose sign-in is %s shows that something changed, never whose visit', async (_name, session) => {

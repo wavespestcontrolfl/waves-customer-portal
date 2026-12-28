@@ -415,6 +415,28 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
       expect(await get(row.id)).toMatchObject({ done_by: 'relevance' });
     });
 
+    test('one alert per call: the next step closes once a lead alert for that call, or the same customer\'s next call, has one (owner 2026-12-27)', async () => {
+      const t0 = mins(new Date(), -120);
+      const customer = await customerWith('+15555558002');
+      const step = async (at) => {
+        const callSid = sid('CAN');
+        const call = await insert('call_log', { direction: 'inbound', from_phone: customer.phone, to_phone: BIZ, status: 'completed', twilio_call_sid: callSid, customer_id: customer.id, created_at: at });
+        return { call, row: await bell({ category: 'live_call_next_step', created_at: mins(at, 5), metadata: { dedupeKey: `live-call-next-step:${callSid}`, callSid, customerId: customer.id } }) };
+      };
+      const first = await step(t0);
+      const later = await step(mins(t0, 90));
+      await sweep();
+      expect([(await get(first.row.id)).done_at, (await get(later.row.id)).done_at]).toEqual([null, null]); // over an hour apart
+      const second = await step(mins(t0, 30));
+      await sweep();
+      expect(await get(first.row.id)).toMatchObject({ done_by: 'relevance', resolution: 'Covered by a newer alert for this customer' });
+      expect((await get(later.row.id)).done_at).toBeNull();
+      await bell({ category: 'new_lead', created_at: mins(t0, 100), metadata: { triggerKey: 'new_lead', payload: { callLogId: later.call.id } } });
+      await sweep();
+      expect((await get(later.row.id)).resolution).toBe('Covered by a newer alert for this customer');
+      expect(second.row.id).toBeTruthy();
+    });
+
     test('a live-call upset alert closes when the call ends (owner 2026-12-27)', async () => {
       const callSid = sid('CAU');
       const call = await insert('call_log', { direction: 'inbound', from_phone: '+15555558002', to_phone: BIZ, status: 'in-progress', twilio_call_sid: callSid });

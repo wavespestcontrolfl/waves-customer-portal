@@ -327,19 +327,19 @@ function partitionCandidates(rows, staleCutoffMs, nowMs) {
   return { staleDrafts, hotCandidates };
 }
 
-const HOT_VIEW_KEY_PREFIX = 'estimate_hot_view:';
+// The alerts that said the customer looked: "follow up" takes over from both.
+const HOT_VIEW_KEY_PREFIXES = ['estimate_hot_view:', 'estimate-viewed:'];
 const ESTIMATE_HOT_ALERT_LOCK_NS = 'estimate-hot-quote-alert';
 
 async function supersedeOpenHotViewAlert(conn, estimateId, now) {
   const q = typeof conn === 'function' ? conn('notifications') : null;
   if (!q || typeof q.where !== 'function' || typeof q.whereRaw !== 'function') return 0;
-  const dedupeKey = `${HOT_VIEW_KEY_PREFIX}${estimateId}`;
+  const dedupeKeys = HOT_VIEW_KEY_PREFIXES.map((prefix) => `${prefix}${estimateId}`);
   const { doneColumns, openToCloser } = require('./notification-service')._private;
   // Probe through openToCloser (includes open, person-done, and quiet-72h rows
   // so stale Reopen stays disabled) without swallowing SQL errors inside the tx.
   const probe = openToCloser(
-    q.where({ recipient_type: 'admin', category: 'estimate_hot_view' })
-      .whereRaw("metadata->>'dedupeKey' = ?", [dedupeKey]),
+    q.where({ recipient_type: 'admin' }).whereRaw("metadata->>'dedupeKey' = ANY(?::text[])", [dedupeKeys]),
     'supersede',
   );
   const existing = typeof probe.first === 'function'
@@ -347,8 +347,7 @@ async function supersedeOpenHotViewAlert(conn, estimateId, now) {
     : (typeof probe.select === 'function' ? (await probe.select('id'))?.[0] : null);
   if (!existing) return 0;
   const target = conn('notifications')
-    .where({ recipient_type: 'admin', category: 'estimate_hot_view' })
-    .whereRaw("metadata->>'dedupeKey' = ?", [dedupeKey]);
+    .where({ recipient_type: 'admin' }).whereRaw("metadata->>'dedupeKey' = ANY(?::text[])", [dedupeKeys]);
   if (typeof target.whereNull !== 'function') return 0;
   return openToCloser(target, 'supersede').update(
     doneColumns({ by: 'supersede', resolution: 'Covered by viewed quote follow-up alert', at: now, keepExisting: true, conn }),
@@ -416,10 +415,13 @@ async function runTermiteQuoteRescueSweep({ conn = defaultDb, now = new Date(), 
     closeAdminAlertKeys(conn, hotKeysToClose, 'termite_hot_quote_followed_up', { now, resolution: 'Followed up or quote closed' }),
   ]);
 
+  const unsentKeys = new Set(staleDrafts.length ? await openAdminAlertKeys(conn, 'estimate-unsent:') : []);
   let raised = 0;
   const dispatchErrors = [];
   for (const [list, prefix, kind] of [[staleDrafts, STALE_DRAFT_PREFIX, 'stale_draft'], [unfollowedHot, HOT_UNFOLLOWED_PREFIX, 'viewed_no_followup']]) {
     for (const row of list) {
+      // "X's estimate was not sent" is already open for it: the same draft, the same thing to do.
+      if (kind === 'stale_draft' && unsentKeys.has(`estimate-unsent:${row.id}`)) continue;
       try {
         raised += await dispatchRescueAlert({ conn, row, prefix, kind, now, notifyFn });
       } catch (err) {

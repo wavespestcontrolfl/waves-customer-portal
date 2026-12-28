@@ -40,7 +40,7 @@ async function tellOffice(notice) {
   return false;
 }
 
-async function writeNotice({ technicianId, customer = '', customerId, say, why, detail, link = SCHEDULE_URL, key, subject, banner = true, expiresAt, trx, textSid }) {
+async function writeNotice({ technicianId, customer = '', customerId, say, why, detail, link = SCHEDULE_URL, key, subject, banner = true, anyHour = false, expiresAt, trx, textSid }) {
   try {
     const { cutAtWord, MAX_WHY_CHARS, raiseAdminAlert } = require('./admin-alert-compose');
     const tech = firstName(await technician(technicianId, trx || undefined));
@@ -53,7 +53,7 @@ async function writeNotice({ technicianId, customer = '', customerId, say, why, 
     const opts = {
       bell: true, fyiRow: true, dedupeKey: key, detail, ...(trx && { trx }), ...(banner && { bannerKind: OFFICE_KIND }),
       metadata: {
-        technicianId, choiceKey: OFFICE_KIND, ...(customerId && { customerId }), ...(expiresAt && { bannerExpiresAt: expiresAt }),
+        technicianId, choiceKey: OFFICE_KIND, ...(customerId && { customerId }), ...(expiresAt && { bannerExpiresAt: expiresAt }), ...(anyHour && { bannerAnyHour: true }),
         ...(textSid && { payload: { twilioSid: textSid } }),
       },
     };
@@ -86,10 +86,21 @@ const VISIT_SAID = {
 const HAPPENED = { assigned: 'added', unassigned: 'moved off', rescheduled: 'moved', cancelled: 'cancelled' };
 const happenedTo = (kinds) => (new Set(kinds).size === 1 ? HAPPENED[kinds[0]] : 'changed');
 
+// The self-reschedule alert for this visit, written in the last 15 minutes. A failed read tells: twice beats never.
+const SAME_MOVE_MS = 15 * 60000;
+async function customerMoveToldAlready(visitId) {
+  const told = await require('../models/db')('notifications').where({ recipient_type: 'admin' })
+    .where('created_at', '>', new Date(Date.now() - SAME_MOVE_MS))
+    .whereRaw("starts_with(metadata->>'dedupeKey', ?)", [`owner-alert:self-rescheduled:${visitId}:`]).first('id').catch(() => null);
+  return Boolean(told);
+}
+
 /** Visit changes for one technician: `changes` = [{ visitId, customerId, kind, parts, url }], `detail` the lines the banner had. */
-function tellOfficeOfVisits(technicianId, changes, { key, detail, banner }) {
+async function tellOfficeOfVisits(technicianId, changes, { key, detail, banner }) {
   const [{ visitId, customerId, kind, parts, url }] = changes;
   if (changes.length === 1) {
+    // The customer moved it themselves: that alert already says so, with the new day (reschedule-public.js).
+    if (kind === 'rescheduled' && await customerMoveToldAlready(visitId)) return true;
     return tellOffice({
       technicianId, customerId, customer: parts.name || 'A customer', say: VISIT_SAID[kind], detail, link: url, key, banner, subject: { type: 'visit', id: String(visitId) },
       why: (tech) => [`${tech}'s route`, parts.service, parts.when, parts.previousWhen && `was ${parts.previousWhen}`].filter(Boolean).join(', '),
@@ -139,18 +150,44 @@ async function tellOfficeOfLateStop(notice, checkCurrent = null) {
 // False = it could not be saved. A stop nobody is to hear of is settled.
 async function tellLateStop(notice, checkCurrent) {
   if (checkCurrent && (await checkCurrent(require('../models/db'))) === false) return true;
-  const { technicianId, visitId, cardId, revivedAt, customer, pushBody, promisedWindow, url } = notice;
+  const { technicianId, visitId } = notice;
   if (!require('./no-show-tracking-rules').isOwnerTechnician(await technician(technicianId))) return true;
   const [stop] = await realVisits([notice]);
   if (!stop) return true;
-  return tellOffice({
+  const conn = require('../models/db');
+  // One stop, one "leave now": a stop with three services has three cards within seconds (owner 2026-12-27).
+  return conn.transaction(async (trx) => {
+    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))', ['tech-late-stop', `${technicianId}:${stop.customerId}`]);
+    if (await stopToldAlready(trx, { technicianId, visitId })) return true;
+    return tellOffice({ ...lateStopNotice(notice, stop), trx });
+  });
+}
+
+// Another visit of the same stop (this customer, day and address, on this route) has its "leave now", open or just rung.
+async function stopToldAlready(trx, { technicianId, visitId }) {
+  const told = await trx('scheduled_services as here')
+    .join('scheduled_services as other', function sameStop() {
+      this.on('other.customer_id', 'here.customer_id').on('other.scheduled_date', 'here.scheduled_date').on('other.id', '<>', 'here.id');
+    })
+    .join('notifications as n', trx.raw("n.metadata->'subject'->>'id' = other.id::text"))
+    .where({ 'here.id': visitId, 'n.recipient_type': 'admin' })
+    .whereRaw('other.property_id IS NOT DISTINCT FROM here.property_id')
+    .whereRaw("lower(COALESCE(other.service_address_line1, '')) = lower(COALESCE(here.service_address_line1, ''))")
+    .whereRaw("starts_with(n.metadata->>'dedupeKey', 'tech-late-stop:')").whereRaw("n.metadata->>'technicianId' = ?", [String(technicianId)])
+    .where((q) => q.whereNull('n.done_at').orWhere('n.created_at', '>', new Date(Date.now() - LATE_STOP_LIFE_MS))).first('n.id');
+  return Boolean(told);
+}
+
+function lateStopNotice({ technicianId, visitId, cardId, revivedAt, customer, pushBody, promisedWindow, url }, stop) {
+  return {
     technicianId, customerId: stop.customerId, customer: customer || 'the next visit', say: (who) => (Date.parse(promisedWindow?.end_at) > Date.now() ? `leave now for ${who}` : `arrival window passed for ${who}`),
     why: () => pushBody || 'The arrival window is almost over',
     link: url, subject: { type: 'visit', id: String(visitId) },
     // The same card comes back when the visit returns to this route: that is a new late stop.
     key: [lateStopKey(cardId), revivedAt && new Date(revivedAt).getTime()].filter(Boolean).join(':'),
-    expiresAt: new Date(Date.now() + LATE_STOP_LIFE_MS).toISOString(),
-  });
+    // Minutes matter, also before 7 AM.
+    anyHour: true, expiresAt: new Date(Date.now() + LATE_STOP_LIFE_MS).toISOString(),
+  };
 }
 
 module.exports = { OFFICE_KIND, SCHEDULE_URL, techAlertsOn, silenced, ringsTechnicians, realVisits, keyOfCards, tellOffice, tellOfficeOfVisits, tellOfficeOfRun, tellOfficeOfLateStop, closeOfficeLateStop };

@@ -242,9 +242,20 @@ maybeDescribe('self-clearing admin bells (live Postgres)', () => {
     const visit = await insert('scheduled_services', {
       customer_id: customer.id, scheduled_date: etDateString(addETDays(new Date(), -2)), service_type: 'General Pest Control', status: 'confirmed',
     });
-    const opened = await opensThenClears('visit-overdue:', visit.id, () => change('scheduled_services', visit, { status: 'completed' }), 'Visit was closed or moved');
+    const opened = await opensThenClears('visit-overdue:', visit.id, () => change('scheduled_services', visit, { status: 'completed' }), 'Visit was closed or moved, or its stop has another alert');
     // Schedule opens a visit from another day only when the link names that day.
     expect(opened.link).toBe(`/admin/schedule?date=${etDateString(addETDays(new Date(), -2))}&appointment=${visit.id}`);
+  });
+
+  test('a stop with three open services is one overdue alert; the same day at another address is another (owner 2026-12-27)', async () => {
+    const day = etDateString(addETDays(new Date(), -2));
+    const at = (extra = {}) => insert('scheduled_services', { customer_id: customer.id, scheduled_date: day, service_type: 'General Pest Control', status: 'confirmed', ...extra });
+    const stop = [await at(), await at(), await at()];
+    const elsewhere = await at({ service_address_line1: '2 Other Way' });
+    const items = await kindOf('visit-overdue:').load();
+    expect(items).toHaveLength(2);
+    expect(items.map(({ id }) => id)).toContain(elsewhere.id);
+    expect(items.find(({ id }) => id !== elsewhere.id)).toMatchObject({ id: stop.map(({ id }) => id).sort()[0], spec: { why: '3 services at this stop are still open.' } });
   });
 
   test('stock: running low clears on a restock, a missing unit once it is set', async () => {

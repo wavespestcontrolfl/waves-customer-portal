@@ -214,10 +214,16 @@ async function loadOverdueVisits() {
   const { applyStaleVisitEligibility } = require('./stale-visit-sweep');
   const rows = await applyStaleVisitEligibility(db('scheduled_services as ss'), etDateString(), 'ss')
     .join('customers as c', 'c.id', 'ss.customer_id')
-    .select('ss.id', 'ss.customer_id', 'ss.service_type', 'c.first_name', 'c.last_name', db.raw("to_char(ss.scheduled_date, 'YYYY-MM-DD') as day"));
-  return rows.filter((row) => !isTest(nameOf(row))).map((row) => item({
+    .select('ss.id', 'ss.customer_id', 'ss.property_id', 'ss.service_address_line1', 'ss.service_type', 'c.first_name', 'c.last_name', db.raw("to_char(ss.scheduled_date, 'YYYY-MM-DD') as day"));
+  // One stop, one alert (owner 2026-12-27): the services of one customer, day and address share the first one's.
+  const stops = new Map();
+  for (const row of rows.filter((r) => !isTest(nameOf(r))).sort((a, b) => String(a.id).localeCompare(String(b.id)))) {
+    const stop = [row.customer_id, row.day, row.property_id, String(row.service_address_line1 || '').toLowerCase()].join('|');
+    stops.set(stop, [...(stops.get(stop) || []), row]);
+  }
+  return [...stops.values()].map(([row, ...more]) => item({
     id: row.id, area: 'Schedule', name: nameOf(row) || 'A customer', templates: [(who) => `${possessive(who)} visit is overdue`],
-    why: row.service_type || 'It is still open.', dueDate: row.day,
+    why: more.length ? `${more.length + 1} services at this stop are still open.` : row.service_type || 'It is still open.', dueDate: row.day,
     link: `/admin/schedule?date=${row.day}&appointment=${row.id}`, subject: { type: 'visit', id: String(row.id) },
     doneWhen: 'visit_closed_or_moved', customerId: row.customer_id, refs: { scheduledServiceId: String(row.id) },
   }));
@@ -310,7 +316,7 @@ const KINDS = [
   { prefix: 'invoice-unsent:', category: 'billing', load: loadUnsentInvoices, backlog: true, done: 'Invoice was sent, scheduled again or closed',
     group: { area: 'Billing', action: (n) => `${plural(n, 'more invoice', 'more invoices')} did not send`, link: '/admin/invoices' } },
   // The nightly stale-visit sweep counts the older ones.
-  { prefix: 'visit-overdue:', category: 'schedule', load: loadOverdueVisits, backlog: true, done: 'Visit was closed or moved' },
+  { prefix: 'visit-overdue:', category: 'schedule', load: loadOverdueVisits, backlog: true, done: 'Visit was closed or moved, or its stop has another alert' },
   { prefix: 'stock-low:', category: 'inventory', load: loadLowStock, backlog: true, done: 'Back in stock',
     group: { area: 'Inventory', action: (n) => `${plural(n, 'more product is', 'more products are')} running low`, link: '/admin/inventory?tab=forecast' } },
   { prefix: 'stock-unit:', category: 'inventory', load: loadUnitMissing, backlog: true, done: 'Unit was set',
