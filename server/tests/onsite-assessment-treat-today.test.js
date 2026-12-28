@@ -717,8 +717,6 @@ describe('onsite-assessment-treat-today (GATE_ESTIMATE_CONVERT_ONSITE_ASSESSMENT
       treatAsOneTime: true,
       catalogRow: { service_key: 'cockroach_control', name: 'Cockroach Control', default_duration_minutes: 60 },
     })).toBeNull();
-    // The offer is armed, sent and shown before the catalog row is known: the online two-day notice does not apply there either.
-    expect(svc.violatesTreatTodayBookingPolicy(roachPkgEst, roachPkgEst.estimate_data, { now: NOW })).toBeNull();
 
     // 14. Distinct area add-ons sharing service='area_addon' must count as 2 services (rejected)
     const twoAddOnsEst = makeSinglePestEstimate({

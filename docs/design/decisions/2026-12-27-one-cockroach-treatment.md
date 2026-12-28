@@ -9,8 +9,8 @@ visits, for any roach. Owner: "for roach cleanouts and the cockroach treatment, 
   no longer offer it. The catalog row stays, so nothing already sold changes.
 - Quotes already sent keep their name, price, visits and page text, and book as sold. So do visits on the books.
 - The quote page does not promise gel bait or monitors, since both are now the technician's call.
-- Online booking needs two days' notice, as the cleanout did, so the customer has time to prepare. A technician already in the home may treat
-  the same day.
+- Online booking needs no advance notice, unlike the cleanout. Owner 2026-12-28: "No, I don't think they need 2 days notice for online
+  booking."
 
 **Left as they are:** restaurants and other businesses (their own four-visit cleanout), vehicle roach treatments, and the first-visit roach
 fee a pest plan adds.
