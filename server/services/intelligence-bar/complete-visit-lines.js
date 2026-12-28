@@ -125,10 +125,12 @@ function mappedTraps(pins, { count, caught, caughtIn, notReached }, missing) {
 // Traps he checked, caught something in or brought back were out before today, whatever is on file (the sheet's trapVisitFor).
 function trapWork({ traps = {} }, { pins, check: booked }, missing) {
   const list = (value) => [...new Set(Array.isArray(value) ? value : [])];
+  // Trap numbers are the map's: with no map there is nowhere to record them, so the card does not claim them.
+  const numbers = (value) => (pins.length ? list(value) : []);
   const [set, checked, caught] = [traps.set, traps.checked, traps.caught].map((value) => wholeIn(value, 99));
   const used = wholeIn(Math.abs(traps.from_truck), 99) ? traps.from_truck : 0;
   const check = booked || checked != null || caught > 0 || used < 0;
-  const said = { count: check ? checked : set, caught: check ? caught : null, caughtIn: list(traps.caught_in), notReached: list(traps.not_reached) };
+  const said = { count: check ? checked : set, caught: check ? caught : null, caughtIn: numbers(traps.caught_in), notReached: numbers(traps.not_reached) };
   const asks = check
     ? [[checked == null, 'how many traps were checked'], [caught == null, 'how many rodents were caught'], [set > 0 && !used, 'how many new traps came off the truck']]
     : [[!set, 'how many traps were set']];
@@ -192,10 +194,19 @@ function mosquitoWork(product) {
   return MOSQUITO_STATION.test(product.name) ? MOSQUITO_WORK.station : MOSQUITO_WORK.barrier;
 }
 
-// The gallons sprayed, as this visit's own mix: each product's fluid ounces at the rate the phone form uses.
-function tankProducts({ tank_gallons: gallons }, { mix }) {
-  if (!(gallons > 0) || gallons > 500) return [];
-  return MOSQUITO_MIXES[mix === 'callback' ? 'none' : mix || 'start'].products.filter((product) => product.flOzPerGallon).map(({ name, flOzPerGallon }) => ({
+// The gallons sprayed, as this visit's own mix: each product's fluid ounces at the rate the phone form uses. Gallons that
+// name no product (nothing to spray today, or the past sprays did not load) are asked about, never left out.
+function tankProducts({ tank_gallons: gallons }, { ctx: { mix }, named }, missing) {
+  if (gallons == null) return [];
+  if (!(gallons > 0 && gallons <= 500)) {
+    missing.push('how many gallons were sprayed');
+    return [];
+  }
+  const tank = MOSQUITO_MIXES[mix === 'callback' ? 'none' : mix || 'start'].products.filter((product) => product.flOzPerGallon);
+  if (!tank.length && !named.some((product) => mosquitoWork({ name: product.name || '' }) === MOSQUITO_WORK.barrier)) {
+    missing.push('which product was sprayed, and how much of it');
+  }
+  return tank.map(({ name, flOzPerGallon }) => ({
     name, unit: 'fl_oz', amount: Math.max(0.01, Math.round(gallons * flOzPerGallon * 100) / 100), tank: { rate: flOzPerGallon, rateUnit: 'fl_oz/gal', sprayedGallons: gallons },
   }));
 }

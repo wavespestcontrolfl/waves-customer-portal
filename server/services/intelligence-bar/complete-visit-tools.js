@@ -218,7 +218,9 @@ function readPlace(input, line, missing) {
 function readWork(input, kind) {
   const missing = [];
   const { line } = kind;
-  const said = [...line.mixed(input, kind.ctx), ...(Array.isArray(input.products) ? input.products : [])];
+  // `tank` goes to the completion as it is, so it only ever comes from the visit's own mix, never from the call.
+  const named = (Array.isArray(input.products) ? input.products : []).map((entry) => ({ ...entry, tank: undefined }));
+  const said = [...line.mixed(input, { ctx: kind.ctx, named }, missing), ...named];
   if (line.noProducts && said.length) return ownSheet('A product on that visit has to be added there.', 'own_questions');
   if (!line.noProducts && !said.length) missing.push('which products were used, and how much of each');
   const products = said.map((entry) => readProduct(entry, kind, missing)).filter(Boolean);

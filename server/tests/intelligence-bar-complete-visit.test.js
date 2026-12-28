@@ -417,6 +417,15 @@ describe('tree & shrub visits and lawn re-services', () => {
   });
 });
 
+test('a product can carry nothing past the card: extra fields in the call never reach the completion', async () => {
+  const plain = await preview();
+  const tank = { productId: 'other', totalAmount: 99, applicationMethod: 'bait_placement', sprayedGallons: 40 };
+  const extra = await preview({ products: INPUT.products.map((product) => ({ ...product, tank, row: { id: 'other' }, totalAmount: 99 })) });
+  expect(plain.preview).toBe(true);
+  expect(extra._version.body).toEqual(plain._version.body);
+  expect(extra.products).toEqual(plain.products);
+});
+
 describe('rodent trapping and mosquito visits', () => {
   const Short = require('../services/termite-treatment-fast-context');
   const FROM_BEFORE = new Date(Date.now() - 5 * 86400000);
@@ -460,6 +469,7 @@ describe('rodent trapping and mosquito visits', () => {
     const body = await bodyOf({ traps: { checked: 8, caught: 0, actions: ['Traps reset'], from_truck: 2 } });
     expect(body).toMatchObject({ trapsUsed: 2, structuredFindings: { values: { species: 'Unknown', trap_visit_type: 'Follow-up check', traps_checked: '8', captures: '0', trap_actions: 'Traps reset' } } });
     expect(body).not.toHaveProperty('termiteStations');
+    expect((await preview(say({ traps: { checked: 8, caught: 1, caught_in: [4] } }))).counted[0]).toBe('8 traps checked, 1 caught');
   });
 
   test('with no earlier visit on file, traps he checked, caught in or brought back are still a check, never a setup', async () => {
@@ -499,8 +509,15 @@ describe('rodent trapping and mosquito visits', () => {
     expect(card.products).toMatchObject([{ name: 'Suspend Polyzone', amount: '3.3 fl oz', method: 'foliar spray in 3 gallons of mix' }, { name: 'Tekko Pro IGR', amount: '3 fl oz' }]);
     expect(card._version.body).toMatchObject({ protocolActionsCompleted: ['Directed barrier treatment'], structuredObservations: [],
       products: [{ productId: 'm1', applicationMethod: 'foliar_spray', totalAmount: 3.3, amountUnit: 'fl_oz', rate: 1.1, rateUnit: 'fl_oz/gal', sprayedGallons: 3, targets: ['Mosquitoes'] }, { productId: 'm2' }] });
-    short.mix = 'none'; // nothing to spray today: the gallons name no product
-    expect((await preview(say({ tank_gallons: 3 }))).missing).toEqual(['which products were used, and how much of each']);
+    expect((await preview(say({ tank_gallons: 0 }))).missing).toContain('how many gallons were sprayed');
+  });
+
+  test.each(['none', 'callback'])('mosquito, mix %s: gallons that name no product are asked about, even beside a dunk', async (mix) => {
+    mosquito({ mix });
+    const dunk = { name: 'dunk', amount: 2, unit: 'each' };
+    expect((await preview(say({ tank_gallons: 3, products: [dunk] }))).missing).toEqual(['which product was sprayed, and how much of it']);
+    const body = await bodyOf({ tank_gallons: 3, products: [dunk, { name: 'Polyzone', amount: 3, unit: 'fl oz' }] });
+    expect(body.products.map((p) => [p.productId, p.totalAmount])).toEqual([['m3', 2], ['m1', 3]]);
   });
 
   test('mosquito dunks are counted, and the one-time spray keeps its own form', async () => {
