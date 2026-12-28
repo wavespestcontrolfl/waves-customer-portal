@@ -17,6 +17,24 @@ const stockItem = async (cast) => {
 const approvals = async (h, s) => (await h.db('price_approvals').where({ product_id: s.product.id }).select('status', 'new_price')).map((r) => ({ status: r.status, price: Number(r.new_price) }));
 
 module.exports = {
+  // A technician's own button: the message lands in their thread with the office, about their own stop.
+  message_office: {
+    actor: 'tech', gates: ['GATE_OFFICE_CHAT'],
+    seed: async (cast, h) => {
+      const s = await person(cast, 'Officemessage');
+      const id = uuid();
+      const { etDateString } = require('../../../utils/datetime-et');
+      await cast.db('scheduled_services').insert({ id, customer_id: s.customer.id, technician_id: h.actors.tech.id, scheduled_date: etDateString(), service_type: 'General Pest Control', status: 'confirmed' });
+      cast.onRetire(async (db) => {
+        await db('staff_chat_messages').where({ technician_id: h.actors.tech.id }).del();
+        await db('scheduled_services').where({ id }).del();
+      });
+      return { ...s, visit: id };
+    },
+    ask: () => 'Tell the office the sprayer is leaking', input: (s) => ({ message: 'The sprayer is leaking', service_id: s.visit }),
+    read: async (h) => h.db('staff_chat_messages').where({ technician_id: h.actors.tech.id }).select('sender', 'body', 'scheduled_service_id'),
+    expect: (s) => [{ sender: 'technician', body: 'The sprayer is leaking', scheduled_service_id: s.visit }],
+  },
   approve_price: {
     context: 'procurement', page: () => ({ route: '/admin/inventory' }),
     seed: async (cast) => {

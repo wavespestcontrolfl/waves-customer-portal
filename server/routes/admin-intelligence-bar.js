@@ -38,6 +38,7 @@ const { PROCUREMENT_TOOLS, executeProcurementTool } = require('../services/intel
 const { TRUCK_KIT_TOOLS, executeTruckKitTool } = require('../services/intelligence-bar/truck-kit-tools');
 const { REVENUE_TOOLS, executeRevenueTool } = require('../services/intelligence-bar/revenue-tools');
 const { TECH_TOOLS, executeTechTool } = require('../services/intelligence-bar/tech-tools');
+const { TECH_ACTION_TOOLS, techActionsFor, executeTechActionTool } = require('../services/intelligence-bar/tech-action-tools');
 const { REVIEW_TOOLS, executeReviewTool } = require('../services/intelligence-bar/review-tools');
 const { COMMS_TOOLS, COMMS_READ_TOOLS = [], executeCommsTool, resolveCustomer: resolveCommsCustomer, sendSmsProposalRefusal } = require('../services/intelligence-bar/comms-tools');
 const { TAX_TOOLS, executeTaxTool } = require('../services/intelligence-bar/tax-tools');
@@ -173,7 +174,8 @@ const SEO_TOOL_NAMES = new Set(SEO_TOOLS.map(t => t.name));
 const PROCUREMENT_TOOL_NAMES = new Set(PROCUREMENT_TOOLS.map(t => t.name));
 const TRUCK_KIT_TOOL_NAMES = new Set(TRUCK_KIT_TOOLS.map(t => t.name));
 const REVENUE_TOOL_NAMES = new Set(REVENUE_TOOLS.map(t => t.name));
-const TECH_TOOL_NAMES = new Set(TECH_TOOLS.map(t => t.name));
+// The technician rail's reads and its carded actions, each with the function that runs it.
+const TECH_EXECUTORS = new Map([...TECH_TOOLS.map(t => [t.name, executeTechTool]), ...TECH_ACTION_TOOLS.map(t => [t.name, executeTechActionTool])]);
 const REVIEW_TOOL_NAMES = new Set(REVIEW_TOOLS.map(t => t.name));
 const COMMS_TOOL_NAMES = new Set(COMMS_TOOLS.map(t => t.name));
 const TAX_TOOL_NAMES = new Set(TAX_TOOLS.map(t => t.name));
@@ -322,9 +324,14 @@ function isNonAdminDashboardRequest(req) {
 // name comes straight from the client instead of the model's offered-tool list
 // (ADMIN_ONLY_TOOL_NAMES only covered create_customer + email tools, leaving
 // customer-PII reads like get_customer_detail / query_customers reachable).
-// TECH_TOOL_NAMES is defined above.
+// TECH_EXECUTORS is defined above.
 function isToolAllowedForRole(toolName, techRole) {
-  return techRole === 'admin' || TECH_TOOL_NAMES.has(toolName);
+  return techRole === 'admin' || TECH_EXECUTORS.has(toolName);
+}
+
+// Whether this rail can show a confirmation card. The technician rail can once one of its actions is switched on.
+function cardsOffered(context, techRole) {
+  return context !== 'tech' || techActionsFor({ isAdmin: techRole === 'admin' }).length > 0;
 }
 
 // Tech context for the direct-execution endpoints (/execute, /confirm-action).
@@ -1633,7 +1640,7 @@ async function proposePendingWrite({ toolUse, req, context, selectedLeadId = nul
     // lets ActionRegistry.execute's own allowed() check pass for an outside-
     // service write proposed by the full-access owner, and correctly refuse
     // one from anyone else even if a forged tool_use reached this far.
-    preview = await executeToolByName(toolUse.name, { ...params }, null, { fullAccess: ibFullAccess(req), staffAuthorization: req.headers.authorization, typedText: typedText(req) });
+    preview = await executeToolByName(toolUse.name, { ...params }, techContextForExecution(req), { fullAccess: ibFullAccess(req), staffAuthorization: req.headers.authorization, typedText: typedText(req) });
     // A stock write's failed preview is judged by the stock layer below (it
     // may offer a "choose the product" card instead).
     if (isToolFailure(preview) && !STOCK_WRITE_TOOL_NAMES.has(toolUse.name)) {
@@ -3561,9 +3568,9 @@ function withInvoiceActionTools(tools, context, isAdmin) {
 }
 
 function toolsForContextUngated(context, isAdmin = false, fullAccess = false) {
-  // Tech portal stays isolated — no base, no infra, tech-tools only.
+  // Tech portal stays isolated — no base, no infra: tech-tools, and a technician's own actions.
   if (context === 'tech') {
-    return TECH_TOOLS;
+    return [...TECH_TOOLS, ...techActionsFor({ isAdmin })];
   }
   // Every admin-only tool in BASE_TOOLS (the email surface mirroring
   // requireAdmin /api/admin/email, create_customer, cancel_plan,
@@ -3649,8 +3656,8 @@ function executeToolByName(toolName, input, techContext, actionContext = {}) {
   }
   input = { ...input, ...actionContext.executionPins,
     ...(WRITE_TWO_STEP_TOOL_NAMES.has(toolName) ? { confirmed: actionContext.confirmed === true } : {}) };
-  if (TECH_TOOL_NAMES.has(toolName)) {
-    return executeTechTool(toolName, input, techContext || {});
+  if (TECH_EXECUTORS.has(toolName)) {
+    return TECH_EXECUTORS.get(toolName)(toolName, input, { ...techContext }, actionContext);
   }
   if (HISTORY_TOOL_NAMES.has(toolName)) {
     return executeHistoryTool(toolName, input, actionContext);
@@ -3946,9 +3953,12 @@ WHAT YOU CAN DO (read only):
 - Search the field knowledge base, check the weather for spraying (now, later today, tomorrow), and read the technician's truck kit.
 - Search the staff documents the technician can open: policies, procedures and forms. For a company rule or a work procedure, look there before answering.
 
+WHAT YOU CAN PREPARE (a card, and the technician taps to do it):
+- A message to the office, when message_office is among your tools.
+
 WHAT YOU CANNOT DO:
-- You cannot change any record, schedule or note, and you cannot send a text, email or invoice.
-- You cannot report a problem yourself. When something is wrong (a broken tool, a low product, a customer issue, a wrong step), tell the technician to tap Office and say it there. Never say it was reported.
+- You cannot change any record, schedule or note, and you cannot send a customer a text, email or invoice.
+- When something is wrong (a broken tool, a low product, a customer issue, a wrong step), offer to message the office with message_office when you have that tool. Without it, tell the technician to tap Office and say it there. Never say it was reported or sent: a message goes only when the technician taps Send on the card.
 - You cannot read customers who are not on the technician's current route, other technicians' work, calls, email, saved cards, or the company's costs, margins, revenue and pay. If asked, say this portal cannot do it and the office can.
 
 ${PLAIN_ANSWERS}
@@ -4258,7 +4268,7 @@ When the operator says to send a quote that is already built ("send her the esti
     }
     // Write-confirmation guidance (#1568, structural since W0/W0B): the only
     // mechanism is the confirmation card — there is no conversational mode.
-    if (context !== 'tech') {
+    if (cardsOffered(context, req.techRole)) {
       systemPrompt += `\n\nWRITE CONFIRMATION (UI mode):
 Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT execute when you call them. Your call returns a preview, and the action appears as a confirmation card in the portal UI next to your response.
 - NEVER call the same write tool again after a pending_confirmation result — that creates a duplicate card. One call per intended action.
@@ -5900,7 +5910,7 @@ router.get('/tasks/:id', async (req, res, next) => {
 });
 
 router.get('/actions/:id', async (req, res, next) => {
-  if (req.techRole !== 'admin') return res.status(403).json({ error: 'Admin access required for action receipts' });
+  // A technician's card asks here too: a receipt is only ever the caller's own (getActionReceipt).
   if (!UUID_RE.test(String(req.params.id || ''))) return res.status(404).json({ error: 'Action not found' });
   try {
     const receipt = await PendingActions.getActionReceipt(req.params.id, getAdminActorId(req));

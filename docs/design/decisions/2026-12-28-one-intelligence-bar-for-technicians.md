@@ -11,8 +11,9 @@ does not either. Something new opened to technicians in the app is added to the 
 Each runs the read behind the screen it matches (the Brief's Price section, the Billing tab, Messages), so the bar cannot
 show more than the screen.
 
-**Next, one at a time, each with a card to confirm:** message the office, order products up to $500 a week, add a customer,
-book a visit from a stop.
+**What they do, each with a card to confirm:** message the office, as the Office button does (the owner only, never a customer).
+
+**Next, one at a time:** add a customer, book a visit from a stop, order products up to $500 a week.
 
 **What stays with the office:** product costs, margins, revenue and pay, saved cards and bank accounts, a bill a third party
 pays, other technicians' work, and customers who are not on their route.

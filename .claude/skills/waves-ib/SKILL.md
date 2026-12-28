@@ -129,7 +129,7 @@ shape check: `ops/agents/ib-tool-additions-smoke.js` (token counting, no model c
 | `banking` | (via IB) | `banking-tools` |
 | `email` | (via IB) | `email-tools` |
 | `estimate` | `/admin/estimates` | `estimate-tools` |
-| `tech` | every technician login | `tech-tools` ONLY — no base tools, read-only, max_tokens 1024. What the app shows a technician, the bar reads too (`tech-account-reads.js`, owner 2026-12-28) |
+| `tech` | every technician login | `tech-tools` ONLY — no base tools, read-only, max_tokens 1024. What the app shows a technician, the bar reads too (`tech-account-reads.js`, owner 2026-12-28), and what a technician may do in the app is a card here (`tech-action-tools.js`, technician logins only) |
 
 All admin contexts get base tools from `tools.js` (customers incl.
 `create_customer` / revenue / scheduling / SMS) plus the read-only comms

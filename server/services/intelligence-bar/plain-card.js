@@ -79,6 +79,7 @@ const COVERED = {
   complete_visit: /^Completes |\. Comes out of stock$/,
   remember_customer_decision: /^(Remembers for|Forgets for|About: |Replaces: |Holds through|Only saves)/,
   add_house_note: /^(Adds to the house note|Technicians read it)/,
+  message_office: /^(Sends the office|About the stop|Only the office)/,
 };
 const RECORD_KEEPING = /\baudit (entry|row)\b|activity history|^Clears stale tracker|^Closes any open running-late/;
 const LIVE = ['en_route', 'on_site'];
@@ -299,6 +300,10 @@ WORDS.add_house_note = ({ preview }) => preview.preview === true && {
   title: `Add to the house note of ${preview.customer_name}?`, quote: preview.adds,
   lines: ['Technicians read it at the top of every visit to this customer, at every address. What is in the note stays.'],
   button: 'Add to note', done: 'It is in the house note.', not_done: 'Not saved.', says: [],
+};
+WORDS.message_office = ({ preview }) => preview.preview === true && {
+  title: 'Send this to the office?', quote: preview.message, rows: [{ label: 'About', value: preview.about }],
+  button: 'Send', done: 'The office has it.', not_done: 'Not sent.', says: [],
 };
 WORDS.remember_customer_decision = ({ preview }) => preview.preview === true && {
   title: preview.prior_words ? `Forget this decision for ${preview.customer_name}?` : `Remember this for ${preview.customer_name}?`, quote: preview.prior_words || preview.words,

@@ -73,6 +73,8 @@ const ORIGINAL_PLATFORM_GATE = process.env.GATE_IB_PLATFORM;
 beforeAll(() => {
   // reprice_future_visits is dark behind GATE_IB_REPRICE_VISITS; off, its preview refuses.
   process.env.GATE_IB_REPRICE_VISITS = 'true';
+  // message_office is dark behind GATE_OFFICE_CHAT; off, its preview refuses.
+  process.env.GATE_OFFICE_CHAT = 'true';
   // book_plan_visits is dark behind GATE_IB_BOOK_PLAN_VISITS; off, its preview refuses.
   process.env.GATE_IB_BOOK_PLAN_VISITS = 'true';
   // quick_move is dark behind GATE_IB_QUICK_MOVE; off, its preview refuses.
@@ -223,6 +225,8 @@ const WRITE_TWO_STEP = [
   'create_customer',
   'update_property_access',
   'add_house_note',
+  // tech-action-tools.js: a technician's message to the office, technician logins only.
+  'message_office',
   'remember_customer_decision',
   'optimize_all_routes',
   'optimize_tech_route',
@@ -759,6 +763,7 @@ const UNCONFIRMED_CALLS = [
     }],
     ['tools', 'executeTool', 'create_customer', { first_name: 'Contract', phone: '9415550100' }],
     ['tools', 'executeTool', 'update_property_access', { customer_id: 'cust-1', pets_secured_plan: 'Keep screen doors closed' }],
+    ['tech-action-tools', 'executeTechActionTool', 'message_office', { message: 'The sprayer is leaking' }],
     ['house-note-tools', 'executeHouseNoteTool', 'add_house_note', { customer_id: 'cust-1', note: 'The dog is friendly' }, { customers: [{ id: 'cust-1', first_name: 'Pat', last_name: 'Tester' }] }],
     ['customer-decision-tools', 'executeCustomerDecisionTool', 'remember_customer_decision', { customer_id: 'cust-1', action: 'keep_visit', words: 'Keep it.' }, { customers: [{ id: 'cust-1', first_name: 'Pat', last_name: 'Tester' }] }],
     // The seeded lead's first name differs, so the preview reaches the gate
@@ -1503,7 +1508,9 @@ const UNCONFIRMED_CALLS = [
     }
     let result;
     // propose_admin_edit and the family link tools are owner login only (FULL_ACCESS_TWO_STEP_TOOL_NAMES).
-    const ownerContext = toolName === 'propose_admin_edit'
+    const ownerContext = toolName === 'message_office'
+      ? { techRole: 'technician', techId: 'tech-1' }
+      : toolName === 'propose_admin_edit'
       ? { fullAccess: true, isAdmin: true, staffAuthorization: 'Bearer synthetic-owner-token-0000' }
       : ['link_customer_family', 'unlink_customer_family', 'save_field_dev_note', 'remember_customer_decision', 'refund_payment', 'charge_saved_card', 'apply_account_credit', 'change_invoice_amounts', 'send_payout', 'cancel_payout', 'staff_login', 'price_store_order', 'buy_store_order', 'hold_newsletter', 'open_blog_preview', 'publish_blog_post', 'post_to_social'].includes(toolName) ? { fullAccess: true, isAdmin: true } : undefined;
     try { result = await executor(toolName, input, ownerContext); } finally {
