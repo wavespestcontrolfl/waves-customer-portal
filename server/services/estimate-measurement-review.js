@@ -251,7 +251,7 @@ async function sendOfficeNotification(database, { subject, description, customer
       // Deep-link to the Customer 360 PANEL (codex #3376: the standalone
       // requests page is gone; note the ?customerId=<id> panel form).
       link: `/admin/customers?customerId=${customerId}`,
-      metadata: { estimateId, requestId, customerId, ...(buttons ? { buttons } : {}) },
+      metadata: { area: 'Estimates', severity: 'needs-you', who: 'person', estimateId, requestId, customerId, ...(buttons ? { buttons } : {}) },
       // A kind that is direct customer communication rings by DEFAULT — a
       // saved owner override for the category still wins (bellDefault sits
       // below the override in the policy; bell:true would not).

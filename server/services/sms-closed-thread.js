@@ -18,12 +18,17 @@ const SEE_YOU_RE = /\b(?:(?:i|we)(?:'ll|\s+will)\s+)?see\s+(?:you|ya)\s+(?:then|
 // An offer, not a question: "Let us know if you want to reschedule" needs no answer from a customer who does not.
 const OPTIONAL_OFFER_RE = /\blet (?:us|me) know if you (?:want|need|would like|'d like) (?:to reschedule|another (?:day|time)|anything(?: else)?)\b(?![^.!?\n]*\b(?:works?|confirm)\b)(?:(?!\b(?:and|reply|respond|text)\b)[^.!?\n,;])*/gi;
 
+// "Let us know if any more show up": asks nothing of a customer who has seen none.
+const IF_IT_HAPPENS_RE = /\b(?:please )?let (?:us|me) know if (?:any(?! (?:time|day|date|of (?:those|these|that)\b))|you (?:see|notice|spot) (?:any|more|another))\b(?![^.!?\n]*\b(?:works?|confirm|reply|respond|text|call|prefer|available)\b)[^.!?\n,;]*/gi;
+// "Have a merry Christmas as well": a holiday wish and nothing else.
+const FESTIVE_WISH_RE = /\b(?:(?:have|and) an? |wishing you an? )?(?:very )?(?:merry (?:christmas|xmas)|happy (?:holidays|new year|thanksgiving|easter|hanukkah))(?: to you(?: and your family)?| and your family)?(?: (?:as well|too|also))?/gi;
+
 const straight = (body) => String(body ?? '').replace(/[\u2018\u2019]/g, "'").trim();
 
 // The same words as the courtesy grammar knows them; anything else in the text still has to pass it.
 const plainer = (body) => straight(body).replace(/[\u2600\u{1F31E}]\ufe0f?/gu, ' ')
   .replace(THANKED_BY_NAME_RE, (all, thanks, name) => (KNOWN_ADDRESSEES.has(name.toLowerCase()) ? thanks : all))
-  .replace(SEE_YOU_RE, 'thanks').replace(/\bso+\s+much\b/gi, 'so much').replace(/\b(i|we)\s+really\s+appreciate\b/gi, '$1 appreciate')
+  .replace(SEE_YOU_RE, 'thanks').replace(FESTIVE_WISH_RE, 'thanks').replace(/\bso+\s+much\b/gi, 'so much').replace(/\b(i|we)\s+really\s+appreciate\b/gi, '$1 appreciate')
   .replace(/\s+/g, ' ').trim();
 
 function closesThread(body, { awaitingAnswer = true } = {}) {
@@ -33,7 +38,7 @@ function closesThread(body, { awaitingAnswer = true } = {}) {
   return isCourtesyOnly(plainer(body), { awaitingAnswer });
 }
 
-const asksForAnswer = (body) => outboundAsksForReply(String(body || '').replace(OPTIONAL_OFFER_RE, ' '));
+const asksForAnswer = (body) => outboundAsksForReply(String(body || '').replace(OPTIONAL_OFFER_RE, ' ').replace(IF_IT_HAPPENS_RE, ' '));
 
 // A customer's text that says they did the thing themselves ("I was able to copy and paste. DONE!"). It must end on its own
 // "done" or "all set", or take the ask back; a question, a digit, a link, or any request, contrast or problem word leaves it

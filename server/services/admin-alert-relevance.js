@@ -148,7 +148,7 @@
 
 const db = require('../models/db');
 const logger = require('./logger');
-const { loadOpenTextPromises, waitsOnPromise, loadCallsSettled } = require('./admin-alert-open-promises');
+const { loadOpenTextPromises, textsWithOwnAlert, waitsOnPromise, loadCallsSettled } = require('./admin-alert-open-promises');
 const { contactSinceReopen } = require('./bell-inbox');
 const { adminAlertRelevanceLive } = require('../config/feature-gates');
 const { etDateString } = require('../utils/datetime-et');
@@ -431,6 +431,9 @@ async function loadContact(rows, data, conn) {
     const waiting = items.map((item) => ({ item, found: data.contact.get(String(item.id)) })).filter(({ found }) => found?.customerId && found.anchor)
       .map(({ item, found }) => ({ id: item.id, customerId: String(found.customerId), anchor: found.anchor, thread: item.kind === 'sms' }));
     data.openPromises = await loadOpenTextPromises(conn, waiting);
+    const texts = items.filter(({ kind, refs }) => kind === 'sms' && refs.sid && refs.customerId && !refs.extraSids);
+    const repeated = await textsWithOwnAlert(conn, texts.map(({ id, refs }) => ({ id, sid: refs.sid, customerId: refs.customerId })));
+    for (const id of repeated) if (data.contact.has(id)) data.contact.get(id).ownAlert = true;
   } catch (err) {
     data.contactFailed = true;
     // Contact without the promises behind it is half an answer: judge nothing.
@@ -1466,6 +1469,7 @@ const contactAfter = (c, at) => !!at && new Date(at).getTime() > c.anchor.getTim
 function textAnswered(s) {
   const c = s.contact;
   if (!c) return null;
+  if (c.ownAlert) return 'Its follow-up has its own alert';
   // An email or an estimate names its own customer, so either answers a shared phone's text too (owner 2026-12-24).
   const action = staffActionAnswer(c) || writtenAnswer(c) || (c.quote ? 'Estimate was sent' : null);
   if (c.shared) {

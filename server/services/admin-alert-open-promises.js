@@ -1,11 +1,12 @@
 'use strict';
 
-// Two facts the alert sweep (admin-alert-relevance.js) asks before it closes an alert (owner 2026-12-27, "fix alerts"):
+// Three facts the alert sweep (admin-alert-relevance.js) asks before it closes an alert (owner 2026-12-27, "fix alerts"):
 //
 //   loadOpenTextPromises  our own text after the alert only PROMISED something: a visit, a move or a cancellation the
 //                         calendar does not show yet (sms_context.calendar, text-promise-calendar.js), or a quote not
 //                         sent. The alert waits until it is done, or until the promise has its own open alert, so the
 //                         office always has exactly one. A text the SMS reader has not read yet holds it for a while too.
+//   textsWithOwnAlert     everything a customer's text asked for already has its own follow-up alert, so the text's alert repeats it.
 //   loadCallsSettled      the call behind a live-call alert: has it ended, and is everything we promised on it done?
 //
 // Reads only.
@@ -107,6 +108,35 @@ async function coveredCalls(conn, calls) {
   return new Set((rows || []).map((row) => row.sid));
 }
 
+/**
+ * Text alerts that only repeat a follow-up alert: every open item we read out of the customer's text has rung its own
+ * (sms_operational_followup), and they sent no other text we have not answered (an "Ok" or a thank-you asks nothing). Once rung it counts even
+ * after someone marks it done, so the text's alert never comes back for a request already handled.
+ * @param {Array<{id: string, sid: string, customerId: string}>} items one text each
+ * @returns {Promise<Set<string>>} the item ids
+ */
+async function textsWithOwnAlert(conn, items) {
+  if (!items.length) return new Set();
+  const { HUMAN_REPLY_TYPES } = require('./sms-response-policy');
+  const { closesThread } = require('./sms-closed-thread');
+  const { rows } = await conn.raw(`SELECT s.twilio_sid AS sid, s.customer_id, ARRAY(
+      SELECT CASE WHEN jsonb_array_length(CASE WHEN jsonb_typeof(e.metadata::jsonb->'media') = 'array' THEN e.metadata::jsonb->'media' ELSE '[]'::jsonb END) > 0
+        THEN '' ELSE COALESCE(e.message_body, '') END
+      FROM sms_log e WHERE e.customer_id = s.customer_id AND e.direction = 'inbound' AND e.id <> s.id
+        AND e.created_at > s.created_at - ? * interval '1 millisecond' AND NOT EXISTS (
+          SELECT 1 FROM sms_log o WHERE o.customer_id = s.customer_id AND o.direction = 'outbound' AND o.message_type = ANY(?::text[])
+            AND o.created_at > e.created_at AND o.created_at < s.created_at)) AS others FROM sms_log s
+    WHERE s.twilio_sid = ANY(?::text[]) AND s.direction = 'inbound'
+      AND EXISTS (SELECT 1 FROM call_commitments cc WHERE cc.sms_log_id = s.id AND cc.party = 'waves')
+      AND NOT EXISTS (SELECT 1 FROM call_commitments cc WHERE cc.sms_log_id = s.id AND cc.party = 'waves' AND NOT EXISTS (
+        SELECT 1 FROM notifications n WHERE n.recipient_type = 'admin' AND n.metadata->>'triggerKey' = 'sms_operational_followup'
+          AND n.metadata->>'feed' IS DISTINCT FROM 'activity'
+          AND (n.metadata->>'commitment_id' = cc.id::text OR COALESCE(n.metadata->'commitment_ids', '[]'::jsonb) @> to_jsonb(cc.id::text))))`,
+  [THREAD_MS, [...HUMAN_REPLY_TYPES], items.map((item) => item.sid)]);
+  const own = new Set((rows || []).filter((row) => row.others.every((body) => closesThread(body, { awaitingAnswer: false }))).map((row) => `${row.sid}|${row.customer_id}`));
+  return new Set(items.filter((item) => own.has(`${item.sid}|${item.customerId}`)).map((item) => String(item.id)));
+}
+
 /** @returns {Promise<Map<string, { ended: boolean, promisesKept: boolean, covered: boolean }>>} by Twilio call sid */
 async function loadCallsSettled(conn, callSids) {
   const settled = new Map();
@@ -126,4 +156,4 @@ async function loadCallsSettled(conn, callSids) {
   return settled;
 }
 
-module.exports = { loadOpenTextPromises, waitsOnPromise, loadCallsSettled };
+module.exports = { loadOpenTextPromises, textsWithOwnAlert, waitsOnPromise, loadCallsSettled };

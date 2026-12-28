@@ -4079,7 +4079,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
         // contact from the lead's creation, not only from this bell, and only within 15 minutes of that creation.
         // bannerKind: a row that rings also sends ONE phone banner, at any hour, like a web form lead (bell-banners.js
         // kind new_lead_quote); the row keeps it as `choiceKey`, for that alert's own setting.
-        { icon: '\u{1F4B0}', link: `/admin/leads?lead=${lead.id}`, bannerKind: 'new_lead_quote', metadata: { leadId: lead.id, ...(duplicateOfLeadId ? { duplicateOfLeadId } : { createdLead: lead.lead_type === 'quote_wizard' }) } }
+        { icon: '\u{1F4B0}', link: `/admin/leads?lead=${lead.id}`, bannerKind: 'new_lead_quote', metadata: { area: 'Leads', severity: 'needs-you', who: 'person', leadId: lead.id, ...(duplicateOfLeadId ? { duplicateOfLeadId } : { createdLead: lead.lead_type === 'quote_wizard' }) } }
       );
     } catch (e) {
       logger.error(`[public-quote] Admin notify failed: ${e.message}`);

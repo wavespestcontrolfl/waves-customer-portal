@@ -1855,7 +1855,7 @@ async function notifyReviewEditedAfterPost(existing, { location_id, star_rating,
     link: `/admin/reviews?responded=all&review=${encodeURIComponent(existing.id)}`,
     bell: true,
     dedupeKey: `review-auto-reply:${existing.id}:review_edited_after_post`,
-    metadata: { reason: 'review_edited_after_post', cause, reviewId: existing.id, locationId: location_id, needsAction: true },
+    metadata: { area: 'Content', severity: 'needs-you', who: 'person', reason: 'review_edited_after_post', cause, reviewId: existing.id, locationId: location_id, needsAction: true },
   });
   // notifyAdmin resolves null on an insert failure (it never throws): treat
   // null as failure, retry briefly, and when it still fails stamp the row

@@ -748,6 +748,10 @@ one-tap purchase (`one_tap_purchase_completed`).
 One alert instead of several (owner 2026-12-24):
 - **Ad spend:** `ads-spend:<month>` holds every spend problem (the monthly cap, a campaign over its cost limit, a campaign with
   no wins). It rings again only for a problem, or a pause outcome, it did not show yet (`metadata.itemKeys`).
+- **Ad spend sync:** `ads-portfolio:spend-sync-stale:<day>`. Today's alert replaces the days before it, and it closes by itself once
+  the sync has run again.
+- **A text and its follow-up:** once everything a customer's text asked for has its own follow-up alert (`sms_operational_followup`),
+  the text's alert closes ("Its follow-up has its own alert"), unless they sent another text we have not answered.
 - **Texts or calls not sending:** the third number that fails within an hour opens one alert (`twilio-outage:<channel>:<time>`)
   that counts the rest without ringing, until it is marked done or 6 hours pass. A dead number, a landline, an opt-out or a
   call nobody picked up is not an outage and stays its own alert.
@@ -1289,6 +1293,9 @@ versus note. It is listed with `unsorted: true` and `severity: null`, after all 
 is left out of `total` and `counts`; `unsortedTotal` counts it. The bar tool returns these in
 `unsorted`, the CLI under its own heading. A source leaves the pile by raising through
 `raiseAdminAlert` (or the trigger registry).
+An older raw call may stamp `area`, `severity` and `who` in its metadata instead, with its title unchanged, because closers match
+on titles and keys (owner 2026-12-28: the quote bells, new leads by email or calculator, accepted-plan schedule reviews, first
+visits to bill by hand, stale visits, edited reviews). It stamps no `doneWhen` unless a rule really closes it.
 
 An item with `derived: true` comes from an older raw `notifyAdmin` call that never stamped
 the eight parts (a dashboard standing condition is not one of these: it is `derived: false`).

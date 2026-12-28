@@ -6,6 +6,8 @@
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 const mockNotifyAdmin = jest.fn(async () => ({ id: 'notif-1' }));
 jest.mock('../services/notification-service', () => ({ notifyAdmin: mockNotifyAdmin }));
+const mockEpisodes = { openAdminAlertKeys: jest.fn(async () => []), closeAdminAlertKeys: jest.fn(async () => 0) };
+jest.mock('../services/admin-alert-episodes', () => mockEpisodes);
 
 const portfolioWatch = require('../services/ads/portfolio-spend-watch');
 const { composeAdminAlert } = require('../services/admin-alert-compose');
@@ -286,5 +288,33 @@ describe('morning-ops-audit-checks checkRouteFillSetting', () => {
       key: 'ads-route-fill:portfolio',
       detail: 'Ad spend sync incomplete (meta-ads-performance)',
     });
+  });
+});
+
+describe('one open stale-sync alert', () => {
+  const key = (day) => `ads-portfolio:spend-sync-stale:2026-12-${day}`;
+  const run = (health) => portfolioWatch.notifyPortfolioSpend({ monthKey: '2026-12', monthSpend: 10, capDollars: 4500, byPlatform: {}, ...health }, { now: NOW });
+  beforeEach(() => {
+    mockEpisodes.openAdminAlertKeys.mockReset().mockResolvedValue([key(19), key(20)]);
+    mockEpisodes.closeAdminAlertKeys.mockReset().mockResolvedValue(1);
+    mockNotifyAdmin.mockReset().mockResolvedValue({ id: 'notif-1' });
+  });
+  const closed = () => mockEpisodes.closeAdminAlertKeys.mock.calls.map(([, keys]) => keys);
+
+  test("today's alert replaces yesterday's", async () => {
+    await run({ alertableStaleJobs: ['meta'], syncIncomplete: true });
+    expect(closed()).toEqual([[key(19)]]);
+  });
+  test('an alert that did not save closes nothing', async () => {
+    mockNotifyAdmin.mockResolvedValue(null);
+    await run({ alertableStaleJobs: ['meta'], syncIncomplete: true });
+    expect(closed()).toEqual([]);
+  });
+  test('every one closes once the sync ran again, and none while that is unknown', async () => {
+    await run({ alertableStaleJobs: [], syncIncomplete: true });
+    await portfolioWatch.notifyPortfolioSpend({ error: 'down' }, { now: NOW });
+    expect(closed()).toEqual([]);
+    await run({ alertableStaleJobs: [], syncIncomplete: false });
+    expect(closed()).toEqual([[key(19), key(20)]]);
   });
 });

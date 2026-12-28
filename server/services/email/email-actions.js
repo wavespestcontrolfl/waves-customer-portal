@@ -1235,7 +1235,7 @@ function buildNewLeadBellArgs(email, lead, classification, fullNameLabel, emailD
     opts: {
       icon: '\uD83D\uDCE7',
       link,
-      metadata: { emailId: email.id, leadId: lead.id, ...(estId ? { estimateId: estId } : {}) },
+      metadata: { area: 'Leads', severity: 'needs-you', who: 'person', emailId: email.id, leadId: lead.id, ...(estId ? { estimateId: estId } : {}) },
       ...ringNewLeadEmailOpts(email.id, 'lead'),
     },
   };
@@ -1276,7 +1276,7 @@ async function notifyFollowUpLeadDraftBell(email, existingLead, classification, 
       {
         icon: '📧',
         link: followUpDraft.estimateId ? `/admin/estimates?estimateId=${followUpDraft.estimateId}` : '/admin/estimates',
-        metadata: { emailId: email.id, leadId: existingLead.id, estimateId: followUpDraft.estimateId },
+        metadata: { area: 'Leads', severity: 'needs-you', who: 'person', emailId: email.id, leadId: existingLead.id, estimateId: followUpDraft.estimateId },
         ...ringNewLeadEmailOpts(email.id, 'draft'),
       },
     );

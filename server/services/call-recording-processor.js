@@ -7605,7 +7605,7 @@ async function notifyNewCallLead({ leadId, phone, extracted, leadSourceId, leadS
         `New lead from a call we couldn't attribute: ${callerName || 'Unknown caller'} (${phone || 'unknown number'}). No marketing source matched — tag the source or follow up.`,
         {
           link: `/admin/leads?lead=${leadId}`,
-          metadata: { leadId, phone, callSid: call.twilio_call_sid },
+          metadata: { area: 'Leads', severity: 'needs-you', who: 'person', leadId, phone, callSid: call.twilio_call_sid },
           bell: true,
         },
       );
@@ -20319,7 +20319,7 @@ const CallRecordingProcessor = {
                 {
                   link: `/admin/leads?lead=${leadId}`,
                   // promise: a quote we owe the caller (it rings; the bell policy mutes 'lead').
-                  metadata: { leadId, callSid: call.twilio_call_sid, quote_promised: true, promise: true, property_count: propertyCount },
+                  metadata: { area: 'Estimates', severity: 'needs-you', who: 'person', leadId, callSid: call.twilio_call_sid, quote_promised: true, promise: true, property_count: propertyCount },
                 },
               );
             } catch (notifyErr) {
@@ -20649,7 +20649,7 @@ const CallRecordingProcessor = {
           {
             link: customerId ? `/admin/customers?customerId=${customerId}` : '/admin/communications',
             metadata: {
-              customerId: customerId || null,
+              area: 'Estimates', severity: 'needs-you', who: 'person', customerId: customerId || null,
               callSid: call.twilio_call_sid,
               quote_promised: true,
               // promise: a quote we owe the caller (it rings; the bell policy mutes 'lead').
