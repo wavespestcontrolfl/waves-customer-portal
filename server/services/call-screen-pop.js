@@ -66,7 +66,7 @@ const hangupAt = (call) => { const meta = parseMeta(call.metadata); return meta.
 
 function isWithinScreenPopWindow(call, nowMs) {
   if (callStateOf(call, nowMs) !== 'ended') return true;
-  const endedAt = callEndedAt(call)?.getTime();
+  const endedAt = Date.parse(hangupAt(call) || '') || callEndedAt(call)?.getTime();
   return Number.isFinite(endedAt) && nowMs - endedAt <= POST_HANGUP_GRACE_MS;
 }
 

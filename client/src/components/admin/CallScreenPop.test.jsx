@@ -405,6 +405,9 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
       expect(bar()).toBeNull();
       await signal({ call_id: 'call-b', caller_name: 'Newer Caller' });
       await hangUp(CALL, T0);
+      await hangUp('call-c', T0);
+      await signal({ call_id: 'call-c', caller_name: 'Late Signal' });
+      expect(global.fetch).not.toHaveBeenCalledWith(expect.stringContaining('call-c'), expect.anything());
       await pass(20 * MIN);
       expect(bar()).toHaveTextContent('Live call 20:00');
     });

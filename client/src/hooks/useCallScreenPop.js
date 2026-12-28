@@ -186,6 +186,8 @@ export default function useCallScreenPop(enabled) {
   const onCallPop = useCallback((payload) => {
     // One call signals twice, at ring and at answer. A dismissed call stays dismissed.
     if (!payload?.call_id || dismissedRef.current.has(payload.call_id)) return;
+    // A late signal for a call that is over must not push aside the call on screen.
+    if (endedCallsRef.current.has(payload.call_id) && activeCallIdRef.current && activeCallIdRef.current !== payload.call_id) return;
     selectionSeqRef.current += 1;
     activeCallIdRef.current = payload.call_id;
     setDetail((prev) => (prev?.call_id === payload.call_id ? prev : null));

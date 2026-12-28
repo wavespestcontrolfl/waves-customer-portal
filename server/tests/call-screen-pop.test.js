@@ -205,6 +205,11 @@ describe('call end signal', () => {
     const row = { id: CALL_ID, customer_id: null, from_phone: '+19415550101', status: 'completed', created_at: '2035-01-02T15:00:00Z', metadata: { hangup_seen_at: '2035-01-02T15:04:00.000Z' } };
     const detail = await buildScreenPopForCall(row, { now: new Date('2035-01-02T15:30:00Z'), db: jest.fn(() => makeChain([])) });
     expect(detail).toMatchObject({ state: 'ended', ended_at: '2035-01-02T15:04:00.000Z' });
+    // The list measures its 15 minutes from the same time, not from the start of a call with no length.
+    const accepted = { ...row, duration_seconds: 0, metadata: { ...row.metadata, forward_acceptance: { accepted_at: '2035-01-02T15:00:08Z' } } };
+    const activeAt = async (now) => (await listActiveScreenPopCalls({ now: new Date(now), db: jest.fn((table) => makeChain(table === 'call_log' ? [accepted] : [])) })).calls;
+    expect(await activeAt('2035-01-02T15:18:00Z')).toMatchObject([{ call_id: CALL_ID, state: 'ended', ended_at: '2035-01-02T15:04:00.000Z' }]);
+    expect(await activeAt('2035-01-02T15:20:00Z')).toEqual([]);
   });
 
   test('uses the current time when the row has no hang-up stamp, and stays silent when no call matches', async () => {
