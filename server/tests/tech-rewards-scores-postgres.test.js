@@ -114,6 +114,12 @@ describe('tech rewards scores input checks', () => {
       t.uuid('corrects_visit_id');
       t.text('corrects_visit_set_by');
     });
+    await db.schema.withSchema(mockSchema).createTable('customer_properties', (t) => {
+      t.uuid('id').primary().defaultTo(db.raw('gen_random_uuid()'));
+      t.uuid('customer_id');
+      t.boolean('is_primary');
+      t.boolean('active');
+    });
     await db.schema.withSchema(mockSchema).createTable('customers', (t) => {
       t.uuid('id').primary();
       t.text('first_name');

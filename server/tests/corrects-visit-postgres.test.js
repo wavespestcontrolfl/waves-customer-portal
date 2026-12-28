@@ -35,9 +35,9 @@ postgres('the visit a re-service puts right (real Postgres)', () => {
     made.customers.push(id);
     return id;
   }
-  async function home(customerId, line) {
+  async function home(customerId, line, over = {}) {
     const [row] = await db('customer_properties')
-      .insert({ customer_id: customerId, address_line1: line, city: 'Test City', state: 'FL', zip: '00000', active: true }).returning(['id']);
+      .insert({ customer_id: customerId, address_line1: line, city: 'Test City', state: 'FL', zip: '00000', active: true, ...over }).returning(['id']);
     return row.id;
   }
 
@@ -120,6 +120,62 @@ postgres('the visit a re-service puts right (real Postgres)', () => {
     await sync(id);
 
     expect(await linkOf(id)).toEqual([here, 'automatic']);
+  });
+
+  test('a visit with no property was at the primary home, never at the rental', async () => {
+    const c = await customer();
+    const [primary, rental] = [await home(c, '1 Palm Ave', { is_primary: true }), await home(c, '2 Shell St')];
+    const atHome = await visit(c, '2062-03-01');
+    const atRental = await visit(c, '2062-03-20', { property_id: rental, technician_id: owner });
+    const [blank, onPrimary, onRental] = [await reservice(c, '2062-04-01'), await reservice(c, '2062-04-02', { property_id: primary }), await reservice(c, '2062-04-03', { property_id: rental, technician_id: hire })];
+
+    await sync([blank, onPrimary, onRental]);
+
+    expect([await linkOf(blank), await linkOf(onPrimary), await linkOf(onRental)]).toEqual([[atHome, 'automatic'], [atHome, 'automatic'], [atRental, 'automatic']]);
+  });
+
+  test('a finished re-service is read as the score reads it, not from a later record where nothing was done', async () => {
+    const c = await customer();
+    const pest = await visit(c, '2063-03-20');
+    const row = { id: await reservice(c, '2063-04-01', { status: 'completed' }), customer_id: c, technician_id: owner, scheduled_date: '2063-08-01', service_type: 'Lawn Care Re-Service', is_callback: true };
+    await finish(row, 'customer_declined');
+
+    await sync(row.id);
+
+    expect(await linkOf(row.id)).toEqual([pest, 'automatic']);
+  });
+
+  test('a booked series is linked visit by visit, and a regular visit is left out', async () => {
+    const c = await customer();
+    const original = await visit(c, '2041-03-20');
+    const ids = [await reservice(c, '2041-04-01'), await reservice(c, '2041-05-01'), await visit(c, '2041-05-02', { status: 'confirmed' })];
+    const rows = await db('scheduled_services').whereIn('id', ids);
+
+    await db.transaction(async (trx) => expect(await links.linkIfReservice(trx, rows)).toBe(rows));
+
+    expect(await Promise.all(ids.map(linkOf))).toEqual([[original, 'automatic'], [original, 'automatic'], [null, null]]);
+  });
+
+  test('an edit to the plan never overwrites the choice the office is saving on another visit of it', async () => {
+    const c = await customer();
+    await visit(c, '2041-03-20');
+    const first = await reservice(c, '2041-04-01');
+    const second = await reservice(c, '2041-04-08', { recurring_parent_id: first });
+    const office = await db.transaction();
+    await office('scheduled_services').where({ id: second }).update({ corrects_visit_set_by: 'cleared' });
+    await sync(first, { wholePlan: true });
+    await office.commit();
+    expect(await linkOf(second)).toEqual([null, 'cleared']);
+  });
+
+  test('a choice made from a list that has changed since is refused, None of these too', async () => {
+    const c = await customer();
+    await visit(c, '2041-03-10');
+    const id = await reservice(c, '2041-04-01');
+    const { box } = await links.readBox(id);
+    await visit(c, '2041-03-20');
+    for (const pick of [null, box.visits[0].id]) await expect(links.setLink(id, { pick, stamp: box.stamp })).rejects.toMatchObject({ status: 409 });
+    expect(await linkOf(id)).toEqual([null, null]);
   });
 
   test('with no link, a callback is never guessed onto a technician who only served the customer\'s other home', async () => {

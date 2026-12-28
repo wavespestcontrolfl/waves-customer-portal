@@ -10854,7 +10854,7 @@ async function scheduleCreateHandler(req, res, next) {
       });
       const adminCreateInsert = await completeScheduledServiceInsert(require('../services/same-day-fee').stampStaffSameDayFee(insertData, lockedLinkedEstimate, pricing), { trx, cols, source: { sourceAction: 'admin_manual' } });
       [svc] = await trx('scheduled_services').insert(adminCreateInsert).returning('*');
-      approvalRows.push(await require('../services/corrects-visit').linkIfReservice(trx, svc));
+      approvalRows.push(svc);
       if (separateProgram) {
         await trx('activity_log').insert({
           admin_user_id: req.technicianId || null,
@@ -11114,9 +11114,7 @@ async function scheduleCreateHandler(req, res, next) {
               excludeStatuses: ADMIN_OCCUPANCY_EXCLUDE_STATUSES,
               technicianId: boosterData.technician_id || null, // see the parent probe
             });
-            if (boosterClash.length) {
-              bookingWarnings.push(slotOverlapWarning(boosterDate));
-            }
+            if (boosterClash.length) bookingWarnings.push(slotOverlapWarning(boosterDate));
           }
           const [boosterRow] = await trx('scheduled_services').insert(boosterData).returning('*');
           approvalRows.push(boosterRow);
@@ -11127,6 +11125,7 @@ async function scheduleCreateHandler(req, res, next) {
           createdAppointments.push({ id: boosterRow.id, date: boosterDate, confirmation: false });
         }
       }
+      await require('../services/corrects-visit').linkIfReservice(trx, approvalRows);
 
       // Prepaid stamping records financial state, so it belongs in the same
       // transaction as the appointment series. If it fails, no appointment rows

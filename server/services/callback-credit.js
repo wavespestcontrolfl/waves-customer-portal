@@ -44,9 +44,13 @@ const PERFORMED_OUTCOME_SQL = (alias) => `COALESCE(${alias}.structured_notes->>'
 const VISIT_IS_CALLBACK_SQL = (alias) => `(${alias}.is_callback IS TRUE OR (${alias}.scheduled_service_id IS NOT NULL AND EXISTS (
          SELECT 1 FROM service_records vcb WHERE vcb.scheduled_service_id = ${alias}.scheduled_service_id AND vcb.is_callback IS TRUE)))`;
 
+// SQL for the home a visit was at: one with no property was at the customer's primary home (reservice-fold.js's rule).
+const HOME_SQL = (customer, property) => `COALESCE(${property}, (SELECT home.id FROM customer_properties home
+         WHERE home.customer_id = ${customer} AND home.is_primary AND home.active LIMIT 1))`;
 // SQL table: the work a callback can correct, one row per visit: the newest completed, performed record of a regular, completed
-// visit (a legacy record with no visit stands for itself), with the visit's property.
-const SOURCES_SQL = `(SELECT sr.id, sr.scheduled_service_id, sr.customer_id, sr.technician_id, sr.service_type, sr.service_date, sr.created_at, sv.property_id
+// visit (a legacy record with no visit stands for itself), with the home it was at.
+const SOURCES_SQL = `(SELECT sr.id, sr.scheduled_service_id, sr.customer_id, sr.technician_id, sr.service_type, sr.service_date, sr.created_at,
+           ${HOME_SQL('sr.customer_id', 'sv.property_id')} AS home_id
       FROM service_records sr
       LEFT JOIN scheduled_services sv ON sv.id = sr.scheduled_service_id
      WHERE sr.status = 'completed' AND ${PERFORMED_OUTCOME_SQL('sr')}
@@ -58,7 +62,7 @@ const SOURCES_SQL = `(SELECT sr.id, sr.scheduled_service_id, sr.customer_id, sr.
 // the callback's SQL expressions.
 const SOURCE_OF_SQL = (src, callback) => `${src}.customer_id = ${callback.customer}
        AND (${callback.visit} IS NULL OR ${src}.scheduled_service_id IS DISTINCT FROM ${callback.visit})
-       AND (${callback.property} IS NULL OR ${src}.property_id IS NULL OR ${src}.property_id = ${callback.property})
+       AND ${src}.home_id IS NOT DISTINCT FROM ${HOME_SQL(callback.customer, callback.property)}
        AND (${src}.service_date < ${callback.day} OR (${src}.service_date = ${callback.day} AND ${src}.created_at < ${callback.recordedAt}))`;
 
 const visitKey = (alias) => `COALESCE(${alias}.scheduled_service_id::text, ${alias}.id::text)`;
