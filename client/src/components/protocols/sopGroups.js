@@ -19,13 +19,13 @@ export const SOP_LINK_PARAMS = ["view", "program", "visit", "card", "month", "se
 const INSECTS = "Flea, bed bug, bee and wasp";
 const HEADINGS = [
   ["Lawn care", "lawn"], ["Lawn projects", "lawn"], ["Tree & shrub", "tree-shrub"], ["Palm", "tree-shrub"],
-  ["General pest", "pest"], ["Cockroach", "pest"], ["Termite", "pest"], ["Rodent", "pest"], ["Mosquito", "pest"], [INSECTS, "pest"],
+  ["General pest", "pest"], ["Cockroach", "pest"], ["Termite", "pest"], ["Rodent", "pest"], ["Mosquito", "pest"], [INSECTS, "pest"], ["Specialty pests", "pest"],
   ["General", null],
 ];
 const BY_SERVICE = { pest_inspection: "General pest", wildlife_trapping: "General pest", mud_dauber_removal: INSECTS };
 const BY_PROGRAM = {
   palm_injection: "Palm", pest: "General pest", cockroach: "Cockroach", termite: "Termite", rodent: "Rodent",
-  flea: INSECTS, bed_bug: INSECTS, bee_wasp: INSECTS,
+  flea: INSECTS, bed_bug: INSECTS, bee_wasp: INSECTS, specialty_pest: "Specialty pests",
 };
 const BY_CATEGORY = { tree_shrub: "Tree & shrub", pest_control: "General pest", termite: "Termite", rodent: "Rodent", mosquito: "Mosquito" };
 

@@ -95,9 +95,12 @@ function programStep(protocols, id, asked) {
     procedureOnly: false, visitNumber: step.visit, month: null, visitTitle: name, pdfUrl: servicePdfLink(id, step, false, null), program, step };
 }
 
+// Pests with no service of their own (powderpost beetles, mites). Their program has no listed service, so its rows always show.
+const REFERENCE_PROGRAM = ['specialty_pest', 'pest_control'];
+
 function stepsOfNoService(protocols, services) {
   const shown = services.map(s => s.programKey + '-' + s.visitNumber);
-  const categories = new Map(services.map(s => [s.programKey, s.category]).reverse()); // of a program's first service
+  const categories = new Map([REFERENCE_PROGRAM, ...services.map(s => [s.programKey, s.category])].reverse()); // of a program's first service
   const steps = [...categories.keys()].flatMap(key => (protocols[key]?.visits || []).map(({ visit }) => programStep(protocols, key + '-' + visit)));
   return steps.filter(step => step && !shown.includes(step.id)).map(step => ({ ...step, category: categories.get(step.programKey) }));
 }
@@ -237,7 +240,7 @@ async function loadFieldServiceDetail(db, protocols, serviceId, options) {
   const body = { service, products, grass: service.isLawn ? program.name : null,
     effectiveDate: step.effective_date || program.effective_date || null, primaryLines: lines(step.primary).map(asInstruction),
     secondaryLines: lines(step.secondary).map(asInstruction),
-    safetyRules: ({ termite: step.safety }[service.programKey] || program.safety_rules || []).map(clean).filter(Boolean), mainGoal: clean(step.main_goal),
+    safetyRules: ({ termite: step.safety, specialty_pest: step.safety }[service.programKey] || program.safety_rules || []).map(clean).filter(Boolean), mainGoal: clean(step.main_goal),
     notes: [...lines(step.notes), ...(program.notes || []).map(clean).filter(Boolean)] };
   // The revision is the SOP's own wording. The quoted label directions come and go with EPA's answer, so they are not part of it.
   // Neither are the catalog id and the equipment, which only say what to picture.
