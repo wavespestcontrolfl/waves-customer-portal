@@ -133,8 +133,10 @@ export const ESTIMATE_SERVICES = [
     ask: [NEEDS_DETAILS('The guarantee needs three checks first', (form) => Boolean(form.rgTrappingCompleted && form.rgExclusionCompleted && form.rgNoActivityAfterFinalCheck))] },
 ];
 
+// What the price request sends: whole spots and feet, and eave footage only while the roof is barrel tile.
 function hasExclusionScope(form) {
-  return form.exclSealScope === 'whole_home' || Object.keys(form).some((key) => /^excl(Standard|Advanced|TileHigh|Custom|Mesh|BarrelEave)/.test(key) && Number(form[key]) > 0);
+  return form.exclSealScope === 'whole_home' || (form.exclRoofStyle === 'barrel_tile' && Number(form.exclBarrelEaveFt) > 0)
+    || Object.keys(form).some((key) => /^excl(Standard|Advanced|TileHigh|Custom|Mesh)/.test(key) && parseInt(form[key], 10) > 0);
 }
 
 export const serviceByKey = (key) => ESTIMATE_SERVICES.find((service) => service.key === key);
