@@ -792,7 +792,7 @@ describe('a visit that did not go as normal (GATE_IB_COMPLETE_OUTCOMES)', () => 
     bill = INVOICE;
     expect(await preview(DECLINED)).toMatchObject({ code: 'bills_anyway' });
     expect(require('../services/closeout-bill-preview').previewCloseoutBill).toHaveBeenLastCalledWith(ID, { visitPerformed: false });
-    for (const reason_code of ['covered_by_annual_prepay', 'covered_by_prepayment', 'held_for_manual_billing']) {
+    for (const reason_code of ['covered_by_monthly_dues', 'covered_by_annual_prepay', 'covered_by_prepayment', 'held_for_manual_billing']) {
       bill = { ...FREE, reason_code };
       expect(await preview(DECLINED)).toMatchObject({ code: 'text_does_not_fit' });
       expect(await preview(LOOKED)).toMatchObject({ code: 'text_does_not_fit' });

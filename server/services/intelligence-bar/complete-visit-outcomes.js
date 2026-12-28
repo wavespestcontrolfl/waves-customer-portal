@@ -18,7 +18,7 @@ const { PEST } = require('./complete-visit-lines');
 const NOTE_MAX = 220; // the report's "What you flagged" card cuts a longer quote
 const NOT_BACK = 'It does not come back on the schedule by itself';
 // The text for a visit that is paid for thanks the customer for the payment or says the work is done.
-const TEXT_DOES_NOT_FIT = ['covered_by_annual_prepay', 'covered_by_prepayment', 'held_for_manual_billing'];
+const TEXT_DOES_NOT_FIT = ['covered_by_monthly_dues', 'covered_by_annual_prepay', 'covered_by_prepayment', 'held_for_manual_billing'];
 
 const OUTCOMES = {
   follow_up_needed: {
