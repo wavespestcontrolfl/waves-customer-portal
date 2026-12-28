@@ -173,15 +173,28 @@ describe('a step of our protocols that no service shows', () => {
   const rows = async (services) => {
     stubDb(services);
     const { services: listed } = (await callPrograms({ services: '1', month: 'Apr' })).json.mock.calls[0][0];
-    return listed.filter((s) => s.id === s.serviceKey);
+    const steps = listed.filter((s) => s.id === s.serviceKey);
+    const specialty = steps.filter((s) => s.programKey === 'specialty_pest');
+    return { steps: steps.filter((s) => !specialty.includes(s)), specialty };
   };
 
   test('is listed under the program of a listed service, once, and by its own name', async () => {
-    const steps = await rows([SVC_MOSQ_BARRIER, SVC_MOSQ_STATION, { ...SVC_MOSQ_STATION, service_key: 'tree_shrub_program', category: 'tree_shrub', name: 'Tree & Shrub' }]);
+    const { steps } = await rows([SVC_MOSQ_BARRIER, SVC_MOSQ_STATION, { ...SVC_MOSQ_STATION, service_key: 'tree_shrub_program', category: 'tree_shrub', name: 'Tree & Shrub' }]);
     // The barrier is step 1 and the station is step 5. A Tree & Shrub step is a month, which its service shows.
     expect(steps.map((s) => s.id)).toEqual(['mosquito-2', 'mosquito-3', 'mosquito-4', 'mosquito-6', 'mosquito-7', 'mosquito-8']);
     expect(steps[2]).toMatchObject({ name: 'Mosquito Callback', category: 'mosquito', programKey: 'mosquito', visitNumber: 4, available: true, isMonthly: false });
-    expect(await rows([SVC_UNAVAILABLE])).toEqual([]);
+    expect((await rows([SVC_UNAVAILABLE])).steps).toEqual([]);
+  });
+
+  test('the pests with no service of their own are always listed, under Pest', async () => {
+    const { specialty } = await rows([]);
+    expect(specialty.length).toBeGreaterThan(10);
+    expect(specialty.every((s) => s.category === 'pest_control' && s.available)).toBe(true);
+    expect(specialty.map((s) => s.name)).toEqual(expect.arrayContaining(['Bird and rodent mites', 'Powderpost and other wood-boring beetles']));
+    const beetles = (await callPrograms({ serviceId: specialty.find((s) => /Powderpost/.test(s.name)).id })).json.mock.calls[0][0];
+    expect(beetles.products.map(({ product }) => product)).toEqual(['Bora-Care']);
+    // Florida: a signed contract comes before any treatment of a wood-destroying organism.
+    expect(beetles.safetyRules[0]).toMatch(/signed before work begins/);
   });
 
   test('opens and prints as an SOP, without a service to look up', async () => {

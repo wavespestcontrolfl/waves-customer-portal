@@ -302,8 +302,9 @@ describe('protocols and the job card route by catalog key', () => {
     // every other program that declares safety_rules without a field guide stays free of the new field
     for (const [programKey, program] of Object.entries(protocols)) {
       // The safety-field programs (job-card.js SAFETY_ON_CARD_PROGRAMS) are skipped. No category: a 'mosquito' category would open the
-      // mosquito program for every name, so each program is matched by its own name.
-      if (['mosquito_misting', 'mosquito', 'flea', 'bed_bug', 'bee_wasp', 'rodent', 'palm_injection', 'cockroach', 'termite', 'pest', 'area_addon', 'field_nonchemical'].includes(programKey) || !program || !program.safety_rules) continue;
+      // mosquito program for every name, so each program is matched by its own name. No visit is ever booked as specialty_pest, which is
+      // for looking up, and its name reads as general pest here.
+      if (['specialty_pest', 'mosquito_misting', 'mosquito', 'flea', 'bed_bug', 'bee_wasp', 'rodent', 'palm_injection', 'cockroach', 'termite', 'pest', 'area_addon', 'field_nonchemical'].includes(programKey) || !program || !program.safety_rules) continue;
       const out = await resolveVisitProducts({
         facts: { serviceCategory: null, serviceType: program.name, scheduledDate: '2027-03-10', isLawn: false },
         protocols, catalog: [], dbh: null, deps: { programKey },
