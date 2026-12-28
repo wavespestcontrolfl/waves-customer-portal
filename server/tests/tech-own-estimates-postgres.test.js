@@ -103,6 +103,15 @@ postgres("a technician's own estimates against migrated PostgreSQL", () => {
     expect((await mine()).body).toEqual([expect.objectContaining({ token: own.est.token })]);
   });
 
+  test('offers Preview only while the page opens', async () => {
+    const day = (n) => new Date(Date.now() - n * 86400000);
+    await walkup(mockStaff, { created_at: day(1), status: 'send_failed' });
+    await walkup(mockStaff, { created_at: day(2), status: 'sent', sent_at: day(9), expires_at: day(1) });
+    const open = await walkup(mockStaff, { created_at: day(3), status: 'sent', sent_at: day(3), expires_at: day(-5) });
+
+    expect((await mine()).body.map(({ token }) => token)).toEqual([null, null, open.est.token]);
+  });
+
   test('an answered estimate is not offered for editing', async () => {
     await walkup(mockStaff, { status: 'accepted', accepted_at: new Date() });
     expect((await mine()).body[0]).toMatchObject({ status: 'accepted', editIntakeId: null });
