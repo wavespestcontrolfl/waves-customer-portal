@@ -141,12 +141,20 @@ postgres('text draft scripts, on real tables', () => {
       expect(readCases()).toHaveLength(4);
     });
 
-    test('stops before the call that could pass the spending cap', async () => {
-      await seed(3);
-      const call = jest.fn(async (route) => ({ ok: true, usage: { input_tokens: 0, output_tokens: 8000 }, text: '{"draft":"Yes.","extractedServices":[]}', model: route.model })); // $8 a call
-      const report = await go(call, '--cap=20', '--run');
+    test('stops before a call whose worst case would pass the spending cap, even when every call so far was cheap', async () => {
+      await seed(1);
+      const call = fakeCall(); // $0.20 a call; the grading call may bill over $4
+      const report = await go(call, '--cap=4.5', '--run');
       expect(call).toHaveBeenCalledTimes(2);
-      expect(report).toMatchObject({ stopped: true, spent: 16 });
+      expect(report).toMatchObject({ stopped: true, texts: 0 });
+      expect(report.spent).toBeCloseTo(0.4);
+    });
+
+    test('a call that never reports its cost counts at its worst case', async () => {
+      await seed(1);
+      const report = await go(jest.fn(async () => ({ ok: false, reason: 'timeout' })), '--cap=5', '--run');
+      expect(report.spent).toBeGreaterThan(2);
+      expect(report.spent).toBeLessThanOrEqual(5);
     });
 
     test('a price missing from the table comes from the public list, and with none in either it does not start', async () => {

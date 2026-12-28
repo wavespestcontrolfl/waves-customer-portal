@@ -34,6 +34,7 @@ const { assertOutsideRepo, writeCaseFile } = require('./waves-ai-replay');
 const server = (relative) => path.join(__dirname, '..', '..', 'server', relative);
 const MODELS = require(server('config/models'));
 const { dispatch } = require(server('services/llm/call'));
+const { anthropicMaxTokens } = require(server('services/llm/anthropic-wire'));
 const { loadPrices, parseFeed, priceFor, costUsd, FEED_URL } = require(server('services/llm-cost'));
 const { draftRichSmsReply, detectSensitiveHold } = require(server('services/sms-rich-drafter'));
 const { sentencesFromFactsBlock } = require(server('services/payment-status-contract'));
@@ -61,9 +62,17 @@ function parseArgs(argv) {
   return { models, texts, cap, run: argv.includes('--run'), json: argv.includes('--json'), out: out ? assertOutsideRepo(out) : null };
 }
 
-// Every call's real cost, and a stop before the call that could pass the cap.
+// The most a call can bill: a token is at least one byte, and the output limit is the one the adapter
+// really sends (it raises small limits). MESSAGE_OVERHEAD covers the schema and message framing.
+const MESSAGE_OVERHEAD = 2000;
+function wireOutputLimit({ provider, model }, maxTokens) {
+  return provider === MODELS.PROVIDER.ANTHROPIC ? anthropicMaxTokens(model, maxTokens) : Math.max(maxTokens, 1024);
+}
+
+// Sets aside a call's worst case before it is made, then replaces it with the real cost. A call whose
+// cost is unknown (a timeout can still bill) keeps the worst case.
 class Budget {
-  constructor(cap, prices) { this.cap = cap; this.prices = prices; this.spent = 0; this.largest = 0; }
+  constructor(cap, prices) { this.cap = cap; this.prices = prices; this.spent = 0; this.stopped = false; }
 
   price(model) {
     const price = priceFor(this.prices, model);
@@ -71,14 +80,23 @@ class Budget {
     return price;
   }
 
-  hasRoom() { return this.spent + this.largest <= this.cap; }
+  worstCase(route, payload) {
+    const p = this.price(route.model);
+    const input = Buffer.byteLength(payload.system + payload.text) + MESSAGE_OVERHEAD;
+    return (input * Math.max(p.input * 1.25, p.cacheWrite || 0) + wireOutputLimit(route, payload.maxTokens) * p.output) / 1e6;
+  }
 
-  // A call that reports no usage (a timeout can still bill) counts at the largest cost seen so far.
-  add(route, usage) {
-    const cost = (usage && costUsd(route.provider, usage, this.price(route.model))) || this.largest;
-    this.spent += cost;
-    this.largest = Math.max(this.largest, cost);
-    return cost;
+  async call(send, route, payload) {
+    const reserved = this.worstCase(route, payload);
+    if (this.spent + reserved > this.cap) {
+      this.stopped = true;
+      return { res: { ok: false, reason: 'spending_cap' }, cost: 0 };
+    }
+    this.spent += reserved;
+    const res = await send(route, payload);
+    const cost = (res.usage && costUsd(route.provider, res.usage, this.price(route.model))) || reserved;
+    this.spent += cost - reserved;
+    return { res, cost };
   }
 }
 
@@ -100,10 +118,10 @@ async function draftWith(model, item, budget, call) {
   let cost = 0;
   const result = await draftRichSmsReply(contextOf(item), {
     dispatchWithFallback: async (_policy, payload) => {
-      const res = await call(route, { ...payload, timeoutMs: CALL_TIMEOUT_MS });
-      cost = budget.add(route, res.usage);
-      raw = res.ok ? res.text : '';
-      return res;
+      const answer = await budget.call(call, route, { ...payload, timeoutMs: CALL_TIMEOUT_MS });
+      cost = answer.cost;
+      raw = answer.res.ok ? answer.res.text : '';
+      return answer.res;
     },
   });
   // A draft the safety checks held is still graded: the hold is counted on its own.
@@ -143,7 +161,7 @@ function lettered(drafts, index) {
 async function gradeDrafts(item, drafts, index, budget, call) {
   const route = { provider: MODELS.PROVIDER.OPENAI, model: MODELS.OPENAI_BALANCED };
   const entries = lettered(drafts, index);
-  const res = await call(route, {
+  const { res } = await budget.call(call, route, {
     system: GRADE_SYSTEM,
     text: [`<<<FACTS\n${item.facts_block}\nFACTS>>>`, `<<<CUSTOMER TEXT\n${item.inbound_message}\nCUSTOMER TEXT>>>`,
       `<<<REPLY A PERSON SENT\n${item.human_reply_text}\nREPLY A PERSON SENT>>>`,
@@ -153,7 +171,6 @@ async function gradeDrafts(item, drafts, index, budget, call) {
     maxTokens: 4096,
     timeoutMs: CALL_TIMEOUT_MS,
   });
-  budget.add(route, res.usage);
   if (!res.ok || !entries.every((e) => Number.isFinite(res.json?.[e.letter]?.score))) return null;
   return Object.fromEntries(entries.map((e) => [e.model, res.json[e.letter]]));
 }
@@ -220,14 +237,13 @@ async function runCases(items, models, budget, call) {
   for (const [index, item] of items.entries()) {
     const drafts = [];
     for (const model of models) {
-      if (!budget.hasRoom()) return { cases, stopped: true };
       drafts.push(await draftWith(model, item, budget, call));
     }
-    if (!budget.hasRoom()) return { cases, stopped: true };
     const grades = drafts.every((d) => d.text) ? await gradeDrafts(item, drafts, index, budget, call) : null;
+    if (budget.stopped) break; // a text the cap cut short is left out of the results
     cases.push({ item, drafts, grades });
   }
-  return { cases, stopped: false };
+  return cases;
 }
 
 function caseOf({ item, drafts, grades }) {
@@ -254,12 +270,12 @@ async function run({ dbi, argv, call = dispatch, fetchImpl = fetch, log = consol
   const items = await loadItems(dbi, args.texts);
   const expected = estimate(items, args.models, budget);
   if (!args.run) {
-    log(`Would test ${args.models.length} models on ${items.length} texts for about $${expected.toFixed(2)}, never above about $${args.cap.toFixed(2)}. Add --run to spend it.`);
+    log(`Would test ${args.models.length} models on ${items.length} texts for about $${expected.toFixed(2)}, never above $${args.cap.toFixed(2)}. Add --run to spend it.`);
     return { texts: items.length, expected };
   }
   if (expected > args.cap) throw new Error(`this would cost about $${expected.toFixed(2)}, over the $${args.cap.toFixed(2)} cap: use fewer --texts`);
-  const { cases, stopped } = await runCases(items, args.models, budget, call);
-  const report = { results: summarize(cases, args.models), texts: cases.length, spent: budget.spent, stopped };
+  const cases = await runCases(items, args.models, budget, call);
+  const report = { results: summarize(cases, args.models), texts: cases.length, spent: budget.spent, stopped: budget.stopped };
   if (args.out) {
     const file = writeCaseFile(args.out, cases.map((c) => `${JSON.stringify(caseOf(c))}\n`).join(''));
     console.error(`wrote ${cases.length} redacted cases to ${file}. Customer text: delete the folder when done`);
