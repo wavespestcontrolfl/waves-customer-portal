@@ -28,7 +28,7 @@ vi.mock("../../hooks/useVisiblePageRefresh", () => ({
 // The week above the drafts and the earlier emails below read their own routes and have their own tests.
 vi.mock("../../components/admin/PriceMatchWeek", () => ({ default: () => null }));
 vi.mock("../../components/admin/PriceMatchHistory", () => ({
-  default: ({ moved }) => <div data-testid="earlier" data-moved={moved} />,
+  default: ({ again }) => <div data-testid="earlier" data-again={again} />,
 }));
 
 import PriceMatchPage from "./PriceMatchPage";
@@ -491,32 +491,28 @@ it("asks before dismissing a send that may have gone out, too", async () => {
   expect(posts()).toEqual([["/admin/price-match/drafts/draft-t/dismiss", { method: "POST" }]]);
 });
 
-it("tells the earlier emails to read again when a draft leaves the waiting list, and only then", async () => {
+it("tells the earlier emails to read again with every read of the waiting list after the first", async () => {
   const first = draft("draft-a", "Draft A");
-  const second = draft("draft-b", "Draft B");
   let waiting = [first];
   adminFetch.mockImplementation((path, options) => {
-    if (options?.method === "POST") { waiting = [second]; return Promise.resolve({ ok: true }); }
+    if (options?.method === "POST") { waiting = []; return Promise.resolve({ ok: true }); }
     if (path.includes("?status=")) return Promise.resolve(list(waiting));
-    return Promise.resolve({ draft: path.endsWith("draft-a") ? first : second });
+    return Promise.resolve({ draft: first });
   });
   render(<PriceMatchPage />);
   await screen.findByRole("heading", { name: "Draft A" });
-  const moved = () => screen.getByTestId("earlier").getAttribute("data-moved");
-  expect(moved()).toBe("0"); // the first list is not a move
+  const again = () => Number(screen.getByTestId("earlier").getAttribute("data-again"));
+  expect(again()).toBe(0); // the earlier emails read themselves once when the screen opens
 
-  waiting = [first, second]; // a scan made a new draft: nothing left the list
+  // Nothing left this list. A draft written and sent from another tab was never on it, so every read counts.
   await act(async () => { await refresh.callback(); });
-  expect(moved()).toBe("0");
+  const afterPoll = again();
+  expect(afterPoll).toBeGreaterThan(0);
 
   fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
   answer("Dismiss");
   expect(await screen.findByText("Draft dismissed.")).toBeInTheDocument();
-  await waitFor(() => expect(moved()).toBe("1"));
-
-  waiting = []; // a scan took the other one off
-  await act(async () => { await refresh.callback(); });
-  await waitFor(() => expect(moved()).toBe("2"));
+  expect(again()).toBeGreaterThan(afterPoll);
 });
 
 it("reads only the waiting drafts: the filter buttons are gone", async () => {

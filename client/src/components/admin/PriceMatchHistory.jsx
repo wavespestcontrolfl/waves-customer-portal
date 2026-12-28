@@ -8,37 +8,50 @@ import PriceMatchDraft, { DraftRow } from "./PriceMatchDraft";
 
 const PAGE = 5;
 
-// `moved` rises each time a draft leaves the waiting list. It is an earlier email from then on, so the list reads again.
-export default function PriceMatchHistory({ moved }) {
+// `again` rises each time the waiting list above has been read again. The earlier emails read again with it: a draft
+// can be written and sent from another tab, so what left the list on this screen is not enough to go by.
+export default function PriceMatchHistory({ again }) {
   const [rows, setRows] = useState([]);
   const [more, setMore] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(null); // { after }: the read to try again
   const [open, setOpen] = useState(null); // { id, draft, failed }: the email in the pop-up
-  const reads = useRef(0);
+  const reads = useRef({ last: 0, running: 0 });
   const opens = useRef(0);
   const shown = useRef(0);
   shown.current = rows.length;
 
   // `after` is the id of the last line, for the next five. Without it the list reads again from the top, as long as
-  // it is now. Only the newest read shows: a slow page never lands on a fresher list.
-  const read = useCallback(async (after) => {
-    const request = ++reads.current;
-    setBusy(true);
+  // it is now: the server gives 50 at most, so a longer list comes in more than one read. Only the newest read shows.
+  // A `quiet` read is the one that follows the waiting list: it never starts while a read is on its way, so it drops
+  // no page, and it leaves Load alone, so a tap on Load goes ahead of it.
+  const read = useCallback(async (after, quiet) => {
+    if (quiet && reads.current.running) return;
+    const request = ++reads.current.last;
+    reads.current.running += 1;
+    if (!quiet) setBusy(true);
     try {
-      const page = after ? `limit=${PAGE}&before=${after}` : `limit=${Math.max(PAGE, shown.current)}`;
-      const data = await adminFetch(`/admin/price-match/drafts?status=history&${page}`);
-      if (request !== reads.current) return;
-      setRows((earlier) => (after ? [...earlier, ...data.drafts] : data.drafts));
+      const want = after ? PAGE : Math.max(PAGE, shown.current);
+      let drafts = [];
+      let data = { more: true };
+      while (data.more && drafts.length < want) {
+        const from = drafts.length ? drafts[drafts.length - 1].id : after;
+        data = await adminFetch(`/admin/price-match/drafts?status=history&limit=${want - drafts.length}${from ? `&before=${from}` : ""}`);
+        if (request !== reads.current.last) return;
+        if (!data.drafts.length) break;
+        drafts = [...drafts, ...data.drafts];
+      }
+      setRows((earlier) => (after ? [...earlier, ...drafts] : drafts));
       setMore(data.more);
       setFailed(null);
     } catch {
-      if (request === reads.current) setFailed({ after });
+      if (request === reads.current.last) setFailed({ after });
     } finally {
-      if (request === reads.current) setBusy(false);
+      reads.current.running -= 1;
+      if (request === reads.current.last) setBusy(false);
     }
   }, []);
-  useEffect(() => { read(); }, [read, moved]);
+  useEffect(() => { read(undefined, again > 0); }, [read, again]);
 
   const view = useCallback(async (id) => {
     const request = ++opens.current;
@@ -58,9 +71,7 @@ export default function PriceMatchHistory({ moved }) {
   if (!rows.length && !failed) return null;
   return (
     <Card className="mt-4 min-w-0 overflow-hidden">
-      <CardHeader>
-        <h2 className="text-ui-body font-medium">Earlier emails</h2>
-      </CardHeader>
+      <CardHeader><h2 className="text-ui-body font-medium">Earlier emails</h2></CardHeader>
       {rows.map((draft) => <DraftRow key={draft.id} draft={draft} onClick={() => view(draft.id)} />)}
       {failed && (
         <CardBody>
@@ -73,9 +84,7 @@ export default function PriceMatchHistory({ moved }) {
         </div>
       )}
       <Dialog open={Boolean(open)} onClose={close} size="lg">
-        <DialogHeader onClose={close}>
-          <DialogTitle>Earlier email</DialogTitle>
-        </DialogHeader>
+        <DialogHeader onClose={close}><DialogTitle>Earlier email</DialogTitle></DialogHeader>
         {/* The pop-up is drawn outside the Inventory screen, so it asks for that screen's plain tags itself. */}
         <DialogBody className="ui-tags-plain">
           {open?.draft && <PriceMatchDraft draft={open.draft} />}

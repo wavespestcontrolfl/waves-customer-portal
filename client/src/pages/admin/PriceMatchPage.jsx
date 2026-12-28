@@ -161,6 +161,10 @@ export default function PriceMatchPage() {
   const loadSeqRef = useRef(0);
 
   const foregroundRead = useRef(0);
+  // The earlier emails read again with every read of this list after the first: `seq - 1` below is 0 for the first
+  // and rises from then on. What left the list is not enough to go by: a draft can be written and sent from another
+  // tab between two reads.
+  const [again, setAgain] = useState(0);
   const loadDrafts = useCallback(async ({ background = false } = {}) => {
     const seq = ++loadSeqRef.current;
     if (!background) { foregroundRead.current = seq; setLoading(true); setReadError(null); }
@@ -172,6 +176,7 @@ export default function PriceMatchPage() {
       if (!nextDrafts.some((draft) => draft.id === selectedIdRef.current)) selectDraft(null);
       setDrafts(nextDrafts);
       setReadError(null);
+      setAgain(seq - 1);
       if (background && selectedIdRef.current)
         await refreshDetail(selectedIdRef.current);
     } catch (err) {
@@ -202,13 +207,6 @@ export default function PriceMatchPage() {
       interactionVersion.current += 1;
     }
   }, [busy, scanning]);
-  // A draft that left the waiting list is an earlier email from then on: that list reads again.
-  const waitingIds = useRef([]);
-  const [moved, setMoved] = useState(0);
-  useEffect(() => {
-    if (waitingIds.current.some((id) => !drafts.some((draft) => draft.id === id))) setMoved((count) => count + 1);
-    waitingIds.current = drafts.map((draft) => draft.id);
-  }, [drafts]);
 
   // Selection and poll reads share a sequence so an older response cannot
   // restore stale controls after a newer read or mutation.
@@ -412,7 +410,7 @@ export default function PriceMatchPage() {
           )}
         </Card>
       </div>
-      <PriceMatchHistory moved={moved} />
+      <PriceMatchHistory again={again} />
       {dialog}
     </UiSurface>
   );
