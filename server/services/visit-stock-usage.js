@@ -51,7 +51,6 @@ const MATERIALS = {
 };
 const MOST_USED = 999;
 
-const isNewPin = (entry) => entry?.id == null && entry?.shape != null && entry.retire !== true;
 
 /** What the sheet sent, as a Map of product id to amount. Anything that is not a plain positive number is left out. */
 function materialAmounts(materialsUsed) {
@@ -108,12 +107,12 @@ async function stationLines(trx, { completionProfile, visitOutcome, stationEntri
   const visit = await trx('scheduled_services').where({ id: scheduledService.id })
     .first('id', 'customer_id', trx.raw("to_char(scheduled_date, 'YYYY-MM-DD') as day"));
   if (!visit?.customer_id || await firstMapping(trx, visit, install)) return [];
-  // Pins saved from the sheet's map, or by the visit's own plan, are on record. The full form's are written after the commit.
+  // Pins saved from the sheet's map, or by the visit's own plan, are on record. The full form's are written after the commit, so what that write will add and retire is read ahead.
+  const later = require('./station-plan').syncsAfterCommit({ visitOutcome, entries: stationEntries, stationRosterSeen })
+    ? await require('./termite-stations').stationChanges(trx, visit.customer_id, stationEntries, install.program) : null;
   const onMap = await trx('termite_stations').where({ customer_id: visit.customer_id, program: install.program, is_active: true })
-    .whereRaw("(created_at AT TIME ZONE 'America/New_York')::date >= ?::date", [visit.day]).count('id as n').first();
-  const entries = Array.isArray(stationEntries) ? stationEntries : [];
-  const toCome = require('./station-plan').syncsAfterCommit({ visitOutcome, entries, stationRosterSeen }) ? entries.filter(isNewPin).length : 0;
-  const quantity = Number(onMap.n) + toCome;
+    .whereRaw("(created_at AT TIME ZONE 'America/New_York')::date >= ?::date", [visit.day]).whereNotIn('id', later?.retiredIds || []).count('id as n').first();
+  const quantity = Number(onMap.n) + (later?.created || 0);
   const product = quantity > 0 && await trx('products_catalog').where({ name: install.station, active: true }).first();
   return product ? [{ product, quantity }] : [];
 }

@@ -341,6 +341,21 @@ postgres('what a small service takes off stock', () => {
     expect(visit.left).toBe(6);
   });
 
+  test('a pin sent again where one is saved is not taken twice; one in the hole a moved or retired station left is new', async () => {
+    const saved = (n, extra = {}) => async (f) => {
+      const [row] = await mockPg('termite_stations').insert({ customer_id: f.customerId, station_number: n, program: 'termite', geometry_image: JSON.stringify(pin(n).shape), ...extra }).returning('id');
+      return row.id;
+    };
+    expect((await installVisit('termite_installation_setup', stationVisit(), saved(1))).left).toBe(8);
+    const old = { created_at: new Date('2025-01-05T17:00:00Z') };
+    expect((await installVisit('termite_installation_setup', stationVisit(), saved(1, old))).left).toBe(9);
+    for (const change of [{ retire: true }, { shape: pin(5).shape }]) {
+      const body = stationVisit();
+      const visit = await installVisit('termite_installation_setup', body, async (f) => { body.termiteStations = [...body.termiteStations, { id: await saved(1, old)(f), ...change }]; });
+      expect(visit.left).toBe(8);
+    }
+  });
+
   test('a rodent install takes one EVO Express a new station', async () => {
     for (const serviceKey of ['rodent_bait_setup', 'rodent_bait_quarterly']) {
       const visit = await stockAfterVisit({ serviceKey, product: 'EVO Express Rodent Bait Station', stock: 5, unit: 'each', body: {

@@ -289,30 +289,28 @@ function validateStationEntriesBody(entries, { allowStatus = true, program = nul
  * path instead of 400ing an already-committed completion.
  */
 async function stationCapWouldOverflow(db, customerId, entries = [], program = 'termite') {
+  const net = await stationChanges(db, customerId, entries, program);
+  if (!net?.created) return false; // nothing new, or pre-migration — the sync no-ops anyway
+  return net.active - net.retiredIds.length + net.created > MAX_ACTIVE_STATIONS;
+}
+
+const isStationCreate = (entry) => !!entry && entry.retire !== true && (entry.id == null || String(entry.id).trim() === '') && entry.shape != null;
+
+/** What the sync will do with this payload: the active rows now, the ones it retires and how many it adds. Null when the table cannot be read. */
+async function stationChanges(db, customerId, entries, program) {
   const list = Array.isArray(entries) ? entries : [];
-  const creates = list.filter((entry) => entry && entry.retire !== true
-    && (entry.id == null || String(entry.id).trim() === '') && entry.shape != null);
-  if (!creates.length) return false;
   const activeRows = await savepointRead(db, (k) => k('termite_stations')
     .where({ customer_id: customerId, is_active: true, program: normalizeProgram(program) })
     .select('id', 'geometry_image'))
     .catch(() => null);
-  if (!activeRows) return false; // pre-migration — the sync no-ops anyway
-  const activeIds = new Set(activeRows.map((row) => String(row.id)));
-  const validRetireIds = new Set(list
-    .filter((entry) => entry && entry.retire === true && entry.id != null
-      && activeIds.has(String(entry.id)))
-    .map((entry) => String(entry.id)));
-  const survivingPositions = new Set(activeRows
-    .filter((row) => !validRetireIds.has(String(row.id)))
-    .map((row) => positionKey(row.geometry_image))
-    .filter(Boolean));
-  const effectiveCreates = creates.filter((entry) => {
-    const clean = sanitizeStationShape(entry.shape);
-    const key = clean ? positionKey(clean) : null;
-    return !key || !survivingPositions.has(key);
-  }).length;
-  return activeRows.length - validRetireIds.size + effectiveCreates > MAX_ACTIVE_STATIONS;
+  if (!activeRows) return null;
+  const byId = new Map(list.filter((entry) => entry?.id != null).map((entry) => [String(entry.id), entry]));
+  const retiredIds = activeRows.map((row) => String(row.id)).filter((id) => byId.get(id)?.retire === true);
+  // A station moved in this payload holds the spot it ends on, so a new pin in the hole it left is a new station.
+  const taken = new Set(activeRows.filter((row) => !retiredIds.includes(String(row.id)))
+    .map((row) => positionKey(sanitizeStationShape(byId.get(String(row.id))?.shape) || row.geometry_image)).filter(Boolean));
+  const created = list.filter(isStationCreate).filter((entry) => !taken.has(positionKey(sanitizeStationShape(entry.shape)))).length;
+  return { active: activeRows.length, retiredIds, created };
 }
 
 /**
@@ -1115,6 +1113,7 @@ module.exports = {
   rodentConsumptionConflict,
   trapCaptureConflict,
   stationCapWouldOverflow,
+  stationChanges,
   lockStationRoster,
   upsertStationsForCustomer,
   syncStationsForCompletion,
