@@ -427,6 +427,7 @@ async function runInvoiceCheck(options = {}) {
     top, rest: worth.filter((i) => !top.includes(i)),
     checkItems: items.filter((i) => i.checkItem),
     skipped: skipped.filter((s) => s.receivedOn >= fromDay),
+    spendByProduct: new Map(items.filter((i) => i.productId).map(({ productId }) => [productId, sumOf(items.filter((i) => i.productId === productId), (i) => i.yearlySpend)])),
   };
 }
 

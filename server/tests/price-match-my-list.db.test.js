@@ -6,11 +6,13 @@ const actedAt = require('../models/migrations/20261224132000_price_match_list_ac
 const itemSize = require('../models/migrations/20261224141000_price_match_list_item_size');
 const { loadWeek, decide, clearMatched, mondayNote } = require('../services/price-scan/my-list');
 const { runInvoiceCheck } = require('../services/price-scan/invoice-check');
+const { checkGenerics } = require('../services/price-scan/generic-check');
 const { runPriceWatch } = require('../services/price-scan/price-watch');
 const { loadProgramHistory } = require('../services/procurement/siteone-programs-check');
 
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/price-scan/invoice-check', () => ({ runInvoiceCheck: jest.fn() }));
+jest.mock('../services/price-scan/generic-check', () => ({ checkGenerics: jest.fn(async () => ({ pairs: [], possible: [] })) }));
 jest.mock('../services/price-scan/price-watch', () => ({ runPriceWatch: jest.fn() }));
 jest.mock('../services/procurement/siteone-programs-check', () => ({ loadProgramHistory: jest.fn(async () => [{ takenAt: '2026-12-01T14:00:00Z', points: { available: 2000 } }]) }));
 
@@ -55,6 +57,27 @@ describeDb('the Price Match week through PostgreSQL', () => {
     if (!knex) return;
     await knex.raw('DROP SCHEMA IF EXISTS ?? CASCADE', [schema]);
     await knex.destroy();
+  });
+
+  test('the Monday note says of each generic we bought whether it is cheaper, and of the others only when that changed', async () => {
+    setFindings([]);
+    const price = (delivered) => ({ delivered, pack: '1 qt', store: 'Seller', rate: delivered / 32, per: 'oz' });
+    const pair = (generic, extra) => ({ brand: 'Zorvex SC', generic, on: true, bought: true, verdict: 'cheaper', brandPrice: price(100), genericPrice: price(80), lessPct: 0.2, ...extra });
+    const dearer = { verdict: 'not_cheaper', genericPrice: price(110), lessPct: -0.1 };
+    checkGenerics.mockResolvedValueOnce({
+      pairs: [pair('Good'), pair('Dear', dearer), pair('Unread', { verdict: 'no_price', genericPrice: null, lessPct: null }), pair('Settled', { bought: false }), pair('Settled off', { ...dearer, bought: false, on: false }),
+        pair('Now dear', { ...dearer, bought: false }), pair('Now good', { bought: false, on: false })],
+      possible: [{ product: 'Brindle', possible: 'Copycat', price: price(50), possiblePrice: price(25), lessPct: 0.5 }],
+    });
+    const lines = await mondayNote({ conn: knex, now });
+    expect(lines.slice(lines.indexOf('Generics:'))).toEqual(['Generics:',
+      'Good is 20% cheaper than Zorvex SC: $80.00 for 1 qt at Seller ($2.50 an ounce), against $100.00 for 1 qt at Seller ($3.13 an ounce)',
+      'Dear is not cheaper than Zorvex SC: $110.00 for 1 qt at Seller ($3.44 an ounce), against $100.00 for 1 qt at Seller ($3.13 an ounce). Do not use it',
+      'Unread: not proven cheaper than Zorvex SC, no price for it. Do not use it yet',
+      'Now dear is not cheaper than Zorvex SC: $110.00 for 1 qt at Seller ($3.44 an ounce), against $100.00 for 1 qt at Seller ($3.13 an ounce). Do not use it',
+      'Now good is 20% cheaper than Zorvex SC: $80.00 for 1 qt at Seller ($2.50 an ounce), against $100.00 for 1 qt at Seller ($3.13 an ounce). It is switched off: you can switch it back on',
+      '', 'Possible new generics, for you to approve:',
+      'Copycat could stand in for Brindle, 50% less: $25.00 for 1 qt at Seller ($0.78 an ounce), against $50.00 for 1 qt at Seller ($1.56 an ounce). Not approved']);
   });
 
   test('a decision keeps its item off the week and the next one takes its place', async () => {

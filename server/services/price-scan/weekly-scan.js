@@ -20,6 +20,7 @@ const { isUnavailable } = require('./compare');
 const { keepPrices } = require('./keep-prices');
 const { getVendorLoginCredentials } = require('../vendor-credentials');
 const { invoiceSpendByProduct } = require('./invoice-check');
+const { genericsToScan } = require('./generic-check');
 const { addETDays, etCalendarDaysUntil, etDateString, etParts } = require('../../utils/datetime-et');
 
 // A pack size is only usable if it normalizes to oz — that's exactly what verifyMatch's
@@ -39,6 +40,7 @@ function realPackSize(v) {
 // across every scrapable vendor, so this bounds total live page loads.
 const DEFAULT_LIMIT = Number(process.env.PRICE_SCAN_MAX_PRODUCTS) || 25;
 const WEEKLY_LIMIT = 10;
+const GENERICS_LIMIT = 10; // approved generics of what we buy, looked up beside them
 const FIRST_MONDAY = new Date('2026-01-05T17:00:00Z'); // weeks are counted from here
 
 // The Monday this run belongs to, also for its rerun on Tuesday, else undefined: the catch-up also reruns a check that was
@@ -242,6 +244,47 @@ function assembleScanSpecs(baselineRows, urlByProduct, { limit = DEFAULT_LIMIT, 
   return monday ? mondayShare(eligible, monday) : eligible.slice(0, Math.max(0, limit));
 }
 
+// Each scrapable vendor's APPROVED, on-host product URL: product_id -> Map(vendor_id -> url).
+async function loadProductUrls(db, ids, vendors) {
+  const vendorById = new Map((vendors || []).map((v) => [v.id, v]));
+  const vendorIds = [...vendorById.keys()];
+  const urlByProduct = new Map(); // product_id -> Map(vendor_id -> url)
+  if (vendorIds.length && ids.length) {
+    const rows = await db('vendor_pricing')
+      .whereIn('vendor_id', vendorIds)
+      .andWhere('is_active', true)
+      .whereIn('approval_status', APPROVED_STATES) // never hand a pending/unapproved URL to the browser
+      .whereIn('product_id', ids)
+      .whereNotNull('vendor_product_url')
+      .select('product_id', 'vendor_id', 'vendor_product_url');
+    for (const r of rows) {
+      const v = vendorById.get(r.vendor_id);
+      if (!v || !isOnHost(r.vendor_product_url, v.website)) continue; // per-vendor host validation
+      if (!urlByProduct.has(r.product_id)) urlByProduct.set(r.product_id, new Map());
+      const pm = urlByProduct.get(r.product_id);
+      if (!pm.has(r.vendor_id)) pm.set(r.vendor_id, r.vendor_product_url);
+    }
+  }
+  return urlByProduct;
+}
+
+// The approved generics of what we bought, to be priced at the same stores. A generic is a swap, not the same product: it has no
+// SiteOne price to match and never becomes an ask (`isGeneric`). Its price is only kept (keep-prices.js).
+async function selectGenericSpecs(db, { siteoneSpecs, vendors, given = {} }) {
+  if (given.specs) return given.genericSpecs || []; // a run told what to scan scans just that
+  try {
+    const ids = await db('approved_product_generics').whereNotNull('product_id').distinct().pluck('product_id');
+    const already = new Set(siteoneSpecs.map((spec) => spec.product.product_id));
+    const products = (await genericsToScan(db, await rankingSpendByProduct(db, ids), { limit: GENERICS_LIMIT })).filter((product) => !already.has(product.id));
+    const urls = await loadProductUrls(db, products.map((product) => product.id), vendors);
+    return products.map((product) => toScanSpec(product, vendors, urls.get(product.id)))
+      .map((spec) => ({ ...spec, product: { ...spec.product, baseline: null, isGeneric: true } })).filter((spec) => spec.vendors.length);
+  } catch (err) {
+    logger.error(`[price-scan] the generics could not be picked: ${err.message}`);
+    return [];
+  }
+}
+
 // Fetch the products that have an APPROVED SiteOne baseline, their booked spend + each
 // scrapable vendor's APPROVED, on-host product URL, then assemble scan specs. Wrapped so
 // a schema surprise degrades to an empty list (the cron logs zero rather than crashing).
@@ -263,25 +306,7 @@ async function selectScanProducts(db, { limit = DEFAULT_LIMIT, monday, siteoneId
 
     const ids = [...new Set(baselineRows.map((r) => r.id))];
     const spendByProduct = await rankingSpendByProduct(db, ids);
-    const vendorById = new Map((vendors || []).map((v) => [v.id, v]));
-    const vendorIds = [...vendorById.keys()];
-    const urlByProduct = new Map(); // product_id -> Map(vendor_id -> url)
-    if (vendorIds.length && ids.length) {
-      const rows = await db('vendor_pricing')
-        .whereIn('vendor_id', vendorIds)
-        .andWhere('is_active', true)
-        .whereIn('approval_status', APPROVED_STATES) // never hand a pending/unapproved URL to the browser
-        .whereIn('product_id', ids)
-        .whereNotNull('vendor_product_url')
-        .select('product_id', 'vendor_id', 'vendor_product_url');
-      for (const r of rows) {
-        const v = vendorById.get(r.vendor_id);
-        if (!v || !isOnHost(r.vendor_product_url, v.website)) continue; // per-vendor host validation
-        if (!urlByProduct.has(r.product_id)) urlByProduct.set(r.product_id, new Map());
-        const pm = urlByProduct.get(r.product_id);
-        if (!pm.has(r.vendor_id)) pm.set(r.vendor_id, r.vendor_product_url);
-      }
-    }
+    const urlByProduct = await loadProductUrls(db, ids, vendors);
     return assembleScanSpecs(baselineRows, urlByProduct, { limit, monday, vendors, spendByProduct });
   } catch (err) {
     logger.error(`[price-scan] product selection failed: ${err.message}`);
@@ -437,7 +462,7 @@ function throwIfScanFailed(result) {
 
 // Run one weekly scan. Returns a summary; never throws. deps are injectable for tests:
 //   { db, scanMany, createDraft, keepPrices, selectSpecs, scrapableVendors, vendorByName, specs,
-//     vendors, pastAsks, limit, selectOnly, monday }   (monday: the date of the scheduled run)
+//     genericSpecs, vendors, pastAsks, limit, selectOnly, monday }   (monday: the date of the scheduled run)
 async function runWeeklyScan(opts = {}) {
   const db = opts.db || dbModule;
   const scanMany = opts.scanMany || runScanMany;
@@ -457,11 +482,12 @@ async function runWeeklyScan(opts = {}) {
   }
 
   const specs = opts.specs || await (opts.selectSpecs || selectScanProducts)(db, { limit, monday: opts.monday, siteoneId: siteone.id, vendors });
+  const genericSpecs = await selectGenericSpecs(db, { siteoneSpecs: specs, vendors, given: opts });
 
   // Verification mode: prove the selection without launching the browser.
   if (opts.selectOnly) {
     logger.info(`[price-scan] weekly scan (select-only): ${specs.length} products x ${vendors.length} vendors (${vendors.map((v) => v.name).join(', ')})`);
-    return { ok: true, selectOnly: true, evaluated: specs.length, vendors: vendors.map((v) => v.name), products: specs.map((s) => s.product.name) };
+    return { ok: true, selectOnly: true, evaluated: specs.length, vendors: vendors.map((v) => v.name), products: specs.map((s) => s.product.name), generics: genericSpecs.map((s) => s.product.name) };
   }
   if (!specs.length) {
     logger.info('[price-scan] weekly scan: no products with an approved SiteOne baseline to scan');
@@ -473,7 +499,7 @@ async function runWeeklyScan(opts = {}) {
   // that kills Chromium mid-run is recorded as interrupted, not as an empty success.
   const interrupt = watchInterrupt();
   try {
-    return await scanAndStage({ db, scanMany, create, specs, vendors, opts, interrupt });
+    return await scanAndStage({ db, scanMany, create, specs, genericSpecs, vendors, opts, interrupt });
   } finally {
     interrupt.dispose();
   }
@@ -546,13 +572,13 @@ async function whatWasFound(db, results, opts) {
   return { productsMatched, verifiedTotal, vendorBreakdown, pricesKept };
 }
 
-async function scanAndStage({ db, scanMany, create, specs, vendors, opts, interrupt }) {
+async function scanAndStage({ db, scanMany, create, specs, genericSpecs, vendors, opts, interrupt }) {
   // Decrypt + attach login credentials for any login-adapter vendors (Veseris account pricing).
-  await (opts.attachLoginCredentials || attachLoginCredentials)(db, specs, opts);
+  await (opts.attachLoginCredentials || attachLoginCredentials)(db, [...specs, ...genericSpecs], opts);
 
-  let results;
+  let found;
   try {
-    results = await scanMany(specs, { headless: true });
+    found = await scanMany([...specs, ...genericSpecs], { headless: true });
   } catch (err) {
     if (interrupt.signal) {
       logger.error(`[price-scan] weekly scan interrupted by ${interrupt.signal}: ${err.message}`);
@@ -565,7 +591,8 @@ async function scanAndStage({ db, scanMany, create, specs, vendors, opts, interr
       : { ok: false, reason, evaluated: specs.length };
   }
 
-  const summary = { evaluated: specs.length, scanned: 0, opportunities: 0, errors: 0, duplicates: 0 };
+  const results = found.filter(({ product }) => !product?.isGeneric);
+  const summary = { evaluated: specs.length, generics: genericSpecs.length, scanned: 0, opportunities: 0, errors: 0, duplicates: 0 };
   const matches = [];
   const spendOf = new Map(specs.map((spec) => [spec.product.name, spec.spend]));
   for (const r of results) {
@@ -579,7 +606,7 @@ async function scanAndStage({ db, scanMany, create, specs, vendors, opts, interr
     if (match) { matches.push(withYearlySaving(match, spendOf.get(match.product))); summary.opportunities += 1; }
   }
 
-  Object.assign(summary, await whatWasFound(db, results, opts));
+  Object.assign(summary, await whatWasFound(db, found, opts));
 
   // Was this a real scan? A run the process signal cut short, or one where half the
   // products got no usable vendor answer because the fetches failed, is a failed run
@@ -602,6 +629,7 @@ module.exports = {
   mondayShare,
   mondayRun,
   selectScanProducts,
+  selectGenericSpecs,
   assembleScanSpecs,
   toScanSpec,
   bookedSpendByProduct,

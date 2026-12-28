@@ -76,6 +76,12 @@ describeDb('finding a better price', () => {
     expect(other.result.offers.map((o) => o.price)).toEqual([86, 99]);
   });
 
+  test('a generic without a brand price beside it is shown, and is not the best: nothing proves it cheaper', async () => {
+    await knex('vendor_pricing').where({ product_id: ids.brand }).del();
+    const found = await find({ q: 'Zorvex SC' });
+    expect([found.result.offers.map((o) => o.price), found.result.best]).toEqual([[86], null]);
+  });
+
   test('a live deal email that names the item comes with its prices and changes none of them', async () => {
     const before = await find({ q: 'Zorvex SC' });
     expect(before.result.deals).toEqual([]);
