@@ -1,72 +1,78 @@
 // admin-ui-standard: v1
-// Scoreboard, Earnings: every amount is on the page when it opens.
-import { OpenRow, RowCard } from '../../../components/protocols/SheetRows';
+// Scoreboard, Earnings: every amount is on the page when it opens, and opens what it is made of.
+import { useState } from 'react';
+import { InfoSheet, OpenRow, RowCard } from '../../../components/protocols/SheetRows';
 import { centsToDollars, dayLabel } from '../../../components/payroll/payrollFormat';
 import YearStatement from '../../../components/techRewards/YearStatement';
 import { CARD } from './words';
 
-const ENTRY_STATUS = { paid: 'Paid', offset_settled: 'Offset settled', refunded: 'Refund offset' };
-const cents = (list) => list.map(([name, amount, note]) => <OpenRow key={name} name={name} note={note} value={centsToDollars(amount)} />);
+const SETTLED = { offset_settled: 'Offset settled', refunded: 'Refund offset' };
+const sum = (lines) => lines.reduce((total, { cents }) => total + cents, 0);
+const notes = (...parts) => parts.filter(Boolean).join(' · ');
 
-// Gross also holds paid time off, holidays, the health allowance and more, so what the other rows do not name has its own row.
-const NAMED_PAY = ['regularPayCents', 'overtimePayCents', 'commissionCents', 'reviewBonusCents', 'productionShareCents', 'techRewardsCents'];
+// A sale the technician made: whose it is, what it is, and its commission.
+const saleLine = (sale, cents) => ({
+  key: sale.id, name: sale.customerName || sale.planLabel, cents,
+  note: notes(sale.customerName && sale.planLabel, sale.milestoneLabel, `${sale.rateBps / 100}%`, dayLabel(sale.paymentOn), SETTLED[sale.status]),
+});
+const reviewLine = (review, i) => ({ key: i, name: dayLabel(review.earnedDate), cents: review.amountCents, note: review.overCap ? 'Monthly cap reached' : review.status === 'paid' ? 'Paid' : 'Awaiting pay' });
 
-function Paycheck({ check }) {
-  const other = NAMED_PAY.reduce((left, key) => left - check[key], check.grossCents);
-  return (
-    <RowCard title="Latest paycheck" className={CARD}>
-      {cents([
-        ['Net paycheck', check.netCents, `Payday ${dayLabel(check.payDate)}`],
-        ['Gross', check.grossCents, `Week of ${dayLabel(check.weekStart)}`],
-        ['Base and overtime', check.regularPayCents + check.overtimePayCents],
-        ['Commission', check.commissionCents],
-        ['Reviews', check.reviewBonusCents],
-        ['Route share and rewards', check.productionShareCents + check.techRewardsCents],
-        ...(other > 0 ? [['Time off, holidays and other pay', other]] : []),
-      ])}
-    </RowCard>
-  );
-}
-
-// The entries name a plan and its locked rate, never a customer or a price.
-function Commission({ commission, entries }) {
+// Amounts that open their lines. One with no lines only says its amount.
+function Amounts({ title, rows }) {
+  const [open, setOpen] = useState(null);
   return (
     <>
-      <RowCard title={`Commission in ${commission.year}`} className={CARD}>
-        {cents([['Total', commission.yearToDateCents], ['Paid', commission.paidCents], ['Open', commission.unpaidCents]])}
+      <RowCard title={title} className={CARD}>
+        {rows.map((row) => (
+          <OpenRow key={row.name} name={row.name} note={row.note} value={centsToDollars(row.cents)} onOpen={row.lines?.length ? () => setOpen(row) : undefined} />
+        ))}
       </RowCard>
-      {entries.length > 0 && (
-        <RowCard title="Recent commission" className={CARD}>
-          {entries.map(({ id, planLabel, rateBps, paymentOn, milestoneLabel, status }) => (
-            <OpenRow key={id} name={`${planLabel}, ${rateBps / 100}% locked`} note={[dayLabel(paymentOn), milestoneLabel].filter(Boolean).join(' · ')} value={ENTRY_STATUS[status] || 'Open'} />
-          ))}
-        </RowCard>
+      {open && (
+        <InfoSheet title={open.title || open.name} onClose={() => setOpen(null)}>
+          <RowCard>
+            {open.lines.map((line) => <OpenRow key={line.key ?? line.name} name={line.name} note={line.note} value={centsToDollars(line.cents)} />)}
+            <OpenRow name={open.title ? 'Total' : open.name} value={centsToDollars(open.cents)} />
+          </RowCard>
+        </InfoSheet>
       )}
     </>
   );
 }
 
-function ReviewBonuses({ reviews, monthLabel }) {
-  const { latestReview: latest, stepThresholdCount, stepAmountCents } = reviews;
-  return (
-    <RowCard title="Review bonuses" className={CARD}>
-      {cents([
-        [monthLabel, reviews.earnedCents],
-        ['Each review', reviews.baseRateCents, stepThresholdCount > 0 && `${centsToDollars(stepAmountCents)} each at ${stepThresholdCount} reviews`],
-      ])}
-      {latest && <OpenRow name="Latest review" note={dayLabel(latest.earnedDate)} value={latest.overCap ? 'Monthly cap reached' : `+${centsToDollars(latest.amountCents)}`} />}
-    </RowCard>
-  );
+function paycheckRows({ payDate, weekStart, netCents, grossCents, lines }) {
+  const row = (name, group) => ({ name, lines: lines[group], cents: sum(lines[group]) });
+  return [
+    { name: 'Net paycheck', note: `Payday ${dayLabel(payDate)}`, cents: netCents, lines: [{ name: 'Gross', cents: grossCents }, ...lines.withheld] },
+    { name: 'Gross', note: `Week of ${dayLabel(weekStart)}`, cents: grossCents },
+    row('Base and overtime', 'wages'),
+    row('Commission', 'commission'),
+    row('Reviews', 'reviews'),
+    row('Route share and rewards', 'rewards'),
+    row('Time off, holidays and other pay', 'other'),
+  ].filter(({ cents }) => cents !== 0);
+}
+
+function commissionRows({ yearToDateCents, paidCents, unpaidCents }, sales) {
+  const of = (key) => sales.filter((sale) => sale[key] > 0).map((sale) => saleLine(sale, sale[key]));
+  return [
+    { name: 'Total', title: 'Commission', cents: yearToDateCents, lines: sales.map((sale) => saleLine(sale, sale.commissionCents)) },
+    { name: 'Paid', title: 'Paid commission', cents: paidCents, lines: of('paidCents') },
+    { name: 'Open', title: 'Open commission', cents: unpaidCents, lines: of('openCents') },
+  ];
 }
 
 export default function Earnings({ board }) {
-  const { commission } = board;
-  const { latestCheck, ownSoldPlanLines } = board.leanV3.fridayPay || {};
+  const { commission, reviews } = board;
+  const { latestCheck, ownSoldPlanLines = [] } = board.leanV3.fridayPay || {};
+  const sold = commission.yearToDateCents !== 0 || commission.paidCents !== 0 || commission.unpaidCents !== 0;
   return (
     <div className="lg:columns-2 lg:gap-6">
-      {latestCheck && <Paycheck check={latestCheck} />}
-      {(commission.yearToDateCents !== 0 || commission.paidCents !== 0 || commission.unpaidCents !== 0) && <Commission commission={commission} entries={ownSoldPlanLines || []} />}
-      <ReviewBonuses reviews={board.reviews} monthLabel={board.monthLabel} />
+      {latestCheck && <Amounts title="Latest paycheck" rows={paycheckRows(latestCheck)} />}
+      {sold && <Amounts title={`Commission in ${commission.year}`} rows={commissionRows(commission, ownSoldPlanLines)} />}
+      <Amounts title="Review bonuses" rows={[
+        { name: board.monthLabel, title: `Reviews in ${board.monthLabel}`, cents: reviews.earnedCents, lines: reviews.lines.map(reviewLine) },
+        { name: 'Each review', cents: reviews.baseRateCents, note: reviews.stepThresholdCount > 0 && `${centsToDollars(reviews.stepAmountCents)} each at ${reviews.stepThresholdCount} reviews` },
+      ]} />
       <section className={CARD}>
         <h3 className="m-0 mb-2 text-18 font-medium text-zinc-900">Pay statement</h3>
         <YearStatement titled={false} path="/tech/rewards-scoreboard/year-statement" />
