@@ -25,7 +25,7 @@ const DAY = 24 * 60 * 60 * 1000;
 maybeDescribe('alert relevance re-arm (live Postgres)', () => {
   let db;
   let relevance;
-  const made = { notifications: [], sms_log: [], call_log: [], emails: [], scheduled_services: [], invoices: [], estimates: [], leads: [], customers: [] };
+  const made = { notifications: [], message_drafts: [], sms_log: [], call_log: [], emails: [], scheduled_services: [], invoices: [], estimates: [], leads: [], customers: [] };
 
   beforeAll(() => {
     db = require('../models/db');
@@ -33,7 +33,7 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
   });
   afterAll(async () => {
     if (made.notifications.length) await db('audit_log').where({ resource_type: 'notification' }).whereIn('resource_id', made.notifications).del();
-    for (const table of ['notifications', 'sms_log', 'call_log', 'emails', 'scheduled_services', 'invoices', 'leads', 'estimates', 'customers']) {
+    for (const table of ['notifications', 'message_drafts', 'sms_log', 'call_log', 'emails', 'scheduled_services', 'invoices', 'leads', 'estimates', 'customers']) {
       if (made[table].length) await db(table).whereIn('id', made[table]).del();
     }
     await db.destroy();
@@ -81,7 +81,19 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
     const leadBell = (created_at) => bell({ category: 'new_lead', link: `/admin/leads?lead=${lead.id}`, created_at, metadata: { triggerKey: 'new_lead', payload: { leadId: lead.id } } });
     const quoteAsk = await bell({ category: 'alert', created_at: at(5), metadata: { dedupeKey: `portal-chat-escalation:${customer.id}`, topic: 'add_service', customerId: customer.id } });
     const [before, after] = [await leadBell(at(5)), await leadBell(at(1))];
+    // A quote call's bell names only its call; two possible customers settle nothing.
+    const other = await insert('customers', { first_name: 'Stayer', phone: '+15555557011', pipeline_stage: 'active_customer' });
+    const quoteCall = async (sid, alsoLeadOf) => {
+      await insert('call_log', { direction: 'inbound', from_phone: '+15555557010', to_phone: '+15555550100', customer_id: customer.id, status: 'completed', twilio_call_sid: sid, created_at: at(6) });
+      if (alsoLeadOf) await insert('leads', { first_name: 'Fixture', phone: '+15555557011', status: 'new', customer_id: alsoLeadOf.id, twilio_call_sid: sid });
+      return bell({ category: 'lead', created_at: at(5), link: '/admin/leads', metadata: { callSid: sid, estimator_engine: true, quote_promised: true, lane: 'residential', promise: true } });
+    };
+    const owedQuote = await quoteCall(`CALEFT${Date.now()}a`);
+    const twoCustomers = await quoteCall(`CALEFT${Date.now()}b`, other);
+    const draft = await insert('message_drafts', { status: 'pending', intent: 'estimate_clarify', draft_response: 'Fixture', flags: JSON.stringify({ lead_id: lead.id }) });
+    const clarify = await bell({ category: 'lead', created_at: at(5), link: `/admin/leads?lead=${lead.id}`, metadata: { dedupeKey: `estimate-clarify:${draft.id}`, estimate_clarify: true, draftId: draft.id } });
     const kept = [
+      twoCustomers, clarify,
       await bell({ category: 'customer', created_at: at(5), metadata: { dedupeKey: `call-complaint:${customer.id}`, customerId: customer.id } }),
       await bell({ category: 'billing', created_at: at(5), metadata: { dedupeKey: `invoice-overdue:${customer.id}`, customerId: customer.id } }),
       await bell({ category: 'inbound_sms', created_at: at(5), metadata: { triggerKey: 'sms_reply', customerId: customer.id } }),
@@ -90,6 +102,7 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
     await relevance.runAdminAlertRelevanceSweep({ now });
     expect(await get(before.id)).toMatchObject({ done_by: 'relevance', resolution: 'The customer left' });
     expect(await get(quoteAsk.id)).toMatchObject({ resolution: 'The customer left' });
+    expect(await get(owedQuote.id)).toMatchObject({ resolution: 'The customer left' });
     for (const row of kept) expect((await get(row.id)).done_at).toBeNull();
 
     await db('customers').where({ id: customer.id }).update({ pipeline_stage: 'active_customer', active: true });

@@ -278,7 +278,7 @@ function resolveRefs(row, data) {
   return { refs, visit, lead, estimate, customer, clarifyDraft, leadClosedStatuses, relayCustomer, resolvedLeadCustomer };
 }
 
-const emptyData = () => ({ visits: new Map(), leads: new Map(), leadClosedStatuses: new Map(), clarifyDrafts: new Map(), clarifyDraftsLoaded: false, estimates: new Map(), leadVisits: new Map(), leadQuotes: new Map(), leadPhoneQuotes: new Map(), quoteHandedOff: new Set(), heldWebDraft: new Set(), heldWebDraftReplaced: new Set(), bookingMovedOn: new Map(), callQuoteMovedOn: new Map(), callQuoteFailed: false, calls: new Map(), openPromises: new Map(), smsQuoteMovedOn: new Map(), smsQuoteFailed: false, promises: new Map(), consents: new Map(), customers: new Map(), contacts: new Map(), contact: new Map(), noteVisits: new Map(), bounceRecords: new Map(), contactFailed: false, acceptedVisitBooked: { loaded: false, byId: new Map(), unscheduledIds: new Set() }, overlapVisits: new Map(), overlapLoaded: false, customerLeft: new Set() });
+const emptyData = () => ({ visits: new Map(), leads: new Map(), leadClosedStatuses: new Map(), clarifyDrafts: new Map(), clarifyDraftsLoaded: false, estimates: new Map(), leadVisits: new Map(), leadQuotes: new Map(), leadPhoneQuotes: new Map(), quoteHandedOff: new Set(), heldWebDraft: new Set(), heldWebDraftReplaced: new Set(), bookingMovedOn: new Map(), callQuoteMovedOn: new Map(), callQuoteSubjects: new Map(), callQuoteFailed: false, calls: new Map(), openPromises: new Map(), smsQuoteMovedOn: new Map(), smsQuoteFailed: false, promises: new Map(), consents: new Map(), customers: new Map(), contacts: new Map(), contact: new Map(), noteVisits: new Map(), bounceRecords: new Map(), contactFailed: false, acceptedVisitBooked: { loaded: false, byId: new Map(), unscheduledIds: new Set() }, overlapVisits: new Map(), overlapLoaded: false, customerLeft: new Set() });
 
 function canonicalPhoneKey(raw) {
   const { phoneMatchDigits, phoneIdentityKey } = require('../utils/phone');
@@ -890,6 +890,7 @@ async function loadCallQuoteMovedOn(rows, data, conn) {
       }
     }
     const subjects = new Map(bells.map((row) => [String(row.id), callQuoteSubject(row, calls, data, linkedLeads, sidLeads)]).filter(([, subject]) => subject));
+    data.callQuoteSubjects = subjects;
     await resolveOutcomeMovedOn(conn, subjects, data.callQuoteMovedOn);
   } catch (err) {
     data.callQuoteMovedOn.clear();
@@ -2066,10 +2067,11 @@ const CLASSES = [
 // did not load.
 const NONE = Object.freeze({ reason: null });
 // Bells about selling to or booking a customer, moot once that customer has left (owner 2026-12-28). Everything else stays
-// open after they leave: a message or call to answer, a complaint, money, a payment consent, a visit's own problem.
+// open after they leave: a message or call to answer, a complaint, money, a payment consent, a visit's own problem, and
+// a clarifying text waiting for approval (its draft can move to a newer request while the bell keeps the old lead).
 const CUSTOMER_LEFT = 'The customer left';
 const MOOT_ONCE_LEFT = new Set(['accepted_estimate_visit_booked', 'new_lead', 'quote_wizard_new_lead', 'duplicate_quote_wizard_lead',
-  'estimate_clarify', 'tech_estimate_office_first', 'portal_chat_add_service', 'portal_add_service_request',
+  'tech_estimate_office_first', 'portal_chat_add_service', 'portal_add_service_request',
   'termite_draft_stale', 'termite_hot_unfollowed', 'estimate_email_accepted', 'portal_unfinished_booking', 'lead_repeat_form',
   'customer_quote_form', CALL_QUOTE_CLASS]);
 
@@ -2077,8 +2079,10 @@ const MOOT_ONCE_LEFT = new Set(['accepted_estimate_visit_booked', 'new_lead', 'q
 async function loadBellsOfCustomersWhoLeft(rows, data, conn) {
   const asked = rows.filter((row) => MOOT_ONCE_LEFT.has(classify(row)?.key)).map((row) => {
     const { refs, lead, estimate, resolvedLeadCustomer } = resolveRefs(row, data);
-    const customerId = [refs.meta.customerId, resolvedLeadCustomer, lead?.customer_id, estimate?.customer_id].map(uuidOrNull).find(Boolean);
-    return { id: String(row.id), customer_id: customerId, created_at: bellEventAt(row) };
+    // A quote call's bell may name only its call: whoever that call belongs to, when that is one customer.
+    const callers = data.callQuoteSubjects.get(String(row.id))?.customerIds;
+    const customerId = callers ? callers.length === 1 && callers[0] : [refs.meta.customerId, resolvedLeadCustomer, lead?.customer_id, estimate?.customer_id].map(uuidOrNull).find(Boolean);
+    return { id: String(row.id), customer_id: customerId || null, created_at: bellEventAt(row) };
   });
   const stamped = await require('./customer-stages').loadCustomerLeft(conn, asked);
   data.customerLeft = new Set(stamped.filter((bell) => bell.customer_left_at).map((bell) => bell.id));
