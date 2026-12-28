@@ -1702,6 +1702,16 @@ function initScheduledJobs() {
     } catch (err) {
       logger.error(`[payroll-rate-steps] tick failed: ${err.message}`);
     }
+    // Then last week's pay run is drafted once its timesheets are approved (GATE_PAYROLL). The owner still finalizes and pays it.
+    if (!require('../config/feature-gates').payrollLive()) return;
+    try {
+      await runExclusive('payroll-weekly-draft', async () => {
+        const run = await require('./payroll-runs').draftLastWeek();
+        if (run) logger.info(`[payroll-weekly-draft] pay run ${run.id} drafted`);
+      });
+    } catch (err) {
+      logger.error(`[payroll-weekly-draft] tick failed: ${err.message}`);
+    }
   }, { timezone: 'America/New_York' });
 
   // BOOT (+60s, then EVERY 6H at :23) — SMS draft-route canary: probes the
