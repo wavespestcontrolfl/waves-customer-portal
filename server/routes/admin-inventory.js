@@ -3362,7 +3362,7 @@ const amazonRoute = (work) => async (req, res, next) => {
 router.post('/amazon-carts/start', requireAdmin, amazonRoute((amazon, req) => amazon.startShopping({ adminId: req.technicianId })));
 router.post('/amazon-carts/:id/buy', requireAdmin, amazonRoute((amazon, req) => amazon.buyCart({ cartId: req.params.id, totalCents: req.body.totalCents, maxCents: req.body.maxCents, adminId: req.technicianId })));
 router.post('/amazon-carts/:id/remove', requireAdmin, amazonRoute((amazon, req) => amazon.removeCart({ cartId: req.params.id })));
-router.post('/amazon-carts/:id/answer', requireAdmin, amazonRoute((amazon, req) => amazon.answerOrder({ cartId: req.params.id, answer: req.body.answer, adminId: req.technicianId })));
+router.post('/amazon-carts/:id/answer', requireAdmin, amazonRoute((amazon, req) => amazon.answerOrder({ cartId: req.params.id, answer: req.body.answer, version: req.body.version, adminId: req.technicianId })));
 router.get('/tech-cart', (req, res, next) => (require('../config/feature-gates').techCartOrdersLive() ? next() : res.json({ enabled: false })), techCartRoute((techCart, req) => techCart.readTechCart({ techId: req.technicianId })));
 // A line in the technician's own cart is not an ask yet, so the office hears nothing.
 router.post('/tech-cart/lines', techCartRoute((techCart, req) => require('../services/inventory-order-sizes').createOrderScreenRequest({

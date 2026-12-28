@@ -42,13 +42,15 @@ const SKIP = !process.env.DATABASE_URL;
   };
   const most = (cart, extra) => { const taxed = cart.item_cents + (cart.shipping_cents || 0) + Number(extra); return taxed + Math.max(cart.tax_cents || 0, Math.ceil(taxed * 0.1)); };
   const buy = (cart, fetchImpl, over = {}) => amazon.buyCart({ cartId: cart.id, totalCents: cart.total_cents, maxCents: over.maxCents ?? most(cart, over.AMAZON_PUNCHOUT_MAX_EXTRA_CENTS || 0), adminId: admin, env: { ...env, ...over }, fetchImpl });
+  // What the office answers, about the order as it is now unless a test says otherwise.
+  const say = async (cart, answer, version) => amazon.answerOrder({ cartId: cart.id, answer, version: version ?? (await order(cart)).updated_at.toISOString(), adminId: admin });
   const order = (cart) => mockTrx('vendor_orders').where({ amazon_cart_id: cart.id }).first();
   const shown = async (cart) => (await amazon.readAmazonCarts({ env })).carts.find(({ id }) => id === cart.id);
 
   beforeAll(() => { conn = knex({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 4 } }); });
   afterAll(() => conn.destroy());
   beforeEach(async () => {
-    raiseAdminAlert.mockClear();
+    raiseAdminAlert.mockReset().mockResolvedValue({ id: null });
     mockTrx = await conn.transaction();
     await mockTrx('technicians').insert({ id: admin, name: 'Sam Example' });
   });
@@ -129,7 +131,7 @@ const SKIP = !process.env.DATABASE_URL;
       const later = status(200);
       await expect(buy(next, later)).rejects.toMatchObject({ code: 'order_unclear' });
       expect(later).not.toHaveBeenCalled();
-      await amazon.answerOrder({ cartId: cart.id, answer: 'not_there', adminId: admin });
+      await say(cart, 'not_there');
       expect(await monthlySpentCents(mockTrx)).toBe(before);
       expect(await shown(cart)).toBeUndefined();
       expect(await buy(next, later)).toEqual({ state: 'sent' });
@@ -137,19 +139,19 @@ const SKIP = !process.env.DATABASE_URL;
     test('it did go through: it stays counted and shows as sent, and an old screen that says no changes nothing', async () => {
       const cart = await waiting();
       await buy(cart, status(503));
-      await amazon.answerOrder({ cartId: cart.id, answer: 'there', adminId: admin });
+      await say(cart, 'there');
       expect(await shown(cart)).toMatchObject({ state: 'sent' });
-      for (const answer of ['there', 'not_there']) await expect(amazon.answerOrder({ cartId: cart.id, answer, adminId: admin })).rejects.toMatchObject({ code: 'cart_used' });
+      for (const answer of ['there', 'not_there']) await expect(say(cart, answer)).rejects.toMatchObject({ code: 'cart_used' });
     });
     test('sent, then refused by email: it stops counting, once, and the row says who said so', async () => {
       const before = await monthlySpentCents(mockTrx);
       const cart = await waiting();
       await buy(cart, status(200));
-      await expect(amazon.answerOrder({ cartId: cart.id, answer: 'there', adminId: admin })).rejects.toMatchObject({ code: 'cart_used' });
-      await amazon.answerOrder({ cartId: cart.id, answer: 'refused', adminId: admin });
+      await expect(say(cart, 'there')).rejects.toMatchObject({ code: 'cart_used' });
+      await say(cart, 'refused');
       expect(await monthlySpentCents(mockTrx)).toBe(before);
       expect((await order(cart)).evidence).toMatchObject({ revokedBy: admin });
-      await expect(amazon.answerOrder({ cartId: cart.id, answer: 'refused', adminId: admin })).rejects.toMatchObject({ code: 'cart_used' });
+      await expect(say(cart, 'refused')).rejects.toMatchObject({ code: 'cart_used' });
     });
     test('a clear no: not counted, and the cart is not offered again', async () => {
       const before = await monthlySpentCents(mockTrx);
@@ -207,7 +209,7 @@ const SKIP = !process.env.DATABASE_URL;
     test.each([[['there']], [['not_there']], [true], [undefined], [{}], ['toString']])('an answer that is not one of ours (%j) changes nothing', async (answer) => {
       const cart = await waiting();
       await buy(cart, status(503));
-      await expect(amazon.answerOrder({ cartId: cart.id, answer, adminId: admin })).rejects.toMatchObject({ statusCode: 400 });
+      await expect(say(cart, answer)).rejects.toMatchObject({ statusCode: 400 });
       expect((await order(cart)).evidence.revokedAt).toBeUndefined();
       expect(await shown(cart)).toMatchObject({ state: 'check' });
     });
@@ -221,15 +223,23 @@ const SKIP = !process.env.DATABASE_URL;
     test('a yes that comes after a person said it is not there counts again and goes back to a person', async () => {
       const before = await monthlySpentCents(mockTrx);
       const cart = await waiting();
+      raiseAdminAlert.mockImplementation(jest.requireActual('../services/admin-alert-compose').raiseAdminAlert); // the real alerts
+      const alerts = () => mockTrx('notifications').whereRaw("metadata->>'dedupeKey' = ?", [`amazon-order:${cart.id}`]).orderBy('created_at');
+      let asked;
       const slow = jest.fn(async () => {
         await amazon.markDeadOrders({ now: new Date(Date.now() + 11 * 60 * 1000) });
-        await amazon.answerOrder({ cartId: cart.id, answer: 'not_there', adminId: admin });
+        asked = (await order(cart)).updated_at.toISOString();
+        await say(cart, 'not_there', asked);
         expect(await monthlySpentCents(mockTrx)).toBe(before);
         return { text: async () => '<cXML><Response><Status code="200"/></Response></cXML>' };
       });
       expect(await buy(cart, slow)).toEqual({ state: 'check' });
       expect(await monthlySpentCents(mockTrx)).toBe(before + 11000);
-      expect(await shown(cart)).toMatchObject({ state: 'check' });
+      await expect(say(cart, 'not_there', asked)).rejects.toMatchObject({ code: 'cart_used' }); // the same request again
+      expect(await monthlySpentCents(mockTrx)).toBe(before + 11000);
+      expect(await shown(cart)).toMatchObject({ state: 'check', version: (await order(cart)).updated_at });
+      const isOpen = ({ metadata, done_at: doneAt }) => !doneAt && !metadata.autoCleared;
+      expect((await alerts()).filter(isOpen)).toHaveLength(1);
       expect(raiseAdminAlert).toHaveBeenCalledTimes(2);
     });
     test('a removed cart cannot be bought', async () => {

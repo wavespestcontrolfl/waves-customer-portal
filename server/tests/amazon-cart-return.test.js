@@ -48,7 +48,7 @@ describe('the address Amazon sends a cart back to', () => {
       Object.assign(process.env, SETTINGS, off);
       const dark = await post();
       expect(dark.status).toBe(404);
-      expect(dark.text).not.toContain('Nothing was ordered');
+      expect(dark.text).not.toContain('could not be saved');
       expect(dark.headers['ratelimit-limit']).toBeUndefined();
     }
     expect(receiveCart).not.toHaveBeenCalled();
@@ -56,15 +56,16 @@ describe('the address Amazon sends a cart back to', () => {
   test.each([['too large', { 'cXML-urlencoded': 'x'.repeat(300 * 1024) }], ['without a cart', { other: 'x' }], ['with the cart twice', 'cxml-urlencoded=a&cxml-urlencoded=b']])('a form %s is not read', async (_, body) => {
     const res = await post(body);
     expect(res.status).toBe(404);
-    expect(res.text).toContain('Nothing was ordered');
+    expect(res.text).toContain('could not be saved');
     expect(receiveCart).not.toHaveBeenCalled();
   });
-  test('used, refused and failed each say that nothing was ordered', async () => {
+  test('used and refused get one page that never says nothing was ordered, and failed says less', async () => {
     receiveCart.mockResolvedValueOnce(false);
     const used = await post();
     receiveCart.mockRejectedValueOnce(Object.assign(new Error('not a cart'), { badMessage: true }));
     const bad = await post();
     expect(used.status).toBe(404);
+    expect(used.text).not.toContain('Nothing was ordered');
     expect([bad.status, bad.text]).toEqual([used.status, used.text]);
     receiveCart.mockRejectedValueOnce(new Error('database secret'));
     const down = await post();

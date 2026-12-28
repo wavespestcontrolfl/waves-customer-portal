@@ -172,7 +172,7 @@ async function tellOffice(trx, order) {
     area: 'Inventory', action: 'check if Amazon took the last order',
     why: 'Amazon did not answer clearly, so look at the orders on Amazon before anything is bought there again.',
     severity: 'needs-you', who: 'person', subject: { type: 'check', id: key }, link: '/admin/schedule?cart=1', doneWhen: 'order_reconciled',
-  }, { bell: true, dedupeKey: key, trx, metadata: { dedupeKey: key } });
+  }, { bell: true, dedupeKey: key, dedupeOpenOnly: true, trx, metadata: { dedupeKey: key } });
 }
 
 /** Writes how the order went, once: only a row still `placing` can be settled. `status`: placed, failed or needs_review. */
@@ -238,16 +238,19 @@ async function markDeadOrders({ conn = db, now = new Date() } = {}) {
 
 /**
  * What a person saw on Amazon: `there` or `not_there` for an unclear order, `refused` for one that was sent and that Amazon
- * refused later, by email. Each answers one state only, so an old screen cannot undo a newer answer. Not there or refused: it
- * stops counting toward the limits, and the row keeps who said so.
+ * refused later, by email. Each answers one state only, and only the row as the person saw it (`version`), so an old screen
+ * or a request sent twice cannot undo what came after. Not there or refused: it stops counting toward the limits, and the row
+ * keeps who said so.
  */
 const ANSWERS = { there: 'needs_review', not_there: 'needs_review', refused: 'placed' };
-async function answerOrder({ cartId, answer, adminId }) {
+async function answerOrder({ cartId, answer, version, adminId }) {
   if (typeof answer !== 'string' || !Object.hasOwn(ANSWERS, answer)) throw refuse('Say if the order is on Amazon.', 'no_answer', 400);
+  const seenAt = new Date(typeof version === 'string' ? version : NaN);
+  if (Number.isNaN(seenAt.getTime())) throw refuse('Reload the cart and answer again.', 'no_version', 400);
   const wentThrough = answer === 'there';
   return db.transaction(async (trx) => {
     await lockLimits(trx);
-    const order = await amazonOrders(trx).where({ amazon_cart_id: cartId, status: ANSWERS[answer] })
+    const order = await amazonOrders(trx).where({ amazon_cart_id: cartId, status: ANSWERS[answer], updated_at: seenAt })
       .whereRaw("NULLIF(evidence->>'revokedAt', '') IS NULL").forUpdate().first();
     if (!order) throw refuse('This order was already checked.', 'cart_used');
     const now = new Date();
@@ -272,7 +275,7 @@ function cartView(row, { config, blocked, now }) {
   const state = row.order_status ? STATES[row.order_status] : 'waiting';
   const no = state === 'waiting' ? (config && cartRefusal(row, { totalCents: row.total_cents, maxCents: countedCents(row, config), config, now })?.message) || blocked(row) : null;
   return {
-    id: row.id, state, why: state === 'stopped' ? 'Amazon did not take it. Nothing was ordered.' : no, testMode: row.test_mode, poNumber: row.po_number, at: row.returned_at,
+    id: row.id, state, why: state === 'stopped' ? 'Amazon did not take it. Nothing was ordered.' : no, testMode: row.test_mode, poNumber: row.po_number, version: row.order_version, at: row.returned_at,
     lines: row.lines.map(({ itemId, name, quantity, unitCents }) => ({ itemId, name, quantity, unitCents })),
     itemCents: row.item_cents, shippingCents: row.shipping_cents, taxCents: row.tax_cents, totalCents: row.total_cents,
     ...(state === 'waiting' && config ? { maxCents: countedCents(row, config) } : {}),
@@ -286,7 +289,7 @@ async function readAmazonCarts({ env = process.env, now = new Date() } = {}) {
   const rows = await db('amazon_carts as c').leftJoin('vendor_orders as vo', 'vo.amazon_cart_id', 'c.id')
     .whereRaw("NULLIF(vo.evidence->>'revokedAt', '') IS NULL")
     .where((q) => q.where('c.status', 'returned').orWhere((sent) => sent.where('c.status', 'sent').where((s) => s.whereIn('vo.status', ['placing', 'needs_review']).orWhere('vo.updated_at', '>', new Date(now.getTime() - SHOWN_MS)))))
-    .orderBy('c.returned_at').select('c.*', 'vo.status as order_status', db.raw("vo.request_payload->>'poNumber' as po_number"));
+    .orderBy('c.returned_at').select('c.*', 'vo.status as order_status', 'vo.updated_at as order_version', db.raw("vo.request_payload->>'poNumber' as po_number"));
   if (!rows.length) return { on: Boolean(config), carts: [] };
   const [unclear, limitOf] = await Promise.all([unsettled(db).first('id'), limitCheck(db, { now, env })]);
   const blocked = (cart) => {
