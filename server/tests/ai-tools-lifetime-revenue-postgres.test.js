@@ -109,6 +109,21 @@ jest.setTimeout(120000);
     expect(rows.map((row) => [row.id, row.lifetime_revenue])).toEqual([[ids.paid, 521.84], [ids.stale, 109]]);
   });
 
+  // Owner 2026-12-26: "how many active customers" said 1,631, because a lead's record is active too.
+  test('active customers are the same people in words, in a chart and on the Dashboard: a lead is not one', async () => {
+    const { whereLiveCustomer } = require('../services/customer-stages');
+    await db('customers').where({ id: ids.paid }).update({ active: true, pipeline_stage: 'active_customer' });
+    await db('customers').where({ id: ids.stale }).update({ active: true, pipeline_stage: 'new_lead' });
+    const count = async (filters) => (await executeTool('query_customers', { search: tag, filters })).total_matching;
+    expect(await count({ active: true })).toBe(2);
+    expect(await count({ current_customer: true })).toBe(1);
+    const mine = (qb) => qb.whereIn('id', Object.values(ids)).pluck('id');
+    expect(await mine(db('ai_customers').where('is_live_customer', true))).toEqual([ids.paid]);
+    expect(await mine(db('customers').modify(whereLiveCustomer))).toEqual([ids.paid]);
+    // The saved monthly count holds only customers on monthly dues since September, so the chart builder is not offered it.
+    expect(require('../services/ai-chart-builder').SCHEMA_DOC).not.toMatch(/mrr_snapshots|customer_count/);
+  });
+
   test('the chart builder view ai_customers reads the same net', async () => {
     const rows = await db('ai_customers').whereIn('id', Object.values(ids)).select('id', 'lifetime_revenue');
     const byId = Object.fromEntries(rows.map((row) => [row.id, Number(row.lifetime_revenue)]));

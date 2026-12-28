@@ -128,22 +128,22 @@ export function StoreHead({ store, right }) {
 // here only where there is no choice of branches next to it.
 export function StoreQuote({ quote, store, branch, buying, disabled, onBuy }) {
   if (!quote) return null;
-  if (quote.state === 'asked') return <ActionFeedback>Checking price. This takes a few minutes.</ActionFeedback>;
+  if (quote.state === 'asked') return <ActionFeedback>Checking price...</ActionFeedback>;
   const why = quote.why && <ActionFeedback error>{quote.name ? `${quote.why}: ${quote.name}` : quote.why}</ActionFeedback>;
   if (quote.totalCents == null) return why;
-  const stock = quote.inStock == null ? '' : `${quote.inStock} of ${quote.count} in stock`;
+  // Everything in stock is the normal case, and Buy says the amount: neither is said again.
+  const ready = quote.state === 'ready';
+  const pay = quote.payCard ? `charged to ${quote.payCard}` : 'pay at branch';
   const short = quote.short?.length ? `Not in stock at this branch: ${quote.short.join(', ')}. The store usually brings it from another branch, which takes a couple of days and may add a charge.` : '';
   return (
     <div className="order-cart-quote">
-      <div className="text-ink-secondary">{`From ${store?.name || 'the store'}'s checkout`}</div>
-      {[stock, short, branch && `Pick up: ${branch}`, 'Pay at branch'].filter(Boolean).map((fact) => <div key={fact}>{fact}</div>)}
-      <div className="order-cart-title u-nums">{`${usd(quote.totalCents)} with tax`}</div>
+      {[short, branch && `Pick up: ${branch}`, ready ? `With tax, ${pay}` : `${usd(quote.totalCents)} with tax, ${pay}`].filter(Boolean).map((fact) => <div key={fact}>{fact}</div>)}
       {why}
-      {quote.state === 'ready' && <Button variant="primary" className="w-full" loading={buying} disabled={disabled} aria-label={`Buy from ${store?.name || 'the store'} for ${usd(quote.totalCents)}`} onClick={() => onBuy(quote)}>{`Buy for ${usd(quote.totalCents)}`}</Button>}
+      {ready && <Button variant="primary" className="w-full" loading={buying} disabled={disabled} aria-label={`Buy from ${store?.name || 'the store'} for ${usd(quote.totalCents)}`} onClick={() => onBuy(quote)}>{`Buy for ${usd(quote.totalCents)}`}</Button>}
     </div>
   );
 }
-export const buyAt = (quote) => adminFetch('/admin/inventory/order-cart/buy', { method: 'POST', body: JSON.stringify({ quoteId: quote.id, totalCents: quote.totalCents }) });
+export const buyAt = (quote) => adminFetch('/admin/inventory/order-cart/buy', { method: 'POST', body: JSON.stringify({ quoteId: quote.id, totalCents: quote.totalCents, ...(quote.payCard ? { payCard: quote.payCard } : {}) }) });
 
 // Where to pick up, for the one store with a choice of branches. `pickup.usual` until someone picks.
 export const branchFor = (pickup, store, picked) => (pickup && pickup.storeId === store?.id ? picked || pickup.usual : undefined);
@@ -161,11 +161,12 @@ export function BranchPick({ pickup, branchId, disabled, onPick }) {
 // A cart that never loaded says so here, because there is no button to open it with. An open cart says it itself, and with
 // no signal the page does.
 // `sent` and `spent`: with nothing to buy, the same button still opens what is on order and what the technicians spent.
-export function CartBar({ cart, open, count, total, sent = 0, spent = 0, onOpen }) {
+// `always`: the cart is also where Amazon is opened from, so an empty one can be opened too.
+export function CartBar({ cart, open, count, total, sent = 0, spent = 0, always = false, onOpen }) {
   const offline = useOfflineStatus();
   if (!open && !cart.data && cart.error) return offline ? null : <ReadFailed error="The cart did not load." onRetry={cart.reload} />;
-  if (!count && !sent && !spent) return null;
-  const label = count ? titled(`Cart ${count}`, total) : sent ? `Orders ${sent}` : `Tech spending, ${usd(spent)}`;
+  const label = [count && titled(`Cart ${count}`, total), sent && `Orders ${sent}`, spent && `Tech spending, ${usd(spent)}`, always && 'Cart'].find(Boolean);
+  if (!label) return null;
   return (
     <div className="order-cart-bar">
       <Button variant="primary" className="w-full" onClick={onOpen}>{label}</Button>

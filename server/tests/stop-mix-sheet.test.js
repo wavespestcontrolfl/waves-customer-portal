@@ -31,6 +31,48 @@ test('a per-gallon rate stays per gallon, with its place, limit and warnings, an
   expect(JSON.stringify(sheet)).not.toContain('41');
 });
 
+test('without product warnings: when High may be used stays, and a yearly count on it goes', async () => {
+  const limitsWith = async (highNote, options) => {
+    jobCard.buildJobCard.mockResolvedValue(card({ protocol: { procedure: { mixRates: [row('p1', { perGallon: { amount: 0.4, unit: 'fl oz' }, highNote })] }, addons: [] }, products: [{ id: 'p1', name: 'Test Spray' }] }));
+    return (await stopMixSheet('visit-1', options)).products[0].limits;
+  };
+  const YEARLY = 'High: twice a year at most, or once with two Low.', OFF = { productWarnings: false };
+  expect(await limitsWith(YEARLY)).toContain(`High: ${YEARLY}`);
+  expect(await limitsWith(YEARLY, OFF)).not.toContain(`High: ${YEARLY}`);
+  expect(await limitsWith('Heavy spiders only.', OFF)).toContain('High: Heavy spiders only.');
+});
+
+test('without product warnings: a yearly limit that could not be read is still said', async () => {
+  jobCard.buildJobCard.mockResolvedValue(card({ products: [{ id: 'p1', name: 'Test Spray', yearUse: { text: '2 of 2 used', alert: 'Yearly limit reached. Yearly limit could not be checked.' } }] }));
+  expect((await stopMixSheet('visit-1', { productWarnings: false })).products[0].warnings).toEqual(['Yearly limit could not be checked.']);
+});
+
+test('without product warnings: no label, limit or grass line and no reason for a product left out; the weather and how to use it stay', async () => {
+  jobCard.buildJobCard.mockResolvedValue(card({
+    serviceLine: 'lawn', planBlocks: [{ code: 'nitrogen_blackout', message: 'Summer ban' }, { code: 'plan_unavailable', message: 'The plan could not be read' }],
+    protocol: { procedure: { mixRates: [row('p1', { perGallon: { amount: 0.625, unit: 'fl oz' }, labelWarning: 'Label rate changed', calibrationWarnings: ['Truck Rig is not allowed for Test Spray.'] })] }, addons: [] },
+    products: [
+      { id: 'p1', name: 'Test Spray', verdict: 'caution', verdictReason: 'Wind 14 mph at 2 PM', amountNote: 'Off the plan', yearUse: { text: '2 of 2 used', alert: 'Yearly limit reached' }, governed: { rateNote: 'Wrong grass' }, lawnDose: { required: ['Water in today'] } },
+      { id: 'p2', name: 'Test Bag', lawnDose: { skip: 'the yearly limit is reached' } },
+    ],
+  }));
+  const warned = JSON.stringify(await stopMixSheet('visit-1')), quiet = await stopMixSheet('visit-1', { productWarnings: false });
+  for (const text of ['Summer ban', 'Label rate changed', 'Off the plan', 'Yearly limit reached', 'Wrong grass', 'yearly limit is reached']) {
+    expect(warned).toContain(text);
+    expect(JSON.stringify(quiet)).not.toContain(text);
+  }
+  expect(quiet.products.map((product) => product.warnings)).toEqual([['Water in today', 'Wind 14 mph at 2 PM', 'Truck Rig is not allowed for Test Spray.'], []]);
+  expect(quiet.products[1].amounts).toEqual(["Not in today's mix"]);
+  expect(quiet.plan_warnings).toEqual(['The plan could not be read']);
+});
+
+test('a row with its own amounts for each tank says them tank by tank, never its gallon rate', async () => {
+  const spiders = require('../config/protocols.json').pest.visits.find((visit) => visit.visit === 7).mixRates[0];
+  const sheet = await sheetOf(card({ protocol: { procedure: { mixRates: [{ ...spiders, productId: 'p1', where: 'Webs' }] }, addons: [] }, products: [{ id: 'p1', name: 'Test Spray' }] }));
+  expect(sheet.products[0].amounts).toEqual(['0.5 fl oz to 1 fl oz in 1 gal, 1.34 fl oz to 2.66 fl oz in 4 gal (Webs)']);
+  expect(sheet.products[0].limits).toEqual(expect.arrayContaining(['Use only one of the products for this job, never mixed', 'High: Heavy spiders only.', 'Label: dilute only with water. Wear a respirator when you spray inside. Inside, 7 days between applications']));
+});
+
 test('a planned amount is cut and never rounded up, and nothing is said in mL', async () => {
   const sheet = await sheetOf(card({ serviceLine: 'lawn', products: [
     { id: 'a', name: 'Lawn A', planned: { amount: 1.239999, unit: 'fl_oz' }, lawnDose: { waterGal: 14.04, sqft: 7020 } },
@@ -73,9 +115,9 @@ test('the sheet shows every field a protocol row can have', () => {
   };
   const dir = path.join(__dirname, '../config');
   fs.readdirSync(dir).filter((file) => file.endsWith('.json')).forEach((file) => walk(JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'))));
-  const shown = ['where', 'perGallon', 'dose', 'condition', 'sprayVolume', 'note', 'limit', 'labelRateMissing'];
-  // The product itself, its number and stand-in, and the sprayers: a wrong sprayer for this truck is in the row's calibration warnings.
-  const noWords = ['product', 'generic', 'epa', 'nonPesticide', 'sprayers', 'smallSprayer'];
+  const shown = ['where', 'perGallon', 'dose', 'condition', 'sprayVolume', 'note', 'limit', 'labelRateMissing', 'tankSteps', 'oneOf', 'mixedWith', 'highNote'];
+  // The product itself, its number and stand-in, where the slider opens and what each tank is for (the amounts name the tank), the side and kind (`where` says both), and the sprayers: a wrong sprayer for this truck is in the row's calibration warnings.
+  const noWords = ['product', 'generic', 'epa', 'nonPesticide', 'sprayers', 'smallSprayer', 'startAt', 'tankUse', 'side', 'kind'];
   expect([...found].filter((key) => ![...shown, ...noWords].includes(key))).toEqual([]);
   expect(found.size).toBeGreaterThan(8);
 });
@@ -86,7 +128,7 @@ test("an add-on's own card says all the Job tab says: what was sold, its area, l
   expect(sheet.products[0]).toMatchObject({ amounts: [governed.rate], limits: [governed.sold, governed.area, governed.limit, governed.use, governed.safety], warnings: [governed.rateNote, 'Wind 11 mph', 'Check the wind at the nozzle.'], last_same_kind: 'MOA Group 3A last used 2026-07-15' });
   expect(mixSheetLines(sheet)[0]).toContain('Once per 12 months. Application 2 of 1 in 12 months; last applied 2026-08-01. Clear weeds first.');
   // The numbers behind the rate and the words that make up "sold" and "grass" need no line of their own.
-  const noWords = ['soldAreaNoun', 'ratePer1000', 'rateUnit', 'requiresGrass'];
+  const noWords = ['soldAreaNoun', 'ratePer1000', 'highestPer1000', 'rateUnit', 'requiresGrass'];
   const fields = require('../config/protocols.json').area_addon.visits.flatMap((visit) => Object.keys(visit.labelFacts || {}));
   expect([...new Set(fields)].filter((key) => !(key in governed) && !noWords.includes(key))).toEqual([]);
 });

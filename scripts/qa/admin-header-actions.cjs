@@ -17,12 +17,12 @@ const {UiSurface}=await import('/src/components/ui/UiSurface.jsx');
 const {CalendarPlus,Plus,Users}=await import('/node_modules/.vite/deps/lucide-react.js');
 const rows=[
  ['Schedule','Add Appointment','legacy','framed'],
- ['Customers','Add Customer','comfortable','workspace'],
+ ['Customers','Customer','comfortable','workspace'],
  ['Pipeline','New lead','comfortable','workspace','Create estimate'],
  ['Contracts','New template','comfortable','workspace'],
- ['Inventory','Add Product','comfortable','workspace'],
- ['Equipment','Add Equipment','comfortable','workspace'],
- ['Invoices','Create invoice','comfortable','workspace'],
+ ['Inventory','Product','comfortable','workspace'],
+ ['Equipment','Equipment','comfortable','workspace'],
+ ['Invoices','Invoice','comfortable','workspace'],
  ['Newsletter','New Campaign','comfortable','workspace'],
  ['Payers','New payer','comfortable','workspace','AR aging'],
  ['Services','Add Service','comfortable','workspace'],
@@ -211,8 +211,8 @@ async function main() {
         }
       }
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${width}: no page overflow`);
-      await page.getByRole('button', { name: 'Add Customer', exact: true }).click();
-      assert.equal(await page.getByLabel('Action result').textContent(), 'Add Customer');
+      await page.getByRole('button', { name: 'Customer', exact: true }).click();
+      assert.equal(await page.getByLabel('Action result').textContent(), 'Customer');
       await page.getByRole('button', { name: 'Create estimate', exact: true }).click();
       assert.equal(await page.getByLabel('Action result').textContent(), 'Create estimate');
       await page.evaluate(() => window.scrollTo(0, 0));

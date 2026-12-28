@@ -444,6 +444,7 @@ async function buildReorderLimitSuggestions({ knex, options = {}, forecast } = {
       today: day,
       options: o,
     });
+    suggestion.useIsPartial = unconverted > 0; // some use was in a unit that does not convert, so dailyUse reads low
     suggestion.usageRecords = usageRecords + (f ? 1 : 0);
     if (f && lawn.warning) suggestion.note = [suggestion.note, `Lawn schedule incomplete: ${lawn.warning}.`].filter(Boolean).join(' ');
     // Failed or cut-off forecast: "none scheduled" is not known, so the row

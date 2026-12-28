@@ -14,7 +14,9 @@ import {
   Timer,
   Wind,
 } from 'lucide-react';
+import { fmtMoney } from '../../lib/money';
 import { cn } from '../ui';
+import { useFinishTime } from './dayFacts';
 import { workLabel } from './rangeTotals';
 import './phoneSchedule.css';
 
@@ -101,7 +103,7 @@ function planStatusItems({ range, finishTime } = {}) {
     { id: 'visits', Icon: ClipboardList, label: `${range.totalCount} ${range.totalCount === 1 ? 'service' : 'services'}` },
     { id: 'planned', Icon: Timer, label: workLabel(range.totalMin) },
     finishTime && { id: 'eta', Icon: Flag, label: `ETA ${finishTime}` },
-    { id: 'revenue', Icon: DollarSign, label: `$${range.revenue.toLocaleString()} revenue` },
+    { id: 'revenue', Icon: DollarSign, label: `${fmtMoney(range.revenue)} revenue` },
   ];
   return items.filter(Boolean).map((item) => ({ ...item, tone: 'default' }));
 }
@@ -191,5 +193,6 @@ export function StatusTicker({ items, label }) {
 
 // Mobile Day ticker: weather and route totals in one loop.
 export default function ScheduleStatusTicker({ weather, totals, plan }) {
-  return <StatusTicker items={buildStatusItems({ weather, totals, plan })} label="Day weather and route summary" />;
+  const finishTime = useFinishTime(plan);
+  return <StatusTicker items={buildStatusItems({ weather, totals, plan: { ...plan, finishTime } })} label="Day weather and route summary" />;
 }

@@ -15,9 +15,9 @@ jest.mock('../models/db', () => {
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 let mockTech;
 jest.mock('../middleware/admin-auth', () => ({
-  adminAuthenticate: (req, _res, next) => { Object.assign(req, { technician: mockTech, technicianId: mockTech.id, techRole: 'technician' }); next(); },
+  adminAuthenticate: (req, _res, next) => { Object.assign(req, { technician: mockTech, technicianId: mockTech.id, techRole: mockTech.role }); next(); },
   requireTechOrAdmin: (_req, _res, next) => next(),
-  requireAdmin: (_req, res) => res.status(403).json({ error: 'Admin access required' }),
+  requireAdmin: (req, res, next) => (req.techRole === 'admin' ? next() : res.status(403).json({ error: 'Admin access required' })),
 }));
 // Side effects of a paid invoice that would outlive the rolled-back transaction.
 jest.mock('../services/review-request', () => ({ enrollForPaidInvoice: jest.fn(async () => null) }));
@@ -169,6 +169,94 @@ postgres('billing by a technician against migrated PostgreSQL', () => {
     expect(await bells()).toHaveLength(1);
   });
 
+  test('an invoice billed to a third party is the office\'s to void', async () => {
+    const [payer] = await trx('payers').insert({ display_name: 'Fixture Property Group' }).returning('*');
+    const [statement] = await trx('payer_statements').insert({ payer_id: payer.id, period_start: '2026-12-01', period_end: '2026-12-31', total: 120, terms_snapshot: 'net_30', token: randomUUID() }).returning('*');
+    const refused = { status: 409, body: { error: 'Cannot void an invoice billed to a third party. Ask the office.' } };
+    const voidIt = (id) => request('POST', `/invoices/${id}/void`);
+    const rowsOf = (id) => trx('invoices').where({ id }).first('status', 'updated_at');
+
+    const billed = await invoiceFor(mockTech.id, { payer_id: payer.id, payer_statement_id: statement.id });
+    // The payer now set for the customer owns their open invoice too.
+    const byCustomer = await invoiceFor(mockTech.id);
+    await trx('customers').where({ id: byCustomer.customer_id }).update({ payer_id: payer.id });
+    // The visit its service record names has its own payer.
+    const byRecord = await invoiceFor(mockTech.id);
+    const visit = await trx('scheduled_services').where({ customer_id: byRecord.customer_id }).first();
+    await trx('scheduled_services').where({ id: visit.id }).update({ payer_id: payer.id });
+    const [record] = await trx('service_records').insert({ customer_id: byRecord.customer_id, technician_id: mockTech.id, scheduled_service_id: visit.id, service_date: etDateString(), service_type: 'Quarterly Pest Control' }).returning('*');
+    await trx('invoices').where({ id: byRecord.id }).update({ service_record_id: record.id });
+    const withdrawn = await invoiceFor(mockTech.id, { scheduled_send_error: `payer_billed:${payer.id}` });
+    // Visits billed together: a payer on any one of them owns the invoice.
+    const together = await invoiceFor(mockTech.id);
+    const member = await trx('scheduled_services').where({ customer_id: together.customer_id }).first();
+    await trx('scheduled_services').where({ id: member.id }).update({ payer_id: payer.id });
+    const [stop] = await trx('service_visits').insert({ customer_id: together.customer_id, scheduled_date: etDateString(), stop_base_key: randomUUID(), created_by: 'test' }).returning('*');
+    const [packet] = await trx('visit_completion_packets').insert({ visit_id: stop.id, idempotency_key: randomUUID(), request_hash: randomUUID(), payload: '{}' }).returning('*');
+    await trx('visit_completion_packet_items').insert({ packet_id: packet.id, scheduled_service_id: member.id, derived_idempotency_key: randomUUID() });
+    await trx('invoices').where({ id: together.id }).update({ visit_completion_packet_id: packet.id });
+    for (const { id } of [billed, byCustomer, byRecord, withdrawn, together]) {
+      const before = await rowsOf(id);
+      expect(await voidIt(id)).toEqual(refused);
+      expect(await rowsOf(id)).toEqual(before);
+    }
+    expect((await trx('payer_statements').where({ id: statement.id }).first()).total).toBe(statement.total);
+
+    // Assigned after the first check: nothing is voided, and the customer's open payment session is left alone.
+    const stripe = require('../services/stripe');
+    const session = [
+      jest.spyOn(stripe, 'retrievePaymentIntent').mockResolvedValue({ status: 'requires_payment_method' }),
+      jest.spyOn(stripe, 'cancelPaymentIntent').mockResolvedValue({}),
+    ];
+    const raced = await invoiceFor(mockTech.id, { stripe_payment_intent_id: `pi_${randomUUID()}` });
+    const hold = jest.spyOn(require('../services/annual-prepay-renewals'), 'acquireTermiteGateAtEntry').mockImplementationOnce(async (conn) => { await conn('invoices').where({ id: raced.id }).update({ payer_id: payer.id }); });
+    try { expect(await voidIt(raced.id)).toEqual(refused); } finally { hold.mockRestore(); }
+    expect(await statusOf(raced.id)).toBe('sent');
+    expect(session[1]).not.toHaveBeenCalled();
+    expect(await bells()).toEqual([]);
+
+    // Moved to another technician, or a card charge not yet settled: refused before the payment session is touched.
+    const paySession = () => ({ stripe_payment_intent_id: `pi_${randomUUID()}` });
+    const moved = await invoiceFor(mockTech.id, paySession());
+    const colleague = await technician(true);
+    const move = jest.spyOn(require('../services/annual-prepay-renewals'), 'acquireTermiteGateAtEntry').mockImplementationOnce(async (conn) => { await conn('scheduled_services').where({ customer_id: moved.customer_id }).update({ technician_id: colleague.id }); });
+    try { expect(await voidIt(moved.id)).toEqual({ status: 404, body: { error: 'This customer is no longer on your route.' } }); } finally { move.mockRestore(); }
+    // Moved to another customer while the rows that say who pays were being held.
+    const merged = await invoiceFor(mockTech.id, paySession());
+    const winner = await invoiceFor(mockTech.id);
+    const holding = jest.spyOn(require('../services/visit-linked-invoice-withdrawal'), 'lockLinkedOwnershipRows').mockImplementationOnce(async (conn) => { await conn('invoices').where({ id: merged.id }).update({ customer_id: winner.customer_id }); });
+    try { expect(await voidIt(merged.id)).toEqual({ status: 409, body: { error: 'Invoice changed while voiding — re-check and retry' } }); } finally { holding.mockRestore(); }
+    const charging = await invoiceFor(mockTech.id, paySession());
+    await trx('stripe_invoice_charge_attempts').insert({ invoice_id: charging.id, stripe_payment_method_id: 'pm_fixture', idempotency_key: randomUUID(), status: 'ambiguous' });
+    const unsettled = await voidIt(charging.id);
+    expect([unsettled.status, unsettled.body.error]).toEqual([409, expect.stringMatching(/saved-card charge is in progress or unresolved/)]);
+    expect([await statusOf(moved.id), await statusOf(charging.id)]).toEqual(['sent', 'sent']);
+    expect(session[1]).not.toHaveBeenCalled();
+    expect(await bells()).toEqual([]);
+
+    // Refused after the session was canceled: the void rolls back, and both of its invoices are freed of it.
+    for (const [service, step] of [['project-report-hold', 'reconcileWdoReportHoldOnInvoiceVoid'], ['pay-combined', 'clearPaymentIntentStamps']]) {
+      const shared = paySession();
+      const backedOut = await invoiceFor(mockTech.id, shared);
+      const sibling = await invoiceFor(mockTech.id, shared);
+      const late = jest.spyOn(require(`../services/${service}`), step).mockRejectedValueOnce(new Error('Cannot void this invoice yet'));
+      try { expect((await voidIt(backedOut.id)).status).toBe(409); } finally { late.mockRestore(); }
+      expect(await statusOf(backedOut.id)).toBe('sent');
+      expect(session[1]).toHaveBeenCalledTimes(1);
+      expect(await trx('invoices').whereIn('id', [backedOut.id, sibling.id]).pluck('stripe_payment_intent_id')).toEqual([null, null]);
+      session[1].mockClear();
+    }
+
+    // The customer's own invoice still voids, and its open payment session is closed.
+    const own = await invoiceFor(mockTech.id, { stripe_payment_intent_id: `pi_${randomUUID()}` });
+    expect((await voidIt(own.id)).status).toBe(200);
+    expect(session[1]).toHaveBeenCalledTimes(1);
+    session.forEach((spy) => spy.mockRestore());
+
+    // The office's own void is unchanged.
+    expect((await require('../services/invoice').voidInvoice(billed.id)).status).toBe('void');
+  });
+
   test('a tapped annual prepay rings with who took it; an ordinary visit tap and an admin\'s tap do not', async () => {
     const { alertTappedPrepay, alertTechPrepay } = require('../services/tech-billing');
     const tap = (techId) => ({ amount: 48000, amount_received: 48000, metadata: { source: 'tap_to_pay', tech_user_id: techId } });
@@ -274,6 +362,33 @@ postgres('billing by a technician against migrated PostgreSQL', () => {
       expect(mockRefund).toHaveBeenCalledWith(payment.id, expect.objectContaining({ amount: 40 }));
       const bell = (await bells()).find((row) => row.title === 'Billing — check Synthetic Payer\'s $40.00 refund');
       expect(bell.link).toBe(`/admin/customers?customerId=${customerId}&tab=billing`);
+    });
+
+    test('an office refund, from the customer page or the bar, rings with the amount and who gave it', async () => {
+      const customerId = await customerOn(mockTech.id);
+      const payment = await paymentFor(customerId);
+      const officeId = randomUUID();
+      [mockTech] = await trx('technicians').insert({ id: officeId, name: 'Synthetic Office', email: `${officeId}@example.invalid`, role: 'admin' }).returning('*');
+      const officeBells = async () => (await bells()).filter((row) => row.title === 'Billing — check Synthetic Payer\'s $40.00 refund' && row.body.startsWith('Synthetic Office refunded a payment'));
+      expect((await refund(customerId, payment.id)).status).toBe(200);
+      expect(await officeBells()).toHaveLength(1);
+      mockRefund.mockResolvedValue({ id: 'pay', status: 'paid', refund_issued_amount: '40.00', stripe_refund_id: 're_bar' });
+      await require('../routes/admin-customers').refundPaymentFromBar({ customerId, paymentId: payment.id, amount: 40, actor: { technicianId: officeId } });
+      expect(await officeBells()).toHaveLength(2);
+
+      mockRefund.mockRejectedValue(new Error('Refund processing failed'));
+      expect((await refund(customerId, payment.id)).status).toBe(500);
+      await trx('payments').where({ id: payment.id }).update({ metadata: JSON.stringify({ pending_refund_key: 'refund_pay_office' }) });
+      expect((await refund(customerId, payment.id)).status).toBe(500);
+      expect((await bells()).filter((row) => row.title.endsWith('unfinished refund'))).toHaveLength(1);
+    });
+
+    test('an office cash payment still rings nothing', async () => {
+      const invoice = await invoiceFor(mockTech.id);
+      const before = (await bells()).length;
+      mockTech = { ...mockTech, role: 'admin' };
+      expect((await recordCash(invoice.id)).status).toBe(200);
+      expect(await bells()).toHaveLength(before);
     });
 
     test('a second part-refund of the same amount on the same payment rings too', async () => {

@@ -167,25 +167,6 @@ function mockCloudflareDeploymentList(deployments) {
   });
 }
 
-function calendarQuery(result = []) {
-  const calls = [];
-  const builder = {
-    calls,
-    where: jest.fn(function (...args) {
-      calls.push(['where', ...args]);
-      if (typeof args[0] === 'function') args[0].call(builder);
-      return builder;
-    }),
-    orWhere: jest.fn(function (...args) {
-      calls.push(['orWhere', ...args]);
-      if (typeof args[0] === 'function') args[0].call(builder);
-      return builder;
-    }),
-    select: jest.fn().mockResolvedValue(result),
-  };
-  return builder;
-}
-
 function validFrontmatter(overrides = {}) {
   return {
     title: 'Ant Trails in Bradenton',
@@ -266,7 +247,7 @@ describe('blog Astro frontmatter validation', () => {
   test('accepts the vendored cost-guide price_range and next_steps fields, shape-checked', () => {
     expect(validateBlogFrontmatter(validFrontmatter({
       post_type: 'cost',
-      price_range: ['termite_bait_install', 'termite_trenching'],
+      price_range: ['termite_bait_install', 'bora_care'],
       next_steps: [{ label: 'Get a quote', href: '/pest-control-calculator/' }],
     }))).toEqual({ ok: true, errors: [] });
     const blank = validateBlogFrontmatter(validFrontmatter({ price_range: [''] }));
@@ -1156,8 +1137,8 @@ describe('Astro publisher autonomous draft adapter', () => {
 
     const committed = gh.putFile.mock.calls.find(([arg]) => arg.path.endsWith('.mdx'))[0];
     const parsed = require('../services/content-astro/frontmatter').parse(committed.content);
-    expect(parsed.data.price_range).toEqual(['termite_bait_install', 'termite_bait_monitoring', 'termite_trenching']);
-    expect(gh.createPr.mock.calls[0][0].body).toContain('Price card (`price_range`): termite_bait_install, termite_bait_monitoring, termite_trenching');
+    expect(parsed.data.price_range).toEqual(['termite_bait_install', 'termite_bait_monitoring']);
+    expect(gh.createPr.mock.calls[0][0].body).toContain('Price card (`price_range`): termite_bait_install, termite_bait_monitoring');
   });
 
   test('updating a live post keeps its owner-set price_range verbatim', async () => {
@@ -1719,30 +1700,6 @@ describe('Content scheduler scheduling timezone handling', () => {
     jest.clearAllMocks();
   });
 
-  test('expands date-only calendar ranges to an exclusive next ET day', async () => {
-    const blogQuery = calendarQuery([{
-      id: 'date-blog',
-      title: 'Date-only blog',
-      status: 'draft',
-      publish_date: new Date('2026-05-01T00:00:00.000Z'),
-    }]);
-    const socialQuery = calendarQuery([]);
-    db.mockImplementation((table) => (table === 'blog_posts' ? blogQuery : socialQuery));
-
-    const calendar = await ContentScheduler.getCalendar('2026-04-01', '2026-04-30');
-
-    const blogEnd = blogQuery.calls.find((call) => call[1] === 'scheduled_publish_at' && call[2] === '<')?.[3];
-    const socialEnd = socialQuery.calls.find((call) => call[1] === 'scheduled_for' && call[2] === '<')?.[3];
-
-    expect(ContentScheduler.normalizeCalendarRange('2026-04-01', '2026-04-30')).toMatchObject({
-      start: expect.any(Date),
-      end: expect.any(Date),
-    });
-    expect(blogEnd.toISOString()).toBe('2026-05-01T04:00:00.000Z');
-    expect(socialEnd.toISOString()).toBe('2026-05-01T04:00:00.000Z');
-    expect(calendar[0].scheduledDate).toBe('2026-05-01');
-  });
-
   test('stores naive blog schedule times as Eastern Time instants', async () => {
     const read = chain({ first: jest.fn().mockResolvedValue({ id: 'post-1', content: '# body' }) });
     const write = chain({
@@ -1948,15 +1905,15 @@ describe('Astro publisher hero image republish', () => {
 
     test('a cost row publishes with the mapped price_range', async () => {
       expect((await publishAndReadCommitted()).price_range)
-        .toEqual(['termite_bait_install', 'termite_bait_monitoring', 'termite_trenching']);
+        .toEqual(['termite_bait_install', 'termite_bait_monitoring']);
     }, 60000);
 
     test('a republish keeps the live post\'s owner-set price_range verbatim', async () => {
       gh.getFile.mockImplementation(async (path) => {
-        if (path === livePath) return { sha: 'live-sha', content: '---\ntitle: Old\nprice_range:\n  - termite_trenching\n---\nold body' };
+        if (path === livePath) return { sha: 'live-sha', content: '---\ntitle: Old\nprice_range:\n  - bora_care\n---\nold body' };
         return path.endsWith('/hero.webp') ? { sha: 'existing-hero-sha' } : null;
       });
-      expect((await publishAndReadCommitted()).price_range).toEqual(['termite_trenching']);
+      expect((await publishAndReadCommitted()).price_range).toEqual(['bora_care']);
     }, 60000);
   });
 

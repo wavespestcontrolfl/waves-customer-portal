@@ -126,8 +126,12 @@
  *      app. Use components/admin/AdminLink.jsx, or target="_blank" for a new
  *      tab. An address computed elsewhere (href={link}) is not seen.
  *
+ *  24. close-is-an-x — a button that shows the word Close, always or in one
+ *      state ({open ? 'Close' : 'Edit'}). Use CloseButton or DialogHeader
+ *      onClose (owner 2026-12-26). A word held in a variable is not seen.
+ *
  * Scope: runtime server/ + client/src (.js/.jsx/.ts/.tsx) for rules 1–4, 9–12,
- * 17–21, 23; server/tests/ and client/src/ `*.test.*` for rules 13–16.
+ * 17–21, 23, 24; server/tests/ and client/src/ `*.test.*` for rules 13–16.
  *
  * Run: `node scripts/check-domain-rules.js` or `npm run check:domain-rules`.
  * Exit code 0 = clean, 1 = violations found.
@@ -469,6 +473,49 @@ function checkReloadingAdminLink(file, src, ast) {
   return hits;
 }
 
+const UNKNOWN_TEXT = ['\u2026']; // {name}: some text, but not known here
+// Hidden at every width: max-md:sr-only and md:not-sr-only still show the text on some screens.
+const isScreenReaderOnly = (node) => {
+  const classes = String(jsxAttribute(node.openingElement, 'className')?.value || '').split(/\s+/);
+  return classes.includes('sr-only') && !classes.some((name) => name.endsWith('not-sr-only'));
+};
+const joinedLabels = (children) => children.reduce(
+  (starts, child) => [...new Set(starts.flatMap((start) => shownLabels(child).map((end) => start + end)))],
+  [''],
+);
+
+// Every label a node can show, one for each state of {a ? 'x' : 'y'} and {a && 'x'}.
+// Two conditions in one label count as independent: write such a label as one string.
+const LABELS_BY_TYPE = {
+  JSXText: (node) => [node.value],
+  StringLiteral: (node) => [node.value],
+  NullLiteral: () => [''],
+  BooleanLiteral: () => [''],
+  JSXEmptyExpression: () => [''],
+  JSXElement: (node) => (isScreenReaderOnly(node) ? [''] : joinedLabels(node.children)),
+  JSXFragment: (node) => joinedLabels(node.children),
+  JSXExpressionContainer: (node) => shownLabels(node.expression),
+  ConditionalExpression: (node) => [...shownLabels(node.consequent), ...shownLabels(node.alternate)],
+  LogicalExpression: (node) => [...(node.operator === '&&' ? [''] : shownLabels(node.left).filter(Boolean)), ...shownLabels(node.right)],
+};
+
+function shownLabels(node) {
+  return LABELS_BY_TYPE[node.type]?.(node) || UNKNOWN_TEXT;
+}
+
+function checkCloseWord(file, src, ast) {
+  if (!ast) return [];
+  const lines = src.split('\n');
+  const hits = [];
+  walkAst(ast, (node) => {
+    if (node.type !== 'JSXElement' || !/button$/i.test(node.openingElement.name.name || '')) return;
+    if (!shownLabels(node).some((label) => label.trim() === 'Close')) return;
+    const { line } = node.loc.start;
+    hits.push({ line, excerpt: lineExcerpt(lines, line) });
+  });
+  return hits;
+}
+
 function isNodeCronSpec(spec) {
   return typeof spec === 'string' && (spec === 'node-cron' || spec.startsWith('node-cron/'));
 }
@@ -667,6 +714,16 @@ const RULES = [
     },
   },
   {
+    id: 'close-is-an-x',
+    scope: 'client',
+    message:
+      'What closes a pop-up or an open box is an X, never the word Close (owner 2026-12-26). Use CloseButton, or onClose on DialogHeader, from components/ui.',
+    allowlist: new Set(),
+    check(file, src, ast) {
+      return checkCloseWord(file, src, ast);
+    },
+  },
+  {
     id: 'retired-company-name',
     message:
       'Retired company name in runtime code or prompt. Always use "Waves Pest Control" (or "Waves" in customer texts and portal Messages).',
@@ -704,6 +761,7 @@ function needsAstForFile(relPath, src) {
     return src.includes('datetime-et')
       || src.includes('server/utils')
       || (/<a\s/.test(src) && src.includes('/admin'))
+      || /[>}'"]\s*Close\s*[<{'"]/.test(src)
       || (mayImportComponentsUi(relPath, src) && /\bD\b/.test(src))
       || RETIRED_COMPANY_NAME_RX.test(src);
   }

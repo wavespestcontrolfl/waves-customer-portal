@@ -20,12 +20,14 @@ const PRODUCTS = [
   { id: 'p3', name: 'Synthetic internal dust', customerVisibility: 'internal_only', contentStatus: 'draft' },
 ];
 let answerSave;
+let vendors;
 beforeEach(() => {
   answerSave = async () => reply({ success: true });
+  vendors = [VENDOR];
   vi.stubGlobal('localStorage', { getItem: () => 'synthetic-test' });
   vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
     if (opts.method) return answerSave();
-    if (String(url).endsWith('/inventory/vendors')) return reply({ vendors: [VENDOR] });
+    if (String(url).endsWith('/inventory/vendors')) return reply({ vendors });
     if (/\/inventory\?/.test(String(url))) return reply({ products: PRODUCTS, total: 3 });
     return reply({});
   }));
@@ -129,4 +131,15 @@ test('a search narrows the vendors, and a login being typed survives it and a ta
   fireEvent.change(search, { target: { value: 'nothing here' } });
   await openVendor();
   expect(screen.getByLabelText('Account number')).toHaveValue('2002');
+});
+
+test('vendors are listed A to Z whatever the case, and one we stopped using shows only in a search', async () => {
+  const vendor = (id, name, active = true) => ({ id, name, type: 'online', active });
+  vendors = [vendor('1', 'synthetic Beta'), vendor('2', 'Synthetic Gamma'), vendor('3', 'Synthetic Alpha'), vendor('4', 'Synthetic Old Shop', false)];
+  open('vendors');
+  await screen.findByText('Synthetic Alpha');
+  const names = () => screen.getAllByText(/^synthetic (alpha|beta|gamma|old shop)/i).map((el) => el.textContent);
+  expect(names()).toEqual(['Synthetic Alpha', 'synthetic Beta', 'Synthetic Gamma']);
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search vendors' }), { target: { value: 'synthetic' } });
+  expect(names()).toEqual(['Synthetic Alpha', 'synthetic Beta', 'Synthetic Gamma', 'Synthetic Old Shop · Inactive']);
 });

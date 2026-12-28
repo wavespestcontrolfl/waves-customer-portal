@@ -166,3 +166,16 @@ describe('Edit for a technician', () => {
     expect(within(dialog).getByLabelText('Phone')).toHaveValue('941 555 0199');
   });
 });
+
+it('offers Book on a customer this technician just added, and not on others', async () => {
+  mount('technician', { embedded: true });
+  await screen.findAllByText(/Avery/);
+  expect(screen.queryByRole('button', { name: 'Book' })).not.toBeInTheDocument();
+  cleanup();
+  fetch.mockImplementation((url) => (String(url).split('?')[0].endsWith('/customer-a')
+    ? response({ ...customerDetail(), bookFor: 'tech-1' })
+    : response({ groups: [], comms: [], commitments: [], timeline: [], enabled: true, has_more: false })));
+  mount('technician', { embedded: true });
+  fireEvent.click(await screen.findByRole('button', { name: 'Book' }));
+  expect(await screen.findByLabelText('Service')).toBeInTheDocument();
+});

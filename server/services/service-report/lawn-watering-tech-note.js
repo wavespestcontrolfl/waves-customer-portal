@@ -93,7 +93,8 @@ async function sendWateringTechNote({ record, svc, notes, noClaim }, deps) {
   if (!noClaim || !TECH_NOTE_REASONS.includes(noClaim.reason)) return null;
   // One card per visit: a resumed completion never writes a second one.
   if (notes && notes.lawnWateringTechNoteAt) return 'tech_noted_no_instruction';
-  if (!svc.technician_id) return null;
+  // Technician alerts off: the caller's office alert says it.
+  if (!svc.technician_id || !require('../tech-alerts').techAlertsOn()) return null;
   const marker = {
     lawnWateringSmsStatus: 'skipped_no_instruction',
     lawnWateringNoClaimReason: noClaim.reason,

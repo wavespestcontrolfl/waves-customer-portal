@@ -63,7 +63,7 @@ async function loadCustomer(customerId, conn = db, { forUpdate = false } = {}) {
   const row = await query.first();
   if (!row) return null;
   // forUpdate holds the account primary too: its contact_role decides who
-  // may get the report link (customer-contact.js slotWithheldFromReports).
+  // may get the report link (customer-contact.js serviceReportWithheldFromSlot).
   return require('./customer-contact').withAccountPrimaryContact(row, { db: conn, rethrow: true, forShare: forUpdate });
 }
 
@@ -72,12 +72,12 @@ async function loadCustomer(customerId, conn = db, { forUpdate = false } = {}) {
 // from (a tenant, or an on-site contact on a property-manager account).
 function slotContacts(customer) {
   const {
-    getAppointmentContacts, getServiceContactSlots, isServiceContactRole, slotWithheldFromReports,
+    getAppointmentContacts, getServiceContactSlots, isServiceContactRole, serviceReportWithheldFromSlot,
   } = require('./customer-contact');
   // Deny wins: a phone recorded on any withheld slot is withheld, even when
   // another slot carries it too.
   const withheldPhones = new Set(getServiceContactSlots(customer)
-    .filter((slot) => slot.phone && slotWithheldFromReports(customer, slot))
+    .filter((slot) => slot.phone && serviceReportWithheldFromSlot(customer, slot))
     .map((slot) => phoneKey(slot.phone)));
   return getAppointmentContacts(customer, { appointment_notify_primary: false })
     .filter((c) => isServiceContactRole(c.role) && !withheldPhones.has(phoneKey(c.phone)));

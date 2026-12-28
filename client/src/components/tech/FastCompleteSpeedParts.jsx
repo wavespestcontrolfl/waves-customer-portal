@@ -178,7 +178,7 @@ function UndoBarActions({ failed, locked, canOpenNext, driveway, staged, onCance
         {failed ? 'Back' : 'Undo'}
       </Button>
       {!failed && (
-        <Button type="button" variant={canOpenNext ? 'secondary' : 'primary'} className="tech-visit-action" loading={locked} disabled={locked} onClick={onFlush}>
+        <Button type="button" variant="primary" className="tech-visit-action" loading={locked} disabled={locked} onClick={onFlush}>
           Send now
         </Button>
       )}

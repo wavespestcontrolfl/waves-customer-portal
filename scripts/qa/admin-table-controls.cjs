@@ -403,7 +403,8 @@ async function exerciseSavedViews(page, context, server, report, kind) {
   await page.keyboard.press("Escape");
   await otherSearch.fill("Example");
   const otherDialog = await openViews(other, spec.label);
-  await otherDialog.getByText("No saved views yet.", { exact: true }).waitFor();
+  await otherDialog.getByRole("textbox", { name: "View name", exact: true }).waitFor();
+  assert.equal(await otherDialog.getByRole("combobox").count(), 0);
   await openViews(page, spec.label);
   await dialog.getByRole("textbox", { name: "View name", exact: true }).fill("Concurrent first");
   await otherDialog.getByRole("textbox", { name: "View name", exact: true }).fill("Concurrent second");
@@ -498,7 +499,8 @@ async function exerciseSavedViews(page, context, server, report, kind) {
   assert.equal(await search.inputValue(), "", "A different verified account starts with its own defaults");
   assert.equal(await pager.locator("select").inputValue(), "100");
   await openViews(page, spec.label);
-  await dialog.getByText("No saved views yet.", { exact: true }).waitFor();
+  await dialog.getByRole("textbox", { name: "View name", exact: true }).waitFor();
+  assert.equal(await dialog.getByRole("combobox").count(), 0);
   await page.keyboard.press("Escape");
   report.userId = "fixture-admin";
   await page.goto(`${server.baseUrl}${spec.path}`);

@@ -555,13 +555,12 @@ test("the office picks a technician who never wrote and sends the first message"
   fireEvent.click(await screen.findByText("Message tech"));
   expect(screen.getByText("Sam Tester")).toBeTruthy();
   fireEvent.click(screen.getByText("Matt Tester"));
-  await screen.findByText("No messages yet.");
+  await screen.findByRole("heading", { name: /Matt Tester|Sam Tester/ });
   expect(screen.queryByRole("dialog")).toBeNull();
   type("Truck wash at 4");
   fireEvent.click(screen.getByText("Send"));
   await screen.findByText(/· Sent/);
   expect(sends()).toEqual([["message", "Truck wash at 4", null]]);
-  expect(screen.queryByText("No messages yet.")).toBeNull();
 });
 
 test("no technician to write to: no button", async () => {
@@ -611,7 +610,7 @@ test("the owner can switch words already typed between the question and a new me
 test("a question that lands during a new message does not turn it into the answer", async () => {
   const thread = officeWith([]);
   openOffice("#tab=sms&staff=t1");
-  await screen.findByText("No messages yet.");
+  await screen.findByRole("heading", { name: /Matt Tester|Sam Tester/ });
   type("Truck wash at 4");
   thread.messages = [question];
   poll();
@@ -623,7 +622,7 @@ test("a question that lands during a new message does not turn it into the answe
 test("a new message names the technician the thread was opened for, even after the record changes", async () => {
   const thread = officeWith([]);
   openOffice("#tab=sms&staff=t1");
-  await screen.findByText("No messages yet.");
+  await screen.findByRole("heading", { name: /Matt Tester|Sam Tester/ });
   thread.technician = { ...thread.technician, name: "New Person" };
   poll();
   await screen.findByText("New Person");

@@ -225,7 +225,7 @@ function statementMeta(r) {
 
 // Statements still in progress come first: they are the work waiting. A row opens its statement.
 function StatementList({ reconciliations, busy, onOpen }) {
-  if (!reconciliations.length) return <ActionFeedback>No statement reconciliations recorded yet.</ActionFeedback>;
+  if (!reconciliations.length) return null;
   const groups = [
     ["In progress", reconciliations.filter((r) => r.status === "in_progress")],
     ["Reconciled", reconciliations.filter((r) => r.status !== "in_progress")],

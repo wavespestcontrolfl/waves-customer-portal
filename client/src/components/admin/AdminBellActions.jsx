@@ -1,8 +1,7 @@
 // admin-ui-standard: v1
 import { Suspense, useRef, useState } from 'react';
-import { MoreHorizontal } from 'lucide-react';
 import { useIntelligenceBarActions } from '../../hooks/useIntelligenceBarPageData';
-import { staffRoleFromToken } from '../../lib/adminAlertRow';
+import { placeLinkFor, staffRoleFromToken } from '../../lib/adminAlertRow';
 import { lazyPanel } from '../LazyPanel';
 import AuthenticatedCallAudio from './AuthenticatedCallAudio';
 
@@ -39,7 +38,7 @@ function ExplainButton({ n, onAsked, onInUse }) {
   return (
     <button
       type="button"
-      className="admin-bell-btn admin-bell-btn--secondary waves-focus-ring"
+      className="admin-bell-btn admin-bell-btn--done waves-focus-ring"
       onClick={() => (askAlertRef.current?.(n.id) ? onAsked?.() : onInUse())}
     >
       Explain
@@ -47,45 +46,9 @@ function ExplainButton({ n, onAsked, onInUse }) {
   );
 }
 
-function MoreMenuPanel({
-  n, detailOpen, onToggleDetail, reportLink, onOpenReport,
-  onClose, onAsked,
-}) {
-  const [askInUse, setAskInUse] = useState(false);
-  return (
-    <div
-      className="admin-bell-more-panel"
-      data-modal-escape-owned="true"
-      onClick={stopEvent}
-      onKeyDown={(e) => {
-        e.stopPropagation();
-        if (e.key === 'Escape') onClose();
-      }}
-    >
-      <div className="admin-bell-more-actions">
-        {/* Every card clamps its title, quote and body, so every row can show its full text. */}
-        <button
-          type="button"
-          aria-expanded={detailOpen}
-          className="admin-bell-btn admin-bell-btn--ghost waves-focus-ring"
-          onClick={onToggleDetail}
-        >
-          {detailOpen ? 'Hide full text' : 'Show full text'}
-        </button>
-        <ExplainButton n={n} onAsked={onAsked} onInUse={() => setAskInUse(true)} />
-        {reportLink && (
-          <button
-            type="button"
-            className="admin-bell-btn admin-bell-btn--secondary waves-focus-ring"
-            onClick={(e) => onOpenReport(e, n, reportLink)}
-          >
-            Full report
-          </button>
-        )}
-      </div>
-      {askInUse && <div role="status" style={{ fontSize: 14, lineHeight: 1.4 }}>The Ask box is in use. Clear it, then tap Explain again.</div>}
-    </div>
-  );
+function MapLink({ n }) {
+  const href = placeLinkFor(n, 'admin');
+  return href ? <a className={BTN} href={href} target="_blank" rel="noopener noreferrer">Map</a> : null;
 }
 
 export function AdminVoicemailListen({ recordingId, isMobile, onListen }) {
@@ -175,6 +138,7 @@ function PrimaryActionButtons({ n, replyHref, draftQuoteUrl, openHref, openLabel
           {n.text === 'estimate' ? 'Send' : 'Text'}
         </button>
       )}
+      <MapLink n={n} />
       {showOpen && (
         <button type="button" className={BTN} onClick={onOpen}>
           {openLabel}
@@ -221,26 +185,6 @@ function LaterButton({ n, busy, onLater }) {
   return <button type="button" className="admin-bell-btn admin-bell-btn--done waves-focus-ring" disabled={busy || saving} onClick={tap}>Later</button>;
 }
 
-// Sits in the row header, outside the action bar, so it stops its own events from reaching the row's open.
-export function MoreToggleButton({ moreOpen, setMoreOpen }) {
-  return (
-    <button
-      type="button"
-      aria-expanded={moreOpen}
-      aria-label="More actions"
-      data-modal-escape-owned={moreOpen ? 'true' : undefined}
-      className="admin-bell-btn admin-bell-btn--more waves-focus-ring"
-      onClick={(e) => { e.stopPropagation(); setMoreOpen(!moreOpen); }}
-      onKeyDown={(e) => {
-        e.stopPropagation();
-        if (e.key === 'Escape' && moreOpen) setMoreOpen(false);
-      }}
-    >
-      <MoreHorizontal size={18} aria-hidden="true" />
-    </button>
-  );
-}
-
 function useRowActionRunner(onRunAction) {
   const [confirmId, setConfirmId] = useState(null);
   const [busyId, setBusyId] = useState(null);
@@ -279,12 +223,12 @@ function useRowActionRunner(onRunAction) {
 
 export default function AdminBellActions(props) {
   const {
-    n, actions = [], replyHref, draftQuoteUrl, openHref, openLabel, fullText, reportLink, allowDone,
-    moreOpen, setMoreOpen, detailOpen, setDetailOpen,
+    n, actions = [], replyHref, draftQuoteUrl, openHref, openLabel, reportLink, allowDone,
     onReply, onRunAction, onDone, onLater, onOpenReport, onOpen, onAsked, keepOpen, doneBusy,
   } = props;
   const runner = useRowActionRunner(onRunAction);
   const [texting, setTexting] = useState(false);
+  const [askInUse, setAskInUse] = useState(false);
 
   const confirming = runner.confirmId ? actions.find((a) => a.id === runner.confirmId) : null;
   const { mainActions, closeAction } = partitionAdminRowActions(actions);
@@ -314,27 +258,25 @@ export default function AdminBellActions(props) {
 
   return (
     <div onClick={stopEvent} onKeyDown={stopEvent}>
-      {detailOpen && fullText && <div className="admin-bell-full-detail">{fullText}</div>}
       <div role="group" aria-label="Alert actions" className="admin-bell-actions">
         <PrimaryActionButtons
           n={n} replyHref={replyHref} draftQuoteUrl={draftQuoteUrl} openHref={openHref} openLabel={openLabel}
           mainActions={mainActions} keepOpen={keepOpen} busy={runner.busy} busyId={runner.busyId}
           onReply={onReply} onText={n.text && !replyHref ? () => setTexting(true) : null} onOpenReport={onOpenReport} onOpen={onOpen} onTapAction={runner.tapAction}
         />
+        {reportLink && (
+          <button type="button" className="admin-bell-btn admin-bell-btn--done waves-focus-ring" onClick={(e) => onOpenReport(e, n, reportLink)}>
+            Full report
+          </button>
+        )}
         {onLater && allowDone && <LaterButton n={n} busy={runner.busy} onLater={onLater} />}
         <CloseRowButton
           n={n} closeAction={closeAction} allowDone={allowDone} doneBusy={doneBusy}
           busy={runner.busy} busyId={runner.busyId} onTapAction={runner.tapAction} onDone={onDone}
         />
+        <ExplainButton n={n} onAsked={onAsked} onInUse={() => setAskInUse(true)} />
       </div>
-      {moreOpen && (
-        <MoreMenuPanel
-          n={n} detailOpen={detailOpen}
-          onToggleDetail={() => setDetailOpen((v) => !v)}
-          reportLink={reportLink} onOpenReport={onOpenReport}
-          onClose={() => setMoreOpen(false)} onAsked={onAsked}
-        />
-      )}
+      {askInUse && <div role="status" className="admin-bell-done-sub mt-2">The Ask box is in use. Clear it, then tap Explain again.</div>}
       {errorEl}
     </div>
   );

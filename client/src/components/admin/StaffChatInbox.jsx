@@ -270,7 +270,6 @@ export function StaffChatThread({ technicianId, active = true, startNew = false,
       </div>
       {failed && !data && <ActionFeedback error onRetry={load}>Could not open this thread.</ActionFeedback>}
       <div ref={listRef} className="flex flex-col gap-2 md:max-h-[500px] md:overflow-y-auto">
-        {data && !messages.length && <p className="text-14 text-ink-secondary">No messages yet.</p>}
         <ThreadMessages messages={messages} limit={limit} onEarlier={() => setLimit(limit + THREAD_PAGE)} />
       </div>
       {data && (

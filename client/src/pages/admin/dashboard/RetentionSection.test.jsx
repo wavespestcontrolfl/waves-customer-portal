@@ -23,3 +23,17 @@ it("names the rating share for what it counts, never NPS, and shows nothing with
   mount({ ratedHighPct: null, csatResponses: 0 });
   expect(screen.queryByText(/Rated 8 to 10/)).not.toBeInTheDocument();
 });
+
+it("keeps the reports opened when no visit is old enough for a re-service rate", () => {
+  const show = (reportEngagement) => render(<MemoryRouter><RetentionSection kpis={{ retention: { pct: 97, lost: 2 }, momentum: null }} reportEngagement={reportEngagement} /></MemoryRouter>);
+  const early = { pest: { visits: 0, reserviced: 0 }, lawn: { visits: 0, reserviced: 0 } };
+  show({ total: { open_rate_pct: 64 }, reserviceWithin14Days: early });
+  expect(screen.getByText("Reports Opened").parentElement).toHaveTextContent("64%last 30d");
+  expect(screen.queryByText(/Re-Service/)).not.toBeInTheDocument();
+  cleanup();
+  show({ total: { open_rate_pct: null }, reserviceWithin14Days: early });
+  expect(screen.queryByText("Reports Opened")).not.toBeInTheDocument();
+  cleanup();
+  show(null);
+  expect(screen.getByText(/Re-Service/)).toBeInTheDocument();
+});

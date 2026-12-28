@@ -409,6 +409,18 @@ function normalizeUnitLine(value) {
   return ['Unit', ...tokens.map(normalizeUnitToken)].join(' ');
 }
 
+// Where a door is, not which door: "end unit upstairs", "the corner unit". Every word must be a
+// placing word and one must be a word no unit is numbered by, so "Unit 7", "Apt A", "Rear" and
+// "Floor 2" stay units.
+const PLACING_WORDS = new Set(('end corner middle center upstairs downstairs top bottom unit apartment apt condo townhouse '
+  + 'floor level story building side left right front back rear upper lower north south east west first second third fourth '
+  + '1st 2nd 3rd 4th last ground the on in at of is its it and very far all way hand').split(' '));
+const PLACE_ONLY_WORDS = new Set(['end', 'corner', 'middle', 'center', 'upstairs', 'downstairs', 'top', 'bottom']);
+function isUnitDirections(value) {
+  const words = cleanString(value).toLowerCase().replace(/['’]/g, '').split(/[^a-z0-9#]+/).filter(Boolean);
+  return words.some((word) => PLACE_ONLY_WORDS.has(word)) && words.every((word) => PLACING_WORDS.has(word));
+}
+
 // Canonical form per designator. The dwelling designators (apt / apartment /
 // unit / ste / suite) are interchangeable across notations ("Apt 4" =
 // "Unit 4" = "#4") and canonicalize to 'unit'. Structural designators are
@@ -905,6 +917,7 @@ module.exports = {
   normalizeStreetLine,
   normalizeUnitLine,
   unitLineValueKey,
+  isUnitDirections,
   premiseUnitKey,
   splitStreetLineUnit,
   splitStreetLineUnitParts,

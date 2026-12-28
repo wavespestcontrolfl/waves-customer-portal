@@ -425,11 +425,39 @@ async function requireProjectAccess(req, res, project) {
 }
 
 // Sending the report. Releasing one that is held until its invoice is paid is a billing choice, so it stays with the office.
+// Reading and editing last; a technician sends only while the customer is on their route (a visit finished this week counts).
+async function assertCustomerOnRoute(req, project) {
+  if (isAdmin(req) || await require('../services/technician-visit-scope').technicianServicesCustomer(req, project.customer_id)) return;
+  throw notOnRoute();
+}
+const notOnRoute = () => Object.assign(new Error('This customer is not on your route now. Ask the office to send the report.'), { isOperational: true, statusCode: 403, status: 403, code: 'not_on_route' });
+
+// The same once the report is built, just before it goes out. The send has published the link by then: refused, it is taken
+// back to what it was, while this send still holds its claim and the office has not closed the project meanwhile.
+const PUBLISHED_REPORT_FIELDS = ['report_token', 'portal_visible', 'portal_visibility', 'portal_attach_policy', 'completion_profile_snapshot'];
+async function assertStillOnRoute(req, project, claimToken) {
+  if (isAdmin(req)) return;
+  try {
+    const live = await db('projects').where({ id: project.id }).first();
+    if (!(await hasProjectAccess(req, live))) throw notOnRoute();
+    await assertCustomerOnRoute(req, project); // the customer it is addressed to
+  } catch (err) {
+    const before = Object.fromEntries(PUBLISHED_REPORT_FIELDS.filter((key) => key in project)
+      .map((key) => [key, project[key] && typeof project[key] === 'object' ? JSON.stringify(project[key]) : project[key]]));
+    await db('projects').where({ id: project.id, delivery_claim_token: claimToken }).whereRaw('status IS NOT DISTINCT FROM ?', [project.status ?? null])
+      .update({ ...before, updated_at: db.fn.now() });
+    throw err;
+  }
+}
 async function requireProjectSendAccess(req, res, project) {
   if (!(await requireProjectAccess(req, res, project))) return false;
-  if (isAdmin(req) || !isReportHeld(project)) return true;
-  res.status(403).json({ error: 'This report is held until its invoice is paid. Only the office can send it sooner.', code: 'report_held' });
-  return false;
+  if (isAdmin(req)) return true;
+  if (isReportHeld(project)) {
+    res.status(403).json({ error: 'This report is held until its invoice is paid. Only the office can send it sooner.', code: 'report_held' });
+    return false;
+  }
+  await assertCustomerOnRoute(req, project);
+  return true;
 }
 
 function detectedImageMime(buffer) {
@@ -1587,49 +1615,6 @@ function pretreatMethodForPlannedProduct(productName, serviceLabel = '') {
   return 'Soil barrier (chemical)';
 }
 
-function preSlabInputConfig(data) {
-  const inp = data.engineInputs || data.inputs || data.engineInput || {};
-  const svcCfg = inp.services?.preSlabTermiticide || inp.services?.pre_slab_termiticide || inp.services?.preSlab || {};
-  return { inp, svcCfg };
-}
-
-// The certificate's warranty choice for the plan sold on the estimate. "No warranty" is a person's answer, never filled in.
-const PRETREAT_WARRANTY_BY_TIER = {
-  basic: 'Builder 1-year, renewable yearly to year 5',
-  extended: 'Renewable 5-year retreatment bond',
-};
-
-function parsedEstimateData(raw) {
-  if (typeof raw !== 'string') return raw && typeof raw === 'object' ? raw : null;
-  try { return JSON.parse(raw); } catch { return null; }
-}
-
-// The slab line of the estimate's current price, never one an edit left behind. An authored proposal is what the customer
-// agreed to, so the priced line behind it gives only the size.
-function preSlabLineOf(data, pricingAuthority) {
-  const { storedPreSlabTermiticideRows, proposalIsAuthoritative } = require('../services/estimate-result-container');
-  const rows = storedPreSlabTermiticideRows(data, { pricingAuthority });
-  const line = rows.find((row) => row.productKey) || rows[0] || {};
-  return proposalIsAuthoritative(data) ? { slabSqFt: line.slabSqFt } : line;
-}
-
-// The slab job as it was sold: its size, the product and the warranty. Null when the estimate has no slab size.
-function preSlabJobFromEstimate(estimate) {
-  const data = parsedEstimateData(estimate?.estimate_data);
-  if (!data) return null;
-  const line = preSlabLineOf(data, estimate.pricing_authority);
-  const { inp, svcCfg } = preSlabInputConfig(data);
-  const candidates = [line.slabSqFt, svcCfg.slabSqFt, svcCfg.foundationSqFt, inp.slabSqFt, inp.property?.slabSqFt];
-  const val = candidates.map(Number).find((n) => Number.isFinite(n) && n > 0);
-  if (!val) return null;
-  const { SPECIALTY } = require('../services/pricing-engine/constants');
-  return {
-    squareFootage: Math.round(val),
-    productName: SPECIALTY.preSlabTermiticide.products[line.productKey]?.catalogProductName || null,
-    warrantyType: PRETREAT_WARRANTY_BY_TIER[String(line.warrantyTier || '').toLowerCase()] || null,
-  };
-}
-
 // The service's own product list is a starting point. The soil product sold on the estimate takes the place of its
 // soil product; a Bora-Care or bait row stays.
 function withEstimateProduct(planned, productName, serviceLabel) {
@@ -1638,59 +1623,6 @@ function withEstimateProduct(planned, productName, serviceLabel) {
   const at = planned.findIndex(isSoil);
   if (at === -1) return [{ productName, serviceLabel }, ...planned];
   return planned.map((row, index) => (index === at ? { ...row, productName } : row));
-}
-
-async function resolveProvenVisitPropertyKey(database, scopeRow) {
-  const { resolveVisitPropertyScope, customerHasOnlyPrimaryPremises } = require('../services/service-report/visit-property-scope');
-  const { normalizedStampedStreet } = require('../services/estimate-property-linkage');
-  const scope = await resolveVisitPropertyScope(scopeRow, database).catch(() => ({ key: null, hasEvidence: false }));
-  if (scope.key) return scope.key;
-  if (scope.hasEvidence) return null;
-  const cust = await database('customers').where({ id: scopeRow.customer_id }).first().catch(() => null);
-  const primary = cust?.address_line1
-    ? normalizedStampedStreet(cust.address_line1, cust.address_line2, cust.city, cust.zip)
-    : null;
-  if (!primary) return null;
-  const provenPrimary = await customerHasOnlyPrimaryPremises(
-    database,
-    scopeRow.customer_id,
-    cust,
-    primary,
-    { unresolvedFails: true },
-  ).catch(() => false);
-  return provenPrimary ? primary : null;
-}
-
-async function resolvePretreatEstimateJob(database, scheduled) {
-  try {
-    if (!scheduled?.customer_id) return null;
-    const scopeRow = await database('scheduled_services')
-      .where({ id: scheduled.id })
-      .first(
-        'id', 'customer_id', 'property_id', 'source_estimate_id',
-        'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
-      )
-      .catch(() => null) || scheduled;
-    if (scopeRow.source_estimate_id) {
-      const est = await database('estimates').where({ id: scopeRow.source_estimate_id, customer_id: scopeRow.customer_id })
-        .whereNull('archived_at').first('estimate_data', 'pricing_authority').catch(() => null);
-      const fromLinked = preSlabJobFromEstimate(est);
-      if (fromLinked) return fromLinked;
-    }
-    const { sameResolvedProperty } = require('../services/service-report/visit-property-scope');
-    const { normalizedEstimateStreet } = require('../services/estimate-property-linkage');
-    const effectiveScope = await resolveProvenVisitPropertyKey(database, scopeRow);
-    if (!effectiveScope) return null;
-    const rows = await database('estimates').where({ customer_id: scopeRow.customer_id, status: 'accepted' })
-      .whereNull('archived_at').orderBy('created_at', 'desc').limit(10).select('address', 'estimate_data', 'pricing_authority').catch(() => []);
-    for (const row of rows || []) {
-      const rowStreet = row.address ? normalizedEstimateStreet(row.address) : null;
-      if (!rowStreet || !sameResolvedProperty(effectiveScope, rowStreet)) continue;
-      const val = preSlabJobFromEstimate(row);
-      if (val) return val;
-    }
-    return null;
-  } catch { return null; }
 }
 
 // GET /api/admin/projects/scheduled-service/:id/application-prefill
@@ -1712,7 +1644,7 @@ router.get('/scheduled-service/:id/application-prefill', async (req, res, next) 
       return res.status(403).json({ error: 'Scheduled service access denied' });
     }
 
-    const { squareFootage = null, productName: soldProduct, warrantyType = null } = await resolvePretreatEstimateJob(db, scheduled) || {};
+    const { squareFootage = null, productName: soldProduct, warrantyType = null } = await require('../services/pretreat-estimate-job').resolvePretreatEstimateJob(db, scheduled) || {};
 
     const addonRows = await db('scheduled_service_addons')
       .where({ scheduled_service_id: scheduled.id })
@@ -4140,15 +4072,13 @@ router.post('/:id/send', async (req, res, next) => {
 
     const channels = {};
 
-    // Ownership recheck + LEASE RENEWAL immediately before the external
-    // sends: the token fences every DB write, but a stalled request that
-    // resumes after a takeover could otherwise still EMAIL — and resend keys
-    // don't collide across owners, so the provider wouldn't dedupe the pair.
-    // Re-stamping updated_at here restarts the 10-minute takeover window at
-    // the moment delivery begins, so the build phase (PDF render, archive)
-    // can no longer eat the lease out from under the provider calls.
-    const stillOwned = await db('projects')
-      .where({ id: project.id, delivery_claim_token: sendClaimToken })
+    await assertStillOnRoute(req, project, sendClaimToken);
+    // Ownership recheck + LEASE RENEWAL immediately before the external sends: the token fences every DB write, but a
+    // stalled request that resumes after a takeover could otherwise still EMAIL — and resend keys don't collide
+    // across owners, so the provider wouldn't dedupe the pair. Re-stamping updated_at here restarts the 10-minute
+    // takeover window at the moment delivery begins, so the build phase (PDF render, archive) can no longer eat the
+    // lease out from under the provider calls.
+    const stillOwned = await db('projects').where({ id: project.id, delivery_claim_token: sendClaimToken })
       .update({ updated_at: db.fn.now() });
     if (!stillOwned) {
       logger.error(`[projects] send superseded before delivery for ${project.id} — claim taken over; nothing emailed by this request`);

@@ -1,6 +1,6 @@
 'use strict';
 
-const { person, onCustomer } = require('./common');
+const { person, onCustomer, phone, plusDaysET } = require('./common');
 const { uuid } = require('../ib-workflow-fixtures');
 
 const stockItem = async (cast) => {
@@ -14,9 +14,105 @@ const stockItem = async (cast) => {
   });
   return s;
 };
+// One product a technician may order; with `count`, already in this technician's own cart.
+const cartGates = ['GATE_TECH_CART_ORDERS'];
+const cartProduct = (count) => async (cast, h) => {
+  const s = { id: uuid(), name: `Fixture Product ${uuid().slice(0, 8)}` };
+  await cast.db('products_catalog').insert({ id: s.id, name: s.name, active: true, tech_selectable: true, category: 'Fixture', inventory_unit: 'fl_oz', container_size: '10 fl oz', inventory_on_hand: 1 });
+  if (count) await cast.db('product_restock_requests').insert({ id: uuid(), product_id: s.id, status: 'open', source: 'tech_cart', requested_quantity: 10 * count, unit: 'fl_oz', created_by: h.actors.tech.id, created_by_name: 'Fixture Tech' });
+  cast.onRetire(async (db) => {
+    await db('product_restock_requests').where({ product_id: s.id }).del();
+    await db('products_catalog').where({ id: s.id }).del();
+  });
+  return s;
+};
+const cartRow = async (h, s) => (await h.db('product_restock_requests').where({ product_id: s.id }).select('status', 'source', 'requested_quantity', 'created_by', 'metadata'))
+  .map((r) => ({ status: r.status, source: r.source, amount: Number(r.requested_quantity), mine: r.created_by === h.actors.tech.id, sent: r.metadata?.cart?.state || null }));
 const approvals = async (h, s) => (await h.db('price_approvals').where({ product_id: s.product.id }).select('status', 'new_price')).map((r) => ({ status: r.status, price: Number(r.new_price) }));
 
 module.exports = {
+  // New customer as the technician's screen saves it: their details alone, and the customer is not contacted.
+  add_customer: {
+    actor: 'tech', context: 'tech',
+    seed: async (cast) => {
+      const s = { phone: phone(Math.floor(Math.random() * 9000) + 1000) };
+      cast.onRetire((db) => db('customers').where({ phone: s.phone }).update({ deleted_at: new Date(), active: false }));
+      return s;
+    },
+    ask: (s) => `Add a new customer, Newperson Techadded, ${s.phone}, 12 Test Way, Bradenton 34205`,
+    input: (s) => ({ first_name: 'Newperson', last_name: 'Techadded', phone: s.phone, address: '12 Test Way', city: 'Bradenton', zip: '34205' }),
+    read: (h, s) => h.db('customers').where({ phone: s.phone }).whereNull('deleted_at').select('first_name', 'address_line1', 'zip', 'pipeline_stage', 'assigned_to', 'waveguard_tier'),
+    expect: () => [{ first_name: 'Newperson', address_line1: '12 Test Way', zip: '34205', pipeline_stage: 'new_lead', waveguard_tier: null }],
+  },
+  // Book on a stop as the technician's screen does it: one visit, theirs, at the app's price, and no confirmation text.
+  book_visit: {
+    actor: 'tech', context: 'tech', gates: ['GATE_TECH_BOOK_VISIT'],
+    seed: async (cast, h) => {
+      const s = await person(cast, 'Bookstop', { latitude: 27.3364, longitude: -82.5307 });
+      s.stop = uuid();
+      await cast.db('technicians').where({ id: h.actors.tech.id }).update({ field_dispatchable: true });
+      await cast.oneTimePestService(149);
+      const { etDateString } = require('../../../utils/datetime-et');
+      await cast.db('scheduled_services').insert({ id: s.stop, customer_id: s.customer.id, technician_id: h.actors.tech.id, scheduled_date: etDateString(), service_type: 'General Pest Control', status: 'confirmed' });
+      s.day = plusDaysET(9);
+      return s;
+    },
+    ask: (s) => `Book ${s.customer.first_name} a one-time pest visit on ${s.day} at 10`,
+    input: (s) => ({ service_id: s.stop, service: 'One-Time Pest Control Service', date: s.day, start: '10:00' }),
+    read: async (h, s) => (await h.db('scheduled_services').where({ customer_id: s.customer.id }).whereNot({ id: s.stop }))
+      .map((v) => ({ start: String(v.window_start).slice(0, 5), price: Number(v.estimated_price), tech: v.technician_id === h.actors.tech.id, repeats: v.is_recurring })),
+    expect: () => [{ start: '10:00', price: 149, tech: true, repeats: false }],
+  },
+  // Added a moment ago, no stop yet: found by name among the customers this technician added, not the office's of the same name.
+  'book_visit (a customer they just added)': {
+    actor: 'tech', context: 'tech', gates: ['GATE_TECH_BOOK_VISIT'],
+    seed: async (cast, h) => {
+      const s = await person(cast, 'Justadded', { assigned_to: h.actors.tech.id });
+      await person(cast, 'Justadded');
+      await cast.db('technicians').where({ id: h.actors.tech.id }).update({ field_dispatchable: true });
+      await cast.oneTimePestService(149);
+      s.day = plusDaysET(9);
+      return s;
+    },
+    ask: (s) => `Book ${s.customer.first_name} a one-time pest visit on ${s.day} at 11`,
+    input: (s) => ({ customer_name: s.customer.first_name, service: 'One-Time Pest Control Service', date: s.day, start: '11:00' }),
+    read: async (h, s) => (await h.db('scheduled_services').where({ customer_id: s.customer.id })).map((v) => ({ start: String(v.window_start).slice(0, 5), price: Number(v.estimated_price) })),
+    expect: () => [{ start: '11:00', price: 149 }],
+  },
+  // A technician's own button: the message lands in their thread with the office, about their own stop.
+  message_office: {
+    actor: 'tech', gates: ['GATE_OFFICE_CHAT'],
+    seed: async (cast, h) => {
+      const s = await person(cast, 'Officemessage');
+      const id = uuid();
+      const { etDateString } = require('../../../utils/datetime-et');
+      await cast.db('scheduled_services').insert({ id, customer_id: s.customer.id, technician_id: h.actors.tech.id, scheduled_date: etDateString(), service_type: 'General Pest Control', status: 'confirmed' });
+      cast.onRetire(async (db) => {
+        await db('staff_chat_messages').where({ technician_id: h.actors.tech.id }).del();
+        await db('scheduled_services').where({ id }).del();
+      });
+      return { ...s, visit: id };
+    },
+    ask: () => 'Tell the office the sprayer is leaking', input: (s) => ({ message: 'The sprayer is leaking', service_id: s.visit }),
+    read: async (h) => h.db('staff_chat_messages').where({ technician_id: h.actors.tech.id }).select('sender', 'body', 'scheduled_service_id'),
+    expect: (s) => [{ sender: 'technician', body: 'The sprayer is leaking', scheduled_service_id: s.visit }],
+  },
+  // Their own cart on Schedule: in it, more of it, and sent. With no price on file the office is asked, and nothing is bought.
+  change_my_cart: {
+    actor: 'tech', context: 'tech', gates: cartGates, seed: cartProduct(0),
+    ask: (s) => `Put two of ${s.name} in my cart`, input: (s) => ({ product: s.name, count: 2 }),
+    read: cartRow, expect: () => [{ status: 'open', source: 'tech_cart', amount: 20, mine: true, sent: null }],
+  },
+  'change_my_cart (already in it)': {
+    actor: 'tech', context: 'tech', gates: cartGates, seed: cartProduct(1),
+    ask: (s) => `Make it three of ${s.name}`, input: (s) => ({ product: s.name, count: 3 }),
+    read: cartRow, expect: () => [{ status: 'open', source: 'tech_cart', amount: 30, mine: true, sent: null }],
+  },
+  order_my_cart: {
+    actor: 'tech', context: 'tech', gates: cartGates, seed: cartProduct(1),
+    ask: () => 'Order my cart', input: () => ({}),
+    read: cartRow, expect: () => [{ status: 'open', source: 'tech_cart', amount: 10, mine: true, sent: 'asked' }],
+  },
   approve_price: {
     context: 'procurement', page: () => ({ route: '/admin/inventory' }),
     seed: async (cast) => {

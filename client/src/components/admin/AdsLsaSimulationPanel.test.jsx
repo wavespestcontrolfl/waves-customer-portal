@@ -12,8 +12,8 @@ const call = (date, hour, minute, answered, won = false) => ({ date, hour, minut
 
 const practice = {
   today: "2026-12-22", doneDays: 0, rangeDays: 14,
-  plan: { start: "2026-12-28", end: "2027-01-17", days: 14, weekBudget: 300.02, openWeekBudget: 1000, price: { pest: 60, lawn: 40 } },
-  matt: { places: 44, weeks: [{ week: "2027-01-04", booked: 22, open: 22, rideAlong: true }, { week: "2027-01-18", booked: 50, open: 0, rideAlong: false }] },
+  plan: { start: "2026-12-28", end: "2027-01-31", days: 14, weekBudget: 300.02, openWeekBudget: 1000, price: { pest: 60, lawn: 40 } },
+  matt: { places: 44, weeks: [{ week: "2027-01-18", booked: 22, open: 22, rideAlong: true }, { week: "2027-02-01", booked: 50, open: 0, rideAlong: false }] },
   ad: {
     kind: "practice",
     days: [{ date: "2026-12-20", darkAt: null, spend: 0 }, { date: "2026-12-21", darkAt: { hour: 13, minute: 0 }, spend: 60 }, { date: "2026-12-22", darkAt: { hour: 10, minute: 0 }, spend: 60 }],
@@ -27,7 +27,7 @@ const practice = {
     days: ["Sun Dec 20: no paid call", "Mon Dec 21: 1:00 PM missed ($60)", "Tue Dec 22: 10:00 AM answered"],
     sum: "Practice, Dec 20 to Dec 21: 1 paid call, $60, 1 missed, 0 new customers", warnings: [],
     open: "Without the $300 limit, up to $1,000 a week: 2 paid calls, $120, 1 missed, 1 new customer",
-    limit: null, matt: ["Week of Jan 4 (ride-along): 22 of 44 places booked, 22 open", "Week of Jan 18: 50 of 44 places booked, 0 open"],
+    limit: null, matt: ["Week of Jan 18 (ride-along): 22 of 44 places booked, 22 open", "Week of Feb 1: 50 of 44 places booked, 0 open"],
   },
 };
 const real = {
@@ -84,10 +84,10 @@ describe("AdsLsaSimulationPanel", () => {
     const panel = await screen.findByTestId("lsa-simulation");
     const weeks = practice.text.matt.map((name) => within(panel).getByRole("img", { name }));
     expect(weeks.map((w) => [w.querySelector(".waves-progress-fill").style.width, w.lastElementChild.textContent])).toEqual([["50%", "22 open"], ["100%", "0 open"]]);
-    expect(within(panel).getByText(/Jan 4 to 15 is the ride-along: two people, one truck\./)).toBeInTheDocument();
+    expect(within(panel).getByText(/Jan 18 to 29 is the ride-along: two people, one truck\./)).toBeInTheDocument();
   });
 
-  it("from Jan 4 it names the limit that Google has; after the run the comparison and the ride-along are gone", async () => {
+  it("from Jan 18 it names the limit that Google has; after the run the comparison and the ride-along are gone", async () => {
     answer = () => json({ ...real, expected: null, matt: { places: 44, weeks: practice.matt.weeks.slice(1) }, text: { ...real.text, limit: "The LSA limit is now $1,000 a week", matt: practice.text.matt.slice(1) } });
     render(<AdsLsaSimulationPanel pool={pool} />);
     expect(await screen.findByText("The LSA limit is now $1,000 a week.")).toBeInTheDocument();

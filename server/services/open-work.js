@@ -93,7 +93,7 @@ async function overdueBills(bills, { conn = db } = {}) {
   const now = bills.map((bill) => status.get(String(bill.invoice_id)));
   return {
     running: now.filter((value) => value === 'active').length,
-    names: bills.map((bill, i) => ({ name: bill.customer, next: REMINDERS[now[i]] || (now[i] ? 'reminders are over, call them' : 'no reminders were set up, call them') })),
+    names: bills.map((bill, i) => ({ name: bill.payer || bill.customer, next: REMINDERS[now[i]] || (now[i] ? 'reminders are over, call them' : 'no reminders were set up, call them') })),
   };
 }
 

@@ -1,3 +1,4 @@
+import { X } from 'lucide-react';
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { useAdminPortalShellClass, useFieldPortalClass } from '../tech/fieldPortal';
@@ -15,7 +16,7 @@ export default function StopSheet({ title, onClose, D, footer = null, children }
       style={{ position: 'absolute', right: 0, top: 0, height: '100%', width: '100%', maxWidth: 600, background: D.card, color: D.heading, display: 'flex', flexDirection: 'column', outline: 'none', boxSizing: 'border-box', fontSize: 14, lineHeight: 1.6 }}>
       <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: 'calc(16px + env(safe-area-inset-top, 0px)) 20px 16px', borderBottom: `1px solid ${D.border}` }}>
         <h2 style={{ fontSize: 18, fontWeight: 500, margin: 0 }}>{title}</h2>
-        <button type="button" onClick={onClose} style={{ minHeight: 48, padding: '8px 12px', border: 'none', background: 'transparent', color: D.heading, cursor: 'pointer' }}>Close</button>
+        <button type="button" onClick={onClose} aria-label="Close" style={{ display: 'grid', placeItems: 'center', flexShrink: 0, width: 48, height: 48, padding: 0, border: 'none', background: 'transparent', color: D.heading, cursor: 'pointer' }}><X size={20} aria-hidden /></button>
       </header>
       <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: footer ? 20 : '20px 20px 140px', overflowWrap: 'anywhere' }}>{children}</div>
       {footer && <footer style={{ padding: '12px 20px calc(12px + env(safe-area-inset-bottom, 0px))', borderTop: `1px solid ${D.border}` }}>{footer}</footer>}

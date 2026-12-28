@@ -235,7 +235,7 @@ describe("InPersonCardSheet", () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
       expect(QRCode.toDataURL).toHaveBeenCalledWith(SECURE, expect.any(Object));
       expect(screen.getByText("Waiting for Pat's phone…")).toBeInTheDocument();
-      expect(screen.getByAltText("QR code for the card page")).toBeInTheDocument();
+      expect(screen.getByAltText("QR code: Card page")).toBeInTheDocument();
     });
 
     it("polls every 4 s while shown, stops when hidden", async () => {

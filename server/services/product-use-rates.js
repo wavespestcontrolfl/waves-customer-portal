@@ -15,7 +15,7 @@ const ACTIVE_SPRAYER_PRESETS = Object.freeze([
   { id: 'flowzone_4_gal', label: '4-gal FlowZone', gallons: 4 },
   { id: 'rig_100_gal', label: '100-gal Rig', gallons: 100 },
   { id: 'tank_110_1', label: '110-gal Tank #1 (Lawn)', gallons: 110 },
-  { id: 'tank_110_2', label: '110-gal Tank #2 (T&S)', gallons: 110 },
+  { id: 'tank_110_2', label: '110-gal Tank #2', gallons: 110 },
 ]);
 
 const ML_UNIT_RE = /\bml\b|milliliter/i;
@@ -83,7 +83,8 @@ function fallbackPer1000Site(product, lineList) {
   return {
     site: 'catalog_default', siteLabel: 'Verified label rate', serviceLines: lineList,
     basis: 'per_1000', rateMin: min, rateMax: max, defaultRate: r1k, unit,
-    ...(isGran ? {} : { carrierGalPer1000: 2 }), note: null,
+    // Shrub leaves take 4 gal per 1,000 sq ft, as on the job card.
+    ...(isGran ? {} : { carrierGalPer1000: lineList[0] === 'tree_shrub' ? 4 : 2 }), note: null,
   };
 }
 
@@ -176,12 +177,15 @@ function calcGranularBagMath(productName, totalLb, catalogBagLb, overrideBagLb) 
   return { bagWeightLb, wholeBags, leftoverLb };
 }
 
+// Under a pound (a bait, a dust) is weighed in ounces: in pounds, two decimals would round it to nothing.
+const formatDryLb = (lb) => (lb < 1 ? formatFieldAmount(lb * 16, 'oz') : `${round(lb, 2)} lb`);
+
 function calcPer1000({ product, site, rate, gallons, sqft, carrier, bagWeightLb }) {
   if (/^lbs?$/i.test(site.unit) && !site.carrierGalPer1000) {
     if (!(sqft > 0)) return { error: 'Enter lawn area in sq ft (> 0).' };
-    const totalLb = round((sqft / 1000) * rate, 2);
+    const totalLb = round((sqft / 1000) * rate, 4);
     return {
-      amount: totalLb, unit: 'lb', formattedAmount: `${totalLb} lb`, areaSqft: Math.round(sqft),
+      amount: totalLb, unit: 'lb', formattedAmount: formatDryLb(totalLb), areaSqft: Math.round(sqft),
       ...calcGranularBagMath(product.name, totalLb, product.net_bag_weight_lb, bagWeightLb),
       spreader: spreaderSetting({ names: [product.name], lbPer1000: rate }),
       formula: `${sqft} sq ft ÷ 1,000 × ${rate} lb`,
@@ -302,6 +306,7 @@ module.exports = {
   ACTIVE_SPRAYER_PRESETS,
   formatFieldAmount,
   resolveProductUseSites,
+  collectWarnings,
   calculateProductMix,
   calcGranularBagMath,
 };

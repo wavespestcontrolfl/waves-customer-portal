@@ -24,7 +24,7 @@ describe('models registry — cross-provider routing', () => {
     expect(M.OPENAI_BALANCED).toBe(process.env.MODEL_OPENAI_BALANCED || process.env.MODEL_OPENAI_BEST || 'gpt-6.2-sol');
     expect(M.OPENAI_BEST).toBe(M.OPENAI_BALANCED);
     expect(M.OPENAI_FAST).toBe(process.env.MODEL_OPENAI_FAST || 'gpt-6.2-sol');
-    expect(M.OPENAI_REPORT_WRITER).toBe(process.env.MODEL_OPENAI_REPORT_WRITER || 'gpt-5.6-sol');
+    expect(M.OPENAI_REPORT_WRITER).toBe(process.env.MODEL_OPENAI_REPORT_WRITER || 'gpt-6.2-sol');
     expect(M.GEMINI_VISION_BEST).toBe(process.env.MODEL_GEMINI_VISION || 'gemini-3.8-flash');
     expect(M.MODEL_CATALOG['claude-haiku-5-5']).toEqual({ label: 'Claude Haiku 5.5', provider: 'anthropic', caps: ['text', 'vision'], status: 'current' });
   });
@@ -195,11 +195,11 @@ describe('models registry — cross-provider routing', () => {
     }
   });
 
-  test('adsAdvisor policy is Fable 5.1 at effort high with the OpenAI report writer behind it (owner 2026-10-01); MODEL_ADS_ADVISOR moves only its Anthropic leg', () => {
+  test('adsAdvisor policy is Fable 5.2 at effort high with the OpenAI report writer behind it (owner 2026-10-01); MODEL_ADS_ADVISOR moves only its Anthropic leg', () => {
     const M = require('../config/models');
     expect(M.TEXT_POLICIES.adsAdvisor.primary).toEqual({ provider: 'anthropic', model: M.ADS_ADVISOR, effort: 'high' });
     expect(M.TEXT_POLICIES.adsAdvisor.fallback).toEqual({ provider: 'openai', model: M.OPENAI_REPORT_WRITER });
-    expect(M.ADS_ADVISOR).toBe(process.env.MODEL_ADS_ADVISOR || 'claude-fable-5-1');
+    expect(M.ADS_ADVISOR).toBe(process.env.MODEL_ADS_ADVISOR || 'claude-fable-5-2');
     expect(M.MODEL_CATALOG[M.ADS_ADVISOR].requires).toBe('deep');
     const saved = process.env.MODEL_ADS_ADVISOR;
     jest.resetModules();
@@ -217,7 +217,7 @@ describe('models registry — cross-provider routing', () => {
   test('lawnAssessmentReferee is a single-leg Anthropic route on Claude Fable at effort high (owner 2026-09-29), outside TEXT_POLICIES', () => {
     const M = require('../config/models');
     expect(M.ROUTES.lawnAssessmentReferee).toEqual({ provider: 'anthropic', model: M.LAWN_ASSESSMENT_REFEREE, effort: 'high' });
-    expect(M.LAWN_ASSESSMENT_REFEREE).toBe(process.env.MODEL_LAWN_ASSESSMENT_REFEREE || 'claude-fable-5-1');
+    expect(M.LAWN_ASSESSMENT_REFEREE).toBe(process.env.MODEL_LAWN_ASSESSMENT_REFEREE || 'claude-fable-5-2');
     expect(M.MODEL_CATALOG[M.LAWN_ASSESSMENT_REFEREE].requires).toBe('deep');
   });
 

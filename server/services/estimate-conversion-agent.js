@@ -254,11 +254,6 @@ function classifyCustomerSmsTriageIntent(body, context = {}) {
   }
 
   const hasKnownContext = !!context.customer || !!context.estimate || !!context.lead;
-  const firstName = firstNameFrom(
-    context.customer?.first_name
-      || greetingFirstToken({ customerName: context.estimate?.customer_name, customer: context.customer })
-      || context.lead?.first_name
-  );
   const blockedActions = ['send_without_human_review', 'create_subscription', 'charge_card'];
   const safetyFlags = ['human_review_required', 'never_create_subscription', 'never_charge_card'];
 
@@ -294,7 +289,6 @@ function classifyCustomerSmsTriageIntent(body, context = {}) {
   const autoActionsAllowed = [];
   let intent = 'general_customer_sms_needs_review';
   let confidence = 0.62;
-  let suggestedMessage = null;
   let scenarioLabel = 'general_customer_reply';
   const extraSafetyFlags = [];
 
@@ -305,7 +299,6 @@ function classifyCustomerSmsTriageIntent(body, context = {}) {
     autoActionsAllowed.push('draft_billing_reply_after_review');
     extraSafetyFlags.push('billing_invoice_only');
     scenarioLabel = 'billing_question';
-    suggestedMessage = `Hello ${firstName}! I can take a look at the billing details and follow up with the right answer.`;
   } else if (COMPLAINT_RE.test(text)) {
     intent = 'customer_issue_needs_review';
     confidence = 0.74;
@@ -313,21 +306,18 @@ function classifyCustomerSmsTriageIntent(body, context = {}) {
     autoActionsAllowed.push('draft_customer_issue_reply');
     extraSafetyFlags.push('customer_issue');
     scenarioLabel = 'customer_issue';
-    suggestedMessage = `Hello ${firstName}! I am sorry about that. Let me look into it and I will follow up with the best next step.`;
   } else if (PHOTO_RE.test(text)) {
     intent = 'photo_or_attachment_needs_review';
     confidence = 0.68;
     recommendedActions.push('review_photo_or_attachment', 'draft_photo_acknowledgement');
     autoActionsAllowed.push('draft_photo_acknowledgement');
     scenarioLabel = 'photo_received';
-    suggestedMessage = `Hello ${firstName}! Thanks for sending that over. I will take a look and follow up with the best next step.`;
   } else if (CUSTOMER_NUDGE_RE.test(text) || /\?$/.test(text)) {
     intent = 'customer_nudge_needs_reply';
     confidence = 0.7;
     recommendedActions.push('review_thread_context', 'draft_customer_reply');
     autoActionsAllowed.push('draft_customer_reply');
     scenarioLabel = 'customer_nudge';
-    suggestedMessage = `Hello ${firstName}! I see your message. Let me check on this and I will follow up with you shortly.`;
   } else {
     recommendedActions.push('review_thread_context', 'decide_if_reply_needed');
   }
@@ -339,7 +329,9 @@ function classifyCustomerSmsTriageIntent(body, context = {}) {
     autoActionsAllowed: [...new Set(autoActionsAllowed)],
     blockedActions,
     safetyFlags: [...new Set([...safetyFlags, ...extraSafetyFlags])],
-    suggestedMessage,
+    // No template draft for this lane either: "I see your message, let me
+    // check" answered nothing and hid that the grounded LLM draft had failed.
+    suggestedMessage: null,
     reasoningSummary: 'inbound SMS did not match estimate conversion or service scheduling; queued for general customer SMS triage.',
     metadata: { scenarioLabel },
   };
@@ -581,7 +573,10 @@ function buildInputSnapshot({ body, customer, estimate, lead, from, to, shortCod
  * (shared numbers) — lead-only estimate threads keep the template.
  */
 async function generateLlmReviewDraft({ customer, body, decision, estimate, estimateLinked = true, inboundPhone = null }) {
-  if (process.env.AGENT_REVIEW_LLM_DRAFTS === 'false') return null;
+  if (process.env.AGENT_REVIEW_LLM_DRAFTS === 'false') {
+    logger.info('[estimate-conversion-agent] no LLM review draft: AGENT_REVIEW_LLM_DRAFTS=false');
+    return null;
+  }
   if (!customer) return null;
   try {
     const drafter = require('./sms-shadow-drafter');
@@ -632,7 +627,10 @@ async function generateLlmReviewDraft({ customer, body, decision, estimate, esti
     // Only a verified-clean draft may replace the template: unconverged means
     // the reply still asserts facts the context doesn't support after the
     // revision budget — exactly the fabrication class this lane exists to stop.
-    if (!parsed || !converged) return null;
+    if (!parsed || !converged) {
+      logger.warn(`[estimate-conversion-agent] no LLM review draft: failed its checks (customer=${customer.id}, passes=${passes}, parsed=${Boolean(parsed)})`);
+      return null;
+    }
     if (parsed.reply && require('./sms-suggest-mode').hasRedactionPlaceholder(parsed.reply)) {
       logger.warn(`[estimate-conversion-agent] LLM review draft leaked a redaction placeholder (customer=${customer.id}); using template`);
       return null;

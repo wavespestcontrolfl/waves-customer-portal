@@ -226,6 +226,12 @@ export function recommendClientMosquitoProgram(inputs = {}) {
 // server ONE_TIME.mosquito.floor (owner 2026-10-25).
 export const ONE_TIME_MOSQUITO_FLOOR = 199;
 
+// The least a customer already on a plan pays for a one-time pest or mosquito
+// visit on a new quote; mirrors server PLAN_CUSTOMER_MINIMUM
+// (pricing-engine/one-time-minimum.js, owner 2026-12-28).
+export const PLAN_CUSTOMER_MINIMUM = 149;
+const oneTimeMinimum = (usual, isRC) => (isRC ? PLAN_CUSTOMER_MINIMUM : usual);
+
 // One-time mosquito base price for a treatable area, mirroring the
 // server-authoritative band (server/services/pricing-engine/constants.js
 // ONE_TIME.mosquito, repriced 2026-10-25 to a $199 start whose steps shrink
@@ -748,7 +754,7 @@ function clientPestFootprintBrackets(useLargeHomeBrackets) {
 }
 
 function clientOneTimePestWithClamp(discountedOneTimePrice, quarterlyBase, inputs, isRC) {
-  const fp = Math.max(ONE_TIME_PEST_NEW_RULE.floor, discountedOneTimePrice);
+  const fp = Math.max(oneTimeMinimum(ONE_TIME_PEST_NEW_RULE.floor, isRC), discountedOneTimePrice);
   const unclamp = isRC && inputs.oneTimePestMemberPerkUnclamped === true;
   return !unclamp && fp <= quarterlyBase + 99 ? quarterlyBase + 100 : fp;
 }
@@ -2089,7 +2095,13 @@ function clientPreSlabWarrantyAdd(warrantyTier, psSqft, useLargeRules) {
   return 170 + Math.ceil((psSqft - PRE_SLAB_LARGE_RULES.warrantyBaseSqFt) / 1000) * PRE_SLAB_LARGE_RULES.warrantyExtraPer1000SqFt;
 }
 
-function buildPreSlabOneTimeItem(inputs, psSqft, isCommercial, { LABOR = 35, DRIVE = 20 } = {}) {
+// What a pre-slab job is priced on. Footers only (the form's footerJob): the slab that takes the same gallons, as the server does.
+function preSlabSize({ preslabFooters: footers }, slabSqft) {
+  if (footers) return { psSqft: footers.gallons * 10, sizeText: footers.text, missing: 'Footer feet and depth required', sizes: { footers } };
+  return { psSqft: slabSqft, sizeText: `${Number(slabSqft || 0).toLocaleString()} sf`, missing: 'Slab sqft required', sizes: { psSqft: slabSqft } };
+}
+
+function buildPreSlabOneTimeItem(inputs, { psSqft, sizeText, missing, sizes }, isCommercial, { LABOR = 35, DRIVE = 20 } = {}) {
   if (isCommercial && inputs.commercialOneTimeScoped !== true) return null;
   const commercialFields = isCommercial ? {
     isCommercial: true,
@@ -2103,7 +2115,7 @@ function buildPreSlabOneTimeItem(inputs, psSqft, isCommercial, { LABOR = 35, DRI
       name: 'Pre-Slab',
       service: 'pre_slab_termiticide',
       price: null,
-      detail: 'Slab sqft required',
+      detail: missing,
       quoteRequired: true,
       ...commercialFields,
     };
@@ -2144,7 +2156,7 @@ function buildPreSlabOneTimeItem(inputs, psSqft, isCommercial, { LABOR = 35, DRI
   const labelConfirmed = [true, 'true'].includes(inputs.preslabLabelConfirmed);
   const warrantyStatus = warranty.tier === 'EXTENDED' ? 'Extended 5-year warranty' : warranty.label;
   const detail = [
-    psSqft.toLocaleString() + ' sf',
+    sizeText,
     product.shortLabel,
     Math.round(productOz * 100) / 100 + ' oz',
     units + (units === 1 ? ' unit' : ' units'),
@@ -2157,7 +2169,7 @@ function buildPreSlabOneTimeItem(inputs, psSqft, isCommercial, { LABOR = 35, DRI
     service: 'pre_slab_termiticide',
     price: fp,
     detail,
-    psSqft,
+    ...sizes,
     productKey,
     productLabel: product.label,
     activeIngredient: product.activeIngredient,
@@ -2425,7 +2437,6 @@ export function calculateEstimate(inputs) {
     foamRecurringPoints: _foamRecurringPoints,
     foamRecurringFreq,
     roachType,
-    roachSeverity,
     // Service selections (booleans)
     svcLawn,
     svcPest,
@@ -2569,8 +2580,8 @@ export function calculateEstimate(inputs) {
     // This fallback prices under the 2026-11-26 rules it mirrors (palm credit minimum, one-time lawn rise), so the
     // server's saved-estimate reader replays the saved quote under them (estimate-floor-signal-replay.js).
     legacyPricingRules: false,
-    // One-time pest for new quotes (2026-11-26): this fallback prices under the new rule.
-    legacyOneTimePestBuffer: false,
+    // One-time pest for new quotes (2026-11-26) and the plan customer's $149 one-time minimum (2026-12-28): this fallback prices under both.
+    legacyOneTimePestBuffer: false, legacyOneTimePestMin199: false, legacyOneTimeMosquitoMin199: false,
     // Pest above the 5,500 sq ft table (2026-11-26): the premium is server-only (its rate and start are code constants there; this
     // mirror keeps the table as a literal, so it cannot price the premium in step with the server). At or below 5,500 the premium is
     // zero and the fallback is the new rule (false). Above it with pest requested the fallback priced the flat top, so it does not
@@ -2833,14 +2844,11 @@ export function calculateEstimate(inputs) {
     if (attachedGarage) adj += 5;
     return adj + propTypeAdj;
   };
-  const initialRoachPrice = (type, fpEff, standalone = false) => {
+  // One all-in price, two visits, for every new cockroach job at a home. Mirrors server SPECIALTY.germanRoach.
+  const ROACH_HOME_PRICE = 350;
+  const initialRoachPrice = (type, fpEff) => {
     const t = String(type || '').toUpperCase();
     if (t === 'REGULAR') {
-      if (standalone) {
-        if (fpEff < 1500) return 202.50;
-        if (fpEff < 2501) return 239;
-        return 289;
-      }
       if (fpEff < 1500) return 119;
       if (fpEff < 2501) return 139;
       return 169;
@@ -3084,7 +3092,7 @@ export function calculateEstimate(inputs) {
       }
     });
     R.pestRoachMod = roachMod;
-    R.pestInitialRoachPrice = initialRoachPrice(roachMod, fpEff, false);
+    R.pestInitialRoachPrice = initialRoachPrice(roachMod, fpEff);
     wgServices.push({ name: 'Pest (' + R.pest.label + ')', service: 'pest_control', mo: R.pest.mo, perTreatment: R.pest.pa, visitsPerYear: R.pest.apps, pricingVersion: 'v2' });
   }
 
@@ -3405,8 +3413,8 @@ export function calculateEstimate(inputs) {
     const treatableSqFt = Math.max(0, Math.round(lotSqFt - footprint - estimateHardscape()));
     const p = oneTimeMosquitoLadderPrice(treatableSqFt);
     const addOns = mosquitoStationCount * 75 + mosquitoDunkCount * 15;
-    // $199 list minimum after the recurring-customer perk (server ONE_TIME.mosquito.floor).
-    const fp = Math.max(ONE_TIME_MOSQUITO_FLOOR, Math.round((p + addOns) * rD));
+    // The minimum applies after the recurring-customer perk, as on the server.
+    const fp = Math.max(oneTimeMinimum(ONE_TIME_MOSQUITO_FLOOR, isRC), Math.round((p + addOns) * rD));
     const detailParts = [];
     if (mosquitoStationCount > 0) detailParts.push(`${mosquitoStationCount} stations`);
     if (mosquitoDunkCount > 0) detailParts.push(`${mosquitoDunkCount} Bti dunks`);
@@ -3561,7 +3569,7 @@ export function calculateEstimate(inputs) {
   }
 
   /* ── Pre-Slab Termiticide ────────────────────────────────── */
-  const psItem = svcPreslab ? buildPreSlabOneTimeItem(inputs, psSqft, isCommercial, { LABOR, DRIVE }) : null;
+  const psItem = svcPreslab ? buildPreSlabOneTimeItem(inputs, preSlabSize(inputs, psSqft), isCommercial, { LABOR, DRIVE }) : null;
   if (psItem) {
     if (!psItem.quoteRequired) hasOT = true;
     otItems.push(psItem);
@@ -3713,97 +3721,25 @@ export function calculateEstimate(inputs) {
 
   /* ── Roach (standalone specialty) ────────────────────────── */
   if (svcRoach && !isCommercial) {
-    const rt = roachType;
-    if (rt === 'REGULAR') {
-      if (R.pestRoachMod !== 'REGULAR') {
-        const fpEff = footprint > 0 ? footprint : 2500;
-        specItems.push({
-          service: 'pest_initial_roach',
-          name: 'Cockroach Treatment Service',
-          price: initialRoachPrice(rt, fpEff, true),
-          det: 'Standalone knockdown',
-          source: 'standalone_native_cockroach_treatment',
-          standalone: true,
-          roachType: 'regular',
-          noRecurringDiscount: true,
-        });
-      } else {
-        addSkippedService({
-          skippedDuplicateRoachLine: true,
-          skippedService: 'standalone_native_cockroach_treatment',
-          skippedReason: 'recurring_pest_initial_roach_already_covers_regular_roach',
-        });
-      }
+    if (roachType === 'REGULAR' && R.pestRoachMod === 'REGULAR') {
+      addSkippedService({
+        skippedDuplicateRoachLine: true,
+        skippedService: 'standalone_native_cockroach_treatment',
+        skippedReason: 'recurring_pest_initial_roach_already_covers_regular_roach',
+      });
     } else {
-      // Severity-based, all-in flat pricing — footprint no longer factors in and
-      // there is no separate setup charge. Mirrors server priceGermanRoach.
-      const GERMAN_ROACH_TIERS = {
-        light: { price: 350, visits: 2 },
-        moderate: { price: 450, visits: 3 },
-        heavy: { price: 550, visits: 4 },
-      };
-      const sevAlias = {
-        light: 'light', low: 'light',
-        moderate: 'moderate', medium: 'moderate',
-        heavy: 'heavy', high: 'heavy', severe: 'heavy',
-      };
-      const rawSev = String(roachSeverity || '').trim().toLowerCase();
-      const tierKey = GERMAN_ROACH_TIERS[sevAlias[rawSev]] ? sevAlias[rawSev] : null;
-      const bothSelected = R.pestRoachMod === 'GERMAN';
-      const bothWarning = 'German initial knockdown and German Roach Cleanout are both selected. Verify this is intentional.';
-      if (bothSelected) {
-        addManualReviewReason('german_roach_initial_and_cleanout_both_selected');
-        addRoutingWarning(bothWarning);
-      }
-      if (!tierKey) {
-        const missingWarning = 'German roach infestation severity is required before quoting a price.';
-        addManualReviewReason('german_roach_severity_required');
-        addRoutingWarning(missingWarning);
-        specItems.push({
-          service: 'german_roach',
-          name: 'German Roach Cleanout Service — Severity Required',
-          price: null,
-          det: 'Gel+IGR+monitoring',
-          source: 'german_roach_cleanout_selected',
-          pricingModel: 'german_roach_severity_tier_cleanout',
-          severity: null,
-          visits: null,
-          setupCharge: 0,
-          total: null,
-          noRecurringDiscount: true,
-          quoteRequired: true,
-          requiresCustomQuote: true,
-          customQuoteReason: 'german_roach_severity_required',
-          reason: 'Select German roach infestation severity (light, moderate, or heavy) to price this cleanout.',
-          requiresManualReview: true,
-          manualReviewReasons: bothSelected
-            ? ['german_roach_initial_and_cleanout_both_selected', 'german_roach_severity_required']
-            : ['german_roach_severity_required'],
-          warnings: bothSelected ? [bothWarning, missingWarning] : [missingWarning],
-        });
-      } else {
-        const tier = GERMAN_ROACH_TIERS[tierKey];
-        const price = tier.price;
-        const visits = tier.visits;
-        specItems.push({
-          service: 'german_roach',
-          name: `German Roach Cleanout Service — ${visits} Visit Program`,
-          price,
-          det: 'Gel+IGR+monitoring',
-          source: 'german_roach_cleanout_selected',
-          pricingModel: 'german_roach_severity_tier_cleanout',
-          severity: tierKey,
-          visits,
-          setupCharge: 0,
-          total: price,
-          noRecurringDiscount: true,
-          requiresManualReview: bothSelected,
-          manualReviewReasons: bothSelected
-            ? ['german_roach_initial_and_cleanout_both_selected']
-            : [],
-          warnings: bothSelected ? [bothWarning] : [],
-        });
-      }
+      specItems.push({
+        service: 'pest_initial_roach',
+        name: 'Cockroach Treatment Service',
+        price: ROACH_HOME_PRICE,
+        det: 'Two visits',
+        pricingModel: 'cockroach_flat',
+        catalogServiceKey: 'cockroach_control',
+        source: roachType === 'REGULAR' ? 'standalone_native_cockroach_treatment' : 'german_roach_cleanout_selected',
+        standalone: true,
+        roachType: 'regular',
+        noRecurringDiscount: true,
+      });
     }
   }
 
@@ -4304,6 +4240,7 @@ export function calculateEstimate(inputs) {
           warnings: s.warnings || [],
           source: s.source,
           pricingModel: s.pricingModel,
+          ...(s.catalogServiceKey ? { catalogServiceKey: s.catalogServiceKey } : {}),
           visits: s.visits,
           setupCharge: s.setupCharge,
           total: s.total,

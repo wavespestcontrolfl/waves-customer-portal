@@ -29,9 +29,9 @@ function mount(role) {
     </MemoryRouter>,
   );
 }
-async function openMore() {
+async function openBell() {
   fireEvent.click(screen.getByRole('button', { name: /^notifications/i }));
-  fireEvent.click(await screen.findByRole('button', { name: 'More actions' }));
+  await screen.findByText('A customer wrote the title.');
 }
 
 beforeEach(() => {
@@ -48,7 +48,7 @@ afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); });
 
 it('asks about that alert by id, never by its words, and closes the bell', async () => {
   mount('admin');
-  await openMore();
+  await openBell();
   fireEvent.click(screen.getByRole('button', { name: 'Explain' }));
   await screen.findByText('A card was declined.');
   const [sent] = queries();
@@ -62,7 +62,7 @@ it('asks about that alert by id, never by its words, and closes the bell', async
 it('keeps a draft in the Ask box and says why it did not ask', async () => {
   mount('admin');
   fireEvent.change(screen.getByLabelText('Ask Waves AI'), { target: { value: 'half a question' } });
-  await openMore();
+  await openBell();
   fireEvent.click(screen.getByRole('button', { name: 'Explain' }));
   expect(await screen.findByText(/The Ask box is in use/)).toBeInTheDocument();
   expect(screen.getByLabelText('Ask Waves AI')).toHaveValue('half a question');
@@ -71,6 +71,6 @@ it('keeps a draft in the Ask box and says why it did not ask', async () => {
 
 it('a technician has no Explain', async () => {
   mount('technician');
-  await openMore();
+  await openBell();
   expect(screen.queryByRole('button', { name: 'Explain' })).toBeNull();
 });

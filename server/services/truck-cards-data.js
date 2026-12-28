@@ -127,15 +127,22 @@ function tankTableOverride(text, targetGal) {
   return null;
 }
 
+// What one tank takes: the row's own table, its own amount for that tank (at Low), or its gallon rate times the gallons.
+function tankMeasure(item, gallons, allowMl) {
+  const table = tankTableOverride(item.sprayVolume, gallons);
+  if (table) return formatMeasure(table.amount, table.unit, { allowMl });
+  const { amount, unit } = item.perGallon || {};
+  if (item.tankSteps) return item.tankSteps[gallons] ? formatMeasure(item.tankSteps[gallons][0], unit, { allowMl }) : '—';
+  return unit ? formatMeasure(Number(amount) * gallons, unit, { allowMl }) : '—';
+}
+
 function formatProgramMixItem(item, label) {
   const name = String(item.product || '').trim();
   const pg = item.perGallon;
   const allowMl = INJECTION_RE.test(name);
   const where = item.where || '';
-  const ov4 = tankTableOverride(item.sprayVolume, 4);
-  const ov100 = tankTableOverride(item.sprayVolume, 100);
-  const gal4 = ov4 ? formatMeasure(ov4.amount, ov4.unit, { allowMl }) : (pg ? formatMeasure(Number(pg.amount) * 4, pg.unit, { allowMl }) : '—');
-  const gal100 = /inside/i.test(where) ? 'Inside / spot' : (ov100 ? formatMeasure(ov100.amount, ov100.unit, { allowMl }) : (pg ? formatMeasure(Number(pg.amount) * 100, pg.unit, { allowMl }) : '—'));
+  const gal4 = tankMeasure(item, 4, allowMl);
+  const gal100 = /inside/i.test(where) ? 'Inside / spot' : tankMeasure(item, 100, allowMl);
   return {
     program: label,
     product: name,

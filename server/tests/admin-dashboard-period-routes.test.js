@@ -17,7 +17,7 @@ const dbCalls = [];
 jest.mock('../models/db', () => {
   const chainMethods = [
     'join', 'leftJoin', 'where', 'whereNull', 'whereNotNull', 'whereIn', 'whereNotIn',
-    'whereRaw', 'orWhereRaw', 'select', 'sum', 'count', 'groupByRaw', 'orderBy', 'modify',
+    'whereRaw', 'orWhereRaw', 'whereNotExists', 'whereColumn', 'from', 'select', 'sum', 'count', 'groupByRaw', 'orderBy', 'modify',
   ];
   const makeBuilder = (table) => {
     const b = {};
@@ -103,18 +103,13 @@ describe('Period-driven dashboard endpoints', () => {
     expect(res.body.period.label).toBe('Last 90 days');
   });
 
-  test('/sales-capture bounds resolution timestamps on both start and end of the requested window', async () => {
+  test('/sales-capture asks for the estimates decided on the days of the requested window', async () => {
     const res = await get('/sales-capture?period=custom&from=2026-07-15');
     expect(res.status).toBe(200);
     expect(res.body.period).toMatchObject({ from: '2026-07-15', label: 'Since Jul 15, 2026' });
-    const rawClauses = dbCalls.filter(
-      (c) => c.table === 'estimates as e' && (c.method === 'whereRaw' || c.method === 'orWhereRaw') && Array.isArray(c.args[1]),
-    );
-    expect(rawClauses.length).toBeGreaterThanOrEqual(3);
-    for (const c of rawClauses) {
-      expect(c.args[0]).toContain("INTERVAL '1 day'");
-      expect(c.args[1]).toEqual(['2026-07-15T00:00:00', `${res.body.period.to}T00:00:00`]);
-    }
+    const window = dbCalls.find((c) => c.table === 'estimates as e' && c.method === 'whereRaw' && c.args[0].includes('BETWEEN'));
+    expect(window.args[0]).toMatch(/AT TIME ZONE 'America\/New_York'\)::date BETWEEN \?::date AND \?::date$/);
+    expect(window.args[1]).toEqual(['2026-07-15', res.body.period.to]);
   });
 
   test('/revenue-by-city filters service_date by the requested custom start date and returns period label', async () => {

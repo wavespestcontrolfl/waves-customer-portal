@@ -2738,8 +2738,8 @@ describe('prompt rules and hand-off narrowing', () => {
   test('prompt version: cumulative cflvp (LABEL + VISIT STATUS & OPEN LOOPS + PAYMENT FACTS), prefix kept, fits the column', () => {
     process.env[GATE] = 'true';
     // #5331 (payment facts) minted 5_cflvp; #5610 (missed visit) the compact '7_m' (one cumulative key, LABEL FACTS included)
-    expect(REAL_ANSWERS_PROMPT_VERSION).toBe('house_voice_v12_real_answers121o');
-    expect(currentPromptVersion()).toBe('house_voice_v12_real_answers121o+e');
+    expect(REAL_ANSWERS_PROMPT_VERSION).toBe('house_voice_v12_real_answers125o');
+    expect(currentPromptVersion()).toBe('house_voice_v12_real_answers125o+e');
     expect(REAL_ANSWERS_PROMPT_VERSION.startsWith(require('../services/sms-shadow-drafter').REAL_ANSWERS_VERSION_FAMILY)).toBe(true); // gratitude discovery LIKE 'family%'
     expect(currentPromptVersion().length).toBeLessThanOrEqual(40);
   });
@@ -2772,7 +2772,7 @@ describe('generateGroundedDraft — LABEL FACTS reach the facts block and the co
     const r = await generateGroundedDraft(args(client));
     expect(mockFetchLabelFacts).toHaveBeenCalledWith({ customerId: 'cust-1', inbound: ['Will rain wash it off?'] }); // (texting AI gap 5: the texts pick the visit asked about)
     expect(r.factsBlock).toContain(`- ${RAIN3}`);
-    expect(r.promptVersion).toBe('house_voice_v12_real_answers121o+e');
+    expect(r.promptVersion).toBe('house_voice_v12_real_answers125o+e');
     expect(r.converged).toBe(true);
     expect(r.passes).toBe(1);
   });
@@ -2878,7 +2878,7 @@ describe('sealed-eval fact contract for the _cfl version', () => {
 
   test('every real gate-on facts block satisfies the live contract, with or without label facts', () => {
     process.env[GATE] = 'true';
-    expect(currentPromptVersion()).toBe('house_voice_v12_real_answers121o+e');
+    expect(currentPromptVersion()).toBe('house_voice_v12_real_answers125o+e');
     for (const extras of [{}, { labelFacts: labelFacts([product({ rainfastMinutes: 180 })]) }]) {
       expect(itemCompatibleWith(buildFactsBlock(context, { now: NOW, ...extras }), currentPromptVersion())).toBe(true);
     }

@@ -255,6 +255,22 @@ describe('PR A: estimate page layout improvements', () => {
     });
   });
 
+  it('the title drops the recurring guarantees while the one-time option is picked, and restores them after', async () => {
+    const payload = makeBaseData({ showOneTimeOption: true });
+    payload.estimate.serviceCategory = 'pest_control';
+    stubEstimateFetch(payload);
+    const { container } = renderEstimatePage();
+    const title = () => container.querySelector('h1').parentElement.textContent;
+    await waitFor(() => expect(title()).toMatch(/unlimited free callbacks, and a 90-day money-back guarantee/));
+
+    fireEvent.click(screen.getByRole('button', { name: 'One-Time Pest Control' }));
+    await waitFor(() => expect(title()).toMatch(/One visit, priced from your actual property/));
+    expect(title()).not.toMatch(/callbacks|money-back/i);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Recurring Pest Control' }));
+    await waitFor(() => expect(title()).toMatch(/90-day money-back guarantee/));
+  });
+
   it('Floating approve bar hides whenever Recurring / One-Time choice overlaps the bottom bar zone at 390x844 and 320px', async () => {
     const payload = makeBaseData({ showOneTimeOption: true });
     stubEstimateFetch(payload);
@@ -322,9 +338,8 @@ describe('PR A: estimate page layout improvements', () => {
 
     // Entering a promo code triggers a /data refresh (repricing before approval).
     const dataCallsBefore = fetchMock.mock.calls.filter(([u]) => String(u).includes('/data')).length;
-    fireEvent.click(within(promoSection).getByRole('button', { name: /^Add a / }));
-    fireEvent.change(screen.getByLabelText(/code$/i), { target: { value: 'SAVE20' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    fireEvent.change(within(promoSection).getByRole('textbox'), { target: { value: 'SAVE20' } });
+    fireEvent.click(within(promoSection).getByRole('button', { name: /apply/i }));
     await waitFor(() => {
       expect(container.querySelector('[data-promo-applied="true"]')).not.toBeNull();
       const dataCallsAfter = fetchMock.mock.calls.filter(([u]) => String(u).includes('/data')).length;
@@ -337,7 +352,7 @@ describe('PR A: estimate page layout improvements', () => {
     stubEstimateFetch(payload);
     renderEstimatePage();
 
-    const approveBtn = await waitFor(() => screen.getByRole('button', { name: 'Approve and pick a time' }));
+    const approveBtn = await waitFor(() => screen.getByRole('button', { name: /Approve and schedule/i }));
     expect(approveBtn.textContent.toLowerCase()).not.toContain('plan');
   });
 });

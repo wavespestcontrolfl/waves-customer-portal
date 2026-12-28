@@ -155,7 +155,7 @@ test('completed signature forms render Yes/No checkboxes, staff name, and an ele
     record: {
       id: 'rec-veh', owner_id: 'tech-1', owner_name: 'Jordan Rivera', content_hash: 'c'.repeat(64),
       due_at: '2027-01-05T14:00:00Z', completed_at: '2027-01-04T15:00:00Z', completed_steps: [],
-      answers: { vehicle: 'Ford Maverick', agree: true, 'signed-name': 'Jordan Rivera' },
+      answers: { vehicle: 'Synthetic pickup', agree: true, 'signed-name': 'Jordan Rivera' },
     },
   });
   const html = page.setContent.mock.calls[0][0];

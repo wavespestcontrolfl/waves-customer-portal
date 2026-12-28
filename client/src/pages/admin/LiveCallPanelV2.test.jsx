@@ -234,7 +234,8 @@ describe("LiveCallPanelV2", () => {
     vi.stubGlobal("fetch", vi.fn(async () => answer([withCopilot])));
     render(<LiveCallPanelV2 />);
     await flush();
-    expect(screen.getByTestId("live-call-caller-brief")).toHaveTextContent("active customer · WaveGuard Gold");
+    expect(screen.getByTestId("live-call-caller-brief")).toHaveTextContent("active customer");
+    expect(screen.getByRole("img", { name: "WaveGuard Gold" })).toBeInTheDocument();
     expect(screen.getByTestId("live-call-caller-brief")).toHaveTextContent("2,400 sq ft lawn");
     expect(screen.getByTestId("live-call-caller-brief")).toHaveTextContent("Next visit: 2026-12-01 Quarterly Pest Control (9-11 AM)");
     expect(screen.getByTestId("live-call-caller-brief")).toHaveTextContent("Open estimate: Mosquito Control ($85/mo) [sent]");

@@ -69,7 +69,7 @@ export function RodentSuiteVisual({ visual }) {
 
 export function WavesMisterVisual({ visual }) {
   const hasLevel = typeof visual.tankLevelPct === 'number';
-  const fillY = hasLevel ? 92 - Math.round((visual.tankLevelPct / 100) * 64) : 58;
+  const fillY = hasLevel ? 99 - Math.round((visual.tankLevelPct / 100) * 81) : 58;
   const centerLabel = hasLevel
     ? `${visual.tankLevelPct}%`
     : (visual.tankGallons ? `${visual.tankGallons} gal` : '--');
@@ -90,12 +90,12 @@ export function WavesMisterVisual({ visual }) {
                 <path
                   className="sv-wave-shift"
                   d={`M20 ${fillY} Q55 ${fillY - 6} 90 ${fillY} T160 ${fillY} V110 H20 Z`}
-                  fill={COLORS.blueLight}
+                  fill={COLORS.wavesBlue}
                   fillOpacity="0.28"
                 />
               </g>
             ) : (
-              <line x1="54" y1="68" x2="126" y2="68" stroke={COLORS.slate300} strokeWidth="2" strokeDasharray="5 4" />
+              <line x1="54" y1="68" x2="126" y2="68" stroke={COLORS.slate400} strokeWidth="2" strokeDasharray="5 4" />
             )}
             <text x="90" y="58" textAnchor="middle" fontSize="16" fontWeight="700" fill={COLORS.glassNavy}>
               {centerLabel}
@@ -113,8 +113,8 @@ export function WavesMisterVisual({ visual }) {
             <svg viewBox="0 0 220 44" aria-hidden="true" style={{ width: '100%', maxHeight: 44, marginTop: 8, display: 'block' }}>
               {[36, 110, 184].map((x) => (
                 <g key={x}>
-                  <circle cx={x} cy="22" r="14" fill="none" stroke={COLORS.blue} strokeWidth="2" className="sv-nozzle-ring" />
-                  <circle cx={x} cy="22" r="5" fill={COLORS.blue} />
+                  <circle cx={x} cy="22" r="14" fill="none" stroke={COLORS.wavesBlue} strokeWidth="2" className="sv-nozzle-ring" />
+                  <circle cx={x} cy="22" r="5" fill={COLORS.wavesBlue} />
                 </g>
               ))}
             </svg>
@@ -153,7 +153,7 @@ export function LifecycleCurveVisual({ visual }) {
           <path
             d="M 36 22 C 120 22, 200 80, 324 82"
             fill="none"
-            stroke={COLORS.blue}
+            stroke={COLORS.wavesBlue}
             strokeWidth="3.5"
             strokeLinecap="round"
           />

@@ -10,7 +10,7 @@ A route being listed as reachable means a technician may call it; routers still 
 
 Routers marked "router exemption gate" (admin-inventory, admin-estimates, admin-invoices, admin-drafts, admin-review-requests, …) run a router-level function that admits a technician only on the router's own named exemptions and otherwise requires admin; the static census cannot evaluate that condition, so their routes are listed with the flag and the allow-list match, not as open or closed.
 
-Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-texts, promises, documents, pay-growth, knowledge-read, equipment-read, own-truck.
+Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-texts, promises, documents, pay-growth, knowledge-read, equipment-read, own-cart, own-truck.
 
 ## Reachable by a technician after the flip
 
@@ -60,6 +60,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/admin/consultations/:scheduledServiceId/outcome` | admin-consultations |
 | POST | `/api/admin/consultations/:scheduledServiceId/outcome` | admin-consultations |
 | GET | `/api/admin/customers` | admin-customers |
+| POST | `/api/admin/customers` | admin-customers |
 | GET | `/api/admin/customers/:customerId/turf-profile` | admin-customer-turf-profile |
 | PUT | `/api/admin/customers/:customerId/turf-profile` | admin-customer-turf-profile |
 | GET | `/api/admin/customers/:id` | admin-customers |
@@ -148,6 +149,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/admin/drafts/stats` | admin-drafts (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/equipment-maintenance` | admin-equipment-maintenance |
 | GET | `/api/admin/equipment-maintenance/:id([0-9a-fA-F-]{36})` | admin-equipment-maintenance |
+| GET | `/api/admin/equipment-maintenance/:id([0-9a-fA-F-]{36})/photos` | admin-equipment-maintenance |
 | GET | `/api/admin/equipment-maintenance/:id([0-9a-fA-F-]{36})/records` | admin-equipment-maintenance |
 | GET | `/api/admin/equipment-maintenance/:id([0-9a-fA-F-]{36})/schedules` | admin-equipment-maintenance |
 | GET | `/api/admin/equipment-maintenance/alerts` | admin-equipment-maintenance |
@@ -171,7 +173,6 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/intelligence-bar/execute` | admin-intelligence-bar |
 | POST | `/api/admin/intelligence-bar/knowledge-gap` | admin-intelligence-bar |
 | POST | `/api/admin/intelligence-bar/query` | admin-intelligence-bar |
-| GET | `/api/admin/intelligence-bar/quick-actions` | admin-intelligence-bar |
 | POST | `/api/admin/intelligence-bar/show-again` | admin-intelligence-bar |
 | GET | `/api/admin/intelligence-bar/tasks` | admin-intelligence-bar |
 | GET | `/api/admin/intelligence-bar/tasks/:id` | admin-intelligence-bar |
@@ -188,6 +189,10 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/admin/inventory/restock-requests` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | POST | `/api/admin/inventory/restock-requests` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/stats` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
+| GET | `/api/admin/inventory/tech-cart` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
+| POST | `/api/admin/inventory/tech-cart/:id/count` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
+| POST | `/api/admin/inventory/tech-cart/lines` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
+| POST | `/api/admin/inventory/tech-cart/order` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/waveguard-forecast` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | POST | `/api/admin/inventory/waveguard-forecast/:productId/restock-request` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/invoices/:id` | admin-invoices (router exemption gate: admin-only unless its named staff exemption applies) |
@@ -215,6 +220,9 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/lawn-assessment/mowing-day` | admin-lawn-assessment |
 | POST | `/api/admin/lawn-assessment/photos/:photoId/original` | admin-lawn-assessment |
 | GET | `/api/admin/lawn-assessment/service/:serviceId` | admin-lawn-assessment |
+| GET | `/api/admin/neighborhood-access/mine` | admin-neighborhood-access |
+| POST | `/api/admin/neighborhood-access/mine/:neighborhoodId/entries` | admin-neighborhood-access |
+| PATCH | `/api/admin/neighborhood-access/mine/entries/:id` | admin-neighborhood-access |
 | POST | `/api/admin/neighborhood-access/visits/:visitId/entries` | admin-neighborhood-access |
 | POST | `/api/admin/neighborhood-access/visits/:visitId/entries/:entryId/worked` | admin-neighborhood-access |
 | POST | `/api/admin/neighborhood-access/visits/:visitId/entries/:entryId/wrong` | admin-neighborhood-access |
@@ -246,6 +254,8 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/projects/wdo-intelligence` | admin-projects |
 | POST | `/api/admin/projects/wdo-treatment-photo` | admin-projects |
 | GET | `/api/admin/protocols/completion-actions` | admin-protocols |
+| GET | `/api/admin/protocols/diagnose-answers` | admin-protocols |
+| GET | `/api/admin/protocols/diagnose-reads` | admin-protocols |
 | GET | `/api/admin/protocols/equipment` | admin-protocols |
 | GET | `/api/admin/protocols/job-card/:serviceId` | admin-protocols |
 | GET | `/api/admin/protocols/job-card/mix` | admin-protocols |
@@ -293,6 +303,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | DELETE | `/api/admin/schedule/:id/home-note/photos/:photoId` | admin-schedule |
 | POST | `/api/admin/schedule/:id/invoice` | admin-schedule |
 | PUT | `/api/admin/schedule/:id/lawn-treatment` | admin-schedule |
+| PUT | `/api/admin/schedule/:id/nests` | admin-schedule |
 | GET | `/api/admin/schedule/:id/next-visit` | admin-schedule |
 | POST | `/api/admin/schedule/:id/next-visit` | admin-schedule |
 | POST | `/api/admin/schedule/:id/no-show-report` | admin-schedule |
@@ -303,12 +314,14 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/admin/schedule/:id/prepay-switch/status` | admin-schedule |
 | POST | `/api/admin/schedule/:id/prepay-switch/undo` | admin-schedule |
 | PUT | `/api/admin/schedule/:id/price` | admin-schedule |
+| PUT | `/api/admin/schedule/:id/roach-kind` | admin-schedule |
 | GET | `/api/admin/schedule/:id/series-summary` | admin-schedule |
 | PUT | `/api/admin/schedule/:id/status` | admin-schedule |
 | GET | `/api/admin/schedule/:id/visit-brief` | admin-schedule |
 | GET | `/api/admin/schedule/:id/visit-prep-photos` | admin-schedule |
 | GET | `/api/admin/schedule/:id/visit-texts` | admin-schedule |
 | GET | `/api/admin/schedule/:id/wdo-brief` | admin-schedule |
+| GET | `/api/admin/schedule/:id/year-use` | admin-schedule |
 | GET | `/api/admin/schedule/:serviceId/property-areas` | admin-property-service-areas#serviceRouter |
 | PUT | `/api/admin/schedule/:serviceId/property-areas` | admin-property-service-areas#serviceRouter |
 | GET | `/api/admin/schedule/:serviceId/property-areas/fertilizer-map` | admin-property-service-areas#serviceRouter |
@@ -327,6 +340,8 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/schedule/generate-report` | admin-schedule |
 | GET | `/api/admin/schedule/list` | admin-schedule |
 | GET | `/api/admin/schedule/month` | admin-schedule |
+| GET | `/api/admin/schedule/new-customer/:customerId/next-visit` | admin-schedule |
+| POST | `/api/admin/schedule/new-customer/:customerId/next-visit` | admin-schedule |
 | GET | `/api/admin/schedule/next-visit` | admin-schedule |
 | GET | `/api/admin/schedule/reminders` | admin-calendar-reminders |
 | POST | `/api/admin/schedule/reminders` | admin-calendar-reminders |
@@ -349,6 +364,10 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/treatment-plans/:serviceId/build` | admin-treatment-plans |
 | GET | `/api/admin/usage/summary` | admin-usage |
 | POST | `/api/admin/usage/track` | admin-usage |
+| GET | `/api/admin/visit-captures/visits/:visitId` | admin-visit-captures |
+| GET | `/api/admin/visit-captures/visits/:visitId/captures/:id` | admin-visit-captures |
+| POST | `/api/admin/visit-captures/visits/:visitId/photos` | admin-visit-captures |
+| POST | `/api/admin/visit-captures/visits/:visitId/video` | admin-visit-captures |
 | GET | `/api/admin/visit-closeouts/:visitId` | admin-visit-closeouts |
 | POST | `/api/admin/visit-closeouts/:visitId` | admin-visit-closeouts |
 | POST | `/api/admin/visit-closeouts/:visitId/resume` | admin-visit-closeouts |
@@ -382,6 +401,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/tech/estimates/price` | tech-estimates |
 | GET | `/api/tech/estimates/setup` | tech-estimates |
 | POST | `/api/tech/field-lead` | tech-field-lead |
+| GET | `/api/tech/follow-ups` | tech-follow-ups |
 | GET | `/api/tech/knowledge/lookup` | tech-knowledge |
 | GET | `/api/tech/knowledge/products/:id/documents/:type` | tech-knowledge |
 | POST | `/api/tech/knowledge/query` | tech-knowledge |
@@ -450,6 +470,10 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/tech/services/:id/treatment-zone/suggest` | tech-track |
 | GET | `/api/tech/snap-id` | tech-snap-id |
 | POST | `/api/tech/snap-id/analyze` | tech-snap-id |
+| POST | `/api/tech/snap-id/read` | tech-snap-id |
+| PATCH | `/api/tech/snap-id/read/:id` | tech-snap-id |
+| GET | `/api/tech/snap-id/read/:id/photo/:index` | tech-snap-id |
+| GET | `/api/tech/snap-id/visit/:id/uses` | tech-snap-id |
 | POST | `/api/tech/social/generate` | tech-social |
 | GET | `/api/tech/social/locations` | tech-social |
 | POST | `/api/tech/social/publish` | tech-social |
@@ -481,7 +505,9 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/tech/timetracking/weekly` | tech-timetracking |
 | GET | `/api/tech/truck-check` | tech-truck-check |
 | POST | `/api/tech/truck-check` | tech-truck-check |
+| POST | `/api/tech/truck-check/photos` | tech-truck-check |
 | GET | `/api/tech/truck-day` | tech-truck-day |
+| POST | `/api/tech/truck-day/count` | tech-truck-day |
 | POST | `/api/tech/truck-day/gas` | tech-truck-day |
 | POST | `/api/tech/truck-day/stops` | tech-truck-day |
 | POST | `/api/tech/truck-photo-check` | tech-truck-photo-check |
@@ -490,6 +516,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/tech/truck-photo-check/status` | tech-truck-photo-check |
 | POST | `/api/tech/visit-review-code/:visitId` | tech-visit-review-code |
 | GET | `/api/tech/visual-moments/clip-week` | visual-service-moments |
+| GET | `/api/tech/walkup-estimates/discounts` | tech-walkup-estimates |
 | POST | `/api/tech/walkup-estimates/intakes` | tech-walkup-estimates |
 | GET | `/api/tech/walkup-estimates/intakes/:intakeId` | tech-walkup-estimates |
 | POST | `/api/tech/walkup-estimates/intakes/:intakeId/calculate-estimate` | tech-walkup-estimates |
@@ -576,7 +603,6 @@ A Team tab switch for each technician, off by default (owner 2026-12-22). It als
 | GET | `/api/admin/email/stats` | admin-email |
 | GET | `/api/admin/email/thread/:threadId` | admin-email |
 | POST | `/api/admin/equipment-maintenance/:id([0-9a-fA-F-]{36})/downtime` | admin-equipment-maintenance |
-| POST | `/api/admin/equipment-maintenance/:id([0-9a-fA-F-]{36})/mileage` | admin-equipment-maintenance |
 | POST | `/api/admin/equipment-maintenance/:id([0-9a-fA-F-]{36})/records` | admin-equipment-maintenance |
 | POST | `/api/admin/equipment-maintenance/:id([0-9a-fA-F-]{36})/schedules` | admin-equipment-maintenance |
 | PUT | `/api/admin/equipment-maintenance/alerts/:id` | admin-equipment-maintenance |
@@ -619,7 +645,6 @@ A Team tab switch for each technician, off by default (owner 2026-12-22). It als
 | GET | `/api/admin/inventory/missed-stock` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/price-history/:productId` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | POST | `/api/admin/inventory/price-sync/auto-map` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
-| POST | `/api/admin/inventory/price-sync/hermes-login-discovery` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/price-sync/mappings/export` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | POST | `/api/admin/inventory/price-sync/mappings/import` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/price-sync/needs-mapping` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
@@ -636,10 +661,6 @@ A Team tab switch for each technician, off by default (owner 2026-12-22). It als
 | POST | `/api/admin/inventory/service-usage` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | DELETE | `/api/admin/inventory/service-usage/:id` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | PUT | `/api/admin/inventory/service-usage/:id` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
-| GET | `/api/admin/inventory/tech-cart` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
-| POST | `/api/admin/inventory/tech-cart/:id/count` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
-| POST | `/api/admin/inventory/tech-cart/lines` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
-| POST | `/api/admin/inventory/tech-cart/order` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/unit-review` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | POST | `/api/admin/inventory/unit-review/:productId/fix` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/vendors` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
@@ -683,6 +704,9 @@ A Team tab switch for each technician, off by default (owner 2026-12-22). It als
 | GET | `/api/admin/photo-assessments/charts` | admin-photo-assessments |
 | GET | `/api/admin/photo-assessments/customer/:type/:id` | admin-photo-assessments |
 | GET | `/api/admin/photo-assessments/visit/:scheduledServiceId/photos` | admin-photo-assessments |
+| DELETE | `/api/admin/protocols/diagnose-answers/:slug/approve` | admin-protocols |
+| POST | `/api/admin/protocols/diagnose-answers/:slug/approve` | admin-protocols |
+| POST | `/api/admin/protocols/diagnose-reads/:id` | admin-protocols |
 | POST | `/api/admin/protocols/pest-photos` | admin-protocols |
 | DELETE | `/api/admin/protocols/pest-photos/:id` | admin-protocols |
 | POST | `/api/admin/protocols/pest-photos/:id/approve` | admin-protocols |
@@ -696,6 +720,4 @@ A Team tab switch for each technician, off by default (owner 2026-12-22). It als
 | POST | `/api/knowledge/queries/:id/file-back` | knowledge |
 | POST | `/api/knowledge/queries/:id/rate` | knowledge |
 | POST | `/api/knowledge/query` | knowledge |
-| POST | `/api/tech/truck-day/count` | tech-truck-day |
-| GET | `/api/tech/walkup-estimates/discounts` | tech-walkup-estimates |
 | GET | `/api/tech/walkup-estimates/pricing-config/:key` | tech-walkup-estimates |

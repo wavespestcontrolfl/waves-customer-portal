@@ -26,6 +26,12 @@ test('shows the words that were said, and Review opens a new card in place witho
   expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({ pending_action_id: 'card-1' });
 });
 
+test('a change Claude asked for says so, with no 9 PM', async () => {
+  render(<VoiceWaiting request={bar([item(1, { byClaude: true })])} />);
+  expect(await screen.findByText('Claude 2:05 PM')).toBeInTheDocument();
+  expect(screen.getByText('Not done yet')).toBeInTheDocument();
+});
+
 test('a card that has not ended yet is shown as it is', async () => {
   const request = bar([item(1, { card: card('card-1') })]);
   render(<VoiceWaiting request={request} />);

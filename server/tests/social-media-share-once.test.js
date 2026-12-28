@@ -57,9 +57,10 @@ describe('shareUrlOnce', () => {
     // share resumes and finishes only the sites it missed.
     expect(builder.whereNotIn).toHaveBeenCalledWith('status', ['dry_run', 'failed', 'rejected', 'publishing']);
     expect(publishSpy).toHaveBeenCalledWith(expect.objectContaining({ source: 'autonomous_blog', noAiImage: true, trackProgress: true }));
-    // The autonomous blog lane opts into EVERY platform explicitly — the
-    // omitted-channels default excludes twitter (admin preview flow).
-    expect(publishSpy.mock.calls[0][0].channels).toEqual(expect.arrayContaining(['facebook', 'instagram', 'linkedin', 'gbp', 'twitter']));
+    // A blog share goes to the four free sites and never to X: a post with a
+    // link costs about 20 cents there, and the owner pays for no social posts
+    // (2026-12-28).
+    expect(publishSpy.mock.calls[0][0].channels).toEqual(['facebook', 'instagram', 'linkedin', 'gbp']);
     expect(res).toMatchObject({ shared: true });
   });
 

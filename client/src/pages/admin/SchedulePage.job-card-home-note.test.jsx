@@ -1,19 +1,14 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { pickedFeetByStop, shownFeetByStop } from '../../lib/pest-tanks';
 import protocols from '../../../../server/config/protocols.json';
-import { JobCardTab, ProtocolPanel } from './SchedulePage';
+import { ProtocolPanel } from './SchedulePage';
 
 vi.mock('../../hooks/useFeatureFlag', () => ({ useFeatureFlagReady: () => ({ enabled: false, ready: true }) }));
-
-const D = {
-  bg: '#F4F4F5', card: '#FFFFFF', border: '#E4E4E7', input: '#FFFFFF',
-  text: '#3F3F46', muted: '#71717A', white: '#FFFFFF', heading: '#18181B', inputBorder: '#D4D4D8',
-};
 
 const CARD = {
   enabled: true,
@@ -29,9 +24,16 @@ const CARD = {
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); pickedFeetByStop.clear(); shownFeetByStop.clear(); });
 
-describe('JobCardTab About this home integration', () => {
+// The home note and the customer's facts are on the visit's one screen (owner 2026-12-27); these run it with the app's own fetch.
+const reply = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+const showBrief = () => {
+  const visit = { id: 'svc-42', customerId: 'cust-42', propertyId: 'home-1', address: '1 Test Lane', customerName: 'Fixture account' };
+  render(<MemoryRouter><ProtocolPanel service={visit} dayServices={[visit]} onOpenDetails={() => {}} onClose={() => {}} /></MemoryRouter>);
+};
+
+describe('About this home on the Brief', () => {
   it('loads and saves About this home via /admin/schedule/:id/home-note and recovers cleanly on 409 conflicts', async () => {
-    const stored = { id: 'hn-1', body: 'Lift left side gate latch.', revision: 1, updatedAt: '2026-11-28T15:00:00.000Z', updatedByFirstName: 'Ada' };
+    let stored = { id: 'hn-1', body: 'Lift left side gate latch.', revision: 1, updatedAt: '2026-11-28T15:00:00.000Z', updatedByFirstName: 'Ada' };
     const newer = { id: 'hn-2', body: 'Updated by office: call before entering.', revision: 2, updatedAt: '2026-11-28T16:00:00.000Z', updatedByFirstName: 'Sam' };
     let putCount = 0;
 
@@ -41,36 +43,53 @@ describe('JobCardTab About this home integration', () => {
         if (opts.method === 'PUT') {
           putCount += 1;
           if (putCount === 1) {
-            return { ok: false, status: 409, json: async () => ({ error: 'Someone else changed this note.', code: 'note_changed', note: newer }) };
+            return reply({ error: 'Someone else changed this note.', code: 'note_changed', note: newer }, 409);
           }
-          return { ok: true, status: 200, json: async () => ({ note: { ...newer, body: 'Merged note', revision: 3 } }) };
+          stored = { ...newer, body: 'Merged note', revision: 3 };
+          return reply({ note: stored });
         }
-        return { ok: true, status: 200, json: async () => ({ note: stored, editable: true, customerId: 'cust-42' }) };
+        return reply({ note: stored, editable: true, customerId: 'cust-42' });
       }
-      return { ok: false, status: 404, json: async () => ({ error: 'Not found' }) };
+      if (s.includes('/visit-brief')) return reply({ facts: {}, homeNote: { customerId: 'cust-42', editable: true, note: stored } });
+      return reply({ error: 'Not found' }, 404);
     });
 
-    render(<JobCardTab card={CARD} loading={false} error={false} D={D} />);
-    expect(await screen.findByText('About this home')).toBeInTheDocument();
+    showBrief();
     expect(await screen.findByText('Lift left side gate latch.')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.click(within(screen.getByTestId('home-note-section')).getByRole('button', { name: 'Edit' }));
     fireEvent.change(screen.getByLabelText('About this home'), { target: { value: 'Merged note' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(within(screen.getByTestId('home-note-section')).getByRole('button', { name: 'Save' }));
 
-    // Proves SchedulePage adminFetch preserves err.body/err.details on 409 conflicts.
+    // Proves the app's own adminFetch preserves err.body/err.details on 409 conflicts.
     expect(await screen.findByText('Someone else changed this note.')).toBeInTheDocument();
     expect(screen.getByText('Updated by office: call before entering.')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(within(screen.getByTestId('home-note-section')).getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('Saved.')).toBeInTheDocument();
     expect(screen.getByText('Merged note')).toBeInTheDocument();
   });
 });
 
-describe('Job tab Customer info integration', () => {
-  it('a saved pet plan is read again into the card\'s own Pets line', async () => {
+describe('Diagnose on the Brief', () => {
+  it('is one button, above what to know and the steps, and opens over the visit', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      const path = new URL(String(url), 'http://localhost').pathname;
+      if (path.endsWith('/visit-brief')) return reply({ facts: {} });
+      if (path.endsWith('/admin/protocols/job-card/svc-42')) return reply({ ...CARD, serviceLine: 'pest', addons: [], planBlocks: [] });
+      return reply({ error: 'Not found' }, 404);
+    });
+    showBrief();
+    const diagnose = await screen.findByRole('button', { name: 'Diagnose' });
+    expect(diagnose.compareDocumentPosition(screen.getByTestId('stop-brief')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(diagnose);
+    await waitFor(() => expect(screen.getByRole('dialog', { name: 'Diagnose' })).toBeInTheDocument());
+  });
+});
+
+describe('Customer info on the Brief', () => {
+  it('pets changed on the one visit screen are saved there, and what the card says next', async () => {
     let plan = 'Dogs inside';
     const info = () => ({
       customerId: 'cust-42', editable: true, reason: null, secondHome: false,
@@ -78,34 +97,35 @@ describe('Job tab Customer info integration', () => {
     });
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, opts = {}) => {
       const path = new URL(String(url), 'http://localhost').pathname;
-      const answer = (body) => ({ ok: true, status: 200, json: async () => body });
       if (path.endsWith('/admin/visit-customer-info/svc-42')) {
         if (opts.method === 'PUT') plan = JSON.parse(opts.body).changes.petsSecuredPlan;
-        return answer({ info: info() });
+        return reply({ info: info() });
       }
-      if (path.endsWith('/admin/protocols/job-card/svc-42')) return answer({ ...CARD, addons: [], planBlocks: [], notes: { petsSecured: plan } });
-      return { ok: false, status: 404, json: async () => ({ error: 'Not found' }) };
+      if (path.endsWith('/visit-brief')) return reply({ facts: {} });
+      if (path.endsWith('/admin/protocols/job-card/svc-42')) return reply({ ...CARD, addons: [], planBlocks: [], notes: { petsSecured: plan } });
+      return reply({ error: 'Not found' }, 404);
     });
-    render(<MemoryRouter><ProtocolPanel service={{ id: 'svc-42', customerId: 'cust-42', serviceType: 'Quarterly Pest Control', customerName: 'Fixture account' }} onClose={() => {}} /></MemoryRouter>);
-    expect(await screen.findByText('Pets: Dogs inside')).toBeInTheDocument();
+    showBrief();
+    fireEvent.click(await screen.findByRole('button', { name: /^Pets, second contact/ }));
     const card = within(await screen.findByTestId('customer-info-card'));
     fireEvent.click(await card.findByRole('button', { name: 'Edit pets' }));
     fireEvent.change(card.getByLabelText('Where are the pets on visit day?'), { target: { value: 'Dogs in the garage' } });
     fireEvent.click(card.getByRole('button', { name: 'Save pets' }));
+    expect(await card.findByText('Saved.')).toBeInTheDocument();
+    cleanup();
+    render(<MemoryRouter><ProtocolPanel service={{ id: 'svc-42', customerId: 'cust-42', serviceType: 'Quarterly Pest Control', customerName: 'Fixture account' }} onClose={() => {}} /></MemoryRouter>);
     expect(await screen.findByText('Pets: Dogs in the garage')).toBeInTheDocument();
-    // The card stayed in place while the tab read itself again.
-    expect(card.getByText('Saved.')).toBeInTheDocument();
   });
 
-  it('shows no customer facts when the visit now belongs to another customer than the tab names', async () => {
+  it('shows no customer facts when the visit now belongs to another customer than the Brief names', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
       const path = new URL(String(url), 'http://localhost').pathname;
-      const answer = (body) => ({ ok: true, status: 200, json: async () => body });
-      if (path.endsWith('/admin/visit-customer-info/svc-42')) return answer({ info: { customerId: 'cust-99', editable: true, pets: { pets: [], petsSecuredPlan: 'Other dogs inside', petDetails: '', version: 'p1' } } });
-      if (path.endsWith('/admin/protocols/job-card/svc-42')) return answer({ ...CARD, addons: [], planBlocks: [] });
-      return { ok: false, status: 404, json: async () => ({ error: 'Not found' }) };
+      if (path.endsWith('/admin/visit-customer-info/svc-42')) return reply({ info: { customerId: 'cust-99', editable: true, pets: { pets: [], petsSecuredPlan: 'Other dogs inside', petDetails: '', version: 'p1' } } });
+      if (path.endsWith('/visit-brief')) return reply({ facts: {} });
+      return reply({ error: 'Not found' }, 404);
     });
-    render(<MemoryRouter><ProtocolPanel service={{ id: 'svc-42', customerId: 'cust-42', serviceType: 'Quarterly Pest Control', customerName: 'Fixture account' }} onClose={() => {}} /></MemoryRouter>);
+    showBrief();
+    fireEvent.click(await screen.findByRole('button', { name: /^Pets, second contact/ }));
     const card = within(await screen.findByTestId('customer-info-card'));
     expect(await card.findByText(/now belongs to another customer/)).toBeInTheDocument();
     expect(card.queryByText('Other dogs inside')).toBeNull();
@@ -131,5 +151,22 @@ describe('Job tab feet around the home', () => {
     fireEvent.click(within(sizes).getByRole('button', { name: '300 ft' }));
     expect(await screen.findByText('Size saved for this home.')).toBeInTheDocument();
     expect(saved).toEqual([['dispatch/svc-42/home-feet', 'POST', { feet: 300 }]]);
+  });
+});
+
+describe('Products screen: who lets them in and the codes', () => {
+  it('shows the on-site contact and the gate code of the visit', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      const path = new URL(String(url), 'http://localhost').pathname;
+      if (path.endsWith('/admin/protocols/job-card/svc-42')) return reply({ ...CARD, addons: [], planBlocks: [] });
+      if (path.endsWith('/visit-notes')) return reply({ lines: [], contact: null, offers: [] });
+      if (path.endsWith('/admin/access-codes/visits/svc-42')) return reply({ accessCodes: [] });
+      return reply({ error: 'Not found' }, 404);
+    });
+    render(<MemoryRouter><ProtocolPanel service={{ id: 'svc-42', customerId: 'cust-42', serviceType: 'Cockroach Treatment Service',
+      onSiteContact: { name: 'Fixture Tenant', role: 'tenant', roleLabel: 'Tenant' }, propertyAlerts: [{ type: 'gate', text: 'Gate: 1234' }] }} onClose={() => {}} /></MemoryRouter>);
+    expect(await screen.findByText('Fixture Tenant')).toBeInTheDocument();
+    expect(screen.getByText('Tenant')).toBeInTheDocument();
+    expect(screen.getByText('1234')).toBeInTheDocument();
   });
 });

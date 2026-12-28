@@ -28,7 +28,7 @@ describe('VisitHoldControls', () => {
     render(<VisitHoldControls service={VISIT} enabled adminActions={false} onChanged={onChanged} />);
     fireEvent.click(screen.getByRole('button', { name: 'Customer will call - put on hold' }));
     expect(screen.getByTestId('hold-confirm')).toHaveTextContent('no reminder texts go out');
-    fireEvent.change(screen.getByLabelText('Note (optional)'), { target: { value: ' said he will call ' } });
+    fireEvent.change(screen.getByLabelText('Note'), { target: { value: ' said he will call ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Confirm hold' }));
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
     expect(calls).toEqual([{ url: '/api/admin/schedule/v-1/hold', method: 'POST', body: { note: 'said he will call' } }]);

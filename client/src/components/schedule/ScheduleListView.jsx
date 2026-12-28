@@ -90,7 +90,7 @@ function ListCustomer({ service, onViewCustomer, onEdit }) {
       {linked && (
         <button
           type="button"
-          className="min-w-0 text-left font-medium text-[color:var(--waves-ocean)] underline underline-offset-2 [overflow-wrap:anywhere] u-focus-ring"
+          className="min-w-28 text-left font-medium text-[color:var(--waves-ocean)] underline underline-offset-2 [overflow-wrap:anywhere] u-focus-ring"
           aria-label={`Open Customer 360 for ${name}`}
           onClick={(event) => { event.stopPropagation(); onViewCustomer(service); }}
         >
@@ -166,41 +166,41 @@ function BulkActionFields({
   return (
     <>
       {bulkAction === 'reassign' && (
-        <select value={bulkTechId} onChange={e => setBulkTechId(e.target.value)}
-          className="min-h-11 text-16 px-2 py-1 rounded-sm bg-zinc-800 text-white border border-zinc-600">
+        <select aria-label="Technician" value={bulkTechId} onChange={e => setBulkTechId(e.target.value)}
+          className="min-h-11 text-16 px-2 py-1 border-hairline border-zinc-300 rounded-sm">
           <option value="">Unassign</option>
           {technicians.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
         </select>
       )}
       {bulkAction === 'reschedule' && (
-        <input type="date" value={bulkDate} onChange={e => setBulkDate(e.target.value)}
-          className="min-h-11 text-16 u-nums px-2 py-1 rounded-sm bg-zinc-800 text-white border border-zinc-600" />
+        <input type="date" aria-label="New date" value={bulkDate} onChange={e => setBulkDate(e.target.value)}
+          className="min-h-11 text-16 u-nums px-2 py-1 border-hairline border-zinc-300 rounded-sm" />
       )}
       {(bulkAction === 'reschedule' || bulkAction === 'cancel') && (
-        <select value={bulkNotify} onChange={e => setBulkNotify(e.target.value)}
-          className="min-h-11 text-16 px-2 py-1 rounded-sm bg-zinc-800 text-white border border-zinc-600">
+        <select aria-label="Customer texts" value={bulkNotify} onChange={e => setBulkNotify(e.target.value)}
+          className="min-h-11 text-16 px-2 py-1 border-hairline border-zinc-300 rounded-sm">
           <option value="text">Text each customer</option>
           <option value="none">Don&rsquo;t send notifications</option>
         </select>
       )}
       {bulkAction === 'cancel' && (
-        <label className="flex min-h-11 items-center gap-1.5 text-14 text-zinc-300 select-none cursor-pointer">
+        <label className="flex min-h-11 items-center gap-1.5 text-14 text-ink-primary select-none cursor-pointer">
           <input
             type="checkbox"
             checked={bulkWaiveCardHoldFee}
             onChange={e => setBulkWaiveCardHoldFee(e.target.checked)}
-            className="accent-white"
+            className="h-4 w-4 accent-[var(--waves-ocean)]"
           />
           Waive card-hold late-cancel fees (Waves-initiated)
         </label>
       )}
       {bulkAction === 'mark_prepaid' && (
         <>
-          <input type="number" value={bulkPrepaidAmount} onChange={e => setBulkPrepaidAmount(e.target.value)}
+          <input type="number" aria-label="Amount" value={bulkPrepaidAmount} onChange={e => setBulkPrepaidAmount(e.target.value)}
             placeholder="$" min="0" step="0.01"
-            className="min-h-11 text-16 u-nums px-2 py-1 rounded-sm bg-zinc-800 text-white border border-zinc-600 w-20" />
-          <select value={bulkPrepaidMethod} onChange={e => setBulkPrepaidMethod(e.target.value)}
-            className="min-h-11 text-16 px-2 py-1 rounded-sm bg-zinc-800 text-white border border-zinc-600">
+            className="min-h-11 text-16 u-nums px-2 py-1 border-hairline border-zinc-300 rounded-sm w-20" />
+          <select aria-label="Paid by" value={bulkPrepaidMethod} onChange={e => setBulkPrepaidMethod(e.target.value)}
+            className="min-h-11 text-16 px-2 py-1 border-hairline border-zinc-300 rounded-sm">
             <option value="cash">Cash</option>
             <option value="zelle">Zelle</option>
             <option value="venmo">Venmo</option>
@@ -218,16 +218,16 @@ function BulkNotices({ bulkAction, bulkDate, bulkConflicts, bulkCancelPlanNotice
   return (
     <>
       {bulkAction === 'reschedule' && (bulkConflicts.conflictCount > 0 || bulkConflicts.truncated) && (
-        <span className="basis-full text-14 font-medium">
+        <span className="basis-full text-14 font-medium text-warn-fg">
           {bulkConflicts.conflictCount > 0
-            ? `⚠️ ${bulkConflicts.conflictCount} of the selected visits overlap existing appointments on ${bulkDate}.`
-            : '⚠️ Overlap check covered only the first 25 selected visits.'}
+            ? `${bulkConflicts.conflictCount} of the selected visits overlap existing appointments on ${bulkDate}.`
+            : 'Overlap check covered only the first 25 selected visits.'}
           {bulkConflicts.conflictCount > 0 && bulkConflicts.truncated ? ' (checked first 25)' : ''}
         </span>
       )}
       {bulkCancelPlanNotice && (
-        <span className="basis-full text-14 font-medium">
-          ⚠️ {bulkCancelPlanNotice}
+        <span className="basis-full text-14 font-medium text-warn-fg">
+          {bulkCancelPlanNotice}
         </span>
       )}
     </>
@@ -239,12 +239,11 @@ function BulkBar({ count, busy, listReady, onApply, onClear, fields, notices }) 
   const missingValue = (bulkAction === 'reschedule' && !bulkDate) || (bulkAction === 'mark_prepaid' && !bulkPrepaidAmount);
   return (
     <div role="group" aria-label="Bulk actions"
-      className="flex flex-wrap items-center gap-2 px-3 py-2 bg-zinc-900 text-white rounded-sm text-14">
+      className="flex flex-wrap items-center gap-2 rounded-[14px] border-hairline border-solid border-[var(--waves-ice-border)] bg-[var(--waves-ice)] px-3 py-2 text-14 text-ink-primary">
       <span className="u-nums font-medium">{count} selected</span>
-      <span className="text-zinc-500">·</span>
-      <select value={bulkAction}
+      <select aria-label="Action" value={bulkAction}
         onChange={e => { setBulkAction(e.target.value); setBulkWaiveCardHoldFee(false); setBulkNotify(e.target.value === 'cancel' ? 'text' : 'none'); }}
-        className="min-h-11 text-16 px-2 py-1 rounded-sm bg-zinc-800 text-white border border-zinc-600">
+        className="min-h-11 text-16 px-2 py-1 border-hairline border-zinc-300 rounded-sm">
         <option value="">Choose action…</option>
         <option value="reassign">Reassign tech</option>
         <option value="reschedule">Reschedule</option>
@@ -258,7 +257,7 @@ function BulkBar({ count, busy, listReady, onApply, onClear, fields, notices }) 
         </Button>
       )}
       <div className="flex-1" />
-      <button type="button" onClick={onClear} className="min-h-11 px-2 text-14 text-white">Clear</button>
+      <Button density="comfortable" variant="ghost" onClick={onClear}>Clear</Button>
       <BulkNotices {...notices} />
     </div>
   );
@@ -607,7 +606,7 @@ export default function ScheduleListView({ technicians = [], onEdit, onViewCusto
                     ref={node => { if (node) node.indeterminate = someVisibleSelected && !allVisibleSelected; }}
                     disabled={loading || loadError || sorted.length === 0}
                     onChange={toggleAll}
-                    className="w-4 h-4" style={{ accentColor: '#18181B' }} />
+                    className="h-4 w-4 accent-[var(--waves-ocean)]" />
                 </th>
               )}
               {sortTh('customerName', 'Customer')}
@@ -645,7 +644,7 @@ export default function ScheduleListView({ technicians = [], onEdit, onViewCusto
                     <td className={tdClass} onClick={e => e.stopPropagation()}>
                       <input type="checkbox" checked={isSelected}
                         onChange={() => toggleSelect(s.id)}
-                        className="w-4 h-4" style={{ accentColor: '#18181B' }} />
+                        className="h-4 w-4 accent-[var(--waves-ocean)]" />
                     </td>
                   )}
                   <td className={cn(tdClass, 'font-medium text-zinc-900')}>
@@ -660,10 +659,7 @@ export default function ScheduleListView({ technicians = [], onEdit, onViewCusto
                   </td>
                   <td className={tdClass}>
                     {isPrepaid(s) ? (
-                      <span
-                        className="inline-flex items-center rounded-full font-medium"
-                        style={{ height: 18, padding: '0 8px', background: '#DCFCE7', color: '#166534', fontSize: 10 }}
-                      >Paid</span>
+                      <Badge density="comfortable">Paid</Badge>
                     ) : <span className="text-zinc-300">—</span>}
                   </td>
                   <td className={cn(tdClass, 'text-right u-nums')}>

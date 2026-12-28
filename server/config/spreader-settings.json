@@ -23,7 +23,7 @@
     "17-0-3 Fertilizer with Grubout Plus": 40,
     "Humic DG": 40
   },
-  "handheldRule": "LESCO 5 lb handheld (model 1235445) uses a 1-5 dial that never maps to the 0-24 push-spreader scale. Measure bed or spot square footage, weigh the exact dose (rate x area), and spread evenly in two crossing passes.",
+  "handheldRule": "LESCO 5 lb handheld (model 1235445) uses a 1-7 dial that never maps to the 0-24 push-spreader scale. Measure bed or spot square footage, weigh the exact dose (rate x area), and spread evenly in two crossing passes.",
   "rows": [
     {
       "productMatch": "LESCO 10-0-22",
@@ -97,11 +97,11 @@
     },
     {
       "productMatch": "LESCO Dimension 0.21% 18-0-10",
-      "lbPer1000": 2.78,
-      "setting": 9,
-      "bagSetting": 13,
-      "basis": "label_minus_4",
-      "source": "SGN 240 herbicide+fertilizer bag table (#13=2.72 lb); Fable 5.2 models bracket 2.5-3.0 lb at #9.",
+      "lbPer1000": 4.04,
+      "setting": 11,
+      "bagSetting": 15,
+      "basis": "math_estimate",
+      "source": "Label rate 4.04 lb (EPA 10404-87, Coastal South, high-cut turf); the label's own setting table is blank. #11 is where our other SGN 230-240 bags start at 4.0-4.2 lb, and two notches of 0.6 lb above this bag's #9 at 2.78 lb.",
       "note": "Pre-emergent pesticide + fertilizer: water in 0.5 in within 14 days."
     },
     {
@@ -168,11 +168,11 @@
     {
       "productMatch": "Dylox 6.2 G",
       "lbPer1000": 3,
-      "setting": 10,
+      "setting": 14,
       "bagSetting": 14,
-      "basis": "label_minus_4",
-      "source": "Dylox 6.2 G EPA label Lesco Rotary prints #14 at 3 lb/1k; existing #10 minus-4 start retained untouched (untested).",
-      "note": "No hand-held or chest spreader; water in immediately. Weigh test first use — #10 may run lean."
+      "basis": "label_number",
+      "source": "Dylox 6.2 G EPA label Lesco Rotary setting (#14 at 3 lb/1k; owner 2026-12-26, in place of the minus-4 start #10).",
+      "note": "No hand-held or chest spreader; water in immediately. Weigh test first use."
     },
     {
       "productMatch": "Topchoice",
@@ -212,6 +212,7 @@
       "setting": 12,
       "bagSetting": 12,
       "basis": "label_number",
+      "swathFt": 9,
       "source": "BASF EPA 7969-304 Lesco Commercial Plus Rotary 80 LB label setting (3 mph, 9 ft swath; pesticide granule: no minus-4).",
       "note": "3 lb/1k sits at the label maximum — weigh test first use."
     },
@@ -318,24 +319,78 @@
       "basis": "label_number",
       "source": "SiteOne 3783 / LESCO 009842 greens-grade SOP 50-lb bag label: #9 at 2 lb/1k (1.0 lb K2O; mini-granule, no blind minus-4).",
       "note": "SGN-100 mini-granule throws a narrower swath (stripes easily) — catch-test before turf use."
+    },
+    {
+      "productMatch": "Headway G",
+      "lbPer1000": 2,
+      "setting": 8,
+      "bagSetting": 8,
+      "basis": "label_number",
+      "source": "Syngenta Headway G sheet (GreenCast), Lesco Commercial Plus column: #8 at 2 lb, #9½ at 3 lb, #11 at 4 lb, 10 ft swath (owner 2026-12-28; no minus-4)."
+    },
+    {
+      "productMatch": "Headway G",
+      "lbPer1000": 3,
+      "setting": 9.5,
+      "bagSetting": 9.5,
+      "basis": "label_number",
+      "source": "Syngenta Headway G sheet (GreenCast), Lesco Commercial Plus column: #8 at 2 lb, #9½ at 3 lb, #11 at 4 lb, 10 ft swath (owner 2026-12-28; no minus-4)."
+    },
+    {
+      "productMatch": "Headway G",
+      "lbPer1000": 4,
+      "setting": 11,
+      "bagSetting": 11,
+      "basis": "label_number",
+      "source": "Syngenta Headway G sheet (GreenCast), Lesco Commercial Plus column: #8 at 2 lb, #9½ at 3 lb, #11 at 4 lb, 10 ft swath (owner 2026-12-28; no minus-4)."
+    },
+    {
+      "productMatch": "Talstar XTRA",
+      "lbPer1000": 2.3,
+      "setting": 10.5,
+      "bagSetting": 10.5,
+      "basis": "label_number",
+      "swathFt": 8,
+      "source": "Talstar XTRA (Verge) label, Lesco model 091186 column: 10.4 at 2.3 lb and 14.6 at 4.6 lb, 8 ft swath, rounded to the nearest half (owner 2026-12-28)."
+    },
+    {
+      "productMatch": "Talstar XTRA",
+      "lbPer1000": 4.6,
+      "setting": 14.5,
+      "bagSetting": 14.5,
+      "basis": "label_number",
+      "swathFt": 8,
+      "source": "Talstar XTRA (Verge) label, Lesco model 091186 column: 10.4 at 2.3 lb and 14.6 at 4.6 lb, 8 ft swath, rounded to the nearest half (owner 2026-12-28)."
+    },
+    {
+      "productMatch": "Arena 0.25G",
+      "lbPer1000": 1.84,
+      "setting": 10,
+      "bagSetting": 10,
+      "basis": "label_number",
+      "source": "Valent Arena 0.25 G spreader sheet 2013-ARE-8010, Lesco by numbers: #10 at 80 lb and #13 at 120 lb per acre (owner 2026-12-28)."
+    },
+    {
+      "productMatch": "Arena 0.25G",
+      "lbPer1000": 2.75,
+      "setting": 13,
+      "bagSetting": 13,
+      "basis": "label_number",
+      "source": "Valent Arena 0.25 G spreader sheet 2013-ARE-8010, Lesco by numbers: #10 at 80 lb and #13 at 120 lb per acre (owner 2026-12-28)."
+    },
+    {
+      "productMatch": "LESCO T-Storm 2G",
+      "lbPer1000": 3,
+      "setting": 9.5,
+      "basis": "start",
+      "source": "No LESCO number on the label. Start number taken from Headway G at 3 lb (owner 2026-12-28).",
+      "note": "3 lb is the label maximum per application on home lawns. Never by hand or with a hand spreader (label)."
     }
   ],
   "weighTestOnly": [
     {
       "productMatch": "Snapshot 2.5TG",
-      "reason": "EPA 62719-175 prints no LESCO rotary dial number (1 lb = 0.75 qt = 3 cups). Weigh dose for bed area and spread in two crossing passes."
-    },
-    {
-      "productMatch": "Headway G",
-      "reason": "EPA 100-1378 prints no LESCO rotary dial number. Weigh test at first use."
-    },
-    {
-      "productMatch": "Talstar XTRA",
-      "reason": "EPA 101563-388 omits a spreader setting table. Weigh test at first use."
-    },
-    {
-      "productMatch": "LESCO T-Storm 2G",
-      "reason": "EPA 228-631-10404 prints no LESCO rotary dial number (rate 1.5 to 6 lb/1,000 sq ft) and prohibits hand or bellygrinder application. Push rotary spreader weigh test only."
+      "reason": "EPA 62719-175 prints no LESCO rotary dial number (1 lb = 0.75 qt = 3 cups). Put down 1 cup per 100 sq ft of bed in two crossing passes."
     },
     {
       "productMatch": "LESCO Stonewall 0.43% 0-0-8",
@@ -405,7 +460,7 @@
     },
     {
       "productMatch": "Advion Insect Granule",
-      "reason": "A bait put down by hand shaker on the tunnel spots, not with the spreader."
+      "reason": "A bait put down by hand spreader on the tunnel spots, not with the push spreader."
     },
     {
       "productMatch": "Advion Fire Ant Bait",

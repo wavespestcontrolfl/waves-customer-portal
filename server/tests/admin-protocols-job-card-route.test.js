@@ -247,6 +247,8 @@ describe('job-card routes', () => {
     expect((await run('/job-card/mix', { serviceId: SERVICE_ID, productId: 'x', gallons: '1' })).statusCode).toBe(400);
     // The visit's rig decides the carrier: no serviceId, no mix.
     expect((await run('/job-card/mix', { productId: SERVICE_ID, gallons: '1' })).statusCode).toBe(400);
+    // The FlowZone's 4 gal is a button on pest and tree & shrub stops.
+    expect((await run('/job-card/mix', { serviceId: SERVICE_ID, productId: SERVICE_ID, gallons: '4' })).statusCode).toBe(200);
     const ok = await run('/job-card/mix', { serviceId: SERVICE_ID, productId: SERVICE_ID, gallons: '1' });
     expect(ok.body).toEqual({ enabled: true, amount: 0.75, unit: 'oz' });
     expect(jobCard.mixForProduct).toHaveBeenCalledWith(SERVICE_ID, 1, { serviceId: SERVICE_ID, includePricing: true, selectedConditionalProductIds: [] });

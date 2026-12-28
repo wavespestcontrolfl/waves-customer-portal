@@ -62,6 +62,11 @@ const WINDOW_SPAN = 15;
 // apply. Default is ZERO — every OTHER unwrapped site fails.
 const ALLOWLIST = [
   {
+    file: 'services/messaging/recent-engagement.js',
+    snippet: "conn('sms_log').where({ direction: 'inbound' }).where('created_at', '>=', since)",
+    reason: 'inbound-only existence check (did the customer text us?); a send reservation is an outbound row',
+  },
+  {
     file: 'services/review-praise-card.js',
     snippet: "const inbound = await db('sms_log').where({ id: smsLogId }).first('from_phone');",
     reason: 'praiseWriterContact: single-row lookup by id of the praise text, for its number only; no message is shown.',

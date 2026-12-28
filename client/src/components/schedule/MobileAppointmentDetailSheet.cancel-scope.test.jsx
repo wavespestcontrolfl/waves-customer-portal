@@ -7,7 +7,7 @@
  * never shows the picker and always sends this_only.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 
 vi.mock('./MobileCustomerDetailSheet', () => ({ default: () => null }));
 // Quick Move: a committed move that stays open on a warning, a clean move, and a plain dismiss.
@@ -50,6 +50,10 @@ function statusCall() {
   return call ? JSON.parse(call[1].body) : null;
 }
 
+const cancelWindow = () => screen.getByRole('dialog', { name: 'Cancel appointment' });
+const confirmCancel = (name = 'Cancel appointment') => fireEvent.click(within(cancelWindow()).getByRole('button', { name }));
+const scopeButton = (name) => within(cancelWindow()).getByRole('button', { name });
+
 beforeEach(() => {
   global.fetch = vi.fn(async () => ({ ok: true, json: async () => ({}) }));
   confirmCardHoldFeeChoice.mockClear();
@@ -60,8 +64,8 @@ describe('MobileAppointmentDetailSheet cancel scope', () => {
   it('hides the scope picker on a one-off visit and sends this_only', async () => {
     render(<MobileAppointmentDetailSheet service={{ ...baseService, isRecurring: false }} onClose={() => {}} />);
     fireEvent.click(screen.getByText('Cancel appointment'));
-    expect(screen.queryByText('Apply changes to')).toBeNull();
-    fireEvent.click(screen.getByText('Confirm cancellation'));
+    expect(screen.queryByRole('button', { name: 'Whole series' })).toBeNull();
+    confirmCancel();
     await waitFor(() => expect(statusCall()).not.toBeNull());
     expect(statusCall().scope).toBe('this_only');
     expect(confirmCardHoldFeeChoice).toHaveBeenCalledWith(55, { scope: 'this_only' });
@@ -72,15 +76,15 @@ describe('MobileAppointmentDetailSheet cancel scope', () => {
   it('a technician login sees no Cancel appointment action even on a recurring visit', () => {
     render(<MobileAppointmentDetailSheet service={{ ...baseService, isRecurring: true }} adminActions={false} onClose={() => {}} />);
     expect(screen.queryByText('Cancel appointment')).toBeNull();
-    expect(screen.queryByText('Apply changes to')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Whole series' })).toBeNull();
   });
 
   // Owner 2026-12-26: a technician cancels a visit or a plan on their route.
   it('a technician who may cancel has the whole-plan choice, and it is sent', async () => {
     render(<MobileAppointmentDetailSheet service={{ ...baseService, isRecurring: true }} adminActions={false} canCancel onClose={() => {}} />);
     fireEvent.click(screen.getByText('Cancel appointment'));
-    fireEvent.click(screen.getByLabelText('All appointments in series'));
-    fireEvent.click(screen.getByText('Confirm cancellations'));
+    fireEvent.click(scopeButton('Whole series'));
+    confirmCancel('Cancel appointments');
     await waitFor(() => expect(statusCall()).toMatchObject({ status: 'cancelled', scope: 'series', notifyCustomer: true }));
   });
 
@@ -141,9 +145,9 @@ describe('MobileAppointmentDetailSheet cancel scope', () => {
   it('offers the three scopes on a recurring visit and defaults to this_only', async () => {
     render(<MobileAppointmentDetailSheet service={{ ...baseService, isRecurring: true }} onClose={() => {}} />);
     fireEvent.click(screen.getByText('Cancel appointment'));
-    expect(screen.getByText('Apply changes to')).toBeTruthy();
-    expect(screen.getByLabelText('This appointment only').checked).toBe(true);
-    fireEvent.click(screen.getByText('Confirm cancellation'));
+    expect(scopeButton('Whole series')).toBeTruthy();
+    expect(scopeButton('This visit').getAttribute('aria-pressed')).toBe('true');
+    confirmCancel();
     await waitFor(() => expect(statusCall()).not.toBeNull());
     expect(statusCall().scope).toBe('this_only');
   });
@@ -151,22 +155,22 @@ describe('MobileAppointmentDetailSheet cancel scope', () => {
   it('offers the series scopes on a legacy row that carries only recurringPattern', async () => {
     render(<MobileAppointmentDetailSheet service={{ ...baseService, isRecurring: null, recurringPattern: 'quarterly' }} onClose={() => {}} />);
     fireEvent.click(screen.getByText('Cancel appointment'));
-    expect(screen.getByText('Apply changes to')).toBeTruthy();
-    fireEvent.click(screen.getByLabelText('All appointments in series'));
-    fireEvent.click(screen.getByText('Confirm cancellations'));
+    expect(scopeButton('Whole series')).toBeTruthy();
+    fireEvent.click(scopeButton('Whole series'));
+    confirmCancel('Cancel appointments');
     await waitFor(() => expect(statusCall()).not.toBeNull());
     expect(statusCall().scope).toBe('series');
   });
 
   it.each([
-    ['This and following appointments', 'following'],
-    ['All appointments in series', 'series'],
+    ['This and later visits', 'following'],
+    ['Whole series', 'series'],
   ])('sends %s as scope %s to the fee prompt and the request', async (label, scope) => {
     const onCancelled = vi.fn();
     render(<MobileAppointmentDetailSheet service={{ ...baseService, isRecurring: true }} onClose={() => {}} onCancelled={onCancelled} />);
     fireEvent.click(screen.getByText('Cancel appointment'));
-    fireEvent.click(screen.getByLabelText(label));
-    fireEvent.click(screen.getByText('Confirm cancellations'));
+    fireEvent.click(scopeButton(label));
+    confirmCancel('Cancel appointments');
     await waitFor(() => expect(onCancelled).toHaveBeenCalledTimes(1));
     expect(confirmCardHoldFeeChoice).toHaveBeenCalledWith(55, { scope });
     expect(statusCall()).toMatchObject({ status: 'cancelled', scope, notifyCustomer: true });
@@ -175,10 +179,10 @@ describe('MobileAppointmentDetailSheet cancel scope', () => {
   it('adds the series caveat to the fee notice once a series scope is chosen', async () => {
     render(<MobileAppointmentDetailSheet service={{ ...baseService, isRecurring: true }} onClose={() => {}} />);
     fireEvent.click(screen.getByText('Cancel appointment'));
-    const caveat = /judged on their own saved cards/;
+    const caveat = /use their own saved cards/;
     await waitFor(() => expect(screen.getByText(/Couldn't check the saved card/)).toBeTruthy());
     expect(screen.queryByText(caveat)).toBeNull();
-    fireEvent.click(screen.getByLabelText('This and following appointments'));
+    fireEvent.click(scopeButton('This and later visits'));
     await waitFor(() => expect(screen.getByText(caveat)).toBeTruthy());
   });
 
@@ -186,8 +190,8 @@ describe('MobileAppointmentDetailSheet cancel scope', () => {
     confirmCardHoldFeeChoice.mockResolvedValueOnce({ proceed: false, waiveCardHoldFee: false });
     render(<MobileAppointmentDetailSheet service={{ ...baseService, isRecurring: true }} onClose={() => {}} />);
     fireEvent.click(screen.getByText('Cancel appointment'));
-    fireEvent.click(screen.getByLabelText('All appointments in series'));
-    fireEvent.click(screen.getByText('Confirm cancellations'));
+    fireEvent.click(scopeButton('Whole series'));
+    confirmCancel('Cancel appointments');
     await waitFor(() => expect(confirmCardHoldFeeChoice).toHaveBeenCalledTimes(1));
     expect(statusCall()).toBeNull();
   });
@@ -195,8 +199,26 @@ describe('MobileAppointmentDetailSheet cancel scope', () => {
 
 // Owner decision 2026-11-13: the office can skip one plan visit. A skip marks
 // the visit skipped, books no make-up visit and sends no customer text. The
-// cancel panel shows the same SkipVisitOption the desktop Cancel window shows;
-// the panel's own cancel controls are unchanged.
+// cancel window shows it with its own button.
+it('sends no text when Don\u2019t text is pressed, and a failed text is reported after the cancel', async () => {
+  render(<ScheduleSaveNotice />);
+  const open = () => {
+    render(<MobileAppointmentDetailSheet service={baseService} onClose={() => {}} />);
+    fireEvent.click(screen.getByText('Cancel appointment'));
+  };
+  open();
+  fireEvent.click(scopeButton('Don\u2019t text'));
+  confirmCancel();
+  await waitFor(() => expect(statusCall()).toMatchObject({ status: 'cancelled', notifyCustomer: false }));
+  cleanup();
+  global.fetch = vi.fn(async () => ({ ok: true, json: async () => ({ notificationSent: false, notificationError: 'Synthetic failure' }) }));
+  render(<ScheduleSaveNotice />);
+  open();
+  confirmCancel();
+  expect(await screen.findByText('Appointment cancelled, but the text failed: Synthetic failure')).toBeTruthy();
+  clearScheduleSaveNotices();
+});
+
 describe('MobileAppointmentDetailSheet skip this visit', () => {
   const eligible = { eligible: true, code: 'ok', message: '', nextVisitDate: '2027-02-22', lawnRound: null };
   const previewAsked = () => global.fetch.mock.calls.some(([url]) => /\/admin\/dispatch\/55\/card-hold\?skip=1$/.test(url));
@@ -234,7 +256,7 @@ describe('MobileAppointmentDetailSheet skip this visit', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Skip this visit' }));
     expect(await screen.findByText(`Failed to skip visit: ${refusal}`)).toBeTruthy();
     expect(onCancelled).not.toHaveBeenCalled();
-    expect(screen.getByText('Confirm cancellation')).toBeTruthy();
+    expect(cancelWindow()).toBeTruthy();
     clearScheduleSaveNotices();
   });
 
@@ -245,7 +267,7 @@ describe('MobileAppointmentDetailSheet skip this visit', () => {
     fireEvent.click(screen.getByText('Cancel appointment'));
     expect(await screen.findByText(message)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Skip this visit' })).toBeNull();
-    fireEvent.click(screen.getByText('Confirm cancellation'));
+    confirmCancel();
     await waitFor(() => expect(statusCall()).not.toBeNull());
     expect(statusCall()).toMatchObject({ status: 'cancelled', scope: 'this_only' });
     expect(confirmCardHoldFeeChoice).toHaveBeenCalledWith(55, { scope: 'this_only' });

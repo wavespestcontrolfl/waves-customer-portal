@@ -5,7 +5,7 @@
  * secure-page link; `onBack` returns to "Pay per application".
  */
 import { useEffect, useState } from 'react';
-import QRCode from 'qrcode';
+import WavesQr, { makeWavesQr } from '../WavesQr';
 
 const NAVY = '#04395E';
 
@@ -13,7 +13,7 @@ export default function HandoffPrepayQr({ url, onBack, busy = false }) {
   const [src, setSrc] = useState('');
   useEffect(() => {
     let cancelled = false;
-    QRCode.toDataURL(url, { errorCorrectionLevel: 'M', margin: 2, width: 220 })
+    makeWavesQr(url)
       .then((dataUrl) => { if (!cancelled) setSrc(dataUrl); })
       .catch(() => { if (!cancelled) setSrc(''); });
     return () => { cancelled = true; };
@@ -23,7 +23,7 @@ export default function HandoffPrepayQr({ url, onBack, busy = false }) {
       <p style={{ fontSize: 16, color: NAVY, lineHeight: 1.5, margin: '0 0 10px', fontWeight: 600 }}>
         Prepay is paid on your own phone. Scan this code with your phone&apos;s camera.
       </p>
-      {src ? <img src={src} alt="QR code to prepay on your own phone" width={220} height={220} style={{ background: '#fff', borderRadius: 8 }} /> : null}
+      {src ? <WavesQr src={src} label="Prepay on your own phone" /> : null}
       <button
         type="button"
         onClick={onBack}

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import FieldAiScoreboardTab from './FieldAiScoreboardTab';
 
@@ -62,11 +62,38 @@ describe('FieldAiScoreboardTab', () => {
     expect(screen.getByText('8 of 10 stops. Target 70%')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Zoysia' }));
-    await waitFor(() => expect(screen.getByText(/All active recurring lawns have owner-confirmed grass types/i)).toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText(/Confirm active lawn grass types/)).not.toBeInTheDocument());
     expect(fetchMock).toHaveBeenCalledWith('/api/admin/field-ai/confirm-grass/cust-1', expect.objectContaining({
       method: 'POST',
       body: JSON.stringify({ grassType: 'zoysia', confirmedAsOf: '2026-12-01T12:00:00.000Z' }),
     }));
+  });
+
+  it('reads again on return to the page, and an older read never brings back a confirmed lawn', async () => {
+    const lawn = { customerId: 'cust-1', customerName: 'Alex Sample', address: '100 Example Ln', currentGrass: null, latestPhotoUrl: null };
+    const other = { ...lawn, customerId: 'cust-2', customerName: 'Blake Sample' };
+    const lists = { totalActiveLawns: 2, unconfirmedCount: 2, lawns: [lawn, other] };
+    let hold = null;
+    let reads = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      if (url.endsWith('/unconfirmed-grass-lawns')) {
+        reads += 1;
+        if (reads === 2) await new Promise((resolve) => { hold = resolve; });
+        return { ok: true, json: async () => lists };
+      }
+      if (url.endsWith('/scoreboard')) return { ok: true, json: async () => ({ asOfDate: '2027-01-15', closeUp: {} }) };
+      return { ok: true, json: async () => ({ ok: true }) };
+    });
+    render(<FieldAiScoreboardTab token="tok-admin" />);
+    await screen.findByText('Alex Sample');
+    expect(screen.queryByRole('button', { name: 'Refresh' })).not.toBeInTheDocument();
+    fireEvent.focus(window);
+    await waitFor(() => expect(reads).toBe(2));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Zoysia' })[0]);
+    await waitFor(() => expect(screen.queryByText('Alex Sample')).not.toBeInTheDocument());
+    await act(async () => hold());
+    expect(screen.queryByText('Alex Sample')).not.toBeInTheDocument();
+    expect(screen.getByText('Blake Sample')).toBeInTheDocument();
   });
 
   it('loads signed flag photo card when flagPhoto query param is present', async () => {
@@ -101,16 +128,17 @@ describe('FieldAiScoreboardTab', () => {
     render(<FieldAiScoreboardTab token="tok-admin" />);
     expect(await screen.findByText("Couldn't load Field AI: HTTP 503")).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(await screen.findByText('Unavailable')).toBeInTheDocument();
+    expect(await screen.findByText('Free lawn callbacks (90 days)')).toBeInTheDocument();
     expect(screen.queryByText(/Couldn't load Field AI/)).not.toBeInTheDocument();
   });
 
-  it('with no field technician the stops tile says so and shows no flag count or spot check', async () => {
+  it('with no field technician leaves out the stops tile and shows no flag count or spot check', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => (
       { ok: true, json: async () => (url === '/api/admin/field-ai/scoreboard' ? emptyBoard : { totalActiveLawns: 0, unconfirmedCount: 0, lawns: [] }) }
     ));
     render(<FieldAiScoreboardTab token="tok-admin" />);
-    expect(await screen.findByText('No active field technician configured')).toBeInTheDocument();
+    expect(await screen.findByText('Free lawn callbacks (90 days)')).toBeInTheDocument();
+    expect(screen.queryByText(/paid stops/)).not.toBeInTheDocument();
     expect(screen.queryByText(/field flags/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Evening spot-check/i)).not.toBeInTheDocument();
   });

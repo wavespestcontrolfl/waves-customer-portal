@@ -14,6 +14,7 @@ const ONE_TIME_ADDON_SERVICE_KEY_LIST = Object.freeze([
   'waveguard_initial_setup',
   'termite_installation_setup',
   'rodent_bait_setup',
+  'mud_dauber_removal',
 ]);
 const ONE_TIME_ADDON_SERVICE_KEYS = new Set(ONE_TIME_ADDON_SERVICE_KEY_LIST);
 // Whether a one-time setup/membership add-on represents physical field treatment
@@ -23,6 +24,7 @@ const ONE_TIME_ADDON_REQUIRES_TREATMENT_NOTE = Object.freeze({
   waveguard_initial_setup: false,
   termite_installation_setup: true,
   rodent_bait_setup: true,
+  mud_dauber_removal: true,
 });
 const isNonTreatmentOneTimeAddonKey = (serviceKey) => Boolean(serviceKey)
   && Object.prototype.hasOwnProperty.call(ONE_TIME_ADDON_REQUIRES_TREATMENT_NOTE, serviceKey)

@@ -21,6 +21,7 @@ import {
   glassRewriteSlotSummary,
 } from '../../lib/estimate-glass-copy';
 import { glassScarcityInfo, glassSlotIsStale, glassSlotMeta } from '../../lib/estimate-glass-slots';
+import SlotPickerHeading, { useReportFirstSlot } from './SlotPickerHeading';
 import { GlassScarcityBadge, GlassTechChip } from './glass/GlassEstimateExtras';
 import { W } from './tokens';
 import { GOLD_CTA } from '../../theme-brand';
@@ -323,6 +324,12 @@ function excludeSlotsFromState({ data, searchData, pickedData, excludedSlotKeys,
   };
 }
 
+// What a slot read tells the page besides its times.
+function reportSlotRead(body, { onMultiHourStatus, onFirstServiceBooked }) {
+  onMultiHourStatus?.(body?.multiHourManualScheduling === true ? body : false);
+  onFirstServiceBooked?.(body?.metadata?.serviceProfile?.selectedFirstService || null);
+}
+
 export default function SlotPicker({
   website = false,
   token,
@@ -342,8 +349,10 @@ export default function SlotPicker({
   // the pest cadence.
   serviceCadences = null,
   firstVisitService,
-  onFirstVisitServiceChange,
+  // onFirstServiceBooked: which service these times book, also before the customer picks one (null = one visit does everything).
+  onFirstVisitServiceChange, onFirstServiceBooked,
   onMultiHourStatus,
+  onFirstSlotDate, cityLabel,
   // B18: the server parked this estimate for the office - its slot reads answer an empty review shape
   // (reviewBeforeBooking + reason 'contact_review'). The page owns the transition to its review state.
   onContactReview = null,
@@ -397,6 +406,8 @@ export default function SlotPicker({
   }, [glass]);
 
   const { activeData, activeSearchData, activePickedData, filterSearchBody, isSlotUnavailable } = excludeSlotsFromState({ data, searchData, pickedData, excludedSlotKeys, glass });
+
+  const firstSlotDate = useReportFirstSlot({ data: activeData, glass, onFirstSlotDate });
 
   // Past-14-days look-ahead: reads the 90-day horizon once when the 14-day list
   // is a bookable answer with no slots (the dead end). See slotLookahead.js.
@@ -506,7 +517,7 @@ export default function SlotPicker({
         if (cancelled) return;
         if (body === PAGE_TOOK_REFUSAL) { setLoading(false); return; }
         if (isContactReview(body)) { setLoading(false); reportContactReview(body); return; }
-        onMultiHourStatus?.(body?.multiHourManualScheduling === true ? body : false);
+        reportSlotRead(body, { onMultiHourStatus, onFirstServiceBooked });
         setData(body);
         setLoading(false);
       })
@@ -875,11 +886,7 @@ export default function SlotPicker({
   if (stateCard !== undefined) return stateCard;
 
   const allSlots = listSlots(activeData);
-  const heading = (
-    <h2 style={{ fontSize: 24, fontWeight: 500, color: W.blueDeeper, lineHeight: 1.2, margin: '0 0 16px' }}>
-      Pick your first visit
-    </h2>
-  );
+  const heading = <SlotPickerHeading firstSlotDate={firstSlotDate} cityLabel={cityLabel} glass={glass} />;
 
   return (
     <div data-website-card="" className={website ? undefined : 'gc-sched'} style={estimateCard()}>

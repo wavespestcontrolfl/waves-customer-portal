@@ -96,8 +96,9 @@ async function turnedDown(adminUserId, techAlert) {
   }
 }
 
-/** Leaves out the cards of alerts this technician turned off. `card` is the table name or alias in the query. */
+/** Leaves out the cards of alerts this technician turned off, or all of them (tech-alerts.js). `card` is the table name or alias in the query. */
 function hideTurnedOffCards(query, technicianId, card = 'tech_notifications') {
+  if (!require('./tech-alerts').techAlertsOn()) return query.whereRaw('false');
   return query.whereRaw(`NOT EXISTS (SELECT 1 FROM notification_preferences choice WHERE choice.admin_user_id = ?
     AND choice.level = 'off' AND choice.trigger_key = ${cardKeySql(card)})`, [technicianId]);
 }

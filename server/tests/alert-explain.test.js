@@ -22,6 +22,7 @@ jest.mock('../services/admin-alert-customer', () => ({
   ...jest.requireActual('../services/admin-alert-customer'),
   customersForAlerts: jest.fn(async (_db, rows) => new Map(rows.filter((r) => r.who).map((r) => [String(r.id), { id: 'c1', name: r.who }]))),
 }));
+jest.mock('../services/customer-story', () => ({ loadCustomerStory: jest.fn(async (_db, id) => ({ homes: [], decisions: [{ words: 'hold these for now' }], for: id })) }));
 jest.mock('../services/admin-alert-buttons', () => ({ withAlertButtons: jest.fn(async (rows) => rows.map((r) => ({ ...r, actions: [{ id: 'handled', label: 'Handled' }] }))) }));
 
 const { computeDashboardAlerts } = require('../services/dashboard-alerts');
@@ -46,6 +47,12 @@ test('says what it is, who it is about and what can be tapped', async () => {
     about: { customer: { name: 'Sam Rivera' } },
     next_step: { open: '/admin/invoices', buttons: ['Handled'] },
   });
+});
+
+test('it carries where that customer stands now, owner decisions included; an alert about nobody does not', async () => {
+  expect((await explainAlert({ alertId: ID })).customer_stands).toMatchObject({ for: 'c1', decisions: [{ words: 'hold these for now' }] });
+  mockRow = row({ who: null });
+  expect(await explainAlert({ alertId: ID })).not.toHaveProperty('customer_stands');
 });
 
 test('an alert nothing can check is cannot_tell, never yes', async () => {

@@ -34,9 +34,9 @@ const COCKROACH_TYPED_TYPE = 'cockroach';
 // two-treatment package (TWO_TREATMENT_PACKAGE_KEYS, typed-followup-
 // obligation.js) and so is vehicle_german_roach (migration 20261008190000:
 // the car job is the same typed report, two treatments); german_roach_initial
-// is sold as three visits (migration 20260809000000). german_roach ("cleanout") is severity-priced
-// with "the return trips needed" — its size is not a catalog fact, so the
-// calendar decides (see resolveProgram).
+// is sold as three visits (migration 20260809000000). german_roach ("cleanout") is two
+// visits for a home but three or four on an older saved quote or in a
+// restaurant, so the calendar decides (see resolveProgram).
 const PACKAGE_TREATMENTS_BY_KEY = {
   cockroach_control: 2,
   vehicle_german_roach: 2,

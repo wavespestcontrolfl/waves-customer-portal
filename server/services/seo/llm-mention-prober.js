@@ -271,7 +271,7 @@ class LLMMentionProber {
   async probeGemini(query) {
     if (!process.env.GEMINI_API_KEY) return null;
     // Preserve the configured benchmark model across comparable runs.
-    const model = process.env.GEMINI_MENTIONS_MODEL || 'gemini-2.5-flash';
+    const model = process.env.GEMINI_MENTIONS_MODEL || 'gemini-3.5-flash-lite';
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
       const res = await fetch(url, {

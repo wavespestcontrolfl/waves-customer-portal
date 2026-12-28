@@ -47,6 +47,7 @@ describe('SlotPicker first-visit service chooser', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const onChange = vi.fn();
+    const onBooked = vi.fn();
     const { rerender } = render(
       <SlotPicker
         token="sean-token-123"
@@ -54,6 +55,7 @@ describe('SlotPicker first-visit service chooser', () => {
         onSelect={vi.fn()}
         firstVisitService={null}
         onFirstVisitServiceChange={onChange}
+        onFirstServiceBooked={onBooked}
       />,
     );
 
@@ -62,6 +64,8 @@ describe('SlotPicker first-visit service chooser', () => {
     const lawnBtn = screen.getByRole('button', { name: 'Lawn Care' });
     expect(pestBtn).toHaveAttribute('aria-pressed', 'true');
     expect(lawnBtn).toHaveAttribute('aria-pressed', 'false');
+    // The page learns the default service without the customer choosing one.
+    expect(onBooked).toHaveBeenLastCalledWith('pest_control');
 
     fireEvent.click(lawnBtn);
     expect(onChange).toHaveBeenCalledWith('lawn_care');

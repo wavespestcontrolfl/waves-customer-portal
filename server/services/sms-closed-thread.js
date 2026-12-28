@@ -1,0 +1,83 @@
+'use strict';
+
+/**
+ * Texts that leave the OFFICE nothing to answer (owner 2026-12-27, "close finished ones"). Read by the alert closer and
+ * the text-request checks only. sms-intent.js isCourtesyOnly and outboundAsksForReply also decide which customers get the
+ * automatic "Our pleasure!" text, so they stay as they are: a wider reading here never sends or holds back a text.
+ */
+
+const {
+  isCourtesyOnly, outboundAsksForReply, hasSchedulingIntent, hasRescheduleOrAwayIntent,
+  KNOWN_ADDRESSEES, COURTESY_TAIL_MAX_CHARS, COURTESY_TAIL_REJECT_CHARS_RE, COURTESY_TAIL_BLOCK_RE,
+} = require('./sms-intent');
+
+const MAX_CHARS = 60;
+// "Thank you Adam sooo much": the name inside the thanks, a known addressee only.
+const THANKED_BY_NAME_RE = /\b(thanks|thank\s+you)\s+([a-z]+)(?=\s+(?:so+|very)\s+much\b)/gi;
+const SEE_YOU_RE = /\b(?:(?:i|we)(?:'ll|\s+will)\s+)?see\s+(?:you|ya)\s+(?:then|soon|there)\b/gi;
+// An offer, not a question: "Let us know if you want to reschedule" needs no answer from a customer who does not.
+const OPTIONAL_OFFER_RE = /\blet (?:us|me) know if you (?:want|need|would like|'d like) (?:to reschedule|another (?:day|time)|anything(?: else)?)\b(?![^.!?\n]*\b(?:works?|confirm)\b)(?:(?!\b(?:and|reply|respond|text)\b)[^.!?\n,;])*/gi;
+
+const straight = (body) => String(body ?? '').replace(/[\u2018\u2019]/g, "'").trim();
+
+// The same words as the courtesy grammar knows them; anything else in the text still has to pass it.
+const plainer = (body) => straight(body).replace(/[\u2600\u{1F31E}]\ufe0f?/gu, ' ')
+  .replace(THANKED_BY_NAME_RE, (all, thanks, name) => (KNOWN_ADDRESSEES.has(name.toLowerCase()) ? thanks : all))
+  .replace(SEE_YOU_RE, 'thanks').replace(/\bso+\s+much\b/gi, 'so much').replace(/\b(i|we)\s+really\s+appreciate\b/gi, '$1 appreciate')
+  .replace(/\s+/g, ' ').trim();
+
+function closesThread(body, { awaitingAnswer = true } = {}) {
+  if (isCourtesyOnly(body, { awaitingAnswer })) return true;
+  // "See you then" may be the yes to a time we asked about.
+  if (awaitingAnswer || straight(body).length > MAX_CHARS) return false;
+  return isCourtesyOnly(plainer(body), { awaitingAnswer });
+}
+
+const asksForAnswer = (body) => outboundAsksForReply(String(body || '').replace(OPTIONAL_OFFER_RE, ' '));
+
+// A customer's text that says they did the thing themselves ("I was able to copy and paste. DONE!"). It must end on its own
+// "done" or "all set", or take the ask back; a question, a digit, a link, or any request, contrast or problem word leaves it
+// with a person.
+const SELF_DONE_RE = /^(?:i\s+(?:was\s+able\s+to|managed\s+to|figured\s+(?:it|that)\s+out|got\s+it\s+to\s+work)\b[^.!?]{0,40}[.!]\s*(?:it'?s\s+|i'?m\s+)?(?:all\s+)?(?:done|set)|never\s?mind[,.!\s]+i\s+(?:found|got|figured)\s+(?:it|that)(?:\s+out)?)[.!\s]*$/i;
+const SELF_DONE_TROUBLE_RE = /\b(?:and|now|then|error|fail\w*|wrong|problem|issue|broken|only|part\w*|half|not|never(?!\s?mind)|n't)\b/i;
+function isSelfDone(body) {
+  const raw = straight(body);
+  return raw.length <= COURTESY_TAIL_MAX_CHARS && SELF_DONE_RE.test(raw) && !SELF_DONE_TROUBLE_RE.test(raw.replace(/\bcopy and paste\b/i, ''))
+    && !COURTESY_TAIL_REJECT_CHARS_RE.test(raw) && !COURTESY_TAIL_BLOCK_RE.test(raw) && !hasSchedulingIntent(raw) && !hasRescheduleOrAwayIntent(raw);
+}
+
+// What a customer can do without us: open a link, log in. Never a refund, a cancellation, a change we make for them, work
+// at the home, or a link meant for someone else ("send it to my tenant").
+const SELF_SERVICE_RE = /\b(?:link|log ?in|sign ?in|password)\b/i;
+const NOT_SELF_SERVICE_RE = /\b(?:refund|cancel|charge|chang|updat|remov|delet|add|bill|credit|correct|fix|wrong)|\bto (?:(?:my|our) (?!e-?mail|phone|cell|number|account|portal)|(?:his|her|their|him|them)\b|the (?:tenant|renter|owner|buyer|realtor))/i;
+const SELF_DONE_WINDOW_MS = 2 * 3600000;
+const isSelfService = (words) => SELF_SERVICE_RE.test(words) && !NOT_SELF_SERVICE_RE.test(words) && !hasSchedulingIntent(words);
+
+// The ask that their next text says they did themselves ("Can you resend the link?", then "... DONE!").
+// One ask only: "resend the link and call me" still wants a call.
+const ONE_ASK_RE = /^(?!.*\b(?:and|also|plus|call)\b)[^.!?\n]*[.!?]*$/i;
+const hasPicture = (row) => (Array.isArray(row.media) && row.media.length > 0) || (row.metadata?.media || []).length > 0;
+const doneByThem = (row, next) => Boolean(next) && isSelfDone(next.message_body) && isSelfService(row.message_body)
+  && ONE_ASK_RE.test(straight(row.message_body)) && !hasPicture(row) && new Date(next.created_at) - new Date(row.created_at) <= SELF_DONE_WINDOW_MS;
+
+// A row of loadPendingSmsConversations: does its newest text still want a person? A picture always does.
+function leavesNothingToAnswer(row) {
+  if (hasPicture(row)) return false;
+  if (isSelfDone(row.message_body)) return true;
+  return row.prior_outbound_body != null && closesThread(row.message_body, { awaitingAnswer: asksForAnswer(row.prior_outbound_body) });
+}
+
+// Whose conversations still wait, for the alert closer. `pending` holds each line's newest text; when that one closes the
+// thread, `loadEvery(peers)` reads the older unanswered ones too: "see you then" never hides a question before it.
+async function peersStillWaiting(pending, loadEvery) {
+  const waiting = new Set(pending.filter((row) => !leavesNothingToAnswer(row)).map((row) => row.peer));
+  const closed = [...new Set(pending.map((row) => row.peer))].filter((peer) => !waiting.has(peer));
+  const every = (closed.length ? await loadEvery(closed) : []).sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+  for (const [i, row] of every.entries()) {
+    const next = every.slice(i + 1).find((later) => later.peer === row.peer && later.endpoint === row.endpoint);
+    if (!leavesNothingToAnswer(row) && !doneByThem(row, next)) waiting.add(row.peer);
+  }
+  return waiting;
+}
+
+module.exports = { peersStillWaiting, closesThread, asksForAnswer, isSelfDone, isSelfService, SELF_DONE_WINDOW_MS, leavesNothingToAnswer };

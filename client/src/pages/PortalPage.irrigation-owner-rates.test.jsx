@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// The line under Minutes per Zone shows the number the server would use: the owner table (spray 1.0 in/hr),
-// "typical head rates" only. A typed Weekly Inches entry still wins over the derived figure.
+// The line under Minutes per Zone shows the number the server would use: the owner table (spray 1.0 in/hr).
+// A typed Weekly Inches entry still wins over the derived figure.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -32,12 +32,13 @@ beforeEach(() => {
 afterEach(() => {  window.history.replaceState(null, '', '/'); cleanup(); vi.restoreAllMocks(); });
 
 describe('portal derived irrigation line follows the server rate table', () => {
-  it('the same entries read 1" a week, "typical head rates" only', async () => {
-    api.getPropertyPreferences.mockResolvedValue({ preferences: SPRAY_PREFS, hasLawnCare: true });
+  it.each([
+    [30, 'About 1 inch a week. If your sprinklers run more than once a day, enter the total minutes.'],
+    [20, 'About 0.67 inches a week. If your sprinklers run more than once a day, enter the total minutes.'],
+  ])('%s minutes a zone reads as weekly inches in one short note', async (irrigationRunMinutes, note) => {
+    api.getPropertyPreferences.mockResolvedValue({ preferences: { ...SPRAY_PREFS, irrigationRunMinutes }, hasLawnCare: true });
     render(<PropertyTab customer={lawnCustomer} />);
-    const line = await screen.findByText(/a week from 30 minutes per zone, 2 days a week on spray heads/);
-    expect(line).toHaveTextContent('About 1" a week from 30 minutes per zone, 2 days a week on spray heads — typical head rates. If your controller');
-    expect(line).not.toHaveTextContent('University of Florida');
+    expect(await screen.findByText(note)).toBeInTheDocument();
   });
 
   it('a typed Weekly Inches entry still wins, and the line says so', async () => {

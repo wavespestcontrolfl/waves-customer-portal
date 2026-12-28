@@ -17,18 +17,18 @@ const lines = (slide) => slide.rows.map((r) => [r.label, r.value]);
 describe("ppcSlides", () => {
   it("opens each card with what it shows", () => {
     expect(Object.values(slidesOf()).map((s) => s.say)).toEqual([
-      "$1,300 spent, $200 under budget", "Pest Search is the cheapest at $33 a lead", "1 in 4 ad leads becomes a paying customer", "Pest Control is half of ad leads",
+      "You spent $1,300, $200 under budget", "Pest Search is the cheapest at $33 a lead", "1 in 4 ad leads becomes a paying customer", "Pest Control is half of ad leads",
     ]);
   });
 
   it("names the week and its budget when tapped, and says over budget too", () => {
     expect(slidesOf().Spend.line.map((p) => [p.name, p.value])).toEqual([["Dec 12 to 18", "$610 of $750"], ["Dec 19 to 25", "$690 of $750"]]);
-    expect(slidesOf({ buckets: [week("2026-12-19", "2026-12-25", 800, 750)] }).Spend.say).toBe("$800 spent, $50 over budget");
+    expect(slidesOf({ buckets: [week("2026-12-19", "2026-12-25", 800, 750)] }).Spend.say).toBe("You spent $800, $50 over budget");
   });
 
   it("never compares with a budget that is not known", () => {
     const { Spend: slide } = slidesOf({ buckets: [week("2026-12-12", "2026-12-18", 610, null), week("2026-12-19", "2026-12-25", 690, 750)] });
-    expect([slide.say, slide.line[0].value, slide.line[0].soft, slide.legend.length]).toEqual(["$1,300 spent", "$610, budget not known", null, 2]);
+    expect([slide.say, slide.line[0].value, slide.line[0].soft, slide.legend.length]).toEqual(["You spent $1,300", "$610, budget not known", null, 2]);
     expect(slidesOf({ buckets: [week("2026-12-12", "2026-12-18", 610, null)] }).Spend.legend.map(([words]) => words)).toEqual(["Spent"]);
   });
 

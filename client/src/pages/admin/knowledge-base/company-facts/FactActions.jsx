@@ -178,7 +178,7 @@ export function ApprovedActions({ fact, onDone, onStale, onEditing }) {
     <div className="space-y-3">
       {mode === "retire" && (
         <div className="space-y-2">
-          <Field label="Why are you retiring it?" required help="Required. At least 3 letters. It is kept in the history.">
+          <Field label="Why are you retiring it?" required help="At least 3 letters.">
             <Input value={reason} maxLength={300} onChange={(event) => setReason(event.target.value)} />
           </Field>
           <ActionSlider

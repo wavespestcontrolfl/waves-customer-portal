@@ -64,7 +64,7 @@ describe('AdminTwoStepPage', () => {
     fireEvent.change(screen.getByLabelText('Current password'), { target: { value: 'my password' } });
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
 
-    expect(await screen.findByAltText('QR code for your authenticator app')).toHaveAttribute('src', 'data:image/png;base64,QR');
+    expect(await screen.findByAltText('QR code: Your authenticator app')).toHaveAttribute('src', 'data:image/png;base64,QR');
     expect(screen.getByText('JBSW Y3DP EHPK 3PXP JBSW Y3DP EHPK 3PXP')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Code from the app'), { target: { value: '123456' } });
     fireEvent.click(screen.getByRole('button', { name: 'Turn on two-step sign-in' }));
@@ -259,7 +259,7 @@ describe('AdminTwoStepPage', () => {
     fireEvent.change(await screen.findByLabelText('Code from the app'), { target: { value: '000000' } });
     fireEvent.click(screen.getByRole('button', { name: 'Turn on two-step sign-in' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('That code did not work');
-    expect(screen.getByAltText('QR code for your authenticator app')).toBeInTheDocument();
+    expect(screen.getByAltText('QR code: Your authenticator app')).toBeInTheDocument();
     expect(store.get('waves_admin_token')).toBe('old-jwt');
   });
   it('an expired setup goes back to the password step and says why', async () => {

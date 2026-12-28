@@ -264,26 +264,6 @@ const SHAPES = {
     dropped: ['campaigns.0.platform_campaign_id', 'campaigns.0.target_services', 'campaigns.0.created_at', 'campaigns.0.updated_at', 'campaigns.0.metadata'],
     kept: { 'campaigns.0.campaign_name': 'Local Services', 'campaigns.0.campaign_type': 'google_lsa', 'campaigns.0.last30d.spend': 400, 'campaigns.0.last7d.cpa': 40.17, 'lsaSummary.leads': 5, 'lsaSummary.booked': 2, 'lsaSummary.costPerWon': null },
   },
-  // admin-prospects.js GET /mail -> services/prospects/mail-list.js:80-130 (listMailProspects) and toRow/toPrice (:43-70). The legal description is selected but not kept;
-  // sale price, sellers, parcel and permit numbers are never selected.
-  '/admin/prospects/mail': {
-    body: {
-      view: 'live',
-      counts: { eligible: 2, heldBack: 1, notEligible: 3, unmatched: 1 },
-      priceCounts: { priced: 1, notClean: 0, missingFact: 0, failed: 0, untried: 1 },
-      reasons: [{ status: 'not_eligible', reason: 'company_buyer', count: 3 }],
-      newestRecordedDate: '2026-11-20', lastCheckedAt: '2026-11-22T20:00:00.000Z',
-      rows: [{
-        id: UUID, recordedDate: '2026-11-20', status: 'eligible', reason: 'permit_found', recipientNames: ['Sample Person'], addressLine1: '1 Example Way', city: 'Sampleton', zip: '34200',
-        subdivision: 'Example Estates', matchBasis: 'parcel_exact', coDate: '2026-10-30', livingSqft: 1800, pageSlug: '1-example', mailedAt: '2026-11-24T15:00:00.000Z', mailBatch: 'batch-1', typedViews: 2, legalDescription: 'LOT 1 EXAMPLE ESTATES PLACEHOLDER',
-        price: { status: 'priced', reason: null, annual: 960, monthly: 80, setupFee: 99, homeSqft: 1800, sizeSource: 'appraiser', stories: 1, lotSqft: 9000, pricedAt: '2026-11-21T01:00:00.000Z', checkedAt: '2026-11-22T01:00:00.000Z' },
-      }],
-      truncated: false,
-    },
-    dropped: ['rows.0.legalDescription'],
-    kept: { view: 'live', 'rows.0.addressLine1': '1 Example Way', 'rows.0.pageSlug': '1-example', 'rows.0.mailBatch': 'batch-1', 'rows.0.typedViews': 2, 'rows.0.recipientNames': ['Sample Person'], 'rows.0.price.monthly': 80, 'counts.heldBack': 1, 'priceCounts.untried': 1 },
-    content: { 'rows.0.reason': 'permit_found', 'reasons.0.reason': 'company_buyer' },
-  },
   // admin-timetracking.js GET /daily -> time-tracking.js:1521-1532 getDailySummaries: a TOP-LEVEL list of time_entry_daily_summary rows (select *, migrations 20260401000094,
   // 20260711000002, 20261025181500) plus tech_name.
   '/admin/timetracking/daily': {
@@ -859,14 +839,14 @@ describe('the default withholds a name-matched key that no row declared', () => 
 });
 
 describe('keep mode: only the listed fields reach the model, and a new column never does', () => {
-  test('the 21 rows added with the core screens and leads, the email-template row, the health, SMS template rows, and the Ads campaigns, new-home mail list and time tracking rows, are in keep mode', () => {
+  test('the 20 rows added with the core screens and leads, the email-template row, the health, SMS template rows, and the Ads campaigns and time tracking rows, are in keep mode', () => {
     expect(KEEP_ENTRIES.map(entry => entry.endpoint).sort()).toEqual([
       '/admin/ads/campaigns', '/admin/customers', '/admin/customers/:id/cards', '/admin/customers/:id/collection-holds', '/admin/customers/:id/comms', '/admin/customers/:id/deposit-credit',
       '/admin/customers/:id/estimates-summary', '/admin/customers/:id/latest-scheduled-service', '/admin/customers/:id/timeline',
       // '/admin/dispatch/:serviceId/tech-tips' is out since 2026-12-24 until a person re-reviews its handler.
       '/admin/dispatch/alerts', '/admin/dispatch/board', '/admin/dispatch/jobs/:id', '/admin/dispatch/techs/:id', '/admin/email-templates', '/admin/estimates',
       '/admin/health/scores/:customerId', '/admin/invoices', '/admin/invoices/:id', '/admin/invoices/:id/recipients', '/admin/leads', '/admin/leads/:id',
-      '/admin/leads/analytics/by-source', '/admin/leads/analytics/overview', '/admin/prospects/mail', '/admin/schedule/list', '/admin/sms-templates',
+      '/admin/leads/analytics/by-source', '/admin/leads/analytics/overview', '/admin/schedule/list', '/admin/sms-templates',
       '/admin/timetracking/daily', '/admin/timetracking/entries',
     ]);
   });

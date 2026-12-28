@@ -178,6 +178,8 @@ function streetEmbeddedUnitKey(s) {
 module.exports = {
   normStreet,
   STREET_SUFFIX_CANON,
+  DIRECTIONAL_CANON,
+  UNIT_DESIGNATOR_WORDS,
   canonicalizeAddress,
   canonicalizeScopeAddress,
   canonicalizeStreetWords,

@@ -6,7 +6,7 @@
  *   2. arrival    (20%) — calendar month first-stop + 2-hour told-window arrival compliance
  *   3. productUse (20%) — full points for now (PRODUCT_USE_PART); the rolling 3-month SiteOne buys vs
  *      expected pest protocol use stay readable in `details`
- *   4. truck      (15%) — calendar month truck check pass rate (equipment_checks until AI photo check)
+ *   4. truck      (15%) — the month's truck checks and photo sets done on time, once the technician signed for it
  *   5. closeout   (10%) — calendar month 2-hour customer report delivery compliance
  *   6. reviews    (10%) — calendar month confirmed Google review count (4+ -> 100, 2-3 -> 50, 0-1 -> 0)
  *
@@ -20,9 +20,7 @@ const { lockPayrollMutations } = require('./payroll-lock');
 const { readSiteOneProductUse } = require('./tech-scorecard-siteone-use');
 const { readArrivalOnTime } = require('./tech-scorecard-arrival');
 const { readCloseoutInTwoHours } = require('./tech-scorecard-closeout');
-const { readTruck } = require('./tech-rewards-scores');
-const { techTruckPhotoCheckLive } = require('../config/feature-gates');
-const { readTruckPhotoMonthlyScore } = require('./tech-truck-photo-check');
+const { readTruckCare } = require('./tech-truck-care');
 const { PAYOUT_ELIGIBLE_SOURCES } = require('./review-incentives');
 const { callbackCreditByTechnician, PERFORMED_OUTCOME_SQL, VISIT_IS_CALLBACK_SQL } = require('./callback-credit');
 const { _private: { internalTestVisitSql } } = require('./completion-record-invariants');
@@ -57,7 +55,8 @@ function requireYear(year) {
   return year;
 }
 
-async function readRollingCallbacksPart(technicianId, rollingWin, conn) {
+// A month without a completed visit has no return-visit part: earlier months' visits never score it (owner 2026-12-27).
+async function readRollingCallbacksPart(technicianId, rollingWin, monthWin, conn) {
   const visitRow = (await conn.raw(
     `WITH canonical_records AS (
        SELECT DISTINCT ON (COALESCE(sr.scheduled_service_id::text, sr.id::text))
@@ -67,20 +66,20 @@ async function readRollingCallbacksPart(technicianId, rollingWin, conn) {
         WHERE sr.status = 'completed'
         ORDER BY COALESCE(sr.scheduled_service_id::text, sr.id::text), sr.created_at DESC, sr.id DESC
      )
-     SELECT COUNT(*)::int AS visits
+     SELECT COUNT(*) FILTER (WHERE NOT ${VISIT_IS_CALLBACK_SQL('cr')})::int AS visits,
+            COUNT(*) FILTER (WHERE cr.service_date >= ?::date)::int AS month_visits
        FROM canonical_records cr
       WHERE cr.technician_id = ?
-        AND NOT ${VISIT_IS_CALLBACK_SQL('cr')}
         AND ${PERFORMED_OUTCOME_SQL('cr')}
         AND NOT (${internalTestVisitSql('cr')})
         AND cr.service_date >= ?::date
         AND cr.service_date <= ?::date`,
-    [technicianId, rollingWin.from, rollingWin.to],
+    [monthWin.from, technicianId, rollingWin.from, rollingWin.to],
   )).rows[0];
 
   const completedVisits = Number(visitRow?.visits) || 0;
-  if (!completedVisits) {
-    return { part: { status: 'low_volume' }, detail: { callbacks: 0, completedVisits: 0, window: rollingWin } };
+  if (!completedVisits || !Number(visitRow.month_visits)) {
+    return { part: { status: 'low_volume' }, detail: { callbacks: 0, completedVisits, window: rollingWin } };
   }
 
   const credited = await callbackCreditByTechnician(conn, {
@@ -127,16 +126,10 @@ function mapReaderStatus(res) {
   return { status: 'scored', score: res.score };
 }
 
+// No weight, and so no line on the scoreboard, before it counts for this technician.
 async function readTruckPart(technicianId, monthWin, conn) {
-  if (typeof techTruckPhotoCheckLive === 'function' && techTruckPhotoCheckLive()) {
-    const photoRes = await readTruckPhotoMonthlyScore(technicianId, monthWin, {}, conn);
-    return { part: mapReaderStatus(photoRes), detail: photoRes };
-  }
-  const truckScore = await readTruck(technicianId, monthWin, conn);
-  return {
-    part: truckScore == null ? { status: 'low_volume' } : { status: 'scored', score: truckScore },
-    detail: { score: truckScore, window: monthWin },
-  };
+  const care = await readTruckCare(technicianId, monthWin, {}, conn);
+  return { counts: Boolean(care), part: mapReaderStatus(care), detail: care };
 }
 
 async function readActiveSafetyCap(technicianId, yearMonth, conn) {
@@ -253,7 +246,7 @@ async function buildMonthlyScorecard(technicianId, yearMonth, opts, conn) {
   const rollingWin = calc.rollingThreeMonthWindow(yearMonth);
 
   // Sequential reads on one transaction connection (pg forbids concurrent queries on one client)
-  const callbacksRes = await readRollingCallbacksPart(technicianId, rollingWin, conn);
+  const callbacksRes = await readRollingCallbacksPart(technicianId, rollingWin, monthWin, conn);
   const arrivalRes = await readArrivalOnTime(technicianId, monthWin, opts.arrivalOpts || {}, conn);
   const productUseRes = await readSiteOneProductUse(technicianId, rollingWin, opts.productUseOpts || {}, conn);
   const truckRes = await readTruckPart(technicianId, monthWin, conn);
@@ -272,7 +265,7 @@ async function buildMonthlyScorecard(technicianId, yearMonth, opts, conn) {
     reviews: reviewsRes.part,
   };
 
-  const weights = opts.weights || calc.MONTHLY_DEFAULT_WEIGHTS;
+  const weights = opts.weights || (truckRes.counts ? calc.MONTHLY_TRUCK_CARE_WEIGHTS : calc.MONTHLY_DEFAULT_WEIGHTS);
   const cutLines = opts.cutLines || calc.MONTHLY_DEFAULT_CUT_LINES;
   const safetyCapTriggered = opts.safetyCapTriggered !== undefined
     ? opts.safetyCapTriggered === true
@@ -290,6 +283,7 @@ async function buildMonthlyScorecard(technicianId, yearMonth, opts, conn) {
     window: monthWin,
     rollingWindow: rollingWin,
     ...result,
+    weights,
     safetyCap: dbSafetyCap,
     bonusCents,
     details: {

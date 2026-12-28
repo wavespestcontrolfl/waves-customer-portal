@@ -53,6 +53,7 @@ function tweetCharWeight(codePoint) {
 const EMOJI_KEYCAP_RE = /^[0-9#*]\uFE0F?\u20E3$/u;
 const EMOJI_FLAG_RE = /^[\u{1F1E6}-\u{1F1FF}]{2}$/u;
 const EMOJI_LEAD_RE = /^\p{Extended_Pictographic}/u;
+const SENTENCES = new Intl.Segmenter('en', { granularity: 'sentence' });
 const GRAPHEMES = new Intl.Segmenter('en', { granularity: 'grapheme' });
 
 function graphemeWeight(grapheme) {
@@ -181,6 +182,19 @@ class TwitterService {
       ? `${trimToWeight(caption, budget - ELLIPSIS_WEIGHT).trimEnd()}…`
       : caption;
     return `${trimmed}${separator}${link}`;
+  }
+
+  // A video's caption for X: the hashtags go first when it is too long, then whole sentences from the end.
+  videoText(caption) {
+    const full = String(caption).trim();
+    if (weightedTweetLength(full) <= TWEET_LIMIT) return full;
+    const said = full.replace(/(?:\s+#[\p{L}\p{N}_]+)+$/u, '');
+    let kept = '';
+    for (const { segment: sentence } of SENTENCES.segment(said)) {
+      if (weightedTweetLength((kept + sentence).trimEnd()) > TWEET_LIMIT) break;
+      kept += sentence;
+    }
+    return kept.trimEnd() || `${trimToWeight(said, TWEET_LIMIT - ELLIPSIS_WEIGHT).trimEnd()}…`;
   }
 
   // Zernio accepts publish-now posts asynchronously: the create returns the

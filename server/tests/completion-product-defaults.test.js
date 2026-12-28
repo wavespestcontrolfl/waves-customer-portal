@@ -27,6 +27,7 @@ function fakeDb(tables) {
       leftJoin() {
         return builder;
       },
+      whereNotNull(col) { rows = rows.filter((row) => row[col] != null); return builder; },
       where(cond) {
         if (typeof cond === 'function') {
           const collected = {};
@@ -368,11 +369,11 @@ describe('protocols.json completionDefaultProducts + completionApplicationMethod
 
   test('cockroach visit 1 carries the roach defaults with their interior protocol methods', () => {
     const cockroachVisit1 = realProtocols.cockroach.visits.find((v) => v.visit === 1);
-    expect(cockroachVisit1.completionDefaultProducts).toEqual(['Atticus Antapex WSG', 'Gentrol Complete EC3']);
+    expect(cockroachVisit1.completionDefaultProducts).toEqual(['Atticus Antapex WSG', 'Gentrol IGR']);
     expect(resolveCompletionDefaultProductNames({ protocols: realProtocols, serviceType: 'Cockroach Control Service' }).methodsByName)
       .toEqual({
         'atticus antapex wsg': 'spot_treatment',
-        'gentrol complete ec3': 'spot_treatment',
+        'gentrol igr': 'spot_treatment',
         'tekko pro igr': 'spot_treatment',
       });
   });
@@ -387,7 +388,7 @@ describe('protocols.json completionDefaultProducts + completionApplicationMethod
       const result = resolveCompletionDefaultProductNames({ protocols: realProtocols, serviceType });
       expect(result.programKey).toBe('cockroach');
       expect(result.matchedVisit.visit).toBe(1);
-      expect(result.names).toEqual(['Atticus Antapex WSG', 'Gentrol Complete EC3']);
+      expect(result.names).toEqual(['Atticus Antapex WSG', 'Gentrol IGR']);
     }
   });
 
@@ -402,10 +403,10 @@ describe('protocols.json completionDefaultProducts + completionApplicationMethod
     expect(second.names).toEqual([]);
   });
 
-  test('bed bug: treatment 1 prefills the mattress spray and the crack-and-crevice spray; treatment 2 prefills nothing', () => {
+  test('bed bug: treatment 1 prefills Crossfire alone; treatment 2 prefills nothing', () => {
     const first = resolveCompletionDefaultProductNames({ protocols: realProtocols, serviceType: 'Bed Bug Treatment Service' });
     expect([first.programKey, first.matchedVisit.visit, first.source]).toEqual(['bed_bug', 2, 'protocol_visit']);
-    expect(first.names).toEqual(['MGK Crossfire Bed Bug Concentrate', 'Atticus Antapex WSG']);
+    expect(first.names).toEqual(['MGK Crossfire Bed Bug Concentrate']);
     const second = resolveCompletionDefaultProductNames({ protocols: realProtocols, serviceType: 'Bed Bug Treatment Service', isFollowup: true });
     expect([second.matchedVisit.visit, second.matchedVisit.reason, second.source]).toEqual([3, 'bed_bug_followup', 'none']);
   });
@@ -445,7 +446,7 @@ describe('protocols.json completionDefaultProducts + completionApplicationMethod
     expect(result.programKey).toBe('cockroach');
     expect(result.matchedVisit.visit).toBe(1);
     expect(result.source).toBe('protocol_visit');
-    expect(result.names).toEqual(['Atticus Antapex WSG', 'Gentrol Complete EC3']);
+    expect(result.names).toEqual(['Atticus Antapex WSG', 'Gentrol IGR']);
   });
 
   test('mosquito: the barrier visits prefill PolyZone + Tekko Pro; source reduction and callbacks prefill nothing (owner 2026-11-25, D7)', () => {
@@ -496,16 +497,28 @@ describe('protocols.json completionDefaultProducts + completionApplicationMethod
     expect(realProtocols.pest.visits.find((v) => v.visit === 1).completionDefaultProducts).toBeUndefined();
   });
 
-  test('an ant re-service pre-records nothing and offers both its products to tap', () => {
+  test('an ant re-service pre-records nothing and offers its products to tap', () => {
     const result = resolveCompletionDefaultProductNames({ protocols: require('../config/protocols.json'), serviceType: 'Pest Control Re-Service', serviceKey: 'pest_re_service_ants' });
-    expect(result).toMatchObject({ matchedVisit: { reason: 'reservice_ants' }, source: 'none', names: [], pickerNames: ['Atticus Antapex WSG', 'Taurus SC'] });
+    expect(result).toMatchObject({ matchedVisit: { reason: 'reservice_ants' }, source: 'none', names: [], pickerNames: ['Atticus Antapex WSG', 'Taurus SC', 'LESCO Crosscheck Plus'] });
     expect(result.methodsByName['atticus antapex wsg']).toBe('spot_treatment');
+  });
+
+  test('the ant re-service leaves the mound drench strength blank, because the mound size decides it', async () => {
+    const tables = {
+      products_catalog: [{ id: 'cc', name: 'LESCO Crosscheck Plus', category: 'insecticide', active: true, default_rate: '0.33-1', default_unit: 'fl_oz/gal', epa_reg_number: '10404-120' }],
+      product_aliases: [], scheduled_service_addons: [],
+      scheduled_services: [{ id: 'svc-ants', service_id: null, service_type: 'Pest Control Re-Service', service_key_snapshot: 'pest_re_service_ants', scheduled_date: '2026-10-01' }],
+    };
+    const res = await resolveCompletionProductDefaults({ db: fakeDb(tables), serviceId: 'svc-ants', protocols: realProtocols });
+    expect(res.matchedVisit.reason).toBe('reservice_ants');
+    expect(res.cardRates).toEqual([{ id: 'cc', cardStartRate: '', completionApplicationMethod: 'spot_treatment' }]);
+    expect(res.pickerProducts).toEqual([expect.objectContaining({ id: 'cc', cardStartRate: '' })]);
   });
 
   test('bee_wasp keeps products empty and resolves mixRates into pickerProducts in orchestrator', async () => {
     const tables = {
       products_catalog: [
-        { id: 'delta', name: 'Delta Dust', category: 'insecticide', active: true, default_rate: null, default_unit: 'oz', epa_reg_number: '101563-6' },
+        { id: 'nis', name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant', active: true, default_rate: null, default_unit: 'fl_oz', epa_reg_number: null },
         { id: 'antapex', name: 'Atticus Antapex WSG', category: 'insecticide', active: true, default_rate: '10-30', default_unit: 'g/gal', epa_reg_number: '91234-401' },
         { id: 'cc', name: 'LESCO Crosscheck Plus', category: 'insecticide', active: true, default_rate: '0.25-1', default_unit: 'fl_oz/gal', epa_reg_number: '10404-120' },
         { id: 'tau', name: 'Taurus SC', category: 'insecticide', active: true, default_rate: '0.4-0.8', default_unit: 'fl_oz/gal', epa_reg_number: '53883-279' },
@@ -518,15 +531,17 @@ describe('protocols.json completionDefaultProducts + completionApplicationMethod
     expect(res.programKey).toBe('bee_wasp');
     expect(res.source).toBe('none');
     expect(res.products).toEqual([]);
-    expect(res.pickerProducts.map((p) => p.name)).toEqual(['Delta Dust', 'Atticus Antapex WSG', 'LESCO Crosscheck Plus', 'Taurus SC']);
+    expect(res.pickerProducts.map((p) => p.name)).toEqual(['LESCO Crosscheck Plus', 'LESCO 90/10 Nonionic Surfactant', 'Atticus Antapex WSG', 'Taurus SC']);
     expect(res.pickerProducts.find((p) => p.name === 'Atticus Antapex WSG')).toMatchObject({
       completionApplicationMethod: 'spot_treatment',
       cardStartRate: 30,
     });
-    // The sprayers this card sends each product out of; the dust has none.
+    expect(res.cardRates.find((r) => r.id === 'cc')).toMatchObject({ cardStartRate: 1 });
+    // The sprayers this card sends each product out of.
     expect(res.cardSprayers).toEqual([
-      { id: 'antapex', sprayers: ['bg_1_gal'] },
       { id: 'cc', sprayers: ['bg_1_gal', 'flowzone_4_gal'] },
+      { id: 'nis', sprayers: ['bg_1_gal', 'flowzone_4_gal'] },
+      { id: 'antapex', sprayers: ['bg_1_gal'] },
       { id: 'tau', sprayers: ['bg_1_gal'] },
     ]);
   });

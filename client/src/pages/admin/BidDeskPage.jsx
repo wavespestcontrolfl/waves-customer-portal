@@ -1,11 +1,10 @@
+// admin-ui-standard: v1
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Gavel } from "lucide-react";
-import { Link, useSearchParams } from "react-router-dom";
-import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { useSearchParams } from "react-router-dom";
 import MobileListFilters from "../../components/admin/MobileListFilters";
 import {
-  ActionFeedback, Badge, Button, Card, CardBody, Field, Input, Select, Table, TableColumnPicker, TablePagination, TableSavedViews, TableToolbar, TBody, TD, TH, THead, Textarea, TR, UiSurface,
+  ActionFeedback, Badge, Button, Card, CardBody, CloseButton, Field, Input, Select, Table, TableColumnPicker, TablePagination, TableSavedViews, TableToolbar, TBody, TD, TH, THead, TR, UiSurface,
 } from "../../components/ui";
 import { useAdminTableScroll } from "../../hooks/useAdminTableScroll";
 import { useAdminTableViews } from "../../hooks/useAdminTableViews";
@@ -15,45 +14,14 @@ import { normalizeTableColumns } from "../../lib/adminTableViewStorage";
 import { adminFetch } from "../../lib/adminFetch";
 import { etDateString, etDatetimeLocalValue, formatETDate, formatETTime } from "../../lib/timezone";
 import BidChecklistPanel, { UNCONFIRMED_MESSAGE } from "./BidChecklistPanel";
+import { BidEmails, BidSummary, DecisionForm, DueDateForm } from "./BidDetailParts";
 import BidReadinessCard from "./BidReadinessCard";
 import BidWorkflowBanners from "./BidWorkflowBanners";
+import { STATUS_LABEL, SOURCE_LABEL, buyerOf, daysText, dueText, titleOf } from "./bidWords";
 
 // Bid Desk. Bid invites the email sync stored, filed by a job. The page only reads them and
 // records the operator's decisions; nothing here sends a message to a buyer or a contractor.
 
-const STATUS_LABEL = { new: "New", bid: "Bid", no_bid: "No bid", submitted: "Submitted", won: "Won", lost: "Lost" };
-const SOURCE_LABEL = {
-  buildingconnected: "BuildingConnected", procore: "Procore", gov_email: "Government / portal", email_subject: "Email subject", manual: "Marked by hand", sam_gov: "SAM.gov", bluebook: "Blue Book",
-};
-// A SAM.gov bid links to its public notice; only an https sam.gov address is rendered as a link.
-function isSamLink(value) {
-  try {
-    const url = new URL(String(value || ""));
-    return url.protocol === "https:" && (url.hostname === "sam.gov" || url.hostname.endsWith(".sam.gov"));
-  } catch {
-    return false;
-  }
-}
-// Where the due date was read, the solicitation number, and (a SAM.gov bid) the link to its notice.
-function SourceLines({ bid }) {
-  return (
-    <>
-      {bid.due_source_line && <div><span className="text-ink-secondary">{bid.source === "sam_gov" ? "Read from SAM.gov: " : "Read from the email: "}</span>“{bid.due_source_line}”</div>}
-      {bid.solicitation_number && <div><span className="text-ink-secondary">Solicitation: </span>{bid.solicitation_number}</div>}
-      {isSamLink(bid.external_url) && (
-        <div><a className="underline" href={bid.external_url} target="_blank" rel="noopener noreferrer">Open the notice on SAM.gov</a></div>
-      )}
-      {bid.source === "sam_gov" && bid.source_active === false && (
-        <div className="text-alert-fg">
-          SAM.gov no longer lists this notice as active. Check the notice on SAM.gov and decide the bid.
-        </div>
-      )}
-    </>
-  );
-}
-// A SAM.gov bid has no emails, so its empty email list gets no heading.
-const showEmailHeading = (bid, emails) => emails.length > 0 || bid.source !== "sam_gov";
-const KIND_LABEL = { invite: "Invite", addendum: "Addendum", reminder: "Reminder", message: "Message" };
 const OPEN = ["new", "bid"];
 const FILTERS = [
   { key: "open", label: "Open" },
@@ -119,27 +87,6 @@ async function api(path, options = {}) {
   return body;
 }
 
-// A date stored at 23:59 ET came from a date with no time; it is shown as a date only.
-function dueText(value) {
-  if (!value) return "Not read";
-  const at = new Date(value);
-  const date = formatETDate(at, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
-  const time = formatETTime(at);
-  return time === "11:59 PM" ? date : `${date} at ${time}`;
-}
-
-function daysText(days) {
-  if (days == null) return "";
-  if (days < 0) return `${-days} ${days === -1 ? "day" : "days"} ago`;
-  if (days === 0) return "Today";
-  return `${days} ${days === 1 ? "day" : "days"}`;
-}
-
-const titleOf = (bid) => (bid.project_title
-  ? (bid.package_name ? `${bid.project_title}: ${bid.package_name}` : bid.project_title)
-  : bid.first_subject || "(no subject)");
-const buyerOf = (bid) => bid.gc_or_agency || bid.buyer_name || bid.first_from_name || bid.first_from_address || "";
-const emailHref = (emailId) => `/admin/communications?id=${encodeURIComponent(emailId)}#tab=email`;
 const searchTextOf = (bid) => [
   bid.project_title,
   bid.package_name,
@@ -174,8 +121,15 @@ function sortBids(rows, sort) {
   }).map(({ bid }) => bid);
 }
 
+// What still needs doing to a bid's due date, or nothing.
+function dateWarning(bid) {
+  if (!bid.due_at) return "No due date";
+  if (bid.needs_date_confirmation) return "Date may have changed";
+  return bid.due_confirmed ? "" : "Unconfirmed";
+}
+
 function DueCell({ bid }) {
-  if (!bid.due_at) return <span className="text-ink-secondary" title="No due date was read from the email">Not read</span>;
+  if (!bid.due_at) return <span className="text-ink-secondary" title="No due date was read from the email">Not set</span>;
   return (
     <div className="grid gap-1 break-normal">
       <span className="break-normal" title={bid.due_source_line ? `Read from: ${bid.due_source_line}` : undefined}>{dueText(bid.due_at)}</span>
@@ -187,7 +141,7 @@ function DueCell({ bid }) {
   );
 }
 
-function BidTable({ bids, selectedId, onSelect, visibleColumns = ALL_BID_COLUMNS, adaptiveColumns = false }) {
+function BidTable({ bids, onSelect, visibleColumns = ALL_BID_COLUMNS, adaptiveColumns = false }) {
   const visible = new Set(visibleColumns);
   const adaptiveMinWidth = visibleColumns.reduce((total, id) => total + (BID_COLUMN_WIDTHS[id] || 0), 0);
   return (
@@ -210,12 +164,12 @@ function BidTable({ bids, selectedId, onSelect, visibleColumns = ALL_BID_COLUMNS
       </THead>
       <TBody>
         {bids.map((bid) => (
-          <TR key={bid.id} className={bid.id === selectedId ? "bg-zinc-50" : undefined}>
+          <TR key={bid.id}>
             <TD data-label="Project" className="bid-desk-project-cell">
               <div className="grid min-w-0 justify-items-start gap-2">
                 <Button
-                  variant="secondary"
-                  className="bid-desk-open-record h-auto min-h-11 max-w-full justify-start whitespace-normal px-3 py-2 text-left"
+                  variant="ghost"
+                  className="bid-desk-open-record h-auto min-h-11 max-w-full justify-start whitespace-normal !px-0 py-2 text-left font-medium !text-[var(--waves-ocean)]"
                   onClick={() => onSelect(bid.id)}
                   data-bid-open={bid.id}
                   aria-label={`Open ${titleOf(bid)}`}
@@ -223,11 +177,11 @@ function BidTable({ bids, selectedId, onSelect, visibleColumns = ALL_BID_COLUMNS
                   <span className="min-w-0 break-words">{titleOf(bid)}</span>
                 </Button>
                 {(bid.historical || bid.checklist_progress?.required > 0) && (
-                  <span className="flex flex-wrap gap-1">
+                  <span className="flex flex-wrap gap-x-3 gap-y-1">
                     {bid.historical && <Badge className="whitespace-nowrap">Earlier</Badge>}
                     {bid.checklist_progress?.required > 0 && (
-                      <Badge className="whitespace-nowrap" tone={bid.checklist_progress.checked === bid.checklist_progress.required ? "strong" : "neutral"} title="Required checklist lines checked">
-                        {bid.checklist_progress.checked}/{bid.checklist_progress.required}
+                      <Badge className="whitespace-nowrap" tone={bid.checklist_progress.checked === bid.checklist_progress.required ? "strong" : "neutral"}>
+                        {`${bid.checklist_progress.checked} of ${bid.checklist_progress.required} checked`}
                       </Badge>
                     )}
                   </span>
@@ -243,6 +197,30 @@ function BidTable({ bids, selectedId, onSelect, visibleColumns = ALL_BID_COLUMNS
         ))}
       </TBody>
     </Table>
+  );
+}
+
+// The phone's list: the name, who is asking and when it is due. The rest is in the bid, one tap away.
+function BidRows({ bids, onSelect }) {
+  return (
+    <ul className="m-0 grid list-none gap-2 p-0" aria-label="Bid desk projects">
+      {bids.map((bid) => (
+        <li key={bid.id}>
+          <button
+            type="button" data-bid-open={bid.id} aria-label={`Open ${titleOf(bid)}`} onClick={() => onSelect(bid.id)}
+            className="ui-card u-focus-ring rounded-md grid w-full gap-0.5 border-hairline border-zinc-200 bg-white px-4 py-3 text-left text-ui-body text-zinc-900"
+          >
+            <span className="break-words font-semibold">{titleOf(bid)}</span>
+            {buyerOf(bid) && <span className="break-words text-ink-secondary">{buyerOf(bid)}</span>}
+            <span className="flex flex-wrap items-center gap-x-2">
+              {bid.due_at && <span>{[dueText(bid.due_at), OPEN.includes(bid.status) && daysText(bid.days_left)].filter(Boolean).join(" · ")}</span>}
+              {dateWarning(bid) && <Badge tone="warn">{dateWarning(bid)}</Badge>}
+            </span>
+            {bid.status !== "bid" && <span><Badge tone={bid.status === "new" ? "accent" : "neutral"}>{STATUS_LABEL[bid.status] || bid.status}</Badge></span>}
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -294,6 +272,27 @@ function decisionPatch(bid, status, note) {
   return patch;
 }
 
+// Packet readiness arrives from three reads that can overlap (the bid, a save, a checklist refresh): only the newest bid
+// version is shown, and within one version the newest request.
+function useReadinessOrder() {
+  const readinessVersionRef = useRef({ updatedAtMs: -1, order: 0 });
+  const readinessOrderRef = useRef(0);
+  const shouldApplyReadiness = useCallback((bidUpdatedAt, order) => {
+    const parsed = bidUpdatedAt ? Date.parse(bidUpdatedAt) : NaN;
+    const updatedAtMs = Number.isFinite(parsed) ? parsed : -1;
+    const prev = readinessVersionRef.current;
+    if (updatedAtMs >= 0 && prev.updatedAtMs >= 0 && updatedAtMs !== prev.updatedAtMs) {
+      if (updatedAtMs < prev.updatedAtMs) return false;
+      readinessVersionRef.current = { updatedAtMs, order };
+      return true;
+    }
+    if (order < prev.order) return false;
+    readinessVersionRef.current = { updatedAtMs: Math.max(updatedAtMs, prev.updatedAtMs), order };
+    return true;
+  }, []);
+  return { readinessOrderRef, shouldApplyReadiness };
+}
+
 function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
   const [state, setState] = useState({ loading: true, error: "", bid: null, emails: [], extras: null, readiness: null });
   const [dueInput, setDueInput] = useState("");
@@ -319,28 +318,13 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
   // while an older parent load still cannot overwrite newer checklist extras.
   const bidLoadSeqRef = useRef(0);
   const reloadSeqRef = useRef(0);
-  const readinessVersionRef = useRef({ updatedAtMs: -1, order: 0 });
-  const readinessOrderRef = useRef(0);
-
-  const shouldApplyReadiness = (bidUpdatedAt, order) => {
-    const parsed = bidUpdatedAt ? Date.parse(bidUpdatedAt) : NaN;
-    const updatedAtMs = Number.isFinite(parsed) ? parsed : -1;
-    const prev = readinessVersionRef.current;
-    if (updatedAtMs >= 0 && prev.updatedAtMs >= 0 && updatedAtMs !== prev.updatedAtMs) {
-      if (updatedAtMs < prev.updatedAtMs) return false;
-      readinessVersionRef.current = { updatedAtMs, order };
-      return true;
-    }
-    if (order < prev.order) return false;
-    readinessVersionRef.current = { updatedAtMs: Math.max(updatedAtMs, prev.updatedAtMs), order };
-    return true;
-  };
+  const { readinessOrderRef, shouldApplyReadiness } = useReadinessOrder();
 
   const applyReadiness = useCallback((nextReadiness, bidUpdatedAt) => {
     const order = ++readinessOrderRef.current;
     if (!shouldApplyReadiness(bidUpdatedAt, order)) return;
     setState((s) => ({ ...s, readiness: nextReadiness || null }));
-  }, []);
+  }, [readinessOrderRef, shouldApplyReadiness]);
 
   // keepDrafts: the reload after a 409 or lost reply refreshes the bid as the server has it, refreshes untouched
   // fields so a retry cannot revert another operator's change, and preserves only fields the operator edited.
@@ -397,11 +381,11 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
       setState({ loading: false, error: err.message, bid: null, emails: [], extras: null, readiness: null });
       return "";
     }
-  }, [bidId]);
+  }, [bidId, readinessOrderRef, shouldApplyReadiness]);
   useEffect(() => { setMessage(""); load(); }, [load]);
 
-  // The detail renders below the whole list, so when it first loads (after an Open, or from a ?bid= link) it is
-  // scrolled to and its heading takes focus. A reload of the same bid does not move the page again.
+  // The bid takes the list's place. When it first loads (after an Open, or from a ?bid= link) it is scrolled to and its
+  // heading takes focus. A reload of the same bid does not move the page again.
   useEffect(() => {
     if (!state.bid || arrived.current) return;
     arrived.current = true;
@@ -473,63 +457,27 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
     onDirtyChange?.(dirty);
     return () => onDirtyChange?.(false);
   }, [dirty, onDirtyChange]);
-  if (state.loading && !bid) return <Card><CardBody>Loading…</CardBody></Card>;
-  if (state.error) return <ActionFeedback error onRetry={load}>{state.error}</ActionFeedback>;
-  if (!bid) return null;
+  // The bid has the screen to itself, so the way back to the list shows before it loads and when it cannot load.
+  if (state.error || !bid) {
+    return (
+      <Card>
+        <CardBody className="flex items-start justify-between gap-2">
+          {state.error ? <ActionFeedback error onRetry={load} className="min-w-0 flex-1">{state.error}</ActionFeedback> : <span>Loading…</span>}
+          <CloseButton className="shrink-0" onClick={onClose} />
+        </CardBody>
+      </Card>
+    );
+  }
 
   return (
-    <Card data-bid-detail>
+    <Card data-bid-detail className="scroll-mt-4 md:scroll-mt-40">
       <CardBody>
-        <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
-          <div className="min-w-0">
-            <h2 ref={headingRef} tabIndex={-1} className="break-words text-ui-body font-medium text-zinc-900 outline-none">{titleOf(bid)}</h2>
-            <div className="text-ui-body text-ink-secondary">
-              {[buyerOf(bid), SOURCE_LABEL[bid.source], bid.location].filter(Boolean).join(" · ")}
-            </div>
-            {(bid.buyer_name || bid.buyer_email) && (
-              <div className="text-ui-body text-ink-secondary">Lead on the invite: {[bid.buyer_name, bid.buyer_email].filter(Boolean).join(" · ")}</div>
-            )}
-          </div>
-          <Button size="sm" variant="ghost" onClick={onClose}>Close</Button>
-        </div>
-
-        <div className="mb-4 grid gap-1 rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-2 text-ui-body">
-          <div><span className="text-ink-secondary">Due: </span>{dueText(bid.due_at)} {bid.due_at && (bid.due_confirmed ? <Badge tone="strong">Confirmed</Badge> : <Badge tone="warn">Unconfirmed</Badge>)}</div>
-          <SourceLines bid={bid} />
-          {bid.needs_date_confirmation && (
-            <div className="text-warn-fg">{bid.source === "sam_gov"
-              ? "SAM.gov changed this notice: the line above says what changed (a new deadline, no deadline, or a closed notice). Check the notice on SAM.gov before you type or confirm a date."
-              : "A later email may have changed the date. Check the emails below, then type or confirm the date."}</div>
-          )}
-          {bid.job_walk_at && <div><span className="text-ink-secondary">Job walk: </span>{dueText(bid.job_walk_at)}</div>}
-        </div>
-
-        <div className="mb-4 grid gap-3 md:grid-cols-[minmax(0,18rem)_auto] md:items-end">
-          <Field id="bid-due" label="Due date (Eastern time)" help="Type the date from the bid documents. Reminders start only after the date is confirmed.">
-            <Input type="datetime-local" value={dueInput} onChange={(event) => { setDueInput(event.target.value); setDueEditedAt((at) => at || bid.updated_at); }} />
-          </Field>
-          <div className="u-mobile-slider flex flex-wrap gap-2">
-            <Button disabled={busy || !dueInput} onClick={() => save({ due_at: dueInput, expected_updated_at: dueEditedAt || bid.updated_at }, "Due date saved and confirmed")}>Save as confirmed</Button>
-            {bid.due_at && !bid.due_confirmed && (
-              <Button disabled={busy} onClick={() => save({ confirm_due: true, expected_updated_at: bid.updated_at }, "Date confirmed as read")}>Confirm date as read</Button>
-            )}
-            {bid.due_at && (
-              <Button variant="ghost" disabled={busy} onClick={() => save({ due_at: null, expected_updated_at: bid.updated_at }, "Due date cleared")}>Clear date</Button>
-            )}
-          </div>
-        </div>
-
-        <div className="mb-4 grid gap-3 md:grid-cols-[minmax(0,12rem)_minmax(0,1fr)_auto] md:items-end">
-          <Field id="bid-status" label="Decision">
-            <Select value={status} onChange={(event) => setStatus(event.target.value)}>
-              {Object.entries(STATUS_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </Select>
-          </Field>
-          <Field id="bid-note" label="Note">
-            <Textarea rows={2} maxLength={2000} value={note} onChange={(event) => setNote(event.target.value)} />
-          </Field>
-          <Button disabled={busy} onClick={() => save(decisionPatch(bid, status, note), "Decision saved")}>Save decision</Button>
-        </div>
+        <BidSummary bid={bid} headingRef={headingRef} onClose={onClose} />
+        <DueDateForm
+          bid={bid} busy={busy} value={dueInput} editedAt={dueEditedAt} save={save}
+          onType={(value) => { setDueInput(value); setDueEditedAt((at) => at || bid.updated_at); }}
+        />
+        <DecisionForm status={status} onStatus={setStatus} note={note} onNote={setNote} busy={busy} onSave={() => save(decisionPatch(bid, status, note), "Decision saved")} />
 
         {message && <ActionFeedback error={isFailure(message)} className="mb-3">{message}</ActionFeedback>}
 
@@ -540,17 +488,7 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
           <BidChecklistPanel key={bid.id} bidId={bidId} bid={bid} extras={extras} save={save} busy={busy} invite={status === "submitted"} onProgress={onProgress} onReadiness={applyReadiness} reloadSeqRef={reloadSeqRef} onDirtyChange={setChecklistDirty} />
         )}
 
-        {showEmailHeading(bid, emails) && <h3 className={`mb-1 text-ui-body font-medium text-zinc-900${extras ? " mt-4" : ""}`}>Emails on this bid</h3>}
-        <ul className="grid gap-1">
-          {emails.map((email) => (
-            <li key={email.email_id} className="flex flex-wrap items-center gap-2 text-ui-body">
-              <Badge>{KIND_LABEL[email.kind] || email.kind}</Badge>
-              <span className="text-ink-secondary">{formatETDate(email.received_at, { month: "short", day: "numeric", year: "numeric" })}</span>
-              <span className="min-w-0 break-words">{email.subject || "(no subject)"}</span>
-              <Link className="underline" to={emailHref(email.email_id)}>Open email</Link>
-            </li>
-          ))}
-        </ul>
+        <BidEmails emails={emails} />
       </CardBody>
     </Card>
   );
@@ -584,14 +522,12 @@ function MarkEmail({ onMarked }) {
     }
   };
   return (
-    <form className="mb-3 flex flex-wrap items-end gap-3" onSubmit={submit}>
-      <div className="min-w-0 basis-full md:basis-96">
-        <Field id="bid-mark-email" label="Email link">
-          <Input value={emailId} onChange={(event) => setEmailId(event.target.value)} placeholder="Paste the email link" autoComplete="off" />
-        </Field>
+    <form className="mb-3 flex flex-wrap items-center gap-2" onSubmit={submit}>
+      <div className="min-w-0 flex-1 md:flex-none md:basis-96">
+        <Input aria-label="Email link" value={emailId} onChange={(event) => setEmailId(event.target.value)} placeholder="Paste the email link" autoComplete="off" />
       </div>
       <Button type="submit" disabled={busy || !emailId.trim()}>Add</Button>
-      {message.text && <ActionFeedback error={message.error}>{message.text}</ActionFeedback>}
+      {message.text && <ActionFeedback error={message.error} className="basis-full">{message.text}</ActionFeedback>}
     </form>
   );
 }
@@ -661,10 +597,7 @@ function BidDeskControls({
           onClearFilters={onClearFilters}
         >
           {filterFields}
-          <div className="flex flex-wrap items-center gap-2">
-            {columnPicker}
-            {savedViewsControl}
-          </div>
+          {savedViewsControl}
         </MobileListFilters>
       ) : (
         <TableToolbar
@@ -687,26 +620,21 @@ function BidDeskControls({
 }
 
 function BidDeskResults({
-  error, loading, loadedCount, shown, displayed, selectedId, onSelect, enhanced,
-  visibleColumns, page, totalPages, pageSize, onPageChange, onPageSizeChange,
+  error, loading, loadedCount, shown, displayed, onSelect, enhanced,
+  visibleColumns, page, totalPages, pageSize, onPageChange, onPageSizeChange, searching,
 }) {
+  const isMobile = useIsMobile();
+  const settled = !loading && !error.text;
+  const list = isMobile
+    ? <BidRows bids={displayed} onSelect={onSelect} />
+    : <BidTable bids={displayed} onSelect={onSelect} visibleColumns={enhanced ? visibleColumns : ALL_BID_COLUMNS} adaptiveColumns={enhanced} />;
   return (
     <>
       {error.text && <ActionFeedback error onRetry={error.onRetry} className="mb-3">{error.text}</ActionFeedback>}
       {loading && !loadedCount && <div className="px-3 py-8 text-center text-ui-body text-ink-secondary">Loading bids…</div>}
-      {!loading && !error.text && shown.length === 0 && (
-        <div className="px-3 py-8 text-center text-ui-body text-ink-secondary">No bids here.</div>
-      )}
-      {displayed.length > 0 && (
-        <BidTable
-          bids={displayed}
-          selectedId={selectedId}
-          onSelect={onSelect}
-          visibleColumns={enhanced ? visibleColumns : ALL_BID_COLUMNS}
-          adaptiveColumns={enhanced}
-        />
-      )}
-      {enhanced && !loading && !error.text && shown.length > 0 && (
+      {settled && searching && shown.length === 0 && <div className="px-3 py-8 text-center text-ui-body text-ink-secondary">No matches</div>}
+      {displayed.length > 0 && list}
+      {enhanced && settled && shown.length > 0 && (
         <TablePagination
           label="Bid Desk"
           page={page}
@@ -723,7 +651,7 @@ function BidDeskResults({
   );
 }
 
-export default function BidDeskPage({ embedded = false }) {
+export default function BidDeskPage() {
   const [params, setParams] = useSearchParams();
   const [bids, setBids] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -776,7 +704,7 @@ export default function BidDeskPage({ embedded = false }) {
     const id = returnFocusTo.current;
     returnFocusTo.current = "";
     const button = Array.from(document.querySelectorAll("[data-bid-open]")).find((node) => node.dataset.bidOpen === id);
-    if (button) button.focus({ preventScroll: true });
+    if (button) button.focus();
   }, [selectedId]);
 
   const detailDirtyRef = useRef(false);
@@ -828,11 +756,10 @@ export default function BidDeskPage({ embedded = false }) {
   return (
     <UiSurface density="comfortable" className="mx-auto max-w-[1300px]">
       {dialog}
-      {!embedded && <AdminCommandHeader variant="workspace" title="Bid Desk" icon={Gavel} />}
-
-
       {error.off ? (
         <div className="px-3 py-8 text-center text-ui-body text-ink-secondary">Bid Desk is not turned on yet.</div>
+      ) : selectedId ? (
+        <BidDetail key={selectedId} bidId={selectedId} onChanged={load} onDirtyChange={handleDetailDirtyChange} onClose={() => select("")} onProgress={setProgress} />
       ) : (
         <>
           <MarkEmail onMarked={(id) => { load(); if (id) select(id); }} />
@@ -862,8 +789,8 @@ export default function BidDeskPage({ embedded = false }) {
             loadedCount={bids.length}
             shown={shown}
             displayed={displayed}
-            selectedId={selectedId}
             onSelect={select}
+            searching={enhancedControlsChanged}
             enhanced={enhancedControls}
             visibleColumns={visibleColumns}
             page={page}
@@ -872,12 +799,6 @@ export default function BidDeskPage({ embedded = false }) {
             onPageChange={(value) => setTableState((current) => ({ ...current, page: value, scrollTop: 0 }))}
             onPageSizeChange={(size) => setTableState((current) => ({ ...current, pageSize: size, page: 1, scrollTop: 0 }))}
           />
-
-          {selectedId && (
-            <div className="mt-4">
-              <BidDetail key={selectedId} bidId={selectedId} onChanged={load} onDirtyChange={handleDetailDirtyChange} onClose={() => select("")} onProgress={setProgress} />
-            </div>
-          )}
         </>
       )}
     </UiSurface>

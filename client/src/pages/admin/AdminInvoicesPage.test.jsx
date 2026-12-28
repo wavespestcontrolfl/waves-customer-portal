@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   ATTACHMENT_HELP_TEXT,
-  ATTACHMENT_VISIBILITY_TEXT,
   attachmentTotalBytes,
   buildInvoiceListParams,
   canAddInvoiceAttachments,
@@ -105,7 +104,7 @@ describe("AdminInvoicesPage Zelle notice candidates", () => {
     expect(noticeEffectiveReasonLabel({ park_reason: "stale_notice", stale_candidates_filtered: 2 }, [])).toBe("Too old to record on its own");
     expect(noticeEmptyCandidatesText({ live_match_truncated: true })).toContain("Too many open invoices");
     expect(noticeEmptyCandidatesText({ stale_candidates_filtered: 2 })).toContain("no longer qualify for Apply");
-    expect(noticeEmptyCandidatesText({ stale_candidates_filtered: 0 })).toContain("No candidate invoices");
+    expect(noticeEmptyCandidatesText({ stale_candidates_filtered: 0 })).toBe("");
     expect(pruneNoticeChoices({ n1: "inv-gone", n2: "inv-ok" }, [
       { id: "n1", candidates: [] },
       { id: "n2", candidates: [{ invoice_id: "inv-ok" }] },
@@ -277,7 +276,6 @@ describe("AdminInvoicesPage invoice attachment helpers", () => {
     expect(ATTACHMENT_HELP_TEXT).toBe(
       "Attach up to 10 files totaling 25 MB. Supported file types: JPG, PNG, GIF, TIFF, BMP, and PDF.",
     );
-    expect(ATTACHMENT_VISIBILITY_TEXT).toContain("invoice/payment link");
   });
 
   it("allows supported attachment types by MIME type or extension", () => {

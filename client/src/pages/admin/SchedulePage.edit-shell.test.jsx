@@ -69,7 +69,7 @@ it('keeps cancellation focus and Escape within the nested confirmation', async (
   fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
   const trigger = screen.getByRole('button', { name: 'Cancel appointment' });
   fireEvent.click(trigger);
-  expect(screen.getByRole('dialog', { name: 'Cancel appointment' })).toHaveFocus();
+  expect(screen.getByRole('dialog', { name: 'Cancel appointment' })).toContainElement(document.activeElement);
   fireEvent.keyDown(document, { key: 'Escape' });
   expect(screen.queryByRole('dialog', { name: 'Cancel appointment' })).not.toBeInTheDocument();
   expect(screen.getByRole('dialog', { name: 'Edit appointment' })).toBeInTheDocument();

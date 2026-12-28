@@ -508,7 +508,7 @@ async function activate(itemId, overrides = {}) {
     await plaidSync.syncItem(itemId);
     const before = await mockPg('bank_transactions').where({ plaid_transaction_id: 't-a' }).first();
     await mockPg('bank_transactions').where({ id: before.id }).update({ suggestion: {
-      rejectedExpenseIds: ['x'], lastUnlink: { expenseId: 'y' },
+      rejectedExpenseIds: ['x'], lastUnlink: { expenseId: 'y' }, expenseDeleted: true,
       // derived from the $10 version — obsolete once the bank corrects it
       categoryId: 'c1', noMatch: true, ignore: true, candidates: [{ id: 'z' }],
       // payroll bank match: the owner's rejections and the unlink evidence carry over, the derived keys do not
@@ -528,7 +528,7 @@ async function activate(itemId, overrides = {}) {
     expect(Number(now.amount)).toBe(25);
     expect(now.row_hash).toBe(before.row_hash);
     expect(now.suggestion).toEqual({
-      rejectedExpenseIds: ['x'], lastUnlink: { expenseId: 'y' },
+      rejectedExpenseIds: ['x'], lastUnlink: { expenseId: 'y' }, expenseDeleted: true,
       rejectedPayrollCheckIds: ['pc1'], rejectedTaxFilingIds: ['tf1'], payrollUnlinked: { reason: 'owner_unlinked' },
     });
   });

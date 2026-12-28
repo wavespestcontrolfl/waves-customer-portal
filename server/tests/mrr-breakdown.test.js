@@ -185,10 +185,10 @@ describe('AT_RISK_PREDICATE definition', () => {
   test('flags overdue accounts via correlated outstanding/past-due invoice', () => {
     expect(AT_RISK_PREDICATE).toContain('FROM invoices iv');
     expect(AT_RISK_PREDICATE).toContain('iv.customer_id = c.id');
-    // "Outstanding" mirrors the AR query's exclusion model, not an inclusion
-    // list: unpaid (paid_at IS NULL) and not a non-collectible status.
+    // "Outstanding" is the Dashboard's list of open bills: an exclusion model, not an inclusion list.
     expect(AT_RISK_PREDICATE).toContain('iv.paid_at IS NULL');
-    expect(AT_RISK_PREDICATE).toContain("iv.status NOT IN ('void', 'cancelled', 'draft')");
+    expect(AT_RISK_PREDICATE).toContain('iv.archived_at IS NULL');
+    expect(AT_RISK_PREDICATE).toContain("iv.status NOT IN ('draft', 'paid', 'prepaid', 'processing', 'void', 'refunded', 'canceled', 'cancelled')");
     expect(AT_RISK_PREDICATE).toContain("iv.status = 'overdue' OR iv.due_date < ?::date");
   });
 

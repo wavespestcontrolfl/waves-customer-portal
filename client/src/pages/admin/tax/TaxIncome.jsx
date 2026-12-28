@@ -128,8 +128,8 @@ function VehicleMethod({ vehicle, onSaved }) {
   return (
     <Card className="space-y-3 p-4 text-14 text-[var(--text-secondary)]">
       {dialog}
-      <Field label="Intended vehicle method (for reference: the P&L reports actual costs)">
-        <Select value={vehicle.method || ""} disabled={saving} onChange={(e) => save(e.target.value)}>
+      <Field label="Vehicle method">
+        <Select data-swipe-free value={vehicle.method || ""} disabled={saving} onChange={(e) => save(e.target.value)}>
           {METHODS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </Select>
       </Field>

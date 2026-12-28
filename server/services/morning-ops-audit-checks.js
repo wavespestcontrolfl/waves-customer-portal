@@ -23,6 +23,7 @@ const {
   checkDeclinedCards,
   checkAiSpend,
   checkReviewWaits,
+  checkReviewReplyWording,
   checkPaidLeadWaits,
   fridayAdLine,
 } = require('./morning-ops-audit-list-checks');
@@ -34,9 +35,9 @@ const { runAgentAuditChecks } = require('./morning-ops-agent-audit');
 const { runNumberChecks } = require('./number-checks');
 const { loadLsaSimulationLines } = require('./ads/lsa-simulation');
 
-const MATT_WATCH_START = '2027-01-04';
-const MATT_WATCH_SOLO_UNTIL = '2027-01-18';
-const MATT_WATCH_END = '2027-01-31';
+const MATT_WATCH_START = '2027-01-18';
+const MATT_WATCH_SOLO_UNTIL = '2027-02-01';
+const MATT_WATCH_END = '2027-02-14';
 const URGENT_CALL_LOOKBACK_DAYS = 14;
 const TRIAGE_HEADINGS = Object.freeze({
   after_hours_emergency: 'Emergency call',
@@ -771,8 +772,8 @@ async function checkMattLaunchWatch(conn, nowDate) {
       items.push({
         key: `matt-early-solo:${solo}`,
         bucket: 'adam',
-        title: `${solo} solo stop${solo === 1 ? '' : 's'} assigned to Matt before Jan 18`,
-        detail: 'Ride-along period runs through Jan 17',
+        title: `${solo} solo stop${solo === 1 ? '' : 's'} assigned to Matt before Feb 1`,
+        detail: 'Ride-along period runs through Jan 31',
         dollarImpact: 0,
         urgent48h: true,
         link: '/admin/dispatch',
@@ -913,6 +914,7 @@ async function runMorningOpsChecks(conn, nowDate = new Date(), opts = {}) {
     await runCheck('ads_and_leads', 'Ad Filler & lead silence', () => checkAdsAndLeads(conn, nowDate)),
     await runCheck('paid_lead_waits', 'Paid ad leads waiting for a call back', () => checkPaidLeadWaits(conn, nowDate)),
     await runCheck('review_waits', 'Google reviews with no reply', () => checkReviewWaits(conn, nowDate)),
+    await runCheck('review_reply_wording', 'Automatic Google reply wording', () => checkReviewReplyWording(conn, nowDate)),
     await runCheck('ai_spend_total', 'AI spend for the day', () => checkAiSpend(conn, nowDate)),
     await runCheck('spend_and_crons', 'AI spend & cron health', () => checkSpendAndCrons(conn, nowDate)),
     await runCheck('code_not_live', 'Finished code not live', () => checkCodeNotLive(nowDate)),
@@ -920,7 +922,7 @@ async function runMorningOpsChecks(conn, nowDate = new Date(), opts = {}) {
     ...await runAlertAuditChecks(conn, nowDate, runCheck),
     ...await runAgentAuditChecks(conn, nowDate, runCheck),
     ...await runNumberChecks(conn, nowDate, runCheck),
-    await runCheck('matt_launch_watch', 'Matt launch watch (Jan 4–31)', () => checkMattLaunchWatch(conn, nowDate)),
+    await runCheck('matt_launch_watch', 'Matt launch watch (Jan 18 – Feb 14)', () => checkMattLaunchWatch(conn, nowDate)),
   ];
   if (isFriday) {
     checks.push(await runCheck('friday_supplies_audit', 'Friday supplies', () => checkFridaySupplies(conn, nowDate)));

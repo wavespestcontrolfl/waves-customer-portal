@@ -216,9 +216,10 @@ async function numberPieceIds(conn, column, ids) {
   }
 }
 
-async function isPieceOfNumber(conn, { from, body, messageSid }) {
+// `at`: when a text already in the log came in. Without it the text is arriving now.
+async function isPieceOfNumber(conn, { from, body, messageSid, at }) {
   // An incoming text may not be in the log yet, so it never counts itself ('none' matches no logged sid).
-  const [piece] = await numberPieces(conn, [{ from, body, at: new Date(), sid: messageSid || 'none' }]);
+  const [piece] = await numberPieces(conn, [{ from, body, at: at || new Date(), sid: messageSid || (at ? null : 'none') }]);
   return piece;
 }
 

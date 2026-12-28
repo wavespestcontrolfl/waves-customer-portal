@@ -89,7 +89,7 @@ describeOrSkip('Staff search reach', () => {
     await db('message_drafts').whereIn('customer_id', people).del();
     await db('knowledge_base').where('slug', 'like', `${tag}-%`).del();
     await db('customer_contracts').whereIn('customer_id', people).del();
-    await db('referral_promoters').where({ last_name: tag }).del();
+    await db('referral_promoters').whereIn('last_name', [tag, `${tag}order`]).del();
     await db('scheduled_services').whereIn('customer_id', people).del();
     await db('customers').whereIn('id', people).del();
     if (admin) await db('technicians').where({ id: admin.id }).del();
@@ -102,6 +102,23 @@ describeOrSkip('Staff search reach', () => {
       const { promoters } = await get(`/referrals/promoters?search=${q(words)}`);
       expect(promoters.map((p) => p.last_name)).toEqual([tag]);
     }
+  });
+
+  test('promoters who brought in customers come first, then those who sent referrals, then A to Z, on every page', async () => {
+    const promoter = (n, first_name, sent, converted) => ({
+      first_name, last_name: `${tag}order`, customer_phone: `+1942${local.slice(0, 6)}${n}`, status: 'active',
+      total_referrals_sent: sent, total_referrals_converted: converted,
+    });
+    await db('referral_promoters').insert([
+      promoter(0, 'Stan', 0, 0), promoter(1, 'bill', 0, 0), promoter(2, 'Zoe', 1, 1), promoter(3, 'Adam', 0, 0),
+      promoter(4, 'Yan', 2, 0), promoter(5, 'Walt', 5, 3), promoter(6, 'Carl', null, null),
+    ]);
+    const names = [];
+    for (const page of [1, 2, 3]) {
+      const { promoters } = await get(`/referrals/promoters?status=all&limit=3&page=${page}&search=${q(`${tag}order`)}`);
+      names.push(...promoters.map((p) => p.first_name));
+    }
+    expect(names).toEqual(['Walt', 'Zoe', 'Yan', 'Adam', 'bill', 'Carl', 'Stan']);
   });
 
   test('a formatted phone number finds the document request, with the same total', async () => {
@@ -127,6 +144,30 @@ describeOrSkip('Staff search reach', () => {
     const [first, second] = [await page(1), await page(2)];
     expect([first.total, first.results.length, second.total, second.results.length]).toEqual([4, 3, 4, 1]);
     expect(new Set([...first.results, ...second.results].map((r) => r.slug)).size).toBe(4);
+  });
+
+  test('the appointment list reads named visits of any day, and never another technician\'s', async () => {
+    const [tech] = await db('technicians')
+      .insert({ name: 'Search Reach Named', role: 'technician', employment_status: 'active', auth_token_version: 1 }).returning('*');
+    const yesterday = etDateString(new Date(Date.now() - 24 * 60 * 60 * 1000));
+    const [mine, other] = await db('scheduled_services').insert([tech.id, null].map((technician_id) => ({
+      customer_id: target, technician_id, scheduled_date: yesterday, service_type: 'General Pest Control', status: 'completed',
+    }))).returning('*');
+    try {
+      const path = (ids) => `/schedule/list?ids=${ids}&from=2000-01-01&status=all&limit=100`;
+      const both = await get(path(`${mine.id},${other.id},not-a-visit`));
+      expect(both.services.map((s) => s.id).sort()).toEqual([mine.id, other.id].sort());
+      expect(both.services[0].customerName).toBe(`Quill ${tag}`);
+      expect((await get(path('not-a-visit'))).services).toEqual([]);
+      const techToken = jwt.sign({ technicianId: tech.id, type: 'access', tokenVersion: 1 }, process.env.JWT_SECRET);
+      const res = await fetch(`http://127.0.0.1:${server.address().port}/api/admin${path(`${mine.id},${other.id}`)}`, {
+        headers: { Authorization: `Bearer ${techToken}` },
+      });
+      expect((await res.json()).services.map((s) => s.id)).toEqual([mine.id]);
+    } finally {
+      await db('scheduled_services').whereIn('id', [mine.id, other.id]).del();
+      await db('technicians').where({ id: tech.id }).del();
+    }
   });
 
   test('a technician search page and its total count only what a technician may read', async () => {

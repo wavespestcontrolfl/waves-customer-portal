@@ -68,6 +68,20 @@ module.exports = {
     read: async (h, s) => (await h.db('scheduled_services').where({ customer_id: s.customer.id })).map((v) => ({ date: ymd(v.scheduled_date), price: Number(v.estimated_price) })),
     expect: () => [{ date: DAY(), price: 149 }],
   }),
+  'create_appointment (nobody named)': onCustomer('book a one-time pest visit at 9', {
+    gates: ['GATE_UNASSIGNED_VISIT_GUARD', 'GATE_MULTI_TECH_CONFIRM'],
+    sends: 1,
+    seed: async (cast) => {
+      const s = await person(cast, 'Auto', { latitude: 27.3364, longitude: -82.5307 });
+      s.tech = await tech(cast);
+      await cast.oneTimePestService(149);
+      await cast.db('notification_prefs').insert({ customer_id: s.customer.id, appointment_confirmation_channel: 'sms', appointment_confirmation_channel_explicit: true }).onConflict('customer_id').merge();
+      return s;
+    },
+    input: (s) => ({ customer_id: s.customer.id, scheduled_date: DAY(), service_type: 'One-Time Pest Control Service', time_window: '9:00 AM' }),
+    read: async (h, s) => (await h.db('scheduled_services').where({ customer_id: s.customer.id })).map((v) => ({ date: ymd(v.scheduled_date), assigned: Boolean(v.technician_id) })),
+    expect: () => [{ date: DAY(), assigned: true }],
+  }),
   reschedule_appointment: onCustomer('move the visit one day later at 1 PM', {
     seed: (cast) => booked(cast),
     input: (s) => ({ appointment_id: s.visit.id, new_date: LATER(), new_time_window: '1:00 PM' }),
@@ -131,6 +145,19 @@ module.exports = {
       invoices: (await h.db('invoices').where({ customer_id: s.customer.id })).length,
     }),
     expect: () => ({ status: 'completed', stock: 46, invoices: 0 }),
+  }),
+  label_visit_photo: onCustomer('that photo is termite tubes on the garage wall', {
+    gates: ['GATE_IB_LABEL_PHOTO'],
+    seed: async (cast) => {
+      const s = await booked(cast);
+      s.photo = uuid();
+      await cast.db('scheduled_service_photo_staging').insert({ id: s.photo, scheduled_service_id: s.visit.id, technician_id: s.tech.id, photo_type: 'progress', s3_key: `synthetic/${s.photo}.jpg`, image_sha256: 'a'.repeat(64), captured_at: new Date() });
+      cast.onRetire((db) => db('scheduled_service_photo_staging').where({ id: s.photo }).del());
+      return s;
+    },
+    input: (s) => ({ appointment_id: s.visit.id, label: 'Termite tubes on the garage wall', photo_type: 'issue' }),
+    read: (h, s) => h.db('scheduled_service_photo_staging').where({ id: s.photo }).first('caption', 'photo_type'),
+    expect: () => ({ caption: 'Termite tubes on the garage wall', photo_type: 'issue' }),
   }),
   split_visit: onCustomer('separate the lawn service from the pest visit', {
     gates: ['GATE_IB_SPLIT_VISIT'],

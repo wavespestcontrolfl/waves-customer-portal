@@ -22,11 +22,9 @@ async function call(path) {
 
 export default function TechPayStubs({ stubs }) {
   const [open, setOpen] = useState(null);
-  if (stubs.status !== 'ready') return null;
+  if (stubs.status !== 'ready' || stubs.checks.length === 0) return null;
   return <UiSurface density="touch"><Card className="grid gap-3 p-4" aria-label="Pay stubs">
-    {stubs.checks.length === 0
-      ? <p className="m-0">No pay stubs yet.</p>
-      : <Table aria-label="Your pay stubs" layout="records">
+    <Table aria-label="Your pay stubs" layout="records">
         <THead><TR><TH>Week</TH><TH>Pay date</TH><TH align="right">Hours</TH><TH align="right">Gross</TH><TH align="right">Net</TH><TH aria-label="Open" /></TR></THead>
         <TBody>
           {stubs.checks.map(check => <TR key={check.id}>
@@ -38,7 +36,7 @@ export default function TechPayStubs({ stubs }) {
             <TD><Button onClick={() => setOpen(check)} aria-label={`Open pay stub for pay date ${dayLabel(check.payDate)}`}>Stub</Button></TD>
           </TR>)}
         </TBody>
-      </Table>}
+      </Table>
     {open && <StubDialog call={call} check={open} onClose={() => setOpen(null)} />}
   </Card></UiSurface>;
 }

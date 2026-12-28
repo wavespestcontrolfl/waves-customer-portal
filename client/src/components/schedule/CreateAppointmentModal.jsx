@@ -54,7 +54,7 @@ import {
   percentageDiscountDollars,
 } from '../../lib/discountStack';
 import { useDiscountStackingState, ensureStackingFresh } from '../../hooks/useDiscountStacking';
-import { labelNamesRetiredSale, retiredSaleServiceKeys, setLawnStandardRetired } from '../../constants/retiredSaleLabels';
+import { REMOVED_SERVICES, labelNamesRetiredSale, retiredSaleKeyForLabel, retiredSaleServiceKeys, setLawnStandardRetired } from '../../constants/retiredSaleLabels';
 import { propertyRelationshipChip } from '../../lib/contact-roles';
 import { addressAskQuery, formatPickedAddress } from '../../lib/addressAsks';
 import AddressAskBox from './AddressAskBox';
@@ -1877,8 +1877,6 @@ function StackAppointmentDiscountButton({ isMobile, disabled, onExpand }) {
           alignItems: 'center',
           justifyContent: 'center',
           gap: 6,
-          textTransform: 'uppercase',
-          letterSpacing: 0.4,
           opacity: disabled ? 0.5 : 1,
         }}
       >+ Stack appointment discount</button>
@@ -2087,7 +2085,62 @@ function groupKey(group) {
   return group.cadence;
 }
 
-export default function CreateAppointmentModal({ defaultDate, defaultWindowStart, defaultDurationMinutes, defaultTechId, defaultCustomer = null, defaultPropertyId = null, defaultEstimateId = null, defaultInternalNotes = '', defaultAnnualPrepay = false, newCallerBooking = false, requireTimeChoice = false, reminderConfig = null, onClose, onCreated, onChange }) {
+// The booking picker's catalog search: hidden-description noise dropped, title matches first.
+// Retired-for-sale rows (quarterly T&S, retired 2026-09-24) are hidden; a customer who already
+// has visits on one (the grandfathered plan) still sees it for a catch-up visit.
+async function searchBookableServices(search, customerId) {
+  const params = new URLSearchParams({ search, is_active: 'true', picker: '1', sellable: 'true', limit: '50' });
+  if (customerId) params.set('sellable_customer_id', customerId);
+  return (await adminFetch(`/admin/services?${params}`)).services || [];
+}
+
+const serviceChoice = (s) => ({
+  id: s.id,
+  service_key: s.service_key,
+  name: s.name,
+  category: s.category,
+  billing_type: s.billing_type,
+  frequency: s.frequency,
+  visits_per_year: s.visits_per_year,
+  duration: s.default_duration_minutes,
+  priceMin: s.price_range_min ?? s.base_price,
+  priceMax: s.price_range_max ?? s.base_price,
+  base_price: s.base_price,
+  default_duration_minutes: s.default_duration_minutes,
+  retiredForSale: s.retired_for_sale === true,
+});
+
+/** The one catalog service with exactly this name, or null: anything less clear is left for the person to pick. */
+async function findServiceNamed(name, customerId) {
+  const key = (value) => String(value || '').trim().toLowerCase();
+  const found = await searchBookableServices(name, customerId).catch(() => []);
+  const same = found.filter((s) => key(s.name) === key(name));
+  return same.length === 1 ? serviceChoice(same[0]) : null;
+}
+
+// Book on a held call: adds the service named on the call. A quote's own services come first, so this
+// waits until the quotes and the address have settled. A person being added has no quotes. Runs once.
+function useServiceNamedOnCall(serviceName, {
+  selectedCustomer, addingCustomer, scheduleEstimatesLoading, bookingPropertyState, linkedEstimate, serviceCount, quoteApplied, addService,
+}) {
+  const pending = useRef(serviceName);
+  const ready = selectedCustomer
+    ? !scheduleEstimatesLoading && ['ready', 'hidden', 'error'].includes(bookingPropertyState) : addingCustomer;
+  useEffect(() => {
+    const name = pending.current;
+    if (!name || !ready) return undefined;
+    if (serviceCount || linkedEstimate || quoteApplied.current) { pending.current = ''; return undefined; }
+    let live = true;
+    findServiceNamed(name, selectedCustomer?.id).then((svc) => {
+      if (!live) return;
+      pending.current = '';
+      if (svc) addService(svc);
+    });
+    return () => { live = false; };
+  }, [ready, serviceCount, linkedEstimate, selectedCustomer?.id]);
+}
+
+export default function CreateAppointmentModal({ defaultDate, defaultWindowStart, defaultDurationMinutes, defaultTechId, defaultCustomer = null, defaultPropertyId = null, defaultEstimateId = null, defaultInternalNotes = '', defaultServiceName, defaultAnnualPrepay = false, newCallerBooking = false, requireTimeChoice = false, reminderConfig = null, onClose, onCreated, onChange }) {
   const [modalMode, setModalMode] = useState('appointment');
   const [reminderSubmitting, setReminderSubmitting] = useState(false);
   const closeBlockedRef = useRef(false);
@@ -2311,36 +2364,11 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     let superseded = false;
     const handle = setTimeout(async () => {
       try {
-        const params = new URLSearchParams();
-        params.set('search', q);
-        params.set('is_active', 'true');
-        params.set('picker', '1');
-        // Hide retired-for-sale rows (quarterly T&S, retired 2026-09-24);
-        // a customer who already has visits on one (the grandfathered plan) still
-        // sees it for a catch-up visit.
-        params.set('sellable', 'true');
-        if (selectedCustomer?.id) params.set('sellable_customer_id', selectedCustomer.id);
-        params.set('limit', '50');
-        const r = await adminFetch(`/admin/services?${params}`);
+        const rawServices = await searchBookableServices(q, selectedCustomer?.id);
         if (superseded) return;
-        const rawServices = r.services || [];
         const stdLawnRow = rawServices.find((s) => s.service_key === 'lawn_care_recurring');
         if (stdLawnRow) setLawnStandardRetired(stdLawnRow.retired_for_sale === true);
-        setServiceResults(rawServices.map((s) => ({
-          id: s.id,
-          service_key: s.service_key,
-          name: s.name,
-          category: s.category,
-          billing_type: s.billing_type,
-          frequency: s.frequency,
-          visits_per_year: s.visits_per_year,
-          duration: s.default_duration_minutes,
-          priceMin: s.price_range_min ?? s.base_price,
-          priceMax: s.price_range_max ?? s.base_price,
-          base_price: s.base_price,
-          default_duration_minutes: s.default_duration_minutes,
-          retiredForSale: s.retired_for_sale === true,
-        })));
+        setServiceResults(rawServices.map(serviceChoice));
       } catch {
         if (!superseded) setServiceResults(null); // null = the search failed
       } finally {
@@ -2364,12 +2392,12 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     // the new customer) vouches for its own retired lines on the server
     // (retiredSaleKeysVouchedByAcceptedEstimate), so they stay. A quote owned
     // by another customer is unlinked, lines and all, by the estimate effect
-    // below (codex r2 on #4855).
-    const keptQuote = defaultEstimateId && linkedEstimate?.status === 'accepted'
-      && (!linkedEstimate.customerId || String(linkedEstimate.customerId) === String(customerId || ''))
+    // below (codex r2 on #4855). A German roach cleanout, and work off the list since 2026-12-27, is honored at any status.
+    const keptQuote = defaultEstimateId && linkedEstimate && (!linkedEstimate.customerId || String(linkedEstimate.customerId) === String(customerId || ''))
       ? String(linkedEstimate.id)
       : null;
-    const drops = (line) => lineIsRetiredSale(line) && !(keptQuote && String(line.sourceEstimateId ?? '') === keptQuote);
+    const honored = (line) => linkedEstimate.status === 'accepted' || [line.serviceKey, retiredSaleKeyForLabel(line.name)].some((key) => key === 'german_roach' || REMOVED_SERVICES[key]);
+    const drops = (line) => lineIsRetiredSale(line) && !(keptQuote && String(line.sourceEstimateId ?? '') === keptQuote && honored(line));
     setServices((arr) => (arr.some(drops) ? arr.filter((line) => !drops(line)) : arr));
     // The previous customer's search results (a retired row among them) are
     // not offered to the next one while their own search is in flight.
@@ -2382,10 +2410,10 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   const resetAddressDerivedState = () => {
     if (appliedSuggestionRef.current) {
       // The adopted technician/time was a detour scored at the previous
-      // address; back to auto-assign so the save re-evaluates at this one.
+      // address; back to who the form opens on.
       appliedSuggestionRef.current = false;
-      setTechMode('auto');
-      setTechId('');
+      setTechMode(homeTechId ? 'choose' : 'auto');
+      setTechId(homeTechId);
     }
   };
 
@@ -2596,6 +2624,8 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   const [techMode, setTechMode] = useState(defaultTechId ? 'choose' : 'auto');
   const [techId, setTechId] = useState(defaultTechId || '');
   const [techs, setTechs] = useState([]);
+  // Who the form opens on when it was not started from someone's lane: Adam in the admin portal, else the signed-in technician.
+  const [homeTechId, setHomeTechId] = useState('');
   const [skipWeekends, setSkipWeekends] = useState(false);
   const [weekendShift, setWeekendShift] = useState('forward'); // 'forward' (Mon) | 'back' (Fri)
   // Fixed-count recurring: '' (default) means ongoing/auto-extend; any
@@ -3078,6 +3108,11 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     // Deliberately keyed on the schedule-estimate pipeline state only.
   }, [visibleScheduleEstimates, bookingPropertyState, bookingProperties, scheduleEstimatesLoading, scheduleEstimateError, linkedEstimate, selectedCustomer?.id, services.length]);
 
+  useServiceNamedOnCall(defaultServiceName, {
+    selectedCustomer, addingCustomer: showQuickAdd, scheduleEstimatesLoading, bookingPropertyState, linkedEstimate,
+    serviceCount: services.length, quoteApplied: autoAppliedScheduleEstimateRef, addService: addServiceFromCatalog,
+  });
+
   const defaultEstimateAppliedRef = useRef(false);
   useEffect(() => {
     if (!defaultEstimateId || defaultEstimateAppliedRef.current) return;
@@ -3503,6 +3538,11 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
         const r = await adminFetch('/admin/technicians');
         if (r.technicians) setTechs(r.technicians);
         else if (Array.isArray(r)) setTechs(r);
+        if (r.defaultTechnicianId) {
+          setHomeTechId(r.defaultTechnicianId);
+          setTechId((current) => current || r.defaultTechnicianId);
+          setTechMode('choose');
+        }
       } catch { /* techs not critical */ }
     })();
   }, []);
@@ -4754,10 +4794,11 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     if (!manualPrepayArmable) setBillAsManualPrepay(false);
   }, [manualPrepayArmable]);
 
-  // Compute window_end given a start time and a duration in minutes.
+  // Compute window_end given a start time and a duration in minutes. A short job still
+  // holds its full hour (owner 2026-12-27); its own minutes save as estimatedDuration.
   const computeWindowEnd = (start, durationMin) => {
     const [h, m] = start.split(':').map(Number);
-    const endMin = h * 60 + m + Math.max(durationMin || 0, 30);
+    const endMin = h * 60 + m + Math.max(durationMin || 0, 60);
     return `${String(Math.floor(endMin / 60)).padStart(2, '0')}:${String(endMin % 60).padStart(2, '0')}`;
   };
 
@@ -6630,8 +6671,6 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                               borderRadius: 999,
                               border: `1px solid ${D.border}`,
                               background: D.bg,
-                              textTransform: 'uppercase',
-                              letterSpacing: 0.5,
                               fontSize: 14,
                             }}>
                               {accepted ? 'Accepted' : 'Not yet accepted'}
@@ -6710,7 +6749,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                         });
                         return (
                           <div style={{ marginTop: 10 }}>
-                            <div style={{ fontSize: 14, textTransform: 'uppercase', letterSpacing: 0.5, color: D.muted, marginBottom: 6 }}>
+                            <div style={{ fontSize: 14, color: D.muted, marginBottom: 6 }}>
                               Billing on acceptance
                             </div>
                             <div style={{ display: 'flex', gap: 8 }}>
@@ -7337,7 +7376,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
             : (eligible ? `Annual prepay — invoices ${formatMoney(manualPrepay.prepayTotal)}` : 'Annual prepay');
           return (
             <div style={sectionStyle}>
-              <div style={{ fontSize: 14, textTransform: 'uppercase', letterSpacing: 0.5, color: D.muted, marginBottom: 6 }}>
+              <div style={{ fontSize: 14, color: D.muted, marginBottom: 6 }}>
                 Billing
               </div>
               <div style={{ display: 'flex', gap: 8 }}>
@@ -7460,21 +7499,15 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
         {/* Section 3b: Technician — its own section below Recurring */}
         <div style={sectionStyle}>
           <div style={{ fontSize: 16, fontWeight: 600, color: D.text, marginBottom: 10 }}>Technician</div>
-          <div style={{ display: 'flex', gap: 6 }}>
-            {[{ v: 'auto', l: 'Auto' }, { v: 'choose', l: 'Choose' }].map(o => (
-              <button key={o.v} onClick={() => setTechMode(o.v)} style={{
-                flex: 1, padding: '10px 8px', borderRadius: 8, border: `1px solid ${techMode === o.v ? D.teal : D.border}`,
-                background: techMode === o.v ? 'var(--surface-active)' : D.input, color: techMode === o.v ? 'var(--waves-ocean)' : D.text,
-                fontSize: 14, cursor: 'pointer', minHeight: 44,
-              }}>{o.l}</button>
-            ))}
-          </div>
-          {techMode === 'choose' && (
-            <select aria-label="Technician" value={techId} onChange={e => setTechId(e.target.value)} style={{ ...inputStyle, marginTop: 8 }}>
-              <option value="">Select technician...</option>
-              {techs.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
-            </select>
-          )}
+          <select
+            aria-label="Technician"
+            value={techMode === 'choose' ? techId : ''}
+            onChange={(e) => { setTechMode(e.target.value ? 'choose' : 'auto'); setTechId(e.target.value); }}
+            style={inputStyle}
+          >
+            <option value="">Auto</option>
+            {techs.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
         </div>
 
         {/* Section 4: Notes & Confirm */}

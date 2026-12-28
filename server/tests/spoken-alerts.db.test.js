@@ -1,3 +1,6 @@
+// These are the alerts as a technician gets them; tech-alerts-off*.test.js covers the switch off.
+process.env.GATE_TECH_ALERTS = 'true';
+
 // Spoken alerts, dry run, through PostgreSQL: the real service writes the real table. Synthetic rows only, each test
 // in a transaction that is rolled back. Skips without DATABASE_URL (CI runs it against the migrated database).
 const SKIP = !process.env.DATABASE_URL;
@@ -506,6 +509,22 @@ describeDb('spoken alerts dry run', () => {
       await trx('notification_preferences').where({ admin_user_id: tech.id, trigger_key: 'all' }).del();
       await text(await addText(customer, 'The gate is still open'));
       expect(apns.send).toHaveBeenCalledTimes(1);
+    });
+
+    test('technician alerts off: nothing is spoken, and his own switch stays as he set it', async () => {
+      const customer = await addCustomer('+12025550101');
+      await addVisit(customer);
+      await logTrip('trip-end', -600);
+      await addPhone();
+      await spokenPush.setOn(tech.id, true);
+      delete process.env.GATE_TECH_ALERTS;
+      try {
+        await text(await addText(customer, 'The gate is open'));
+        expect(apns.send).not.toHaveBeenCalled();
+        expect(await spokenPush.speechSettings(tech.id)).toMatchObject({ on: true });
+      } finally {
+        process.env.GATE_TECH_ALERTS = 'true';
+      }
     });
 
     test('its own quiet push: the sentences in speak, only counts on the screen, no word in the row or the log', async () => {

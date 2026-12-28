@@ -94,7 +94,7 @@ export function MarginCalculator({ sample, onSampleChange, lastPriceRequest }) {
     <Card>
       <CardBody className="space-y-4">
         {/* Locked while it calculates, so the numbers below always belong to these boxes. */}
-        <fieldset disabled={loading} className="contents"><div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+        <fieldset data-swipe-free disabled={loading} className="contents"><div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
           {SIZES.map(([field, label]) => <Field key={field} label={label}><Input type="number" inputMode="numeric" value={sample[field]} onChange={(event) => change(field, Number(event.target.value))} className="u-nums" /></Field>)}
           <Field label="WaveGuard"><Select value={tier} onChange={(event) => change("tier", event.target.value)}><option value="bronze">Bronze</option><option value="silver">Silver</option><option value="gold">Gold</option><option value="platinum">Platinum</option></Select></Field>
         </div></fieldset>

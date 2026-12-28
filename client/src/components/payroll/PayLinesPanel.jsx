@@ -180,15 +180,15 @@ export default function PayLinesPanel({ call, weekStart, refreshKey, onChanged }
             {KINDS.map(kind => <option key={kind.value} value={kind.value}>{kind.label}</option>)}
           </Select>
         </Field>
-        <Field label="Amount ($)" required help="Dollars, at most 2 decimals.">
+        <Field label="Amount ($)" required>
           <Input inputMode="decimal" autoComplete="off" placeholder="30.00" value={form.amount} onChange={set('amount')} />
         </Field>
-        <Field label="Earned in the week of" required help="The pay run for this week or a later one pays it.">
+        <Field label="Earned in the week of" required>
           <Select value={earned} onChange={set('earnedWeekStart')}>
             {weeks.map(start => <option key={start} value={start}>{weekLabel(start)}</option>)}
           </Select>
         </Field>
-        <Field label="Covers from" help="Only for pay that covers several weeks.">
+        <Field label="Covers from">
           <Input type="date" value={form.coversFrom} onChange={set('coversFrom')} />
         </Field>
         <Field label="Covers to">
@@ -201,7 +201,6 @@ export default function PayLinesPanel({ call, weekStart, refreshKey, onChanged }
       </form>
     </Card>
 
-    {open.length === 0 && <p className="m-0">No pay lines waiting for a pay run.</p>}
     {open.length > 0 && <div className="grid gap-1">
       <h4 className="m-0 text-ui-body font-medium">Waiting for a pay run</h4>
       <LinesTable title="Pay lines waiting" lines={open} busy={busy} onRemove={remove} />

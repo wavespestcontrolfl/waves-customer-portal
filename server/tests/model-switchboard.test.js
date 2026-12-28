@@ -304,23 +304,6 @@ describe('model-switchboard', () => {
     }
   });
 
-  it('an unguarded ladder keeps a fallback that resolves to the same model (video_gen calls every leg)', () => {
-    const prev = { MODEL_GEMINI_VIDEO: process.env.MODEL_GEMINI_VIDEO, MODEL_GEMINI_VIDEO_QUALITY: process.env.MODEL_GEMINI_VIDEO_QUALITY };
-    try {
-      process.env.MODEL_GEMINI_VIDEO = 'veo-9.9-same';
-      process.env.MODEL_GEMINI_VIDEO_QUALITY = 'veo-9.9-same';
-      jest.resetModules();
-      const { lanes } = require('../services/model-switchboard').getSwitchboard();
-      const video = lanes.find((l) => l.id === 'video_gen');
-      expect(video.primary.model).toBe('veo-9.9-same');
-      expect(video.fallback.model).toBe('veo-9.9-same');
-      expect(video.fallback.skipped).toBeUndefined();
-    } finally {
-      for (const [k, v] of Object.entries(prev)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
-      jest.resetModules();
-    }
-  });
-
   it('a split GEMINI_VISION_FALLBACK_MODEL re-arms the retry leg on every photo ladder', () => {
     const prev = process.env.GEMINI_VISION_FALLBACK_MODEL;
     try {
@@ -398,36 +381,6 @@ describe('model-switchboard', () => {
     expect(lane.note).toMatch(/Images 2\.6 leads since 2026-11-20/);
   });
 
-  it('the social image lane runs the blog chain\'s legs (Images 2.6 first, owner 2026-11-20), env SOCIAL_IMAGE_PROVIDER', () => {
-    const { SOCIAL_DEFAULT_CHAIN } = require('../services/social-creative-engine');
-    const { parseChain, MODEL_MAP } = require('../services/content/image-generator')._internals;
-    const chainModels = parseChain(SOCIAL_DEFAULT_CHAIN).map((slug) => MODEL_MAP[slug].model);
-    expect(SOCIAL_DEFAULT_CHAIN).toBe('gpt-image-2.6-sunburst,gpt-image-2.5-sunburst,gpt-image-2,gpt-image-1.5,gpt-image-1');
-    const prev = process.env.SOCIAL_IMAGE_PROVIDER;
-    try {
-      delete process.env.SOCIAL_IMAGE_PROVIDER;
-      jest.resetModules();
-      let lane = require('../services/model-switchboard').getSwitchboard().lanes.find((l) => l.id === 'social_image_gen');
-      expect(lane.file).toBe('social-creative-engine.js');
-      expect(lane.lock).toBeTruthy();
-      expect(lane.primary.model).toBe(chainModels[0]);
-      expect(lane.primary.model).toBe('gpt-image-2.6-sunburst');
-      expect(lane.fallback.model).toBe(chainModels[1]);
-      expect(lane.fallback.model).toBe('gpt-image-2.5-sunburst');
-
-      process.env.SOCIAL_IMAGE_PROVIDER = 'gemini-image-best, gpt-image-1';
-      jest.resetModules();
-      lane = require('../services/model-switchboard').getSwitchboard().lanes.find((l) => l.id === 'social_image_gen');
-      // Same SynthID filter as the blog chain drops the Gemini slug.
-      expect(lane.primary.model).toBe('gpt-image-1');
-      expect(lane.primary.provider).toBe('openai');
-      expect(lane.primary.setEnv).toBe('SOCIAL_IMAGE_PROVIDER');
-    } finally {
-      if (prev === undefined) delete process.env.SOCIAL_IMAGE_PROVIDER; else process.env.SOCIAL_IMAGE_PROVIDER = prev;
-      jest.resetModules();
-    }
-  });
-
   it('with ALLOW_PIXEL_WATERMARKED_IMAGE_PROVIDERS=true the blog image lane still leads on Images 2.6 (the Gemini legs sit past the card\'s first two legs, Codex r3 P2 on #4717 predates the sunburst reorder)', () => {
     const prev = process.env.ALLOW_PIXEL_WATERMARKED_IMAGE_PROVIDERS;
     const prevChain = process.env.BLOG_IMAGE_PROVIDER;
@@ -470,7 +423,7 @@ describe('model-switchboard', () => {
 
   it('locks the lanes a generic picker must not move', () => {
     const { lanes, selectors } = sb.getSwitchboard();
-    for (const id of ['call_extraction', 'transcription', 'embeddings', 'image_gen', 'social_image_gen', 'mentions_prober']) {
+    for (const id of ['call_extraction', 'transcription', 'embeddings', 'image_gen', 'mentions_prober']) {
       expect(lanes.find((l) => l.id === id).lock).toBeTruthy();
     }
     expect(selectors.find((s) => s.key === 'OPENAI_EMBEDDING').lock.kind).toBe('migration');
@@ -532,8 +485,9 @@ describe('model-switchboard', () => {
     // SMS_OPERATIONAL_ACTIONS: its default (Sonnet 5.5) is a requires:'deep' model; its one site goes through llm/call.js.
     // EMAIL_CLASSIFY: its default (Opus 5.5) is a requires:'deep' model; its one site goes through llm/call.js.
     // REVIEW_ASK_COMMS: its default (Sonnet 5.5) is a requires:'deep' model; its site goes through llm/call.js.
+    // DASHBOARD_READER: its default (Opus 5.6) is a requires:'deep' model; its one site goes through llm/call.js.
     // SMS_TONE_REWRITE: its default (Opus 5.6) is a requires:'deep' model; its one site goes through llm/call.js.
-    expect(deepSafe).toEqual(['ADS_ADVISOR', 'AUTO_DISPATCH_PROOFREADER', 'CONTENT', 'DEEP', 'EMAIL_CLASSIFY', 'EXTREME', 'FAST', 'FLAGSHIP', 'LAWN_ASSESSMENT_REFEREE', 'LAWN_CARDS_EXPERT', 'LAWN_CHALLENGE', 'NEWSLETTER', 'REPORT_ASK', 'REVIEW_ASK_COMMS', 'ROUTINE', 'SMS_OPERATIONAL_ACTIONS', 'SMS_SCHEDULING_DECIDE', 'SMS_SONNET', 'SMS_TONE_REWRITE', 'VISION', 'WORKHORSE']);
+    expect(deepSafe).toEqual(['ADS_ADVISOR', 'AUTO_DISPATCH_PROOFREADER', 'CONTENT', 'DASHBOARD_READER', 'DEEP', 'EMAIL_CLASSIFY', 'EXTREME', 'FAST', 'FLAGSHIP', 'LAWN_ASSESSMENT_REFEREE', 'LAWN_CARDS_EXPERT', 'LAWN_CHALLENGE', 'NEWSLETTER', 'REPORT_ASK', 'REVIEW_ASK_COMMS', 'ROUTINE', 'SMS_OPERATIONAL_ACTIONS', 'SMS_SCHEDULING_DECIDE', 'SMS_SONNET', 'SMS_TONE_REWRITE', 'SOCIAL_VIDEO_COPY', 'VISION', 'WORKHORSE']);
     for (const tierKey of ['FLAGSHIP', 'WORKHORSE', 'FAST', 'VISION', 'LAWN_CHALLENGE', 'SMS_SONNET']) {
       const sel = selectors.find((s) => s.key === tierKey);
       expect(sel.accepts.catalogOnly).toBe(true);

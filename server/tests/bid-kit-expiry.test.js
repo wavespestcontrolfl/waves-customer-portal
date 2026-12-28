@@ -338,7 +338,7 @@ describe('the daily ring budget (docs/admin-notifications.md rule 3)', () => {
     const [category, headline, why, opts] = standing[0];
     expect(category).toBe('system');
     expect(headline).toBe('Estimates — renew 9 more bid papers');
-    expect(why).toBe('9 more papers expire within 30 days; the full list is under Show full text.');
+    expect(why).toBe('9 more papers expire within 30 days; the full list is on this card.');
     expect(opts).toMatchObject({ bell: true, refreshOnDedupe: true, link: '/admin/bids?tab=kit' }); // admitted by the bell policy, kept off the bell by feed: 'activity'
     expect(opts.metadata).toMatchObject({ count: 9, feed: 'activity', quiet: true, doneWhen: 'count_zero', severity: 'needs-you' });
     expect(opts.metadata.itemKeys).toHaveLength(9);

@@ -1,16 +1,17 @@
 // admin-ui-standard: v1
-// One technician on the Board: ways to reach them, where they are, and the stops they still have today. The board is live, so what a
-// row says is always of now. Only the phone number and the order of the stops are asked for.
+// One technician on the Board, under the map of their route: ways to reach them, the stops they still have today, and marking them out.
+// The board is live, so what a row says is always of now. Only the phone number is asked for here.
 import { useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import useStaffMessageLink from '../../../components/admin/useStaffMessageLink';
-import { InfoSheet, OpenRow, RowCard } from '../../../components/protocols/SheetRows';
-import { formatTimeWindow } from '../../../components/schedule/timeWindow';
+import { OpenRow, RowCard } from '../../../components/protocols/SheetRows';
 import { ActionFeedback, buttonStyles } from '../../../components/ui';
 import { adminFetch } from '../../../utils/admin-fetch';
 import useOfficeList from '../followUps/useOfficeList';
+import Arrival from './Arrival';
 import OutToday from './OutToday';
-import { OVER, byTime, customerOf, doing, oldGps, stopOf, street, useClock } from './whereabouts';
+import { timeOf } from './routes';
+import { customerOf, doing, oldGps, useClock } from './whereabouts';
 
 const readTechnician = (id) => adminFetch(`/admin/dispatch/techs/${id}`);
 
@@ -27,52 +28,35 @@ function Reach({ tech, phone }) {
   );
 }
 
-function Now({ tech, stop, onOpenJob }) {
+function StopRow({ stop, onOpen }) {
+  const { job } = stop;
+  const name = customerOf(job);
+  return (
+    <OpenRow picture={<span className="w-12 shrink-0 font-semibold u-nums">{timeOf(job)}</span>} name={name} note={job.service_type}
+      value={<Arrival stop={stop} />} onOpen={onOpen} />
+  );
+}
+
+// Off, on a break or with nothing left: no stop below says it. Out says so itself.
+function Standing({ tech, stops }) {
+  if (tech.out_today || (stops.length && !tech.off_today && tech.status !== 'break')) return null;
+  return <RowCard><OpenRow name={doing(tech)} /></RowCard>;
+}
+
+export default function TechnicianSheet({ route: { tech, stops }, onOpenJob, onAbsenceChanged }) {
+  const { data, failed, read } = useOfficeList(useCallback(() => readTechnician(tech.id), [tech.id]));
   const old = oldGps(tech, useClock());
-  const place = stop && [stop.customer_name, street(stop)].filter(Boolean).join(', ');
-  return (
-    <RowCard title="Now">
-      <OpenRow name={doing(tech)} onOpen={stop ? () => onOpenJob(stop.id) : undefined}
-        note={(place || old) && <>{place}{old && <span className="block text-alert-fg">{old}</span>}</>} />
-    </RowCard>
+  const list = stops.length > 0 && (
+    <RowCard key="stops">{stops.map((stop) => <StopRow key={stop.job.id} stop={stop} onOpen={() => onOpenJob(stop.job.id)} />)}</RowCard>
   );
-}
-
-// The stops still to come after the one they are at, in the order of the route. While that is not known for each of them, by their times.
-function comingStops(jobs, tech, stop, route = []) {
-  const coming = jobs.filter((job) => job.technician_id === tech.id && job !== stop && !OVER.includes(job.status));
-  const place = new Map(route.map(({ job_id: id }, index) => [id, index]));
-  return coming.sort(coming.every((job) => place.has(job.id)) ? (a, b) => place.get(a.id) - place.get(b.id) : byTime);
-}
-
-function Stops({ title, stops, onOpenJob }) {
-  if (!stops.length) return null;
-  return (
-    <RowCard title={title}>
-      {stops.map((job) => (
-        <OpenRow key={job.id} name={customerOf(job)} value={formatTimeWindow(job.window_start, job.window_end) || 'Any time'} onOpen={() => onOpenJob(job.id)} />
-      ))}
-    </RowCard>
-  );
-}
-
-export default function TechnicianSheet({ tech, jobs, jobsById, onOpenJob, onAbsenceChanged, onClose }) {
-  // Read again when one of their stops comes, goes or changes.
-  const theirs = jobs.filter((job) => job.technician_id === tech.id).map((job) => [job.id, job.status, job.window_start].join(' ')).join();
-  const { data, failed, read } = useOfficeList(useCallback(() => readTechnician(tech.id), [tech.id]), theirs);
-  const stop = stopOf(tech, jobsById.get(tech.current_job_id));
-  const isOut = tech.out_today;
-  // An order from before a failed read may be old.
-  const coming = comingStops(jobs, tech, stop, failed ? [] : data?.route);
-  const missing = [!data && 'phone number', coming.length > 1 && 'order of the stops'].filter(Boolean).join(' and ');
-  const stops = <Stops key="stops" title={isOut ? 'Stops' : 'Next'} stops={coming} onOpenJob={onOpenJob} />;
   const out = <OutToday key="out" tech={tech} onChanged={onAbsenceChanged} />;
   return (
-    <InfoSheet title={tech.name} swipeToClose={false} onClose={onClose}>
+    <div className="space-y-5">
       <Reach tech={tech} phone={data?.phone} />
-      {failed && missing && <ActionFeedback error onRetry={read}>The {missing} did not load.</ActionFeedback>}
-      {(stop || !isOut) && <Now tech={tech} stop={stop} onOpenJob={onOpenJob} />}
-      {isOut ? [out, stops] : [stops, out]}
-    </InfoSheet>
+      {failed && !data && <ActionFeedback error onRetry={read}>The phone number did not load.</ActionFeedback>}
+      {old && <ActionFeedback error>{old}</ActionFeedback>}
+      <Standing tech={tech} stops={stops} />
+      {tech.out_today ? [out, list] : [list, out]}
+    </div>
   );
 }

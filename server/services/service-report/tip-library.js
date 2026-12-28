@@ -881,9 +881,9 @@ const TIPS = Object.freeze([
 
   // ── German roaches (service tips, owner-approved 2026-10-02) ──────────────────────────────────────────────
   {
-    // German roach services only: cockroach_control and pest_initial_roach
-    // are priced on the native-roach scale, so German-roach advice is not
-    // theirs (Codex #5582).
+    // German roach services only. A Cockroach Treatment treats either roach:
+    // roach-kind.js roachTipKey asks for german_roach when it is German and
+    // cockroach_control (the native tips) when it is native.
     id: 'gr_bait_spots', group: 'roaches', label: "Clean around the bait spots",
     aftercare: true, keywords: ["bait", "gel", "cabinet", "wipe", "cleaner"], lines: ["pest"], season: 'all',
     services: ["german_roach", "german_roach_initial", "pest_initial_german_knockdown"],

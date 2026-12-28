@@ -31,6 +31,7 @@ async function revenueFor(period, date, records) {
       leftJoin() { return query; },
       select() { return query; },
       whereNull() { return query; },
+      whereIn() { return query; },
       count() { return query; },
       first: async () => ({ count: 0 }),
       then(resolve, reject) {

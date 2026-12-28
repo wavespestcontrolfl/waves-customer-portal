@@ -90,8 +90,8 @@ describe('gate on', () => {
 
   test('prompt version is bumped, distinguishable, and fits the column', () => {
     // '_cf' = COMPANY FACTS, '_cfl' = + LABEL FACTS (PR #5416), '_cflv' = + VISIT STATUS & OPEN LOOPS (PR #5499), 'cflvp' = + PAYMENT FACTS (PR #5331), numeric token 5 = FREE RE-SERVICE (PR #5336) + a fresh identity above PR #5334's 3 (LIVE ETA) and #5416's 3_cfl (4 was the pre-contract claim checker, never merged); '7_m' (#5610) = the compact scheme: number 6 + one cumulative key 'm' (+ MISSED VISIT).
-    expect(REAL_ANSWERS_PROMPT_VERSION).toBe('house_voice_v12_real_answers121o');
-    expect(currentPromptVersion()).toBe('house_voice_v12_real_answers121o+e');
+    expect(REAL_ANSWERS_PROMPT_VERSION).toBe('house_voice_v12_real_answers125o');
+    expect(currentPromptVersion()).toBe('house_voice_v12_real_answers125o+e');
     expect(currentPromptVersion()).not.toBe('house_voice_v12_real_answers');
     expect(currentPromptVersion()).not.toBe('house_voice_v12_real_answers_cf');
     expect(currentPromptVersion()).not.toBe('house_voice_v12_real_answers2');
@@ -106,7 +106,7 @@ describe('service knowledge (owner-approved 2026-10-03)', () => {
   test('the five shipped lines are in the section, word for word', () => {
     const section = renderCompanyFactsSection();
     for (const line of [
-      'A standalone cockroach treatment (one that is not part of a recurring plan) is two visits for one price. The second visit is included. A German roach cleanout can take more visits, depending on how heavy it is.',
+      'A standalone cockroach treatment for a home (one that is not part of a recurring plan) is two visits for one price, German roaches included. The second visit is included.',
       'There is no deposit. New recurring customers who pay by card save the card when they book and are charged after the first visit.',
       'New residential lawn plans run 9 or 12 applications a year.',
       'Arrival windows are two hours and start on the hour.',
@@ -174,7 +174,9 @@ describe('answer-book facts (owner 2026-10-21/22)', () => {
     expect(section()).not.toMatch(/@|\d{3}[-.\s]\d{4}/);
   });
   test('the retired wording is kept verbatim so earlier stored renders can be rebuilt', () => {
-    expect(Object.keys(RETIRED_COMPANY_FACT_LINES).sort()).toEqual(['0', '10', '22', '28', '6']);
+    expect(Object.keys(RETIRED_COMPANY_FACT_LINES).sort()).toEqual(['0', '10', '11', '22', '28', '6']);
+    expect(RETIRED_COMPANY_FACT_LINES[11]).toContain('can take more visits');
+    expect(COMPANY_FACTS[11]).not.toContain('more visits');
     // line 6, holidays: 2026-11-24 observed-weekday wording (retired 2026-12-15 "actual only"); original pre-2026-11-24 wording moved to OLDER_RETIRED
     expect(RETIRED_COMPANY_FACT_LINES[6]).toContain('falls on a Saturday, we are also closed the Friday before');
     expect(RETIRED_COMPANY_FACT_LINES[28]).toContain('fix the moisture problems');
@@ -668,18 +670,19 @@ describe('earlier COMPANY FACTS renders in stored facts blocks', () => {
   const facts = require('../services/sms-company-facts');
   const { LABEL_FACTS_NONE_SECTION } = require('../services/sms-label-facts');
   const { exactLabelFactsSection: labelSectionOf } = facts;
-  const beforeTaexxCleanupRender = facts.knownCompanyFactsRenders()[1]; // the 38-line render live 2026-12-17 to 2026-12-18 (prompts 109n to 112n, PR #9559)
-  const beforeSouthHillsboroughDropRender = facts.knownCompanyFactsRenders()[2]; // the 38-line render live 2026-12-15 to 2026-12-17 (prompts 105n to 108n, PR #9465)
-  const beforeAchFactRender = facts.knownCompanyFactsRenders()[3]; // the 37-line render live 2026-12-15 (prompts 101n to 104n, PR #9455)
-  const observedHolidaysRender = facts.knownCompanyFactsRenders()[4]; // the 37-line render live briefly on 2026-12-15 (prompts 97n to 100n): observed-weekday line 6
-  const beforeDec15Render = facts.knownCompanyFactsRenders()[5]; // the 36-line render live 2026-11-25 to 2026-12-15 (prompts 53 to 96)
-  const beforeStaffFactsRender = facts.knownCompanyFactsRenders()[6]; // the 29-line render live 2026-11-25 (prompts 45 to 52)
-  const beforeStandingAnswersRender = facts.knownCompanyFactsRenders()[7]; // the 26-line render live 2026-11-24 to 2026-11-25 (prompts 41 to 44)
-  const holidaysRender = facts.knownCompanyFactsRenders()[8]; // the 26-line render with the pre-2026-11-24 holidays line 6 (prompts 25 to 28 and 37 to 40)
-  const holdRender = facts.knownCompanyFactsRenders()[9]; // the 26-line render of the seven-place hold (prompts 33 to 36)
-  const serviceAreaRender = facts.knownCompanyFactsRenders()[10]; // the 26-line render of the six-place hold (prompts 29 to 32)
-  const oldRender = facts.knownCompanyFactsRenders()[11]; // the 19-line render live from 2026-10-09 to 2026-10-22
-  const oldestRender = facts.knownCompanyFactsRenders()[12]; // the 16-line render of 2026-10-03
+  const beforeRoachRender = facts.knownCompanyFactsRenders()[1]; // the 38-line render live 2026-12-18 to 2026-12-26 (prompts 113n to 124o, PR #9573)
+  const beforeTaexxCleanupRender = facts.knownCompanyFactsRenders()[2]; // the 38-line render live 2026-12-17 to 2026-12-18 (prompts 109n to 112n, PR #9559)
+  const beforeSouthHillsboroughDropRender = facts.knownCompanyFactsRenders()[3]; // the 38-line render live 2026-12-15 to 2026-12-17 (prompts 105n to 108n, PR #9465)
+  const beforeAchFactRender = facts.knownCompanyFactsRenders()[4]; // the 37-line render live 2026-12-15 (prompts 101n to 104n, PR #9455)
+  const observedHolidaysRender = facts.knownCompanyFactsRenders()[5]; // the 37-line render live briefly on 2026-12-15 (prompts 97n to 100n): observed-weekday line 6
+  const beforeDec15Render = facts.knownCompanyFactsRenders()[6]; // the 36-line render live 2026-11-25 to 2026-12-15 (prompts 53 to 96)
+  const beforeStaffFactsRender = facts.knownCompanyFactsRenders()[7]; // the 29-line render live 2026-11-25 (prompts 45 to 52)
+  const beforeStandingAnswersRender = facts.knownCompanyFactsRenders()[8]; // the 26-line render live 2026-11-24 to 2026-11-25 (prompts 41 to 44)
+  const holidaysRender = facts.knownCompanyFactsRenders()[9]; // the 26-line render with the pre-2026-11-24 holidays line 6 (prompts 25 to 28 and 37 to 40)
+  const holdRender = facts.knownCompanyFactsRenders()[10]; // the 26-line render of the seven-place hold (prompts 33 to 36)
+  const serviceAreaRender = facts.knownCompanyFactsRenders()[11]; // the 26-line render of the six-place hold (prompts 29 to 32)
+  const oldRender = facts.knownCompanyFactsRenders()[12]; // the 19-line render live from 2026-10-09 to 2026-10-22
+  const oldestRender = facts.knownCompanyFactsRenders()[13]; // the 16-line render of 2026-10-03
   // per-customer head long enough that the company section would not fit a raw 6,000-char prefix
   const head = `CUSTOMER: synthetic\n${Array.from({ length: 110 }, (_, n) => `SERVICE HISTORY ${n}: Quarterly Pest completed`).join('\n')}\n`;
   const tail = 'BILLING:\n- balance: none\nRECENT PHONE CALLS:\n- 2026-10-01: caller was told the tech arrives Thursday\nRECENT SMS THREAD:\n[CUSTOMER] THREAD_SENTINEL';
@@ -714,17 +717,20 @@ describe('earlier COMPANY FACTS renders in stored facts blocks', () => {
       expect(hold).not.toContain('Charlotte County except Punta Gorda');
       expect(hold).not.toContain('accept cards at the visit, never cash');
       expect(hold).not.toContain('include an interior spray as well as the exterior');
-      // two lines differ from today's render: the service-area line 22 and the holidays line 6
-      expect(facts.renderCompanyFactsSection().split('\n').slice(0, 27).filter((l, i) => l !== hold.split('\n')[i])).toHaveLength(2);
+      // three lines differ from today's render: the German roach line 11, the service-area line 22 and the holidays line 6
+      expect(facts.renderCompanyFactsSection().split('\n').slice(0, 27).filter((l, i) => l !== hold.split('\n')[i])).toHaveLength(3);
       expect(hold).toContain('We work Sundays and holidays, same as any other day.');
     }
-    // the 38-line render live 2026-12-17 to 2026-12-18 (#9559, prompts 109n to 112n) differs from today's render in line 28 only
+    // every render before 2026-12-26 also has the old German roach line 11, so each count below includes it
+    expect(facts.renderCompanyFactsSection().split('\n').filter((l, i) => l !== beforeRoachRender.split('\n')[i])).toHaveLength(1);
+    expect(beforeRoachRender).toContain('can take more visits');
+    // the 38-line render live 2026-12-17 to 2026-12-18 (#9559, prompts 109n to 112n) differs from today's render in lines 11 and 28
     expect(beforeTaexxCleanupRender.split('\n').filter((l) => l.startsWith('- '))).toHaveLength(38);
-    expect(facts.renderCompanyFactsSection().split('\n').filter((l, i) => l !== beforeTaexxCleanupRender.split('\n')[i])).toHaveLength(1);
+    expect(facts.renderCompanyFactsSection().split('\n').filter((l, i) => l !== beforeTaexxCleanupRender.split('\n')[i])).toHaveLength(2);
     expect(beforeTaexxCleanupRender).toContain('fix the moisture problems');
-    // the 38-line render live 2026-12-15 to 2026-12-17 (#9465, prompts 105n to 108n) differs from today's render in lines 22 and 28
+    // the 38-line render live 2026-12-15 to 2026-12-17 (#9465, prompts 105n to 108n) differs from today's render in lines 11, 22 and 28
     expect(beforeSouthHillsboroughDropRender.split('\n').filter((l) => l.startsWith('- '))).toHaveLength(38);
-    expect(facts.renderCompanyFactsSection().split('\n').filter((l, i) => l !== beforeSouthHillsboroughDropRender.split('\n')[i])).toHaveLength(2);
+    expect(facts.renderCompanyFactsSection().split('\n').filter((l, i) => l !== beforeSouthHillsboroughDropRender.split('\n')[i])).toHaveLength(3);
     expect(beforeSouthHillsboroughDropRender).toContain('plus Ruskin, Apollo Beach');
     // the 37-line render live on 2026-12-15 (#9455, prompts 101n to 104n) differs in lines 22 and 28 and omits line 37 (ACH manual entry)
     expect(beforeAchFactRender.split('\n').filter((l) => l.startsWith('- '))).toHaveLength(37);
@@ -732,11 +738,11 @@ describe('earlier COMPANY FACTS renders in stored facts blocks', () => {
     expect(beforeAchFactRender).not.toContain('Enter bank details manually');
     // the 37-line render live briefly on 2026-12-15 (#9451) differs from today's first 37 lines in lines 6, 22 and 28
     expect(observedHolidaysRender.split('\n').filter((l) => l.startsWith('- '))).toHaveLength(37);
-    expect(facts.renderCompanyFactsSection().split('\n').slice(0, 38).filter((l, i) => l !== observedHolidaysRender.split('\n')[i])).toHaveLength(3);
+    expect(facts.renderCompanyFactsSection().split('\n').slice(0, 38).filter((l, i) => l !== observedHolidaysRender.split('\n')[i])).toHaveLength(4);
     expect(observedHolidaysRender).toContain('falls on a Saturday, we are also closed the Friday before');
     // the render before the holidays change differs from today's in the holidays line 6 and service-area line 22
     expect(holidaysRender.split('\n').filter((l) => l.startsWith('- '))).toHaveLength(26);
-    expect(facts.renderCompanyFactsSection().split('\n').slice(0, 27).filter((l, i) => l !== holidaysRender.split('\n')[i])).toHaveLength(2);
+    expect(facts.renderCompanyFactsSection().split('\n').slice(0, 27).filter((l, i) => l !== holidaysRender.split('\n')[i])).toHaveLength(3);
     // the 36-line render live until 2026-12-15 differs in lines 6 and 22 (and omits lines 36-37)
     expect(beforeDec15Render.split('\n').filter((l) => l.startsWith('- '))).toHaveLength(36);
     expect(beforeDec15Render).toContain('falls on a Saturday, we are also closed the Friday before');
@@ -885,16 +891,17 @@ describe('answer-book facts pass the reply guards (Codex #6447 r1/r2)', () => {
     expect(verdict.reason).toMatch(/company fact retired/);
     const snap = await sc.labelFactsSnapshotProviderPreSendCheck({ promptVersion: 'house_voice_v12_real_answers14_n', getBody: () => body })({});
     expect(snap.ok).toBe(false);
-    const fresh = await sc.labelFactsSnapshotProviderPreSendCheck({ promptVersion: 'house_voice_v12_real_answers113n', getBody: () => 'See you Tuesday!' })({});
+    const fresh = await sc.labelFactsSnapshotProviderPreSendCheck({ promptVersion: 'house_voice_v12_real_answers125o', getBody: () => 'See you Tuesday!' })({});
     expect(fresh.ok).toBe(true);
   });
   // Owner ruling 2026-12-18 ("ok clean up", TAEXX 3-fact cleanup): prompts below 113 carried retired in-wall tube wording
   // (and earlier ones carried retired South Hillsborough service-area and holiday wordings too), so an unedited draft from
-  // any prompt below 113 is refused; 113n on are current.
-  test('an unedited draft from any prompt below 113 is refused; 113n and later are not', async () => {
+  // any prompt below 113 is refused. Owner ruling 2026-12-26: prompts below 125 said a German roach cleanout "can take more visits"
+  // (line 11), so they are refused too; 125o on are current.
+  test('an unedited draft from any prompt below 125 is refused; 125o and later are not', async () => {
     const sc = require('../services/agent-decision-send-checks');
     const body = RETIRED_COMPANY_FACT_LINES[28];
-    for (const v of ['25_n', '26_n', '28_n', '29_n', '30_n', '32_n', '33_n', '36_n', '37_n', '40_n', '41_n', '45_n', '53_n', '93_n', '96_n', '97n', '100n', '101n', '104n', '105n', '108n', '109n', '110n', '111n', '112n', '112n+bcelmvA']) {
+    for (const v of ['25_n', '26_n', '28_n', '29_n', '30_n', '32_n', '33_n', '36_n', '37_n', '40_n', '41_n', '45_n', '53_n', '93_n', '96_n', '97n', '100n', '101n', '104n', '105n', '108n', '109n', '110n', '111n', '112n', '113n', '116n', '120n', '121o', '124o+ev', '112n+bcelmvA']) {
       const row = { id: 'd1', input_snapshot: '{}', prompt_version: `house_voice_v12_real_answers${v}`, suggested_message: body };
       // immediate send, scheduled send, the provider-boundary row check and the auto-send snapshot check
       expect(retiredCompanyFactBlock({ decision: row, outgoingBody: body })).toMatch(/company fact retired/);
@@ -905,7 +912,7 @@ describe('answer-book facts pass the reply guards (Codex #6447 r1/r2)', () => {
       // a staff-edited body goes out
       expect(retiredCompanyFactBlock({ decision: row, outgoingBody: `${body} Please confirm.` })).toBeNull();
     }
-    for (const v of ['113n', '114n', '115n', '116n', '113n+e', '114n+c', '116n+bcelmvA']) {
+    for (const v of ['125o', '126o', '127o', '128o', '125o+e', '126o+c', '128o+bcelmvA']) {
       expect(retiredCompanyFactBlock({ decision: { prompt_version: `house_voice_v12_real_answers${v}`, suggested_message: body }, outgoingBody: body })).toBeNull();
     }
     // older than the answer book is still refused
@@ -926,7 +933,7 @@ describe('answer-book facts pass the reply guards (Codex #6447 r1/r2)', () => {
     expect(retiredCompanyFactBlock({ decision, outgoingBody: RETIRED_COMPANY_FACT_LINES[10] })).toMatch(/company fact retired/);
   });
   test('a draft from the current prompts, or not a real-answers draft, is never refused by it', () => {
-    for (const prompt_version of ['house_voice_v12_real_answers113n', 'house_voice_v12_real_answers114n+c', 'house_voice_v12_real_answers116n+ev', 'house_voice_v11', null]) {
+    for (const prompt_version of ['house_voice_v12_real_answers125o', 'house_voice_v12_real_answers126o+c', 'house_voice_v12_real_answers128o+ev', 'house_voice_v11', null]) {
       for (const body of [COMPANY_FACTS[10], 'We don’t take cash during your visit; please pay cash through the office.', COMPANY_FACTS[0]]) {
         expect(retiredCompanyFactBlock({ decision: { prompt_version }, outgoingBody: body })).toBeNull();
       }
@@ -977,7 +984,9 @@ describe('rebaseCompanyFactsToCurrent (sealed-eval freezer)', () => {
   test('every earlier render carries its own retired lines; today\'s render and typed text do not (owner 2026-11-24, 2026-12-15 & 2026-12-18)', () => {
     const { carriesRetiredHolidayLine, carriesRetiredServiceAreaLine } = cf;
     const block = (render, thread = '') => `UPCOMING SERVICES:\n- none\n${render}BILLING:\n- Payment options: card\nRECENT SMS THREAD:\n${thread}`;
-    const [today, ...earlier] = knownCompanyFactsRenders();
+    const [today, beforeRoach, ...earlier] = knownCompanyFactsRenders(); // beforeRoach (#9573, 113n-124o) retired line 11 only
+    expect(carriesRetiredHolidayLine(block(beforeRoach))).toBe(false);
+    expect(carriesRetiredServiceAreaLine(block(beforeRoach))).toBe(false);
     expect(earlier.length).toBeGreaterThan(0);
     // keyed on the recorded render: earlier[0] (#9559, 109n-112n), earlier[1] (#9465, 105n-108n) and earlier[2] (#9455, 101n-104n)
     // already carry today's actual-date-only holidays line; every render before them carries either RETIRED[6] or OLDER_RETIRED[6].
@@ -1006,7 +1015,13 @@ describe('rebaseCompanyFactsToCurrent (sealed-eval freezer)', () => {
   });
   test('the retired topics are those of the block\'s own render: newer renders keep payment/inside-spray exchanges and flag only their retired topics', () => {
     const block = (render) => `UPCOMING SERVICES:\n- none\n${render}BILLING:\n- Payment options: card\nRECENT SMS THREAD:\n`;
-    const [, beforeTaexx, beforeSouthHills, beforeAch, observed37, beforeDec15, beforeStaff, beforeStanding, wasLive26, hold7, hold6, nineteen, sixteen] = [null, ...knownCompanyFactsRenders().slice(1)];
+    const [, beforeRoach, beforeTaexx, beforeSouthHills, beforeAch, observed37, beforeDec15, beforeStaff, beforeStanding, wasLive26, hold7, hold6, nineteen, sixteen] = [null, ...knownCompanyFactsRenders().slice(1)];
+    // 113n-124o (beforeRoach) retired line 11 (German roach cleanout visits) only; every earlier render had that wording too
+    const reRoach = cf.retiredTopicReForBlock(block(beforeRoach));
+    expect(reRoach.test('How many visits for German roaches?')).toBe(true);
+    expect(reRoach.test('A cleanout can take more visits.')).toBe(true);
+    for (const t of ['Do you take cash?', 'Do you service Taexx?', 'Do you cover 33948?']) expect(reRoach.test(t)).toBe(false);
+    for (const render of knownCompanyFactsRenders().slice(1)) expect(cf.retiredTopicReForBlock(block(render)).test('roaches')).toBe(true);
     // 109n-112n (beforeTaexx) retired line 28 (in-wall tubes) only: flags in-wall/Taexx/moisture, keeps service-area and payment/inside-spray
     const reTaexx = cf.retiredTopicReForBlock(block(beforeTaexx));
     expect(reTaexx.test('Do you service Taexx in-wall tubes?')).toBe(true);

@@ -15,7 +15,7 @@ export function DashboardTab({ stats, errors, onRetry }) {
       { label: "Pending", value: stats.pendingReferrals },
       { label: "Total rewards", value: fd(stats.totalRewardsDollars), sub: stats.totalRewardsDollars > 0 && "earned or paid" },
       { label: "Paid out", value: fc(stats.totalPaidOutCents), sub: stats.pendingPayouts > 0 ? `${stats.pendingPayouts} pending` : undefined },
-      { label: "Program ROI", value: `${stats.programROI}%` },
+      { label: "Program ROI", value: stats.programROI == null ? "—" : `${stats.programROI}%` },
     ]} /></CardBody></Section>}
   </div>;
 }

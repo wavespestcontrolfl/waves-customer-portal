@@ -17,7 +17,7 @@ import { formatAddress } from '../utils/format-address';
 import { propertyRelationshipChip } from '../lib/contact-roles';
 import { fmtMoney } from '../lib/money';
 import { COLORS as B, TIER, FONTS, BUTTON_BASE } from '../theme-brand';
-import { CUSTOMER_SURFACE } from '../theme-customer';
+import { CUSTOMER_SURFACE, NOTES_BOX_HEIGHT } from '../theme-customer';
 import NotificationBell from '../components/NotificationBell';
 import { showCustomerAlert, showCustomerConfirm } from '../components/brand/CustomerDialogHost';
 import { cardBrandLabel } from '../lib/cardBrand';
@@ -79,6 +79,7 @@ import AppAlertsInvite from '../components/portal/AppAlertsInvite';
 import { VISIT_APP_CHANNEL_KEYS } from '../native/appAlerts';
 import { useGlassSurface } from '../glass/glass-engine';
 import VisitPrepPhotoSheet from '../components/visit-prep/VisitPrepPhotoSheet';
+import NestAddon from '../components/nest-addon/NestAddon';
 import VisitPrepGuidance from '../components/portal/VisitPrepGuidance';
 import AppliedProductsCard from '../components/portal/AppliedProductsCard';
 import ProgramGuideAction from '../components/portal/ProgramGuideAction';
@@ -2776,6 +2777,16 @@ function renderDashboardPickBar(nextService, customer, primaryStyle, secondarySt
 
 const nextVisitHeading = (dateLabel, nextService) => (nextService && !nextService.customerPickBy ? `Next visit: ${dateLabel}` : dateLabel);
 
+function NextVisitNests({ visit, onChanged }) {
+  if (!visit?.nests) return null;
+  return (
+    <div style={{ padding: '0 20px 12px', marginTop: -16 }}>
+      <NestAddon key={visit.id} nests={visit.nests} date={visit.date} isRecurring={visit.isRecurring}
+        onSave={(count, was) => api.setVisitNests(visit.id, count, was)} onChanged={onChanged} />
+    </div>
+  );
+}
+
 function DashboardTab({ customer, refreshCustomer, onSwitchTab, onOpenPlanService, onOpenPets, onOpenAccess, onRescheduleRequest, properties = [], activePropertyId, selectedProperty = null, onSavedScopeUnavailable, focusRequestId }) {
   // Saved-property scope: the entry this tab shows, for the scope-echo check.
   const dashboardEntry = properties.find((p) => p.id === (activePropertyId || customer?.id)) || null;
@@ -3132,9 +3143,7 @@ function DashboardTab({ customer, refreshCustomer, onSwitchTab, onOpenPlanServic
                   position: 'relative',
                 }}>Add to calendar</button>
               )}
-              {/* GATE_VISIT_PREP_PHOTOS (dark): shown only when the server's
-                  own eligibility says this visit currently takes photos —
-                  the same rule the appointment page's own block uses. */}
+              {/* GATE_VISIT_PREP_PHOTOS (dark): shown only when the server says this visit takes photos. */}
               {nextService.prepPhotos?.eligible && (
                 <button type="button" onClick={() => setVisitPrepSheetFor(nextService.id)} style={{
                   ...dashboardSecondaryButton,
@@ -3158,6 +3167,7 @@ function DashboardTab({ customer, refreshCustomer, onSwitchTab, onOpenPlanServic
               </div>
             </div>
           )}
+          <NextVisitNests visit={nextService} onChanged={nextRead.refresh} />
         </section>}
 
         {/* GATE_VISIT_PREP_PHOTOS (dark): fixed-position overlay, so its
@@ -4999,11 +5009,11 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
   // What an on-location contact is told they get. The report text follows the
   // account holder's own visit-complete text, so the wording carries that condition.
   const CONTACT_TEXTS_COPY = 'appointment texts and, when your own visit-complete texts are on, a text with the service report link after each visit';
-  // The report text never goes to a contact our records mark as a tenant, or
-  // to any contact on a property manager's account
-  // (customer-contact.js slotWithheldFromReports). A contact added here has
+  // The report text goes to a contact our records mark as a tenant only once
+  // the customer says yes, and to no occupant on a property manager's account
+  // (customer-contact.js serviceReportWithheldFromSlot). A contact added here has
   // no recorded role, so the copy promises only what the records decide.
-  const CONTACT_REPORT_EXCEPTION_COPY = ' Contacts our records list as tenants, and contacts on a property manager\'s account other than a manager or landlord, get appointment texts only.';
+  const CONTACT_REPORT_EXCEPTION_COPY = ' Contacts our records list as tenants get appointment texts only, unless you tell us they may have the reports. So do contacts on a property manager\'s account other than a manager or landlord.';
   // The entries the contact card renders (one house, or the profile list).
   const contactCardEntries = perPropertyTexts
     ? propertyPrefs.filter((p) => p.id === activePropertyId)
@@ -8919,15 +8929,15 @@ function PropertyTab({
 
   const focusBorder = e => { e.target.style.borderColor = B.yellow; };
   const blurBorder = e => { e.target.style.borderColor = '#D8D0C0'; };
-  const textArea = (field, placeholder, rows = 2, label, valueOverride) => (
+  const textArea = (field, placeholder, label, valueOverride) => (
     <textarea
       value={valueOverride ?? prefs[field] ?? ''}
       onChange={e => updateField(field, e.target.value)}
       placeholder={placeholder}
       aria-label={label || placeholder}
-      rows={rows}
+      rows={2}
       className="waves-focus-ring"
-      style={{ ...inputStyle, minHeight: rows * 28 + 34, resize: 'vertical', lineHeight: 1.45 }}
+      style={{ ...inputStyle, minHeight: NOTES_BOX_HEIGHT, resize: 'vertical', lineHeight: 1.45 }}
       onFocus={focusBorder}
       onBlur={blurBorder}
     />
@@ -9072,7 +9082,7 @@ function PropertyTab({
       const inches = derivedIrrigation.inchesPerWeek.toFixed(2).replace(/\.?0+$/, '');
       return explicitInchesEntered
         ? `Your ${describeRuntimeBasis(derivedIrrigation)} works out to about ${inches}" a week — your Weekly Inches entry above is what we'll use.`
-        : `About ${inches}" a week from ${describeRuntimeBasis(derivedIrrigation)} — typical head rates. If your controller runs more than one cycle a day, enter the total minutes.`;
+        : `About ${inches} ${inches === '1' ? 'inch' : 'inches'} a week. If your sprinklers run more than once a day, enter the total minutes.`;
     }
     // An explicit Weekly Inches entry is already authoritative — a decline
     // prompt asking for what's filled in above would never be satisfiable.
@@ -9350,7 +9360,7 @@ function PropertyTab({
             })}
             <div>
               <label style={labelStyle}>Anything we should know?</label>
-              {textArea('petsSecuredPlan', 'e.g., He is nervous around strangers. Text 15 minutes before so I can put him inside.', 2, 'Anything we should know about your pets', petPlan)}
+              {textArea('petsSecuredPlan', 'e.g., He is nervous around strangers. Text 15 minutes before so I can put him inside.', 'Anything we should know about your pets', petPlan)}
             </div>
           </>
         )}
@@ -9479,11 +9489,11 @@ function PropertyTab({
         <div style={{ ...fieldGrid, marginTop: 16 }}>
           <div>
             <label style={labelStyle}>Notes</label>
-            {textArea('irrigationScheduleNotes', 'e.g., The timer is in the garage. Zone 4 misses the back corner.', 3, 'Sprinkler notes')}
+            {textArea('irrigationScheduleNotes', 'e.g., The timer is in the garage. Zone 4 misses the back corner.', 'Sprinkler notes')}
           </div>
           <IfAnswered value={loadedPrefs.irrigationIssues}><div>
             <label style={labelStyle}>Known issues</label>
-            {textArea('irrigationIssues', "e.g., Zone 4 doesn't reach the back corner", 3, 'Known sprinkler issues')}
+            {textArea('irrigationIssues', "e.g., Zone 4 doesn't reach the back corner", 'Known sprinkler issues')}
           </div></IfAnswered>
         </div>
       </PropertySection>
@@ -9521,14 +9531,14 @@ function PropertyTab({
           </div></IfAnswered>
           <div>
             <label style={labelStyle}>Mowing notes</label>
-            {textArea('mowingNotes', 'e.g., Lawn crew comes every other Thursday, usually before lunch.', 2)}
+            {textArea('mowingNotes', 'e.g., Lawn crew comes every other Thursday, usually before lunch.')}
           </div>
         </div>
       </PropertySection>
 
       <PropertySection id="hoa" title="HOA rules" summary={hoaSummary(prefs)}>
         <label style={labelStyle}>Any HOA rules we should know?</label>
-        {textArea('hoaRestrictions', 'e.g., No lawn signs. No spraying before 9 AM.', 3, 'Any HOA rules we should know?')}
+        {textArea('hoaRestrictions', 'e.g., No lawn signs. No spraying before 9 AM.', 'Any HOA rules we should know?')}
         <div style={{ ...fieldGrid, marginTop: 16 }}>
           {RETIRED_HOA_FIELDS.filter(([field]) => hasAnswer(loadedPrefs[field])).map(([field, label, type]) => (
             <div key={field}>{textInput(field, '', label, type)}</div>
@@ -9540,11 +9550,11 @@ function PropertyTab({
         <div style={{ display: 'grid', gridTemplateColumns: compact ? '1fr' : '1fr 1fr', gap: 16 }}>
           <div>
             <label style={labelStyle}>Access notes</label>
-            {textArea('accessNotes', "e.g., Please don't ring doorbell - baby sleeping during morning appointments", 3)}
+            {textArea('accessNotes', "e.g., Please don't ring doorbell - baby sleeping during morning appointments")}
           </div>
           <div>
             <label style={labelStyle}>Anything else</label>
-            {textArea('specialInstructions', 'Anything else your technician should know about your property...', 3)}
+            {textArea('specialInstructions', 'Anything else your technician should know about your property...')}
           </div>
         </div>
       </PropertySection>
@@ -14997,8 +15007,6 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
   // next handoff — never inherits it either.
   const wasOpenRef = useRef(false);
   const seededByHandoffRef = useRef(false);
-  const submittedRef = useRef(false);
-  submittedRef.current = submitted;
   useEffect(() => {
     if (open && !wasOpenRef.current) {
       if (initialValues) {
@@ -15015,17 +15023,27 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
         setPhotoIdSource(null);
       }
     } else if (!open && wasOpenRef.current) {
-      if (seededByHandoffRef.current || submittedRef.current) {
+      if (seededByHandoffRef.current) {
         setCategory(''); setDescription(''); setUrgency('routine');
         setLocation(''); setPhotos([]);
       }
-      setSubmitted(false);
-      setSubmittedNote('');
       setPhotoIdSource(null);
       seededByHandoffRef.current = false;
     }
     wasOpenRef.current = open;
   }, [open, initialValues]);
+
+  // Sent AND closed, in either order: the answer can arrive after the customer
+  // closes the form. Not sooner, because the page reloads its reads by
+  // remounting this form too, which would blank "Request sent".
+  useEffect(() => {
+    if (open || !submitted) return;
+    setCategory(''); setDescription(''); setUrgency('routine');
+    setLocation(''); setPhotos([]);
+    setSubmitted(false);
+    setSubmittedNote('');
+    onSubmitted?.();
+  }, [open, submitted]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -15050,15 +15068,16 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
   }, [open]);
 
   const requestCategories = [
-    { value: 'pest_issue', label: 'Pest issue', shortLabel: 'Pest', icon: 'bug', description: 'Activity inside, outside, or around entry points.' },
-    { value: 'lawn_concern', label: 'Lawn concern', shortLabel: 'Lawn', icon: 'leaf', description: 'Weeds, turf stress, irrigation, or lawn pests.' },
-    { value: 'billing', label: 'Billing help', shortLabel: 'Billing', icon: 'card', description: 'Invoices, payments, credits, or account questions.' },
-    { value: 'schedule_change', label: 'Schedule change', shortLabel: 'Schedule', icon: 'calendar', description: 'Move, add, or adjust an upcoming visit.' },
+    { value: 'pest_issue', label: 'Pest issue', shortLabel: 'Pest', icon: 'bug', description: 'Activity inside, outside, or around entry points.', ask: 'Tell us what you are seeing.', example: 'Example: I am seeing ants by the kitchen window and along the lanai door.' },
+    { value: 'lawn_concern', label: 'Lawn concern', shortLabel: 'Lawn', icon: 'leaf', description: 'Weeds, turf stress, irrigation, or lawn pests.', ask: 'Tell us what you are seeing.', example: 'Example: I have brown patches by the driveway.' },
+    { value: 'billing', label: 'Billing help', shortLabel: 'Billing', icon: 'card', description: 'Invoices, payments, credits, or account questions.', ask: 'Tell us what you need.', example: 'Example: I have a question about my last invoice.' },
+    { value: 'schedule_change', label: 'Schedule change', shortLabel: 'Schedule', icon: 'calendar', description: 'Move, add, or adjust an upcoming visit.', ask: 'Tell us what you need.', example: 'Example: Can we move my next visit to Friday?' },
   ];
 
   const problemCategoryValues = ['pest_issue', 'lawn_concern', 'schedule_change'];
   const isProblemCategory = problemCategoryValues.includes(category);
   const selectedCategory = requestCategories.find(c => c.value === category);
+  const detailsCopy = selectedCategory || { ask: 'Tell us what you are seeing and what you need from Waves.', example: requestCategories[0].example };
   // The house this ticket is about: the SELECTED saved property's address
   // (the server files the ticket under the same selection — codex #4207
   // GitHub r3 P1), not the profile mirror, which is always the primary.
@@ -15308,16 +15327,8 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
         ? `We already received this request${existingPhotoCount > 0 ? ` with ${existingPhotoCount} photo${existingPhotoCount === 1 ? '' : 's'} attached` : ''}. This retry did not change its photos. Text us any additional photos.`
         : '');
       setSubmitted(true);
-      onSubmitted?.();
-      scheduleClose(() => {
-        setSubmitted(false);
-        setCategory(''); setDescription('');
-        setUrgency('routine'); setLocation(''); setPhotos([]); setSubmitError('');
-        setPhotoIdSource(null);
-        setSubmittedNote('');
-        onClose();
-        // Give the photos-not-attached note time to be read before closing.
-      }, hadNote ? 7000 : 2500);
+      // Give the photos-not-attached note time to be read before closing.
+      scheduleClose(onClose, hadNote ? 7000 : 2500);
     } catch (err) {
       console.error(err);
       // The selection went stale between open and submit: re-read the list so
@@ -15431,7 +15442,7 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
               </div>
               <div style={{ fontSize: 22, fontWeight: 700, color: B.glassNavy, marginTop: 16 }}>Request sent</div>
               <div style={{ fontSize: 15, color: B.textBody, marginTop: 8, lineHeight: 1.55 }}>
-                Waves will review this and follow up, usually within one business hour between 8 AM and 8 PM.
+                Waves will review this, and we&rsquo;ll reply as soon as we can.
                 {urgency === 'urgent' && isProblemCategory ? ' Urgent requests are prioritized for the next available response.' : ''}
               </div>
               {submittedNote && (
@@ -15689,22 +15700,20 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
               <section data-glass="card" style={{ ...card, padding: 16 }}>
                 <PortalHeading as="label" htmlFor="portal-request-description">Details</PortalHeading>
                 <div style={helperText}>
-                  {selectedCategory
-                    ? `Tell us what you are seeing for ${selectedCategory.label.toLowerCase()}.`
-                    : 'Tell us what you are seeing and what you need from Waves.'}
+                  {detailsCopy.ask}
                 </div>
                 <textarea
                   id="portal-request-description"
                   name="requestDescription"
                   value={description}
                   onChange={e => { if (e.target.value.length <= descriptionLimit) setDescription(e.target.value); }}
-                  rows={5}
+                  rows={2}
                   aria-label="Describe what's happening"
-                  placeholder="Example: I am seeing ants by the kitchen window and along the lanai door."
+                  placeholder={detailsCopy.example}
                   className="waves-focus-ring"
                   style={{
                     width: '100%',
-                    minHeight: 132,
+                    minHeight: NOTES_BOX_HEIGHT,
                     marginTop: 10,
                     padding: '12px 13px',
                     borderRadius: 8,

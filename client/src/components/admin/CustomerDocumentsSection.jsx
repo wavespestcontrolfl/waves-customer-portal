@@ -296,7 +296,7 @@ function DocumentsListBody({
     );
   }
   if (loading && documents.length === 0) return <div className="text-14 text-ink-secondary">Loading uploaded documents…</div>;
-  if (documents.length === 0) return <div className="text-14 text-ink-secondary">No uploaded customer documents on file yet.</div>;
+  if (documents.length === 0) return null;
   return (
     <div className="space-y-3">
       {documents.map((doc) => (

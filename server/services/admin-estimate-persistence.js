@@ -1351,7 +1351,7 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
     Object.assign(v1Input, require('./estimate-area-addon-knob-replay').areaAddOnReplayOverrides(estimateData));
     Object.assign(v1Input, require('./estimate-new-services-v1-replay').savedNewServicesV1ReplayOverrides(estimateData));
     // Flea interior size basis: a flea package quoted on the ground-floor footprint keeps that basis (owner ruling 2026-11-26).
-    Object.assign(v1Input, require('./estimate-flea-size-replay').fleaSizeReplayOverrides(estimateData));
+    Object.assign(v1Input, require('./estimate-flea-size-replay').fleaSizeReplayOverrides(estimateData), require('./estimate-german-roach-replay').germanRoachReplayOverrides(estimateData));
     // Termite station-cost snapshot (plan 2026-09-03 §A1) — same reader the
     // public replay uses, so the authoritative recompute (membership
     // reconcile, opt-out, admin re-save) keeps a sent install at its quoted
@@ -2043,7 +2043,7 @@ function pestRowsSignature(estimateData) {
     .filter((item) => item && (item.service === 'pest_control' || item.service === 'one_time_pest'));
   // The rule stamps are not part of the comparison (an older browser sends none); they are copied from the stored row when equal.
   const unstamped = (row) => (row && typeof row === 'object' && !Array.isArray(row)
-    ? Object.fromEntries(Object.entries(row).filter(([key]) => !['legacyOneTimePestBuffer', 'pestLargeHomeBrackets', 'oneTimePestMemberPerkUnclamped'].includes(key)))
+    ? Object.fromEntries(Object.entries(row).filter(([key]) => !['legacyOneTimePestBuffer', 'legacyOneTimePestMin199', 'pestLargeHomeBrackets', 'oneTimePestMemberPerkUnclamped'].includes(key)))
     : row);
   return [unstamped(results.pest) ?? null, results.pestTiers ?? null, oneTime.map(unstamped), rawPest.map(unstamped)];
 }
@@ -2053,15 +2053,17 @@ function pestRowsSignature(estimateData) {
 function copyStoredPestRuleStamps(estimateData, storedEstimateData) {
   const root = estimateResultRoot(estimateData);
   const storedRoot = estimateResultRoot(storedEstimateData);
-  const flag = require('./estimate-floor-signal-replay').savedLegacyOneTimePestBufferSignal(storedEstimateData).legacyOneTimePestBuffer;
-  if (typeof flag === 'boolean') root.pricingMetadata = { ...(root.pricingMetadata || {}), legacyOneTimePestBuffer: flag };
-  else if (root.pricingMetadata) delete root.pricingMetadata.legacyOneTimePestBuffer;
-  const stampOf = (row) => (row && typeof row.legacyOneTimePestBuffer === 'boolean' ? row.legacyOneTimePestBuffer : undefined);
+  const replay = require('./estimate-floor-signal-replay');
+  const keys = ['legacyOneTimePestBuffer', 'legacyOneTimePestMin199'];
+  const saved = { ...replay.savedLegacyOneTimePestBufferSignal(storedEstimateData), ...replay.savedOneTimeMinimumSignals(storedEstimateData) };
   const copy = (target, source) => {
     if (!target || typeof target !== 'object') return;
-    const stamp = stampOf(source);
-    if (stamp === undefined) delete target.legacyOneTimePestBuffer; else target.legacyOneTimePestBuffer = stamp;
+    for (const key of keys) delete target[key];
+    Object.assign(target, replay.pickBooleanRuleStamps(source, keys));
   };
+  const metadata = { ...(root.pricingMetadata || {}) };
+  copy(metadata, saved);
+  if (root.pricingMetadata || Object.keys(metadata).length) root.pricingMetadata = metadata;
   copy(root.results?.pest, storedRoot.results?.pest);
   const pestItems = (r) => [
     ...(Array.isArray(r?.oneTime?.items) ? r.oneTime.items : []),
@@ -2236,7 +2238,7 @@ function unstampedPestGateRow(row) {
   if (!isPlainRecord(row)) return row;
   const out = {};
   for (const [key, value] of Object.entries(row)) {
-    if (key !== 'legacyOneTimePestBuffer' && key !== 'pestLargeHomeBrackets' && key !== 'oneTimePestMemberPerkUnclamped') {
+    if (key !== 'legacyOneTimePestBuffer' && key !== 'legacyOneTimePestMin199' && key !== 'pestLargeHomeBrackets' && key !== 'oneTimePestMemberPerkUnclamped') {
       out[key] = value;
     }
   }

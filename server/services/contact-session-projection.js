@@ -8,7 +8,7 @@ const db = require('../models/db');
 //
 // Two rules (codex #6363 r2 P2, both):
 //  1. The report rule for contacts (customer-contact.js
-//     slotWithheldFromReports — a tenant, or an occupant on a
+//     serviceReportWithheldFromSlot — a tenant, or an occupant on a
 //     property-manager account) also decides whether the contact's session
 //     may read report artifacts: the report links/tokens, the reviewed
 //     notes, products and photos. Fail closed: a secondary profile whose
@@ -26,12 +26,12 @@ const db = require('../models/db');
 // the login matched.
 async function contactSessionReportsWithheld(req) {
   if (!req.contactSession) return false;
-  const { withAccountPrimaryContact, slotWithheldFromReports, getServiceContactSlots, phoneKeyOf } = require('./customer-contact');
+  const { withAccountPrimaryContact, serviceReportWithheldFromSlot, getServiceContactSlots, phoneKeyOf } = require('./customer-contact');
   const row = await withAccountPrimaryContact(req.customer);
   const key = req.contactSession.phoneKey;
   const matching = getServiceContactSlots(row).filter((slot) => slot.phone && phoneKeyOf(slot.phone) === key);
-  if (!matching.length) return slotWithheldFromReports(row, req.contactSession);
-  return matching.some((slot) => slotWithheldFromReports(row, slot));
+  if (!matching.length) return serviceReportWithheldFromSlot(row, req.contactSession);
+  return matching.some((slot) => serviceReportWithheldFromSlot(row, slot));
 }
 
 // A service-history row (portal-service-history.js) or service detail
@@ -224,6 +224,7 @@ function contactVisit(visit) {
   if (!visit) return visit;
   const out = { ...visit, rescheduleUrl: null, calendarUrl: null, calendarExpiresAt: null };
   for (const key of PLAN_SIGNAL_KEYS) delete out[key];
+  delete out.nests; // a view-only contact cannot add work to the bill
   return out;
 }
 

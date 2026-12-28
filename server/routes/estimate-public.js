@@ -201,6 +201,7 @@ const firstVisitRequestService = require('../services/estimate-first-visit-reque
 const { buildEstimateConsultationOffer } = require('../services/estimate-consultation-offer');
 const { getCachedLookup } = require('../services/property-lookup/lookup-cache');
 const estimateMapImage = require('../services/estimate-map-image');
+const TermiteStationSetup = require('../services/termite-station-setup');
 const { ipFallbackKey } = require('../middleware/rate-limit-key');
 const {
   parcelOverlayEnabled,
@@ -1106,7 +1107,7 @@ const BOOKING_SERVICE_RULES = Object.freeze([
 ]);
 const BOOKING_SERVICE_BY_CATALOG_KEY = Object.freeze({
   cockroach_control: { id: 'cockroach_control', label: 'Cockroach Treatment Service' }, german_roach: { id: 'german_roach', label: 'German Roach Cleanout Service' },
-  vehicle_german_roach: { id: 'vehicle_german_roach', label: 'Vehicle German Roach Treatment' }, flea_tick: { id: 'flea_tick', label: 'Flea & Tick Treatment Service' },
+  vehicle_german_roach: { id: 'vehicle_german_roach', label: 'Cockroach Treatment Service (Vehicle)' }, flea_tick: { id: 'flea_tick', label: 'Flea & Tick Treatment Service' },
   lawn_care_one_time: { id: 'lawn_care', label: 'Lawn Care' },
   ...Object.fromEntries(BOOKING_SERVICE_RULES.map(([, svc]) => [svc.id, svc])),
 });
@@ -2616,6 +2617,36 @@ function recurringInvoiceServiceLabel(rows = []) {
   return labels.length ? labels.join(' + ') : 'Pest Control';
 }
 
+// What an invoice-mode recurring bill calls its interval, and how many months that covers (null = a visit's own share).
+// The yearly bait plan sold alone resolves to the quarterly cadence (withYearlyTermiteBaitLabel): its bill says yearly.
+function invoiceModeCadence({ estData, effectiveBillingCadence, selectedFrequency }) {
+  if (isYearlyTermiteBaitAlone(estData)) return { cadenceLabel: 'yearly', visitNoun: 'year', intervalMonths: 12 };
+  const cadenceLabel = String(effectiveBillingCadence?.frequencyLabel || selectedFrequency?.label || 'Recurring').toLowerCase();
+  const visitNoun = String(effectiveBillingCadence?.visitChargeLabel || '').replace(/^Charged after each\s+/i, '') || `${cadenceLabel} visit`;
+  const billingKey = String(selectedFrequency?.billingFrequencyKey || selectedFrequency?.key || '').toLowerCase();
+  return { cadenceLabel, visitNoun, intervalMonths: { quarterly: 3, bi_monthly: 2 }[billingKey] ?? null };
+}
+
+// The title and notes of a standard accept's first invoice, from the one-time charges it carries (0 = none; the
+// WaveGuard fee null = none).
+function standardAcceptInvoiceWording({ estimateId, firstApplication, waveguard, rodent, termite, misting, labTest, labTestLabel }) {
+  const rows = [
+    // In the order the notes list them; `rank` picks the one the title names when several ride together.
+    { amount: waveguard, rank: 1, title: 'WaveGuard Membership Setup', note: 'setup fee' },
+    { amount: rodent, rank: 2, title: 'Bait Station Setup', note: 'bait-station setup' },
+    { amount: firstApplication ? termite : 0, rank: 5, title: 'Termite Station Setup', note: 'termite station setup' },
+    { amount: misting, rank: 3, title: 'Mosquito Misting System Installation', note: 'system installation' },
+    { amount: labTest, rank: 4, title: labTestLabel || 'UF Lethal Bronzing Lab Test', note: 'UF lab test' },
+  ].filter((row) => row.amount > 0 || (row.rank === 1 && row.amount === 0));
+  const opening = `Auto-generated from accepted estimate #${estimateId}. Customer selected pay per application — `;
+  if (!rows.length) return { title: 'First Service Application', notes: `${opening}first application only.` };
+  const { title } = [...rows].sort((a, b) => a.rank - b.rank)[0];
+  const list = rows.map((row) => `$${row.amount.toFixed(2)} ${row.note}`).join(' plus ');
+  return firstApplication
+    ? { title: `${title} + First Application`, notes: `${opening}${list} plus first application.` }
+    : { title, notes: `${opening}${list} only.` };
+}
+
 // The standard accept's setup line — minted inside the accept transaction
 // below — bills through EstimateConverter.frozenSetupFeeAmount, the same
 // frozen-disclosure resolver every other conversion path prices with.
@@ -2647,7 +2678,7 @@ function buildEstimateInvoiceModeDraft({
   mistingInstall = null,
   // Frozen UF Lethal Bronzing lab test pass-through ({ amount, description } from
   // EstimateConverter.frozenPalmLabTestFee, null when none): billed beside the first application on recurring invoice-mode drafts.
-  palmLabTest = null,
+  palmLabTest = null, termiteSetupAmount,
 } = {}) {
   if (treatAsOneTime) {
     const amount = roundInvoiceAmount(effectiveOneTimeTotal);
@@ -2701,10 +2732,7 @@ function buildEstimateInvoiceModeDraft({
     throw err;
   }
   const svcType = recurringInvoiceServiceLabel(recurringSvcList);
-  const cadenceLabel = String(effectiveBillingCadence?.frequencyLabel || selectedFrequency?.label || 'Recurring').toLowerCase();
-  const visitNoun = String(effectiveBillingCadence?.visitChargeLabel || '')
-    .replace(/^Charged after each\s+/i, '')
-    || `${cadenceLabel} visit`;
+  const { cadenceLabel, visitNoun, intervalMonths } = invoiceModeCadence({ estData, effectiveBillingCadence, selectedFrequency });
 
   // Labeled manual-discount itemization (owner 2026-07-11), same mechanism
   // as the standard accept leg: gross the first-visit line by the resolved
@@ -2721,8 +2749,6 @@ function buildEstimateInvoiceModeDraft({
     // A monthly-billed tier is invoiced PER APPLICATION here (never the
     // monthly figure — owner ruling 2026-09-01), so its credit slice is the
     // per-application slice, not annual/12 (pre-push P0 on #3751).
-    const billingKey = String(selectedFrequency?.billingFrequencyKey || selectedFrequency?.key || '').toLowerCase();
-    const intervalMonths = billingKey === 'quarterly' ? 3 : billingKey === 'bi_monthly' ? 2 : null;
     if (intervalMonths != null && recurringAnnual > 0) {
       return Math.round(((recurringAnnual * intervalMonths) / 12) * 100) / 100;
     }
@@ -2767,7 +2793,7 @@ function buildEstimateInvoiceModeDraft({
     recurringLineItems.push(...require('../services/estimate-converter').palmLabTestInvoiceLines(palmLabTest));
   }
 
-  return {
+  return TermiteStationSetup.addSetupToDraft({
     invoiceKind: 'recurring_first_visit',
     serviceLabel: svcType,
     amount: Math.round((amount + setupAmount + installAmount + labTestAmount) * 100) / 100,
@@ -2780,7 +2806,7 @@ function buildEstimateInvoiceModeDraft({
           : `${svcType} — first ${visitNoun}`,
     lineItems: recurringLineItems,
     notes: `Auto-generated from accepted estimate #${estimate.id || 'unknown'} (invoice-mode recurring). Monthly equivalent: $${monthly.toFixed(2)}/mo.`,
-  };
+  }, termiteSetupAmount);
 }
 
 function pestTreatmentRowForFrequency(frequency = {}) {
@@ -2954,8 +2980,8 @@ const SERVICE_COPY = {
   pre_slab_termiticide: {
     headline: "Hey {first}, here's your pre-slab termite treatment quote.",
     aiEyebrow: 'Waves AI',
-    aiTitle: 'Waves AI reviewed the slab area before pricing this estimate',
-    aiBody: 'We priced the pre-slab soil treatment from the measured slab area, selected product, and warranty option.',
+    aiTitle: 'Waves AI reviewed the treatment area before pricing this estimate',
+    aiBody: 'We priced the pre-slab soil treatment from the measured treatment area, selected product, and warranty option.',
     askChips: [],
     priceWording: {
       dayLine: "That's about {amount}/day for this quote.",
@@ -4355,7 +4381,7 @@ function preSlabCustomerCopy(items = []) {
   // warranty assurance so they don't print the same sentence twice (the
   // German-roach one-time follows the same note + guarantee shape).
   return {
-    note: 'Includes pre-slab soil treatment for the measured slab area. Certificate/termite-treatment documentation is provided when required.',
+    note: 'Includes pre-slab soil treatment for the measured treatment area. Certificate/termite-treatment documentation is provided when required.',
     warranty: 'Warranty terms depend on the selected warranty option.'
       + (hasExtendedWarranty ? '' : ' No extended warranty selected.'),
   };
@@ -13744,9 +13770,8 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
             .update(stampSameDayFee(updates, { estimate: acceptedEstimateForScheduling, serviceMode: treatAsOneTime ? 'one_time' : serviceMode, visitDate: lockedAdoptRow.scheduled_date, adopted: lockedAdoptRow }));
           assertExistingAppointmentUpdateApplied(updatedCount);
           reservationCommitted = true;
-          await writeAdoptedAreaAddOnRows(trx, {
-            treatAsOneTime, appointmentId: existingAppointmentRow.id, estimate: acceptedEstimateForScheduling, updates, lockedAdoptRow,
-          });
+          await writeAdoptedAreaAddOnRows(trx, { treatAsOneTime, appointmentId: existingAppointmentRow.id, estimate: acceptedEstimateForScheduling, updates, lockedAdoptRow });
+          await require('../services/package-followup-booking').bookCleanoutFollowUpOnEstimateLink({ trx, primary: { ...lockedAdoptRow, ...updates } });
           // The adopted appointment is a REAL booking committed by THIS
           // accept — record the inspection-credit evidence in the same trx
           // (Codex #3178 r25 P1). The post-commit redeemer and the sweep
@@ -13823,6 +13848,8 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
       // Recurring public accepts continue through the invoice payment page;
       // the payment method is captured on /pay/:token.
 
+      // The termite station setup, when this accept's invoice bills the termite first year (else its visit does).
+      const acceptTermiteSetupAmount = await TermiteStationSetup.setupForAcceptInvoice(trx, { estimate: { id: estimate.id, customer_id: customerId, estimate_data: acceptedEstDataForPricing }, rowAmounts: firstApplicationRowAmounts, recurringServices: recurringSvcList, heldVisit: singleFirstVisitBilling, treatAsOneTime, firstVisits: [reservationRow, existingAppointmentRow] });
       let invoiceModeResult = false;
       let invoiceIdResult = null;
       let invoiceAmountResult = null;
@@ -13878,6 +13905,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           palmLabTest: treatAsOneTime
             ? null
             : require('../services/estimate-converter').frozenPalmLabTestFee(acceptedEstDataForPricing),
+          termiteSetupAmount: acceptTermiteSetupAmount,
         });
         // Acceptance deposit credits this first invoice through create()'s
         // depositCredit param — create() caps the request against its own
@@ -13988,6 +14016,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
             estimateId: estimate.id,
           });
         }
+        await TermiteStationSetup.recordSetupOnAcceptInvoice(trx, inv, { estimateId: estimate.id, customerId, amount: acceptTermiteSetupAmount });
         // The customer-facing amount is the invoice's actual after-tax,
         // after-credit total — the same figure the /pay page collects.
         invoiceAmountResult = Number(inv.total) || 0;
@@ -14692,27 +14721,10 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
                 scheduledServiceId: standardConversionResult.firstScheduledServiceId,
                 lines: applicationLines,
               }, trx));
+              lineItems.push(...TermiteStationSetup.setupInvoiceLine(acceptTermiteSetupAmount));
             }
-            const anySetupLine = setupFeeApplies || acceptedRodentSetupAmount > 0 || acceptedMistingInstallAmount > 0 || acceptedPalmLabTestAmount > 0;
-            const setupTitleWord = acceptedMistingInstallAmount > 0 && !setupFeeApplies && !(acceptedRodentSetupAmount > 0)
-              ? 'Mosquito Misting System Installation'
-              : acceptedPalmLabTestAmount > 0 && !setupFeeApplies && !(acceptedRodentSetupAmount > 0) && !(acceptedMistingInstallAmount > 0)
-                ? (acceptedPalmLabTest?.description || 'UF Lethal Bronzing Lab Test')
-                : (setupFeeApplies ? 'WaveGuard Membership Setup' : 'Bait Station Setup');
-            const invoiceTitle = anySetupLine && includesFirstApplicationLine
-              ? `${setupTitleWord} + First Application`
-              : (anySetupLine ? setupTitleWord : 'First Service Application');
-            const setupNotesParts = [
-              setupFeeApplies ? `$${acceptSetupFeeAmount.toFixed(2)} setup fee` : null,
-              acceptedRodentSetupAmount > 0 ? `$${acceptedRodentSetupAmount.toFixed(2)} bait-station setup` : null,
-              acceptedMistingInstallAmount > 0 ? `$${acceptedMistingInstallAmount.toFixed(2)} system installation` : null,
-              acceptedPalmLabTestAmount > 0 ? `$${acceptedPalmLabTestAmount.toFixed(2)} UF lab test` : null,
-            ].filter(Boolean);
-            const invoiceNotes = anySetupLine && includesFirstApplicationLine
-              ? `Auto-generated from accepted estimate #${estimate.id}. Customer selected pay per application — ${setupNotesParts.join(' plus ')} plus first application.`
-              : (anySetupLine
-                ? `Auto-generated from accepted estimate #${estimate.id}. Customer selected pay per application — ${setupNotesParts.join(' plus ')} only.`
-                : `Auto-generated from accepted estimate #${estimate.id}. Customer selected pay per application — first application only.`);
+            const wording = standardAcceptInvoiceWording({ estimateId: estimate.id, firstApplication: includesFirstApplicationLine, waveguard: setupFeeApplies ? acceptSetupFeeAmount : null,
+              rodent: acceptedRodentSetupAmount, termite: acceptTermiteSetupAmount, misting: acceptedMistingInstallAmount, labTest: acceptedPalmLabTestAmount, labTestLabel: acceptedPalmLabTest?.description });
             const attachScheduledServiceId = EstimateConverter.shouldAttachScheduledServiceToStandardDraftInvoice({
               firstApplicationAmount: standardFirstApplicationAmount,
               firstScheduledServiceId: standardConversionResult.firstScheduledServiceId,
@@ -14742,9 +14754,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
               database: trx,
               customerId,
               ...(attachScheduledServiceId ? { scheduledServiceId: attachScheduledServiceId } : {}),
-              title: invoiceTitle,
-              lineItems,
-              notes: invoiceNotes,
+              title: wording.title, lineItems, notes: wording.notes,
               dueDate: (await acceptInvoiceVisitDueDate(trx, attachScheduledServiceId)) || etDateString(),
               ...(requestedStandardDepositCredit > 0
                 ? { depositCredit: { amount: requestedStandardDepositCredit, estimateId: estimate.id } }
@@ -14831,6 +14841,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
                 estimateId: estimate.id,
               });
             }
+            await TermiteStationSetup.recordSetupOnAcceptInvoice(trx, inv, { estimateId: estimate.id, customerId, amount: acceptTermiteSetupAmount });
             // The customer-facing amount is the invoice's actual after-tax,
             // after-credit total — the same figure the /pay page collects.
             invoiceAmountResult = Number(inv.total) || 0;
@@ -21027,6 +21038,8 @@ function savedFloorReplayOverrides(estData, estimate = null, now) {
   // Flea interior size basis (owner ruling 2026-11-26 "whole home"): a sent flea package quoted on the ground-floor footprint keeps it.
   // Set even when empty, so a copy inside the stored inputs never prices.
   Object.assign(overrides, require('../services/estimate-flea-size-replay').fleaSizeReplayOverrides(estData));
+  // German roach cleanout saved before the one-price rule (owner 2026-12-26) keeps its own price and visit count.
+  Object.assign(overrides, require('../services/estimate-german-roach-replay').germanRoachReplayOverrides(estData));
   // Termite station-cost snapshot (plan 2026-09-03 §A1) — same home, same
   // tri-state: stamped replays verbatim, unstamped termite replays the
   // pre-stamp constant, no termite line injects nothing.
@@ -25413,7 +25426,7 @@ function inferCategoriesFromEngineInputs(estData = {}) {
 // {selected:false} object blocks glass, which is the safe direction.
 const SCOPE_IN_SCOPE_ENGINE_FLAGS = [
   ['oneTimePest', 'pest_control'], ['pestInitialRoach', 'pest_control'],
-  ['germanRoach', 'pest_control'], ['germanRoachInitial', 'pest_control'],
+  ['germanRoach', 'pest_control'], ['germanRoachInitial', 'pest_control'], ['vehicleRoach', 'pest_control'],
   ['bedBug', 'pest_control'], ['flea', 'pest_control'], ['fleaExterior', 'pest_control'],
   // Quote-wizard flag; its priced rows key as lawn_pest_* which
   // recurringServiceKey resolves to pest_control (the 'pest' substring wins),
@@ -29823,9 +29836,13 @@ function closeAnnualPrepayOnBundle(payload) {
 
 // A plan with one cadence is called quarterly whatever it is, and the page titles itself from that ("Quarterly Termite
 // Bait"). The yearly bait plan sold alone says yearly. The key stays: accept matches on it.
+function isYearlyTermiteBaitAlone(estData) {
+  return require('../services/estimate-termite-program-rows').pricedTermiteProgram(estData) === 'annual_monitoring'
+    && acceptanceServiceLists(withSupplementedRecurringServices(estData)).recurringSvcList.length === 1;
+}
+
 function withYearlyTermiteBaitLabel(payload, estData) {
-  if (require('../services/estimate-termite-program-rows').pricedTermiteProgram(estData) !== 'annual_monitoring') return payload;
-  if (acceptanceServiceLists(withSupplementedRecurringServices(estData)).recurringSvcList.length !== 1) return payload;
+  if (!isYearlyTermiteBaitAlone(estData)) return payload;
   return { ...payload, frequencies: (payload.frequencies || []).map((f) => (f?.label === 'Quarterly' ? { ...f, label: 'Annual' } : f)) };
 }
 
@@ -30041,6 +30058,10 @@ async function resolveEstimateAcceptance(estimate, estData, pricingBundle) {
     multiHourMinutes,
     multiHourMultiDay,
     acceptance,
+    // The service of an already booked first visit (never a hold: the page follows the customer's pick) when it bills alone.
+    bookedFirstVisit: { visitId: linkedAppointment?.id, serviceKey: linkedAppointment?.customer_id && !linkedAppointment.reservation_service_mix && process.env.GATE_VISIT_COMBINED_CAPACITY !== 'true'
+      ? require('../services/recurring-appointment-seeder').serviceKeyFor({ service_key: linkedAppointment.catalog_service_key || linkedAppointment.service_key_snapshot, service_type: linkedAppointment.service_type })
+      : null },
   };
 }
 
@@ -31189,6 +31210,7 @@ function publicInitialServiceModeField(estimate, defaultServiceMode, estData, pr
 async function buildPricingBundle(estimate, { monthlyBilled = null, now } = {}) {
   let bundle = await buildPricingBundleInner(estimate, now);
   if (!bundle || typeof bundle !== 'object') return bundle;
+  bundle = TermiteStationSetup.withSetupPreview(bundle, estimate.estimate_data);
   // A bedroom-band offer freezes the engine's own verdict beside its rows, so a link served from the snapshot alone (no inputs, no
   // lines) keeps the band's one-time path at display and acceptance instead of the new footprint rule (isBedroomBandEstimate).
   // The per-service one-time pest rule freezes the same way: on a legacy estimate a revision may have added a pest service under the
@@ -32663,14 +32685,14 @@ async function composeEstimateDataPayload(estimate, {
     const pricingNow = new Date(); const rawPricingBundle = await buildPricingBundle(estimate, { monthlyBilled: monthlyBilledEstimate, now: pricingNow });
     const {
       defaultServiceMode, quoteRequirement, siteConfirmationHold, guaranteeOnlyAccept,
-      recurringMultiHourOfficeSchedule, acceptance,
+      recurringMultiHourOfficeSchedule, acceptance, bookedFirstVisit,
     } = await resolveEstimateAcceptance(estimate, estimateDataForIntelligence, rawPricingBundle);
     // Non-sign-before-pay recurring >2h jobs hide self-booking and approve
     // slotless; close annual prepay on /data so the UI matches /accept's
     // slot-required prepay guard (Codex r1 P2).
     const closePrepayForMultiHour = recurringMultiHourOfficeSchedule
       && !require('../services/estimate-converter').isTermiteAnnualSignBeforePayAccept(estimate, estimateDataForIntelligence, 'prepay_annual');
-    const pricingBundle = closePrepayForMultiHour ? closeAnnualPrepayOnBundle(rawPricingBundle) : rawPricingBundle;
+    const pricingBundle = await TermiteStationSetup.pricingBesideAppointment(db, estimate, closePrepayForMultiHour ? closeAnnualPrepayOnBundle(rawPricingBundle) : rawPricingBundle, bookedFirstVisit);
     const trenchingReviewBeforeBooking = !quoteRequirement.quoteRequired
       && estimateTrenchingReviewRequired(estimateDataForIntelligence);
     const recurringServicesForIntelligence = recurringServicesWithSupplements(

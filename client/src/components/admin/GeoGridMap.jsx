@@ -95,7 +95,7 @@ export default function GeoGridMap({ pins = [], center }) {
   }
 
   return (
-    <Card className="h-[420px] overflow-hidden p-0">
+    <Card data-own-swipe className="h-[420px] overflow-hidden p-0">
       <GoogleMap
         mapContainerStyle={{ width: "100%", height: "100%" }}
         center={mapCenter}

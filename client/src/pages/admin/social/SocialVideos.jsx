@@ -4,11 +4,12 @@
 // leaves the page once it is posted or rejected.
 import React, { useCallback, useEffect, useState } from "react";
 import BoxWithTools from "../../../components/admin/BoxWithTools";
-import { SourceLabel } from "../../../components/admin/brandMarks";
+import { swipeHold } from "../../../components/admin/PageSwipe";
 import DictationButton from "../../../components/tech/DictationButton";
 import { ActionFeedback, Button, Card, Textarea, useConfirmDialog } from "../../../components/ui";
 import useVisiblePageRefresh from "../../../hooks/useVisiblePageRefresh";
 import { adminFetch } from "../../../lib/adminFetch";
+import PickSites from "./PickSites";
 import { platformLabel } from "./labels";
 
 const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
@@ -23,14 +24,14 @@ async function send(path, body) {
 }
 
 function useSocialVideos() {
-  const [list, setList] = useState({ videos: [], platforms: [] });
+  const [list, setList] = useState({ videos: [] });
   const [failed, setFailed] = useState(false);
   const load = useCallback(async () => {
     try {
       const reply = await adminFetch("/admin/social-videos");
       const off = reply.status === 404;
       if (!reply.ok && !off) throw new Error(`HTTP ${reply.status}`);
-      setList(off ? { videos: [], platforms: [] } : await reply.json());
+      setList(off ? { videos: [] } : await reply.json());
       setFailed(false);
     } catch {
       setFailed(true);
@@ -73,20 +74,8 @@ function usePress(video, load) {
   return { button, reject, error: state.error, presses: state.presses };
 }
 
-function PickSites({ platforms, picked, onChange }) {
-  return (
-    <div className="grid grid-cols-[repeat(auto-fit,minmax(8.5rem,1fr))] gap-2" role="group" aria-label="Post to">
-      {platforms.map((site) => (
-        <Button key={site} aria-pressed={picked.includes(site)} className="!px-2"
-          onClick={() => onChange(picked.includes(site) ? picked.filter((one) => one !== site) : [...picked, site])}>
-          <SourceLabel kind={site}>{platformLabel(site)}</SourceLabel>
-        </Button>
-      ))}
-    </div>
-  );
-}
-
-function ReadyVideo({ video, platforms, load }) {
+function ReadyVideo({ video, load }) {
+  const { platforms } = video;
   const [caption, setCaption] = useState(video.caption || "");
   const [left, setLeft] = useState([]);
   const { button, reject, error } = usePress(video, load);
@@ -94,14 +83,15 @@ function ReadyVideo({ video, platforms, load }) {
   return (
     <>
       <video controls playsInline preload="none" src={video.video} poster={video.poster} aria-label="Video" className="mx-auto aspect-[9/16] w-full max-w-[280px] rounded-md object-cover md:mx-0" />
-      <div className="flex min-w-0 flex-1 flex-col gap-3">
+      <div {...swipeHold(caption !== (video.caption || ""))} className="flex min-w-0 flex-1 flex-col gap-3">
+        {video.problems.length > 0 && <div className="text-alert-fg">{video.problems.map(problemWords).join(" ")}</div>}
         <BoxWithTools value={caption} tools={(
           <DictationButton title="Dictate caption" size={38} onAppend={(words) => setCaption((prev) => (prev.trim() ? `${prev.trimEnd()} ${words}` : words))} />
         )}>
-          <Textarea data-own-mic="true" aria-label="Caption" rows={7} value={caption} onChange={(e) => setCaption(e.target.value)} />
+          <Textarea data-swipe-free data-own-mic="true" aria-label="Caption" rows={7} value={caption} onChange={(e) => setCaption(e.target.value)} />
         </BoxWithTools>
         {platforms.length
-          ? <PickSites platforms={platforms} picked={picked} onChange={(next) => setLeft(platforms.filter((site) => !next.includes(site)))} />
+          ? <PickSites sites={platforms} picked={picked} onChange={(next) => setLeft(platforms.filter((site) => !next.includes(site)))} />
           : <div className="text-alert-fg">Posting is off</div>}
         {error && <ActionFeedback error>{error}</ActionFeedback>}
         <div className="flex gap-2">
@@ -137,7 +127,7 @@ function PostAgain({ video, again, sure, button, reject }) {
   const sites = again.filter((site) => picked.includes(site));
   return (
     <>
-      {again.length > sure.length && <PickSites platforms={again} picked={sites} onChange={setPicked} />}
+      {again.length > sure.length && <PickSites sites={again} picked={sites} onChange={setPicked} />}
       <div className="flex gap-2">
         {button("post", "Retry", { variant: "primary", disabled: !sites.length }, { platforms: sites, caption: video.caption })}
         {reject}
@@ -169,7 +159,7 @@ function WaitingVideo({ video, load }) {
 }
 
 export default function SocialVideos() {
-  const { videos, platforms, failed, load } = useSocialVideos();
+  const { videos, failed, load } = useSocialVideos();
   return (
     <>
       {failed && <ActionFeedback error onRetry={load} className="mb-4">Videos did not load.</ActionFeedback>}
@@ -179,7 +169,7 @@ export default function SocialVideos() {
           <Card key={video.id} role="group" aria-label={`Video from ${video.technician || "a visit"}`} className="mb-4 p-4 text-14">
             <h2 className="mb-3 mt-0 text-16 font-medium text-ink-primary">{video.technician || "Video"}</h2>
             <div className={ready ? "flex flex-col gap-4 md:flex-row" : "flex gap-4"}>
-              {ready ? <ReadyVideo video={video} platforms={platforms} load={load} /> : <WaitingVideo video={video} load={load} />}
+              {ready ? <ReadyVideo video={video} load={load} /> : <WaitingVideo video={video} load={load} />}
             </div>
           </Card>
         );

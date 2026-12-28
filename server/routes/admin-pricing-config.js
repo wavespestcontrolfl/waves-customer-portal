@@ -933,9 +933,8 @@ async function ensureTable() {
   }
 }
 
-// Settings rows no pricer reads (owner 2026-11-26, "fix all seven"). The row stays in the table (no data is
-// dropped), it is just not offered for editing: db-bridge has no mapping for onetime_german_roach, and the
-// German roach price comes from the SPECIALTY.germanRoach tiers and the pest roach modifiers instead.
+// Settings rows no pricer reads (owner 2026-11-26, "fix all seven"), never offered for editing. Migration
+// 20261226200000 removes the onetime_german_roach row; the key stays here so a rollback does not list it.
 // The rodent trapping size, lot and pressure bands and ceiling are already gone from the seed list and from
 // the row (migration 20260826000001), and the loader for them was removed with this change.
 const DEAD_SETTINGS_KEYS = Object.freeze(['onetime_german_roach']);
@@ -1428,17 +1427,16 @@ const { gateEnvValue: gateEnvOn, termiteAnnualPlanSelectionEnabled } = require('
 // read that carries bermudaSuppression whether the add-ons are offered and
 // which ones, so the screen never hardcodes the table. `items` is the pricer's
 // own table (areaAddOnCatalog); `enabled` false means hide the whole section.
-const TURF_PRICING_V2_AREA_ADDON_KEYS = new Set(['fire_ant_yard', 'web_sweep']);
 function areaAddOnsAvailability() {
   const full = gateEnvOn('GATE_AREA_ADDONS');
   const turfV2 = require('../config/feature-gates').turfPricingV2Live?.() === true;
-  const allItems = require('../services/pricing-engine/service-pricing').areaAddOnCatalog();
+  const removed = require('../services/pricing-engine/retired-sale-catalog').retiredSaleServiceKeys();
   return {
     enabled: full || turfV2,
     // The values of the ONE group-level options.areaAddOnVisit (the visit is
     // chosen once for all selected add-ons, never per add-on).
     visitContexts: ['standalone', 'sameTripAddOn'],
-    items: full || !turfV2 ? allItems : allItems.filter((item) => TURF_PRICING_V2_AREA_ADDON_KEYS.has(item.key)),
+    items: require('../services/pricing-engine/service-pricing').areaAddOnCatalog().filter((item) => !removed.has(`area_addon_${item.key}`)),
   };
 }
 

@@ -66,8 +66,8 @@ function IntelligenceTaskCard(props) {
 }
 import { createRequestIdentity, definitiveFailure, ibSessionId } from "../../utils/ibSession";
 import { STREAM_TYPE, isStreamed, readAskStream } from "../../utils/askStream";
+import StatusFailure, { isStatusFailure } from "./StatusFailure";
 import { retainTaskReceipt } from "../../utils/ibTaskReceipts";
-import ToolActivityList from "./ToolActivityList";
 import AskCustomerCard, { useAskLive } from "./AskCustomerCard";
 import { renderAnswerInline } from "./answerInline";
 import { usesOfficeMessages } from "../../hooks/useStaffRole";
@@ -928,7 +928,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   // task's cards and receipts. The server only knows this turn's cards.
   const cardsShown = Boolean(pendingActions.length || activeTask?.pendingActions?.length || activeTask?.receipts?.length);
   const shownChoices = cardsShown ? null : choices;
-  const taskCard = <IntelligenceTaskCard task={activeTask}
+  const taskCard = <IntelligenceTaskCard task={activeTask} response={response}
     onSelectTarget={candidate => refreshTask(activeTask?.taskId, 'select-target', candidate)}
     onRefresh={() => refreshTask()} onContinue={() => refreshTask(activeTask?.taskId, 'resume')} onResolved={onActionResolved} variant="light" />;
 
@@ -1080,7 +1080,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
             <Answer chart={chart} response={response} activity={toolActivity} task={activeTask} {...answerLinks} />
             <ChoiceButtons choices={shownChoices} onChoose={chooseAnswer} disabled={choicesDisabled} />
             {!activeTask && <PendingActionsCard actions={pendingActions} variant="light" onResolved={onActionResolved} />}
-            <KnowledgeGapPrompt gaps={knowledgeGaps.gaps} update={knowledgeGaps.update} save={saveKnowledgeGap} variant="light" />
+            <KnowledgeGapPrompt gaps={knowledgeGaps.gaps} update={knowledgeGaps.update} save={saveKnowledgeGap} />
           </>}
         </AskBarPanel>
       )}
@@ -1144,18 +1144,20 @@ function Answer({ chart, ...words }) {
 }
 
 function IntelligenceResponse({ response, activity, task, onNavigate, canCall }) {
+  // An open request's card says it, beside its Refresh.
+  if (isStatusFailure(response)) return task ? null : <StatusFailure response={response} />;
   const hasActions = task && (task.pendingActions?.length || task.receipts?.length);
   const prose = <div style={{ fontSize: 14, lineHeight: 1.65, color: '#27272A' }}>{renderMarkdown(response, onNavigate, canCall)}</div>;
   // A failure is never folded away under an earlier request's card.
-  const plain = !hasActions || /^(Error|Status unavailable): /.test(response || "");
-  return <>
-    {plain && prose}
-    {(hasActions || activity.length > 0) && <details style={{ marginTop: 12, fontSize: 14, color: '#52525B' }}>
-      <summary style={{ minHeight: 44, cursor: 'pointer', paddingTop: 8 }}>Execution details</summary>
-      <ToolActivityList items={activity} variant="light" />
-      {!plain && prose}
-    </details>}
-  </>;
+  // Neither is an answer about a step that did not work.
+  const plain = !hasActions || /^Error: /.test(response || "") || activity.some((step) => step?.status === "error");
+  if (plain || !response) return prose;
+  return (
+    <details style={{ marginTop: 12, fontSize: 14, color: '#52525B' }}>
+      <summary style={{ minHeight: 44, cursor: 'pointer', paddingTop: 8 }}>Full answer</summary>
+      {prose}
+    </details>
+  );
 }
 
 // Tap-to-answer buttons under the reply that asked "which value?". A tap

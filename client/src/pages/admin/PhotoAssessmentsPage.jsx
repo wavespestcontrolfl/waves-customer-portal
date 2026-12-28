@@ -395,7 +395,7 @@ export default function PhotoAssessmentsPage({ embedded = false, onSecondaryNav 
     if (!hubOwnsHeader) return undefined;
     onSecondaryNav({
       actions: [
-        { key: "new-assessment", label: "Add Assessment", icon: Plus, onClick: () => setShowNew(true) },
+        { key: "new-assessment", label: "Assessment", "aria-label": "Add Assessment", icon: Plus, onClick: () => setShowNew(true) },
       ],
     });
     return () => onSecondaryNav(null);
@@ -406,7 +406,7 @@ export default function PhotoAssessmentsPage({ embedded = false, onSecondaryNav 
       {!hubOwnsHeader && (
         <div className="flex items-start justify-between gap-3 flex-wrap mb-4">
           {!embedded && <h1 className="text-[22px] leading-7 font-semibold text-zinc-900">Photo assessments</h1>}
-          <Button onClick={() => setShowNew(true)}>New assessment</Button>
+          <Button aria-label="New assessment" onClick={() => setShowNew(true)}>+ Assessment</Button>
         </div>
       )}
 
@@ -462,7 +462,7 @@ export default function PhotoAssessmentsPage({ embedded = false, onSecondaryNav 
                 >
                   <TD data-label="Created" className="whitespace-nowrap tabular-nums">{dateTimeET(row.created_at)}</TD>
                   <TD data-label="Type">{TYPE_LABELS[row.type]}</TD>
-                  <TD data-label="Contact">{name || <span className="text-zinc-500">No contact yet</span>}</TD>
+                  <TD data-label="Contact">{name}</TD>
                   <TD data-label="Result">{row.headline}{row.type === "pest" && row.urgency ? <span className="text-zinc-500"> · {row.urgency}</span> : null}</TD>
                   <TD data-label="Stage"><Badge tone={stage.key === "sent" ? "strong" : "neutral"}>{stage.label}</Badge></TD>
                   <TD data-label="Source" className="text-zinc-500">{SOURCE_LABELS[row.source] || row.source}</TD>

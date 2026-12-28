@@ -15,10 +15,10 @@ function LookAlike({ other }) {
   </>;
 }
 
-function PestPhotoSheet({ card, onStep, onClose }) {
+function PestPhotoSheet({ card, layer, onStep, onClose }) {
   const step = card.protocol;
   return (
-    <InfoSheet title={card.name} note={card.caption} onClose={onClose}>
+    <InfoSheet title={card.name} note={card.caption} layer={layer} onClose={onClose}>
       <img src={card.photoUrl} alt={card.name} className="block max-h-[420px] max-w-full rounded-[14px]" />
       <SheetRows title="Look for" lines={card.looksLike} />
       <SheetRows title="Not to be confused with" lines={card.confusedWith.map((other) => <LookAlike key={other.subject} other={other} />)} />
@@ -32,8 +32,8 @@ function PestPhotoSheet({ card, onStep, onClose }) {
 }
 
 /** The approved pictures of one service line, or with no `line` those `only` takes. Nothing approved: nothing shows. A failed load says so.
- *  `onStep` opens the step of our protocols that names a pest. Without it the step is a link to SOPs. */
-export default function SopPhotos({ line = "", only = () => true, hidden = false, onStep }) {
+ *  `layer`: that of the sheet they are in, when it is not the usual one. `onStep` opens the step of our protocols that names a pest. Without it the step is a link to SOPs. */
+export default function SopPhotos({ line = "", only = () => true, hidden = false, layer, onStep }) {
   const [state, setState] = useState({ cards: [] });
   const [open, setOpen] = useState(null);
   useEffect(() => {
@@ -56,6 +56,6 @@ export default function SopPhotos({ line = "", only = () => true, hidden = false
     <Section key={cards[0].id} title="Photos">
       {cards.map((card) => <Slide key={card.id} picture={<img src={card.photoUrl} alt="" loading="lazy" className="slide-photo" />} name={card.name} note={card.caption} onOpen={() => setOpen(card)} />)}
     </Section>
-    {open && <PestPhotoSheet card={open} onStep={onStep} onClose={() => setOpen(null)} />}
+    {open && <PestPhotoSheet card={open} layer={layer} onStep={onStep} onClose={() => setOpen(null)} />}
   </>;
 }

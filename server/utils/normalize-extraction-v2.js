@@ -1,6 +1,6 @@
 const { toE164 } = require('./phone');
 const { normalizeEmail, properCaseName, collapseWhitespace } = require('./contact-normalize');
-const { normalizeStreetLine } = require('./address-normalizer');
+const { normalizeStreetLine, isUnitDirections } = require('./address-normalizer');
 
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
@@ -86,7 +86,7 @@ function normalizeAddress(addr) {
     ...addr,
     raw_text: cleanText(addr.raw_text),
     street_line_1: cleanText(normalizeStreetLine(addr.street_line_1)),
-    street_line_2: cleanText(addr.street_line_2),
+    street_line_2: realUnit(addr.street_line_2),
     city: addr.city ? properCaseName(addr.city) : null,
     state: normalizeState(addr.state),
     postal_code: normalizeZip(addr.postal_code),
@@ -95,13 +95,26 @@ function normalizeAddress(addr) {
   };
 }
 
+// "End unit upstairs" tells the technician where to go; it is not a unit number (owner 2026-12-27).
+// The words move to that home's own notes, so the unit is still asked for and no second home is made of them.
+function withDirectionsInNotes(notes, streetLine2) {
+  return cleanText([notes, isUnitDirections(streetLine2) ? streetLine2 : null].filter(Boolean).join('. '));
+}
+const realUnit = (streetLine2) => (isUnitDirections(streetLine2) ? null : cleanText(streetLine2));
+
 function normalizeProperty(property) {
   if (!property) return property;
-  return {
+  const normalized = {
     ...property,
     service_address: normalizeAddress(property.service_address),
-    access_notes: cleanText(property.access_notes),
+    access_notes: withDirectionsInNotes(property.access_notes, property.service_address?.street_line_2),
   };
+  if (Array.isArray(property.additional_properties)) {
+    normalized.additional_properties = property.additional_properties.map((home) => (isUnitDirections(home?.street_line_2)
+      ? { ...home, street_line_2: null, notes: withDirectionsInNotes(home.notes, home.street_line_2) }
+      : home));
+  }
+  return normalized;
 }
 
 // Secondary contact (realtor's buyer, landlord's tenant): same component

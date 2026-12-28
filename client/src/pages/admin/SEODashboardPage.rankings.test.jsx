@@ -132,7 +132,7 @@ it("finds keywords by city or service from one blank search box", async () => {
   });
   const box = screen.getByRole("searchbox", { name: "Search keywords" });
   expect(box).toHaveValue("");
-  expect(box).not.toHaveAttribute("placeholder");
+  expect(box).toHaveAttribute("placeholder", "Search");
   expect(screen.queryByRole("button", { name: "Pest Control" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Sarasota" })).not.toBeInTheDocument();
 

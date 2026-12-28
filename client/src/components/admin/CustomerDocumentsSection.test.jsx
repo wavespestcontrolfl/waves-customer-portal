@@ -105,7 +105,7 @@ describe("CustomerDocumentsSection", () => {
       .mockResolvedValueOnce(okJson({ documents: [SAMPLE_DOC], emailEnabled: false }));
 
     render(<CustomerDocumentsSection customer={CUSTOMER_A} adminOnly />);
-    expect(await screen.findByText(/No uploaded customer documents on file yet/i)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText(/Loading uploaded documents/)).not.toBeInTheDocument());
 
     fireEvent.click(screen.getByRole("button", { name: /^Upload$/i }));
     const categorySelect = screen.getByLabelText("Category");

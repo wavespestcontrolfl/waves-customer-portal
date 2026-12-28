@@ -7,8 +7,9 @@
 // /complete submit lives in hooks/useFastCompleteSubmit.js. The amount entry,
 // "+ Other product" picker wiring, stale-visit check and footer are shared
 // by every sheet that takes products.
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useAdminPortalShellClass, useTechSurfacePortal } from './fieldPortal';
+import { ProductWarning } from '../ProductWarnings';
 import { createPortal } from 'react-dom';
 import { rankTechTips, techTipSubtext, techTipSentLabel } from '../../lib/tech-tips';
 import { UNIT_CHOICES } from '../../lib/fast-complete-products';
@@ -22,6 +23,7 @@ import { onStopPhotosChanged } from '../../lib/glasses-stop-photos';
 import RATE_UNITS from '../../../../shared/rate-units.json';
 import DictationButton from './DictationButton';
 import SlideRow from './SlideRow';
+import { WavesFace } from '../WavesIcons';
 import { ProductPhotoById } from '../ProductPhoto';
 import NoteDictationAssist from './NoteDictationAssist';
 import { useAutoGrowTextarea } from '../../hooks/useAutoGrowTextarea';
@@ -29,13 +31,13 @@ import TapBar, { TapTools } from './TapBar';
 import FastCompleteProductPicker from './FastCompleteProductPicker';
 import { Plus } from 'lucide-react';
 import { UiSurface, ActionFeedback, Button, Field, Input, Select, Textarea, cn } from '../ui';
-import { HeaderMetaLines, VisitDetailsContext, resolveHeaderContact } from './FastCompleteHeaderParts';
+import { CaptureReadingContext, HeaderMetaLines, NOT_READING, SheetEditedContext, VisitDetailsContext, resolveHeaderContact } from './FastCompleteHeaderParts';
 import CompleteServiceContactBlock from './CompleteServiceContactBlock';
 import { keepsClassicCompleteSheet } from '../../lib/classic-complete-sheet';
 import '../../styles/tech-workflow.css';
 import VisitReviewCode from './VisitReviewCode';
 import { usePaidByTap } from '../../lib/tap-paid-visits';
-import { completionAdvisoriesOf, finishedVisitNeeds } from '../../lib/finished-visit-needs';
+import { finishedVisitNeeds } from '../../lib/finished-visit-needs';
 
 // Tips shown before the tech searches or opens the whole list.
 // Mirrors MAX_CUSTOM_TIP_CHARS (server tip-library.js): the server rejects a
@@ -130,12 +132,6 @@ export function visitChangedSinceSchedule(visit, service) {
   return !!(movedCustomer || movedDay || propertyMoved(service, visit));
 }
 
-// "123 Oak St, Bradenton" from the context's resolved address.
-function liveAddressLine(address) {
-  if (!address || typeof address !== 'object') return '';
-  return [[address.line1, address.line2].filter(Boolean).join(' '), address.city].filter(Boolean).join(', ');
-}
-
 // The LIVE visit once loaded, so the tech sees whose property this
 // completion records against.
 export function customerNameOf(visit, service) {
@@ -168,9 +164,11 @@ export function FastCompleteFrame({
   confirmingDiscard = false,
   onKeepEditing,
   onDiscardAndClose,
+  markDirty,
   children,
 }) {
   const { portalClasses, inspectionAttr } = useTechSurfacePortal(darkSurface);
+  const reading = useState(NOT_READING);
   return createPortal(
     <>
     <UiSurface
@@ -206,7 +204,11 @@ export function FastCompleteFrame({
           </div>
         )}
         <div style={{ display: 'contents' }} {...(confirmingDiscard ? { 'aria-hidden': true, inert: '' } : {})}>
-          <VisitDetailsContext.Provider value={details}>{children}</VisitDetailsContext.Provider>
+          <SheetEditedContext.Provider value={markDirty}>
+            <CaptureReadingContext.Provider value={reading}>
+              <VisitDetailsContext.Provider value={details}>{children}</VisitDetailsContext.Provider>
+            </CaptureReadingContext.Provider>
+          </SheetEditedContext.Provider>
         </div>
       </section>
     </UiSurface>
@@ -273,8 +275,8 @@ export function useFastCompleteCloseGuard({ blocked = false, skipConfirm = false
 
   return {
     requestClose,
-    markDirty,
     frameProps: {
+      markDirty,
       onInputCapture: markFormEdit,
       onChangeCapture: markFormEdit,
       onClickCapture: markSelectionClick,
@@ -361,30 +363,31 @@ export function VisitBody({ service, ctx, children, contact, showFieldContact = 
   );
 }
 
+/** Every service's sheet has the one title (owner 2026-12-27); `title` is for a sheet that is not a service visit. No `service`: the
+ *  body names the customer in both portals (lawn). */
 export function SheetHeader({ titleId, title, service, visit, contact, done, locked, dictationPending, submitting, onFullForm, onClose, fullFormOffered = true, bodyContact = false }) {
   const compact = useAdminPortalShellClass() && bodyContact;
-  const address = liveAddressLine(visit?.address) || liveAddressLine(service?.address);
   const contactLinks = contactLinksOf(resolveHeaderContact(contact, service), keepsClassicCompleteSheet(service));
   return (
     <header className={cn('tech-visit-header tech-visit-header--centered', compact && 'tech-visit-header--compact')}>
       <Button variant="ghost" className="tech-visit-action tech-visit-close" onClick={onClose} disabled={submitting} aria-label="Close">×</Button>
-      <h2 id={titleId} className="tech-visit-title">{title}</h2>
+      <h2 id={titleId} className="tech-visit-title">{title || (done ? 'Service complete' : 'Complete service')}</h2>
       <div className="tech-visit-header-actions">
         {!done && fullFormOffered && (
           <Button variant="ghost" className="tech-visit-action" onClick={onFullForm} disabled={locked || dictationPending}>Full form</Button>
         )}
       </div>
-      {compact ? (
+      {service && (compact ? (
         done && <div className="tech-visit-header-text"><CompleteServiceContactBlock service={service} visit={visit} contact={contact} /></div>
       ) : (
         <div className="tech-visit-header-text">
           <HeaderMetaLines
             service={service} visit={visit} customerName={customerNameOf(visit, service)}
-            address={address} contactLinks={contactLinks} done={done}
+            contactLinks={contactLinks} done={done}
           />
           {!done && <SheetAccessCodes service={service} />}
         </div>
-      )}
+      ))}
     </header>
   );
 }
@@ -415,7 +418,6 @@ function useStraightToNext(leaving, { service, onCompleted }) {
 // Only what still needs someone (owner 2026-12-23): the header already names the visit, so with nothing left there is no card.
 // `children` is the sheet's own lines.
 function FinishedScreen({ service, notice, response, onCompleted, reviewCode = true, doneLabel = 'Next stop', children }) {
-  const advisories = completionAdvisoriesOf(response);
   const paidByTap = usePaidByTap(service?.id);
   const [texting, setTexting] = useState(false);
   const nextStop = texting ? { variant: 'secondary' } : { className: 'tech-visit-complete' }; // Send is the solid button then
@@ -423,7 +425,6 @@ function FinishedScreen({ service, notice, response, onCompleted, reviewCode = t
     <div className="tech-visit-body" data-testid="fast-complete-sent">
       <div className="tech-visit-card empty:hidden [&>p:last-child]:!mb-0">
         {notice && <p className="tech-visit-muted tech-visit-status--warn" role="status">{notice}</p>}
-        {advisories.map((text) => <p key={text} className="tech-visit-muted tech-visit-status--warn" role="status">{text}</p>)}
         {children}
       </div>
       {reviewCode && paidByTap && <div className="tech-visit-card empty:hidden"><VisitReviewCode visitId={service?.id} texting={texting} setTexting={setTexting} /></div>}
@@ -644,7 +645,7 @@ export function AmountRow({ row, rate, onChange, quickAmounts = false, suggested
           <span className="tech-visit-amount-label">{unitLabel(rate.rateUnit)}</span>
         </div>
       ) : null}
-      {overLabel && <p className="tech-visit-warning" role="status">&gt; label max {rate.max}</p>}
+      {overLabel && <ProductWarning><p className="tech-visit-warning" role="status">&gt; label max {rate.max}</p></ProductWarning>}
     </div>
   );
 }
@@ -772,8 +773,8 @@ export function MethodSection({ row, methods, locked, onChange, footnote = null,
 // line under it (an amount, "Tap if applied"), and the zero-stock flag. Each
 // sheet decides its own detail text, the states that dim or mark the tile and
 // its aria attributes (`ariaProps`: pressed for a toggle, expanded for a tile
-// that opens an editor).
-export function ProductTileButton({ tileRef, row, detail, off = false, added = false, editing = false, ariaProps, disabled, onClick }) {
+// that opens an editor). `planned`: its gallons are the plan's, not tapped yet.
+export function ProductTileButton({ tileRef, row, detail, off = false, added = false, editing = false, planned = false, ariaProps, disabled, onClick }) {
   return (
     <Button
       ref={tileRef}
@@ -783,6 +784,7 @@ export function ProductTileButton({ tileRef, row, detail, off = false, added = f
         'tech-visit-product--off': off,
         'tech-visit-product--added': added,
         'tech-visit-product--editing': editing,
+        'tech-visit-product--planned': planned,
       })}
       disabled={disabled}
       onClick={onClick}
@@ -790,7 +792,8 @@ export function ProductTileButton({ tileRef, row, detail, off = false, added = f
     >
       {/* Two lines on the tile (the amount never wraps apart from its unit);
           one name for assistive tech: "Taurus SC — 4 fl oz". */}
-      <ProductPhotoById productId={row.productId} size={40} />
+      {/* `pictures`: the products behind a line that is not one itself, such as a mix. */}
+      <span className="flex gap-1 empty:hidden">{(row.pictures || [row.productId]).map((id) => <ProductPhotoById key={id} productId={id} size={40} />)}</span>
       <span className="tech-visit-product-name">{row.name}</span>
       <span className="sr-only"> — </span>
       <span className="tech-visit-product-amount">{detail}</span>
@@ -804,7 +807,7 @@ export function OtherProductButton({ buttonRef, locked, onClick, hasPicker, expa
       <Button
         ref={buttonRef}
         type="button"
-        variant="secondary"
+        variant="primary"
         className="tech-visit-action tech-visit-wide"
         disabled={locked}
         onClick={onClick}
@@ -825,8 +828,7 @@ export function OtherProductButton({ buttonRef, locked, onClick, hasPicker, expa
 // `inlineSearch`: a search box that
 // lives in the Products section itself and adds a product on one tap, with no
 // sheet to open. With no catalog it is null and the button's full-form hand-off stays.
-// `waiting` + `waitingNote` (the lawn sheet's inline search only): products listed but held, see FastCompleteProductPicker.
-export function useProductPicker({ products, waiting = null, waitingNote = null, commonProducts, rows, locked, isMobile, onFullForm, onPick, line }) {
+export function useProductPicker({ products, commonProducts, rows, locked, isMobile, onFullForm, onPick, line }) {
   const buttonRef = useRef(null);
   const [open, setOpen] = useState(false);
   const hasCatalog = products.length > 0;
@@ -850,7 +852,6 @@ export function useProductPicker({ products, waiting = null, waitingNote = null,
     <FastCompleteProductPicker
       variant="inline"
       {...(line ? { line } : {})}
-      {...(waiting?.length && waitingNote ? { waiting, waitingNote } : {})}
       products={products}
       commonProducts={commonProducts}
       onSheetIds={onSheetIds}
@@ -884,7 +885,10 @@ export function useProductPicker({ products, waiting = null, waitingNote = null,
 // The one button that finishes a visit, on every complete sheet (owner 2026-12-23).
 export const SEND_LABEL = 'Send and finish';
 
-export function CompleteFooter({ submission, missingReason, warn, warnings = [], statusStrip, label, onSubmit, coverProps, children, reasonInButton = false, isAction = false }) {
+export function CompleteFooter({ submission, missingReason: missing, warn, warnings = [], statusStrip, label, onSubmit, coverProps, children, reasonInButton = false, isAction = false }) {
+  const [reading] = useContext(CaptureReadingContext);
+  // A read comes first: what it finds may be what is missing.
+  const missingReason = [reading.hold, missing].find(Boolean);
   return (
     <footer className="tech-visit-footer tech-visit-footer--stacked" {...coverProps}>
       {submission.error && <ActionFeedback error className="tech-visit-feedback tech-visit-error-banner">{submission.error}</ActionFeedback>}
@@ -892,7 +896,7 @@ export function CompleteFooter({ submission, missingReason, warn, warnings = [],
       {missingReason && !submission.failure && !reasonInButton && (
         <p className={cn('tech-visit-muted', warn && 'tech-visit-status--warn')} role="status">{missingReason}</p>
       )}
-      {warnings.map((line) => <p key={line} className="tech-visit-status--warn" role="status">{line}</p>)}
+      {warnings.concat(reading.late).map((line) => <p key={line} className="tech-visit-status--warn" role="status">{line}</p>)}
       {statusStrip}
       <div className="tech-visit-actions">
         {children}
@@ -979,7 +983,7 @@ export function RecoveredCompletion({ submission }) {
       <div className="tech-visit-body">
         <ActionFeedback error className="tech-visit-feedback">{submission.error}</ActionFeedback>
         <div className="tech-visit-actions">
-          <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={submission.recheck}>Retry</Button>
+          <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" onClick={submission.recheck}>Retry</Button>
         </div>
       </div>
     );
@@ -1053,7 +1057,7 @@ function noteMaxHeight(el) {
 
 export function VisitNote({
   note, onChange, onDictated, onDictationPending, serviceId, locked, onClip, noteClip, children,
-  micInside = false, addPhoto = null, placeholder = 'What you treated and saw', onBlur,
+  micInside = false, addPhoto = null, placeholder = 'What did you do?', onBlur,
 }) {
   const noteId = useId();
   const noteRef = useRef(null);
@@ -1085,6 +1089,7 @@ export function VisitNote({
           (() => {
             const field = (
               <div className="tech-visit-note-field tech-tap">
+                <WavesFace className="tech-visit-note-face text-ink-tertiary" />
                 {text}
                 <TapTools busy={talking} className="tech-visit-note-mic">
                   {addPhoto && !talking && (

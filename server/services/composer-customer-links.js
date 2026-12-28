@@ -46,8 +46,6 @@ const OPEN_ESTIMATE_STATUSES = ['sending', 'sent', 'viewed'];
 // composer (mirrors the messages create() throws for the same outcomes).
 const REVIEW_GATE_REASONS = {
   in_cadence: 'Customer is in an active review cadence — manage outreach from the cadence instead of a one-off link.',
-  at_cap: 'Customer has already received 3 review requests in the last 6 months',
-  cooldown: 'Customer received a review request in the last 30 days',
   already_queued: 'A review request to this customer is already queued and will send automatically.',
   in_flight: 'A review request to this customer is being sent right now.',
 };
@@ -55,17 +53,13 @@ const REVIEW_GATE_REASONS = {
 async function buildReviewRequestLink(customerId) {
   const ReviewService = require('./review-request');
   const { runExclusive } = require('../utils/cron-lock');
-  const customer = await db('customers').where({ id: customerId }).first('id', 'has_left_google_review');
-  if (customer?.has_left_google_review) {
-    return { url: null, line: '', reason: 'This customer is already marked as having left a review' };
-  }
   // No click guard by owner ruling: the Quick Links link is the staff "send
   // anytime" link, so an earlier tap does not suppress a fresh one. A tap on the
   // new link still records and stops the cadence (review-gate /go).
 
   // A composer mint is an unscheduled ask like /trigger — it must pass the
-  // SAME gate stack (cadence, 3-in-180d cap, 30-day cooldown, already-queued)
-  // or the sheet becomes a path around the caps. Gate-check + mint run under
+  // SAME gate stack (already-queued / in-flight). A customer who already left
+  // a review may be asked again (owner 2026-12-26). Gate-check + mint run under
   // the per-customer advisory lock create() uses so a concurrent trigger
   // can't slip a second ask past the gates between check and insert.
   //
@@ -79,7 +73,7 @@ async function buildReviewRequestLink(customerId) {
     async () => {
       const gate = await ReviewService.checkUnscheduledAskGates(customerId, { staffComposer: true });
       if (!gate.allowed) return { gate };
-      return { inline: await ReviewService.createInline({ customerId, armSafetyNet: false }) };
+      return { inline: await ReviewService.createInline({ customerId, armSafetyNet: false, allowReviewed: true }) };
     },
     { recordHealth: false },
   );

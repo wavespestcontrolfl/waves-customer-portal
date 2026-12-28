@@ -13,10 +13,12 @@ const logger = require('./logger');
 const SNAPSHOT_METRICS = [
   ['completion_rate', (k) => k.service?.completionRate],
   ['callback_rate', (k) => k.service?.callbackRate],
-  ['tech_utilization', (k) => k.financial?.utilization],
+  // New keys (2026-12-26) for two numbers whose formula was corrected: utilization counted office staff and days off, and
+  // revenue a man-hour averaged each visit's own rate. A clean trend, not a step. The targets keep their stored keys.
+  ['field_utilization', (k) => k.financial?.utilization],
   ['stops_per_hour', (k) => k.financial?.stopsPerHour],
   ['revenue_per_job', (k) => k.financial?.revPerJob],
-  ['revenue_per_man_hour', (k) => k.financial?.rpmh],
+  ['revenue_per_labor_hour', (k) => k.financial?.rpmh],
   ['gross_margin', (k) => k.financial?.grossMarginWeighted],
   ['ar_days', (k) => k.ar?.days],
   ['lead_conversion', (k) => k.sales?.conversion],

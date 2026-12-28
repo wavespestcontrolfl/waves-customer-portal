@@ -178,6 +178,30 @@ postgres('address box buttons (real routes and queries)', () => {
       expect(await statuses(id)).toEqual({ address_unverified: 'open' });
     });
 
+    test('No unit: one tap closes the ask, changes no address, and later calls are not asked again', async () => {
+      const { settledUnitAsks } = require('../services/address-ask-notice');
+      const asks = { address_unverified: heard('418 Oak St'), missing_unit_number: { unit_ask_building: { street_line_1: '418 Oak St' } }, not_confirmed: {} };
+      const building = { street_line_1: '418 Oak Street', city: 'Bradenton', postal_code: '34205' };
+      const settled = (at = building) => settledUnitAsks(db, ['missing_unit_number', 'not_confirmed'], { customer: { id: customerId }, building: at });
+      expect(await settled()).toEqual([]);
+      const { id } = await call(asks);
+      const notice = await ask();
+      expect(notice).toMatchObject({ kind: 'unit', actions: ['unit', 'no_unit'] });
+      expect(await pick(notice, 'no_unit')).toMatchObject({ ok: true, closed: 2 });
+      expect(await statuses(id)).toEqual({ address_unverified: 'resolved', missing_unit_number: 'resolved', not_confirmed: 'open' });
+      expect(await db('customers').where({ id: customerId }).first('address_line1', 'address_line2')).toMatchObject({ address_line1: '418 Oak St' });
+      // It settled the address, not the call: the held visit still waits to be booked.
+      const { officeClosedCall } = require('../services/call-booking-miss-watchdog');
+      expect(officeClosedCall(await db('triage_items').where({ call_log_id: id, status: 'resolved' }))).toBe(false);
+
+      await call(asks);
+      expect(await ask()).toBeNull();
+      expect(await settled()).toEqual(['missing_unit_number']);
+      expect(await settled({ ...building, street_line_1: '9 Pine Ct' })).toEqual([]);
+      await call({ address_unverified: heard('418 Oak St', { street_line_2: 'Unit A' }) });
+      expect(await ask()).toMatchObject({ kind: 'unit' });
+    });
+
     test('it was kept for that home only', async () => {
       await call({ address_unverified: heard('412 Oak St') });
       await pick(await ask(), 'keep');
@@ -326,7 +350,7 @@ postgres('address box buttons (real routes and queries)', () => {
     test('a unit owed is added in place', async () => {
       await call({ missing_unit_number: { unit_ask_building: { street_line_1: '418 Oak St' } } });
       const notice = await ask();
-      expect(notice).toMatchObject({ kind: 'unit', actions: ['unit'] });
+      expect(notice).toMatchObject({ kind: 'unit', actions: ['unit', 'no_unit'] });
       const { from } = await preview(notice);
       expect(await pick(notice, 'unit', { address: { ...from, line2: 'Apt 4' }, from })).toMatchObject({ ok: true, closed: 1 });
       expect((await db('customers').where({ id: customerId }).first()).address_line2).toBe('Apt 4');

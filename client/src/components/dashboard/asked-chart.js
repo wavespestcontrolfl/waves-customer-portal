@@ -3,7 +3,7 @@
 // The SQL and its title are written by AI, so every headline here is worked out from the rows that came back. A title is
 // only ever a name; one that makes a claim of its own is not used.
 import { TIMEZONE, etDateString, formatETDateOnly } from "../../lib/timezone";
-import { CHART_BAR, CHART_BAR_SOFT } from "./chartPrimitives";
+import { CHART_ALERT, CHART_BAR, CHART_BAR_SOFT } from "./chartPrimitives";
 import { ENOUGH, day, row } from "./slide-parts";
 
 const MAX_BARS = 12;
@@ -191,11 +191,12 @@ function rowsSay([first, second], name) {
 function rowsSlide(rows, x, key, { name, format, more }) {
   const all = rows.map((r, i) => ({ key: i, label: labelOf(r[x]), amount: num(r[key]), value: amountText(r[key], format) }));
   const leaders = leadersOf(all, { format, more });
+  const color = (r) => (r.amount < 0 ? CHART_ALERT : leaders.includes(r) ? CHART_BAR : CHART_BAR_SOFT);
   const size = ({ amount }) => (known(amount) ? amount : -Number.MAX_VALUE);
   const shown = all.length > MAX_BARS ? [...all].sort((a, b) => size(b) - size(a)).slice(0, MAX_BARS) : all;
   return {
     name, say: rowsSay(leaders, name),
-    rows: shown.map((r) => row(r.key, r.label, known(r.amount) ? Math.abs(r.amount) : 0, leaders.includes(r) ? CHART_BAR : CHART_BAR_SOFT, r.value)),
+    rows: shown.map((r) => row(r.key, r.label, known(r.amount) ? Math.abs(r.amount) : 0, color(r), r.value)),
     ...(all.length > MAX_BARS && { note: `Top ${MAX_BARS} of ${more ? `more than ${all.length}` : all.length}` }),
   };
 }

@@ -12,7 +12,7 @@ const { flagKeyOf } = require('./production-share-refunds');
 // A stop flagged for a refund, and a stop whose owner credit a new refund put aside.
 const OWN_KINDS = new Set(['refund_flagged', 'owner_override_refund_changed']);
 const CATEGORY = 'payroll';
-const LINK = '/admin/timetracking?tab=payroll';
+const LINK = '/admin/timetracking?tab=payroll-share';
 
 const KINDS = {
   paid: {

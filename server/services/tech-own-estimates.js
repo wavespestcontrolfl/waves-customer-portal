@@ -1,6 +1,6 @@
 /**
  * A technician's own estimates, newest first (owner 2026-12-26): the ones they made from a walk-up quote and the ones they
- * made on a visit. Nobody else's, and no staff notes, costs or discounts.
+ * made on a visit. Nobody else's (owner 2026-12-28), and no staff notes, costs or discounts.
  */
 const db = require('../models/db');
 
@@ -9,8 +9,14 @@ const money = (value) => (Number(value) > 0 ? Math.round(Number(value) * 100) / 
 // Once the customer has answered, or it ran out, there is nothing left to edit.
 const EDITABLE = new Set(['draft', 'sent', 'viewed', 'send_failed']);
 
-function ownRow(row, now) {
-  const editable = EDITABLE.has(row.status) && row.intake_id && new Date(row.expires_at) > now;
+// Whether the customer's page opens for staff: the verdicts that page itself uses.
+function opens(row) {
+  const { isEstimateCustomerViewable, adminDraftPreviewEligible } = require('../routes/estimate-public');
+  return isEstimateCustomerViewable(row) || adminDraftPreviewEligible(row, '1');
+}
+
+function estimateRow({ intake_expires_at: editUntil, ...row }, now) {
+  const editable = EDITABLE.has(row.status) && row.intake_id && new Date(editUntil) > now;
   return {
     id: row.id,
     name: [row.submitted_first_name, row.submitted_last_name].filter(Boolean).join(' ') || row.customer_name || null,
@@ -21,7 +27,7 @@ function ownRow(row, now) {
     acceptedAt: row.accepted_at || null,
     monthlyTotal: money(row.monthly_total),
     oneTimeTotal: money(row.onetime_total),
-    token: row.intake_id ? row.token : null, // for Preview: only a walk-up estimate's page is open to its technician
+    token: row.intake_id && opens(row) ? row.token : null, // for Preview: only a walk-up estimate's page is open to its technician
     editIntakeId: editable ? row.intake_id : null,
   };
 }
@@ -34,8 +40,9 @@ async function listOwnEstimates(technicianId, { now = new Date() } = {}) {
     .where((own) => own.whereNotNull('w.id').orWhereNotNull('t.estimate_id'))
     .orderBy('e.created_at', 'desc').limit(LIST_LIMIT)
     .select('e.id', 'e.token', 'e.status', 'e.created_at', 'e.sent_at', 'e.accepted_at', 'e.monthly_total', 'e.onetime_total', 'e.address',
-      'e.customer_name', 'w.id as intake_id', 'w.expires_at', 'w.submitted_first_name', 'w.submitted_last_name', 'w.submitted_address');
-  return rows.map((row) => ownRow(row, now));
+      'e.customer_name', 'w.id as intake_id', 'w.expires_at as intake_expires_at', 'w.submitted_first_name', 'w.submitted_last_name', 'w.submitted_address', 'e.expires_at', 'e.archived_at',
+      db.raw("jsonb_build_object('addressUnverified', e.estimate_data->'addressUnverified', 'estimatorEngine', e.estimate_data->'estimatorEngine') as estimate_data"));
+  return rows.map((row) => estimateRow(row, now));
 }
 
 module.exports = { listOwnEstimates };

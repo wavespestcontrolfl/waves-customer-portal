@@ -3,7 +3,7 @@
 // Persistent localStorage draft for FastCompleteLawnSheet (owner 2026-12-18):
 // lets a technician shoot arrival/pre-spray photos, review AI insights, put
 // the phone away to perform the service, and return later to close out without
-// losing notes, product edits, spot areas, lawn length, customer-home, tip, or
+// losing notes, product edits, gallons, lawn length, customer-home, tip, or
 // blog post choices. Cleared immediately on completion or Undo restore.
 import { useCallback, useEffect, useRef } from 'react';
 import { completionDraftKey } from '../../lib/completion-drafts';
@@ -13,7 +13,7 @@ const SAVE_DEBOUNCE_MS = 250;
 
 const ROW_PATCH_FIELDS = [
   'method', 'totalAmount', 'amountUnit', 'fromPlan', 'rateChanged',
-  'amountEntered', 'amountPicked', 'unitPicked', 'pickedPlaces', 'spotSqft', 'target',
+  'amountEntered', 'amountPicked', 'unitPicked', 'methodPicked',
   'sprayedGallons', 'gallonsOther',
 ];
 
@@ -83,7 +83,7 @@ export function serializeLawnProductEdits(rows = [], baselinePlannedIds = [], to
         productId: row.productId,
         weedGroup: row.weedGroup || false,
         guided: row.guided || null,
-        troubleSource: row.troubleSource || null,
+        fromProtocol: row.fromProtocol || false,
         ...pickRowPatch(row),
       });
     } else {

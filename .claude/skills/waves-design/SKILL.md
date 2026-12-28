@@ -27,13 +27,24 @@ Never put a sentence, subtitle, caption or list of examples under or beside a ti
 
 ## Fewer clicks (admin and technician screens, owner 2026-12-24)
 
-Get the technician and the office where they need to be in as few clicks as possible. What people came for shows when the screen opens. Never make someone click to make something appear, such as a closed section, a Show or View button, or a menu that hides an action. If you find one on a screen you are changing, fix it. Clicks that stay: opening a record, switching sections, filters, loading more of a long list, and confirming something that contacts a customer, moves money or deletes. Before showing a screen, count the clicks for its main job. A change never adds one.
+Get the technician and the office where they need to be in as few clicks as possible. This is about clicks to get somewhere (owner 2026-12-28): a link opens the item itself, not a list or a page on the way to it; one step leads to the next; closing something returns people to where they were. Drop-downs and closed sections are not what it means: leave the ones a screen has. If you find one on a screen you are changing, fix it. Clicks that stay: opening a record, switching sections, filters, loading more of a long list, and confirming something that contacts a customer, moves money or deletes. Before showing a screen, count the clicks for its main job. A change never adds one.
 
 ## No clutter (admin and technician screens, owner 2026-12-26)
 
-Show no row of zeros: leave counts out until there is something to count. Put no dot, tag or box around plain words; a problem is red words. Say a failure once, in one red line with Retry, never "Unavailable" under every number. Name a problem the way staff say it: "Lakewood Ranch is not signed in to Google", never "No GBP credentials for location: bradenton". Shorter words must still be true: check what the code does before you shorten a warning. Keep zeros that answer a question someone asked, such as $0.00 owed, and never show a failed or missing number as zero.
+Show no row of zeros: leave counts out until there is something to count. Keep the status dots (owner 2026-12-26): a tag is a dot and a word. Put no box around plain words; a problem is red words. Say a failure once, in one red line with Retry, never "Unavailable" under every number. Name a problem the way staff say it: "Lakewood Ranch is not signed in to Google", never "No GBP credentials for location: bradenton". Shorter words must still be true: check what the code does before you shorten a warning. Keep zeros that answer a question someone asked, such as $0.00 owed, and never show a failed or missing number as zero.
 
 All three rules cover mockups and any screen you change. Customer-facing pages have their own "No clutter" rule at the top of `docs/design/customer-doc-style-guide.md`.
+
+## List the design choices nobody asked for (every surface, owner 2026-12-27)
+
+While you build or mock up any screen change (admin, technician or customer), keep a running list of the look, wording, layout and behavior choices you made that nobody asked for. Before sending it, search `docs/design/decisions/` for the screen and the part, and leave out what a rule or decision already covers. Put it in your final reply and in the PR body under **Design choices**, so Adam can answer by number from his phone:
+
+> 1. Rain starts off. Or: starts on; remembers last.
+
+- At most five, one line each, most likely to change first. Name only options you really weighed. If there are none, write "None".
+- **Customer pages wait.** Send Adam the list with the screenshots and do not merge until he answers. If the list is "None", merge as usual. Staff screens merge when clean, and the list goes out with the screenshots.
+- The list never replaces a yes. A new look, icon, pill, menu or control still needs Adam's yes before it is built.
+- When Adam changes a choice, fix the screen. If the answer applies beyond that screen, add it to `docs/design/decisions/`.
 
 ## The two style systems (never mix in one component)
 
@@ -107,7 +118,7 @@ resurrect it, and do not delete these files as "dead code".
 - **Waves Admin V2 palette across all new and refreshed `/admin/*` screens:**
   - Use `components/ui` primitives inside `<UiSurface density="comfortable">` (or `touch` for field-heavy panels) and semantic tokens from `admin-waves.css` (`--waves-navy`, `--waves-ocean`, `--waves-ice`, `--surface-*`, `--text-*`, `--border-*`).
   - Use **Waves blues** for navigation, active selections, progress fills, and section emphasis; `14px` rounded cards (`Card` / `ui-card`).
-  - **Waves yellow (`#FFD700`) with dark-blue (`#04395E`) text** is the one look for every action button (`Button variant="primary"`); a screen may show several. Ways out use `variant="ghost"`. A destructive action is `ghost` plus a confirm step whose yellow button names the action. `secondary` and `danger` are retired on admin screens (phone-first standard, owner 2026-12-19).
+  - **Waves yellow (`#FFD700`) with dark-blue (`#04395E`) text** is the one look for every action button (`Button variant="primary"`); a screen may show several. Back and Cancel use `variant="ghost"`. What closes a pop-up or an open box is an X, `CloseButton` or `DialogHeader onClose`, never the word Close (owner 2026-12-26, `check:domain-rules` blocks it). A destructive action is `ghost` plus a confirm step whose yellow button names the action. `secondary` and `danger` are retired on admin screens (phone-first standard, owner 2026-12-19).
   - **No hardcoded light hexes** (`bg-[#F4F4F5]`, `text-[#111827]`, inline `color: '#...'`) and **no dark-unsafe SVG fills/strokes** (`fill-zinc-900`, `stroke="#e4e4e7"`) — use `currentColor` and CSS variables so light & dark mode both pass AA contrast (`admin-waves-theme-guard.test.js`).
   - Keep Dec 1 restraints: clean hierarchy, no pill clutter, no decorative icons/emojis, `alert-fg` (red) reserved strictly for genuine alerts/warnings.
   - **Shared `.tech-field` surfaces** (Today, Field Protocols, Win Card): preserve high-contrast outdoor legibility (`--tf-*` / `--tfx-*`, near-black safety/mix ink in light mode, crisp white in dark mode), and 48px touch targets. Technicians see customer prices on their own visits (owner 2026-12-23); product costs, margins, job costs and revenue stay with the owner.

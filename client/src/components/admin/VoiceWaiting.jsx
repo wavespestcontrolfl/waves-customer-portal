@@ -1,8 +1,7 @@
 // admin-ui-standard: v1
 /**
- * "Waiting for you" in the Intelligence Bar: today's spoken requests nobody
- * confirmed or cancelled (GET /waiting; 404 while the switch is off, and then
- * nothing shows). A confirmation card ends after 10 minutes, so a tap asks the
+ * "Waiting for you" in the Intelligence Bar: today's spoken requests, and the
+ * changes Claude asked for, that nobody confirmed or cancelled (GET /waiting). A confirmation card ends after 10 minutes, so a tap asks the
  * server for a new one, made from the records as they are now, and it opens
  * right here. Nothing runs until Confirm on that card.
  */
@@ -66,7 +65,7 @@ export default function VoiceWaiting({ request, currentTask, onResolved }) {
     <section aria-label="Waiting for you" className="mb-4">
       <div className="flex items-baseline justify-between gap-3 mb-2">
         <h2 className="text-16 font-medium text-zinc-900 m-0">Waiting for you</h2>
-        <span className="text-14 text-zinc-500">Not done yet. Clears at 9 PM</span>
+        <span className="text-14 text-zinc-500">{rows.some((item) => item.byClaude) ? "Not done yet" : "Not done yet. Clears at 9 PM"}</span>
       </div>
       <ul className="flex flex-col gap-2 list-none p-0 m-0">
         {shown.map((item) => (
@@ -79,7 +78,7 @@ export default function VoiceWaiting({ request, currentTask, onResolved }) {
                   <Button variant="primary" density="comfortable" type="button" disabled={busy === item.id} onClick={() => open(item)}>
                     {busy === item.id ? "One moment…" : "Review"}
                   </Button>
-                  <span className="text-14 text-zinc-500">Said {said(item.saidAt)}</span>
+                  <span className="text-14 text-zinc-500">{item.byClaude ? "Claude" : "Said"} {said(item.saidAt)}</span>
                   {/* Far from Review, so a thumb does not drop a request by mistake. */}
                   <Button variant="ghost" density="comfortable" type="button" className="ml-auto" disabled={busy === item.id} onClick={() => drop(item)}>Drop it</Button>
                 </div>

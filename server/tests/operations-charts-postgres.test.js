@@ -49,12 +49,14 @@ postgres('operations charts against migrated PostgreSQL', () => {
   test('staff: paid hours leave out the unpaid lunch, and an office day is no tech', async () => {
     const { staffCharts } = require('../services/staff-charts');
     const [tech, office] = [await technician('Sample Tech'), await technician('Sample Office')];
-    const day = (technicianId, date, fields) => ({ technician_id: technicianId, work_date: date, total_shift_minutes: 510, unpaid_meal_minutes: 30, total_job_minutes: 240, job_count: 4, revenue_generated: 800, ...fields });
+    const day = (technicianId, date, fields) => ({ technician_id: technicianId, work_date: date, total_shift_minutes: 510, unpaid_meal_minutes: 30, total_job_minutes: 240, job_count: 4, ...fields });
     await trx('time_entry_daily_summary').insert([
       day(tech, '2031-01-31'), // the day before the period
       day(tech, '2031-06-30'), day(tech, '2031-07-01', { total_job_minutes: 360 }),
-      day(office, '2031-07-01', { job_count: 0, revenue_generated: 0, total_job_minutes: 0 }),
+      day(office, '2031-07-01', { job_count: 0, total_job_minutes: 0 }),
     ]);
+    const id = await customer();
+    for (const [date, revenue] of [['2031-01-31', 5], ['2031-06-30', 700], ['2031-07-01', 500], ['2031-07-01', 400], ['2031-07-02', 60]]) await visit(id, date, { technician_id: tech, revenue }); // Jul 2 has no hours
     const feed = await staffCharts('6m', NOW);
     expect(feed.techs).toEqual([{ id: tech, name: 'Sample Tech', hours: 16, revenue: 1600 }]);
     expect(feed.buckets.slice(-2)).toEqual([expect.objectContaining({ start: '2031-06-01', paidHours: 8, jobHours: 4 }), expect.objectContaining({ start: '2031-07-01', paidHours: 16, jobHours: 6 })]);
@@ -65,7 +67,8 @@ postgres('operations charts against migrated PostgreSQL', () => {
     const [truck, rig] = [await add('equipment', { name: 'Sample truck' }), await add('equipment', { name: 'Sample rig' })];
     const repair = (id, at, cost) => ({ equipment_id: id, task_name: 'Synthetic', performed_at: at, total_cost: cost });
     await trx('maintenance_records').insert([repair(truck, '2031-07-01T03:00:00Z', 80), repair(rig, '2031-07-02T15:00:00Z', 50), repair(rig, '2031-07-03T15:00:00Z', 0)]);
-    await trx('vehicle_mileage_log').insert({ vehicle_id: truck, log_date: '2031-07-10', fuel_cost: 40 });
+    await trx('mileage_log').insert({ equipment_id: truck, trip_date: '2031-07-10', distance_miles: 20 });
+    await trx('bank_transactions').insert({ account_label: 'sample-card', account_type: 'card', txn_date: '2031-07-10', description: 'SHELL OIL 0001', amount: 40, direction: 'debit', row_hash: 'sample-fuel' });
     await trx('equipment_downtime_log').insert([
       { equipment_id: rig, started_at: '2031-07-20T15:00:00Z' },
       { equipment_id: truck, started_at: '2031-07-01T15:00:00Z', ended_at: '2031-07-01T18:00:00Z' },
@@ -76,6 +79,15 @@ postgres('operations charts against migrated PostgreSQL', () => {
     expect(feed.buckets.slice(-2).map((b) => b.repairs)).toEqual([80, 50]);
     expect(feed.down).toEqual([{ id: rig, name: 'Sample rig', hours: 24, still_down: true }, { id: truck, name: 'Sample truck', hours: 5, still_down: false }]);
     expect((await equipmentCharts('last_year', NOW)).down).toEqual([{ id: truck, name: 'Sample truck', hours: 24, still_down: false }]);
+  });
+
+  test('equipment: fuel refunds above the fuel bought come off the repairs, and an item left at nothing is not shown', async () => {
+    const { equipmentCharts } = require('../services/equipment-charts');
+    const [truck, idle] = [await add('equipment', { name: 'Sample truck' }), await add('equipment', { name: 'Sample idle' })];
+    await trx('maintenance_records').insert({ equipment_id: truck, task_name: 'Synthetic', performed_at: '2031-07-02T15:00:00Z', total_cost: 100 });
+    await trx('mileage_log').insert([{ equipment_id: truck, trip_date: '2031-07-10', distance_miles: 20 }, { equipment_id: idle, trip_date: '2031-06-10', distance_miles: 20 }]);
+    await trx('bank_transactions').insert({ account_label: 'sample-card', account_type: 'card', txn_date: '2031-07-10', description: 'SHELL OIL 0001', amount: 20, direction: 'credit', row_hash: 'sample-refund' });
+    expect((await equipmentCharts('6m', NOW)).items).toEqual([{ id: truck, name: 'Sample truck', cost: 80 }]);
   });
 
   test('taxes: the parts add up to the profit, and a month that lost money is below zero', async () => {

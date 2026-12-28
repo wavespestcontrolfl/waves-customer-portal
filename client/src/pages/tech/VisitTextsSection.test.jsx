@@ -2,7 +2,8 @@
 // Visit Brief "Customer texts · since <day>" (GATE_TECH_VISIT_TEXTS). Synthetic data only.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render as renderAlone, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import VisitTextsSection from './VisitTextsSection';
 
@@ -10,6 +11,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const ON = { 'svc-1': { brief: { brief: null, visitTexts: true } }, 'svc-2': { brief: { brief: null, visitTexts: true } } };
 const SVC1 = { id: 'svc-1', customer_id: 'cust-1', scheduled_date: '2026-11-26' };
+const render = (ui) => renderAlone(ui, { wrapper: MemoryRouter });
 const renderWith = (request, byService = ON, service = SVC1) => render(<VisitTextsSection service={service} byService={byService} request={request} />);
 const wait = () => new Promise((resolve) => setTimeout(resolve, 20));
 
@@ -46,10 +48,11 @@ describe('VisitTextsSection', () => {
 
   it('says how many texts are hidden, once, in neutral muted words', async () => {
     const one = renderWith(vi.fn(async () => ({ enabled: true, hidden: 1, texts: [{ id: 't1', direction: 'inbound', at: '2026-11-20T15:00:00.000Z', body: 'Hi', photos: [] }] })));
-    expect(await screen.findByText('1 text is hidden. Ask the office.')).toBeInTheDocument();
+    expect(await screen.findByText('1 text is not shown here.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open messages' })).toHaveAttribute('href', '/admin/communications?thread=cust-1#tab=sms');
     one.unmount();
     renderWith(vi.fn(async () => ({ enabled: true, hidden: 3, texts: [{ id: 't1', direction: 'inbound', at: '2026-11-20T15:00:00.000Z', body: 'Hi', photos: [] }] })));
-    expect(await screen.findByText('3 texts are hidden. Ask the office.')).toBeInTheDocument();
+    expect(await screen.findByText('3 texts are not shown here.')).toBeInTheDocument();
   });
 
   it('renders nothing when the gate is off (404), the list is empty, or the answer is not the texts shape', async () => {

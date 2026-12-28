@@ -47,11 +47,10 @@ function FieldViewRow({ navigation }) {
         <li className="flex items-center gap-3 px-4 py-3">
           <div className="min-w-0 flex-1">
             <div id="field-view-label" className="text-14 text-zinc-900">Field view</div>
-            <div id="field-view-hint" className="text-14 text-zinc-500">See Waves as a technician does: their screens and menu, with your own stops.</div>
             {notSaved && <div role="alert" className="text-14 text-alert-fg">Not saved on this phone: its storage is full or blocked. Field view stays {fieldView ? "on" : "off"}.</div>}
             {fieldView && readiness === false && <div role="status" className="text-14 text-zinc-700">Not saved on this phone for no signal yet. Keep Waves open with signal.</div>}
           </div>
-          <Switch checked={fieldView} onChange={change} aria-labelledby="field-view-label" aria-describedby="field-view-hint" />
+          <Switch checked={fieldView} onChange={change} aria-labelledby="field-view-label" />
         </li>
       </ul>
     </section>
@@ -60,7 +59,6 @@ function FieldViewRow({ navigation }) {
 
 function DarkModeRow({ navigation }) {
   const labelId = useId();
-  const hintId = useId();
   const darkMode = navigation.darkMode === true;
   const [notSaved, setNotSaved] = useState(false);
   const change = (on) => {
@@ -73,10 +71,9 @@ function DarkModeRow({ navigation }) {
         <li className="flex items-center gap-3 px-4 py-3">
           <div className="min-w-0 flex-1">
             <div id={labelId} className="text-14 text-zinc-900">Dark mode</div>
-            <div id={hintId} className="text-14 text-zinc-500">Dark colors across Waves Admin on this device.</div>
             {notSaved && <div role="status" className="text-14 text-zinc-700">Applied for now, but this device&apos;s storage is full or blocked.</div>}
           </div>
-          <Switch checked={darkMode} onChange={change} aria-labelledby={labelId} aria-describedby={hintId} />
+          <Switch checked={darkMode} onChange={change} aria-labelledby={labelId} />
         </li>
       </ul>
     </section>

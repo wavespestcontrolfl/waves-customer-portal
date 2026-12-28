@@ -23,7 +23,7 @@ describe("ScheduleBlockModal", () => {
     cleanup();
   });
 
-  it("loads upcoming blocks, creates a block with 15m default alert, and deletes it", async () => {
+  it("closes once the block is saved, with a 15m default alert", async () => {
     const created = {
       id: "33333333-3333-4333-8333-333333333333",
       technician_id: STAFF[0].id,
@@ -38,15 +38,15 @@ describe("ScheduleBlockModal", () => {
 
     global.fetch
       .mockResolvedValueOnce({ ok: true, json: async () => ({ blocks: [] }) })
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ block: created }) })
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ deleted: created }) });
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ block: created }) });
 
     const onChanged = vi.fn();
+    const onClose = vi.fn();
 
     render(
       <ScheduleBlockModal
         open
-        onClose={() => {}}
+        onClose={onClose}
         onChanged={onChanged}
         defaultDate="2026-12-15"
         technicians={STAFF}
@@ -56,17 +56,15 @@ describe("ScheduleBlockModal", () => {
     await waitFor(() => expect(screen.queryByText("Loading blocks...")).toBeNull());
 
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "CareerSource OJT call" } });
+    fireEvent.change(screen.getByLabelText("Notes", { exact: false }), { target: { value: "Room 2" } });
     fireEvent.click(screen.getByRole("button", { name: "Block" }));
 
-    expect(await screen.findByText("CareerSource OJT call")).toBeTruthy();
-    expect(screen.getByText(/Alert 15m before/)).toBeTruthy();
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    // The page keeps this window mounted: the next block starts empty.
+    expect(screen.getByLabelText("Title").value).toBe("");
+    expect(screen.getByLabelText("Notes", { exact: false }).value).toBe("");
     expect(onChanged).toHaveBeenCalledTimes(1);
-
-    fireEvent.click(screen.getByRole("button", { name: "Remove CareerSource OJT call" }));
-    await waitFor(() => {
-      expect(screen.queryByText("CareerSource OJT call")).toBeNull();
-    });
-    expect(onChanged).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(global.fetch.mock.calls.at(-1)[1].body)).toMatchObject({ title: "CareerSource OJT call", reminder_minutes_before: 15 });
   });
 
   it("portals into document.body via Dialog above shell chrome and closes on Escape", async () => {

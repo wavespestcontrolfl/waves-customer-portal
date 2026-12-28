@@ -237,22 +237,14 @@ maybeDescribe('portal messages: after-hours Waves AI (live Postgres)', () => {
     }
   }, 60000);
 
-  test('the late "still waiting" ring still fires after the AI answered, and a staff answer closes the item and its bell', async () => {
-    const { runPortalLateRering, dueAtFor, STILL_WAITING } = require('../services/portal-late-rering');
-    const { bellEventAt } = require('../services/admin-alert-relevance');
+  test('the item and its bell stay open after the AI answered, and a staff answer closes both', async () => {
     const pat = await customer('Late');
     await visit(pat.id);
     groundedTurn('Your next visit is in ten days.');
     const sent = await post(pat, 'Can you come Friday?');
     expect(await settled(sent.id)).toBe('answered');
     const row = await thread(pat.id);
-    const [bell] = await openAdminBells('portalConversationId', row.id);
-    const afterDue = new Date(dueAtFor(bellEventAt(bell)).getTime() + 60 * 1000);
-
-    await runPortalLateRering({ now: afterDue });
-    const rung = await db('notifications').where({ id: bell.id }).first();
-    expect(rung.metadata.lateReRungAt).toBe(afterDue.toISOString());
-    expect(rung.body).toBe(`${STILL_WAITING}. They wrote in the portal: “Can you come Friday?”`);
+    expect(await openAdminBells('portalConversationId', row.id)).toHaveLength(1);
 
     await PortalMessages.staffReply({ kind: 'message', id: row.id, body: 'Friday at 9.', actor });
     expect(await openAdminBells('portalConversationId', row.id)).toHaveLength(0);

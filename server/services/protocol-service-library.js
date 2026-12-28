@@ -1,19 +1,18 @@
 const { createHash } = require('node:crypto');
-const PDFDocument = require('pdfkit');
 const { MATCH_RULES, matchServiceProtocol, monthVisit, followupVisitMatch } = require('./protocol-matcher');
 const { addonProgramKey, procedureOnlySpec, noProtocolNote, isTankMixable, normalizeSprayerKey, BILLING_ONLY_KEYS: billing } = require('./job-card');
-const { gearForVisit } = require('./visit-gear');
+const { gearForVisit, withLawnRig } = require('./visit-gear');
 const { lawnProtocols, lawnV13AnyGrassTrack } = require('./lawn-program');
 const { treeShrubFieldGuide } = require('./tree-shrub-field-guide');
 const { matchFieldChecklist } = require('./protocol-field-checklists');
 const { stripPriceTokensFromText: clean } = require('./protocol-reader');
 const { checkReviewedRateSources, reviewedRates } = require('./product-label-rates');
 const { etParts, etDateString } = require('../utils/datetime-et');
-const { drawFieldMasthead, drawFieldContinuationMasthead, drawFieldFooter } = require('./pdf/field-pdf');
-const { PDF_COLORS: ink, PDF_TYPE } = require('./pdf/pdf-tokens');
+const { renderRowsPdf } = require('./pdf/rows-pdf');
 
-const { labelSections, searchAliases, referenceFor, catalogLabel, archivedReference } = require('./protocol-product-documents');
+const { labelSections, searchAliases, referenceFor, catalogLabel, archivedReference, safeLink, documentLink } = require('./protocol-product-documents');
 const { asInstruction } = require('../config/protocol-step-instructions');
+const { pickableStep } = require('./roach-kind');
 
 const columns = ['id', 'service_key', 'name', 'category'];
 // These catalog identities still use the name rules on the job card. Never
@@ -27,9 +26,6 @@ const knownKeys = new Set([
   ...require('../config/one-time-lawn-names').GENERAL_LAWN_KEYS,
 ]);
 const lines = value => (clean(value) || '').split('\n').map(s => s.trim()).filter(Boolean);
-const safeLink = url => typeof url === 'string' && /^https?:\/\/[^\s]+$/i.test(url) ? url : null;
-const documentLink = url => typeof url === 'string' && /^\/labels\/[a-z0-9_-]+\.pdf$/i.test(url)
-  ? 'https://portal.wavespestcontrol.com' + url : safeLink(url);
 
 // `planned`: the lawn program and step the planner picked for a booked visit. The library itself shows the month's step.
 function matchedProgram(protocols, service, key, { month, grass, visit, planned }) {
@@ -46,7 +42,7 @@ function matchedProgram(protocols, service, key, { month, grass, visit, planned 
   if (!match.matched || match.programKey !== key) return {};
   let step = match.matchedVisit;
   if (key === 'tree_shrub') step = monthVisit(match.program, month);
-  else if (visit && String(step?.visit) !== String(visit)) step = followupVisitMatch(match, true)?.matchedVisit;
+  else if (visit && String(step?.visit) !== String(visit)) step = pickableStep(match.program, service.serviceKey, visit) || followupVisitMatch(match, true)?.matchedVisit;
   return { programKey: key, program: match.program, step };
 }
 
@@ -151,7 +147,8 @@ const namedBy = row => p => p.name.trim().toLowerCase() === row.product.trim().t
 
 async function productSources(db, rows, isTree, labelCheck) {
   if (!rows.length) return { products: [], catalog: [] };
-  const catalog = await db('products_catalog').where({ active: true }).select([...documents, ...gearColumns]);
+  // A product hidden from technicians is as good as not on the list, so its row never stands in for the checked label and safety sheet.
+  const catalog = await db('products_catalog').where(selectable).select([...documents, ...gearColumns]);
   const refs = [];
   const matched = rows.map((row, i) => {
     const candidates = catalog.filter(namedBy(row));
@@ -213,12 +210,12 @@ async function sopGear(db, service, sources, catalog) {
     const product = catalog.find(p => p.id === listed?.id);
     if (!product && row.requireMatch) return [];
     const { sprayers = [], condition = '', optional } = row;
-    return [{ product: product || { name: row.product }, sprayers: sprayers.map(normalizeSprayerKey), tank: isTankMixable(product),
-      selected: !optional && !/^(if you find|backup|optional)/i.test(condition) }];
+    return [{ product: product || { name: row.product, epa_reg_number: row.epa }, sprayers: sprayers.map(normalizeSprayerKey), tank: isTankMixable(product),
+      selected: !optional && !/^(if you find|out of|optional)/i.test(condition) }];
   });
   const gear = await gearForVisit({ conn: db, products, facts: { serviceId: service.id, serviceType: service.name, serviceKey: service.serviceKey,
     serviceCategory: service.category, isLawn: service.isLawn, protocolVisit: service.checklist ? null : `${service.programKey}/${service.visitNumber}` } });
-  return (gear || []).map(({ key, name }) => ({ key, name }));
+  return withLawnRig(gear || []).map(({ checklist, flow, ...item }) => item);
 }
 
 async function fieldService(db, protocols, id, options) {
@@ -265,55 +262,31 @@ function pdfLabels(service, revision) {
     notice: 'Check the booked scope before starting.' };
 }
 
+function productDocumentLines(product) {
+  return [
+    { text: [product.product, product.epa && product.epa !== 'N/A' && 'EPA ' + product.epa].filter(Boolean).join(' · ') },
+    product.documentNote && { text: product.documentNote },
+    product.labelUrl ? { text: product.archived ? 'Archived label' : 'Product label', url: product.labelUrl } : { text: 'Label unavailable' },
+    product.sdsUrl && { text: 'Safety data sheet', url: product.sdsUrl },
+  ].filter(Boolean);
+}
+
 function renderServiceSopPdf(detail) {
-  return new Promise((resolve, reject) => {
-    const { service, revision, generatedDate, labels } = detail;
-    const doc = new PDFDocument({ size: 'LETTER', margins: { left: 40, right: 40, top: 46, bottom: 65 }, bufferPages: true });
-    const chunks = [];
-    doc.on('data', chunk => chunks.push(chunk));
-    doc.on('end', () => resolve(Buffer.concat(chunks)));
-    doc.on('error', reject);
-    drawFieldMasthead(doc, { title: service.name, eyebrow: labels.eyebrow, reference: generatedDate });
-    // A page added mid-paragraph redraws the header, then puts the paragraph's type back.
-    let bodyColor = ink.body;
-    doc.on('pageAdded', () => {
-      drawFieldContinuationMasthead(doc, { title: `${service.name} · continued` });
-      doc.font('Helvetica').fontSize(PDF_TYPE.body).fillColor(bodyColor);
-      doc.x = 40;
-    });
-    const heading = text => {
-      if (doc.y > 659) doc.addPage();
-      doc.font('Helvetica-Bold').fontSize(PDF_TYPE.h2).fillColor(ink.navy).text(text).moveDown(0.3);
-    };
-    const line = (text, url) => {
-      bodyColor = url ? ink.blue : ink.body;
-      doc.font('Helvetica').fontSize(PDF_TYPE.body).fillColor(bodyColor)
-        .text(text, 40, doc.y, { width: 532, lineGap: 2, ...(url ? { link: url, underline: true } : {}) }).moveDown(0.45);
-    };
-    doc.x = 40;
-    if (detail.effectiveDate) line('Effective ' + detail.effectiveDate);
-    line([detail.grass, service.month, service.visitTitle !== service.name && service.visitTitle, detail.mainGoal].filter(Boolean).join(' · ') || 'Service procedure');
-    line(labels.notice);
-    for (const [title, entries] of [[labels.sections[0], detail.safetyRules], [labels.sections[1], detail.primaryLines],
-      [labels.sections[2], detail.secondaryLines], [labels.sections[3], detail.notes]]) {
-      if (!entries.length) continue;
-      heading(title);
-      entries.forEach(text => line(text));
-    }
-    if (detail.products.length) heading('Product documents');
-    for (const product of detail.products) {
-      line([product.product, product.epa && product.epa !== 'N/A' && 'EPA ' + product.epa].filter(Boolean).join(' · '));
-      if (product.documentNote) line(product.documentNote);
-      if (product.labelUrl) line(product.archived ? 'Archived label' : 'Product label', product.labelUrl);
-      else line('Label unavailable');
-      if (product.sdsUrl) line('Safety data sheet', product.sdsUrl);
-    }
-    const { count } = doc.bufferedPageRange();
-    for (let i = 0; i < count; i++) {
-      doc.switchToPage(i);
-      drawFieldFooter(doc, { tagline: labels.tagline, detail: `Rev ${revision}  /  ${generatedDate}  /  ${i + 1} of ${count}` });
-    }
-    doc.end();
+  const { service, revision, generatedDate, labels } = detail;
+  const [safety, steps, ifNeeded, notes] = labels.sections;
+  const textLines = entries => entries.map(text => ({ text }));
+  const about = [detail.grass, service.month, service.visitTitle !== service.name && service.visitTitle, detail.mainGoal].filter(Boolean).join(' · ');
+  return renderRowsPdf({
+    title: service.name, eyebrow: labels.eyebrow, reference: generatedDate, tagline: labels.tagline, footer: `Rev ${revision}  /  ${generatedDate}`,
+    sections: [
+      { lines: textLines([detail.effectiveDate && 'Effective ' + detail.effectiveDate, about || 'Service procedure', labels.notice].filter(Boolean)) },
+      { title: 'Price', lines: textLines((detail.priceList || []).flatMap(({ title, rows }) => rows.map(({ label, price }) => `${title}: ${label}, ${price}`))) },
+      { title: safety, lines: textLines(detail.safetyRules) },
+      { title: steps, lines: textLines(detail.primaryLines) },
+      { title: ifNeeded, lines: textLines(detail.secondaryLines) },
+      { title: notes, lines: textLines(detail.notes) },
+      { title: 'Product documents', lines: detail.products.flatMap(productDocumentLines) },
+    ],
   });
 }
 

@@ -1228,7 +1228,7 @@ const SIMPLE_PUBLIC_QUOTE_LABELS = Object.entries({
   trenching: 'Termite Trenching', preSlab: 'Pre-Slab Termite Treatment', oneTimeLawn: 'One-Time Lawn Treatment',
   dethatching: LAWN_QUESTION_LABEL, plugging: 'Lawn Plugging Service', topDressing: LAWN_QUESTION_LABEL,
   lawnPestControl: 'Lawn Pest Control', oneTimeMosquito: 'One-Time Mosquito Treatment',
-  bedBug: 'Bed Bug Treatment Service', rodentInspection: 'Rodent Inspection Service', fireAnt: 'Fire Ant Yard Treatment',
+  bedBug: 'Bed Bug Treatment Service', rodentInspection: 'Rodent Inspection Service',
 });
 
 function buildPublicQuoteServiceInterest(services = {}) {
@@ -1241,9 +1241,6 @@ function buildPublicQuoteServiceInterest(services = {}) {
   // scale, so the lead label reads that scale's configured name (pre-push
   // codex P1 — the two names are admin-editable independently).
   if (services.pestInitialRoach) parts.push(publicQuoteRoachDisplayName('regular_standalone'));
-  if (Array.isArray(services.areaAddOns) && services.areaAddOns.some((e) => e?.key === 'web_sweep')) {
-    parts.push('Web Sweep');
-  }
   return [...new Set(parts)].join(' + ');
 }
 
@@ -1457,15 +1454,6 @@ function publicDraftExtraLineFields(item) {
   };
 }
 
-function applyTurfV2KeyedServices(engineInput, services) {
-  if (services.fireAnt) {
-    engineInput.services.fireAnt = {};
-  }
-  if (Array.isArray(services.areaAddOns) && services.areaAddOns.some((e) => e?.key === 'web_sweep')) {
-    engineInput.services.areaAddOns = [{ key: 'web_sweep' }];
-    engineInput.services.areaAddOnVisit = 'standalone';
-  }
-}
 function dropKeyedOnlyServices(bodyServices) {
   if (!bodyServices || typeof bodyServices !== 'object') return bodyServices;
   if (!KEYED_ONLY_SERVICE_KEYS.some((k) => k in bodyServices)) return bodyServices;
@@ -2325,7 +2313,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
     if (services.pestInitialRoach) {
       // Standalone cockroach package: species, severity and the per-estimate
       // price override are staff-scoped (they move the price / scale) — the
-      // site always prices the native regular_standalone scale. The
+      // site always prices the native treatment. The
       // promised count and the verified catalog identity are FROZEN into
       // the input (the draft stores engineInput verbatim and regenerates
       // from it on send / view), so the estimate the customer accepts says
@@ -2339,7 +2327,6 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
         catalogServiceKey: keyedService.service_key,
       };
     }
-    applyTurfV2KeyedServices(engineInput, services);
     if (services.bedBug) {
       engineInput.services.bedBug = publicQuoteBedBugInput(services.bedBug);
     }
@@ -3578,7 +3565,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
                 ? { legacySpecialty1126: estimate.pricingMetadata.legacySpecialty1126 }
                 : {}),
               // Termite bait % discount exclusion (new quotes only, owner 2026-11-28): its own stamp.
-              ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(estimate.pricingMetadata, ['legacyRodentAudit1202', 'legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat', 'legacyMosquitoPlanPrices', 'legacySealSpotPrice', 'legacyBedBugSubcontractFloor', 'palmPricingV2', 'memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp']),
+              ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(estimate.pricingMetadata, ['legacyRodentAudit1202', 'legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat', 'legacyMosquitoPlanPrices', 'legacySealSpotPrice', ...require('../services/pricing-engine/one-time-minimum').STAMPS, 'legacyBedBugSubcontractFloor', 'palmPricingV2', 'memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp']),
               // Year-1 no-5% annual prepay stamp (GATE_NO_YEAR1_PREPAY_DISCOUNT, 2026-11-27).
               ...require('../services/estimate-floor-signal-replay').savedYear1PrepayNoPercentSignal({ pricingMetadata: estimate.pricingMetadata }),
             } }
@@ -3594,7 +3581,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
             ...(typeof item.legacyWholeHomeSizing === 'boolean' ? { legacyWholeHomeSizing: item.legacyWholeHomeSizing } : {}),
             ...(typeof item.legacyLawnOneLane === 'boolean' ? { legacyLawnOneLane: item.legacyLawnOneLane } : {}),
             ...(typeof item.legacySpecialty1126 === 'boolean' ? { legacySpecialty1126: item.legacySpecialty1126 } : {}),
-            ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(item, ['legacyRodentAudit1202', 'legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat', 'legacyMosquitoPlanPrices', 'legacySealSpotPrice', 'legacyBedBugSubcontractFloor', 'pestLargeHomeBrackets', 'oneTimePestMemberPerkUnclamped', 'palmPricingV2', 'memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp']),
+            ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(item, ['legacyRodentAudit1202', 'legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat', 'legacyMosquitoPlanPrices', 'legacySealSpotPrice', ...require('../services/pricing-engine/one-time-minimum').STAMPS, 'legacyBedBugSubcontractFloor', 'pestLargeHomeBrackets', 'oneTimePestMemberPerkUnclamped', 'palmPricingV2', 'memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp']),
             annual: item.annualAfterDiscount ?? item.annual ?? null,
             monthly: item.monthlyAfterDiscount ?? item.monthly ?? null,
             price: item.priceAfterDiscount ?? item.price ?? null,

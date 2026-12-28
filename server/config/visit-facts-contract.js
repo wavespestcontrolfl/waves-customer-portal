@@ -615,7 +615,7 @@ function genericCompletionFacts(opts = {}) {
       writers: [COMPLETE_SERVICE],
       readers: withExtra('customer_recap', [{ file: REPORT_DATA, section: 'Visit summary paragraph' }]),
       whenMissing: 'fallback',
-      notes: 'Server-generated at completion; no client posts it today. report-data.js falls back to a generated visitSummary when customerRecap is empty.',
+      notes: 'Server-generated at completion; only NoTreatmentOption.jsx posts it (the tech\'s own words). report-data.js falls back to a generated visitSummary when customerRecap is empty.',
     },
     {
       key: 'visit_time_on_site',

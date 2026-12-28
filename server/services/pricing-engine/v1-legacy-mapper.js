@@ -281,7 +281,7 @@ function areaAddOnFields(li = {}) {
     addOnCategory: li.addOnCategory ?? null,
     areaSqFt: li.areaSqFt ?? null,
     tierSqFt: li.tierSqFt ?? null,
-    // Only a grass-bound add-on (the Arena 2(ee) rate) carries its grass.
+    // Only a grass-bound add-on (the Arena rate) carries its grass.
     ...(li.grassType ? { grassType: li.grassType } : {}),
     visitContext: li.visitContext,
     // Billing-unit marker: the row's whole price is one application. Every customer
@@ -352,6 +352,7 @@ const SERVICE_LABEL = {
   flea: 'Flea Treatment',
   flea_package: 'Flea Treatment Package',
   german_roach: 'German Roach',
+  vehicle_german_roach: 'Cockroach Treatment Service (Vehicle)',
   german_roach_initial: 'German Roach Initial Service (3-Visit)',
   pest_initial_roach: 'Cockroach Treatment Service',
   stinging: 'Stinging Insect',
@@ -516,6 +517,7 @@ const TERMITICIDE_METADATA_FIELDS = [
   'requiresLabelConfirmation',
   'certificateOfTreatmentRequired',
   'slabSqFt',
+  'footers',
   'slabSqFtSource',
   'productOzPer10SqFt',
   'productOz',
@@ -819,7 +821,7 @@ function mapSpecItemForLegacyOneTime(s) {
     customQuoteReason: s.customQuoteReason,
     fleaExteriorZones: s.fleaExteriorZones,
     ...specItemFlags(s),
-    ...presentFields(s, ['sameDayDate']),
+    ...presentFields(s, ['sameDayDate', 'catalogServiceKey']),
     ...boraCareRowFields(s),
     source: s.source,
     pricingModel: s.pricingModel,
@@ -1490,7 +1492,7 @@ function mapV1ToLegacyShape(v1Result) {
         name,
         price,
         detail: mappedDetail,
-        ...oneTimeLineIdentityFields(li), ...areaAddOnFields(li),
+        ...oneTimeLineIdentityFields(li), ...areaAddOnFields(li), ...require('../estimate-floor-signal-replay').pickBooleanRuleStamps(li, require('./one-time-minimum').STAMPS),
         ...pluggingMetadataFields(li),
         ...measurementMetadataFields(li),
         ...termiticideMetadataFields(li),

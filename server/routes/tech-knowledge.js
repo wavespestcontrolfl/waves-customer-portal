@@ -15,6 +15,8 @@ const { spreaderInfoForProduct } = require('../services/spreader-settings');
 const { resolveProductUseSites } = require('../services/product-use-rates');
 const { photoFile } = require('../services/species-library-photos');
 const { approvedStaffEntry, lookAlikesOf, staffEntry } = require('../services/species-staff-entry');
+const { calculatorUses, notUsed } = require('../config/label-rate-steps');
+const { grassNotes } = require('../config/grass-notes');
 const { approvedPhotos, approvedPhotosOf } = require('../services/pest-id-photos');
 const { productDocumentUrl, readDocument } = require('../services/product-document-cache');
 const { GUIDE_PATHS, loadLawnGuides } = require('../services/lawn-guides');
@@ -76,7 +78,7 @@ function productRateFields(p) {
     defaultRate: rateAllowed ? p.default_rate : null,
     defaultUnit: rateAllowed ? p.default_unit : null,
     rateNote: rateAllowed ? null : (resolved.rateNote || 'Check product label for current application rate.'),
-    useSiteRates: resolved.sites,
+    useSiteRates: calculatorUses(p.name, resolved.sites),
     defaultSite: resolved.defaultSite,
   };
 }
@@ -113,6 +115,8 @@ function formatReferenceProduct(p) {
     netBagWeightLb,
     burnOrSiteWarning: p.burn_or_site_warning ? technicianText(p.burn_or_site_warning) : null,
     techSelectable: p.tech_selectable !== false,
+    ...(notUsed(p.name) ? { notUsed: true } : {}),
+    grassNotes: grassNotes(p.name),
     labelVerified: Boolean(p.label_verified_at),
     inStock: Number(p.inventory_on_hand || 0) > 0,
     ...formatReferenceProductSafety(p),
@@ -182,14 +186,14 @@ router.get('/species/:slug', async (req, res, next) => {
   } catch (err) { return next(err); }
 });
 
-// GET /api/tech/knowledge/products/:id/documents/:type   (label | sds)
-// A catalog product's own label or safety sheet as a PDF, for the viewer that opens over a stop. The address is always the
-// catalog's, never the caller's. 502: the maker's site did not hand it over, and the screen links to it instead.
-const PRODUCT_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+// GET /api/tech/knowledge/products/:id/documents/:type?url=   (label | sds)
+// A product's own label or safety sheet as a PDF, for the viewer. The address read is always one the portal holds, never the
+// caller's: `url` only says which one the screen shows, and 404 is the answer when the portal no longer holds that one. 502: the maker's site did not hand it over, and the screen links to it instead.
+const PRODUCT_ID = /^([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|document-[\d-]+)$/i;
 router.get('/products/:id/documents/:type', async (req, res, next) => {
   const { id, type } = req.params;
   try {
-    const url = PRODUCT_ID.test(id) ? await productDocumentUrl(id, type) : null;
+    const url = PRODUCT_ID.test(id) ? await productDocumentUrl(id, type, req.query.url) : null;
     if (!url) return res.status(404).json({ error: 'Document not found' });
     const bytes = await readDocument(url).catch((err) => { logger.warn(`[tech-knowledge] ${type} of product ${id} not read: ${err.message}`); return null; });
     if (!bytes) return res.status(502).json({ error: 'This document did not load from its site.' });

@@ -84,6 +84,14 @@ function collectUniqueDocs(byDoc, rows) {
   }
 }
 
+const wordsOf = (text) => String(text || '').toLowerCase().split(/[^a-z0-9.]+/).filter(Boolean);
+// The question means this product: it has its brand word ("PT" is a maker's prefix), and that is its whole name, or another word
+// of it is there too, or no other product here is of that brand. "Which bait" names none.
+function asksFor(words, title, otherTitles) {
+  const [brand, ...rest] = wordsOf(title).filter((word) => word !== 'pt');
+  return words.has(brand) && (!rest.length || rest.some((word) => words.has(word)) || !otherTitles.some((other) => wordsOf(other).includes(brand)));
+}
+
 function assertActive(context, stage) {
   context?.signal?.throwIfAborted();
   context?.assertActive?.(stage);
@@ -428,24 +436,26 @@ ${liveIndex}`,
   }
 
   /**
-   * Live-check products_catalog.label_verified_at for technician direct
-   * product docs. Fails closed (empty set = withhold all product rates) on
-   * any lookup failure so an unverified rate never reaches field Q&A.
+   * Live-check the products a technician's answer would name. Only one that is
+   * active and not hidden from technicians comes back (tech_selectable), with
+   * whether its label is verified. Fails closed: on any lookup failure no
+   * product is named, so a hidden one or an unverified rate never reaches
+   * field Q&A.
    */
-  async loadVerifiedProductIds(docs, execution = {}) {
+  async loadTechProducts(docs, execution = {}) {
     const ids = [...new Set(docs.filter((d) => d.source === 'product_catalog').map((d) => d.sourceId))];
-    if (!ids.length) return new Set();
+    if (!ids.length) return new Map();
     try {
       const rows = await runRead(
         execution,
-        db('products_catalog').whereIn('id', ids).select('id', 'label_verified_at'),
-        'knowledge product label verification',
+        db('products_catalog').whereIn('id', ids).select('id', 'active', 'tech_selectable', 'label_verified_at'),
+        'knowledge product visibility',
       );
-      return new Set((rows || []).filter((r) => Boolean(r.label_verified_at)).map((r) => String(r.id)));
+      return new Map((rows || []).filter((r) => r.active === true && r.tech_selectable === true).map((r) => [String(r.id), Boolean(r.label_verified_at)]));
     } catch (err) {
       if (isAbortError(err, execution)) throw err;
-      logger.warn(`[wiki-qa] product label verification failed (fail-closed): ${err.message}`);
-      return new Set();
+      logger.warn(`[wiki-qa] product visibility check failed (fail-closed): ${err.message}`);
+      return new Map();
     }
   }
 
@@ -468,26 +478,40 @@ ${liveIndex}`,
       const { filterLiveCompanyFactDocs } = require('../knowledge-index/live-snapshots');
 
       const byDoc = new Map();
-      collectUniqueDocs(byDoc, await runRead(execution, chunkFtsRows(q, allowedSources), 'knowledge direct corpora'));
+      const techProducts = new Map();
+      const words = new Set(wordsOf(q));
+      const isProduct = (doc) => scope.technicianOnly && doc.source === 'product_catalog';
+      const hidden = [];
+      // Adds what a search found, less the products hidden from technicians. When the question names one of those, another product
+      // stays only if its whole name is in the question too: its rate must not stand in for the hidden one's.
+      const collect = async (terms, label) => {
+        const found = new Map();
+        collectUniqueDocs(found, await runRead(execution, chunkFtsRows(terms, allowedSources), label));
+        if (scope.technicianOnly) (await this.loadTechProducts([...found.values()], execution)).forEach((verified, id) => techProducts.set(id, verified));
+        found.forEach((doc, key) => {
+          if (isProduct(doc) && !techProducts.has(String(doc.sourceId))) hidden.push(doc.title);
+          else if (!byDoc.has(key)) byDoc.set(key, doc);
+        });
+        const visible = [...byDoc.values()].filter(isProduct).map((doc) => doc.title);
+        if (hidden.some((title) => asksFor(words, title, visible))) {
+          byDoc.forEach((doc, key) => { if (isProduct(doc) && !wordsOf(doc.title).every((word) => words.has(word))) byDoc.delete(key); });
+        }
+      };
+      await collect(q, 'knowledge direct corpora');
       if (byDoc.size < MAX_DIRECT_DOCS) {
         const orQuery = directOrQuery(q);
-        if (orQuery) {
-          collectUniqueDocs(byDoc, await runRead(execution, chunkFtsRows(orQuery, allowedSources), 'knowledge direct corpora OR'));
-        }
+        if (orQuery) await collect(orQuery, 'knowledge direct corpora OR');
       }
       if (!byDoc.size) return [];
 
       const live = await filterLiveCompanyFactDocs([...byDoc.values()], { dbi: db });
       const hydrated = await this.hydrateDirectDocs(live.slice(0, MAX_DIRECT_DOCS), execution);
-      const verifiedProducts = scope.technicianOnly
-        ? await this.loadVerifiedProductIds(hydrated, execution)
-        : null;
 
       return hydrated.map((doc) => {
         if (!scope.technicianOnly) {
           return { path: `direct:${doc.source}:${doc.sourceId}`, title: doc.title, content: doc.content };
         }
-        const withholdAllRates = doc.source === 'product_catalog' && !verifiedProducts.has(String(doc.sourceId));
+        const withholdAllRates = doc.source === 'product_catalog' && !techProducts.get(String(doc.sourceId));
         return {
           path: `direct:${doc.source}:${doc.sourceId}`,
           title: technicianText(doc.title),

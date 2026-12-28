@@ -26,7 +26,9 @@ jest.mock('../models/db', () => {
       wheres: [],
       where(...args) { builder.wheres.push(args); return builder; },
       leftJoin() { return builder; },
-      modify(cb) { cb(builder); return builder; },
+      modify(cb, ...args) { cb(builder, ...args); return builder; },
+      whereNotIn() { return builder; },
+      whereNotExists() { return builder; },
       select() { return builder; },
       orderBy() { return builder; },
       orderByRaw() { return builder; },
@@ -52,7 +54,7 @@ const CUSTOMER_UUID = '5a3f2c1d-9b8e-4f6a-a1b2-c3d4e5f60789';
 beforeEach(() => {
   db.__state.builders = [];
   db.__state.listRows = [];
-  db.__state.totalsRow = { total_revenue: '150', total_invoices: '2', overdue_amount: '0' };
+  db.__state.totalsRow = { total_billed: '150', total_invoices: '2', overdue_amount: '0' };
 });
 
 describe('query_revenue customer scoping', () => {
@@ -66,14 +68,14 @@ describe('query_revenue customer scoping', () => {
   test('the summary totals query carries the same customer_id filter as the list', async () => {
     const result = await executeTool('query_revenue', { customer_id: CUSTOMER_UUID });
     expect(result.error).toBeUndefined();
-    expect(result.summary.total_revenue).toBe(150);
+    expect(result.summary.total_billed).toBe(150);
 
     // Builder 0 = invoice list, builder 1 = totals. BOTH must be pinned to
     // the customer.
     expect(db.__state.builders).toHaveLength(2);
     const [list, totals] = db.__state.builders;
     expect(list.wheres).toContainEqual(['invoices.customer_id', CUSTOMER_UUID]);
-    expect(totals.wheres).toContainEqual(['customer_id', CUSTOMER_UUID]);
+    expect(totals.wheres).toContainEqual(['invoices.customer_id', CUSTOMER_UUID]);
   });
 
   test('without customer_id the totals stay company-wide (no customer clause)', async () => {

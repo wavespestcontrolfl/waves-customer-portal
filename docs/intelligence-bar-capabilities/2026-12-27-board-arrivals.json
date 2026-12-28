@@ -1,0 +1,3 @@
+[
+  {"id":"e6e0241e693c251378bf5e87","module":"board","ui":{"file":"client/src/pages/admin/board/routes.js","line":10,"handler":"readArrivals"},"operation":{"method":"GET","endpoint":"/admin/dispatch/arrivals","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"rq-QfgvqJP_feQ4LNCCbGycI_sFf24xzKcHU7gAosrE","exception":{"review":"client/src/pages/admin/board/routes.test.js; server/tests/live-arrivals.test.js; server/tests/live-arrivals.db.test.js; docs/design/decisions/2026-12-27-board-opens-on-the-map-by-technician.md","reason":"Read only and admin only: when each technician reaches the stops they still have today, for Board's map and rows. It changes nothing."}}
+]

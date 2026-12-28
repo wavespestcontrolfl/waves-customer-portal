@@ -530,3 +530,16 @@ describe('miles', () => {
     expect(db.__state.updated).not.toHaveProperty('current_miles');
   });
 });
+
+describe('license plate', () => {
+  const put = (license_plate) => run('put', '/equipment/:id', { params: { id: VEHICLE }, body: { license_plate } });
+  test.each([[' TEST01 ', 'TEST01'], ['', null], [null, null]])('saves %p as %p', async (sent, stored) => {
+    expect((await put(sent)).statusCode).toBe(200);
+    expect(db.__state.updated.license_plate).toBe(stored);
+  });
+  test('refuses one too long for the column', async () => {
+    const res = await put('X'.repeat(21));
+    expect(res.statusCode).toBe(400);
+    expect(res.body.error).toBe('license_plate must be at most 20 characters');
+  });
+});

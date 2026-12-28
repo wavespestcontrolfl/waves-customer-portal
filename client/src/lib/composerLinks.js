@@ -28,15 +28,8 @@ export const STATIC_BOOKING_LINKS = [
     key: "member_book",
     name: "Member self-booking (all services)",
     url: "portal.wavespestcontrol.com/book",
-    clause: "Pick a date and time for your visit here",
+    clause: "See or reschedule your visits here",
     keywords: "book booking schedule member existing customer waveguard self-book visit",
-  },
-  {
-    key: "member_book_rodent",
-    name: "Member book — Rodent",
-    url: "portal.wavespestcontrol.com/book?service=rodent",
-    clause: "Pick a time for your rodent visit here",
-    keywords: "book booking schedule member rodent mice mouse rat trap exclusion",
   },
   {
     key: "member_book_pest",
@@ -58,13 +51,6 @@ export const STATIC_BOOKING_LINKS = [
     url: "portal.wavespestcontrol.com/book?service=mosquito",
     clause: "Pick a time for your mosquito visit here",
     keywords: "book booking schedule member mosquito barrier yard",
-  },
-  {
-    key: "member_book_termite",
-    name: "Member book — Termite",
-    url: "portal.wavespestcontrol.com/book?service=termite",
-    clause: "Pick a time for your termite inspection here",
-    keywords: "book booking schedule member termite inspection wdo bait",
   },
 ].map((link) => ({ ...link, category: "booking" }));
 

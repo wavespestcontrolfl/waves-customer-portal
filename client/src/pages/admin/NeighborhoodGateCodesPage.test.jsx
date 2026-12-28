@@ -267,7 +267,7 @@ it("uses a single clean search box with no placeholder or Shared access clutter"
   expect(screen.queryByText(/Shared access for each neighborhood/i)).toBeNull();
   expect(screen.queryByText("Search people, addresses or neighborhoods")).toBeNull();
   const box = screen.getByRole("searchbox", { name: "Search people, addresses or neighborhoods" });
-  expect(box).not.toHaveAttribute("placeholder");
+  expect(box).toHaveAttribute("placeholder", "Search");
   fireEvent.change(box, { target: { value: "4455 Example" } });
   await waitFor(() => expect(rawAdminFetch.mock.calls.some(([p]) => p.includes("q=4455+Example") || p.includes("q=4455%20Example"))).toBe(true));
   // The search finds a home that is in no neighborhood yet, also from here.
@@ -342,4 +342,15 @@ it("Missing lists the ones without a code, keeps the search, and Add opens the b
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   fireEvent.change(box, { target: { value: "none" } });
   expect(await screen.findByText("Nothing matches.")).toBeInTheDocument();
+});
+
+it("shows a technician only the neighborhoods on their route, with no office views or New", async () => {
+  rawAdminFetch.mockImplementation(() => response({ total: 1, neighborhoods: [{ id: ONE_ID, name: "Synthetic Oaks", county: "Manatee", mergedIn: [], entries: [entry()] }] }));
+  render(<MemoryRouter initialEntries={["/?view=review"]}><GateCodesTab isAdmin={false} renderHubHeader={(own) => <AdminCommandHeader title="Schedule" {...own} />} /></MemoryRouter>);
+  expect(await screen.findByRole("button", { name: /^Synthetic Oaks/ })).toBeInTheDocument();
+  expect(rows("Neighborhoods")).toEqual(["Synthetic OaksManatee County"]);
+  expect(screen.queryByRole("button", { name: /New|Review|Missing|Entrances/ })).toBeNull();
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search neighborhoods" }), { target: { value: "oaks" } });
+  await waitFor(() => expect(rawAdminFetch.mock.calls.at(-1)[0]).toBe("/admin/neighborhood-access/mine?q=oaks&limit=200&offset=0"));
+  expect(rawAdminFetch.mock.calls.every(([path]) => path.startsWith("/admin/neighborhood-access/mine?"))).toBe(true);
 });

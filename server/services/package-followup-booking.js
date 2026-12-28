@@ -92,7 +92,8 @@ const { SERVICE_TIME_STANDARDS } = require('./scheduling/service-time-standards'
 const { parseETDateTime, addETDays, etDateString } = require('../utils/datetime-et');
 
 // Owner scope 2026-10-04: cockroach, flea and bed bug (+ vehicle roach 10-06) — the same set as
-// typed-followup-obligation TWO_TREATMENT_PACKAGE_KEYS.
+// typed-followup-obligation TWO_TREATMENT_PACKAGE_KEYS. The German roach cleanout joins only when its estimate sold two visits
+// (soldAsTwoTreatments below, owner 2026-12-26), so its key is not in this list and nothing else treats it as a package.
 // Log tag for an error: code or name only. A driver message can carry the
 // rejected row's bound values (a customer's service address).
 const errTag = (err) => (err && (err.code || err.name)) || 'error';
@@ -102,6 +103,7 @@ const PACKAGE_FOLLOWUP_MINUTES = Object.freeze({
   cockroach_control: SERVICE_TIME_STANDARDS.cockroachFollowUp.planMinutes,
   flea_tick: SERVICE_TIME_STANDARDS.fleaTickFollowUp.planMinutes,
   vehicle_german_roach: SERVICE_TIME_STANDARDS.vehicleRoachFollowUp.planMinutes,
+  german_roach: SERVICE_TIME_STANDARDS.germanRoachFollowUp.planMinutes,
   bed_bug_treatment: 30,
 });
 // scheduled_services.source_action is varchar(30).
@@ -127,6 +129,11 @@ function isPackageFollowUpServiceKey(serviceKey) {
   return PACKAGE_FOLLOWUP_SERVICE_KEYS.includes(String(serviceKey || ''));
 }
 
+async function soldAsTwoTreatments(conn, primary, serviceKey) {
+  return isPackageFollowUpServiceKey(serviceKey)
+    || (serviceKey === 'german_roach' && require('./estimate-german-roach-replay').soldAsTwoVisitCleanout(conn, primary));
+}
+
 // Visit 2's calendar date: visit 1 + interval, ET calendar days anchored at
 // noon so DST seams can't shift the day. No weekend or blackout roll.
 function packageFollowUpDate(primaryDate, intervalDays) {
@@ -140,15 +147,18 @@ function packageFollowUpDate(primaryDate, intervalDays) {
 
 // The catalog row the primary was sold as: service_id first (completion
 // resolution trusts it before any label), then the durable key snapshot.
-// Never the display name. Null when neither names a live package row.
+// Never the display name. Null when neither names a live row sold as two treatments.
 async function resolvePackageCatalogRow(trx, primary) {
   const cols = ['id', 'service_key', 'name', 'category', 'follow_up_interval_days', 'default_duration_minutes'];
-  if (primary.service_id) {
-    const byId = await trx('services').where({ id: primary.service_id }).first(cols);
-    return byId && isPackageFollowUpServiceKey(byId.service_key) ? byId : null;
-  }
+  const row = primary.service_id
+    ? await trx('services').where({ id: primary.service_id }).first(cols)
+    : await packageRowBySnapshot(trx, primary, cols);
+  return row && await soldAsTwoTreatments(trx, primary, row.service_key) ? row : null;
+}
+
+async function packageRowBySnapshot(trx, primary, cols) {
   const key = String(primary.service_key_snapshot || '').trim();
-  if (!key || !isPackageFollowUpServiceKey(key)) return null;
+  if (!key) return null;
   const byKey = await trx('services').where({ service_key: key, is_active: true }).whereRaw('is_archived IS NOT TRUE').select(cols);
   return byKey.length === 1 ? byKey[0] : null;
 }
@@ -214,15 +224,32 @@ async function warnOnOverlap(trx, { child, customerId, outerTrx, fenceMissed = f
       link: `/admin/dispatch?tab=schedule&date=${child.scheduled_date}&appointment=${encodeURIComponent(child.id)}`,
     }, { dedupeKey: `package_followup_overlap:${child.id}`, metadata: { customer_id: customerId, scheduled_service_id: child.id, parent_service_id: child.parent_service_id } });
   };
-  const onFail = (err) => logger.error(`[package-followup] overlap card failed for child ${child.id}: ${errTag(err)}`);
+  await raiseAfterCommit(raise, child.id, outerTrx, trx);
+}
+
+async function raiseAfterCommit(raise, visitId, ...trxs) {
+  const onFail = (err) => logger.error(`[package-followup] card failed for visit ${visitId}: ${errTag(err)}`);
   const { commitPromiseOf } = require('../utils/trx-commit-promise');
-  const committed = commitPromiseOf(outerTrx) || commitPromiseOf(trx);
+  const committed = trxs.map(commitPromiseOf).find(Boolean);
   if (committed) {
     // A rolled-back booking has nothing to flag.
     committed.then(() => raise().catch(onFail), () => {});
     return;
   }
   await raise().catch(onFail);
+}
+
+// No linked visit 2. This key has no reminder at visit 1's closeout (most of its programs owe no visit 2), so the office is told now.
+async function cardForUnbookedCleanout(trx, primary) {
+  const row = await trx.transaction((sp) => resolvePackageCatalogRow(sp, primary)).catch(() => null);
+  if (row?.service_key !== 'german_roach') return;
+  const date = dateOnly(primary.scheduled_date);
+  await raiseAfterCommit(() => require('./admin-alert-compose').raiseAdminAlert('schedule_conflict', {
+    area: 'Schedule', action: 'Check visit 2 of a German roach cleanout',
+    why: `The cleanout covers two visits, and no visit 2 is linked to visit 1 on ${date}. If none is booked yet, book it free, about two weeks later.`,
+    severity: 'needs-you', who: 'person', subject: { type: 'visit', id: String(primary.id) }, doneWhen: 'visit_booked',
+    link: `/admin/dispatch?tab=schedule&date=${date}&appointment=${encodeURIComponent(primary.id)}`,
+  }, { dedupeKey: `package_followup_unbooked:${primary.id}`, metadata: { customer_id: primary.customer_id, scheduled_service_id: primary.id } }), primary.id, trx);
 }
 
 function addClockMinutes(startHHMM, deltaMin) {
@@ -311,6 +338,42 @@ async function ensurePackageFollowUpVisit({ trx, primary, cols = null } = {}) {
       }
     }
     logger.error(`[package-followup] visit 2 not booked for ${primary.id}; primary booking kept: ${errTag(err)}`);
+    await cardForUnbookedCleanout(trx, primary);
+    return null;
+  }
+}
+
+// Two visits of one customer: at the same home unless their properties, or else their street addresses, say otherwise.
+function mayShareHome(a, b) {
+  if (a.property_id && b.property_id) return String(a.property_id) === String(b.property_id);
+  const [street, other] = [a, b].map((visit) => String(visit.service_address_line1 || '').trim().toLowerCase());
+  return !street || !other || street === other;
+}
+
+// A German roach cleanout owes visit 2 only by its estimate, so one linked to its estimate after it was booked is asked again
+// here, in the caller's transaction. The office may have booked visit 2 by hand by then: another open cleanout visit at the same
+// home on or after visit 1 stops it, and the office checks. The other packages got theirs with visit 1. Never throws.
+async function bookCleanoutFollowUpOnEstimateLink({ trx, primary }) {
+  const due = await trx.transaction(async (sp) => {
+    const row = await resolvePackageCatalogRow(sp, primary);
+    if (row?.service_key !== 'german_roach') return null;
+    const others = await sp('scheduled_services').where({ customer_id: primary.customer_id, service_id: row.id })
+      .where('scheduled_date', '>=', dateOnly(primary.scheduled_date)).whereNot({ id: primary.id })
+      .whereNotIn('status', FOLLOWUP_CHILD_INACTIVE_STATUSES).select('property_id', 'service_address_line1');
+    return others.some((other) => mayShareHome(primary, other)) ? 'check' : 'book';
+  }).catch((err) => { logger.error(`[package-followup] visit 2 check after the estimate link failed for ${primary?.id}: ${errTag(err)}`); return 'check'; });
+  if (due === 'check') await cardForUnbookedCleanout(trx, primary);
+  return due === 'book' ? ensurePackageFollowUpVisit({ trx, primary }) : null;
+}
+
+// The same for a visit 1 already saved, locked so a cancel or a move cannot land between the read and visit 2.
+async function bookFollowUpAfterEstimateLink(conn, visitId) {
+  try {
+    return await conn.transaction(async (trx) => bookCleanoutFollowUpOnEstimateLink({
+      trx, primary: await trx('scheduled_services').where({ id: visitId }).forUpdate().first(),
+    }));
+  } catch (err) {
+    logger.error(`[package-followup] visit 2 after the estimate link failed for ${visitId}: ${errTag(err)}`);
     return null;
   }
 }
@@ -458,6 +521,7 @@ async function assertNoLivePackageChildLocked(trx, parentIds = [], message) {
 
 module.exports = {
   ensurePackageFollowUpVisit,
+  bookCleanoutFollowUpOnEstimateLink, bookFollowUpAfterEstimateLink,
   hasLivePackageChild,
   assertNoLivePackageChildLocked,
   mirrorPrimaryAddressOntoPackageChildren,

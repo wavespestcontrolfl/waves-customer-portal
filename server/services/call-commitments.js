@@ -37,6 +37,7 @@
 
 const crypto = require('crypto');
 const logger = require('./logger');
+const { contactKeepingCallback, lapsedContactCloses, CONTACT_BASES } = require('./callback-contact-proof');
 const MODELS = require('../config/models');
 const { anthropicMaxTokens } = require('./llm/anthropic-wire');
 const { levenshtein } = require('./intelligence-bar/name-match');
@@ -182,7 +183,7 @@ function normalizeModelOutput(parsed, transcript = '') {
 
 // Bumped when the derivation rules or the model prompt change, so a row can
 // say which extractor produced it.
-const EXTRACTOR_VERSION = 'commitments-v10';
+const EXTRACTOR_VERSION = 'commitments-v11';
 // The prompt asks for at most twelve, most consequential first; the cap is
 // enforced on the grounded, confidence-filtered results so that ordering
 // is what decides which twelve survive.
@@ -594,6 +595,8 @@ const MODEL_OUTPUT_SCHEMA = {
           due_at: { type: ['string', 'null'] },
           due_type: { type: ['string', 'null'], enum: ['floor', 'deadline', null] },
           confidence: { type: 'number', minimum: 0, maximum: 1 },
+          // Rule 1c: the caller has to act before the agent can. Such a Waves promise is not recorded.
+          waits_on_caller: { type: ['boolean', 'null'] },
           subject: {
             type: ['object', 'null'], additionalProperties: false,
             properties: {
@@ -660,6 +663,7 @@ A commitment is something one party explicitly said they would do after the call
 Rules — these are strict:
 1. Only list what was actually SAID. Do not infer a promise from context, tone, or what a good agent would normally do. If nobody committed to anything, return {"commitments": []}. List at most twelve commitments, the most consequential first.
 1b. List only what still stood when the call ended. A promise is gone ONLY when the same call later withdrew, replaced or already completed THAT SAME action: the caller declined or put off the very thing the agent had promised to do ("we'll call the resident to schedule the inspection", then the caller declines the inspection: "let me call you back if we want to move forward"), the agent took the promise back, a later plan for the same action replaced it (then list the later plan only), or the agent did the promised thing before the call ended and the call itself shows it was done ("I'll email the report now" ... "okay, I got it"). The caller's "I'll call you back" that replaced it is the commitment. A caller who puts off or declines ONE thing does not cancel a DIFFERENT promise the agent still owes: an estimate, a report, paperwork or a callback the agent promised stays listed even when the caller says they will think about the service. When it is unclear whether a later statement cancels a promise, keep the promise.
+1c. "waits_on_caller" is true ONLY on a "waves" commitment that cannot start until the CALLER does something first, and both sides left it there when the call ended: the caller will check with their tenant, spouse or landlord and call back before a visit is set, or will send photos, an address or a document before the agent prepares the quote. List what the caller will do as its own "customer" commitment when they said it. It is false when the agent will act either way (a stated time to call, "I'll check in with you Friday"), when only part of the promise waits, when the agent is waiting on anyone at Waves or on a visit, and whenever it is unclear.
 2. Every commitment needs at least one VERBATIM quote copied exactly from the transcript (same words, same spelling), with the speaker who said it — at most three quotes per commitment. Do not paraphrase the quote.
 3. "due_text" is the timing of THIS promised action as spoken ("by tomorrow morning", "later today", "after the inspection") or null. "due_at" is an ISO 8601 timestamp with the -04:00/-05:00 Eastern offset ONLY when that timing names a specific day/time relative to the call date (${when} Eastern); otherwise null. Never use the existing or requested appointment date as the delivery time. "due_type" is "deadline" ONLY when the agent explicitly promises this action BY, BEFORE, or NO LATER THAN due_at; it is "floor" when the agent says to send it AT or AFTER due_at, and null when due_at is null or timing is unclear. A deadline on another action (such as a callback) does not make the link delivery a deadline.
 4. "confidence" is how sure you are that the quoted words constitute a real commitment (0 to 1).
@@ -668,7 +672,7 @@ Rules — these are strict:
    Use send_reschedule_link ONLY when the AGENT promises to send a link for changing an existing appointment. A caller asking for one, a generic website link, a booking link for new service, or a link already sent is not this promise. For EVERY such row supply a subject object with date_claims, even if it has no visit identity. subject.visit_date is ONLY the CURRENT appointment's date (YYYY-MM-DD), never the requested NEW date. Include service, street address, and a verbatim subject.quote only when actually discussed; omit unknown values and never guess the soonest visit.
    date_claims is a COMPLETE list of every spoken calendar claim relevant to this link and its appointment, including the agent's and caller's words. Use [] ONLY when no such calendar claim was spoken. For each claim copy a verbatim quote from the transcript and classify binding: "appointment" when the date names the EXISTING appointment, "requested" when it clearly names the desired NEW appointment date, "delivery" when it times sending the LINK, or "unresolved" when it could be current or new or its attachment is unclear. A sentence mentioning both dates needs two claims. Include ONLY calendar components the words establish: year (four digits), month (1-12), day (1-31), weekday (0=Sunday through 6=Saturday). Resolve an unambiguous relative date such as "tomorrow" using the call date; a bare weekday with no clear week gets weekday only. "September 20" gets month and day, not an invented year. A date for another action such as a callback is unresolved unless clearly irrelevant to this link. Never omit an ambiguous claim just because subject.visit_date is present.
 6. Output ONLY a JSON object, no prose:
-{"commitments":[{"party":"waves","kind":"send_estimate","description":"...","channel":"email","due_text":"...","due_at":null,"due_type":null,"confidence":0.9,"evidence":[{"quote":"...","speaker":"agent"}]}]}
+{"commitments":[{"party":"waves","kind":"send_estimate","description":"...","channel":"email","due_text":"...","due_at":null,"due_type":null,"confidence":0.9,"waits_on_caller":false,"evidence":[{"quote":"...","speaker":"agent"}]}]}
 
 Transcript:
 ${transcript}`;
@@ -810,6 +814,7 @@ function groundModelCommitments(items, transcript, reference = null) {
       evidence: grounded.map((e) => ({ quote: String(e.quote).trim(), speaker: turns && speaker ? speaker : e.speaker })),
       origin: 'model',
       subject,
+      waitsOnCaller: item.waits_on_caller,
     });
   }
   return { kept, droppedUngrounded, droppedLowConfidence, droppedMismatched, malformedDueAt };
@@ -909,7 +914,14 @@ async function extractCommitmentsWithModel(transcript, { callStartedAt = null, c
 }
 
 function commitmentsResult(grounded, model, startedAt) {
-  return { items: grounded.kept.slice(0, MAX_COMMITMENTS), droppedUngrounded: grounded.droppedUngrounded, droppedLowConfidence: grounded.droppedLowConfidence, droppedMismatched: grounded.droppedMismatched, malformedDueAt: grounded.malformedDueAt, model, ms: Date.now() - startedAt };
+  // A promise that waits on the caller is not ours to keep yet (owner 2026-12-27: "the customer has to act first. We
+  // should definitely stop counting it"). Its kind is reported so the same promise read from the V2 extraction goes
+  // too, unless another promise of that kind still stands.
+  const waits = (item) => item.party === 'waves' && item.waitsOnCaller === true;
+  const items = grounded.kept.filter((item) => !waits(item));
+  const waitingKinds = [...new Set(grounded.kept.filter(waits).map((item) => item.kind))]
+    .filter((kind) => !items.some((item) => item.party === 'waves' && item.kind === kind));
+  return { items: items.slice(0, MAX_COMMITMENTS), waitingKinds, droppedUngrounded: grounded.droppedUngrounded, droppedLowConfidence: grounded.droppedLowConfidence, droppedMismatched: grounded.droppedMismatched, malformedDueAt: grounded.malformedDueAt, model, ms: Date.now() - startedAt };
 }
 
 // ── Persistence ────────────────────────────────────────────────────────────
@@ -1221,7 +1233,7 @@ async function recordCallCommitments({
   const summary = { seeds: 0, model: 0, written: 0, dropped: 0, ownershipLost: false, skipped: null };
   try {
     const segments = parseSegments(call?.transcript_structured);
-    const seeds = deriveCommitmentsFromExtraction({ v2, transcript, callStartedAt: call?.created_at });
+    let seeds = deriveCommitmentsFromExtraction({ v2, transcript, callStartedAt: call?.created_at });
     summary.seeds = seeds.length;
     let modelItems = [];
     if (runModel) {
@@ -1241,6 +1253,8 @@ async function recordCallCommitments({
       summary.modelMs = model.ms || null;
       if (model.malformedDueAt) summary.malformedDueAt = model.malformedDueAt;
       modelItems = model.items || [];
+      summary.waitingOnCaller = model.waitingKinds;
+      seeds = seeds.filter((seed) => !(model.waitingKinds || []).includes(seed.kind));
       summary.model = modelItems.length;
     }
     // A historical replay (the commitments backfill) never records a promise
@@ -1854,8 +1868,9 @@ async function slotBookingProof(conn, slot, { customerId, propertyId }, after) {
 // callback by a call placed TO the caller, a service report by the report.
 // A visit booked says nothing about any of those: it keeps only a
 // schedule_visit promise. And the customer reaching us is never Waves
-// keeping its word: a visit booked on the customer's own chase call, or the
-// customer phoning in, closes nothing that Waves promised to send or do. A
+// keeping its word on anything it promised to send or do. The one exception is
+// a callback, also kept by the customer calling in and talking with a person,
+// or by a person's email (owner 2026-12-26, callback-contact-proof.js). A
 // callback's own direct proof, a staff call back or a person's text, reads
 // the texting lane's provenance and delivery rules (staff-contact.js). Every
 // lookup takes the same context — the call, the
@@ -1982,6 +1997,54 @@ async function completedVisit(conn, { after, until, customerId, promisedFrom, pr
     .orderBy("completed_at", "asc")
     .first("id", "completed_at");
   return row ? { id: row.id, at: row.completed_at } : null;
+}
+
+// "We'll come back Tuesday" is kept once the technician arrived at the customer's visit that very day, whenever the visit was
+// made (owner 2026-12-27: a promise with proof on record is not overdue). The day must be the promise's own: its due day, or
+// the timing the call quoted at the end of the description ("... (Tuesday)"). Any other day proves nothing.
+const ARRIVED_BASIS = "technician_arrived_on_the_promised_day";
+async function arrivedOnPromisedDay(conn, commitment, call, { customerId, after }) {
+  const day = promisedVisitDay(commitment, call);
+  if (!day) return null;
+  // With several homes the visit must be at the one the call named; one it did not name settles nothing.
+  const proof = require("./schedule-visit-proof");
+  const home = await proof.promisedPropertyId(conn, { kind: "schedule_visit", call_log_id: call.id, customer_id: customerId });
+  if (!home && (await conn("customer_properties").where({ customer_id: customerId, active: true }).select("id")).length > 1) return null;
+  // "After 3 PM": a morning arrival is not it. Nor for a follow-up agreed for 3 PM, where up to an hour early still is.
+  const early = commitment.due_type === "floor" ? 0 : 3600000;
+  const stated = commitment.due_basis === "default_kind" ? after : associationFrom(commitment, after);
+  const arrivals = await conn("scheduled_services").where({ customer_id: customerId }).modify(proof.atProperty(home))
+    .where("arrived_at", ">", new Date(Math.max(after.getTime(), stated.getTime() - early))).whereNotIn("status", SLOT_OFF_BOOKS_STATUSES)
+    .whereRaw("(arrived_at AT TIME ZONE 'America/New_York')::date = ?::date", [day])
+    .orderBy("arrived_at", "asc").select("id", "arrived_at", "service_type");
+  const visit = await visitOfPromisedLine(conn, commitment, arrivals.filter((row) => row.arrived_at), { customerId, day });
+  return visit ? { kind: "visit_completed", record_type: "scheduled_service", record_id: visit.id, matched_at: visit.arrived_at, strength: "association", basis: ARRIVED_BASIS } : null;
+}
+
+// The day a promise puts the visit on, or null.
+function promisedVisitDay(commitment, call) {
+  const words = String(commitment.description || "");
+  // "Schedule the follow-up by (or after) Tuesday" times the booking, and "the technician will call you Tuesday" is no visit.
+  if (commitment.kind === "schedule_visit" && commitment.due_type) return null;
+  if (['call', 'sms', 'email'].includes(commitment.channel) || /\b(?:call|phone|text|email)\b/i.test(words)) return null;
+  const { etDateString, parseQuotedETDay } = require("../utils/datetime-et");
+  if (commitment.due_at && commitment.due_basis !== "default_kind") return etDateString(new Date(commitment.due_at));
+  return parseQuotedETDay(/\(([^()]{3,40})\)\s*$/.exec(words)?.[1], new Date(call.created_at));
+}
+
+// The first of `visits` in the promise's service line: a lawn visit never keeps a promise about pests. A promise that names
+// no line is judged only for a customer we serve in one: with two, which one was meant is not known.
+async function visitOfPromisedLine(conn, commitment, visits, { customerId, day }) {
+  if (!visits.length) return null;
+  const promised = linesOfServiceName(commitment.description);
+  if (promised.length) {
+    // Pest and lawn promised: both lines have to have been there.
+    const came = visits.filter((row) => linesOfServiceName(row.service_type).some((line) => promised.includes(line)));
+    return promised.every((line) => came.some((row) => linesOfServiceName(row.service_type).includes(line))) ? came.at(-1) : null;
+  }
+  const near = await conn("scheduled_services").where({ customer_id: customerId }).whereNotIn("status", SLOT_OFF_BOOKS_STATUSES)
+    .whereRaw("scheduled_date BETWEEN ?::date - 90 AND ?::date + 90", [day, day]).select("service_type");
+  return new Set(near.flatMap((row) => linesOfServiceName(row.service_type))).size > 1 ? null : visits[0];
 }
 
 // The live customer records carrying each number, kept only where they are
@@ -3048,7 +3111,7 @@ async function resolveCallback(ctx) {
   const { conn, commitment, after, phone, customerId, evidence } = ctx;
   // A call with no usable contact phone (blocked caller ID) has no
   // phone-based direct proof to look for, but a customer linked to it can
-  // still keep the promise by phoning in (the association lookups below are
+  // still keep the promise by email (that lookup is
   // customer-scoped): skip only the phone-based lookups.
   // Each attempt is judged under the policy it was placed under. An
   // attempt under the CARD policy — the card's commitment link, or the
@@ -3092,21 +3155,22 @@ async function resolveCallback(ctx) {
   // an unlinked call keeps the phone-level match. No outer window: a
   // callback returned late was still returned. No card-policy attempt
   // — this promise's or any other's, whose parent-leg duration says
-  // nothing about the customer leg — is ever judged by this rule, and
-  // once one exists for this promise a text no longer stands in for the
-  // conversation it promised.
+  // nothing about the customer leg — is ever judged by this rule. A text
+  // closes it even after such an attempt, like an email (owner 2026-12-28).
   const outbound = phone ? await returnedOutboundCall(conn, { ...evidence, until: null }) : null;
   if (outbound) return { kind: "outbound_call", record_type: "call_log", record_id: outbound.id, matched_at: outbound.at, strength: "direct", basis: "callback_returned_connected_outbound_call" };
-  const cardAttempt = await conn('call_log').whereRaw(policyLink, policyBindings).first('id');
-  if (cardAttempt) return null;
   const text = phone ? await humanTextTo(conn, { ...evidence, until: null }) : null;
   // No local catch: a failed lookup must reach refreshFulfillment's
   // `failed` accounting so the watchdog leaves this call out of the bell.
   if (text) return { kind: "sms_sent", record_type: "sms_log", record_id: text.id, matched_at: text.at, strength: "direct", basis: "callback_returned_by_human_text" };
-  // Nothing else keeps a callback: not a visit booked or an estimate sent, and
-  // never the customer phoning in (owner audit 2026-10-05: the customer
-  // chasing Waves is not Waves calling them back). Only a call or text Waves
-  // placed to the caller, above, or the customer's own human-confirmed card.
+  // They called in and talked with a person, or a person emailed them (owner
+  // 2026-12-26) or wrote to them in the portal. A card attempt that did not
+  // reach them takes none of these away.
+  const contact = await contactKeepingCallback(conn, evidence, phoneWhere);
+  if (contact) return contact;
+  if (await conn('call_log').whereRaw(policyLink, policyBindings).first('id')) return null;
+  // Nothing else keeps a callback: not a visit booked, an estimate sent, or a
+  // call in that no person answered.
   return associationProof(ctx, []);
 }
 
@@ -3212,7 +3276,7 @@ async function resolveScheduleVisit(ctx) {
   const slotProof = slot && await slotBookingProof(conn, slot, { customerId, propertyId }, after);
   if (slotProof) return slotProof;
   const atHome = { ...associated, propertyId };
-  const proof = await associationProof({ ...ctx, associated: atHome }, [async () => {
+  const proof = await associationProof({ ...ctx, associated: atHome }, [() => arrivedOnPromisedDay(conn, commitment, call, { customerId, after }), async () => {
     const visit = await bookedVisit(conn, atHome);
     return visit ? { kind: "appointment_booked", record_type: "scheduled_service", record_id: visit.id, matched_at: visit.at, strength: "association", basis: `visit_booked_for_same_customer_within_${ASSOCIATION_WINDOW_DAYS}_days` } : null;
   }]);
@@ -3457,6 +3521,8 @@ async function judgeOpenRow(conn, commitment, call) {
 // closed it (`closed_at`): fixed for as long as the row stays closed, unlike
 // updated_at, which a reprocess of the call rewrites on every untouched row.
 const CLOSED_BY_EVIDENCE = "promise_evidence";
+// Direct proofs found through the call's customer: written only while the call still has that customer.
+const CUSTOMER_BOUND_BASES = new Set([SLOT_BOOKING_BASIS, ...CONTACT_BASES]);
 const storedProof = (proof, customerId, closedAt = new Date().toISOString()) => (proof.strength === "direct" ? proof
   : { ...proof, closed_by: CLOSED_BY_EVIDENCE, judged_customer_id: customerId || null, closed_at: closedAt });
 // A close a MODEL judged (call-commitment-contact-check.js, PROMISE_CONTACT_CHECK):
@@ -3478,9 +3544,10 @@ const closedAtSql = (cc = "cc") => `(${cc}.fulfillment ->> 'closed_at')`;
 // association closes (associationCloses) — never one bound to a confirmed
 // slot (resolveScheduleVisit), nor a hint_only proof (a reused lead's
 // estimate). A customer who left dismisses any promise the portal may close,
-// whatever its kind: the promise is moot, not kept.
+// whatever its kind: the promise is moot, not kept. A technician who came on the promised day also keeps a promised
+// follow-up visit, which no other association closes.
 function closesOnAssociation(commitment, proof) {
-  if (proof.kind === CUSTOMER_LEFT) return evidenceCloseApplies(commitment);
+  if (proof.kind === CUSTOMER_LEFT || (proof.basis === ARRIVED_BASIS && !proof.slot_bound)) return evidenceCloseApplies(commitment);
   return proof.strength === "association" && !proof.slot_bound && !proof.hint_only && associationCloses(commitment);
 }
 
@@ -3511,7 +3578,7 @@ async function refreshFulfillment(conn, callLogId, call = null) {
   // reprocessed to spam is a solicitor, not the office keeping its word, and
   // the resolvers refuse it (settledNonSpamCallback) or read it as callback_spam.
   const keptOnCall = await conn("call_commitments").where({ call_log_id: callLogId, status: "fulfilled" }).whereRaw(...refreshableVerdictSql())
-    .whereRaw("fulfillment ->> 'record_type' = 'call_log' AND fulfillment ->> 'kind' = 'outbound_call' AND fulfillment ->> 'strength' = 'direct'")
+    .whereRaw("((fulfillment ->> 'record_type' = 'call_log' AND fulfillment ->> 'kind' = 'outbound_call') OR fulfillment ->> 'basis' = ANY(?)) AND fulfillment ->> 'strength' = 'direct'", [CONTACT_BASES])
     .whereNotIn("id", kept.map((k) => k.id));
   let fulfilled = 0;
   let hinted = 0;
@@ -3563,7 +3630,7 @@ async function refreshFulfillment(conn, callLogId, call = null) {
         // either waits for this write (and the refresh after it re-judges
         // the row) or has already moved the call (and nothing is written).
         .modify((q) => {
-          if (proof.strength === "direct" && proof.basis !== SLOT_BOOKING_BASIS) return;
+          if (proof.strength === "direct" && !CUSTOMER_BOUND_BASES.has(proof.basis)) return;
           q.whereExists(function callStillHasThatCustomer() {
             this.select(t.raw("1")).from("call_log").where({ id: callLogId, customer_id: row.customer_id }).forShare();
           });
@@ -3690,7 +3757,7 @@ async function rejudgeAutoClosed(conn, kept, row, callLogId) {
       const left = keeps.kind === CUSTOMER_LEFT || keeps.kind === CALLBACK_SPAM;
       const settle = (t) => unchanged(t("call_commitments"))
         .modify((q) => {
-          if (keeps.strength === "direct" && keeps.basis !== SLOT_BOOKING_BASIS) return;
+          if (keeps.strength === "direct" && !CUSTOMER_BOUND_BASES.has(keeps.basis)) return;
           q.whereExists(function callStillHasThatCustomer() {
             this.select(t.raw("1")).from("call_log").where({ id: callLogId, customer_id: row.customer_id }).forShare();
           });
@@ -3791,6 +3858,8 @@ const cardLegSql = (t) => `(${t}.v2_extraction_status = 'valid'
 
 async function listLapsedEvidenceClosedCallIds(conn) {
   const ids = promiseEvidenceCloseLive() ? await listLapsedAssociationCloses(conn) : [];
+  const since = new Date(Date.now() - LAPSE_SCAN_DAYS * 24 * 60 * 60 * 1000);
+  for (const id of await lapsedContactCloses(conn, since)) if (!ids.includes(id)) ids.push(id);
   // A promise kept on a DIRECT outbound-call proof (resolveCallback's, no
   // closed_by marker) whose call is no longer a settled non-spam call: it was
   // reprocessed to spam, or is back in a pass that may yet say so. Listed so
@@ -3934,9 +4003,10 @@ async function listLapsedAssociationCloses(conn) {
 // implicit deadline per kind preserves what the lanes this queue takes
 // over from already enforced, so handing a promise to the pager never
 // loosens it: an estimate is owed within 24 hours (the promised-estimate
-// watcher's grace), a callback by the end of the call's ET day (the
-// end-of-day unworked digest), the other prompt kinds (confirmation,
-// report, paperwork) within OVERDUE_IMPLICIT_DAYS. Follow-up visits and
+// watcher's grace), a report or paperwork within 24 hours too (owner
+// 2026-12-28), a callback by the end of the call's ET day (the
+// end-of-day unworked digest), a confirmation within
+// OVERDUE_IMPLICIT_DAYS. Follow-up visits and
 // scheduling without a date are not judged this way — they wait for the
 // office to set a time. The clock starts at the call for an AI row and at
 // the moment it was recorded for a human one (a promise the office adds to
@@ -3944,6 +4014,7 @@ async function listLapsedAssociationCloses(conn) {
 // `effectiveDueSql` is the same rule for the queue's SQL ordering.
 const OVERDUE_IMPLICIT_DAYS = 3;
 const OVERDUE_IMPLICIT_ESTIMATE_HOURS = 24;
+const DAY_KINDS = ['send_estimate', 'send_report', 'send_paperwork'];
 const PROMPT_KINDS = new Set(['send_estimate', 'send_appointment_confirmation', 'callback', 'send_report', 'send_paperwork']);
 
 // The first ET midnight after `date`.
@@ -3956,7 +4027,7 @@ function implicitDueAt(row) {
   const basis = row.source === 'human' ? row.created_at : (row.call_started_at || row.created_at);
   const from = basis ? new Date(basis) : null;
   if (!from || Number.isNaN(from.getTime())) return null;
-  if (row.kind === 'send_estimate') return new Date(from.getTime() + OVERDUE_IMPLICIT_ESTIMATE_HOURS * 60 * 60 * 1000);
+  if (DAY_KINDS.includes(row.kind)) return new Date(from.getTime() + OVERDUE_IMPLICIT_ESTIMATE_HOURS * 60 * 60 * 1000);
   // A callback card's staffed deadline; a card left undated (calendar or
   // configuration failure at preparation) keeps the legacy implicit
   // deadline — the end of the call's ET day — so it stays in the reminder
@@ -3994,7 +4065,7 @@ function effectiveDueSql(cc = 'cc', cl = 'cl') {
   const callbackDue = cardsEnabled ? `COALESCE(${cc}.callback_due_at, ${legacyCallbackDue})` : legacyCallbackDue;
   const deadline = `CASE WHEN ${cc}.due_at IS NOT NULL THEN ${cc}.due_at`
     + ` WHEN ${cc}.party <> 'waves' THEN NULL`
-    + ` WHEN ${cc}.kind = 'send_estimate' THEN (${basis}) + interval '${OVERDUE_IMPLICIT_ESTIMATE_HOURS} hours'`
+    + ` WHEN ${cc}.kind IN (${DAY_KINDS.map((k) => `'${k}'`).join(', ')}) THEN (${basis}) + interval '${OVERDUE_IMPLICIT_ESTIMATE_HOURS} hours'`
     + ` WHEN ${cc}.kind = 'callback' THEN ${callbackDue}`
     + ` WHEN ${cc}.kind IN (${promptKinds}) THEN (${basis}) + interval '${OVERDUE_IMPLICIT_DAYS} days'`
     + ' ELSE NULL END';
@@ -4130,10 +4201,12 @@ async function listOpenCommitments(conn, { party = null, kind = null, kinds = nu
       'cc.*',
       'cl.twilio_call_sid', 'cl.created_at as call_started_at', 'cl.direction', 'cl.from_phone', 'cl.to_phone',
       conn.raw("NULLIF(cl.metadata->'gpt_live'->>'callback_phone', '') as phone"),
-      'cl.customer_id', 'cu.first_name as customer_first_name', 'cu.last_name as customer_last_name',
+      'cl.customer_id', 'cu.first_name as customer_first_name', 'cu.last_name as customer_last_name', 'cu.phone as customer_phone',
       conn.raw(`${quietCallSql('cl')} as quiet_call`),
     );
-  return rows.map((r) => ({ ...normalizeRow(r), overdue: isOverdue(r, now) }));
+  // Only whether the caller's number is the customer's own leaves here, never the number on file.
+  return rows.map(({ customer_phone: onFile, ...r }) => ({ ...normalizeRow(r), overdue: isOverdue(r, now),
+    phone_on_file: Boolean(phoneDigits(onFile)) && phoneDigits(onFile) === phoneDigits(r.phone || contactPhoneOf(r)) }));
 }
 
 // The Waves promises the portal closed on its own in the last `days` days,

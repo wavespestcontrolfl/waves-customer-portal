@@ -109,7 +109,7 @@ postgres('self-serve quotes in the Intelligence Bar estimate tools against migra
     expect(delta('viewed')).toBe(5);
     expect(delta('accepted')).toBe(1);
     expect(delta('pending')).toBe(6);
-    expect(after.total_accepted_value - before.total_accepted_value).toBe(50);
+    expect(after.accepted_first_month_value - before.accepted_first_month_value).toBe(50);
     const service = after.by_service.find((s) => s.service === SERVICE);
     expect(service).toMatchObject({ sent: 7, won: 1, open: 6 });
   });
@@ -305,18 +305,18 @@ postgres('self-serve quotes in the Intelligence Bar estimate tools against migra
     expect(after.avg_response_hours).toBe('24.0');
   });
 
-  test('compare_periods counts a churn by its churned_at day, or else by the Eastern day of updated_at, in any session zone (codex pre-push P1)', async () => {
+  test('compare_periods counts a churn by its churned_at day, or else by the Eastern day its stage changed, in any session zone (codex pre-push P1)', async () => {
     await trx.raw("SET LOCAL TIME ZONE 'UTC'");
     const churned = async () => {
       const out = await executeDashboardTool('compare_periods', { period_a: '2006-02', period_b: '2006-01', metrics: ['churn'] });
       return [out.period_a.metrics.churned, out.period_b.metrics.churned];
     };
     const before = await churned();
-    // No churned_at, last updated 10 PM Eastern on January 31 (3 AM UTC, February 1); and one churned January 31.
+    // No churned_at, moved to churned 10 PM Eastern on January 31 (3 AM UTC, February 1); and one churned January 31.
     const noDate = await insertCustomer();
     const dated = await insertCustomer();
-    await trx('customers').where({ id: noDate }).update({ active: false, churned_at: null, updated_at: '2006-02-01T03:00:00Z' });
-    await trx('customers').where({ id: dated }).update({ active: false, churned_at: '2006-01-31', updated_at: '2006-02-15T15:00:00Z' });
+    await trx('customers').where({ id: noDate }).update({ active: false, pipeline_stage: 'churned', churned_at: null, pipeline_stage_changed_at: '2006-02-01T03:00:00Z' });
+    await trx('customers').where({ id: dated }).update({ active: false, pipeline_stage: 'churned', churned_at: '2006-01-31', pipeline_stage_changed_at: '2006-02-15T15:00:00Z' });
     const after = await churned();
     expect([after[0] - before[0], after[1] - before[1]]).toEqual([0, 2]);
   });

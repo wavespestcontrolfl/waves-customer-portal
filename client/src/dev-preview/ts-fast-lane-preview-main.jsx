@@ -8,10 +8,13 @@
  */
 import '../index.css';
 import '../styles/brand-tokens.css';
+import '../styles/admin-waves.css';
+import '../styles/admin-dark.css';
+import { withVisitCapture } from './visit-capture-preview';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { AdminPortalShellContext } from '../components/tech/fieldPortal';
-import '../styles/admin-waves.css';
+import { servePictures } from './sample-product-pictures';
 import FastCompleteTreeShrubSheet from '../components/tech/FastCompleteTreeShrubSheet';
 
 document.documentElement.classList.add('admin-app');
@@ -24,7 +27,7 @@ const CATALOG = [
   { id: 'heritage', name: 'Heritage G', category: 'fungicide', formulation: 'granular', frac_group: '11', tsFlags: { needsIracFrac: true } },
   { id: 'iron', name: 'Chelated Iron Plus', category: 'micronutrient', tsFlags: {} },
   { id: 'palmfert', name: 'Palm Special 8-2-12', category: 'fertilizer', tsFlags: { npBlackout: true } },
-  { id: 'oil', name: 'SuffOil-X', category: 'insecticide', tsFlags: { insectFamily: true, needsIracFrac: true } },
+  { id: 'oil', name: 'SuffOil-X', category: 'insecticide', default_rate_per_1000: 2, rate_unit: 'fl oz/gal', default_unit: 'fl oz/gal', tsFlags: { insectFamily: true, needsIracFrac: true } },
 ];
 const VISIT = {
   id: 'svc-preview', customerId: 'cust-preview', propertyId: 'prop-preview', catalogServiceId: 'cat-ts',
@@ -41,6 +44,7 @@ const CONTEXT = {
     { productId: 'heritage', method: 'soil_drench' },
     { productId: 'iron', method: 'foliar_spray' },
     { productId: 'palmfert', method: 'granular_broadcast' },
+    { productId: 'oil', method: 'foliar_spray' },
   ],
   lastVisit: { plantGroups: ['Palms', 'Shrubs'], areasTreated: ['Front landscape'], products: [] },
   warnings: [],
@@ -67,6 +71,8 @@ async function request(path, options) {
   if (path.endsWith('/complete')) { await wait(500); return { success: true }; }
   return {};
 }
+servePictures(CATALOG);
+const captureRequest = withVisitCapture(request, { note: 'Sooty mold on the ixora by the front door.', slots: ['front_beds', 'whole_palm', 'leaf_close_up'] });
 
 function Preview() {
   const [closed, setClosed] = React.useState(null);
@@ -75,10 +81,11 @@ function Preview() {
     <AdminPortalShellContext.Provider value="admin-shell-v2">
     <FastCompleteTreeShrubSheet
       service={SERVICE}
-      request={request}
+      request={captureRequest}
       onClose={() => setClosed('Closed without completing.')}
       onCompleted={() => setClosed('Visit completed (preview: nothing was saved).')}
       onFullForm={() => setClosed('The server would open the full form for this visit.')}
+      onViewDetails={() => setClosed('Visit details would open here.')}
     />
     </AdminPortalShellContext.Provider>
   );

@@ -55,7 +55,7 @@ function liveStopReason(live, launch) {
   // The caps the reservation enforces are the launch values; a cap changed since launch (lowered or
   // raised) stops the run rather than reserve against a limit the owner has replaced.
   // Exact strings, no trimming: the adapter decides dry run by an exact match, so any edit counts.
-  for (const k of ['GATE_FULL_AUTO_INVENTORY', 'GATE_TECH_CART_ORDERS', 'GATE_OFFICE_CART_ORDERS', 'SITEONE_BOT_DRY_RUN', 'SITEONE_CART_ISOLATED', 'SITEONE_BRANCHES', 'AUTO_ORDER_MAX_PER_ORDER_CENTS', 'AUTO_ORDER_MAX_MONTHLY_CENTS']) {
+  for (const k of ['GATE_FULL_AUTO_INVENTORY', 'GATE_TECH_CART_ORDERS', 'GATE_OFFICE_CART_ORDERS', 'SITEONE_BOT_DRY_RUN', 'SITEONE_CART_ISOLATED', 'SITEONE_BRANCHES', 'SITEONE_SAVED_CARD', 'AUTO_ORDER_MAX_PER_ORDER_CENTS', 'AUTO_ORDER_MAX_WEEKLY_CENTS', 'AUTO_ORDER_MAX_MONTHLY_CENTS']) {
     if (String(live[k] ?? '') !== String(launch[k] ?? '')) return `${k} changed since launch`;
   }
   return null;
@@ -95,7 +95,7 @@ async function priceWaiting({ quotes, registryFor, env }) {
 // One environment for everything: the runner switch, the caps, the gates AND the adapter's dry-run
 // and approved-account settings all come from process.env (the adapter reads it too), so a caller can
 // never pair a dry-run setting here with a live one inside the adapter.
-async function run({ adapters = null, runExclusive = null, dispatch = null, quotes } = {}) {
+async function run({ adapters = null, runExclusive = null, dispatch, quotes, settle = require('../services/procurement/tech-auto-buy').settleTechBuys } = {}) {
   const env = process.env;
   const { runVendorOrderDispatch, _internals: { siteoneRunsOnMac } } = require('../services/procurement/order-dispatch');
   const { branchEnvs } = require('../services/procurement/siteone-branches');
@@ -109,7 +109,7 @@ async function run({ adapters = null, runExclusive = null, dispatch = null, quot
   // dispatcher would ring "order manually" with no macHandedOffAt stamp, and a later fixed run could
   // buy it a second time. Fail the run instead (its wrapper rings the failure bell); the server's
   // watchdog stamps and hands off the request if the Mac stays down.
-  if (typeof registry.siteone.configured === 'function' && registry.siteone.configured() !== true) throw new Error(`${JOB}: the SiteOne Chrome adapter is not configured (SITEONE_CDP_URL, SITEONE_APPROVED_ACCOUNT, SITEONE_APPROVED_STORE_ID, SITEONE_APPROVED_PICKUP)`);
+  if (typeof registry.siteone.configured === 'function' && registry.siteone.configured() !== true) throw new Error(`${JOB}: the SiteOne Chrome adapter is not configured (SITEONE_CDP_URL, SITEONE_APPROVED_ACCOUNT, SITEONE_APPROVED_STORE_ID, SITEONE_APPROVED_PICKUP; SITEONE_SAVED_CARD, when set, ends in the card's last four digits)`);
   const exclusive = runExclusive || require('../utils/cron-lock').runExclusive;
   const runDispatch = dispatch || runVendorOrderDispatch;
   // Each branch is its own pass: one whose Chrome is closed or signed out fails the run, but never holds up the others.
@@ -128,7 +128,8 @@ async function run({ adapters = null, runExclusive = null, dispatch = null, quot
     // Orders first, then what waits for a price: one login, so one walk at a time.
     return { ...(skipped ? { skipped } : {}), results, priced: await priceWaiting({ quotes, registryFor, env }) };
   };
-  const result = await exclusive(JOB, everyBranch, { waitForSlot: false });
+  // Also after a pass that failed: a technician's tap that waited too long still goes to the office.
+  const result = await exclusive(JOB, () => everyBranch().finally(() => settle()), { waitForSlot: false });
   if (result && result.skipped === true) throw new Error(`${JOB}: skipped (${result.reason || 'lease held'})`);
   return result;
 }

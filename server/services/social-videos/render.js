@@ -12,7 +12,8 @@ const QUIET = ['-y', '-hide_banner', '-loglevel', 'error'];
 // Two threads: the render shares its machine with the portal.
 const encode = (crf) => ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(crf), '-pix_fmt', 'yuv420p', '-threads', '2'];
 
-const extractSound = (clip, out) => runFfmpeg([...QUIET, '-i', clip, '-vn', '-ac', '1', '-ar', '16000', '-b:a', '48k', out]);
+// `seconds`: only the start of the clip.
+const extractSound = (clip, out, seconds) => runFfmpeg([...QUIET, ...(seconds ? ['-t', String(seconds)] : []), '-i', clip, '-vn', '-ac', '1', '-ar', '16000', '-b:a', '48k', out]);
 
 // The kept parts joined, filling a tall frame, at an even loudness. -map_metadata drops where and when it was filmed.
 function joinParts(clip, keep, out) {

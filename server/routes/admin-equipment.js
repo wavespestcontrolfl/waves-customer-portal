@@ -15,6 +15,12 @@ const { etDateString } = require('../utils/datetime-et');
 const { normalizeKitKey, isValidKitKey } = require('../services/kit-key');
 const techProjection = require('../services/equipment-tech-projection');
 const { productThumb } = require('../services/product-thumbs');
+const { whereNotInternalTestCustomer } = require('../services/internal-test-customers');
+
+// All the profit over all the revenue, as the Dashboard's margin: an average of each job's percent lets a $50 job count as
+// much as a $5,000 one. No revenue has no margin.
+const MARGIN_SQL = '100.0 * SUM(gross_profit) / NULLIF(SUM(revenue), 0) as avg_margin';
+const marginPct = (row) => (row?.avg_margin == null ? null : Math.round(parseFloat(row.avg_margin) * 100) / 100);
 
 router.use(adminAuthenticate, requireTechOrAdmin);
 
@@ -27,6 +33,7 @@ router.use(adminAuthenticate, requireTechOrAdmin);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ASSET_TAG_MAX = 50;
 const LOCATION_MAX = 100;
+const PLATE_MAX = 20;
 
 // undefined = the body did not carry the key (leave the column alone);
 // null or blank = clear it.
@@ -95,13 +102,14 @@ async function custodyFields(body, { selfId = null } = {}) {
   const checks = [
     ['asset_tag', optionalText(body.asset_tag, ASSET_TAG_MAX)],
     ['location', optionalText(body.location, LOCATION_MAX)],
+    ['license_plate', optionalText(body.license_plate, PLATE_MAX)],
     ['condition_rating', conditionValue(body.condition_rating)],
     ['current_miles', milesValue(body.current_miles)],
     ['kit_key', kitKeyValue(body.kit_key)],
     ['assigned_vehicle_id', await vehicleTarget(body, selfId)],
   ];
   for (const [key, result] of checks) {
-    if (result.error) return { error: key === 'asset_tag' || key === 'location' ? `${key} ${result.error}` : result.error };
+    if (result.error) return { error: ['asset_tag', 'location', 'license_plate'].includes(key) ? `${key} ${result.error}` : result.error };
     if (!result.skip) values[key] = result.value;
   }
   // Recategorizing a row as a vehicle drops any truck it rode on.
@@ -822,7 +830,7 @@ router.get('/job-costs/summary', async (req, res, next) => {
   try {
     const { start_date, end_date } = req.query;
 
-    let query = db('job_costs');
+    let query = db('job_costs').modify(whereNotInternalTestCustomer, 'job_costs.customer_id');
     if (start_date) query = query.where('service_date', '>=', start_date);
     if (end_date) query = query.where('service_date', '<=', end_date);
 
@@ -832,7 +840,7 @@ router.get('/job-costs/summary', async (req, res, next) => {
       .sum('revenue as total_revenue')
       .sum('total_cost as total_costs')
       .sum('gross_profit as total_profit')
-      .avg('margin_pct as avg_margin')
+      .select(db.raw(MARGIN_SQL))
       .avg('products_cost as avg_products_cost')
       .avg('labor_cost as avg_labor_cost')
       .avg('drive_cost as avg_drive_cost')
@@ -845,16 +853,16 @@ router.get('/job-costs/summary', async (req, res, next) => {
       .sum('revenue as total_revenue')
       .sum('total_cost as total_costs')
       .sum('gross_profit as total_profit')
-      .avg('margin_pct as avg_margin')
+      .select(db.raw(MARGIN_SQL))
       .first();
 
     const byServiceType = byType.map(row => ({
         ...row,
-        avg_margin: row.avg_margin ? Math.round(parseFloat(row.avg_margin) * 100) / 100 : 0,
+        avg_margin: marginPct(row),
       }));
     const normalizedOverall = {
         ...overall,
-        avg_margin: overall?.avg_margin ? Math.round(parseFloat(overall.avg_margin) * 100) / 100 : 0,
+        avg_margin: marginPct(overall),
       };
     const totalJobs = parseInt(normalizedOverall.total_jobs) || 0;
     const totalRevenue = parseFloat(normalizedOverall.total_revenue) || 0;
@@ -871,7 +879,7 @@ router.get('/job-costs/summary', async (req, res, next) => {
             count,
             avgRevenue: count > 0 ? (parseFloat(row.total_revenue) || 0) / count : 0,
             avgCost: count > 0 ? (parseFloat(row.total_costs) || 0) / count : 0,
-            avgMargin: parseFloat(row.avg_margin) || 0,
+            avgMargin: row.avg_margin,
           },
         ];
       })),
@@ -1005,7 +1013,7 @@ router.get('/dashboard', async (req, res, next) => {
       .sum('revenue as total_revenue')
       .sum('total_cost as total_costs')
       .sum('gross_profit as total_profit')
-      .avg('margin_pct as avg_margin')
+      .select(db.raw(MARGIN_SQL))
       .first();
 
     // Equipment total book value
@@ -1026,9 +1034,7 @@ router.get('/dashboard', async (req, res, next) => {
       recent_maintenance: recentMaintenance,
       margin_summary_30d: {
         ...marginSummary,
-        avg_margin: marginSummary?.avg_margin
-          ? Math.round(parseFloat(marginSummary.avg_margin) * 100) / 100
-          : 0,
+        avg_margin: marginPct(marginSummary),
       },
       asset_value: {
         total_book_value: parseFloat(total_book_value) || 0,

@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { swipeHold } from "../../components/admin/PageSwipe";
 import { ActionFeedback, Badge, Button, buttonStyles, Card, CardBody, Textarea, useConfirmDialog } from "../../components/ui";
 import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
 import { uuid } from "../../utils/ibSession";
@@ -304,7 +305,7 @@ export function PortalReply({ item, answerByText, onSent, onCancel, onSending })
   };
 
   return (
-    <div className="mt-3 space-y-2" data-testid={`portal-reply-${item.kind}-${item.id}`}>
+    <div {...swipeHold(draft)} className="mt-3 space-y-2" data-testid={`portal-reply-${item.kind}-${item.id}`}>
       <Textarea
         value={draft}
         onChange={(e) => setDraft(e.target.value)}

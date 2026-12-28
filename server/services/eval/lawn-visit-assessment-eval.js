@@ -44,15 +44,15 @@ const PRICES_PER_M = Object.freeze({
   'gpt-6-astra': { input: 10, output: 50, reasoningSeparate: false },
   // Backup leg + second opinion since 2026-09-29 (OpenAI pricing page, short context).
   'gpt-6-sol': { input: 2, output: 10, reasoningSeparate: false },
-  // Referee: the code-default Fable 5.1 id (keyed off models.js DEFAULTS, the
-  // one place Anthropic ids may be spelled), $10/$50 per the claude-api skill
-  // price table (2026-09-25). Anthropic's output_tokens already include
+  // Referee: the code-default Fable 5.2 id (keyed off models.js DEFAULTS, the
+  // one place Anthropic ids may be spelled), $8/$40 per the claude-api skill
+  // price table (2026-12-28). Anthropic's output_tokens already include
   // thinking. An overridden referee model has no price here (costUsd null).
   // Anthropic reports cache writes/reads OUTSIDE input_tokens (the adapter
-  // always sets a system-prompt breakpoint): 5-minute write 1.25x = $12.50,
-  // read $0.25 (claude-api skill, Fable 5.1). OpenAI/Gemini count cached
+  // always sets a system-prompt breakpoint): 5-minute write 1.25x = $10,
+  // read $0.20 (claude-api skill, Fable 5.2). OpenAI/Gemini count cached
   // tokens inside input_tokens, so they carry no cache fields here.
-  [DEFAULTS.LAWN_ASSESSMENT_REFEREE]: { input: 10, output: 50, reasoningSeparate: false, cacheWrite: 12.5, cacheRead: 0.25 },
+  [DEFAULTS.LAWN_ASSESSMENT_REFEREE]: { input: 8, output: 40, reasoningSeparate: false, cacheWrite: 10, cacheRead: 0.2 },
 });
 
 // A pg DATE arrives as a Date (local midnight) or 'YYYY-MM-DD'; either way the

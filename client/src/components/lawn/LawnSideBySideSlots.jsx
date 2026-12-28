@@ -4,7 +4,7 @@
 // Front, Close-up and Problem spot, each required or optional as the slot says.
 import React, { useEffect, useState } from "react";
 import useModalFocus from "../../hooks/useModalFocus";
-import { Button } from "../ui";
+import { Button, CloseButton } from "../ui";
 import { shotIsFull } from "../../lib/lawn-photo-shots";
 import { slotSatisfied } from "./lawnPhotoRequirement";
 
@@ -12,7 +12,6 @@ import "./lawn-assessment-controls.css";
 
 // Same spot, same view: the photo slider compares Front across visits (owner 2026-12-22).
 const SAME_SPOT_HINT = "Stand where you stood last time. Keep some driveway in view.";
-const PILL_OUTLINE = "lawn-assessment-action lawn-assessment-outline";
 
 function formatShortDate(day) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(day || ""))) return "";
@@ -58,7 +57,7 @@ function SideBySideZoomModal({ photo, onClose }) {
       <div onClick={(e) => e.stopPropagation()} className="flex max-h-[90vh] w-full max-w-md flex-col gap-3 rounded-[16px] bg-white p-3">
         <div className="flex items-center justify-between gap-2">
           <div className="text-14 font-medium text-zinc-900">{photo.title}</div>
-          <Button type="button" variant="secondary" className={PILL_OUTLINE} onClick={onClose}>Close</Button>
+          <CloseButton onClick={onClose} />
         </div>
         <img src={photo.url} alt={photo.title} className="max-h-[70vh] w-full rounded-[12px] object-contain" />
       </div>
@@ -104,15 +103,9 @@ function SideBySidePair({ shot, prior, today, addDisabled, disabled, confirming,
             </button>
           </>
         ) : (
-          <button
-            type="button"
-            disabled={addDisabled}
-            onClick={onAdd}
-            aria-label={`Add today ${shot.label} photo`}
-            className="flex h-full min-h-[112px] w-full flex-col items-center justify-center gap-1 border-0 bg-zinc-50 p-2 text-14 font-medium text-zinc-900 disabled:opacity-50"
-          >
-            <span>+ Today</span>
-          </button>
+          <div className="flex h-full min-h-[112px] items-center justify-center p-2">
+            <Button type="button" variant="primary" className="tech-visit-action w-full" disabled={addDisabled} onClick={onAdd} aria-label={`Add today ${shot.label} photo`}>Add</Button>
+          </div>
         )}
       </div>
     </div>
@@ -129,7 +122,7 @@ export default function LawnSideBySideSlots({
 
   return (
     <>
-      <ul data-testid="lawn-shot-list" aria-label="Lawn photo shots" className="m-0 flex list-none flex-col gap-2 p-0">
+      {slots.length > 0 && <ul data-testid="lawn-shot-list" aria-label="Lawn photo shots" className="lawn-shot-slides u-scroll-strip">
         {slots.map((shot) => {
           const added = slotSatisfied(photos, shot);
           const keys = shot.keys || [shot.key];
@@ -142,20 +135,19 @@ export default function LawnSideBySideSlots({
             <li
               key={shot.key}
               data-testid={`lawn-shot-${shot.key}`}
-              className={`flex flex-col gap-2 rounded-[12px] border px-3 py-2 ${added ? "border-[#111111] bg-[#F5F5F5]" : "border-[#E5E5E5] bg-white"}`}
+              className={`lawn-shot-slide flex flex-col gap-2 rounded-[14px] border p-3 ${added ? "border-[#111111] bg-[#F5F5F5]" : "border-[#E5E5E5] bg-white"}`}
             >
-              <header className="flex items-start gap-2">
-                <div className="min-w-0 flex-1">
+              <header className="flex flex-1 flex-col gap-3">
+                <div className="flex-1">
                   <div className="text-14 font-medium text-zinc-900">
                     {shot.label}
                     {added ? " (added)" : (shot.required ? " · Required" : " · Optional")}
                   </div>
                   <div className="sr-only">{shot.key === "front" && prior ? SAME_SPOT_HINT : shot.instruction}</div>
                 </div>
-                {/* Beside last visit's photo, "+ Today" is the add button. */}
-                {(!prior || today) && <Button
-                  variant="secondary"
-                  className={PILL_OUTLINE}
+                {/* Beside last visit's photo, its own Add is the button. A full slot has none. */}
+                {(today ? !shotIsFull(photos, shot.key) : !prior) && <Button
+                  className="lawn-assessment-action w-full"
                   aria-label={`Add photo for ${shot.label}`}
                   disabled={addDisabled}
                   onClick={onAdd}
@@ -174,12 +166,12 @@ export default function LawnSideBySideSlots({
                 onRemoveToday={onRemovePhoto}
                 onZoom={setZoomed}
               />
-              {shot.key === "trouble" && troubleRow}
             </li>
           );
         })}
-        {gaugeRow}
-      </ul>
+      </ul>}
+      {slots.some((shot) => shot.key === "trouble") && troubleRow}
+      {gaugeRow}
       <SideBySideZoomModal photo={zoomed} onClose={() => setZoomed(null)} />
     </>
   );

@@ -46,7 +46,7 @@ Three interfaces:
 4. **Match the file's existing style.** Never mix `D` palette with `components/ui` primitives in one file (`check:domain-rules`).
 5. **Don't delete, rename, or move existing files** unless instructed (for superseded whole-file deletions, follow rule 19).
 6. **Test your SQL.** Intelligence Bar tools run Knex against PostgreSQL; wrap uncertain tables/columns in try/catch.
-7. **Keep the Intelligence Bar pattern.** Export `TOOLS` + `executeTool` and wire 6 lines into the route (`server/services/intelligence-bar/README.md`).
+7. **Keep the Intelligence Bar pattern.** Export `TOOLS` + `executeTool` and wire 5 lines into the route (`server/services/intelligence-bar/README.md`).
 8. **Stripe only — Square is retired.** Never reference Square in new code (`check:domain-rules`).
 9. **Native infra only.** Never reference Zapier, Make, Elementor, NitroPack, or RankMath in new code (`check:domain-rules`).
 10. **Plan first for non-trivial work.** Present a plan and get sign-off before coding; an approved plan needs no re-approval unless scope/risk/effect shifts. For authorized shipping tasks, own review follow-through, clean merges (`waves-ship` §§4–5), and explicit stop conditions.
@@ -87,8 +87,9 @@ Cloud sessions cannot read the rules on Adam's Mac, so the shared ones are writt
 ## Admin UI & Design Systems
 
 - **Staff admin:** Follow [the phone-first contract](docs/design/admin-ui-consistency-contract.md) for new, refreshed and audited screens, including overlays. Load `waves-design`. Use Waves Admin V2, `components/ui` and `UiSurface`. See [header placement](docs/design/admin-ui-consistency-contract.md#header-placement), [section and action sliders](docs/design/admin-ui-consistency-contract.md#sliders) and [search and dictation](docs/design/admin-ui-consistency-contract.md#search-and-dictation). Keep workflows and role boundaries intact.
-- **Match the other sections (owner 2026-12-22):** Before designing, mocking up or building an admin or technician screen, look at finished sections and reuse their parts. No new icon, pill, menu or control without the owner's yes. Keep button labels to one word where clear, rows readable at a glance, each fact shown once, and settings in plain words with units, never as stored data. See rules 2 and 13 to 21 of [the phone-first contract](docs/design/admin-ui-consistency-contract.md#phone-first-standard).
+- **Match the other sections (owner 2026-12-22):** Before designing, mocking up or building an admin or technician screen, look at finished sections and reuse their parts. No new icon, pill, menu or control without the owner's yes. Pop-ups close with an X (`CloseButton`), never the word Close (`check:domain-rules`). Keep button labels to one word where clear, rows readable at a glance, each fact shown once, and settings in plain words with units, never as stored data. See rules 2 and 13 to 21 of [the phone-first contract](docs/design/admin-ui-consistency-contract.md#phone-first-standard).
 - **Office and technician views stay the same (owner 2026-12-22):** When both roles have a feature, use one shared component. A change to one view ships for the other in the same PR, checked as an admin and as a technician (Field view). Leave out only what the technician role may not see or do, and say so in the PR body. If one side is out of scope, name it in the PR body.
+- **Charts are McKinsey style, on every surface (owner 2026-12-28):** The point comes first in one full sentence written from the chart's own numbers (fixed rules; on the Dashboard a model writes it each morning and code checks it, [decision](docs/design/decisions/2026-12-28-a-model-writes-the-dashboard-headlines.md)), then the chart that proves it. Never open with a label or a bare total. Admin: rule 24 of [the phone-first contract](docs/design/admin-ui-consistency-contract.md#phone-first-standard). Customers: [Charts](docs/design/customer-doc-style-guide.md#charts-mckinsey-style-owner-2026-12-28).
 - **Mandatory visual check:** For any UI or phone-screen change, load `ui-verify`. Inspect phone (390px) and desktop (1440px) screenshots before pushing. Check both admin themes and match supplied references.
 - **Other surfaces:** Keep outdoor contrast in `.tech-field`, customer Liquid Glass and Autopilot green. Keep legacy `D` styling for unrelated fixes. Never mix it with `components/ui` in a component. See `docs/design/waves-customer-facing-design-brief.md` for customers and `docs/design/DECISIONS.md` for history; each new decision gets its own file in `docs/design/decisions/`.
 
@@ -101,6 +102,7 @@ One Express route (`server/routes/admin-intelligence-bar.js`) + per-context modu
 
 # Other Systems & Env Vars
 
+- **Reading live portal data from a Claude session:** `docs/claude-portal-access.md` (look-ups, and changes the owner taps; his switches in Settings > Account > Access).
 - **Managed Agents:** `server/services/*-agent-config.js` (Content, Backlink, Customer Assistant, Lead Response, Weekly BI). No automated churn outreach; retention drafts stay owner-approved in `/admin`.
 - **Pricing Engine:** Read live `pricing_config.global_labor_rate` before price claims. **Ops scripts:** check `ops/agents/README.md` (dry-run by default; `--execute` writes).
 - **Error monitoring:** Query Sentry (`waves-pest-control` / `node-express`), not Railway's short HTTP buffer; put `Fixes NODE-EXPRESS-<id>` in the commit to auto-close.

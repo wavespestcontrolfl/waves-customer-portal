@@ -4,7 +4,7 @@
 import { useState } from 'react';
 import { Fuel } from 'lucide-react';
 import { BrandLogo } from '../../../components/admin/BrandLogo';
-import { Button, Dialog, DialogBody, DialogHeader, DialogTitle, buttonStyles, useUiDensity } from '../../../components/ui';
+import { Button, CloseButton, Dialog, DialogBody, DialogHeader, DialogTitle, buttonStyles, useUiDensity } from '../../../components/ui';
 import { Slide } from '../../../components/schedule/SlideRow';
 import { adminFetch } from '../../../utils/admin-fetch';
 
@@ -45,7 +45,7 @@ function GasDialog({ stations, step, onAdd, onClose }) {
     <Dialog open onClose={onClose}>
       <DialogHeader className="flex items-center justify-between gap-3">
         <DialogTitle>Gas</DialogTitle>
-        <Button variant="ghost" onClick={onClose}>Close</Button>
+        <CloseButton onClick={onClose} />
       </DialogHeader>
       <DialogBody>
         {!stations.length && <div className="text-ink-secondary">No station fits the route.</div>}

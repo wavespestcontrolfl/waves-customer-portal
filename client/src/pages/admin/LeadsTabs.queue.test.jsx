@@ -305,6 +305,22 @@ describe('Pipeline queue navigation', () => {
     );
     expect(calls.some(({ options }) => options?.method && options.method !== 'GET')).toBe(false);
   });
+  it('says once that the status review failed, and Retry reads it again', async () => {
+    const base = fetch.getMockImplementation();
+    let status = 'unavailable';
+    fetch.mockImplementation(async (url, opts) => String(url).endsWith('/admin/leads/lead-qa?leadReview=1')
+      ? { ok: true, json: async () => ({ activities: [], calls: [], reconciliation: { mode: 'read_only', status, summary: 'Synthetic summary', findings: [] } }) }
+      : base(url, opts));
+    mount('/admin/pipeline?leadReview=1');
+    fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
+    const failure = (await screen.findByText('The status review could not be loaded.')).closest('[role="alert"]');
+    expect(screen.queryByText('Unavailable')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Status review')).not.toBeInTheDocument();
+    status = 'clear';
+    fireEvent.click(within(failure).getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByLabelText('Status review')).toHaveTextContent('No conflict');
+    expect(screen.queryByText('The status review could not be loaded.')).not.toBeInTheDocument();
+  });
   it('shows the effective callback deadline on the lead', async () => {
     const base = fetch.getMockImplementation();
     fetch.mockImplementation(async (url, opts) => String(url).includes('/commitments/open')
@@ -680,7 +696,7 @@ describe('Linked lead history preview', () => {
   it('requires explicit preview opt-in', async () => {
     linkedFixture();
     mount('/admin/pipeline?lead=lead-qa');
-    await screen.findByText('Nothing yet');
+    await screen.findByRole('heading', { name: 'History' });
     expect(screen.queryByRole('region', { name: 'Linked lead history' })).not.toBeInTheDocument();
     expect(calls.some(c => c.path.includes('leadReview=1'))).toBe(false);
   });

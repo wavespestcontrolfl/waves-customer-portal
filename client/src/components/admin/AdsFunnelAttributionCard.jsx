@@ -2,7 +2,8 @@
 import { useCallback, useRef, useState } from "react";
 import { ActionFeedback, Button, Card } from "../ui";
 import { SourceLabel } from "./brandMarks";
-import { BarList } from "../dashboard/chartPrimitives";
+import { BarRows, Exhibit, TONE } from "../dashboard/exhibits";
+import { adFunnelHeadline, adRevenueHeadline } from "../../lib/adsHeadlines";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -22,34 +23,20 @@ const fmtMoney = (n) => (n == null ? "--" : `$${Number(n).toLocaleString(undefin
 function FunnelSection({ funnelData }) {
   const entries = Object.entries(funnelData?.funnel || {}).filter(([, v]) => Number(v) > 0);
   if (!funnelData || (entries.length === 0 && !funnelData.totalLeads)) {
-    return <div className="text-ui-body text-ink-secondary">No leads in the last 30 days.</div>;
+    return <div className="text-ui-body text-ink-secondary">No leads from ads in the last 30 days.</div>;
   }
-  const maxVal = Number(funnelData.totalLeads) || Math.max(1, ...entries.map(([, v]) => Number(v) || 0));
-  const roasTone = Number(funnelData.roas) >= 2 ? "text-ink-primary" : "text-amber-700";
+  const roasTone = funnelData.roas == null || Number(funnelData.roas) >= 2 ? "text-ink-primary" : "text-amber-700";
   return (
     <div className="flex flex-col gap-3">
-      <div className="text-ui-body font-medium text-ink-primary">Acquisition funnel</div>
-      <div className="flex flex-col gap-2">
-        {entries.map(([stage, count]) => {
-          const pct = Math.min(100, Math.round((Number(count) / maxVal) * 100));
-          const lost = stage === "lost";
-          return (
-            <div key={stage} className="flex flex-col gap-1 text-ui-body">
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="text-ink-secondary">{(stage.charAt(0).toUpperCase() + stage.slice(1)).replace(/_/g, " ")}</span>
-                <span className={`font-medium u-nums ${lost ? "text-alert-fg" : "text-ink-primary"}`}>{fmt(count)}</span>
-              </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-200">
-                <div className={`h-full ${lost ? "waves-tint-alert border-0" : "waves-progress-fill"}`} style={{ width: `${Math.max(pct, 2)}%` }} />
-              </div>
-            </div>
-          );
-        })}
-      </div>
+      <Exhibit card={false} headline={adFunnelHeadline({ leads: Number(funnelData.totalLeads) || 0, finished: Number(funnelData.funnel?.completed) || 0 })}>
+        <BarRows max={Number(funnelData.totalLeads) || undefined} rows={entries.map(([stage, count]) => ({
+          key: stage, label: (stage.charAt(0).toUpperCase() + stage.slice(1)).replace(/_/g, " "), amount: Number(count), value: fmt(count), color: stage === "lost" ? TONE.bad : undefined,
+        }))} />
+      </Exhibit>
       <div className="grid grid-cols-3 gap-2 pt-3 border-t border-zinc-200 text-center u-nums">
         <div>
           <div className="text-18 font-medium text-ink-primary">{fmt(funnelData.totalLeads)}</div>
-          <div className="text-ui-body text-ink-secondary">Total leads</div>
+          <div className="text-ui-body text-ink-secondary">Leads from ads</div>
         </div>
         <div>
           <div data-metric="revenue" className="text-18 font-medium text-ink-primary">{fmtMoney(funnelData.totalRevenue)}</div>
@@ -73,17 +60,11 @@ function SourcesSection({ revenueData }) {
     return <div className="text-ui-body text-ink-secondary">No revenue by source in the last 30 days.</div>;
   }
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="text-ui-body font-medium text-ink-primary">Revenue by source</span>
-        <span data-metric="revenue" className="text-ui-body font-medium text-ink-primary u-nums">
-          Total {fmtMoney(revenueData.totalRevenue)}
-        </span>
-      </div>
-      <BarList rows={sources.map((s) => ({
+    <Exhibit card={false} headline={adRevenueHeadline({ sources, total: revenueData.totalRevenue })}>
+      <BarRows rows={sources.map((s) => ({
         key: s.source,
         label: <SourceLabel kind={logoKey(s.sourceKey)}>{s.source}</SourceLabel>,
-        amount: s.revenue,
+        amount: Number(s.revenue) || 0,
         value: (
           <>
             <span data-metric="revenue" className="font-medium text-ink-primary">{fmtMoney(s.revenue)}</span>
@@ -91,7 +72,7 @@ function SourcesSection({ revenueData }) {
           </>
         ),
       }))} />
-    </div>
+    </Exhibit>
   );
 }
 

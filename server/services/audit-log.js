@@ -695,6 +695,24 @@ async function auditVendorOrder({ vendor_order_id, restock_request_id, vendor_id
 }
 
 /**
+ * A saved vendor password is about to be shown or copied (POST
+ * /api/admin/inventory/vendors/:id/reveal-password). critical: the route sends
+ * no password unless this row is saved. The password never comes in here.
+ */
+async function auditVendorPasswordView(req, vendorId) {
+  return recordAuditEvent({
+    actor_type: 'technician',
+    actor_id: req.technicianId,
+    action: 'vendor.password.view',
+    resource_type: 'vendor',
+    resource_id: vendorId,
+    ip_address: ipFromReq(req),
+    user_agent: uaFromReq(req),
+    critical: true,
+  });
+}
+
+/**
  * A customer opened the link of an estimate that had expired. Called from GET
  * /api/estimates/:token/data on the eligible-expired 404 branch. Fire-and-
  * forget (never throws): it is a "customer came back" signal only. It lives in
@@ -944,6 +962,7 @@ module.exports = {
   auditCardDetailsSynced,
   auditLawnSqftFromEstimate,
   auditVendorOrder,
+  auditVendorPasswordView,
   auditHistoryOrderPolicyChange,
   auditTerminalHandoffMint,
   auditServiceDetailsPdfOpened,

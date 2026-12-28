@@ -1,3 +1,6 @@
+// These are the alerts as a technician gets them; tech-alerts-off*.test.js covers the switch off.
+process.env.GATE_TECH_ALERTS = 'true';
+
 const IS_SAFE_TEST_DB = Boolean(
   process.env.DATABASE_URL
   && /(test|ci|scratch|qa)/i.test(new URL(process.env.DATABASE_URL).pathname),

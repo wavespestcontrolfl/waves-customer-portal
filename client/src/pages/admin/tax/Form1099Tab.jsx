@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { swipeHold } from "../../../components/admin/PageSwipe";
 import { PayeeName } from "../../../components/admin/BrandLogo";
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
@@ -122,6 +123,7 @@ function PayeeTrackerForm({ year, formType, payee, busy, onSave }) {
     notes: t.notes || "",
   });
   const set = (k) => (e) => setForm((prev) => ({ ...prev, [k]: e.target.value }));
+  const saved = [t.display_name || "", t.entity_type || "unknown", t.w9_status || "needed", t.w9_received_on || "", t.filed_on || "", t.notes || ""];
   const submit = (e) => {
     e.preventDefault();
     onSave({
@@ -137,7 +139,7 @@ function PayeeTrackerForm({ year, formType, payee, busy, onSave }) {
     });
   };
   return (
-    <form onSubmit={submit} className="flex flex-col gap-2 pt-2 border-t border-surface-border" data-testid={`tracker-${formType}-${payee.key}`}>
+    <form data-swipe-free {...swipeHold(Object.values(form).join("\n") !== saved.join("\n"))} onSubmit={submit} className="flex flex-col gap-2 pt-2 border-t border-surface-border" data-testid={`tracker-${formType}-${payee.key}`}>
       <div className="flex flex-wrap items-start gap-2">
         <Field label="Entity type" className="flex-1 min-w-[160px]">
           <Select aria-label={`Entity type for ${payee.name}`} value={form.entity_type} onChange={set("entity_type")} disabled={busy}>
@@ -381,7 +383,7 @@ export default function Form1099Tab() {
         <CardBody className="flex flex-col gap-3 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <strong className="flex-1 min-w-[160px]">1099-NEC list</strong>
-            <Select aria-label="Year" className="sm:w-28" value={String(year)} onChange={(e) => setYear(Number(e.target.value))}>
+            <Select data-swipe-free aria-label="Year" className="sm:w-28" value={String(year)} onChange={(e) => setYear(Number(e.target.value))}>
               {years.map((y) => <option key={y} value={y}>{y}</option>)}
             </Select>
           </div>

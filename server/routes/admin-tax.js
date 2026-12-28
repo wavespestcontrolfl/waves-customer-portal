@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
 const logger = require('../services/logger');
+const { recordAuditEvent } = require('../services/audit-log');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { etParts, etDateString, validCalendarDate, addETDays } = require('../utils/datetime-et');
 const { loadAdvisorAlerts, formatAdvisorReport } = require('../services/tax-advisor-records');
@@ -74,16 +75,14 @@ router.get('/dashboard', async (req, res, next) => {
         db.raw('COALESCE(SUM(accumulated_depreciation), 0) as total_depreciation'),
       ).first().catch(() => ({ count: 0, total_cost: 0, book_value: 0, total_depreciation: 0 }));
 
-    // Overdue AND upcoming deadlines, fetched SEPARATELY so a pile of old
-    // overdue rows can't crowd out (and hide) current/upcoming filings. Overdue
-    // leads the list most-recent-first (nearest actionable), then upcoming
-    // soonest-first — so the "Next Deadline" headline shows the most pressing
-    // item and both groups always have room.
+    // Every overdue filing, oldest first as on Filings (a cap hid the oldest
+    // ones), then the next five upcoming, fetched separately so overdue rows
+    // can't crowd them out.
     const [overdueDeadlines, upcomingDeadlines] = await Promise.all([
       db('tax_filing_calendar')
         .whereNotIn('status', CLOSED_FILING_STATUSES)
         .where('due_date', '<', db.fn.now())
-        .orderBy('due_date', 'desc').limit(3)
+        .orderBy('due_date', 'asc')
         .catch(() => []),
       db('tax_filing_calendar')
         .whereNotIn('status', CLOSED_FILING_STATUSES)
@@ -738,6 +737,24 @@ router.post('/expenses', async (req, res, next) => {
       aiCategorizeError,
     });
   } catch (err) { next(err); }
+});
+
+// Move a charge to another category (services/expense-category-move.js). Its amount and date stay the bank's.
+router.patch('/expenses/:id', async (req, res, next) => {
+  try {
+    const { moveExpense } = require('../services/expense-category-move');
+    const ids = [req.params.id, req.body?.categoryId];
+    if (!ids.every((id) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(id)))) return res.status(400).json({ error: 'Pick a category' });
+    const moved = await moveExpense(db, ...ids);
+    await recordAuditEvent({
+      actor_type: 'technician', actor_id: req.technicianId || null, action: 'finance.expense.move',
+      resource_type: 'expense', resource_id: req.params.id, metadata: moved, ip_address: req.ip, user_agent: req.get?.('user-agent') || null,
+    });
+    res.json({ success: true });
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
+    next(err);
+  }
 });
 
 router.delete('/expenses/:id', async (req, res, next) => {
@@ -1427,7 +1444,7 @@ router.get('/revenue/quarterly-estimate', async (req, res, next) => {
       quarter,
       ...est,
       dueDate: dueDates[quarter],
-      note: `Rough projection, not the IRS Form 2210 annualized-income worksheet (which uses periods ending Mar/May/Aug/Dec and factors 4/2.4/1.5/1). Assumes a flat 22% federal bracket (no standard deduction or QBI). SE tax is 15.3% on 92.35% of net earnings; 50% of SE tax is deducted before income tax. YTD net income (deductible expenses; sales tax collected excluded from revenue) is annualized over ${est.monthsElapsed} calendar months, the annual liability is spread ${qNum}/4 cumulative, and 1040-ES payments recorded as PAID on the filing calendar through Q${qNum} ${year} are credited. Synced processing fees and equipment depreciation (which the P&L deducts) are NOT subtracted here, so the recommendation may overstate the payment. Consult CPA for precise figures.`,
+      note: `Rough projection, not the IRS Form 2210 annualized-income worksheet (which uses periods ending Mar/May/Aug/Dec and factors 4/2.4/1.5/1). Assumes a flat 22% federal bracket (no standard deduction or QBI). SE tax is 15.3% on 92.35% of net earnings; 50% of SE tax is deducted before income tax. YTD net income (deductible expenses and Stripe's fees; sales tax collected excluded from revenue) is annualized over ${est.monthsElapsed} calendar months, the annual liability is spread ${qNum}/4 cumulative, and 1040-ES payments recorded as PAID on the filing calendar through Q${qNum} ${year} are credited. Stripe's fees and equipment depreciation are subtracted, as on the P&L; depreciation counts once for the year and is not annualized. Consult CPA for precise figures.`,
     });
   } catch (err) { next(err); }
 });
@@ -1937,6 +1954,7 @@ const nodeCrypto = require('crypto');
 const bankImport = require('../services/bank-import');
 const taxLedgerRules = require('../services/tax-ledger-rules');
 const sharedBills = require('../services/tax-shared-bills');
+const bankExpenseBooking = require('../services/bank-expense-booking');
 const taxYears = require('../services/tax-years');
 const returnEngine = require('../services/tax-return-engine');
 const { hasYearConstants, YEARS: TAX_YEAR_CONSTANTS } = require('../services/tax-year-constants');
@@ -2578,82 +2596,19 @@ async function resolveCreateExpenseCategory(req, row) {
   const { visible, suggested, categoryId } = effectiveCreateExpenseCategory(req, row);
   // the verify note is for a model's category: not a deterministic rule's, and not one the ledger import carried (the owner's own books)
   const usedAi = !req.body?.categoryId && !!suggested && !['rule', 'ledger'].includes(visible?.categorySource);
-  // a shared bill fills in a category only when the
-  // operator and the suggestion left none, and cuts the deductible to its
-  // business share after the category's own partial rule
-  const bill = sharedBills.matchBill(row.description, await sharedBills.loadEnabledBills());
-  const finalCategoryId = categoryId || bill?.category_id || null;
-  let deductible = parseFloat(row.amount);
-  if (finalCategoryId) {
-    const cat = await db('expense_categories').where({ id: finalCategoryId }).first('name');
-    if (!cat) return { error: [400, 'unknown categoryId'] };
-    const partial = categoryDeductibleAmount(cat.name, deductible);
-    if (partial !== null) deductible = partial;
-  }
-  if (!bill) return { categoryId: finalCategoryId, usedAi, deductible };
-  return {
-    categoryId: finalCategoryId, usedAi, deductible: sharedBills.shareOf(deductible, bill.business_pct),
-    noteSuffix: sharedBills.sharedNote(bill),
-  };
-}
-
-// Insert + claim in ONE transaction with a CAS on status='unmatched'.
-async function insertExpenseAndClaim({ row, categoryId, usedAi, deductible, noteSuffix = '', txnPeriod, fromLedger, ownerRule, expectedCategoryId }) {
-  return db.transaction(async trx => {
-    const [inserted] = await trx('expenses').insert({
-      category_id: categoryId,
-      description: row.description.slice(0, 300),
-      amount: row.amount,
-      tax_deductible_amount: deductible,
-      expense_date: txnPeriod.date,
-      vendor_name: row.description.slice(0, 200),
-      // debit-card/ACH spend from checking books as 'ach'; card accounts as 'card'
-      payment_method: row.account_type === 'card' ? 'card' : 'ach',
-      tax_year: txnPeriod.tax_year,
-      quarter: txnPeriod.quarter,
-      notes: `[Bank import ${row.account_label}]${usedAi ? ' [AI-categorized — verify]' : ''}${noteSuffix}`,
-    }).returning('*');
-    let claim = trx('bank_transactions')
-      .where({ id: row.id, status: 'unmatched' })
-      .whereRaw(bankImport.BANK_CHANGE_UNRESOLVED_SQL_NOT)
-      // an Income decision is never an expense, from any tab
-      .whereRaw("coalesce(suggestion ->> 'decision', '') <> 'income'");
-    // the Inbox's Business action is two requests (decide = preflight, then
-    // this claim). Business is offered on the Later shelf too, so a Later
-    // decision is the one this action replaces (its shelf key goes with
-    // it); any other decision made in between is the newer owner action
-    // and wins, so the claim repeats the check
-    const patch = { status: 'created_expense', matched_expense_id: inserted.id, match_method: 'created', matched_at: new Date(), updated_at: new Date() };
-    if (fromLedger) {
-      claim = claim.whereRaw(taxLedgerRules.MATCHER_EXAMINED_SQL).whereRaw(taxLedgerRules.NO_LIVE_CANDIDATES_SQL).whereRaw(taxLedgerRules.NOT_DECIDED_OR_LATER_SQL);
-      // an untouched default books the category the Inbox showed, or nothing
-      if (expectedCategoryId !== undefined) claim = claim.whereRaw("coalesce(suggestion ->> 'categoryId', '') = ?", [expectedCategoryId || '']);
-      // the owner's decision supersedes the rule reading the row carried
-      // (and the Later keys): a row reopened later (its expense deleted)
-      // starts clean, so the next rule pass classifies it afresh instead
-      // of skipping a stale stamp. A transfer rule's flag and reason
-      // (ignore + reason, the keys the matcher's own flag uses) go with
-      // the rule, judged on the stored row: a reopened row must never read
-      // as a matcher-flagged transfer the seeds then defer to
-      patch.suggestion = bankImport.suggestionMerge({}, [...taxLedgerRules.LATER_KEYS, ...bankImport.LEDGER_RULE_KEYS, ...bankImport.LEDGER_RULE_CATEGORY_KEYS],
-        { alsoWhen: { sql: "coalesce(suggestion->'rule'->>'kind','') = 'transfer'", keys: ['ignore', 'reason'] } });
-    }
-    const claimed = await claim.update(patch);
-    if (!claimed) {
-      const e = new Error('row was matched by someone else mid-flight');
-      e.code = 'CLAIM_LOST';
-      throw e; // rolls the expense insert back with it
-    }
-    if (ownerRule) await taxLedgerRules.createRule({ ...ownerRule, conn: trx });
-    return inserted;
-  });
+  const booked = await bankExpenseBooking.categoryAndDeductible(row, categoryId);
+  return booked.error ? booked : { ...booked, usedAi };
 }
 
 // After the commit: the Always rule's payee pass; a failure is logged, never
 // reported as a failed creation.
 async function propagateOwnerRule(ownerRule) {
   if (!ownerRule) return true;
-  try { return (await taxLedgerRules.applyRulesForPattern(ownerRule.pattern)).complete; } catch (err) {
+  try {
+    const { complete } = await taxLedgerRules.applyRulesForPattern(ownerRule.pattern);
+    await bankExpenseBooking.bookAlwaysExpenses();
+    return complete;
+  } catch (err) {
     logger.warn(`[tax-ledger] payee pass after create-expense failed: ${err.message}`);
     return false;
   }
@@ -2675,7 +2630,7 @@ router.post('/bank-import/:id/create-expense', async (req, res, next) => {
     if (!txnPeriod) return res.status(400).json({ error: 'bank row has no usable txn_date' });
     let expense;
     try {
-      expense = await insertExpenseAndClaim({ row, ...category, txnPeriod, ...ledger });
+      expense = await bankExpenseBooking.insertExpenseAndClaim({ row, ...category, txnPeriod, ...ledger });
     } catch (err) {
       if (err.code === 'CLAIM_LOST') return res.status(409).json({ error: err.message });
       throw err;
@@ -3456,6 +3411,7 @@ router.post('/bank-import/ledger/rules/apply', async (req, res, next) => {
     // one request examines at most 1000 rows (one UPDATE per row); the
     // client follows the cursor for the rest
     const out = await taxLedgerRules.applyRules({ limit: Number.isFinite(rawLimit) ? Math.min(rawLimit, 1000) : 1000, force: req.body?.force === undefined ? true : !!req.body.force, after });
+    await bankExpenseBooking.bookAlwaysExpenses();
     res.json({ success: true, ...out });
   } catch (err) {
     // 429: another pass holds the process-wide slot and the queue is full

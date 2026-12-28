@@ -1,5 +1,4 @@
-// A truck's miles on real PostgreSQL: the nightly Bouncie read, a trip logged late, and
-// the migration that retires the undecided Maverick. Every row is made here and removed after.
+// A truck's miles on real PostgreSQL: the nightly Bouncie read and a trip logged late. Every row is made here and removed after.
 const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
@@ -10,7 +9,6 @@ const logger = require('../services/logger');
 postgres('truck miles on PostgreSQL', () => {
   let db;
   let mileage;
-  let maintenance;
   const ids = [];
   const techIds = [];
   const tag = randomUUID().slice(0, 8).toUpperCase();
@@ -18,7 +16,6 @@ postgres('truck miles on PostgreSQL', () => {
   beforeAll(() => {
     db = require('../models/db');
     mileage = require('../services/bouncie-mileage');
-    maintenance = require('../services/equipment-maintenance');
   });
   beforeEach(() => jest.clearAllMocks());
   afterEach(async () => {
@@ -87,32 +84,30 @@ postgres('truck miles on PostgreSQL', () => {
     expect(await milesOf(row)).toBe(47500);
   });
 
-  test('a trip logged late never lowers the miles; a newer one raises them', async () => {
-    const row = await truck();
-    const trip = (logDate, odometerStart, odometerEnd) => maintenance.logMileage({ vehicleId: row.id, logDate, odometerStart, odometerEnd });
-    await trip('2031-01-02', 40000, 40050);
-    expect(await milesOf(row)).toBe(47500);
-    await trip('2031-01-03', 47500, 47620);
-    expect(await milesOf(row)).toBe(47620);
+  // Every trip end arrives twice, as { odometer, tripNumber } and as { odometer } alone.
+  const tripEnd = (imei, vin, end, verified = true) => db('bouncie_webhook_log').insert({
+    event_type: 'trip-end', vehicle_imei: imei, webhook_verified: verified, payload: JSON.stringify({ vin, imei, eventType: 'tripEnd', end }),
   });
 
-  test('the migration retires the Maverick, and only one that no tool rides on', async () => {
-    const migration = require('../models/migrations/20261224010000_retire_undecided_maverick');
-    const name = 'Ford Maverick XL 2.5L Hybrid FWD';
-    const rollback = new Error('rollback');
-    await expect(db.transaction(async (trx) => {
-      const add = async (patch) => (await trx('equipment').insert({ name, category: 'vehicle', status: 'active', ...patch }).returning('id'))[0].id;
-      const undecided = await add();
-      const loaded = await add();
-      const transit = await add({ name: 'Ford Transit 250 AWD' });
-      await add({ name: `Synthetic ladder ${tag}`, category: 'tool', assigned_vehicle_id: loaded });
-      await migration.up(trx);
-      const status = async (id) => (await trx('equipment').where({ id }).first('status')).status;
-      expect(await status(undecided)).toBe('retired');
-      expect(await status(loaded)).toBe('active');
-      expect(await status(transit)).toBe('active');
-      expect(await trx('audit_log').where({ resource_id: undecided }).first('action')).toBeTruthy();
-      throw rollback;
-    })).rejects.toBe(rollback);
+  test('the newest numbered trip end wins over the low vehicle list; the copy without a number is never used', async () => {
+    const [imei, vin] = [`i-${tag}`, `VINDASH${tag}`];
+    const row = await truck({ vin });
+    try {
+      // The older trip is delivered last.
+      await tripEnd(imei, vin, { odometer: 48010.6, tripNumber: 2, timestamp: '2026-12-26T12:00:00.000Z' });
+      await tripEnd(imei, vin, { odometer: 47900.2, tripNumber: 1, timestamp: '2026-12-26T11:00:00.000Z' });
+      await tripEnd(imei, vin, { odometer: 99000, timestamp: '2026-12-26T13:00:00.000Z' });
+      await tripEnd(imei, `OTHER${tag}`, { odometer: 98000, tripNumber: 3, timestamp: '2026-12-26T13:00:00.000Z' });
+      await tripEnd(imei, vin, { odometer: 97000, tripNumber: 4, timestamp: '2026-12-26T13:00:00.000Z' }, false);
+      await mileage.saveTruckMiles([{ imei, vin, odometer: 47650 }]);
+      expect(await milesOf(row)).toBe(48010);
+      await mileage.saveTruckMiles([{ imei, vin, odometer: null }]);
+      expect(await milesOf(row)).toBe(48010);
+      await mileage.saveTruckMiles([{ imei, vin, odometer: 48100 }]);
+      expect(await milesOf(row)).toBe(48100);
+      expect((await db('equipment').where({ id: row.id }).first('updated_at')).updated_at).toEqual(row.updated_at);
+    } finally {
+      await db('bouncie_webhook_log').where({ vehicle_imei: imei }).del();
+    }
   });
 });

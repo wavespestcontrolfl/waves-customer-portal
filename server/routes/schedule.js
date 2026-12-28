@@ -5,6 +5,7 @@ const db = require('../models/db');
 const { authenticate } = require('../middleware/auth');
 const logger = require('../services/logger');
 const NotificationService = require('../services/notification-service');
+const nestAddon = require('../services/nest-addon');
 const { normalizeServiceType } = require('../utils/service-normalizer');
 const { qualifyingKeysForRow } = require('../services/waveguard-existing-services');
 const { normalizePropertyType } = require('../services/pricing-engine/commercial-helpers');
@@ -618,12 +619,13 @@ router.post('/:id/confirm', async (req, res, next) => {
 });
 
 // =========================================================================
-function buildRescheduleRequestInsert(customerId, service, scope, preferredDate, notes) {
+function buildRescheduleRequestInsert(req, service, scope, preferredDate, notes) {
+  const contactSender = require('../services/service-contact-events').contactSenderOf(req.contactSession);
   const propertyId = service.property_id
     ? String(service.property_id)
     : (scope?.property?.is_primary === true && scope.property.id ? String(scope.property.id) : null);
   return {
-    customer_id: customerId,
+    customer_id: req.customerId,
     category: 'schedule_change',
     subject: `Reschedule request: ${normalizeServiceType(service.service_type)}`,
     description: [
@@ -635,7 +637,9 @@ function buildRescheduleRequestInsert(customerId, service, scope, preferredDate,
     photos: JSON.stringify([]),
     status: 'new',
     source: 'customer_portal_reschedule',
-    ...(propertyId ? { metadata: JSON.stringify({ propertyId, scheduledServiceId: String(service.id) }) } : {}),
+    ...(propertyId || contactSender ? { metadata: JSON.stringify({
+      ...(propertyId ? { propertyId, scheduledServiceId: String(service.id) } : {}), contactSender,
+    }) } : {}),
   };
 }
 
@@ -756,7 +760,7 @@ router.post('/:id/reschedule', async (req, res, next) => {
       let request;
       if (!deduped) {
         [request] = await trx('service_requests')
-          .insert(buildRescheduleRequestInsert(req.customerId, service, scope, preferredDate, notes))
+          .insert(buildRescheduleRequestInsert(req, service, scope, preferredDate, notes))
           .returning('*');
       }
 
@@ -1103,6 +1107,8 @@ router.get('/next', async (req, res, next) => {
         // GATE_VISIT_PREP_PHOTOS (dark): additive only. Gate off = key
         // absent, payload byte-identical to before this lane.
         ...(await appPrepPhotosField(nextService, req.customer?.active === true)),
+        // GATE_MUD_DAUBER_ADDON: key absent when nests are not offered on this visit.
+        ...(await nestAddon.nestField(nextService.id)),
         ...dayOnlyFields(hidden.has(String(nextService.id))),
       },
     };
@@ -1181,6 +1187,18 @@ const visitPrepAppLimiter = require('express-rate-limit')({
   legacyHeaders: false,
   keyGenerator: (req) => `visit-prep-app:${req.customerId}`,
   message: { error: 'Too many attempts. Please try again in a minute.' },
+});
+
+// PUT /:id/nests: the customer sets how many mud dauber nests to remove at their visit (GATE_MUD_DAUBER_ADDON). An unknown,
+// foreign or other-property visit is the same 404; the service refuses one that cannot take nests now.
+router.put('/:id/nests', nestAddon.customerGuards((req) => `nests-app:${req.customerId}`), async (req, res, next) => {
+  try {
+    if (!VISIT_ID_RE.test(String(req.params.id || ''))) return res.status(404).json({ error: 'Not found' });
+    const rowQuery = db('scheduled_services').where({ id: req.params.id, customer_id: req.customerId });
+    applyPropertyPredicate(rowQuery, await sessionRecordScope(req));
+    if (!(await rowQuery.first('id'))) return res.status(404).json({ error: 'Not found' });
+    return res.json({ nests: await nestAddon.setCustomerNests({ visitId: req.params.id, customerId: req.customerId, count: req.body?.count, was: req.body?.was }) });
+  } catch (err) { return nestAddon.sendNestError(err, res, next); }
 });
 
 router.post(

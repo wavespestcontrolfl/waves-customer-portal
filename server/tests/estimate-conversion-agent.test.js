@@ -197,7 +197,7 @@ describe('estimate conversion agent shadow decisions', () => {
     expect(routed.workflow).toBe(CUSTOMER_SMS_TRIAGE_WORKFLOW);
     expect(routed.decision.intent).toBe('customer_nudge_needs_reply');
     expect(routed.decision.metadata.scenarioLabel).toBe('customer_nudge');
-    expect(routed.decision.suggestedMessage).not.toContain('weather concern');
+    expect(routed.decision.suggestedMessage).toBeNull();
   });
 
   test('service scheduling classifier requires an existing customer scheduling signal', () => {
@@ -213,7 +213,7 @@ describe('estimate conversion agent shadow decisions', () => {
     expect(routed.workflow).toBe(CUSTOMER_SMS_TRIAGE_WORKFLOW);
     expect(routed.decision).toMatchObject({
       intent: 'customer_nudge_needs_reply',
-      suggestedMessage: expect.stringContaining('Hello Jess'),
+      suggestedMessage: null,
       metadata: { scenarioLabel: 'customer_nudge' },
     });
     expect(routed.decision.recommendedActions).toEqual(expect.arrayContaining([

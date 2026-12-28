@@ -192,7 +192,7 @@ async function syncOverflowRow(candidateIds, today, { onlyIfListed = null } = {}
     const spec = {
       area: AREA,
       action: `renew ${n} more bid ${n === 1 ? 'paper' : 'papers'}`,
-      why: cutAtWord(`${n} more ${n === 1 ? 'paper expires' : 'papers expire'} within 30 days; the full list is under Show full text.`, MAX_WHY_CHARS),
+      why: cutAtWord(`${n} more ${n === 1 ? 'paper expires' : 'papers expire'} within 30 days; the full list is on this card.`, MAX_WHY_CHARS),
       severity: 'needs-you',
       link: '/admin/bids?tab=kit',
       subject: { type: 'check', id: 'bid-kit-expiry-overflow' },

@@ -61,6 +61,7 @@ const { PayrollError } = require('./payroll-w4');
 const { completionInvoiceAmount, hasAuthoritativeZeroPrice, ANNUAL_PREPAY_PREPAID_METHOD, MEMBERSHIP_DUES_LINE_KEY } = require('./billing-lane');
 const { NON_CHARGEABLE_CLOSEOUT_OUTCOMES } = require('./visit-outcomes');
 const { TWO_TREATMENT_PACKAGE_KEYS } = require('./typed-followup-obligation');
+const { soldAsTwoVisitCleanout } = require('./estimate-german-roach-replay');
 const { isReService } = require('./re-service');
 const refunds = require('./production-share-refunds');
 const {
@@ -499,6 +500,14 @@ function requireWeek(weekStart) {
   return weekStart;
 }
 
+// The visits a job was sold with: two for a two-treatment package and for a German roach cleanout whose estimate sold two (never
+// the visits booked so far). null = not established. A root that still names a source visit is a follow-up billed on its own.
+async function visitsSold(conn, root) {
+  if (TWO_TREATMENT_PACKAGE_KEYS.has(root.service_key)) return 2;
+  if (root.service_key !== 'german_roach' || root.followup_source_service_id) return null;
+  return await soldAsTwoVisitCleanout(conn, root) ? 2 : null;
+}
+
 // The planned visits of the multi-visit job a stop belongs to, or null when it belongs to none. A job is a chain: the
 // first visit carries the price, and each included follow-up (followup_included) points at the visit before it
 // (followup_source_service_id; one live follow-up per visit, uq_scheduled_services_followup_source_open). A visit is in a
@@ -506,23 +515,24 @@ function requireWeek(weekStart) {
 // cannot be followed to a first visit.
 const CHAIN_LIMIT = 12;
 async function jobOf(conn, stop, hasFollowUp, cache) {
-  // A two-treatment package's first visit is a job even before its follow-up is booked: the package was sold with two visits.
-  const packageFirstVisit = TWO_TREATMENT_PACKAGE_KEYS.has(stop.service_key || stop.service_key_snapshot) && !isCallbackVisit(stop);
-  if (!stop.followup_included && !hasFollowUp.has(stop.id) && !packageFirstVisit) return null;
   let root = {
     id: stop.id, estimated_price: stop.estimated_price, followup_included: stop.followup_included,
     followup_source_service_id: stop.followup_source_service_id, service_key: stop.service_key || stop.service_key_snapshot || null,
+    source_estimate_id: stop.source_estimate_id, customer_id: stop.customer_id, property_id: stop.property_id,
   };
   for (let hops = 0; root.followup_included; hops += 1) {
     const source = hops < CHAIN_LIMIT && root.followup_source_service_id
       ? await conn('scheduled_services as s').leftJoin('services as sv', 'sv.id', 's.service_id').where({ 's.id': root.followup_source_service_id })
-        .first('s.id', 's.estimated_price', 's.followup_included', 's.followup_source_service_id',
+        .first('s.id', 's.estimated_price', 's.followup_included', 's.followup_source_service_id', 's.source_estimate_id', 's.customer_id', 's.property_id',
           conn.raw('COALESCE(sv.service_key, s.service_key_snapshot) AS service_key'))
       : null;
     if (!source) return { broken: true };
     root = source;
   }
   if (cache.has(root.id)) return cache.get(root.id);
+  // A two-treatment package's first visit is a job even before its follow-up is booked: the package was sold with two visits.
+  const sold = await visitsSold(conn, root);
+  if (!stop.followup_included && !hasFollowUp.has(stop.id) && (!sold || isCallbackVisit(stop))) return null;
   const planned = [root.id];
   for (let hops = 0; hops < CHAIN_LIMIT; hops += 1) {
     const next = await conn('scheduled_services')
@@ -531,7 +541,7 @@ async function jobOf(conn, stop, hasFollowUp, cache) {
     if (!next) break;
     planned.push(next.id);
   }
-  const job = { root, planned };
+  const job = { root, planned, sold };
   cache.set(root.id, job);
   return job;
 }
@@ -887,7 +897,7 @@ const UNALLOCATED_REASON = 'A shared invoice covers this visit and cannot be spl
 // missing or replaced follow-up never moves a credit. A job whose sold count cannot be established is listed for review.
 function jobCredit(stop, job, billed) {
   if (job.broken) return toReview('multi_visit_job', 'An included follow-up whose first visit cannot be found. Link it to its job.');
-  const sold = TWO_TREATMENT_PACKAGE_KEYS.has(job.root.service_key) ? 2 : null;
+  const { sold } = job;
   if (!sold) return toReview('multi_visit_job', 'The number of visits this job was sold with cannot be established (only the two-treatment packages are known).');
   const invoiced = billed.get(job.root.id);
   // An invoice that cannot be split across its visits for a reason that is not "a member has no price" (a discount tied to no line) stays
@@ -993,7 +1003,7 @@ async function weekStops(conn, technicianIds, weekStart) {
     ) pkt ON true`)
     .whereIn('s.technician_id', technicianIds).where({ 's.status': 'completed' })
     .whereRaw(`${WORK_DATE_SQL} BETWEEN ? AND ?`, [weekStart, weekEnd])
-    .select('s.id', 's.visit_id', 'pkt.packet_id', 'pkt.packet_visit_id', 's.technician_id', 's.customer_id', 's.property_id', 's.service_type', 's.estimated_price', 's.primary_line_price',
+    .select('s.id', 's.visit_id', 'pkt.packet_id', 'pkt.packet_visit_id', 's.technician_id', 's.customer_id', 's.property_id', 's.source_estimate_id', 's.service_type', 's.estimated_price', 's.primary_line_price',
       's.is_callback', 's.followup_included', 's.followup_source_service_id', 's.annual_prepay_term_id', 's.prepaid_amount',
       's.prepaid_method', 's.service_key_snapshot', 's.completed_at', 's.service_address_line1', 's.service_address_line2',
       's.service_address_zip', 'sv.service_key', 'sv.name as service_name', 'cp.address_line1 as prop_line1',
@@ -1080,7 +1090,7 @@ function pricingFactsOf(stop, job, billed) {
   return [
     String(stop.estimated_price ?? ''), String(stop.primary_line_price ?? ''), String(stop.prepaid_amount ?? ''),
     billedFactsOf(billed.get(stop.id)),
-    job && job.root ? [job.root.id, String(job.root.estimated_price ?? ''), TWO_TREATMENT_PACKAGE_KEYS.has(job.root.service_key) ? 2 : null, [...(job.planned || [])], billedFactsOf(billed.get(job.root.id))] : null,
+    job && job.root ? [job.root.id, String(job.root.estimated_price ?? ''), job.sold, [...(job.planned || [])], billedFactsOf(billed.get(job.root.id))] : null,
   ];
 }
 
@@ -1106,7 +1116,7 @@ function packageSlotOf(stop, job, callback, credit) {
   if (!(job && job.root && job.planned && job.planned.includes(stop.id) && (stop.followup_included || !callback))) return null;
   return {
     rootId: job.root.id, slot: job.planned.indexOf(stop.id) + 1, visits: [...job.planned],
-    sold: TWO_TREATMENT_PACKAGE_KEYS.has(job.root.service_key) ? 2 : null, price: credit.job ? credit.job.price : null,
+    sold: job.sold, price: credit.job ? credit.job.price : null,
   };
 }
 

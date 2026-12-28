@@ -4,9 +4,9 @@
 //  - the note's mic hands its clip to the sheet (our transcriber);
 //  - "Fill products from my note" reads the products the note names and lands
 //    them on the sheet's own rows: a suggestion tile turned on, an amount, a way;
-//  - every row the read set waits on a ✓, every unsettled item on a tap, before
-//    Complete;
-//  - what the tech set is kept (the difference is a Check), and a tile the tech
+//  - nothing the read set waits on a tap (the tech is trusted, owner 2026-12-28);
+//    what it could not record does, before Complete;
+//  - what the tech set is kept, and a tile the tech
 //    turned back off stays off on the next read.
 // Off, the sheet is exactly as before (FastCompleteLawnReserviceSheet.test.jsx).
 import React from 'react';
@@ -93,7 +93,6 @@ async function fill(request, count = 1) {
 }
 const tile = (name) => screen.getByRole('button', { name: new RegExp(`^${name}`) });
 const editorFor = (name) => openLine(name);
-const confirmList = () => screen.getByRole('region', { name: 'Confirm what I filled' });
 const completeButton = () => screen.getByRole('button', { name: 'Send and finish' });
 
 describe('lawn re-service, voice fill off', () => {
@@ -147,7 +146,7 @@ describe('lawn re-service, voice fill on', () => {
     expect(request.fills()).toEqual([{ note: NOTE }]);
   });
 
-  test('a suggestion tile the note names is turned on with the spoken amount, and waits on ✓', async () => {
+  test('a suggestion tile the note names is turned on with the spoken amount, with nothing to confirm', async () => {
     const request = makeRequest();
     await openSheet(request);
     expect(isOnVisit('Celsius WG')).toBe(false);
@@ -155,27 +154,21 @@ describe('lawn re-service, voice fill on', () => {
     await fill(request);
     expect(isOnVisit('Celsius WG')).toBe(true);
     // the spoken amount replaces last time's 1.5 oz on a tile nobody had tapped
-    expect(within(editorFor('Celsius WG')).getByLabelText('How much?').value).toBe('14.17');
-    // under an ounce of a dry product shows in grams, as the tile shows it
-    const item = within(confirmList()).getByText(/Celsius WG — 14\.17 g/);
-    expect(item.textContent).toContain('Heard: “half an ounce of Celsius”');
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm Celsius WG — 14.17 g' }));
-    expect(screen.queryByRole('region', { name: 'Confirm what I filled' })).toBeNull();
+    expect(within(editorFor('Celsius WG')).getByLabelText('How much?').value).toBe('0.5');
+    expect(screen.queryByText(/Heard/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Confirm/ })).toBeNull();
   });
 
-  test('an unconfirmed fill holds Complete once everything else is set', async () => {
+  test('a fill holds nothing: Complete sends it', async () => {
     const request = makeRequest();
     await openSheet(request);
     typeNote();
     await fill(request);
-    expect(screen.getByText('Confirm the products I filled.')).toBeTruthy();
-    expect(completeButton().disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm Celsius WG — 14.17 g' }));
     expect(completeButton().disabled).toBe(false);
     fireEvent.click(completeButton());
     await waitFor(() => expect(request.calls.some((c) => c.path.endsWith('/complete'))).toBe(true));
     const body = JSON.parse(request.calls.find((c) => c.path.endsWith('/complete')).options.body);
-    expect(body.products).toEqual([expect.objectContaining({ productId: 'celsius', totalAmount: 14.17, amountUnit: 'g', applicationMethod: 'spot_treatment' })]);
+    expect(body.products).toEqual([expect.objectContaining({ productId: 'celsius', totalAmount: 0.5, amountUnit: 'oz', applicationMethod: 'spot_treatment' })]);
   });
 
   test('a granule the note names is filled on its one way, with the square feet that way needs', async () => {
@@ -184,7 +177,6 @@ describe('lawn re-service, voice fill on', () => {
     typeNote();
     await fill(request);
     expect(isOnVisit('Headway G')).toBe(true);
-    expect(within(confirmList()).getByText(/Headway G — 3 lb/)).toBeTruthy();
     expect(within(editorFor('Headway G')).queryByRole('group', { name: 'How' })).toBeNull();
     // granular broadcast needs square feet: seeded from the lawn size, as a tap would
     expect(within(editorFor('Headway G')).getByDisplayValue('6400')).toBeTruthy();
@@ -195,7 +187,6 @@ describe('lawn re-service, voice fill on', () => {
     await openSheet(request);
     typeNote();
     await fill(request);
-    expect(within(confirmList()).getByText(/Dismiss NXT — 2 fl oz/)).toBeTruthy();
     expect(within(editorFor('Dismiss NXT')).getByLabelText('How much?').value).toBe('2');
   });
 
@@ -204,13 +195,12 @@ describe('lawn re-service, voice fill on', () => {
     await openSheet(request);
     typeNote('I used Dismiss on the sedge.');
     await fill(request);
-    expect(within(confirmList()).getByText(/^Dismiss NXT/)).toBeTruthy();
     expect(within(editorFor('Dismiss NXT')).getByLabelText('How much?').value).toBe('');
     expect(screen.getByText('Enter the amount for Dismiss NXT.')).toBeTruthy();
     expect(completeButton().disabled).toBe(true);
   });
 
-  test('an amount the tech typed is kept: the difference is a Check, never a change', async () => {
+  test('an amount the tech typed is kept, and nothing is asked', async () => {
     const request = makeRequest();
     await openSheet(request);
     fireEvent.click(tile('Celsius WG'));
@@ -218,24 +208,34 @@ describe('lawn re-service, voice fill on', () => {
     typeNote();
     await fill(request);
     expect(within(editorFor('Celsius WG')).getByLabelText('How much?').value).toBe('2');
-    expect(within(screen.getByRole('region', { name: 'Check' })).getByText('You entered 2 g; heard 14.17 g for Celsius WG.')).toBeTruthy();
-    expect(screen.queryByRole('region', { name: 'Confirm what I filled' })).toBeNull();
-    // changing the amount answers the Check
-    fireEvent.change(within(editorFor('Celsius WG')).getByLabelText('How much?'), { target: { value: '14.17' } });
     expect(screen.queryByRole('region', { name: 'Check' })).toBeNull();
   });
 
-  test('a confirmed "same as last time" amount is the tech\'s own: a later read raises a Check, never replaces it', async () => {
+  test('the same amount typed over what a read filled is the tech\'s own from then on', async () => {
+    const request = makeRequest();
+    await openSheet(request);
+    typeNote();
+    await fill(request);
+    for (const value of ['', '0.5']) fireEvent.change(within(editorFor('Celsius WG')).getByLabelText('How much?'), { target: { value } });
+    typeNote('A full ounce of Celsius.');
+    request.fill = read([{ ...CELSIUS_HALF, amount: 1, heard: 'A full ounce of Celsius' }]);
+    await fill(request, 2);
+    expect(within(editorFor('Celsius WG')).getByLabelText('How much?').value).toBe('0.5');
+  });
+
+  test('newer words correct an amount an earlier read set', async () => {
     const request = makeRequest({ fill: read([{ productId: 'celsius', amount: null, unit: '', sameAsLast: true, method: '', heard: 'same Celsius as last time' }]) });
     await openSheet(request);
     typeNote('Same Celsius as last time.');
     await fill(request);
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm Celsius WG — 42.52 g' }));
     typeNote('Same Celsius as last time. Actually half an ounce of Celsius.');
     request.fill = read([CELSIUS_HALF]);
     await fill(request, 2);
-    expect(within(editorFor('Celsius WG')).getByLabelText('How much?').value).toBe('42.52');
-    expect(within(screen.getByRole('region', { name: 'Check' })).getByText('You entered 42.52 g; heard 14.17 g for Celsius WG.')).toBeTruthy();
+    typeNote('Same Celsius as last time. Actually one ounce of Celsius.');
+    request.fill = read([{ ...CELSIUS_HALF, amount: 1 }]);
+    await fill(request, 3);
+    expect(within(editorFor('Celsius WG')).getByLabelText('How much?').value).toBe('1');
+    expect(screen.queryByRole('region', { name: 'Check' })).toBeNull();
   });
 
   test('what the read could not settle is a Check the tech taps away, and it is not raised again', async () => {
@@ -256,13 +256,22 @@ describe('lawn re-service, voice fill on', () => {
     await fill(request);
     dropProduct('Celsius WG');
     expect(isOnVisit('Celsius WG')).toBe(false);
-    // turning it off answers its confirm
-    expect(screen.queryByRole('region', { name: 'Confirm what I filled' })).toBeNull();
     // the same note, read again: the reader may quote other words for it this time
     request.fill = read([{ ...CELSIUS_HALF, heard: 'an ounce of Celsius' }]);
     await fill(request, 2);
     expect(isOnVisit('Celsius WG')).toBe(false);
-    expect(screen.queryByRole('region', { name: 'Confirm what I filled' })).toBeNull();
+  });
+
+  test.each([['with the amount the note gave', '', false], ['but stays with an amount the tech typed', '2', true]])('a product the corrected note says was not used comes back off, %s', async (_name, typed, stays) => {
+    const request = makeRequest();
+    await openSheet(request);
+    typeNote();
+    await fill(request);
+    if (typed) fireEvent.change(within(editorFor('Celsius WG')).getByLabelText('How much?'), { target: { value: typed } });
+    typeNote('Did not use Celsius.');
+    request.fill = { ...read([]), notUsed: ['celsius'] };
+    await fill(request, 2);
+    expect(isOnVisit('Celsius WG')).toBe(stays);
   });
 
   test('saying it again another way (an edited note) brings a turned-off product back', async () => {
@@ -275,7 +284,7 @@ describe('lawn re-service, voice fill on', () => {
     request.fill = read([{ ...CELSIUS_HALF, amount: 1, heard: 'a full ounce of Celsius' }]);
     await fill(request, 2);
     expect(isOnVisit('Celsius WG')).toBe(true);
-    expect(within(confirmList()).getByText(/Celsius WG — 28\.35 g/)).toBeTruthy();
+    expect(within(editorFor('Celsius WG')).getByLabelText('How much?').value).toBe('1');
   });
 
   test.each([
@@ -288,7 +297,6 @@ describe('lawn re-service, voice fill on', () => {
     await fill(request);
     expect(screen.getByText(LAWN_FILL_ERROR)).toBeTruthy();
     expect(isOnVisit('Celsius WG')).toBe(false);
-    expect(screen.queryByRole('region', { name: 'Confirm what I filled' })).toBeNull();
   });
 
   test('the gate going off since the sheet opened (404) takes the button away, with no error', async () => {

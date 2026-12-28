@@ -113,9 +113,9 @@ describe('scoring', () => {
     expect(evalLib.costUsd('gpt-6-astra', { input_tokens: 100_000, output_tokens: 10_000, reasoning_tokens: 8_000 })).toBe(1.5); // reasoning not billed twice
     expect(evalLib.costUsd('mystery', { input_tokens: 1 })).toBeNull();
     // Anthropic cache writes/reads sit outside input_tokens and are priced on top (Codex #5362 r2).
-    expect(evalLib.costUsd(MODELS.DEFAULTS.LAWN_ASSESSMENT_REFEREE, { input_tokens: 100_000, output_tokens: 10_000, cache_write_tokens: 100_000, cached_input_tokens: 1_000_000 })).toBe(3);
+    expect(evalLib.costUsd(MODELS.DEFAULTS.LAWN_ASSESSMENT_REFEREE, { input_tokens: 100_000, output_tokens: 10_000, cache_write_tokens: 100_000, cached_input_tokens: 1_000_000 })).toBeCloseTo(2.4, 10);
     expect(evalLib.costUsd('gpt-6-sol', { input_tokens: 100_000, output_tokens: 10_000, reasoning_tokens: 8_000 })).toBe(0.3);
-    expect(evalLib.costUsd('claude-fable-5-1', { input_tokens: 100_000, output_tokens: 10_000 })).toBe(1.5);
+    expect(evalLib.costUsd('claude-fable-5-2', { input_tokens: 100_000, output_tokens: 10_000 })).toBeCloseTo(1.2, 10);
     expect(evalLib.costUsd('gpt-6-astra', null)).toBeNull();
     // A usage object with null counts (provider omitted its metadata) is an unknown charge, never $0.
     expect(evalLib.costUsd('gpt-6-astra', { input_tokens: null, output_tokens: null, reasoning_tokens: null })).toBeNull();

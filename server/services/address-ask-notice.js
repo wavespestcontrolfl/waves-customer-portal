@@ -11,7 +11,7 @@
  * never hides a different address the caller gave. Anything that cannot be
  * compared shows.
  *
- * A person's pick (Keep, Confirm, Change) is remembered per saved address
+ * A person's pick (Keep, Confirm, Change, No unit) is remembered per saved address
  * and heard street (address-pick.js), so the same mishearing never asks twice
  * and a new street always does. mismatchedCallIds is the one definition of a
  * real mismatch: the sweep and the call verdict never close such a card (owner
@@ -239,15 +239,15 @@ function differsVerdict(group, ctx, readings) {
   };
 }
 
-function unitVerdict(group, { selected, source }, readings) {
+function unitVerdict(group, { selected, source, noUnit }, readings) {
   const selectedUnit = streetParts(selected.line1, selected.line2).unit;
   if (selectedUnit) return null;
   const said = readings.find((r) => streetParts(r.line1, r.line2).unit);
   if (said) {
-    return { kind: 'unit', heading: 'Unit number missing', message: `Heard on the ${group.when} call: ${said.label}. ${source}: ${formatAddress(selected)}, with no unit.` };
+    return { kind: 'unit', heading: 'Unit number missing', message: `Heard on the ${group.when} call: ${said.label}. ${source}: ${formatAddress(selected)}, with no unit.`, heard: [said] };
   }
   const ask = group.cards.find((c) => c.reason_code === 'missing_unit_number');
-  if (!ask) return null;
+  if (!ask || noUnit) return null;
   const b = parseJson(ask.payload.unit_ask_building);
   const building = formatAddress({ line1: b.street_line_1, city: b.city, zip: b.postal_code }) || formatAddress(selected);
   return { kind: 'unit', heading: 'Unit number missing', message: `The caller gave the building but no unit number: ${building}.` };
@@ -296,7 +296,7 @@ function unconfirmedVerdict(group, ctx) {
 /** The verdict for one call's open cards. */
 function callVerdict(group, base) {
   const picks = picksFor(base.picks, base.selected);
-  const ctx = { ...base, vouched: picks.length > 0 };
+  const ctx = { ...base, vouched: picks.length > 0, noUnit: picks.some((p) => p.noUnit) };
   const everyReading = heardReadings(group.cards, group.call);
   const readings = everyReading.filter((r) => !picks.some((p) => coversReading(p, r)));
   const missing = missingParts(ctx.selected);
@@ -320,7 +320,7 @@ function actionsFor(verdict, edit) {
   const change = verdict.choices?.homeId ? 'use_home' : edit && 'change';
   const byKind = {
     differs: ['keep', change], unconfirmed: [edit && 'change'], other_customer: [edit && 'change'],
-    unit: [edit && 'unit'], incomplete: [edit && 'change'],
+    unit: [edit && 'unit', 'no_unit'], incomplete: [edit && 'change'],
   };
   return (byKind[verdict.kind] || []).filter(Boolean);
 }
@@ -421,9 +421,17 @@ async function loadPicks(conn, customerIds) {
   const picks = new Map();
   for (const { customer_id: id, pick } of rows) {
     const p = parseJson(pick);
-    if (p.address) picks.set(id, [...(picks.get(id) || []), { address: p.address, heard: p.heard || [] }]);
+    if (p.address) picks.set(id, [...(picks.get(id) || []), { address: p.address, heard: p.heard || [], noUnit: p.choice === 'no_unit' }]);
   }
   return picks;
+}
+
+/** Of these card reasons, the unit ask a person already answered "No unit" at this very building. A failed read keeps the ask. */
+async function settledUnitAsks(conn, reasons, { customer, building }) {
+  if (!customer?.id || !reasons.includes('missing_unit_number')) return [];
+  const picks = await loadPicks(conn, [customer.id]).catch(() => new Map());
+  const at = { line1: building.street_line_1, city: building.city, zip: building.postal_code };
+  return picksFor((picks.get(customer.id) || []).filter((p) => p.noUnit), at).length ? ['missing_unit_number'] : [];
 }
 
 /** Pure: one call heard a street that is none of the customer's saved homes, and nobody has settled it. */
@@ -522,6 +530,6 @@ async function addressNoticeAnswer(conn, query, cards) {
 }
 
 module.exports = {
-  addressAskNotice, loadAddressAskNotice, addressNoticeAnswer, callMismatched, mismatchedCallIds, missingParts, sameDoor, addressesDiffer, streetParts, parseJson,
+  addressAskNotice, loadAddressAskNotice, settledUnitAsks, addressNoticeAnswer, callMismatched, mismatchedCallIds, missingParts, sameDoor, addressesDiffer, streetParts, parseJson,
   ADDRESS_CONFIRMATION_REASONS, OPEN_CARD_STATES,
 };

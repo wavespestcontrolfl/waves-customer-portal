@@ -46,12 +46,14 @@ const { isLaterPackageVisit } = require('../services/protocol-package-stage');
 const { activeProtocolProducts } = require('../services/lawn-protocol-retired');
 const { fertilizerSafetyRules } = require('../services/lawn-fertilizer-safety');
 const jobCard = require('../services/job-card');
-const { loadVisitSop } = require('../services/visit-sop');
+const { loadVisitSop, withPriceList, withServiceCard } = require('../services/visit-sop');
 const { withGearPhotos } = require('../services/visit-gear');
 const { programToRead, visitToRead } = require('../config/protocol-step-instructions');
 const stepReports = require('../services/sop-step-reports');
 const { currentStockOutlook } = require('../services/procurement/stock-outlook');
 const pestPhotos = require('../services/pest-id-photos');
+const diagnoseAnswers = require('../services/diagnose-answers');
+const diagnoseReads = require('../services/diagnose-reads');
 const { MAX_UPLOAD_BYTES } = require('../services/estimate-walkthrough-photos');
 const { ibFullAccess, requireFullAccess } = require('../services/intelligence-bar/ib-access');
 const multer = require('multer');
@@ -74,8 +76,12 @@ const { stripPriceTokensFromText, deepStripPriceTokens, stripOwnerOnlyProtocolCo
 const bermudaRemoval = require('../services/lawn-bermuda-removal');
 const roundsCatchUp = require('../services/lawn-rounds-catchup');
 const { tankReferenceAcrossTanks, tanksDiffer, sprayerTestWarning } = require('../services/lawn-tank-reference');
+const { tankSheetPdf } = require('../services/pdf/tank-sheet-pdf');
+const TRACK_SAFETY_RULES = require('../../shared/lawn-track-safety-rules.json');
 const { spreaderForLine } = require('../services/spreader-settings');
 const { buildTruckCardsPayload } = require('../services/truck-cards-data');
+const { SHEETS } = require('../../shared/truck-cards.cjs');
+const { truckCardsPdf } = require('../services/pdf/truck-cards-pdf');
 const {
   listFieldProducts,
   loadFieldProduct,
@@ -86,7 +92,7 @@ const {
   renderServiceSopPdf,
 } = require('../services/protocol-service-library');
 
-// Only a spreader card (not a hand-shaker bait, a sprayed product or a SKIP line) gets a spreader number.
+// Only a spreader card (not a hand-spreader bait, a sprayed product or a SKIP line) gets a spreader number.
 const spreaderForTankLine = (product, line, amounts) => (amounts?.application === 'spreader' && amounts.applicator === 'spreader'
   ? spreaderForLine({ productName: product.name, raw: line.raw, rate: amounts.ratePer1000, rateUnit: amounts.rateUnit, substituted: Boolean(line.substitution) })
   : null);
@@ -751,6 +757,8 @@ async function getProtocolProducts() {
     .where(function () {
       this.where({ active: true }).orWhereNull('active');
     })
+    // As the closeout form's own list: it refuses a product hidden from technicians, so none is suggested.
+    .where(function selectableOrUnknown() { this.where('tech_selectable', true).orWhereNull('tech_selectable'); })
     .select(
       'id', 'name', 'category', 'active_ingredient', 'moa_group',
       'frac_group', 'irac_group', 'hrac_group',
@@ -945,6 +953,37 @@ router.post('/pest-photos', requireFullAccess, readPhoto, photoWrite(pestPhotos.
 router.post('/pest-photos/:id/approve', requireFullAccess, photoWrite(pestPhotos.approvePhoto));
 router.delete('/pest-photos/:id', requireFullAccess, photoWrite(pestPhotos.removePhoto));
 
+// What Diagnose tells a technician to do about each problem. Only the owner's login reads the list, approves a line or takes it back.
+router.get('/diagnose-answers', requireFullAccess, async (_req, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ answers: await diagnoseAnswers.allAnswers() });
+  } catch (err) { next(err); }
+});
+const answerWrite = (write) => async (req, res, next) => {
+  try {
+    const { statusCode, ...body } = await write({ slug: req.params.slug, hash: req.body?.hash, by: req.technicianId });
+    res.status(statusCode).json(body);
+  } catch (err) { next(err); }
+};
+router.post('/diagnose-answers/:slug/approve', requireFullAccess, answerWrite(diagnoseAnswers.approveAnswer));
+router.delete('/diagnose-answers/:slug/approve', requireFullAccess, answerWrite(diagnoseAnswers.holdAnswer));
+
+// The photo reads Diagnose saved, and the owner's own name for each: how they are proven before a technician is alone with them.
+router.get('/diagnose-reads', requireFullAccess, async (_req, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ sections: await diagnoseReads.readsForOwner() });
+  } catch (err) { next(err); }
+});
+router.post('/diagnose-reads/:id', requireFullAccess, async (req, res, next) => {
+  try {
+    if (!UUID_RE.test(req.params.id)) return res.status(400).json({ error: 'Invalid id' });
+    const { statusCode, ...body } = await diagnoseReads.nameRead({ id: req.params.id, answer: req.body?.answer });
+    return res.status(statusCode).json(body);
+  } catch (err) { return next(err); }
+});
+
 // GET /api/admin/protocols/seasonal-index
 router.get('/seasonal-index', async (req, res, next) => {
   try {
@@ -1090,7 +1129,8 @@ function protocolCatalogForViewer(req, payload) {
 // A SOP, with the stock picture of each piece of its equipment. Added for the screen only: a saved SOP never holds a picture.
 function sopForViewer(req, sop) {
   const shown = protocolCatalogForViewer(req, sop);
-  return shown.gear ? { ...shown, gear: withGearPhotos(shown.gear) } : shown;
+  // Customer prices are for every technician (owner 2026-12-23), so the list is put back whole after the cost words are taken out.
+  return { ...shown, ...(shown.gear && { gear: withGearPhotos(shown.gear) }), ...(sop.priceList && { priceList: sop.priceList }) };
 }
 
 function stripLawnMixItemPricing(item) {
@@ -1324,6 +1364,20 @@ async function settleSheetCatchUp(items, { v13Active, scheduled, v13Rows, nutrie
   return { items: items.filter((item) => !roundsCatchUp.isCatchUpItem(item)), warnings: [] };
 }
 
+function sendPdf(res, { buffer, filename }) {
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  return res.send(buffer);
+}
+
+// The sheet, with the address of its PDF: the same request with pdf=1, which answers that same sheet as a PDF. A track with no safety rules of its own has the ones the screen shows for it.
+async function sendLawnMix(req, res, plan) {
+  if (req.query.pdf !== '1') return res.json({ ...plan, pdfUrl: `/api/admin/protocols/lawn-mix?${new URLSearchParams({ ...req.query, pdf: '1' })}` });
+  const { key } = plan.track;
+  return sendPdf(res, await tankSheetPdf(plan, lawnProtocols()[key].safety_rules || TRACK_SAFETY_RULES[key] || []));
+}
+
 router.get('/lawn-mix', async (req, res, next) => {
   try {
     const trackKey = TRACK_MAP[req.query.track] || req.query.track || 'st_augustine';
@@ -1520,7 +1574,7 @@ router.get('/lawn-mix', async (req, res, next) => {
     })));
     const warnings = [...settled.warnings, ...catchUp.warnings, ...lawnMixWarnings({ calibration, backpack, bigTanks, items, selectedItems, municipality, cadenceWarnings, limitCheck })];
 
-    res.json(lawnMixResponse({
+    await sendLawnMix(req, res, lawnMixResponse({
       seesPricing: viewerSeesPricing(req),
       trackKey, track, month, visit, equipment, areaSqft, materialCostSummary, items, selectedItems, products, warnings, blocks, limitCheck,
       // The bermuda step: its lines stay out of the base mixing order, its own order and its blocks ride beside.
@@ -2178,7 +2232,7 @@ function selectedConditionalIds(raw) {
   return ids.length <= MAX_SELECTED_CONDITIONAL_IDS && ids.every((id) => UUID_RE.test(id)) ? ids : null;
 }
 
-// GET /api/admin/protocols/job-card/mix?serviceId=&productId=&gallons=110|1 —
+// GET /api/admin/protocols/job-card/mix?serviceId=&productId=&gallons=110|4|1 —
 // the Tank section's search helper: amount of one product for that much
 // water on the visit's rig (the appointment's assigned equipment), or with
 // `rig=<equipment system id>` in place of gallons, for a full tank of that
@@ -2214,7 +2268,7 @@ router.get('/job-card/mix', async (req, res, next) => {
     const rig = req.query.rig ? String(req.query.rig) : null;
     if (rig && !UUID_RE.test(rig)) return res.status(400).json({ error: 'rig must be an equipment system id' });
     const gallons = rig ? null : Number(req.query.gallons);
-    if (!rig && ![110, 1].includes(gallons)) return res.status(400).json({ error: 'gallons must be 110 or 1' });
+    if (!rig && ![110, 4, 1].includes(gallons)) return res.status(400).json({ error: 'gallons must be 110, 4 or 1' });
     // The Tank search reads the plan the card shows: the Use ticks ride along.
     const selectedConditionalProductIds = selectedConditionalIds(req.query.selectedConditionalProductIds);
     if (!selectedConditionalProductIds) return res.status(400).json({ error: 'Invalid selectedConditionalProductIds' });
@@ -2353,12 +2407,15 @@ router.post('/step-reports/:id/close', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// GET /api/admin/protocols/truck-cards — Live printable truck cards from catalog + spreader + protocols (zero pricing)
+// GET /api/admin/protocols/truck-cards — live truck cards from catalog + spreader + protocols (zero pricing). pdf=1 answers them as a
+// PDF: one `sheet` or all, and with inStock=1 only what is on hand, as the screen shows them.
 router.get('/truck-cards', async (req, res, next) => {
   try {
-    const payload = await buildTruckCardsPayload();
-    res.json(payload);
-  } catch (err) { next(err); }
+    const { pdf, sheet = 'all', inStock } = req.query;
+    if (pdf !== '1') return res.json(await buildTruckCardsPayload());
+    if (!SHEETS.some(({ key }) => key === sheet)) return res.status(400).json({ error: 'Unknown truck card.' });
+    return sendPdf(res, await truckCardsPdf(await buildTruckCardsPayload(), { sheet, inStockOnly: inStock === '1' }));
+  } catch (err) { return next(err); }
 });
 
 function catalogLinksForRow(row) {
@@ -2445,7 +2502,7 @@ async function handleServiceLibraryQuery(req, res, protocols) {
       res.status(400).json({ error: 'Valid serviceId is required.' });
       return true;
     }
-    const detail = await loadFieldServiceDetail(db, protocols, serviceId, { month, visit, grass });
+    const detail = await withPriceList(await loadFieldServiceDetail(db, protocols, serviceId, { month, visit, grass }));
     if (detail.notFound) {
       res.status(404).json({ error: 'Service not found.' });
       return true;
@@ -2458,7 +2515,7 @@ async function handleServiceLibraryQuery(req, res, protocols) {
       await sendSopPdf(res, detail);
       return true;
     }
-    res.json(sopForViewer(req, detail));
+    res.json(sopForViewer(req, await withServiceCard(detail, db)));
     return true;
   }
   const list = await listFieldServices(db, protocols, { month, grass });

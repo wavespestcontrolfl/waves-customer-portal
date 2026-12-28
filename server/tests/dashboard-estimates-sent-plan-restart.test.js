@@ -44,7 +44,7 @@ const { executeDashboardTool } = require('../services/intelligence-bar/dashboard
 
 test('estimates_sent keeps source-NULL rows and DELIVERED self-serve quotes; drops only undelivered plan_restart and plan_start mints', async () => {
   recorded.length = 0;
-  await executeDashboardTool('compare_periods', { period_a: 'this_month', period_b: 'last_month', metrics: ['estimates_sent'] });
+  await executeDashboardTool('compare_periods', { period_a: '2026-10', period_b: '2026-09', metrics: ['estimates_sent'] });
   const estimateCalls = recorded.filter((r) => String(r.table).includes('estimates'));
   expect(estimateCalls.length).toBeGreaterThan(0);
   const nullArms = estimateCalls.filter((r) => r.method === 'whereNull' && r.args[0] === 'e.source');
@@ -132,16 +132,16 @@ test('every estimates query dated by the send reads sentAtSql, never the sent_at
   expect(recorded.some((r) => r.method === 'whereRaw' && r.args[0] === `e.accepted_at >= ${sentAtSql('e')}`)).toBe(true);
 
   recorded.length = 0;
-  await executeDashboardTool('compare_periods', { period_a: 'this_month', period_b: 'last_month', metrics: ['estimates_sent'] });
+  await executeDashboardTool('compare_periods', { period_a: '2026-10', period_b: '2026-09', metrics: ['estimates_sent'] });
   expect(rawSentAt()).toEqual([]);
   expect(recorded.filter((r) => r.method === 'whereRaw' && r.args[0] === sendDated).length).toBe(2);
 });
 
-test('compare_periods dates estimate events by Eastern calendar day, and churn by its DATE or else its updated_at Eastern day; a day that does not exist is an error, not a query (codex pre-push P1)', async () => {
+test('compare_periods dates estimate events by Eastern calendar day; a day that does not exist is an error, not a query (codex pre-push P1)', async () => {
   const { sentAtSql } = require('../services/self-serve-estimates');
   recorded.length = 0;
   const out = await executeDashboardTool('compare_periods', {
-    period_a: '2026-11', period_b: '2026-10', metrics: ['estimates_sent', 'estimates_accepted', 'churn'],
+    period_a: '2026-11', period_b: '2026-10', metrics: ['estimates_sent', 'estimates_accepted'],
   });
   expect(out.error).toBeUndefined();
   const windows = (sql) => recorded.filter((r) => r.method === 'whereRaw' && r.args[0] === `${sql} >= ? AND ${sql} < ?`)
@@ -150,11 +150,6 @@ test('compare_periods dates estimate events by Eastern calendar day, and churn b
   const NOV = ['2026-11-01T04:00:00.000Z', '2026-12-01T05:00:00.000Z'];
   expect(windows(sentAtSql('e'))).toEqual([OCT, NOV]);
   expect(windows('e.accepted_at')).toEqual([OCT, NOV]);
-  // churned_at is a DATE, compared by calendar day; a row without one falls
-  // back to updated_at within the same Eastern bounds.
-  const churn = recorded.filter((r) => r.method === 'whereRaw' && String(r.args[0]).startsWith('(c.churned_at BETWEEN ? AND ? OR (c.churned_at IS NULL AND c.updated_at >= ? AND c.updated_at < ?))'))
-    .map((r) => [...r.args[1].slice(0, 2), ...r.args[1].slice(2).map((d) => d.toISOString())]).sort();
-  expect(churn).toEqual([['2026-10-01', '2026-10-31', ...OCT], ['2026-11-01', '2026-11-30', ...NOV]]);
 
   recorded.length = 0;
   expect(await executeDashboardTool('compare_periods', { period_a: 'last_year', period_b: 'this_month' }))

@@ -6,7 +6,7 @@
 // Crosscheck tank (pest-tanks.js; Taurus SC stamped 0.4 fl oz/gal = 0.03%, Crosscheck Plus
 // 0.625 fl oz/gal), and Mosquito / Fire Ant / Tick open
 // pre-filled from verified/estimated treatable area while failing closed on
-// TopChoice EPA 432-1217 1x/12-month cap and never auto-filling bait station
+// TopChoice 1x/12-month cap and never auto-filling bait station
 // cartridges. Every pre-filled input stays 1-tap editable.
 
 import { flOzAmount } from '@taurus-concentration';
@@ -33,7 +33,7 @@ const HOUSE_MIX_SPECS = [
 export const houseMixKey = (name) => HOUSE_MIX_SPECS.find((spec) => spec.match.test(String(name || '').trim()))?.key || null;
 
 const TOPCHOICE_NAME_RE = /\btop\s*choice\b/i;
-const TOPCHOICE_EPA_RE = /(?:^|[^0-9])432-1217(?:[^0-9]|$)/;
+const TOPCHOICE_EPA_RE = /(?:^|[^0-9])(?:432-1217|101563-36)(?:[^0-9]|$)/;
 
 // A barrier product's dose in this visit's mix, or null when the mix does not hold it.
 function mosquitoDose(name, dosageHints, { carrierOf, amountOf }) {
@@ -73,27 +73,23 @@ function fireAntAutofillDose(row, dosageHints) {
   return { amount: String(amount), unit: 'lb', label: `2 lb/1k · ${fmtSqft(sqft)}${est}` };
 }
 
-function tickSuggestedDose(name, dosageHints) {
+// The tick card's one tank, at 1 gallon per 1,000 sq ft (server/config/protocols.json, pest visit 4; owner 2026-12-27).
+const TICK_FL_OZ_PER_GALLON = [[/cross-?check\s*plus/i, 0.5], [/tekko\s*pro/i, 0.66]];
+
+function tickDose(name, dosageHints, carrierOf) {
   const sqft = Number(dosageHints?.lawnSqft);
-  if (!(sqft > 0)) return null;
-  const gal = roundQuarter(sqft / 1000);
-  const est = dosageHints?.lawnSqftEstimated ? ' (Estimated)' : '';
-  const suffix = `~${gal} gal · ${fmtSqft(sqft)}${est}`;
-  if (/cross-?check\s*plus|tekko\s*pro/i.test(name)) {
-    return { amount: fmtNum(gal * 1.0), unit: 'fl_oz', label: suffix };
-  }
-  return null;
+  const rate = TICK_FL_OZ_PER_GALLON.find(([product]) => product.test(name))?.[1];
+  const gal = sqft > 0 && rate ? carrierOf(sqft / 1000) : 0;
+  // Rounded down, so the tank is never stronger than the card.
+  const amount = Math.floor(gal * rate * 100 + 1e-9) / 100;
+  if (!(amount > 0)) return null;
+  const est = dosageHints.lawnSqftEstimated ? ' (Estimated)' : '';
+  return { amount: String(amount), unit: 'fl_oz', label: `~${gal} gal · ${fmtSqft(sqft)}${est}` };
 }
 
-function tickAutofillDose(name, dosageHints) {
-  const sqft = Number(dosageHints?.lawnSqft);
-  if (!(sqft > 0) || !/cross-?check\s*plus|tekko\s*pro/i.test(name)) return null;
-  // Floor carrier volume & product amount together to 0.1 so displayed mix never exceeds 1.0 fl oz / gal.
-  const gal = Math.floor((sqft / 1000) * 10 + 1e-9) / 10;
-  if (!(gal > 0)) return null;
-  const est = dosageHints?.lawnSqftEstimated ? ' (Estimated)' : '';
-  return { amount: String(gal), unit: 'fl_oz', label: `~${gal} gal · ${fmtSqft(sqft)}${est}` };
-}
+const tickSuggestedDose = (name, dosageHints) => tickDose(name, dosageHints, roundQuarter);
+// The water is rounded down too, so a small lawn never gets more than its share.
+const tickAutofillDose = (name, dosageHints) => tickDose(name, dosageHints, (gallons) => Math.floor(gallons * 10 + 1e-9) / 10);
 
 function fireAntDoseFor(row, { dosageHints, topchoiceYearly, propertySizedAutofill }) {
   if (!isTopchoiceProduct(row)) return null;
@@ -124,7 +120,7 @@ export function suggestedSpecialtyDose(row, {
 const rowFlOz = (row) => flOzAmount(row?.totalAmount, row?.amountUnit, { nullUnitIsFlOz: true });
 
 const taurusAtStandardRate = ({ spec, row }) => (
-  !spec.isTaurus || row.rateInput == null || Math.abs(Number(row.rateInput) - 0.4) < 0.01
+  !spec.isTaurus || row.rateInput == null || Number(row.rateInput) === row.mixedAt?.amount || Math.abs(Number(row.rateInput) - 0.4) < 0.01
 );
 
 // The house amount for each palm size, the same as the visit card (server/services/tree-shrub-dose-plan.js).
@@ -177,8 +173,9 @@ export function suggestedTreeShrubDose(row, { bedSqft, palmCount, palmLarge, las
   if (!name) return null;
   if (/\bsnapshot\b/i.test(name) && Number(bedSqft) > 0) {
     const sqft = Number(bedSqft);
-    const amount = Math.max(0.1, round1((sqft / 1000) * 3.45));
-    return { amount: fmtNum(amount), unit: 'lb', label: `3.45 lb/1k · ${fmtSqft(sqft)} bed` };
+    // The program rate on the visit card (tree-shrub-dose-plan.js), rounded down like the card so four rounds stay under the label's year.
+    const amount = Math.max(0.1, Math.floor((sqft / 1000) * 3.4 * 10 + 1e-9) / 10);
+    return { amount: fmtNum(amount), unit: 'lb', label: `1 cup/100 sq ft · ${fmtSqft(sqft)} bed` };
   }
   if (/\b13-0-13\b/i.test(name)) {
     const sqft = Number(row?.areaValue) > 0 ? Number(row.areaValue) : Number(bedSqft);
@@ -228,15 +225,19 @@ function formatMixAmountForUnit(flOz, amountUnit) {
 
 const houseMixRow = (rows, spec) => (Array.isArray(rows) ? rows : []).find((row) => row && spec.match.test(String(row.name || '').trim()));
 
+// The strength this visit's mix sheet was slid to (visit-rates.js), in fluid ounces a gallon.
+const mixedFlOz = (row) => (row.mixedAt?.unit === 'fl_oz' ? row.mixedAt.amount : null);
+
 // The other outside sprays on the visit (outside-spray-rules.js), and each one's amount for a home this many feet around.
 const feetRows = (rows) => (Array.isArray(rows) ? rows : []).filter((row) => row?.takesFeet);
 function outsideSprayPatch(row, feet, band) {
   const sized = outsideSprayFor(row.product, feet, band);
   if (!sized) return {};
   const amountUnit = row.amountUnit === 'tsp' ? 'tsp' : 'fl_oz';
+  const perGal = mixedFlOz(row) || sized.perGal;
   return {
-    totalAmount: formatMixAmountForUnit(sized.flOz, amountUnit), amountUnit, plannedGallons: sized.gallons, sprayedGallons: '', gallonsOther: false,
-    mixRate: String(sized.perGal), rateInput: String(sized.perGal), rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true,
+    totalAmount: formatMixAmountForUnit(perGal === sized.perGal ? sized.flOz : flOzIn(perGal, sized.gallons), amountUnit), amountUnit, plannedGallons: sized.gallons, sprayedGallons: '', gallonsOther: false,
+    mixRate: String(perGal), rateInput: String(perGal), rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true,
   };
 }
 
@@ -291,14 +292,15 @@ export function pestTankPatches(rows, feet, band = null) {
     const row = houseMixRow(rows, spec);
     if (!row) continue;
     const amountUnit = row.amountUnit === 'tsp' ? 'tsp' : 'fl_oz';
+    const each = mixedFlOz(row) || perGallon[spec.key];
     patches[row.productId] = {
-      totalAmount: formatMixAmountForUnit(flOzIn(perGallon[spec.key], spec.isTaurus ? tanks.taurusGal : tanks.crosscheckGal), amountUnit),
+      totalAmount: formatMixAmountForUnit(flOzIn(each, spec.isTaurus ? tanks.taurusGal : tanks.crosscheckGal), amountUnit),
       amountUnit,
       // The plan for this home. What was sprayed is only ever the technician's tap (owner 2026-12-24).
       plannedGallons: spec.isTaurus ? tanks.taurusGal : tanks.crosscheckGal,
       sprayedGallons: '',
       gallonsOther: false,
-      ...((spec.isTaurus || spec.isCrosscheck) && { mixRate: String(perGallon[spec.key]), rateInput: String(perGallon[spec.key]), rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true }),
+      ...((spec.isTaurus || spec.isCrosscheck) && { mixRate: String(each), rateInput: String(each), rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true }),
     };
   }
   for (const row of feetRows(rows)) patches[row.productId] = outsideSprayPatch(row, feet, band);
@@ -322,7 +324,7 @@ export function pestGallonsPatches(rows, tank, change) {
   const amountPicked = !!gallonsOf(change);
   for (const { spec, row } of pestTankRows(rows, tank)) {
     const typedRate = spec.key !== 'surfactant' && !row.rateAutoSized && isPerGallonUnit(row.rateUnitOverride) && Number(row.rateInput) > 0;
-    const perGallon = Number(typedRate ? row.rateInput : row.mixRate) || PER_GALLON[spec.key];
+    const perGallon = Number(typedRate ? row.rateInput : mixedFlOz(row) || row.mixRate) || PER_GALLON[spec.key];
     const gallons = gallonsOf({ ...row, ...change }) || row.plannedGallons;
     const amountUnit = row.amountUnit === 'tsp' ? 'tsp' : 'fl_oz';
     patches[row.productId] = {
@@ -345,7 +347,7 @@ export function pestFeetInUse(rows, homeFeet, band = null) {
   return [homeFeet, ...pickerFeet(homeFeet)].find((feet) => {
     const sized = pestTankPatches(matched.map((item) => item.row), feet, band);
     return matched.every(({ row }) => Math.abs(rowFlOz(row) - rowFlOz(sized[row.productId])) < 0.005)
-      && outside.every((row) => Math.abs(rowFlOz(row) - outsideSprayFor(row.product, feet, band)?.flOz) < 0.005);
+      && outside.every((row) => Math.abs(rowFlOz(row) - rowFlOz(outsideSprayPatch(row, feet, band))) < 0.005);
   }) ?? null;
 }
 
@@ -374,7 +376,7 @@ export function topchoiceLimitNote(topchoiceYearly, rows = [], { programKey = nu
   if (!relevant) return null;
   if (topchoiceYearly && topchoiceYearly.eligible === false) {
     const when = topchoiceYearly.lastAppliedDate ? ` on ${topchoiceYearly.lastAppliedDate}` : '';
-    return `TopChoice auto-fill skipped: already applied at this home${when} (EPA 432-1217 allows 1x per 12 months).`;
+    return `TopChoice auto-fill skipped: already applied at this home${when} (EPA 101563-36 allows 1x per 12 months).`;
   }
   if (!topchoiceYearly || typeof topchoiceYearly.eligible !== 'boolean') {
     return 'TopChoice auto-fill skipped: 12-month history is unavailable. Confirm label eligibility before applying.';

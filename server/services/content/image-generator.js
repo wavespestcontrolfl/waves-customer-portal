@@ -40,7 +40,7 @@
  * Cost (from OpenAI's published pricing — verify at deploy time):
  *   gpt-image-2 high landscape ≈ $0.165 per image
  *   gpt-image-1 high landscape ≈ $0.25
- *   gemini-2.5-flash image ≈ included w/ Gemini quota
+ *   gemini-3.1-flash-lite-image (watermarked, override only)
  *
  * NOTE on model availability: gpt-image-2 may not be released in every
  * account. The chain handles this automatically. capabilityCheck()
@@ -134,7 +134,7 @@ const DEFAULT_CHAIN = 'gpt-image-2.6-sunburst,gpt-image-2.5-sunburst,gpt-image-2
 // The pre-2026-09-24 chain (bake-off order, Gemini legs interleaved). Used as
 // the default ONLY while ALLOW_PIXEL_WATERMARKED_IMAGE_PROVIDERS=true, so the
 // documented kill switch restores the old fallback legs during an OpenAI
-// outage without also requiring a BLOG_/SOCIAL_IMAGE_PROVIDER change.
+// outage without also requiring a BLOG_IMAGE_PROVIDER change.
 // The override keeps its shape: two OpenAI legs, then Gemini, so two OpenAI
 // timeouts cannot spend the whole chain budget before a healthy Gemini leg.
 const WATERMARK_ALLOWED_DEFAULT_CHAIN = 'gpt-image-2.6-sunburst,gpt-image-2.5-sunburst,gemini-image-pro,gpt-image-2,gpt-image-1.5,gemini-image-best,gemini-image,gpt-image-1';
@@ -154,7 +154,7 @@ const MODEL_MAP = {
   'gemini-image-pro':  { api: 'gemini', model: GEMINI_IMAGE_PRO, imageAspect: true, pixelWatermark: 'synthid' },
   'gemini-image-best': { api: 'gemini', model: GEMINI_IMAGE_BEST, imageAspect: true, pixelWatermark: 'synthid' },
   'gemini-image':      { api: 'gemini', model: GEMINI_IMAGE_STABLE, imageAspect: true, pixelWatermark: 'synthid' },
-  'gemini':        { api: 'gemini', model: 'gemini-2.5-flash', pixelWatermark: 'synthid' },
+  'gemini':        { api: 'gemini', model: GEMINI_IMAGE_STABLE, pixelWatermark: 'synthid' },
 };
 
 // Owner directive 2026-09-24: no invisible watermarks on any published image.
@@ -190,7 +190,7 @@ const REFERENCE_REJECT_STATUSES = new Set([400, 413, 415, 422]);
 
 // { allowPixelWatermark } defaults to the env override; every chain — the
 // default AND an env/constructor override — is filtered, so a stale
-// BLOG_IMAGE_PROVIDER / SOCIAL_IMAGE_PROVIDER naming a Gemini slug cannot
+// BLOG_IMAGE_PROVIDER naming a Gemini slug cannot
 // reintroduce a watermarking provider. Dropped slugs are logged once per
 // distinct chain string so the operator sees why a leg vanished.
 const warnedChains = new Set();

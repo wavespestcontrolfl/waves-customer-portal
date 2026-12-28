@@ -12,7 +12,7 @@
 // isolated web view and covers this page; this tab never navigates.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import QRCode from 'qrcode';
+import WavesQr, { makeWavesQr } from '../WavesQr';
 import useModalFocus from '../../hooks/useModalFocus';
 import { describeCardRequestResult } from './cardLinkStatus';
 import { HANDOFF_OPEN, getAdminCapabilities, openHandoff } from '../../lib/wavesAdminHandoff';
@@ -38,8 +38,6 @@ const SURFACE_CARD_STYLE = {
 };
 const HEADING_STYLE = { color: 'var(--waves-navy, #1b2c5b)' };
 const MUTED_TEXT_STYLE = { color: 'var(--text-secondary, #475569)' };
-// Keep the QR quiet zone white in both themes.
-const QR_QUIET_ZONE_STYLE = { backgroundColor: 'white' };
 
 // "Tue, Nov 3" from a YYYY-MM-DD (noon-anchored so the weekday cannot slip).
 export function formatBookedDate(date) {
@@ -103,17 +101,14 @@ function QrPanel({ url, firstName, saved }) {
   const [src, setSrc] = useState('');
   useEffect(() => {
     let cancelled = false;
-    QRCode.toDataURL(url, { errorCorrectionLevel: 'M', margin: 2, width: 240 })
+    makeWavesQr(url)
       .then((dataUrl) => { if (!cancelled) setSrc(dataUrl); })
       .catch(() => { if (!cancelled) setSrc(''); });
     return () => { cancelled = true; };
   }, [url]);
   return (
     <div className="flex flex-col items-center gap-2 text-center">
-      {src && (
-        <img src={src} alt="QR code for the card page" width={240} height={240}
-          className="block h-auto w-[256px] max-w-full box-border rounded-[10px] p-2" style={QR_QUIET_ZONE_STYLE} />
-      )}
+      {src && <WavesQr src={src} label="Card page" />}
       <StatusMessage tone={saved ? 'good' : 'muted'}>{saved ? 'Saved. Auto Pay is on.' : `Waiting for ${firstName || 'the customer'}'s phone…`}</StatusMessage>
     </div>
   );

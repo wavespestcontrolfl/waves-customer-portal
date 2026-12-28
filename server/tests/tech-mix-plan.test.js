@@ -164,6 +164,23 @@ describe('tech-mix-plan pure calculators', () => {
     const seq = mixPlan.calculateSoilDrench({ productKey: 'sequestar', bedSqft: 250 });
     expect(seq.amount).toBe(5);
   });
+
+  test.each([
+    ['a 4 ft shrub', { shrubHeightFt: 4 }, 12, 24, [5, 10]],
+    ['a 10 in palm', { treeDbhIn: 10 }, 30, 120, [12.5, 50]],
+    ['a 23 in trunk', { treeDbhIn: 23 }, 69, 276, [28.8, 115]],
+    ['a 24 in trunk', { treeDbhIn: 24 }, 144, 288, [60, 120]],
+  ])('Safari is grams, with level teaspoons: %s', (_, plant, amount, amountMax, teaspoons) => {
+    expect(mixPlan.calculateSoilDrench({ productKey: 'safari', ...plant })).toMatchObject({ amount, amountMax, unit: 'g', teaspoons });
+  });
+
+  test('Safari says when the lowest dose is over the yearly limit for the beds', () => {
+    const warnings = (bedSqft) => mixPlan.calculateSoilDrench({ productKey: 'safari', treeDbhIn: 10, bedSqft }).warnings.join(' ');
+    expect(warnings(1000)).toMatch(/^Do not apply: .* allows 28\.1 g a year on these beds/);
+    expect(warnings(2000)).toMatch(/^The label allows 56\.2 g a year/);
+    expect(warnings(0)).toMatch(/^Check the bed area/);
+    expect(mixPlan.calculateSoilDrench({ productKey: 'safari' }).error).toMatch(/trunk diameter/);
+  });
 });
 
 describe('/api/tech/mix-plan routes', () => {
@@ -229,6 +246,14 @@ describe('/api/tech/mix-plan routes', () => {
     expect(res.body.emergency.wavesOffice).toBe('(941) 297-5749');
     expect(res.body.emergency.eyeFlushSource).toMatch(/fresh-water tank or nearest hose spigot/i);
     expect(res.body.emergency.eyeFlushSource).not.toMatch(/eyewash|65-gal/i);
+  });
+
+  test('the safety index leaves out a hidden product nobody has, and keeps one with a safety sheet or stock', async () => {
+    const hidden = { category: 'insecticide', tech_selectable: false, sds_url: null, inventory_on_hand: null };
+    const rows = [{ ...hidden, id: 'none', name: 'Never bought' }, { ...hidden, id: 'sheet', name: 'Has a sheet', sds_url: '/labels/a.pdf' }, { ...hidden, id: 'stock', name: 'In the shop', inventory_on_hand: '2.0' }];
+    db.mockReturnValue({ where: jest.fn().mockReturnThis(), orderBy: jest.fn().mockReturnThis(), select: jest.fn().mockResolvedValue(rows) });
+    const res = await reqJson(buildApp(), 'GET', '/api/tech/mix-plan/sds-index');
+    expect(res.body.products.map(({ id }) => id)).toEqual(['sheet', 'stock']);
   });
 
   test('GET /api/tech/mix-plan/sds-index resolves Adam emergency cell strictly from server env', async () => {

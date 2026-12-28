@@ -14,10 +14,16 @@ function plans(estimate) {
   return lines;
 }
 
+// Why plugging has no price: the server sells it up to this many sq ft (its own numbers, sent with the line).
+function overLimit({ service, quoteRequired, pricingKnobs }) {
+  if (service !== 'plugging' || !quoteRequired || !pricingKnobs) return '';
+  return `Over ${(pricingKnobs.maxAutoQuoteTrays * pricingKnobs.plugsPerTray).toLocaleString('en-US')} sq ft`;
+}
+
 function oneTimers(estimate) {
   const oneTime = estimate.oneTime || {};
   const lines = [...(oneTime.items || []), ...(oneTime.specItems || [])].map((row) => ({
-    service: row.service, name: row.name, price: Number(row.priceAfterDiscount ?? row.price ?? 0), quote: row.quoteRequired === true,
+    service: row.service, name: row.name, price: Number(row.priceAfterDiscount ?? row.price ?? 0), quote: row.quoteRequired === true, limit: overLimit(row),
   }));
   if (oneTime.membershipFee > 0) lines.push({ service: 'setup_fee', name: 'Setup fee', price: Number(oneTime.membershipFee) });
   return lines;
@@ -41,7 +47,7 @@ export function priceRows(estimate, services) {
     const jobs = mine(once);
     [...plan, ...jobs].forEach((line) => used.add(line));
     if (!plan.length && !jobs.length) return { service, price: null, missing: true };
-    if ([...plan, ...jobs].some((line) => line.quote)) return { service, price: null, quote: true };
+    if ([...plan, ...jobs].some((line) => line.quote)) return { service, price: null, quote: true, limit: [...plan, ...jobs].find((line) => line.limit)?.limit };
     const [first] = plan;
     if (!first) return { service, price: cents(jobs.reduce((sum, line) => sum + line.price, 0)) };
     // A plan and a one-time line are different kinds of money: the plan stays on the row, the rest shows below.

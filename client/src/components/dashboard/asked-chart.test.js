@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { chartName, chartSlides, dayOf, saysItsName } from "./asked-chart";
-import { CHART_BAR, CHART_BAR_SOFT } from "./chartPrimitives";
+import { CHART_ALERT, CHART_BAR, CHART_BAR_SOFT } from "./chartPrimitives";
 
 const TODAY = "2026-12-25";
 const months = (amounts, first = 7) => amounts.map((revenue, i) => ({ month: `2026-${String(first + i).padStart(2, "0")}-01T0${first + i < 11 ? 4 : 5}:00:00.000Z`, revenue }));
@@ -93,6 +93,12 @@ describe("a comparison", () => {
     expect(colors([41, 12, 5])).toEqual([CHART_BAR, CHART_BAR_SOFT, CHART_BAR_SOFT]);
     expect(colors([20, 20, 5])).toEqual([CHART_BAR, CHART_BAR, CHART_BAR_SOFT]);
     expect(colors([2, 1])).toEqual([CHART_BAR_SOFT, CHART_BAR_SOFT]);
+  });
+
+  it("draws a loss in red, never as the leader", () => {
+    const slide = one(by([{ source: "A", leads: 100 }, { source: "B", leads: -80 }]));
+    expect(slide.say).toBe("A leads with 100");
+    expect(slide.rows.map((r) => [r.amount, r.color])).toEqual([[100, CHART_BAR], [80, CHART_ALERT]]);
   });
 
   it("keeps a missing number a dash and shows the top 12 of a long list", () => {

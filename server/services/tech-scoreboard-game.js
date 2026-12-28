@@ -108,14 +108,21 @@ async function readChallengePoints(conn, technicianId, rows) {
   return settled;
 }
 
-// The option for the lowest of the three matching parts of this month's score.
+// The option for the lowest of the matching parts that count in this month's score (a part of weight 0 is not in it).
 function suggestedKey(parts) {
-  const scored = parts.filter((p) => CHALLENGES[p.key] && p.score != null).sort((a, b) => a.score - b.score);
+  const scored = parts.filter((p) => CHALLENGES[p.key] && p.weight > 0 && p.score != null).sort((a, b) => a.score - b.score);
   return scored[0]?.key || null;
 }
 
 function levelFor(points) {
   return { points, level: Math.floor(points / LEVEL_POINTS) + 1, intoLevel: points % LEVEL_POINTS, levelPoints: LEVEL_POINTS };
+}
+
+// Last week's result. A week with too few measured stops was neither won nor missed, so it shows nothing.
+async function readLastWeek(conn, technicianId, row, weekStart) {
+  if (row?.week_start !== addStaffWorkDays(weekStart, -7)) return null;
+  if (!row.points && await readProgress(conn, technicianId, row.challenge_key, weekWindow(row.week_start)) == null) return null;
+  return { label: publicChallenge(row).label, points: row.points };
 }
 
 async function readLifetimeCounts(conn, technicianId, today) {
@@ -137,7 +144,6 @@ async function readGame(conn, technicianId, { today, parts = [], forOwner = fals
   const rows = await challengeRows(conn, technicianId);
   const current = rows.find((r) => r.week_start === weekStart) || null;
   const finished = await readChallengePoints(conn, technicianId, rows.filter((r) => r.week_start < weekStart));
-  const last = finished[0];
   const { reviews, plans } = await readLifetimeCounts(conn, technicianId, today);
   const challengeTotal = finished.reduce((sum, r) => sum + r.points, 0);
   return {
@@ -151,7 +157,7 @@ async function readGame(conn, technicianId, { today, parts = [], forOwner = fals
     },
     options: current ? [] : Object.keys(CHALLENGES).map((key) => ({ key, ...CHALLENGES[key] })),
     suggested: suggestedKey(parts),
-    lastWeek: last && last.week_start === addStaffWorkDays(weekStart, -7) ? { label: publicChallenge(last).label, points: last.points } : null,
+    lastWeek: await readLastWeek(conn, technicianId, finished[0], weekStart),
     perks: await readPerks(conn, technicianId, { forOwner }),
   };
 }

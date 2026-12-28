@@ -97,7 +97,6 @@ describe("MixSafetySection", () => {
     // The header paragraph is gone; its warning sits beside the verdict it is about.
     expect(screen.queryByText(/Can these products go in the same tank/)).not.toBeInTheDocument();
     fireEvent.click(group);
-    expect(screen.getByText("A warning only. It never blocks a product.")).toBeInTheDocument();
   });
 
   it("says when there are no rules yet, and when a search finds none", async () => {

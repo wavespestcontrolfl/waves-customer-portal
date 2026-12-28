@@ -1,18 +1,21 @@
 // admin-ui-standard: v1
-// Board, the office's tab of Schedule for today: the roster and the map. A phone shows one of them, a wide screen both, and there a
-// visit's pin can be dropped on a technician to give it to them.
+// Board, the office's tab of Schedule for today: a map of every technician's route with a row for each, or one of them with their stops.
+// A wide screen has the rows beside the map, and there a visit's pin can be dropped on a technician to give it to them.
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import DispatchMap from "../../components/dispatch/DispatchMap";
+import DispatchMap, { TECH_COLORS } from "../../components/dispatch/DispatchMap";
 import JobDrawer from "../../components/dispatch/JobDrawer";
-import { ActionFeedback, Card, UiSurface, cn } from "../../components/ui";
+import { ActionFeedback, Card, UiSurface } from "../../components/ui";
 import { useDispatchBoard } from "../../hooks/useDispatchBoard";
 import useIsMobile from "../../hooks/useIsMobile";
 import { adminFetch } from "../../utils/admin-fetch";
 import BoardRoster from "./board/BoardRoster";
 import TechnicianSheet from "./board/TechnicianSheet";
+import { useArrivals, useRoads, useRoutes } from "./board/routes";
+import { useStormWarnings } from "./board/stormWarnings";
+import { OVER } from "./board/whereabouts";
 
-const VIEWS = [{ key: "roster", label: "Roster" }, { key: "map", label: "Map" }];
+const ALL = "all";
 const LATE_MS = 3000;
 
 const assignTo = (jobId, technicianId) => (
@@ -58,34 +61,43 @@ function useDrop({ selectedJobId, refreshTechs }) {
   return { dragging, said: useBetweenDrags(said, dragging), saved, drop, start: () => setDragging(true), end: () => setDragging(false) };
 }
 
-function BoardParts({ board, view, wide }) {
-  const { techs, jobs, jobsById, selectedTechId, setSelectedTechId, selectedJobId, setSelectedJobId, refreshTechs } = board;
-  const { dragging, said, saved, drop, start, end } = useDrop(board);
+// What is said above the map. It comes and goes between drags only.
+function BoardLines({ board, arrivals, storms, dropped: { dragging, said } }) {
   const late = useBetweenDrags(useLasting(board.boardStatus !== "live", LATE_MS), dragging);
-  // Google bills each map it draws, so a phone draws it when Map opens, and keeps it.
-  const [drawn, setDrawn] = useState(false);
-  const mapOpen = wide || view === "map";
-  if (mapOpen && !drawn) setDrawn(true);
-  const tech = techs.find((row) => row.id === selectedTechId);
+  const unread = useBetweenDrags(arrivals.failed, dragging);
+  const unwarned = useBetweenDrags(storms.failed, dragging);
+  const warned = useBetweenDrags(storms.lines.join("\n"), dragging);
   return (
     <>
+      {warned && <ActionFeedback error className="mb-4 whitespace-pre-line font-medium">{warned}</ActionFeedback>}
+      {unwarned && <ActionFeedback error className="mb-4" onRetry={storms.read}>The storm warnings did not load.</ActionFeedback>}
       {late && <ActionFeedback className="mb-4">The board may be out of date.</ActionFeedback>}
       {said && <ActionFeedback error={said.error} className="mb-4">{said.text}</ActionFeedback>}
-      <div className="flex flex-1 flex-col lg:grid lg:grid-cols-[22rem_minmax(0,1fr)] lg:items-start lg:gap-6">
-        <BoardRoster techs={techs} jobs={jobs} jobsById={jobsById} dragging={dragging} onOpenTech={setSelectedTechId} onOpenJob={setSelectedJobId}
-          className={cn(!wide && view === "map" && "hidden")} />
-        {drawn && (
-          <Card className={cn("relative min-h-[22rem] flex-1 overflow-hidden lg:sticky lg:top-40 lg:h-[calc(100dvh-16.5rem)]", !mapOpen && "hidden")}>
-            <DispatchMap techs={techs} jobs={jobs} selectedTechId={selectedTechId} onSelectTech={setSelectedTechId} onSelectJob={setSelectedJobId}
-              onJobDragStart={start} onJobDragEnd={end} onJobDropOnTech={wide ? drop : undefined} />
-          </Card>
-        )}
+      {unread && <ActionFeedback error className="mb-4" onRetry={arrivals.read}>The arrival times did not load.</ActionFeedback>}
+    </>
+  );
+}
+
+function BoardParts({ board, routes, roads, arrivals, shown, onShow, dropped, wide }) {
+  const { jobs, jobsById, selectedJobId, setSelectedJobId, refreshTechs } = board;
+  const { dragging, saved, drop, start, end } = dropped;
+  const storms = useStormWarnings();
+  const one = routes.find((route) => route.tech.id === shown);
+  const done = jobs.filter((job) => job.status === "completed" && (!one || job.technician_id === shown));
+  const loose = one ? [] : jobs.filter((job) => !job.technician_id && !OVER.includes(job.status));
+  return (
+    <>
+      <BoardLines board={board} arrivals={arrivals} storms={storms} dropped={dropped} />
+      <div className="flex flex-1 flex-col gap-4 lg:grid lg:grid-cols-[22rem_minmax(0,1fr)] lg:items-start lg:gap-6">
+        <Card className="relative h-[22rem] shrink-0 overflow-hidden lg:sticky lg:top-40 lg:order-last lg:h-[calc(100dvh-16.5rem)]">
+          <DispatchMap routes={one ? [one] : routes} roads={roads} storms={storms.areas} done={done} loose={loose} shown={shown} gestureHandling={wide ? "auto" : "greedy"}
+            onOpenTech={onShow} onOpenJob={setSelectedJobId} drag={wide && !one ? { start, end, drop } : undefined} />
+        </Card>
+        {one
+          ? <TechnicianSheet key={shown} route={one} onOpenJob={setSelectedJobId} onAbsenceChanged={refreshTechs} />
+          : <BoardRoster routes={routes} jobs={jobs} jobsById={jobsById} dragging={dragging} onOpenTech={onShow} onOpenJob={setSelectedJobId} />}
       </div>
       <JobDrawer jobId={selectedJobId} onClose={() => setSelectedJobId(null)} refetchSignal={saved} />
-      {tech && (
-        <TechnicianSheet key={tech.id} tech={tech} jobs={jobs} jobsById={jobsById} onAbsenceChanged={refreshTechs}
-          onOpenJob={(id) => { setSelectedTechId(null); setSelectedJobId(id); }} onClose={() => setSelectedTechId(null)} />
-      )}
     </>
   );
 }
@@ -104,19 +116,28 @@ function BoardNotRead({ board }) {
 export default function DispatchBoardPage({ renderHubHeader }) {
   const [params, setParams] = useSearchParams();
   const wide = !useIsMobile(1024);
-  const view = params.get("view") === "map" ? "map" : "roster";
   const board = useDispatchBoard();
-  const setView = (next) => setParams((had) => {
+  const arrivals = useArrivals(board);
+  const dropped = useDrop(board);
+  // Times kept from before a failed read may be old: none is said then. The rows keep still during a drag.
+  const known = useBetweenDrags(arrivals.failed ? null : arrivals.data, dropped.dragging);
+  const routes = useRoutes({ techs: board.techs, jobs: board.jobs, arrivals: known, colors: TECH_COLORS });
+  const roads = useRoads(routes);
+  const shown = routes.some((route) => route.tech.id === params.get("tech")) ? params.get("tech") : ALL;
+  const show = (next) => setParams((had) => {
     const kept = new URLSearchParams(had);
-    if (next === "map") kept.set("view", next); else kept.delete("view");
+    if (next === ALL) kept.delete("tech"); else kept.set("tech", next);
     return kept;
   }, { replace: true });
+  const names = [{ key: ALL, label: "All" }, ...routes.map(({ tech, name }) => ({ key: tech.id, label: name }))];
   // A finger on the map moves the map, so a swipe goes past it.
-  const views = { swipe: false, secondarySections: VIEWS, secondaryActiveKey: view, onSecondaryChange: setView, secondaryAriaLabel: "Board view" };
+  const views = { swipe: false, secondarySections: names, secondaryActiveKey: shown, onSecondaryChange: show, secondaryAriaLabel: "Technician" };
   return (
     <UiSurface density="comfortable" className="flex min-h-full flex-1 flex-col text-14 text-zinc-900 pb-36 md:pb-6">
-      {renderHubHeader(wide ? {} : views)}
-      {board.loading || board.error ? <BoardNotRead board={board} /> : <BoardParts board={board} view={view} wide={wide} />}
+      {renderHubHeader(routes.length ? views : {})}
+      {board.loading || board.error
+        ? <BoardNotRead board={board} />
+        : <BoardParts board={board} routes={routes} roads={roads} arrivals={arrivals} shown={shown} onShow={show} dropped={dropped} wide={wide} />}
     </UiSurface>
   );
 }

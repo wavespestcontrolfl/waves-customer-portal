@@ -248,7 +248,6 @@ jobs:
             tests/admin-customers-archive-billing-winddown.test.js \
             tests/admin-customers-churn-canonical-winddown.test.js \
             tests/admin-dispatch-day-feed-tech-scope.pg.test.js \
-            tests/admin-ical-history-tech-authz.pg.test.js \
             tests/admin-tax-rates-effective-date.test.js \
             tests/audit-repro/r2-card-charge-refund-tails-2-manual-payment-ignores-claim.test.js \
             tests/complete-scheduled-service-declined-station-checks.test.js \
@@ -398,7 +397,7 @@ jobs:
         env:
           DATABASE_URL: postgresql://waves:waves@localhost:5432/waves_test
           SIBLING_RESPLIT_TEST_DATABASE_URL: postgresql://waves:waves@localhost:5432/waves_test
-        run: npx jest --ci --silent --runInBand tests/first-application-sibling-split.postgres.test.js tests/priced-covered-sibling-charge.postgres.test.js tests/billing-recovery-sibling-coverage.postgres.test.js tests/estimate-invoice-mode-accept-stamp.postgres.test.js tests/estimate-accept-new-customer-billing-mode.postgres.test.js
+        run: npx jest --ci --silent --runInBand tests/first-application-sibling-split.postgres.test.js tests/priced-covered-sibling-charge.postgres.test.js tests/billing-recovery-sibling-coverage.postgres.test.js tests/estimate-invoice-mode-accept-stamp.postgres.test.js tests/estimate-accept-new-customer-billing-mode.postgres.test.js tests/termite-station-setup-accept-postgres.test.js
       - name: SMS copy migration transaction tests
         working-directory: server
         env:
@@ -665,6 +664,7 @@ jobs:
             tests/intelligence-bar-newsletter-hold-postgres.test.js \
             tests/intelligence-bar-blog-publish-postgres.test.js \
             tests/intelligence-bar-social-post-postgres.test.js \
+            tests/intelligence-bar-social-unschedule-postgres.test.js \
             tests/intelligence-bar-en-route-postgres.test.js \
             tests/intelligence-bar-shelf-counts-postgres.test.js \
             tests/intelligence-bar-split-visit-postgres.test.js \
@@ -1102,6 +1102,9 @@ jobs:
       - name: Email workspace synthetic scenarios
         if: ${{ !cancelled() }}
         run: node scripts/qa/admin-email-workspace.cjs
+      - name: Admin navigation, search and role visibility
+        if: ${{ !cancelled() }}
+        run: node scripts/qa/admin-navigation.cjs
       - name: Estimate interaction and PDF previews
         if: ${{ !cancelled() }}
         env:
@@ -1116,7 +1119,8 @@ jobs:
           path: |
             .tmp/qa/
             .tmp/email-workspace/
-          # Both paths live under a dot-directory, which upload-artifact@v4
+            .tmp/admin-navigation/
+          # These paths live under a dot-directory, which upload-artifact@v4
           # skips unless hidden files are opted in.
           include-hidden-files: true
           retention-days: 7

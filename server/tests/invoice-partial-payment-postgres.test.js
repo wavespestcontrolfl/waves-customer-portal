@@ -290,7 +290,7 @@ postgres('Partial payments against migrated PostgreSQL', () => {
     expect((await database('invoice_followup_sequences').where({ invoice_id: invoice.id }).first()).status).toBe('active');
     // The invoice was edited by the Undo itself, so the earlier part is no longer the last thing that happened to it.
     const earlier = await describeManualPaymentUndo(invoice.id);
-    expect(earlier).toMatchObject({ eligible: false, code: 'too_late' });
+    expect(earlier).toMatchObject({ eligible: false, code: 'invoice_changed' });
   });
 
   it('an invoice with a part payment on it answers Undo only for the part, and refuses once the customer opened a payment page', async () => {

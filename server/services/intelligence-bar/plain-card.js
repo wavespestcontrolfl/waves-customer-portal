@@ -6,7 +6,8 @@
  * plainCard() turns a proposal the server already built into what the operator reads first: a question, the few facts
  * that matter, what the button does, and what to say after. Code makes it from the same preview and contract as the
  * full card, never a model. It adds nothing to what is approved: the contract, its hash and the commit checks do not
- * change, and the full contract stays under "Show details".
+ * change, and the full contract stays under "Show details". `who` drops that fold: set it only where these words
+ * already say everything in the contract. It names the person again once the card shows a result.
  *
  * WARNINGS NEVER FOLD. A customer message, money, something that cannot be undone and a double booking always show
  * above the button. A tool's own words list in `says` what this card really said; whatever is not there is added here
@@ -14,6 +15,8 @@
  * says this tool's words already carry them. Two rules for anyone adding words: promise "no text" only
  * when the contract contacts nobody, and claim 'undo' unsaid only where the button plainly sends or books something.
  */
+
+const { bookingWords } = require('./booking-technician');
 
 const DAY = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' });
 const DAY_YEAR = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
@@ -66,15 +69,23 @@ const COVERED = {
   reschedule_appointment: /^(Move |Visit \d{4}|No customer text|Recurring plan:|Ends the active)/,
   move_stops_to_day: /^Ends the active/,
   quick_move: /^Visit \d{4}|^Technician: .*\(unchanged\)|: .+ → /,
-  create_appointment: /^(When:|Booked for:|Service:)/,
+  create_appointment: /^(When:|Booked for:|Service:|Technician:|Driving:|Closer:)/,
   update_customer: /^Customer:/,
   cancel_appointment: /^(Cancel .* on |Runs the Dispatch cancel|Also cancels the linked)/,
   create_invoice: /^(It is not linked|Creates? a draft invoice|Line: |Subtotal |Due: |No card is charged|The Invoices page)/i,
   send_invoice: /^(Invoice |No |Not |Amount due: |Line \d|All \d+ invoice lines)/,
   schedule_sms: /^(It stays in|Queued for)/,
   enter_expense: /^Records |^(For|Category|Paid with): |^Counts in |This adds another$/,
+  label_visit_photo: /^(Labels the photo|Replaces the label|The customer reads this label)/,
   complete_visit: /^Completes |\. Comes out of stock$/,
+  remember_customer_decision: /^(Remembers for|Forgets for|About: |Replaces: |Holds through|Only saves)/,
+  draft_staff_document: /^(Saves a draft of|Now: |Draft: |Takes the place of the draft|Nobody works from it)/,
   add_house_note: /^(Adds to the house note|Technicians read it)/,
+  message_office: /^(Sends the office|About the stop|Only the office)/,
+  add_customer: /^(Adds |Phone |Email |Address |Note: |The office is told)/,
+  book_visit: /^(Books |At |Starts |Repeats |Price per visit|Visit note|The customer gets|Check: )/,
+  change_my_cart: /^(Puts |Changes |Takes |Nothing is ordered yet)/,
+  order_my_cart: /^(Orders |Asks for |Product: |Pick up at |It is ordered without|The office is asked)/,
 };
 const RECORD_KEEPING = /\baudit (entry|row)\b|activity history|^Clears stale tracker|^Closes any open running-late/;
 const LIVE = ['en_route', 'on_site'];
@@ -133,14 +144,15 @@ const WORDS = {
     const price = contract.effects.find((e) => e.kind === 'billing' && /^price/i.test(e.label));
     const busy = preview.slot_overlap?.already_overlaps;
     const other = preview.slot_overlap?.with?.[0];
+    const drive = bookingWords(preview);
     const silent = contract.notifies_customer ? null : 'No time is set yet, so no confirmation goes out.';
     const notice = params.time_window ? `${first(name)} gets a booking confirmation by text or email, if they take them.` : silent;
     return {
       title: `Book ${name ? `a visit for ${name}` : 'this visit'}?`,
       place: preview.pinned_property?.address,
-      rows: [{ label: 'When', value: slot(params.scheduled_date, params.time_window) }, { label: 'Service', value: params.service_type }],
-      lines: [price && sentence(price.label), notice],
-      warnings: [busy && (other ? `${[other.customer, other.service, other.window].filter(Boolean).join(', ')} is already booked at this time. Both stay on the calendar.` : 'Another visit is already booked at this time. Both stay on the calendar.')],
+      rows: [{ label: 'When', value: slot(params.scheduled_date, params.time_window) }, { label: 'Service', value: params.service_type }, ...drive.rows],
+      lines: [...drive.lines, price && sentence(price.label), notice],
+      warnings: [drive.warning, busy && (other ? `${[other.customer, other.service, other.window].filter(Boolean).join(', ')} is already booked at this time. Both stay on the calendar.` : 'Another visit is already booked at this time. Both stay on the calendar.')],
       button: busy ? 'Book anyway' : 'Book visit',
       done: 'The visit is booked.', not_done: 'Not booked.', says: ['undo', busy && 'overlap', notice && 'contact', 'price'],
     };
@@ -189,13 +201,28 @@ const WORDS = {
   },
   complete_visit({ preview, contract }) {
     if (preview.preview !== true || !Array.isArray(preview.products)) return null;
+    const visit = `${whose(preview.customer_name)} ${visitName(preview.service)}`;
     return {
-      title: `Complete ${whose(preview.customer_name)} ${visitName(preview.service)}?`,
+      title: preview.closed ? `Close ${visit} as ${preview.closed}?` : `Complete ${visit}?`,
       // Every product: never cut to a readable length.
       rows: preview.products.map((product) => ({ label: product.name, value: `${product.amount}, ${product.method}` })),
       quote: preview.report,
-      lines: ['The customer reads this report.', ...contract.effects.filter((e) => e.kind === 'comms' && !CONTACTED.test(e.label) && !e.label.startsWith('Report the customer reads')).map((e) => e.label)],
-      button: 'Complete visit', done: 'The visit is completed.', not_done: 'Not completed.', says: ['contact'],
+      lines: [preview.report && 'The customer reads this report.', ...contract.effects.filter((e) => e.kind === 'comms' && !CONTACTED.test(e.label) && !e.label.startsWith('Report the customer reads')).map((e) => e.label)],
+      ...(preview.closed ? { button: 'Close visit', done: 'The visit is closed.', not_done: 'Not closed.' } : { button: 'Complete visit', done: 'The visit is completed.', not_done: 'Not completed.' }),
+      ...(preview.held ? { done: 'It goes out in one minute. Open the visit to stop it.' } : {}),
+      says: ['contact'],
+      // Only a card with these words may be confirmed by pressing twice on the glasses (glasses-commands.js). So has label_visit_photo below.
+      aloud: require('./complete-visit-tools').cardAloud(preview),
+    };
+  },
+  label_visit_photo({ preview }) {
+    if (preview.preview !== true || !preview.label) return null;
+    return {
+      title: `Label the ${preview.taken_at} photo for ${preview.customer_name}?`,
+      quote: preview.label,
+      lines: [preview.replaces && `Replaces: ${preview.replaces}`, 'The customer reads this on the visit report. Nothing is sent now.'],
+      button: 'Save label', done: 'The label is saved.', not_done: 'Not saved.', says: ['contact'],
+      aloud: require('./photo-label-tools').cardAloud(preview),
     };
   },
   charge_saved_card({ preview }) {
@@ -256,7 +283,7 @@ WORDS.send_sms = ({ params, preview }) => {
   const words = params.message ?? params.body;
   return to && words && {
     title: `Text ${to.name}?`, quote: words, lines: [`Goes to the number ending ${to.phone_last4 || 'unknown'}.`],
-    button: 'Send text', done: 'The text is on its way.', not_done: 'Not sent.', says: ['contact', 'undo'],
+    button: 'Send text', done: 'The text is on its way.', not_done: 'Not sent.', who: `${to.name}, number ending ${to.phone_last4 || 'unknown'}`, says: ['contact', 'undo'],
   };
 };
 WORDS.reply_via_sms = WORDS.send_sms;
@@ -292,6 +319,52 @@ WORDS.add_house_note = ({ preview }) => preview.preview === true && {
   title: `Add to the house note of ${preview.customer_name}?`, quote: preview.adds,
   lines: ['Technicians read it at the top of every visit to this customer, at every address. What is in the note stays.'],
   button: 'Add to note', done: 'It is in the house note.', not_done: 'Not saved.', says: [],
+};
+WORDS.message_office = ({ preview }) => preview.preview === true && {
+  title: 'Send this to the office?', quote: preview.message, rows: [{ label: 'About', value: preview.about }],
+  button: 'Send', done: 'The office has it.', not_done: 'Not sent.', says: [],
+};
+WORDS.add_customer = ({ preview }) => {
+  if (preview.preview !== true) return false;
+  const { nameOf, addressOf } = require('./tech-action-tools');
+  const { customer } = preview;
+  return {
+    title: `Add ${nameOf(customer)}?`,
+    rows: [{ label: 'Phone', value: customer.phone }, { label: 'Email', value: customer.email }, { label: 'Address', value: addressOf(customer) }, { label: 'Note', value: customer.notes }],
+    button: 'Add', done: `${nameOf(customer)} is added.`, not_done: 'Nobody was added.', says: [],
+  };
+};
+WORDS.book_visit = ({ preview: card }) => {
+  if (card.preview !== true) return false;
+  const { booking } = require('./tech-book-action');
+  return {
+    title: `Book ${first(card.name)}'s ${visitName(card.service)}?`,
+    rows: [{ label: 'When', value: slot(card.date, card.start) }, { label: 'Where', value: card.address }, { label: 'Repeats', value: card.repeat }, { label: 'Price', value: booking.priceOf(card) }, { label: 'Note', value: card.visit_note }],
+    lines: [`${booking.messageOf(card)}.`], warnings: card.warnings,
+    button: 'Book', done: `Booked for ${slot(card.date, card.start)}.`, not_done: 'Nothing was booked.', says: ['contact', 'price', 'overlap', 'undo'],
+  };
+};
+WORDS.change_my_cart = ({ preview: card }) => card.preview === true && {
+  title: `${require('./tech-cart-action').cartActions.changeWords(card)}?`, lines: ['Nothing is ordered yet.'],
+  button: card.count ? 'Save' : 'Remove', done: 'Your cart is changed.', not_done: 'Your cart did not change.', says: [],
+};
+WORDS.order_my_cart = ({ preview: card }) => card.preview === true && {
+  title: card.buys ? `Order from ${card.store}?` : `Ask the office to buy from ${card.store}?`,
+  rows: [...card.products.map((product, i) => ({ label: `Product ${i + 1}`, value: product })), { label: 'Pick up at', value: card.branch }],
+  lines: [`${require('./tech-cart-action').cartActions.whoBuys(card)}.`],
+  button: card.buys ? 'Order' : 'Ask', done: card.buys ? 'It is on its way to the store.' : 'The office has it.', not_done: 'Nothing was sent.', says: card.buys ? ['undo'] : [],
+};
+WORDS.remember_customer_decision = ({ preview }) => preview.preview === true && {
+  title: preview.prior_words ? `Forget this decision for ${preview.customer_name}?` : `Remember this for ${preview.customer_name}?`, quote: preview.prior_words || preview.words,
+  rows: [{ label: 'Decision', value: preview.means || null }, { label: 'About', value: preview.about.join('; ') }, { label: 'Replaces', value: preview.replaced_words?.length ? preview.replaced_words.map((words) => `"${words}"`).join('; ') : null }, { label: 'Holds through', value: preview.ends_on ? plainDay(preview.ends_on) : null }],
+  lines: ['Agents read it before they tell you what to do. No charge, reminder, text or visit changes.'],
+  button: preview.prior_words ? 'Forget it' : 'Remember it', done: preview.prior_words ? 'Forgotten.' : 'Remembered.', not_done: 'Nothing was saved.', says: [],
+};
+WORDS.draft_staff_document = ({ preview }) => preview.preview === true && {
+  title: `Save a draft of ${preview.document}?`,
+  rows: preview.edits.flatMap(({ old_text: before, new_text: after }) => [{ label: 'Now', value: before }, { label: 'Draft', value: after || 'Takes those words out' }]),
+  lines: [preview.replaces_draft && 'Takes the place of the draft that is waiting.', 'Nobody works from it until you issue it.'],
+  button: 'Save draft', done: 'Draft saved.', not_done: 'No draft was saved.', says: [],
 };
 WORDS.schedule_sms = ({ preview }) => preview.preview === true && {
   title: `Text ${preview.customer_name} later?`, quote: preview.message,

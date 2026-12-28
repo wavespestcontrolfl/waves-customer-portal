@@ -3,20 +3,20 @@
 import React, { useState } from "react";
 import { ChevronRight, X } from "lucide-react";
 import { Link } from "react-router-dom";
-import { Button, Card, Sheet, SheetBody, SheetHeader, UiSurface, cn } from "../ui";
+import { Button, CloseButton, Card, Sheet, SheetBody, SheetHeader, UiSurface, cn } from "../ui";
 
 const LINE = "border-t border-hairline border-zinc-200 first:border-t-0";
 const ROW = "box-border flex min-h-12 w-full items-center gap-3 border-0 bg-transparent px-4 py-2 text-left text-16 font-medium text-zinc-900 no-underline u-focus-ring";
 
-export function InfoSheet({ title, note, ariaLabel = title, swipeToClose = true, onClose, children }) {
+export function InfoSheet({ title, note, ariaLabel = title, swipeToClose = true, layer, onClose, children }) {
   return (
-    <Sheet open swipeToClose={swipeToClose} onClose={onClose} width="lg" ariaLabel={ariaLabel}>
+    <Sheet open layer={layer} swipeToClose={swipeToClose} onClose={onClose} width="lg" ariaLabel={ariaLabel}>
       <SheetHeader className="gap-3">
         <div className="min-w-0">
           <h2 className="m-0 break-words text-18 font-medium text-zinc-900">{title}</h2>
           {note && <div className="text-14 text-ink-secondary">{note}</div>}
         </div>
-        <Button variant="ghost" density="comfortable" onClick={onClose} className="shrink-0">Close</Button>
+        <CloseButton onClick={onClose} />
       </SheetHeader>
       <SheetBody>
         <UiSurface density="comfortable" className="space-y-5 text-16 text-zinc-900">{children}</UiSurface>

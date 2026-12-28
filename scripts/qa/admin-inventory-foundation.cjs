@@ -481,7 +481,7 @@ async function main() {
       assert.equal(await labelReview.getByRole("checkbox").isChecked(), false);
 
       if (!hasTouch) {
-        await page.getByRole("button", { name: "Add Product" }).click();
+        await page.getByRole("button", { name: "Product", exact: true }).click();
         await page.getByLabel("Product name").fill("Synthetic new product");
         await page
           .getByLabel("Category", { exact: true })
@@ -502,7 +502,6 @@ async function main() {
         "Usage": "New service type",
         Limits: "No products with use to suggest limits for.",
         Facts: "No products match this status.",
-        Lawn: "No lawn content yet.",
       };
       for (const [leaf, key] of [...sections.slice(1, 3), ...vendorTabs, ...sections.slice(3), ...bookmarks]) {
         await openInventoryView(page, server.baseUrl, strip, current, leaf, key);

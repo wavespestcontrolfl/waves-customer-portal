@@ -39,6 +39,29 @@ afterEach(() => {
 });
 
 describe('AdminPageFinder customer lookup', () => {
+  it('names each page once and counts pins only when there are some', () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ok({ pins: [] })));
+    renderFinder();
+    expect(screen.getByRole('link', { name: 'Schedule' })).toBeVisible();
+    expect(screen.queryByText(/of 3 pinned/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Pin Schedule' }));
+    expect(screen.getByText('1 of 3 pinned')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Unpin Schedule' }));
+    expect(screen.queryByText(/of 3 pinned/)).toBeNull();
+  });
+
+  it('says what a search leaves out: past visits and archived quotes', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ok({ services: [], estimates: [] })));
+    renderFinder();
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Nobody' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Visits' }));
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(screen.getByText('No matching upcoming visits.')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Quotes' }));
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(screen.getByText('No matching quotes. Archived quotes are not searched.')).toBeVisible();
+  });
+
   it('debounces 2+ trimmed chars, renders phone/matched home/matched contact/same names, narrows, and navigates without PII', async () => {
     const fetchMock = vi.fn(async () => ok({
       customers: [

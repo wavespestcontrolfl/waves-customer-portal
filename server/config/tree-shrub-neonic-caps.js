@@ -35,10 +35,10 @@ const NEONIC_CAPS = Object.freeze([
       {
         shortName: 'Safari',
         namePattern: /^safari\b/i,
-        unit: 'oz',
-        // 2.7 lb product (0.54 lb ai) per acre per year = 43.2 oz weight = 0.992 oz per 1,000 sq ft.
+        unit: 'g',
+        // 2.7 lb product (0.54 lb ai) per acre per year = 1,224.7 g = 28.1 g per 1,000 sq ft. In grams, as techs weigh it.
         // Same active ingredient and same ai cap as Zylam.
-        perAcreYear: 43.2,
+        perAcreYear: 1224.7,
         source: 'Safari 20 SG label (Valent, EPA 86203-11): dinotefuran 20%; 2.7 lb product per acre per year',
       },
     ]),

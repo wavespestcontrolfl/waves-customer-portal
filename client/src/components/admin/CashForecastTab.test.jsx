@@ -328,9 +328,10 @@ describe("Cash forecast tab", () => {
     expect(screen.queryByText("Cash dips to $20,000 the week of Nov 9")).not.toBeInTheDocument();
   });
 
-  it("with no repeating bill, the section says so", async () => {
+  it("with no repeating bill, the section is its title alone", async () => {
     render(<CashForecastTab />);
-    expect(await screen.findByText("No bill repeats monthly in the bank feed yet.")).toBeInTheDocument();
+    const title = await screen.findByText("Repeating bills");
+    expect(title.parentElement).toHaveTextContent(/^Repeating bills$/);
   });
 
   it("a failed first read offers a retry; a failed refresh keeps the last numbers", async () => {
@@ -342,7 +343,8 @@ describe("Cash forecast tab", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Cash dips to $8,000 the week of Nov 9")).toBeInTheDocument();
     fail = true;
-    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(screen.queryByRole("button", { name: "Refresh" })).not.toBeInTheDocument();
+    fireEvent.focus(window);
     expect(await screen.findByText(/could not be read again: the forecast read failed\. These numbers are from the last read\./)).toBeInTheDocument();
     expect(screen.getByText("Cash dips to $8,000 the week of Nov 9")).toBeInTheDocument();
   });

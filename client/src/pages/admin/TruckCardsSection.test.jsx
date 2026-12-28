@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import TruckCardsSection from "./TruckCardsSection";
 
 afterEach(() => {
@@ -70,28 +70,22 @@ const SAMPLE_PAYLOAD = {
 describe("TruckCardsSection", () => {
   it("leaves the colours on the screen to the theme, so the rates stay readable in dark mode", () => {
     const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "truck-cards.css"), "utf8");
-    const [screenRules] = css.split("@media print");
-    expect(screenRules).toContain(".truck-card-table");
-    expect(screenRules).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|:\s*(?:white|black)\b/i);
+    expect(css).toContain(".truck-card-table");
+    expect(css).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|:\s*(?:white|black)\b/i);
   });
 
-  it("stacks the rows on a phone screen only, so wide screens and the paper keep their tables", () => {
+  it("stacks the rows on a phone screen only, so wide screens keep their tables", () => {
     const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "truck-cards.css"), "utf8");
-    // "not" negates a whole media query: "not print and (max-width: ...)" also matches paper and wide screens.
     expect(css).toContain("@media screen and (max-width: 767px)");
-    expect(css).not.toMatch(/@media not print and/);
   });
 
-  it("renders all live sheets, mounts print portal, filters in-stock items, and triggers print", async () => {
+  it("renders all live sheets and leaves out what is not in stock when asked", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,
       json: async () => SAMPLE_PAYLOAD,
     });
-    const printSpy = vi.spyOn(window, "print").mockImplementation(() => {});
-
     render(<TruckCardsSection />);
     await waitFor(() => expect(screen.getAllByText(/LESCO 10-0-22/i).length).toBeGreaterThan(0));
-    expect(document.querySelector(".truck-cards-print-sheet")).toBeTruthy();
     expect(screen.getAllByText(/AzProp Select/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/Kontos Insecticide\/Miticide/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/Never more than 1¼ lb per 100 sq ft/i).length).toBeGreaterThan(0);
@@ -104,19 +98,14 @@ describe("TruckCardsSection", () => {
 
     fireEvent.click(screen.getByLabelText(/In stock only/i));
     expect(screen.queryByText(/Zero Stock Granular/i)).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: /Print \/ Save PDF/i }));
-    expect(printSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("shows and prints only the chosen sheet", async () => {
+  it("shows only the chosen sheet", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue({ ok: true, json: async () => SAMPLE_PAYLOAD });
     render(<TruckCardsSection />);
     fireEvent.click(await screen.findByRole("tab", { name: "Spreader" }));
     expect(screen.getByRole("tab", { name: "Spreader" })).toHaveAttribute("aria-selected", "true");
-    const paper = document.querySelector(".truck-cards-print-sheet");
-    expect(screen.getAllByTestId(/^truck-card-/).map((sheet) => sheet.dataset.testid)).toEqual(["truck-card-spreader", "truck-card-spreader"]);
-    expect(within(paper).getAllByTestId(/^truck-card-/)).toHaveLength(1);
+    expect(screen.getAllByTestId(/^truck-card-/).map((sheet) => sheet.dataset.testid)).toEqual(["truck-card-spreader"]);
   });
 
   it("names every amount, so a stacked row on a phone still says which tank it is for", async () => {
@@ -147,5 +136,24 @@ describe("TruckCardsSection", () => {
     expect(screen.queryByText(/LESCO 10-0-22/)).not.toBeInTheDocument();
     await act(async () => answer({ ok: true, json: async () => SAMPLE_PAYLOAD }));
     expect(screen.getAllByText(/LESCO 10-0-22/).length).toBeGreaterThan(0);
+  });
+
+  it("downloads the PDF of the sheets on the screen: the one picked, and only what is in stock", async () => {
+    const pdf = { ok: true, headers: new Headers({ "Content-Type": "application/pdf", "Content-Disposition": 'attachment; filename="cards.pdf"' }), blob: async () => new Blob(["%PDF-"]) };
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => (String(url).includes("pdf=1") ? pdf : { ok: true, json: async () => SAMPLE_PAYLOAD }));
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:cards", revokeObjectURL: () => {} }));
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    render(<TruckCardsSection />);
+    const download = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Download" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Download" })).toBeEnabled());
+      return String(fetchSpy.mock.lastCall[0]).replace(/^.*truck-cards/, "");
+    };
+    expect(await download()).toBe("?pdf=1&sheet=all");
+    fireEvent.click(screen.getByRole("tab", { name: "Tree & Shrub" }));
+    fireEvent.click(screen.getByLabelText(/In stock only/i));
+    expect(await download()).toBe("?pdf=1&sheet=tree_shrub&inStock=1");
+    expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

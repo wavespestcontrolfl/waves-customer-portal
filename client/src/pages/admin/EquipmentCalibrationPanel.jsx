@@ -1,11 +1,11 @@
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
-import { Button, Field, Input, Select, Textarea, Card, ActionFeedback } from "../../components/ui";
-import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { Button, Field, Input, Textarea, Card, ActionFeedback, cn } from "../../components/ui";
+import { Fragment, useState, useEffect, useCallback, useRef } from "react";
+import { ChevronRight } from "lucide-react";
 import PestBandTests from "./PestBandTests";
-import { etDateString, etDatetimeLocalToISO, formatETDate, formatETTime } from "../../lib/timezone";
+import { etDateString, etDatetimeLocalToISO, formatETDate } from "../../lib/timezone";
 // admin-ui-standard: v1
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
-// Match LawnAssessmentPanel's V2 token pass for visual consistency.
 
 function adminFetch(path, options = {}) {
   return fetch(`${API_BASE}${path}`, {
@@ -24,9 +24,6 @@ function adminFetch(path, options = {}) {
 }
 // Pure: gal/1,000 sqft = captured_gallons / (test_area_sqft / 1000).
 // Returns null when inputs aren't both finite + positive.
-
-// Pure: gal/1,000 sqft = captured_gallons / (test_area_sqft / 1000).
-// Returns null when inputs aren't both finite + positive.
 export function computeCarrierRate(testAreaSqft, capturedGallons) {
   const a = Number(testAreaSqft);
   const g = Number(capturedGallons);
@@ -38,706 +35,309 @@ function calibrationStatusLabel(status) {
   if (status === "field_verified") return "Field verified";
   // The owner's standing number (owner 2026-11-27, "we will use the best guess"): not a sprayer test.
   if (status === "owner_estimate") return "Owner estimate";
-  if (status === "estimated_not_field_verified") {
-    return "Estimated, not field verified";
-  }
-  return status || "Unspecified";
+  if (status === "estimated_not_field_verified") return "Estimate, not field verified";
+  return status ? status.replace(/_/g, " ").replace(/^./, c => c.toUpperCase()) : "";
 }
 // A row with no expiry shows no expiry line. An owner estimate with no expiry (owner 2026-11-27) is never prompted for a field test;
 // any other row that is not field verified is (an estimate with no expiry still is: the tank sheet asks for its test).
 const standingEstimate = (calibration) => calibration.calibration_status === "owner_estimate" && !calibration.expires_at;
 const promptsVerify = (calibration) => calibration.calibration_status !== "field_verified" && !standingEstimate(calibration);
-function CalibrationExpiry({ expiresAt }) {
-  if (!expiresAt) return null;
-  return <div>
-      {" "}
-      <span style={{
-      color: "var(--text-tertiary)"
-    }}>
-        expires:
-      </span>{" "}
-      <span>{formatETDate(expiresAt)}</span>{" "}
+const expired = (calibration) => Boolean(calibration?.expires_at) && Date.parse(calibration.expires_at) < Date.now();
+const rateText = (rate) => `${Number(rate)} gal per 1,000 sq ft`;
+const loaded = { value: null, error: "", pending: true };
+
+// One save at a time. `run(work)` answers whether it went through; a refusal is kept in `error`.
+function useSaving(onBusy) {
+  const working = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const mark = (value) => {
+    working.current = value;
+    setBusy(value);
+    onBusy(value);
+  };
+  const run = async (failed, work) => {
+    if (working.current) return false;
+    mark(true);
+    setError("");
+    try {
+      await work();
+      return true;
+    } catch (e) {
+      setError(`${failed}: ${e.message}`);
+      return false;
+    } finally {
+      mark(false);
+    }
+  };
+  return { busy, error, run };
+}
+
+function useForm(empty) {
+  const [form, setForm] = useState(empty);
+  const field = (key) => ({ value: form[key], onChange: (event) => setForm({ ...form, [key]: event.target.value }) });
+  return { form, field, clear: () => setForm(empty) };
+}
+
+function VerifyForm({ calibration, onSaved, onCancel, onBusy }) {
+  const { form, field } = useForm(() => ({ area: "", gallons: "", date: etDateString(), notes: "" }));
+  const { busy, error, run } = useSaving(onBusy);
+  const rate = computeCarrierRate(form.area, form.gallons);
+  const save = () => run("Verification failed", async () => {
+    const d = await adminFetch(`/admin/equipment-systems/calibrations/${calibration.id}/verify`, {
+      method: "POST",
+      body: JSON.stringify({
+        verified_test_area_sqft: Number(form.area),
+        verified_captured_gallons: Number(form.gallons),
+        verified_at: etDatetimeLocalToISO(`${form.date}T12:00`),
+        verification_notes: form.notes || null
+      })
+    });
+    onSaved(d.calibration);
+  });
+  return <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
+      <Field label="Square feet sprayed"><Input type="number" inputMode="numeric" step="1" disabled={busy} {...field("area")} /></Field>
+      <Field label="Gallons used"><Input type="number" inputMode="decimal" step="0.01" disabled={busy} {...field("gallons")} /></Field>
+      <Field label="Date tested"><Input type="date" disabled={busy} {...field("date")} /></Field>
+      <Field label="Notes" className="md:col-span-2"><Textarea rows={2} disabled={busy} {...field("notes")} /></Field>
+      {rate != null && <div role="status" className="text-14 font-medium md:col-span-2">{rateText(rate)}</div>}
+      {error && <ActionFeedback error className="md:col-span-2">{error}</ActionFeedback>}
+      <div className="flex gap-2 md:col-span-2 [&>*]:flex-1 md:[&>*]:flex-none">
+        <Button type="button" variant="primary" disabled={rate == null || !form.date || busy} loading={busy} onClick={save}>Save</Button>
+        <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
+      </div>
     </div>;
 }
+
+const NEW_TEST = { area: "", gallons: "", pressure: "", rpm: "", notes: "" };
+function NewTestForm({ systemId, onSaved, onBusy }) {
+  const { form, field, clear } = useForm(NEW_TEST);
+  const { busy, error, run } = useSaving(onBusy);
+  const [saved, setSaved] = useState(false);
+  const rate = computeCarrierRate(form.area, form.gallons);
+  const save = async () => {
+    setSaved(false);
+    const done = await run("Save failed", async () => {
+      const payload = { carrier_gal_per_1000: rate, test_area_sqft: Number(form.area), captured_gallons: Number(form.gallons) };
+      if (form.pressure !== "") payload.pressure_psi = Number(form.pressure);
+      if (form.rpm !== "") payload.engine_rpm_setting = String(form.rpm);
+      if (form.notes !== "") payload.notes = form.notes;
+      const d = await adminFetch(`/admin/equipment-systems/${systemId}/calibrations`, { method: "POST", body: JSON.stringify(payload) });
+      onSaved(d.calibration);
+    });
+    if (!done) return;
+    clear();
+    setSaved(true);
+  };
+  return <div className="mt-4">
+      <h3 className="mb-3 text-14 font-medium text-ink-primary">New calibration test</h3>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Square feet sprayed"><Input type="number" inputMode="decimal" step="1" disabled={busy} {...field("area")} /></Field>
+        <Field label="Gallons used"><Input type="number" inputMode="decimal" step="0.01" disabled={busy} {...field("gallons")} /></Field>
+        <Field label="Pressure (PSI)"><Input type="number" inputMode="decimal" step="1" disabled={busy} {...field("pressure")} /></Field>
+        <Field label="Engine RPM"><Input type="text" disabled={busy} {...field("rpm")} /></Field>
+        <Field label="Notes" className="col-span-2"><Textarea rows={2} disabled={busy} {...field("notes")} /></Field>
+      </div>
+      {rate != null && <div role="status" className="mt-3 text-14 font-medium">{rateText(rate)}</div>}
+      {error && <ActionFeedback error className="mt-3">{error}</ActionFeedback>}
+      <Button type="button" variant="primary" className="mt-3 w-full md:w-auto" disabled={rate == null || busy} loading={busy} onClick={save}>Save calibration</Button>
+      {saved && <div role="status" className="mt-2 text-14">Saved</div>}
+    </div>;
+}
+
+const assetName = (asset) => asset && [asset.asset_tag, asset.name].filter(Boolean).join(" ");
+const names = (assets) => (assets || []).map(assetName).join(", ");
+// What the sprayer is made of, from the office's report. A technician gets no report, so no links.
+function linkFacts(link) {
+  if (!link) return [];
+  const parts = Object.entries(link.component_assets || {}).filter(([, asset]) => asset);
+  return [
+    ["Asset", assetName(link.primary_equipment)],
+    ...parts.map(([role, asset]) => [role.replace(/_/g, " ").replace(/^./, c => c.toUpperCase()), assetName(asset)]),
+  ];
+}
+function verifiedText({ verified_at: at, verified_test_area_sqft: area, verified_captured_gallons: gallons }) {
+  if (!at) return "";
+  return [formatETDate(at), area && `${Number(area)} sq ft`, gallons && `${Number(gallons)} gal`].filter(Boolean).join(", ");
+}
+
+function SystemFacts({ system, calibration, link }) {
+  const facts = [
+    ["Expires", calibration?.expires_at && formatETDate(calibration.expires_at)],
+    ["Verified", calibration && verifiedText(calibration)],
+    ["Tank", system.tank_capacity_gal && `${Number(system.tank_capacity_gal)} gal`],
+    ...linkFacts(link),
+    ["Notes", system.notes],
+  ].filter(([, value]) => value);
+  return <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-14">
+      {facts.map(([label, value]) => <Fragment key={label}><dt className="text-ink-secondary">{label}</dt><dd className="m-0 min-w-0 text-ink-primary [overflow-wrap:anywhere]">{value}</dd></Fragment>)}
+    </dl>;
+}
+
+// The opened sprayer. It is read again on opening, so what a save replaces is what the server holds now.
+function SystemDetail({ system, link, readOnly, busy, onCalibration, onBusy }) {
+  const [detail, setDetail] = useState(loaded);
+  const [attempt, setAttempt] = useState(0);
+  const [verifying, setVerifying] = useState(false);
+  const announce = useRef(onCalibration);
+  announce.current = onCalibration;
+  useEffect(() => {
+    let stale = false;
+    setDetail(loaded);
+    adminFetch(`/admin/equipment-systems/${system.id}`).then(value => {
+      if (stale) return;
+      setDetail({ value, error: "", pending: false });
+      announce.current(value.calibration || null, false);
+    }).catch(error => {
+      if (!stale) setDetail({ value: null, error: error.message, pending: false });
+    });
+    return () => {
+      stale = true;
+    };
+  }, [system.id, attempt]);
+  if (detail.error) return <ActionFeedback error onRetry={() => setAttempt(n => n + 1)}>Could not load current calibration: {detail.error}</ActionFeedback>;
+  if (detail.pending) return <div className="text-14 text-ink-secondary">Loading current calibration…</div>;
+  const calibration = detail.value.calibration || null;
+  const onSaved = (next) => {
+    setVerifying(false);
+    setDetail(current => ({ ...current, value: { ...current.value, calibration: next } }));
+    onCalibration(next, true);
+  };
+  return <>
+      {!calibration && <div className="mb-2 text-14 text-alert-fg">Treatment plans cannot use it until it is calibrated.</div>}
+      <SystemFacts system={system} calibration={calibration} link={link} />
+      {!readOnly && calibration && promptsVerify(calibration) && !verifying && <Button type="button" variant="primary" className="mt-4 w-full md:w-auto" disabled={busy} onClick={() => setVerifying(true)}>Verify</Button>}
+      {verifying && <VerifyForm calibration={calibration} onSaved={onSaved} onCancel={() => setVerifying(false)} onBusy={onBusy} />}
+      <PestBandTests detail={detail.value} readOnly={readOnly} request={adminFetch} />
+      {!readOnly && !verifying && <NewTestForm systemId={system.id} onSaved={onSaved} onBusy={onBusy} />}
+    </>;
+}
+
+// `calibration`: undefined while the numbers are not known, null when the sprayer has none.
+function CalibrationText({ calibration }) {
+  if (calibration === undefined) return null;
+  if (calibration === null) return <span className="font-semibold text-alert-fg">Not calibrated</span>;
+  return <>
+      <span className="font-medium u-nums">{rateText(calibration.carrier_gal_per_1000)}</span>
+      {expired(calibration)
+        ? <span className="font-semibold text-alert-fg">Expired</span>
+        : <span>{calibrationStatusLabel(calibration.calibration_status)}</span>}
+    </>;
+}
+
+function SystemRow({ system, calibration, open, locked, onToggle, children }) {
+  return <li className="border-t border-zinc-200 first:border-t-0">
+      <button type="button" aria-expanded={open} disabled={locked} onClick={onToggle} className="u-focus-ring flex min-h-[64px] w-full items-center gap-3 border-0 bg-transparent px-3 py-3 text-left">
+        <span className="min-w-0 flex-1">
+          <span className="block text-16 font-semibold text-ink-primary [overflow-wrap:anywhere]">{system.name}</span>
+          <span className="mt-1 flex flex-wrap gap-x-3 text-14 text-ink-secondary"><CalibrationText calibration={calibration} /></span>
+        </span>
+        <ChevronRight size={16} aria-hidden="true" className={cn("shrink-0 text-ink-tertiary transition-transform", open && "rotate-90")} />
+      </button>
+      {open && <div className="px-3 pb-4">{children}</div>}
+    </li>;
+}
+
+// The sprayers and the active number of each. The numbers are a read of their own: if it fails the list still opens.
+function useSystems() {
+  const [systems, setSystems] = useState(loaded);
+  const [numbers, setNumbers] = useState(loaded);
+  const load = useCallback(() => {
+    const read = async (path, key, set) => {
+      set(loaded);
+      try {
+        const d = await adminFetch(path);
+        set({ value: d[key] || [], error: "", pending: false });
+      } catch (error) {
+        set({ value: null, error: error.message, pending: false });
+      }
+    };
+    read("/admin/equipment-systems", "systems", setSystems);
+    read("/admin/equipment-systems/calibrations", "calibrations", setNumbers);
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  // What one sprayer's own read or save answered counts over the list, and stands when the list could not be read.
+  const [own, setOwn] = useState({});
+  const replace = (systemId, calibration) => setOwn(current => ({ ...current, [systemId]: calibration }));
+  const numberOf = (systemId) => {
+    if (systemId in own) return own[systemId];
+    return numbers.value ? numbers.value.find(row => row.equipment_system_id === systemId) || null : undefined;
+  };
+  return { systems, numbersError: numbers.error, load, replace, numberOf };
+}
+
+// The reconciliation report names the tax register's purchase cost and book value, so the server answers the office only:
+// a technician never asks (owner 2026-11-04).
+function useReport(readOnly, busy) {
+  const [report, setReport] = useState(null);
+  const [error, setError] = useState("");
+  const sequence = useRef(0);
+  const load = useCallback(async () => {
+    if (readOnly) return;
+    const seq = ++sequence.current;
+    setError("");
+    try {
+      const d = await adminFetch("/admin/equipment-systems/reconciliation");
+      if (seq === sequence.current) setReport(d);
+    } catch (e) {
+      if (seq === sequence.current) setError(e.message);
+    }
+  }, [readOnly]);
+  useEffect(() => { load(); }, [load]);
+  useVisiblePageRefresh(load, { intervalMs: 0, enabled: !readOnly && !busy });
+  return { report, error, load };
+}
+
 // readOnly: technicians see calibrations but cannot record or verify them
 // (owner 2026-10-03: calibration is not set up yet; skipped for now).
 export default function EquipmentCalibrationPanel({ readOnly = false } = {}) {
-  const actionRef = useRef(false);
-  const [actionError, setActionError] = useState("");
-  const [systems, setSystems] = useState([]);
-  const [selectedSystemId, setSelectedSystemId] = useState("");
-  const [activeCalibration, setActiveCalibration] = useState(null);
-  const [systemDetail, setSystemDetail] = useState(null);
-  const [testAreaSqft, setTestAreaSqft] = useState("");
-  const [capturedGallons, setCapturedGallons] = useState("");
-  const [pressurePsi, setPressurePsi] = useState("");
-  const [enginRpm, setEngineRpm] = useState("");
-  const [notes, setNotes] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [savedAt, setSavedAt] = useState(null);
-  const [verifyOpen, setVerifyOpen] = useState(false);
-  const [verifyTestAreaSqft, setVerifyTestAreaSqft] = useState("");
-  const [verifyCapturedGallons, setVerifyCapturedGallons] = useState("");
-  const [verifyDate, setVerifyDate] = useState(etDateString);
-  const [verifyNotes, setVerifyNotes] = useState("");
-  const [verifying, setVerifying] = useState(false);
-  const busy = saving || verifying;
-  const [reconciliation, setReconciliation] = useState(null);
-  const [reconciliationLoading, setReconciliationLoading] = useState(false);
-  const [systemsLoading, setSystemsLoading] = useState(true);
-  const [systemsError, setSystemsError] = useState("");
-  const [reconciliationError, setReconciliationError] = useState("");
-  const [detailError, setDetailError] = useState("");
-  const [detailAttempt, setDetailAttempt] = useState(0);
-  const reconciliationSequence = useRef(0);
-  const loadReconciliation = useCallback(async ({ background = false } = {}) => {
-    // The reconciliation report names the tax register's purchase cost and
-    // book value, so the server answers the office only: a technician never
-    // asks (owner 2026-11-04).
-    if (readOnly) return;
-    const seq = ++reconciliationSequence.current;
-    if (!background) setReconciliationLoading(true);
-    setReconciliationError("");
-    try {
-      const d = await adminFetch("/admin/equipment-systems/reconciliation");
-      if (seq === reconciliationSequence.current) setReconciliation(d);
-    } catch (error) {
-      if (seq === reconciliationSequence.current) setReconciliationError(error.message);
-    } finally {
-      if (!background) setReconciliationLoading(false);
-    }
-  }, [readOnly]);
-  const loadSystems = useCallback(async () => {
-    setSystemsLoading(true);
-    setSystemsError("");
-    try {
-      const d = await adminFetch("/admin/equipment-systems");
-      setSystems(d.systems || []);
-    } catch (error) {
-      setSystemsError(error.message);
-    } finally {
-      setSystemsLoading(false);
-    }
-  }, []);
-  useEffect(() => {
-    loadSystems();
-    loadReconciliation();
-  }, [loadSystems, loadReconciliation]);
-  useVisiblePageRefresh(() => loadReconciliation({ background: true }), {
-    intervalMs: 0, enabled: !readOnly && !busy && !reconciliationLoading,
-  });
-  // When the tech picks a system, fetch its current active calibration
-  // so they can see what they're about to supersede.
-  //
-  // Stale-response guard: if the tech rapidly switches systems, an older
-  // fetch could resolve after a newer one and overwrite the displayed
-  // active calibration with data for the wrong rig. The cleanup function
-  // sets `cancelled = true` before the next effect runs, and every state
-  // setter checks it before applying. This is especially important here
-  // because the displayed "Current active calibration" is what the tech
-  // sees right before saving a superseding row — wrong display could
-  // cause them to overwrite the wrong rig.
-  useEffect(() => {
-    if (!selectedSystemId) {
-      setActiveCalibration(null);
-      setSystemDetail(null);
-      setLoading(false);
-      setDetailError("");
-      setVerifyOpen(false);
-      return undefined;
-    }
-    let cancelled = false;
-    setLoading(true);
-    setDetailError("");
-    setActiveCalibration(null);
-    setSystemDetail(null);
-    setVerifyOpen(false);
-    adminFetch(`/admin/equipment-systems/${selectedSystemId}`).then(d => {
-      if (cancelled) return;
-      setActiveCalibration(d.calibration || null);
-      setSystemDetail(d);
-    }).catch(error => {
-      if (!cancelled) setDetailError(error.message);
-    }).finally(() => {
-      if (!cancelled) setLoading(false);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedSystemId, detailAttempt]);
-  const computedRate = useMemo(() => computeCarrierRate(testAreaSqft, capturedGallons), [testAreaSqft, capturedGallons]);
-  const verificationComputedRate = useMemo(() => computeCarrierRate(verifyTestAreaSqft, verifyCapturedGallons), [verifyTestAreaSqft, verifyCapturedGallons]);
-  const selectedSystem = systems.find(s => s.id === selectedSystemId);
-  const selectedReconciliationSystem = reconciliation?.systems?.find(s => s.id === selectedSystemId);
-  const canSave = !!selectedSystemId && computedRate != null && !busy && !loading && !detailError && !systemsError;
-  const canVerify = !!activeCalibration && verificationComputedRate != null && !!verifyDate && !busy && !loading && !detailError;
-  const handleSave = async () => {
-    if (actionRef.current) return;
-    actionRef.current = true;
-    setActionError("");
-    try {
-      if (!canSave) return;
-      setSaving(true);
-      setSavedAt(null);
-      // Capture the system-at-save so we can detect a switch during the
-      // POST roundtrip. Without this, clicking Save for system A and
-      // then switching to system B before the response resolves would
-      // call setActiveCalibration with A's calibration while the UI is
-      // showing B — the tech would see B's name + A's carrier rate.
-      const systemAtSave = selectedSystemId;
-      try {
-        const payload = {
-          carrier_gal_per_1000: computedRate,
-          test_area_sqft: Number(testAreaSqft),
-          captured_gallons: Number(capturedGallons)
-        };
-        if (pressurePsi !== "") payload.pressure_psi = Number(pressurePsi);
-        if (enginRpm !== "") payload.engine_rpm_setting = String(enginRpm);
-        if (notes !== "") payload.notes = notes;
-        const d = await adminFetch(`/admin/equipment-systems/${systemAtSave}/calibrations`, {
-          method: "POST",
-          body: JSON.stringify(payload)
-        });
-        // Only commit the response into UI state if the user is still
-        // looking at the system we saved against. Otherwise, the
-        // useEffect on selectedSystemId will refetch the new system's
-        // calibration and we leave the response on the floor.
-        if (systemAtSave !== selectedSystemId) return;
-        setActiveCalibration(d.calibration);
-        setSavedAt(new Date());
-        // Clear the form except the picked system — tech can immediately
-        // re-calibrate the same rig on a different course if needed.
-        setTestAreaSqft("");
-        setCapturedGallons("");
-        setPressurePsi("");
-        setEngineRpm("");
-        setNotes("");
-        loadReconciliation();
-      } catch (e) {
-        setActionError("Save failed: " + e.message);
-      } finally {
-        setSaving(false);
-      }
-    } finally {
-      actionRef.current = false;
-    }
+  const [openId, setOpenId] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const { systems, numbersError, load, replace, numberOf } = useSystems();
+  const report = useReport(readOnly, busy);
+  const onCalibration = (systemId) => (calibration, saved) => {
+    replace(systemId, calibration);
+    if (saved) report.load();
   };
-  const handleVerifyCalibration = async () => {
-    if (actionRef.current) return;
-    actionRef.current = true;
-    setActionError("");
-    try {
-      if (!canVerify) return;
-      setVerifying(true);
-      try {
-        const d = await adminFetch(`/admin/equipment-systems/calibrations/${activeCalibration.id}/verify`, {
-          method: "POST",
-          body: JSON.stringify({
-            verified_test_area_sqft: Number(verifyTestAreaSqft),
-            verified_captured_gallons: Number(verifyCapturedGallons),
-            verified_at: etDatetimeLocalToISO(`${verifyDate}T12:00`),
-            verification_notes: verifyNotes || null
-          })
-        });
-        setActiveCalibration(d.calibration);
-        setVerifyOpen(false);
-        setVerifyTestAreaSqft("");
-        setVerifyCapturedGallons("");
-        setVerifyDate(etDateString());
-        setVerifyNotes("");
-        loadReconciliation();
-      } catch (e) {
-        setActionError("Verification failed: " + e.message);
-      } finally {
-        setVerifying(false);
-      }
-    } finally {
-      actionRef.current = false;
-    }
-  };
-  return <div style={{
-    maxWidth: 900,
-    margin: "0 auto"
-  }}>
-      {actionError && <ActionFeedback error className="mb-4">
-          {actionError}
-        </ActionFeedback>}{" "}
-      {systemsError && <ActionFeedback error onRetry={loadSystems} className="mb-4">
-          Could not load equipment systems: {systemsError}
-        </ActionFeedback>}
-      {systemsLoading && <div className="min-h-24 text-zinc-500">Loading equipment systems…</div>}
-      {!systemsLoading && !systemsError && systems.length === 0 && <Card className="p-4 mb-4 text-zinc-500">
-          No equipment systems are available for calibration.
+  return <div>
+      {(systems.error || numbersError) && <ActionFeedback error onRetry={load} className="mb-4">Could not load calibrations: {systems.error || numbersError}</ActionFeedback>}
+      {systems.pending && <div className="min-h-24 text-ink-secondary">Loading calibrations…</div>}
+      {systems.value?.length === 0 && <Card className="p-6 text-ink-secondary">No sprayers</Card>}
+      {systems.value?.length > 0 && <Card className="overflow-hidden">
+          <ul className="m-0 list-none p-0">
+            {systems.value.map(system => <SystemRow key={system.id} system={system} calibration={numberOf(system.id)} open={openId === system.id} locked={busy} onToggle={() => setOpenId(openId === system.id ? null : system.id)}>
+                <SystemDetail system={system} link={report.report?.systems?.find(s => s.id === system.id)} readOnly={readOnly} busy={busy} onCalibration={onCalibration(system.id)} onBusy={setBusy} />
+              </SystemRow>)}
+          </ul>
         </Card>}
-      {reconciliationError && <ActionFeedback error onRetry={loadReconciliation} className="mb-4">
-          Could not load equipment reconciliation: {reconciliationError}
-        </ActionFeedback>}
-      <Card style={{
-      marginBottom: 16
-    }} className="p-4 mb-3">
-        {" "}
-        <Field label="Equipment system" className="min-w-0">
-          <Select data-swipe-free value={selectedSystemId} onChange={e => setSelectedSystemId(e.target.value)} style={{
-          marginBottom: 0
-        }} disabled={busy}>
-            {" "}
-            <option value="">— select a spray rig —</option>
-            {systems.map(s => <option key={s.id} value={s.id}>
-                {s.name} ({s.system_type?.replace(/_/g, " ")}
-                {s.tank_capacity_gal ? `, ${s.tank_capacity_gal} gal` : ""})
-              </option>)}
-          </Select>
-        </Field>
-        {selectedSystem?.notes && <div style={{
-        marginTop: 10,
-        padding: "8px 10px",
-        background: "var(--surface-hover)",
-        borderRadius: 6,
-        fontSize: 14,
-        color: "var(--text-secondary)",
-        lineHeight: 1.4
-      }}>
-            {selectedSystem.notes}
-          </div>}
-        {selectedReconciliationSystem && <SystemLinkSummary system={selectedReconciliationSystem} />}
-        {/* Current active calibration — what we'll supersede on save */}
-        {selectedSystemId && (loading ? <div style={{
-        marginTop: 12,
-        color: "var(--text-tertiary)",
-        fontSize: 14
-      }}>
-              Loading current calibration…
-            </div> : detailError ? <ActionFeedback error onRetry={() => setDetailAttempt(v => v + 1)} className="mt-4">
-              Could not load current calibration: {detailError}
-            </ActionFeedback> : activeCalibration ? <div style={{
-        marginTop: 12,
-        padding: 10,
-        background: "var(--surface-hover)",
-        borderRadius: 8,
-        fontSize: 14,
-        color: "var(--text-secondary)"
-      }}>
-              {" "}
-              <div style={{
-          fontWeight: 500,
-          color: "var(--text-primary)",
-          marginBottom: 4
-        }}>
-                Current active calibration
-              </div>{" "}
-              <div style={{
-          display: "flex",
-          gap: 16,
-          alignItems: "baseline",
-          flexWrap: "wrap"
-        }}>
-                {" "}
-                <div>
-                  {" "}
-                  <span style={{
-              color: "var(--text-tertiary)"
-            }}>
-                    status:
-                  </span>{" "}
-                  <span style={{
-              fontWeight: 500,
-              color: activeCalibration.calibration_status === "field_verified" ? "var(--text-primary)" : "var(--text-secondary)"
-            }}>
-                    {calibrationStatusLabel(activeCalibration.calibration_status)}
-                  </span>{" "}
-                </div>{" "}
-                <div>
-                  {" "}
-                  <span style={{
-              color: "var(--text-tertiary)"
-            }}>
-                    carrier:
-                  </span>{" "}
-                  <span style={{
-              fontWeight: 500
-            }}>
-                    {activeCalibration.carrier_gal_per_1000}
-                  </span>{" "}
-                  <span style={{
-              color: "var(--text-tertiary)"
-            }}>
-                    gal/1,000 sqft
-                  </span>{" "}
-                </div>{" "}
-                <CalibrationExpiry expiresAt={activeCalibration.expires_at} />{" "}
-              </div>{" "}
-              {activeCalibration.verified_at && <div style={{
-          marginTop: 6,
-          color: "var(--text-tertiary)"
-        }}>
-                  Verified{" "}
-                  {formatETDate(activeCalibration.verified_at)}
-                  {activeCalibration.verified_test_area_sqft ? ` over ${activeCalibration.verified_test_area_sqft} sqft` : ""}
-                  {activeCalibration.verified_captured_gallons ? ` using ${activeCalibration.verified_captured_gallons} gal` : ""}
-                </div>}
-              {!readOnly && promptsVerify(activeCalibration) && <div style={{
-          marginTop: 10
-        }}>
-                  {verifyOpen ? <Button type="button" onClick={() => setVerifyOpen(false)} variant="ghost" className="min-w-11" disabled={busy}>
-                      Close verification
-                    </Button> : <Button type="button" onClick={() => setVerifyOpen(true)} variant="primary" className="min-w-11" disabled={busy}>
-                      Verify Calibration
-                    </Button>}
-                </div>}
-              {!readOnly && verifyOpen && <Card style={{
-          marginTop: 10,
-          padding: 10
-        }}>
-                  <div style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
-            gap: 10,
-            marginBottom: 10
-          }}>
-                    <div>
-                      <Field label="Measured sqft" className="min-w-0">
-                        <Input type="number" inputMode="numeric" step="1" value={verifyTestAreaSqft} onChange={e => setVerifyTestAreaSqft(e.target.value)} disabled={busy} />
-                      </Field>
-                    </div>
-                    <div>
-                      <Field label="Measured gallons" className="min-w-0">
-                        <Input type="number" inputMode="decimal" step="0.01" value={verifyCapturedGallons} onChange={e => setVerifyCapturedGallons(e.target.value)} disabled={busy} />
-                      </Field>
-                    </div>
-                    <div>
-                      <Field label="Verification date" className="min-w-0">
-                        <Input type="date" value={verifyDate} onChange={e => setVerifyDate(e.target.value)} disabled={busy} />
-                      </Field>
-                    </div>
-                  </div>
-                  <div style={{
-            marginBottom: 10,
-            padding: 10,
-            background: "var(--surface-hover)",
-            borderRadius: 8
-          }}>
-                    <span style={{
-              color: "var(--text-secondary)"
-            }}>
-                      Verified carrier:
-                    </span>{" "}
-                    <span style={{
-              fontWeight: 500
-            }}>
-                      {verificationComputedRate != null ? `${verificationComputedRate} gal/1,000 sqft` : "—"}
-                    </span>
-                  </div>
-                  <div style={{
-            marginBottom: 10
-          }}>
-                    <Field label="Verification notes" className="min-w-0">
-                      <Textarea rows={2} value={verifyNotes} onChange={e => setVerifyNotes(e.target.value)} style={{
-                resize: "vertical"
-              }} disabled={busy} />
-                    </Field>
-                  </div>
-                  <Button type="button" onClick={handleVerifyCalibration} disabled={!canVerify} style={{
-            width: "100%"
-          }} variant="primary" loading={verifying} className="min-w-11">
-                    {"Mark Field Verified"}
-                  </Button>
-                </Card>}
-            </div> : <div style={{
-        marginTop: 12,
-        padding: 10,
-        background: "var(--surface-hover)",
-        borderRadius: 8,
-        fontSize: 14,
-        color: "var(--text-secondary)"
-      }}>
-              No active calibration. Plan engine cannot use this rig until one
-              is recorded.
-            </div>)}
-      </Card>
-      <PestBandTests detail={systemDetail} readOnly={readOnly} request={adminFetch} />
-      {/* Calibration form */}
-      {!readOnly && (<Card style={{
-      marginBottom: 16
-    }} className="p-4 mb-3">
-        {" "}
-        <div style={{
-        fontSize: 14,
-        fontWeight: 500,
-        color: "var(--text-primary)",
-        marginBottom: 12
-      }}>
-          New calibration test
-        </div>{" "}
-        <div style={{
-        marginBottom: 12
-      }}>
-          <Field label="Test area (sqft)" className="min-w-0">
-            <Input type="number" inputMode="decimal" step="1" placeholder="e.g. 1000" value={testAreaSqft} onChange={e => setTestAreaSqft(e.target.value)} disabled={busy} />
-          </Field>{" "}
-        </div>{" "}
-        <div style={{
-        marginBottom: 12
-      }}>
-          <Field label="Captured gallons" className="min-w-0">
-            <Input type="number" inputMode="decimal" step="0.01" placeholder="e.g. 2.0" value={capturedGallons} onChange={e => setCapturedGallons(e.target.value)} disabled={busy} />
-          </Field>{" "}
-        </div>
-        {/* Computed carrier rate — read-only, recomputes on each input */}
-        <div style={{
-        marginBottom: 12,
-        padding: 12,
-        background: "var(--surface-hover)",
-        borderRadius: 8,
-        textAlign: "center"
-      }}>
-          <div style={{
-          fontSize: 14,
-          color: "var(--text-secondary)"
-        }}>
-            Computed carrier rate
-          </div>{" "}
-          <div style={{
-          fontSize: 24,
-          fontWeight: 500,
-          color: computedRate != null ? "var(--text-primary)" : "var(--text-secondary)"
-        }}>
-            {computedRate != null ? `${computedRate} gal / 1,000 sqft` : "—"}
-          </div>{" "}
-        </div>
-        {/* Optional context */}
-        <div style={{
-        display: "grid",
-        gridTemplateColumns: "1fr 1fr",
-        gap: 12,
-        marginBottom: 12
-      }}>
-          <div>
-            <Field label="Pressure (PSI, optional)" className="min-w-0">
-              <Input type="number" inputMode="decimal" step="1" value={pressurePsi} onChange={e => setPressurePsi(e.target.value)} disabled={busy} />
-            </Field>{" "}
-          </div>{" "}
-          <div>
-            <Field label="Engine RPM (optional)" className="min-w-0">
-              <Input type="text" value={enginRpm} onChange={e => setEngineRpm(e.target.value)} disabled={busy} />
-            </Field>{" "}
-          </div>{" "}
-        </div>{" "}
-        <div style={{
-        marginBottom: 12
-      }}>
-          <Field label="Notes (optional)" className="min-w-0">
-            <Textarea rows={2} value={notes} onChange={e => setNotes(e.target.value)} style={{
-            resize: "vertical"
-          }} disabled={busy} />
-          </Field>{" "}
-        </div>{" "}
-        <Button onClick={handleSave} disabled={!canSave} style={{
-        width: "100%"
-      }} type="button" variant="primary" className="min-w-11" loading={saving}>
-          Save Calibration (expires in 30 days)
-        </Button>
-        {savedAt && <div style={{
-        marginTop: 10,
-        fontSize: 14,
-        color: "var(--text-primary)",
-        textAlign: "center"
-      }}>
-            Calibration saved at {formatETTime(savedAt, {
-          second: "2-digit"
-        })}
-          </div>}
-      </Card>)}{" "}
-      {!readOnly && <ReconciliationPanel report={reconciliation} loading={reconciliationLoading} />}
+      {report.error && <ActionFeedback error onRetry={report.load} className="mt-4">Could not load missing links: {report.error}</ActionFeedback>}
+      {report.report && <MissingLinks report={report.report} />}
     </div>;
 }
-function assetName(asset) {
-  if (!asset) return null;
-  return `${asset.asset_tag ? `${asset.asset_tag} - ` : ""}${asset.name}`;
+
+// What the server's report says is not linked, by its own rules (a retired item, or one too cheap for the tax register, is no gap).
+const LINK_GAPS = [
+  { title: "Sprayers with no asset", types: ["system_unlinked", "system_inactive_equipment_link"], from: "systems", match: "suggested_equipment_matches" },
+  { title: "Equipment not in the tax register", types: ["equipment_missing_tax_link", "equipment_stale_tax_link"], from: "equipment", match: "suggested_tax_matches" },
+  { title: "Tax register items with no equipment", types: ["tax_asset_unlinked"], from: "tax_register", match: "suggested_equipment_matches" },
+];
+function MissingLinks({ report }) {
+  return LINK_GAPS.map(({ title, types, from, match }) => {
+    const ids = new Set((report.issues || []).filter(issue => types.includes(issue.type)).map(issue => issue.id));
+    const rows = (report[from] || []).filter(row => ids.has(row.id));
+    return rows.length > 0 && <GapList key={title} title={title} rows={rows} match={match} />;
+  });
 }
-function SystemLinkSummary({
-  system
-}) {
-  const componentAssets = Object.entries(system.component_assets || {}).filter(([, asset]) => asset).map(([role, asset]) => ({
-    role,
-    asset
-  }));
-  const suggestions = system.suggested_equipment_matches || [];
-  return <div style={{
-    marginTop: 10,
-    padding: "8px 10px",
-    background: "var(--surface-hover)",
-    borderRadius: 6,
-    fontSize: 14,
-    color: "var(--text-secondary)",
-    lineHeight: 1.4
-  }}>
-      <div style={{
-      fontWeight: 500,
-      color: "var(--text-primary)",
-      marginBottom: 4
-    }}>
-        Operational links
-      </div>
-      {system.primary_equipment ? <div>
-          <span style={{
-        color: "var(--text-tertiary)"
-      }}>
-            Primary:
-          </span>{" "}
-          {assetName(system.primary_equipment)}
-        </div> : <div style={{
-      color: "var(--text-secondary)"
-    }}>
-          No primary equipment linked
-        </div>}
-      {componentAssets.length > 0 && <div style={{
-      marginTop: 4
-    }}>
-          <span style={{
-        color: "var(--text-tertiary)"
-      }}>
-            Components:
-          </span>{" "}
-          {componentAssets.map(({
-        role,
-        asset
-      }) => `${role}: ${assetName(asset)}`).join("; ")}
-        </div>}
-      {!system.primary_equipment && suggestions.length > 0 && <div style={{
-      marginTop: 4,
-      color: "var(--text-tertiary)"
-    }}>
-          Suggested: {suggestions.map(s => assetName(s)).join(", ")}
-        </div>}
-    </div>;
-}
-function ReconciliationPanel({
-  report,
-  loading
-}) {
-  const summary = report?.summary || {};
-  const issues = report?.issues || [];
-  const unlinkedSystems = (report?.systems || []).filter(s => s.active !== false && !(s.active_linked_equipment_ids || s.linked_equipment_ids || []).length);
-  const missingTaxLinks = (report?.equipment || []).filter(e => !e.tax_register && Number(e.purchase_price || 0) > 0);
-  return <Card style={{
-    marginBottom: 16
-  }} className="p-4 mb-3">
-      <div style={{
-      fontSize: 14,
-      fontWeight: 500,
-      color: "var(--text-primary)",
-      marginBottom: 12
-    }}>
-        Equipment reconciliation
-      </div>
-
-      {!report && <div style={{
-      fontSize: 14,
-      color: loading ? "var(--text-tertiary)" : "var(--text-secondary)"
-    }}>
-          {loading ? "Loading reconciliation report..." : "Reconciliation report unavailable."}
-        </div>}
-
-      {report && <>
-          <div style={{
-        display: "grid",
-        gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
-        gap: 8,
-        marginBottom: 14
-      }}>
-            <SummaryTile label="Systems linked" value={`${summary.systems_with_any_equipment_link ?? 0}/${summary.systems_active ?? 0}`} />
-            <SummaryTile label="No system link" value={summary.systems_without_equipment_link ?? 0} color={summary.systems_without_equipment_link > 0 ? "var(--text-secondary)" : "var(--text-primary)"} />
-            <SummaryTile label="Equipment tax links" value={`${summary.equipment_with_tax_link ?? 0}/${summary.equipment_active ?? 0}`} />
-            <SummaryTile label="Tax rows unlinked" value={summary.tax_register_unlinked ?? 0} color={summary.tax_register_unlinked > 0 ? "var(--text-secondary)" : "var(--text-primary)"} />
-          </div>
-
-          {unlinkedSystems.length > 0 && <IssueSection title="Systems needing operational links" rows={unlinkedSystems.slice(0, 5).map(s => ({
-        id: s.id,
-        label: s.name,
-        detail: s.suggested_equipment_matches?.length ? `Suggested: ${s.suggested_equipment_matches.map(m => assetName(m)).join(", ")}` : "No strong match found"
-      }))} />}
-
-          {missingTaxLinks.length > 0 && <IssueSection title="Operational equipment missing tax link" rows={missingTaxLinks.slice(0, 5).map(e => ({
-        id: e.id,
-        label: assetName(e),
-        detail: e.suggested_tax_matches?.length ? `Suggested: ${e.suggested_tax_matches.map(m => m.name).join(", ")}` : "No strong tax-register match found"
-      }))} />}
-
-          {issues.length === 0 && !loading && <div style={{
-        fontSize: 14,
-        color: "var(--text-primary)"
-      }}>
-              No reconciliation issues detected.
-            </div>}
-        </>}
+function GapList({ title, rows, match }) {
+  const [all, setAll] = useState(false);
+  return <Card className="mt-4 p-4">
+      <h3 className="m-0 text-14 font-medium text-ink-primary">{title} <span className="text-ink-secondary u-nums">{rows.length}</span></h3>
+      <ul className="m-0 mt-1 list-none p-0">
+        {(all ? rows : rows.slice(0, 5)).map(row => <li key={row.id} className="border-t border-zinc-200 py-2 text-14 first:border-t-0 [overflow-wrap:anywhere]">
+            {assetName(row)}
+            {row[match]?.length > 0 && <span className="block text-ink-secondary">Maybe {names(row[match])}</span>}
+          </li>)}
+      </ul>
+      {rows.length > 5 && !all && <Button type="button" variant="ghost" onClick={() => setAll(true)}>Load</Button>}
     </Card>;
-}
-function SummaryTile({
-  label,
-  value,
-  color = "var(--text-primary)"
-}) {
-  return <div style={{
-    border: "1px solid var(--border-default)",
-    borderRadius: 8,
-    padding: 10,
-    minHeight: 64
-  }}>
-      <div style={{
-      fontSize: 14,
-      color: "var(--text-tertiary)",
-      marginBottom: 4
-    }}>
-        {label}
-      </div>
-      <div style={{
-      fontSize: 20,
-      fontWeight: 500,
-      color
-    }}>
-        {value}
-      </div>
-    </div>;
-}
-function IssueSection({
-  title,
-  rows
-}) {
-  return <div style={{
-    marginTop: 12
-  }}>
-      <div style={{
-      fontSize: 14,
-      fontWeight: 500,
-      color: "var(--text-primary)"
-    }}>
-        {title}
-      </div>
-      <div style={{
-      marginTop: 6,
-      display: "grid",
-      gap: 6
-    }}>
-        {rows.map(row => <div key={row.id} style={{
-        border: "1px solid var(--border-default)",
-        borderRadius: 8,
-        padding: "8px 10px",
-        fontSize: 14
-      }}>
-            <div style={{
-          color: "var(--text-primary)",
-          fontWeight: 500
-        }}>
-              {row.label}
-            </div>
-            <div style={{
-          color: "var(--text-tertiary)",
-          marginTop: 2
-        }}>
-              {row.detail}
-            </div>
-          </div>)}
-      </div>
-    </div>;
 }

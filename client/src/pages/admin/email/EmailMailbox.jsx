@@ -3,6 +3,7 @@ import { PayeeName } from "../../../components/admin/BrandLogo";
 import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, Paperclip, Star } from "lucide-react";
 import { Button, buttonStyles } from "../../../components/ui/Button";
+import { CloseButton } from "../../../components/ui/CloseButton";
 import { SearchInput } from "../../../components/ui/SearchInput";
 import useIsMobile from "../../../hooks/useIsMobile";
 import { useAdminDialogs } from "../../../hooks/useAdminDialogs";
@@ -188,7 +189,7 @@ function EmailDetails({ email }) {
 // What kind of email this is: the staff member's own pick, or the AI's second look.
 function LabelSheet({ email, labels, onClose, onPick }) {
   return <Sheet open onClose={onClose} ariaLabel="Label" width="sm" swipeToClose>
-    <SheetHeader><h2 className="m-0 text-18 font-medium leading-[1.35]">Label</h2><Button variant="ghost" onClick={onClose}>Close</Button></SheetHeader>
+    <SheetHeader><h2 className="m-0 text-18 font-medium leading-[1.35]">Label</h2><CloseButton onClick={onClose} /></SheetHeader>
     <SheetBody className="space-y-4">
       <Button className="w-full" onClick={() => onPick()}>Let AI choose</Button>
       {labels.length > 0 && <div role="group" aria-label="Labels" className="grid grid-cols-2 gap-2">
@@ -296,7 +297,6 @@ function EmailConversationPane({ active, mailbox, editor, selected, onBack }) {
   if (selected) return <EmailConversation active={active} mailbox={mailbox} editor={editor} onBack={onBack} />;
   return <div className="hidden min-h-80 flex-col items-center justify-center rounded-md border-hairline border-zinc-200 bg-white p-8 text-center xl:flex">
     <h2 className="m-0 mb-2 text-18 font-medium leading-[1.35]">Choose an email</h2>
-    <p className="m-0 max-w-sm text-ink-secondary">Select a message from the inbox to read the conversation and reply.</p>
   </div>;
 }
 

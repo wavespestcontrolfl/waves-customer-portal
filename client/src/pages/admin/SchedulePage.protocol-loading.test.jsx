@@ -21,7 +21,6 @@ function deferred() {
 }
 function fixture(url, label = "Current") {
   const path = new URL(url, "http://localhost").pathname;
-  if (path.endsWith('/intelligence-bar/quick-actions')) return { actions: [] };
   // The job card is gate-off here (GATE_JOB_CARD unset): the legacy tabs render.
   if (path.includes("/protocols/job-card/")) return { enabled: false };
   if (path.endsWith("/turf-profile")) return { profile: { track_key: "A_St_Aug_Sun", lawn_sqft: 10000 } };
@@ -34,6 +33,8 @@ function fixture(url, label = "Current") {
   // The Plan tab's lawn plan read (GET /admin/treatment-plans/:id), unused by these cases.
   if (path.includes("/treatment-plans/")) return { plan: { propertyGate: {}, protocol: { base: [], conditional: [] } } };
   if (path.endsWith("/home-note")) return { note: null, editable: true, customerId: service.customerId };
+  if (path.endsWith("/visit-notes")) return { lines: [], contact: null, offers: [] };
+  if (path.includes("/admin/access-codes/visits/")) return { accessCodes: [] };
   throw new Error(`Unexpected request: ${path}`);
 }
 
@@ -45,7 +46,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("ProtocolPanel mix previews", () => {
-  it("uses the server-selected procedure when enabled and opens its SOP without the annual calendar", async () => {
+  it("uses the server-selected procedure when enabled and shows its steps in place without the annual calendar", async () => {
     vi.stubGlobal('scrollTo', vi.fn());
     fetch.mockImplementation((url) => reply(url.includes('/protocols/job-card/') ? {
       enabled: true, serviceId: service.id, strip: { name: 'Fixture account', program: 'Lawn Care' }, products: [], addons: [], planBlocks: [],
@@ -53,16 +54,11 @@ describe("ProtocolPanel mix previews", () => {
       protocol: { enabled: true, procedure: { name: 'Published fixture protocol', source: 'Published protocol · version 3', title: 'September visit', objective: 'Record current conditions.', visitNotes: [], steps: ['Inspect the marked area.'], conditional: [], notes: ['Read the source notes.'] }, addons: [] },
     } : fixture(url)));
     await act(async () => { render(<ProtocolPanel service={service} onClose={() => {}} />); });
-    expect(await screen.findByText('September visit')).toBeVisible();
-    expect(screen.queryByText('Annual Protocol Calendar')).not.toBeInTheDocument();
-    const opener = screen.getByRole('button', { name: 'SOP' });
-    opener.focus();
-    fireEvent.click(opener);
-    expect(within(screen.getByRole('dialog', { name: 'Service SOP' })).getByText('Read the source notes.')).toBeVisible();
-    fireEvent.keyDown(document, { key: 'Escape' });
-    expect(screen.queryByRole('dialog', { name: 'Service SOP' })).not.toBeInTheDocument();
-    expect(screen.getByRole('dialog', { name: 'Service Protocol' })).toBeVisible();
-    expect(opener).toHaveFocus();
+    const steps = within(await screen.findByRole('region', { name: 'Steps' }));
+    for (const text of ['September visit', 'Inspect the marked area.']) expect(steps.getByText(text)).toBeVisible();
+    fireEvent.click(steps.getByText('Protocol notes'));
+    expect(steps.getByText('Read the source notes.')).toBeInTheDocument();
+    expect(screen.queryByText('Full year')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Tank' })).toBeVisible();
   });
 
@@ -80,8 +76,8 @@ describe("ProtocolPanel mix previews", () => {
     });
     render(<ProtocolPanel service={service} onClose={() => {}} />);
     const selected = within(await screen.findByRole("group", { name: "Selected product" }));
-    expect(selected.getByText("30 fl_oz")).toBeVisible();
-    expect(selected.getByText("60 fl_oz/tank")).toBeVisible();
+    expect(selected.getByText("30 fl oz")).toBeVisible();
+    expect(selected.getByText("60 fl oz/tank")).toBeVisible();
     expect(selected.queryByText("Optional preview")).not.toBeInTheDocument();
     expect(selected.queryByText(/999|1998/)).not.toBeInTheDocument();
     const rescue = within(screen.getByRole("group", { name: "Rescue product" }));
@@ -91,8 +87,8 @@ describe("ProtocolPanel mix previews", () => {
     expect(rescue.getByText("5.8 oz/tank")).toBeVisible();
     const premium = within(screen.getByRole("group", { name: "Premium product" }));
     expect(premium.getByText("Optional preview")).toBeVisible();
-    expect(premium.getByText("90 fl_oz")).toBeVisible();
-    expect(premium.getByText("180 fl_oz/tank")).toBeVisible();
+    expect(premium.getByText("90 fl oz")).toBeVisible();
+    expect(premium.getByText("180 fl oz/tank")).toBeVisible();
     // Previewing does not select products or submit applications.
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
     expect(fetch.mock.calls.every(([, options]) => !options.method || options.method === "GET")).toBe(true);
@@ -145,13 +141,13 @@ describe("ProtocolPanel tree & shrub stop", () => {
 });
 
 describe("ProtocolPanel independent request failures", () => {
-  it("keeps the admin theme on the one screen and the full procedure dialog", async () => {
+  it("keeps the admin theme on the one screen", async () => {
     const procedure = {
       name: "Fixture service", steps: ["Read the visit notes."], visitNotes: [], safety: [], conditional: [], notes: [],
     };
     fetch.mockImplementation((url) => reply(url.includes("/protocols/job-card/") ? {
       enabled: true, serviceId: service.id, strip: { name: "Fixture account" }, addons: [], planBlocks: [],
-      products: [{ id: "sample", name: "Fixture product", verdict: "caution", verdictLevel: "warning" }],
+      products: [{ id: "sample", name: "Fixture product", verdict: "caution", verdictLevel: "warning", verdictReason: "rain 85% at 2 pm" }],
       sprayCheck: { window: "not_today" }, hideTank: true,
       protocol: { enabled: true, procedure, addons: [] },
     } : fixture(url)));
@@ -160,14 +156,8 @@ describe("ProtocolPanel independent request failures", () => {
         <ProtocolPanel service={{ ...service, serviceType: "Pest Control" }} onClose={() => {}} />
       </AdminPortalShellContext.Provider>,
     );
-    const opener = await screen.findByRole("button", { name: "SOP" });
-    expect(opener.closest(".admin-shell-v2")).not.toBeNull();
-    expect(screen.getByRole("button", { name: /Spray check.*Warning/i })).toBeVisible();
-    fireEvent.click(opener);
-    const sop = screen.getByRole("dialog", { name: "Service SOP" });
-    expect(sop.closest(".admin-shell-v2")).not.toBeNull();
-    fireEvent.click(within(sop).getByRole("button", { name: "Close" }));
-    expect(opener).toBeVisible();
+    expect((await screen.findByRole("region", { name: "Steps" })).closest(".admin-shell-v2")).not.toBeNull();
+    expect(screen.getByRole("button", { name: /Spray check/i })).toBeVisible();
   });
 
   it("shows a pest stop as one screen with no tabs and skips legacy tab fetches", async () => {
@@ -190,6 +180,18 @@ describe("ProtocolPanel independent request failures", () => {
     }
     // Pest stops show 4 gal | 1 gal presets (no 110 gal preset).
     fireEvent.click(screen.getByRole("button", { name: "Tank" }));
+    expect(screen.getByRole("button", { name: "4 gal" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "1 gal" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "110 gal" })).not.toBeInTheDocument();
+  });
+
+  it("offers 4 gal and 1 gal, never 110, on a tree and shrub stop", async () => {
+    fetch.mockImplementation((url) => reply(url.includes("/protocols/job-card/") ? {
+      enabled: true, serviceId: service.id, serviceLine: "tree_shrub", strip: { name: "Fixture account", program: "Tree & Shrub Care" },
+      products: [], addons: [], planBlocks: [], sprayCheck: { window: "not_today" }, tank: { calibrated: true, source: "rig", rigs: [] },
+    } : fixture(url)));
+    await act(async () => { render(<ProtocolPanel service={{ ...service, serviceType: "Tree & Shrub Care" }} onClose={() => {}} />); });
+    fireEvent.click(await screen.findByRole("button", { name: "Tank" }));
     expect(screen.getByRole("button", { name: "4 gal" })).toBeVisible();
     expect(screen.getByRole("button", { name: "1 gal" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "110 gal" })).not.toBeInTheDocument();
@@ -223,11 +225,11 @@ describe("ProtocolPanel independent request failures", () => {
     expect(screen.getByText("2.9 oz")).toBeVisible();
     expect(screen.getByText("5.8 oz/tank")).toBeVisible();
     expect(screen.getByText(/Fixture calibrated rig/)).toBeVisible();
-    expect(screen.queryByText("Annual Protocol Calendar")).not.toBeInTheDocument();
+    expect(screen.queryByText("Full year")).not.toBeInTheDocument();
 
     failProgram = false;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText("Annual Protocol Calendar")).toBeVisible();
+    expect(await screen.findByText("Full year")).toBeVisible();
     expect(screen.getByText("Current mix product")).toBeVisible();
     expect(screen.queryByText("Lawn protocol unavailable")).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -365,13 +367,13 @@ describe("Job card chemical area add-on", () => {
     expect(screen.getByText(/^Limit:/)).toBeVisible();
   });
 
-  // A rain caution keeps the dose; the chip says Caution, never Unknown.
+  // A rain caution keeps the dose and says why in words, with no tag.
   it("names a rain caution and shows its reason", async () => {
     const body = card();
-    body.products = [{ ...body.products[0], verdict: "caution", verdictReason: "rain 65% at 2 pm — label: no spraying during rain" }];
+    body.products = [{ ...body.products[0], verdict: "caution", verdictReason: "65% chance of rain at 2 PM. No spraying during rain." }];
     await show(body);
-    expect((await screen.findAllByText("rain 65% at 2 pm — label: no spraying during rain"))[0]).toBeVisible();
-    expect(screen.getAllByText("Caution").length).toBeGreaterThan(0);
+    expect((await screen.findAllByText("65% chance of rain at 2 PM. No spraying during rain."))[0]).toBeVisible();
+    expect(screen.queryByText("Caution")).not.toBeInTheDocument();
     expect(screen.queryByText("Unknown")).not.toBeInTheDocument();
   });
 

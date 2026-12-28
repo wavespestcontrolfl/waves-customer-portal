@@ -5,6 +5,7 @@
 // the server would pay Google to look up a missing one. Any failure, or no opening, shows nothing.
 import { useEffect, useState } from 'react';
 import { getAdminAuthToken } from '../../lib/adminAuth';
+import { shortTime } from './UnassignedVisits';
 import { addETDays, etDateString, etNowMinutes, formatETDateOnly } from '../../lib/timezone';
 
 const API = import.meta.env.VITE_API_URL || '';
@@ -12,11 +13,11 @@ const DAYPART_HOURS = { morning: [0, 12], afternoon: [12, 17], evening: [17, 24]
 const hourOf = (slot) => Number(slot.start_time.slice(0, 2));
 const startsIn = (slot, [fromHour, toHour]) => hourOf(slot) >= fromHour && hourOf(slot) < toHour;
 
-// "Thu, Dec 24, 9:00 AM"
+// "Thu, Dec 24, 9 AM"
 function slotLabel(slot) {
   const hour = hourOf(slot);
   const day = formatETDateOnly(slot.date, { weekday: 'short', month: 'short', day: 'numeric' });
-  return `${day}, ${hour % 12 || 12}:${slot.start_time.slice(3, 5)} ${hour < 12 ? 'AM' : 'PM'}`;
+  return `${day}, ${shortTime(`${hour % 12 || 12}:${slot.start_time.slice(3, 5)} ${hour < 12 ? 'AM' : 'PM'}`)}`;
 }
 
 // The best-ranked opening that starts in hours ([from, to)), or undefined.
@@ -61,5 +62,5 @@ export default function HeldBestTime({ row, children }) {
   // The best time already says that none is set, so it takes the row's own line. That line stays when it says
   // more: the row is overdue, or the caller asked for a part of the day that this time is not in.
   const asked = DAYPART_HOURS[daypart];
-  return <>{(overdue || (asked && !startsIn(slot, asked))) && children}<span className="block u-nums">Best time {slotLabel(slot)}</span></>;
+  return <>{(overdue || (asked && !startsIn(slot, asked))) && children}<span className="block text-ink-secondary u-nums">Best time {slotLabel(slot)}</span></>;
 }

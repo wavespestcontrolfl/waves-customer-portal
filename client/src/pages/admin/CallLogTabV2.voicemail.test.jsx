@@ -222,22 +222,6 @@ describe("CallLogTabV2 voicemail view", () => {
     expect(onView).toHaveBeenLastCalledWith("calls");
   });
 
-  it("saves why a voicemail's routing was wrong", async () => {
-    const routed = { ...CALLS[0], routeDecision: { id: "rd1", revision: "7", finalAction: "ring" } };
-    const saved = [];
-    vi.stubGlobal("fetch", vi.fn(async (url, opts = {}) => {
-      if (String(url).includes("/route-feedback")) saved.push(JSON.parse(opts.body));
-      return ok(String(url).includes("/ai/admin/calls?") ? { calls: [routed] } : {});
-    }));
-    render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole("button", { name: "Nora Open" }));
-    fireEvent.click(screen.getByRole("button", { name: "Details" }));
-    fireEvent.click(screen.getByRole("button", { name: "Wrong" }));
-    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Save feedback" }));
-    await waitFor(() => expect(saved).toHaveLength(1));
-    expect(saved[0]).toMatchObject({ verdict: "deny", note: "routing" });
-  });
-
   it("follows along in a voicemail that is not among the latest calls", async () => {
     const text = "Please call me about ants";
     const synced = { ...CALLS[0], recording_available: true, transcript_structured: { segments: [{ speaker: "caller", start_ms: 0, end_ms: 2000, text }] } };

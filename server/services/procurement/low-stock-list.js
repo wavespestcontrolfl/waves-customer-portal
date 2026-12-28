@@ -46,7 +46,8 @@ function lowLine({ product, entry, reason, size, asked }) {
   return { ...lowItem({ product, need: entry.need, short, size }), why };
 }
 
-/** { lowStock: a group for the alert ({ items, totals }), missing: [{ name, lacks }] } beside the week's `list`. */
+/** { lowStock: a group for the alert ({ items, totals }), missing: [{ name, lacks }], needs: Map(product id -> the next 7 days' need),
+ * candidates: what sale-days.js addSaleWaits judges } beside the week's `list`. */
 async function buildLowStock({ knex = db, now = new Date(), list }) {
   const listed = new Set([...list.technicians, list.unassigned].flatMap((group) => group.items.map((item) => String(item.productId))));
   const [outlook, used, catalog] = await Promise.all([
@@ -59,7 +60,7 @@ async function buildLowStock({ knex = db, now = new Date(), list }) {
     readPlanProducts({ knex, ids, now }), loadVerifiedPackSizes(knex, ids),
     exceptDrafts(knex('product_restock_requests').whereIn('product_id', ids).where('status', 'open')).select('product_id', 'source'),
   ]);
-  const items = [];
+  const found = [];
   const missing = [];
   for (const row of rows) {
     const id = String(row.id);
@@ -74,11 +75,12 @@ async function buildLowStock({ knex = db, now = new Date(), list }) {
     if (!reason || listed.has(id) || open.some((request) => DISPATCHABLE_SOURCES.includes(request.source))) continue;
     if (row.no_restock && reason !== 'upcoming') continue;
     const line = lowLine({ product, entry, reason, size, asked: open.length > 0 });
-    if (line) items.push(line);
+    if (line) found.push({ item: line, reason, dailyUse: entry.dailyUse });
   }
+  const items = found.map(({ item }) => item);
   const byName = (a, b) => a.name.localeCompare(b.name);
   items.sort(byName);
-  return { lowStock: { items, ...totalsOf(items), notes: [], warnings: [] }, missing: missing.sort(byName) };
+  return { lowStock: { items, ...totalsOf(items), notes: [], warnings: [] }, missing: missing.sort(byName), needs: new Map([...outlook].map(([id, entry]) => [id, entry.need])), candidates: found };
 }
 
 module.exports = { buildLowStock, lowLine, missingDetails };

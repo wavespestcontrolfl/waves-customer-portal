@@ -1,3 +1,4 @@
+import CoreLocation
 import MWDATCore
 import XCTest
 @testable import WavesPay
@@ -64,7 +65,7 @@ private final class Door {
 
 @MainActor
 final class GlassesCommandsTests: XCTestCase {
-    private final class Log { var phone = 0, doublePresses = 0, onCall = false, failures: [String] = [] }
+    private final class Log { var phone = 0, sos: [String] = [], doublePresses = 0, onCall = false, failures: [String] = [] }
     private struct Rig { let bridge: GlassesBridge, ears: Ears, mouth: Mouth, door: Door, log: Log }
     private static let card: [String: Any] = ["say": "Shakedown Test moves to Tuesday. Press twice to do it.", "ends": "press", "cardId": "card-1", "cardHash": "hash-1"]
 
@@ -88,9 +89,12 @@ final class GlassesCommandsTests: XCTestCase {
         bridge.houseNotes.microphone.status = { .granted }
         bridge.houseNotes.firstWordWithin = 0.4
         bridge.houseNotes.silenceEnds = 0.2
+        bridge.commands.kept = KeptCommands(file: dir.appendingPathComponent("kept.json"), store: store)
+        bridge.commands.keptEvery = 0.2
         bridge.commands.setPass(pass)
         bridge.commands.isOnCall = { log.onCall }
         bridge.commands.showOnPhone = { log.phone += 1 }
+        bridge.commands.showSos = { log.sos.append($0) }
         bridge.commands.send = door.send
         bridge.commands.yesCounts = 0.8
         bridge.setActiveStop(id: stop, label: stop.map { _ in "Test Home" }, staffId: "staff-1", customerId: "home-1")
@@ -112,6 +116,268 @@ final class GlassesCommandsTests: XCTestCase {
         await hold(rig, words)
         await until { rig.mouth.said.last == "Press twice to do it." }
         try? await Task.sleep(nanoseconds: 150_000_000)
+    }
+
+    // What the photo door of these tests was sent. `refuses` answers like the server for one visit.
+    @MainActor
+    private final class PhotoDoor {
+        var sent: [URL] = [], trouble: GlassesCommands.Trouble?, refuses: String?
+        func send(_ photo: Data, _ door: URL) async throws {
+            if let refuses, door.query?.contains(refuses) == true { throw GlassesCommands.Trouble.refused(status: 409, say: nil) }
+            if let trouble { throw trouble }
+            sent.append(door)
+        }
+    }
+    private func photoRig(pass: String? = "the-pass", pageIsOpen: Bool = false) -> (Rig, PhotoDoor) {
+        let rig = rig(stop: "svc-1", pass: pass), photos = PhotoDoor()
+        rig.bridge.commands.pageIsOpen = { pageIsOpen }
+        rig.bridge.commands.sendPhoto = photos.send
+        return (rig, photos)
+    }
+    private func keep(_ rig: Rig, _ stop: String) {
+        _ = try? rig.bridge.offlineQueue.enqueue(data: Data([0xFF, 0xD8, 0xFF]), kind: "service_photo", contentType: "image/jpeg", stopId: stop)
+    }
+
+    // MARK: - Words with no signal
+
+    private func commandsAsked(_ rig: Rig) -> [[String: Any]] { rig.door.asked.filter { $0.door == "command" }.map(\.body) }
+
+    func testWordsWithNoSignalAreKeptAndGoLaterAsHeSaidThem() async throws {
+        let rig = rig(stop: "svc-1")
+        rig.bridge.commands.kept.mayKeep = true
+        rig.door.trouble = .noSignal
+        await hold(rig, "Move Shakedown Test to Tuesday")
+        await until { rig.mouth.said.contains("I kept it and will send it later.") }
+        rig.bridge.setActiveStop(id: "svc-2", label: "Another Home", staffId: "staff-1", customerId: "home-2")
+        rig.door.answers = ["command": ["say": "From 2:14 PM, with no signal. Press twice to do it.", "ends": "press", "cardId": "card-1", "cardHash": "hash-1", "keep": true], "press": ["done": true, "say": "Done."]]
+        rig.door.trouble = nil
+        await until { rig.mouth.said.last == "Press twice to do it." }
+        let asked = commandsAsked(rig), first = try XCTUnwrap(asked.first), last = try XCTUnwrap(asked.last)
+        XCTAssertNil(first["late"])
+        XCTAssertEqual(last["late"] as? Bool, true)
+        XCTAssertEqual(last["visitId"] as? String, "svc-1", "The visit of the moment he said it.")
+        for key in ["id", "words"] { XCTAssertEqual(first[key] as? String, last[key] as? String) }
+        XCTAssertEqual(first["at"] as? Int, last["at"] as? Int)
+        XCTAssertFalse(rig.door.asked.contains { $0.door == "press" }, "It never says yes by itself.")
+        XCTAssertTrue(rig.bridge.commands.kept.list.isEmpty)
+        rig.bridge.handleCapturePress("doublePress")
+        await until { rig.mouth.said.last == "Done." }
+        XCTAssertEqual(rig.door.asked.last?.door, "press")
+    }
+
+    func testKeptWordsWaitUntilWavesHasFinishedSpeaking() async {
+        let rig = rig()
+        rig.bridge.commands.kept.mayKeep = true
+        rig.door.trouble = .noSignal
+        await hold(rig, "What did we use last month")
+        await until { rig.mouth.said.contains("I kept it and will send it later.") }
+        await finished(rig)
+        await until { !rig.bridge.isSpeaking }
+        let alert = (1...40).map { "Line \($0)." }
+        let reading = Task { await rig.bridge.sayToGlasses(alert) { true } }
+        await until { rig.bridge.isSpeaking }
+        rig.door.trouble = nil
+        rig.door.answers = ["command": ["say": "Fixol.", "keep": true]]
+        let said = await reading.value
+        XCTAssertEqual(said, alert.count, "A kept command cut the alert short.")
+        await until { rig.mouth.said.last == "Fixol." }
+        XCTAssertTrue(rig.bridge.commands.kept.list.isEmpty)
+    }
+
+    func testNothingIsKeptBeforeWavesSaidThatItMayBe() async {
+        let rig = rig()
+        rig.door.trouble = .noSignal
+        await hold(rig, "Move Shakedown Test to Tuesday")
+        await finished(rig)
+        XCTAssertEqual(rig.mouth.said.suffix(2), ["No signal.", "That was not sent."])
+        XCTAssertTrue(rig.bridge.commands.kept.list.isEmpty)
+    }
+
+    func testAnAnswerThatComesAfterIOSTookTheTimeIsShownOnThePhone() async throws {
+        let rig = rig()
+        rig.bridge.commands.kept.mayKeep = true
+        rig.door.takes = 0.5
+        rig.door.answers = ["command": Self.card.merging(["keep": true]) { $1 }]
+        await hold(rig, "Move Shakedown Test to Tuesday")
+        let said = try XCTUnwrap(rig.bridge.commands.kept.list.first)
+        rig.bridge.commands.end() // what iOS does at the end of the time
+        rig.bridge.commands.outOfTime(said, sos: nil, isKept: true)
+        XCTAssertEqual(rig.log.phone, 0)
+        await until { rig.log.phone == 1 }
+        XCTAssertEqual(rig.log.phone, 1)
+        XCTAssertTrue(rig.bridge.commands.kept.list.isEmpty)
+        XCTAssertEqual(commandsAsked(rig).count, 1)
+        XCTAssertEqual(rig.mouth.said, ["Go ahead."])
+    }
+
+    func testAPressIsNeverKept() async {
+        let rig = rig()
+        rig.bridge.commands.kept.mayKeep = true
+        await heardTheCard(rig)
+        rig.door.trouble = .noSignal
+        rig.bridge.handleCapturePress("doublePress")
+        await finished(rig)
+        rig.door.trouble = nil
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        XCTAssertEqual(rig.door.asked.filter { $0.door == "press" }.count, 1)
+        XCTAssertTrue(rig.bridge.commands.kept.list.isEmpty)
+    }
+
+    func testACommandNamesTheLastPhotoOfItsOwnVisitOnly() async throws {
+        let rig = rig(stop: "svc-1")
+        rig.door.answers = ["command": ["say": "It waits on your phone.", "ends": "phone"]]
+        let photo = try rig.bridge.offlineQueue.enqueue(data: Data([0xFF, 0xD8, 0xFF]), kind: "service_photo", contentType: "image/jpeg", stopId: "svc-1")
+        rig.bridge.commands.photoSaved(photo)
+        await hold(rig, "That photo is termite tubes on the garage wall")
+        await finished(rig)
+        XCTAssertEqual(commandsAsked(rig).last?["photoAt"] as? String, photo.createdAtISO)
+        rig.bridge.setActiveStop(id: "svc-2", label: "Another Home", staffId: "staff-1", customerId: "home-2")
+        await hold(rig, "That photo is the gate")
+        await finished(rig)
+        XCTAssertNil(commandsAsked(rig).last?["photoAt"], "A photo of another visit.")
+        rig.bridge.setActiveStop(id: "svc-1", label: "Test Home", staffId: "staff-1", customerId: "home-1")
+        rig.bridge.commands.photoPressed()
+        await hold(rig, "That photo is the gate")
+        await finished(rig)
+        XCTAssertNil(commandsAsked(rig).last?["photoAt"], "A new photo was asked for and did not come.")
+    }
+
+    // The phrases of server/tests/glasses-sos.test.js.
+    func testWhichWordsCallForHelp() {
+        for words in ["SOS", "S.O.S.", "s o s", "Waves, SOS!", "Send an SOS", "SOS, I fell off the ladder", "SOS SOS SOS", "Emergency", "Emergency! Emergency!", "Emergency, help me", "This is an emergency.",
+                      "It's an emergency", "I have an emergency", "Call 911", "911", "9-1-1", "Call nine one one now", "Call an ambulance", "Mayday, mayday"] {
+            XCTAssertEqual(SpokenSos.read(words), .help, words)
+        }
+        for words in ["Cancel SOS", "Cancel the SOS, please", "SOS false alarm", "False alarm", "Stand down", "SOS was a mistake", "SOS never mind"] {
+            XCTAssertEqual(SpokenSos.read(words), .standDown, words)
+        }
+        for words in ["Emergency visit for Smith", "Book an emergency wasp visit", "Cancel the emergency visit for Smith", "911 Palm Street", "What is at 911 Palm Street", "Call 911 Palm Street back",
+                      "It is not an emergency", "Help", "Never mind", "What does SOS mean", ""] {
+            XCTAssertNil(SpokenSos.read(words), words)
+        }
+    }
+
+    func testOnlyACallForHelpTellsWhereThePhoneIs() async {
+        let rig = rig()
+        await hold(rig, "SOS")
+        await until { self.commandsAsked(rig).count == 1 }
+        XCTAssertNil(commandsAsked(rig).last?["place"], "No position yet.")
+        await finished(rig)
+        rig.bridge.applyLocation(CLLocation(coordinate: CLLocationCoordinate2D(latitude: 27.3364, longitude: -82.5307), altitude: 0,
+                                            horizontalAccuracy: 8, verticalAccuracy: 8, timestamp: Date()))
+        await hold(rig, "SOS, I fell off the ladder")
+        await until { self.commandsAsked(rig).count == 2 }
+        let place = commandsAsked(rig).last?["place"] as? [String: Any]
+        XCTAssertEqual(place?["lat"] as? Double, 27.3364)
+        XCTAssertEqual(place?["lng"] as? Double, -82.5307)
+        XCTAssertEqual(place?["accuracy"] as? Double, 8)
+        XCTAssertNotNil(place?["at"] as? Int)
+        await finished(rig)
+        for words in ["Cancel the SOS", "What is next"] {
+            let before = commandsAsked(rig).count
+            await hold(rig, words)
+            await until { self.commandsAsked(rig).count == before + 1 }
+            XCTAssertNil(commandsAsked(rig).last?["place"], words)
+            await finished(rig)
+        }
+    }
+
+    func testACallForHelpThatDidNotGoOutIsSaidPlainlyAndNeverKept() async {
+        let not = "The office was not alerted.", unsure = "I cannot tell if the office was alerted.", call = "If this is an emergency, call 911 yourself now."
+        for (trouble, line) in [(GlassesCommands.Trouble.noSignal, not), (.noAnswer, unsure), (.refused(status: 404, say: nil), not), (.refused(status: 409, say: "That came too late. Say it again."), not),
+                                (.refused(status: 429, say: "That did not work."), not), (.refused(status: 500, say: nil), unsure)] {
+            let rig = rig()
+            rig.bridge.commands.kept.mayKeep = true
+            rig.door.trouble = trouble
+            await hold(rig, "SOS, I fell off the ladder")
+            await until { rig.mouth.said.last == call }
+            XCTAssertEqual(rig.mouth.said.suffix(2), [line, call])
+            XCTAssertTrue(rig.bridge.commands.kept.list.isEmpty)
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            XCTAssertEqual(commandsAsked(rig).count, 1, "It is not sent again by itself.")
+        }
+    }
+
+    func testAnUnheardCallForHelpIsShownAndAnOrdinaryEmergencyVisitIsKept() async {
+        let rig = rig()
+        rig.bridge.commands.kept.mayKeep = true
+        rig.door.trouble = .noSignal
+        rig.door.takes = 0.3
+        await hold(rig, "Call 911")
+        rig.log.onCall = true
+        await until { !rig.log.sos.isEmpty }
+        XCTAssertEqual(rig.log.sos, [WavesLine.sosNoSignal])
+        rig.log.onCall = false
+        await hold(rig, "Emergency visit for Shakedown Test")
+        await until { rig.mouth.said.contains("I kept it and will send it later.") }
+        XCTAssertEqual(rig.bridge.commands.kept.list.count, 1)
+    }
+
+    func testKeptWordsWaitWhileHeCannotHearAndASignOutErasesThem() async {
+        let rig = rig()
+        rig.bridge.commands.kept.mayKeep = true
+        rig.door.trouble = .noSignal
+        await hold(rig, "Move Shakedown Test to Tuesday")
+        await until { rig.mouth.said.contains("I kept it and will send it later.") }
+        await finished(rig)
+        rig.log.onCall = true
+        let before = commandsAsked(rig).count
+        rig.door.trouble = nil
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        XCTAssertEqual(commandsAsked(rig).count, before)
+        XCTAssertEqual(rig.bridge.commands.kept.list.count, 1)
+        rig.bridge.commands.setPass(nil)
+        XCTAssertTrue(rig.bridge.commands.kept.list.isEmpty)
+        XCTAssertFalse(rig.bridge.commands.kept.mayKeep)
+    }
+
+    func testALockedIPhoneSendsItsPhotosToTheirOwnVisitsAndForgetsThem() async {
+        let (rig, photos) = photoRig()
+        keep(rig, "svc-1")
+        keep(rig, "svc-2")
+        _ = try? rig.bridge.offlineQueue.enqueue(data: Data("note".utf8), kind: "house_note", contentType: "text/plain", stopId: "svc-1")
+        rig.bridge.commands.sendPhotos()
+        await until { rig.bridge.offlineQueue.list().count == 1 }
+        XCTAssertEqual(rig.bridge.offlineQueue.list().map(\.kind), ["house_note"])
+        XCTAssertEqual(photos.sent.map(\.path), ["/api/glasses/photo", "/api/glasses/photo"])
+        XCTAssertTrue(photos.sent[0].query?.hasPrefix("visitId=svc-1&takenAt=20") == true)
+        XCTAssertTrue(photos.sent[1].query?.hasPrefix("visitId=svc-2&") == true)
+    }
+
+    func testAPhotoStaysOnTheIPhoneWithNoSignalAndGoesWithTheNextCommand() async {
+        let (rig, photos) = photoRig()
+        photos.trouble = .noSignal
+        keep(rig, "svc-1")
+        rig.bridge.commands.sendPhotos()
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(rig.bridge.offlineQueue.list().map(\.status), ["saved_local"])
+        photos.trouble = nil
+        rig.door.answers = ["command": ["say": "Fine."]]
+        await hold(rig, "What is the gate code")
+        await finished(rig)
+        await until { rig.bridge.offlineQueue.list().isEmpty }
+        XCTAssertEqual(photos.sent.count, 1)
+    }
+
+    func testARefusedPhotoWaitsForThePageAndTheNextOneGoes() async {
+        let (rig, photos) = photoRig()
+        photos.refuses = "svc-1"
+        keep(rig, "svc-1")
+        keep(rig, "svc-2")
+        rig.bridge.commands.sendPhotos()
+        await until { photos.sent.count == 1 && rig.bridge.offlineQueue.list().count == 1 }
+        XCTAssertEqual(rig.bridge.offlineQueue.list().map(\.stopId), ["svc-1"])
+        XCTAssertEqual(rig.bridge.offlineQueue.list().map(\.status), ["failed"])
+    }
+
+    func testTheOpenPageAndAnIPhoneWithoutAPassSendNothingFromHere() async {
+        for (rig, photos) in [photoRig(pageIsOpen: true), photoRig(pass: nil)] {
+            keep(rig, "svc-1")
+            rig.bridge.commands.sendPhotos()
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            XCTAssertTrue(photos.sent.isEmpty)
+            XCTAssertEqual(rig.bridge.offlineQueue.list().map(\.status), ["saved_local"])
+        }
     }
 
     func testWithoutAPassAHoldIsAHouseNoteAsBefore() async {

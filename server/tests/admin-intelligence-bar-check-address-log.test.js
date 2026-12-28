@@ -22,7 +22,7 @@ jest.mock('../services/intelligence-bar/circuit-breaker', () => ({
   })),
 }));
 jest.mock('../services/intelligence-bar/tool-events', () => ({ recordToolEvent: jest.fn() }));
-jest.mock('../config/models', () => ({ FLAGSHIP: 'test-model' }));
+jest.mock('../config/models', () => ({ FLAGSHIP: 'test-model', anthropicThinkingAlwaysOn: () => false }));
 
 jest.mock('../services/intelligence-bar/tools', () => ({ TOOLS: [], executeTool: (...a) => mockExecuteTool(...a) }));
 jest.mock('../services/intelligence-bar/tech-tools', () => ({ TECH_TOOLS: [], executeTechTool: jest.fn() }));

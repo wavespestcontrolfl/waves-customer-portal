@@ -150,6 +150,8 @@ const supplyStorePatch = (value, loaded) => ((value ?? "") === (loaded ?? "") ? 
 const billingPatch = (value, loaded) => (value === loaded ? {} : { canManageBilling: value });
 // Office messages the same way.
 const officeMessagesPatch = (value, loaded) => (value === loaded ? {} : { canUseOfficeMessages: value });
+// Buying too, and only the owner login may send it at all.
+const buyingPatch = (value, loaded) => (value === loaded ? {} : { canBuySupplies: value });
 
 export const visitWarningText = (list, tail) =>
   list?.length
@@ -162,6 +164,7 @@ const estimateSwitchesFromTech = (tech) => ({
   canRaiseEstimatePrices: typeof tech.can_raise_estimate_prices === "boolean" ? tech.can_raise_estimate_prices : undefined,
   canManageBilling: typeof tech.can_manage_billing === "boolean" ? tech.can_manage_billing : undefined,
   canUseOfficeMessages: typeof tech.can_use_office_messages === "boolean" ? tech.can_use_office_messages : undefined,
+  canBuySupplies: tech.can_buy_supplies,
 });
 
 // Form fields filled from a text column of the row; an empty column opens as "".
@@ -204,7 +207,7 @@ const hasPayroll = (tech) => !!(tech.pay_rate || tech.hire_date || tech.job_titl
 async function sendTechnician({ form, editingId, gates, isAdmin, loaded }) {
   const {
     startMode: _startMode, startText: _startText, startPoint: _startPoint,
-    supplyStore, workDays, shiftStart, shiftEnd, rampExtraMinutes, googleEmail: _googleEmail, canManageBilling, canUseOfficeMessages, ...rest
+    supplyStore, workDays, shiftStart, shiftEnd, rampExtraMinutes, googleEmail: _googleEmail, canManageBilling, canUseOfficeMessages, canBuySupplies, ...rest
   } = form;
   const base = { ...rest, ...buildWorkDaysPayload(gates.workDaysEnabled, workDays), ...buildRampExtraMinutesPayload(rampExtraMinutes, isAdmin) };
   const hours = buildShiftHoursPayload(gates.shiftHoursEnabled, shiftStart, shiftEnd);
@@ -215,7 +218,7 @@ async function sendTechnician({ form, editingId, gates, isAdmin, loaded }) {
   const sameHours = loaded.shift && loaded.shift.start === shiftStart && loaded.shift.end === shiftEnd;
   const res = await adminFetch(`/admin/timetracking/technicians/${editingId}`, {
     method: "PUT",
-    body: JSON.stringify({ ...base, ...(sameHours ? {} : hours), startPoint: buildStartPointPayload(form), ...billingPatch(canManageBilling, loaded.billing), ...officeMessagesPatch(canUseOfficeMessages, loaded.officeMessages), ...supplyStorePatch(supplyStore, loaded.store) }),
+    body: JSON.stringify({ ...base, ...(sameHours ? {} : hours), startPoint: buildStartPointPayload(form), ...billingPatch(canManageBilling, loaded.billing), ...officeMessagesPatch(canUseOfficeMessages, loaded.officeMessages), ...buyingPatch(canBuySupplies, loaded.buying), ...supplyStorePatch(supplyStore, loaded.store) }),
   });
   // Leaving the dispatch pool through Edit or changing shift hours keeps
   // future visits on the schedule for manual reassignment.
@@ -391,7 +394,7 @@ function ScheduleFields({ form, setForm, gates, isAdmin }) {
         </fieldset>
       )}
       {isAdmin && (
-        <Field label="Extra minutes per stop (ramp)" help="0 to 60, for a new technician's first month." error={rampExtraMinutesProblem(form, isAdmin)} className={HALF}>
+        <Field label="Extra minutes per stop, first month (0 to 60)" error={rampExtraMinutesProblem(form, isAdmin)} className={HALF}>
           <Input type="number" min="0" max="60" step="5" value={form.rampExtraMinutes} onChange={time("rampExtraMinutes")} />
         </Field>
       )}
@@ -402,6 +405,7 @@ function ScheduleFields({ form, setForm, gates, isAdmin }) {
 // Field work: off = never offered as a booking slot or a dispatch target (prospective hires and office-only admins).
 // Moves (owner 2026-10-25): off = Quick Move and Reschedule say to ask the office. The estimate tool is edit only: a
 // new technician starts off and the create route does not take it. Auto-flip off: EXIT events skip the en-route flip.
+// Buying (owner 2026-12-26): on, their Order in the cart buys inside the limits with no office tap. Only the owner login is told the setting, so only it has the box.
 function SwitchFields({ form, setForm, editingId }) {
   const check = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.checked }));
   return (
@@ -412,6 +416,7 @@ function SwitchFields({ form, setForm, editingId }) {
       {editingId && <Checkbox label="Can raise estimate prices" checked={form.canRaiseEstimatePrices === true} onChange={check("canRaiseEstimatePrices")} />}
       {editingId && <Checkbox label="Can handle billing" checked={form.canManageBilling === true} onChange={check("canManageBilling")} />}
       {editingId && <Checkbox label="Can use office messages" checked={form.canUseOfficeMessages === true} onChange={check("canUseOfficeMessages")} />}
+      {typeof form.canBuySupplies === "boolean" && <Checkbox label="Can buy supplies without approval" checked={form.canBuySupplies} onChange={check("canBuySupplies")} />}
       <Checkbox label="Auto-flip to en route on exit" checked={form.autoFlipEnabled !== false} onChange={check("autoFlipEnabled")} />
     </div>
   );
@@ -447,7 +452,7 @@ export function TechnicianFormDialog({ tech, techs, gates, isAdmin, onClose, onS
   const [editingId, setEditingId] = useState(tech?.id ?? null);
   const [form, setForm] = useState(() => (tech ? formFromTech(tech) : EMPTY_TECH_FORM));
   // The hours and the store as the editor opened them (see sendTechnician).
-  const [loaded] = useState(() => ({ shift: tech ? { start: tech.shift_start || "", end: tech.shift_end || "" } : null, store: tech?.supply_store, billing: tech?.can_manage_billing, officeMessages: tech?.can_use_office_messages }));
+  const [loaded] = useState(() => ({ shift: tech ? { start: tech.shift_start || "", end: tech.shift_end || "" } : null, store: tech?.supply_store, billing: tech?.can_manage_billing, officeMessages: tech?.can_use_office_messages, buying: tech?.can_buy_supplies }));
   const [showPayroll, setShowPayroll] = useState(() => !!tech && hasPayroll(tech));
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);

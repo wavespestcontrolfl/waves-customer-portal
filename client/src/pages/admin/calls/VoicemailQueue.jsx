@@ -1,6 +1,6 @@
 // Communications -> Voicemail tab (owner 2026-12-21): every voicemail, Open or Done. Done and
-// Reopen (/admin/voicemail/:id/done) send nothing to a customer; a call back, text back or answered call
-// counts as done too (/admin/voicemail/returned). Each write re-reads the list (loadState, CallLogTabV2
+// Reopen (/admin/voicemail/:id/done) send nothing to a customer; a call back, a text, an email or a portal message
+// from a person, or an answered call, counts as done too (/admin/voicemail/returned). Each write re-reads the list (loadState, CallLogTabV2
 // useVoicemailList), which re-reads the tab count (/admin/voicemail/summary).
 import React, { useEffect, useState } from "react";
 import { ActionFeedback, Button } from "../../../components/ui";
@@ -9,7 +9,7 @@ import { CallSection } from "./CallRow";
 
 const PAGE = 25;
 const RETURNED_MAX = 200;
-const RETURN_LABEL = { call: "Called back", text: "Texted back", answered: "Answered", ai_answered: "AI answered" };
+const RETURN_LABEL = { call: "Called back", text: "Texted back", email: "Emailed back", portal: "Answered in the portal", answered: "Answered", ai_answered: "AI answered" };
 
 // Open inbound voicemails a return answered: id -> { via, at }, read in batches of the route's cap for every
 // loaded voicemail. Re-read whenever the list reloads (refreshKey), which it does each minute. A failed read keeps

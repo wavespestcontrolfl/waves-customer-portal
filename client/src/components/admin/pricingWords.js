@@ -33,7 +33,7 @@ const LABELS = {
   "pest_base.base": "Starting price", "pest_base.floor": "Lowest price", "pest_base.enforce_floor_post_discount": "Keep the lowest price after discounts",
   "pest_base.initial_roach": "", // its three lists name themselves
   "pest_base.initial_roach.german": "German roach, first visit", "pest_base.initial_roach.regular": "Other roaches, first visit",
-  "pest_base.initial_roach.regular_standalone": "Other roaches, no regular plan", "pest_base.initial_roach.display": "Name on the estimate",
+  "pest_base.initial_roach.regular_standalone": "Other roaches, quotes before Dec 27, 2026", "pest_base.initial_roach.display": "Name on the estimate",
   "pest_base.initial_roach.display.german": "German roach", "pest_base.initial_roach.display.regular": "Other roaches", "pest_base.initial_roach.display.regular_standalone": "Other roaches, no regular plan",
   "global_labor_rate.value": "Per hour", "global_drive_time.value": "Per visit", "global_admin_annual.value": "Per service, a year", "global_margin_floor.value": "Share of the price",
   "global_margin_target_ts.value": "Share of the price", "global_conditional_ceiling.value": "Per property, a year", "global_processing.value": "Share of the price", "rodent_setup_fee.value": "Fee",

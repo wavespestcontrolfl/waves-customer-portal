@@ -199,6 +199,24 @@ describe('GET /:serviceId/tech-tips', () => {
     expect(fallback.body.available).toBe(true);
   });
 
+  test('a Cockroach Treatment leads with the tips of the roach on its screen (owner 2026-12-28)', async () => {
+    process.env.GATE_TECH_TIPS = 'true';
+    mockResolveProfile.mockResolvedValue({ serviceKey: 'cockroach_control' });
+    const lead = async (roachKind) => {
+      mockDbCurrent = scriptedDb({ service: { ...SERVICE, service_type: 'Cockroach Treatment Service', roach_kind: roachKind }, calls: [] });
+      const { body } = await invoke({ serviceId: 'svc-1' });
+      return body.groups[0].tips.map((tip) => tip.id);
+    };
+    for (const kind of ['german', null]) {
+      const ids = await lead(kind);
+      expect(ids).toContain('gr_no_store_spray');
+      expect(ids).not.toContain('cr_dead_ones');
+    }
+    const native = await lead('native');
+    expect(native).toContain('cr_dead_ones');
+    expect(native.filter((id) => id.startsWith('gr_'))).toEqual([]);
+  });
+
   test('an add-on line leads with its own tips beside the primary\'s (Codex #5582)', async () => {
     process.env.GATE_TECH_TIPS = 'true';
     mockResolveProfile.mockResolvedValue({ serviceKey: 'mosquito_monthly' });

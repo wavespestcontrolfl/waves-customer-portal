@@ -269,9 +269,9 @@ describe("PRODUCT_DESCRIPTIONS — SpeedZone", () => {
     expect(reassuring).toEqual([]);
   });
 
-  it("bans it on every St. Augustine and gives the temperature window", () => {
+  it("keeps SpeedZone off all St. Augustine and Southern off until the variety is confirmed, and gives the temperature window", () => {
     speedzone.forEach((d) => {
-      expect(d).toMatch(/NOT for any St\. Augustine/i);
+      expect(d).toMatch(/NOT for (any St\. Augustine|St\. Augustine unless the variety is confirmed)/i);
       expect(d.replace(/\\u00b0/g, "°")).toMatch(/50-85\s*°?F/);
     });
   });

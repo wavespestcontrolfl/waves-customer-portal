@@ -233,11 +233,15 @@ beforeEach(() => {
 });
 
 describe('sendGatedAsk — gates', () => {
-  test('a customer already marked as reviewed is never asked', async () => {
+  test('a customer already marked as reviewed is asked only by a staff send', async () => {
     installMock({ customers: [{ ...CUSTOMER, has_left_google_review: true }] });
     const r = await ReviewService.sendGatedAsk({ customerId: 'cust-1' });
     expect(r.outcome).toBe('already_reviewed');
     expect(mockSendCustomerMessage).not.toHaveBeenCalled();
+    // Only a staff member's own send passes allowReviewed.
+    const staff = await ReviewService.sendGatedAsk({ customerId: 'cust-1', triggeredBy: 'admin', allowReviewed: true });
+    expect(staff.outcome).toBe('sent');
+    expect(mockSendCustomerMessage).toHaveBeenCalledTimes(1);
   });
 
   test('an archived customer is never asked', async () => {
@@ -257,23 +261,17 @@ describe('sendGatedAsk — gates', () => {
     expect(mockSendCustomerMessage).not.toHaveBeenCalled();
   });
 
-  test('3 delivered asks inside the 180-day window is at cap', async () => {
+  test('3 delivered asks this month, one today, do not hold the next (owner 2026-12-26)', async () => {
     installMock({
       customers: [CUSTOMER],
       review_requests: [
-        sentAsk({ sms_sent_at: daysAgo(150) }),
-        sentAsk({ sms_sent_at: daysAgo(120) }),
-        sentAsk({ sms_sent_at: daysAgo(90) }),
+        sentAsk({ sms_sent_at: daysAgo(20) }),
+        sentAsk({ sms_sent_at: daysAgo(10) }),
+        sentAsk({ sms_sent_at: daysAgo(0) }),
       ],
     });
-    expect((await ReviewService.sendGatedAsk({ customerId: 'cust-1' })).outcome).toBe('at_cap');
-    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
-  });
-
-  test('an ask inside 30 days is in cooldown', async () => {
-    installMock({ customers: [CUSTOMER], review_requests: [sentAsk({ sms_sent_at: daysAgo(5) })] });
-    expect((await ReviewService.sendGatedAsk({ customerId: 'cust-1' })).outcome).toBe('cooldown');
-    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
+    expect((await ReviewService.sendGatedAsk({ customerId: 'cust-1' })).outcome).toBe('sent');
+    expect(mockSendCustomerMessage).toHaveBeenCalledTimes(1);
   });
 
   test('an active cadence owns the customer while the gate is on', async () => {
@@ -449,7 +447,7 @@ describe('sendGatedAsk — a clean send', () => {
     expect(state.rows.review_requests[0].location_id).toBe('sarasota');
   });
 
-  test('staffComposer=true (Quick Links SMS) skips cadence, 3-in-180 cap, 30d cooldown, 72h spacing, and click guard while keeping opt-out, already-reviewed, in-flight locks, and email hard-stop', async () => {
+  test('staffComposer=true (Quick Links SMS) skips cadence and click guard while keeping opt-out, already-reviewed, in-flight locks, and email hard-stop', async () => {
     const ClickGuard = require('../services/review-click-guard');
     const Dispatch = require('../services/review-ask-dispatch');
     const clickSpy = jest.spyOn(ClickGuard, 'touchSuppressedByClick').mockResolvedValue(true);
@@ -472,7 +470,7 @@ describe('sendGatedAsk — a clean send', () => {
       });
       expect(sent.outcome).toBe('sent');
       expect(clickSpy).not.toHaveBeenCalled();
-      expect(dispatchSpy).toHaveBeenCalledWith('cust-1', expect.any(Function), { skipSpacing: true });
+      expect(dispatchSpy).toHaveBeenCalledWith('cust-1', expect.any(Function));
 
       // Email review asks stay blocked even with staffComposer=true (owner 2026-12-21)
       const emailBlocked = await ReviewService.sendGatedAsk({

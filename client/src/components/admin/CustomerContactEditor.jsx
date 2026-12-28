@@ -1,8 +1,11 @@
 // admin-ui-standard: v1
 // A technician's Edit on a customer: the name, phone, email and address (owner 2026-12-26). The office's Edit has the whole record.
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
 import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input } from '../ui';
 import { adminFetch } from '../../utils/admin-fetch';
+import { lazyPanel } from '../LazyPanel';
+
+const BookVisitSheet = lazyPanel(() => import('../schedule/BookVisitSheet'), { dialog: 'Book' });
 
 const FIELDS = [
   ['firstName', 'First name'], ['lastName', 'Last name'], ['phone', 'Phone', 'tel'], ['email', 'Email', 'email'],
@@ -57,10 +60,15 @@ function ContactDialog({ customer, onSaved, onClose }) {
   );
 }
 
-export default function CustomerContactEditor({ customer, onSaved }) {
+// `bookFor`: a customer this technician added has no stop to book from, so the first visit is booked here.
+export default function CustomerContactEditor({ customer, bookFor, onSaved }) {
   const [open, setOpen] = useState(false);
+  const [booking, setBooking] = useState(false);
+  const name = [customer.firstName, customer.lastName].filter(Boolean).join(' ');
   return (
     <>
+      {bookFor && <Button className="shrink-0" onClick={() => setBooking(true)}>Book</Button>}
+      {booking && <Suspense fallback={null}><BookVisitSheet service={{ customerId: customer.id, customerName: name, technicianId: bookFor }} onChanged={onSaved} onClose={() => setBooking(false)} /></Suspense>}
       <Button className="shrink-0" onClick={() => setOpen(true)}>Edit</Button>
       {open && <ContactDialog customer={customer} onSaved={onSaved} onClose={() => setOpen(false)} />}
     </>

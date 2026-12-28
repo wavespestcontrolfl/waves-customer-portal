@@ -757,44 +757,10 @@ router.post('/blog/:id/share-social', async (req, res, next) => {
 
 const ContentScheduler = require('../services/content-scheduler');
 
-// GET /api/admin/content/calendar?start=2026-04-01&end=2026-04-30
-router.get('/calendar', async (req, res, next) => {
-  try {
-    const { start, end } = req.query;
-    if (!start || !end) return res.status(400).json({ error: 'start and end query params required' });
-    const calendar = await ContentScheduler.getCalendar(start, end);
-    res.json({ calendar, count: calendar.length });
-  } catch (err) { next(err); }
-});
-
-// POST /api/admin/content/schedule-blog/:id — schedule a blog post's preview PR (it goes live on approval)
-router.post('/schedule-blog/:id', async (req, res, next) => {
-  try {
-    const { publishAt, autoShareSocial } = req.body;
-    if (!publishAt) return res.status(400).json({ error: 'publishAt is required' });
-    const post = await ContentScheduler.scheduleBlogPost(req.params.id, publishAt, autoShareSocial !== false);
-    res.json({ success: true, post });
-  } catch (err) { next(err); }
-});
-
-// GET /api/admin/content/social-drafts — saved campaign drafts the Calendar can schedule
-router.get('/social-drafts', async (req, res, next) => {
-  try {
-    res.json({ drafts: await ContentScheduler.listSavedSocialDrafts() });
-  } catch (err) { next(err); }
-});
-
-// POST /api/admin/content/schedule-social — schedule a new social media post,
-// or (with postId) give a saved campaign draft its time so the same row posts
+// POST /api/admin/content/schedule-social — schedule a new social media post
 router.post('/schedule-social', async (req, res, next) => {
   try {
-    const { postId, title, description, link, platforms, scheduledFor, customContent } = req.body;
-    if (postId) {
-      if (!scheduledFor) return res.status(400).json({ error: 'scheduledFor is required' });
-      assertBlogPostId(postId);
-      const post = await ContentScheduler.scheduleSavedSocialDraft(postId, scheduledFor);
-      return res.json({ success: true, post });
-    }
+    const { title, description, link, platforms, scheduledFor, customContent } = req.body;
     if (!title || !scheduledFor) return res.status(400).json({ error: 'title and scheduledFor are required' });
     const post = await ContentScheduler.scheduleSocialPost({ title, description, link, platforms, scheduledFor, customContent });
     res.json({ success: true, post });

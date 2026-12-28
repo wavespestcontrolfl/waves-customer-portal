@@ -220,16 +220,17 @@ describe('pest-control pricing hardening', () => {
     expect(pricePestInitialRoach({ footprint: 2500 }, { roachType: 'german' }).price).toBe(199);
     expect(pricePestInitialRoach({ footprint: 2501 }, { roachType: 'german' }).price).toBe(249);
 
-    expect(pricePestInitialRoach({ footprint: 1499 }, { roachType: 'regular', standalone: true }).price).toBe(202.50);
-    expect(pricePestInitialRoach({ footprint: 1500 }, { roachType: 'regular', standalone: true }).price).toBe(239);
-    expect(pricePestInitialRoach({ footprint: 2500 }, { roachType: 'regular', standalone: true }).price).toBe(239);
-    expect(pricePestInitialRoach({ footprint: 1800 }, { roachType: 'regular', standalone: true })).toEqual(expect.objectContaining({
+    // A quote made before 2026-12-27 with no stored price: the size scale.
+    expect(pricePestInitialRoach({ footprint: 1499 }, { roachType: 'regular', standalone: true, soldTerms: { sized: true } }).price).toBe(202.50);
+    expect(pricePestInitialRoach({ footprint: 1500 }, { roachType: 'regular', standalone: true, soldTerms: { sized: true } }).price).toBe(239);
+    expect(pricePestInitialRoach({ footprint: 2500 }, { roachType: 'regular', standalone: true, soldTerms: { sized: true } }).price).toBe(239);
+    expect(pricePestInitialRoach({ footprint: 1800 }, { roachType: 'regular', standalone: true, soldTerms: { sized: true } })).toEqual(expect.objectContaining({
       scaleKey: 'regular_standalone',
       price: 239,
       footprintBracket: '<2501',
       margin: 0.619,
     }));
-    expect(pricePestInitialRoach({ footprint: 2501 }, { roachType: 'regular', standalone: true }).price).toBe(289);
+    expect(pricePestInitialRoach({ footprint: 2501 }, { roachType: 'regular', standalone: true, soldTerms: { sized: true } }).price).toBe(289);
 
     const fallback = pricePestInitialRoach({}, { roachType: 'regular' });
     expect(fallback.footprintUsed).toBe(2000);
@@ -256,23 +257,17 @@ describe('pest-control pricing hardening', () => {
     expect(unknown.lineItems.filter(line => line.service === 'pest_initial_roach')).toHaveLength(0);
 
     const specialty = generateEstimate({ homeSqFt: 2800, stories: 1, lotSqFt: 10000, services: { germanRoach: { severity: 'light' } } });
-    expect(specialty.lineItems.filter(line => line.service === 'german_roach')).toHaveLength(1);
-    expect(specialty.lineItems.filter(line => line.service === 'pest_initial_roach')).toHaveLength(0);
+    expect(specialty.lineItems.filter(line => line.service === 'german_roach')).toHaveLength(0);
+    expect(specialty.lineItems.filter(line => line.service === 'pest_initial_roach')).toHaveLength(1);
     expect(specialty.lineItems.filter(line => line.service === 'german_roach_initial')).toHaveLength(0);
-    expect(specialty.summary.oneTimeTotal).toBe(0);
-    expect(specialty.summary.specialtyTotal).toBe(350);
+    expect(specialty.summary.oneTimeTotal + specialty.summary.specialtyTotal).toBe(350);
     expect(specialty.summary.year1Total).toBe(350);
     expect(quickQuote({ homeSqFt: 2800, stories: 1, lotSqFt: 10000, services: { germanRoach: { severity: 'light' } } }).services).toContainEqual(
-      expect.objectContaining({ name: 'german_roach', price: 350 })
+      expect.objectContaining({ name: 'pest_initial_roach', price: 350 })
     );
 
-    const missingSeverity = generateEstimate({ homeSqFt: 2800, stories: 1, lotSqFt: 10000, services: { germanRoach: true } });
-    expect(missingSeverity.summary.specialtyTotal).toBe(0);
-    expect(missingSeverity.lineItems.find(line => line.service === 'german_roach')).toEqual(expect.objectContaining({
-      price: null,
-      quoteRequired: true,
-      customQuoteReason: 'german_roach_severity_required',
-    }));
+    const noSeverity = generateEstimate({ homeSqFt: 2800, stories: 1, lotSqFt: 10000, services: { germanRoach: true } });
+    expect(noSeverity.summary.oneTimeTotal + noSeverity.summary.specialtyTotal).toBe(350);
 
     const directDuplicate = generateEstimate({
       homeSqFt: 1800,
@@ -299,7 +294,7 @@ describe('pest-control pricing hardening', () => {
       },
     });
     expect(germanOverlap.pricingMetadata.manualReviewReasons).toContain('german_roach_initial_and_cleanout_both_selected');
-    expect(germanOverlap.lineItems.find(line => line.service === 'german_roach')).toEqual(expect.objectContaining({
+    expect(germanOverlap.lineItems.find(line => line.service === 'pest_initial_roach' && line.standalone)).toEqual(expect.objectContaining({
       requiresManualReview: true,
       manualReviewReasons: expect.arrayContaining(['german_roach_initial_and_cleanout_both_selected']),
     }));
@@ -336,11 +331,11 @@ describe('pest-control pricing hardening', () => {
       recurringCustomer: true,
       services: { germanRoach: { severity: 'light' } },
     });
-    const germanLine = germanCleanout.lineItems.find(line => line.service === 'german_roach');
+    const germanLine = germanCleanout.lineItems.find(line => line.service === 'pest_initial_roach');
     expect(germanLine.priceAfterDiscount).toBe(germanLine.price);
-    expect(germanLine.totalAfterDiscount ?? germanLine.total).toBe(350);
+    expect(germanLine.totalAfterDiscount ?? germanLine.price).toBe(350);
     expect(germanLine.discount.appliedDiscounts).toContainEqual(expect.objectContaining({ type: 'exclusion' }));
-    expect(germanCleanout.summary.specialtyTotal).toBe(350);
+    expect(germanCleanout.summary.oneTimeTotal + germanCleanout.summary.specialtyTotal).toBe(350);
   });
 
   test('one-time pest protocol example and invalid recurring baseline guard are stable', () => {
@@ -362,66 +357,22 @@ describe('pest-control pricing hardening', () => {
     expect(guarded.warnings).toContain('invalid_recurring_pest_per_app_ignored');
   });
 
-  test('German Roach severity tiers and WDO boundaries preserve valid pricing', () => {
-    // Missing or invalid severity must not silently default to light (owner 2026-11-28 A4 ruling).
-    expect(priceGermanRoach({ footprint: 2800 })).toEqual(expect.objectContaining({
-      source: 'german_roach_cleanout_selected',
-      pricingModel: 'german_roach_severity_tier_cleanout',
-      legacyPricingModel: 'german_roach_three_visit_cleanout',
-      severity: null,
-      severitySource: 'missing',
-      severityWasDefaulted: false,
-      price: null,
-      setupCharge: 0,
-      total: null,
-      visits: null,
-      quoteRequired: true,
-      requiresCustomQuote: true,
-      customQuoteReason: 'german_roach_severity_required',
-      requiresManualReview: true,
-      manualReviewReasons: ['german_roach_severity_required'],
-      label: 'German Roach Cleanout Service — Severity Required',
-    }));
-    expect(priceGermanRoach({ footprint: 2800 }, { severity: 'bogus' })).toEqual(expect.objectContaining({
-      price: null,
-      total: null,
-      severity: null,
-      quoteRequired: true,
-      requiresCustomQuote: true,
-      customQuoteReason: 'german_roach_severity_required',
-      warnings: expect.arrayContaining(['invalid_roach_severity_ignored']),
-    }));
-    expect(priceGermanRoach({ footprint: 2800 }, { severity: 'light' })).toEqual(expect.objectContaining({
-      source: 'german_roach_cleanout_selected',
-      pricingModel: 'german_roach_severity_tier_cleanout',
-      legacyPricingModel: 'german_roach_three_visit_cleanout',
-      severity: 'light',
-      severityWasDefaulted: false,
-      price: 350,
-      setupCharge: 0,
-      total: 350,
-      visits: 2,
-      label: 'German Roach Cleanout Service — 2 Visit Program',
-    }));
-    expect(priceGermanRoach({ footprint: 800 }, { severity: 'medium' })).toEqual(expect.objectContaining({
-      severity: 'moderate',
-      severityWasDefaulted: false,
-      price: 450,
-      total: 450,
-      visits: 3,
-    }));
-    expect(priceGermanRoach({ footprint: 5500 }, { severity: 'heavy' })).toEqual(expect.objectContaining({
-      severity: 'heavy',
-      price: 550,
-      total: 550,
-      visits: 4,
-    }));
-    // 'severe' collapses into the heavy tier.
-    expect(priceGermanRoach({}, { severity: 'severe' })).toEqual(expect.objectContaining({
-      severity: 'heavy',
-      price: 550,
-      visits: 4,
-    }));
+  test('German Roach one home price and WDO boundaries preserve valid pricing', () => {
+    // Owner 2026-12-26: every new home quote is $350, two visits, whatever was said about the infestation.
+    [undefined, '', 'bogus', 'light', 'medium', 'moderate', 'heavy', 'severe'].forEach((severity) => {
+      const quote = priceGermanRoach({ footprint: 2800 }, { severity });
+      expect(quote).toEqual(expect.objectContaining({
+        source: 'german_roach_cleanout_selected',
+        pricingModel: 'german_roach_flat_cleanout',
+        price: 350,
+        setupCharge: 0,
+        total: 350,
+        visits: 2,
+        label: 'German Roach Cleanout Service — 2 Visit Program',
+      }));
+      expect(quote).not.toHaveProperty('quoteRequired');
+      expect(quote).not.toHaveProperty('severity');
+    });
 
     // $250 flat regardless of footprint on a quote saved before the 2026-11-26 size rule (owner decision 2026-07-12, Q8).
     expect(priceWDO({ footprint: 2500 }, { legacyWdoFlat: true }).price).toBe(250);

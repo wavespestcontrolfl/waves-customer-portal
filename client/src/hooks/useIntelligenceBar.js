@@ -5,17 +5,9 @@
  *   context          — IB context string ('dashboard' | 'schedule' | ...) or undefined
  *                      (undefined → server defaults to customers context)
  *   buildPageData    — fn → object injected as pageData on each submit
- *   fallbackActions  — array of {id,label,prompt} when quick-actions API fails
  *   onAfterSubmit    — (data) => void, runs after every successful query
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { useOutletContext } from 'react-router-dom';
-import {
-  getRecents,
-  addRecent,
-  getFavorites,
-  toggleFavorite as toggleFavoriteStorage,
-} from '../utils/ibStorage';
 import { filesToImageParts, MAX_ATTACHMENTS } from '../utils/ibImages';
 import { createRequestIdentity, definitiveFailure, ibSessionId } from '../utils/ibSession';
 import { retainTaskReceipt } from '../utils/ibTaskReceipts';
@@ -60,13 +52,9 @@ function useAskPrompt() {
 export function useIntelligenceBar({
   context,
   buildPageData,
-  fallbackActions,
   onAfterSubmit,
   getRequestKey,
 } = {}) {
-  // Pinned prompts belong to the signed-in staff account: the user the admin
-  // shell verified (AdminLayoutV2 outlet). No account, no pins.
-  const userId = useOutletContext()?.user?.id;
   const { prompt, setPrompt, appendTranscript, dictationUsed } = useAskPrompt();
   const [loading, setLoading] = useState(false);
   const [response, setResponse] = useState(null);
@@ -79,10 +67,7 @@ export function useIntelligenceBar({
   const [tasksAvailable, setTasksAvailable] = useState(false);
   const [taskHistoryError, setTaskHistoryError] = useState(null);
   const [conversationHistory, setConversationHistory] = useState([]);
-  const [quickActions, setQuickActions] = useState([]);
   const [expanded, setExpanded] = useState(false);
-  const [recentPrompts, setRecentPrompts] = useState(() => getRecents(context));
-  const [favorites, setFavorites] = useState(() => getFavorites(context, userId));
   // Attached photos for the next query (vision). Each: {mediaType,data,name,previewUrl}.
   const [attachments, setAttachments] = useState([]);
   const [attachmentsLoading, setAttachmentsLoading] = useState(false);
@@ -205,24 +190,6 @@ export function useIntelligenceBar({
     if (activeTaskId) void reconcileTask(activeTaskId, actionEpoch);
   }, [actionEpoch, activeTaskId, reconcileTask]);
 
-  useEffect(() => {
-    setRecentPrompts(getRecents(context));
-    setFavorites(getFavorites(context, userId));
-  }, [context, userId]);
-
-  useEffect(() => {
-    const qs = context ? `?context=${context}` : '';
-    adminFetch(`/admin/intelligence-bar/quick-actions${qs}`)
-      .then((d) => setQuickActions(d.actions || []))
-      .catch(() => setQuickActions(fallbackActions || []));
-  }, [context, fallbackActions]);
-
-  const toggleFavorite = useCallback((text) => {
-    if (!text) return;
-    const next = toggleFavoriteStorage(context, userId, text);
-    setFavorites(next);
-  }, [context, userId]);
-
   const setAttachmentBusy = useCallback((busy) => {
     attachmentsLoadingRef.current = busy;
     setAttachmentsLoading(busy);
@@ -267,8 +234,6 @@ export function useIntelligenceBar({
     setPendingActions([]);
     setActiveTask(null);
     const requestKey = getRequestKeyRef.current?.();
-
-    setRecentPrompts(addRecent(context, q));
 
     const body = { prompt: q, conversationHistory, dictation_used: dictationUsed(text) };
     if (context) body.context = context;
@@ -364,11 +329,7 @@ export function useIntelligenceBar({
     refreshTask,
     onActionResolved,
     conversationHistory,
-    quickActions,
     expanded, setExpanded,
-    recentPrompts,
-    favorites,
-    toggleFavorite,
     attachments,
     attachmentsLoading,
     addAttachments,

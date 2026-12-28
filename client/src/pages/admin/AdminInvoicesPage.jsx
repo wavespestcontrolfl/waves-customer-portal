@@ -8,7 +8,7 @@ import {
   Checkbox,
   Dialog,
   DialogBody,
-  DialogFooter,
+  DialogFooter, DialogHeader,
   DialogTitle,
   Field,
   Input,
@@ -20,6 +20,7 @@ import {
   useConfirmDialog,
 } from "../../components/ui";
 import ChartsTab from "../../components/dashboard/ChartsTab";
+import PaymentCorrectionText from "../../components/admin/PaymentCorrectionText";
 import { invoiceSlides } from "./invoice-slides";
 import ChemicalReviewHoldBanner, {
   chemicalReviewTimelineEvent,
@@ -84,12 +85,10 @@ import ChemicalReviewHoldBanner, {
 //   refund-error. Watch for decorative misuse.
 import { useState, useEffect, useCallback, useRef } from "react";
 import { cleanSearchInput } from "@search-query";
+import AdminLink from "../../components/admin/AdminLink";
 import { TierMark } from "../../components/admin/TierShield";
 import { splitInvoiceStatusWords } from "../../lib/invoiceSearchStatus";
-import {
-  ServicePickerSubtitle,
-  TermiteInspectionHint,
-} from "../../components/schedule/ServiceSearchResults";
+import { ServicePickerSubtitle } from "../../components/schedule/ServiceSearchResults";
 import InvoiceRowActions from "../../components/admin/InvoiceRowActions";
 import InvoiceAddressDialog from "../../components/admin/InvoiceAddressDialog";
 import CheckDepositsSection from "../../components/admin/CheckDepositsSection";
@@ -339,8 +338,8 @@ const ATTACHMENT_MAX_MB = ATTACHMENT_MAX_BYTES / 1024 / 1024;
 const ATTACHMENT_ACCEPT = ".jpg,.jpeg,.png,.gif,.tif,.tiff,.bmp,.pdf";
 const ATTACHMENT_ALLOWED_TYPE_LABEL = "JPG, PNG, GIF, TIFF, BMP, and PDF";
 export const ATTACHMENT_HELP_TEXT = `Attach up to ${ATTACHMENT_MAX_COUNT} files totaling ${ATTACHMENT_MAX_MB} MB. Supported file types: ${ATTACHMENT_ALLOWED_TYPE_LABEL}.`;
-export const ATTACHMENT_VISIBILITY_TEXT =
-  "Customers see these files on the invoice/payment link, not as email attachments.";
+// Names who sees the files and where; they are not attached to the email.
+const ATTACHMENTS_TITLE = "Files on the customer's pay link";
 const ATTACHMENT_ALLOWED_TYPES = new Set([
   "image/jpeg",
   "image/png",
@@ -1113,7 +1112,7 @@ function invoiceHeaderActions({ tab, builderPending, builderDirty, confirm, setE
       },
     }];
   }
-  const actions = [{ label: "Create invoice", icon: Plus, disabled: builderPending, onClick: () => { if (!builderPending) setTab("create"); } }];
+  const actions = [{ label: "Invoice", icon: Plus, disabled: builderPending, onClick: () => { if (!builderPending) setTab("create"); } }];
   if (getAdminUser()?.role === "admin") actions.push({ label: "Record check", icon: Banknote, onClick: openCheckModal });
   return actions;
 }
@@ -1175,9 +1174,9 @@ export default function AdminInvoicesPage() {
         ariaLabel="Invoice sections"
       />
       {tab === "list" && (<>
-        <ZelleNoticesCard showToast={showToast} refreshKey={noticesRefreshKey} onRefresh={handleZelleRefresh} />
+        <ZelleNoticesCard hidden={section !== "all"} showToast={showToast} refreshKey={noticesRefreshKey} onRefresh={handleZelleRefresh} />
         <CheckDepositsSection
-          adminFetch={adminFetch}
+          section={section} adminFetch={adminFetch}
           adminUpload={adminUpload}
           showToast={showToast}
           refreshKey={listRefreshKey}
@@ -1378,7 +1377,7 @@ export function noticeEmptyCandidatesText(n = {}) {
   if (n?.live_match_truncated) return "Too many open invoices at this amount to finish live matching — check invoices before ignoring.";
   return Number(n?.stale_candidates_filtered) > 0
     ? "Saved candidate invoices no longer qualify for Apply — check outstanding balances before ignoring."
-    : "No candidate invoices — record it from the invoice if it exists, or ignore.";
+    : "";
 }
 function noticeOpenBalanceClause(hint) {
   if (hint.open_balance_complete !== true || hint.open_balance_cents == null) return { text: "Open balance: unavailable — check account before ignoring.", alert: true };
@@ -1451,7 +1450,8 @@ function noticeAmount(n) {
     ? "—"
     : fmtMoney(n.amount_cents / 100);
 }
-function ZelleNoticesCard({ showToast, onRefresh, refreshKey = 0 }) {
+// Hidden, not unmounted, off the All section: a payment being applied keeps its lock and its result.
+function ZelleNoticesCard({ showToast, onRefresh, refreshKey = 0, hidden = false }) {
   const [confirm, confirmDialog] = useConfirmDialog();
   const busyRef = useRef(false);
   const loadRequestRef = useRef(0);
@@ -1484,7 +1484,7 @@ function ZelleNoticesCard({ showToast, onRefresh, refreshKey = 0 }) {
   useEffect(() => {
     load();
   }, [load, refreshKey]);
-  if (!notices.length && !error) return null;
+  if (hidden || (!notices.length && !error)) return null;
   const apply = async (n) => {
     if (busyRef.current) return;
     const ordered = orderNoticeCandidates(n.candidates);
@@ -1617,11 +1617,7 @@ function ZelleNoticesCard({ showToast, onRefresh, refreshKey = 0 }) {
               </div>
               <ZelleNoticePaidHint notice={n} />
             </div>
-            <div
-              style={{
-                minWidth: 0,
-              }}
-            >
+            <div className="min-w-0">
               {ordered.length ? (
                 <Field
                   className="min-w-0"
@@ -1651,7 +1647,7 @@ function ZelleNoticesCard({ showToast, onRefresh, refreshKey = 0 }) {
               )}
               {selectionHint && <div style={{ marginTop: 4 }} className="text-ui-body text-ink-secondary">{selectionHint}</div>}
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid auto-cols-fr grid-flow-col gap-2">
               <TapButton
                 disabled={pending}
                 onClick={() => ignore(n)}
@@ -1660,13 +1656,15 @@ function ZelleNoticesCard({ showToast, onRefresh, refreshKey = 0 }) {
               >
                 Ignore
               </TapButton>
-              <TapButton
-                disabled={!selectedExact || pending}
-                onClick={() => apply(n)}
-                loading={busy?.id === n.id && busy.action === "apply"}
-              >
-                Apply &amp; send receipt
-              </TapButton>
+              {ordered.length > 0 && (
+                <TapButton
+                  disabled={!selectedExact || pending}
+                  onClick={() => apply(n)}
+                  loading={busy?.id === n.id && busy.action === "apply"}
+                >
+                  Apply &amp; send receipt
+                </TapButton>
+              )}
             </div>
           </div>
         );
@@ -1680,6 +1678,14 @@ function InvoiceRowFacts({ inv, lineItems, cardOnFile }) {
   const depositApplied = invoiceDepositCreditTotal(lineItems);
   return (
     <div className="flex flex-wrap items-center gap-3 px-4 py-3 text-ui-body text-ink-secondary">
+      {inv.customer_id && (
+        <AdminLink
+          className="inline-flex min-h-11 items-center font-medium text-[var(--waves-ocean)] no-underline u-focus-ring"
+          href={`/admin/customers?customerId=${encodeURIComponent(inv.customer_id)}`}
+        >
+          Customer
+        </AdminLink>
+      )}
       <span>
         {inv.title ||
           lineItems[0]?.description ||
@@ -2463,33 +2469,33 @@ function InvoiceList({
                         className="border-0 border-t border-solid border-zinc-200 bg-zinc-50 pb-4"
                       >
                         <InvoiceRowFacts inv={inv} lineItems={lineItems} cardOnFile={canCollect ? cardOnFile : null} />
-                        <InvoiceRowActions
-                          inv={inv}
-                          can={payerActions}
-                          canCollect={canCollect}
-                          canSendReceipt={sendReceiptEnabled && inv.status === "paid"}
-                          canUndoPayment={isAdminUser && undoPaymentEnabled && offersUndoPayment(inv)}
-                          isAdmin={isAdminUser}
-                          busy={{
-                            row: rowActionBusy === inv.id,
-                            tapToPay: tapToPayInvoiceId !== null,
-                            reverse: reversingId !== null,
-                            cancelPlan: cancellingPlanInvoiceId === inv.id,
+                        <OpenInvoiceBody
+                          showToast={showToast}
+                          actions={{
+                            inv,
+                            can: payerActions,
+                            canCollect,
+                            canSendReceipt: sendReceiptEnabled && inv.status === "paid",
+                            canUndoPayment: isAdminUser && undoPaymentEnabled && offersUndoPayment(inv),
+                            isAdmin: isAdminUser,
+                            busy: {
+                              row: rowActionBusy === inv.id,
+                              tapToPay: tapToPayInvoiceId !== null,
+                              reverse: reversingId !== null,
+                              cancelPlan: cancellingPlanInvoiceId === inv.id,
+                            },
+                            on: rowActionHandlers,
                           }}
-                          on={rowActionHandlers}
-                        />
-                        <div className="px-4">
+                        >
                         <OpenRecordForAsk invoice_id={inv.id} />
                         <InvoiceTimeline invoice={inv} canCollect={canCollect} isAdmin={isAdminUser} onReleased={reload} showToast={showToast} />
-                        {/* Mounted only for the expanded row so attachment fetches stay lazy. */}
-                        <InvoiceAttachmentsPanel invoiceId={inv.id} showToast={showToast} />
                         {canCollect && inv.status !== "draft" && (
                           <FollowupPanel
                             invoiceId={inv.id}
                             showToast={showToast}
                           />
                         )}
-                        </div>
+                        </OpenInvoiceBody>
                       </div>
                     )}
                   </div>
@@ -2505,7 +2511,7 @@ function InvoiceList({
           error
           className="mt-4"
         >
-          Could not load more invoices. Use Load more to retry.
+          Could not load more invoices. Use Load to retry.
         </ActionFeedback>
       )}
       {invoices.length < total && (
@@ -2525,7 +2531,7 @@ function InvoiceList({
             disabled={loadingMore || listLoading}
             loading={loadingMore}
           >
-            {`Load more (${invoices.length} of ${total})`}
+            Load
           </TapButton>{" "}
         </div>
       )}
@@ -2867,18 +2873,14 @@ function InvoiceTimeline({ invoice, canCollect, isAdmin, onReleased, showToast }
     </>
   );
 }
-function InvoiceAttachmentsPanel({ invoiceId, showToast }) {
-  const [confirm, confirmDialog] = useConfirmDialog();
+// The open invoice's files: the state, what Add files does, and the list once there is one.
+function useInvoiceFiles(invoiceId, showToast) {
   const uploadingRef = useRef(false);
-  const deletingIdRef = useRef(false);
   const [attachments, setAttachments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [readError, setReadError] = useState("");
   const [uploading, setUploading] = useState(false);
-  const [deletingId, setDeletingId] = useState(null);
   const fileRef = useRef(null);
-  const helpId = `invoice-attachments-${invoiceId}-help`;
-  const statusId = `invoice-attachments-${invoiceId}-status`;
   const load = useCallback(async () => {
     setLoading(true);
     setReadError("");
@@ -2919,14 +2921,24 @@ function InvoiceAttachmentsPanel({ invoiceId, showToast }) {
       setUploading(false);
     }
   };
+  const addFiles = {
+    onClick: () => fileRef.current?.click(),
+    disabled: loading || Boolean(readError) || uploading || !canAddInvoiceAttachments(attachments),
+    loading: uploading,
+  };
+  return { attachments, load, readError, addFiles, fileRef, handleFiles };
+}
+function InvoiceFileList({ invoiceId, files, showToast }) {
+  const { attachments, load, readError } = files;
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const deletingIdRef = useRef(false);
+  const [deletingId, setDeletingId] = useState(null);
   const openAttachment = async (attachment) => {
     // Safari blocks a tab opened after a wait, so it opens during the tap.
     const tab = window.open("", "_blank");
     if (tab) tab.opener = null;
     try {
-      const { url } = await adminFetch(
-        `/admin/invoices/${invoiceId}/attachments/${attachment.id}/url`,
-      );
+      const { url } = await adminFetch(`/admin/invoices/${invoiceId}/attachments/${attachment.id}/url`);
       if (tab) tab.location.assign(url);
       else window.open(url, "_blank", "noopener,noreferrer");
     } catch (err) {
@@ -2940,12 +2952,7 @@ function InvoiceAttachmentsPanel({ invoiceId, showToast }) {
     deletingIdRef.current = true;
     setDeletingId(attachment.id);
     try {
-      await adminFetch(
-        `/admin/invoices/${invoiceId}/attachments/${attachment.id}`,
-        {
-          method: "DELETE",
-        },
-      );
+      await adminFetch(`/admin/invoices/${invoiceId}/attachments/${attachment.id}`, { method: "DELETE" });
       showToast("Attachment removed");
       await load();
     } catch (err) {
@@ -2955,78 +2962,68 @@ function InvoiceAttachmentsPanel({ invoiceId, showToast }) {
       setDeletingId(null);
     }
   };
-  const canAdd = canAddInvoiceAttachments(attachments);
   if (readError)
-    return (
-      <ActionFeedback error onRetry={load} className="my-4">
-        {readError}
-      </ActionFeedback>
-    );
+    return <ActionFeedback error onRetry={load} className="my-4">{readError}</ActionFeedback>;
+  if (!attachments.length) return null;
   return (
-    <RowPanel
-      title="Attachments"
-      aside={
-        <TapButton
-          onClick={() => fileRef.current?.click()}
-          disabled={!canAdd || uploading}
-          aria-describedby={`${helpId} ${statusId}`}
-          loading={uploading}
-        >
-          <Upload size={14} strokeWidth={2.2} />
-          Add files
-        </TapButton>
-      }
-    >
+    <RowPanel title={ATTACHMENTS_TITLE}>
       {confirmDialog}
-      <div id={helpId} className="text-ui-body text-ink-secondary">
-        {ATTACHMENT_VISIBILITY_TEXT}
+      <div className="mt-2 grid gap-2">
+        {attachments.map((attachment) => (
+          <div
+            key={attachment.id}
+            className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center rounded-md border border-solid border-zinc-200 bg-white"
+          >
+            <TapButton
+              onClick={() => openAttachment(attachment)}
+              aria-label={`Open ${attachment.file_name}`}
+              variant="ghost"
+              className="min-w-0 !justify-start text-left"
+            >
+              <FileText size={15} strokeWidth={2.1} className="shrink-0" />
+              <span className="truncate">{attachment.file_name}</span>
+            </TapButton>
+            <span className="whitespace-nowrap text-ui-body text-ink-secondary">
+              {formatFileSize(attachment.file_size_bytes)}
+            </span>
+            <TapButton
+              onClick={() => deleteAttachment(attachment)}
+              disabled={deletingId === attachment.id}
+              aria-label={`Remove ${attachment.file_name}`}
+              variant="ghost"
+            >
+              <Trash2 size={15} strokeWidth={2.2} />
+            </TapButton>
+          </div>
+        ))}
       </div>
+      {!canAddInvoiceAttachments(attachments) && (
+        <div role="status" className="mt-2 text-ui-body text-ink-secondary">{invoiceAttachmentLimitLabel(attachments)}</div>
+      )}
+    </RowPanel>
+  );
+}
+// Files load with the open row only.
+function OpenInvoiceBody({ showToast, actions, children }) {
+  const files = useInvoiceFiles(actions.inv.id, showToast);
+  return (
+    <>
+      <InvoiceRowActions {...actions} addFiles={files.addFiles} />
       <input
-        id={`invoice-attachments-${invoiceId}`}
+        id={`invoice-attachments-${actions.inv.id}`}
         name="invoice_attachments"
-        ref={fileRef}
+        ref={files.fileRef}
         type="file"
         multiple
         accept={ATTACHMENT_ACCEPT}
-        onChange={handleFiles}
-        aria-describedby={`${helpId} ${statusId}`}
+        onChange={files.handleFiles}
         className="hidden"
       />
-      {attachments.length > 0 && (
-        <div className="mt-2 grid gap-2">
-          {attachments.map((attachment) => (
-            <div
-              key={attachment.id}
-              className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center rounded-md border border-solid border-zinc-200 bg-white"
-            >
-              <TapButton
-                onClick={() => openAttachment(attachment)}
-                aria-label={`Open ${attachment.file_name}`}
-                variant="ghost"
-                className="min-w-0 !justify-start text-left"
-              >
-                <FileText size={15} strokeWidth={2.1} className="shrink-0" />
-                <span className="truncate">{attachment.file_name}</span>
-              </TapButton>
-              <span className="whitespace-nowrap text-ui-body text-ink-secondary">
-                {formatFileSize(attachment.file_size_bytes)}
-              </span>
-              <TapButton
-                onClick={() => deleteAttachment(attachment)}
-                disabled={deletingId === attachment.id}
-                aria-label={`Remove ${attachment.file_name}`}
-                variant="ghost"
-              >
-                <Trash2 size={15} strokeWidth={2.2} />
-              </TapButton>
-            </div>
-          ))}
-        </div>
-      )}
-      <div id={statusId} role="status" aria-live="polite" className="mt-2 text-ui-body text-ink-secondary">
-        {loading ? "Loading attachments…" : attachments.length > 0 && invoiceAttachmentLimitLabel(attachments)}
+      <div className="px-4">
+        {children}
+        <InvoiceFileList invoiceId={actions.inv.id} files={files} showToast={showToast} />
       </div>
-    </RowPanel>
+    </>
   );
 }
 function contactRoleLabel(role) {
@@ -3947,7 +3944,7 @@ function ApplyCreditModal({
 }
 
 // ── Record Payment Modal ──
-// Square-parity flow: log cash / check / Zelle / other against an open
+// Log cash / check / Zelle / other against an open
 // invoice, mark it paid, and (by default) fire the receipt in the same
 // call. Reference field captures check #, Zelle confirmation, etc.
 // What is still owed on an invoice, in cents (the server's invoiceAmountDue: total, less account credit, less money already received).
@@ -4267,18 +4264,12 @@ function RecordPaymentModal({
   );
 }
 
-// Undo payment is offered on a paid invoice whose tender was typed in by the office (not a card), on the day it was recorded and before
-// a receipt goes out: after either, the server always refuses. That is only a display filter; whether the payment CAN be undone is the
-// server's answer, asked when the confirm opens (GET /admin/invoices/:id/undo-payment) and again when it is submitted.
+// Undo payment is offered on an invoice whose tender was typed in by the office (not a card). That is only a display filter; whether the
+// payment CAN be undone is the server's answer, asked when the confirm opens (GET /admin/invoices/:id/undo-payment) and again when it is
+// submitted.
 const UNDO_PAYMENT_TENDERS = ["cash", "check", "zelle", "venmo", "paypal", "other"];
 function offersUndoPayment(inv) {
-  if (
-    !inv.payment_recorded_at ||
-    inv.receipt_sent_at ||
-    inv.receipt_sms_sent_at ||
-    etDateString(new Date(inv.payment_recorded_at)) !== etDateString()
-  )
-    return false;
+  if (!inv.payment_recorded_at) return false;
   // A part payment leaves the invoice open with money received on it; the tender is the server's to check.
   if (invoicePaidSoFar(inv) > 0) return true;
   return (
@@ -4292,17 +4283,13 @@ function UndoPaymentModal({ invoice, onClose, onUndone }) {
   const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
   const [actionError, setActionError] = useState("");
+  // Set once the payment is undone and the customer was already told of it: the text the office may send.
+  const [undone, setUndone] = useState(null);
   useEffect(() => {
     let alive = true;
     adminFetch(`/admin/invoices/${invoice.id}/undo-payment`)
       .then((data) => alive && setCheck(data))
-      .catch((err) =>
-        alive &&
-        setCheck({
-          eligible: false,
-          message: err.message || "Could not check this payment",
-        }),
-      );
+      .catch((err) => alive && setCheck({ eligible: false, message: err.message || "Could not check this payment" }));
     return () => {
       alive = false;
     };
@@ -4318,13 +4305,13 @@ function UndoPaymentModal({ invoice, onClose, onUndone }) {
         // The payment the server described when this opened: if another one sits on the invoice now, the server refuses.
         body: JSON.stringify({ reason: reason.trim(), paymentId: check.payment.id }),
       });
-      onUndone(
-        check.payment.part
-          ? "Part payment undone"
-          : res.remindersRearmed === false
-            ? "Payment undone · reminders were not re-armed, check the reminder panel"
-            : "Payment undone · invoice is open again",
-      );
+      const message = check.payment.part
+        ? "Part payment undone"
+        : res.remindersRearmed === false
+          ? "Payment undone · reminders were not re-armed, check the reminder panel"
+          : "Payment undone · invoice is open again";
+      if (res.correction) setUndone({ message, correction: res.correction });
+      else onUndone(message);
     } catch (err) {
       setActionError(err.message);
     } finally {
@@ -4332,10 +4319,14 @@ function UndoPaymentModal({ invoice, onClose, onUndone }) {
       setSaving(false);
     }
   };
+  if (undone) {
+    const finish = (sent) => onUndone(sent ? `${undone.message} · text sent` : undone.message);
+    return <PaymentCorrectionText draft={undone.correction} onDone={finish} />;
+  }
   return (
     <Dialog open={true} onClose={saving ? undefined : onClose} layer={400}>
+      <DialogHeader onClose={onClose} closeDisabled={saving}><DialogTitle>Undo payment</DialogTitle></DialogHeader>
       <DialogBody className="space-y-4 text-ui-body text-zinc-900">
-        <DialogTitle>Undo payment</DialogTitle>
         {actionError && <ActionFeedback error>{actionError}</ActionFeedback>}
         <div className="text-ui-body text-ink-secondary">
           Invoice #{invoice.invoice_number} · {invoice.first_name}{" "}
@@ -4355,26 +4346,13 @@ function UndoPaymentModal({ invoice, onClose, onUndone }) {
             <NoteField label="Reason (required)" value={reason} onChange={setReason} max={400} disabled={saving} />
           </>
         )}
-        </DialogBody><DialogFooter>
-          <Button
-            onClick={onClose}
-            disabled={saving}
-            variant="ghost"
-            className="min-w-11"
-          >
-            {check?.eligible ? "Cancel" : "Close"}
-          </Button>
-          {check?.eligible && (
-            <Button
-              onClick={handleUndo}
-              disabled={saving || !reason.trim()}
-              className="min-w-11"
-              loading={saving}
-            >
-              Undo payment
-            </Button>
-          )}
+      </DialogBody>
+      {check?.eligible && (
+        <DialogFooter>
+          <Button variant="ghost" className="min-w-11" onClick={onClose} disabled={saving}>Cancel</Button>
+          <Button className="min-w-11" onClick={handleUndo} disabled={saving || !reason.trim()} loading={saving}>Undo payment</Button>
         </DialogFooter>
+      )}
     </Dialog>
   );
 }
@@ -4671,19 +4649,7 @@ function AnnualPrepayModal({
           Invoice #{invoice.invoice_number} · {invoice.first_name}{" "}
           {invoice.last_name}
         </div>
-        <div
-          style={{
-            padding: "10px 12px",
-            border: "1px solid var(--border-default)",
-            lineHeight: 1.45,
-          }}
-          className="bg-zinc-100 rounded-md text-ui-body text-ink-secondary"
-        >
-          The customer's invoice will show the dates this payment covers. With a
-          service type and visit count, paying it also marks that many scheduled
-          visits prepaid, so they are not billed again.
-        </div>
-        <Field label={<>Coverage start</>} className="min-w-0">
+        <Field label={<>Coverage start, shown on the invoice</>} className="min-w-0">
           <Input
             type="date"
             value={start}
@@ -4701,7 +4667,7 @@ function AnnualPrepayModal({
             disabled={locked}
           />
         </Field>
-        <Field label={<>Service type covered</>} className="min-w-0">
+        <Field label={<>Service name on the schedule (optional)</>} className="min-w-0">
           <Input
             value={serviceType}
             onChange={(e) => setServiceType(e.target.value.slice(0, 100))}
@@ -4709,15 +4675,6 @@ function AnnualPrepayModal({
             disabled={locked}
           />
         </Field>
-        <div
-          style={{
-            marginTop: 4,
-          }}
-          className="text-ui-body text-ink-secondary"
-        >
-          Use the same name as the scheduled visits. Leave blank to mark no
-          visits prepaid.
-        </div>
         <div
           style={{
             display: "flex",
@@ -4748,7 +4705,7 @@ function AnnualPrepayModal({
               flex: 1,
             }}
           >
-            <Field label={<>Visits covered</>} className="min-w-0">
+            <Field label={<>Visits to mark prepaid</>} className="min-w-0">
               <Input
                 type="number"
                 min={1}
@@ -4767,8 +4724,7 @@ function AnnualPrepayModal({
             }}
             className="text-ui-body text-alert-fg"
           >
-            Enter a visit count (1–24) for this service type, or clear the
-            service type.
+            Enter 1 to 24 visits for this service, or clear the service name.
           </div>
         )}
         <Field label={<>Plan label</>} className="min-w-0">
@@ -5003,17 +4959,6 @@ function PaymentPlanModal({
           </div>
         )}
         <NoteField value={notes} onChange={setNotes} max={500} rows={3} disabled={saving} />
-        <div
-          style={{
-            marginTop: 14,
-            padding: "10px 12px",
-            border: "1px solid var(--border-default)",
-            lineHeight: 1.45,
-          }}
-          className="bg-zinc-100 rounded-md text-ui-body text-ink-secondary"
-        >
-          Emails the plan to the customer.
-        </div>
         </DialogBody><DialogFooter>
           <TapButton
             onClick={onClose}
@@ -5027,7 +4972,7 @@ function PaymentPlanModal({
             disabled={createDisabled}
             loading={saving}
           >
-            {"Create plan"}
+            Create &amp; email plan
           </TapButton>
         </DialogFooter>
     </Dialog>
@@ -6701,7 +6646,6 @@ function CreateInvoice({
         ? "Create draft"
         : "Schedule invoice";
   const canAddQueuedAttachments = canAddInvoiceAttachments(queuedAttachments);
-  const queuedAttachmentHelpId = "invoice-create-attachments-help";
   const queuedAttachmentStatusId = "invoice-create-attachments-status";
   const summaryRowStyle = (size = 12, weight = 400) => ({
     display: "grid",
@@ -7146,17 +7090,6 @@ function CreateInvoice({
                           </Button>
                         ))
                       )}
-                      <TermiteInspectionHint
-                        query={item.description}
-                        loading={serviceSearchLoading}
-                        error={serviceSearchError}
-                        style={{
-                          marginTop: 0,
-                          border: "none",
-                          borderTop: "1px solid var(--border-default)",
-                          borderRadius: 0,
-                        }}
-                      />
                     </div>
                   )}
                 {customerProperties.length >= 2 &&
@@ -7530,24 +7463,21 @@ function CreateInvoice({
         </Card>{" "}
         {!editMode && (
           <Card className="p-4">
-            {sectionHeader("Attachments")}
+            {sectionHeader(ATTACHMENTS_TITLE)}
             <input
               ref={attachmentInputRef}
               type="file"
               multiple
               accept={ATTACHMENT_ACCEPT}
               onChange={handleQueuedAttachments}
-              aria-describedby={`${queuedAttachmentHelpId} ${queuedAttachmentStatusId}`}
+              aria-describedby={queuedAttachmentStatusId}
               style={{
                 display: "none",
               }}
             />
-            <div id={queuedAttachmentHelpId} className="mb-3 text-ui-body text-ink-secondary">
-              {ATTACHMENT_VISIBILITY_TEXT}
-            </div>
             <TapButton
               onClick={() => attachmentInputRef.current?.click()}
-              aria-describedby={`${queuedAttachmentHelpId} ${queuedAttachmentStatusId}`}
+              aria-describedby={queuedAttachmentStatusId}
               disabled={builderBusy || !canAddQueuedAttachments}
               className="w-full gap-2 md:w-auto"
             >
@@ -7699,7 +7629,7 @@ function CreateInvoice({
                   size={38}
                 />
               </>}>
-                <Field className="min-w-0" label="Email message (optional)">
+                <Field className="min-w-0" label="Message in the email only (optional)">
                   <Textarea
                     data-own-mic="true"
                     value={emailMessage}
@@ -7709,14 +7639,6 @@ function CreateInvoice({
                   />
                 </Field>
               </BoxWithTools>{" "}
-              <div
-                style={{
-                  marginTop: 4,
-                }}
-                className="text-ui-body text-ink-secondary"
-              >
-                Shown in the email, not on the PDF.
-              </div>{" "}
             </div>
           )}{" "}
           <div
@@ -8149,6 +8071,10 @@ export function combinedReminderControls(customerSchedule) {
   ];
 }
 
+// What the reminders panel calls a stored state. "active" is the normal case, so it has no tag.
+const FOLLOWUP_STATUS_WORDS = { paused: "Paused", stopped: "Stopped", completed: "Finished", autopay_hold: "Waiting on autopay" };
+// A reason the system stored as a code reads as words; one the office typed stays as typed.
+const reminderReason = (reason) => (/^[a-z]+(_[a-z]+)+(:\S+)?$/.test(reason) ? reason.replace(/:.*/, "").replaceAll("_", " ") : reason);
 const ASK_REASON = { input: "Reason (optional)", optional: true };
 function FollowupPanel({ invoiceId, showToast }) {
   const [confirm, confirmDialog] = useConfirmDialog();
@@ -8242,11 +8168,13 @@ function FollowupPanel({ invoiceId, showToast }) {
       </div>
     );
   const seq = data.sequence;
+  const status = seq?.status;
   const steps = data.steps || [];
   const nextStep = seq ? steps[seq.step_index] : null;
   const combinedSummary = combinedReminderSummary(data.customerSchedule);
   const combinedControls = combinedReminderControls(data.customerSchedule);
   const sendNowPlan = followupSendNowPlan(data);
+  if (!seq && !combinedSummary) return null;
   const askThenAct = async (path, message, confirmLabel) => {
     const reason = await confirm(message, { ...ASK_REASON, confirmLabel });
     if (reason !== null) act(path, { reason });
@@ -8262,11 +8190,11 @@ function FollowupPanel({ invoiceId, showToast }) {
   };
   return (
     <RowPanel
-      title="Automated follow-ups"
-      aside={<Badge>{seq ? seq.status.replace("_", " ") : "not scheduled"}</Badge>}
+      title="Reminders"
+      aside={FOLLOWUP_STATUS_WORDS[status] && <Badge>{FOLLOWUP_STATUS_WORDS[status]}</Badge>}
     >
       {confirmDialog}
-      {!seq && combinedSummary && (
+      {!seq && (
         <div
           style={{
             marginBottom: 10,
@@ -8285,9 +8213,8 @@ function FollowupPanel({ invoiceId, showToast }) {
           }}
           className="text-ui-body text-ink-secondary"
         >
-          {" "}
           <div>
-            Touches sent:{" "}
+            Reminders sent:{" "}
             <span className="font-medium">{seq.touches_sent}</span> of{" "}
             {steps.length}
           </div>
@@ -8300,25 +8227,24 @@ function FollowupPanel({ invoiceId, showToast }) {
           )}
           {seq.status === "autopay_hold" && (
             <div>
-              On autopay hold — will release after{" "}
-              {data.autopayFailureThreshold} failed attempts (
+              Starts after {data.autopayFailureThreshold} failed autopay tries (
               {seq.autopay_failures_observed} so far)
             </div>
           )}
           {seq.status === "paused" && seq.paused_reason && (
-            <div>Paused: {seq.paused_reason}</div>
+            <div>Reason: {reminderReason(seq.paused_reason)}</div>
           )}
           {seq.status === "stopped" && seq.stopped_reason && (
-            <div>Stopped: {seq.stopped_reason}</div>
+            <div>Reason: {reminderReason(seq.stopped_reason)}</div>
           )}
           {seq.last_touch_at && (
             <div>
-              Last touch: {formatETDateTime(seq.last_touch_at)} ET
+              Last sent: {formatETDateTime(seq.last_touch_at)} ET
             </div>
           )}
         </div>
       )}
-      {seq?.status === "active" && (
+      {status === "active" && (
         <div className="u-mobile-slider u-action-row flex gap-2">
           <TapButton disabled={busy} onClick={sendNow}>
             Send next now
@@ -8338,7 +8264,7 @@ function FollowupPanel({ invoiceId, showToast }) {
           </TapButton>
         </div>
       )}
-      {(seq?.status === "paused" || seq?.status === "autopay_hold") && (
+      {(status === "paused" || status === "autopay_hold") && (
         <div className="grid grid-cols-2 gap-2 md:max-w-md">
           <TapButton disabled={busy} onClick={() => act("resume")}>
             Resume

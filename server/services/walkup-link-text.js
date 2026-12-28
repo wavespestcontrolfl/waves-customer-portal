@@ -11,7 +11,6 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { toE164, isValidNanpNumber } = require('../utils/phone');
 const { lockSmsPhone } = require('../utils/customer-comms-lock');
-const { isWithinSendWindowET } = require('./messaging/send-window');
 const { isRealProviderSend } = require('./sms-auto-send');
 const { holderTurnedTextsOff } = require('./assessment-report-text');
 
@@ -80,7 +79,6 @@ async function deliver(id, phone) {
 async function sendLink(staff, { phone: typed }) {
   if (!isValidNanpNumber(typed)) throw new LinkTextRefusal(422, 'Check the number. It needs 10 digits.');
   const phone = toE164(typed); // after the check: it would quietly drop an extra digit
-  if (!isWithinSendWindowET(new Date())) throw cannotText();
   const id = await claim(staff, phone, await holderTurnedTextsOff(phone));
   if (!id) throw cannotText();
   const result = await deliver(id, phone);

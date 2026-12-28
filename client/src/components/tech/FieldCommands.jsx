@@ -2,7 +2,7 @@
 // On every admin page: a technician's Office button, and the five spoken commands (Siri, the iPhone's Action button, the
 // glasses) for whoever is signed in. They only read, open a screen or ask for help (wavesVoiceCommands.js).
 import { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { adminFetch } from '../../utils/admin-fetch';
 import { InfoSheet } from '../protocols/SheetRows';
 import { MessageOfficeButton, MessageOfficeSheet, useMessageOffice } from './MessageOffice';
@@ -36,6 +36,17 @@ function useSpokenHelp({ enabled, known, setOpen }, setSosOpen) {
   return useCallback(() => setAsked(true), []);
 }
 
+// A tapped "Message from the office" alert (?office=1) opens the sheet once the messages are read. The link is used once.
+function useOfficeMessageLink({ enabled, known, setOpen, load }) {
+  const [params, setParams] = useSearchParams();
+  const asked = params.get('office') === '1';
+  useEffect(() => {
+    if (!asked || !known) return;
+    if (enabled) Promise.resolve(load()).finally(() => setOpen(true));
+    setParams((now) => { const next = new URLSearchParams(now); next.delete('office'); return next; }, { replace: true });
+  }, [asked, enabled, known, setOpen, load, setParams]);
+}
+
 // The command's answer, or null while there is none.
 function useSpokenCommands(openHelp) {
   const [answer, setAnswer] = useState(null);
@@ -58,6 +69,7 @@ function useSpokenCommands(openHelp) {
 export default function FieldCommands({ user, pathname }) {
   // Messages has a Send button of its own where the Office button floats, so nothing is read there either.
   const chat = useMessageOffice({ active: user.role === 'technician' && !pathname.startsWith('/admin/communications') });
+  useOfficeMessageLink(chat);
   const [sosOpen, setSosOpen] = useState(false);
   const [answer, closeAnswer] = useSpokenCommands(useSpokenHelp(chat, setSosOpen));
   return (

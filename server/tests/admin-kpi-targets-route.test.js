@@ -195,7 +195,7 @@ describe('admin kpi-targets route', () => {
   test('every seeded/validated key is a real SNAPSHOT_METRICS key', () => {
     const keys = new Set(SNAPSHOT_METRICS.map(([k]) => k));
     for (const k of ['completion_rate', 'callback_rate', 'lead_conversion', 'response_speed_min',
-      'gross_margin', 'revenue_per_man_hour', 'retention_pct', 'csat_avg', 'collection_rate', 'ar_days']) {
+      'gross_margin', 'revenue_per_labor_hour', 'retention_pct', 'csat_avg', 'collection_rate', 'ar_days']) {
       expect(keys.has(k)).toBe(true);
     }
   });

@@ -12,6 +12,10 @@
  *   askHold       The runner's one call: what to do with this ask (drop,
  *                 wait, or send).
  *
+ *   complaintState  Whether the customer has an open complaint, and when the
+ *                 last one was resolved (GATE_REVIEW_ASK_EVERYONE_SINCE).
+ *                 For those cadences there is no payment hold.
+ *
  * The repeat hold (a later touch that repeats an earlier one) needs the
  * drafted text, so it lives with the writer (review-ask-drafter.js). The
  * "customer says they already left a review" hold is its own PR (owner
@@ -100,7 +104,39 @@ async function askHold(seq, { now = new Date(), shiftRetry = null } = {}) {
   return { kind: 'wait', retryAt: shifted > dropAt ? dropAt : shifted, heldSince, detail };
 }
 
+const OPEN_ESCALATIONS = ['pending', 'claimed'];
+const CLOSED_REQUESTS = ['resolved', 'closed', 'cancelled'];
+const openComplaint = (source, at) => ({ source, signal: 'complaint', at, complaintOpen: true });
+
+/**
+ * The customer's recorded complaints (owner 2026-12-28: a complaint makes the
+ * ask wait until it is resolved): { open, resolvedAt, complaintRecords: false },
+ * `open` in the friction check's own shape, or null.
+ * A complaint is a chat hand-off with the reason 'complaint' or a request in
+ * the complaint category; the office resolves both in the portal. A failed
+ * read counts as open, so the ask waits and is checked again.
+ */
+async function complaintState(customerId) {
+  try {
+    const [escalations, requests] = await Promise.all([
+      db('ai_escalations').where({ customer_id: customerId, reason: 'complaint' }).select('status', 'created_at', 'updated_at'),
+      db('service_requests').where({ customer_id: customerId, category: 'complaint' }).select('status', 'created_at', 'updated_at', 'resolved_at'),
+    ]);
+    const records = [
+      ...escalations.map((r) => ({ source: 'ai_escalation', open: OPEN_ESCALATIONS.includes(r.status || 'pending'), at: r.created_at, closedAt: r.updated_at })),
+      ...requests.map((r) => ({ source: 'service_request', open: !CLOSED_REQUESTS.includes(r.status), at: r.created_at, closedAt: r.resolved_at || r.updated_at })),
+    ];
+    const open = records.find((r) => r.open);
+    const closed = records.filter((r) => !r.open).map((r) => new Date(r.closedAt).getTime());
+    return { open: open ? openComplaint(open.source, open.at) : null, resolvedAt: closed.length ? new Date(Math.max(...closed)) : null, complaintRecords: false };
+  } catch (err) {
+    logger.warn(`[review-holds] complaint read failed (customerId=${customerId}): ${err.message}`);
+    return { open: openComplaint('lookup_unavailable', null) };
+  }
+}
+
 module.exports = {
+  complaintState,
   askHold,
   paymentHold,
   PAYMENT_TEXT_HOLD_MS,

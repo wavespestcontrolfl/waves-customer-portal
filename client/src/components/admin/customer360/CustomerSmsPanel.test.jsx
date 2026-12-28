@@ -545,7 +545,7 @@ describe("CustomerSmsPanel", () => {
     const { rerender } = render(
       <CustomerSmsPanel customer={CUSTOMER_A} open onClose={vi.fn()} isAdmin={false} markReadOnOpen={false} />,
     );
-    await screen.findByText("No messages yet.");
+    await waitFor(() => expect(screen.queryByText("Loading messages…")).toBeNull());
     expect(screen.getByRole("link", { name: "Open full conversation" })).toHaveAttribute(
       "href",
       "/admin/communications?phone=%2B19415550101&customerId=cust-a&action=sms#tab=sms",
@@ -554,7 +554,7 @@ describe("CustomerSmsPanel", () => {
     rerender(
       <CustomerSmsPanel customer={{ firstName: "Unlinked", phone: "+19415550103" }} open onClose={vi.fn()} />,
     );
-    await screen.findByText("No messages yet.");
+    await waitFor(() => expect(screen.queryByText("Loading messages…")).toBeNull());
     expect(screen.getByRole("link", { name: "Open full conversation" })).toHaveAttribute(
       "href",
       "/admin/communications?phone=%2B19415550103&action=sms#tab=sms",
@@ -700,7 +700,7 @@ describe("CustomerSmsPanel", () => {
     adminFetch.mockResolvedValue({ comms: [] });
     const onClose = vi.fn();
     render(<CustomerSmsPanel customer={CUSTOMER_A} open onClose={onClose} />);
-    await screen.findByText("No messages yet.");
+    await waitFor(() => expect(screen.queryByText("Loading messages…")).toBeNull());
     fireEvent.click(screen.getByRole("link", { name: "Open full conversation" }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -741,11 +741,11 @@ describe("CustomerSmsPanel", () => {
     });
   });
 
-  it("carries fromNumber + #tab=sms on phone-only Open full conversation and keeps draft on WEBSITE_LINE_FIRST_CONTACT refusal", async () => {
+  it("carries fromNumber + #tab=sms on phone-only Open full conversation and keeps the draft when the server refuses the send", async () => {
     adminFetch.mockImplementation(async (path) => {
       if (path.includes("/log")) return { messages: [] };
       if (path === "/admin/communications/sms") {
-        throw new Error("That line is shown only on a Waves website. Use it only for someone who already called or texted it, or pick another line.");
+        throw new Error("fromNumber must be a Waves Twilio number");
       }
       return {};
     });
@@ -758,7 +758,7 @@ describe("CustomerSmsPanel", () => {
         onClose={vi.fn()}
       />,
     );
-    await screen.findByText("No messages yet.");
+    await waitFor(() => expect(screen.queryByText("Loading messages…")).toBeNull());
     expect(screen.getByRole("link", { name: "Open full conversation" })).toHaveAttribute(
       "href",
       "/admin/communications?phone=%2B19415550199&fromNumber=%2B19412975749&action=sms#tab=sms",
@@ -766,7 +766,7 @@ describe("CustomerSmsPanel", () => {
     const box = screen.getByLabelText("Message to Customer");
     fireEvent.change(box, { target: { value: "Missed your call" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    expect(await screen.findByText(/shown only on a Waves website/)).toBeInTheDocument();
+    expect(await screen.findByText(/must be a Waves Twilio number/)).toBeInTheDocument();
     expect(box).toHaveValue("Missed your call");
   });
 });

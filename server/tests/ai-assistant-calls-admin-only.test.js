@@ -50,8 +50,6 @@ const CALL_LOG_ROUTES = [
   ['GET', '/admin/calls', null],
   ['GET', `/admin/calls?id=${CALL_ID}`, null],
   ['GET', '/admin/calls?search=smith', null],
-  ['GET', '/admin/calls/route-calibration?days=30', null],
-  ['POST', `/admin/calls/${CALL_ID}/route-feedback`, { verdict: 'correct' }],
 ];
 
 beforeEach(() => {

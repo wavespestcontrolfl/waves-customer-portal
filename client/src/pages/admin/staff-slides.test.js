@@ -10,13 +10,14 @@ describe("the week's hours", () => {
 
   it("adds the days up to today, and a day off is zero", () => {
     const card = weekHours(week, false);
-    expect(card.say).toBe("The team worked 9.5 hours this week");
+    expect(card.say).toBe("The team worked 9.5 hours this week, the most on Monday");
+    expect(weekHours({ ...week, weekDailies: week.weekDailies.slice(0, 1) }, false).say).toBe("The team worked 8 hours this week"); // one day has no "most"
     expect(card.line.map((p) => [p.label, p.text])).toEqual([["Mon", "8"], ["Tue", "0"], ["Wed", "1.5"]]);
     expect(card).toMatchObject({ unfinished: true, note: "$900.00 revenue, 1 hour of overtime" });
   });
 
   it("gives a technician their own hours, no money and no overtime", () => {
-    expect(weekHours(week, true)).toMatchObject({ say: "You worked 9.5 hours this week", note: null });
+    expect(weekHours(week, true)).toMatchObject({ say: "You worked 9.5 hours this week, the most on Monday", note: null });
   });
 });
 

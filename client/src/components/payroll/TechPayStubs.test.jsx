@@ -54,9 +54,9 @@ describe('Pay stubs for a technician', () => {
     expect(adminFetch.mock.calls.map(c => c[0])).toEqual(['/tech/payroll/checks', '/tech/payroll/checks/check-b/stub']);
   });
 
-  it('says so when there are no stubs yet', async () => {
-    render(<TechPayStubs stubs={{ status: 'ready', checks: [] }} />);
-    expect(screen.getByText('No pay stubs yet.')).toBeInTheDocument();
+  it('shows nothing when there are no stubs yet', async () => {
+    const { container } = render(<TechPayStubs stubs={{ status: 'ready', checks: [] }} />);
+    expect(container).toBeEmptyDOMElement();
   });
 
   it('a failed request hides the tab and keeps the reason; a pending request renders nothing', async () => {

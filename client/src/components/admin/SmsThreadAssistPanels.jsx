@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import { useRowDialogs } from '../../hooks/useRowDialogs';
 import { useEffect, useState } from 'react';
+import { Button } from '../ui';
 import { adminFetch } from '../../utils/admin-fetch';
 import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
 import { formatArrivalWindow2h } from '../../lib/arrivalWindowDisplay';
@@ -137,7 +138,7 @@ function InlinePendingDraftCard({ draft, busy, onApprove, onRevise, onDismiss })
         {linkHref && (
           <a
             href={linkHref}
-            className="text-14 font-bold text-[#065A8C] underline"
+            className="text-14 font-bold text-[var(--waves-ocean)] underline"
           >
             View assessment
           </a>
@@ -165,63 +166,55 @@ function InlinePendingDraftCard({ draft, busy, onApprove, onRevise, onDismiss })
             className="w-full rounded-sm border border-hairline border-zinc-300 bg-white px-3 py-2 text-16 text-zinc-900 u-focus-ring"
           />
           <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
+            <Button
+              density="comfortable"
               disabled={busy || !revisedText.trim()}
               onClick={() => onRevise(draft, revisedText.trim())}
-              className="rounded-sm border-0 bg-[#065A8C] px-4 text-14 font-bold text-white hover:bg-[#054A73] u-focus-ring disabled:opacity-50"
-              style={{ minHeight: 44 }}
             >
               Send revised
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
+              variant="ghost"
+              density="comfortable"
               disabled={busy}
               onClick={() => {
                 setRevising(false);
                 setRevisedText('');
               }}
-              className="rounded-sm border border-hairline border-zinc-300 bg-white px-4 text-14 font-bold text-zinc-900 hover:bg-zinc-50 u-focus-ring disabled:opacity-50"
-              style={{ minHeight: 44 }}
             >
               Cancel
-            </button>
+            </Button>
           </div>
         </div>
       ) : (
         <div className="u-mobile-slider flex flex-wrap gap-2">
-          <button
-            type="button"
+          <Button
+            density="comfortable"
             disabled={busy}
             onClick={() => onApprove(draft)}
-            className="rounded-sm border-0 bg-[#065A8C] px-4 text-14 font-bold text-white hover:bg-[#054A73] u-focus-ring disabled:opacity-50"
-            style={{ minHeight: 44 }}
           >
             Approve &amp; send
-          </button>
+          </Button>
           {canRevise && (
-            <button
-              type="button"
+            <Button
+              density="comfortable"
               disabled={busy}
               onClick={() => {
                 setRevising(true);
                 setRevisedText(draft.draftResponse || '');
               }}
-              className="rounded-sm border border-hairline border-zinc-300 bg-white px-4 text-14 font-bold text-zinc-900 hover:bg-zinc-50 u-focus-ring disabled:opacity-50"
-              style={{ minHeight: 44 }}
             >
               Revise
-            </button>
+            </Button>
           )}
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            density="comfortable"
             disabled={busy}
             onClick={() => onDismiss(draft)}
-            className="rounded-sm border border-hairline border-zinc-300 bg-white px-4 text-14 font-bold text-zinc-900 hover:bg-zinc-50 u-focus-ring disabled:opacity-50"
-            style={{ minHeight: 44 }}
           >
             Dismiss
-          </button>
+          </Button>
         </div>
       )}
     </div>
@@ -314,7 +307,7 @@ export function SmsInlinePendingDrafts({
     <div>
       {dialog}
       {error && (
-        <div role="alert" className="mb-2 text-14 font-bold text-[#C8312F]">
+        <div role="alert" className="mb-2 text-14 font-bold text-alert-fg">
           {error}
         </div>
       )}

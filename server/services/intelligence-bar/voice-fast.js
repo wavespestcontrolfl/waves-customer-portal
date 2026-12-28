@@ -801,7 +801,9 @@ const SAY = {
   },
   create_appointment(input, card) {
     const price = card.pinned_price?.amount != null ? `, ${dollars(card.pinned_price.amount)}` : '';
-    return `Book ${card.pinned_price?.service_name || input.service_type} for ${card.pinned_customer.name} on ${day(input.scheduled_date)} at ${input.time_window}${price}.`;
+    const who = card.pinned_technician ? ` with ${card.pinned_technician.name}` : ', with no technician yet';
+    const far = card.booking_card?.warning ? ` ${card.booking_card.warning}` : '';
+    return `Book ${card.pinned_price?.service_name || input.service_type} for ${card.pinned_customer.name} on ${day(input.scheduled_date)} at ${input.time_window}${who}${price}.${far}`;
   },
   assign_technician(input, card) {
     const [stop] = card.stops;

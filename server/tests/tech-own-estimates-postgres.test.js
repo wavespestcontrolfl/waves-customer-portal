@@ -92,6 +92,26 @@ postgres("a technician's own estimates against migrated PostgreSQL", () => {
     expect(body[2]).toMatchObject({ name: 'Office Name', address: '9 Office Rd', token: null, editIntakeId: null });
   });
 
+  test('leaves out an estimate the office made for a customer on their route', async () => {
+    const { etDateString } = require('../utils/datetime-et');
+    const id = randomUUID();
+    await trx('customers').insert({ id, first_name: 'Route', last_name: 'Sample', phone: `fixture-${id.slice(0, 8)}` });
+    await trx('scheduled_services').insert({ id: randomUUID(), customer_id: id, technician_id: mockStaff.id, scheduled_date: etDateString(new Date()), service_type: 'Synthetic', status: 'confirmed' });
+    await estimate({ customer_id: id, status: 'sent', sent_at: new Date() });
+    const own = await walkup(mockStaff, { customer_id: id });
+
+    expect((await mine()).body).toEqual([expect.objectContaining({ token: own.est.token })]);
+  });
+
+  test('offers Preview only while the page opens', async () => {
+    const day = (n) => new Date(Date.now() - n * 86400000);
+    await walkup(mockStaff, { created_at: day(1), status: 'send_failed' });
+    await walkup(mockStaff, { created_at: day(2), status: 'sent', sent_at: day(9), expires_at: day(1) });
+    const open = await walkup(mockStaff, { created_at: day(3), status: 'sent', sent_at: day(3), expires_at: day(-5) });
+
+    expect((await mine()).body.map(({ token }) => token)).toEqual([null, null, open.est.token]);
+  });
+
   test('an answered estimate is not offered for editing', async () => {
     await walkup(mockStaff, { status: 'accepted', accepted_at: new Date() });
     expect((await mine()).body[0]).toMatchObject({ status: 'accepted', editIntakeId: null });

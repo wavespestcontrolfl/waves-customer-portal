@@ -246,7 +246,6 @@ describe("MorePage — the compact phone Menu", () => {
     it("is off by default for an admin; turning it on saves it and loads the app again", () => {
       renderMore("admin");
       expect(fieldSwitch()).toHaveAttribute("aria-checked", "false");
-      expect(screen.getByText(/See Waves as a technician does/)).toBeInTheDocument();
       answer(false);
       expect(notReady()).toBeNull();
       fireEvent.click(fieldSwitch());

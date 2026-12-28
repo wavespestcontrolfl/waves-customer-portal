@@ -98,7 +98,7 @@ export default function FactForm({ mode, initial = {}, onSubmit, onCancel, loadC
   return (
     <fieldset disabled={busy} onChange={onTyped} className="m-0 min-w-0 space-y-3 border-0 p-0">
       <p className="text-ui-body text-ink-secondary">{COPY[mode].note}</p>
-      <Field label="Topic" required help="A short title for this list. Customers never see it.">
+      <Field label="Topic" required>
         <Input value={fields.topic} maxLength={120} onChange={setField("topic")} />
       </Field>
       <Field label="The fact" required help={`${fields.factText.trim().length} of ${MAX_CHARS} characters`}>
@@ -107,7 +107,7 @@ export default function FactForm({ mode, initial = {}, onSubmit, onCancel, loadC
       <Field label="Question it answers (optional)" help="No customer names.">
         <Input value={fields.question} maxLength={300} onChange={setField("question")} />
       </Field>
-      <Field label="Owner's words (optional)" help="The owner's own answer, kept with the fact. It is not shown to customers.">
+      <Field label="Owner's words (optional)">
         <Textarea value={fields.ownerWords} rows={2} maxLength={500} onChange={setField("ownerWords")} />
       </Field>
       {conflict && (

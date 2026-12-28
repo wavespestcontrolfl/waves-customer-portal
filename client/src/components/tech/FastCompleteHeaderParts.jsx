@@ -6,6 +6,13 @@ import React, { createContext, useContext } from 'react';
 // { open, disabled }; no `open` (a page that mounts no details sheet, or a saved visit) = no button,
 // or `fallback` in its place.
 export const VisitDetailsContext = createContext(null);
+// Opens the customer's record over a Complete sheet, which waits behind it with everything kept. Null where nothing can wait.
+export const CustomerRecordContext = createContext(null);
+// Tells the sheet it holds work that Close would lose, for a change no input or button press shows it (useFastCompleteCloseGuard).
+export const SheetEditedContext = createContext(() => {});
+// A video or photos still being read (useVisitCapture), which the footer waits for: [{ hold, late }, set]. `hold` holds the button; `late` lines do not.
+export const NOT_READING = { hold: '', late: [] };
+export const CaptureReadingContext = createContext([NOT_READING, () => {}]);
 
 export function VisitDetailsAction({ className = 'tech-visit-header-link', children = 'Details', fallback = null }) {
   const details = useContext(VisitDetailsContext);
@@ -50,7 +57,14 @@ export function resolveHeaderContact(contact, service) {
   };
 }
 
-export function HeaderMetaLines({ service, visit, address, contactLinks, customerName, done }) {
+// "123 Oak St, Bradenton" from the context's resolved address.
+function liveAddressLine(address) {
+  if (!address || typeof address !== 'object') return '';
+  return [[address.line1, address.line2].filter(Boolean).join(' '), address.city].filter(Boolean).join(', ');
+}
+
+export function HeaderMetaLines({ service, visit, contactLinks, customerName, done }) {
+  const address = liveAddressLine(visit?.address) || liveAddressLine(service?.address);
   const details = useContext(VisitDetailsContext);
   const customerId = visit?.customerId || service?.customerId || service?.customer_id || null;
   return (

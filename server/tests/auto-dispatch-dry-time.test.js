@@ -98,6 +98,17 @@ describe('GATE_AUTO_DISPATCH_DRY_TIME_ORDER dry time', () => {
       expect(dryTime.productDryHours({ name: 'Dustex', product_category: 'dust' }, 4)).toBe(0);
       expect(dryTime.productDryHours({ name: 'Bait Station Refill' }, 4)).toBe(0);
     });
+    // Owner 2026-12-26: the audit's label limits are warnings for the technician and never move a visit.
+    test('a warning-only dry time never reaches the schedule', () => {
+      const { LABEL_RAIN_RULES } = require('../config/label-rain-rules');
+      const warnOnly = Object.entries(LABEL_RAIN_RULES).filter(([, rule]) => rule.dryWarnOnly);
+      expect(warnOnly.length).toBeGreaterThan(5);
+      for (const [epa, rule] of warnOnly) {
+        expect(rule.dryBeforeRain || rule.waterIn).toBeUndefined();
+        const row = { name: 'Some Liquid', application_method: 'foliar_spray' };
+        expect(dryTime.productDryHours({ ...row, epa_reg_number: epa }, 2)).toBe(dryTime.productDryHours(row, 2));
+      }
+    });
     test('an unknown liquid takes the service hours, or 2 when unknown', () => {
       expect(dryTime.productDryHours({ name: 'Mystery Liquid', application_method: 'foliar_spray' }, 3)).toBe(3);
       expect(dryTime.productDryHours({ name: 'Mystery Liquid' }, 0)).toBe(2);

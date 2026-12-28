@@ -173,6 +173,12 @@ function loadSignedPhotos(db, customerId, limitDb, { PhotoService, logger }) {
   return photosPromise.then((photos) => signPhotos(photos, customerId, { PhotoService, logger }));
 }
 
+// What was diagnosed on each visit, with its photos (owner 2026-12-28).
+async function withDiagnoses(records, db) {
+  const byVisit = await require('../diagnose-reads').diagnosesByVisit(records.map((record) => record.scheduled_service_id), db);
+  return records.map((record) => ({ ...record, diagnoses: byVisit.get(record.scheduled_service_id) || [] }));
+}
+
 function loadSharedCustomer360Sources({ db, c, req, isTechnician, currentYear, focusServiceId, limitDb, deps }) {
   const { etDateString, customerScheduledHistory, summarizeLedgerRows, PhotoService, logger } = deps;
   const ledger = loadNutrientLedger(db, c.id, currentYear, limitDb, { summarizeLedgerRows, logger });
@@ -186,7 +192,7 @@ function loadSharedCustomer360Sources({ db, c, req, isTechnician, currentYear, f
         .select('service_records.*', 'technicians.name as technician_name')
         .orderBy('service_records.service_date', 'desc')
         .limit(20),
-    )),
+    ).then((rows) => withDiagnoses(rows, db))),
     scheduledPromise: limitDb(() => Promise.resolve(customerScheduledHistory(db, c.id, { focusServiceId, req }))),
     upcomingScheduledPromise: limitDb(() => Promise.resolve(
       db('scheduled_services as ss')

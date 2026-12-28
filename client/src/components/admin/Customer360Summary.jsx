@@ -78,11 +78,18 @@ function NextVisit({ isAdmin, upcoming, onViewServices }) {
   </section>;
 }
 
+// The office opens the report itself. A visit with no report link, and a technician (never sent one), gets the visit's record.
+function LastVisitAction({ token, onViewServices }) {
+  if (!token) return <Button onClick={onViewServices}>Report</Button>;
+  return <a className={buttonStyles({ density: "comfortable", className: "shrink-0 whitespace-nowrap" })} href={`/report/${encodeURIComponent(token)}`} target="_blank" rel="noopener noreferrer">Report</a>;
+}
+
 function LastVisit({ service, onViewServices }) {
+  if (!service) return null;
   return <section><h2>Last visit</h2>
-    {service ? <Item title={service.service_type || "Service"} action={<Button onClick={onViewServices}>Report</Button>}>
+    <Item title={service.service_type || "Service"} action={<LastVisitAction token={service.report_view_token} onViewServices={onViewServices} />}>
       <p>{joined(date(service.service_date), service.technician_name)}</p>
-    </Item> : <p>None yet.</p>}
+    </Item>
   </section>;
 }
 

@@ -19,6 +19,7 @@ const { hasCancellableWork } = require('../services/cancellation-eligibility');
 const { isSecondarySelection } = require('../services/account-properties');
 const { sessionRecordScope } = require('../services/contact-session-projection');
 const { rejectContactCancellation, shouldOfferReservicePicker } = require('../services/contact-access-grants');
+const { contactSenderOf } = require('../services/service-contact-events');
 const CancellationResolution = require('../services/cancellation-resolution');
 const { REASON_CODE_VALUES } = require('../services/cancellation-resolution/reason-codes');
 const { situationalHardStop } = require('../services/cancellation-resolution/resolve');
@@ -774,7 +775,7 @@ router.post('/', authenticateAllowInactive, createLimiter, rejectContactCancella
           // pricing flows (the pricing assistant, the tier explorer), whose description holds prices; everything else is a typed
           // request, whose description is the customer's own words. The cancel flow's rows carry neither mark: their description is
           // office text.
-          writer: value.flow ? 'portal_flow' : 'portal_form',
+          writer: value.flow ? 'portal_flow' : 'portal_form', contactSender: contactSenderOf(req.contactSession),
           ...(requestProperty ? { propertyId: requestProperty.id, property: requestProperty } : {}),
           ...(value.photoIdSource ? { photoIdSource: value.photoIdSource } : {}),
           // The submission as made: retries read it (submittedCancel).

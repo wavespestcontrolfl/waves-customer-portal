@@ -14,7 +14,6 @@ import {
 import {
   filterAndRankServices,
   WDO_PICKER_SUBTITLE,
-  MEMBER_TERMITE_INSPECTION_HINT,
 } from '@service-search';
 
 vi.mock('../../hooks/useDiscountStacking', () => ({
@@ -104,7 +103,7 @@ describe('CreateAppointmentModal service picker', () => {
     const customer = screen.getByRole('searchbox', { name: 'Search customers by name or phone' });
     const input = screen.getByRole('searchbox', { name: 'Search services' });
     for (const field of [customer, input]) {
-      expect(field.hasAttribute('placeholder')).toBe(false);
+      expect(field.placeholder).toBe('Search');
       expect(field.autocomplete).toBe('off');
       expect(field.getAttribute('autocorrect')).toBe('off');
     }
@@ -119,29 +118,11 @@ describe('CreateAppointmentModal service picker', () => {
     expect(serviceUrl).toContain('picker=1');
     expect(serviceUrl).toContain('search=termite+insp');
     expect(screen.getByText(WDO_PICKER_SUBTITLE)).toBeTruthy();
-    expect(screen.getByTestId('member-termite-inspection-hint').textContent).toContain(MEMBER_TERMITE_INSPECTION_HINT);
 
     // Selecting WDO persists the verbatim service name, never the display-only subtitle.
     fireEvent.click(screen.getByRole('button', { name: /WDO Inspection Service/i }));
-    await waitFor(() => {
-      expect(screen.queryByTestId('member-termite-inspection-hint')).toBeNull();
-    });
-    expect(screen.getByText('WDO Inspection Service')).toBeTruthy();
+    await waitFor(() => expect(screen.getByText('WDO Inspection Service')).toBeTruthy());
     expect(screen.queryByText(WDO_PICKER_SUBTITLE)).toBeNull();
-  });
-
-  it('does not show the member termite inspection hint for "termite bond" or "wdo"', async () => {
-    installFetch([WDO_SVC]);
-    render(<CreateAppointmentModal defaultDate="2026-12-05" onClose={vi.fn()} onCreated={vi.fn()} />);
-
-    const input = screen.getByLabelText('Search services');
-    fireEvent.change(input, { target: { value: 'termite bond' } });
-    await waitFor(() => expect(screen.getByText('WDO Inspection Service')).toBeTruthy());
-    expect(screen.queryByTestId('member-termite-inspection-hint')).toBeNull();
-
-    fireEvent.change(input, { target: { value: 'wdo' } });
-    await waitFor(() => expect(screen.getByText('WDO Inspection Service')).toBeTruthy());
-    expect(screen.queryByTestId('member-termite-inspection-hint')).toBeNull();
   });
 
   it('shows a scroll cue when more than 4 services match', async () => {

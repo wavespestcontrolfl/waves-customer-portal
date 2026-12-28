@@ -176,11 +176,9 @@ const PEST = {
       { sqft: 2501, price: r(199) },
       { sqft: Infinity, price: r(249) },
     ],
-    // Standalone Cockroach Treatment (svcRoach=true with roachType='REGULAR'):
-    // priced higher than the cost-recovery auto-fire above because the
-    // standalone customer isn't on a recurring program — no future visits to
-    // amortize the heavier visit-1 burden across. Selected via the
-    // `standalone: true` option in pricePestInitialRoach.
+    // Standalone Cockroach Treatment, quotes made before 2026-12-27 that stored
+    // no price (estimate-german-roach-replay.js). A new home quote is one price,
+    // SPECIALTY.germanRoach.price.
     regular_standalone: [
       { sqft: 1500, price: 202.50 },
       { sqft: 2501, price: r(239) },
@@ -1652,7 +1650,8 @@ const ONE_TIME = {
   // still the price of every quote saved before the rule (legacyOneTimePestBuffer stamp, one-time-pest-price.js).
   // `newRule` is CODE, not a Setting: no pricing_config row, db-bridge or admin save reaches it, so an edit can never move the
   // price on a link already sent. A future change of these numbers is a new code rule with its own stamp. The new rule's floor is code too
-  // ($199, newRule.floor); only a quote saved before the rule reads the live `floor` below (its existing path, unchanged).
+  // ($199, newRule.floor); only a quote saved before the rule reads the live `floor` below (its existing path, unchanged). A customer
+  // already on a plan goes down to $149 on quotes made from 2026-12-28 (one-time-minimum.js).
   pest: {
     multiplier: 2.2,
     newRule: Object.freeze({ multiplier: 1.8, firstVisitBufferPct: 0.10, floor: r(199) }),
@@ -1715,7 +1714,8 @@ const ONE_TIME = {
     // 2026-10-25: "one time minimum for mosquito has to be 199"), the same
     // shape as ONE_TIME.pest.floor. It is an owner-set one-time minimum, not
     // one of the post-discount margin floors disarmed 2026-07-17. 0 turns it
-    // off (admin-editable as onetime_mosquito.floor).
+    // off (admin-editable as onetime_mosquito.floor). A customer already on a
+    // plan goes down to $149 on new quotes (one-time-minimum.js).
     floor: r(199),
     stationAddOn: r(75),
     dunkAddOn: r(15),
@@ -1762,7 +1762,8 @@ const AREA_ADDONS = {
   adminPerJob: 8,             // booking + invoicing of ONE job (the whole add-on group), charged once
   items: {
     // Snapshot 2.5TG at 3.45 lb/1,000 ($2.99/lb). Label: 600 lb/acre = 13.8 lb per
-    // 1,000 sq ft in 12 months, at least 60 days apart (owner ruling 2026-10-08).
+    // 1,000 sq ft in 12 months, at least 60 days apart (owner ruling 2026-10-08). It goes down at 3.4 lb (owner
+    // 2026-12-28, "same price"), so the material cost below stays as priced.
     bed_pre_emergent: {
       name: 'Bed Pre-Emergent Weed Control',
       serviceKey: 'area_addon_bed_pre_emergent',
@@ -1772,32 +1773,27 @@ const AREA_ADDONS = {
       setupMin: 6,
       minPer1000: 8,
       tiers: [1000, 2000, 3500],
-      // 4 x 3.45 lb = the label's 13.8 lb per 1,000 sq ft in 12 months, program applications counted.
+      // 4 x 3.4 lb = 13.6 lb, under the label's 600 lb/acre (13.77 lb per 1,000 sq ft) in 12 months, program applications counted.
       maxPerYear: 4,
       minDaysApart: 60,
       limitProduct: 'Snapshot 2.5TG',
     },
-    // Arena 50 WDG at 0.147 oz/1,000 (6.4 oz/acre, $7.42/oz): the Florida
-    // 2(ee) rate for southern chinch bug on St. Augustine (sheet expires
-    // 2028-12-31, on file in Staff documents; the applicator carries it).
-    // Two applications 8 weeks apart equal the season limit of 12.8 oz/acre.
-    // St. Augustine only: another grass needs the main-label rate. Area is
-    // the TREATED area (damage plus the green edge), not the dead patch.
+    // Arena 50 WDG at 6.2 g (0.2203 oz) per 1,000 (9.6 oz/acre, $7.42/oz), once a year (owner 2026-12-26): a second one
+    // would pass the label's 12.8 oz/acre a year. St. Augustine only. Area is the TREATED area (damage plus the green
+    // edge), not the dead patch.
     lawn_insect_spot: {
       name: 'Lawn Insect Spot Treatment',
       serviceKey: 'area_addon_lawn_insect_spot',
       category: 'lawn_care',
       areaLabel: 'treated lawn',
-      materialPer1000: 1.09,
+      materialPer1000: 1.63,
       setupMin: 8,
       minPer1000: 6,
       tiers: [1000, 2000, 3500],
-      // Same as the v13 lawn program's own Arena cap (lawn-v13-count-caps.js): 2 a year, 56 days (8 weeks) apart.
-      maxPerYear: 2,
-      minDaysApart: 56,
+      // Same as the v13 lawn program's own Arena cap (lawn-v13-count-caps.js): once a year.
+      maxPerYear: 1,
       limitProduct: 'Arena 50 WDG',
-      // The 2(ee) rate and its two-application ceiling cover St. Augustine
-      // only: any other or unknown grass is a custom quote, never this price.
+      // Any other or unknown grass is a custom quote, never this price.
       requiresGrassTrack: 'st_augustine',
     },
     // Topchoice at 2 lb/1,000 ($1.83/lb), broadcast once a year.
@@ -2352,17 +2348,22 @@ const SPECIALTY = {
     defaultCadence: 'quarterly',
   },
   germanRoach: {
-    // Severity-based, all-in flat pricing. The tier price is the full customer
-    // total — there is no separate setup charge, and footprint/square-footage is
-    // no longer a factor (German roach cost is driven by infestation severity /
-    // number of return trips to break the breeding cycle, not home size).
-    defaultSeverity: 'light',
-    tiers: {
-      light: { price: r(350), visits: 2 },
-      moderate: { price: r(450), visits: 3 },
-      heavy: { price: r(550), visits: 4 },
+    // Every new home quote is one all-in price (owner 2026-12-26), and so is the
+    // stand-alone cockroach treatment (owner 2026-12-27): no severity,
+    // no setup charge, no footprint factor. Restaurants price separately
+    // (priceCommercialGermanRoach).
+    price: r(350),
+    visits: 2,
+    // Retired severity levels, read only for quotes saved before 2026-12-26
+    // (estimate-german-roach-replay.js). Never prices a new quote.
+    legacyTiers: {
+      light: { price: 350, visits: 2 },
+      moderate: { price: 450, visits: 3 },
+      heavy: { price: 550, visits: 4 },
     },
   },
+  // The Vehicle choice inside Cockroach Treatment (owner 2026-12-28): one price for a car, truck or van, two visits.
+  vehicleRoach: { price: r(199), visits: 2 },
   bedBug: {
     chemical: {
       materialPerRoom: 50.42,
@@ -2852,7 +2853,7 @@ const WAVEGUARD = {
     // and the recurring-customer one-time perk. Staff-entered checkout
     // discounts are a separate application-discount policy.
     rodent_trap_check_additional: true,
-    // Active German Roach Cleanout is a 3-visit specialty/cost-recovery line,
+    // Active German Roach Cleanout is a multi-visit specialty/cost-recovery line,
     // not a recurring-service benefit or one-time perk candidate.
     german_roach: true,
     // Vehicle German roach rows (owner 2026-10-06, migration

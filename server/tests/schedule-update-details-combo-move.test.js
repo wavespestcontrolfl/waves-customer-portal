@@ -39,9 +39,14 @@ const path = require('path');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const { planComboEditMove, commitComboEditMove, comboEditChanges, comboLengthChange, discloseComboSeparation, assertStillUnsharedForReassign } = require('../routes/admin-schedule')._test;
 
-const TODAY = etDateString();
-const FUTURE = etDateString(addETDays(new Date(), 10));
-const TARGET = etDateString(addETDays(new Date(), 12));
+// Noon Eastern, so "today" cannot change during a run and a 00:00 window has always passed. Only the date is pinned; timers are real.
+beforeAll(() => jest.useFakeTimers({ now: NOON, doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] }));
+afterAll(() => jest.useRealTimers());
+
+const NOON = new Date('2026-10-14T16:00:00Z');
+const TODAY = etDateString(NOON);
+const FUTURE = etDateString(addETDays(NOON, 10));
+const TARGET = etDateString(addETDays(NOON, 12));
 const ROW = { id: 'svc-a', visit_id: 'v1', scheduled_date: FUTURE, window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60, technician_id: 'tech-1' };
 const SUMMARY = { id: 'v1', memberIds: ['svc-a', 'svc-b'], liveCount: 2, liveMemberIds: ['svc-a', 'svc-b'] };
 const request = (body) => ({ params: { id: 'svc-a' }, body, techRole: 'admin', technicianId: 'staff-1' });
@@ -165,7 +170,7 @@ describe("comboMove 'together'", () => {
   });
 
   test('a same-day window that has already passed is refused before any write: the new time, or the stored one on a technician-only change', async () => {
-    // 00:00 has always passed; 23:59 never has (the test would need to run in the last minute of the day).
+    // It is noon: 00:00 has passed and 23:59 has not.
     mockRow = { ...ROW, scheduled_date: TODAY, window_start: '23:58:00', window_end: '23:59:00' };
     const moved = request({ windowStart: '00:00', windowEnd: '00:01', notes: 'x', comboMove: 'together' });
     await expect(planComboEditMove(moved)).rejects.toMatchObject({ statusCode: 409, code: 'SLOT_TAKEN', message: 'That time has already passed today for a service on this stop. Pick a later time. Nothing was changed.' });

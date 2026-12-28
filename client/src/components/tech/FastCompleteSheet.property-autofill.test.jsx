@@ -7,7 +7,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { amountBox, productLine, sprayBothTanks, tapGallons } from './productLinesTestKit';
+import { amountBox, productLine, sprayBothTanks, tapGallons, typeGallons } from './productLinesTestKit';
 
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => <div role="dialog" aria-label="Tracer" /> }));
 vi.mock('./TechServicePhotosModal', () => ({ default: () => <div role="dialog" aria-label="Photo manager" /> }));
@@ -24,7 +24,7 @@ const PRODUCTS = [
   { id: 'surf', name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant' },
   { id: 'poly', name: 'Suspend Polyzone', category: 'Insecticide', default_rate: '0.75-1.5', default_unit: 'fl_oz/gal' },
   { id: 'tekko', name: 'Tekko Pro IGR', category: 'IGR', default_rate: '1', default_unit: 'fl_oz/gal' },
-  { id: 'topchoice', name: 'Topchoice Granular Insecticide', epa_reg_number: '432-1217', category: 'Insecticide', formulation: 'granular', default_rate_per_1000: '2', rate_unit: 'lb/1000sf' },
+  { id: 'topchoice', name: 'Topchoice Granular Insecticide', epa_reg_number: '101563-36', category: 'Insecticide', formulation: 'granular', default_rate_per_1000: '2', rate_unit: 'lb/1000sf' },
   { id: 'trelona', name: 'Trelona Compressed Termite Bait Cartridges', category: 'Termiticide', formulation: 'bait' },
 ];
 
@@ -112,7 +112,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     expect(screen.getByRole('button', { name: 'LESCO 90/10 Nonionic Surfactant — 2¼ gal · 0.14 fl oz' })).toBeTruthy();
 
     // More gallons at the same mix is still 0.03%.
-    tapGallons('Taurus SC', '8');
+    typeGallons('Taurus SC', '8');
     expect(screen.getByRole('button', { name: 'Taurus SC — 8 gal · 3.2 fl oz' })).toBeTruthy();
     expect(screen.queryByText(/Over the label's yearly Taurus limit/i)).toBeNull();
   });
@@ -121,7 +121,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     const svc = { id: 'svc-feet', customerName: 'Pat Jones', serviceType: 'Quarterly Pest Control', serviceKey: 'quarterly_pest', reportFlow: true, laneFlow: false, typedFlow: false, status: 'confirmed' };
     render(<FastCompleteSheet service={svc} request={mockSheetRequest({ service: svc, dosageHints: { linearFtPerimeter: 240 } })} onClose={() => {}} onCompleted={() => {}} />);
     await screen.findByRole('button', { name: 'Taurus SC — ¾ gal · 0.3 fl oz' });
-    tapGallons('LESCO Crosscheck Plus', '6');
+    typeGallons('LESCO Crosscheck Plus', '6');
     fireEvent.change(screen.getByLabelText('Feet around home'), { target: { value: '400' } });
     expect(screen.getByRole('button', { name: 'Taurus SC — 1¼ gal · 0.5 fl oz' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'LESCO Crosscheck Plus — 6 gal · 3.75 fl oz' })).toBeTruthy();
@@ -356,7 +356,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     );
     expect((await screen.findByRole('group', { name: 'Topchoice Granular Insecticide' }).then(() => amountBox('Topchoice Granular Insecticide'))).value).toBe('');
     expect(screen.getByTestId('topchoice-limit-notice').textContent).toContain('2026-06-15');
-    expect(screen.getByTestId('topchoice-limit-notice').textContent).toContain('EPA 432-1217');
+    expect(screen.getByTestId('topchoice-limit-notice').textContent).toContain('EPA 101563-36');
     expect(screen.queryByRole('button', { name: /Use 10 lb/i })).toBeNull();
     cleanup();
 
@@ -400,7 +400,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     expect((await screen.findByRole('group', { name: 'Topchoice Granular Insecticide' }).then(() => amountBox('Topchoice Granular Insecticide'))).value).toBe('0.2');
     cleanup();
 
-    // Tick autofill on small/intermediate lawns MUST floor from treated area (never exceed 1.0 fl oz / 1,000 sq ft).
+    // Tick autofill on small/intermediate lawns MUST floor from treated area (never exceed 0.5 fl oz / 1,000 sq ft).
     const tickSvc = {
       id: 'svc-tick-small', customerName: 'Pat Jones', serviceType: 'Tick Yard Treatment', serviceKey: 'tick_control',
       reportFlow: true, laneFlow: true, laneKey: 'tick', typedFlow: false, status: 'confirmed',
@@ -425,7 +425,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
         onCompleted={() => {}}
       />,
     );
-    expect((await screen.findByRole('group', { name: 'LESCO Crosscheck Plus' }).then(() => amountBox('LESCO Crosscheck Plus'))).value).toBe('0.1');
+    expect((await screen.findByRole('group', { name: 'LESCO Crosscheck Plus' }).then(() => amountBox('LESCO Crosscheck Plus'))).value).toBe('0.05');
     cleanup();
 
     render(
@@ -442,7 +442,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
         onCompleted={() => {}}
       />,
     );
-    expect((await screen.findByRole('group', { name: 'LESCO Crosscheck Plus' }).then(() => amountBox('LESCO Crosscheck Plus'))).value).toBe('0.7');
+    expect((await screen.findByRole('group', { name: 'LESCO Crosscheck Plus' }).then(() => amountBox('LESCO Crosscheck Plus'))).value).toBe('0.35');
   });
 
   test('Termite bait station cartridges NEVER auto-fill even when propertySizedAutofill is ON', async () => {

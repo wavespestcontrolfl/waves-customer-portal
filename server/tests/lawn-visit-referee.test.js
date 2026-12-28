@@ -504,7 +504,7 @@ describe('secondOpinionReasons', () => {
 describe('registry wiring', () => {
   test('the route is single-leg Anthropic Fable at effort high, override via MODEL_LAWN_ASSESSMENT_REFEREE', () => {
     expect(MODELS.ROUTES.lawnAssessmentReferee).toEqual({ provider: 'anthropic', model: MODELS.LAWN_ASSESSMENT_REFEREE, effort: 'high' });
-    expect(MODELS.LAWN_ASSESSMENT_REFEREE).toBe(process.env.MODEL_LAWN_ASSESSMENT_REFEREE || 'claude-fable-5-1');
+    expect(MODELS.LAWN_ASSESSMENT_REFEREE).toBe(process.env.MODEL_LAWN_ASSESSMENT_REFEREE || 'claude-fable-5-2');
     expect(MODELS.MODEL_CATALOG[MODELS.LAWN_ASSESSMENT_REFEREE].requires).toBe('deep');
     // The visit's own two-provider policy is untouched.
     expect(MODELS.TEXT_POLICIES.lawnVisitAssessment.fallback).toEqual({ provider: 'openai', model: MODELS.OPENAI_LAWN_ASSESSMENT });

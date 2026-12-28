@@ -176,12 +176,10 @@ export default function ScheduleBlockModal({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Could not save schedule block.");
-      setBlocks((prev) =>
-        [...prev, data.block].sort((a, b) => `${a.date} ${a.start_time}`.localeCompare(`${b.date} ${b.start_time}`)),
-      );
+      onChanged?.();
       setTitle("");
       setNotes("");
-      onChanged?.();
+      onClose?.();
     } catch (err) {
       setError(err.message);
     } finally {
@@ -344,9 +342,6 @@ export default function ScheduleBlockModal({
             </div>
 
             <div className="pt-1 flex flex-wrap items-center justify-end gap-2">
-              <Button type="button" variant="ghost" onClick={onClose}>
-                Close
-              </Button>
               <Button type="submit" className="flex-1 !px-2 sm:flex-none sm:!px-4" disabled={saving || !technicianId}>
                 {saving ? "Saving..." : "Block"}
               </Button>

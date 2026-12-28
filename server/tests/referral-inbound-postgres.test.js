@@ -905,6 +905,133 @@ jest.mock('../services/customer-credit', () => ({
       expect(await db('referrals').count('* as n').first()).toEqual({ n: '0' });
     });
   });
+  describe('the friend-joined bell (a member gave us the friend ahead of time)', () => {
+    let joined;
+    let buttons;
+    let NotificationService;
+    let jane;
+    let promoter;
+    const TECH = randomUUID();
+    const plan = { waveguard_tier: 'Bronze', monthly_rate: 40 };
+
+    beforeAll(() => {
+      joined = require('../services/referral-joined-bell');
+      buttons = require('../services/admin-alert-buttons');
+      NotificationService = require('../services/notification-service');
+    });
+    beforeEach(async () => {
+      jane = await customer({ first_name: 'Jane', last_name: 'Smith' });
+      [promoter] = await db('referral_promoters').insert({
+        customer_phone: jane.phone, first_name: 'Jane', last_name: 'Smith', customer_id: jane.id, referral_code: 'WAVES-JANE',
+      }).returning('*');
+    });
+
+    const refer = async (phone, fields = {}) => (await db('referrals').insert({
+      referrer_customer_id: jane.id, promoter_id: promoter.id, referee_name: 'Tom Reed', referee_phone: phone,
+      referral_code: 'WAVES-JANE', status: 'contacted', created_at: '2026-12-12T17:00:00Z', ...fields,
+    }).returning('*'))[0];
+    const served = async () => buttons.withAlertButtons(await NotificationService.getAdminNotifications(30, 0, { role: 'admin' }), { role: 'admin' });
+    const tap = (row) => buttons.runAlertButton({ notificationId: row.id, actionId: 'confirm', version: row.version, technicianId: TECH, role: 'admin' });
+    const tom = (fields = {}) => customer({ first_name: 'Tom', last_name: 'Reed', ...plan, ...fields });
+    const none = { raised: 0, unchanged: 0, closed: 0, failed: 0 };
+
+    test('rings once when the friend is on a plan, however the phone was typed; Confirm converts and sends and pays nothing now', async () => {
+      const friend = await tom({ phone: '(941) 555-0177', monthly_rate: null });
+      const referral = await refer('+19415550177');
+      await expect(joined.syncReferralJoinedBells()).resolves.toEqual(none);
+      await db('customers').where({ id: friend.id }).update({ monthly_rate: 40 });
+      await expect(joined.syncReferralJoinedBells()).resolves.toEqual({ ...none, raised: 1 });
+      await expect(joined.syncReferralJoinedBells()).resolves.toEqual({ ...none, unchanged: 1 });
+
+      const [row] = await served();
+      expect(row).toMatchObject({
+        title: "Customers — confirm Tom Reed's referrer",
+        body: 'Joined a plan; Jane Smith referred them Dec 12; referral credits follow the next plan visit.',
+        link: '/admin/referrals?tab=queue',
+      });
+      expect(row.actions).toEqual([{ id: 'confirm', label: 'Confirm Jane Smith', prompt: 'Make Jane Smith the referrer of Tom Reed (referral credits follow the next plan visit)?' }]);
+      await expect(tap(row)).resolves.toEqual({
+        status: 200, body: { success: true, message: "Jane Smith is confirmed as Tom Reed's referrer. Referral credits follow the next plan visit." },
+      });
+      expect(await db('referrals').where({ id: referral.id }).first()).toMatchObject({ status: 'signed_up', referrer_reward_status: 'pending_service', converted_tier: 'Bronze' });
+      expect(postCreditMovement).not.toHaveBeenCalled();
+      await joined.syncReferralJoinedBells();
+      expect(await served()).toEqual([]);
+      expect(await db('notifications').where({ id: row.id }).first()).toMatchObject({ resolution: 'Referrer confirmed' });
+      await expect(joined.syncReferralJoinedBells()).resolves.toEqual(none);
+
+      const visit = await recurringVisit(friend.id);
+      await require('../services/referral-engine').creditReferralOnFirstService({ customerId: friend.id, serviceId: visit.id });
+      expect(postCreditMovement).toHaveBeenCalledTimes(2);
+    });
+
+    test('stays quiet for a settled phone, a rejected referral, an archived friend, the referrer\'s own household and another country\'s number', async () => {
+      const paid = await tom();
+      await refer(paid.phone, { status: 'signed_up', converted_at: new Date() });
+      await refer(paid.phone);
+      await refer((await tom()).phone, { status: 'rejected' });
+      await refer((await tom({ deleted_at: new Date() })).phone);
+      await db('customers').where({ id: jane.id }).update(plan);
+      await refer(jane.phone);
+      await refer((await tom({ account_id: jane.account_id })).phone);
+      await db('customers').where({ id: jane.id }).update({ email: 'jane@example.com' });
+      await refer((await tom({ email: 'Jane@example.com' })).phone);
+      await tom({ phone: '+12079460958' });
+      await refer('+442079460958');
+      await expect(joined.syncReferralJoinedBells()).resolves.toEqual(none);
+    });
+
+    test('a friend with a number from another country is matched by the full number', async () => {
+      await tom({ phone: '+44 20 7946 0958' });
+      await refer('+442079460958');
+      await expect(joined.syncReferralJoinedBells()).resolves.toEqual({ ...none, raised: 1 });
+    });
+
+    test('two members who gave the same friend, a milestone and rewards paid at once are left to the Queue', async () => {
+      const friend = await tom();
+      const lea = await customer({ first_name: 'Lea', last_name: 'Quill' });
+      const first = await refer(friend.phone);
+      const second = await refer(friend.phone, { referrer_customer_id: lea.id, promoter_id: null });
+      const only = async (text) => {
+        await joined.syncReferralJoinedBells();
+        const [row] = await served();
+        expect(row.actions || []).toEqual([]);
+        expect(row.body).toContain(text);
+      };
+      await only('2 customers referred them Dec 12; pick the referrer in the Queue');
+      await db('referrals').where({ id: second.id }).del();
+      await db('referral_promoters').where({ id: promoter.id }).update({ total_referrals_converted: 2 });
+      await only('milestone bonus');
+      await db('referral_promoters').where({ id: promoter.id }).update({ total_referrals_converted: 0 });
+      await db('referral_program_settings').update({ require_service_completion: false });
+      try { await only('rewards pay at once'); } finally { await db('referral_program_settings').update({ require_service_completion: true }); }
+      expect(await db('referrals').where({ id: first.id }).first()).toMatchObject({ status: 'contacted' });
+    });
+
+    test('a tap that became a milestone, and a tap after the Queue answered, convert nothing', async () => {
+      const friend = await tom();
+      const referral = await refer(friend.phone);
+      await joined.syncReferralJoinedBells();
+      let [row] = await served();
+      await db('referral_promoters').where({ id: promoter.id }).update({ total_referrals_converted: 2 });
+      await expect(tap(row)).resolves.toMatchObject({ status: 409 });
+      expect(await db('referrals').where({ id: referral.id }).first()).toMatchObject({ status: 'contacted', converted_at: null });
+
+      [row] = await served();
+      await db('referrals').where({ id: referral.id }).update({ status: 'rejected' });
+      await expect(tap(row)).resolves.toMatchObject({ status: 409, body: { message: 'This referral was already answered.' } });
+      expect(await served()).toEqual([]);
+    });
+
+    test('a referral answered in the Queue closes the row', async () => {
+      const referral = await refer((await tom()).phone);
+      await joined.syncReferralJoinedBells();
+      await require('../services/referral-engine').convertReferral(referral.id, {});
+      await expect(joined.syncReferralJoinedBells()).resolves.toEqual({ ...none, closed: 1 });
+      expect(await served()).toEqual([]);
+    });
+  });
+
   describe('close-only buttons (close_note) on a real bell row', () => {
     let buttons;
     let NotificationService;

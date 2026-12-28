@@ -6,9 +6,9 @@ import { MEASURES, count, perCall, percent, total } from "./usage";
 const STEADY_PCT = 5;
 const MIN_CALLS = 20;
 const WORDS = {
-  tokens: { used: "tokens used", amount: " tokens", moved: "Token use is", steady: "Token use held steady", share: "of the tokens go to", most: "uses it most" },
-  usd: { used: "spent", amount: "", moved: "Spending is", steady: "Spending held steady", share: "of the cost goes to", most: "spends the most on it" },
-  calls: { used: "calls made", amount: " calls", moved: "Calls are", steady: "Calls held steady", share: "of the calls go to", most: "calls it most" },
+  tokens: { name: "Token use", amount: " tokens", moved: "Token use is", steady: "Token use held steady", share: "of the tokens go to", most: "uses it most" },
+  usd: { name: "Spending", amount: "", moved: "Spending is", steady: "Spending held steady", share: "of the cost goes to", most: "spends the most on it" },
+  calls: { name: "Calls", amount: " calls", moved: "Calls are", steady: "Calls held steady", share: "of the calls go to", most: "calls it most" },
 };
 
 const periodText = ({ days, skip }) => {
@@ -24,7 +24,6 @@ const shareText = (part, whole) => {
 };
 
 const unpriced = (measure, t) => (measure === "usd" && t.unpricedCalls > 0 ? `, ${count(t.unpricedCalls)} ${t.unpricedCalls === 1 ? "call" : "calls"} not priced` : "");
-const plain = (measure, t) => (measure === "calls" && t.calls === 1 ? "1 call made" : `${MEASURES[measure].format(t[measure])} ${WORDS[measure].used}`);
 
 // Percent moved against the same number of days before. Null when either stretch has too few calls, or a cost with
 // calls missing from it.
@@ -45,7 +44,7 @@ export function measureWords(usage, measure, rows, pick) {
   const moved = change(usage, measure, pick);
   const sub = amountBy(usage, measure, t);
   const rest = measure === "calls" && t.errors > 0 ? ", failed in red" : unpriced(measure, t);
-  if (moved === null) return { say: plain(measure, t), sub: `${sub}${rest}` };
+  if (moved === null) return { say: WORDS[measure].name, sub: `${sub}${rest}` };
   const say = Math.abs(moved) < STEADY_PCT ? WORDS[measure].steady : `${WORDS[measure].moved} ${moved > 0 ? "up" : "down"} ${Math.abs(moved)}%`;
   return { say, sub: `${sub} vs the ${usage.period.days} days before${rest}` };
 }
@@ -54,7 +53,7 @@ export function measureWords(usage, measure, rows, pick) {
 export function rankWords({ usage, measure, t, top, kind }) {
   const { label, format } = MEASURES[measure];
   return {
-    say: top?.amount > 0 ? `${shareText(top.amount, t[measure])} ${WORDS[measure].share} ${top.name}` : plain(measure, t),
+    say: top?.amount > 0 ? `${shareText(top.amount, t[measure])} ${WORDS[measure].share} ${top.name}` : WORDS[measure].name,
     sub: `${label} by ${kind}, ${periodText(usage.period)}, ${format(t[measure])} total${unpriced(measure, t)}`,
   };
 }
@@ -76,7 +75,7 @@ export function modelWords({ usage, measure, rows, lanes, whole }) {
   const [first, second] = lanes;
   const sub = `${amountBy(usage, measure, t)}, ${shareText(t[measure], whole)} of the total${unpriced(measure, t)}`;
   if (!second) return { say: `Only ${first.name} uses it`, sub };
-  return { say: first.amount > second.amount && !unpriced(measure, t) ? `${first.name} ${WORDS[measure].most}` : plain(measure, t), sub };
+  return { say: first.amount > second.amount && !unpriced(measure, t) ? `${first.name} ${WORDS[measure].most}` : WORDS[measure].name, sub };
 }
 
 export function laneCallWords(usage, t) {

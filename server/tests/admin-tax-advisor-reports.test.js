@@ -21,9 +21,11 @@ const mockGenerateWeeklyReport = jest.fn();
 
 const mockDb = jest.fn((table) => {
   const filters = [];
+  let dueSide = null;
   const b = {
     leftJoin: jest.fn(() => b),
     where: jest.fn((col, val) => {
+      if (table === 'tax_filing_calendar' && col === 'due_date' && state.deadlines) dueSide = state.deadlines[val];
       if (table === 'tax_advisor_alerts' && (col === 'status' || col === 'tax_advisor_alerts.status')) {
         filters.push((r) => r.status === val);
       }
@@ -35,7 +37,8 @@ const mockDb = jest.fn((table) => {
     count: jest.fn(() => b),
     groupBy: jest.fn(() => b),
     orderBy: jest.fn(() => b),
-    limit: jest.fn(async () => {
+    limit: jest.fn(async (n) => {
+      if (dueSide) return dueSide.slice(0, n);
       if (state.offline.has(table)) throw new Error('unavailable');
       if (table === 'tax_filing_calendar' && state.filings) return state.filings;
       return table === 'tax_advisor_reports' ? state.reports : [];
@@ -48,9 +51,10 @@ const mockDb = jest.fn((table) => {
       if (table === 'tax_exemptions') return { count: 0 };
       return null;
     }),
+    catch: (reject) => b.then((rows) => rows, reject),
     then: (resolve, reject) => {
       if (table === 'tax_filing_calendar' && state.filings === null) return Promise.reject(new Error('calendar offline')).then(resolve, reject);
-      if (table === 'tax_filing_calendar') return Promise.resolve(state.filings).then(resolve, reject);
+      if (table === 'tax_filing_calendar') return Promise.resolve(dueSide || state.filings || []).then(resolve, reject);
       if (table === 'tax_advisor_alerts') {
         const rows = state.alerts.filter((r) => filters.every((f) => f(r)));
         return Promise.resolve(rows).then(resolve, reject);
@@ -82,7 +86,7 @@ jest.mock('../services/pnl-report', () => ({
   outflowTransactionsQuery: jest.fn(),
   computeQuarterlyEstimate: jest.fn(),
 }));
-jest.mock('../services/invoice-helpers', () => ({ invoiceAmountDue: jest.fn(), invoiceWithdrawnFromCustomer: jest.fn() }));
+jest.mock('../services/invoice-helpers', () => ({ ...jest.requireActual('../services/invoice-helpers'), invoiceAmountDue: jest.fn(), invoiceWithdrawnFromCustomer: jest.fn() }));
 jest.mock('../services/expense-categorizer', () => ({ autoCategorizeExpense: jest.fn(), categoryDeductibleAmount: jest.fn() }));
 jest.mock('../services/bouncie-mileage', () => ({ getIrsRate: jest.fn(() => 0.7) }));
 jest.mock('../services/bank-import', () => ({}));
@@ -220,6 +224,22 @@ describe('GET /admin/tax/advisor/reports', () => {
     expect(reports[0].financialSnapshot).toEqual({});
     expect(reports[0].complianceAlerts).toEqual([]);
   });
+});
+
+test('GET /admin/tax/dashboard lists every overdue filing, then the next five upcoming', async () => {
+  const filing = (id) => ({ id, title: id, due_date: '2026-05-01', status: 'upcoming' });
+  state.deadlines = {
+    '<': ['late-1', 'late-2', 'late-3', 'late-4', 'late-5'].map(filing),
+    '>=': ['next-1', 'next-2', 'next-3', 'next-4', 'next-5', 'next-6'].map(filing),
+  };
+  try {
+    const body = await (await fetch(`${baseUrl}/admin/tax/dashboard`)).json();
+    expect(body.nextDeadlines.map((d) => d.id)).toEqual([
+      'late-1', 'late-2', 'late-3', 'late-4', 'late-5', 'next-1', 'next-2', 'next-3', 'next-4', 'next-5',
+    ]);
+  } finally {
+    state.deadlines = null;
+  }
 });
 
 describe('GET /admin/tax/advisor/alerts & /dashboard legacy alert filtering', () => {

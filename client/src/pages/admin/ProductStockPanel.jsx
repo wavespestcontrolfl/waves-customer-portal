@@ -149,7 +149,7 @@ function movementAmount(movement, product) {
 const MOVEMENTS_SHOWN = 10;
 function MovementList({ movements, product }) {
   const [showAll, setShowAll] = useState(false);
-  if (movements.length === 0) return <div className="text-ink-secondary text-ui-body">No inventory movements yet.</div>;
+  if (movements.length === 0) return null;
   const rows = showAll ? movements : movements.slice(0, MOVEMENTS_SHOWN);
   return (
     <>

@@ -2,7 +2,7 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { GameCards, PerkPopup, SendPerk, nextWin } from './ScoreboardGame';
+import { PerkPopup, SendPerk, nextWin } from './ScoreboardGame';
 import { adminFetch } from '../../lib/adminFetch';
 
 vi.mock('../../lib/adminFetch', () => ({ adminFetch: vi.fn() }));
@@ -26,32 +26,12 @@ afterEach(cleanup);
 describe('nextWin', () => {
   it('names the closest prize', () => {
     expect(nextWin(GAME, null)).toBe('580 points to Level 4');
+    expect(nextWin({ ...GAME, intoLevel: 0 }, null)).toBe('1,000 points to Level 4');
     expect(nextWin(GAME, LADDER)).toBe('2 plans to Closer');
     expect(nextWin(GAME, { ...LADDER, gateEnabled: false })).toBe('580 points to Level 4');
     expect(nextWin(picked(1, 1), null)).toBe('1 review to your weekly goal');
     expect(nextWin(picked(1, 2), null)).toBe('1 review to your stretch goal');
     expect(nextWin(picked(1, 3), null)).toBe('580 points to Level 4');
-  });
-});
-
-describe('weekly challenge, in the owner preview', () => {
-  it('is read only', () => {
-    render(<GameCards game={GAME} />);
-    expect(screen.getByText('Not picked yet.')).toBeInTheDocument();
-    expect(screen.getByText(/Last week · Arrive on time · Missed/)).toBeInTheDocument();
-    expect(screen.queryByRole('button')).toBeNull();
-  });
-  it('calls a percent goal on track, a review goal hit, and no stops not started', () => {
-    const { rerender } = render(<GameCards game={picked(0, 92)} />);
-    expect(screen.getByText('On track · +100')).toBeInTheDocument();
-    rerender(<GameCards game={picked(1, 2)} />);
-    expect(screen.getByText('Hit · +100')).toBeInTheDocument();
-    rerender(<GameCards game={picked(0, null)} />);
-    expect(screen.getByText('Starts counting after 5 stops.')).toBeInTheDocument();
-  });
-  it('never shows a dollar figure', () => {
-    render(<GameCards game={picked(1, 1)} ladder={LADDER} />);
-    expect(document.body.textContent).not.toContain('$');
   });
 });
 

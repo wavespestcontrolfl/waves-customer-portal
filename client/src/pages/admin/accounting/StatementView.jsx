@@ -3,6 +3,7 @@ import React, { useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { ActionFeedback, Card, cn } from "../../../components/ui";
 import useIsMobile from "../../../hooks/useIsMobile";
+import { keepWords } from "../tax-slides";
 import { formatCents } from "./api";
 import { AccountRow, DisclosureRow, FigureRow } from "./LedgerRows";
 
@@ -19,7 +20,7 @@ function RevenueSplit({ parts, revenue }) {
       <ul className="m-0 mt-2 flex list-none flex-wrap gap-x-4 gap-y-1 p-0 text-14">
         {parts.map((part) => (
           <li key={part.name} className="flex items-center gap-1.5 text-[var(--text-secondary)]">
-            <span aria-hidden className={cn("h-2.5 w-2.5 rounded-xs", part.tone)} />
+            <span aria-hidden className={cn("h-2.5 w-2.5 rounded-[3px]", part.tone)} />
             {part.name} <span className="font-medium text-[var(--text-primary)] u-nums">{percentOf(part.cents, revenue)}</span>
           </li>
         ))}
@@ -31,6 +32,7 @@ function RevenueSplit({ parts, revenue }) {
 function StatementSummary({ model }) {
   return (
     <Card className="space-y-3 p-4">
+      {model.split ? <h2 className="m-0 text-22 font-semibold leading-tight text-[var(--waves-navy)]">{keepWords({ revenue: model.revenue, profit: model.amount }).say}</h2> : null}
       <div className="flex flex-wrap items-center gap-x-10 gap-y-4">
         <div>
           <div className="text-14 text-[var(--text-secondary)]">{model.headline}</div>

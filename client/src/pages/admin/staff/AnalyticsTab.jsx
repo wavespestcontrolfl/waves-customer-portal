@@ -3,6 +3,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { Badge, Button, Card, CardHeader, CardTitle, Field, Input, Table, TBody, TD, TH, THead, TR, UiSurface, cn } from "../../../components/ui";
 import useIsMobile from "../../../hooks/useIsMobile";
 import { etDateString, formatETDateOnly } from "../../../lib/timezone";
+import { utilizationWords } from "../../../lib/teamHeadlines";
 import { addStaffCalendarDays as addDays } from "../../../lib/staffTimeDate";
 import { adminFetch, dayWords, errMessage, fmt, resolveLaborRate, ymdOnly } from "./staffShared";
 
@@ -34,11 +35,11 @@ function NumCell({ label, tone, children }) {
 }
 
 // One card per read-out. A phone shows each row as a record under its first column; a wide screen shows a table.
-function Section({ title, note, empty, children }) {
+function Section({ title, say, note, empty, children }) {
   return (
     <Card role="region" aria-label={title} className="min-w-0 overflow-hidden">
       <CardHeader className="grid gap-1">
-        <CardTitle className="m-0">{title}</CardTitle>
+        <CardTitle className="m-0">{say || title}</CardTitle>
         {note && <p className="m-0 text-ui-caption text-ink-secondary">{note}</p>}
       </CardHeader>
       {empty ? <p className="m-0 px-4 py-3 text-ui-body text-ink-secondary">{empty}</p> : children}
@@ -203,17 +204,20 @@ function RpmhTable({ rows, rate }) {
   );
 }
 
-// Weekly utilization averaged across techs, oldest week first.
+// The team's job time out of its clocked time each week, oldest week first. Only people who did jobs that week: an office
+// week has none.
 function utilizationWeeks(trend) {
   const byWeek = new Map();
   for (const o of trend) {
     const week = ymdOnly(o.week_start);
-    if (!byWeek.has(week)) byWeek.set(week, []);
-    byWeek.get(week).push(parseFloat(o.utilization_pct || 0));
+    const [job, shift] = [parseFloat(o.total_job_minutes || 0), parseFloat(o.total_shift_minutes || 0)];
+    if (!(job > 0 && shift > 0)) continue;
+    const all = byWeek.get(week) || { job: 0, shift: 0 };
+    byWeek.set(week, { job: all.job + job, shift: all.shift + shift });
   }
-  return [...byWeek.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([week, util]) => ({
+  return [...byWeek.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([week, { job, shift }]) => ({
     week,
-    util: Math.max(0, Math.min(100, util.reduce((a, b) => a + b, 0) / util.length)),
+    util: Math.min(100, (job / shift) * 100),
   }));
 }
 
@@ -268,7 +272,7 @@ function UtilizationChart({ weeks }) {
 function UtilizationSection({ trend }) {
   const weeks = utilizationWeeks(trend);
   return (
-    <Section title="Utilization, last 12 weeks" empty={weeks.length ? null : "No trend data yet."}>
+    <Section title="Utilization, last 12 weeks" say={weeks.length > 0 && utilizationWords(weeks.at(-1).util)} note={weeks.length > 0 && "Utilization, last 12 weeks"} empty={weeks.length ? null : "No trend data yet."}>
       <div className="px-4 py-3"><UtilizationChart weeks={weeks} /></div>
     </Section>
   );

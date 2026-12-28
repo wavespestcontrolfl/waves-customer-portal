@@ -14,7 +14,7 @@ import { useAdminTableViews } from "../../hooks/useAdminTableViews";
 import { useAdminTableScroll } from "../../hooks/useAdminTableScroll";
 import { lazyPanel } from "../../components/LazyPanel";
 import {
-  UserPlus,
+  Plus,
   Users,
 } from "lucide-react";
 import Customer360Workspace from "../../components/admin/Customer360Workspace";
@@ -119,7 +119,7 @@ function quickAddPresetFromSearchParams(searchParams) {
   return preset;
 }
 
-function CustomersCommandHeader({ onAddCustomer, isAdmin, compact }) {
+function CustomersCommandHeader({ onAddCustomer, compact }) {
   const density = useUiDensity();
   if (compact) return <h1 className="sr-only">Customers</h1>;
 
@@ -128,30 +128,20 @@ function CustomersCommandHeader({ onAddCustomer, isAdmin, compact }) {
       variant={density === 'legacy' ? 'framed' : 'workspace'}
       title="Customers"
       icon={Users}
-      action={
-        isAdmin
-          ? {
-              label: "New customer",
-              icon: UserPlus,
-              onClick: onAddCustomer,
-            }
-          : null
-      }
+      action={{ label: "Customer", "aria-label": "New customer", icon: Plus, onClick: onAddCustomer }}
     />
   );
 }
 
 function PhoneDirectoryControls({
-  search, onSearchChange, onAdd, count,
+  search, onSearchChange, onAdd, isAdmin, count,
 }) {
   return (
     <section aria-label="Customers controls" className="directory-phone-controls">
-      {onAdd && (
-        <div className="grid grid-cols-2 gap-2">
-          <Button onClick={onAdd} aria-label="New customer">New</Button>
-          <DuplicatesLink variant="primary" />
-        </div>
-      )}
+      <div className={isAdmin ? "grid grid-cols-2 gap-2" : "grid"}>
+        <Button onClick={onAdd} aria-label="New customer"><Plus size={15} strokeWidth={1.9} aria-hidden />Customer</Button>
+        {isAdmin && <DuplicatesLink variant="primary" />}
+      </div>
       <SearchInput value={search} onChange={(event) => onSearchChange(event.target.value)} />
       {search.trim() && count && <span className="u-nums">{count}</span>}
     </section>
@@ -189,7 +179,7 @@ function DirectoryListOptions({
 }
 
 function CustomerDirectoryToolbar({
-  view, compact, count, onAdd, search, onSearchChange,
+  view, compact, count, onAdd, isAdmin, search, onSearchChange,
   ...listOptions
 }) {
   if (view !== "directory") return null;
@@ -198,7 +188,7 @@ function CustomerDirectoryToolbar({
       <PhoneDirectoryControls
         search={search}
         onSearchChange={onSearchChange}
-        onAdd={onAdd}
+        onAdd={onAdd} isAdmin={isAdmin}
         count={count}
       />
     );
@@ -213,7 +203,7 @@ function CustomerDirectoryToolbar({
         canReset={Boolean(search.trim())}
       >
         <DirectoryListOptions {...listOptions} />
-        {onAdd && <DuplicatesLink />}
+        {isAdmin && <DuplicatesLink />}
       </TableToolbar>
     </div>
   );
@@ -428,14 +418,7 @@ function CustomerDirectoryView({
         ) : filteredSorted.length === 0 ? (
           <Card>
             <CardBody className="p-12 text-center">
-              <div className="text-14 text-ink-primary mb-1">
-                No customers found
-              </div>{" "}
-              <div className="text-ui-body text-ink-tertiary">
-                {isAdmin
-                  ? "Try another search or list, or add a new customer"
-                  : "Try another search"}
-              </div>{" "}
+              <div className="text-14 text-ink-primary">No customers found</div>
             </CardBody>{" "}
           </Card>
         ) : (
@@ -455,7 +438,7 @@ function CustomerDirectoryView({
           /></HoldUntilFresh>
         )}
         {/* Pagination */}
-          <TablePagination
+          {(totalCustomers > 0 || filteredSorted.length > 0) && <TablePagination
             label="Customers"
             page={page}
             totalPages={totalPages}
@@ -465,7 +448,7 @@ function CustomerDirectoryView({
             itemLabel={searchActive ? "exact matches" : "customers"}
             onPageChange={setPage}
             onPageSizeChange={setPageSize}
-          />
+          />}
         </>}
       </>
     )
@@ -897,6 +880,7 @@ export default function CustomersPageV2() {
                 onCreated={handleQuickAddCreated}
                 initialValues={quickAddPreset}
                 stages={STAGES}
+                technician={!isAdmin}
               />
             </Suspense>
           )}
@@ -914,12 +898,11 @@ export default function CustomersPageV2() {
       <CustomersCommandHeader
         compact={compactDirectory}
         onAddCustomer={openAddCustomer}
-        isAdmin={isAdmin}
       />
       <div data-swipe-still><CustomerDirectoryToolbar
         view={view}
         compact={compactDirectory}
-        onAdd={isAdmin ? openAddCustomer : null}
+        onAdd={openAddCustomer} isAdmin={isAdmin}
         count={counts.toolbar}
         search={search}
         onSearchChange={setSearch}

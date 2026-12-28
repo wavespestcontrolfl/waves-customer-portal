@@ -69,7 +69,7 @@ function ReminderTechMenu({ anchor, reminder, technicians, onReassign, onClose }
       {(technicians || []).map((t) => (
         <button
           key={t.id} type="button" role="menuitem" onClick={() => { onClose(); onReassign?.(reminder.id, t.id); }}
-          className={cn('flex w-full items-center justify-between px-3 py-2 text-left text-14 hover:bg-zinc-50', String(t.id) === String(reminder.assignedToId) ? 'font-bold text-[#065A8C]' : 'text-zinc-900')}
+          className={cn('flex w-full items-center justify-between px-3 py-2 text-left text-14 hover:bg-zinc-50', String(t.id) === String(reminder.assignedToId) ? 'font-bold text-[var(--waves-ocean)]' : 'text-zinc-900')}
         >
           <span>{t.name}</span>
           {String(t.id) === String(reminder.assignedToId) && <Check className="h-4 w-4" aria-hidden="true" />}
@@ -311,7 +311,7 @@ function DesktopRouteReminderRow({ reminder, busy, onStatusChange, onEdit, showG
         {reminder.address && (
           <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-14 text-ink-secondary break-words">
             <span>{reminder.address}</span>
-            <a href={directionsHref(reminder.address)} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} className="shrink-0 font-medium text-[#065A8C] underline hover:no-underline">Open Maps</a>
+            <a href={directionsHref(reminder.address)} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} className="shrink-0 font-medium text-[var(--waves-ocean)] underline hover:no-underline">Open Maps</a>
           </div>
         )}
         {reminder.notes && <div className="mt-0.5 text-14 text-ink-secondary break-words">{reminder.notes}</div>}

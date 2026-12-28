@@ -137,13 +137,13 @@ describe("Customer360Summary order, last message and account", () => {
   const text = { id: "m1", channel: "sms", direction: "inbound", body: "Gate is open", createdAt: "2026-11-03T15:00:00Z" };
   const headings = () => screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
 
-  it("reads attention, next visit, access, message, last visit, then account", () => {
+  it("reads attention, next visit, access, message, then account, with no last visit until there is one", () => {
     renderSummary({
       isAdmin: true, comms: [text], alerts: [{ alert: false, text: "Ring first" }], customer: { id: "customer-a", phone: "+19415550100", referralCode: "AVERY1" },
       balance: { complete: true, openBalance: 5, overdueCount: 1, overdueBalance: 5 }, referral: { total_referrals: 2 },
       discounts: [{ discount_name: "Referral credit", discount_type: "percentage", discount_value: 10 }],
     });
-    expect(headings()).toEqual(["Needs attention", "Next visit", "Access and notes", "Last message", "Last visit", "Account"]);
+    expect(headings()).toEqual(["Needs attention", "Next visit", "Access and notes", "Last message", "Account"]);
     expect(screen.getByText("Referral credit: 10%")).toBeInTheDocument();
     expect(screen.getByText("Referral code: AVERY1 · 2 referred")).toBeInTheDocument();
   });
@@ -186,7 +186,7 @@ describe("Customer360Summary order, last message and account", () => {
     expect(screen.getByText("Could not load.")).toBeInTheDocument();
     cleanup();
     renderSummary({ isAdmin: true, customer: { id: "customer-a", tier: "Gold", memberSince: "2024-03-05" }, referral: { total_referrals: 0 } });
-    expect(headings()).toEqual(["Balance", "Next visit", "Last visit"]);
+    expect(headings()).toEqual(["Balance", "Next visit"]);
     expect(screen.queryByText(/Gold|Customer since/)).not.toBeInTheDocument();
   });
 });
@@ -256,6 +256,13 @@ describe("Customer360Summary visits", () => {
     expect(bookingUrl("account/a")).toBe("/admin/dispatch?tab=schedule&customer=account%2Fa&chooseTime=1");
   });
 
+  it("opens the last visit's own report for the office", () => {
+    renderSummary({ isAdmin: true, services: [{ id: "s1", service_type: "Lawn Care", service_date: "2026-11-10", report_view_token: "tok/1" }] });
+    const report = screen.getByRole("link", { name: "Report" });
+    expect(report).toHaveAttribute("href", "/report/tok%2F1");
+    expect(report).toHaveAttribute("target", "_blank");
+  });
+
   it("opens the service records from Last visit, and the other visits only when there are more", () => {
     const onViewServices = vi.fn();
     const visit = { id: "u1", service_type: "Quarterly Pest", scheduled_date: "2026-12-20", status: "pending" };
@@ -273,7 +280,7 @@ describe("Customer360Summary visits", () => {
   it("offers no visit buttons when there is no visit either way", () => {
     renderSummary();
     expect(screen.getByText("None booked.")).toBeInTheDocument();
-    expect(screen.getByText("None yet.")).toBeInTheDocument();
+    expect(screen.queryByText("Last visit")).toBeNull();
     expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Billing"]);
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });

@@ -4,8 +4,8 @@ The approved standalone mockup is implemented in the existing admin Protocols
 page and scheduled Job Card → Service Protocol view. Admin structural headings
 use the owner's 11px override; body and phone headings remain 14px or larger.
 Product rows expand in place. Granules offer LESCO 092807 / 1235445; soil delivery
-uses the FlowZone attachment; foliar rows offer B&G 1 gal, FlowZone 4 gal, and
-110 gal rig. No unverified dial settings render.
+uses the FlowZone attachment; foliar rows offer B&G 1 gal and FlowZone 4 gal
+(no 110 gal tank on shrubs, owner 2026-12-26). No unverified dial settings render.
 
 The field guide is always on. Existing `GATE_JOB_CARD` is required for the
 job's procedure view. Published text
@@ -103,8 +103,8 @@ is explicitly distinguished from the fertilizer bag directions.
 
 ## Program date rules (2026-10-05)
 
-Visits start on the customer's signup date (6x about every 60 days, 9x about
-every 40), and the quarterly 4x track is retired. Each visit uses the card for
+Visits start on the customer's signup date (6 a year about every 60 days,
+4 a year about every 90). Each visit uses the card for
 its calendar month, and all 12 cards now name Snapshot and the season's palm
 feed (8-0-12 October to May, 0-0-16 June to September) as routine lines. The
 existing due gates decide what shows: the palm feed waits until 3 calendar
@@ -138,7 +138,7 @@ line are gone from the T&S cards; manganese is the palm Mn sulfate secondary lin
 only. The freeze policy (a loose spear is a photo, a note and an office call: no bud drench until a copper label is verified) and the joint mosquito account check live in the program
 notes. The palm chart divisor stays 105: one application stays under the 1 lb
 nitrogen per 1,000 sq ft limit in the Sarasota County fertilizer codes. The
-sold tiers are 6 and 9 visits a year.
+sold plans are 6 and 4 visits a year (4 is quoted by the office).
 
 ## Product changes (2026-10-09, owner "yes")
 

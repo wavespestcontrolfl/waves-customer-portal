@@ -23,6 +23,7 @@ import {
   Select,
   Textarea,
 } from "../ui";
+import { TierMark } from "./TierShield";
 import { adminFetch } from "../../utils/admin-fetch";
 import { formatETDate, formatETDateOnly } from "../../lib/timezone";
 
@@ -129,6 +130,14 @@ function Fact({ label, children }) {
       <span className="text-ink-secondary">{label}</span>
       <span className="text-zinc-900 text-right u-nums">{children}</span>
     </div>
+  );
+}
+
+function TierChange({ before, after }) {
+  return (
+    <span className="inline-flex items-center gap-2">
+      {before ? <TierMark tier={before} /> : "none"} → {after ? <TierMark tier={after} /> : "none"}
+    </span>
   );
 }
 
@@ -276,7 +285,7 @@ export default function CancelPlanDialog({ customer, onClose, onDone, layer }) {
 
   return (
     <Dialog open onClose={() => !running && onClose()} size="md" layer={layer}>
-      <DialogHeader>
+      <DialogHeader onClose={onClose} closeDisabled={running}>
         <DialogTitle>Cancel plan</DialogTitle>
         <div className="text-14 text-ink-secondary mt-1 [overflow-wrap:anywhere]">
           {customer.firstName} {customer.lastName}
@@ -465,7 +474,7 @@ export default function CancelPlanDialog({ customer, onClose, onDone, layer }) {
                   <Fact label="Cancels">{scopeLabel}</Fact>
                   <Fact label="Effective">{fmtDate(preview.effectiveOn)}</Fact>
                   <Fact label="Visits pulled">{impact.visitsCancelled ?? 0}{impact.nextVisitCancelled ? ` (next ${fmtDate(impact.nextVisitCancelled)})` : ""}</Fact>
-                  <Fact label="WaveGuard tier">{impact.tierBefore || "none"} → {impact.tierAfter || "none"}</Fact>
+                  <Fact label="WaveGuard tier"><TierChange before={impact.tierBefore} after={impact.tierAfter} /></Fact>
                   {impact.accountMonthlyBefore != null && (
                     <Fact label="Monthly">{money(impact.accountMonthlyBefore)} → {money(impact.accountMonthlyAfter)}</Fact>
                   )}
@@ -513,7 +522,7 @@ export default function CancelPlanDialog({ customer, onClose, onDone, layer }) {
               <Fact label="Effective">{fmtDate(result.effectiveDate)}</Fact>
               <Fact label="Visits pulled">{result.visitsPulled}</Fact>
               {result.tierAfter !== undefined && (
-                <Fact label="WaveGuard tier">{result.tierBefore || "none"} → {result.tierAfter || "none"}</Fact>
+                <Fact label="WaveGuard tier"><TierChange before={result.tierBefore} after={result.tierAfter} /></Fact>
               )}
               {result.lateFeeWaived && <Fact label="Scheduled-visit fee">waived</Fact>}
               {result.refund && (
@@ -537,16 +546,16 @@ export default function CancelPlanDialog({ customer, onClose, onDone, layer }) {
           <div className="px-2.5 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-14">{runErr}</div>
         )}
       </DialogBody>
-      <DialogFooter className="max-md:!grid max-md:grid-flow-col max-md:auto-cols-fr max-md:[&>button]:px-2 [overflow-wrap:anywhere]">
-        <Button variant="ghost" onClick={onClose} disabled={running}>
-          {result ? "Close" : "Close without cancelling"}
-        </Button>
-        {!result && (
+      {!result && (
+        <DialogFooter className="max-md:!grid max-md:grid-flow-col max-md:auto-cols-fr max-md:[&>button]:px-2 [overflow-wrap:anywhere]">
+          <Button variant="ghost" onClick={onClose} disabled={running}>
+            Close without cancelling
+          </Button>
           <Button variant="primary" onClick={commit} disabled={!canCommit}>
             {running ? "Working…" : `Cancel ${scopeLabel}`}
           </Button>
-        )}
-      </DialogFooter>
+        </DialogFooter>
+      )}
     </Dialog>
   );
 }

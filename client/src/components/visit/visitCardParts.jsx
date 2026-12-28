@@ -11,7 +11,7 @@ export const C = {
   text: 'var(--tfx-text, #1c1917)',
   muted: 'var(--tfx-muted, #57534e)',
 };
-export const frameStyle = { border: `1px solid ${C.border}`, borderRadius: 2, padding: '10px 12px', margin: '0 0 14px', background: C.bg };
+export const frameStyle = { border: `1px solid ${C.border}`, borderRadius: 'var(--corner-control, 2px)', padding: '10px 12px', margin: '0 0 14px', background: C.bg };
 export const headingStyle = { fontSize: 14, fontWeight: 500, lineHeight: 1.4, color: C.text };
 export const mutedStyle = { fontSize: 14, lineHeight: 1.5, color: C.muted, margin: '3px 0 0' };
 export const btnStyle = { minHeight: 48, padding: '8px 16px', borderRadius: 10, fontSize: 14, fontWeight: 600, cursor: 'pointer' };
@@ -22,6 +22,9 @@ export const btnRow = { display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10
 // Three or more actions stay on one line and swipe sideways on a phone.
 export const btnSlideRow = { ...btnRow, flexWrap: 'nowrap', overflowX: 'auto' };
 export const slideBtn = { flex: '0 0 auto', whiteSpace: 'nowrap' };
+
+// The one button under a section's facts: Edit, or Add where there is nothing to edit.
+export const SectionButton = ({ children, ...props }) => <div style={btnRow}><button type="button" {...props} style={{ ...primaryBtn, minWidth: 96 }}>{children}</button></div>;
 
 export const isBlank = (v) => v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length);
 

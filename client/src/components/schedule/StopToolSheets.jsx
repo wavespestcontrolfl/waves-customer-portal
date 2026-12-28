@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 // Screens of the stop's More menu: visual notes, recap clips, the switch that offers treatment today and the no-show report.
 import { useState } from 'react';
-import { ActionFeedback, Button, Sheet, SheetBody, SheetHeader, Switch, UiSurface } from '../ui';
+import { ActionFeedback, Button, CloseButton, Sheet, SheetBody, SheetHeader, Switch, UiSurface } from '../ui';
 import { adminFetch } from '../../utils/admin-fetch';
 import TechRecapCapture from '../../pages/tech/TechRecapCapture';
 import VisualNotesPanel from '../tech/VisualNotesPanel';
@@ -15,7 +15,7 @@ export function ToolSheet({ label, service, busy = false, onClose, children }) {
       <UiSurface density="touch" className="flex min-h-0 flex-1 flex-col">
         <SheetHeader>
           <h2 className="m-0 min-w-0 text-18 font-semibold text-ink-primary [overflow-wrap:anywhere]">{service.customerName || label}</h2>
-          <Button variant="ghost" disabled={busy} onClick={close}>Close</Button>
+          <CloseButton disabled={busy} onClick={close} />
         </SheetHeader>
         <SheetBody className="tech-field !min-h-0">{children}</SheetBody>
       </UiSurface>

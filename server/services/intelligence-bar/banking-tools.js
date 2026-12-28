@@ -10,8 +10,14 @@ const db = require('../../models/db');
 const logger = require('../logger');
 const StripeBanking = require('../stripe-banking');
 const { etDateString, etMonthStart, etMonthEnd, etQuarterStart, etYearStart, addETDays, parseETDateTime } = require('../../utils/datetime-et');
+const { dateOnlyString, diffDateOnlyDays } = require('../../utils/date-only');
 
 const INSTANT_PAYOUT_FEE_RATE_US = 0.015;
+
+// Money a customer paid us: a card is a 'charge', a bank payment a 'payment'. Refunds, payouts and Stripe's own fees are the other types.
+const CUSTOMER_PAYMENT_TYPES = ['charge', 'payment'];
+const cents = (n) => Math.round(n * 100) / 100;
+const pctOf = (part, whole) => (whole > 0 ? cents((part / whole) * 100) : null);
 
 const BANKING_TOOLS = [
   {
@@ -25,7 +31,7 @@ Use for: "what's our Stripe balance?", "how much is available?", "when's the nex
   },
   {
     name: 'get_payout_history',
-    description: `Get Stripe payout history with status, amounts, fees, and arrival dates. Filter by days back, status, or limit.
+    description: `Get Stripe payout history by the day each reached the bank, with status, amounts and fees. The totals are every payout that was paid in the window (or the status asked for), also when the list is cut to the limit. Filter by days back, status, or limit.
 Use for: "recent payouts", "show me last 10 payouts", "any failed payouts?", "payouts this month"`,
     input_schema: {
       type: 'object',
@@ -63,7 +69,7 @@ Use for: "cash flow this month", "show me MTD cash flow", "revenue vs expenses l
   },
   {
     name: 'get_fee_analysis',
-    description: `Analyze Stripe processing fees: total fees, effective rate, fee breakdown by transaction type, average fee per charge.
+    description: `Analyze Stripe processing fees: total fees, effective rate, fee breakdown by transaction type, average fee per charge. total_fees is every fee, as Cash flow shows; volume and rates are customer payments only, never refunds or payouts.
 Use for: "how much are we paying in Stripe fees?", "what's our effective processing rate?", "fee breakdown this month"`,
     input_schema: {
       type: 'object',
@@ -214,21 +220,16 @@ async function getStripeBalance() {
 async function getPayoutHistory(input) {
   const { days_back = 30, status, limit: rawLimit } = input;
   const limit = Math.min(rawLimit || 20, 100);
-  const cutoff = new Date(Date.now() - days_back * 86400000).toISOString();
+  // A payout belongs to the day it arrives, as on the Banking page. Stripe stores that day as midnight UTC.
+  const inWindow = () => db('stripe_payouts')
+    .whereRaw('DATE(arrival_date) >= ?::date', [etDateString(addETDays(new Date(), -days_back))]);
 
   try {
-    let query = db('stripe_payouts')
-      .where('created_at', '>=', cutoff)
-      .orderBy('arrival_date', 'desc')
-      .limit(limit);
-
-    if (status) query = query.where('status', status);
-
-    const payouts = await query;
-
-    // Summary stats
-    const totalAmount = payouts.reduce((s, p) => s + parseFloat(p.amount || 0), 0);
-    const totalFees = payouts.reduce((s, p) => s + parseFloat(p.fee_total || 0), 0);
+    const [payouts, totals] = await Promise.all([
+      inWindow().modify((q) => { if (status) q.where('status', status); }).orderBy('arrival_date', 'desc').limit(limit),
+      inWindow().where('status', status || 'paid')
+        .select(db.raw('COUNT(*) as count, COALESCE(SUM(amount), 0) as amount, COALESCE(SUM(fee_total), 0) as fees')).first(),
+    ]);
 
     return {
       payouts: payouts.map(p => ({
@@ -236,19 +237,16 @@ async function getPayoutHistory(input) {
         stripe_payout_id: p.stripe_payout_id,
         amount: parseFloat(p.amount || 0),
         fee_total: parseFloat(p.fee_total || 0),
-        net: parseFloat(p.amount || 0),
         status: p.status,
-        arrival_date: p.arrival_date,
+        arrival_date: dateOnlyString(p.arrival_date),
         method: p.method,
         transaction_count: p.transaction_count || 0,
         bank_name: p.bank_name,
         bank_last_four: p.bank_last_four,
         reconciled: p.reconciled,
       })),
-      total: payouts.length,
-      total_amount: Math.round(totalAmount * 100) / 100,
-      total_fees: Math.round(totalFees * 100) / 100,
-      total_net: Math.round(totalAmount * 100) / 100,
+      shown: payouts.length,
+      totals: { status: status || 'paid', count: parseInt(totals.count), amount: parseFloat(totals.amount), fees: parseFloat(totals.fees) },
     };
   } catch (err) {
     return { error: `Could not fetch payout history: ${err.message}` };
@@ -324,54 +322,39 @@ async function getCashFlowHandler(input) {
 
 async function getFeeAnalysis(input) {
   const { days_back = 30 } = input;
-  const cutoff = new Date(Date.now() - days_back * 86400000).toISOString();
+  const cutoff = parseETDateTime(`${etDateString(addETDays(new Date(), -days_back))}T00:00`);
 
   try {
-    // Get all transactions with fees in the period
-    const txns = await db('stripe_payout_transactions')
+    const rows = await db('stripe_payout_transactions')
       .where('created_at_stripe', '>=', cutoff)
-      .select('type', 'amount', 'fee', 'net');
+      .groupByRaw("COALESCE(type, 'other')")
+      .select(db.raw(`COALESCE(type, 'other') as type, COUNT(*) as count, COALESCE(SUM(amount), 0) as amount,
+        COALESCE(SUM(fee), 0) as fees, COALESCE(SUM(net), 0) as net`));
 
-    if (txns.length === 0) {
-      return { note: 'No transaction data found. You may need to sync payouts first.', total_fees: 0 };
+    if (rows.length === 0) {
+      return { note: 'No transaction data found. You may need to sync payouts first.', total_fees: null };
     }
 
-    const totalAmount = txns.reduce((s, t) => s + Math.abs(parseFloat(t.amount || 0)), 0);
-    const totalFees = txns.reduce((s, t) => s + parseFloat(t.fee || 0), 0);
-    const totalNet = txns.reduce((s, t) => s + parseFloat(t.net || 0), 0);
-    const chargesOnly = txns.filter(t => t.type === 'charge');
-    const chargeAmount = chargesOnly.reduce((s, t) => s + parseFloat(t.amount || 0), 0);
-    const chargeFees = chargesOnly.reduce((s, t) => s + parseFloat(t.fee || 0), 0);
-
-    // Fee breakdown by type
-    const byType = {};
-    txns.forEach(t => {
-      const type = t.type || 'other';
-      if (!byType[type]) byType[type] = { count: 0, amount: 0, fees: 0 };
-      byType[type].count++;
-      byType[type].amount += Math.abs(parseFloat(t.amount || 0));
-      byType[type].fees += parseFloat(t.fee || 0);
-    });
-
-    const feeBreakdown = Object.entries(byType).map(([type, data]) => ({
-      type,
-      count: data.count,
-      volume: Math.round(data.amount * 100) / 100,
-      fees: Math.round(data.fees * 100) / 100,
-      effective_rate: data.amount > 0 ? Math.round(data.fees / data.amount * 10000) / 100 : 0,
-    })).sort((a, b) => b.fees - a.fees);
+    const types = rows.map((r) => ({ type: r.type, count: parseInt(r.count), amount: parseFloat(r.amount), fees: parseFloat(r.fees), net: parseFloat(r.net) }));
+    const add = (list, key) => list.reduce((sum, row) => sum + row[key], 0);
+    const paid = types.filter(({ type }) => CUSTOMER_PAYMENT_TYPES.includes(type));
+    const charge = types.find(({ type }) => type === 'charge') || { count: 0, amount: 0, fees: 0 };
 
     return {
       period_days: days_back,
-      total_volume: Math.round(totalAmount * 100) / 100,
-      total_fees: Math.round(totalFees * 100) / 100,
-      total_net: Math.round(totalNet * 100) / 100,
-      effective_rate_pct: totalAmount > 0 ? Math.round(totalFees / totalAmount * 10000) / 100 : 0,
-      charge_effective_rate_pct: chargeAmount > 0 ? Math.round(chargeFees / chargeAmount * 10000) / 100 : 0,
-      avg_fee_per_charge: chargesOnly.length > 0 ? Math.round(chargeFees / chargesOnly.length * 100) / 100 : 0,
-      transaction_count: txns.length,
-      charge_count: chargesOnly.length,
-      fee_breakdown: feeBreakdown,
+      total_volume: cents(add(paid, 'amount')),
+      total_fees: cents(add(types, 'fees')),
+      payment_fees: cents(add(paid, 'fees')),
+      total_net: cents(add(paid, 'net')),
+      effective_rate_pct: pctOf(add(paid, 'fees'), add(paid, 'amount')),
+      charge_effective_rate_pct: pctOf(charge.fees, charge.amount),
+      avg_fee_per_charge: charge.count ? cents(charge.fees / charge.count) : null,
+      transaction_count: add(paid, 'count'),
+      charge_count: charge.count,
+      fee_breakdown: types.map(({ type, count, amount, fees }) => ({
+        type, count, amount: cents(amount), fees: cents(fees),
+        effective_rate: CUSTOMER_PAYMENT_TYPES.includes(type) ? pctOf(fees, amount) : null,
+      })).sort((a, b) => b.fees - a.fees),
     };
   } catch (err) {
     return { error: `Fee analysis failed: ${err.message}` };
@@ -481,44 +464,31 @@ async function cancelPendingPayoutTool(input, context) {
 async function getUnreconciledPayouts(input) {
   const { limit: rawLimit } = input;
   const limit = Math.min(rawLimit || 20, 100);
+  const waiting = () => db('stripe_payouts').where({ reconciled: false, status: 'paid' });
 
   try {
-    const payouts = await db('stripe_payouts')
-      .where('reconciled', false)
-      .where('status', 'paid')
-      .orderBy('arrival_date', 'desc')
-      .limit(limit);
-
-    const totalUnreconciled = payouts.reduce((s, p) => s + parseFloat(p.amount || 0), 0);
-
-    // Count how many are reconciled for context
-    const reconciledCount = await db('stripe_payouts')
-      .where('reconciled', true)
-      .count('* as count')
-      .first()
-      .catch(() => ({ count: 0 }));
+    const [payouts, totals, reconciled] = await Promise.all([
+      waiting().orderBy('arrival_date', 'desc').limit(limit),
+      waiting().select(db.raw('COUNT(*) as count, COALESCE(SUM(amount), 0) as amount')).first(),
+      db('stripe_payouts').where('reconciled', true).count('* as count').first(),
+    ]);
 
     return {
       unreconciled: payouts.map(p => ({
         id: p.id,
         stripe_payout_id: p.stripe_payout_id,
         amount: parseFloat(p.amount || 0),
-        arrival_date: p.arrival_date,
+        arrival_date: dateOnlyString(p.arrival_date),
         method: p.method,
         transaction_count: p.transaction_count || 0,
         fee_total: parseFloat(p.fee_total || 0),
         bank_name: p.bank_name,
-        days_since_arrival: p.arrival_date
-          ? Math.floor(
-              (parseETDateTime(etDateString() + 'T12:00') -
-                parseETDateTime((p.arrival_date instanceof Date ? etDateString(p.arrival_date) : String(p.arrival_date).slice(0, 10)) + 'T12:00'))
-              / 86400000,
-            )
-          : null,
+        days_since_arrival: diffDateOnlyDays(p.arrival_date, etDateString()),
       })),
-      total: payouts.length,
-      total_unreconciled_amount: Math.round(totalUnreconciled * 100) / 100,
-      reconciled_count: parseInt(reconciledCount?.count || 0),
+      shown: payouts.length,
+      total: parseInt(totals.count),
+      total_unreconciled_amount: parseFloat(totals.amount),
+      reconciled_count: parseInt(reconciled.count),
     };
   } catch (err) {
     return { error: `Could not fetch unreconciled payouts: ${err.message}` };

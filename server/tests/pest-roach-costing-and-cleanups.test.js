@@ -131,11 +131,11 @@ describe('PR 2: General Pest & Cockroach $0 cleanups (2026-12-02 all rec)', () =
     expect(unitInterior.margin).toBeLessThan(1);
   });
 
-  test('pricePestInitialRoach standalone 2-visit costing includes full 2-visit labor, drive, and materials with zero price change', () => {
+  test('pricePestInitialRoach standalone 2-visit costing includes full 2-visit labor, drive, and materials', () => {
     const standalone = pricePestInitialRoach({ homeSqFt: 2000 }, { roachType: 'regular', standalone: true });
     const addOn = pricePestInitialRoach({ homeSqFt: 2000 }, { roachType: 'regular', standalone: false });
     expect(standalone.treatments).toBe(2);
-    expect(standalone.price).toBe(239); // in-code default unchanged ($0 price change)
+    expect(standalone.price).toBe(350);
     expect(standalone.costs.driveLaborMin).toBeGreaterThan(0);
     expect(standalone.costs.extraLaborMin).toBe(75); // 45m visit 1 + 30m follow-up (owner 2026-12-08)
     expect(standalone.costs.totalCost).toBeGreaterThan(addOn.costs.incrementalCost);
@@ -144,10 +144,11 @@ describe('PR 2: General Pest & Cockroach $0 cleanups (2026-12-02 all rec)', () =
   });
 
   test('priceGermanRoach emits multi-visit cleanout costs and margin without changing prices', () => {
-    const light = priceGermanRoach({ homeSqFt: 2000 }, { severity: 'light' });
-    const mod = priceGermanRoach({ homeSqFt: 2000 }, { severity: 'moderate' });
-    const heavy = priceGermanRoach({ homeSqFt: 2000 }, { severity: 'heavy' });
-    expect([light.price, mod.price, heavy.price]).toEqual([350, 450, 550]); // in-code defaults unchanged ($0 price change)
+    const { legacyTiers } = require('../services/pricing-engine/constants').SPECIALTY.germanRoach;
+    const [light, mod, heavy] = ['light', 'moderate', 'heavy']
+      .map((severity) => priceGermanRoach({ homeSqFt: 2000 }, { soldTerms: { ...legacyTiers[severity], severity } }));
+    expect(priceGermanRoach({ homeSqFt: 2000 }).costs).toEqual(light.costs); // a new quote costs what the two-visit level did
+    expect([light.price, mod.price, heavy.price]).toEqual([350, 450, 550]);
     expect([light.visits, mod.visits, heavy.visits]).toEqual([2, 3, 4]);
     for (const r of [light, mod, heavy]) {
       expect(r.costs.totalCost).toBeGreaterThan(0);

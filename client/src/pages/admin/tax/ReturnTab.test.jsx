@@ -83,7 +83,9 @@ it('shows the Schedule C lines, the tax, the carryovers, the warnings and each c
   expect(screen.getByLabelText('Net operating loss carried in')).toHaveAttribute('placeholder', 'Default $26,000.00');
   expect(screen.getByTestId('source-sec179')).toHaveTextContent(`Your number. Clear the box to use the default: $700.00 from the ${YEAR - 1} filed return.`);
   expect(screen.getByLabelText('Section 179 carried in')).toHaveValue('1500');
-  expect(screen.getByTestId('source-qbi_loss')).toHaveTextContent('Default: $0.00 (no filed return for last year)');
+  // no filed return behind it: the empty box says Default $0.00 and nothing else does
+  expect(screen.queryByTestId('source-qbi_loss')).not.toBeInTheDocument();
+  expect(screen.getByLabelText('QBI loss carried in')).toHaveAttribute('placeholder', 'Default $0.00');
 });
 
 it('shows a refund as a refund', async () => {
@@ -95,10 +97,10 @@ it('shows a refund as a refund', async () => {
 
 it('Save year posts the typed amounts: a blank amount as 0, a blank carry-in as null (the default), a typed 0 kept', async () => {
   render(<ReturnTab />);
-  await screen.findByLabelText('Other income');
+  await screen.findByLabelText('Other income (wages, interest)');
   // Wait for the loaded year to populate the form before editing it.
   await waitFor(() => expect(screen.getByLabelText('Section 179 carried in')).toHaveValue('1500'));
-  fireEvent.change(screen.getByLabelText('Other income'), { target: { value: '1200.50' } });
+  fireEvent.change(screen.getByLabelText('Other income (wages, interest)'), { target: { value: '1200.50' } });
   fireEvent.change(screen.getByLabelText('Filing status'), { target: { value: 'mfj' } });
   fireEvent.change(screen.getByLabelText('QBI loss carried in'), { target: { value: '0' } });
   fireEvent.change(screen.getByLabelText('Section 179 carried in'), { target: { value: '' } });
@@ -131,19 +133,19 @@ it('Mark filed waits for a saved year: edits disable it, saving reloads the retu
   const filePosts = () => calls.filter((c) => c.method === 'POST' && c.url.endsWith(`/tax-years/${YEAR}/file`)).length;
   render(<ReturnTab />);
   const button = await screen.findByRole('button', { name: 'Mark filed' });
-  await screen.findByLabelText('Other income');
+  await screen.findByLabelText('Other income (wages, interest)');
   expect(button).not.toBeDisabled(); // a clean year
   expect(screen.queryByText(/Save the year first/)).toBeNull();
   // edit a field: dirty
-  fireEvent.change(screen.getByLabelText('Other income'), { target: { value: '500' } });
+  fireEvent.change(screen.getByLabelText('Other income (wages, interest)'), { target: { value: '500' } });
   await waitFor(() => expect(screen.getByRole('button', { name: 'Mark filed' })).toBeDisabled());
   expect(screen.getByText(/Save the year first/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Mark filed' }));
   expect(filePosts()).toBe(0); // a disabled button files nothing
   // reverting the edit is clean again
-  fireEvent.change(screen.getByLabelText('Other income'), { target: { value: '' } });
+  fireEvent.change(screen.getByLabelText('Other income (wages, interest)'), { target: { value: '' } });
   await waitFor(() => expect(screen.getByRole('button', { name: 'Mark filed' })).not.toBeDisabled());
-  fireEvent.change(screen.getByLabelText('Other income'), { target: { value: '500' } });
+  fireEvent.change(screen.getByLabelText('Other income (wages, interest)'), { target: { value: '500' } });
   await waitFor(() => expect(screen.getByRole('button', { name: 'Mark filed' })).toBeDisabled());
   // save: the return reloads, and only then can the year be filed
   const before = returnCalls();
@@ -165,7 +167,7 @@ it('a failed save leaves the year dirty and Mark filed disabled', async () => {
   });
   render(<ReturnTab />);
   await screen.findByRole('button', { name: 'Mark filed' });
-  fireEvent.change(screen.getByLabelText('Other income'), { target: { value: '500' } });
+  fireEvent.change(screen.getByLabelText('Other income (wages, interest)'), { target: { value: '500' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save year' }));
   await screen.findByText('nope');
   expect(screen.getByRole('button', { name: 'Mark filed' })).toBeDisabled();
@@ -176,7 +178,7 @@ it('a filed year shows its date and locks the form; Unmark filed asks first and 
   detail = { ...detail, row: { ...baseRow, status: 'filed', filed_on: '2026-04-10' } };
   render(<ReturnTab />);
   await screen.findByText('Filed Apr 10, 2026');
-  expect(screen.getByLabelText('Other income')).toBeDisabled();
+  expect(screen.getByLabelText('Other income (wages, interest)')).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Save year' })).toBeDisabled();
   expect(screen.queryByRole('button', { name: 'Mark filed' })).toBeNull();
   const unfiled = () => calls.filter((c) => c.method === 'POST' && c.url.endsWith(`/tax-years/${YEAR}/unfile`));
@@ -210,8 +212,8 @@ it('a save the server refuses shows its message', async () => {
     return base(url, opts);
   });
   render(<ReturnTab />);
-  await screen.findByLabelText('Other income');
-  fireEvent.change(screen.getByLabelText('Other income'), { target: { value: '50junk' } });
+  await screen.findByLabelText('Other income (wages, interest)');
+  fireEvent.change(screen.getByLabelText('Other income (wages, interest)'), { target: { value: '50junk' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save year' }));
   await screen.findByText(/other_income must be an amount/);
 });

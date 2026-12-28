@@ -108,7 +108,8 @@ describe('notification trigger push tags', () => {
     });
     expect(built.title).toBe('3 visits from today are still open');
     expect(built.body).toBe('Tap to close out.\n9:00 AM - Ana R. - Pest Control (not started)\n+2 more');
-    expect(built.link).toBe('/admin/dispatch?tab=schedule&notices=1');
+    // Technician alerts are off by default: no cards to open, so the route (field-links.js noticesUrl).
+    expect(built.link).toBe('/admin/dispatch?tab=schedule');
     expect(TRIGGER_REGISTRY.open_visits_nudge.build({}).body).toBe('Tap to close out.');
     expect(TRIGGER_REGISTRY.open_visits_nudge).toMatchObject({ category: 'alert', priority: 'normal', group: 'Alerts', rule: { severity: 'fyi' } });
     expect(TRIGGER_REGISTRY.open_visits_nudge.techVisible).toBeUndefined();
@@ -1292,7 +1293,7 @@ describe('push follows the bell policy (owner ruling 2026-08-28)', () => {
       const [adminIds, payloadFor] = PushService.sendToAdminUsers.mock.calls[0];
       expect(adminIds).toEqual(['owner-1']);
       expect(payloadFor('owner-1')).toMatchObject({
-        title: '2 visits from today are still open', body: 'Tap to close out.\n9:00 AM - Ana R. - Pest Control', url: '/admin/dispatch?tab=schedule&notices=1',
+        title: '2 visits from today are still open', body: 'Tap to close out.\n9:00 AM - Ana R. - Pest Control', url: '/admin/dispatch?tab=schedule',
         tag: 'waves-open_visits_nudge-2026-11-04', sound: 'waves-reminder.caf', priority: 'normal',
       });
     } finally {
@@ -1652,11 +1653,13 @@ describe('bell banner triggers', () => {
   });
 
   test('adminOnly keeps a banner off technician phones even for a tech-visible type; without it the type reaches them', async () => {
+    process.env.GATE_TECH_ALERTS = 'true'; // off, no type reaches them (tech-alerts-off-postgres.test.js)
     await triggerNotification('call_commitment_overdue', bannerPayload, { pushOnly: true, adminOnly: true });
     expect(recipients).toContainEqual({ role: 'admin' });
     withRecipients([{ id: 'admin-1', role: 'admin' }]);
     await triggerNotification('call_commitment_overdue', bannerPayload, { pushOnly: true });
     expect(recipients).not.toContainEqual({ role: 'admin' });
+    delete process.env.GATE_TECH_ALERTS;
   });
 
   test('a test account\'s customer gets no banner', async () => {

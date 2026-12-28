@@ -124,7 +124,7 @@ describe('buildSprayCheck forecast', () => {
     // Conflicting values: minutes win over a stale 6 h legacy value.
     expect(judge({ rainfast_minutes: 120, rain_free_hours: 6 }).verdict).toBe('ok');
     // Legacy hours alone still judge (6 h reaches the hour-5 rain).
-    expect(judge({ rain_free_hours: 6 })).toMatchObject({ verdict: 'caution', level: 'warning', reason: 'rain 90% inside 6 h' });
+    expect(judge({ rain_free_hours: 6 })).toMatchObject({ verdict: 'caution', level: 'warning', reason: '90% chance of rain at 1 PM. Needs 6 hours to dry.' });
     // A zero interval is no rain limit at all.
     expect(judge({ rain_free_hours: 0 })).toEqual({ productId: 'p1', verdict: 'ok', reason: null });
   });
@@ -232,7 +232,7 @@ describe('the Tank section\'s rig list and rig pick', () => {
       { equipmentSystemId: 'sys-inv', name: 'Invatech Italia Mister Duster', tankCapacityGal: 3.7 },
     ]);
     expect(jobCard._test.rigOptions(systems, { serviceLine: 'lawn' }).map((r) => r.equipmentSystemId)).toEqual(['sys-1', 'sys-fz']);
-    expect(jobCard._test.rigOptions(systems, { serviceLine: 'tree_shrub' }).map((r) => r.equipmentSystemId)).toEqual(['sys-2', 'sys-fz']);
+    expect(jobCard._test.rigOptions([...systems, { id: 'sys-fz2', name: 'FlowZone Typhoon 3.0 #2', system_type: 'backpack', tank_capacity_gal: '4.00' }], { serviceLine: 'tree_shrub' }).map((r) => r.equipmentSystemId)).toEqual(['sys-fz2']);
     expect(jobCard._test.rigOptions(systems, { serviceLine: 'pest' }).map((r) => r.equipmentSystemId)).toEqual(['sys-fz']);
     expect(jobCard._test.rigOptions(systems, { serviceLine: 'pest', assignedSystemId: 'sys-inv' }).map((r) => r.equipmentSystemId)).toEqual(['sys-fz', 'sys-inv']);
   });
@@ -792,6 +792,22 @@ describe('mixForProduct', () => {
     expect(out.warnings).toContain('No treatment protocol for this visit (no catalog identity)');
   });
 
+  test('the Tank search gives no SpeedZone Southern amount on St. Augustine until the variety is on file as one it may go on', async () => {
+    const grass = jest.spyOn(require('../services/lawn-product-grass-warnings'), 'loadVisitGrassProfile');
+    const search = async (profile, name = 'SpeedZone Southern', booked = lawnVisit) => {
+      grass.mockResolvedValue({ otherGrasses: [], ...profile });
+      const dbh = makeDb({ scheduled_services: [booked], products_catalog: [{ ...product, name }], equipment_calibrations: [live] });
+      return jobCard.mixForProduct('p1', 110, { serviceId: 'svc1', dbh, deps: { buildPlan: jest.fn().mockResolvedValue({ propertyGate: { blocks: [] } }), evaluateApprovals: approve() }, ...at });
+    };
+    try {
+      for (const profile of [{ grassType: 'st_augustine' }, { grassType: null }, { grassType: 'st_augustine', cultivar: 'Floratam' }]) {
+        expect(await search(profile)).toMatchObject({ amount: null, ratePer1000: null, reason: expect.stringMatching(/^Not on /) });
+      }
+      for (const profile of [{ grassType: 'st_augustine', cultivar: 'Common' }, { grassType: 'bermuda' }]) expect((await search(profile)).amount).toBe(6.215);
+      expect((await search({ grassType: 'st_augustine' }, 'Celsius WG')).amount).toBe(6.215);
+    } finally { grass.mockRestore(); }
+  });
+
   test('the Tank search builds the plan with the same Use ticks as the card', async () => {
     const dbh = makeDb({ scheduled_services: [lawnVisit], products_catalog: [product], equipment_calibrations: [live] });
     const buildPlan = jest.fn().mockResolvedValue({ propertyGate: { blocks: [] } });
@@ -881,7 +897,7 @@ describe('mixForProduct', () => {
     }
     const both = jest.fn().mockResolvedValue({ blocks: [repeat, { code: 'off_protocol_product', message: 'Celsius WG is not part of the current WaveGuard protocol card.' }], warnings: [] });
     expect(await jobCard.mixForProduct('p1', 110, { serviceId: 'svc1', dbh: dbh([product]), deps: { buildPlan, evaluateApprovals: both }, ...at }))
-      .toMatchObject({ amount: 6.215, warnings: ['Celsius WG is not part of the current WaveGuard protocol card.'], rotationWarnings: [repeat.message], planBlocks: [{ code: 'repeat_hrac_group' }, { code: 'off_protocol_product' }] });
+      .toMatchObject({ amount: 6.215, warnings: ['Celsius WG is not part of the current WaveGuard protocol card.'], useNotes: [], rotationWarnings: [repeat.message], planBlocks: [{ code: 'repeat_hrac_group' }, { code: 'off_protocol_product' }] });
     // A product that repeats two groups (Headway: FRAC 3 and FRAC 11) shows both warnings.
     const two = jest.fn().mockResolvedValue({ blocks: [fracRepeat, { ...fracRepeat, message: 'Celsius WG repeats FRAC 3; last matching application was Gravex on 2026-03-01.' }], warnings: [] });
     expect((await jobCard.mixForProduct('p1', 110, { serviceId: 'svc1', dbh: dbh([product]), deps: { buildPlan, evaluateApprovals: two }, ...at })).rotationWarnings)
@@ -1019,6 +1035,7 @@ describe('mixForProduct', () => {
       now: new Date('2026-04-14T14:00:00Z'),
     });
     expect(triOut.warnings.join(' ')).toMatch(/Invatech Italia Mister Duster is not allowed for TriStar 8\.5 SL/i);
+    expect(triOut.useNotes.join(' ')).toMatch(/Invatech Italia Mister Duster is not allowed for TriStar 8\.5 SL/i);
   });
 
   test('a rig pick with no calibration the viewer may use fills the rig\'s volume on the protocol carrier (Codex r1 P1 + P2)', async () => {
@@ -1058,6 +1075,7 @@ describe('mixForProduct', () => {
     const out = await jobCard.mixForProduct('hg', 110, { serviceId: 'svc1', dbh, now: new Date('2026-09-04T12:00:00Z') });
     expect(out).toMatchObject({ amount: null, tankMixable: false, reason: 'Not a tank mix — apply as labeled', ratePer1000: 3, tank: { calibrated: true } });
     expect(out.warnings).toContain('Not a tank mix — apply as labeled');
+    expect(out.useNotes).toContain('Not a tank mix — apply as labeled');
   });
 
   test('an unverified label rate still gets the dose on either basis, with a warning (PR r2 P1, owner 2026-11-26)', async () => {
@@ -1118,6 +1136,7 @@ describe('PR review r4', () => {
     expect(out.amount).toBe(6.215);
     expect(out.planBlocks[0].code).toBe('approvals_unavailable');
     expect(out.warnings).toHaveLength(1);
+    expect(out.useNotes).toEqual(out.warnings);
   });
 
   test('a failed open-requests read fails the card (503), never "nothing open" (P1)', async () => {
@@ -1455,7 +1474,7 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
       .toBe('Plan blocked, see the plan blocks · Label rate not yet verified · Spray check: No limit on file');
     expect(fieldGuideMixWarning({ blocks: [], row: { label_verified_at: '2027-12-01' }, verdict: { verdict: 'ok' }, labelSource: null })).toBeNull();
     // An active rain warning shows beside the guide's mix too (owner 2026-11-26).
-    expect(fieldGuideMixWarning({ blocks: [], row: { label_verified_at: '2027-12-01' }, verdict: { verdict: 'caution', level: 'warning', reason: 'rain 80% at 2 pm' }, labelSource: null })).toBe('Spray check: rain 80% at 2 pm');
+    expect(fieldGuideMixWarning({ blocks: [], row: { label_verified_at: '2027-12-01' }, verdict: { verdict: 'caution', level: 'warning', reason: '80% chance of rain at 2 PM' }, labelSource: null })).toBe('Spray check: 80% chance of rain at 2 PM');
     expect(fieldGuideMixWarning({ blocks: [{ code: 'x' }], row: null, verdict: undefined, labelSource: null }))
       .toBe('Plan blocked, see the plan blocks · Label rate not yet verified · No spray check for this product');
   });
@@ -1685,14 +1704,21 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
     expect(assigned.tank).toMatchObject({ calibrated: true, source: 'rig', carrierGalPer1000: 4, tankCapacityGal: 110 });
     expect(assigned.tank.rigs.map((r) => r.equipmentSystemId)).toEqual(['sys-2', 'sys-3']);
 
-    // Tree & Shrub visit: defaults to Tank #2 (4.0 gal/1k), hides Tank #1 (never doubles concentration).
-    const ts = await runCard({ service_type: 'Tree & Shrub Care' });
-    expect(ts.tank).toMatchObject({ calibrated: true, source: 'rig', carrierGalPer1000: 4, tankCapacityGal: 110 });
-    expect(ts.tank.rigs.map((r) => r.equipmentSystemId)).toEqual(['sys-2', 'sys-3']);
+    // Tree & Shrub visit (owner 2026-12-26, "no tank"): FlowZone #2, never a 110-gal tank or the weed killer's #1, still mixed at 4 gal/1k.
+    systems.push({ id: 'sys-5', name: 'FlowZone Typhoon 3.0 #3', system_type: 'backpack', tank_capacity_gal: '4.00' }, { id: 'sys-4', name: 'FlowZone Typhoon 3.0 #2', system_type: 'backpack', tank_capacity_gal: '4.00' });
+    const spare = (id, n) => ({ id: `cal-${id}`, equipment_system_id: `sys-${id}`, system_type: 'backpack', system_name: `FlowZone Typhoon 3.0 #${n}`, carrier_gal_per_1000: 2, calibration_status: 'owner_estimate', tank_capacity_gal: '4.00' });
+    const ts = await runCard({ service_type: 'Tree & Shrub Care' }, [...rigs, spare(5, 3), spare(4, 2)]);
+    expect(ts.tank).toMatchObject({ calibrated: true, source: 'rig', carrierGalPer1000: 4, tankCapacityGal: 4, systemName: 'FlowZone Typhoon 3.0 #2' });
+    expect(ts.tank.rigs.map((r) => r.equipmentSystemId)).toEqual(['sys-5', 'sys-4']);
+    // Two tested backpacks that disagree: neither is guessed, the tech picks the one in hand.
+    const tested = { ...spare(5, 3), calibration_status: 'field_verified' };
+    expect((await runCard({ service_type: 'Tree & Shrub Care' }, [tested, spare(4, 2)])).tank).toMatchObject({ calibrated: false, carrierGalPer1000: null });
+    systems.splice(-2);
 
-    // Tree & Shrub with Tank #2 offline must NEVER silently fall back to Tank #1 (2.0 gal/1k) or backpack.
-    const tsNoTank2 = await runCard({ service_type: 'Tree & Shrub Care' }, rigs.filter((r) => r.id !== 'cal-2'));
-    expect(tsNoTank2.tank).toMatchObject({ calibrated: false, carrierGalPer1000: null, reason: 'No carrier rate on file' });
+    // With #2 and #3 off, a tree & shrub visit never falls back to a tank or to #1.
+    const tsNoSpare = await runCard({ service_type: 'Tree & Shrub Care' });
+    expect(tsNoSpare.tank).toMatchObject({ calibrated: false, carrierGalPer1000: null, reason: 'No carrier rate on file' });
+    expect(tsNoSpare.tank.rigs).toEqual([]);
 
     // Lawn visit: defaults to Tank #1 (2.0 gal/1k), hides Tank #2, keeps FlowZone backpack.
     const lawn = await runCard({ service_type: 'Lawn Care' });
@@ -1852,6 +1878,16 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
       expect(smsReads.until.toISOString()).toBe('2026-09-05T04:00:00.000Z');
     });
 
+    test('visitDryNeed reads the card\'s products, asks for no forecast and records nothing (owner 2026-12-26)', async () => {
+      const getHourly = jest.fn();
+      const recordSprayRainShadow = jest.fn();
+      const need = await jobCard.visitDryNeed('svc1', { dbh: withTexts({}, []), deps: { ...deps, protocols: {}, getHourly, recordSprayRainShadow }, now: new Date('2026-09-04T12:00:00Z') });
+      expect(need === null || need.hours > 0).toBe(true);
+      expect(smsReads.count).toBe(0);
+      expect(getHourly).not.toHaveBeenCalled();
+      expect(recordSprayRainShadow).not.toHaveBeenCalled();
+    });
+
     test('readiness builds never read texts or photos (Codex r1)', async () => {
       process.env.GATE_VISIT_PREP_PHOTOS = 'true';
       const spy = jest.spyOn(require('../services/visit-prep'), 'customerFlaggedFacts').mockResolvedValue(null);
@@ -1958,7 +1994,7 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
       deps: { getRecentCalls: async () => [], getHourly: async () => null, protocols: {} },
       now: new Date('2026-09-04T12:00:00Z'),
     });
-    expect(result).toEqual({ serviceId: 'svc1', checkedAt: '2026-09-04T12:00:00.000Z', issues: [{ kind: 'protocol', status: 'unknown', label: 'No products resolved' }], stock: [], products: [], gear: null });
+    expect(result).toEqual({ serviceId: 'svc1', checkedAt: '2026-09-04T12:00:00.000Z', issues: [{ kind: 'protocol', status: 'unknown', label: 'No products resolved' }], stock: [], products: [], tanks: [], dryNeed: null, gear: null });
     expect(update).not.toHaveBeenCalled();
   });
 
@@ -2002,8 +2038,8 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
 
     test('above 60% at the start is a caution, above 80% the Warning level, 60% or less no chip', async () => {
         const recordSprayRainShadow = jest.fn(async () => null);
-      expect(weather(await poll(65, { recordSprayRainShadow }))).toEqual({ kind: 'weather', status: 'caution', label: 'Rain likely 10 am · Talstar P' });
-      expect(weather(await poll(85, { recordSprayRainShadow }))).toEqual({ kind: 'weather', status: 'caution', label: 'Rain very likely 10 am · Talstar P' });
+      expect(weather(await poll(65, { recordSprayRainShadow }))).toEqual({ kind: 'weather', status: 'caution', label: 'Rain likely 10 AM · Talstar P', product: 'Talstar P', words: '65% chance of rain at 10 AM. No spraying during rain.' });
+      expect(weather(await poll(85, { recordSprayRainShadow }))).toEqual({ kind: 'weather', status: 'caution', label: 'Rain very likely 10 AM · Talstar P', product: 'Talstar P', words: '85% chance of rain at 10 AM. No spraying during rain.' });
       expect(weather(await poll(60, { recordSprayRainShadow }))).toBeNull();
     });
 
@@ -2013,10 +2049,10 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
       await new Promise((resolve) => setImmediate(resolve));
       expect(recordSprayRainShadow).toHaveBeenCalledTimes(1);
       const [arg] = recordSprayRainShadow.mock.calls[0];
-      const issue = { kind: 'weather', status: 'caution', label: 'Rain very likely 10 am · Talstar P' };
+      const issue = { kind: 'weather', status: 'caution', label: 'Rain very likely 10 AM · Talstar P', product: 'Talstar P', words: '85% chance of rain at 10 AM. No spraying during rain.' };
       expect(arg.live).toEqual({ hold: false, issue });
       expect(arg.shadow.issue).toEqual(issue);
-      expect(arg.shadow.verdicts).toEqual([expect.objectContaining({ productId: 't', verdict: 'caution', reason: 'rain 85% at 10 am — label: no spraying during rain' })]);
+      expect(arg.shadow.verdicts).toEqual([expect.objectContaining({ productId: 't', verdict: 'caution', reason: '85% chance of rain at 10 AM. No spraying during rain.' })]);
       expect(arg.serviceInstant.toISOString()).toBe('2026-09-04T14:00:00.000Z');
       // A failed record never takes the poll down.
       const failing = jest.fn(async () => { throw new Error('relation does not exist'); });
@@ -2037,7 +2073,7 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
       expect(weather(await card({}, onHost))).toBeNull();
       const viaAddon = { ...protocols, tree_shrub: { visits: [{ visit: 9, month: 'Sep', primary: 'Talus IGR 0.5 fl oz/gal for whitefly/scale nymphs' }] } };
       expect(weather(await card({ 'scheduled_service_addons as a': [{ service_name: 'Tree & Shrub Care', category: 'tree_shrub' }] }, viaAddon)))
-        .toEqual({ kind: 'weather', status: 'caution', label: 'Rain warning · Talus IGR' });
+        .toEqual({ kind: 'weather', status: 'caution', label: 'Rain warning · Talus IGR', product: 'Talus IGR', words: '95% chance of rain at 12 PM. Needs 3 hours to dry.' });
     });
   });
 
@@ -2331,10 +2367,10 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
       return jobCard.mixForProduct('ar', 1, { serviceId: 'svc1', dbh, deps: { buildPlan: jest.fn(), protocols }, now: new Date('2026-09-03T14:00:00Z') });
     };
     const bermuda = await run({ tierSqFt: 1000, grassType: 'bermuda' });
-    expect(bermuda).toMatchObject({ amount: null, ratePer1000: 0.147, unit: 'oz', rateSource: 'governed' });
+    expect(bermuda).toMatchObject({ amount: null, ratePer1000: 0.2203, unit: 'oz', rateSource: 'governed' });
     expect(bermuda.governedRates[0].text).toContain('4 gal of water per 1,000 sq ft');
     // The label's own area basis, limit and safety line ride beside the rate, as on the card.
-    expect(bermuda.governedRates).toEqual([expect.objectContaining({ service: 'Lawn Insect Spot Treatment', area: expect.any(String), limit: expect.any(String), safety: expect.stringContaining('2(ee)') })]);
+    expect(bermuda.governedRates).toEqual([expect.objectContaining({ service: 'Lawn Insect Spot Treatment', area: expect.any(String), limit: expect.any(String), safety: expect.stringContaining('blooming plants') })]);
     expect(bermuda.warnings).toContain('Grass on the estimate is bermuda, not St. Augustine (this rate is St. Augustine only)');
     expect((await run(null)).warnings).toContain('Grass on the estimate is not on this visit (the rate is St. Augustine only)');
     const ok = await run({ tierSqFt: 1000, grassType: 'st_augustine' });
@@ -2359,7 +2395,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
     dbh.raw = (sql) => sql;
     const protocols = { pest: { visits: [{ visit: 1, month: 'Any', primary: 'Demand CS 0.4 fl oz/gal' }] }, area_addon: require('../config/protocols.json').area_addon };
     const out = await jobCard.mixForProduct('sn', 1, { serviceId: 'svc1', dbh, deps: { buildPlan: jest.fn(), protocols }, now: new Date('2026-09-03T14:00:00Z') });
-    expect(out).toMatchObject({ amount: null, tankMixable: false, ratePer1000: 3.45, unit: 'lb', rateSource: 'governed' });
+    expect(out).toMatchObject({ amount: null, tankMixable: false, ratePer1000: 3.4, unit: 'lb', rateSource: 'governed' });
     expect(out.warnings.join(' ')).toMatch(/Not a tank mix/);
   });
 
@@ -2388,6 +2424,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
     expect(out.context).toEqual({ line: 'Tree & Shrub Care', conditional: true });
     expect(out.amount).toBe(0.5);
     expect(out.warnings).toEqual(['Listed as "if needed" on Tree & Shrub Care — confirm the call before mixing', 'Applies to: Headway only for labeled ornamental disease and only if FRAC history allows']);
+    expect(out.useNotes.join(' ')).toMatch(/Listed as "if needed".*Applies to: Headway/);
     // The same product as a selected primary line doses normally.
     protocols.tree_shrub.visits[0] = { visit: 9, month: 'Sep', primary: 'Headway 0.75 fl oz/gal foliar', secondary: '' };
     const selected = await jobCard.mixForProduct('h', 1, { serviceId: 'svc1', dbh, deps: { buildPlan, protocols }, now: new Date('2026-09-03T14:00:00Z') });
@@ -2417,6 +2454,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
     expect(inspection.context).toEqual({ line: null });
     expect(inspection.amount).toBe(0.5);
     expect(inspection.warnings).toEqual(['No treatment protocol for this visit (inspection)']);
+    expect(inspection.useNotes).toEqual(inspection.warnings);
     expect(buildPlan).not.toHaveBeenCalled();
     rows.scheduled_service_addons = [{ service_name: 'Tree & Shrub Care', category: 'tree_shrub' }];
     const viaAddon = await jobCard.mixForProduct('t', 1, { serviceId: 'svc1', dbh, deps: { buildPlan, protocols }, now: new Date('2026-09-03T14:00:00Z') });
@@ -2444,7 +2482,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
     const getHourly = jest.fn(async () => windy);
     const caution = await jobCard.mixForProduct('p1', 110, { serviceId: 'svc1', dbh, deps: { getHourly }, now });
     expect(getHourly).toHaveBeenCalledWith(27.4, -82.5);
-    expect(caution.sprayCheck).toMatchObject({ verdict: 'caution', reason: 'wind 14 mph at 10 am — over the 10 mph limit' });
+    expect(caution.sprayCheck).toMatchObject({ verdict: 'caution', reason: '14 mph wind at 10 AM. No spraying above 10 mph.' });
     expect(caution.amount).toBe(6.215);
     const calm = await jobCard.mixForProduct('p1', 110, { serviceId: 'svc1', dbh, deps: { getHourly: async () => windy.map((h) => ({ ...h, windMph: 5 })) }, now });
     expect(calm.sprayCheck.verdict).toBe('ok');
@@ -2646,7 +2684,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
   // Owner 2026-11-26: two services that each declare their own tank rate (Antapex 20 g on a bed bug card, 10 g on the flea card)
   // are a conflict like two label rates: one labeled amount per service.
   test('a bed bug visit with a flea add-on shows one Antapex amount per service', async () => {
-    const protocols = require('../config/protocols.json');
+    const protocols = require('./fixtures/antapex-20g-card');
     const antapex = { id: 'antapex', name: 'Atticus Antapex WSG', default_rate: '10-30', default_unit: 'g/gal', label_verified_at: '2026-07-12' };
     const rows = { scheduled_services: [{ customer_id: 'c1', scheduled_date: '2026-12-09', service_type: 'Bed Bug Treatment Service', service_category: 'specialty', service_key: 'bed_bug_treatment' }], products_catalog: [antapex], equipment_calibrations: [], product_aliases: [],
       scheduled_service_addons: [{ service_name: 'Flea Control Service', category: 'specialty', service_key: 'flea_tick' }] };
@@ -2668,7 +2706,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
 
   // Owner 2026-11-26: an "if needed" line keeps its card's exact rate; the selection warning rides beside it.
   test('an "if needed" Antapex line shows the card rate, not the whole catalog band', async () => {
-    const protocols = require('../config/protocols.json');
+    const protocols = require('./fixtures/antapex-20g-card');
     const antapex = { id: 'antapex', name: 'Atticus Antapex WSG', default_rate: '10-30', default_unit: 'g/gal', label_verified_at: '2026-07-12' };
     const rows = { scheduled_services: [{ customer_id: 'c1', scheduled_date: '2026-12-09', service_type: 'Bed Bug Treatment Service', service_category: 'specialty', service_key: 'bed_bug_treatment', followup_source_service_id: 'first' }], products_catalog: [antapex], equipment_calibrations: [], product_aliases: [], scheduled_service_addons: [] };
     const dbh = (t) => {
@@ -2703,8 +2741,8 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
     };
     dbh.raw = (sql) => sql;
     const out = await jobCard.mixForProduct('sn', 1, { serviceId: 'svc1', dbh, deps: { buildPlan: jest.fn(), protocols }, now: new Date('2026-01-14T14:00:00Z') });
-    expect(out.governedRates).toEqual([expect.objectContaining({ service: 'Bed Pre-Emergent Treatment', ratePer1000: 3.45, rateUnit: 'lb' })]);
-    expect(out.governedRates[0].text).toContain('3.45 lb per 1,000 sq ft');
+    expect(out.governedRates).toEqual([expect.objectContaining({ service: 'Bed Pre-Emergent Treatment', ratePer1000: 3.4, rateUnit: 'lb' })]);
+    expect(out.governedRates[0].text).toContain('3.4 lb per 1,000 sq ft');
   });
 
   // Owner 2026-11-26: the real April line states its rate in the same clause as its condition; the search still reads it.
@@ -2746,13 +2784,13 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
     const protocols = { area_addon: require('../config/protocols.json').area_addon };
     const out = await jobCard.mixForProduct('ar', 110, { serviceId: 'svc1', dbh, deps: { buildPlan, protocols, evaluateApprovals: jest.fn().mockResolvedValue({ blocks: [], warnings: [] }) }, now: new Date('2026-09-03T14:00:00Z') });
     expect(out).toMatchObject({ amount: 11, rateSource: 'plan' });
-    expect(out.governedRates).toEqual([expect.objectContaining({ service: 'Lawn Insect Spot Treatment', ratePer1000: 0.147 })]);
+    expect(out.governedRates).toEqual([expect.objectContaining({ service: 'Lawn Insect Spot Treatment', ratePer1000: 0.2203 })]);
     expect(out.warnings).toContain('Lawn Insect Spot Treatment: Grass on the estimate is bermuda, not St. Augustine (this rate is St. Augustine only)');
   });
 
   // Owner 2026-11-26: an "if needed" line of the same product on another booked service is a row of its own, marked for confirmation.
   test('a bed bug follow-up with a flea add-on shows the conditional Antapex row beside the flea row', async () => {
-    const protocols = require('../config/protocols.json');
+    const protocols = require('./fixtures/antapex-20g-card');
     const antapex = { id: 'antapex', name: 'Atticus Antapex WSG', default_rate: '10-30', default_unit: 'g/gal', label_verified_at: '2026-07-12' };
     const rows = { scheduled_services: [{ customer_id: 'c1', scheduled_date: '2026-12-09', service_type: 'Bed Bug Treatment Service', service_category: 'specialty', service_key: 'bed_bug_treatment', followup_source_service_id: 'first' }], products_catalog: [antapex], equipment_calibrations: [], product_aliases: [],
       scheduled_service_addons: [{ service_name: 'Flea Control Service', category: 'specialty', service_key: 'flea_tick' }] };
@@ -3187,8 +3225,8 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
         text[cfg.serviceKey] = [card.name, card.line, card.governed.rate, card.governed.area, card.governed.limit, card.governed.safety];
       }
       expect(text).toEqual({
-        area_addon_bed_pre_emergent: ['Snapshot 2.5TG', 'Granular pre-emergent on the beds, then water in.', '3.45 lb per 1,000 sq ft of bed (label range 2.3 to 4.6). Granular; water in.', 'Bed square feet treated.', 'Label limit 600 lb per acre (13.8 lb per 1,000 sq ft) in 12 months: 4 applications, counting any lawn or Tree & Shrub program application. At least 60 days between applications.', 'Technician instruction: clear existing weeds from the beds before you apply. Snapshot does not kill weeds that are already up.'],
-        area_addon_lawn_insect_spot: ['Arena 50 WDG', 'Spray the damaged area and the green edge into the thatch.', '0.147 oz per 1,000 sq ft (6.4 oz per acre) in 4 gal of water per 1,000 sq ft. St. Augustine only.', 'Treated square feet: the damaged area plus the green edge.', 'Repeat no sooner than 8 weeks. Season limit 12.8 oz per acre (0.29 oz per 1,000 sq ft): 2 applications.', 'Technician instruction: carry the Florida FIFRA 2(ee) sheet when you apply (it expires 2028-12-31 and is on file in Staff documents).'],
+        area_addon_bed_pre_emergent: ['Snapshot 2.5TG', 'Granular pre-emergent on the beds, then water in.', '1 cup per 100 sq ft of bed, about 3.4 lb per 1,000 sq ft of bed (label range 2.3 to 4.6). Granular; water in.', 'Bed square feet treated.', 'Label limit 600 lb per acre (13.8 lb per 1,000 sq ft) in 12 months: 4 applications, counting any lawn or Tree & Shrub program application. At least 60 days between applications.', 'Technician instruction: clear existing weeds from the beds before you apply. Snapshot does not kill weeds that are already up.'],
+        area_addon_lawn_insect_spot: ['Arena 50 WDG', 'Spray the damaged area and the green edge into the thatch.', '6.2 g per 1,000 sq ft in 4 gal of water per 1,000 sq ft. St. Augustine only.', 'Treated square feet: the damaged area plus the green edge.', 'Once a year on each lawn. The label\'s yearly limit is 8.3 g per 1,000 sq ft (12.8 oz per acre).', 'Keep it off blooming plants. Children and pets off until the spray has dried.'],
         area_addon_fire_ant_yard: ['Topchoice Granular Insecticide', 'Broadcast the granules over the lawn.', '2 lb per 1,000 sq ft (87 lb per acre), broadcast.', 'Lawn square feet treated.', 'Once per 12 months.', 'Restricted-use product: only a certified applicator applies it. Closeout checks the technician\'s license after the visit.'],
         area_addon_lawn_insect_preventive: ['Acelepryn Insecticide', 'Yearly preventive spray over the lawn.', '0.184 fl oz per 1,000 sq ft (8 fl oz per acre).', 'Lawn square feet treated.', 'Once in 12 months.', null],
         area_addon_hardscape_weed: ['Roundup QuikPro SC', 'Spray weeds on hard surfaces and bare ground.', '16 fl oz in 1 gal of water per 1,000 sq ft.', 'Hard-surface and bare-ground square feet treated.', 'Label limit 32 fl oz per 1,000 sq ft in 12 months: 2 applications.', 'Carries indaziflam, up to 6 months of soil residual. Technician instruction: apply to hard surfaces and bare ground only, and keep it off lawn, planted beds and the root zones of trees and shrubs. Do not walk on it until dry.'],
@@ -3286,7 +3324,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
     });
 
     // What the estimate sold rides on the visit (area_addon_scope) and shows on the card; the
-    // 2(ee) rate never shows without the grass evidence (Codex round 6 P1).
+    // rate never shows without the grass evidence (Codex round 6 P1).
     describe('the sold scope on the card', () => {
       const spot = 'area_addon_lawn_insect_spot';
       const cardFor = async (key, scope) => {
@@ -3296,9 +3334,9 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
 
       test('the card says what was sold and, for the insect spot, the grass on the estimate', async () => {
         const bed = await cardFor('area_addon_bed_pre_emergent', { areaSqFt: 1450, tierSqFt: 2000, grassType: null });
-        expect(bed.governed).toMatchObject({ sold: 'Sold: up to 2,000 sq ft of bed', grass: null, rate: expect.stringMatching(/3\.45/) });
+        expect(bed.governed).toMatchObject({ sold: 'Sold: up to 2,000 sq ft of bed', grass: null, rate: expect.stringMatching(/3\.4 lb/) });
         const stAug = await cardFor(spot, { areaSqFt: 800, tierSqFt: 1000, grassType: 'st_augustine' });
-        expect(stAug.governed).toMatchObject({ sold: 'Sold: up to 1,000 sq ft of treated lawn', grass: 'Grass on the estimate: St. Augustine', rate: expect.stringMatching(/0\.147/), rateNote: null });
+        expect(stAug.governed).toMatchObject({ sold: 'Sold: up to 1,000 sq ft of treated lawn', grass: 'Grass on the estimate: St. Augustine', rate: expect.stringMatching(/^6\.2 g/), rateNote: null });
       });
 
       test.each([
@@ -3306,9 +3344,9 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
         ['no scope at all', null, 'Grass on the estimate is not on this visit (the rate is St. Augustine only)'],
         ['another grass', { tierSqFt: 1000, grassType: 'bermuda' }, 'Grass on the estimate is bermuda, not St. Augustine (this rate is St. Augustine only)'],
         ['an unknown grass', { tierSqFt: 1000, grassType: 'unknown' }, 'Grass on the estimate is unknown, not St. Augustine (this rate is St. Augustine only)'],
-      ])('the insect spot warns beside the 2(ee) rate (owner 2026-11-26): %s', async (_name, scope, reason) => {
+      ])('the insect spot warns beside the rate (owner 2026-11-26): %s', async (_name, scope, reason) => {
         const card = await cardFor(spot, scope);
-        expect(card.governed).toMatchObject({ rate: expect.stringMatching(/0\.147/), rateNote: reason, grass: null, area: expect.any(String), limit: expect.any(String), safety: expect.stringContaining('2(ee)') });
+        expect(card.governed).toMatchObject({ rate: expect.stringMatching(/^6\.2 g/), rateNote: reason, grass: null, area: expect.any(String), limit: expect.any(String), safety: expect.stringContaining('blooming plants') });
       });
 
       test('an add-on row carries its own scope onto the same card path', async () => {
@@ -3349,7 +3387,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
         expect(host.source).toBeNull();
         expect(host.line).toMatch(/^Snapshot 2\.5TG/);
         // The add-on card: its governed rate, the sold scope, its source label.
-        expect(addOn.governed).toMatchObject({ sold: 'Sold: up to 2,000 sq ft of bed', rate: expect.stringMatching(/3\.45 lb/), area: expect.any(String), limit: expect.any(String) });
+        expect(addOn.governed).toMatchObject({ sold: 'Sold: up to 2,000 sq ft of bed', rate: expect.stringMatching(/3\.4 lb/), area: expect.any(String), limit: expect.any(String) });
         expect(addOn.addOnKey).toBe(BED);
         expect(addOn.source).toBe('Bed Pre-Emergent Treatment');
         expect(addOn.line).toMatch(/^Bed Pre-Emergent Treatment: /);
@@ -3368,7 +3406,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
         expect(arena[0]).toMatchObject({ planned: { amount: 4, unit: 'oz' } });
         expect(arena[0].governed).toBeUndefined();
         expect(arena[1].planned).toBeNull();
-        expect(arena[1].governed).toMatchObject({ sold: 'Sold: up to 1,000 sq ft of treated lawn', grass: 'Grass on the estimate: St. Augustine', rate: expect.stringMatching(/0\.147/) });
+        expect(arena[1].governed).toMatchObject({ sold: 'Sold: up to 1,000 sq ft of treated lawn', grass: 'Grass on the estimate: St. Augustine', rate: expect.stringMatching(/^6\.2 g/) });
       });
 
       test('an add-on whose product the host does not use is one card, still apart from any host card', async () => {
@@ -3696,7 +3734,7 @@ describe('rodent trap work: steps only, with the safety rules', () => {
     for (const [serviceType, serviceKey] of [['Rodent Trap Check - Additional', 'rodent_trap_check_additional'], ['Standard Retainer Service', 'trap_only_retainer_standard']]) {
       const out = await card({ serviceType, serviceKey });
       expect([serviceKey, out.visit.visit, out.lines, out.note]).toEqual([serviceKey, 4, [], 'Trap and exclusion work: steps only, no products on this card']);
-      expect(out.procedure.steps[0]).toBe("Rodent Trap Check (on the customer's report, the final check after sealing, or a retainer's scheduled check)");
+      expect(out.procedure.steps[0]).toBe("Rodent Trap Check (on the customer's report or pickup request, or a retainer's scheduled check)");
       expect(out.procedure.safety.join(' ')).toMatch(/P100/);
     }
     const setup = await card({ serviceType: 'Rodent Trapping Service', serviceKey: 'rodent_trapping' });
@@ -3729,7 +3767,7 @@ describe('rodent trap work: steps only, with the safety rules', () => {
     // Traps stay in on sealing day: pulling them then would lock a rat inside with no trap.
     const exclusion = await card({ serviceType: 'Rodent Exclusion Service', serviceKey: 'rodent_exclusion_only' });
     expect(exclusion.visit.visit).toBe(3);
-    expect(exclusion.procedure.steps.join('\n')).toMatch(/Traps already set: .*rebait[^\n]*\nLeave them in until the final check/);
+    expect(exclusion.procedure.steps.join('\n')).toMatch(/Traps already set: .*rebait[^\n]*\nAsk the customer: leave the traps in/);
     expect(exclusion.procedure.steps.join('\n')).not.toMatch(/remove every trap/i);
     // The combined service places traps: its follow-up is a trap check.
     const combinedFollow = await card({ serviceType: 'Rodent Exclusion & Trapping Service', serviceKey: 'rodent_exclusion', isFollowup: true });
@@ -4226,6 +4264,26 @@ describe('rodent trap work: steps only, with the safety rules', () => {
     const lawnCalc = await jobCard.mixForProduct('p1', 100, { serviceId: 'svc3', dbh: lawnDb, deps: { buildPlan: jest.fn().mockResolvedValue(mockPlan) }, now: new Date('2028-05-10T15:00:00Z') });
     expect(lawnCalc.tank).toMatchObject({ source: 'protocol_default', carrierGalPer1000: 1.5 });
 
+    // On shrubs a product rated per 1,000 sq ft is mixed at 4 gal per 1,000 sq ft, picked backpack or not: at the backpack's own 2 gal
+    // lawn estimate every gallon would carry twice as much (2 fl oz / 4 = 0.5 fl oz a gallon, 2 fl oz in 4 gal).
+    const shrubDbFor = (assigned, service_type = 'Tree & Shrub Care') => dbFor({
+      scheduled_services: [{ ...assigned, id: 'svc8', customer_id: 'c1', technician_id: 'tech-a', scheduled_date: '2028-01-10', service_type, service_category: 'tree_shrub', first_name: 'A', last_name: 'B' }],
+      property_preferences: [{}],
+      products_catalog: [{ id: 'fung', name: 'Sample Fungicide', category: 'fungicide', default_rate_per_1000: 2, rate_unit: 'fl_oz', label_verified_at: '2027-12-01', active: true }],
+      product_aliases: [],
+      equipment_calibrations: [{ id: 'cal-t2', equipment_system_id: 'sys-t2', system_type: 'tank', system_name: 'Tank #2', carrier_gal_per_1000: 4, calibration_status: 'owner_estimate', tank_capacity_gal: '110.00' },
+        ...[1, 2].map((n) => ({ id: `cal-fz${n}`, equipment_system_id: `sys-fz${n}`, system_type: 'backpack', system_name: `FlowZone #${n}`, carrier_gal_per_1000: 2, calibration_status: 'owner_estimate', tank_capacity_gal: '4.00' }))],
+      equipment_systems: [{ id: 'sys-fz2', name: 'FlowZone #2', system_type: 'backpack', tank_capacity_gal: '4.00' }],
+      scheduled_service_addons: [],
+    });
+    const pinned = { assigned_equipment_system_id: 'sys-fz2', assigned_calibration_id: 'cal-fz2' };
+    const pickIt = { equipmentSystemId: 'sys-fz2' };
+    for (const [assigned, pick, name] of [[{}, {}], [{}, pickIt], [pinned, {}], [pinned, pickIt], [{}, {}, 'Palm Fertilization'], [{}, pickIt, 'Palm Fertilization']]) {
+      const shrubMix = await jobCard.mixForProduct('fung', 4, { serviceId: 'svc8', ...pick, dbh: shrubDbFor(assigned, name), deps: { buildPlan: jest.fn() }, now: new Date('2028-01-10T15:00:00Z') });
+      expect(shrubMix).toMatchObject({ amount: 2, gallons: 4, coversSqft: 1000 });
+      expect(shrubMix.tank).toMatchObject({ systemName: 'FlowZone #2', carrierGalPer1000: 4, tankCapacityGal: 4 });
+    }
+
     // The tank calculator also checks minimum and maximum spray-volume bounds against the picked or assigned rig.
     const ace = { id: 'ace', name: 'Acelepryn Insecticide', epa_reg_number: '100-1489', default_rate: '0.02-0.16', default_unit: 'fl_oz/gal', label_verified_at: '2027-12-01', active: true };
     const lowRig = [{ id: 'cal-low', equipment_system_id: 'sys-low', technician_id: 'tech-a', system_type: 'backpack', system_name: 'FlowZone #2', carrier_gal_per_1000: 0.5, tank_capacity_gal: '4.00' }];
@@ -4498,7 +4556,7 @@ describe('rodent trap work: steps only, with the safety rules', () => {
     });
     const sharedRoachCalc = await jobCard.mixForProduct('tekko', 1, { serviceId: 'svc20', dbh: sharedRoachDb, deps: { buildPlan: jest.fn() }, now: new Date('2028-03-10T15:00:00Z') });
     expect(sharedRoachCalc.amount).toBe(2);
-    expect(sharedRoachCalc.warnings.join(' ')).toContain('German Cockroach Cleanout: Protocol use: Backup, when there is no Gentrol — Inside: cracks, crevices and spots');
+    expect(sharedRoachCalc.warnings.join(' ')).toContain('German Cockroach Cleanout: Protocol use: Out of Gentrol? Use Tekko — Inside: cracks, crevices and spots');
     expect(sharedRoachCalc.warnings.join(' ')).toContain('Vehicle Cockroach Cleanout: Protocol use: Vehicle: cracks and spots, light application — Do not wet carpet; keep off electrical parts');
 
     // March Mainspring preserves the field guide's visit-specific condition ("If you find: Whitefly") alongside its broader foliar line.

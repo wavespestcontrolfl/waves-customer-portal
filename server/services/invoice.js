@@ -786,8 +786,8 @@ function assertVoidExpected(row, expected) {
 }
 // The bar's void only: a saved-card charge attempt or orphan charge that exists by the time the void holds the invoice's
 // row lock refuses the void (the same durable fence the charge paths use), read-only, inside the void transaction.
-async function assertVoidChargeFence(trx, id, expected) {
-  if (!expected) return;
+async function assertVoidChargeFence(trx, id, caller) {
+  if (!caller) return;
   try {
     await require("./stripe").assertNoInvoiceChargeReconciliationPending(id, trx, { readOnly: true });
   } catch (err) {
@@ -807,7 +807,7 @@ async function assertVoidNoPaymentPlan(trx, id, expected) {
 // The void's PaymentIntent triage (unchanged for the page, which runs it before its transaction): refuse money in
 // flight, cancel a still-cancelable intent, unbind combined-payment siblings. With the bar's `expected` it also
 // requires the freshly retrieved Stripe status to be the one the card showed (or canceled).
-async function triageVoidPaymentIntent({ id, piId, expected, conn }) {
+async function triageVoidPaymentIntent({ id, piId, expected, conn, session = {} }) {
   if (!piId) return;
   const StripeService = require("./stripe");
   let voidPi;
@@ -830,6 +830,7 @@ async function triageVoidPaymentIntent({ id, piId, expected, conn }) {
       throw new Error(`Couldn't cancel the open payment session ${piId} (${e.message}); resolve it before voiding`);
     }
   }
+  session.canceled = piId;
   // A combined PI is stamped on its SIBLINGS too (codex #3427 r16 P2):
   // canceling it while voiding one allocated invoice must unbind every
   // other collectible row, or they stay stuck behind a canceled intent
@@ -841,20 +842,69 @@ function assertVoidPiStatus(pi, expected) {
   if (!expected || pi.status === "canceled" || pi.status === expected.paymentIntentStatus) return;
   throw new Error("Invoice status changed while voiding — re-check and retry");
 }
-// Bar only (`expected`), inside the void transaction: take the invoice row (FOR NO KEY UPDATE, held to commit, so no
-// other writer can change it), assert the card's version on the locked row, then run the PaymentIntent triage. The
-// Stripe cancel and the void's UPDATE therefore see the same invoice the card showed.
-async function voidLockAndTriage(trx, { id, piId, expected }) {
-  if (!expected) return;
+// Before anything is read further or canceled: the bar's card still matches, and a technician's void is not a payer's bill.
+async function assertVoidCallerMay(current, { expected, billingTech }) {
+  assertVoidExpected(current, expected);
+  await require("./tech-billing").refusePayerInvoice(db, billingTech, current);
+}
+const TECH_VOID_LINK_KEYS = ["customer_id", "scheduled_service_id", "service_record_id", "visit_completion_packet_id"];
+const TECH_VOID_OWNER_KEYS = [...TECH_VOID_LINK_KEYS, "payer_id", "payer_statement_id", "scheduled_send_error"];
+const TECH_VOID_MONEY_KEYS = ["status", "stripe_payment_intent_id", "payment_recorded_at"];
+function assertVoidRowUnmoved(row, before, keys) {
+  if (keys.some((key) => String(row[key] ?? "") !== String(before[key] ?? ""))) throw new Error("Invoice changed while voiding — re-check and retry");
+}
+// A technician's void: hold everything that says who pays (customer, visits, payers, the order every Bill-To writer takes)
+// and the technician's own visit before the invoice row; refuse a payer's bill or a customer who left the route. The rows held
+// must be this invoice's own: one moved to another customer or visit meanwhile is refused. Returns the invoice as judged; null
+// for anyone else's void.
+async function holdTechVoidOwner(trx, billingTech, id) {
+  if (!billingTech) return null;
+  const held = await lockUnvoidOwnershipRows(trx, id);
+  const judged = await trx("invoices").where({ id }).first();
+  assertVoidRowUnmoved(judged, held, TECH_VOID_LINK_KEYS);
+  const { refusePayerInvoice, fenceTechRoute } = require("./tech-billing");
+  await refusePayerInvoice(trx, billingTech, judged);
+  await fenceTechRoute(trx, billingTech, judged.customer_id);
+  return judged;
+}
+// The locked row must still be the one judged above and the one the void read first (`current`): nothing later in the void may
+// refuse for a change that was already there when the payment session is canceled.
+function assertTechVoidUnmoved(locked, judged, current) {
+  if (!judged) return;
+  assertVoidRowUnmoved(locked, judged, TECH_VOID_OWNER_KEYS);
+  assertVoidRowUnmoved(locked, current, TECH_VOID_MONEY_KEYS);
+}
+// The bar (`expected`) and a technician, inside the void transaction: take the invoice row (FOR NO KEY UPDATE, held to
+// commit, so no other writer can change it), assert the card's version or the judged owner on the locked row, then run the
+// PaymentIntent triage. The Stripe cancel and the void's UPDATE therefore see the same invoice.
+async function voidLockAndTriage(trx, { current, expected, billingTech, session }) {
+  const { id, stripe_payment_intent_id: piId } = current;
+  const judged = await holdTechVoidOwner(trx, billingTech, id);
+  if (!expected && !judged) return;
   const locked = await trx("invoices").where({ id }).forNoKeyUpdate().first();
   if (!locked) throw new Error("Invoice not found");
   assertVoidExpected(locked, expected);
+  assertTechVoidUnmoved(locked, judged, current);
   // The durable saved-card charge fence and the payment-plan fence, now that this transaction holds the row and BEFORE
   // the one effect that cannot roll back (the Stripe cancel): a claim or plan that started after the card refuses the
   // void with the session untouched.
-  await assertVoidChargeFence(trx, id, expected);
+  await assertVoidChargeFence(trx, id, expected || billingTech);
   await assertVoidNoPaymentPlan(trx, id, expected);
-  await triageVoidPaymentIntent({ id, piId, expected, conn: trx });
+  await triageVoidPaymentIntent({ id, piId: piId || null, expected, conn: trx, session });
+}
+// The void's transaction. When the triage inside it canceled the payment session and anything after rolls the void back, the
+// cancel stands, so every invoice still open under that session, this one included, is freed of it here.
+async function inVoidTransaction(current, run) {
+  const session = { canceled: null };
+  try {
+    await db.transaction((trx) => run(trx, session));
+  } catch (err) {
+    if (session.canceled) {
+      await require("./pay-combined").clearPaymentIntentStamps(db, session.canceled)
+        .catch((clearErr) => logger.error(`[invoice] canceled payment session of ${current.id} still stamped on its invoices: ${clearErr.message}`));
+    }
+    throw err;
+  }
 }
 function applyVoidExpected(q, expected) {
   if (!expected) return q;
@@ -6042,7 +6092,7 @@ async function invoicePreServiceCopy(invoice, serviceDateIsFutureET) {
 // missing variant row never blocks the send. Returns null when every choice has been tried.
 function chooseInvoiceSmsTemplate(invoice, customer, ctx, tried = []) {
   const firstName = customer?.first_name || "";
-  const serviceType = invoice.service_type || invoice.title || "your service";
+  const serviceType = require("./service-phrase").invoiceServiceName(invoice) || invoice.title || "your service";
   const choices = [];
   if (ctx.prepayActive && ctx.invoiceSmsActive) {
     // A display-only prepay flag (no visit count) still gets the prepay framing, via a generic phrase.
@@ -6511,6 +6561,55 @@ async function acquireInvoiceCreateLocks(database, { linkedScheduledServiceId, s
   }
 }
 
+// The one setup claim an invoice can carry (invoice_id is unique), marked when it is the termite station setup.
+async function setupClaimOfInvoice(conn, invoiceId) {
+  const claim = await conn("setup_fee_claims").where({ invoice_id: invoiceId }).first("id", "amount", "scheduled_service_id", "estimate_id", "created_at");
+  return require("./termite-station-setup").termiteSetupClaim(conn, claim);
+}
+
+// The other setup claims of the series, to settle on a restore. None for a termite setup: one that bills it already refused
+// the restore, and a voided invoice keeps its claim, or restoring that one later could not see this one.
+async function siblingSetupClaims(conn, anchorId, invoiceId, claimRecord) {
+  if (claimRecord?.termite) return [];
+  return conn("setup_fee_claims").where({ scheduled_service_id: anchorId }).whereNot({ invoice_id: invoiceId }).select("id", "invoice_id");
+}
+
+async function isRodentRoot(conn, root) {
+  const { authoritativeServiceKey, isRodentBaitProgramKey } = require("./secure-appointment-plans");
+  return isRodentBaitProgramKey(await authoritativeServiceKey(conn, root));
+}
+
+// Whether the termite station setup of a voided invoice is now billed or booked elsewhere, so the invoice cannot come
+// back: a staff restore (strict) is refused, the payment webhook logs it.
+async function termiteSetupTakenSinceVoid(conn, claimRecord, invoiceId, strict) {
+  if (!claimRecord?.termite) return false;
+  if (!(await require("./termite-station-setup").setupBilledElsewhere(conn, claimRecord, invoiceId))) return false;
+  const message = `Cannot restore invoice ${invoiceId}: the termite station setup it bills is now booked or billed elsewhere. Remove one of them first`;
+  if (strict) throw new Error(message);
+  logger.error(`[invoice] FIX: ${message}`);
+  return true;
+}
+
+// The customer's one rodent series that can still bill, or null. A UNIQUE match only (codex #3591 r51 local P0): a
+// customer with multiple rodent series must never have an unrelated series' stamp/claim mutated. A termite setup claim
+// with no series yet is never matched to it.
+async function onlyRodentRootId(conn, invoiceRow, claimRecord) {
+  if (claimRecord?.termite) return null;
+  // Shared liveness predicate, not a status filter (codex #3591 r73 P1): a cancelled root with a live child can still
+  // consume, the same rule as the revival lookup.
+  const { seriesCanStillConsume } = require("./secure-appointment-plans");
+  const roots = await conn("scheduled_services")
+    .where({ customer_id: invoiceRow.customer_id })
+    .whereNull("recurring_parent_id")
+    .select("id", "service_type", "service_id", "status");
+  const baitRoots = [];
+  for (const root of roots || []) {
+    if (!(await seriesCanStillConsume(conn, root))) continue;
+    if (await isRodentRoot(conn, root)) baitRoots.push(root.id);
+  }
+  return baitRoots.length === 1 ? baitRoots[0] : null;
+}
+
 async function claimSeriesIsRodentBait(conn, claimRecord) {
   if (!claimRecord?.scheduled_service_id) return null;
   const own = await conn("scheduled_services")
@@ -6536,6 +6635,8 @@ async function restoreWaveGuardSetupClaim(conn, invoiceRow, claimRecord, amount,
     return null;
   }
   const anchorId = claimRecord.scheduled_service_id;
+  // A termite station setup is never left stamped: its install works out that it is owed, or the office gets it now.
+  if (claimRecord.termite && !(await require("./termite-station-setup").voidedSetupNeedsOffice(conn, claimRecord))) return null;
   const restamped = await conn("scheduled_services").where({ id: anchorId }).whereNull("pending_setup_fee")
     .update({ pending_setup_fee: amount, updated_at: new Date() });
   if (restamped !== 1) return null;
@@ -6543,12 +6644,13 @@ async function restoreWaveGuardSetupClaim(conn, invoiceRow, claimRecord, amount,
   // restored stamp: hand it to the office now, tagged with this invoice so
   // un-voiding it reconciles the handoff.
   const anchorRow = await conn("scheduled_services").where({ id: anchorId }).first("id", "status");
-  if (!(await require("./secure-appointment-plans").seriesCanStillConsume(conn, anchorRow))) {
+  if (claimRecord.termite || !(await require("./secure-appointment-plans").seriesCanStillConsume(conn, anchorRow))) {
     await require("./setup-fee-obligation").parkSetupFeeStampForOffice(conn, {
       parentId: anchorId, rawAmount: amount, customerId: invoiceRow.customer_id,
       estimateId: claimRecord.estimate_id || null,
-      origin: `voided invoice ${invoiceRow.id}; no visit left to bill it`,
+      origin: `voided invoice ${invoiceRow.id}; no visit will bill it`,
       alertContext: { sourceInvoiceId: String(invoiceRow.id) },
+      ...(await require("./termite-station-setup").officeHandoffEvidence(conn, claimRecord)),
     });
   }
   logger.info(`[invoice] voided invoice ${invoiceRow.id}: ${label} setup fee ($${amount.toFixed(2)}) owed again on series ${anchorId}`);
@@ -6556,6 +6658,7 @@ async function restoreWaveGuardSetupClaim(conn, invoiceRow, claimRecord, amount,
 }
 
 async function classifyClaimForReversal(conn, invoiceRow, claimRecord, setupLine) {
+  if (claimRecord.termite) return { waveguard: true, isRodent: false, label: "termite station" };
   let billedSeries = null;
   if (invoiceRow.scheduled_service_id) {
     const billed = await conn("scheduled_services").where({ id: invoiceRow.scheduled_service_id }).first("id", "recurring_parent_id");
@@ -11085,7 +11188,7 @@ const InvoiceService = {
       metadata: {
         original_message_type: "receipt",
         billingDeliveryCategory: "payment_receipt",
-        notificationEventKey: `invoice:${invoiceId}:receipt`,
+        notificationEventKey: await require("./receipt-round").receiptEventKey(invoiceId),
         templateKey: "invoice_receipt",
       },
       // Caller-declared (see the sendReceipt option doc above) — only flows
@@ -12078,7 +12181,7 @@ const InvoiceService = {
     if (!current) throw new Error("Invoice not found");
     // The bar's pinned version (see voidExpectedMismatch): a changed invoice stops here, before any
     // Stripe call. Absent for every other caller, so nothing below differs for them.
-    assertVoidExpected(current, expected);
+    await assertVoidCallerMay(current, { expected, billingTech });
     assertInvoiceVoidable(current.status);
     // Phase 2: an accrued invoice on a FINALIZED/sent statement is a billed line —
     // refuse to void it (which would change the document under the frozen total);
@@ -12130,9 +12233,9 @@ const InvoiceService = {
     // flight; cancel a still-cancelable intent. Pre-lock Stripe triage (mirrors the
     // apply-credit route); the transaction re-checks the PI id under the row lock.
     const triagedVoidPiId = current.stripe_payment_intent_id || null;
-    // The page triages here, before the transaction. The bar (`expected`) triages inside it, under the invoice row
-    // lock (voidLockAndTriage below), so the version it checked cannot change before the Stripe cancel.
-    if (!expected) await triageVoidPaymentIntent({ id, piId: triagedVoidPiId, expected, conn: db });
+    // The page triages here, before the transaction. The bar (`expected`) and a technician triage inside it, under the
+    // invoice row lock (voidLockAndTriage below), so what they checked cannot change before the Stripe cancel.
+    if (![expected, billingTech].some(Boolean)) await triageVoidPaymentIntent({ id, piId: triagedVoidPiId, expected, conn: db });
     // Void + deposit-ledger restore commit TOGETHER: a committed void beside
     // a still-consumed deposit strands the customer's money — the credit can
     // no longer roll forward or refund (a restore failure rolls the void
@@ -12141,7 +12244,7 @@ const InvoiceService = {
     // can never run twice for one invoice.
     let invoice = null;
     let clearedWdoHoldProjectIds = [];
-    await db.transaction(async (trx) => {
+    await inVoidTransaction(current, async (trx, session) => {
       // A stamped dues invoice's void removes the month's coverage: commit
       // under the dues-month lock (first lock of this transaction).
       const lockedDues = await lockMembershipDuesMonthOfInvoice(trx, current);
@@ -12185,7 +12288,7 @@ const InvoiceService = {
       if (requireUnsettled) {
         await assertInvoiceGenuinelyUnsettledLocked(trx, id);
       }
-      await voidLockAndTriage(trx, { id, piId: triagedVoidPiId, expected });
+      await voidLockAndTriage(trx, { current, expected, billingTech, session });
       const [updated] = await applyVoidExpected(trx("invoices").where({ id, status: current.status }), expected)
         .update({ status: "void", send_claim_token: null, updated_at: new Date() })
         .returning("*");
@@ -12960,7 +13063,7 @@ const InvoiceService = {
     // from its own reversal. The editable description only decides for
     // claim-less invoices (unsent accept drafts).
     let completionClaimToConsume = null;
-    const claimRecord = await conn("setup_fee_claims").where({ invoice_id: invoiceRow.id }).first("id", "amount", "scheduled_service_id", "estimate_id");
+    const claimRecord = await setupClaimOfInvoice(conn, invoiceRow.id);
     let lines = invoiceRow.line_items;
     if (typeof lines === "string") { try { lines = JSON.parse(lines); } catch { lines = []; } }
     const setupLine = (Array.isArray(lines) ? lines : []).find((li) => /^Bait Station Setup — one-time setup fee$/.test(String(li?.description || "").trim()));
@@ -13419,7 +13522,7 @@ const InvoiceService = {
     const lockSeries = new Set();
     // The series this invoice's own claim billed the fee from, and when.
     const claimSeries = new Map();
-    for (const claim of (await conn("setup_fee_claims").where({ invoice_id: invoiceId }).select("scheduled_service_id", "created_at")) || []) {
+    for (const claim of [await setupClaimOfInvoice(conn, invoiceId)].filter(Boolean)) {
       if (!claim.scheduled_service_id) continue;
       lockSeries.add(String(claim.scheduled_service_id));
       claimSeries.set(String(claim.scheduled_service_id), claim.created_at || null);
@@ -13483,7 +13586,7 @@ const InvoiceService = {
     // restored, or the restored stamp / replacement invoice stays
     // collectible as a second charge once the webhook re-flips this one to
     // paid. The editable line decides only for claim-less invoices.
-    const claimRecord = await conn("setup_fee_claims").where({ invoice_id: invoiceRow.id }).first("id", "amount", "scheduled_service_id");
+    const claimRecord = await setupClaimOfInvoice(conn, invoiceRow.id);
     let lines = invoiceRow.line_items;
     if (typeof lines === "string") { try { lines = JSON.parse(lines); } catch { lines = []; } }
     const setupLine = (Array.isArray(lines) ? lines : []).find((li) => /^Bait Station Setup — one-time setup fee$/.test(String(li?.description || "").trim()));
@@ -13520,7 +13623,6 @@ const InvoiceService = {
       const termBacked = await conn("annual_prepay_terms").where({ prepay_invoice_id: invoiceRow.id }).first("id");
       if (termBacked) return null;
     }
-    const { authoritativeServiceKey } = require("./secure-appointment-plans");
     // The claim's own anchor is provenance too — the series the mint
     // consumed the stamp from — so it outranks the invoice's (editable)
     // visit link and the customer-wide root scan.
@@ -13532,27 +13634,12 @@ const InvoiceService = {
       const root = own && own.recurring_parent_id
         ? await conn("scheduled_services").where({ id: own.recurring_parent_id }).first("id", "service_type", "service_id")
         : own;
-      if (root && require("./secure-appointment-plans").isRodentBaitProgramKey(await authoritativeServiceKey(conn, root))) anchorId = root.id;
+      if (root && (await isRodentRoot(conn, root))) anchorId = root.id;
     }
-    if (!anchorId) {
-      // Shared liveness predicate, not a status filter (codex #3591 r73
-      // P1): a cancelled root with a live child can still consume — same
-      // rule as the revival lookup above.
-      const { seriesCanStillConsume } = require("./secure-appointment-plans");
-      const roots = await conn("scheduled_services")
-        .where({ customer_id: invoiceRow.customer_id })
-        .whereNull("recurring_parent_id")
-        .select("id", "service_type", "service_id", "status");
-      const baitRoots = [];
-      for (const root of roots || []) {
-        if (!(await seriesCanStillConsume(conn, root))) continue;
-        if (require("./secure-appointment-plans").isRodentBaitProgramKey(await authoritativeServiceKey(conn, root))) baitRoots.push(root.id);
-      }
-      // A UNIQUE match only (codex #3591 r51 local P0): a customer with
-      // multiple rodent series must never have an unrelated series'
-      // stamp/claim mutated — ambiguity stays anchor-less/paged.
-      if (baitRoots.length === 1) anchorId = baitRoots[0];
-    }
+    if (!anchorId) anchorId = await onlyRodentRootId(conn, invoiceRow, claimRecord);
+    // Checked before the sibling cleanup below: that voids an unpaid replacement whole, and the install's bill also
+    // carries the first year.
+    if (await termiteSetupTakenSinceVoid(conn, claimRecord, invoiceRow.id, strict)) return { retired: false, voidedRebills: 0 };
     let retired = 0;
     if (anchorId) {
       const parent = await conn("scheduled_services").where({ id: anchorId }).forUpdate().first("id", "pending_setup_fee");
@@ -13577,10 +13664,7 @@ const InvoiceService = {
       // and retire the stamp while the paid sibling stays silently
       // collectible alongside the reinstated invoice. Same per-sibling
       // disposition as the prepay-revival loop above.
-      const siblingClaims = await conn("setup_fee_claims")
-        .where({ scheduled_service_id: anchorId })
-        .whereNot({ invoice_id: invoiceRow.id })
-        .select("id", "invoice_id");
+      const siblingClaims = await siblingSetupClaims(conn, anchorId, invoiceRow.id, claimRecord);
       for (const siblingClaim of siblingClaims || []) {
         // An UNPAID sibling is retired automatically (codex #3591 r49
         // local P0) — the reinstated invoice becomes THE setup carrier;

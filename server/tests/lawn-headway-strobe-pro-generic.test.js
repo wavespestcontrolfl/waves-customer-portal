@@ -383,7 +383,7 @@ describe('lawn-fast-complete: Take-All trouble-area governance includes Quali-Pr
     expect(sets.takeAll.has(P_AZPROP)).toBe(false);
     expect(sets.takeAll.has(P_STROBE_INACTIVE)).toBe(false);
 
-    // Propagates Headway's shared-cap limitWarned / unreadable / placeBlocked onto Strobe Pro SC in buildLawnTreatmentGuide
+    // Propagates Headway's shared-cap limitWarned / unreadable onto Strobe Pro SC in buildLawnTreatmentGuide
     const guideMod = require('../services/lawn-treatment-guide');
     const approvalMod = require('../services/waveguard-approval-engine');
     const runsMod = require('../services/lawn-visit-runs');
@@ -396,8 +396,6 @@ describe('lawn-fast-complete: Take-All trouble-area governance includes Quali-Pr
       fungus: null, caterpillars: null, dry_spots: null, blocked: [],
       limitWarned: { [P_HEAD]: 'Headway Fungicide / Quali-Pro Strobe Pro SC: annual limit reached' },
       unreadable: [],
-      placeBlocked: { [P_HEAD]: { front: 'Front at 23.75 fl oz/1k/yr cap' } },
-      placeTypes: { [P_HEAD]: { front: 'annual_max_rate' } },
     });
     jest.spyOn(guideMod, 'resolveChinch').mockResolvedValue(null);
 
@@ -433,7 +431,6 @@ describe('lawn-fast-complete: Take-All trouble-area governance includes Quali-Pr
     expect(guideRes).toMatchObject({ ok: true });
     expect(guideRes.takeAllProductIds).toEqual(expect.arrayContaining([P_HEAD, P_STROBE]));
     expect(guideRes.limitWarned[P_STROBE]).toBe(guideRes.limitWarned[P_HEAD]);
-    expect(guideRes.placeBlocked[P_STROBE]).toEqual({ front: 'Front at 23.75 fl oz/1k/yr cap' });
   });
 });
 

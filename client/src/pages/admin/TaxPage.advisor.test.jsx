@@ -123,7 +123,7 @@ it('renders verified data-only snapshot keeping legitimate $0 distinct from unav
   await waitFor(() => expect(screen.getAllByText('Portal records')).toHaveLength(2));
   expect(screen.getByText('Year to date')).toBeInTheDocument();
   expect(screen.getByText('$0.00')).toBeInTheDocument();
-  expect(screen.getByText('Unavailable')).toBeInTheDocument();
+  expect(screen.getByText('Missing from this report: Sales tax collected')).toBeInTheDocument();
   expect(screen.getByText('$450.00')).toBeInTheDocument();
   expect(screen.getByText('By: before Q4')).toBeInTheDocument();
   expect(screen.getByText('By: 4/20/2026')).toBeInTheDocument();

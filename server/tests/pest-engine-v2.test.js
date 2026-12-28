@@ -1470,11 +1470,11 @@ describe('L1: pest engine reads only the pest section', () => {
     const all = real.listEntries();
     const pestOnly = real.listEntries({ section: 'pest' });
     // 358 approved + the 19 draft entries of the 2026-09-30 yard-rotation
-    // set (7 pest, 4 plant, 8 condition) and the 15 of 2026-12-22 (7, 2, 6).
-    expect(all.length).toBe(392);
+    // set (7 pest, 4 plant, 8 condition) and the 15 of 2026-12-22 (7, 2, 6), plus lawn cold stress (2026-12-28).
+    expect(all.length).toBe(393);
     expect(pestOnly.length).toBe(253);
     expect(pestOnly.every((e) => real.sectionOf(e) === 'pest')).toBe(true);
-    expect(all.filter((e) => real.sectionOf(e) !== 'pest')).toHaveLength(139);
+    expect(all.filter((e) => real.sectionOf(e) !== 'pest')).toHaveLength(140);
   });
 
   // Codex #5143 r1 P2: filtering the PROMPT to pest-section entries doesn't

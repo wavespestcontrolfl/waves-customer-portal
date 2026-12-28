@@ -1,0 +1,3 @@
+[
+  {"id":"7ee521d4bc847cd924ce13d5","module":"StopDocument.jsx","ui":{"file":"client/src/components/admin/StopDocument.jsx","line":132,"handler":"save"},"operation":{"method":"LOCAL_EXPORT","endpoint":null,"resolution":"local_export"},"status":"reviewed_unmapped","reviewedFingerprint":"LTE3SvrEC-dKIRsAbUxIgWO2oO4yM2KVXg38D9zSU7c","exception":{"review":"client/src/components/admin/StopDocument.jsx","reason":"Downloads the label or safety sheet already open on the screen. No request leaves the phone and nothing changes, so there is nothing for the Intelligence Bar to do."}}
+]

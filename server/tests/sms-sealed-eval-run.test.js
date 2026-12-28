@@ -1352,16 +1352,16 @@ describe('sealed fact contract — historical identities vs the current 2_cf ide
     }
   });
 
-  test('the historical n identity (11_n, 12_n) forbids only PAYMENT POLICY; current o identity (121o) requires everything and forbids nothing', () => {
+  test('the historical n identity (11_n, 12_n) forbids only PAYMENT POLICY; current o identity (125o) requires everything and forbids nothing', () => {
     for (const v of ['house_voice_v12_real_answers11_n', 'house_voice_v12_real_answers11_n+bclm', 'house_voice_v12_real_answers12_n', 'house_voice_v12_real_answers12_n+c']) {
       expect(contract(v).required).toEqual([SLA, RS, CF, LBL, VL, PO, MV, PC]);
       expect(contract(v).forbidden).toEqual([PP]);
     }
-    for (const v of ['house_voice_v12_real_answers121o', 'house_voice_v12_real_answers121o+bclm']) {
+    for (const v of ['house_voice_v12_real_answers125o', 'house_voice_v12_real_answers125o+bclm']) {
       expect(contract(v).required).toEqual([SLA, RS, CF, LBL, VL, PO, MV, PC, PP]);
       expect(contract(v).forbidden).toEqual([]);
     }
-    expect('house_voice_v12_real_answers121o+bclm'.length).toBe(37);
+    expect('house_voice_v12_real_answers125o+bclm'.length).toBe(37);
   });
 
   test('the current identity with every category tag still fits the varchar(40) column', () => {

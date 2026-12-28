@@ -85,7 +85,8 @@ function useWhen(stop, place, service, durationMinutes) {
 }
 
 export default function BookVisitSheet({ service: stop, onChanged, onClose }) {
-  const path = `/admin/schedule/${encodeURIComponent(stop.id)}/next-visit`;
+  // A customer the technician just added has no stop: the visit is booked from the customer.
+  const path = `/admin/schedule/${stop.id ? encodeURIComponent(stop.id) : `new-customer/${encodeURIComponent(stop.customerId)}`}/next-visit`;
   const { services, serviceId, setServiceId, service, error: servicesError } = useServices(stop);
   const [asked, setAsked] = useState(0);
   const [repeat, setRepeat] = useState('');

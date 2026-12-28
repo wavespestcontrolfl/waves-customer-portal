@@ -136,7 +136,7 @@ function Decision({ log, onRefresh, onSavingChange }) {
         {evidence.map(([name, value]) => <div key={name}><dt className="text-ink-secondary">{name}</dt><dd className="m-0 u-nums">{String(value)}</dd></div>)}
       </dl>
       {log.error_message && <ActionFeedback error>{log.error_message}</ActionFeedback>}
-      {log.current_visit_id && <fieldset disabled={saving} className="mx-0 my-3 min-w-0 rounded-md border-hairline border-zinc-200 px-3 pb-2 pt-1">
+      {log.current_visit_id && <fieldset data-swipe-free disabled={saving} className="mx-0 my-3 min-w-0 rounded-md border-hairline border-zinc-200 px-3 pb-2 pt-1">
         <legend className="px-1 font-medium text-zinc-900">Current visit protection</legend>
         <p className="my-1">Applies to this occurrence. These controls also protect it from route reordering.</p>
         <div className="flex flex-col items-start">
@@ -195,7 +195,6 @@ function CurrentOperation({ automation, loading }) {
       <p className="m-0">Scheduled run: {automation.scheduledEnabled ? "enabled · daily at 4:10 a.m. Eastern" : "disabled"} · Configured mode: {label(automation.config.mode)}</p>
       <details><summary className={SUMMARY}>Current policy</summary><Policy config={automation.config} /></details>
     </> : <p className="m-0">{loading ? "Loading operating status…" : "Current operating status unavailable."}</p>}
-    <p className="m-0 text-ink-secondary">A dry-run moves no appointments. It saves audit records and may use Google geocoding to save missing customer coordinates.</p>
   </Card>;
 }
 
@@ -226,7 +225,6 @@ function RecentRuns({ list, selected, onSelect, onRetry }) {
     <h3 className={cn(SECTION, "m-0 text-14 font-medium text-zinc-900")}>Recent runs</h3>
     {error && <RetryNotice error={error} action="Retry runs" onRetry={onRetry} busy={loading} />}
     {loading && <ActionFeedback className="px-4 py-3">Loading runs…</ActionFeedback>}
-    {!loading && !error && runs.length === 0 && <ActionFeedback className="px-4 py-3">No runs yet. Run a dry-run to start.</ActionFeedback>}
     {shown.map((run) => <RunRow key={run.id} run={run} active={selected === run.id} onSelect={onSelect} />)}
     {runs.length > RUNS_SHOWN && <Button variant="ghost" className="w-full" aria-expanded={all} onClick={() => setAll((value) => !value)}>{all ? "Show fewer runs" : `Show all ${runs.length} runs`}</Button>}
   </Card>;

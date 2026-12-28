@@ -3233,7 +3233,8 @@ router.get('/:id/undo-payment', requireAdmin, async (req, res, next) => {
   }
 });
 
-// POST /:id/undo-payment — reverse a manual payment recorded today, before any receipt or reminder went out.
+// POST /:id/undo-payment — reverse a manual payment, also on a later day or after its receipt went out (owner 2026-12-28). The admins get
+// a Billing bell each time. `correction` in the answer is the text the page may offer to send; nothing is sent here.
 // Body: { reason: string (required, <=400 chars), paymentId: the payment id GET returned (required; a different payment now → 409) }. The writer is undoManualPayment (also the future Intelligence Bar tool's); refusals
 // arrive as statusCode-shaped errors (400 no reason, 404, 409 not eligible with a plain `error` and a `code`). 404 while the gate is off.
 router.post('/:id/undo-payment', requireAdmin, async (req, res, next) => {
@@ -3242,6 +3243,11 @@ router.post('/:id/undo-payment', requireAdmin, async (req, res, next) => {
     const undoneBy = req.technician?.name || req.technician?.email || req.technicianId || 'admin';
     const result = await undoManualPayment(req.params.id, {
       reason: req.body?.reason, paymentId: req.body?.paymentId, undoneBy, undoneByTechnicianId: req.technicianId || null,
+    });
+    // Its own key: the bell for recording this payment carries the payment's id.
+    await alertTechBilling(req, {
+      invoice: result.invoice, what: `undone $${result.payment.amount.toFixed(2)} payment`, did: `undid a ${result.payment.method} payment`,
+      paymentId: `undo:${result.payment.id}`, office: true,
     });
     res.json({ ok: true, ...result });
   } catch (err) {

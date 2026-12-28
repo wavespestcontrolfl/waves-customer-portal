@@ -75,7 +75,7 @@ export function SmsThreadRowLikeButton({ thread, displayName, onDone, onLiked, o
   };
   const label = `Text a thumbs-up to ${displayName || "this customer"}`;
   return (
-    <Button size="sm" variant="primary" className="flex-shrink-0 min-h-11 min-w-11" loading={sending} onClick={like} title={label} aria-label={label}>
+    <Button size="sm" variant="row" className="flex-shrink-0 min-h-11 min-w-11" loading={sending} onClick={like} title={label} aria-label={label}>
       <ThumbsUp size={20} strokeWidth={1.75} aria-hidden />
     </Button>
   );

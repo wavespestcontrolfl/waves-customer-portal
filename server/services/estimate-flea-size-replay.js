@@ -216,4 +216,4 @@ function generateWithFleaRecord(generateEstimate, v1Input, record) {
   return kept;
 }
 
-module.exports = { fleaSizeBasisSignalForReplay, fleaSizeReplayOverrides, fleaPriceRecord, generateWithFleaRecord, storedFleaRows };
+module.exports = { fleaSizeBasisSignalForReplay, fleaSizeReplayOverrides, fleaPriceRecord, generateWithFleaRecord, storedFleaRows, storedRows };

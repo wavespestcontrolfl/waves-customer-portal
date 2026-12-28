@@ -542,13 +542,13 @@ describe('Bug 3: draftRequestedServicesFromEstimate (automated drafts with null 
       ),
     ).toEqual({ svcFireAnt: true });
 
-    // German roach cleanout restores subtype + severity; attached pest_initial_roach restores plan modifier (not standalone svcRoach)
+    // German roach cleanout restores its subtype; attached pest_initial_roach restores plan modifier (not standalone svcRoach)
     expect(
       draftRequestedServicesFromEstimate(
         { service_interest: 'German Roach Cleanout' },
         { services: { germanRoach: { severity: 'moderate' } } },
       ),
-    ).toEqual({ svcRoach: true, roachType: 'GERMAN', germanRoachSeverity: 'moderate' });
+    ).toEqual({ svcRoach: true, roachType: 'GERMAN' });
 
     expect(
       draftRequestedServicesFromEstimate(

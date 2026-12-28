@@ -162,7 +162,11 @@ async function loadQueuedSetupClaim(database, visit) {
   const parent = await database('scheduled_services').where({ id: parentId }).first('pending_setup_fee');
   const rawFee = parent?.pending_setup_fee != null ? Number(parent.pending_setup_fee) : null;
   const boosterUnderPlan = !!visit.recurring_parent_id && !visit.is_recurring;
-  if (!rawFee || boosterUnderPlan || visit.is_callback) return null;
+  if (boosterUnderPlan || visit.is_callback) return null;
+  if (!rawFee) {
+    const owed = await require('./termite-station-setup').setupOwedAtVisit(database, visit);
+    return owed && !owed.forOffice ? { amount: owed.amount, state: 'queued' } : null;
+  }
   const amount = money(Math.abs(rawFee));
   if (rawFee < 0) return { amount, state: 'orphaned' };
   return (await SetupFee.prepayWaivesDeferredSetupFee(database, { seriesId: parentId, visit })) ? null : { amount, state: 'queued' };
@@ -600,6 +604,8 @@ async function previewCloseoutBill(serviceId, deps = {}) {
   const holdWanted = gates.GATE_UNMINTED_SETUP_FEE_PARK && !!obligation && !obligation.firstVisitAlreadyCompleted
     && !f.setup.parkedElsewhere && !f.invoices.terminal && !f.invoices.existing;
   const { input, autopayCoversVisit, annualPrepayCovered, prepaidCovered } = mintInputs(f, { invoiceAmount }, holdWanted);
+  // An inspection-only or declined closeout (complete-visit-outcomes.js): the completion passes the same `false`.
+  input.visitPerformed = deps.visitPerformed !== false;
   const { shouldAutoInvoiceCompletion } = require('./complete-scheduled-service');
   const willMint = shouldAutoInvoiceCompletion(input);
   // The decision with only the setup-fee hold cleared: tells a held visit from one that never bills.

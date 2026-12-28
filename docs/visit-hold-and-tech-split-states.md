@@ -39,7 +39,7 @@ stateDiagram-v2
 |---|---|---|
 | Holdable statuses | `pending`, `confirmed` | Live unstarted visits only (grouped stops and unclaimed estimate reservations refused with 409). |
 | Held sibling sentinel | `on_hold` | Non-anchor held siblings are counted by series sweeps but never moved. |
-| Day-14 call-back bell | `14` days (`BELL_DAY`) | Raises ONE office bell per customer, however many visits are held (`visit-hold-day14:<id>` of the visit held longest); auto-closes when the hold ends, and a visit still held then rings its own. |
+| Day-14 call-back bell | `14` days (`BELL_DAY`) | Raises ONE office bell per customer, however many visits are held (`visit-hold-day14:<id>` of the visit held longest); stays open until the hold ends (neither the 3-day nor the 30-day close takes it, owner 2026-12-28), then closes itself, and a visit still held then rings its own. |
 | Quiet series close | `skipped` | When the next recurring visit in the same plan series arrives first, the held visit closes as `skipped` with no customer text and no make-up visit. |
 | Slot-taken release fence | `409 SLOT_TAKEN` | While held, the hour counts as free; releasing checks occupancy and refuses if booked (office reschedules instead). |
 | Past-date release fence | `409 past_date` | If the original scheduled date is before today in Eastern time, `releaseVisitHold` refuses even if the slot is empty; staff must reschedule the visit to release the hold. |
@@ -61,7 +61,7 @@ Only three production files under `server/` may write `held_at` or
 
 > **Not in use.** On 2026-12-04 the owner replaced this split: Tech #2 covers every service.
 > `GATE_SERVICE_LINE_MAP` was removed from production on 2026-12-14. The split below is still
-> what the booking code was built for; the handover script now moves every line. From Jan 18 the map is planned to name Tech #2 on every line. For the plan, read `docs/tech2-jan1-switchboard.md`.
+> what the booking code was built for; the handover script now moves every line. From Feb 1 the map is planned to name Tech #2 on every line. For the plan, read `docs/tech2-jan1-switchboard.md`.
 
 The table below is the **base service-line map** across served ZIPs.
 Adam covers gaps on Tech #2's days off (Fri–Sun) or absences.

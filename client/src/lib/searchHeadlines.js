@@ -5,14 +5,14 @@ const movedWords = (what, change) => (Math.abs(change) < STEADY_PCT ? `${what} h
 
 export function visitsHeadline({ now, before, days }) {
   const change = changePct(now, before);
-  if (change === null) return { say: `${count(now)} website ${now === 1 ? "visit" : "visits"}`, sub: `Last ${days} days and the ${days} days before` };
+  if (change === null) return { say: "Website visits", sub: `Last ${days} days and the ${days} days before` };
   return { say: movedWords("Website visits", change), sub: `${count(now)} in ${days} days vs the ${days} days before` };
 }
 
 export function clicksHeadline({ first, last, since }) {
   const change = changePct(last, first);
   const sub = `Clicks by week since ${since}`;
-  if (change === null) return { say: `${count(last)} Google ${last === 1 ? "click" : "clicks"} in the latest week`, sub };
+  if (change === null) return { say: "Google clicks", sub: `${sub}, latest ${count(last)}` };
   return { say: movedWords("Google clicks", change), sub: `${sub}, latest ${count(last)}` };
 }
 

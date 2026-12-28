@@ -1,3 +1,6 @@
+// These are the alerts as a technician gets them; tech-alerts-off*.test.js covers the switch off.
+process.env.GATE_TECH_ALERTS = 'true';
+
 // Owner 2026-10-24: "I dont want an office alert for this". A lawn visit whose
 // products clash (water_in_conflict, same_day_too_late) gets a Today-screen
 // note for the visit's technician; the office alert is only the fallback.
@@ -98,6 +101,20 @@ describe('lawn watering tech note', () => {
       lawnWateringTechNoteAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
     });
     expect(h.state.notes.lawnWateringTechNoteAt).toBeTruthy();
+  });
+
+  test('technician alerts off: no card and no push; one office alert with the same words, and a visit with no technician too', async () => {
+    delete process.env.GATE_TECH_ALERTS;
+    try {
+      const h = harness({ noClaim: CONFLICT });
+      await sendLawnWateringSms(h.state, h.deps);
+      expect(h.tech).not.toHaveBeenCalled();
+      expect(h.deps.pushFieldTechnician).not.toHaveBeenCalled();
+      expect(h.raiseAdminAlert).toHaveBeenCalledTimes(1);
+      expect(h.raiseAdminAlert.mock.calls[0][2].detail).toMatch(/^Do not water now: Anuew EZ needs time with no water\./);
+    } finally {
+      process.env.GATE_TECH_ALERTS = 'true';
+    }
   });
 
   test('same_day_too_late: the exact copy', async () => {

@@ -30,7 +30,6 @@ describe('Service Protocol drawer lawn mix', () => {
   };
   function fixture(url) {
     const path = new URL(url, 'http://localhost').pathname;
-    if (path.endsWith('/intelligence-bar/quick-actions')) return { actions: [] };
     if (path.includes('/protocols/job-card/')) return { enabled: false };
     if (path.endsWith('/turf-profile')) return { profile: { track_key: 'A_St_Aug_Sun', lawn_sqft: 10000 } };
     if (path.endsWith('/photos/relevant')) return { photos: [] };
@@ -67,8 +66,8 @@ describe('Service Protocol drawer lawn mix', () => {
     expect(gallon.getByText('— fl oz/gal')).toBeTruthy();
     expect(gallon.getByText('— fl oz/gal/tank')).toBeTruthy();
     const potassium = within(screen.getByRole('group', { name: 'Liquid potassium' }));
-    expect(potassium.getByText('30 fl_oz')).toBeTruthy();
-    expect(potassium.getByText('60 fl_oz/tank')).toBeTruthy();
+    expect(potassium.getByText('30 fl oz')).toBeTruthy();
+    expect(potassium.getByText('60 fl oz/tank')).toBeTruthy();
     expect(screen.getByRole('dialog', { name: 'Service Protocol' }).textContent).not.toMatch(ML_WORD);
   });
 });
@@ -126,7 +125,6 @@ describe('Service Protocol drawer bermuda backpack mix order', () => {
   let withBermuda;
   function fixture(url) {
     const path = new URL(url, 'http://localhost').pathname;
-    if (path.endsWith('/intelligence-bar/quick-actions')) return { actions: [] };
     if (path.includes('/protocols/job-card/')) return { enabled: false };
     if (path.endsWith('/turf-profile')) return { profile: { track_key: 'A_St_Aug_Sun', lawn_sqft: 10000 } };
     if (path.endsWith('/photos/relevant')) return { photos: [] };
@@ -163,7 +161,7 @@ describe('Service Protocol drawer bermuda backpack mix order', () => {
     for (const { step, productName } of bermudaMixingOrder) expect(screen.getByText(`${step}. ${productName}`)).toBeTruthy();
     expect(screen.getByText('Add the surfactant last.')).toBeTruthy();
     // The base order stays its own block, without the step products.
-    expect(screen.getByText('Mixing Order')).toBeTruthy();
+    expect(screen.getByText('Mixing order')).toBeTruthy();
     expect(screen.getByText('1. Liquid potassium')).toBeTruthy();
   });
 

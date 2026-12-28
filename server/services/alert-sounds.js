@@ -52,6 +52,7 @@ const ALERT_SOUNDS = Object.freeze({
   bill_payment_error: 'waves-payment-problem.caf',
   estimate_deposit_reconcile_needed: 'waves-payment-problem.caf',
   regulatory_email_alert: 'waves-reminder.caf',
+  tech_alert_office: 'waves-route.caf',
 });
 
 // A field technician's own alerts (owner 2026-12-24). They are not registry triggers: each sender names its kind as the

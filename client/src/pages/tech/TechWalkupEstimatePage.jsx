@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import EstimateToolViewV2 from '../admin/EstimateToolViewV2';
-import { ActionFeedback, Button, Checkbox, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '../../components/ui';
+import { ActionFeedback, Button, Checkbox, Dialog, DialogBody, DialogHeader, DialogTitle, UiSurface } from '../../components/ui';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { TECHNICIAN_HOME } from '../../lib/fieldView';
 
@@ -195,7 +195,7 @@ function WalkupSendDialog({ open, intake, estimateId = '', warning = '', expecte
 
   return (
     <Dialog open={open} onClose={() => { if (!sending) onClose(); }}>
-      <DialogHeader>
+      <DialogHeader onClose={onClose} closeDisabled={sending}>
         <DialogTitle>Send estimate</DialogTitle>
       </DialogHeader>
       <DialogBody className="space-y-3">
@@ -221,11 +221,6 @@ function WalkupSendDialog({ open, intake, estimateId = '', warning = '', expecte
           <WalkupSendButtons intake={intake} sending={sending} disabled={warningBlocksSend} onSend={sendVia} />
         )}
       </DialogBody>
-      <DialogFooter>
-        <Button type="button" variant="ghost" className="min-h-[44px]" onClick={onClose} disabled={sending}>
-          Close
-        </Button>
-      </DialogFooter>
     </Dialog>
   );
 }
@@ -307,17 +302,17 @@ export default function TechWalkupEstimatePage() {
   }
   if (error || !intake) {
     return (
-      <div className="p-4 space-y-3">
+      <UiSurface className="p-4 space-y-3">
         <ActionFeedback error onRetry={loadIntake}>{error || 'Walk-up intake not found.'}</ActionFeedback>
         <Button type="button" variant="ghost" className="min-h-[44px]" onClick={() => navigate(TECHNICIAN_HOME)}>
           Back
         </Button>
-      </div>
+      </UiSurface>
     );
   }
 
   return (
-    <>
+    <UiSurface>
       <EstimateToolViewV2
         key={intake.intakeId}
         sayIt
@@ -346,6 +341,6 @@ export default function TechWalkupEstimatePage() {
           setIntake((prev) => (prev ? { ...prev, sendCount: data?.sendCount ?? prev.sendCount } : prev));
         }}
       />
-    </>
+    </UiSurface>
   );
 }

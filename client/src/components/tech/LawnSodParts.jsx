@@ -74,7 +74,7 @@ export function HeldLines({ items, newSod, rows, catalog, locked, onAdd }) {
             </span>
             <Button
               type="button"
-              variant="secondary"
+              variant="primary"
               className="tech-visit-action tech-protocol-addon-add"
               aria-label={onSheet ? `${name} is on the sheet` : `Add ${name} anyway`}
               disabled={locked || onSheet}

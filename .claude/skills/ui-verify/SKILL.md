@@ -48,7 +48,7 @@ on exercising real customer records or payment flows with live credentials.
      - Check one visible title, no introductory copy and a full-width create action above the phone tabs. Switch sections and confirm the correct action appears once.
      - Check [sliders](../../../docs/design/admin-ui-consistency-contract.md#sliders) with short and long labels. Main rows fill the phone width (16px, 3px active underline). Center short subrows (14px, 2px underline). No icons, picker or More menu. Swipe each overflow row to both ends independently. Check deep links, focus, resize and page width.
      - Check one full-width action, two equal actions and three or more in one swipe row. Inspect yellow/navy hover and pressed contrast, quiet exits, confirmations and the fully visible safety, payment and answer grids.
-     - Check empty search shows only the Waves face and an accessible name at rest, and a gray "Search" once tapped. Confirm any Filters disclosure preserves the query through clear. Verify yellow mic and light blue recording state with simulated input where applicable.
+     - Check empty search shows the Waves face, a gray "Search" and an accessible name. Confirm any Filters disclosure preserves the query through clear. Verify yellow mic and light blue recording state with simulated input where applicable.
      - Check Roboto, 14px readable text and card corners, 16px inputs and 44px phone targets. Inspect dark overlays and SVGs, bottom clearance, field contrast and 48px field targets. Keep customer Liquid Glass out of admin.
      - Check the three rules at the top of the contract: no explanatory text, fewer clicks, no clutter. Look at the screen empty and with a failed load, not only full.
      - Check rows and blocks against rules 14 to 20, then take the five-second test (rule 21). Check [visual polish](../../../docs/design/admin-ui-consistency-contract.md#visual-polish): one thing stands out, spacing groups things, edges line up, and nothing moves while loading.
@@ -60,7 +60,8 @@ on exercising real customer records or payment flows with live credentials.
 5. Interact with what you changed (click the button, open the modal, submit
    the form) — a screenshot of initial render misses broken states.
 6. For a PR task, put screenshots/findings in the PR description. For a
-   local-only task, report local artifact paths and findings. When publishing
+   local-only task, report local artifact paths and findings. Either way,
+   include the **Design choices** list from `waves-design`. When publishing
    evidence, attach the step-3 files natively: `gh pr create
    --attach <file>` on a new PR, `gh pr edit --attach <file>` to update an
    existing PR's description (`gh` ≥ 2.99.0; alt text via

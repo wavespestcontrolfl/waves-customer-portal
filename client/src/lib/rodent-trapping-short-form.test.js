@@ -53,17 +53,14 @@ describe('reading the trapping note', () => {
     expect(readTrappingNote(note)).toMatchObject({ found, advice });
   });
 
-  test('a refused word leaves its line off and is named; a tapped-off read is gone', () => {
+  test('a refused word leaves its line off and is named', () => {
     expect(readTrappingNote('Infestation with droppings in the attic.')).toMatchObject({ found: [], refused: 'infestation' });
-    const note = 'Droppings in the attic. Reset the traps. Recommend sealing.';
-    expect(readTrappingNote(note, new Set(['Droppings', 'Traps reset', 'Droppings in the attic.', 'Recommend sealing.'])))
-      .toMatchObject({ evidence: [], work: [], found: [], advice: [] });
   });
 });
 
 describe('the trapping record', () => {
   const heard = { rodents: [], evidence: ['Droppings'], work: ['Traps reset', 'Exterior inspection completed'], found: ['Droppings in the attic.'] };
-  const species = (note, off) => trappingFindings({ visit: 'check', counts: {}, heard: readTrappingNote(note, off) }).species;
+  const species = (note) => trappingFindings({ visit: 'check', counts: {}, heard: readTrappingNote(note) }).species;
 
   test('setting traps leaves out work on traps already out, and any count from a check', () => {
     expect(trappingFindings({ visit: 'set', counts: { set: '8', caught: '2' }, heard })).toEqual({
@@ -82,7 +79,6 @@ describe('the trapping record', () => {
     ['', 'Unknown'],
   ])('the rodent in "%s" is %s', (note, name) => { expect(species(note)).toBe(name); });
 
-  test('a rodent tapped off is not known', () => { expect(species('Roof rats in the attic.', new Set(['Roof rat']))).toBe('Unknown'); });
 
   test.each([
     [{}, 'set'],

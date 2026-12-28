@@ -155,7 +155,7 @@ async function lookupOnSiteReplies(req, ids, lineNumber) {
   const resolved = await resolveVisitContact(db, { scheduledServiceId: primary.scheduled_service_id, target: 'onsite' });
   if (resolved.error) return { status: 200, json: { setText: null, reply: null, ambiguous: false } };
   const matchingVisitIds = rows.filter((r) => r.phone_key === resolved.phoneKey).map((r) => String(r.scheduled_service_id));
-  return { status: 200, json: await setTextReplyForOnSite(db, { onsitePhone: resolved.phone, lineNumber, visitIds: matchingVisitIds }) };
+  return { status: 200, json: await setTextReplyForOnSite(db, { onsitePhone: resolved.phone, lineNumber, visitIds: matchingVisitIds, role: req.techRole }) };
 }
 
 function bridgeCallPayload({ req, ctx, target }) {
@@ -215,7 +215,7 @@ async function lookupCustomerReplies(req, ids, lineNumber) {
     targets.push(target);
   }
   if (targets.some((t) => t.customer.id !== targets[0].customer.id)) return { status: 400, json: { error: "Those visits are not one customer's stop" } };
-  return { status: 200, json: await setTextReply(db, { customerId: targets[0].customer.id, customerPhone: targets[0].to, lineNumber, visitIds: ids }) };
+  return { status: 200, json: await setTextReply(db, { customerId: targets[0].customer.id, customerPhone: targets[0].to, lineNumber, visitIds: ids, role: req.techRole }) };
 }
 
 async function validateCallPrerequisites(req) {

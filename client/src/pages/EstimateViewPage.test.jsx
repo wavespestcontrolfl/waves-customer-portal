@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { confirmStepFirstVisitAmount } from '../components/estimate/PaymentPreferenceButtons';
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -8,7 +9,8 @@ import { setGlassDefault } from '../lib/estimate-glass-copy';
 import WavesShell from '../components/brand/WavesShell';
 import TrustFooter from '../components/brand/TrustFooter';
 import { applicationMonthsBreakdown } from '../lib/estimateMonthlyAverage';
-import EstimateViewPage, { CombinedRecurringPriceCard, ContactGapFields, EstimateAskBar, OneTimeBreakdownCard, OneTimePriceCard, OneTimeModeToggle, MonthlyAverageSummary, PlanTotalSummary, ProposalGuideRows, ReviewPhase, SectionOneTimeBlock, ServiceSection, SuccessCard, estimateAddServiceOffer, estimateHasRegulatedCertificateSurface, oneTimeExtrasForPaymentNote, oneTimeLawnGuideOffered, oneTimePriceCopy, oneTimeRowIdentityKey, oneTimeToggleLabels, reportShowcaseVariantForServices } from './EstimateViewPage';
+import EstimateViewPage, { CombinedRecurringPriceCard, ContactGapFields, EstimateAskBar, OneTimeBreakdownCard, OneTimePriceCard, OneTimeModeToggle, MonthlyAverageSummary, PlanTotalSummary, ProposalGuideRows, ReviewPhase, SectionOneTimeBlock, ServiceSection, SuccessCard, estimateAddServiceOffer, estimateHasRegulatedCertificateSurface, oneTimeExtrasForPaymentNote, oneTimeLawnGuideOffered, oneTimePriceCopy, oneTimeRowIdentityKey, frequencyForFirstBill, oneTimeToggleLabels, pricingForFirstBill, reportShowcaseVariantForServices } from './EstimateViewPage';
+import { getServiceLabel } from '../lib/estimate-service-label';
 import oneTimeCopyModule from '../../../server/services/estimate-one-time-copy.js';
 
 const { oneTimeOnlyIntelligenceCopy, resolveOneTimeServiceCopy } = oneTimeCopyModule;
@@ -58,7 +60,7 @@ describe('EstimateAskBar', () => {
     expect(screen.getByRole('button', { name: 'What products do you use?' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Are pets and kids safe?' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'What is included?' })).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Questions?' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Ask Waves' })).toBeInTheDocument();
     expect(screen.getByLabelText('Ask Waves about this estimate')).toBeInTheDocument();
   });
 });
@@ -720,7 +722,7 @@ describe('mixed-estimate approval microcopy', () => {
 
     render(<WavesShell><EstimateViewPage /></WavesShell>);
 
-    await screen.findByText(/1 Recurring Service Way/);
+    await screen.findByText('1 Recurring Service Way');
     expect(await screen.findByText(/Backed by the Waves Guarantee/i)).toBeInTheDocument();
     expect(screen.queryByText(/Written estimate scope and terms apply/i)).not.toBeInTheDocument();
   });
@@ -774,7 +776,7 @@ describe('mixed-estimate approval microcopy', () => {
 
     render(<WavesShell><EstimateViewPage /></WavesShell>);
 
-    await screen.findByText(/1 Rodent Plan Way/);
+    await screen.findByText('1 Rodent Plan Way');
     const footer = within(screen.getByRole('contentinfo'));
     expect(await footer.findByText(/Written estimate scope and terms apply/i)).toBeInTheDocument();
     expect(footer.queryByText(/Backed by the Waves Guarantee/i)).not.toBeInTheDocument();
@@ -881,6 +883,7 @@ describe('mixed-estimate approval microcopy', () => {
 
     expect(await screen.findByRole('heading', { name: /German roach cleanout quote is ready/i })).toBeInTheDocument();
     expect(screen.queryByText(/100% guaranteed/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/actual property/i)).toBeInTheDocument();
     expect(screen.getByText('$350.00')).toBeInTheDocument();
     expect(screen.getByText(/Two targeted visits that clear the roaches/i)).toBeInTheDocument();
 
@@ -971,7 +974,7 @@ describe('OneTimeBreakdownCard lawn guide row (one-time lawn lines)', () => {
 
   it.each(['one_time_lawn', 'plugging'])('offers the lawn_care guide on a one-time %s row with one clear button', (service) => {
     render(<OneTimeBreakdownCard breakdown={lawnBreakdown(service)} serviceDetailsRequest={request} />);
-    const link = screen.getByRole('link', { name: /Read the lawn care guide \(PDF\)/i });
+    const link = screen.getByRole('link', { name: /Read Lawn Care Guide \(PDF\)/i });
     // The one-time card asks for the one-time variant of the guide.
     expect(link.getAttribute('href')).toMatch(/\/estimates\/tok-otl\/service-details\/lawn_care\/pdf\?scope=one_time$/);
     expect(screen.getByText(/What to expect & how to prepare/i)).toBeInTheDocument();
@@ -1024,14 +1027,14 @@ describe('OneTimeBreakdownCard lawn guide row (one-time lawn lines)', () => {
       breakdown={{ total: 2400, items: [{ service: 'bora_care', label: 'Bora-Care', amount: 1200 }, { service: 'termite_trenching', label: 'Termite Trenching', amount: 1200 }] }}
       serviceDetailsRequest={request}
     />);
-    expect(screen.getByRole('link', { name: /Read the bora-care wood treatment guide \(PDF\)/i }).getAttribute('href')).toContain('/service-details/bora_care/pdf');
-    expect(screen.getByRole('link', { name: /Read the termite trenching guide \(PDF\)/i }).getAttribute('href')).toContain('/service-details/termite_trenching/pdf');
+    expect(screen.getByRole('link', { name: /Read Bora-Care Wood Treatment Guide \(PDF\)/i }).getAttribute('href')).toContain('/service-details/bora_care/pdf');
+    expect(screen.getByRole('link', { name: /Read Termite Trenching Guide \(PDF\)/i }).getAttribute('href')).toContain('/service-details/termite_trenching/pdf');
 
     rerender(<OneTimeBreakdownCard
       breakdown={{ total: 550, items: [{ service: 'rodent_trapping', label: 'Rodent Trapping', amount: 550 }] }}
       serviceDetailsRequest={request}
     />);
-    expect(screen.getByRole('link', { name: /Read the rodent remediation guide \(PDF\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Read Rodent Remediation Guide \(PDF\)/i })).toBeInTheDocument();
     expect(screen.getByText(/carry no 1-year re-entry guarantee unless explicitly included/i)).toBeInTheDocument();
 
     rerender(<OneTimeBreakdownCard
@@ -1063,8 +1066,8 @@ describe('OneTimeBreakdownCard lawn guide row (one-time lawn lines)', () => {
       terminalState="ready"
       enabled
     />);
-    expect(screen.getByRole('link', { name: /Read the Commercial Service Guide \(PDF\)/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Read the Pre-Slab Termite Guide \(PDF\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Read Commercial Service Guide \(PDF\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Read Pre-Slab Termite Guide \(PDF\)/i })).toBeInTheDocument();
     expect(screen.queryByText(/IPM monitoring, and interior sensitive zones/i)).not.toBeInTheDocument();
 
     rerender(<ProposalGuideRows
@@ -1074,7 +1077,7 @@ describe('OneTimeBreakdownCard lawn guide row (one-time lawn lines)', () => {
       enabled
     />);
     expect(screen.getByText(/IPM monitoring, and interior sensitive zones/i)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Read the rodent remediation guide \(PDF\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Read Rodent Remediation Guide \(PDF\)/i })).toBeInTheDocument();
 
     rerender(<OneTimeBreakdownCard
       breakdown={{ total: 5345, items: [
@@ -1088,14 +1091,14 @@ describe('OneTimeBreakdownCard lawn guide row (one-time lawn lines)', () => {
       ] }}
       serviceDetailsRequest={request}
     />);
-    expect(screen.getAllByRole('link', { name: /Read the German Roach Cleanout Guide \(PDF\)/i })).toHaveLength(1);
-    expect(screen.getByRole('link', { name: /Read the Bed Bug Treatment Guide \(PDF\)/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Read the Flea Treatment Guide \(PDF\)/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Read the Wasp & Hornet Guide \(PDF\)/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Read the Mosquito Misting Guide \(PDF\)/i })).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: /Read German Roach Cleanout Guide \(PDF\)/i })).toHaveLength(1);
+    expect(screen.getByRole('link', { name: /Read Bed Bug Treatment Guide \(PDF\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Read Flea Treatment Guide \(PDF\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Read Wasp & Hornet Guide \(PDF\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Read Mosquito Misting Guide \(PDF\)/i })).toBeInTheDocument();
 
     rerender(<OneTimeBreakdownCard breakdown={{ total: 299, items: [{ service: 'rodent_guarantee', label: 'Rodent Guarantee Service', amount: 299 }] }} serviceDetailsRequest={request} />);
-    expect(screen.getByRole('link', { name: /Read the rodent remediation guide \(PDF\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Read Rodent Remediation Guide \(PDF\)/i })).toBeInTheDocument();
 
     rerender(<OneTimeBreakdownCard breakdown={{ total: 529, items: [{ service: 'area_addon', label: 'Flea Yard Add-On', amount: 79 }, { service: 'stinging_insect_v2', label: 'Live Honeybee Relocation', amount: 450 }] }} serviceDetailsRequest={request} />);
     expect(screen.queryByRole('link', { name: /Read .* Guide \(PDF\)/i })).not.toBeInTheDocument();
@@ -1671,12 +1674,14 @@ describe('TerminalStateCard', () => {
     render(
       <TerminalStateCard
         state="accepted"
+        customerFirstName="William"
         address="10225 Kalamazoo Pl"
         appointmentLabel="Thursday, July 9 · 9:00–10:00 AM"
         appointmentServiceType="Quarterly Pest Control"
       />,
     );
 
+    expect(screen.getByText(/you're booked/)).toBeInTheDocument();
     expect(screen.getByText('Thursday, July 9 · 9:00–10:00 AM')).toBeInTheDocument();
     expect(screen.getByText('Quarterly Pest Control')).toBeInTheDocument();
     expect(screen.queryByText(/Our team will follow up/)).not.toBeInTheDocument();
@@ -1694,12 +1699,13 @@ describe('TerminalStateCard', () => {
     render(
       <TerminalStateCard
         state="quote_required"
+        customerFirstName="Pat"
         address="123 Main St"
         quoteReason="SEVERE_INFESTATION"
       />,
     );
 
-    expect(screen.getByText(/custom quote before you can approve/)).toBeInTheDocument();
+    expect(screen.getByText('This treatment needs an inspection.')).toBeInTheDocument();
     expect(screen.getByText('Severe infestation')).toBeInTheDocument();
   });
 
@@ -1707,6 +1713,7 @@ describe('TerminalStateCard', () => {
     render(
       <TerminalStateCard
         state="quote_required"
+        customerFirstName="Pat"
         address="123 Main St"
         quoteReason="commercial_proposal"
         isProposal
@@ -1716,7 +1723,7 @@ describe('TerminalStateCard', () => {
     // The card renders under the hero, which already announces the proposal
     // is ready — the card answers what happens next (owner 2026-08-08).
     expect(screen.getByText('What happens next')).toBeInTheDocument();
-    expect(screen.queryByText(/custom quote before you can approve/)).not.toBeInTheDocument();
+    expect(screen.queryByText('This treatment needs an inspection.')).not.toBeInTheDocument();
     // The browser PDF's follow-up sentence, with the account manager named (owner 2026-08-08)...
     expect(screen.getByText(/Adam, your Waves account manager, will follow up to answer questions and finalize this proposal/i)).toBeInTheDocument();
     // ...never the retired "no online checkout" copy, and no PDF promise (an SMS-only send has none)...
@@ -1730,6 +1737,7 @@ describe('TerminalStateCard', () => {
     render(
       <TerminalStateCard
         state="quote_required"
+        customerFirstName="Pat"
         address="123 Main St"
         quoteReason="commercial_proposal"
         isProposal
@@ -1746,13 +1754,14 @@ describe('TerminalStateCard', () => {
     render(
       <TerminalStateCard
         state="quote_required"
+        customerFirstName="Pat"
         address="123 Main St"
         quoteReason="commercial_risk_type_review"
       />,
     );
 
-    expect(screen.getByText(/Your Waves account manager/)).toBeInTheDocument();
-    expect(screen.queryByText(/custom quote before you can approve/)).not.toBeInTheDocument();
+    expect(screen.getByText('Your account manager will finalize this.')).toBeInTheDocument();
+    expect(screen.queryByText('This treatment needs an inspection.')).not.toBeInTheDocument();
     expect(screen.getByText(/commercial service plan/i)).toBeInTheDocument();
     // never surfaces the raw internal token as a reason badge
     expect(screen.queryByText('Commercial risk type review')).not.toBeInTheDocument();
@@ -1762,15 +1771,90 @@ describe('TerminalStateCard', () => {
     render(
       <TerminalStateCard
         state="quote_required"
+        customerFirstName="Pat"
         address="123 Main St"
         quoteReason="commercial_low_confidence_site_confirmation"
       />,
     );
 
-    expect(screen.getByText(/Your Waves account manager/)).toBeInTheDocument();
-    expect(screen.queryByText(/custom quote before you can approve/)).not.toBeInTheDocument();
-    expect(screen.getByText(/quick site visit/i)).toBeInTheDocument();
+    expect(screen.getByText('Your account manager will finalize this.')).toBeInTheDocument();
+    expect(screen.queryByText('This treatment needs an inspection.')).not.toBeInTheDocument();
+    expect(screen.getByText(/quick site confirmation/i)).toBeInTheDocument();
     expect(screen.queryByText('Commercial low confidence site confirmation')).not.toBeInTheDocument();
+  });
+});
+
+describe('getServiceLabel', () => {
+  it('uses tree and shrub cadence labels instead of pest control copy', () => {
+    expect(getServiceLabel(
+      { key: 'standard', label: 'Bi-monthly', serviceCategory: 'tree_shrub' },
+      {},
+      { services: [{ key: 'tree_shrub', label: 'Tree & Shrub', isRecurring: true }] },
+    )).toBe('Bi-monthly Tree & Shrub');
+  });
+
+  it('keeps pest control cadence copy for pest estimates', () => {
+    expect(getServiceLabel(
+      { key: 'quarterly', label: 'Quarterly' },
+      {},
+      { services: [{ key: 'pest_control', label: 'Pest Control', isRecurring: true }] },
+    )).toBe('Quarterly Pest Control');
+  });
+
+  it('uses the estimate service in one-time choice labels', () => {
+    expect(getServiceLabel(
+      { key: 'seasonal9', label: 'Seasonal', serviceCategory: 'mosquito' },
+      { showOneTimeOption: true },
+      {
+        anchorOneTimePrice: 275,
+        services: [{ key: 'mosquito', label: 'Mosquito Control', isRecurring: true }],
+      },
+    )).toBe('Seasonal Mosquito Control or One-Time Mosquito Control');
+  });
+
+  it('pins the label to an accepted one-time booking on a mixed estimate', () => {
+    expect(getServiceLabel(
+      { key: 'quarterly', label: 'Quarterly' },
+      { showOneTimeOption: true },
+      {
+        anchorOneTimePrice: 202,
+        services: [{ key: 'pest_control', label: 'Pest Control', isRecurring: true }],
+      },
+      'one_time',
+    )).toBe('One-Time Pest Control');
+  });
+
+  it('drops the one-time choice suffix once a recurring plan is accepted', () => {
+    expect(getServiceLabel(
+      { key: 'quarterly', label: 'Quarterly' },
+      { showOneTimeOption: true },
+      {
+        anchorOneTimePrice: 202,
+        services: [{ key: 'pest_control', label: 'Pest Control', isRecurring: true }],
+      },
+      'recurring',
+    )).toBe('Quarterly Pest Control');
+  });
+
+  it('excludes fee/review rows from the one-time eyebrow', () => {
+    expect(getServiceLabel(null, { isOneTimeOnly: true }, {
+      oneTimeBreakdown: {
+        items: [
+          { label: 'German Roach Cleanout', amount: 350 },
+          { label: 'WDO Inspection', amount: 150 },
+          { label: 'WaveGuard Setup', amount: 99 },
+          { label: 'Prepay credit', amount: 0 },
+        ],
+      },
+    })).toBe('German Roach Cleanout');
+  });
+
+  it('falls back to non-billable row labels when nothing billable remains', () => {
+    expect(getServiceLabel(null, { isOneTimeOnly: true }, {
+      oneTimeBreakdown: {
+        items: [{ label: 'WDO Inspection', amount: 150 }],
+      },
+    })).toBe('WDO Inspection');
   });
 });
 
@@ -2530,7 +2614,7 @@ describe('SuccessCard — already-accepted retry', () => {
       />,
     );
 
-    expect(screen.getByText('This plan offer has closed')).toBeInTheDocument();
+    expect(screen.getByText('This plan offer has closed.')).toBeInTheDocument();
     expect(screen.getByText(/Nothing was charged or booked/)).toBeInTheDocument();
     expect(screen.queryByText(/sign your plan agreement/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/We received your signature/i)).not.toBeInTheDocument();
@@ -2580,6 +2664,23 @@ describe('oneTimeExtrasForPaymentNote', () => {
     expect(oneTimeExtrasForPaymentNote(labeled, {}, 'recurring')).toBe(50);
   });
 
+  it("subtracts the yearly termite plan's station setup only when it bills with the first year", () => {
+    const items = [{ service: 'flea_treatment', name: 'Flea treatment', price: 249 }, { service: 'termite_bait_installation', name: 'Station Setup', price: 360 }];
+    const oneTimeBreakdown = { total: 609, items };
+    const termiteStationSetupFee = { service: 'termite_bait_installation', amount: 360, label: 'Termite Station Setup' };
+    expect(oneTimeExtrasForPaymentNote({ oneTimeBreakdown, termiteStationSetupFee }, {}, 'recurring')).toBe(249);
+    expect(oneTimeExtrasForPaymentNote({ oneTimeBreakdown }, {}, 'recurring')).toBe(609);
+    // A pest visit booked first: its bill leaves the setup to the termite visit.
+    const pricing = { oneTimeBreakdown, termiteStationSetupFee };
+    expect(pricingForFirstBill(pricing, 'pest_control').termiteStationSetupFee).toBeNull();
+    expect(oneTimeExtrasForPaymentNote(pricingForFirstBill(pricing, 'pest_control'), {}, 'recurring')).toBe(609);
+    for (const service of [null, 'termite_bait']) expect(pricingForFirstBill(pricing, service)).toBe(pricing);
+    // The first application's row follows the same service, either way round; any other quote is as it was.
+    const quote = (termiteVisits) => ({ perServiceTreatments: [{ service: 'pest_control', displayPrice: 100.8, visitsPerYear: 4 }, { service: 'termite_bait', displayPrice: 299, visitsPerYear: termiteVisits }] });
+    const amount = (first, visits = 1) => confirmStepFirstVisitAmount({ serviceMode: 'recurring', selectedFrequency: frequencyForFirstBill(quote(visits), first) });
+    expect([amount('pest_control'), amount('termite_bait'), amount(null), amount('pest_control', 4)]).toEqual([100.8, 299, 399.8, 399.8]);
+  });
+
   it('subtracts the misting installation too — it is invoiced up front beside the first application, not after completion (misting PR 2a)', () => {
     const misting = {
       oneTimeBreakdown: {
@@ -2609,9 +2710,9 @@ describe('oneTimeExtrasForPaymentNote', () => {
     const { readFileSync } = await import('node:fs');
     const { join } = await import('node:path');
     const src = readFileSync(join(process.cwd(), 'src/pages/EstimateViewPage.jsx'), 'utf8');
-    expect(src).toContain('const rodentSetupInvoiceRows = [');
-    expect(src).toContain("Number(pricing?.mistingInstallFee?.amount) > 0");
-    expect(src).toContain("label: pricing.mistingInstallFee.label || 'Mosquito Misting System Installation', amount: Number(pricing.mistingInstallFee.amount)");
+    expect(src).toContain('rodentSetupInvoiceRows: upFrontInvoiceRows(firstBillPricing)');
+    expect(src).toContain("[pricing?.mistingInstallFee, 'Mosquito Misting System Installation'],");
+    expect(src).toContain(".filter(([fee]) => Number(fee?.amount) > 0).map(([fee, label]) => ({ label: fee.label || label, amount: Number(fee.amount) }));");
     // the same rows feed the payment choices, the after-visit shape checks (rows beyond the WaveGuard setup)
     // and the first-visit line under the price, which shows no total when such a row exists
     expect(src.match(/extraInvoiceRows=\{rodentSetupInvoiceRows\}/g)).toHaveLength(2);
@@ -2684,7 +2785,7 @@ describe('ServiceSection — details-packet preview parity', () => {
 
   it('links Read Guide PDF with collapsible prep summary and no preview caption on a live estimate', () => {
     renderRow(false);
-    const link = screen.getByRole('link', { name: /Read the lawn care guide \(PDF\)/i });
+    const link = screen.getByRole('link', { name: /Read Lawn Care Guide \(PDF\)/i });
     expect(link.getAttribute('href')).toContain('/estimates/tok-123/service-details/lawn_care/pdf');
     expect(screen.getByText(/What to expect & how to prepare/i)).toBeInTheDocument();
     expect(screen.queryByText(/Preview only\./)).not.toBeInTheDocument();
@@ -2694,7 +2795,7 @@ describe('ServiceSection — details-packet preview parity', () => {
 
   it('renders the simple button inert with a preview caption in the staff draft preview', () => {
     renderRow(true);
-    const link = screen.getByText(/Read the lawn care guide \(PDF\)/i).closest('a');
+    const link = screen.getByText(/Read Lawn Care Guide \(PDF\)/i).closest('a');
     expect(link.getAttribute('href')).toBeNull();
     expect(screen.getByText(/Preview only\./)).toBeInTheDocument();
   });

@@ -21,12 +21,6 @@ const SVC_BED_BUG = {
   category: 'specialty',
   name: 'Bed Bug Treatment',
 };
-const SVC_BEE_WASP = {
-  id: '10000000-0000-4000-8000-000000000013',
-  service_key: 'bee_wasp_removal',
-  category: 'specialty',
-  name: 'Bee & Wasp Removal',
-};
 const SVC_FIRE_ANT = {
   id: '10000000-0000-4000-8000-000000000014',
   service_key: 'fire_ant',
@@ -101,7 +95,7 @@ function stubDb(serviceRows, catalogRows = []) {
       return {
         where: (cond) => ({
           select: async () => catalogRows.filter((row) =>
-            Object.entries(cond).every(([key, value]) => (key === 'active' ? (row.active ?? true) : row[key]) === value)),
+            Object.entries(cond).every(([key, value]) => (['active', 'tech_selectable'].includes(key) ? (row[key] ?? true) : row[key]) === value)),
         }),
       };
     }
@@ -249,38 +243,31 @@ describe('protocol-product-documents (service detail lookup)', () => {
     }
   });
 
-  test('bed_bug_treatment CimeXa and bee_wasp_removal PT Wasp-Freeze II expose public https document links when absent from catalog', async () => {
-    const bedBugProducts = await productsFor(SVC_BED_BUG, []);
+  const { PRODUCTS } = require('../models/migrations/20261227190000_diagnose_products_hidden');
+  const HIDDEN = PRODUCTS.map((product, i) => ({ id: `hidden-${i}`, ...product, tech_selectable: false }));
+  test.each([['absent from catalog', []], ['on it but hidden from technicians', HIDDEN]])('bed_bug_treatment CimeXa exposes public https document links when %s', async (_state, rows) => {
+    const bedBugProducts = await productsFor(SVC_BED_BUG, rows);
     for (const cimexa of entriesNamed(bedBugProducts, 'CimeXa Insecticide Dust')) {
       expect(cimexa.labelUrl).toMatch(/^https:\/\/[^\s]+$/i);
       expect(cimexa.sdsUrl).toMatch(/^https:\/\/[^\s]+$/i);
       expect(cimexa.directions).toEqual([]);
     }
-
-    const beeWaspProducts = await productsFor(SVC_BEE_WASP, []);
-    for (const waspFreeze of entriesNamed(beeWaspProducts, 'PT Wasp-Freeze II')) {
-      expect(waspFreeze.labelUrl).toMatch(/^https:\/\/[^\s]+$/i);
-      expect(waspFreeze.sdsUrl).toMatch(/^https:\/\/[^\s]+$/i);
-      expect(waspFreeze.directions).toEqual([]);
-    }
   });
 
-  test('fire_ant old registration 432-1217 returns only historical PDF link, no sdsUrl or directions, and documentNote referencing 101563-36', async () => {
-    const products = await productsFor(SVC_FIRE_ANT, []);
-    for (const topchoice of entriesNamed(products, 'Topchoice Granular Insecticide')) {
-      expect(topchoice.labelUrl).toMatch(/^https:\/\/.+\/000432-01217-20180320\.pdf$/i);
-      expect(topchoice.sdsUrl).toBeNull();
-      expect(topchoice.directions).toEqual([]);
-      expect(topchoice.documentNote).toContain('101563-36');
+  test('fire_ant names the current registration, so the card opens the current label and safety sheet', async () => {
+    const shown = entriesNamed(await productsFor(SVC_FIRE_ANT, [TOPCHOICE_ROW]), 'Topchoice Granular Insecticide');
+    expect(shown.length).toBeGreaterThan(0);
+    for (const topchoice of shown) {
+      expect(topchoice.epa).toBe('101563-36');
+      expect(topchoice.labelUrl).toMatch(/^https:\/\/bynder\.envu\.com\/.+\.pdf$/i);
+      expect(topchoice.sdsUrl).toBe(TOPCHOICE_ROW.sds_url);
     }
   });
 
   test('an archived registration stays read-only even if a catalog record reappears', async () => {
     const old = { ...TOPCHOICE_ROW, tech_selectable: true, epa_reg_number: '432-1217', label_url: 'https://example.test/wrong.pdf' };
-    const products = await productsFor(SVC_FIRE_ANT, [old]);
-    const expected = { archived: true, labelUrl: STALE_TOPCHOICE_URL, sdsUrl: null, directions: [] };
-    expect(products.find(p => p.product === old.name)).toMatchObject(expected);
-    expect(await loadFieldProduct(db, old.id)).toMatchObject(expected);
+    await productsFor(SVC_FIRE_ANT, [old]);
+    expect(await loadFieldProduct(db, old.id)).toMatchObject({ archived: true, labelUrl: STALE_TOPCHOICE_URL, sdsUrl: null, directions: [] });
   });
 
   test('area_addon_fire_ant_yard replaces stale 432-1217 Topchoice URL with Envu Bynder PDF and leaves a future updated URL untouched', async () => {

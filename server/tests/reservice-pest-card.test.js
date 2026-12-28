@@ -19,14 +19,14 @@ describe('a pest re-service gets the card of the pest it was booked for', () => 
     expect(products).not.toContain('LESCO Crosscheck Plus');
   });
 
-  test('spiders get Onslaught FastCap', () => {
-    expect(cardOf(reservice({ customer_request: 'Worried about spiders on the lanai' }))).toEqual({ card: 'reservice_spiders', products: ['Onslaught FastCap'] });
+  test('spiders get Onslaught FastCap, Demand CS or Crosscheck', () => {
+    expect(cardOf(reservice({ customer_request: 'Worried about spiders on the lanai' }))).toEqual({ card: 'reservice_spiders', products: ['Onslaught FastCap', 'Demand CS', 'LESCO Crosscheck Plus', 'LESCO 90/10 Nonionic Surfactant'] });
   });
 
   test('ants get Antapex inside and Taurus SC outside, from a picker chip too', () => {
     const { card, products } = cardOf(reservice({ customer_request_pests: ['ants'] }));
     expect(card).toBe('reservice_ants');
-    expect(products).toEqual(['Atticus Antapex WSG', 'Taurus SC']);
+    expect(products).toEqual(['Atticus Antapex WSG', 'Atticus Antapex WSG', 'Taurus SC', 'LESCO Crosscheck Plus', 'LESCO Crosscheck Plus']);
     expect(cardOf(reservice({ customer_request_pests: '["ants"]' })).card).toBe('reservice_ants');
   });
 
@@ -35,10 +35,10 @@ describe('a pest re-service gets the card of the pest it was booked for', () => 
     ['two pests named', { customer_request: 'Ants in the kitchen and spiders outside' }],
     ['roaches with no species', { customer_request_pests: ['roaches'] }],
     ['a pest ruled out', { customer_request: 'She has not seen any German roaches' }],
-    ['fire ants', { customer_request: 'Fire ants by the mailbox' }],
     ['Pharaoh ants under a plain ants pick', { customer_request_pests: ['ants'], customer_request: "Pharaoh ants in the bathroom" }],
     ["Pharaoh's ants, spelled another way", { customer_request_pests: ['ants'], notes: "Pharoah's ants" }],
-    ['fire ants under a plain ants pick', { customer_request_pests: ['ants'], customer_request: 'Fire ants by the mailbox' }],
+    ['fire ants and spiders', { customer_request: 'Fire ants in the yard and spiders on the lanai' }],
+    ['fire ants ruled out, no other pest', { customer_request: 'It is not fire ants' }],
     ['ants and roaches picked', { customer_request_pests: ['ants', 'roaches'] }],
     ['ants and something else picked', { customer_request_pests: ['ants', 'other'] }],
     ['spiders and wasps', { customer_request: 'Spiders and wasps on the lanai' }],
@@ -52,7 +52,10 @@ describe('a pest re-service gets the card of the pest it was booked for', () => 
     ['roaches picked, German named', { customer_request_pests: ['roaches'], customer_request: 'German roaches in the kitchen' }, 'reservice_german_roach'],
     ['something else picked, spiders named', { customer_request_pests: ['other'], customer_request: 'Spiders in the garage' }, 'reservice_spiders'],
     ['another pest ruled out', { customer_request: 'Ants in the kitchen, no roaches' }, 'reservice_ants'],
-    ['an excluded ant ruled out', { customer_request: 'Not fire ants. Tiny ants on the counter' }, 'reservice_ants'],
+    ['fire ants', { customer_request: 'Fire ants by the mailbox' }, 'reservice_ants'],
+    ['fire ants under a plain ants pick', { customer_request_pests: ['ants'], customer_request: 'Fire ants by the mailbox' }, 'reservice_ants'],
+    ['fire ants and house ants', { customer_request: 'Fire ants outside and tiny ants in the kitchen' }, 'reservice_ants'],
+    ['an ant ruled out beside another', { customer_request: 'Not fire ants. Tiny ants on the counter' }, 'reservice_ants'],
   ])('%s keeps the pest card', (_name, extra, card) => {
     expect(cardOf(reservice(extra)).card).toBe(card);
   });
@@ -87,5 +90,14 @@ describe('what the truck and the buy list plan for it', () => {
     const idsOf = (cardKey) => plannedVisitUse({ ...facts, cardKey }, { catalog, protocols }).items.map((item) => item.productId);
     expect(idsOf(cardKeyFor(reservice({ notes: 'spiders' }), KEY))).toEqual(['onslaught']);
     expect(idsOf(KEY)).toContain('crosscheck');
+    // 1.5 fl oz is a full tank at Low (1.34), so it is enough: the need is the tank's own amount, not four times the 1 gal one.
+    Object.assign(catalog[0], { inventory_on_hand: 1.5, inventory_unit: 'fl_oz' });
+    catalog[1].inventory_on_hand = 64;
+    expect(plannedVisitUse({ ...facts, cardKey: cardKeyFor(reservice({ notes: 'spiders' }), KEY) }, { catalog, protocols }).items).toEqual([{ productId: 'onslaught', need: 1.34, unit: 'fl_oz' }]);
+    // Any one of the three is enough: with no Onslaught on the truck, the next one on hand is planned.
+    catalog[0].inventory_on_hand = 0;
+    expect(idsOf(cardKeyFor(reservice({ notes: 'spiders' }), KEY))).toEqual(['crosscheck']);
+    catalog.push(row('demand', 'Demand CS', '100-1066'));
+    expect(idsOf(cardKeyFor(reservice({ notes: 'spiders' }), KEY))).toEqual(['demand']);
   });
 });

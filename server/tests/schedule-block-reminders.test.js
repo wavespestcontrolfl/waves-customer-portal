@@ -1,3 +1,6 @@
+// These are the alerts as a technician gets them; tech-alerts-off*.test.js covers the switch off.
+process.env.GATE_TECH_ALERTS = 'true';
+
 const {
   LEAD_CALLBACK_SOURCE,
   LEAD_CALLBACK_BLOCK_TYPE,

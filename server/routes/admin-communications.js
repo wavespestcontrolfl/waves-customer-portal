@@ -4,7 +4,6 @@ const db = require('../models/db');
 const ClickGuard = require('../services/review-click-guard');
 const TwilioService = require('../services/twilio');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
-const { websiteLineRefusal } = require('../services/website-line-contact');
 const { findKnownCallerCustomer } = require('../utils/known-caller-phone');
 const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
@@ -102,6 +101,47 @@ async function messagesForTechnician(conn, rows) {
   const pieces = await require('../services/tech-visit-texts').numberPieces(conn, shown.map((row) => ({
     from: row.direction === 'inbound' ? row.effective_contact_phone || row.contact_phone : null, body: row.body, at: row.created_at, sid: row.twilio_sid })));
   return shown.filter((_row, i) => !pieces[i]);
+}
+
+// A technician's search is answered from the texts they may read, so a hidden one neither matches nor counts. Newest first, a
+// batch at a time, each starting after the last row read (compared in the database, which keeps finer times than a JS date).
+// `pendingIds`: the texts the "needs a reply" list puts ahead of the rest.
+const SEARCH_BATCH = 500;
+const pendingRank = (id) => `CASE WHEN ${id} = ANY (?::uuid[]) THEN 1 ELSE 0 END`;
+async function* readableMatches(matches, pendingIds = []) {
+  const next = matches.orderBy('messages.created_at', 'desc').orderBy('messages.id', 'desc').limit(SEARCH_BATCH);
+  let batch = await next.clone();
+  while (batch.length) {
+    yield await messagesForTechnician(db, batch);
+    if (batch.length < SEARCH_BATCH) return;
+    batch = await next.clone().whereRaw(
+      `(${pendingRank('messages.id')}, messages.created_at, messages.id) < (SELECT ${pendingRank('id')}, created_at, id FROM messages WHERE id = ?)`,
+      [pendingIds, pendingIds, batch.at(-1).id],
+    );
+  }
+}
+
+// The contacts whose texts match a search, for a whereIn: a subquery, or a technician's list.
+async function matchedPeers(req, matches, { peerSql, contactPhoneSql }) {
+  if (!isTechnicianRequest(req)) return { peers: matches.select(db.raw(peerSql)) };
+  const peers = new Set();
+  for await (const rows of readableMatches(matches.select(
+    'messages.id', 'messages.body', 'messages.message_type', 'messages.metadata', 'messages.direction', 'messages.created_at', 'messages.twilio_sid',
+    'conversations.contact_phone', db.raw(`${contactPhoneSql} as effective_contact_phone`), db.raw(`${peerSql} as peer`),
+  ))) for (const { peer } of rows) if (peer) peers.add(peer);
+  return { peers: [...peers] };
+}
+
+async function logPageRows(req, query, { searchTerm, pendingIds, limit, offset }) {
+  if (!searchTerm || !isTechnicianRequest(req)) return query.orderBy('messages.created_at', 'desc').orderBy('messages.id', 'desc').limit(limit).offset(offset);
+  const page = [];
+  let skip = offset;
+  for await (const rows of readableMatches(query, pendingIds)) {
+    page.push(...rows.slice(skip, skip + limit - page.length));
+    skip = Math.max(0, skip - rows.length);
+    if (page.length >= limit) break;
+  }
+  return page;
 }
 
 router.use(adminAuthenticate, requireTechOrAdmin);
@@ -650,9 +690,6 @@ async function sendSmsHandler(req, res, next) {
     }
     const { fromNumber, refusal } = await pickedSender(req, requestedFromNumber);
     if (refusal) return res.status(400).json(refusal);
-    // A website-only line texts only someone who already called or texted it.
-    const websiteLineBlock = await websiteLineRefusal(fromNumber, to);
-    if (websiteLineBlock) return res.status(400).json({ error: websiteLineBlock, code: 'WEBSITE_LINE_FIRST_CONTACT' });
     let trustedCustomerId;
     if (customerId) {
       const customer = await db('customers').where({ id: customerId }).whereNull('deleted_at').first('id', 'phone');
@@ -1139,13 +1176,13 @@ async function sendSmsHandler(req, res, next) {
         // ask may have delivered since (withdrawn unscheduled rows persist
         // and are invisible to the other gates), and the customer may have
         // switched review requests to email or off. Re-validate at the
-        // delivery seam so this send can't breach the cooldown/cap or text an
+        // delivery seam so this send can't double an ask or text an
         // email-only customer.
         const { runExclusive } = require('../utils/cron-lock');
         const seam = await runExclusive(
           `review-send:${rr.customer_id}`,
           async () => {
-            const consent = await ReviewService.reviewSmsAllowedNow(rr.customer_id);
+            const consent = await ReviewService.reviewSmsAllowedNow(rr.customer_id, { allowReviewed: true });
             if (!consent.allowed) return { consent };
             const gate = await ReviewService.checkUnscheduledAskGates(rr.customer_id, { staffComposer: true });
             if (!gate.allowed) return { gate };
@@ -1550,13 +1587,10 @@ async function sendSmsHandler(req, res, next) {
         return result;
       };
       return reviewLooking
-        // skipSpacing only for a Quick Links tracked link (a claimed request):
-        // that path ran the full seam (consent/review prefs, the staff-composer
-        // unscheduled gate incl. the cap, the click guard) and records the ask
-        // on review_requests. A pasted or typed link has none of that, so it
-        // keeps the 72-hour spacing exactly as on main.
+        // Tracked, pasted or typed: a review link goes out when staff press Send.
+        // Only an earlier review text with an unknown outcome holds it.
         ? require('../services/review-ask-dispatch').dispatchReviewAsk(trustedCustomerId, sendAndSettle,
-          { excludeRequestId: claimedReviewRequestId, excludeReservationId: lockedReviewReservationId, skipSpacing: Boolean(claimedReviewRequestId) })
+          { excludeRequestId: claimedReviewRequestId, excludeReservationId: lockedReviewReservationId })
         : sendAndSettle();
     };
     const result = prepLinkSends
@@ -2614,22 +2648,16 @@ router.get('/log', async (req, res, next) => {
       if (needsResponse === 'true') {
         // Reuse every visibility/filter constraint when selecting peers. Return
         // their history, including pending rows whose body did not match search.
-        query = query.whereIn(
-          db.raw(addressProjection.peerSql),
-          matchingMessages.select(db.raw(addressProjection.peerSql)),
-        );
+        const { peers } = await matchedPeers(req, matchingMessages, addressProjection);
+        query = query.whereIn(db.raw(addressProjection.peerSql), peers);
       }
     }
 
     const filtered = query.clone();
-    query = query.orderBy('messages.created_at', 'desc').orderBy('messages.id', 'desc');
-
     const requestedPage = parsePositiveInt(page) || 1;
     const requestedLimit = parsePositiveInt(limit) || DEFAULT_SMS_LOG_LIMIT;
     const effectiveLimit = Math.min(requestedLimit, MAX_SMS_LOG_LIMIT);
-    const rowsPlusOne = await query
-      .limit(effectiveLimit + 1)
-      .offset((requestedPage - 1) * effectiveLimit);
+    const rowsPlusOne = await logPageRows(req, query, { searchTerm, pendingIds, limit: effectiveLimit + 1, offset: (requestedPage - 1) * effectiveLimit });
     const hasMore = rowsPlusOne.length > effectiveLimit;
     const pageRows = hasMore ? rowsPlusOne.slice(0, effectiveLimit) : rowsPlusOne;
     const anchorRow = anchorSid && requestedPage === 1 && !pageRows.some((r) => r.twilio_sid === anchorSid)
@@ -2760,7 +2788,10 @@ router.get('/agent-draft', async (req, res, next) => {
         'ad.suggested_message',
         'ad.reasoning_summary',
         'ad.input_snapshot',
-        'ad.created_at'
+        'ad.created_at',
+        'ad.customer_id',
+        'ad.sms_log_id',
+        's.from_phone as inbound_from_phone'
       )
       .orderBy('ad.created_at', 'desc')
       .limit(1);
@@ -3759,7 +3790,7 @@ async function emailReviewAskNow(primaryId) {
     const firstName = await emailContactFirstName(primaryId);
     return { status: 200, body: { kind: 'review_request', channel: 'email', sent: true, requestId: ask.requestId, firstName } };
   }
-  if (ask.outcome === 'blocked' && ['REVIEW_ASK_SPACING', 'REVIEW_HISTORY_UNAVAILABLE', 'REVIEW_SEND_BUSY', 'REVIEW_SEND_UNRESOLVED'].includes(ask.code)) {
+  if (ask.outcome === 'blocked' && ['REVIEW_HISTORY_UNAVAILABLE', 'REVIEW_SEND_BUSY', 'REVIEW_SEND_UNRESOLVED'].includes(ask.code)) {
     return { status: ask.httpStatus || 409, body: { error: ask.reason, outcome: 'blocked', code: ask.code, nextAllowedAt: ask.nextAllowedAt } };
   }
   const outcomeReasons = {
@@ -5280,6 +5311,16 @@ function placeCallFromAlert({ body, technicianId }) {
   });
 }
 module.exports.placeCallFromAlert = placeCallFromAlert;
+// A technician's question about a customer's texts (services/intelligence-bar/tech-account-reads.js) runs the SAME handler as
+// GET /log, without an HTTP request, so it reads what Messages shows that login. `caller` is { techRole, technicianId }.
+// Resolves { status, json }; an error passed to next() rejects.
+const smsLogRoute = router.stack.find((layer) => layer.route?.path === '/log' && layer.route.methods.get).route;
+async function readSmsLog({ caller, query }) {
+  const { res, out } = collectedReply();
+  await smsLogRoute.stack.at(-1).handle({ ...caller, query }, res, (err) => { throw err; });
+  return { status: out.status, json: out.body };
+}
+module.exports.readSmsLog = readSmsLog;
 // The phone an office login's call rings first, as callHandler picks it, for the Intelligence Bar's card: { bridgePhone, own }.
 module.exports.staffBridgePhone = (technicianId) => resolveCallBridgePhone({ technicianId, adminPhone: process.env.ADAM_PHONE || '+19415993489' });
 // The like's text (POST /messages/:id/like): the same handler with the fields

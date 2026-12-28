@@ -8,6 +8,7 @@
 const logger = require('./logger');
 const { addETDays, etCalendarDayOf, formatETDate } = require('../utils/datetime-et');
 const { reviewedWeather } = require('./product-label-weather');
+const { labelRainRuleFor } = require('../config/label-rain-rules');
 
 const COUNT = 'annual_max_apps';
 const AMOUNT = 'annual_max_rate';
@@ -37,7 +38,7 @@ function yearUseOf({ uses = [], blocks = [], visitDay }) {
   // Short beside a warning, so the two fit one line on a phone.
   const text = count ? `${count.current} of ${count.max} used${alert ? '' : ` ${count.when}`}` : amountText;
   const interval = uses.filter((use) => use.type === INTERVAL).sort((a, b) => b.limit - a.limit)[0];
-  const details = [count && amountText, interval && `At least ${interval.limit} days between treatments`].filter(Boolean);
+  const details = [count && amountText, interval && count?.max !== 1 && `At least ${interval.limit} days between treatments`].filter(Boolean);
   return text || alert || details.length ? { text, alert, details } : null;
 }
 
@@ -54,12 +55,22 @@ function temperatureText({ minTempF, maxTempF }) {
   return minTempF != null ? `Not under ${minTempF}°F` : null;
 }
 
-function labelFactsOf(product, source, limitsOf) {
+// The wind limit to print: the lower of the one on file and the label's line for every use, so the card never prints a
+// higher number than the one it warns at (Celsius: 15 on file, 10 on the label).
+function windLimitOf(product, { maxWindMph }) {
+  const line = [].concat(labelRainRuleFor(product)?.wind || []).find((entry) => !entry.services && !entry.text);
+  const known = [maxWindMph, line?.mph].filter((mph) => mph != null);
+  return known.length ? Math.min(...known) : null;
+}
+
+// `said`: the spray check's own words on the card. A wind limit it already gives is not printed again.
+function labelFactsOf(product, source, limitsOf, said = '') {
   const limits = trustedLimits(product, source, limitsOf);
+  const windMph = windLimitOf(product, limits);
   const hours = Math.round(limits.rainFreeHours * 10) / 10;
   return [
     hours > 0 && `No rain for ${hours} ${hours === 1 ? 'hour' : 'hours'}`,
-    limits.maxWindMph != null && `Wind up to ${limits.maxWindMph} mph`,
+    windMph != null && !new RegExp(`(above|at) ${windMph} mph( or more)?\\.`).test(said) && `Wind up to ${windMph} mph`,
     temperatureText(limits),
     product.epa_reg_number && `EPA ${product.epa_reg_number}`,
   ].filter(Boolean);
@@ -82,6 +93,23 @@ async function readYearUse(cards, { products, serviceId, structured, dbh }) {
   return found;
 }
 
+// The yearly sum of one active ingredient across products (bifenthrin) reads as an amount like any other.
+const asAmount = (warning) => ({ type: AMOUNT, limit: warning.max, current: warning.current, max: warning.max, violated: warning.severity === 'warning' });
+
+/**
+ * The same for one product a technician opens in Other products, on any visit: this property's year so far and, when `proposed`
+ * ({ ratePer1000, unit }) is given, that rate on top of it. Only words: nothing is refused here (owner 2026-12-26).
+ */
+async function yearUseForProduct(dbh, visit, productId, proposed = null) {
+  const visitDay = etCalendarDayOf(visit.scheduled_date);
+  const { uses = [], warnings = [] } = await require('./application-limits').checkLimits(visit.customer_id, productId, visitDay, dbh, {
+    proposal: true, onlyWords: true, ...(proposed ? { proposed } : {}), propertyId: visit.property_id || null, service: visit, excludeScheduledServiceId: visit.id,
+    serviceType: visit.service_type, // bifenthrin's yearly amount is for lawns, not a home's walls
+  });
+  const sums = warnings.filter((warning) => warning.type === 'yearly_chemical_sum').map(asAmount);
+  return yearUseOf({ uses: [...uses, ...sums], visitDay });
+}
+
 /** Adds `labelFacts` to every card, and `yearUse` to a lawn plan's products a technician picks ("Only if you see it"), and to a one-time weed visit's own mix. */
 async function attachProductFacts(cards, { catalog, labelSources, limitsOf, serviceId, structured, dbh }) {
   const products = new Map(catalog.map((product) => [product.id, product]));
@@ -92,9 +120,9 @@ async function attachProductFacts(cards, { catalog, labelSources, limitsOf, serv
   }) : new Map();
   return cards.map((card) => ({
     ...card,
-    labelFacts: labelFactsOf(products.get(card.id), labelSources[card.id], limitsOf),
+    labelFacts: labelFactsOf(products.get(card.id), labelSources[card.id], limitsOf, card.verdictReason || ''),
     ...(yearUse.get(card) ? { yearUse: yearUse.get(card) } : {}),
   }));
 }
 
-module.exports = { attachProductFacts, yearUseOf, labelFactsOf };
+module.exports = { attachProductFacts, yearUseForProduct, yearUseOf, labelFactsOf };

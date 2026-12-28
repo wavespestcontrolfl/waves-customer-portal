@@ -96,12 +96,13 @@ describe("CallLogTabV2 call row", () => {
   }
 
   it("keeps the AI route and Reprocess of a finished call inside the opened call", async () => {
-    const processed = await showCall({ routeDecision: { id: "r1", finalAction: "auto_route", revision: "1" } }, { success: true, skipped: true, reason: "spam" });
+    const processed = await showCall({ routeDecision: { id: "r1", finalAction: "auto_route" } }, { success: true, skipped: true, reason: "spam" });
     expect(screen.queryByText(/AI route/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Reprocess" })).not.toBeInTheDocument();
     openPart("Details");
     expect(screen.getByText("AI route: auto route")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Right" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^(Right|Wrong)$/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Not reviewed/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Reprocess" }));
     expect(await screen.findAllByText("Processed — classified as spam.")).toHaveLength(1);
     expect(processed).toEqual([expect.stringContaining("/process/CA1?force=true&operator=true")]);
@@ -128,9 +129,7 @@ describe("CallLogTabV2 standalone navigation", () => {
   beforeEach(() => {
     vi.stubGlobal("fetch", vi.fn(async (url) => ({
       ok: true,
-      json: async () => String(url).includes("route-calibration")
-        ? {}
-        : String(url).includes("/admin/call-recordings/stats")
+      json: async () => String(url).includes("/admin/call-recordings/stats")
         ? { processing: 1, stalledClaims: 0, failed: 2, retrying: 1, reviewOpen: 3, parkedRecordings: 0, oldestUnfinishedMinutes: 12, p50PassMs7d: 41000 }
         : {
             calls: [{
@@ -184,7 +183,7 @@ describe("CallLogTabV2 call deep link from an alert", () => {
     Element.prototype.scrollIntoView = vi.fn();
     vi.stubGlobal("fetch", vi.fn(async (url) => ({
       ok: true,
-      json: async () => String(url).includes("route-calibration") || String(url).includes("/admin/call-recordings/stats")
+      json: async () => String(url).includes("/admin/call-recordings/stats")
         ? {}
         : { calls: [String(url).includes("id=call-old") ? call("call-old", "+19415550199") : call("call-new", "+19415550123")] },
     })));
@@ -199,53 +198,6 @@ describe("CallLogTabV2 call deep link from an alert", () => {
     render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
     await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).includes("/ai/admin/calls?id=call-old"))).toBe(true));
     await waitFor(() => expect(screen.getAllByRole("button", { name: "Lead" })).toHaveLength(2));
-  });
-});
-
-// Route review (codex #5446 r1 P2): a verdict for a decision that was refreshed or
-// superseded since the list loaded is answered 409 STALE_ROUTE_DECISION; the tab
-// must reload the calls so the next Right/Wrong judges the CURRENT decision.
-describe("CallLogTabV2 route review on a stale decision", () => {
-  const callWith = (revision) => ({
-    id: "call-9", direction: "inbound", from_phone: "+19415550123", answered_by: "human", duration_seconds: 60,
-    created_at: new Date().toISOString(),
-    routeDecision: { id: "rd-1", finalAction: "auto_route", recommendation: "auto_create_appointment", blockedReasons: [], createdAt: "2026-01-01T00:00:00Z", revision },
-    routeFeedback: null,
-  });
-  let listLoads;
-  let posted;
-  beforeEach(() => {
-    listLoads = 0;
-    posted = null;
-    vi.stubGlobal("fetch", vi.fn(async (url, init) => {
-      const u = String(url);
-      if (u.includes("/route-feedback")) {
-        posted = JSON.parse(init.body);
-        return { ok: false, status: 409, statusText: "Conflict", json: async () => ({ error: "This decision changed since it loaded", code: "STALE_ROUTE_DECISION" }) };
-      }
-      const body = !u.includes("/ai/admin/calls?days")
-        ? {}
-        : (() => { listLoads += 1; return { calls: [callWith(listLoads === 1 ? "1001" : "1002")] }; })();
-      return { ok: true, status: 200, json: async () => body };
-    }));
-  });
-  afterEach(() => {
-    cleanup();
-    vi.unstubAllGlobals();
-  });
-
-  it("sends the displayed decision's id and revision, then reloads the calls on STALE_ROUTE_DECISION", async () => {
-    render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
-    await screen.findByText("(941) 555-0123");
-    showDetails("(941) 555-0123");
-    const rightButton = await screen.findByRole("button", { name: /Right/ });
-    const loadsBeforeClick = listLoads;
-    fireEvent.click(rightButton);
-    await waitFor(() => expect(posted).not.toBeNull());
-    expect(posted).toMatchObject({ verdict: "accept", routeDecisionId: "rd-1", routeDecisionRevision: "1001" });
-    // the stale answer triggers a reload (a second list fetch) and tells the reviewer why
-    await waitFor(() => expect(listLoads).toBeGreaterThan(loadsBeforeClick));
-    expect(await screen.findByText(/reprocessed since it loaded/)).toBeInTheDocument();
   });
 });
 
@@ -272,7 +224,7 @@ describe("CallLogTabV2 synced transcript", () => {
   function stubCalls(payload) {
     vi.stubGlobal("fetch", vi.fn(async (url) => ({
       ok: true,
-      json: async () => String(url).includes("route-calibration") ? {} : payload,
+      json: async () => payload,
     })));
   }
 
@@ -428,7 +380,7 @@ describe("CallLogTabV2 callback target on a reply-only Waves line", () => {
   beforeEach(() => {
     vi.stubGlobal("fetch", vi.fn(async (url) => ({
       ok: true,
-      json: async () => String(url).includes("route-calibration") || String(url).includes("/admin/call-recordings/stats")
+      json: async () => String(url).includes("/admin/call-recordings/stats")
         ? {}
         : { calls: [call("call-withheld", null), call("call-known", "+19415550123")] },
     })));
@@ -458,7 +410,7 @@ describe("CallLogTabV2 C2-11 & C2-29 regressions", () => {
       if (opts?.method === "POST") postUrls.push(String(url));
       return {
         ok: true,
-        json: async () => String(url).includes("route-calibration") || String(url).includes("/admin/call-recordings/stats")
+        json: async () => String(url).includes("/admin/call-recordings/stats")
           ? {}
           : {
               calls: [{

@@ -7,7 +7,6 @@ jest.mock('../services/equipment-maintenance', () => ({
   getFleetOverview: jest.fn(),
   costOfOwnership: jest.fn(),
   recordMaintenance: jest.fn(),
-  logMileage: jest.fn(),
 }));
 
 const express = require('express');
@@ -50,8 +49,8 @@ function query(table) {
   let where, inserted;
   const q = {};
   for (const method of ['leftJoin', 'join', 'select', 'orderBy', 'orderByRaw',
-    'limit', 'offset', 'groupBy', 'sum', 'avg', 'count', 'clone', 'whereNot',
-    'whereNotIn', 'whereNotNull', 'whereRaw']) {
+    'limit', 'offset', 'groupBy', 'sum', 'avg', 'modify', 'count', 'clone', 'whereNot',
+    'whereNotIn', 'whereNotNull', 'whereRaw', 'groupByRaw', 'joinRaw']) {
     q[method] = jest.fn(() => q);
   }
   q.where = jest.fn((value) => { where = value; return q; });
@@ -93,7 +92,6 @@ beforeEach(() => {
   equipmentService.getFleetOverview.mockResolvedValue({ total_assets: 1 });
   equipmentService.costOfOwnership.mockResolvedValue({ equipment_id: equipmentId, total_cost: 25 });
   equipmentService.recordMaintenance.mockResolvedValue({ id: 'maintenance-example' });
-  equipmentService.logMileage.mockResolvedValue({ id: 'mileage-example' });
 });
 
 function request(method, route, role, claims = {}) {
@@ -166,7 +164,6 @@ describe('operational equipment access', () => {
 
   test.each([
     [`/equipment-maintenance/${equipmentId}/records`, 'recordMaintenance'],
-    [`/equipment-maintenance/${equipmentId}/mileage`, 'logMileage'],
   ])('technicians still write %s', async (route, service) => {
     const response = await request('POST', route, 'technician');
     const body = await response.json();

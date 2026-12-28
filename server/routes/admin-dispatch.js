@@ -100,6 +100,7 @@ const CompletionAttempts = require('../services/completion-attempts');
 const PropertyZones = require('../services/property-zones');
 const TermiteStations = require('../services/termite-stations');
 const { saveStationMap, sendStationMapRefusal } = require('../services/station-map-save');
+const { keepStations } = require('../services/visit-capture');
 const { resolveZoneRowsImageDrift } = require('../services/service-report/zone-drift');
 
 const { assignDispatchJob, emitDispatchJobUpdate, flushDispatchQualityDates } = require('../services/dispatch-assignment');
@@ -108,6 +109,7 @@ const { detectServiceLine, getAdvisoryDefaults, SERVICE_LINE_IDS } = require('..
 const { loadActivityRatingSettings, activityRatingAllowed, ACTIVITY_SCALE_LABELS } = require('../services/technician-activity-rating');
 const { customerHasPriorVisitOnLine } = require('../services/visit-history/performed-visits');
 
+const { roachTipKey } = require('../services/roach-kind');
 const { TIPS, tipsForVisit, registryLineFor, lawnFindingsFromAssessment, lawnFindingsFromRun } = require('../services/service-report/tip-library');
 const { loadTechTipYard } = require('../services/service-report/tech-tip-yard');
 
@@ -731,7 +733,7 @@ router.get('/:serviceId/tech-tips', async (req, res, next) => {
         'current_property.address_line2 as current_property_address_line2',
         'current_property.city as current_property_city', 'current_property.zip as current_property_zip',
         'scheduled_services.service_id as service_id', 'scheduled_services.service_key_snapshot as service_key_snapshot',
-        'scheduled_services.is_recurring as is_recurring',
+        ...['is_recurring', 'roach_kind', 'followup_source_service_id', 'recurring_parent_id'].map((column) => `scheduled_services.${column}`),
       );
     if (!svc) return res.status(404).json({ error: 'Service not found' });
     // A technician reads only their own assigned visit (the customer's tip
@@ -779,7 +781,7 @@ router.get('/:serviceId/tech-tips', async (req, res, next) => {
     // loses that lead.
     const [serviceKey, addonKeys] = await Promise.all([
       resolveCompletionProfileForScheduledService(svc)
-        .then((profile) => profile?.serviceKey || null)
+        .then((profile) => roachTipKey(db, svc, profile?.serviceKey || null))
         .catch(() => null),
       addonServiceKeys(svc.id),
     ]);
@@ -1583,7 +1585,9 @@ router.put('/:serviceId/stations', async (req, res, next) => {
       .modify((q) => { if (isTechnicianRequest(req)) technicianCurrentVisitFilter(req, q); })
       .first('id', 'customer_id');
     if (!visit?.customer_id) return res.status(404).json({ error: 'Service not found' });
-    const summary = await saveStationMap(db, { customerId: visit.customer_id, body: req.body, strict: true });
+    const summary = await saveStationMap(db, { customerId: visit.customer_id, body: req.body, strict: true,
+      // The pictures of stations found in the visit's video or photos. The map is saved either way.
+      onSaved: (idOf) => keepStations({ visitId: visit.id, stations: req.body.stations, idOf }).catch((err) => logger.warn('[dispatch] station pictures not kept', { serviceId: visit.id, error: err.message })) });
     logger.info('[dispatch] station map saved from a visit', { serviceId: visit.id, technicianId: req.technicianId, ...summary });
     return res.json({ ok: true, summary });
   } catch (err) {
@@ -4080,6 +4084,7 @@ router.put('/reorder/bulk', async (req, res, next) => {
 // This route selected the raw row with none of that projection
 // (ADMIN-BUG-R43); pest-recap.js's own read of this same table already
 // avoids the trap with an explicit agronomic select list.
+const { dialRatesFor } = require('../services/spreader-settings');
 const CATALOG_OWNER_ONLY_FIELDS = [
   'best_price', 'best_vendor', 'best_vendor_pricing_id',
   'best_price_amount_cached', 'best_price_vendor_id_cached',
@@ -4101,7 +4106,8 @@ router.get('/products/catalog', async (req, res, next) => {
       .orderBy('category')
       .orderBy('name');
     const isAdminRequest = req.techRole === 'admin';
-    res.json({ products: isAdminRequest ? products : products.map(stripCatalogOwnerPricing) });
+    const shown = isAdminRequest ? products : products.map(stripCatalogOwnerPricing);
+    res.json({ products: shown.map((product) => ({ ...product, dial_rates: dialRatesFor(product.name) })) });
   } catch (err) { next(err); }
 });
 
@@ -5424,14 +5430,6 @@ async function lawnFastRequestId(req, res) {
   return (await assertRecapOwnership(req, res)) ? id : null;
 }
 
-// GATE_LAWN_TROUBLE_AREAS: the product ids the sheet names after /complete refused a place (`?productIds=a,b`), read per place too.
-// Only uuids, at most 20, and only while the gate is live; absent otherwise (so a request without the parameter is read as it always was).
-function lawnFastProductIds(req) {
-  if (!require('../config/feature-gates').lawnTroubleAreasLive() || typeof req.query?.productIds !== 'string') return undefined;
-  const ids = req.query.productIds.split(',').map((id) => id.trim().toLowerCase()).filter((id) => require('../services/lawn-fast-complete').isUuid(id));
-  return ids.length ? [...new Set(ids)].slice(0, 20) : undefined;
-}
-
 // New-sod capability signal: a sheet that understands the context's `newSod` sends `sodAware=1` (query string).
 const sodAwareRequest = (req) => req.query?.sodAware === '1';
 
@@ -5464,11 +5462,10 @@ router.get('/:lawnFastServiceId/lawn-fast/context', async (req, res, next) => {
   try {
     const serviceId = await lawnFastRequestId(req, res);
     if (!serviceId) return;
-    const productIds = lawnFastProductIds(req);
     const tetrinoScout = tetrinoScoutRequest(req);
     if (tetrinoScout === null) return res.status(400).json({ error: 'Check the May scouting fields and try again.', code: 'tetrino_scout_invalid' });
     // The new-sod holds go only to a sheet that sends `sodAware=1` (it understands `newSod`).
-    const ctx = await require('../services/lawn-fast-complete').buildLawnFastContext(serviceId, { technicianId: req.technicianId, ...(sodAwareRequest(req) ? { sodAware: true } : {}), ...(productIds ? { productIds } : {}), ...(tetrinoScout ? { tetrinoScout } : {}), ...(confirmedChinchNymphsRequest(req) ? { confirmedChinchNymphs: true } : {}) });
+    const ctx = await require('../services/lawn-fast-complete').buildLawnFastContext(serviceId, { technicianId: req.technicianId, ...(sodAwareRequest(req) ? { sodAware: true } : {}), ...(tetrinoScout ? { tetrinoScout } : {}), ...(confirmedChinchNymphsRequest(req) ? { confirmedChinchNymphs: true } : {}) });
     if (!ctx.ok) return res.status(recapStatusForReason(ctx.reason)).json({ error: ctx.reason, code: ctx.reason });
     const { ok, ...body } = ctx;
     // /complete takes a lawn visit's stock below zero instead of refusing (the same rule), so the sheet lets a
@@ -5528,9 +5525,8 @@ router.get('/:lawnFastServiceId/lawn-fast/treatment-guide', async (req, res, nex
     if (!require('../config/feature-gates').lawnTreatmentGuideLive()) return res.status(404).json({ enabled: false });
     const serviceId = await lawnFastRequestId(req, res);
     if (!serviceId) return;
-    const productIds = lawnFastProductIds(req);
     const namedWeeds = require('../../shared/lawn-named-weeds.cjs').parseWeedKeys(req.query.weeds);
-    const result = await require('../services/lawn-fast-complete').buildLawnTreatmentGuide({ serviceId, assessmentId: req.query.assessmentId, ...(namedWeeds.length ? { namedWeeds } : {}), ...(productIds ? { productIds } : {}), ...(confirmedChinchNymphsRequest(req) ? { confirmedChinchNymphs: true } : {}) });
+    const result = await require('../services/lawn-fast-complete').buildLawnTreatmentGuide({ serviceId, assessmentId: req.query.assessmentId, ...(namedWeeds.length ? { namedWeeds } : {}), ...(confirmedChinchNymphsRequest(req) ? { confirmedChinchNymphs: true } : {}) });
     if (!result.ok) {
       const status = TREATMENT_GUIDE_STATUS[result.reason] || recapStatusForReason(result.reason);
       return res.status(status).json({ error: result.reason, code: result.reason });
@@ -5827,7 +5823,7 @@ router.post('/:serviceId/fast-complete/voice-fill/products', fastCompleteVoiceFi
       return res.json({ enabled: true, available: true, status: 'failed', reason: result.reason, products: [], unclear: [], ...extras });
     }
     logger.info(`[voice-fill] products service=${req.params.serviceId} tech=${req.technicianId} chars=${result.chars} ok=true products=${result.fill.products.length} unclear=${result.fill.unclear.length}`);
-    return res.json({ enabled: true, available: true, status: 'read', products: result.fill.products, unclear: result.fill.unclear, ...extras });
+    return res.json({ enabled: true, available: true, status: 'read', products: result.fill.products, notUsed: result.fill.notUsed, unclear: result.fill.unclear, ...extras });
   } catch (err) { next(err); }
 });
 
@@ -7938,113 +7934,38 @@ router.get('/board', requireAdmin, async (req, res, next) => {
   }
 });
 
-// Fail-soft display-only planned arrival lookup for dispatch drawers
-// (GET /jobs/:id and GET /techs/:id). Reuses scheduling/planned-blocks.js
-// (the same free GPS-fitted route model admin-schedule.js uses); never writes
-// and never fails the drawer if the route cannot be modeled.
-async function loadPlannedArrivalsForTechDay(techId, dateStr) {
-  const out = new Map();
-  if (!techId || !dateStr) return out;
+// GET /api/admin/dispatch/arrivals: when each technician reaches the stops they still have today, in the order they drive them.
+// { arrivals: { [technicianId]: [{ job_id, arrival_min, late, leave_by, left, rain, storms, wind, heat }] } }. Apart from /board, which stays fast.
+router.get('/arrivals', requireAdmin, async (req, res, next) => {
   try {
-    const { dayStopsQuery, guardedCoordSelects } = require('../services/scheduling/day-stops');
-    const { bookedVisitOrLiveHold } = require('../services/scheduling/reservation-occupancy');
-    const { dayDepartureMinutes } = require('../services/scheduling/departure-time');
-    const { loadTechStartPoints, homeFromMap } = require('../services/scheduling/tech-start-point');
-    const arrivalRoute = require('../services/scheduling/arrival-route');
-    const { attachPlannedBlocks } = require('../services/scheduling/planned-blocks');
-    const rows = await dayStopsQuery(db, {
-      dateStr,
-      technicianId: techId,
-      excludeStatuses: ['cancelled', 'rescheduled', 'skipped', 'no_show'],
-      select: [
-        'scheduled_services.id', 'scheduled_services.customer_id', 'scheduled_services.property_id', 'scheduled_services.source_estimate_id', 'scheduled_services.visit_id',
-        'scheduled_services.status', 'scheduled_services.route_order', 'scheduled_services.window_start',
-        'scheduled_services.window_end', 'scheduled_services.estimated_duration_minutes',
-        'scheduled_services.service_type', 'scheduled_services.is_recurring', 'scheduled_services.recurring_parent_id', 'scheduled_services.is_callback',
-        'scheduled_services.followup_included', 'scheduled_services.notes',
-        'scheduled_services.service_address_line1', 'scheduled_services.service_address_line2',
-        'scheduled_services.service_address_city', 'scheduled_services.service_address_zip',
-        'customers.address_line1 as customer_address_line1', 'customers.address_line2 as customer_address_line2',
-        'customers.city as customer_city', 'customers.zip as customer_zip',
-        ...guardedCoordSelects(db),
-      ],
-    })
-      .where(bookedVisitOrLiveHold)
-      .orderByRaw('COALESCE(scheduled_services.route_order, 999), scheduled_services.window_start ASC NULLS LAST, scheduled_services.created_at ASC');
-    if (!rows.length) return out;
-    await require('../services/property-sizing-sync').attachPropertySizing(db, rows);
-    const services = rows.map((r) => ({
-      id: r.id,
-      customerId: r.customer_id,
-      visitId: r.visit_id || null,
-      status: r.status,
-      routeOrder: r.route_order ?? null,
-      windowStart: r.window_start ? String(r.window_start).slice(0, 5) : null,
-      windowEnd: r.window_end ? String(r.window_end).slice(0, 5) : null,
-      rawEstimateMinutes: r.estimated_duration_minutes != null ? Number(r.estimated_duration_minutes) : null,
-      estimatedDuration: r.estimated_duration_minutes != null ? Number(r.estimated_duration_minutes) : null,
-      serviceType: r.service_type || null,
-      serviceTypeRaw: r.service_type || null,
-      isRecurring: r.is_recurring === true,
-      isCallback: r.is_callback === true,
-      followupIncluded: Boolean(r.followup_included),
-      notes: r.notes || null,
-      ...(r.property_sizing ? { propertySizing: r.property_sizing } : {}),
-      ...(r.is_new_visit === true ? { isNewVisit: true } : {}),
-      lat: r.lat == null ? null : Number(r.lat),
-      lng: r.lng == null ? null : Number(r.lng),
-      premise: {
-        line1: r.service_address_line1 || r.customer_address_line1 || null,
-        line2: r.service_address_line2 || r.customer_address_line2 || null,
-        city: r.service_address_city || r.customer_city || null,
-        zip: r.service_address_zip || r.customer_zip || null,
-      },
-    }));
-    const { loadTechRampMinutes } = require('../services/scheduling/tech-ramp');
-    const [departureMin, startPoints, dayBlocks, rampExtraMinutes] = await Promise.all([
-      dayDepartureMinutes(db).catch(() => 8 * 60),
-      loadTechStartPoints(db, [techId]).catch(() => new Map()),
-      arrivalRoute.loadDayScheduleBlocks(db, dateStr).catch(() => []),
-      loadTechRampMinutes(db, techId).catch(() => 0),
-    ]);
-    if (rampExtraMinutes > 0) {
-      for (const svc of services) svc.ramp_extra_minutes = rampExtraMinutes;
-    }
-    attachPlannedBlocks(services, {
-      departureMin,
-      home: homeFromMap(startPoints, techId),
-      blockedIntervals: arrivalRoute.blockedIntervalsFor(dayBlocks, techId),
-    });
-    for (const svc of services) {
-      out.set(String(svc.id), {
-        planned_arrival_min: Number.isFinite(svc.plannedArrivalMin) ? Math.round(svc.plannedArrivalMin) : null,
-        planned_minutes: Number.isFinite(svc.plannedMinutes) ? Math.round(svc.plannedMinutes) : null,
-      });
-    }
+    res.json({ arrivals: await require('../services/scheduling/live-arrivals').loadLiveArrivals() });
   } catch (err) {
-    logger.warn(`[dispatch/planned-arrivals] model skipped for ${techId} ${dateStr}: ${err.message}`);
+    logger.error(`[dispatch/arrivals] lookup failed: ${err.message}`);
+    next(err);
   }
-  return out;
-}
+});
 
-const PLANNED_ARRIVAL_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-// GET /api/admin/dispatch/planned-arrivals?techId=<uuid>&date=<YYYY-MM-DD>
-// Fail-soft display-only modeled arrival times for dispatch drawers, kept off
-// /jobs/:id and /techs/:id so those IB-cataloged reads stay fast and decoupled
-// from route simulation.
-router.get('/planned-arrivals', requireAdmin, async (req, res, next) => {
+// GET /api/admin/dispatch/storm-warnings: what the National Weather Service warns of now in our counties, for Board.
+// { warnings: [{ id, event, ends, areas: [[{ lat, lng }]] }] }. Not known is a 503, never an empty list.
+router.get('/storm-warnings', requireAdmin, async (req, res, next) => {
   try {
-    const { validCalendarDate } = require('../utils/datetime-et');
-    const techId = typeof req.query.techId === 'string' ? req.query.techId.trim() : '';
-    const dateStr = typeof req.query.date === 'string' ? req.query.date.trim().slice(0, 10) : '';
-    if (!PLANNED_ARRIVAL_UUID_RE.test(techId) || !validCalendarDate(dateStr)) {
-      return res.json({ arrivals: {} });
-    }
-    const plannedMap = await loadPlannedArrivalsForTechDay(techId, dateStr);
-    return res.json({ arrivals: Object.fromEntries(plannedMap) });
+    const warnings = await require('../services/weather-forecast').getStormWarnings();
+    return warnings ? res.json({ warnings }) : res.status(503).json({ error: 'The storm warnings did not load.' });
   } catch (err) {
-    logger.error(`[dispatch/planned-arrivals] lookup failed: ${err.message}`);
+    return next(err);
+  }
+});
+
+// POST /api/admin/dispatch/roads: the roads for the lines on Board's map. A POST for its size only: it changes nothing but the count of
+// paid Google requests. { routes: [{ id, from, stops }] } to { roads: { [id]: [{ lat, lng }] } }.
+router.post('/roads', requireAdmin, async (req, res, next) => {
+  const roads = require('../services/scheduling/roads');
+  const routes = roads.readRoutes(req.body);
+  if (!routes) return res.status(400).json({ error: 'routes is not a list of places' });
+  try {
+    return res.json({ roads: await roads.loadRoads(routes) });
+  } catch (err) {
+    logger.error(`[dispatch/roads] lookup failed: ${err.message}`);
     return next(err);
   }
 });

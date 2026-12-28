@@ -106,6 +106,15 @@ export function usePhotoSlotState({ base, slots: slotDefs }) {
   return { slots, list, busy: loading, busyKeys, errors, addPhoto, clearPhoto };
 }
 
+/**
+ * The slots to show. With Video and Photos on the sheet (`hasCapture`) an empty one is left out: the picture that fits it
+ * fills it, and it shows then, to check or take off (owner 2026-12-28).
+ */
+export function slotsToShow(slotDefs, photos, hasCapture) {
+  const inUse = ({ key }) => photos.slots[key] || photos.busyKeys.has(key) || photos.errors[key];
+  return slotDefs.filter((slot) => inUse(slot) || !(hasCapture || slot.retired));
+}
+
 export function PhotoSlot({ slot, photo, last, busy, error, locked, onFile, onClear }) {
   const inputRef = useRef(null);
   // An expired or broken link shows nothing rather than a broken image.
@@ -120,7 +129,7 @@ export function PhotoSlot({ slot, photo, last, busy, error, locked, onFile, onCl
         </div>
         <Button
           type="button"
-          variant="secondary"
+          variant="primary"
           className="tech-visit-action"
           aria-label={`${photo ? 'Retake' : 'Add'} ${slot.label} photo`}
           aria-describedby={captionId}

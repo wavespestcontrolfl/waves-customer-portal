@@ -84,8 +84,8 @@ postgres('dashboard numbers against migrated PostgreSQL', () => {
     const [first, ...rest] = INTERNAL_TEST_CUSTOMERS[0].split(' ');
     return { first_name: first, last_name: rest.join(' ') };
   };
-  const visit = (customerId, status) => trx('scheduled_services').insert({
-    customer_id: customerId, scheduled_date: today, service_type: 'Quarterly Pest Control Service', status,
+  const visit = (customerId, status, fields = {}) => trx('scheduled_services').insert({
+    customer_id: customerId, scheduled_date: today, service_type: 'Quarterly Pest Control Service', status, ...fields,
   });
   function invoice(customerId, fields) {
     const id = randomUUID();
@@ -95,7 +95,7 @@ postgres('dashboard numbers against migrated PostgreSQL', () => {
     });
   }
 
-  test("today's completion follows the Schedule: parked and cancelled visits are off the day, skipped and missed stops are not left", async () => {
+  test("today's stops are the ones done or still to do: parked, cancelled, skipped, missed, held and test visits are off the day", async () => {
     const read = async () => {
       const day = await (await fetch(`${base}/dashboard/today-completion`)).json();
       const { service } = await computeCoreKpis('today');
@@ -106,14 +106,27 @@ postgres('dashboard numbers against migrated PostgreSQL', () => {
     for (const status of ['completed', 'completed', 'pending', 'skipped', 'no_show', 'rescheduled', 'cancelled']) await visit(id, status);
     const after = await read();
     const delta = (key) => after[key] - before[key];
-    expect(delta('total')).toBe(5);
+    expect(delta('total')).toBe(3);
     expect(delta('completed')).toBe(2);
-    // Completed + remaining + skipped + no-show add up to the total.
+    // Completed + remaining add up to the total.
     expect([delta('remaining'), delta('skipped'), delta('noShow')]).toEqual([1, 1, 1]);
     expect(delta('cancelled')).toBe(1);
-    // The Service Completion tile on the same tab counts the same day the same way.
+    // The Service Completion tile is a rate, so a skipped or missed stop still counts against it.
     expect(delta('kpiScheduled')).toBe(5);
     expect(delta('kpiCompleted')).toBe(2);
+    const testId = await customer(testAccount());
+    for (const status of ['pending', 'completed']) await visit(testId, status);
+    const { total, completed, kpiScheduled, kpiCompleted } = after;
+    expect(await read()).toMatchObject({ total, completed, kpiScheduled, kpiCompleted });
+    const gate = process.env.GATE_VISIT_HOLD;
+    process.env.GATE_VISIT_HOLD = 'true';
+    try {
+      await visit(id, 'pending', { held_at: new Date() });
+      expect((await read()).total).toBe(after.total);
+    } finally {
+      if (gate === undefined) delete process.env.GATE_VISIT_HOLD;
+      else process.env.GATE_VISIT_HOLD = gate;
+    }
   });
 
   test('net plan revenue subtracts the rate saved at cancellation and leaves the test account out', async () => {
@@ -189,6 +202,30 @@ postgres('dashboard numbers against migrated PostgreSQL', () => {
     expect(overview.topline.totalRevenue).toBe(100);
   });
 
+  test('a lead is active and no customer: no count of customers takes it in', async () => {
+    const counts = async () => {
+      const [tier, city] = await Promise.all(['tier', 'city'].map(async (group_by) => (await executeDashboardTool('get_revenue_breakdown', { group_by })).rows));
+      const { topline } = await (await fetch(`${base}/revenue/overview`)).json();
+      const { overview } = await require('../services/pricing-intelligence').getMoneyModel();
+      const all = (rows) => rows.reduce((n, row) => n + row.count, 0);
+      return { tier: all(tier), city: all(city), overview: topline.activeCustomers, pricing: overview.totalCustomers };
+    };
+    const before = await counts();
+    await customer();
+    for (const pipeline_stage of ['new_lead', 'churned']) await customer({ pipeline_stage });
+    const after = await counts();
+    expect(Object.keys(after).map((key) => after[key] - before[key])).toEqual([1, 1, 1, 1]);
+  });
+
+  test('a Waves AI chart leaves out a review Google removed', async () => {
+    const reviews = async () => Number((await trx.raw('SELECT COUNT(*) AS n FROM ai_reviews')).rows[0].n);
+    const before = await reviews();
+    const review = (missing_since) => trx('google_reviews').insert({ google_review_id: randomUUID(), location_id: 'bradenton', reviewer_name: 'Synthetic', star_rating: 5, review_created_at: new Date(), missing_since });
+    await review(null);
+    await review(new Date());
+    expect(await reviews() - before).toBe(1);
+  });
+
   test('callback rate counts the Schedule: completed visits once each, callbacks it marks, cost from the costing ledger', async () => {
     const id = await customer();
     const visitOn = async (fields) => (await trx('scheduled_services').insert({
@@ -235,18 +272,6 @@ postgres('dashboard numbers against migrated PostgreSQL', () => {
     await trx('call_log').insert(['a', 'b', 'c', 'd'].map(() => ({ direction: 'inbound', created_at: at })));
     const { sales } = await computeCoreKpis('custom', { from: '2003-02-11', to: '2003-02-11' });
     expect(sales).toMatchObject({ error: null, leads: 5, booked: 4, bookedFromCalls: 3, inboundCalls: 4, callToBooking: 75 });
-  });
-
-  test('the EBITDA bridge leaves the test account out', async () => {
-    const read = async () => (await fetch(`${base}/dashboard/ebitda-bridge`)).json();
-    const before = await read();
-    const record = (customerId, revenue) => trx('service_records').insert({
-      customer_id: customerId, service_date: today, service_type: 'Quarterly Pest Control Service', status: 'completed', revenue,
-    });
-    await record(await customer(testAccount()), 900);
-    expect((await read()).revenue).toBe(before.revenue);
-    await record(await customer(), 100);
-    expect((await read()).revenue - before.revenue).toBeCloseTo(100, 2);
   });
 
   test('daily revenue has one row for every calendar day, so two months line up day by day', async () => {

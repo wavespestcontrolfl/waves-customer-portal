@@ -157,25 +157,31 @@ async function loadJurisdictions() {
 }
 
 // ── product_label: products_catalog compliance/summary language ────
+const PRODUCT_LABEL_COLUMNS = [
+  'public_summary', 'portal_summary', 'customer_safety_summary', 'service_report_summary',
+  'customer_precaution_summary', 'reentry_summary', 'reentry_text', 'heat_restrictions',
+  'irrigation_notes', 'pet_kid_guidance_text',
+];
+
+// Also what a search result shows, so the words that matched are the words returned.
+const productLabelText = (r) => joinParts([
+  r.public_summary, r.portal_summary, r.customer_safety_summary,
+  r.service_report_summary, r.customer_precaution_summary,
+  r.reentry_summary || r.reentry_text,
+  r.heat_restrictions ? `Heat restrictions: ${r.heat_restrictions}` : '',
+  r.irrigation_notes ? `Irrigation: ${r.irrigation_notes}` : '',
+  r.pet_kid_guidance_text,
+]);
+
 async function loadProductLabels() {
   const rows = await db('products_catalog')
     .where({ active: true })
-    .select('id', 'name', 'display_name', 'category', 'signal_word', 'epa_reg_number',
-      'public_summary', 'portal_summary', 'customer_safety_summary', 'service_report_summary',
-      'customer_precaution_summary', 'reentry_summary', 'reentry_text', 'heat_restrictions',
-      'irrigation_notes', 'pet_kid_guidance_text', 'updated_at');
+    .select('id', 'name', 'display_name', 'category', 'signal_word', 'epa_reg_number', ...PRODUCT_LABEL_COLUMNS, 'updated_at');
   return rows
     .map((r) => ({
       sourceId: String(r.id),
       title: r.display_name || r.name,
-      content: joinParts([
-        r.public_summary, r.portal_summary, r.customer_safety_summary,
-        r.service_report_summary, r.customer_precaution_summary,
-        r.reentry_summary || r.reentry_text,
-        r.heat_restrictions ? `Heat restrictions: ${r.heat_restrictions}` : '',
-        r.irrigation_notes ? `Irrigation: ${r.irrigation_notes}` : '',
-        r.pet_kid_guidance_text,
-      ]),
+      content: productLabelText(r),
       metadata: { category: r.category, signalWord: r.signal_word, epaRegNumber: r.epa_reg_number },
       sourceUpdatedAt: r.updated_at,
     }))
@@ -518,4 +524,4 @@ async function loadCorpus(connector) {
 // call_research: the indexed copies only; the call_research_chunks table keeps its rows.
 const RETIRED_SOURCES = ['wiki', 'call_research'];
 
-module.exports = { CONNECTORS, RETIRED_SOURCES, loadCorpus, speciesTitle, renderSpeciesCustomer, renderSpeciesTech };
+module.exports = { CONNECTORS, RETIRED_SOURCES, PRODUCT_LABEL_COLUMNS, productLabelText, loadCorpus, speciesTitle, renderSpeciesCustomer, renderSpeciesTech };

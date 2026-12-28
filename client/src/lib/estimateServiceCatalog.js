@@ -48,13 +48,12 @@ export const ESTIMATE_SERVICES = [
     commercial: { lines: ['commercial_pest'], ask: [BUSINESS], change: COMMERCIAL_PEST } },
   { key: 'svcOnetimePest', label: 'One-time pest control', group: 'Pest', lines: ['one_time_pest'], size: 'home',
     say: ['one time pest', 'one time spray', 'single pest treatment', 'just once pest'] },
-  { key: 'svcRoach', label: 'Cockroach treatment', group: 'Pest', lines: ['german_roach', 'german_roach_initial', 'pest_initial_roach'], size: 'home',
+  { key: 'svcRoach', label: 'Cockroach treatment', group: 'Pest', lines: ['german_roach', 'german_roach_initial', 'pest_initial_roach', 'vehicle_german_roach'], size: 'home',
+    change: { field: 'roachPlace', label: 'Where?', options: [{ value: 'HOME', label: 'Home' }, { value: 'VEHICLE', label: 'Vehicle' }] },
     say: ['roach', 'roaches', 'cockroach', 'cockroaches', 'german roach', 'german roaches', 'palmetto bugs'],
-    ask: [
+    commercial: { change: null, ask: [
       { field: 'roachType', label: 'Which roach?', always: true, options: [{ value: 'GERMAN', label: 'German' }, { value: 'REGULAR', label: 'Other' }] },
-      { field: 'germanRoachSeverity', label: 'How bad is it?', when: (form) => form.roachType === 'GERMAN',
-        options: [{ value: 'light', label: 'Light' }, { value: 'moderate', label: 'Moderate' }, { value: 'heavy', label: 'Heavy' }] },
-    ] },
+    ] } },
   { key: 'svcFlea', label: 'Flea control', group: 'Pest', lines: ['flea_package'], size: 'home', details: true,
     say: ['flea', 'fleas'] },
   { key: 'svcBedbug', label: 'Bed bug treatment', group: 'Pest', lines: ['bed_bug'], details: true,
@@ -62,9 +61,9 @@ export const ESTIMATE_SERVICES = [
     ask: [{ field: 'bedbugRooms', label: 'How many rooms?', always: true, number: true }] },
   { key: 'svcWasp', label: 'Bee and wasp nest removal', group: 'Pest', lines: ['stinging_insect'], details: true,
     say: ['bee', 'bees', 'wasp', 'wasps', 'hornet', 'hornets', 'yellow jackets', 'nest removal', 'wasp nest', 'stinging insects', 'mud daubers'] },
-  { key: 'svcFireAnt', label: 'Fire ant yard treatment', group: 'Pest', lines: ['area_addon_fire_ant_yard'], flag: 'newServices', details: true, size: 'lawn',
+  { key: 'svcFireAnt', label: 'Fire ant yard treatment', group: 'Pest', lines: ['area_addon_fire_ant_yard'], flag: 'notSold', details: true, size: 'lawn',
     say: ['fire ant', 'fire ants'] },
-  { key: 'svcTickControl', label: 'Tick control', group: 'Pest', lines: ['tick_control'], flag: 'newServices', details: true, size: 'lawn',
+  { key: 'svcTickControl', label: 'Tick control', group: 'Pest', lines: ['tick_control'], flag: 'notSold', details: true, size: 'lawn',
     say: ['tick', 'ticks'] },
 
   { key: 'svcLawn', label: 'Lawn care', group: 'Lawn', lines: ['lawn_care'], size: 'lawn',
@@ -98,7 +97,7 @@ export const ESTIMATE_SERVICES = [
     commercial: { lines: ['commercial_termite_bait'] } },
   { key: 'svcWdo', label: 'WDO inspection', group: 'Termite', lines: ['wdo_inspection'], size: 'home',
     say: ['wdo', 'w d o', 'termite inspection', 'wood destroying organism', 'termite letter', 'real estate inspection'] },
-  { key: 'svcTrenching', label: 'Termite trenching', group: 'Termite', lines: ['trenching'], details: true,
+  { key: 'svcTrenching', label: 'Termite liquid treatment', group: 'Termite', lines: ['trenching'], flag: 'notSold', details: true,
     say: ['trenching', 'trench', 'liquid termite', 'termidor treatment'],
     ask: [NEEDS_DETAILS('Trenching needs the length of the trench', (form) => Number(form.trenchingPerimeterLF) > 0 || form.trenchingEstimateFromFootprint === true)] },
   { key: 'svcBoracare', label: 'Bora-Care wood treatment', group: 'Termite', lines: ['bora_care'], details: true,
@@ -106,7 +105,10 @@ export const ESTIMATE_SERVICES = [
     ask: [NEEDS_DETAILS('Bora-Care needs the attic or wood size', (form) => Number(form.boracareSqft) > 0 || Number(form.boracareSurfaceLinearFt) > 0)] },
   { key: 'svcPreslab', label: 'Slab pre-treat', group: 'Termite', lines: ['pre_slab_termiticide'], details: true,
     say: ['pre slab', 'preslab', 'pre treat', 'pretreat', 'slab treatment', 'new construction termite'],
-    ask: [{ field: 'preslabSqft', label: 'How many sq ft is the slab?', number: true }] },
+    ask: [
+      { field: 'preslabSqft', label: 'How many sq ft is the slab?', number: true, when: (form) => form.preslabJobType !== 'footers' },
+      { field: 'preslabFooterFt', label: 'How many ft of footer?', number: true, when: (form) => form.preslabJobType === 'footers' },
+    ] },
   { key: 'svcFoam', label: 'Termite foam', group: 'Termite', lines: ['foam_drill'], details: true,
     say: ['foam', 'foam treatment', 'drill and foam', 'termite foam'],
     ask: [{ field: 'foamPoints', label: 'How many drill points?', always: true, options: DRILL_POINTS }] },
@@ -118,15 +120,15 @@ export const ESTIMATE_SERVICES = [
     say: ['rodent', 'rodents', 'rodent bait', 'rat bait', 'mouse bait', 'bait boxes', 'rodent stations', 'rodent control'],
     commercial: { lines: ['commercial_rodent_bait'], ask: [BUSINESS] } },
   { key: 'svcRodentTrap', label: 'Rodent trapping', group: 'Rodent', lines: ['rodent_trapping', 'rodent_trapping_emergency_surcharge', 'rodent_trapping_followup'], size: 'home', details: true,
-    say: ['trapping', 'traps', 'rat', 'rats', 'mouse', 'mice', 'rat traps', 'mouse traps'] },
-  { key: 'svcTrapOnlyRetainer', plan: true, label: 'Trap-only monitoring', group: 'Rodent', lines: ['trap_only_retainer'], details: true,
-    say: ['trap only', 'trap monitoring', 'declined exclusion'] },
+    say: ['trapping', 'traps', 'rat', 'rats', 'mouse', 'mice', 'rat traps', 'mouse traps', 'trap only', 'trap monitoring', 'declined exclusion'] },
+  { key: 'svcTrapOnlyRetainer', plan: true, label: 'Trap-only monitoring', group: 'Rodent', lines: ['trap_only_retainer'], flag: 'notSold', details: true, say: [] },
   { key: 'svcExclusion', label: 'Rodent exclusion', group: 'Rodent', lines: ['rodent_exclusion'], details: true,
     say: ['exclusion', 'seal up', 'seal the house', 'close the holes', 'rodent proofing', 'entry points'],
     ask: [NEEDS_DETAILS('Exclusion needs the openings to seal', hasExclusionScope)] },
   { key: 'svcRodentSanitation', label: 'Rodent sanitation', group: 'Rodent', lines: ['rodent_sanitation'], details: true,
     say: ['sanitation', 'droppings cleanup', 'attic cleanup', 'rodent cleanup'],
-    ask: [{ field: 'sanitationArea', label: 'How many sq ft to clean?', number: true }] },
+    ask: [{ field: 'sanitationArea', label: 'How many sq ft to clean?', number: true },
+      { field: 'sanitationDebris', label: 'How many cubic feet of debris to haul away? Enter 0 for none.', number: true, zero: true }] },
   { key: 'svcRodentDeadAnimal', label: 'Dead rodent removal', group: 'Rodent', lines: ['rodent_dead_animal_removal', 'rodent_dead_animal_sanitation'], flag: 'deadAnimal', details: true,
     say: ['dead animal', 'dead rat', 'dead rodent', 'dead mouse'],
     ask: [NEEDS_DETAILS('Dead rodent removal needs where it is', (form) => Boolean(form.deadAnimalAccess))] },
@@ -135,8 +137,10 @@ export const ESTIMATE_SERVICES = [
     ask: [NEEDS_DETAILS('The guarantee needs three checks first', (form) => Boolean(form.rgTrappingCompleted && form.rgExclusionCompleted && form.rgNoActivityAfterFinalCheck))] },
 ];
 
+// What the price request sends: whole spots and feet, and eave footage only while the roof is barrel tile.
 function hasExclusionScope(form) {
-  return form.exclSealScope === 'whole_home' || Object.keys(form).some((key) => /^excl(Standard|Advanced|TileHigh|Custom|Mesh)/.test(key) && Number(form[key]) > 0);
+  return form.exclSealScope === 'whole_home' || (form.exclRoofStyle === 'barrel_tile' && Number(form.exclBarrelEaveFt) > 0)
+    || Object.keys(form).some((key) => /^excl(Standard|Advanced|TileHigh|Custom|Mesh)/.test(key) && parseInt(form[key], 10) > 0);
 }
 
 export const serviceByKey = (key) => ESTIMATE_SERVICES.find((service) => service.key === key);
@@ -144,7 +148,7 @@ export const serviceByKey = (key) => ESTIMATE_SERVICES.find((service) => service
 // The service as it is sold at this property.
 export const serviceAt = (service, commercial) => (commercial && service.commercial ? { ...service, ...service.commercial } : service);
 
-// What this estimate may offer now. A service already on the estimate always stays in the list.
+// What this estimate may offer now. A service already on the estimate always stays in the list, one no longer sold (`notSold`) too.
 export function offeredServices(flags = {}, form = {}) {
   return ESTIMATE_SERVICES.filter((service) => !service.flag || flags[service.flag] === true || form[service.key] === true);
 }
@@ -160,6 +164,16 @@ export function openQuestion(service, form, answered) {
     if (question.when && !question.when(form)) return false;
     if (question.always && !answered.has(`${service.key}.${question.field}`)) return true;
     if (question.unless?.(form)) return false;
+    if (question.zero) return String(form[question.field] ?? '').trim() === '';
     return question.number ? !(Number(form[question.field]) > 0) : !form[question.field];
   }) || null;
+}
+
+// Sanitation and exclusion get no price until their size is in (owner 2026-12-27, "these need to be mandated").
+export function rodentDetailsBlock(form) {
+  for (const service of ['svcRodentSanitation', 'svcExclusion'].filter((key) => form[key]).map(serviceByKey)) {
+    const missing = openQuestion(service, form, new Set());
+    if (missing) return missing.details ? missing.label : `${service.label}: ${missing.label}`;
+  }
+  return '';
 }

@@ -8,8 +8,8 @@
 import shortForm from '../../../shared/mosquito-short-form.json';
 import { submittedAmount } from './measure-units';
 import { hasAmount } from './fast-complete-products';
-import { gallonsOf } from './lawn-weed-gallons';
-import { OTHER_DAY, clausesOf, namesStated, placeClauses, reportLines, sentencesOf } from './termite-short-form';
+import { GALLON_CHOICES, gallonsOf } from './lawn-weed-gallons';
+import { OTHER_DAY, REPORTED, clausesOf, namesStated, placeClauses, reportLines, sentencesOf } from './termite-short-form';
 
 export const MOSQUITO_SHORT_FORM = 'mosquito';
 export const MOSQUITO_EVENT_TYPE = 'mosquito_event';
@@ -31,8 +31,9 @@ export const mosquitoMixFor = (mix) => shortForm.mixes[mix === 'callback' ? 'non
 
 // The barrier tank's products share one tap on the gallons (PestProductLines); the dunk is counted.
 // 3.7 is a full tank of the Invatech, which sprays every mosquito visit (owner 2026-12-26).
-const GALLON_CHOICES = [[0.5, '½'], [0.75, '¾'], [1, '1'], [2, '2'], [3.7, '3.7'], [4, '4'], [6, '6'], [8, '8']];
-const TANK_LINE = { kind: 'tank', gallonChoices: GALLON_CHOICES, active: true, sharedTank: true, tapGallons: true, dimension: 'liquid', amountUnit: 'fl_oz' };
+const FULL_TANK = 3.7;
+const TANK_GALLONS = [...GALLON_CHOICES.filter(([gallons]) => gallons < FULL_TANK), [FULL_TANK, '3.7']];
+const TANK_LINE = { kind: 'tank', gallonChoices: TANK_GALLONS, active: true, sharedTank: true, tapGallons: true, dimension: 'liquid', amountUnit: 'fl_oz' };
 const DUNK_LINE = { kind: 'dunk', active: false, dimension: 'count', amountUnit: 'each', totalAmount: '1', rateNote: '1 per 100 sq ft of water' };
 
 /** The mix's products the catalog holds: what goes in the barrier tank starts on, at the yard's gallons; the dunk starts off. */
@@ -122,8 +123,6 @@ function statementsOf(sentence) {
   const parts = clausesOf(sentence).flatMap((clause) => clause.split(/\b(?:and|then)\b/i));
   return parts.reduce((list, part) => (list.length && !NEW_STATEMENT.test(part) ? [...list.slice(0, -1), [...list.at(-1), part]] : [...list, [part]]), []);
 }
-// What someone else said or did is not what the tech saw or did.
-const REPORTED = /\b(?:said|says|mentioned|report(?:s|ed)|thinks|claim(?:s|ed))\b|\b(?:customers?|homeowners?|owners?|tenants?|clients?|neighbou?rs?|they)\s+(?:\w+\s+)?(?:had|has|have|dumped|tipped|emptied|drained|flipped|poured|found|saw|sees?)\b/i;
 const waterStatements = (note) => sentencesOf(note).flatMap(statementsOf).filter((parts) => !REPORTED.test(parts.join(', ')));
 // The whole statement is judged at once, so "no", "will" or "should" anywhere in it covers
 // every item it lists: the tech is not shown what was read, so a doubtful one stays out.

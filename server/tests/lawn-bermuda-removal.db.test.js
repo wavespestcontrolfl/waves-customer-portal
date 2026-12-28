@@ -1346,13 +1346,13 @@ describeDb('lawn bermuda removal through PostgreSQL', () => {
       // Each table rename makes the read that needs it fail (inside the transaction, rolled back after).
       for (const table of ['product_limits', 'scheduled_services', 'property_application_history']) {
         await knex.transaction(async (trx) => {
-          expect(await rateAdvisories(trx, f.visit.id, [rec.id])).toEqual([expect.stringMatching(/cumulative 0\.150/)]);
+          expect(await rateAdvisories(trx, f.visit.id, [rec.id])).toEqual([{ message: expect.stringMatching(/cumulative 0\.150/), current: expect.closeTo(0.15, 6), max: 0.1437 }]);
           await trx.raw(`ALTER TABLE ${table} RENAME TO ${table}_broken`);
           expect(await rateAdvisories(trx, f.visit.id, [rec.id])).toEqual([]);
           // The transaction is still usable: the next statement succeeds (it would be refused as aborted otherwise).
           await trx.raw(`ALTER TABLE ${table}_broken RENAME TO ${table}`);
           expect((await trx.raw('SELECT 1 AS ok')).rows[0].ok).toBe(1);
-          expect(await rateAdvisories(trx, f.visit.id, [rec.id])).toEqual([expect.stringMatching(/cumulative 0\.150/)]);
+          expect(await rateAdvisories(trx, f.visit.id, [rec.id])).toEqual([{ message: expect.stringMatching(/cumulative 0\.150/), current: expect.closeTo(0.15, 6), max: 0.1437 }]);
           throw ROLLBACK;
         }).catch((err) => { if (err !== ROLLBACK) throw err; });
       }

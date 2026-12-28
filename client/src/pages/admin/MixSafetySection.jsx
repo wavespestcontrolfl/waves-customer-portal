@@ -165,7 +165,7 @@ function RuleForm({ form, setForm, products, groups, children }) {
           </div>
         </div>
         <div className="grid gap-3 md:grid-cols-[160px_1fr]">
-          <Field label="Can mix?" help="A warning only. It never blocks a product.">
+          <Field label="Can mix?">
             <Select value={form.verdict} onChange={(event) => set({ verdict: event.target.value })}>
               <option value="ok">Yes</option>
               <option value="caution">Caution</option>

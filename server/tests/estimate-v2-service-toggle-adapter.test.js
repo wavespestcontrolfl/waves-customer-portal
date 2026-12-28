@@ -336,13 +336,13 @@ describe('estimate v2 service toggle adapter', () => {
 
     const estimate = generateEstimate(input);
     const serviceKeys = estimate.lineItems.map((line) => line.service);
-    expect(serviceKeys.filter((key) => key === 'pest_initial_roach')).toHaveLength(1);
-    expect(serviceKeys).toContain('german_roach');
+    expect(serviceKeys.filter((key) => key === 'pest_initial_roach')).toHaveLength(2);
+    expect(serviceKeys).not.toContain('german_roach');
     expect(serviceKeys).not.toContain('german_roach_initial');
     expect(estimate.pricingMetadata.manualReviewReasons).toContain('german_roach_initial_and_cleanout_both_selected');
   });
 
-  test('maps German Roach Cleanout total through the legacy adapter', () => {
+  test('maps a German roach request to the Cockroach Treatment through the legacy adapter', () => {
     const input = translateV2CallToV1Input(
       {
         ...baseProfile(),
@@ -352,64 +352,26 @@ describe('estimate v2 service toggle adapter', () => {
       ['ROACH'],
       {
         roachType: 'GERMAN',
-        germanRoachSeverity: 'light',
+        // An estimator form left open from before 2026-12-26 still posts this; it no longer prices.
+        germanRoachSeverity: 'heavy',
       }
     );
 
     const estimate = generateEstimate(input);
     const mapped = mapV1ToLegacyShape(estimate);
-    const cleanout = mapped.oneTime.specItems.find((line) => line.service === 'german_roach');
+    const treatment = mapped.oneTime.items.find((line) => line.service === 'pest_initial_roach');
 
-    expect(estimate.summary.specialtyTotal).toBe(350);
-    expect(cleanout).toEqual(expect.objectContaining({
-      name: 'German Roach Cleanout Service — 2 Visit Program',
+    expect(treatment).toEqual(expect.objectContaining({
+      name: 'Cockroach Treatment Service',
       price: 350,
       source: 'german_roach_cleanout_selected',
-      pricingModel: 'german_roach_severity_tier_cleanout',
-      severity: 'light',
-      visits: 2,
-      setupCharge: 0,
-      total: 350,
+      pricingModel: 'cockroach_flat',
+      catalogServiceKey: 'cockroach_control',
+      treatments: 2,
       noRecurringDiscount: true,
     }));
     expect(mapped.oneTime.total).toBe(350);
     expect(mapped.totals.year1).toBe(350);
-  });
-
-  test('holds German Roach Cleanout as a custom quote when severity is missing', () => {
-    const input = translateV2CallToV1Input(
-      {
-        ...baseProfile(),
-        homeSqFt: 2800,
-        footprint: 2800,
-      },
-      ['ROACH'],
-      {
-        roachType: 'GERMAN',
-      }
-    );
-
-    const estimate = generateEstimate(input);
-    const mapped = mapV1ToLegacyShape(estimate);
-    const cleanout = mapped.oneTime.specItems.find((line) => line.service === 'german_roach');
-
-    expect(estimate.summary.specialtyTotal).toBe(0);
-    expect(estimate.pricingMetadata.manualReviewReasons).toContain('german_roach_severity_required');
-    expect(cleanout).toEqual(expect.objectContaining({
-      service: 'german_roach',
-      price: null,
-      total: null,
-      severity: null,
-      visits: null,
-      quoteRequired: true,
-      requiresCustomQuote: true,
-      customQuoteReason: 'german_roach_severity_required',
-    }));
-    expect(mapped.oneTime.total).toBe(0);
-    expect(mapped.quoteRequired).toBe(true);
-    expect(mapped.quoteRequiredItems).toEqual(expect.arrayContaining([
-      expect.objectContaining({ service: 'german_roach', quoteRequired: true }),
-    ]));
   });
 
   test('does not double-bill regular roach when recurring pest already includes regular knockdown', () => {
@@ -469,7 +431,7 @@ describe('estimate v2 service toggle adapter', () => {
     expect(regularRoach.summary.oneTimeTotal).toBe(139);
   });
 
-  test('prices standalone regular roach from the standalone knockdown scale', () => {
+  test('prices a standalone regular roach job at the one home price', () => {
     const input = translateV2CallToV1Input(
       {
         ...baseProfile(),
@@ -492,14 +454,14 @@ describe('estimate v2 service toggle adapter', () => {
     const roachLine = estimate.lineItems.find((line) => line.service === 'pest_initial_roach');
     expect(roachLine).toEqual(expect.objectContaining({
       label: 'Cockroach Treatment Service',
-      price: 289,
+      price: 350,
       roachType: 'regular',
       standalone: true,
       source: 'standalone_native_cockroach_treatment',
     }));
   });
 
-  test('keeps standalone regular roach scale when recurring pest has no roach modifier', () => {
+  test('keeps the standalone roach price when recurring pest has no roach modifier', () => {
     const input = translateV2CallToV1Input(
       {
         ...baseProfile(),
@@ -526,7 +488,7 @@ describe('estimate v2 service toggle adapter', () => {
     const estimate = generateEstimate(input);
     const roachLines = estimate.lineItems.filter((line) => line.service === 'pest_initial_roach');
     expect(roachLines).toHaveLength(1);
-    expect(roachLines[0].price).toBe(289);
+    expect(roachLines[0].price).toBe(350);
   });
 
   test('preserves inferred pool cage size for pest pricing confidence', () => {

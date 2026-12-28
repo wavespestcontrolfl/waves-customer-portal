@@ -1,9 +1,10 @@
 // admin-ui-standard: v1
 import { useCallback, useEffect, useRef, useState } from "react";
+import { swipeHold } from "../../../components/admin/PageSwipe";
 import {
   ActionFeedback,
   Badge,
-  Button,
+  Button, CloseButton,
   Card,
   CardBody,
   CardFooter,
@@ -307,9 +308,7 @@ function KnowledgeEntryDetail({
           <EntryDetailMeta selected={selected} readOnlyLabel={readOnlyLabel} showAudience={editable} />
         </div>
         {!isMobile && (
-          <Button variant="ghost" aria-label="Close entry details" onClick={onClose} className="shrink-0">
-            Close
-          </Button>
+          <CloseButton label="Close entry details" onClick={onClose} />
         )}
       </CardHeader>
 
@@ -421,7 +420,7 @@ function ArticleRowCard({ entry, selectedId, canEdit, readOnly, onSelect }) {
 function BrowseFilters({ isMobile, showStatus, searchQuery, setSearchQuery, filterStatus, setFilterStatus }) {
   const controlDensity = isMobile ? "touch" : undefined;
   const statusSelect = showStatus ? (
-    <Select
+    <Select data-swipe-free
       aria-label="Status"
       density={controlDensity}
       value={filterStatus}
@@ -640,7 +639,7 @@ export default function BrowseTab({
 
   if (isMobile && selected) {
     return (
-      <div>
+      <div {...swipeHold(true)}>
         <Button variant="ghost" className="mb-3" onClick={closeEntry}>Back</Button>
         <KnowledgeEntryDetail {...detailProps} />
         {confirmDialog}

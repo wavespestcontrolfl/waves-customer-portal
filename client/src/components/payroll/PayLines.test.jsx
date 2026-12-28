@@ -204,10 +204,11 @@ describe('Pay lines panel (GATE_PAYROLL_PAY_LINES on)', () => {
 describe('with the gate off', () => {
   it('shows no pay lines panel and no overtime coverage column', async () => {
     gateOn = false;
-    render(<PayrollSettings />);
-    await screen.findByRole('table', { name: 'W-2 employees' });
+    const { rerender } = render(<PayrollSettings />);
     await waitFor(() => expect(calls.some(c => c.path.startsWith('/admin/payroll/pay-lines'))).toBe(true));
     expect(screen.queryByRole('region', { name: 'Pay lines' })).toBeNull();
+    rerender(<PayrollSettings view="employees" />);
+    await screen.findByRole('table', { name: 'W-2 employees' });
     expect(screen.queryByText('Federal overtime law covers')).toBeNull();
   });
 
@@ -219,7 +220,6 @@ describe('with the gate off', () => {
       return reply({ error: 'Payroll failed. Try again.' }, false, 500);
     });
     render(<PayrollSettings />);
-    await screen.findByRole('table', { name: 'W-2 employees' });
     await waitFor(() => expect(calls.some(c => c.path.startsWith('/admin/payroll/pay-lines'))).toBe(true));
     expect(screen.queryByRole('region', { name: 'Pay lines' })).toBeNull();
   });
@@ -227,7 +227,7 @@ describe('with the gate off', () => {
 
 describe('overtime coverage setting', () => {
   it('shows each employee, saves a change and sends yes, no or cleared', async () => {
-    render(<PayrollSettings />);
+    render(<PayrollSettings view="employees" />);
     const table = await screen.findByRole('table', { name: 'W-2 employees' });
     expect(within(table).getByText('Federal overtime law covers')).toBeInTheDocument();
     // The card shows the value; the box to change it is in the Settings dialog of the employee.
@@ -337,7 +337,7 @@ describe('pay run with pay lines', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Finalize' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Yes, finalize' }));
     // The finalized run paid the line: it leaves the waiting list for the paid one.
-    expect(await view.findByText('No pay lines waiting for a pay run.')).toBeInTheDocument();
+    await waitFor(() => expect(view.queryByRole('table', { name: 'Pay lines waiting' })).toBeNull());
     expect(within(view.getByRole('table', { name: 'Pay lines paid' })).getByText('Commission')).toBeInTheDocument();
 
     fireEvent.click(await screen.findByRole('button', { name: 'Void' }));
@@ -367,10 +367,9 @@ describe('pay run with pay lines', () => {
     // Opening a run starts a newer read, and it answers first.
     fireEvent.click(await screen.findByRole('button', { name: /Open pay run for/ }));
     const view = within(await panel());
-    expect(await view.findByText('No pay lines waiting for a pay run.')).toBeInTheDocument();
-    expect(reads).toBe(2);
+    await waitFor(() => expect(reads).toBe(2));
     await act(async () => { releaseOld(); await new Promise(resolve => { setTimeout(resolve, 0); }); });
-    expect(view.getByText('No pay lines waiting for a pay run.')).toBeInTheDocument();
+    expect(view.queryByRole('table', { name: 'Pay lines waiting' })).toBeNull();
     expect(view.queryByRole('button', { name: 'Remove Commission for Sample Alpha' })).toBeNull();
   });
 

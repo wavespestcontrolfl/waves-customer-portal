@@ -84,9 +84,10 @@ const reached = (bundle, emailReplyAt = null) => Boolean(bundle.quote) || Boolea
   bundle.inAt,
   bundle.aiInAt,
   bundle.textAt,
+  bundle.portalAt,
   bundle.replyAt,
   bundle.visitAt,
-  bundle.visitRanAt,
+  bundle.visitMovedAt,
   emailReplyAt,
 ].some((at) => at && new Date(at).getTime() > bundle.anchor.getTime());
 

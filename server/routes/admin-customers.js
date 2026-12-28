@@ -14,12 +14,12 @@ const { canonicalStoredPropertyType } = require('../services/pricing-engine/comm
 const router = express.Router();
 const db = require('../models/db');
 const { LIFETIME_REVENUE_SQL, lifetimeRevenueFor } = require('../services/customer-lifetime-revenue');
-const { technicianCurrentVisitFilter, technicianServicesCustomer } = require('../services/technician-visit-scope');
+const { technicianCurrentVisitFilter, technicianCustomerIdsSubquery, technicianServicesCustomer } = require('../services/technician-visit-scope');
 const { readsAllMessages } = require('../services/tech-messages');
 const LeadScorer = require('../services/lead-scorer');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
 const { sendCharts } = require('../services/chart-window');
-const { billingAccess, billingTech, alertTechBilling, alertUnsettledTechRefund, refundablePayment, refundForCaller, money, customerOfProfile } = require('../services/tech-billing');
+const { billingAccess, billingTech, alertTechBilling, alertUnsettledRefund, refundablePayment, refundForCaller, money, customerOfProfile } = require('../services/tech-billing');
 const logger = require('../services/logger');
 const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
 const { stageLifecycleStamps } = require('../services/customer-stages');
@@ -201,7 +201,7 @@ const TECH_360_SERVICE_FIELDS = [
   'customer_interaction_source', 'service_tier', 'service_tier_source',
   'visit_number', 'started_at', 'arrived_at', 'actual_start_time', 'check_in_time',
   'ended_at', 'completed_at', 'actual_end_time', 'check_out_time',
-  'created_at', 'updated_at',
+  'created_at', 'updated_at', 'diagnoses',
 ];
 
 // Customer 360 appointment consumers need identity, timing, assignment and
@@ -420,12 +420,11 @@ const SERVICE_KEY_ALIASES = {
   mosquito: ['mosquito_monthly'],
   termite_bait: ['termite_bait'],
   termite_bait_installation: ['termite_bait'],
-  rodent_bait: ['rodent_bait_quarterly', 'rodent_monitoring'],
-  rodent_bait_station: ['rodent_bait_quarterly', 'rodent_monitoring'],
-  rodent_bait_stations: ['rodent_bait_quarterly', 'rodent_monitoring'],
-  rodent_monitoring: ['rodent_monitoring'],
-  rodent_trapping: ['rodent_exclusion'],
-  rodent_exclusion: ['rodent_exclusion'],
+  rodent_bait: ['rodent_bait_quarterly'],
+  rodent_bait_station: ['rodent_bait_quarterly'],
+  rodent_bait_stations: ['rodent_bait_quarterly'],
+  rodent_sanitation: ['rodent_sanitation_standard'],
+  rodent_exclusion: ['rodent_exclusion_only'], // the key itself is the old two-in-one service, no longer sold
   trenching: ['termite_liquid'],
   termite_liquid: ['termite_liquid'],
   wdo: ['wdo_inspection'],
@@ -614,7 +613,7 @@ function lineServiceCatalogMatch(line, serviceIndex) {
     ...aliasCandidatesForKey(explicitKey, line),
     ...aliasCandidatesForKey(rawKey, line),
     ...aliasCandidatesForKey(labelKey, line),
-  ].filter(Boolean);
+  ].filter((key) => key && key !== 'rodent_exclusion');
 
   // Recurring palm (owner ruling 2026-08-11, codex #3349 r3 P1): the
   // estimator's two-application palm line carries service 'palm_injection',
@@ -776,12 +775,11 @@ function lineServiceCatalogMatch(line, serviceIndex) {
 
   const text = `${rawKey} ${labelKey}`.replace(/_/g, ' ');
   const pick = (...keys) => keys.map((key) => serviceIndex.byKey.get(key)).find(Boolean);
-  if (/rodent|rat|mouse/.test(text) && /monitor|monthly/.test(text)) return pick('rodent_monitoring');
-  if (/rodent|rat|mouse/.test(text) && /bait|station/.test(text)) return pick('rodent_bait_quarterly') || pick('rodent_monitoring');
-  if (/rodent|rat|mouse|exclusion|trapping/.test(text)) return pick('rodent_exclusion');
+  if (/rodent|rat|mouse/.test(text) && /bait|station|monitor|monthly/.test(text)) return pick('rodent_bait_quarterly');
+  if (/trapping|exclusion/.test(text)) return pick(/trapping/.test(text) ? 'rodent_trapping' : 'rodent_exclusion_only');
   if (/termite|wdo|subterranean|sentricon/.test(text) && /install|station|bait/.test(text)) return pick('termite_bait');
   if (/termite|wdo/.test(text) && /inspect|letter/.test(text)) return pick('wdo_inspection');
-  if (/termite|trench|liquid/.test(text)) return pick('termite_liquid');
+  if (/trench|liquid/.test(text)) return pick('termite_liquid'); // a quote sent before 2026-12-28, when it left the list
   if (/tree|shrub|ornamental/.test(text)) return pick('tree_shrub_program');
   if (/mosquito/.test(text)) return pick('mosquito_monthly');
   if (/lawn|turf|weed|fertil/.test(text)) return pick(...orderedLawnKeysForLine(line));
@@ -789,7 +787,7 @@ function lineServiceCatalogMatch(line, serviceIndex) {
   // tick-only lines go to the separate tick_control service. Flea is tested
   // first so a combined "flea and tick" line keeps resolving to flea_tick.
   if (/flea/.test(text)) return pick('flea_tick');
-  if (/tick/.test(text)) return pick('tick_control') || pick('flea_tick');
+  if (/tick/.test(text)) return pick('tick_control', 'flea_tick');
   if (/fire\s*ant/.test(text)) return pick('fire_ant');
   if (/bee|wasp|hornet|yellow/.test(text)) return pick('bee_wasp_removal');
   if (/pest|roach|ant|spider/.test(text)) {
@@ -2112,6 +2110,10 @@ function mapAnnualPrepayTerm(term) {
   };
 }
 
+// The Billing tab as a technician reads it, for the customer screen and the Intelligence Bar.
+const billingForTechnician = (req, customerId) => require('../services/customers/tech-customer-billing')
+  .techCustomerBilling(req, customerId, { mapAnnualPrepayTerm, dateOnlyForApi });
+
 function adminNotificationPrefsDbUpdates(body = {}, existing = {}) {
   const dbUpdates = {};
 
@@ -3050,10 +3052,7 @@ router.get('/', async (req, res, next) => {
     const isTechRequest = req.techRole === 'technician';
     const scopeTechAssigned = (q) => {
       if (isTechRequest && !isMessagesRecipientSearch(req)) {
-        q.whereIn('customers.id', technicianCurrentVisitFilter(
-          req,
-          db('scheduled_services').select('customer_id'),
-        ));
+        q.whereIn('customers.id', technicianCustomerIdsSubquery(req, db));
       }
       return q;
     };
@@ -3721,7 +3720,7 @@ router.get('/:id/schedule-estimates', requireAdmin, async (req, res, next) => {
     const serviceIndex = indexServicesForSchedule(serviceRows);
     const { summarizeEstimateDeposit } = require('../services/estimate-deposits');
     const out = await Promise.all(estimates.map(async (estimate) => {
-      const lines = await priceLikeOnlineAccept(estimate, bookingLinesFromEstimate(estimate, serviceIndex));
+      const lines = await require('../services/termite-station-setup').withoutBilledSetupLine(db, estimate, await priceLikeOnlineAccept(estimate, bookingLinesFromEstimate(estimate, serviceIndex)));
       const linked = linkedByEstimate.get(estimate.id) || null;
       const monthlyTotal = estimate.monthly_total != null ? Number(estimate.monthly_total) : null;
       const annualTotal = estimate.annual_total != null ? Number(estimate.annual_total) : null;
@@ -4045,13 +4044,14 @@ router.get('/:id', async (req, res, next) => {
     });
     if (!isTechnician) return res.json(payload);
     const techPayload = techSafe360Payload(payload, { technicianId: req.technicianId });
-    const billing = await require('../services/customers/tech-customer-billing').techCustomerBilling(req, c.id, { mapAnnualPrepayTerm, dateOnlyForApi });
-    res.json({ ...techPayload, ...billing });
+    const billing = await billingForTechnician(req, c.id);
+    const bookFor = await require('../services/tech-book-visit').newCustomerBooker(req, c.id);
+    res.json({ ...techPayload, ...billing, bookFor });
   } catch (err) { next(err); }
 });
 
 // POST /api/admin/customers — create
-router.post('/', requireAdmin, async (req, res, next) => {
+router.post('/', require('../services/tech-add-customer').adminOrTechnician, async (req, res, next) => {
   try {
     const { firstName, lastName, phone, email, address, addressLine1, addressLine2, city, state, zip, tier, monthlyRate, billingMode, leadSource, pipelineStage, tags, notes, companyName, propertyType, profileLabel, contactRole } = req.body;
     if (!firstName || !phone) return res.status(400).json({ error: 'First name and phone required' });
@@ -4661,11 +4661,12 @@ const customerUpdateHandler = async (req, res, next) => {
               statusCode: 409, isOperational: true, code: 'preview_changed',
             });
           }
-          // req.ibVerifyPlan is set only by the bar's in-process cards (runCustomerUpdateFromBar; never an HTTP field): it
+          // req.ibVerifyPlan is set only in process, never an HTTP field: by a technician's phone correction
+          // (services/tech-customer-contact.js: refused with more than one home) and by the bar's cards (runCustomerUpdateFromBar). There it
           // re-derives the bar card inside this transaction over held rows (bill-to-tools.js lockedPlanCheck: every open
           // invoice FOR UPDATE; service-contact-tools.js lockedPlanCheck: the locked contact slots) and throws
           // preview_changed on any difference, before any Bill-To step reads or clears a checkout stamp.
-          if (req.ibVerifyPlan) await req.ibVerifyPlan(trx);
+          if (req.ibVerifyPlan) await req.ibVerifyPlan(trx, updates);
           // Re-compact service contact slots against the LOCKED row (P1-E3) and
           // prune removed keys from unconsented_slot_phone_keys (P1-E2) so
           // concurrent saves never lose roles or leave stale unconsented keys.
@@ -5243,7 +5244,7 @@ function contactEmailOnFile(slots, phoneKey) {
 
 async function contactNotificationChoices(customerId) {
   const ContactPrefs = require('../services/contact-notification-prefs');
-  const { getServiceContactSlots, withAccountPrimaryContact, slotWithheldFromReports, phoneKeyOf } = require('../services/customer-contact');
+  const { getServiceContactSlots, withAccountPrimaryContact, serviceReportWithheldFromSlot, slotPersonKey, phoneKeyOf } = require('../services/customer-contact');
   const customer = await db('customers').where({ id: customerId }).whereNull('deleted_at').first();
   if (!customer) return null;
   const [accountRow, rows, optins] = await Promise.all([
@@ -5273,7 +5274,9 @@ async function contactNotificationChoices(customerId) {
         ...ContactPrefs.effectiveContactPreferences(accountRow, own, { emailAvailable }),
         hasOwnChoices: !!own,
         emailAvailable,
-        reportsWithheld: slotWithheldFromReports(forReports, slot),
+        reportsWithheld: serviceReportWithheldFromSlot(forReports, slot),
+        // A tenant's switch for the customer's yes: who it is about, null for anyone else.
+        tenantPerson: String(slot.contactRole).toLowerCase() === 'tenant' ? slotPersonKey(slot) : null,
         consentAttestedAt: own?.consent_attested_at || null,
         smsOptin: key ? optinByKey.get(key) || 'none' : 'none',
       };
@@ -5356,6 +5359,33 @@ router.put('/:id/contact-notification-prefs/:slot', requireAdmin, async (req, re
       });
     }
     logger.info(`[customers] contact notification prefs updated for ${req.params.id} slot ${slotNo}: ${JSON.stringify({ fields: Object.keys(updates).sort() })}`);
+    res.json({ success: true, ...(await contactNotificationChoices(req.params.id)) });
+  } catch (err) { next(err); }
+});
+
+// PUT /api/admin/customers/:id/contacts/:slot/tenant-reports   body { ok, expectedPerson }   (admin only)
+// Records that the customer said yes to this tenant getting the service reports, or takes it back
+// (customer-contact.js serviceReportWithheldFromSlot). Sends nothing: it applies from the next report on.
+router.put('/:id/contacts/:slot/tenant-reports', requireAdmin, async (req, res, next) => {
+  try {
+    const { getServiceContactSlots, withTenantReportOk, slotPersonKey } = require('../services/customer-contact');
+    const { value, error } = Joi.object({ ok: Joi.boolean().strict().required(), expectedPerson: Joi.string().trim().max(320).required() }).validate(req.body || {});
+    if (error) return res.status(400).json({ error: error.message });
+    const refusal = await withCustomerCommsLock(db, req.params.id, async (trx) => {
+      const customer = await trx('customers').where({ id: req.params.id }).whereNull('deleted_at').forUpdate().first();
+      if (!customer) return { status: 404, error: 'Customer not found' };
+      const slot = getServiceContactSlots(customer)[Number(req.params.slot) - 1];
+      if (slot?.contactRole?.toLowerCase() !== 'tenant') return { status: 409, error: 'That contact is not listed as a tenant. Reload the customer and try again.' };
+      const person = slotPersonKey(slot);
+      if (person !== value.expectedPerson) {
+        return { status: 409, error: 'That contact changed while saving. Reload the customer and try again.' };
+      }
+      const prefs = withTenantReportOk(customer, slot, { ok: value.ok, by: req.technicianId });
+      await trx('customers').where({ id: customer.id }).update({ service_preferences: JSON.stringify(prefs), updated_at: db.fn.now() });
+      await auditCustomerMutation(req, 'customer.tenant_reports.update', customer.id, { slot: Number(req.params.slot), ok: value.ok }, true, trx);
+      return null;
+    });
+    if (refusal) return res.status(refusal.status).json({ error: refusal.error });
     res.json({ success: true, ...(await contactNotificationChoices(req.params.id)) });
   } catch (err) { next(err); }
 });
@@ -7281,10 +7311,10 @@ async function refundPaymentHandler(req, res, next) {
     }, true);
     const StripeService = require('../services/stripe');
     const result = await StripeService.refund(paymentId, { amount, reason, billingTech: billingTech(req) });
-    await alertTechBilling(req, { customerId: req.params.id, what: `${money(result.refund_issued_amount)} refund`, did: 'refunded a payment', paymentId: result.stripe_refund_id });
+    await alertTechBilling(req, { customerId: req.params.id, what: `${money(result.refund_issued_amount)} refund`, did: 'refunded a payment', paymentId: result.stripe_refund_id, office: true });
     res.json(refundForCaller(req, result));
   } catch (err) {
-    await alertUnsettledTechRefund(req, payment);
+    await alertUnsettledRefund(req, payment);
     next(err);
   }
 }
@@ -7628,6 +7658,7 @@ function refundPaymentFromBar({ customerId, paymentId, amount, actor }) {
   });
 }
 module.exports.refundPaymentFromBar = refundPaymentFromBar;
+module.exports.billingForTechnician = billingForTechnician;
 module.exports.setCustomerBillToFromBar = setCustomerBillToFromBar;
 module.exports.setServiceContactsFromBar = setServiceContactsFromBar;
 module.exports.setCustomerAddressFromPick = setCustomerAddressFromPick;

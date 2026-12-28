@@ -5,11 +5,14 @@ import { formatFlOzRange } from "./mix-amount";
 
 const FL_OZ_PER_GAL = 128;
 const isFlOz = (unit) => /^fl[\s_]*oz$/i.test(unit || "");
+// A dry product is weighed in grams however much of it there is (owner 2026-12-26: "very confusing if you use ounces and grams").
+const G_PER_OZ = 28.3495;
+const measured = (amount, unit) => (unit === "oz" ? `${Number((amount * G_PER_OZ).toFixed(1)).toLocaleString("en-US")} g` : formatFlOzRange(amount, null, unit));
 const floorTo = (value, step) => Number((Math.floor(value / step + 1e-6) * step).toFixed(2));
 
 export function amountText({ amount, unit }) {
   if (/^lb/i.test(unit || "")) return `${floorTo(amount, amount < 1 ? 0.01 : 0.1)} lb`;
-  if (!isFlOz(unit) || amount < 16) return formatFlOzRange(amount, null, unit);
+  if (!isFlOz(unit) || amount < 16) return measured(amount, unit);
   const flOz = Math.floor(amount + 1e-6);
   const gal = Math.floor(flOz / FL_OZ_PER_GAL);
   return [gal && `${gal} gal`, flOz % FL_OZ_PER_GAL && `${flOz % FL_OZ_PER_GAL} fl oz`].filter(Boolean).join(" + ");
@@ -22,8 +25,8 @@ export function spotText({ dry, rate }, gallons, { bare = false } = {}) {
   if (!rate) return null;
   if (rate.percent) return `${formatFlOzRange((rate.percent / 100) * gallons * FL_OZ_PER_GAL, null, "fl oz")}${tank}`;
   if (!(rate.ratePer1000 > 0)) return rate.text?.replace(/^Label rate /, "") || null;
-  if (!dry && rate.galPer1000 > 0) return `${formatFlOzRange((rate.ratePer1000 / rate.galPer1000) * gallons, null, rate.unit)}${tank}`;
-  return `${formatFlOzRange(rate.ratePer1000, null, rate.unit)} per 1,000 sq ft`;
+  if (!dry && rate.galPer1000 > 0) return `${measured((rate.ratePer1000 / rate.galPer1000) * gallons, rate.unit)}${tank}`;
+  return `${measured(rate.ratePer1000, rate.unit)} per 1,000 sq ft`;
 }
 
 // The lawn one backpack must cover for that amount to be the label's rate.

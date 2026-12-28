@@ -198,9 +198,9 @@ export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onO
   return (
     <UiSurface density="comfortable" className="grid gap-4">
       {isAdmin && (
-        <AdminMobileAction target={mobileActionTarget} label="Add technician" onClick={openAdd}>
+        <AdminMobileAction target={mobileActionTarget} label="Technician" aria-label="Add technician" onClick={openAdd}>
           <div className="flex justify-end">
-            <Button onClick={openAdd}>Add technician</Button>
+            <Button aria-label="Add technician" onClick={openAdd}>+ Technician</Button>
           </div>
         </AdminMobileAction>
       )}

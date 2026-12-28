@@ -150,27 +150,27 @@ describe('the 9x plan April step (recipe file and staged rows agree)', () => {
       const [line, ...rest] = lines(variants[0].cadenceVariants['9'].primary);
       expect(rest).toEqual([]);
       expect(nameOfLine(line)).toBe(april.DIMENSION);
-      expect(line).toMatch(/2\.78 lb per 1,000 sq ft \(0\.5 lb N\), spreader$/);
+      expect(line).toMatch(/4\.04 lb per 1,000 sq ft \(0\.73 lb N, 0\.4 lb K2O\), spreader$/);
     }
     expect(fixMigration.PRODUCTS.map((p) => p.name)).toContain(april.DIMENSION);
   });
 
-  test('the variant is the same whole-lawn spreader step as the 12x one: one tool, same N target, no scope word the engine reads', () => {
+  test('the variant is the same whole-lawn spreader step as the 12x one: one tool, no scope word the engine reads', () => {
     const [april12] = engine.parseProtocolLines(visitFor(4).primary, 'base', { exactName: true });
     const [april9] = engine.parseProtocolLines(visitFor(4).cadenceVariants['9'].primary, 'base', { exactName: true });
     expect(april9).toMatchObject({ scope: april12.scope, conditional: false, exactName: true });
-    // Each plan's step states its own N target: the 12x bag is 0.75 lb N (24-0-11), the 9x Dimension 0.5 lb N.
+    // Each plan's step states its own N target: the 12x bag is 0.75 lb N (24-0-11), the 9x Dimension 0.73 lb N.
     expect(engine.parseVisitNutrientTargets(visitFor(4).notes).targetNPer1000).toBe(0.75);
-    expect(engine.parseVisitNutrientTargets(visitFor(4).cadenceVariants['9'].notes).targetNPer1000).toBe(0.5);
+    expect(engine.parseVisitNutrientTargets(visitFor(4).cadenceVariants['9'].notes).targetNPer1000).toBe(0.73);
   });
 
   test('visitForCadence: 9 takes the variant, 12 / 6 keep the visit, unknown keeps it and names the variant', () => {
     const visit = visitFor(4);
     expect(visitForCadence(visit, 9)).toMatchObject({ branch: '9', unknownCadence: null });
     expect(visitForCadence(visit, 9).visit.primary).toBe(visit.cadenceVariants['9'].primary);
-    // The variant's own notes replace the visit's: the plan reads the N target from them (9x 0.5 lb N, 12x 0.75 lb N).
+    // The variant's own notes replace the visit's: the plan reads the N target from them (9x 0.73 lb N, 12x 0.75 lb N).
     expect(visitForCadence(visit, 9).visit.notes).toBe(visit.cadenceVariants['9'].notes);
-    expect(engine.parseVisitNutrientTargets(visitForCadence(visit, 9).visit.notes).targetNPer1000).toBe(0.5);
+    expect(engine.parseVisitNutrientTargets(visitForCadence(visit, 9).visit.notes).targetNPer1000).toBe(0.73);
     expect(engine.parseVisitNutrientTargets(visitForCadence(visit, 12).visit.notes).targetNPer1000).toBe(0.75);
     expect(visitForCadence({ ...visit, cadenceVariants: { 9: { primary: 'x' } } }, 9).visit.notes).toBe(visit.notes);
     for (const visits of [12, 6]) expect(visitForCadence(visit, visits)).toEqual({ visit, branch: null, unknownCadence: null });
@@ -214,12 +214,12 @@ describe('migration 20261122120000: the October recipe line and the staged row i
     }
   });
 
-  test('the 9x April step is untouched: still the derived 2.78 lb from the 0.5 lb N target', () => {
+  test('the 9x April step is the Dimension label rate for Florida: 4.04 lb, 0.73 lb N', () => {
     const [line] = lines(visitFor(4).cadenceVariants['9'].primary);
     // Still the Dimension granular: a third prodiamine pass in April would pass the label's 1.5 lb ai yearly maximum.
     expect(nameOfLine(line)).toBe(octoberMigration.NEW_NAME);
-    expect(line).toMatch(/2\.78 lb per 1,000 sq ft \(0\.5 lb N\), spreader$/);
-    expect(engine.parseVisitNutrientTargets(visitFor(4).cadenceVariants['9'].notes).targetNPer1000).toBe(0.5);
+    expect(line).toMatch(/4\.04 lb per 1,000 sq ft \(0\.73 lb N, 0\.4 lb K2O\), spreader$/);
+    expect(engine.parseVisitNutrientTargets(visitFor(4).cadenceVariants['9'].notes).targetNPer1000).toBe(0.73);
   });
 
   test('the product limits it adds are the label\'s: 3 applications a year, 60 days between, both hard blocks', () => {

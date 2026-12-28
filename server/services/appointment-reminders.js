@@ -383,6 +383,18 @@ function reminderSendWindowHold(channel, { smsEnabled = true } = {}) {
   return !isWithinSendWindowET();
 }
 
+// The confirmation's hold: someone it is addressed to who was just in touch gets it at any hour (owner 2026-12-26).
+// The shared sender judges each number again, and safeSendAppointment queues the others for the window's open.
+async function confirmationHeldForMorning(customerId, channel, prefs) {
+  if (!reminderSendWindowHold(channel, { smsEnabled: prefs.smsEnabled })) return false;
+  const customer = await db('customers').where({ id: customerId }).first();
+  if (!customer) return true;
+  const { customerJustEngaged } = require('./messaging/recent-engagement');
+  const { allowedContacts } = await resolveNoticeContacts(customer, prefs.raw, 'confirmation', 'appointment_confirmation');
+  const inTouch = await Promise.all(allowedContacts.map((contact) => customerJustEngaged({ customerId, phone: contact.phone })));
+  return !inTouch.includes(true);
+}
+
 // Office-lane hand-off with a VERIFIED result (codex on-merge round):
 // notification-service catches persistence errors and resolves null, so a
 // bare call can log a successful hand-off while no notification exists —
@@ -3514,7 +3526,7 @@ async function deliverConfirmation(record, { scheduledServiceId, customerId, app
       // request, owner rulings 2026-08-29 and 2026-11-02): the customer chose
       // the moment, so the account holder's text goes now. The sweep's later
       // re-calls never pass it and stay inside the window.
-      if (!customerInitiated && reminderSendWindowHold(confirmationChannel, { smsEnabled: prefs.smsEnabled })) {
+      if (!customerInitiated && await confirmationHeldForMorning(customerId, confirmationChannel, prefs)) {
         // 'both': the customer's requested EMAIL is not subject to the SMS
         // window — send it NOW and defer only the SMS leg via the unmarked
         // row. Idempotent per occurrence, so the sweep's replay (which
@@ -5453,7 +5465,7 @@ const AppointmentReminders = {
             // The visit owner texts on behalf of every sibling — the label
             // lists them all (spec §4: "appointment page lists both
             // services"); non-owners keep the exact-slot label.
-            const serviceLabel = await liveReminderServiceLabel(r, { visitId: ownsVisit72 ? svcVisitId : null, phrase: true });
+            const serviceLabel = day72.label(await liveReminderServiceLabel(r, { visitId: ownsVisit72 ? svcVisitId : null, phrase: true }));
             // Self-serve reschedule deep link — one mint shared by the SMS
             // clause and the email CTA. Best-effort: null renders clean copy.
             const reschedule = await buildRescheduleLink(r.scheduled_service_id, { customerId: r.customer_id });
@@ -5516,7 +5528,7 @@ const AppointmentReminders = {
                 const firstName = firstNameFrom(contact.name) || customer?.first_name || 'there';
                 const rendered72 = await render72hReminder({
                   noPick: bookedAfterNoPick,
-                  vars: { first_name: firstName, service_type: serviceLabel, day, date, time, window: formatArrivalWindow(apptCopy72), reschedule_line: reschedule.line, card_hold_policy_line: cardHoldPolicyLine72 },
+                  vars: { first_name: firstName, service_type: serviceLabel, day, date, time, window: day72.window(formatArrivalWindow(apptCopy72)), reschedule_line: reschedule.line, card_hold_policy_line: cardHoldPolicyLine72 },
                   rescheduleUrl: reschedule.url,
                   context: { workflow: 'appointment_reminder_72h', entity_type: 'scheduled_service', entity_id: r.scheduled_service_id },
                   dayOnly: day72State.dayOnly,
@@ -5764,9 +5776,9 @@ const AppointmentReminders = {
               logger.info(`[appt-remind] 24h reminder for ${r.scheduled_service_id} — grouped slot moved off tomorrow during the scan; claim released, row left unmarked`);
               continue;
             }
-            const time = formatTime(apptCopy24);
+            const [time, window] = [formatTime(apptCopy24), day24.window(formatArrivalWindow(apptCopy24))];
 
-            const serviceLabel = await liveReminderServiceLabel(r, { visitId: ownsVisit24 ? svcVisitId : null, phrase: true });
+            const serviceLabel = day24.label(await liveReminderServiceLabel(r, { visitId: ownsVisit24 ? svcVisitId : null, phrase: true }));
             // Self-serve reschedule deep link — one mint shared by the SMS
             // clause and the email CTA. Best-effort: null renders clean copy.
             const reschedule = await buildRescheduleLink(r.scheduled_service_id, { customerId: r.customer_id });
@@ -5813,7 +5825,7 @@ const AppointmentReminders = {
                   if (lawnLine24 === undefined) {
                     lawnLine24 = await lawnLineForDay(r, day24, apptCopy24);
                   }
-                  const lawnBody24 = lawnLine24 ? await renderLawn24hReminder({ lawnLine: lawnLine24, firstName, serviceLabel, time, window: formatArrivalWindow(apptCopy24), appointmentLink: () => appointmentLinkFor(r, day24), rescheduleLine: reschedule.line, cardHoldPolicyLine: cardHoldPolicyLine24, scheduledServiceId: r.scheduled_service_id, ladder }) : null;
+                  const lawnBody24 = lawnLine24 ? await renderLawn24hReminder({ lawnLine: lawnLine24, firstName, serviceLabel, time, window, appointmentLink: () => appointmentLinkFor(r, day24), rescheduleLine: reschedule.line, cardHoldPolicyLine: cardHoldPolicyLine24, scheduledServiceId: r.scheduled_service_id, ladder }) : null;
                   if (lawnBody24) {
                     reminder24Meta.templateKey = ladder.templateKey;
                     day24.stamp(reminder24Meta, lawnBody24);
@@ -5829,9 +5841,9 @@ const AppointmentReminders = {
                     // legacy) plus an admin edit that reintroduces {time}.
                     async () => {
                       const appointment24 = await appointmentLinkFor(r, day24);
-                      return { first_name: firstName, service_type: serviceLabel, time, window: formatArrivalWindow(apptCopy24), appointment_line: appointment24.line, card_hold_policy_line: cardHoldPolicyLine24 };
+                      return { first_name: firstName, service_type: serviceLabel, time, window, appointment_line: appointment24.line, card_hold_policy_line: cardHoldPolicyLine24 };
                     },
-                    { first_name: firstName, service_type: serviceLabel, time, window: formatArrivalWindow(apptCopy24), reschedule_line: reschedule.line, card_hold_policy_line: cardHoldPolicyLine24 },
+                    { first_name: firstName, service_type: serviceLabel, time, window, reschedule_line: reschedule.line, card_hold_policy_line: cardHoldPolicyLine24 },
                     { workflow: 'appointment_reminder_24h', entity_type: 'scheduled_service', entity_id: r.scheduled_service_id },
                     ladder,
                   );

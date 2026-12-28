@@ -29,9 +29,9 @@ afterEach(() => {
 it.each([
   ["team", /Add technician/],
   ["entries", /Add missed shift/i],
-  ["documents", /^New$/],
-  // Subscribers has two up there, Add and Import; Add is the one looked for.
-  ["subscribers", /^Add$/],
+  ["documents", /^New document$/],
+  // Subscribers has two up there, + Subscriber and Import; + Subscriber is the one looked for.
+  ["subscribers", /^Add subscriber$/],
 ])("places one mobile action before the %s navigation", async (tab, name) => {
   const newsletter = tab === "subscribers";
   render(<MemoryRouter initialEntries={["/?tab=" + tab]}>
@@ -94,7 +94,7 @@ it("clears both journal dates without clearing the mobile search", async () => {
   window.history.replaceState({}, "", "/admin/accounting?tab=journal");
   render(<BrowserRouter><AccountingPage /></BrowserRouter>);
   const search = await screen.findByRole("searchbox", { name: "Search journal entries" });
-  expect(search).not.toHaveAttribute("placeholder");
+  expect(search).toHaveAttribute("placeholder", "Search");
   fireEvent.change(search, { target: { value: "fixture" } });
   const toggle = screen.getByRole("button", { name: /^Filters/ });
   expect(toggle).toHaveAttribute("aria-expanded", "false");

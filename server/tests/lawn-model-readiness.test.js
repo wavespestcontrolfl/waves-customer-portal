@@ -21,7 +21,7 @@ describe('lawn model readiness check', () => {
     // Challenge id is derived from the central registry — never spelled here.
     expect(LAWN_PIPELINE_MODELS.challenge).toBe(LAWN_CHALLENGE);
     // Writer is decoupled from the global OPENAI_MODEL on purpose.
-    expect(LAWN_PIPELINE_MODELS.writer).toBe(process.env.LAWN_WRITER_MODEL || 'gpt-5.5');
+    expect(LAWN_PIPELINE_MODELS.writer).toBe(process.env.LAWN_WRITER_MODEL || 'gpt-6.2-sol');
   });
 
   test('looseJson tolerates fenced / preamble JSON, rejects non-JSON', () => {

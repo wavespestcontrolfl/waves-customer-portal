@@ -93,13 +93,14 @@ const NO_ARTICLE = {};
 function KnowledgeHeader({ tabs, tab, onTab, office, view, onView, factState, factsRef, onAsk, onCreate }) {
   const ask = { label: "Ask a question", icon: MessageSquare, onClick: onAsk };
   const own = office && {
-    articles: { lead: { label: "New article", icon: Plus, onClick: onCreate }, rows: ARTICLE_VIEWS, active: view, onChange: onView, name: "Article collection" },
-    "company-facts": { lead: { label: "Add draft", icon: Plus, onClick: () => factsRef.current?.add() }, rows: FACT_STATES, active: factState, onChange: (key) => factsRef.current?.choose(key), name: "Fact state" },
+    articles: { lead: { label: "Article", "aria-label": "New article", icon: Plus, onClick: onCreate }, rows: ARTICLE_VIEWS, active: view, onChange: onView, name: "Article collection" },
+    "company-facts": { lead: { label: "Draft", "aria-label": "Add draft", icon: Plus, onClick: () => factsRef.current?.add() }, rows: FACT_STATES, active: factState, onChange: (key) => factsRef.current?.choose(key), name: "Fact state" },
   }[tab];
   return (
     <AdminCommandHeader
       variant="workspace"
       title="Knowledge"
+      swipe
       icon={Library}
       actions={own ? [own.lead, ask] : [ask]}
       sections={tabs.length > 1 ? tabs : []}

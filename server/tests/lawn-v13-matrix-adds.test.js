@@ -55,9 +55,9 @@ describe('the three tracks carry the same adds', () => {
 const HOUSE_BIFENTHRIN = 'LESCO Crosscheck Plus';
 
 describe('1. mole crickets: Advion Insect Granule bait on nymph spots in June and the July scout visit (owner 2026-10-23; Talak is no longer the nymph product)', () => {
-  test.each([6, 7])('month %i names the Advion bait, the 3 lb rate, the hand shaker and the 3-day no-irrigation rule', (month) => {
+  test.each([6, 7])('month %i names the Advion bait, the 3 lb rate, the hand spreader and the 3-day no-irrigation rule', (month) => {
     const [line] = lineFor(month, 'Advion Insect Granule');
-    expect(line).toMatch(/mole cricket nymph spots on the tunnel areas, 3 lb per 1,000 sq ft of treated area by hand shaker/);
+    expect(line).toMatch(/mole cricket nymph spots on the tunnel areas, 3 lb per 1,000 sq ft of treated area by hand spreader/);
     expect(line).toMatch(/then no irrigation or rain-dependent watering for 3 days/);
   });
   test('July keeps the 24-hour customer hold on the Talak line and no month has a mole cricket Talak line; Dylox stays the fall adult product', () => {
@@ -73,7 +73,7 @@ describe('1. mole crickets: Advion Insect Granule bait on nymph spots in June an
     expect(track.safety_rules).toContain('Bifenthrin (LESCO Crosscheck Plus): delay watering 24 hours; at least 25 ft from water.');
     expect(JSON.stringify(v13)).not.toMatch(/except mole cricket|water in at once/);
   });
-  test('June is a hose visit and July the scout visit with backpack spots: the bait is a hand-shaker spot tool, never a second whole-lawn tool', () => {
+  test('June is a hose visit and July the scout visit with backpack spots: the bait is a hand-spreader spot tool, never a second whole-lawn tool', () => {
     expect(visitFor(6).notes).toMatch(/Hose visit/);
     expect(visitFor(7).notes).toMatch(/No whole-lawn tool this month/);
     for (const month of [6, 7]) expect(lineFor(month, 'Advion Insect Granule')[0]).toMatch(/\(bait, not a whole-lawn tool\)/);
@@ -206,9 +206,9 @@ describe('6. July is the scout visit again: no 0-0-50 potash step (owner: Decemb
       const targets = engine.parseVisitNutrientTargets(july.notes);
       expect([targets.targetNPer1000, targets.targetKPer1000]).toEqual([0, null]);
     }
-    // Nothing in the recipe, top-level notes or safety rules mentions the potash.
+    // Nothing in the recipe, top-level notes or safety rules mentions the potash. The mole cricket bait goes on spots by hand spreader.
     expect(JSON.stringify(v13)).not.toMatch(/0-0-50|potash/i);
-    for (const track of TRACKS) expect(JSON.stringify(v13[track].visits.find((v) => v.month === 'Jul'))).not.toMatch(/K rate|K2O|[Ss]preader/);
+    for (const track of TRACKS) expect(JSON.stringify(v13[track].visits.find((v) => v.month === 'Jul')).replaceAll('by hand spreader', '')).not.toMatch(/K rate|K2O|[Ss]preader/);
   });
 
   test('the July inspection classifies as an inspection, and July keeps its spot lines (Advion mole crickets, Pythium, fairy ring)', () => {
@@ -500,7 +500,7 @@ describe('8. Season 2027 note & pre-emergent/nitrogen budget (owner 2026-12-07 f
   });
 
   test('annual nitrogen stays at 2.98 lb N per 1,000 sq ft (well under 4 lb cap) with 0.0 lb N in Nov/Dec', () => {
-    // Feb 0.50 + Apr 0.75 + May 1.00 + Oct 0.73 = 2.98 lb N/1k/yr (9x: R2 0.50 + R3 0.75 + R4 1.00 + R8 0.73 = 2.98)
+    // Feb 0.50 + Apr 0.75 + May 1.00 + Oct 0.73 = 2.98 lb N/1k/yr (9x: R2 0.73 + R3 0.75 + R4 1.00 + R8 0.73 = 3.21)
     const annual = 0.5 + 0.75 + 1.0 + 0.73;
     expect(annual).toBeCloseTo(2.98, 2);
     expect(annual).toBeLessThan(4);

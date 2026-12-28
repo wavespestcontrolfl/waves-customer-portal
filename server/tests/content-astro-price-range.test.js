@@ -31,15 +31,20 @@ describe('costGuidePriceRange (precision-first canonical phrases)', () => {
   });
 
   test('no allowlisted key is a monthly/yearly plan total — the card shows per-application or per-job prices (read from the feed row unit)', () => {
-    const units = new Map(computePublicPricingRanges({ refresh: true }).services.map((row) => [row.key, row.unit]));
-    const planTotals = [...units].filter(([key, unit]) => key !== 'termite_bait_monitoring' && /\bper (?:month|year)\b/.test(unit)).map(([key]) => key);
-    expect(planTotals).toEqual(expect.arrayContaining(['trap_only_retainer']));
+    const { services } = computePublicPricingRanges({ refresh: true });
+    const isPlanTotal = ({ key, unit }) => key !== 'termite_bait_monitoring' && /\bper (?:month|year)\b/.test(unit);
+    const planTotals = services.filter(isPlanTotal).map((row) => row.key);
     expect(PHRASES.filter(([, keys]) => keys.some((key) => planTotals.includes(key)))).toEqual([]);
     expect(costGuidePriceRange(cost({ primary_keyword: 'tree and shrub care cost' }))).toBeNull();
-    // A kept list loses a plan-total key too (checked against the live feed's unit).
-    expect(applyCostGuidePriceRange(cost(), { price_range: ['trap_only_retainer', 'palm_injection'] }).price_range)
-      .toEqual(['palm_injection']);
-    expect(applyCostGuidePriceRange(cost(), { price_range: ['trap_only_retainer'] })).not.toHaveProperty('price_range');
+    // A kept list loses a plan-total key too (checked against the live feed's unit). No row bills by the month today, so one is made to.
+    services.find((row) => row.key === 'foam_drill').unit = 'per month';
+    try {
+      expect(applyCostGuidePriceRange(cost(), { price_range: ['foam_drill', 'palm_injection'] }).price_range)
+        .toEqual(['palm_injection']);
+      expect(applyCostGuidePriceRange(cost(), { price_range: ['foam_drill'] })).not.toHaveProperty('price_range');
+    } finally {
+      computePublicPricingRanges({ refresh: true });
+    }
   });
 
   test.each(PHRASES)('"%s" gets its rows bare, with a city/state/year suffix, and as a "how much does … cost" question', (phrase, keys) => {
@@ -68,6 +73,8 @@ describe('costGuidePriceRange (precision-first canonical phrases)', () => {
       'termite inspection cost',
       'termite inspection and treatment cost',
       // Earlier rounds: gated products, no-row services, loose wording.
+      'termite trenching cost', // no longer sold (owner 2026-12-28)
+      'liquid termite treatment cost',
       'termite bond cost',
       'termite bait station rental cost',
       'wood-destroying termite treatment cost',
@@ -117,11 +124,11 @@ describe('costGuidePriceRange (precision-first canonical phrases)', () => {
   });
 
   test('a retained list keeps only keys the feed publishes now — never substituted; [] stays []', () => {
-    const known = new Set(['termite_trenching', 'termite_bait_install', 'termite_bond']);
+    const known = new Set(['bora_care', 'termite_bait_install', 'termite_bond']);
     const apply = (price_range, frontmatter = cost({ primary_keyword: 'termite treatment cost' })) =>
       applyCostGuidePriceRange({ ...frontmatter }, { price_range }, { knownKeys: known });
     // A renamed/removed key and a purchase-gated key (even while published) drop.
-    expect(apply(['termite_trenching', 'renamed_key', 'termite_bond']).price_range).toEqual(['termite_trenching']);
+    expect(apply(['bora_care', 'renamed_key', 'termite_bond']).price_range).toEqual(['bora_care']);
     // Nothing left → the field is omitted, not replaced by the mapped keys.
     const allStale = apply(['renamed_key', 'termite_bond']);
     expect(allStale).not.toHaveProperty('price_range');
@@ -138,7 +145,7 @@ describe('costGuidePriceRange (precision-first canonical phrases)', () => {
         PURCHASE_GATED_ROWS: jest.requireActual('../services/pricing-engine/public-ranges').PURCHASE_GATED_ROWS,
       }));
       const isolated = require('../services/content-astro/price-range');
-      expect(() => isolated.applyCostGuidePriceRange(cost(), { price_range: ['termite_trenching'] }))
+      expect(() => isolated.applyCostGuidePriceRange(cost(), { price_range: ['bora_care'] }))
         .toThrow(expect.objectContaining({ code: 'BLOG_PRICE_FEED_UNAVAILABLE' }));
       // No retained list → simply no card.
       expect(isolated.applyCostGuidePriceRange(cost({ primary_keyword: 'pest control cost' }), null)).not.toHaveProperty('price_range');
@@ -148,16 +155,16 @@ describe('costGuidePriceRange (precision-first canonical phrases)', () => {
   test('an incomplete feed (a row whose sweep errored) is treated as unavailable, never as "key removed"', () => {
     jest.isolateModules(() => {
       jest.doMock('../services/pricing-engine/public-ranges', () => ({
-        // termite_trenching errored this sweep: it is missing from services
+        // bora_care errored this sweep: it is missing from services
         // but still a real row.
         computePublicPricingRanges: () => ({
           services: [{ key: 'termite_bait_install' }, { key: 'termite_bait_monitoring' }],
-          errors: [{ key: 'termite_trenching', message: 'engine signature changed' }],
+          errors: [{ key: 'bora_care', message: 'engine signature changed' }],
         }),
         PURCHASE_GATED_ROWS: jest.requireActual('../services/pricing-engine/public-ranges').PURCHASE_GATED_ROWS,
       }));
       const isolated = require('../services/content-astro/price-range');
-      expect(() => isolated.applyCostGuidePriceRange(cost(), { price_range: ['termite_trenching'] }))
+      expect(() => isolated.applyCostGuidePriceRange(cost(), { price_range: ['bora_care'] }))
         .toThrow(expect.objectContaining({ code: 'BLOG_PRICE_FEED_UNAVAILABLE' }));
       expect(isolated.costGuidePriceRange(cost({ primary_keyword: 'termite treatment cost' }))).toBeNull();
     });

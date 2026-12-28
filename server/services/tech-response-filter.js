@@ -62,7 +62,11 @@ function completionInvoiceTokenForActor(invoice, actor) {
 // and what is prepaid. The lead score and who else pays the bill stay with the office.
 function sanitizeTechScheduleRows(req, rows) {
   if (!isTechnicianRequest(req) || !Array.isArray(rows)) return;
-  for (const row of rows) for (const key of OFFICE_ONLY_SCHEDULE_KEYS) delete row[key];
+  for (const row of rows) {
+    for (const key of OFFICE_ONLY_SCHEDULE_KEYS) delete row[key];
+    // Billed to a third party: yes or no, never who. The screens hide the pay link and checkout on it.
+    if (row.billedToPayer) row.billedToPayer = true;
+  }
 }
 
 function techBalanceDue(invoice) {

@@ -41,4 +41,4 @@ async function serviceCharts(period, now = new Date()) {
   return { period, unit, unfinished, buckets, lines, more, zips: areas.zips };
 }
 
-module.exports = { serviceCharts };
+module.exports = { moneyByLine, serviceCharts };

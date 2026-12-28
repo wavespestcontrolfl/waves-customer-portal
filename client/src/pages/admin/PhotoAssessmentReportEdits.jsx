@@ -69,7 +69,7 @@ function LawnFields({ edits, draft, setDraft, disabled }) {
 
 function PestFields({ edits, draft, setDraft, disabled }) {
   return (
-    <Field label="Pest on the report" help="Pick a pest only to correct the ID.">
+    <Field label="Correct the pest">
       <Select value={draft.species_slug} disabled={disabled} onChange={(event) => setDraft({ species_slug: event.target.value })}>
         <option value="">ID from the photos</option>
         {edits.options.map((option) => <option key={option.slug} value={option.slug}>{option.label}</option>)}

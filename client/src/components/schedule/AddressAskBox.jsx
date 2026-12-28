@@ -3,7 +3,7 @@
 // screen and a booked visit. The server decides what is wrong and which buttons
 // apply (server/services/address-ask-notice.js) and judges again on every tap
 // (address-pick.js, address-ask-confirm.js); this shows the answer and sends the
-// choice. Keep and Confirm are one tap. Change always shows the confirm card first.
+// choice. Keep, No unit and Confirm are one tap. Change always shows the confirm card first.
 import { useEffect, useState } from 'react';
 import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input } from '../ui';
 import { useCanAccessCalls, useIsTechnicianLogin } from '../../hooks/useStaffCallAccess';
@@ -129,7 +129,7 @@ const IDLE = { busy: false, error: '', stale: false, changing: null };
 const LABELS = {
   confirm: () => 'Confirm',
   keep: (n) => `Keep ${n.choices.keep}`, use_home: (n) => `Change to ${n.choices.change}`,
-  change: (n) => (n.choices ? `Change to ${n.choices.change}` : 'Edit the address'), unit: () => 'Add the unit',
+  change: (n) => (n.choices ? `Change to ${n.choices.change}` : 'Edit the address'), unit: () => 'Add the unit', no_unit: () => 'No unit',
 };
 
 /**
@@ -166,7 +166,7 @@ export default function AddressAskBox({ notice, customerId, where, changeNote, o
   const blank = { line1: '', line2: '', city: '', zip: '' };
   const start = { ...blank, ...Object.fromEntries(Object.entries(notice.choices?.address || notice.selected).filter(([key, value]) => key in blank && value)) };
   const act = {
-    confirm: () => settle(confirm), keep: () => settle(() => send('keep')), use_home: () => onUseHome(notice.choices.homeId),
+    confirm: () => settle(confirm), keep: () => settle(() => send('keep')), no_unit: () => settle(() => send('no_unit')), use_home: () => onUseHome(notice.choices.homeId),
     change: () => setState((s) => ({ ...s, changing: start })), unit: () => setState((s) => ({ ...s, changing: { ...start, line2: unit.trim() } })),
   };
   const picksHome = homes.some((home) => home.id === notice.choices?.homeId);
@@ -181,14 +181,14 @@ export default function AddressAskBox({ notice, customerId, where, changeNote, o
           <Input value={unit} density="comfortable" autoComplete="off" onChange={(e) => setUnit(e.target.value)} />
         </Field>
       )}
-      <div className="mt-2 flex flex-col gap-2">
+      <div className={`mt-2 grid gap-2 ${actions.includes('unit') ? 'grid-cols-2' : ''}`}>
         {actions.map((action) => (
           <Button key={action} variant="ghost" density="comfortable" {...OUTLINE}
             disabled={disabled || state.busy || (action === 'unit' && !unit.trim())} onClick={act[action]}>{LABELS[action](notice)}</Button>
         ))}
         {canOpenCall && notice.callId && (
           <a href={`/admin/communications#tab=calls&call=${encodeURIComponent(notice.callId)}`} target="_blank" rel="noopener noreferrer"
-            className="text-zinc-900" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minHeight: 44, textDecoration: 'underline' }}>Open the call</a>
+            className="text-zinc-900" style={{ gridColumn: '1 / -1', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minHeight: 44, textDecoration: 'underline' }}>Open the call</a>
         )}
       </div>
       {state.error && <div role="alert" className="mt-2 text-alert-fg">{state.error}</div>}

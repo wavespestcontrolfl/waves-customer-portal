@@ -53,7 +53,7 @@ function choices(samOverrides = {}) {
     live: true,
     contacts: [
       { slot: 1, name: 'Sam Spouse', phone: '+19415550202', email: 'sam@example.com', contactRole: null, preferences: prefs(), accountOff, hasOwnChoices: false, emailAvailable: true, reportsWithheld: false, consentAttestedAt: null, smsOptin: 'pending', ...samOverrides },
-      { slot: 2, name: 'Terry Tenant', phone: '+19415550303', email: '', contactRole: 'tenant', preferences: prefs(), accountOff, hasOwnChoices: true, emailAvailable: false, reportsWithheld: true, consentAttestedAt: '2026-10-20T00:00:00Z', smsOptin: 'confirmed' },
+      { slot: 2, name: 'Terry Tenant', phone: '+19415550303', email: '', contactRole: 'tenant', tenantPerson: '9415550303', preferences: prefs(), accountOff, hasOwnChoices: true, emailAvailable: false, reportsWithheld: true, consentAttestedAt: '2026-10-20T00:00:00Z', smsOptin: 'confirmed' },
     ],
   };
 }
@@ -104,7 +104,7 @@ describe('Customer 360 → contacts\' own notification choices', () => {
     expect(within(panel).getByText('Sam Spouse')).toBeInTheDocument();
     expect(within(panel).getByText(/Texts on · Emails on · 5 of 6 alerts · Account defaults · Opt-in text pending/)).toBeInTheDocument();
     expect(within(panel).getByText(/Texts on · 4 of 5 alerts · Own choices · Agreed to texts in the app/)).toBeInTheDocument();
-    expect(within(panel).getByText(/Service reports are withheld from this contact/)).toBeInTheDocument();
+    expect(within(panel).getByText('Customer said yes to service reports')).toBeInTheDocument();
   });
 
   it('Edit shows the rows; the holder\'s account-wide off is locked and labelled; a toggle PUTs the slot and re-renders the response', async () => {
@@ -122,6 +122,12 @@ describe('Customer 360 → contacts\' own notification choices', () => {
       expect(fetchMock.mock.calls.some(([u, o]) => String(u).endsWith('/admin/customers/customer-a/contact-notification-prefs/1') && o?.method === 'PUT' && JSON.parse(o.body).techEnRoute === false)).toBe(true);
     });
     await waitFor(() => expect(within(panel).getByRole('switch', { name: 'On the way for Sam Spouse' })).toHaveAttribute('aria-checked', 'false'));
+    for (const [name, key] of [['Text messages', 'smsEnabled'], ['Email messages', 'emailEnabled']]) {
+      fireEvent.click(within(panel).getByRole('switch', { name: `${name} for Sam Spouse` }));
+      await waitFor(() => expect(within(panel).getByRole('switch', { name: `${name} for Sam Spouse` })).toHaveAttribute('aria-checked', 'false'));
+      const put = fetchMock.mock.calls.filter(([, o]) => o?.method === 'PUT').pop();
+      expect(JSON.parse(put[1].body)).toEqual({ [key]: false, expectedPhoneKey: '+19415550202' });
+    }
     expect(within(panel).getByText(/4 of 6 alerts · Own choices/)).toBeInTheDocument();
   });
 
@@ -170,5 +176,18 @@ describe('Customer 360 → contacts\' own notification choices', () => {
     expect(within(panel).queryByRole('button', { name: 'Edit notification choices for Morgan Mail' })).not.toBeInTheDocument();
     expect(within(panel).getByText(/Email-only contact/)).toBeInTheDocument();
     expect(within(panel).getByRole('button', { name: 'Edit notification choices for Sam Spouse' })).toBeInTheDocument();
+  });
+
+  it('the office records the customer\'s yes for a tenant beside their name; nobody else gets the switch', async () => {
+    const fetchMock = stubFetch();
+    const panel = await openPanel();
+    const yes = within(panel).getByRole('switch', { name: 'Customer said yes to service reports for contact 2' });
+    expect(yes).not.toBeChecked();
+    expect(within(panel).queryByRole('switch', { name: 'Customer said yes to service reports for contact 1' })).not.toBeInTheDocument();
+    fireEvent.click(yes);
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([url, opts]) => String(url).endsWith('/contacts/2/tenant-reports') && opts?.method === 'PUT');
+      expect(JSON.parse(call[1].body)).toEqual({ ok: true, expectedPerson: '9415550303' });
+    });
   });
 });

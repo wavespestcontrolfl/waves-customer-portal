@@ -42,7 +42,8 @@ const outboxCommitmentGenerationMigration = require('../models/migrations/202609
 const connection = process.env.RESCHEDULE_LINK_TEST_DATABASE_URL;
 const postgres = connection ? describe : describe.skip;
 const schema = `reschedule_link_${randomUUID().replaceAll('-', '')}`;
-const TABLES = ['customers', 'call_log', 'call_commitments', 'outbox_messages', 'system_settings', 'triage_items', 'audit_log', 'sms_templates', 'sms_log', 'scheduled_services', 'customer_properties', 'short_codes', 'reschedule_log'];
+const TABLES = ['customers', 'call_log', 'call_commitments', 'outbox_messages', 'system_settings', 'triage_items', 'audit_log', 'sms_templates', 'sms_log', 'scheduled_services', 'customer_properties', 'short_codes', 'reschedule_log',
+  'emails', 'messages', 'conversations', 'service_requests'];
 let admin;
 let mockPg;
 jest.setTimeout(30000);
@@ -2367,6 +2368,30 @@ postgres('reschedule-link-promises against PostgreSQL', () => {
       expect(held.status).toBe('pending');
       expect(held.available_at).toEqual(parseETDateTime('2030-01-08T08:00:00'));
       expect(held.provider_message_id).toBeNull();
+    });
+
+    test('at 9 PM the link goes when the customer was in touch that evening (owner 2026-12-26)', async () => {
+      const now = parseETDateTime('2030-01-07T21:00:00');
+      const commitmentId = await seedPromise({ quote: 'I will text you the reschedule link.' });
+      await links.stagePromises(mockPg);
+      const row = await mockPg('outbox_messages').where({ commitment_id: commitmentId }).first();
+      const { customer_id: customerId } = await mockPg('call_log').where({ id: (await mockPg('call_commitments').where({ id: commitmentId }).first('call_log_id')).call_log_id }).first('customer_id');
+      const { phone } = await mockPg('customers').where({ id: customerId }).first('phone');
+      const [{ id: textId }] = await mockPg('sms_log').insert({
+        customer_id: customerId, direction: 'inbound', from_phone: phone, to_phone: '+19415550100', message_body: 'Thanks', status: 'received',
+        created_at: parseETDateTime('2030-01-07T20:30:00'),
+      }).returning('id');
+      const send = jest.fn(async ({ preProviderCheck }) => {
+        expect(await preProviderCheck()).toMatchObject({ ok: true });
+        return successfulSend();
+      });
+      try {
+        await realLinks.runOne(mockPg, row, { now, clock: () => now, send, buildLink: stubBuildLink, render: stubRender });
+        expect(send).toHaveBeenCalledTimes(1);
+        expect((await mockPg('outbox_messages').where({ id: row.id }).first()).status).toBe('sent');
+      } finally {
+        await mockPg('sms_log').where({ id: textId }).del();
+      }
     });
 
     test('a persisted deadline permits delivery before the deadline', async () => {

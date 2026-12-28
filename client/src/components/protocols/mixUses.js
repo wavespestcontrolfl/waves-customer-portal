@@ -44,6 +44,17 @@ export const hasRate = (use) => !use.chart && (sizeOf(use) !== "" || use.default
 /** A number with its unit: 1 block, not 1 blocks. */
 export const counted = (number, unit) => `${number} ${Number(number) === 1 ? unit.replace(/s$/, "") : unit}`;
 
+const ACRE = 43560;
+/** A pest's rate per gallon, moved to stay inside the label's amount per acre for the area it covers. In mL. */
+export function acreMix({ defaultRate, perAcre }, gallons, covers) {
+  if (!(Number(gallons) > 0) || !(Number(covers) > 0)) return {};
+  const label = defaultRate * Number(gallons);
+  const acres = Number(covers) / ACRE;
+  const amount = Math.min(Math.max(label, perAcre.min * acres), perAcre.max * acres);
+  const limit = (amount < label && "Most the label allows per acre") || (amount > label && "Least the label allows per acre");
+  return { formatted: `${Math.round(amount * 100) / 100} mL`, ...(limit && { limit }) };
+}
+
 /** The amount, once every number it needs is there. */
 export function mixOf({ product, use, rate, carrier, sizes }) {
   const size = sizeOf(use);
@@ -51,13 +62,14 @@ export function mixOf({ product, use, rate, carrier, sizes }) {
   if (!size) return Number(rate) > 0 ? { formatted: counted(rate, use.unit) } : {};
   const needed = [rate, sizes[size], byWater(use) ? carrier : 1];
   if (!needed.every((typed) => Number(typed) > 0)) return {};
+  if (use.unit === "mL") return { formatted: `${Math.round((rate / carrier) * sizes[size] * 10) / 10} mL`, coverageSqft: Math.round((sizes[size] / carrier) * 1000) };
   return computeSiteMix({ product, site: use, rate, carrier, [size]: Number(sizes[size]) });
 }
 
 /** The label's limits for a rate, and what is wrong with this one. */
 export function rateLimits({ rateMin, rateMax }, rate) {
   if (!(rateMax > 0)) return {};
-  const help = `Label ${rateMin > 0 && rateMin !== rateMax ? `${rateMin} to ` : ""}${rateMax}`;
+  const help = rateMin !== rateMax && `Label ${rateMin > 0 ? `${rateMin} to ` : ""}${rateMax}`; // a fixed rate is said once
   if (rate > rateMax + 1e-6) return { help, error: "Above the label" };
   return { help, error: rate > 0 && rate < rateMin - 1e-6 && "Below the label" };
 }

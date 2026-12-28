@@ -612,8 +612,8 @@ async function refuseStepSprayOnRecap(trx, recordId, { existing = false } = {}) 
 }
 
 // After a completion ledgered its sprays: the label-rate WARNING for Recognition (its yearly
-// maximum, judged on the history as it now stands, this spray included), as advisory messages
-// for the completion response. Never a block, never a refusal: gate off, no Recognition
+// maximum, judged on the history as it now stands, this spray included), as { message, current, max }
+// for the completion response and the office. Never a block, never a refusal: gate off, no Recognition
 // recorded, an unreadable account or no warning all give none.
 async function rateAdvisories(knex, serviceId, productIds = []) {
   if (!bermudaRemovalLive()) return [];
@@ -631,7 +631,7 @@ async function rateAdvisories(knex, serviceId, productIds = []) {
       // After the write: the whole calendar year, later sprays included (a backdated completion).
       program: BERMUDA_GROUP, propertyId: visit.effective_property_id || null, wholeYear: true,
     }));
-    return result.warnings.filter((warning) => warning.type === 'annual_max_rate').map((warning) => warning.message);
+    return result.warnings.filter((warning) => warning.type === 'annual_max_rate').map(({ message, current, max }) => ({ message, current, max }));
   } catch (err) {
     return [];
   }

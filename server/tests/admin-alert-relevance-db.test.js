@@ -160,6 +160,22 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
     expect(retired.metadata.retired).toMatchObject({ by: 'alert-relevance', reason: 'A visit was booked' });
   });
 
+  test('a "called back, we still owe" bell closes when En route is pressed after it that day, for that customer only (owner 2026-12-27)', async () => {
+    // Noon Eastern yesterday, so "the same day" never crosses midnight.
+    const bellAt = new Date(`${etDateString(new Date(Date.now() - DAY))}T17:00:00Z`);
+    const mins = (m) => new Date(bellAt.getTime() + m * 60 * 1000);
+    const cases = { after: [mins(5), 'relevance'], before: [mins(-5), null], nextDay: [mins(24 * 60), null] };
+    const rows = {};
+    for (const [i, [name, [enRouteAt]]] of Object.entries(cases).entries()) {
+      const phone = `+1555555710${i}`;
+      const customer = await insert('customers', { first_name: name, phone });
+      await insert('scheduled_services', { customer_id: customer.id, scheduled_date: etDateString(enRouteAt), service_type: 'General Pest Control', status: 'confirmed', created_at: mins(-DAY / 60000), en_route_at: enRouteAt });
+      rows[name] = await bell({ category: 'missed_call', created_at: bellAt, metadata: { triggerKey: 'promise_chaser', dedupeKey: `promise_chaser:${name}:0:x`, payload: { customerId: customer.id, phone } } });
+    }
+    await relevance.runAdminAlertRelevanceSweep({ now: new Date() });
+    for (const [name, [, doneBy]] of Object.entries(cases)) expect([name, (await get(rows[name].id)).done_by]).toEqual([name, doneBy]);
+  });
+
   test('an add-a-service portal chat bell closes on a real handoff to its customer after the bell, never on sent_at alone, an earlier delivery or another customer\'s estimate (owner 2026-10-03)', async () => {
     const now = new Date();
     const bellAt = new Date(now.getTime() - 3 * 60 * 60 * 1000);
@@ -369,6 +385,90 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
       expect(closed.metadata.retired).toMatchObject({ by: 'alert-relevance', reason: 'Answered by text' });
     });
 
+    test('our text only promised to take them off the schedule: the alert stays until the calendar shows it (owner 2026-12-27)', async () => {
+      const t0 = mins(new Date(), -120);
+      const customer = await customerWith('+15555558002');
+      const { row } = await text({ customer, phone: customer.phone, at: t0, body: 'Please skip tomorrow.' });
+      const sent = await staffText(customer, customer.phone, mins(t0, 5), { message_body: "No problem, I'll pull you off the schedule for tomorrow.", operational_analysis: JSON.stringify({ version: 'test' }) });
+      const [promise] = await db('call_commitments').insert({ sms_log_id: sent.id, commitment_key: 'waves:other:test', party: 'waves', kind: 'other', status: 'open',
+        description: 'pull you off the schedule for tomorrow', due_at: mins(new Date(), 60),
+        sms_context: JSON.stringify({ basis: 'promise', customer_id: customer.id, calendar: { type: 'remove', day: '2026-12-28' } }) }).returning('id'); // goes with its text
+      await sweep();
+      expect((await get(row.id)).done_at).toBeNull();
+      await db('call_commitments').where({ id: promise.id }).update({ status: 'fulfilled' });
+      await sweep();
+      expect(await get(row.id)).toMatchObject({ done_by: 'relevance', resolution: 'Answered by text' });
+    });
+
+    test('their "See you then!" after our promise does not close the alert before the calendar shows it (owner 2026-12-27)', async () => {
+      const t0 = mins(new Date(), -60);
+      const customer = await customerWith('+15555558077');
+      const sent = await staffText(customer, customer.phone, t0, { message_body: "We'll be there at 9 a.m.", operational_analysis: JSON.stringify({ version: 'test' }) });
+      const [promise] = await db('call_commitments').insert({ sms_log_id: sent.id, commitment_key: 'waves:other:test', party: 'waves', kind: 'other', status: 'open',
+        description: 'be there at 9 a.m.', due_at: mins(t0, 120),
+        sms_context: JSON.stringify({ basis: 'promise', customer_id: customer.id, calendar: { type: 'visit', day: '2026-12-28' } }) }).returning('id');
+      const { row } = await text({ customer, phone: customer.phone, at: mins(t0, 5), body: "We'll see you then!" });
+      await sweep();
+      expect((await get(row.id)).done_at).toBeNull();
+      await db('call_commitments').where({ id: promise.id }).update({ status: 'fulfilled' });
+      await sweep();
+      expect(await get(row.id)).toMatchObject({ done_by: 'relevance' });
+    });
+
+    test('one alert per call: the next step closes once a lead alert for that call, or the same customer\'s next call, has one (owner 2026-12-27)', async () => {
+      const t0 = mins(new Date(), -120);
+      const customer = await customerWith('+15555558002');
+      const step = async (at) => {
+        const callSid = sid('CAN');
+        const call = await insert('call_log', { direction: 'inbound', from_phone: customer.phone, to_phone: BIZ, status: 'completed', twilio_call_sid: callSid, customer_id: customer.id, created_at: at });
+        return { call, row: await bell({ category: 'live_call_next_step', created_at: mins(at, 5), metadata: { dedupeKey: `live-call-next-step:${callSid}`, callSid, customerId: customer.id } }) };
+      };
+      const first = await step(t0);
+      const later = await step(mins(t0, 90));
+      await sweep();
+      expect([(await get(first.row.id)).done_at, (await get(later.row.id)).done_at]).toEqual([null, null]); // over an hour apart
+      const second = await step(mins(t0, 30));
+      await sweep();
+      expect(await get(first.row.id)).toMatchObject({ done_by: 'relevance', resolution: 'Covered by a newer alert for this customer' });
+      expect((await get(later.row.id)).done_at).toBeNull();
+      // Neither the activity log nor an FYI asks anybody for anything.
+      await bell({ category: 'lead', created_at: mins(t0, 98), metadata: { feed: 'activity', payload: { callLogId: later.call.id } } });
+      await bell({ category: 'new_lead', created_at: mins(t0, 99), metadata: { severity: 'fyi', payload: { callLogId: later.call.id } } });
+      await sweep();
+      expect((await get(later.row.id)).done_at).toBeNull();
+      await bell({ category: 'voicemail_callback', created_at: mins(t0, 100), metadata: { callLogId: later.call.id } });
+      await sweep();
+      expect((await get(later.row.id)).resolution).toBe('Covered by a newer alert for this customer');
+      expect(second.row.id).toBeTruthy();
+    });
+
+    test('a promised quote: an older link accepted since, or a resend held back, is not it; a real delivery is (owner 2026-12-27)', async () => {
+      const t0 = mins(new Date(), -120);
+      const customer = await customerWith('+15555558078');
+      const { row } = await text({ customer, phone: customer.phone, at: t0, body: 'Can you send me a lawn quote?' });
+      const sent = await staffText(customer, customer.phone, mins(t0, 5), { message_body: "I'll send that quote over.", operational_analysis: JSON.stringify({ version: 'test' }) });
+      await db('call_commitments').insert({ sms_log_id: sent.id, commitment_key: 'waves:send_estimate:test', party: 'waves', kind: 'send_estimate', status: 'open',
+        description: 'send the quote', sms_context: JSON.stringify({ basis: 'promise', customer_id: customer.id }) });
+      const stamp = (at) => JSON.stringify({ deliveryState: { firstDeliveredAt: mins(t0, -600).toISOString(), lastDeliveredAt: at.toISOString() } });
+      const quote = await insert('estimates', { status: 'accepted', customer_id: customer.id, sent_at: mins(t0, 20), accepted_at: mins(t0, 30), estimate_data: stamp(mins(t0, -600)) });
+      await sweep();
+      expect((await get(row.id)).done_at).toBeNull();
+      await db('estimates').where({ id: quote.id }).update({ estimate_data: stamp(mins(t0, 40)) });
+      await sweep();
+      expect(await get(row.id)).toMatchObject({ done_by: 'relevance' });
+    });
+
+    test('a live-call upset alert closes when the call ends (owner 2026-12-27)', async () => {
+      const callSid = sid('CAU');
+      const call = await insert('call_log', { direction: 'inbound', from_phone: '+15555558002', to_phone: BIZ, status: 'in-progress', twilio_call_sid: callSid });
+      const row = await bell({ category: 'live_call_upset', metadata: { dedupeKey: `live-call-upset:${callSid}` } });
+      await sweep();
+      expect((await get(row.id)).done_at).toBeNull();
+      await db('call_log').where({ id: call.id }).update({ status: 'completed' });
+      await sweep();
+      expect(await get(row.id)).toMatchObject({ done_by: 'relevance', resolution: 'The call ended' });
+    });
+
     test('Undo on a text somebody answered: the same answer never closes it again, the next one does (owner 2026-12-24)', async () => {
       const NotificationService = require('../services/notification-service');
       const t0 = mins(new Date(), -120);
@@ -567,7 +667,7 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
         source: 'collections_voice', twilio_call_sid: sid('CAO'), created_at: mins(t0, 22), duration_seconds: 120, metadata: JSON.stringify({ bridged_at: mins(t0, 22).toISOString() }) });
       // An automated text is not a person's.
       await staffText(cases.automated.customer, cases.automated.phone, mins(t0, 20), { message_type: 'missed_call_followup', metadata: JSON.stringify({}) });
-      // The promise chaser shares the category and is not this class's: untouched.
+      // A promise-chaser bell closes on the same contact, judged from the bell's own time (owner 2026-12-27).
       const chaser = await bell({ category: 'missed_call', created_at: mins(t0, 3), metadata: { triggerKey: 'promise_chaser', dedupeKey: 'promise_chaser:x:y', payload: { phone: cases.callBack.phone } } });
 
       await sweep();
@@ -580,7 +680,7 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
       expect(await reason('unknown')).toEqual(['relevance', 'Answered by text']);
       expect(await reason('voicemail')).toEqual(['relevance', 'Answered by text']);
       for (const open of ['earlier', 'unspoken', 'automated']) expect(await reason(open)).toBeNull();
-      expect((await get(chaser.id)).done_at).toBeNull();
+      expect((await get(chaser.id)).resolution).toBe('A person called back');
     });
 
     // GATE_CALL_HOLD: the star-key hold sent the caller to voicemail (call-hold.js raiseVoicemailAlert). The held call was
@@ -980,11 +1080,21 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
       await visitFor(await customerWith('+15555558190'), mins(vmAt, 30));
       const sharedPhone = await mk(null);
       await visitFor(await customerWith(sharedPhone.phone), mins(vmAt, 30));
-      const stays = [nextDay, beforeCall, cancelled, noShow, noVisit, overMidnight, other, sharedPhone];
+      // En route pressed after the voicemail closes it too; pressed before it, or on a visit then cancelled, does not (owner 2026-12-27).
+      const enRoute = async (at, status) => {
+        const made = await mk(null);
+        await visitFor(made.customer, null, status);
+        await db('scheduled_services').where({ customer_id: made.customer.id }).update({ en_route_at: at });
+        return made;
+      };
+      const onTheWay = await enRoute(mins(vmAt, 10), 'confirmed');
+      const alreadyOnTheWay = await enRoute(mins(vmAt, -10), 'confirmed');
+      const calledOff = await enRoute(mins(vmAt, 10), 'cancelled');
+      const stays = [alreadyOnTheWay, calledOff, nextDay, beforeCall, cancelled, noShow, noVisit, overMidnight, other, sharedPhone];
 
       // Closes the one, with the wording.
       await sweep();
-      expect(await get(sameDay.row.id)).toMatchObject({ done_by: 'relevance', resolution: WENT_AHEAD });
+      for (const c of [sameDay, onTheWay]) expect(await get(c.row.id)).toMatchObject({ done_by: 'relevance', resolution: WENT_AHEAD });
       for (const c of stays) expect((await get(c.row.id)).done_at).toBeNull();
       // The visit stops holding (it is cancelled): the re-arm pass puts the bell back, unread.
       await db('scheduled_services').where({ customer_id: sameDay.customer.id }).update({ status: 'cancelled' });

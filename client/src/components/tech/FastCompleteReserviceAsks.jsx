@@ -118,7 +118,7 @@ export default function FastCompleteReserviceAsks({ asks, locked = false }) {
     return (
       <section className="tech-visit-choice-section" aria-label="They told us">
         <p className="tech-visit-feedback" role="status">{ASKS_LOAD_FAILED}</p>
-        <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" disabled={locked} onClick={asks.retry}>Retry</Button>
+        <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" disabled={locked} onClick={asks.retry}>Retry</Button>
       </section>
     );
   }

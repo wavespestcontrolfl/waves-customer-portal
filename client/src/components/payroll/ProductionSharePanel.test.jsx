@@ -39,7 +39,6 @@ describe('Production share preview', () => {
   it('shows the week, marks stops that need review, and saves numbers as cents and basis points', async () => {
     const call = vi.fn(async (path) => (path.startsWith('/production-share/preview') ? answerFor(path) : {}));
     render(<ProductionSharePanel call={call} technicians={TECHS} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Open the production share preview' }));
     // A former employee is not offered.
     expect(screen.queryByRole('option', { name: 'Sample Former' })).toBeNull();
     expect(call).not.toHaveBeenCalled();
@@ -71,7 +70,6 @@ describe('Production share preview', () => {
   it('keeps Save and the three level presets on one swipe row', async () => {
     const call = vi.fn(async (path) => (path.startsWith('/production-share/preview') ? answerFor(path, { settings: null, configured: false }) : {}));
     render(<ProductionSharePanel call={call} technicians={TECHS} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Open the production share preview' }));
     fireEvent.change(screen.getByLabelText('Employee'), { target: { value: 'tech-a' } });
     fireEvent.click(screen.getByRole('button', { name: 'Show the week' }));
     await screen.findByLabelText('Week summary');
@@ -85,7 +83,6 @@ describe('Production share preview', () => {
   it('loads Tech I Waterfall defaults and submits all 6 Waterfall fields', async () => {
     const call = vi.fn(async (path) => (path.startsWith('/production-share/preview') ? answerFor(path, { settings: null, configured: false }) : {}));
     render(<ProductionSharePanel call={call} technicians={TECHS} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Open the production share preview' }));
     fireEvent.change(screen.getByLabelText('Employee'), { target: { value: 'tech-a' } });
     fireEvent.click(screen.getByRole('button', { name: 'Show the week' }));
     await screen.findByLabelText('Week summary');
@@ -122,7 +119,6 @@ describe('Production share preview', () => {
     };
     const call = vi.fn(async (path) => (path.startsWith('/production-share/preview') ? answerFor(path, waterfallPreview) : {}));
     render(<ProductionSharePanel call={call} technicians={TECHS} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Open the production share preview' }));
     fireEvent.change(screen.getByLabelText('Employee'), { target: { value: 'tech-a' } });
     fireEvent.click(screen.getByRole('button', { name: 'Show the week' }));
     await screen.findByLabelText('Waterfall share breakdown');
@@ -160,7 +156,6 @@ describe('Production share preview', () => {
   it('shows refunds on shared invoices that could not be split', async () => {
     const call = vi.fn(async (path) => answerFor(path, { unallocatedRefundCents: 1200 }));
     render(<ProductionSharePanel call={call} technicians={TECHS} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Open the production share preview' }));
     fireEvent.change(screen.getByLabelText('Employee'), { target: { value: 'tech-a' } });
     fireEvent.click(screen.getByRole('button', { name: 'Show the week' }));
     expect(await screen.findByText(/Refunds of \$12\.00 are on shared invoices/)).toBeInTheDocument();
@@ -173,7 +168,6 @@ describe('Production share preview', () => {
     };
     const call = vi.fn(async (path) => answerFor(path, { stops: [flagged], needsReview: [flagged] }));
     render(<ProductionSharePanel call={call} technicians={TECHS} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Open the production share preview' }));
     fireEvent.change(screen.getByLabelText('Employee'), { target: { value: 'tech-a' } });
     fireEvent.click(screen.getByRole('button', { name: 'Show the week' }));
     expect(await screen.findByText('Refund recorded')).toBeInTheDocument();
@@ -193,7 +187,6 @@ describe('Production share preview', () => {
     };
     const call = vi.fn(async (path) => answerFor(path, { stops: [aside], needsReview: [aside] }));
     render(<ProductionSharePanel call={call} technicians={TECHS} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Open the production share preview' }));
     fireEvent.change(screen.getByLabelText('Employee'), { target: { value: 'tech-a' } });
     fireEvent.click(screen.getByRole('button', { name: 'Show the week' }));
     expect(await screen.findByText('New refund since you set it')).toBeInTheDocument();
@@ -207,7 +200,6 @@ describe('Production share preview', () => {
     const flagged = { visitId: 'v6', workDate: '2026-09-16', serviceType: 'Pest Control', kind: 'refund_flagged', creditCents: 0, needsReview: true, readOnly: true, reason: 'Paid by a final pay run: this is what it was paid with.' };
     const call = vi.fn(async (path) => answerFor(path, { stops: [owner, flagged], needsReview: [flagged] }));
     render(<ProductionSharePanel call={call} technicians={TECHS} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Open the production share preview' }));
     fireEvent.change(screen.getByLabelText('Employee'), { target: { value: 'tech-a' } });
     fireEvent.click(screen.getByRole('button', { name: 'Show the week' }));
     await screen.findByText('Set by the owner');
@@ -220,7 +212,6 @@ describe('Production share preview', () => {
   it('says a final check recorded no production share', async () => {
     const call = vi.fn(async (path) => answerFor(path, { recordedNoProductionShare: true, configured: false, stops: [], needsReview: [], takeBackToSet: [], takeBackAnswers: [], takeBacks: [] }));
     render(<ProductionSharePanel call={call} technicians={TECHS} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Open the production share preview' }));
     fireEvent.change(screen.getByLabelText('Employee'), { target: { value: 'tech-a' } });
     fireEvent.click(screen.getByRole('button', { name: 'Show the week' }));
     expect(await screen.findByText(/recorded no production share/)).toBeInTheDocument();
@@ -233,7 +224,6 @@ describe('Production share preview', () => {
     const open = async (patch) => {
       const call = vi.fn(async (path) => (path.startsWith('/production-share/preview') ? answerFor(path, patch) : {}));
       render(<ProductionSharePanel call={call} technicians={TECHS} />);
-      fireEvent.click(screen.getByRole('button', { name: 'Open the production share preview' }));
       fireEvent.change(screen.getByLabelText('Employee'), { target: { value: 'tech-a' } });
       fireEvent.click(screen.getByRole('button', { name: 'Show the week' }));
       await screen.findByLabelText('Refunds on paid stops');
@@ -302,7 +292,6 @@ describe('Production share preview', () => {
           : { takeBackToSet: [{ ...toSet, newSignals: ['pay:y:500'], reason: 'new', previousCents: 30000, answerRevision: '7:t', signalRevision: 'sig-new' }], takeBackAnswers: [{ ...answered, newSignals: ['pay:y:500'], signalRevision: 'sig-new' }], takeBacks: [] });
       });
       render(<ProductionSharePanel call={call} technicians={TECHS} />);
-      fireEvent.click(screen.getByRole('button', { name: 'Open the production share preview' }));
       fireEvent.change(screen.getByLabelText('Employee'), { target: { value: 'tech-a' } });
       fireEvent.click(screen.getByRole('button', { name: 'Show the week' }));
       await screen.findByLabelText('Refunds on paid stops');
@@ -322,7 +311,6 @@ describe('Production share preview', () => {
     it('shows no section for a week with no refunds on paid stops', async () => {
       const call = vi.fn(async (path) => answerFor(path, { takeBackToSet: [], takeBackAnswers: [], takeBacks: [] }));
       render(<ProductionSharePanel call={call} technicians={TECHS} />);
-      fireEvent.click(screen.getByRole('button', { name: 'Open the production share preview' }));
       fireEvent.change(screen.getByLabelText('Employee'), { target: { value: 'tech-a' } });
       fireEvent.click(screen.getByRole('button', { name: 'Show the week' }));
       await screen.findByLabelText('Week summary');
@@ -336,7 +324,6 @@ describe('Production share preview', () => {
       throw new Error('This action is limited to the owner account.');
     });
     render(<ProductionSharePanel call={call} technicians={TECHS} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Open the production share preview' }));
     fireEvent.change(screen.getByLabelText('Employee'), { target: { value: 'tech-a' } });
     fireEvent.click(screen.getByRole('button', { name: 'Show the week' }));
     await screen.findByLabelText('Week summary');
@@ -350,7 +337,6 @@ describe('Production share preview', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('limited to the owner account');
   });
 
-  const open = () => fireEvent.click(screen.getByRole('button', { name: 'Open the production share preview' }));
   const show = async (call, id = 'tech-a', week = '2026-09-14') => {
     fireEvent.change(screen.getByLabelText('Employee'), { target: { value: id } });
     fireEvent.change(screen.getByLabelText('Week starting (Monday)'), { target: { value: week } });
@@ -361,7 +347,6 @@ describe('Production share preview', () => {
   it('drops the week on screen, with its numbers form, as soon as the employee or the week changes, including Week before', async () => {
     const call = vi.fn(async (path) => answerFor(path));
     render(<ProductionSharePanel call={call} technicians={[...TECHS, { id: 'tech-b', name: 'Sample Bravo' }]} />);
-    open();
     await show(call);
     expect(screen.getByRole('form', { name: 'Production share numbers' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Week before' }));
@@ -380,7 +365,6 @@ describe('Production share preview', () => {
     let release;
     const call = vi.fn(() => new Promise((resolve) => { release = () => resolve(PREVIEW); }));
     render(<ProductionSharePanel call={call} technicians={[...TECHS, { id: 'tech-b', name: 'Sample Bravo' }]} />);
-    open();
     fireEvent.change(screen.getByLabelText('Employee'), { target: { value: 'tech-a' } });
     fireEvent.change(screen.getByLabelText('Week starting (Monday)'), { target: { value: '2026-09-14' } });
     fireEvent.click(screen.getByRole('button', { name: 'Show the week' }));
@@ -396,7 +380,6 @@ describe('Production share preview', () => {
   it('saves the numbers for the employee and week that were loaded', async () => {
     const call = vi.fn(async (path) => (path.startsWith('/production-share/preview') ? answerFor(path) : {}));
     render(<ProductionSharePanel call={call} technicians={TECHS} />);
-    open();
     await show(call);
     fireEvent.click(screen.getByRole('button', { name: 'Save numbers' }));
     await waitFor(() => expect(call).toHaveBeenCalledWith('/production-share/settings', expect.anything()));
@@ -412,7 +395,6 @@ describe('Production share preview', () => {
       return Promise.resolve(answerFor(path));
     });
     render(<ProductionSharePanel call={call} technicians={[...TECHS, { id: 'tech-b', name: 'Sample Bravo' }]} />);
-    open();
     await show(call);
     fireEvent.click(screen.getByRole('button', { name: 'Save numbers' }));
     await waitFor(() => expect(call).toHaveBeenCalledWith('/production-share/settings', expect.anything()));
@@ -429,7 +411,6 @@ describe('Production share preview', () => {
     const forms = (stops) => async () => {
       const call = vi.fn(async (path) => (path.startsWith('/production-share/preview') ? answerFor(path, { stops }) : {}));
       render(<ProductionSharePanel call={call} technicians={TECHS} />);
-      open();
       await show(call);
       return call;
     };
@@ -457,7 +438,6 @@ describe('Production share preview', () => {
         return answerFor(path);
       });
       render(<ProductionSharePanel call={call} technicians={TECHS} />);
-      open();
       await show(call);
       fireEvent.change(screen.getByLabelText('Credit ($)'), { target: { value: '10' } });
       fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'why' } });
@@ -473,7 +453,6 @@ describe('Production share preview', () => {
         return Promise.resolve(answerFor(path));
       });
       render(<ProductionSharePanel call={call} technicians={[...TECHS, { id: 'tech-b', name: 'Sample Bravo' }]} />);
-      open();
       await show(call);
       fireEvent.change(screen.getByLabelText('Credit ($)'), { target: { value: '10' } });
       fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'why' } });
@@ -538,7 +517,6 @@ describe('Production share preview', () => {
         return Promise.resolve(answerFor(path));
       });
       render(<ProductionSharePanel call={call} technicians={TECHS} />);
-      open();
       await show(call);
       const previews = () => call.mock.calls.filter(([path]) => path.startsWith('/production-share/preview')).length;
       fireEvent.change(screen.getByLabelText('Credit ($)'), { target: { value: '10' } });
@@ -581,7 +559,6 @@ describe('Production share preview', () => {
       let revision = 'rev-a';
       const call = vi.fn(async (path) => (path.startsWith('/production-share/preview') ? answerFor(path, { stops: [row(revision)] }) : {}));
       render(<ProductionSharePanel call={call} technicians={TECHS} />);
-      open();
       await show(call);
       fireEvent.change(screen.getByLabelText('Credit ($)'), { target: { value: '33' } });
       fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'typed' } });

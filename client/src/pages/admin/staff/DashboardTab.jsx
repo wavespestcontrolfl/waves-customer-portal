@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import { useState, useEffect, useCallback, useId } from "react";
+import { useState, useEffect, useCallback, useId, useRef } from "react";
 import { Badge, Button, Card, CardTitle, UiSurface } from "../../../components/ui";
 import ChartsTab from "../../../components/dashboard/ChartsTab";
 import SliderCard from "../../../components/dashboard/SliderCard";
@@ -22,6 +22,12 @@ function activityWords(shift, restricted) {
   return what ? `On a job: ${what}` : "On a job";
 }
 
+// Job time out of clocked time, the open shift included. No clocked time has no share.
+const utilizationOf = (rows, openMin) => {
+  const shiftMin = sumOf(rows, (d) => num(d.total_shift_minutes)) + openMin;
+  return shiftMin > 0 ? Math.min(100, (sumOf(rows, (d) => num(d.total_job_minutes)) / shiftMin) * 100) : null;
+};
+
 // One tech: clocked in or off, what they are doing, and today's numbers.
 function TechCard({ tech, shift, summary, restricted, nowMs }) {
   const titleId = useId();
@@ -32,7 +38,7 @@ function TechCard({ tech, shift, summary, restricted, nowMs }) {
     stats.push(
       ["Jobs", summary.job_count || 0],
       ["Revenue", fmt(num(summary.revenue_generated))],
-      ["Utilization", fmtPct(num(summary.utilization_pct))],
+      ["Utilization", fmtPct(utilizationOf([summary], openMin))],
     );
   }
   return (
@@ -66,13 +72,12 @@ function TodayCard({ data, restricted, nowMs }) {
         const otMin = Math.min(paidMin, Math.max(0, num(d.overtime_minutes)));
         return ((paidMin - otMin + otMin * 1.5) / 60) * rateOf(d.technician_id);
       }) + sumOf(activeShifts, (sh) => (openMinutes(sh, nowMs) / 60) * rateOf(sh.technician_id));
-    const shiftMin = sumOf(todaySummaries, (d) => num(d.total_shift_minutes)) + openMin;
-    const util = shiftMin > 0 ? (sumOf(todaySummaries, (d) => num(d.total_job_minutes)) / shiftMin) * 100 : 0;
+    const util = utilizationOf(todaySummaries, openMin);
     stats.push(
       ["Labor cost", fmt(laborCost)],
       ["Revenue", fmt(sumOf(todaySummaries, (d) => num(d.revenue_generated)))],
       ["Jobs", sumOf(todaySummaries, (d) => d.job_count || 0)],
-      ["Utilization", fmtPct(util), util < 50 ? "alert" : util < 70 ? "warn" : undefined],
+      ["Utilization", fmtPct(util), util == null ? undefined : util < 50 ? "alert" : util < 70 ? "warn" : undefined],
     );
   }
   return (
@@ -116,12 +121,15 @@ function ThisWeek({ data, techs, restricted }) {
 export function DashboardTab({ showToast }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const loaded = useRef(false);
 
   const load = useCallback(async () => {
     try {
       setData(await adminFetch("/admin/timetracking"));
+      loaded.current = true;
     } catch {
-      showToast("Failed to load dashboard");
+      // With nothing on screen yet, the page itself says so.
+      if (loaded.current) showToast("Failed to load dashboard");
     }
     setLoading(false);
   }, [showToast]);

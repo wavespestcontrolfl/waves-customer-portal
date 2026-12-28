@@ -501,7 +501,7 @@ describe('verifyReplyText — public-surface safety net', () => {
     expect(verify(good('Hi Dana, glad the service hit the mark. Thanks for having us out to the house.'), g)).toBeNull();
     // An account service category makes its words sourced.
     const g2 = grounding({ text: 'Great service!', mentionedTechNames: [], topics: [], account: { relationship: 'recurring', tenure: 'long_term', serviceCategories: ['mosquito control'], city: null } });
-    expect(verify(good('Hi Dana, glad you trust us with the mosquito control. Thanks for sticking with us over the years.'), g2)).toBeNull();
+    expect(verify(good('Hi Dana, glad you trust us with the mosquito control. Thanks for sticking with us.'), g2)).toBeNull();
     // …the category sources the NAME only; "Great service!" states no
     // outcome, so an efficacy idiom about it is unsourced (round-6 P1).
     expect(verify(good('Hi Dana, glad the mosquito control is doing its job.'), g2)).toBe('unlisted_service_claim');
@@ -636,6 +636,8 @@ describe('verifyReplyText — public-surface safety net', () => {
   test('quantified tenure needs the whole phrase in the review', () => {
     const g = grounding({ text: '10/10 great service', mentionedTechNames: [], topics: [], account: { relationship: 'recurring', tenure: 'long_term', serviceCategories: ['pest control'], city: null } });
     expect(verify(good('Hi Dana, thank you for trusting us with the pest control for 10 years.'), g)).toBe('unlisted_relationship_claim');
+    expect(verify(good('Hi Dana, thank you for sticking with us over the years for the pest control.'), g)).toBe('unlisted_relationship_claim');
+    g.account.tenure = 'multi_year';
     expect(verify(good('Hi Dana, thank you for sticking with us over the years for the pest control.'), g)).toBeNull();
     const g2 = grounding({ text: 'Ten years with them and still great.', mentionedTechNames: [], topics: [], account: null });
     expect(verify(good('Hi Dana, ten years is a long run and we are glad to still be the ones you call.'), g2)).toBeNull();
@@ -846,9 +848,9 @@ describe('2026-09-24 round-6 P1 fixes: outcome idioms, negated membership, reply
     expect(Drafter.verifyReplyText(good(`Hi Dana,\n\n${line}`), genericGrounding())).toBe('unlisted_service_claim');
   });
   test.each([
-    'Thanks for choosing us for the cockroach treatment.',
+    'Thanks for choosing us for cockroach treatment.',
     'Glad we could help with the cockroach treatment.',
-    'Glad you chose us for the cockroach treatment at your home.',
+    'Glad you chose us for cockroach treatment at your home.',
   ])('the fixed frames pass (round 12): %s', (line) => {
     expect(Drafter.verifyReplyText(good(`Hi Dana,\n\n${line}`), genericGrounding())).toBeNull();
   });
@@ -889,12 +891,12 @@ describe('2026-09-24 round-6 P1 fixes: outcome idioms, negated membership, reply
 
 describe('2026-11-19 owner ruling: the app is always "the Waves app"', () => {
   const appReview = 'The Waves app and notifications are excellent! Marcus was great.';
-  test('the system prompt carries the rule and the version moved to reply-v3', () => {
+  test('the system prompt carries the rule and the version moved to reply-v4', () => {
     const sys = Drafter.buildSystemPrompt(grounding(), 'service_quality');
     expect(sys).toContain('call it "the Waves app"');
     expect(sys).toContain('"the Waves Pest Control app" or "App Store"');
     expect(sys).toContain('Never "the app", "our app", "your app"');
-    expect(Drafter.REPLY_VERSION).toBe('reply-v3');
+    expect(Drafter.REPLY_VERSION).toBe('reply-v4');
   });
   test('the rewrite fixes each mention whose article is known and leaves every other word alone', () => {
     const w = AppName.wavesApp;
@@ -992,7 +994,7 @@ describe('2026-11-19 owner ruling: the app is always "the Waves app"', () => {
     const g = grounding({ text: appReview });
     mockDispatch.mockResolvedValueOnce({ ok: true, text: good('Hi Dana,\n\nThank you for the kind words about the app and Marcus.') });
     const r = await Drafter.draftReviewReply({ grounding: g, recentReplies: [] });
-    expect(r).toMatchObject({ ok: true, attempts: 1, version: 'reply-v3' });
+    expect(r).toMatchObject({ ok: true, attempts: 1, version: 'reply-v4' });
     expect(r.text).toContain('words about the Waves app and Marcus');
     expect(Drafter.verifyReplyText(r.text, g)).toBeNull();
     // A reply the model wraps in quotes: the quotes come off first, then "our app" at a paragraph start becomes "The Waves app".
@@ -1007,7 +1009,7 @@ describe('2026-11-19 owner ruling: the app is always "the Waves app"', () => {
       .mockResolvedValueOnce({ ok: true, text: good('Hi Dana,\n\nGlad your family finds Waves app helpful, and thank you for the kind words about Marcus.') })
       .mockResolvedValueOnce({ ok: true, text: good('Hi Dana,\n\nThank you for the kind words about the Waves app and Marcus.') });
     const r = await Drafter.draftReviewReply({ grounding: g, recentReplies: [] });
-    expect(r).toMatchObject({ ok: true, attempts: 2, rejections: ['app_name'], version: 'reply-v3' });
+    expect(r).toMatchObject({ ok: true, attempts: 2, rejections: ['app_name'], version: 'reply-v4' });
     expect(r.rejectionDetails).toEqual([{ attempt: 1, code: 'app_name', span: 'app' }]);
     expect(r.text).toContain('words about the Waves app and Marcus');
     expect(mockDispatch.mock.calls[1][1].text).toContain('named the app wrong: write "the Waves app" word for word');
@@ -1111,10 +1113,10 @@ describe('2026-09-25 pre-push round 2: subject-scoped outcome fallback / opener 
   test('service-phrase spans match names joined by "&" or a hyphen, not just plain whitespace (2026-09-25 P2 fix)', () => {
     const g1 = grounding({ text: 'Great service.', mentionedTechNames: [], topics: [] });
     g1.allow.servicePhrases = ['flea tick treatment'];
-    expect(Drafter.verifyReplyText(good('Hi Dana,\n\nGlad you chose the Flea & Tick Treatment.'), g1)).toBeNull();
+    expect(Drafter.verifyReplyText(good('Hi Dana,\n\nGlad you chose the flea & tick treatment.'), g1)).toBeNull();
     const g2 = grounding({ text: 'Great service.', mentionedTechNames: [], topics: [] });
     g2.allow.servicePhrases = ['one time pest control'];
-    expect(Drafter.verifyReplyText(good('Hi Dana,\n\nGlad you chose the One-Time Pest Control for your home.'), g2)).toBeNull();
+    expect(Drafter.verifyReplyText(good('Hi Dana,\n\nGlad you chose the one-time pest control for your home.'), g2)).toBeNull();
   });
   test('membership/plan claims are sourced ONLY by the review\'s own words — a recurring account alone is not enough (2026-09-25 round-3 fix)', () => {
     const gNoAccount = grounding({ text: 'Great service.', mentionedTechNames: [], topics: [], account: null });

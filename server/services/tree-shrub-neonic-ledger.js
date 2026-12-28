@@ -159,7 +159,7 @@ async function loadNeonicLedgerRows(database, svc, serviceDate) {
     });
   scopeHistoryToTreatment(query, database, { propertyId: svc.property_id || null, excludeScheduledServiceId: svc.id }, 'pah');
   const rows = await query.select(
-    'pah.id', 'pah.service_record_id', 'pah.quantity_applied', 'pah.quantity_unit',
+    'pah.id', 'pah.service_record_id', 'pah.quantity_applied', 'pah.quantity_unit', 'pah.product_id',
     // The name and ingredient FROZEN when the application was recorded win over the catalog's
     // current ones: renaming a product or editing its ingredient must not re-class its history.
     database.raw('COALESCE(sp.product_name, pc.name) as product_name'),

@@ -211,17 +211,23 @@ function usualReading(product, common, dimension) {
   const usage = usageUnit(product, dimension);
   // In the unit the row opens in, always: a reading of "8 oz" beside a box in pounds would record 8 lb.
   const inUsage = usage && IN_BASE_UNIT[unit] ? (amount * IN_BASE_UNIT[unit]) / IN_BASE_UNIT[usage] : null;
-  if (inUsage) return { text: amountText(Number(inUsage.toFixed(2)) || inUsage, usage), unit: usage };
+  if (inUsage) return { text: amountText(usage === "oz" ? inUsage : Number(inUsage.toFixed(2)) || inUsage, usage), unit: usage };
   const text = formatMeasuredAmount(amount, unit || common.usualUnit, { spoons: false });
   return { text, unit: readingUnit(text, dimension) };
 }
 
+/** Celsius comes with a cup marked in ounces, so it is ounces on every screen (owner 2026-12-26). */
+export const hasOunceCup = (name) => /^celsius\b/i.test(String(name || "").trim());
+const ounces = (amount) => Number(amount < 1 ? amount.toPrecision(3) : amount.toFixed(2));
+
 /**
  * The one unit a product is used in (owner 2026-12-26: "specific to what the typical usage rate is"): its label rate's own, so Certainty
- * and Celsius are grams, a granule is pounds and a spray is fluid ounces. Null for a liquid or a count whose catalog row names no rate.
+ * is grams, a granule is pounds and a spray is fluid ounces. Null for a liquid or a count whose catalog row names no rate.
+ * Celsius is ounces: it is measured in its own cup, marked in ounces.
  */
 function usageUnit(product, dimension) {
   if (isGelProduct(product)) return "g";
+  if (hasOunceCup(product?.name)) return "oz";
   const unit = measureUnit(product?.default_unit || product?.rate_unit, dimension);
   if (dimension !== "weight") return unit;
   // Anything dry that is not spread by the pound goes on the scale.
@@ -253,11 +259,17 @@ export const hasAmount = (row) => submittedAmount(row.totalAmount, row.amountUni
 /** An amount in the unit it was entered in: "0.25 fl oz", "5 g"; teaspoons only where the technician picked teaspoons. */
 export function amountText(amount, unit) {
   if (unit === "tsp") return formatMeasuredAmount(Number(amount) / TSP_PER_FL_OZ, "fl_oz");
+  if (unit === "oz" && Number(amount) > 0) return `${ounces(Number(amount))} oz`;
   return formatMeasuredAmount(amount, unit, { spoons: false });
 }
 
-/** A row's amount as people read it: "4 fl oz", "8 blocks". */
-export const rowAmount = (row) => (row.dimension === "block" ? blockText(row.totalAmount) : amountText(row.totalAmount, row.amountUnit));
+const G_PER_OZ = 28.3495;
+/** A row's amount as people read it: "4 fl oz", "8 blocks". Celsius worked out from gallons is kept in grams, for the exact record, and read in ounces. */
+export function rowAmount(row) {
+  if (row.dimension === "block") return blockText(row.totalAmount);
+  if (row.amountUnit === "g" && !row.unitPicked && hasOunceCup(row.name) && Number(row.totalAmount) > 0) return amountText(row.totalAmount / G_PER_OZ, "oz");
+  return amountText(row.totalAmount, row.amountUnit);
+}
 
 /**
  * The usual amount on these visits as a number and a row unit ({ amount, unit }),

@@ -41,6 +41,9 @@ describe('server-side service booking policy (service-booking-policy.js)', () =>
     const now = new Date('2026-12-08T15:00:00Z'); // 10:00 AM ET
     expect(evaluateBookingSlotPolicy({ serviceKeys: ['german_roach'], date: '2026-12-09', startTime: '14:00', now }))
       .toMatchObject({ ok: false, code: 'PREP_LEAD_TIME', requiredHours: 48 });
+    // The Cockroach Treatment takes no notice online (owner 2026-12-28).
+    expect(evaluateBookingSlotPolicy({ serviceKeys: ['cockroach_control'], serviceLabels: ['Cockroach Treatment Service'], date: '2026-12-09', startTime: '09:00', now }))
+      .toEqual({ ok: true });
     expect(evaluateBookingSlotPolicy({ serviceKeys: ['german_roach'], date: '2026-12-10', startTime: '10:00', now }))
       .toEqual({ ok: true });
     expect(evaluateBookingSlotPolicy({ serviceKeys: ['flea_tick'], date: '2026-12-10', startTime: '09:00', now }))
@@ -173,7 +176,7 @@ describe('owner-locked Dec 8 service timeframe formulas and routing', () => {
     expect(bookingServiceFor('Cockroach Treatment Service')).toEqual({ id: 'pest_control', label: 'Pest Control' });
     // Verified catalog keys route to their exact 2-visit package funnel keys.
     expect(bookingServiceFor('Cockroach Treatment Service', { catalogServiceKey: 'cockroach_control' })).toEqual({ id: 'cockroach_control', label: 'Cockroach Treatment Service' });
-    expect(bookingServiceFor('Vehicle German Roach Treatment', { catalogServiceKey: 'vehicle_german_roach' })).toEqual({ id: 'vehicle_german_roach', label: 'Vehicle German Roach Treatment' });
+    expect(bookingServiceFor('Vehicle German Roach Treatment', { catalogServiceKey: 'vehicle_german_roach' })).toEqual({ id: 'vehicle_german_roach', label: 'Cockroach Treatment Service (Vehicle)' });
     expect(bookingServiceFor('Kitchen Cleanout Package', 'cockroach_control')).toEqual({ id: 'cockroach_control', label: 'Cockroach Treatment Service' });
     // Non-package unlocked <=2h services still map cleanly by label or key.
     expect(bookingServiceFor('Fire Ant Yard Treatment')).toEqual({ id: 'area_addon_fire_ant_yard', label: 'Fire Ant Yard Treatment' });
@@ -234,13 +237,16 @@ describe('owner-locked Dec 8 service timeframe formulas and routing', () => {
     expect(policy.evaluateBookingSlotPolicy({ serviceKeys: ['bee_wasp_removal'], serviceLabels: ['Paper Wasp Removal'], date: '2026-07-15', startTime: '10:00', now }))
       .toEqual({ ok: true });
 
+    // Fire Ant Yard books only from a quote that carries it (owner 2026-12-27).
+    const quoteId = '44444444-4444-4444-8444-444444444444';
+    const quote = { estimate_data: { result: { oneTime: { items: [{ service: 'area_addon_fire_ant_yard', price: 129 }] } } } };
     // Confirming area_addon_fire_ant_yard invokes assertSelfBookingAddOnLimits (fails closed when history unavailable).
     const areaLimits = require('../services/area-addon-limits');
     const limitSpy = jest.spyOn(areaLimits, 'assertSelfBookingAddOnLimits').mockRejectedValueOnce(
       Object.assign(new Error('Yearly limit reached'), { statusCode: 409, code: 'AREA_ADDON_YEARLY_LIMIT_REACHED' }),
     );
     const okFireAntDb = jest.fn(() => ({
-      where: jest.fn(() => ({ first: jest.fn(async () => ({ id: 'svc-fa', service_key: 'area_addon_fire_ant_yard', is_active: true, is_archived: false, booking_enabled: true })) })),
+      where: jest.fn(() => ({ first: jest.fn(async () => ({ ...quote, id: 'svc-fa', service_key: 'area_addon_fire_ant_yard', is_active: true, is_archived: false, booking_enabled: true })) })),
     }));
     okFireAntDb.schema = { hasColumn: jest.fn(async () => true) };
     await expect(policy.resolveSelfBookingCatalogLink(okFireAntDb, {
@@ -249,6 +255,7 @@ describe('owner-locked Dec 8 service timeframe formulas and routing', () => {
       catalogKeys: policy.UNLOCKED_FUNNEL_CATALOG_KEYS,
       customerId: '11111111-1111-4111-8111-111111111111',
       propertyId: '22222222-2222-4222-8222-222222222222',
+      quoteId,
       date: '2026-07-15',
     })).rejects.toMatchObject({ statusCode: 409, code: 'AREA_ADDON_YEARLY_LIMIT_REACHED' });
     expect(limitSpy).toHaveBeenCalledWith(okFireAntDb, expect.objectContaining({
@@ -259,10 +266,10 @@ describe('owner-locked Dec 8 service timeframe formulas and routing', () => {
 
     // Estimate-linked fire-ant confirm resolves property/address from sourceEstimateId using existing estimates columns (property_id, address).
     const estLimitSpy = jest.spyOn(areaLimits, 'assertSelfBookingAddOnLimits').mockResolvedValueOnce(undefined);
-    const estFirstSpy = jest.fn(async () => ({ property_id: '33333333-3333-4333-8333-333333333333', address: '456 Palm Way' }));
+    const estFirstSpy = jest.fn(async () => ({ ...quote, property_id: '33333333-3333-4333-8333-333333333333', address: '456 Palm Way' }));
     const estDb = jest.fn((table) => ({
       where: jest.fn(() => ({
-        first: table === 'estimates' ? estFirstSpy : jest.fn(async () => ({ id: 'svc-fa', service_key: 'area_addon_fire_ant_yard', is_active: true, is_archived: false, booking_enabled: true })),
+        first: table === 'estimates' ? estFirstSpy : jest.fn(async () => ({ ...quote, id: 'svc-fa', service_key: 'area_addon_fire_ant_yard', is_active: true, is_archived: false, booking_enabled: true })),
       })),
     }));
     estDb.schema = { hasColumn: jest.fn(async () => true) };
@@ -289,13 +296,13 @@ describe('owner-locked Dec 8 service timeframe formulas and routing', () => {
       where: jest.fn(() => ({
         first: table === 'customers'
           ? jest.fn(async () => ({ address_line1: '789 Gulf Blvd', address_line2: null, city: 'Sarasota', state: 'FL', zip: '34236' }))
-          : jest.fn(async () => ({ id: 'svc-fa', service_key: 'area_addon_fire_ant_yard', is_active: true, is_archived: false, booking_enabled: true })),
+          : jest.fn(async () => ({ ...quote, id: 'svc-fa', service_key: 'area_addon_fire_ant_yard', is_active: true, is_archived: false, booking_enabled: true })),
       })),
     }));
     directDb.schema = { hasColumn: jest.fn(async () => true) };
     const directResult = await policy.resolveSelfBookingCatalogLink(directDb, {
       callbackVisit: null, serviceKey: 'area_addon_fire_ant_yard', catalogKeys: policy.UNLOCKED_FUNNEL_CATALOG_KEYS,
-      customerId: '11111111-1111-4111-8111-111111111111', propertyId: null, sourceEstimateId: null, address: '', date: '2026-07-15',
+      customerId: '11111111-1111-4111-8111-111111111111', propertyId: null, sourceEstimateId: null, quoteId, address: '', date: '2026-07-15',
     });
     expect(directResult).toMatchObject({ service_id: 'svc-fa', service_key_snapshot: 'area_addon_fire_ant_yard', service_address_line1: '789 Gulf Blvd', service_address_zip: '34236' });
     expect(directLimitSpy).toHaveBeenCalledWith(directDb, expect.objectContaining({ address: '789 Gulf Blvd, Sarasota, FL, 34236' }));
@@ -304,13 +311,13 @@ describe('owner-locked Dec 8 service timeframe formulas and routing', () => {
       where: jest.fn(() => ({
         first: table === 'customers'
           ? jest.fn(async () => ({ address_line1: null }))
-          : jest.fn(async () => ({ id: 'svc-fa', service_key: 'area_addon_fire_ant_yard', is_active: true, is_archived: false, booking_enabled: true })),
+          : jest.fn(async () => ({ ...quote, id: 'svc-fa', service_key: 'area_addon_fire_ant_yard', is_active: true, is_archived: false, booking_enabled: true })),
       })),
     }));
     blankAddrDb.schema = { hasColumn: jest.fn(async () => true) };
     await expect(policy.resolveSelfBookingCatalogLink(blankAddrDb, {
       callbackVisit: null, serviceKey: 'area_addon_fire_ant_yard', catalogKeys: policy.UNLOCKED_FUNNEL_CATALOG_KEYS,
-      customerId: '11111111-1111-4111-8111-111111111111', propertyId: null, sourceEstimateId: null, address: '', date: '2026-07-15',
+      customerId: '11111111-1111-4111-8111-111111111111', propertyId: null, sourceEstimateId: null, quoteId, address: '', date: '2026-07-15',
     })).rejects.toMatchObject({ statusCode: 409, code: 'AREA_ADDON_HISTORY_UNAVAILABLE' });
 
     // wizardDraftSelfServeBookable refuses honey bee and dethatching wizard drafts on handoff redemption.

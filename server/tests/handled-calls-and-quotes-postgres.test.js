@@ -240,7 +240,8 @@ postgres('handled calls and quotes (PostgreSQL)', () => {
   });
 
   describe('a customer with other visits', () => {
-    const rows = () => mockTrx('estimates').select('*');
+    // This suite's own quotes: another suite may leave one behind in the shared database.
+    const rows = () => mockTrx('estimates').where({ customer_name: 'Fixture Caller' });
     // The customer's plan from before the quote, with an occurrence, included follow-ups and free re-services added to the calendar after it.
     async function olderSeries(id) {
       const parent = await visit(id, { created_at: hours(-2000), is_recurring: true, scheduled_date: etDateString(hours(-1900)), status: 'completed' });

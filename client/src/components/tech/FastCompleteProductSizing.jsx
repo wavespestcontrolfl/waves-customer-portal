@@ -11,9 +11,10 @@ import { amountText, hasAmount } from '../../lib/fast-complete-products';
 import { gallonsOf } from '../../lib/lawn-weed-gallons';
 import { gallonsPatch, needsLabel, perGallonOf } from '../../lib/spray-gallons';
 import { rowAmount } from '../../lib/fast-complete-products';
-import { isRoachCard } from '../../lib/roach-sheet-rows';
+import { onPestLines } from '../../lib/protocol-sheet-rows';
 import useHomeFeetSave from '../../hooks/useHomeFeetSave';
 import GallonsPicker from './GallonsPicker';
+import { ProductWarning } from '../ProductWarnings';
 import SlideRow from './SlideRow';
 import { Chip, isSendableRateUnit } from './FastCompleteParts';
 
@@ -80,9 +81,11 @@ export function ProductSizingBadge({ badge }) {
 export function TopchoiceLimitNotice({ note }) {
   if (!note) return null;
   return (
-    <p className="tech-visit-muted tech-visit-status--warn" role="status" data-testid="topchoice-limit-notice">
-      {note}
-    </p>
+    <ProductWarning of={note}>
+      <p className="tech-visit-muted tech-visit-status--warn" role="status" data-testid="topchoice-limit-notice">
+        {note}
+      </p>
+    </ProductWarning>
   );
 }
 
@@ -138,7 +141,7 @@ export function ProductSizingControls({ rows, dosageCtx, locked, onScale }) {
   return (
     <>
       {askFeet && <HomeFeetChoice rows={rows} dosageCtx={dosageCtx} locked={locked} onScale={onScale} />}
-      {!askFeet && !dosageCtx?.houseMix && !isRoachCard(dosageCtx) && <ProductSizingBadge badge={badge} />}
+      {!askFeet && !dosageCtx?.houseMix && !onPestLines(dosageCtx) && <ProductSizingBadge badge={badge} />}
       <TopchoiceLimitNotice note={topchoiceNote} />
     </>
   );

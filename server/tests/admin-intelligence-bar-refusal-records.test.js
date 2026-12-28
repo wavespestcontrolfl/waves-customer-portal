@@ -71,7 +71,7 @@ jest.mock('../services/intelligence-bar/task-context', () => {
   return { ...actual, resolve: jest.fn(async () => ({ targets: [] })), prepareReadInput: jest.fn(async (input) => ({ input })) };
 });
 jest.mock('../services/intelligence-bar/tool-events', () => ({ recordToolEvent: jest.fn() }));
-jest.mock('../config/models', () => ({ FLAGSHIP: 'test-model' }));
+jest.mock('../config/models', () => ({ FLAGSHIP: 'test-model', anthropicThinkingAlwaysOn: () => false }));
 jest.mock('../services/intelligence-bar/tools', () => ({ TOOLS: [], UPDATABLE_FIELDS: {}, executeTool: (...args) => mockExecuteTool(...args), resolveTechnicianByName: jest.fn(), resolveActiveTechnicianById: jest.fn() }));
 jest.mock('../services/intelligence-bar/schedule-tools', () => ({ SCHEDULE_TOOLS: [], executeScheduleTool: jest.fn() }));
 jest.mock('../services/intelligence-bar/dashboard-tools', () => ({ DASHBOARD_TOOLS: [], executeDashboardTool: jest.fn() }));

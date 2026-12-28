@@ -59,7 +59,7 @@ const { usableCell } = require('./tech-line');
 const { eveningTiming, inEveningHours } = require('./evening-nudge-timing');
 const { etDateString, etParts } = require('../utils/datetime-et');
 const { publicPortalUrl } = require('../utils/portal-url');
-const { NOTICES_URL } = require('./field-links');
+const { noticesUrl } = require('./field-links');
 
 const GATE = 'GATE_TECH_OPEN_VISIT_NUDGE';
 const CARRYOVER_DAYS = 30;
@@ -330,7 +330,7 @@ function headlineText(visits, carryovers = []) {
 }
 
 function buildMessage(visits, carryovers = []) {
-  const link = `${publicPortalUrl()}${NOTICES_URL}`;
+  const link = `${publicPortalUrl()}${noticesUrl()}`;
   const header = `Waves: ${headlineText(visits, carryovers)}. Tap to close out: ${link}`;
   return [header, ...bodyLines(visits, carryovers)].join('\n');
 }
@@ -531,6 +531,18 @@ async function writeCard(tech, visits, now, carryovers, clock) {
     });
 }
 
+// Technician alerts are off (tech-alerts.js): the office's notification in place of the card. Not on record = the day's slot is
+// given back, so a later run tries again.
+async function tellOfficeOfNudge(tech, visits, carry, { etDate, banner }) {
+  const n = visits.length + carry.length;
+  const told = await require('./tech-alerts').tellOffice({
+    technicianId: tech.id, key: dedupeKeyFor(tech.id, etDate), banner, detail: bodyLines(visits, carry).join('\n'),
+    say: (_who, name) => `${name} has ${n} open visit${n === 1 ? '' : 's'}`, why: () => cardHeadline(visits, carry),
+  });
+  if (!told) await releaseClaim(tech.id, etDate);
+  return told;
+}
+
 // Every tech but the owner (tech-line.js / tech-visit-notifications.js
 // pattern — staff-only, never a customer thread): the day's marker row
 // becomes a tech-home card, kept until "Got it", then one best-effort push.
@@ -552,6 +564,9 @@ async function cardNudge(tech, visits, now, carryovers = null, { quiet = false }
     logger.error(`[tech-open-visit-nudge] card write failed for ${tech.id}: ${errTag(err)}`);
     await releaseClaim(tech.id, etDate);
     return false;
+  }
+  if (!require('./tech-alerts').techAlertsOn()) {
+    return tellOfficeOfNudge(tech, visits, carry, { etDate, banner: !quiet });
   }
   if (quiet) return true;
   try {
@@ -614,6 +629,8 @@ async function deliverNudge(techId, etDate, now, { quiet = false } = {}) {
     .catch((err) => logger.error(`[tech-open-visit-nudge] card write failed for ${techId}: ${errTag(err)}`));
   // The banner first; the text only when no device took it. Never both.
   if (await bannerNudge(live.tech, live.visits, live.carryovers, etDate)) return true;
+  // No phone took it, and there is no card to find it on.
+  if (!require('./tech-alerts').techAlertsOn()) return tellOfficeOfNudge(live.tech, live.visits, live.carryovers, { etDate, banner: false });
   if (!enabled()) return false;
   // Paid SMS fallback stays strictly scoped to today's open visits + re-service
   // carryovers ($0 new SMS spend); ordinary stuck carryover visits are surfaced

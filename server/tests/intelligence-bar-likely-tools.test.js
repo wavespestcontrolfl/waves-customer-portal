@@ -16,8 +16,19 @@ test.each([
   ['When did we last talk to Jon Sampel?', 'get_customer_history'],
   ['What did they say about the fence', 'get_customer_history'],
   ['Which email is right', 'get_customer_history'],
+  ['Where do things stand with Jon Sampel', 'get_customer_history'],
+  ['Remember that we hold these bills', 'remember_customer_decision'],
   ['Turn the gate off for the voice assistant', 'set_railway_gate'],
 ])('%s -> %s', (prompt, name) => expect(pick(prompt)).toContain(name));
+
+test.each(['How much Arena goes in half a gallon?', "What's the Arena rate"])('%s: a rate question finds the product lookup on a page without it', (prompt) => {
+  expect(likelyTools({ prompt, scope: { ...scope, context: 'customers' } }).map(d => d.name)).toContain('get_product_info');
+  expect(registry.initialTools('dispatch', scope).map(t => t.name)).toContain('get_product_info');
+});
+
+test.each(["What's our policy on time off?", 'What are the paid holidays'])('%s: a company-rule question finds the staff documents', (prompt) => {
+  expect(likelyTools({ prompt, scope: { ...scope, context: 'customers' } }).map(d => d.name)).toContain('search_staff_documents');
+});
 
 test('a gate code question does not offer the switch tools', () => {
   expect(pick('What is the gate code for this house?')).toEqual([]);

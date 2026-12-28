@@ -13,6 +13,9 @@
  * synthetic, keyed to technicians this suite creates, and removed afterwards.
  * Twilio and push are mocked: nothing is ever sent.
  */
+// These are the alerts as a technician gets them; tech-alerts-off*.test.js covers the switch off.
+process.env.GATE_TECH_ALERTS = 'true';
+
 const SKIP = !process.env.DATABASE_URL;
 const describeDb = SKIP ? describe.skip : describe;
 
@@ -377,6 +380,30 @@ describeDb('shift close review on PostgreSQL (GATE_SHIFT_CLOSE_REVIEW)', () => {
       expect(sent).toHaveLength(1);
       expect(sent[0][2]).toEqual({ messageType: 'internal_alert', allowOwnerSms: true });
       expect(await cards(tech, 'tech_clock_out_reminder')).toHaveLength(0);
+    });
+
+    test.each([['true'], ['false']])('technician alerts off (review gate %s): the 9 PM and 11 PM notices are admin notifications, for the owner too, and no text goes out', async (review) => {
+      process.env.GATE_SHIFT_CLOSE_REVIEW = review;
+      delete process.env.GATE_TECH_ALERTS;
+      try {
+        for (const [name, phone] of [[`toldowner-${review}`, OWNER_PHONE], [`toldtech-${review}`, '+19415550106']]) {
+          const tech = await makeTech(name, phone);
+          await openShift(tech, hoursAgo(9));
+          TwilioService.sendSMS.mockClear();
+          await job('0 21 * * *')();
+          await job('0 21 * * *')();
+          await job('0 23 * * *')();
+          expect(smsTo(phone)).toEqual([]);
+          expect(PushService.sendToAdminUser).not.toHaveBeenCalled();
+          const told = () => db('notifications').whereRaw("metadata->>'technicianId' = ?", [tech]);
+          expect((await told().orderBy('created_at')).map((row) => row.title)).toEqual([
+            expect.stringMatching(/^Schedule — \S+ is still clocked in$/), expect.stringMatching(/^Schedule — \S+'s shift was closed at 11 PM$/),
+          ]);
+          await told().del();
+        }
+      } finally {
+        process.env.GATE_TECH_ALERTS = 'true';
+      }
     });
 
     test('a shift under 8 hours gets no reminder on either channel', async () => {

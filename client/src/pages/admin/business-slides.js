@@ -14,7 +14,7 @@ function ownerTimeNote(months) {
 
 function officeCost({ office }) {
   const months = office.filter((m) => m.perStop !== null);
-  if (!months.length) return { say: "Each month is saved after it ends" };
+  if (!months.length) return null;
   const [first, last] = [months[0], months.at(-1)];
   return {
     say: `Each stop takes ${money(last.perStop)} of office costs${first === last ? "" : change(Math.round(first.perStop), Math.round(last.perStop), money)}`,
@@ -24,9 +24,8 @@ function officeCost({ office }) {
 }
 
 function withoutYou({ owner: { owner, other, reason } }) {
-  if (reason) return { say: "Your own stops cannot be told apart" };
   const all = owner + other;
-  if (!all) return { say: "No stops done yet" };
+  if (reason || !all) return null;
   const share = pct(other, all);
   return { say: `${share}% of stops are done without you`, whole: all, rows: [row("team", "The team", other, CHART_BAR, `${share}%`), row("owner", "You", owner, CHART_BAR_SOFT, `${100 - share}%`)] };
 }
@@ -34,7 +33,7 @@ function withoutYou({ owner: { owner, other, reason } }) {
 // Compares the first and the last time with enough stops to judge; without two, it says the average of them all.
 function stopsAnHour(feed) {
   const buckets = feed.buckets.filter((b) => b.hours > 0);
-  if (!buckets.length) return { say: "No hours on stops yet" };
+  if (!buckets.length) return null;
   const rate = (b) => (b.stops / b.hours).toFixed(1);
   const enough = buckets.filter((b) => b.stops >= ENOUGH);
   const all = rate({ stops: sum(buckets, (b) => b.stops), hours: sum(buckets, (b) => b.hours) });
@@ -45,6 +44,11 @@ function stopsAnHour(feed) {
   };
 }
 
-/** The three cards. A feed not read yet, or not readable, says so on each. */
-export const businessSlides = ({ value, error }) => [["Office cost", officeCost], ["Without you", withoutYou], ["Stops an hour", stopsAnHour]]
-  .map(([name, build]) => (value ? { name, ...build(value) } : blankSlide(name, value, error)));
+const CARDS = [["Office cost", officeCost], ["Without you", withoutYou], ["Stops an hour", stopsAnHour]];
+
+/** The three cards, without any that have nothing to show. A feed that could not be read has none: the tab says so once. */
+export function businessSlides({ value, error }) {
+  if (error && !value) return [];
+  if (!value) return CARDS.map(([name]) => blankSlide(name, value));
+  return CARDS.map(([name, build]) => ({ name, card: build(value) })).filter(({ card }) => card).map(({ name, card }) => ({ name, ...card }));
+}

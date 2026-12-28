@@ -87,6 +87,8 @@ async function assignableTechnicians(conn, { day, serviceId, serviceKey, service
 async function resolveOfficeAutoTechnician({
   conn = defaultDb, date, windowStart, windowEnd, durationMinutes = 60,
   serviceId, serviceKey, serviceType, serviceAddons, customerId, lat, lng, zip = null,
+  // A new booking skips the customer's own rows; a visit already on the schedule names its rows and skips only those.
+  excludeServiceIds, excludeCustomerId = customerId,
 } = {}) {
   try {
     const day = dateOnlyString(date);
@@ -99,7 +101,7 @@ async function resolveOfficeAutoTechnician({
     if (lineMapLive()) {
       const line = await pickLineTechnician(conn, {
         serviceId, serviceKey, serviceType, date: day, windowStart, windowEnd, durationMinutes,
-        zip, customerId, lat, lng, excludeCustomerId: customerId, candidateIds: techs.map((t) => t.id),
+        zip, customerId, lat, lng, excludeServiceIds, excludeCustomerId, candidateIds: techs.map((t) => t.id),
         checkFree: require('./pick-technician').pickTechnicianActive(),
       });
       if (line.mapped) return line.technicianId ? assigned(line.technicianId, line.reason === 'home' ? 'line_home' : 'line_gap') : unassigned('line_none');
@@ -112,9 +114,10 @@ async function resolveOfficeAutoTechnician({
     // first, as step 1 did; by name alone a lawn catalog row such as "Top Dress" reads general.
     const pick = await picker.pickTechnicianForVisit({
       conn, date: day, windowStart, windowEnd, durationMinutes, lat, lng, zip, serviceType, serviceId, serviceKey, serviceAddons, customerId,
+      excludeServiceIds, excludeCustomerId,
     });
     if (!pick.active) return unassigned('several_assignable');
-    const pickedId = pick.technician?.id || null;
+    const pickedId = pick.technician?.id;
     if (pickedId && techs.some((t) => t.id === pickedId)) return assigned(pickedId, 'scheduling_pick');
     return unassigned(pickedId ? 'none_assignable' : 'none_free');
   } catch (err) {
@@ -123,4 +126,4 @@ async function resolveOfficeAutoTechnician({
   }
 }
 
-module.exports = { resolveOfficeAutoTechnician, _internals: { assignableTechnicians } };
+module.exports = { resolveOfficeAutoTechnician, assignableTechnicians, _internals: { assignableTechnicians } };

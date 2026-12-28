@@ -49,7 +49,7 @@ jest.mock('../models/db', () => {
     const query = { lockedRead: false, isCount: false };
     const chainMethods = [
       'where', 'andWhere', 'orWhere', 'whereNot', 'orWhereNot', 'whereIn', 'orWhereIn', 'whereNotIn', 'orWhereNotIn',
-      'whereNull', 'orWhereNull', 'whereNotNull', 'orWhereNotNull', 'whereRaw', 'orWhereRaw', 'select', 'distinct',
+      'whereNull', 'orWhereNull', 'whereNotNull', 'orWhereNotNull', 'union', 'whereRaw', 'orWhereRaw', 'select', 'distinct',
       'leftJoin', 'join', 'innerJoin', 'groupBy', 'groupByRaw', 'orderBy', 'orderByRaw',
       'limit', 'offset', 'modify', 'sum', 'max', 'min', 'as', 'with', 'from',
     ];

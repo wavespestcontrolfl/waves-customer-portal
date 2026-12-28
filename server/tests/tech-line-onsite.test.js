@@ -1,3 +1,6 @@
+// These are the alerts as a technician gets them; tech-alerts-off*.test.js covers the switch off.
+process.env.GATE_TECH_ALERTS = 'true';
+
 /**
  * PR 1c — Tech-line single-visit on-site contact routing & privacy guards.
  *

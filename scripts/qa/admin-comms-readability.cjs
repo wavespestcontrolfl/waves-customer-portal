@@ -43,7 +43,6 @@ function fixture(url) {
   if (p === "/api/admin/communications/sender") return { fromNumber: null };
   if (p === "/api/tech/dictation/availability") return { available: false };
   if (p === "/api/admin/triage/held-lines") return { lines: [] };
-  if (p === "/api/admin/triage/auto-routed") return { items: [], counts: { open: 1, in_progress: 2, resolved: 3, dismissed: 4 } };
   if (p === "/api/admin/triage") return { items: [], counts: { open: 1, in_progress: 2, resolved: 3, dismissed: 4 } };
   if (p === "/api/admin/email-templates") return { templates: [template] };
   if (p === "/api/admin/email-templates/preference-groups") return { groups: [{ key: "service", name: "Service" }] };
@@ -106,15 +105,13 @@ async function main() {
       }
       await preview.click(); const bubble = page.locator("#sms-message-sms-readable").getByText(smsBody, { exact: true }); await fontAtLeast14(bubble, "SMS conversation body"); await bubble.scrollIntoViewIfNeeded(); await shot("sms-conversation");
 
-      await page.goto(`${server.baseUrl}/admin/communications#tab=triage`); await page.getByRole("button", { name: "Needs review", exact: true }).waitFor();
-      for (const name of ["Needs review", "Auto-routed", /^Open \d/, /^Active \d/, /^Resolved \d/, /^Dismissed \d/]) {
+      await page.goto(`${server.baseUrl}/admin/communications#tab=triage`); await page.getByRole("button", { name: /^Open \d/ }).waitFor();
+      for (const name of [/^Open \d/, /^Active \d/, /^Resolved \d/, /^Dismissed \d/]) {
         const metrics = await page.getByRole("button", { name }).evaluate((node) => ({ height: node.getBoundingClientRect().height, font: parseFloat(getComputedStyle(node).fontSize) }));
         assert.ok(metrics.height >= 44 && metrics.font >= 14, `${tag} triage control ${String(name)}: ${JSON.stringify(metrics)}`);
       }
       const resolvedResponse = page.waitForResponse((response) => { const u = new URL(response.url()); return u.pathname === "/api/admin/triage" && u.searchParams.get("status") === "resolved"; });
       await page.getByRole("button", { name: /^Resolved \d/ }).click(); await resolvedResponse; await shot("triage-status-filters");
-      const autoResponse = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/admin/triage/auto-routed");
-      await page.getByRole("button", { name: "Auto-routed", exact: true }).click(); await autoResponse; await shot("triage-mode-filter");
 
       await page.goto(`${server.baseUrl}/qa-admin-comms-readability`); await page.getByRole("button", { name: "Send History", exact: true }).waitFor();
       const tables = [

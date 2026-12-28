@@ -1,7 +1,8 @@
 'use strict';
 
 /**
- * Eleven numbers the owner runs the business on, each held against a second record that something else wrote (owner 2026-12-26).
+ * Eleven numbers the owner runs the business on, each held against a second record that something else wrote, then the numbers
+ * several screens show, held against each other (number-screens.js) (owner 2026-12-26).
  * Plain code inside the 5:30 AM Morning Ops email; read-only, no email, alert or screen of its own.
  * A check answers { off, line }: `off` when the two records differ, `line` says both. One that cannot run throws, and the email
  * lists it under CHECK BROKE. Two reads of one field prove nothing, so each check names its other record in its comment.
@@ -14,6 +15,7 @@ const { excludeInternalTestLeads } = require('./lead-waiting-queue');
 const { whereRecurringPlanCustomer } = require('./mrr-breakdown');
 const { coveredTermsAsOf } = require('./annual-prepay-renewals');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
+const { SCREEN_CHECKS } = require('./number-screens');
 
 const TEN = (column) => `RIGHT(REGEXP_REPLACE(COALESCE(${column}, ''), '\\D', '', 'g'), 10)`;
 const NAME = "TRIM(CONCAT(c.first_name, ' ', c.last_name))";
@@ -298,6 +300,7 @@ const CHECKS = [
   ['number_plans', 'Plan customers billed', planNotBilled], ['number_leads_in', 'Leads in', leadsIn],
   ['number_leads_answered', 'Leads answered', leadsAnswered], ['number_won', 'Leads won', wonNotPaid],
   ['number_lost', 'Customers lost', customersLost], ['number_price', 'Price billed', priceBilled], ['number_stock', 'Stock', stock],
+  ...SCREEN_CHECKS,
 ];
 
 /** Every number, each on its own: one that breaks takes no other down. */
@@ -307,13 +310,13 @@ async function runNumberChecks(conn, nowDate, runCheck) {
   return done;
 }
 
-/** The section for the email: each number whose two records differ, then how many agree. `need` as in agent-lines.js. */
+/** The section for the email: each number that is off, then how many agree. `need` as in agent-lines.js. */
 function numberSection(checks) {
   const ran = checks.map((check) => check.meta?.number).filter(Boolean);
   if (!ran.length) return [];
   const off = ran.filter((number) => number.off);
   const same = ran.length - off.length;
-  const lines = [...off.map((number) => number.line), `${same} of ${CHECKS.length} numbers agree with their second record.`];
+  const lines = [...off.map((number) => number.line), `${same} of ${CHECKS.length} numbers agree.`];
   return [{ title: 'DO THE NUMBERS AGREE', lines, need: off.length ? 'fix' : undefined }];
 }
 

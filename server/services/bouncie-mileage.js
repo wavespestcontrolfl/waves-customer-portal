@@ -15,8 +15,11 @@ const { isInternalTestContact } = require('./internal-test-customers');
 
 // Classification method tokens (must stay <= 20 chars for mileage_log.classification_method varchar(20)).
 const AUTO_JOB_MATCH_METHOD = 'auto_job_match';
+const AUTO_JOB_RETURN_METHOD = 'auto_job_return';
+const ALL_BUSINESS_METHOD = 'auto_all_business';
 const RATE_PENDING_JOB_METHOD = 'rate_pending_job';
 const AUTO_REVERTED_METHOD = 'auto_reverted';
+const JOB_RETURN_LOOKBACK_DAYS = 45;
 const PROTECTED_CLASSIFICATION_METHODS = Object.freeze(['manual', 'manual_review', AUTO_REVERTED_METHOD]);
 const WORKED_JOB_STATUSES = Object.freeze(['completed', 'on_site', 'en_route']);
 
@@ -388,17 +391,33 @@ async function vehicleForTracker(imei) {
 async function truckForOdometer({ imei, vin }) {
   const trackerVin = String(vin || '').toUpperCase();
   const byVin = trackerVin
-    ? await db('equipment').where({ category: 'vehicle' }).whereRaw('upper(vin) = ?', [trackerVin]).first('id')
+    ? await db('equipment').where({ category: 'vehicle' }).whereRaw('upper(vin) = ?', [trackerVin]).first('id', 'name')
     : null;
   if (byVin) return byVin;
+  // Without a tracker number the lookup below would match any row whose serial number is blank.
+  if (!imei) return null;
   const { assignedVehicle } = await vehicleForTracker(imei);
   const rowVin = String(assignedVehicle?.vin || '').toUpperCase();
   const otherTruck = trackerVin && rowVin && ![trackerVin, String(imei).toUpperCase()].includes(rowVin);
   return otherTruck ? null : assignedVehicle;
 }
 
+// The odometer the dash shows, from the tracker's newest trip end; null when it never sent one. Each trip end arrives twice:
+// the copy with a trip number matched the dash on 2026-12-26 (33,408.6 against 33,408.5), the copy without read 27,139.
+async function dashMiles({ imei, vin }) {
+  const row = await db('bouncie_webhook_log')
+    .where({ event_type: 'trip-end', vehicle_imei: String(imei), webhook_verified: true })
+    .whereRaw("payload->'end'->>'tripNumber' IS NOT NULL AND UPPER(payload->>'vin') = ?", [String(vin || '').toUpperCase()])
+    // By the trip's own end time (UTC text): a late delivery is not the newest trip.
+    .orderByRaw("payload->'end'->>'timestamp' COLLATE \"C\" DESC NULLS LAST, id DESC")
+    .first(db.raw("payload->'end'->>'odometer' as odometer"));
+  return Number(row?.odometer) || null;
+}
+
 /**
  * Save each tracker's odometer as its truck's miles. The tracker wins over a typed number.
+ * The reading is the dash's (dashMiles) or the vehicle list's, whichever is higher: the list ran about 340 miles low on
+ * 2026-12-26, and is all there is for a tracker with no trip end yet.
  * Two trackers that lead to one truck save nothing: either could be the wrong one.
  * updated_at stays put: it is the version an open Edit form is checked against.
  *
@@ -408,8 +427,9 @@ async function saveTruckMiles(vehicles) {
   try {
     const readings = [];
     for (const vehicle of vehicles) {
-      const miles = Math.floor(Number(vehicle.odometer));
-      if (!vehicle.imei || !(miles > 0)) continue;
+      if (!vehicle.imei) continue;
+      const miles = Math.floor(Math.max(Number(vehicle.odometer) || 0, await dashMiles(vehicle) || 0));
+      if (!(miles > 0)) continue;
       readings.push({ miles, truckId: (await truckForOdometer(vehicle))?.id });
     }
     for (const { miles, truckId } of readings) {
@@ -1211,6 +1231,89 @@ async function autoMatchUnclassifiedTrips({ sinceDate = null, untilDate = null, 
   };
 }
 
+const untaggedTrips = (conn) => whereAutoTagEligible(conn('mileage_log')).where('is_business', false).whereNull('customer_id');
+
+// The business or supplier fence a trip ends in, when it did not start in one and touches no personal fence.
+function returnPlace(trip, fences) {
+  const ours = fences.filter((fence) => ['business', 'supplier'].includes(fence.fence_type));
+  if (ours.some((fence) => pointHitsFence(trip.start_lat, trip.start_lng, fence))) return null;
+  if (tripHitsPersonalFence(trip, fences.filter((fence) => fence.fence_type === 'personal'))) return null;
+  return ours.find((fence) => pointHitsFence(trip.end_lat, trip.end_lng, fence)) || null;
+}
+
+/**
+ * The drive from a worked job straight back to one of our places (an active business or supplier fence) is business too:
+ * the job match above only sees trips that END at a job. The trip gets no job of its own, so stops are not counted twice.
+ * A day with no verified IRS rate yet is left alone; the nightly look back picks it up once the rate is added.
+ */
+async function tagJobReturnTrips({ sinceDate = null, apply = true, conn = db, deps = {} } = {}) {
+  const trips = await untaggedTrips(conn)
+    .whereNotNull('start_lat').whereNotNull('start_lng').whereNotNull('end_lat').whereNotNull('end_lng')
+    .where('trip_date', '>=', sinceDate || etDateString(addETDays(new Date(), -JOB_RETURN_LOOKBACK_DAYS)))
+    .select('id', 'trip_date', 'distance_miles', 'start_lat', 'start_lng', 'end_lat', 'end_lng', 'technician_id', 'equipment_id');
+  const fences = await conn('geo_fences').where({ is_active: true }).select('name', 'fence_type', 'lat', 'lng', 'radius_meters');
+  const matcher = deps.matchTripToJob || matchTripToJob;
+  const touchedRows = [];
+  const result = { scanned: trips.length, tagged: 0, miles: 0 };
+
+  for (const trip of trips) {
+    const place = returnPlace(trip, fences);
+    const tripDay = tripCalendarDate(trip.trip_date);
+    const irsRate = getIrsRate(tripDay);
+    if (!place || !(irsRate > 0)) continue;
+    const job = await matcher(parseFloat(trip.start_lat), parseFloat(trip.start_lng), tripDay, { technicianId: trip.technician_id, conn });
+    if (!job) continue;
+    const miles = Math.max(0, Number(trip.distance_miles) || 0);
+    if (apply) {
+      const changed = await untaggedTrips(conn).where('id', trip.id).update({
+        is_business: true, purpose: 'business', classification_method: AUTO_JOB_RETURN_METHOD, irs_rate: irsRate,
+        deduction_amount: parseFloat((miles * irsRate).toFixed(2)),
+        classification_notes: `Auto business — from a job (${job.customer_name}) to ${place.name}. Reversible.`,
+        updated_at: conn.fn.now(),
+      });
+      if (!changed) continue;
+      touchedRows.push({ equipment_id: trip.equipment_id, trip_date: tripDay });
+    }
+    result.tagged += 1;
+    result.miles += miles;
+  }
+  await recomputeSummariesIfNeeded(touchedRows, deps);
+  return { ...result, miles: parseFloat(result.miles.toFixed(2)) };
+}
+
+// Trucks the tax register holds, by VIN, at a confirmed 100% business use.
+const allBusinessTrucks = (conn) => conn('equipment as truck')
+  .join('equipment_register as tax', conn.raw("length(truck.vin) > 10 AND strpos(concat_ws(' ', tax.make_model, tax.notes), truck.vin) > 0"))
+  .where({ 'truck.category': 'vehicle', 'tax.active': true, 'tax.business_use_confirmed': true, 'tax.business_use_pct': 100 })
+  .select('truck.id');
+
+/**
+ * Every drive of a truck used only for business is business (owner 2026-12-28, "all miles with the transit are business miles").
+ * A trip marked by hand, reverted or personal is left alone, and so is a day with no verified IRS rate yet.
+ */
+async function tagAllBusinessTrips({ sinceDate = null, conn = db, deps = {} } = {}) {
+  const open = () => whereAutoTagEligible(conn('mileage_log')).where('is_business', false);
+  const trips = await open().whereIn('equipment_id', allBusinessTrucks(conn))
+    .where('trip_date', '>=', sinceDate || etDateString(addETDays(new Date(), -JOB_RETURN_LOOKBACK_DAYS)))
+    .select('id', 'trip_date', 'distance_miles', 'equipment_id');
+  const touchedRows = [];
+  for (const trip of trips) {
+    const tripDay = tripCalendarDate(trip.trip_date);
+    const irsRate = getIrsRate(tripDay);
+    if (!(irsRate > 0)) continue;
+    const miles = Math.max(0, Number(trip.distance_miles) || 0);
+    const changed = await open().where('id', trip.id).update({
+      is_business: true, purpose: 'business', classification_method: ALL_BUSINESS_METHOD, irs_rate: irsRate,
+      deduction_amount: parseFloat((miles * irsRate).toFixed(2)),
+      classification_notes: 'Auto business: the tax register has this truck at 100% business use.',
+      updated_at: conn.fn.now(),
+    });
+    if (changed) touchedRows.push({ equipment_id: trip.equipment_id, trip_date: tripDay });
+  }
+  await recomputeSummariesIfNeeded(touchedRows, deps);
+  return { scanned: trips.length, tagged: touchedRows.length };
+}
+
 async function recomputeSummariesIfNeeded(touchedRows, deps) {
   if (!touchedRows.length) return { dailyRecomputed: 0, monthlyRecomputed: 0, failures: 0 };
   return recomputeSummariesForTrips(touchedRows, {
@@ -1221,7 +1324,7 @@ async function recomputeSummariesIfNeeded(touchedRows, deps) {
 
 async function revertAutoJobMatchedTrips({ startDate = null, endDate = null, conn = db, deps = {} } = {}) {
   const revertedRows = await conn.transaction(async (trx) => {
-    let query = trx('mileage_log').where('classification_method', AUTO_JOB_MATCH_METHOD);
+    let query = trx('mileage_log').whereIn('classification_method', [AUTO_JOB_MATCH_METHOD, AUTO_JOB_RETURN_METHOD]);
     if (startDate) query = query.where('trip_date', '>=', startDate);
     if (endDate) query = query.where('trip_date', '<=', endDate);
     return query.update({
@@ -1238,6 +1341,7 @@ async function revertAutoJobMatchedTrips({ startDate = null, endDate = null, con
 
 module.exports = {
   AUTO_JOB_MATCH_METHOD,
+  AUTO_JOB_RETURN_METHOD,
   RATE_PENDING_JOB_METHOD,
   AUTO_REVERTED_METHOD,
   PROTECTED_CLASSIFICATION_METHODS,
@@ -1250,8 +1354,12 @@ module.exports = {
   resolveWebhookJobClassification,
   classifyTrip,
   processTripWebhook,
+  truckForOdometer,
+  vehicleForTracker,
   saveTruckMiles,
   autoMatchUnclassifiedTrips,
+  tagJobReturnTrips,
+  tagAllBusinessTrips,
   loadWorkedNonTestJob,
   loadActivePersonalFences,
   tripHitsPersonalFence,

@@ -11,13 +11,19 @@ const logger = require('./logger');
 const mileageService = require('./bouncie-mileage');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const { fillRecentTripCoordinates } = require('./mileage-trip-coords');
+const { fillTripGallons } = require('./vehicle-mileage');
 const { runExclusive } = require('../utils/cron-lock');
 
 async function runLockedAutoMatch(sinceDays, label) {
   const sinceDate = etDateString(addETDays(new Date(), -sinceDays));
-  const lockRes = await runExclusive('bouncie-mileage-auto-match', () => (
-    mileageService.autoMatchUnclassifiedTrips({ sinceDate })
-  ));
+  const lockRes = await runExclusive('bouncie-mileage-auto-match', async () => {
+    const matched = await mileageService.autoMatchUnclassifiedTrips({ sinceDate });
+    const returns = await mileageService.tagJobReturnTrips();
+    logger.info(`[bouncie-crons] ${label}: ${returns.tagged} trip(s) back from a job tagged`);
+    const allBusiness = await mileageService.tagAllBusinessTrips();
+    logger.info(`[bouncie-crons] ${label}: ${allBusiness.tagged} trip(s) of all-business trucks tagged`);
+    return matched;
+  });
   if (lockRes?.skipped) {
     logger.info(`[bouncie-crons] ${label} skipped (${lockRes.reason || 'locked'})`);
     return;
@@ -61,7 +67,7 @@ function initBouncieMileageCrons() {
 
       // Copy GPS start/end points from the trip-data log into trips that lack coordinates (never throws).
       // Before auto-matching, the summary, and the 01:40 trip link, which read those coordinates.
-      await fillRecentTripCoordinates(db);
+      await Promise.all([fillRecentTripCoordinates(db), fillTripGallons(db)]);
       try { await runLockedAutoMatch(3, 'Daily auto-match'); } catch (err) {
         logger.error(`[bouncie-crons] Daily auto-match error: ${err.message}`);
       }

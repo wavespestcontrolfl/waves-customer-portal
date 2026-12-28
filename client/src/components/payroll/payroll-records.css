@@ -41,3 +41,13 @@
 @media (max-width: 1100px) {
   .payroll-list-records > table > tbody > .ui-table-row > .ui-table-cell:empty { display: none; }
 }
+
+/* Tax forms: one row for each line, at every width. */
+.payroll-form-lines .ui-table-cell { padding: 8px 0; vertical-align: middle; white-space: normal; }
+.payroll-form-lines .payroll-form-line { width: 1%; padding-right: 12px; white-space: nowrap; }
+.payroll-form-lines .payroll-form-line:empty { padding-right: 0; }
+.payroll-form-lines .ui-table-cell:last-child { width: 1%; padding-left: 12px; white-space: nowrap; }
+.payroll-form-lines .ui-table-cell:last-child [role="status"] { white-space: normal; }
+.payroll-form-lines .ui-table-row:last-child { border-bottom: 0; }
+.payroll-form-amount { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px 12px; }
+.payroll-form-amount:has([role="status"]) { flex-wrap: wrap; }

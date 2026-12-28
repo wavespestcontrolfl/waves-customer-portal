@@ -292,7 +292,7 @@ describe('strict SMS send-time verification (payment-status-contract + sms-amoun
       const statusInbound = await outgoingAmountsStale({
         customerId: 'cust-1',
         body: zelleBody,
-        promptVersion: 'house_voice_v12_real_answers121o',
+        promptVersion: 'house_voice_v12_real_answers125o',
         inboundMessage: statusQ,
         paymentStatusSnapshot: { customer_id: 'cust-1', sentences: [], scoped: true },
         humanEditedBody: false,
@@ -527,13 +527,13 @@ describe('strict SMS send-time verification (payment-status-contract + sms-amoun
     expect(staleCardFeeWithZelle).toEqual({ stale: true, reason: 'payment_status_unauthorized' });
   });
 
-  test('sealed-eval contract distinguishes 121o..124o (PAYMENT POLICY) from prior 117n..120n blocks', () => {
+  test('sealed-eval contract distinguishes 125o..128o (PAYMENT POLICY) from prior 117n..120n blocks', () => {
     process.env.GATE_SMS_REAL_ANSWERS = 'true';
     const ctx = { summary: 'Test customer', upcomingServices: [{ type: 'Quarterly Pest', date: '2026-06-19', window: '8-10am' }] };
     const block = buildFactsBlock(ctx, { now: new Date('2026-06-10T15:00:00Z') });
-    expect(requiredFactMarkers('house_voice_v12_real_answers121o')).toContain(LIVE_PAYMENT_POLICY_HEADER);
+    expect(requiredFactMarkers('house_voice_v12_real_answers125o')).toContain(LIVE_PAYMENT_POLICY_HEADER);
     expect(forbiddenFactMarkers('house_voice_v12_real_answers117n')).toContain(LIVE_PAYMENT_POLICY_HEADER);
-    expect(itemCompatibleWith(block, 'house_voice_v12_real_answers121o')).toBe(true);
+    expect(itemCompatibleWith(block, 'house_voice_v12_real_answers125o')).toBe(true);
     expect(itemCompatibleWith(block, 'house_voice_v12_real_answers117n')).toBe(false);
   });
 });

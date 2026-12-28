@@ -744,6 +744,38 @@ function savedLegacySealSpotPriceSignal(rawEstData) {
   return { legacySealSpotPrice: flag ?? (storedHasSealing(estData) ? true : undefined) };
 }
 
+// Every row of a saved quote that is this one-time visit, in every stored shape and on the page it was sent with.
+function storedOneTimeRows(estData, rule) {
+  const { container } = readRuleStamp(estData, rule.stamp);
+  const nested = container.results?.oneTime;
+  const lists = [container, container.oneTime, nested].flatMap((part) => [part?.items, part?.specItems, part?.lineItems]);
+  return [...lists, Array.isArray(nested) ? nested : [], estData?.sendSnapshot?.pricingBundle?.oneTimeBreakdown?.items]
+    .flat().filter((row) => row && ([row.service, row.serviceKey].includes(rule.service) || rule.name.test(row.name || row.label || '')));
+}
+function storedHasOneTime(estData, rule) {
+  const forms = [estData?.inputs, estData?.engineInputs, estData?.form, estData?.result?.inputs];
+  return storedOneTimeRows(estData, rule).length > 0 || forms.some((form) => form?.[rule.form] === true)
+    || storedRequestsPestService(estData, rule.token, rule.input);
+}
+
+// The $149 one-time minimum (new quotes only, owner 2026-12-28): the visit's own stamp, else the estimate's. A priced or input-only quote
+// with no stamp was made before it and keeps $199.
+function savedOneTimeMinimumSignals(rawEstData) {
+  const estData = normalizeStored(rawEstData);
+  return Object.fromEntries(require('./pricing-engine/one-time-minimum').RULES.map((rule) => {
+    const own = storedOneTimeRows(estData, rule).map((row) => row[rule.stamp]).find((stamp) => typeof stamp === 'boolean');
+    return [rule.stamp, own ?? readRuleStamp(estData, rule.stamp).flag ?? (storedHasOneTime(estData, rule) ? true : undefined)];
+  }));
+}
+
+// The minimums a revised quote stays on, for the engine's own input; nothing for a visit the quote never had.
+function quotedOneTimeMinimums(rawEstData) {
+  const estData = normalizeStored(rawEstData);
+  const signals = savedOneTimeMinimumSignals(estData);
+  return Object.fromEntries(require('./pricing-engine/one-time-minimum').RULES.filter((rule) => storedHasOneTime(estData, rule))
+    .map((rule) => [rule.quoted, signals[rule.stamp]]));
+}
+
 // The sealing price a revised quote stays on, for the engine's own input; empty when the quote had no sealing.
 function quotedSealRule(rawEstData) {
   const { legacySealSpotPrice } = savedLegacySealSpotPriceSignal(rawEstData);
@@ -757,6 +789,7 @@ function dropAddedServiceRules(input) {
   const added = input.addedServiceKeys || [];
   if (added.includes('mosquito')) delete input[require('./pricing-engine/mosquito-plan-prices').QUOTED_ON_OLD_PRICES];
   if (added.includes('rodent_exclusion')) delete input[require('./pricing-engine/seal-spot-price').QUOTED_ON_OLD_SPOT_PRICE];
+  for (const rule of require('./pricing-engine/one-time-minimum').RULES) if (added.includes(rule.service)) delete input[rule.quoted];
   return input;
 }
 
@@ -966,6 +999,7 @@ const FROZEN_RULE_STAMPS = [
   ['legacyMosquitoWaterFlat', (data) => savedLegacyMosquitoWaterFlatSignal(data).legacyMosquitoWaterFlat],
   ['legacyMosquitoPlanPrices', (data) => savedLegacyMosquitoPlanPricesSignal(data).legacyMosquitoPlanPrices],
   ['legacySealSpotPrice', (data) => savedLegacySealSpotPriceSignal(data).legacySealSpotPrice],
+  ...require('./pricing-engine/one-time-minimum').STAMPS.map((stamp) => [stamp, (data) => savedOneTimeMinimumSignals(data)[stamp]]),
   ['legacyBedBugSubcontractFloor', (data) => savedLegacyBedBugSubcontractFloorSignal(data).legacyBedBugSubcontractFloor],
   ['memberFreeTier1Wasp', (data) => savedMemberFreeTier1WaspSignal(data).memberFreeTier1Wasp],
   ['legacyMemberFreeTier1Wasp', (data) => savedMemberFreeTier1WaspSignal(data).legacyMemberFreeTier1Wasp],
@@ -1229,8 +1263,9 @@ function savedFloorReplaySignals(estData, opts) {
   Object.assign(signals, savedLegacyTermiteBaitPercentDiscountSignal(estData));
   Object.assign(signals, savedLegacyLawnMinRaiseListSignal(estData));
   Object.assign(signals, savedLegacyMosquitoWaterFlatSignal(estData), savedLegacyMosquitoPlanPricesSignal(estData), savedLegacySealSpotPriceSignal(estData));
-  // The same two rules in the form that survives a technician's quote, whose named rules the engine drops.
-  Object.assign(signals, quotedMosquitoRule(estData), quotedSealRule(estData));
+  Object.assign(signals, savedOneTimeMinimumSignals(estData));
+  // The same rules in the form that survives a technician's quote, whose named rules the engine drops.
+  Object.assign(signals, quotedMosquitoRule(estData), quotedSealRule(estData), quotedOneTimeMinimums(estData));
   Object.assign(signals, savedLegacyBedBugSubcontractFloorSignal(estData));
   Object.assign(signals, savedMemberFreeTier1WaspSignal(estData));
   const currentSpecialty = savedSpecialty1126CurrentServices(estData);
@@ -1293,6 +1328,8 @@ module.exports = {
   savedLegacyMosquitoWaterFlatSignal,
   savedLegacyMosquitoPlanPricesSignal,
   savedLegacySealSpotPriceSignal,
+  savedOneTimeMinimumSignals,
+  quotedOneTimeMinimums,
   storedHasMosquito,
   quotedMosquitoRule,
   dropAddedServiceRules,

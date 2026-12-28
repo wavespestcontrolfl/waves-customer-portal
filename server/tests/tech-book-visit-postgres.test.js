@@ -112,6 +112,12 @@ postgres('a technician books a visit against migrated PostgreSQL', () => {
     expect(mockSend).not.toHaveBeenCalled();
   });
 
+  test('a card that showed another home is refused', async () => {
+    expect(await call('POST', { ...ask(), propertyId: randomUUID() })).toEqual({ status: 409, body: { error: 'The home for this visit changed. Check it and book again.' } });
+    expect(await made()).toEqual([]);
+    expect(await call('POST', { ...ask(), propertyId: null })).toMatchObject({ status: 201 });
+  });
+
   test('a second tap does not book it twice', async () => {
     await call('POST', ask());
     expect((await call('POST', ask())).status).toBe(409);

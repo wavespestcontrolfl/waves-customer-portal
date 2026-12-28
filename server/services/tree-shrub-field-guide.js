@@ -17,6 +17,7 @@ function treeShrubFieldGuide(visit) {
       ...row, condition: `${line.section === 'routine' ? 'Routine when due' : 'If you find'}: ${line.where}`,
     }))),
     equipment: reference.equipment,
+    visitTools: reference.visitTools,
     palmChart: visit.fieldGuide.palm ? reference.palmChart : [],
     // Palm-type table rides with the palm chart: same visits, same purpose.
     palmTypes: visit.fieldGuide.palm ? reference.palmTypes : null,

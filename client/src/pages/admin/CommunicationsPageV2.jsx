@@ -942,7 +942,7 @@ function InboxRowActions({ thread, booking, displayName, children }) {
   const preview = thread.lastMessage.length > 60 ? thread.lastMessage.slice(0, 60) + "…" : thread.lastMessage;
   return (
     <div className={cn("flex items-center gap-2", href && "flex-wrap")}>
-      <div className={cn("min-w-0 text-16 md:text-12 truncate leading-snug", href ? "basis-full" : "flex-1",
+      <div className={cn("min-w-0 text-16 md:text-12 break-words line-clamp-2 md:line-clamp-1 leading-snug", href ? "basis-full" : "flex-1",
         thread.unread ? "text-zinc-900" : "text-ink-secondary")}>
         {preview || <span className="text-ink-tertiary italic">No messages</span>}
       </div>
@@ -3754,54 +3754,38 @@ export function SmsTab({
             )}
           </div>
         )}
-        {(agentDraft || agentDraftLoading) && (
-          <div className="mb-3 px-3 py-2.5 bg-white border-hairline border-zinc-300 rounded-sm">
-            <div className="flex items-center gap-2 mb-2">
-              <span className="flex items-center justify-center h-7 w-7 rounded-sm bg-zinc-100 text-zinc-900">
-                <Bot size={15} strokeWidth={2} />
-              </span>
-              <div className="flex-1 min-w-0">
-                <div className="text-ui-body md:text-ui-caption font-medium md:font-normal text-zinc-900 md:text-ink-secondary">
-                  Agent review draft
-                </div>
-                {agentDraft?.workflow && (
-                  <div className="text-ui-label md:text-ui-caption text-ink-tertiary truncate">
-                    {agentDraft.workflow.replace(/_/g, " ")}
-                    {agentDraft.scenarioLabel
-                      ? ` · ${agentDraft.scenarioLabel.replace(/_/g, " ")}`
-                      : ""}
-                  </div>
-                )}
-              </div>
-              {agentDraft?.suggestedMessage && (
+        {agentDraft && (
+          <div className="mb-3 px-3 py-2.5 bg-white border-hairline border-zinc-300 rounded-[14px]" data-testid="agent-draft">
+            <div className="flex items-center justify-between gap-3 mb-2">
+              <div className="min-w-0 text-ui-body font-medium text-zinc-900">Suggested reply</div>
+              {agentDraft.suggestedMessage && (
                 <Button
                   size="sm"
                   variant="primary"
+                  className="shrink-0"
                   onClick={() => {
                     setMsgBody(agentDraft.suggestedMessage);
                     setSelectedAgentDraft(agentDraft);
                   }}
                 >
-                  Use Draft
+                  Use
                 </Button>
               )}
             </div>
-            {agentDraftLoading ? (
-              <div className="text-ui-body text-ink-secondary">Checking pending review…</div>
-            ) : (
-              <div className="text-16 md:text-ui-body text-zinc-900 leading-normal whitespace-pre-wrap">
-                {agentDraft.suggestedMessage}
+            {/* an open chat already shows the text this answers */}
+            {!activeThread && agentDraft.inboundMessage && (
+              <div className="mb-2 text-ui-body text-ink-secondary line-clamp-2 [overflow-wrap:anywhere]">
+                “{agentDraft.inboundMessage}”
               </div>
             )}
-            {agentDraft?.lintFailures?.length > 0 && (
-              <div className="mt-2 pt-2 border-t border-hairline border-zinc-200 text-ui-label md:text-ui-caption">
-                <div className="font-medium text-zinc-900">
-                  Failed comms-lint — review before sending
-                </div>
+            <div className="text-16 md:text-ui-body text-zinc-900 leading-normal whitespace-pre-wrap [overflow-wrap:anywhere]">
+              {agentDraft.suggestedMessage}
+            </div>
+            {agentDraft.lintFailures?.length > 0 && (
+              <div className="mt-2 text-ui-body text-alert-fg">
+                <div className="font-medium">Check before sending</div>
                 {agentDraft.lintFailures.map((f) => (
-                  <div key={f.rule} className="text-ink-secondary">
-                    {f.reason}
-                  </div>
+                  <div key={f.rule}>{f.reason}</div>
                 ))}
               </div>
             )}
@@ -3821,11 +3805,6 @@ export function SmsTab({
               busy={linkBusy}
               onRunAction={runSuggestedAction}
             />
-            {agentDraft?.inboundMessage && (
-              <div className="mt-2 pt-2 border-t border-hairline border-zinc-200 text-ui-label md:text-ui-caption text-ink-tertiary line-clamp-2">
-                Trigger: {agentDraft.inboundMessage}
-              </div>
-            )}
           </div>
         )}
         <AiDraftMetaPanel

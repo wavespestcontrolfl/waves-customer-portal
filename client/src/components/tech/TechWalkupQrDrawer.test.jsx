@@ -60,8 +60,16 @@ describe('TechWalkupQrDrawer', () => {
     expect(dialog.textContent).not.toContain(VALID_UUID);
     expect(mockToDataURL).toHaveBeenCalledWith(
       buildWalkupQrUrl(VALID_UUID),
-      expect.objectContaining({ errorCorrectionLevel: 'M', margin: 4, color: { dark: '#1b2c5b', light: '#ffffff' } }),
+      expect.objectContaining({ errorCorrectionLevel: 'H', margin: 4, color: { dark: '#1b2c5b', light: '#ffffff' } }),
     );
+  });
+
+  it('puts the Waves logo on the Quote code and the Review code', async () => {
+    render(<TechWalkupQrDrawer open onClose={() => {}} staffProfile={TECH} />);
+    const logo = (code) => code.parentElement.querySelector('img[src="/waves-logo-ui.png"]');
+    expect(logo(await screen.findByRole('img', { name: 'QR code: Scan for a quote' }))).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Review' }));
+    expect(logo(await screen.findByRole('img', { name: 'QR code: Scan to leave a Google review' }))).toBeInTheDocument();
   });
 
   it.each(['admin', undefined])('puts nobody in the code of a login whose role is %s', async (role) => {

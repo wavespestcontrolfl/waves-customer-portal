@@ -48,6 +48,7 @@ const {
 const { assertMayChangeFullAccessEmail, ibFullAccess, isFullAccessEmail } = require('../services/intelligence-bar/ib-access');
 const googleSignin = require('../services/staff-google-signin');
 const analyticsMath = require('../services/time-tracking-analytics');
+const { visitRevenue, revenueOf, withWorkSoFar } = require('../services/staff-revenue');
 const { validDateOnly } = require('../utils/date-only');
 const { recordAuditEvent } = require('../services/audit-log');
 const { lockPayrollMutations } = require('../services/payroll-lock');
@@ -412,9 +413,12 @@ router.get('/', requireTechOrAdmin, async (req, res, next) => {
     const techCols = ['id', 'name', 'role'];
     if (isAdminCaller(req)) techCols.push('pay_rate');
 
-    const { activeShifts, todaySummaries, weekDailies, activeTechs } = await loadTimetrackingDashboardReads(
+    const { activeShifts, activeTechs, ...stored } = await loadTimetrackingDashboardReads(
       db, { today, weekStartStr, ownOnly, ownId, techCols },
     );
+    // Jobs and money are the office's: a technician's own answer carries neither.
+    const weekDailies = ownOnly ? stored.weekDailies : await withWorkSoFar(stored.weekDailies, weekStartStr, today);
+    const todaySummaries = ownOnly ? stored.todaySummaries : weekDailies.filter((row) => dateOnlyString(row.work_date) === today);
     const liveStatus = await enrichActiveShiftsWithLiveStatus(db, activeShifts);
     // Pull rates for any inactive tech that still has activity in
     // todaySummaries / weekDailies / activeShifts so labor-cost
@@ -763,41 +767,25 @@ router.get('/analytics', requireAdmin, async (req, res, next) => {
     // Actual vs estimated by service type (stops linked to a scheduled row).
     const serviceTypeStats = analyticsMath.buildServiceTypeStats(stops);
 
-    // Utilization by tech
-    let utilQuery = db('time_entry_daily_summary')
-      .where('work_date', '>=', start)
-      .where('work_date', '<=', end)
-      .leftJoin('technicians', 'time_entry_daily_summary.technician_id', 'technicians.id')
-      .select(
-        'technicians.name as tech_name',
-        'time_entry_daily_summary.technician_id',
-        db.raw('AVG(utilization_pct) as avg_utilization'),
-        db.raw('SUM(total_shift_minutes) as total_shift'),
-        db.raw('SUM(total_job_minutes) as total_job'),
-        db.raw('SUM(revenue_generated) as total_revenue'),
-        db.raw('SUM(overtime_minutes) as total_ot'),
-        db.raw('SUM(job_count) as total_jobs'),
-      )
-      .groupBy('technicians.name', 'time_entry_daily_summary.technician_id');
-
-    if (technicianId) utilQuery = utilQuery.where('time_entry_daily_summary.technician_id', technicianId);
-    const utilizationByTech = await utilQuery;
-
     // RPMH by tech (recent weeks)
     const fourWeeksAgo = addStaffWorkDays(staffWorkDate(now), -28);
-    const rpmhByTech = await db('time_weekly_summary')
+    const weeklyHours = await db('time_weekly_summary')
       .where('week_start', '>=', fourWeeksAgo)
       .leftJoin('technicians', 'time_weekly_summary.technician_id', 'technicians.id')
       .select(
         'technicians.name as tech_name',
         'time_weekly_summary.technician_id',
         db.raw("to_char(time_weekly_summary.week_start, 'YYYY-MM-DD') as week_start"),
-        'time_weekly_summary.avg_rpmh',
-        'time_weekly_summary.total_revenue',
         'time_weekly_summary.total_shift_minutes',
         'time_weekly_summary.overtime_minutes',
       )
       .orderBy(['technicians.name', 'time_weekly_summary.week_start']);
+    const earned = await visitRevenue(fourWeeksAgo, staffWorkDate(now));
+    const rpmhByTech = weeklyHours.map((week) => {
+      const revenue = revenueOf(earned, week.technician_id, week.week_start, addStaffWorkDays(week.week_start, 6));
+      const hours = Number(week.total_shift_minutes) / 60;
+      return { ...week, total_revenue: revenue, avg_rpmh: hours > 0 ? revenue / hours : null };
+    });
 
     // Weekly overtime trend
     const overtimeTrend = await db('time_weekly_summary')
@@ -807,7 +795,8 @@ router.get('/analytics', requireAdmin, async (req, res, next) => {
         'technicians.name as tech_name',
         db.raw("to_char(time_weekly_summary.week_start, 'YYYY-MM-DD') as week_start"),
         'time_weekly_summary.overtime_minutes',
-        'time_weekly_summary.utilization_pct',
+        'time_weekly_summary.total_job_minutes',
+        'time_weekly_summary.total_shift_minutes',
       )
       .orderBy('time_weekly_summary.week_start');
 
@@ -862,7 +851,6 @@ router.get('/analytics', requireAdmin, async (req, res, next) => {
     const defaultLaborRate = await resolveConfiguredLaborRate(db);
     res.json({
       serviceTypeStats,
-      utilizationByTech,
       rpmhByTech,
       overtimeTrend,
       efficiencyByTech,
@@ -1005,6 +993,8 @@ async function listTechnicians(req, res, next) {
         capability_summary: summaries.get(t.id),
         ...(callerIsAdmin ? hireStateFor(t) : {}),
       };
+      // Who buys supplies alone: only the owner login sees it, so only it gets the checkbox.
+      if (ibFullAccess(req)) return { ...sanitizeTechForAdmin(row), can_buy_supplies: Boolean(t.can_buy_supplies_at) };
       return callerIsAdmin ? sanitizeTechForAdmin(row) : sanitizeTechForNonAdmin(row, req.technicianId);
     }));
     res.json({
@@ -1435,6 +1425,32 @@ async function createTechnician(req, res, next) {
 
 router.post('/technicians', requireAdmin, createTechnician);
 
+// Team tab "Can buy supplies" (owner 2026-12-26): it spends money without an office tap, so only the owner login sets it.
+function canBuySuppliesInput(req) {
+  const { canBuySupplies: on } = req.body || {};
+  if (on === undefined) return { patch: {} };
+  if (typeof on !== 'boolean') return { status: 400, error: 'canBuySupplies must be a boolean' };
+  if (!ibFullAccess(req)) return { status: 403, error: 'Only the owner account can change who buys supplies.' };
+  return { patch: { can_buy_supplies_at: on ? new Date() : null, can_buy_supplies_by: on ? req.technicianId : null } };
+}
+
+// The Edit form's per-technician switches together: `{ patch }`, or the refusal.
+function switchesInput(req) {
+  const estimates = canCreateEstimatesInput(req.body || {});
+  if (estimates.error) return { ...estimates, status: 400 };
+  const buying = canBuySuppliesInput(req);
+  return buying.error ? buying : { patch: { ...estimates.patch, ...buying.patch } };
+}
+
+async function auditBuyingChange(trx, req, target, updates) {
+  if (!('can_buy_supplies_at' in updates)) return;
+  await recordAuditEvent({
+    trx, critical: true, actor_type: 'admin', actor_id: req.technicianId || null,
+    action: 'team.can_buy_supplies_changed', resource_type: 'technicians', resource_id: target.id,
+    metadata: { technician_id: target.id, can_buy_supplies: Boolean(updates.can_buy_supplies_at) },
+  });
+}
+
 // PUT /technicians/:id — update a technician. Admin only — same
 // reasoning as POST: techs must not be able to edit their own (or
 // anyone else's) pay rate, DOB, SSN, address, or emergency contact.
@@ -1457,8 +1473,8 @@ async function updateTechnician(req, res, next) {
     if (canMoveVisits !== undefined && typeof canMoveVisits !== 'boolean') {
       return res.status(400).json({ error: 'canMoveVisits must be a boolean' });
     }
-    const estimateSwitch = canCreateEstimatesInput(body);
-    if (estimateSwitch.error) return res.status(400).json({ error: estimateSwitch.error });
+    const switches = switchesInput(req);
+    if (switches.error) return res.status(switches.status).json({ error: switches.error });
     // Legacy `active` boolean input maps onto employment status; an explicit
     // employmentStatus wins when both are sent.
     const requestedStatus = employmentStatus !== undefined
@@ -1531,8 +1547,7 @@ async function updateTechnician(req, res, next) {
       if (requestedStatus !== undefined) Object.assign(updates, employmentPatch(requestedStatus));
       if (fieldDispatchable !== undefined) updates.field_dispatchable = fieldDispatchable;
       if (canMoveVisits !== undefined) updates.can_move_visits = canMoveVisits;
-      Object.assign(updates, estimateSwitch.patch);
-      Object.assign(updates, schedulePatches.patch);
+      Object.assign(updates, switches.patch, schedulePatches.patch);
       Object.assign(updates, startPoint.patch);
       Object.assign(updates, supplyStorePatch(body.supplyStore));
 
@@ -1552,6 +1567,7 @@ async function updateTechnician(req, res, next) {
       await trx('technicians').where({ id: target.id }).update(updates);
       await syncUpdatedTechPeriods(trx, target, updates, body);
       await auditPayRateChange(trx, req, target, updates);
+      await auditBuyingChange(trx, req, target, updates);
 
       const revokeAccess = credentialsChanged || active === false;
       if (revokeAccess) await PushService.deactivateStaffUser(target.id, trx);

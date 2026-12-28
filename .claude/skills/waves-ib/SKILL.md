@@ -98,8 +98,13 @@ shape check: `ops/agents/ib-tool-additions-smoke.js` (token counting, no model c
   in its name and description, so put the words staff say in the description.
 - *Likely tools.* `likely-tools.js` picks up to 4 tools from the question's words before the first turn and sends
   them as a tool addition, so `tools` never changes. Add a line to `INTENTS` when a new tool answers a common question.
+- *Product rates.* `get_product_info` is the one lookup for any product's rate, tank amount, water and yearly limit, for the
+  office and the technician. `product-rate-card.js` reads the mix calculator (`calculatorUses`, `calculateProductMix`), so a
+  rate added there reaches the bar. The open card (`visit_protocol`) is one visit's list, never the whole catalog.
 - *One lookup for the past.* `get_customer_history` returns one customer's calls, texts, emails, visits and bills
   together. A new kind of customer record goes in as a source in `customer-history.js`, not as another tool.
+  Its `standing` (`customer-story.js`) is where the customer is now, home by home, with the owner's decisions. Internal agents
+  read the same function; an automatic writer (a draft, a reply, the phone agent) never does.
 - *Current stop.* `current-stop-hint.js` adds the one customer whose visit is on site now to the page text, only
   when nobody is named and no record is open. It is a hint: never put it in the task context or `page_context`, or it
   would count as the owner naming that customer (`owner-direct.js`).
@@ -124,7 +129,7 @@ shape check: `ops/agents/ib-tool-additions-smoke.js` (token counting, no model c
 | `banking` | (via IB) | `banking-tools` |
 | `email` | (via IB) | `email-tools` |
 | `estimate` | `/admin/estimates` | `estimate-tools` |
-| `tech` | `/tech/*` | `tech-tools` ONLY — no base tools, read-only, max_tokens 1024 |
+| `tech` | every technician login | `tech-tools` ONLY — no base tools, read-only, max_tokens 1024. What the app shows a technician, the bar reads too (`tech-account-reads.js`, owner 2026-12-28), and what a technician may do in the app is a card here (`tech-action-tools.js`, technician logins only) |
 
 All admin contexts get base tools from `tools.js` (customers incl.
 `create_customer` / revenue / scheduling / SMS) plus the read-only comms
@@ -234,9 +239,9 @@ The trust boundary is unconditional (`GATE_IB_UI_CONFIRM` is retired and ignored
 
 ## Adding a new tool / tool module
 
-Template + 6-line route-wiring checklist:
+Template + 5-line route-wiring checklist:
 `server/services/intelligence-bar/README.md`. Tool modules export `TOOLS` +
-`executeTool`; wire 6 lines into the route file. Don't invent a new
+`executeTool`; wire 5 lines into the route file. Don't invent a new
 architecture.
 
 Every tool must pass the contract gate (`npm run test:contracts`, runs in

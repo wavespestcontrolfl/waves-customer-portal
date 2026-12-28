@@ -10,8 +10,6 @@ import { flOzNumber } from './mix-amount';
 import { PER_GALLON, gallonsText, pestHomeSize, pickedFeetByStop, shownFeetByStop } from './pest-tanks';
 import { gallonsPatch, perGallonOf } from './spray-gallons';
 
-export const PEST_GALLON_CHOICES = [[0.5, '½'], [0.75, '¾'], [1, '1'], [2, '2'], [4, '4'], [6, '6'], [8, '8']];
-
 // The protocol's indoor spray where ants are active: 10 g per gallon.
 const INSIDE_SPRAY = { match: /\bantapex\b/i, gramsPerGal: 10 };
 // Crosscheck's label: 1 fl oz per 1,000 sq ft, on the 6 ft band.
@@ -38,7 +36,7 @@ export function insideSprayRows(products, makeRow) {
 /** What goes in each gallon, `{ amount, unit }`; null for a product not sprayed by the gallon. */
 export function eachGallon(row, method) {
   const key = houseMixKey(row.name);
-  if (row.plannedGallons && key || row.tapGallons) return { amount: Number(row.mixRate) || PER_GALLON[key], unit: 'fl_oz' };
+  if (row.plannedGallons && key || row.tapGallons) return { amount: row.mixedAt?.amount || Number(row.mixRate) || PER_GALLON[key], unit: 'fl_oz' };
   return perGallonOf(row, method);
 }
 
@@ -60,10 +58,10 @@ export function visitFeet({ visitId, dosageHints }) {
   return pickedFeetByStop.get(visitId) || shownFeetByStop.get(visitId) || (home.known ? home.feet : null);
 }
 
-/** The warning for more Crosscheck than its label allows on this home's band, else null. It never holds Complete (owner 2026-12-26). */
+/** The warning for more Crosscheck than its label allows on this home's band, else null (none at a nest, `atNest`). It never holds Complete (owner 2026-12-26). */
 export function crosscheckWarning(rows, feet) {
   const row = rows.find((item) => item.active && houseMixKey(item.name) === 'crosscheck');
-  if (!feet || !row || row.amountUnit !== 'fl_oz') return null;
+  if (!feet || !row || row.atNest || row.amountUnit !== 'fl_oz') return null;
   const most = Math.floor(feet * CROSSCHECK_MAX_FL_OZ_PER_FT * 100 + 1e-9) / 100;
   return Number(row.totalAmount) > most ? `Over the label limit for ${feet} ft: ${most} fl oz.` : null;
 }
@@ -87,7 +85,7 @@ export function gallonsPatches(rows, row, each, patch) {
   return row.active ? patches : Object.fromEntries(Object.entries(patches).map(([id, item]) => [id, { ...item, ...ON }]));
 }
 
-export const LEVEL_NAMES = ['Low', 'Moderate', 'High'];
+export const LEVEL_NAMES = ['Low', 'Medium', 'High'];
 
 // Another strength for a spray: its gallons stay and its amount follows, unless the technician typed the amount.
 function strengthPatch(row, amount) {
@@ -98,7 +96,7 @@ function strengthPatch(row, amount) {
 /** What a tapped infestation level changes: this spray's strength, and everything's in the same tank, taken off or not. */
 export function levelPatches(rows, row, level) {
   const mixed = row.sharedTank ? rows.filter((item) => item.sharedTank && item.levels) : [row];
-  return Object.fromEntries(mixed.map((item) => [item.productId, strengthPatch(item, item.levels[level])]));
+  return Object.fromEntries(mixed.map((item) => [item.productId, { ...strengthPatch(item, item.levels[level]), mixedAt: null }]));
 }
 
 /** Whether another product on the visit asks this one's gallons: the surfactant goes in the Crosscheck tank. */

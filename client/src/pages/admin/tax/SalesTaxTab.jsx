@@ -115,7 +115,7 @@ function PeriodBadges({ sheet }) {
 }
 
 const DOR_FILING_NOTE = (
-  <div className="text-sm text-ink-secondary">File on the Florida Department of Revenue site and copy these numbers across. Enter the "less" lines as positive amounts, as shown.</div>
+  <div className="text-sm text-ink-secondary">On the Florida site, enter the "less" lines as positive amounts.</div>
 );
 
 function FilingBox({ sheet, busy, onMarkFiled }) {
@@ -128,7 +128,7 @@ function FilingBox({ sheet, busy, onMarkFiled }) {
     return (
       <>
         {DOR_FILING_NOTE}
-        <div className="text-sm text-ink-secondary">No filing calendar row for this period, so it cannot be marked filed here.</div>
+        <div className="text-sm text-ink-secondary">This period is not in Filings, so it cannot be marked filed here.</div>
       </>
     );
   }
@@ -249,7 +249,7 @@ export default function SalesTaxTab() {
         <CardBody className="flex flex-col gap-3 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <strong className="flex-1 min-w-[160px]">Florida sales tax return</strong>
-            <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
+            <div data-swipe-free className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
               <Select aria-label="Period type" className="sm:w-36" value={kind} disabled={busy} onChange={onKind}>
                 {KINDS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
               </Select>

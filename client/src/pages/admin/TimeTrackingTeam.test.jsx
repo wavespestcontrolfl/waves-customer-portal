@@ -237,6 +237,15 @@ describe('TimeTrackingPage payroll deep-link resolution', () => {
     expect(resolveStaffTab('payroll', 'admin', false)).toBe('team');
   });
 
+  it('gives each page of Payroll its own link, for an admin with payroll on only', () => {
+    for (const key of ['payroll-employees', 'payroll-leave', 'payroll-share', 'payroll-forms']) {
+      expect(resolveStaffTab(key, 'admin', null)).toBeNull();
+      expect(resolveStaffTab(key, 'admin', true)).toBe(key);
+      expect(resolveStaffTab(key, 'admin', false)).toBe('team');
+      expect(resolveStaffTab(key, 'technician', true)).toBe('team');
+    }
+  });
+
   it('falls back to Team for non-admins and when the status is unknown to the caller', () => {
     expect(resolveStaffTab('payroll', 'technician', true)).toBe('team');
     expect(resolveStaffTab('payroll', null, true)).toBe('team');

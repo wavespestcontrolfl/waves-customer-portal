@@ -1,6 +1,8 @@
 /** get_customer_history: one customer's calls, texts, emails, visits and bills together, and contact details that disagree. */
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/customer-history', () => ({ ...jest.requireActual('../services/customer-history'), listCustomerTimeline: jest.fn() }));
+const mockStory = jest.fn(async () => ({ homes: [], gaps: [] }));
+jest.mock('../services/customer-story', () => ({ loadCustomerStory: (...args) => mockStory(...args) }));
 jest.mock('../services/intelligence-bar/comms-tools', () => ({ resolveCustomer: jest.fn() }));
 const mockRows = {};
 const mockUnlinked = jest.fn();
@@ -139,4 +141,12 @@ test('two customers by that name, or none, is an answer of its own', async () =>
   expect(await read()).toEqual({ error: 'Two customers match', ambiguous: true });
   resolveCustomer.mockResolvedValueOnce({ ...customer, deleted_at: '2026-01-01' });
   expect(await read()).toEqual({ error: 'Customer not found' });
+});
+
+test('the first page says where the customer is now; a later page does not say it again', async () => {
+  mockStory.mockClear();
+  expect((await read({})).standing).toEqual({ homes: [], gaps: [] });
+  expect(await read({ cursor: 'next' })).not.toHaveProperty('standing');
+  expect(mockStory).toHaveBeenCalledTimes(1);
+  expect(mockStory.mock.calls[0][1]).toBe(A);
 });

@@ -60,6 +60,13 @@ function chainDriveMinutes(orderedGeos, home = HQ) {
   return total;
 }
 
+/** Whole minutes of driving one more stop adds to a day, at a FIXED start time: the stops run in start order, with
+ *  and without it. `dayStops` and `stop` are { startMin, point }. Never negative. */
+function addedDriveAtStart(dayStops, stop, home = HQ) {
+  const drive = (stops) => chainDriveMinutes([...stops].sort((a, b) => a.startMin - b.startMin).map((s) => s.point), home);
+  return Math.max(0, Math.round(drive([...dayStops, stop]) - drive(dayStops)));
+}
+
 function sumPlanningMinutes(stops) {
   return (stops || []).reduce((sum, s) => sum + stopPlanningMinutes(s), 0);
 }
@@ -420,6 +427,7 @@ module.exports = {
   CLUSTER_RADIUS_MILES,
   stopPlanningMinutes,
   chainDriveMinutes,
+  addedDriveAtStart,
   routeCost,
   routeOrderCovers,
   adjacentRouteStopIds,

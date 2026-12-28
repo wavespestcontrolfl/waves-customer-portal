@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { swipeHold } from "../../../components/admin/PageSwipe";
 import { PayeeName } from "../../../components/admin/BrandLogo";
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
@@ -99,6 +100,7 @@ function homeForm(row) {
   };
 }
 
+// "1200.00" as typed and "1200" as saved are the same figure.
 // what goes up is what was typed, never silently changed: the server decides
 function homeBody(form) {
   if (form.method === "actual") {
@@ -116,8 +118,14 @@ function homeBody(form) {
   return { method: "simplified", sq_ft: form.sq_ft.trim(), months: form.months.trim(), notes: form.notes };
 }
 
+// Whether a save would change the row. "1200.00" as typed and "1200" as saved are the same figure.
+function homeChanged(form, row) {
+  const [typed, kept] = [homeBody(form), homeBody(homeForm(row))];
+  return Object.keys(typed).some((k) => typed[k] !== kept[k] && !(typed[k] && kept[k] && Number(typed[k]) === Number(kept[k])));
+}
+
 function BillsTable({ bills, categories, busy, onChange, onDelete }) {
-  if (bills.length === 0) return <div className="text-sm text-ink-secondary">No shared bills yet.</div>;
+  if (bills.length === 0) return null;
   return (
     <Table layout="records">
       <THead>
@@ -220,17 +228,13 @@ function BillsBox({ categories, ask }) {
     <Card>
       <CardBody className="flex flex-col gap-3 min-w-0">
         <strong>Shared bills</strong>
-        <BillsTable bills={bills} categories={categories} busy={busy} onChange={change} onDelete={remove} />
+        <div data-swipe-free className="contents"><BillsTable bills={bills} categories={categories} busy={busy} onChange={change} onDelete={remove} /></div>
         <form onSubmit={add} className="flex flex-col gap-2">
           <strong>Add shared bill</strong>
           <Field label="Bill name" className="min-w-0">
             <Input value={form.label} onChange={set("label")} />
           </Field>
-          <Field
-            label="Bank text"
-            className="min-w-0"
-            help={'Capital letters, spaces and symbols do not matter. The text must match whole words: VERIZON finds "VERIZON WIRELESS" but not "VERIZONWRLS". Use 3 to 60 letters or digits.'}
-          >
+          <Field label="Bank text (whole words)" className="min-w-0">
             <Input value={form.pattern} onChange={set("pattern")} />
           </Field>
           <div className="flex flex-wrap items-end gap-2">
@@ -326,15 +330,10 @@ function HomeOfficeBox({ ask }) {
     <Card>
       <CardBody className="flex flex-col gap-3 min-w-0">
         <strong>Home office</strong>
-        <div className="text-sm text-ink-secondary">
-          {form.method === "actual"
-            ? "Actual method (Form 8829): the year's rent, utilities, insurance and other home costs × office square feet ÷ home square feet. No square foot limit."
-            : `Simplified method: $${RATE} × square feet × months ÷ 12, up to ${MAX_SQ_FT} square feet ($1,500 a year at most).`}
-        </div>
-        <div className="text-sm text-ink-secondary">
-          The simplified method is only valid on a timely original return (Rev. Proc. 2013-13, section 4.03). A late return needs the actual method.
-        </div>
-        <form onSubmit={save} className="flex flex-col gap-2">
+        {form.method !== "actual" && (
+          <div className="text-sm text-ink-secondary">Only for an original return filed on time. A late return needs the actual method.</div>
+        )}
+        <form data-swipe-free {...swipeHold(!loading && homeChanged(form, saved))} onSubmit={save} className="flex flex-col gap-2">
           <div className="flex flex-wrap items-end gap-2">
             <Field label="Tax year" className="flex-1 min-w-[120px]">
               <Select value={String(year)} disabled={busy} onChange={(e) => setYear(Number(e.target.value))}>

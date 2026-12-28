@@ -65,8 +65,8 @@ function stagedVisitChange(payload) {
 
 const OPEN_STATES = ['open', 'in_progress'];
 const ALL_STATES = ['open', 'in_progress', 'resolved', 'dismissed'];
-// Decision-support feedback (Phase 1). Captured from the triage inbox and the
-// auto-routed review list; nothing here changes routing automatically.
+// Decision-support feedback (Phase 1). Captured from the triage inbox;
+// nothing here changes routing automatically.
 const VERDICTS = ['accept', 'deny'];
 const WRONG_FIELDS = ['name', 'address', 'service', 'scheduling', 'consent', 'spam_status', 'routing'];
 // The skipped_reason values a house-number conflict's settlement / hold
@@ -76,9 +76,7 @@ const CONFLICT_RECOVERY_REASONS = new Set([
   'address_confirmed_on_file_after_house_number_dispute', 'house_number_dispute_denied_appointment_unbooked',
   'address_correction_needed_on_retained_visit', 'retained_visit_review_after_denial', 'house_number_dispute_card_unfiled',
 ]);
-// History-spanning review queue: rows from BOTH decision versions must stay
-// visible (pre-bump v2-1.0.0 rows + current v2-1.1.0 rows).
-const { withLockedRouteDecisions, leftJoinRouteFeedback, resolveDisplayedRouteDecision, STALE_ROUTE_DECISION, ROUTE_DECISION_XMIN_TEXT, isListedRouteDecision, routeDecisionsListedScope } = require('../services/call-routing-gates');
+const { withLockedRouteDecisions } = require('../services/call-routing-gates');
 
 // A deny rejects the call's UNIT evidence only when it is a whole-call deny
 // (no wrong_fields) or names the address — a field-scoped deny (service,
@@ -405,40 +403,17 @@ async function releaseClosedNoTextHold({ id, expectedUpdatedAt, assignedTo, line
 // the feedback write, through the shared withLockedRouteDecisions door: a
 // reprocess refresh (upsertRouteDecision) takes the same row lock, so a verdict
 // and a refresh serialize instead of the verdict attaching to a row that was
-// refreshed under the reviewer (codex #5371 r9 P1). The auto-routed review sends
-// the decision id it DISPLAYED (`routeDecisionId`): that row is checked under the
-// lock, and a submission for a decision that is no longer the newest one (a
-// reprocess since the page loaded) or is not one of the call's decisions is
-// REJECTED (409, STALE_ROUTE_DECISION) instead of landing on a decision the
-// reviewer never saw; so is one whose row was refreshed IN PLACE since it loaded
-// (the same id, a new revision: `routeDecisionRevision`, the row's xmin). No id (an older client, the triage-card verdicts): a verdict
-// that wins the lock freezes the row it names; one that loses attaches to the
-// refreshed newest row it now reads, as before.
-async function upsertFeedback({ callLogId, triageItemId = null, decisionKind, verdict, wrongFields, note, reviewedBy, routeDecisionId = null, routeDecisionRevision = null }) {
+// refreshed under the reviewer (codex #5371 r9 P1).
+async function upsertFeedback({ callLogId, triageItemId, verdict, wrongFields, note, reviewedBy }) {
   await withLockedRouteDecisions(db, { callLogId, mode: 'enforce' }, async (trx, rows) => {
     // Newest first, read AFTER the locks are granted (created_at is refreshed).
-    // The current decision is picked from the SAME set the auto-routed list shows
-    // (isListedRouteDecision / routeDecisionsListedScope share one definition), so
-    // a displayed row is never judged "stale" against a row the list excludes (codex
-    // #5446 r2 P2). Only the auto-routed review is scoped that way: a triage-card verdict
-    // sends no displayed id, so it keeps the true newest enforce row, as before — a
-    // newer version an upgraded pod wrote mid-deploy must never be skipped (#5446 r3).
-    const inScope = decisionKind === 'auto_routed' ? isListedRouteDecision : () => true;
-    const newestOf = (list) => [...list].filter(inScope).sort((x, y) => new Date(y.created_at) - new Date(x.created_at))[0];
-    const picked = resolveDisplayedRouteDecision(rows, routeDecisionId, newestOf, routeDecisionRevision);
-    if (picked.missing || picked.stale) {
-      const err = new Error('This decision changed since it loaded — review the refreshed decision before answering.');
-      err.statusCode = 409;
-      err.code = STALE_ROUTE_DECISION;
-      throw err;
-    }
-    const decision = picked.decision;
+    const [decision] = [...rows].sort((x, y) => new Date(y.created_at) - new Date(x.created_at));
     await trx('route_feedback')
       .insert({
         call_log_id: callLogId,
         route_decision_id: decision?.id || null,
         triage_item_id: triageItemId,
-        decision_kind: decisionKind,
+        decision_kind: 'triaged',
         verdict,
         wrong_fields: JSON.stringify(verdict === 'deny' ? wrongFields : []),
         note: note || null,
@@ -2570,7 +2545,7 @@ function addressPickRoute(label, work) {
 router.get('/:id/address-change', addressPickRoute('preview', (req) => previewAddressChange(req.params.id)));
 
 // POST /api/admin/triage/:id/address-pick
-//   { choice: keep | change | unit, seen: the box's message, property_id | service_address | service_id,
+//   { choice: keep | no_unit | change | unit, seen: the box's message, property_id | service_address | service_id,
 //     address?, from? } (change and unit: the confirmed address and the one the card showed on file)
 router.post('/:id/address-pick', addressPickRoute('pick', (req) => {
   const { choice, seen, address, from, property_id: propertyId, service_address: serviceAddress, service_id: visitId } = req.body || {};
@@ -3062,7 +3037,6 @@ router.post('/:id/verdict', async (req, res) => {
     if (!conflictRecoveryTask) await upsertFeedback({
       callLogId: item.call_log_id,
       triageItemId: id,
-      decisionKind: 'triaged',
       verdict: feedbackVerdict,
       wrongFields: feedbackWrongFields,
       note,
@@ -3125,109 +3099,9 @@ router.get('/held-lines', requireAdmin, async (_req, res) => {
   }
 });
 
-// GET /api/admin/triage/auto-routed?limit=  → calls the gate AUTO-routed (these
-// never create triage_items), with any existing verdict, so a bad auto-book can
-// be caught and denied.
-router.get('/auto-routed', async (req, res) => {
-  try {
-    const limit = Math.min(parseInt(req.query.limit, 10) || 50, 200);
-    const rows = await leftJoinRouteFeedback(db('route_decisions')
-      .leftJoin('call_log', 'route_decisions.call_log_id', 'call_log.id')
-      .leftJoin('customers', 'call_log.customer_id', 'customers.id'))
-      // A verdict shows against the decision it judged (leftJoinRouteFeedback,
-      // the ONE join every reader uses): only the row it points at, or a legacy
-      // verdict with no link. A newer pass's row is a new decision nobody has
-      // judged, so it reads unreviewed.
-      // One row per call: a reprocessed call carries BOTH decision versions;
-      // only its NEWEST supported enforce decision represents current state.
-      // Calls that only have a pre-bump v2-1.0.0 row keep appearing (the
-      // DISTINCT ON subquery spans both versions), but a superseded stale
-      // decision never duplicates or shadows the fresh one.
-      .whereIn('route_decisions.id', routeDecisionsListedScope(db('route_decisions')
-        .select(db.raw('DISTINCT ON (call_log_id) id')))
-        .orderByRaw('call_log_id, created_at DESC'))
-      .where('route_decisions.final_action_taken', 'auto_route')
-      .orderBy('route_decisions.created_at', 'desc')
-      .limit(limit)
-      .select(
-        'route_decisions.id as route_decision_id',
-        'route_decisions.call_log_id',
-        'route_decisions.created_scheduled_service_id',
-        'route_decisions.sms_enqueued',
-        'route_decisions.created_at',
-        // the revision the review displays and sends back (xmin; changes on EVERY
-        // update of the row, e.g. a reprocess refresh or the outcome update)
-        db.raw(`${ROUTE_DECISION_XMIN_TEXT} AS route_decision_revision`),
-        'call_log.lead_synopsis',
-        'call_log.call_summary',
-        'call_log.from_phone',
-        'call_log.to_phone',
-        'call_log.recording_sid',
-        'call_log.recording_url',
-        'call_log.created_at as call_created_at',
-        'call_log.customer_id',
-        'customers.first_name',
-        'customers.last_name',
-        'customers.phone as customer_phone',
-        'customers.email as customer_email',
-        'route_feedback.verdict as feedback_verdict',
-        'route_feedback.wrong_fields as feedback_wrong_fields',
-      );
-    res.json({ items: rows });
-  } catch (err) {
-    logger.error(`[admin-triage] auto-routed list failed: ${err.message}`);
-    res.status(500).json({ error: 'Failed to load auto-routed calls' });
-  }
-});
-
-// POST /api/admin/triage/auto-routed/:callLogId/verdict  { verdict, wrong_fields?, note? }
-router.post('/auto-routed/:callLogId/verdict', async (req, res) => {
-  try {
-    const { callLogId } = req.params;
-    const verdict = String(req.body?.verdict || '');
-    if (!VERDICTS.includes(verdict)) {
-      return res.status(400).json({ error: 'verdict must be accept or deny' });
-    }
-    const call = await db('call_log').where({ id: callLogId }).first('id');
-    if (!call) return res.status(404).json({ error: 'Call not found' });
-
-    // The decision the reviewer was LOOKING at (the list's route_decision_id). A
-    // malformed id is a 400, never silently ignored; absent = an older client.
-    const rawDecisionId = req.body?.route_decision_id == null ? '' : String(req.body.route_decision_id).trim();
-    if (rawDecisionId && !UUID_RE.test(rawDecisionId)) {
-      return res.status(400).json({ error: 'route_decision_id must be a UUID' });
-    }
-
-    // ...and the revision it displayed (the row's xmin as text): a decision row is
-    // updated IN PLACE after it is shown (a reprocess refresh, the outcome update),
-    // so the id alone is not a revision. Absent = an older client.
-    const rawRevision = req.body?.route_decision_revision == null ? '' : String(req.body.route_decision_revision).trim();
-    if (rawRevision && !/^\d{1,12}$/.test(rawRevision)) {
-      return res.status(400).json({ error: 'route_decision_revision must be a revision token' });
-    }
-
-    await upsertFeedback({
-      callLogId,
-      decisionKind: 'auto_routed',
-      verdict,
-      wrongFields: sanitizeWrongFields(req.body?.wrong_fields),
-      note: typeof req.body?.note === 'string' ? req.body.note.slice(0, 500) : null,
-      reviewedBy: req.technicianId,
-      routeDecisionId: rawDecisionId || null,
-      routeDecisionRevision: rawRevision || null,
-    });
-    res.json({ ok: true, call_log_id: callLogId, verdict });
-  } catch (err) {
-    // A stale view: the decision was refreshed or superseded since it loaded.
-    if (err?.code === STALE_ROUTE_DECISION) return res.status(409).json({ error: err.message, code: STALE_ROUTE_DECISION });
-    logger.error(`[admin-triage] auto-routed verdict failed: ${err.message}`);
-    res.status(500).json({ error: 'Failed to record verdict' });
-  }
-});
-
 module.exports = router;
 module.exports.transitionCore = transitionCore;
 module.exports.__private = {
-  heldConflictTaskDecision, sanitizeWrongFields, denyRejectsUnitEvidence, WRONG_FIELDS, VERDICTS,
+  heldConflictTaskDecision, upsertFeedback, sanitizeWrongFields, denyRejectsUnitEvidence, WRONG_FIELDS, VERDICTS,
   clearCallbackNumberHold, emailDisagreementConfirmed, streetLevelHoldStillPending, STREET_LEVEL_HOLD_OPEN_SQL,
   stampSaveContactNote, stampFamilyCardActions };

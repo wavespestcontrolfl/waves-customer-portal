@@ -77,11 +77,6 @@
 .money-row-value, .money-visit-price { white-space: nowrap; }
 .money-row-total { background: var(--surface-hover); font-weight: 500; }
 .money-header-right { flex: none; }
-.money-pill-soon, .money-pill-overdue {
-  display: inline-flex; padding: 2px 8px; border-radius: 6px; font-weight: 500; white-space: nowrap;
-}
-.money-pill-soon { color: var(--waves-tint-warn-ink); background: var(--waves-tint-warn-bg); }
-.money-pill-overdue { background: var(--waves-tint-alert-bg); }
 
 /* Payers */
 .money-payers-list > :first-child { border-top: 0; }
@@ -93,6 +88,7 @@
 /* The tapped row can be several screens down, so the result of an action stays in
    view at the top of the admin scroll area while the list moves under it. */
 .money-notice {
+  display: flex; align-items: center; gap: 8px;
   position: sticky; top: 0; z-index: 10; padding: 12px var(--money-inset); margin-bottom: var(--money-gap);
   border: 1px solid var(--border-default); border-radius: 14px; background: var(--surface-primary);
   box-shadow: var(--waves-shadow-panel);
@@ -121,6 +117,7 @@
   .money-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .money-stat:nth-child(3) { border-left: 0; }
   .money-stat:nth-child(n + 3) { border-top: 1px solid var(--border-default); }
+  .money-stat:last-child:nth-child(odd) { grid-column: 1 / -1; }
 }
 @media (max-width: 767px) {
   .money-page { --money-gap: 12px; --money-inset: 14px; }
@@ -138,9 +135,11 @@
   .money-payer-row { display: block; }
   .money-payer-terms { margin: 2px 0 4px; }
   .money-visit-row { flex-wrap: wrap; align-items: baseline; gap: 8px 12px; }
+  /* From zero width, so a long name or note wraps and the price stays at the top right of every row. */
+  .money-visit-identity { flex-basis: 0; }
   .money-visit-price { margin-right: 0; }
-  .money-visit-actions { display: grid; grid-template-columns: 1fr 1fr; flex-basis: 100%; }
-  .money-visit-actions > :first-child:nth-last-child(odd) { grid-column: 1 / -1; }
+  .money-visit-actions { flex-basis: 100%; }
+  .money-visit-actions > .ui-control { flex: 1 1 auto; padding-inline: 8px; }
   .money-stat { padding: 12px 13px; }
   .money-stat-value { margin: 2px 0; }
 }

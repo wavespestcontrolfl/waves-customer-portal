@@ -34,7 +34,7 @@ const SERVICE_KEY_GROUPS = Object.freeze([
   ['svcRodentGuarantee', ['rodentguarantee', 'rodentguaranteecombo']],
   ['svcRodentSanitation', ['sanitation', 'rodentsanitation']],
   ['svcRodentDeadAnimal', ['deadanimal', 'deadanimalremoval', 'rodentdeadanimalremoval', 'rodentdeadanimalsanitation']],
-  ['svcRoach', ['germanroach', 'germanroachinitial']],
+  ['svcRoach', ['germanroach', 'germanroachinitial', 'vehicleroach', 'vehiclegermanroach']],
   ['svcFlea', ['flea', 'fleapackage', 'fleaelimination']],
   ['svcFleaExterior', ['fleaexterior']],
   ['svcFireAnt', ['fireant']],
@@ -55,13 +55,6 @@ const ONE_TIME_LAWN_TYPE_MAP = Object.freeze({
   pest: 'PEST',
   lawnpest: 'PEST',
   fungicide: 'FUNGICIDE',
-});
-
-const GERMAN_SEVERITY_MAP = Object.freeze({
-  light: 'light',
-  moderate: 'moderate',
-  medium: 'moderate',
-  heavy: 'heavy',
 });
 
 function canonicalKey(raw) {
@@ -113,13 +106,12 @@ function applyServiceSubtypes(key, val, flags) {
   }
   if (key === 'germanroach' || key === 'germanroachinitial') {
     flags.roachType = 'GERMAN';
-    const sev = GERMAN_SEVERITY_MAP[canonicalKey(val.severity)];
-    if (sev) flags.germanRoachSeverity = sev;
   }
 }
 
 function markService(cb, key, val, flags) {
   flags[cb] = true;
+  if (key === 'vehicleroach' || key === 'vehiclegermanroach') flags.roachPlace = 'VEHICLE';
   // The cleanup sold with a dead rodent removal: lose it and a regenerated draft drops the sanitation price.
   if (key === 'rodentdeadanimalsanitation' || val?.sanitation === 'light') flags.deadAnimalSanitation = true;
   applyServiceSubtypes(key, val, flags);

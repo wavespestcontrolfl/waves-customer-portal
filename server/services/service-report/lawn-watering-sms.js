@@ -25,16 +25,16 @@
 
 const logger = require('../logger');
 const {
-  lawnWateringSmsLive, lawnWateringRuleLive, lawnWateringForecastLive, lawnWateringTextForecastLive, lawnWateringEveryVisitLive, lawnWateringTextHoursLive, lawnWateringTextVoiceLive, lawnWateringNoPhotosLive,
+  lawnWateringSmsLive, lawnWateringRuleLive, lawnWateringForecastLive, lawnWateringTextForecastLive, lawnWateringEveryVisitLive, lawnWateringTextHoursLive, lawnWateringTextVoiceLive, lawnWateringNoPhotosLive, lawnWeedOnlyTextLive,
 } = require('../../config/feature-gates');
 const { etDateString } = require('../../utils/datetime-et');
 const { textForecastLine } = require('./lawn-watering-forecast');
-const { shortWateringText, shortForecastSentence, morningWindowPhrase, humanWateringText } = require('./lawn-watering-short-text');
+const { shortWateringText, shortForecastSentence, morningWindowPhrase, humanWateringText, weedOnlyText } = require('./lawn-watering-short-text');
 const { frozenReentryForRecord } = require('./lawn-report-facts');
 const { loadHomePetProfile } = require('../pet-keep-off');
 const { countSegments } = require('../messaging/segment-counter');
 const { PURPOSE_POLICY } = require('../messaging/policy');
-const { sendWateringTechNote } = require('./lawn-watering-tech-note');
+const { sendWateringTechNote, techNoteMessage, TECH_NOTE_REASONS } = require('./lawn-watering-tech-note');
 
 const TEMPLATE_KEY = 'lawn_watering_instruction';
 // Owner 2026-10-23: the short steps go out under their own template
@@ -172,6 +172,20 @@ function verifiedFrozenReentryRule(notes) {
   return frozenReentry.rule || null;
 }
 
+// GATE_LAWN_WEED_ONLY_TEXT (owner 2026-12-26): the plan for a visit that used only Celsius, SedgeHammer or Blindside, or
+// null. `keepBody`: it is sent as written, because the wording it would fall back to can lack the people-and-pets line.
+async function weedOnlyPlan(planInput, svc, deps, { notes, techFirstName }) {
+  if (!lawnWeedOnlyTextLive() || !weedOnlyText(planInput.instruction)) return null;
+  const petProfile = await loadHomePetProfile(deps?.db, { customerId: svc?.customer_id, scheduledServiceId: svc?.id, visit: svc });
+  const { body, steps } = weedOnlyText(planInput.instruction, {
+    techFirstName,
+    reentryRule: verifiedFrozenReentryRule(notes),
+    reentryAdjusted: parseNotes(notes).reentryAdjusted === true,
+    petProfile,
+  });
+  return { send: true, keepBody: true, templateKey: VOICE_TEMPLATE_KEY, vars: { watering_lines: body }, steps };
+}
+
 // The plan, with 4-6 AM morning window wording when GATE_LAWN_WATERING_TEXT_HOURS is on,
 // and natural tech-voice + personalized keep-off body when GATE_LAWN_WATERING_TEXT_VOICE is on.
 async function planWithMorningWindow(planInput, svc, deps, extra = {}) {
@@ -181,6 +195,8 @@ async function planWithMorningWindow(planInput, svc, deps, extra = {}) {
   const morningWindow = resolveMorningWindowForPlan(planInput, planned, voiceOn);
   if (voiceOn) {
     const techFirstName = await resolveCompletingTechName(extra.completingTechnicianId || null, svc, deps);
+    const weedOnly = await weedOnlyPlan(planInput, svc, deps, { notes: extra.notes || null, techFirstName });
+    if (weedOnly) return weedOnly;
     const reentryRule = verifiedFrozenReentryRule(extra.notes || null);
     const petProfile = reentryRule
       ? await loadHomePetProfile(deps?.db, { customerId: svc?.customer_id, scheduledServiceId: svc?.id, visit: svc })
@@ -216,6 +232,13 @@ async function renderWateringBody(plan, planInput, record, deps) {
   );
   const body = await render(plan);
   if (body) return { plan, body };
+  if (plan.keepBody) {
+    // Same sentences under the next template, which brings its own lead.
+    const next = { [VOICE_TEMPLATE_KEY]: SHORT_TEMPLATE_KEY, [SHORT_TEMPLATE_KEY]: TEMPLATE_KEY }[plan.templateKey];
+    if (!next) return { plan, body };
+    logger.warn(`[lawn-watering-sms] template ${plan.templateKey} missing or inactive; trying ${next} for service_record ${record.id}`);
+    return renderWateringBody({ ...plan, templateKey: next, vars: { watering_lines: plan.steps } }, planInput, record, deps);
+  }
   if (plan.templateKey === VOICE_TEMPLATE_KEY) {
     logger.warn(`[lawn-watering-sms] template ${VOICE_TEMPLATE_KEY} missing or inactive; falling back to short text for service_record ${record.id}`);
     const fallbackShort = lawnWateringSmsPlan({ ...planInput, morningWindow: plan.morningWindow || null });
@@ -231,7 +254,7 @@ async function renderWateringBody(plan, planInput, record, deps) {
 // or variant, as staff may have edited it; GH Codex #7889 r1). A body past it renders the deadline wording instead.
 async function renderWithinSegmentTarget(planned, planInput, record, deps) {
   const rendered = await renderWateringBody(planned, planInput, record, deps);
-  if (!rendered.body) return rendered;
+  if (!rendered.body || rendered.plan.keepBody) return rendered;
   const needsSegmentGuard = Boolean(rendered.plan.morningWindow || rendered.plan.templateKey === VOICE_TEMPLATE_KEY);
   if (!needsSegmentGuard) return rendered;
   if (countSegments(rendered.body).segmentCount <= PURPOSE_POLICY[PURPOSE].maxSegments) return rendered;
@@ -540,6 +563,9 @@ const READ_FIX = 'Text the customer the watering steps from the product labels, 
 const PHOTO_FIX = 'Text the customer the watering steps from the product labels.';
 const FIX_FOR = { inputs_unreadable: READ_FIX, report_not_built: READ_FIX, no_lawn_read: PHOTO_FIX };
 
+// Technician alerts off (tech-alerts.js): the office reads the words the technician's note would have had.
+const sameWordsAsNote = (noClaim) => (require('../tech-alerts').techAlertsOn() || !TECH_NOTE_REASONS.includes(noClaim.reason) ? '' : `${techNoteMessage(noClaim)} `);
+
 async function alertNoInstruction({ record, svc, notes, noClaim }, deps) {
   if (noClaim && noClaim.reason === LATE_CLOSE) return markLateClose({ record, notes }, deps);
   if (!noClaim || !ALERT_REASONS.includes(noClaim.reason) || !Array.isArray(noClaim.products)) {
@@ -570,7 +596,7 @@ async function alertNoInstruction({ record, svc, notes, noClaim }, deps) {
     }, {
       bell: true,
       dedupeKey,
-      detail: `${NO_INSTRUCTION_DETAIL[noClaim.reason](products)}, so this lawn visit froze no watering instruction and the customer got no watering text. ${FIX_FOR[noClaim.reason] || RULE_FIX}`,
+      detail: `${sameWordsAsNote(noClaim)}${NO_INSTRUCTION_DETAIL[noClaim.reason](products)}, so this lawn visit froze no watering instruction and the customer got no watering text. ${FIX_FOR[noClaim.reason] || RULE_FIX}`,
       metadata: { reason: noClaim.reason, products: noClaim.products, scheduledServiceId: svc.id, serviceRecordId: record.id, customerId: svc.customer_id, dedupeKey },
     });
   } catch (err) {

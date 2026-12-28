@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { scoreboardGreeting, pauseLine } from './words';
+import { scoreboardGreeting, pauseLine, scoreText } from './words';
 
 describe('scoreboardGreeting', () => {
   it.each([
@@ -12,6 +12,12 @@ describe('scoreboardGreeting', () => {
     ['tech@example.com', '2026-12-21T12:00:00Z', 'Good morning'],
   ])('%s at %s reads %s', (name, at, words) => {
     expect(scoreboardGreeting(name, new Date(at))).toBe(words);
+  });
+});
+
+describe('scoreText', () => {
+  it.each([[89.96, '89.9'], [79.95, '79.9'], [90, '90'], [82.54, '82.5'], [64.1, '64.1'], [100, '100'], [0, '0']])('%s reads %s', (score, words) => {
+    expect(scoreText(score)).toBe(words);
   });
 });
 

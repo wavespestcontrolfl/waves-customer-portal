@@ -1102,7 +1102,8 @@ async function resetDanglingLinks() {
   // as if it were the abandoned automatic claim.
   const dropMarkers = db.raw("coalesce(suggestion, '{}'::jsonb) - 'reconcilePending' - 'verifyPending'");
   const dangling = (q) => q.whereIn('status', ['matched_expense', 'created_expense']).whereNull('matched_expense_id');
-  const healTo = { status: 'unmatched', match_method: null, matched_at: null, suggestion: dropMarkers, updated_at: new Date() };
+  // expenseDeleted: someone removed the expense, so an Always rule never books the charge again
+  const healTo = { status: 'unmatched', match_method: null, matched_at: null, suggestion: db.raw("(coalesce(suggestion, '{}'::jsonb) - 'reconcilePending' - 'verifyPending') || '{\"expenseDeleted\": true}'::jsonb"), updated_at: new Date() };
   // A line with a payroll link is freed one at a time, its payroll link cleared in the same transaction, gate on
   // or off: a freed line must never keep a payroll link that reserves the paycheck (clearPayrollLinks records
   // the rejection, so the matcher does not re-book it). Only lines the payroll gate once linked carry one.

@@ -4,9 +4,11 @@
  *
  * Read-only tools for field technicians. No bulk updates, no cancellations,
  * no pricing changes. Just the data a tech needs mid-route.
+ * Prices, bills and texts are in tech-account-reads.js.
  */
 
 const db = require('../../models/db');
+const { matchingTotals } = require('./matching-totals');
 const logger = require('../logger');
 const { etDateString, addETDays } = require('../../utils/datetime-et');
 const { dateOnlyString } = require('../../utils/date-only');
@@ -16,12 +18,17 @@ const { formatAddress } = require('../../utils/address-normalizer');
 const { fetchPropertyForecast, toCoordinate, SERVICE_AREA_DEFAULT_LOCATION } = require('../service-report/application-conditions');
 const { getProtocol: readProtocol, deepStripPriceTokens, stripOwnerOnlyProtocolCostFields } = require('../protocol-reader');
 const { technicianCurrentVisitFilter } = require('../technician-visit-scope');
-const { technicianText, technicianKnowledgeRow } = require('../knowledge/technician-categories');
+const { applyTechnicianKbScope, technicianText, technicianKnowledgeRow } = require('../knowledge/technician-categories');
 const { openInvoiceFacts } = require('../visit-context/balance');
 const { baseQuantityUnit, normalizeInventoryUnit } = require('../inventory-units');
 const { loadActiveAliasRows, activeProductsForAlias } = require('../purchase-receipts/product-matcher');
 const { loadServiceRecordFacts, SERVICE_RECORD_COLUMNS } = require('./service-record-facts');
 const { searchApprovedSpecies } = require('../species-staff-search');
+const { productRateCard, closeProductNames } = require('./product-rate-card');
+const { PRODUCT_LABEL_COLUMNS, productLabelText } = require('../knowledge-index/connectors');
+const { isEnabled } = require('../../config/feature-gates');
+const { accountReads } = require('./tech-account-reads');
+const { hoursAhead, forecastDay, SPRAY_WIND_MPH, SPRAY_RAIN_PCT } = require('./field-forecast');
 
 const TECH_TOOLS = [
   {
@@ -37,8 +44,9 @@ Use for: "what's my route today?", "how many stops do I have left?", "what's nex
   },
   {
     name: 'get_stop_details',
-    description: `Get full details for a specific stop: customer info, property details, service history at this property, special notes, products used last time, gate codes, pet warnings.
-Use for: "tell me about my next stop", "any notes for the Henderson property?", "what did we do there last time?"`,
+    description: `Get full details for a specific stop: customer info, property details, service history at this property, special notes, products used last time, gate codes, pet warnings. upcoming_visits has the next visits after today with their own address and visit notes; gate codes and pet notes come up on the day of the visit.
+If it returns choices, ask which customer, naming each address.
+Use for: "tell me about my next stop", "what are the notes for tomorrow's Smith visit?", "any notes for the Henderson property?", "what did we do there last time?"`,
     input_schema: {
       type: 'object',
       properties: {
@@ -50,7 +58,7 @@ Use for: "tell me about my next stop", "any notes for the Henderson property?", 
   },
   {
     name: 'get_service_history',
-    description: `Get service history for a customer. Shows past services with dates, types, technician notes, products used.
+    description: `Get service history for a customer. Shows past services with dates, types, technician notes, products used. [redacted] in a note is an access code: the current one comes up on the stop on the day of the visit.
 Use for: "what products did we use on the Henderson property last time?", "service history for this customer", "when was their last pest treatment?"`,
     input_schema: {
       type: 'object',
@@ -64,13 +72,16 @@ Use for: "what products did we use on the Henderson property last time?", "servi
   },
   {
     name: 'get_product_info',
-    description: `Look up product information: active ingredient, MOA group, label rate, mixing instructions, target pests, safety notes, and how much is on hand.
-Use for: "how much Talak do we have left?", "what's the label rate for Demand CS?", "mixing ratio for Bifen IT", "what MOA group is Celsius?"
-If it returns candidates, ask which product is meant. If it returns rate_note, give no rate.`,
+    description: `Look up any product we carry: our rate for each use, how much to put in a tank, the water, the yearly limit, active ingredient, MOA group, safety notes, and how much is on hand.
+Use for: "how much Arena in half a gallon?", "what's the rate for Demand CS?", "how much Talak do we have left?", "what MOA group is Celsius?"
+Pass water_gal or area_sqft when one is named and read back amount as written; never work an amount out yourself. Give the rate marked start_here first, and yearly_limit, conditions and every warning with it.
+If it returns candidates or close_names, ask which product is meant and give no rate. If it returns rate_note or not_used, give no rate.`,
     input_schema: {
       type: 'object',
       properties: {
-        product_name: { type: 'string' },
+        product_name: { type: 'string', description: 'The product as the person said it, even when it is not on the open visit' },
+        water_gal: { type: 'number', description: 'Gallons of water in the sprayer, when named (half a gallon is 0.5)' },
+        area_sqft: { type: 'number', description: 'Square feet to treat, when named and no gallons are' },
       },
       required: ['product_name'],
     },
@@ -82,7 +93,7 @@ Use for: "what's the protocol for quarterly pest?", "lawn care protocol for St. 
     input_schema: {
       type: 'object',
       properties: {
-        service_type: { type: 'string', description: 'pest, lawn, mosquito, termite, tree_shrub, rodent, palm_injection, cockroach, or bed_bug' },
+        service_type: { type: 'string', description: 'pest, lawn, mosquito, mosquito_misting (automatic misting system), termite, tree_shrub, rodent, palm_injection, cockroach, bed_bug, flea, bee_wasp, area_addon (one-time add-on treatment), field_nonchemical (work with no product), or assessment' },
         lawn_track: { type: 'string', description: 'For lawn: st_augustine, bermuda, zoysia, or bahia while the v13 lawn program is off (legacy A/B, C1, C2, D are accepted). Under v13 bahia has no program; the result says so.' },
       },
       required: ['service_type'],
@@ -105,8 +116,8 @@ Use for: "what do I mix here?", "read me the mix sheet", "what goes down at the 
   },
   {
     name: 'check_customer_status',
-    description: `Quick status check on a customer: tier, balance owed, last service, next service, health score, any notes/flags.
-Use for: "is this customer current on payments?", "what tier is Henderson?", "any flags on this account?"`,
+    description: `Quick status check on a customer: plan tier, whether the account is active, last service, customer since. Bills and what is owed are in get_customer_billing.
+Use for: "what tier is Henderson?", "is this account active?"`,
     input_schema: {
       type: 'object',
       properties: {
@@ -114,6 +125,12 @@ Use for: "is this customer current on payments?", "what tier is Henderson?", "an
         customer_id: { type: 'string' },
       },
     },
+  },
+  {
+    name: 'get_my_cart',
+    description: `What is in the technician's own cart and where each product stands: not sent yet, asked, being ordered or ordered. No prices.
+Use for: "what's in my cart?", "did my order go in?"`,
+    input_schema: { type: 'object', properties: {} },
   },
   {
     name: 'search_knowledge_base',
@@ -128,6 +145,20 @@ Use for: "how do I treat chinch bugs in St. Augustine?", "what causes brown patc
     },
   },
   {
+    name: 'search_staff_documents',
+    description: `Search the company's staff documents: policies, step-by-step procedures (SOPs) and forms, as issued and in force now. It holds only the ones this person can open.
+Use for: "what's the policy on time off?", "what do I do after a spill?", "can I take the truck home?", "what are the paid holidays?"
+Say which document and section the answer is from. If results do not answer it, pick the closest title in documents and call again with document set to it. If nothing covers it, say the staff documents do not cover it and to ask the office; never fill in a rule yourself. It cannot sign or fill in anything.`,
+    input_schema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'What to search for' },
+        document: { type: 'string', description: 'Exact title from an earlier result, to read that whole document' },
+      },
+      required: ['query'],
+    },
+  },
+  {
     name: 'get_my_truck_kit',
     description: `What rides on the tech's own truck: every item, any open missing/damaged alert, when the last truck check was and whether one is due, and today's tool gaps ("Not on your truck").
 Use for: "what's on my truck?", "is my truck check due?", "am I missing anything for today?"`,
@@ -135,11 +166,12 @@ Use for: "what's on my truck?", "is my truck check due?", "am I missing anything
   },
   {
     name: 'get_weather_conditions',
-    description: `Get current weather at the tech's current stop, else their next stop today, else the Lakewood Ranch service-area point (location_source says which). Shows temp, wind, wind direction, rain probability — relevant for spray decisions.
-Use for: "should I spray today?", "what's the wind like?", "rain probability?"`,
+    description: `Get the weather at the tech's current stop, else their next stop that day, else the Lakewood Ranch service-area point (location_source says which). Shows temp, wind, wind direction, rain probability — relevant for spray decisions.
+when: now is the weather right now; today is each work hour left today; tomorrow is each work hour tomorrow at the first stop.
+Use for: "what's the wind like?" (now), "will it rain at 3?" and "should I spray today?" (today), "how's tomorrow?" (tomorrow). A product label's own wind or rain limit comes first.`,
     input_schema: {
       type: 'object',
-      properties: {},
+      properties: { when: { type: 'string', enum: ['now', 'today', 'tomorrow'], description: 'Default now' } },
     },
   },
   {
@@ -177,7 +209,7 @@ Use for: "what's my morning tank mix plan?", "I have 35 gallons left in Tank 1, 
         target_gal: { type: 'number', description: 'Target total gallons for top_off' },
         rate_per_1000: { type: 'number', description: 'Label product rate per 1,000 sq ft for top_off' },
         rate_unit: { type: 'string', description: 'Rate unit (default fl oz) for top_off' },
-        carrier_gal_per_1000: { type: 'number', description: 'Carrier gallons per 1,000 sq ft (default 2.0 lawn / 4.0 T&S)' },
+        carrier_gal_per_1000: { type: 'number', description: 'Carrier gallons per 1,000 sq ft (default 2.0 lawn / 1.0 pest FlowZone). Tree and shrub or palm: always pass one, whatever the sprayer: the product\'s own label volume or the sprayer\'s tested one if known, else 4.0' },
         tank_capacity_gal: { type: 'number', description: 'Tank capacity in gallons (never 65 — fresh water only)' },
         old_concentration_factor: { type: 'number', description: 'Existing tank concentration multiplier (0 = clean water, 1.0 = full target strength)' },
         total_sqft: { type: 'number', description: 'Total lawn sq ft for spreader' },
@@ -186,14 +218,15 @@ Use for: "what's my morning tank mix plan?", "I have 35 gallons left in Tank 1, 
         bag_weight_lb: { type: 'number', description: 'Bag weight in lb (default 50)' },
         canopy_width_ft: { type: 'number', description: 'Palm canopy width in feet for palm_canopy' },
         season: { type: 'string', description: 'Season for palm_canopy (e.g. summer)' },
-        bed_sqft: { type: 'number', description: 'Ornamental bed sq ft for bed_granular or Sequestar soil_drench' },
-        product_key: { type: 'string', description: 'Product key: 13-0-13, 8-0-12, snapshot_2_5tg (bed_granular) or merit_2f, zylam, sequestar (soil_drench)' },
+        bed_sqft: { type: 'number', description: 'Ornamental bed sq ft for bed_granular, or for Sequestar or Safari soil_drench' },
+        product_key: { type: 'string', description: 'Product key: 13-0-13, 8-0-12, snapshot_2_5tg (bed_granular) or merit_2f, zylam, safari, sequestar (soil_drench)' },
         tree_dbh_in: { type: 'number', description: 'Tree trunk diameter at breast height (inches) for soil_drench' },
         shrub_height_ft: { type: 'number', description: 'Single shrub or sago height (feet) for soil_drench' },
       },
       required: ['calc'],
     },
   },
+  ...accountReads.tools,
 ];
 
 
@@ -241,13 +274,7 @@ async function resolveAuthorizedCustomer(input, techId) {
   if (input.customer_id) {
     return (await scoped(db('customers').where('id', input.customer_id)).first()) || null;
   }
-  if (input.customer_name) {
-    const s = `%${input.customer_name}%`;
-    return (await scoped(db('customers').where(function () {
-      this.whereILike('first_name', s).orWhereILike('last_name', s)
-        .orWhereRaw("TRIM(first_name || ' ' || COALESCE(last_name, '')) ILIKE ?", [s]);
-    })).first()) || null;
-  }
+  if (input.customer_name) return customerByName(String(input.customer_name).trim(), scoped);
   if (input.service_id) {
     const svc = await db('scheduled_services').where('id', input.service_id).first();
     if (!svc) return null;
@@ -256,20 +283,55 @@ async function resolveAuthorizedCustomer(input, techId) {
   return null;
 }
 
+// The answer when a name fits several customers. Thrown, so no caller of resolveAuthorizedCustomer can go on with a guess.
+class WhichCustomer extends Error {
+  constructor(rows) {
+    super('More than one customer matches.');
+    this.answer = {
+      choices: rows.map((row) => ({ customer_id: row.id, name: `${row.first_name} ${row.last_name || ''}`.trim(), address: formatAddress(effectiveServiceAddress({}, row)) })),
+      message: 'More than one customer matches. Ask which one, naming each address, then call again with that customer_id.',
+    };
+  }
+}
+
+const NAME_CHOICES = 8;
+const FULL_NAME_SQL = "TRIM(first_name || ' ' || COALESCE(last_name, ''))";
+
+// The full name as said beats a first or last name, which beats part of one ("Ann" is not Hannah while there is an Ann).
+async function customerByName(name, scoped) {
+  const part = `%${name}%`;
+  const rows = await scoped(db('customers').whereNull('deleted_at').where(function () {
+    this.whereILike('first_name', part).orWhereILike('last_name', part).orWhereRaw(`${FULL_NAME_SQL} ILIKE ?`, [part]);
+  })).orderByRaw(`(LOWER(${FULL_NAME_SQL}) = LOWER(?)) DESC, (LOWER(?) IN (LOWER(TRIM(first_name)), LOWER(TRIM(last_name)))) DESC NULLS LAST, last_name, first_name`, [name, name])
+    .limit(NAME_CHOICES);
+  const same = (value) => String(value || '').trim().toLowerCase() === name.toLowerCase();
+  const full = rows.filter((row) => same(`${row.first_name} ${row.last_name || ''}`));
+  const oneName = rows.filter((row) => same(row.first_name) || same(row.last_name));
+  const found = [full, oneName, rows].find((matches) => matches.length) || [];
+  if (found.length > 1) throw new WhichCustomer(found);
+  return found[0] || null;
+}
+
 const TECH_TOOL_HANDLERS = {
   get_my_route: (input, { techContext, technician }) => getMyRoute(techContext.techId, techContext.techName, input.date, { technician }),
   get_stop_details: (input, { techId, technician, forTech }) => getStopDetails(input, techId, technician, forTech),
   get_service_history: (input, { techId, technician, forTech }) => getServiceHistory(input, techId, technician, forTech),
-  get_product_info: (input, { forTech }) => getProductInfo(input.product_name, { forTech }),
+  get_product_info: (input, { forTech }) => getProductInfo(input.product_name, { forTech, gallons: input.water_gal, sqft: input.area_sqft }),
   get_protocol: (input, { technician }) => getProtocol(input, { technician }),
   get_mix_sheet: (input, { techId, technician }) => getMixSheet(input, { techId, technician }),
   check_customer_status: (input, { techId, technician }) => checkCustomerStatus(input, techId, { technician }),
+  get_my_cart: (_input, { techId }) => require('./tech-cart-action').readMyCart(techId),
   search_knowledge_base: (input, { forTech, technician }) => searchKnowledgeBase(input.query, { forTech, technician }),
-  get_weather_conditions: (_input, { techId }) => getWeatherConditions(techId),
+  search_staff_documents: (input, { technician }) => require('./staff-document-search').searchStaffDocuments(input, { technician }),
+  get_weather_conditions: async ({ when }, { techId }) => (when === 'today' || when === 'tomorrow'
+    ? hoursAhead(when, await weatherStopPoint(techId, forecastDay(when)), SERVICE_AREA_DEFAULT_LOCATION) : getWeatherConditions(techId)),
   get_my_truck_kit: (_input, { techContext }) => getMyTruckKit(techContext),
   get_lawn_stop_context: (input, { techId, technician, forTech }) => require('./lawn-field-tools').getLawnStopContext(input, {
     techId, technician, forTech, resolveAuthorizedCustomer, isMlUnit,
   }),
+  ...Object.fromEntries(Object.entries(accountReads.handlers).map(([name, run]) => [
+    name, (input, { techId, technician }) => run(input, { techId, technician, resolveAuthorizedCustomer }),
+  ])),
   get_mix_coach: (input, { techId, technician }) => require('./mix-coach-tools').getMixCoach(input, {
     techId, technician,
   }),
@@ -289,6 +351,7 @@ async function executeTechTool(toolName, input, techContext) {
     const handler = Object.hasOwn(TECH_TOOL_HANDLERS, toolName) ? TECH_TOOL_HANDLERS[toolName] : null;
     return handler ? await handler(input, { techContext, techId, technician, forTech }) : { error: `Unknown tech tool: ${toolName}` };
   } catch (err) {
+    if (err instanceof WhichCustomer) return err.answer;
     logger.error(`[intelligence-bar:tech] Tool ${toolName} failed:`, err);
     return { error: err.message };
   }
@@ -296,6 +359,16 @@ async function executeTechTool(toolName, input, techContext) {
 
 
 // ─── IMPLEMENTATIONS ────────────────────────────────────────────
+
+// A technician reads a visit's notes with its access codes only inside the shared window (yesterday through tomorrow).
+function visitNotes(visit, day, { technician, techId }) {
+  const { technicianMayReadVisitAccessCodes, redactFreeTextAccessCodes } = require('../technician-visit-scope');
+  if (!technician || !techId || technicianMayReadVisitAccessCodes(
+    { techRole: 'technician', technicianId: techId },
+    { technician_id: techId, status: visit.status, scheduled_date: day },
+  )) return visit.notes;
+  return redactFreeTextAccessCodes(visit.notes);
+}
 
 async function getMyRoute(techId, techName, date, { technician = false } = {}) {
   const d = date || etDateString();
@@ -329,15 +402,7 @@ async function getMyRoute(techId, techName, date, { technician = false } = {}) {
   }
 
   const stops = await query;
-  const { technicianMayReadVisitAccessCodes, redactFreeTextAccessCodes } = require('../technician-visit-scope');
-  const routeStopNotes = (s) => {
-    if (!technician || !techId) return s.notes;
-    const eligible = technicianMayReadVisitAccessCodes(
-      { techRole: 'technician', technicianId: techId },
-      { technician_id: techId, status: s.status, scheduled_date: d },
-    );
-    return eligible ? s.notes : redactFreeTextAccessCodes(s.notes);
-  };
+  const routeStopNotes = (s) => visitNotes(s, d, { technician, techId });
   const completed = stops.filter(s => s.status === 'completed').length;
   const remainingStops = stops.filter(s => !TERMINAL_APPOINTMENT_STATUSES.includes(s.status));
   const nextStop = remainingStops[0];
@@ -429,6 +494,19 @@ async function resolveStopPropertyAccess({ customer, todayService, techId, today
   return { lostOwnership: false, property: shapeRawPrefsForStop(recheck.sameHome ? prefs : stripAccessCodePrefs(prefs)) };
 }
 
+// The next visits after today, the caller's own when it is a technician's request; one named by id comes alone.
+async function upcomingVisits(customer, { serviceId, todayService }, { techId, technician }) {
+  const named = serviceId && !todayService ? { id: serviceId } : {};
+  const query = db('scheduled_services').where({ customer_id: customer.id, ...(techId ? { technician_id: techId } : {}), ...named })
+    .where('scheduled_date', '>', etDateString())
+    .whereNotIn('status', [...new Set([...TERMINAL_APPOINTMENT_STATUSES, ...TECH_ACCESS_DEAD_STATUSES])]);
+  const rows = await query.orderBy([{ column: 'scheduled_date' }, { column: 'window_start' }]).limit(3).select('*');
+  return rows.map((visit) => ({
+    id: visit.id, date: dateOnlyString(visit.scheduled_date), service_type: visit.service_type, time_window: visit.window_start || null,
+    address: formatAddress(effectiveServiceAddress(visit, customer)), notes: visitNotes(visit, visit.scheduled_date, { technician, techId }),
+  }));
+}
+
 async function getStopDetails(input, techId = null, technician = false, forTech = false) {
   // Resolves only a customer this technician is authorized to read; an
   // unauthorized or missing match both return the generic not-found below so a
@@ -441,7 +519,7 @@ async function getStopDetails(input, techId = null, technician = false, forTech 
     .where({ customer_id: customer.id, status: 'completed' })
     .orderBy('service_date', 'desc').limit(3)
     .select(SERVICE_RECORD_COLUMNS);
-  const historyFacts = await loadServiceRecordFacts(history, { hideUnit: forTech ? isMlUnit : null });
+  const historyFacts = await loadServiceRecordFacts(history, { hideUnit: forTech ? isMlUnit : null, technician, customerId: customer.id });
 
   // Today's scheduled service — tech callers see only THEIR visit for this
   // customer (the same-day row can belong to another technician); admin/
@@ -493,12 +571,11 @@ async function getStopDetails(input, techId = null, technician = false, forTech 
       notes: (techId && !todayServiceLive) ? redactFreeTextAccessCodes(todayService.notes) : todayService.notes,
       time_window: todayService.window_start,
     } : null,
+    upcoming_visits: await upcomingVisits(customer, { serviceId: input.service_id, todayService }, { techId, technician }),
     recent_history: history.map(h => ({
       date: h.service_date,
       type: h.service_type,
-      // A technician login gets no past-visit notes: they can hold gate or
-      // lockbox codes from another visit, outside the visit-facts guard.
-      ...(technician ? {} : { notes: historyFacts.notesFor(h) }),
+      notes: historyFacts.notesFor(h),
       products: historyFacts.productsFor(h),
       tech: historyFacts.technicianFor(h),
     })),
@@ -519,7 +596,8 @@ async function getServiceHistory(input, techId = null, technician = false, forTe
   if (service_type) query = query.whereILike('service_type', `%${service_type}%`);
 
   const records = await query.select(SERVICE_RECORD_COLUMNS);
-  const facts = await loadServiceRecordFacts(records, { hideUnit: forTech ? isMlUnit : null });
+  const totals = await matchingTotals(query, { returned: records.length, limit });
+  const facts = await loadServiceRecordFacts(records, { hideUnit: forTech ? isMlUnit : null, technician, customerId: customer.id });
 
   return {
     customer: `${customer.first_name} ${customer.last_name}`,
@@ -527,11 +605,12 @@ async function getServiceHistory(input, techId = null, technician = false, forTe
       date: r.service_date,
       type: r.service_type,
       tech: facts.technicianFor(r),
-      ...(technician ? {} : { notes: facts.notesFor(r) }),
+      notes: facts.notesFor(r),
       products: facts.productsFor(r),
       duration: r.labor_hours ? `${(parseFloat(r.labor_hours) * 60).toFixed(0)} min` : null,
     })),
-    total_records: records.length,
+    total_records: totals.total,
+    has_more: totals.has_more,
   };
 }
 
@@ -601,7 +680,7 @@ async function getMixSheet(input, scope) {
   const { stop, choices } = await mixSheetStop(input, scope);
   if (choices) return { choices: choices.map(mixSheetVisit), message: 'More than one visit that day. Ask which one.' };
   if (!stop) return { error: 'No open stop on your route matches that.' };
-  const sheet = await require('../stop-mix-sheet').stopMixSheet(stop.id);
+  const sheet = await require('../stop-mix-sheet').stopMixSheet(stop.id, { productWarnings: false });
   return sheet ? { stop: mixSheetVisit(stop), ...sheet } : { error: 'The mix sheet could not be read. Open the stop\'s Job tab.' };
 }
 
@@ -615,21 +694,31 @@ function onHandText(product, forTech) {
   return `${Number(amount)} ${String(product.inventory_unit).replace(/_/g, ' ')}`;
 }
 
-async function getProductInfo(productName, { forTech = false } = {}) {
-  // Every match is read: an exact name or a second active match beyond a
-  // row cap would otherwise be missed. Only the candidate list is capped.
-  const rows = await db('products_catalog')
-    .whereILike('name', `%${productName}%`)
-    .orderBy('name');
-  // Aliases resolve through the purchase matcher's own rule.
-  const aliasProducts = activeProductsForAlias(productName, await loadActiveAliasRows(db));
-  const { product, result } = pickProduct(rows || [], productName, aliasProducts);
-  if (!product) return result;
+// A product hidden from technicians (one Florida does not list, or office-only) is never named or described on a tech screen.
+const catalogFor = (forTech) => ({ active: true, ...(forTech && { tech_selectable: true }) });
+// The product this reader's words name, or what to say instead.
+function pickFor(forTech, rows, productName, aliasProducts) {
+  const { product, result } = pickProduct(rows, productName, aliasProducts);
+  if (!forTech) return { product, result };
+  if (product?.tech_selectable === false) return { result: { error: `"${productName}" is not a product technicians use. Do not apply it. Ask the office.`, hidden: true } };
+  const hidden = new Set([...rows, ...aliasProducts].filter((row) => row.tech_selectable === false).map((row) => row.name));
+  const lists = ['candidates', 'retired_matches'].filter((key) => result?.[key]).map((key) => [key, result[key].filter((name) => !hidden.has(name))]);
+  return { product, result: result && { ...result, ...Object.fromEntries(lists) } };
+}
 
-  // Label/SDS-derived safety fields so the model states grounded PPE / re-entry
-  // instead of recalling them from training memory. Null fields are omitted so
-  // the model doesn't read a blank as "none required".
-  const safety = {
+// Nothing has that name: the close spellings to ask about, never a rate for one of them.
+async function closeNamesResult(productName, result, forTech) {
+  if (result.ambiguous || result.hidden) return result;
+  const rows = await db('products_catalog').where(catalogFor(forTech)).select('name');
+  const close = closeProductNames(productName, rows.map((row) => row.name));
+  return close.length ? { ...result, close_names: close } : result;
+}
+
+// Label/SDS-derived safety fields so the model states grounded PPE / re-entry
+// instead of recalling them from training memory. Null fields are omitted so
+// the model doesn't read a blank as "none required".
+function productSafety(product) {
+  return {
     signal_word: product.signal_word || undefined,
     ppe: product.ppe_text || undefined,
     reentry: product.reentry_text || product.reentry_summary || undefined,
@@ -655,6 +744,19 @@ async function getProductInfo(productName, { forTech = false } = {}) {
     label_url: product.label_url || undefined,
     sds_url: product.sds_url || undefined,
   };
+}
+
+async function getProductInfo(productName, { forTech = false, gallons, sqft } = {}) {
+  // Every match is read: an exact name or a second active match beyond a
+  // row cap would otherwise be missed. Only the candidate list is capped.
+  const rows = await db('products_catalog')
+    .whereILike('name', `%${productName}%`)
+    .orderBy('name');
+  // Aliases resolve through the purchase matcher's own rule.
+  const aliasProducts = activeProductsForAlias(productName, await loadActiveAliasRows(db));
+  const { product, result } = pickFor(forTech, rows || [], productName, aliasProducts);
+  if (!product) return closeNamesResult(productName, result, forTech);
+  const rateCard = productRateCard(product, { gallons, sqft, forTech });
 
   // For a technician, a label rate is left out when the catalog keeps it in
   // mL (owner ruling: nothing a tech reads is in mL; the completion forms
@@ -672,15 +774,14 @@ async function getProductInfo(productName, { forTech = false } = {}) {
     container_size: product.container_size,
     default_rate: withheldRate ? null : product.default_rate,
     default_unit: withheldRate ? null : product.default_unit,
-    // A blank rate must never invite a number from memory. Per-1,000 sq ft
-    // catalog rates are not returned here: some are planning figures, and
-    // their verification stamp does not prove a label source.
+    // A blank rate must never invite a number from memory.
     rate_note: withheldRate || !isPresent(product.default_rate)
       ? 'No rate available here. Check the current label before mixing.'
       : undefined,
+    ...rateCard,
     sku: product.sku,
     on_hand: onHandText(product, forTech),
-    safety,
+    safety: productSafety(product),
   };
 }
 
@@ -753,6 +854,8 @@ function withoutMlLabelRate(content) {
 // Long enough to carry every non-lawn program page whole (the longest,
 // termite, renders about 2,000 characters).
 const PROTOCOL_SNIPPET_CHARS = 2500;
+const PROTOCOL_DETAIL_CHARS = 1000; // of the same 2,500
+const ARTICLE_SNIPPET_CHARS = 1500;
 
 const PROTOCOL_STOP_WORDS = new Set([
   'the', 'and', 'for', 'with', 'what', 'how', 'when', 'can', 'are', 'our',
@@ -901,6 +1004,19 @@ function formatLiveProtocolSnippet(safe, fullKey, query, { forTech, maxChars = P
   return Array.from(joined).slice(0, maxChars).join('');
 }
 
+// The words to pick a part by: the question's, or the matched passage's when the text has none of the question's.
+const wordsToFind = (text, query, passage) => (passage && !scoreSection(text, extractQueryTokens(query)) ? passage : query);
+
+// Safety rules, then each visit's second steps and notes: the lines the question matches first, then as many as fit.
+function protocolDetail(safe, query, found) {
+  const lines = [
+    ...(Array.isArray(safe.safety_rules) ? safe.safety_rules : []).map((rule) => `Safety: ${rule}`),
+    ...safe.visits.flatMap((v) => [v.secondary, v.notes].filter(Boolean)
+      .flatMap((text) => String(text).split('\n')).map((line) => `Visit ${v.visit}: ${line}`)),
+  ];
+  return `\n${selectLinesWithinBudget(lines, extractQueryTokens(wordsToFind(lines.join('\n'), query, found.snippet)), PROTOCOL_DETAIL_CHARS)}`;
+}
+
 function formatLiveProductSnippet(product, { forTech, technician }) {
   const withheldRate = forTech && (isMlUnit(product.default_unit) || !product.label_verified_at);
   const lines = [
@@ -918,6 +1034,21 @@ function formatLiveProductSnippet(product, { forTech, technician }) {
   return Array.from(forTech ? withoutMlLabelRate(cleaned) : cleaned).slice(0, 300).join('');
 }
 
+const PRODUCT_COLUMNS = [
+  'id', 'name', 'category', 'active_ingredient', 'moa_group', 'formulation',
+  'default_rate', 'default_unit', 'signal_word', 'rei_hours',
+  'pollinator_precautions', 'label_verified_at', ...PRODUCT_LABEL_COLUMNS,
+];
+
+function productResult(row, query, { forTech, technician }) {
+  const label = extractProtocolSnippet(technician ? technicianText(productLabelText(row)) : productLabelText(row), query, ARTICLE_SNIPPET_CHARS);
+  return {
+    title: technician ? technicianText(row.name) : row.name,
+    category: row.category || 'chemicals',
+    snippet: [formatLiveProductSnippet(row, { forTech, technician }), label].filter(Boolean).join('\n'),
+  };
+}
+
 async function searchLiveProducts(query, { forTech, technician }) {
   const needle = String(query || '').trim();
   if (needle.length < 3) return [];
@@ -925,27 +1056,19 @@ async function searchLiveProducts(query, { forTech, technician }) {
     const q = db('products_catalog');
     if (typeof q.where !== 'function' || typeof q.whereILike !== 'function') return [];
     const rows = await q
-      .where({ active: true })
+      .where(catalogFor(forTech))
       .whereILike('name', `%${needle}%`)
       .orderBy('name')
       .limit(3)
-      .select(
-        'id', 'name', 'category', 'active_ingredient', 'moa_group', 'formulation',
-        'default_rate', 'default_unit', 'signal_word', 'rei_hours',
-        'pollinator_precautions', 'label_verified_at',
-      );
-    const clean = (text) => (technician ? technicianText(text) : text);
-    return (rows || []).map((row) => ({
-      title: clean(row.name),
-      category: row.category || 'chemicals',
-      snippet: formatLiveProductSnippet(row, { forTech, technician }),
-    }));
+      .select(...PRODUCT_COLUMNS);
+    return (rows || []).map((row) => productResult(row, query, { forTech, technician }));
   } catch {
     return [];
   }
 }
 
-function searchLiveProtocols(query, { forTech, technician }) {
+// `found`: the one protocol the meaning search found, read by its key and not by its name.
+function searchLiveProtocols(query, { forTech, technician }, found = null) {
   const needle = String(query || '').trim().toLowerCase();
   if (needle.length < 3) return [];
   try {
@@ -960,12 +1083,13 @@ function searchLiveProtocols(query, { forTech, technician }) {
         const fullKey = keyPath ? `${keyPath}.${key}` : key;
         if (!Array.isArray(value.visits)) { walk(value, fullKey); continue; }
         const label = String(value.name || fullKey);
-        if (!label.toLowerCase().includes(needle) && !fullKey.toLowerCase().includes(needle)) continue;
+        if (found ? fullKey !== found.sourceId : ![label, fullKey].some((text) => text.toLowerCase().includes(needle))) continue;
         const safe = technician ? deepStripPriceTokens(stripOwnerOnlyProtocolCostFields(value)) : value;
+        const detail = found ? protocolDetail(safe, query, found) : ''; // by its own name, nothing more was asked
         hits.push({
           title: technician ? technicianText(label) : label,
           category: 'protocols',
-          snippet: formatLiveProtocolSnippet(safe, fullKey, query, { forTech, maxChars: PROTOCOL_SNIPPET_CHARS }),
+          snippet: `${formatLiveProtocolSnippet(safe, fullKey, query, { forTech, maxChars: PROTOCOL_SNIPPET_CHARS - detail.length })}${detail}`,
         });
       }
     };
@@ -976,48 +1100,98 @@ function searchLiveProtocols(query, { forTech, technician }) {
   }
 }
 
-async function searchKnowledgeBase(query, { forTech = false, technician = false } = {}) {
-  // Vendor price lines and dollar tokens never reach a technician's title or snippet.
+// What an article says about the question, for this reader. Null for a technician when it is not marked for them.
+function articleResult(row, query, { forTech, technician }, passage = null) {
+  if (technician && !technicianKnowledgeRow(row)) return null;
   const clean = (text) => (technician ? technicianText(text) : text);
+  const content = row.content == null ? null : clean(forTech ? withoutMlLabelRate(row.content) : row.content);
+  const room = row.category === 'protocols' ? PROTOCOL_SNIPPET_CHARS : ARTICLE_SNIPPET_CHARS;
+  return { title: clean(row.title), category: row.category, snippet: content && extractProtocolSnippet(content, wordsToFind(content, query, passage), room) };
+}
+
+const MEANING_SOURCES = ['kb', 'protocol', 'product_label'];
+// A slow embedding call gives way to the word search, well inside the bar's 60 seconds for a question.
+const MEANING_WAIT_MS = 5000;
+
+function articlesFor({ technician }) {
+  const active = db('knowledge_base').where({ status: 'active' }).whereRaw('active IS NOT FALSE');
+  return technician ? applyTechnicianKbScope(active) : active;
+}
+
+function productsFor({ forTech }) {
+  return db('products_catalog').where({ active: true }).whereRaw(forTech ? 'tech_selectable IS NOT FALSE' : 'TRUE');
+}
+
+// The office's meaning search, over only what this tool already reads. It finds the record; the words always come from
+// the live row or protocol, so who may see it, mL and price rules hold whatever the index stored overnight.
+async function searchByMeaning(query, reader) {
+  if (!isEnabled('hybridKnowledge')) return [];
+  try {
+    const found = await require('../knowledge-index/hybrid-search').hybridKnowledgeSearch(query, {
+      limit: 8, sources: MEANING_SOURCES, embedTimeoutMs: MEANING_WAIT_MS, visibleToTechsOnly: reader.technician,
+      eligible: { kb: () => articlesFor(reader).select('slug'), product_label: () => productsFor(reader).select(db.raw('id::text')) },
+    });
+    const hits = found?.results || [];
+    const ids = (source) => hits.filter((hit) => hit.source === source).map((hit) => hit.sourceId);
+    const [articles, products] = await Promise.all([
+      articlesFor(reader).whereIn('slug', ids('kb')).select('slug', 'title', 'category', 'path', 'content', 'visible_to_techs', 'status', 'active'),
+      productsFor(reader).whereIn('id', ids('product_label')).select(...PRODUCT_COLUMNS),
+    ]);
+    const read = {
+      kb: (hit) => articles.filter((row) => row.slug === hit.sourceId).map((row) => articleResult(row, query, reader, hit.snippet)),
+      product_label: (hit) => products.filter((row) => String(row.id) === hit.sourceId).map((row) => productResult(row, query, reader)),
+      protocol: (hit) => searchLiveProtocols(query, reader, hit),
+    };
+    return hits.flatMap((hit) => read[hit.source](hit)).filter(Boolean);
+  } catch (err) {
+    logger.warn(`[intelligence-bar:tech] meaning search unavailable: ${err.message}`);
+    return [];
+  }
+}
+
+const RESULTS_BY_WORD = 5;
+const RESULTS_WITH_MEANING = 8;
+
+function firstOfEachTitle(rows) {
+  const seen = new Set();
+  return rows.filter(({ title }) => {
+    const key = String(title || '').toLowerCase();
+    return !seen.has(key) && seen.add(key);
+  });
+}
+
+async function searchArticles(query, reader) {
+  const KnowledgeBridge = require('../knowledge-bridge');
+  // A technician's search reads explicitly tech-visible articles only (owner ruling 2026-11-29).
+  const { claudeopedia = [] } = await KnowledgeBridge.unifiedSearch(query, {
+    limit: 5, trustedOnly: true,
+    ...(reader.technician ? { visibleToTechsOnly: true } : {}),
+  });
+  const ids = claudeopedia.map((r) => r.id).filter(Boolean);
+  const rows = ids.length
+    ? await db('knowledge_base').whereIn('id', ids).select('id', 'path', 'content', 'visible_to_techs', 'status', 'active')
+    : [];
+  return claudeopedia.map((r) => {
+    const row = rows.find(({ id }) => id === r.id);
+    if (!row && reader.technician) return null;
+    return articleResult({ ...row, title: r.title, category: r.category }, query, reader);
+  }).filter(Boolean);
+}
+
+async function searchKnowledgeBase(query, reader = {}) {
+  // Vendor price lines and dollar tokens never reach a technician's title or snippet.
+  const clean = (text) => (reader.technician ? technicianText(text) : text);
   const species = searchApprovedSpecies(query).map((r) => ({ ...r, title: clean(r.title), snippet: clean(r.snippet) }));
   try {
-    const KnowledgeBridge = require('../knowledge-bridge');
-    // A technician's search reads explicitly tech-visible articles only (owner ruling 2026-11-29).
-    const { claudeopedia } = await KnowledgeBridge.unifiedSearch(query, {
-      limit: 5, trustedOnly: true,
-      ...(technician ? { visibleToTechsOnly: true } : {}),
-    });
-    const kbIds = (claudeopedia || []).map((r) => r.id).filter(Boolean);
-    const kbCategoryById = Object.fromEntries((claudeopedia || []).map((r) => [r.id, r.category]));
-    const kbRows = kbIds.length
-      ? await db('knowledge_base').whereIn('id', kbIds).select('id', 'path', 'content', 'visible_to_techs', 'status', 'active')
+    const [byWord, byMeaning] = await Promise.all([searchArticles(query, reader), searchByMeaning(query, reader)]);
+    const named = byWord.length < RESULTS_BY_WORD || byMeaning.length
+      ? [...(await searchLiveProducts(query, reader)), ...searchLiveProtocols(query, reader)]
       : [];
-    const allowedKbIds = technician
-      ? new Set(kbRows.filter((r) => Boolean(technicianKnowledgeRow(r))).map((r) => r.id))
-      : null;
-    const kbSnippetById = Object.fromEntries(kbRows.map((r) => {
-      if (r.content == null) return [r.id, null];
-      const cleaned = clean(forTech ? withoutMlLabelRate(r.content) : r.content);
-      const snippet = kbCategoryById[r.id] === 'protocols'
-        ? extractProtocolSnippet(cleaned, query, PROTOCOL_SNIPPET_CHARS)
-        : Array.from(cleaned).slice(0, 300).join('');
-      return [r.id, snippet];
-    }));
-
-    const kbResults = (claudeopedia || [])
-      .filter((r) => !allowedKbIds || allowedKbIds.has(r.id))
-      .map((r) => ({ title: clean(r.title), category: r.category, snippet: kbSnippetById[r.id] || null }));
-
-    const seenTitles = new Set(kbResults.map((r) => String(r.title || '').toLowerCase()));
-    const liveExtras = kbResults.length < 5
-      ? [
-        ...(await searchLiveProducts(query, { forTech, technician })),
-        ...searchLiveProtocols(query, { forTech, technician }),
-      ].filter((r) => !seenTitles.has(String(r.title || '').toLowerCase()))
-      : [];
-
-    const results = [...species, ...[...kbResults, ...liveExtras].slice(0, 5)];
-    return { results };
+    // A product or protocol the question names outright leads; then the best by meaning, then by word.
+    const found = byMeaning.length
+      ? firstOfEachTitle([...named, ...byMeaning, ...byWord]).slice(0, RESULTS_WITH_MEANING)
+      : firstOfEachTitle([...byWord, ...named]).slice(0, RESULTS_BY_WORD);
+    return { results: [...species, ...found] };
   } catch {
     return { results: species, note: 'Knowledge base search unavailable' };
   }
@@ -1057,14 +1231,14 @@ const WEATHER_STOP_LOOKUP_MS = 1500;
 // visit's own lat/lng when both are stored, else the customer's pair unless
 // the stamped address diverges), skipping missing and 0,0 points. Null on no
 // usable stop, no tech, a DB error or a slow query (fail open).
-async function weatherStopPoint(techId) {
+async function weatherStopPoint(techId, day = etDateString()) {
   if (!techId) return null;
   let timer;
   try {
     const pin = (v, c) => `CASE WHEN ss.lat IS NOT NULL AND ss.lng IS NOT NULL THEN ss.${v} WHEN NOT ${stampedDivergesSql('ss', 'c')} THEN c.${c} END`;
     const query = db('scheduled_services as ss')
       .join('customers as c', 'ss.customer_id', 'c.id')
-      .where({ 'ss.scheduled_date': etDateString(), 'ss.technician_id': techId })
+      .where({ 'ss.scheduled_date': day, 'ss.technician_id': techId })
       .whereNotIn('ss.status', TERMINAL_APPOINTMENT_STATUSES)
       .orderByRaw("(ss.status = 'on_site') DESC, COALESCE(ss.route_order, 999), ss.window_start")
       .limit(20)
@@ -1113,8 +1287,8 @@ async function getWeatherConditions(techId) {
     const c = forecast.current;
     if (!c) return { error: 'Weather API unavailable' };
 
-    const windOk = (c.wind_mph || 0) < 15;
-    const rainOk = (c.precipitation_probability_pct || 0) < 40;
+    const windOk = (c.wind_mph || 0) < SPRAY_WIND_MPH;
+    const rainOk = (c.precipitation_probability_pct || 0) < SPRAY_RAIN_PCT;
 
     return {
       location_source: stop ? stop.source : 'service_area_default',
@@ -1142,4 +1316,5 @@ module.exports = {
   executeTechTool,
   extractProtocolSnippet,
   searchLiveProtocols,
+  customerByName,
 };

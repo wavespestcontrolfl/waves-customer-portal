@@ -8,6 +8,8 @@
 - Billing stays with the office: sending an invoice, charging a saved card, holding a report until it is paid, sending a held report early, and closing the visit.
 - An unsigned WDO report still cannot go out, for anyone.
 - A photo assessment goes only to the email and phone number on file. The office can still type another.
+- Sending goes by the technician's route now: a visit of theirs that is not cancelled, from 7 days back onward. An older
+  project stays open to read and edit, and the office sends its report. (Owner, 2026-12-26.)
 - There is no on/off switch, because the owner asked for none. Undo is a revert.
 
 **Revisit if:** technicians get billing, or a report goes out that the office would have stopped.
