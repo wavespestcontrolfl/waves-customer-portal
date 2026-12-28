@@ -85,7 +85,7 @@ async function savedSop(visitId, conn) {
   const saved = await conn('scheduled_services as v').leftJoin('visit_sops as s', 's.scheduled_service_id', 'v.id')
     .leftJoin('sop_revisions as r', 'r.revision', 's.revision')
     .where('v.id', visitId).first('v.status', 'v.track_state', 's.reason', 'r.content');
-  if (saved?.content) return { ...saved.content, generatedDate: etDateString() };
+  if (saved?.content) return { ...saved.content, generatedDate: etDateString(), savedThen: true };
   if (saved?.reason) return none(saved.reason);
   return saved?.track_state === 'complete' || saved?.status === 'completed' ? none(NOT_SAVED) : null;
 }

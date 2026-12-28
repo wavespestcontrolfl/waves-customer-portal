@@ -47,6 +47,7 @@ const { activeProtocolProducts } = require('../services/lawn-protocol-retired');
 const { fertilizerSafetyRules } = require('../services/lawn-fertilizer-safety');
 const jobCard = require('../services/job-card');
 const { loadVisitSop } = require('../services/visit-sop');
+const { isPretreat, pretreatCard, pretreatCardForVisit } = require('../services/pretreat-card');
 const { withGearPhotos } = require('../services/visit-gear');
 const { programToRead, visitToRead } = require('../config/protocol-step-instructions');
 const stepReports = require('../services/sop-step-reports');
@@ -2359,7 +2360,9 @@ router.get('/visit-sop/:serviceId', async (req, res, next) => {
     res.setHeader('Cache-Control', 'private, no-store');
     if (sop.available && req.query.pdf === '1') return await sendSopPdf(res, sop);
     const service = sop.available && { ...sop.service, pdfUrl: `/api/admin/protocols/visit-sop/${serviceId}?pdf=1` };
-    res.json(sopForViewer(req, service ? { ...sop, service } : sop));
+    // A finished visit keeps the words saved that day, with no card beside them.
+    const pretreat = service && !sop.savedThen && isPretreat(service) ? { pretreat: await pretreatCardForVisit(db, serviceId) } : {};
+    res.json(sopForViewer(req, service ? { ...sop, ...pretreat, service } : sop));
   } catch (err) { next(err); }
 });
 
@@ -2498,7 +2501,8 @@ async function handleServiceLibraryQuery(req, res, protocols) {
       await sendSopPdf(res, detail);
       return true;
     }
-    res.json(sopForViewer(req, detail));
+    const pretreat = detail.available && isPretreat(detail.service) ? { pretreat: await pretreatCard(db) } : {};
+    res.json(sopForViewer(req, { ...detail, ...pretreat }));
     return true;
   }
   const list = await listFieldServices(db, protocols, { month, grass });

@@ -2721,6 +2721,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
   // mix now rides beside it as `mixWarning`. Weather never withheld (owner 2026-10-29): a caution shows the
   // mix, and so does an unknown that is only a missing forecast.
   attachFieldGuideWarnings([procedure, ...addons.map(addon => addon.procedure)], { blocks, catalog, products, sprayCheck, labelSources });
+  await require('./pretreat-card').attachPretreatCards([procedure, ...addons.map((addon) => addon.procedure)], facts.serviceId, dbh);
 
   const assignedSystemId = await resolveAssignedSystemId(dbh, facts.rig, calibrations);
   const nonSpray = isNonSprayVisit(facts, cards);

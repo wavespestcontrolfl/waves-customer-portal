@@ -276,6 +276,7 @@
  *   GATE_STAFF_REVIEW_TEXT=true (owner 2026-12-21 "ok go, build": a technician or the office texts a review link to a known customer from the Review code, and finds that customer by name; off = no search and no send; dark by default via staffReviewTextLive(), about $0.0083 a text, owner flips; kill = unset)
  *   GATE_TECH_ESTIMATE_DISCOUNTS=true (owner 2026-12-24 "Yes, they can give discounts": a technician may put one set discount from the Discounts list on a walk-up estimate, never a typed amount; it lowers a customer price; off = the office gives discounts; dark by default via techEstimateDiscountsLive(), owner flips; kill = unset)
  *   GATE_ESTIMATE_SAVED_SIZES=true (owner 2026-12-26 "Yes." to pricing new estimates from the saved sizes before the satellite estimate: a new estimate starts with the lawn size, grass, beds and palms on the customer's file when the address matches, and the property lookup only fills what is not saved; staff can still change them and saved estimates keep their sizes; it changes a customer price; off = lookup only; dark by default via estimateSavedSizesLive(), owner flips; kill = unset)
+ *   GATE_PRETREAT_CROSSCHECK=true (owner 2026-12-28 "Yes." to adding LESCO Crosscheck Plus to the termite pre-treat card but keeping it off, $0/mo, dark by default because Florida allows only products on its new-construction list and nobody has confirmed this one is on it: the pre-treat card offers Crosscheck Plus and shows its mix; off = Termidor SC and Taurus SC only, and a job sold with Crosscheck Plus says to call the office; read at call time via pretreatCrosscheckLive(), strict 'true'; owner flips once the office has checked with FDACS; kill = unset)
  *   GATE_TECH_ALERTS=true (owner 2026-12-26 "techs get nothing, only alerts are admin alerts for now": technicians get their cards, phone banners, spoken alerts and the product warnings on the visit screens again, as before that day; off = none of them, and what the office would not hear another way is one admin notification; the one switch to undo it, read in services/tech-alerts.js; off by default, owner flips)
  *   GATE_TECH_BOOK_VISIT=true (owner 2026-12-26 "Yes." to technicians booking visits for customers on their route: Book in the stop menu, one one-time visit for themselves at the server's price; the customer gets the usual reminders, no confirmation; off = the office books; dark by default via techBookVisitLive(), owner flips; kill = unset)
  *   GATE_TECH_CANCEL_VISITS=true (owner 2026-12-26 "give him availability to cancel or skip a visit": a technician cancels or skips a visit on their own route, or ends its plan, and decides on the late-cancel fee; the customer gets the office's own cancellation text and the admins a bell each time; off = the office cancels; dark by default via techCancelVisitsLive(), owner flips; kill = unset)
@@ -2466,6 +2467,7 @@ const gates = {
   // Technician visit texts (owner 2026-11-26): with it on, the Visit Brief shows the visit customer's texts of the last 7 days. This entry
   // is for logGateStatus only: admin-schedule.js reads GATE_TECH_VISIT_TEXTS at call time via techVisitTextsLive().
   techVisitTexts: process.env.GATE_TECH_VISIT_TEXTS === 'true',
+  pretreatCrosscheck: process.env.GATE_PRETREAT_CROSSCHECK === 'true', // read at call time via pretreatCrosscheckLive()
   techVisitTextPhotos: process.env.GATE_TECH_VISIT_TEXT_PHOTOS === 'true', // read at call time via techVisitTextPhotosLive()
   // Lawn speed (owner 2026-11-19, report speed plan step 4): the lawn sheet starts the recommendation call before the Complete tap. This entry
   // is for logGateStatus only: the route and the context read GATE_LAWN_REC_PREPARE at call time via lawnRecPrepareLive().
@@ -7891,6 +7893,7 @@ function techVisitTextsLive() {
   return process.env.GATE_TECH_VISIT_TEXTS === 'true';
 }
 module.exports.techVisitTextsLive = techVisitTextsLive;
+module.exports.pretreatCrosscheckLive = () => process.env.GATE_PRETREAT_CROSSCHECK === 'true';
 // GATE_TECH_VISIT_TEXT_PHOTOS read at CALL time. Strict `=== 'true'`. On (and GATE_TECH_VISIT_TEXTS on), GET /:id/visit-texts signs the
 // customer's texted-in photos. Reader and export sit below the `module.exports = {` reassignment: an export line above it is wiped.
 function techVisitTextPhotosLive() {

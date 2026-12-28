@@ -6,6 +6,7 @@ import { Slide } from "../schedule/SlideRow";
 import PdfActions from "../PdfActions";
 import ProductDocumentLink from "../ProductDocumentLink";
 import { Button } from "../ui";
+import PretreatCard from "./PretreatCard";
 import SheetRows, { InfoSheet } from "./SheetRows";
 
 /** A link's look. `document` is what ProductDocumentLink opens inside the portal; without one it is a link to `href`. */
@@ -42,6 +43,7 @@ function SopContent({ sop, pdf, onProduct }) {
   const [safety, steps, ifNeeded, notes] = sop.labels.sections;
   // An SOP saved with a visit before 2026-12-25 names no equipment.
   const gear = sop.gear || [];
+  if (sop.pretreat) return <><PretreatCard card={sop.pretreat} />{pdf}</>;
   return <>
     {pdf}
     {sop.products.length > 0 && <Section title="Products">{sop.products.map((product, i) => <ProductSlide key={i} product={product} onOpen={onProduct && (() => onProduct(product))} />)}</Section>}
