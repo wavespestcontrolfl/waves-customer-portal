@@ -21,7 +21,7 @@ describe("Agents charts with little or nothing recorded", () => {
   it("draws zeros, not an error, for measures and models", () => {
     render(<MeasureFigures usage={usage} pick={() => true} costed />);
     render(<ModelFigures usage={usage} pick={() => true} costed start="usd" catalog={{}} models={[]} laneName={String} onModel={none} onLane={none} />);
-    expect(screen.getAllByRole("heading", { name: "$0.00 spent" })).toHaveLength(2);
+    expect(screen.getAllByRole("heading", { name: "Spending" })).toHaveLength(2);
   });
 
   it("dashes the way to today, which is still running", () => {

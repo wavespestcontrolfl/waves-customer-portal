@@ -658,10 +658,9 @@ describe("Reviews workspace foundation", () => {
     expect(await screen.findByText("No customer matched")).toBeInTheDocument();
     expect(screen.getByText(/Lakewood Ranch$/)).toBeInTheDocument();
     expect(container.textContent).not.toMatch(/bradenton|missing.customer|Technician Review Incentives|No payout rows|No attributed|Attribution/);
-    const board = within(screen.getByRole("list", { name: "Leaderboard" }));
+    const board = within(screen.getByText("Leaderboard").closest("figure"));
     expect(board.getByText("Sample Alpha")).toBeInTheDocument();
-    expect(board.getByText("$30")).toBeInTheDocument();
-    expect(board.getByText("2 reviews")).toBeInTheDocument();
+    expect(board.getByText("$30 · 2 reviews")).toBeInTheDocument();
     expect(screen.getByText("Pending").nextElementSibling).toHaveTextContent("$15");
     expect(screen.getByText("1 unpaid")).toBeInTheDocument();
   });

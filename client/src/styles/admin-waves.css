@@ -643,7 +643,7 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-dialog-compact:not(.tech-fiel
   .admin-shell-v2 .waves-slides { scroll-behavior: smooth; }
 }
 @keyframes waves-chart-rise { from { clip-path: inset(100% 0 0 0); } to { clip-path: inset(0); } }
-.admin-shell-v2 .waves-bar-track { background-color: var(--waves-bar-track); }
+html.admin-app:has(.admin-shell-v2) .waves-bar-track { background-color: var(--waves-bar-track); }
 .admin-shell-v2 .waves-slides { display: flex; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none; }
 .admin-shell-v2 .waves-slides::-webkit-scrollbar { display: none; }
 .admin-shell-v2 .waves-slides > * { flex: 0 0 100%; min-width: 0; scroll-snap-align: start; scroll-snap-stop: always; }
