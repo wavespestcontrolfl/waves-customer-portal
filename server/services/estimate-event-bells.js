@@ -28,7 +28,7 @@ async function ring(prefix, estimate, template, detail) {
 async function followUpAsked(estimate) {
   try {
     const { HOT_UNFOLLOWED_PREFIX } = require('./termite-quote-rescue-alerts');
-    return (await require('./admin-alert-episodes').openAdminAlertKeys(require('../models/db'), `${HOT_UNFOLLOWED_PREFIX}${estimate?.id}`)).length > 0;
+    return (await require('./admin-alert-episodes').openAdminAlertMetadata(require('../models/db'), `${HOT_UNFOLLOWED_PREFIX}${estimate?.id}`, { undone: true })).length > 0;
   } catch (err) {
     logger.warn(`[estimate-event-bells] follow-up check failed: ${err.code || err.name}`);
     return false;

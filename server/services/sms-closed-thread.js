@@ -49,7 +49,7 @@ function isSelfDone(body) {
 // What a customer can do without us: open a link, log in. Never a refund, a cancellation, a change we make for them, work
 // at the home, or a link meant for someone else ("send it to my tenant").
 const SELF_SERVICE_RE = /\b(?:link|log ?in|sign ?in|password)\b/i;
-const NOT_SELF_SERVICE_RE = /\b(?:refund|cancel|charge|chang|updat|remov|delet|add|bill|credit|correct|fix|wrong)|\bto (?:my|our|his|her|their|the)\b/i;
+const NOT_SELF_SERVICE_RE = /\b(?:refund|cancel|charge|chang|updat|remov|delet|add|bill|credit|correct|fix|wrong)|\bto (?:(?:my|our|his|her|their) (?!e-?mail|phone|cell|number|account|portal)|him\b|them\b|the (?:tenant|renter|owner|buyer|realtor))/i;
 const SELF_DONE_WINDOW_MS = 2 * 3600000;
 const isSelfService = (words) => SELF_SERVICE_RE.test(words) && !NOT_SELF_SERVICE_RE.test(words) && !hasSchedulingIntent(words);
 

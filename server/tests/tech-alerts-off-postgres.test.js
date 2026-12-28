@@ -223,6 +223,19 @@ describeDb('technician alerts off', () => {
     expect(banners(admin)).toHaveLength(2);
   });
 
+  test('a window already missed is saved before 7 AM and rings no phone', async () => {
+    const access = jest.spyOn(require('../services/intelligence-bar/ib-access'), 'isFullAccessEmail').mockReturnValue(true);
+    mockHour = 6;
+    await visits.pushTrackingNotice({
+      technicianId: admin, visitId: await visit(admin, 'Alpha'), stage: 1, cardId: randomUUID(), pushTitle: 'Late', pushBody: 'Fixture', customer: 'Fixture Alpha', url: '/admin/dispatch?tab=schedule',
+      promisedWindow: { start_at: new Date(Date.now() - 125 * 60000).toISOString(), end_at: new Date(Date.now() - 5 * 60000).toISOString() },
+    });
+    await settle();
+    access.mockRestore();
+    expect(await told(admin)).toHaveLength(1);
+    expect(banners(admin)).toEqual([]);
+  });
+
   test('a routine change at 4 AM is saved and rings no phone', async () => {
     mockHour = 4;
     await moved(await visit(tech, 'Alpha'), tech);

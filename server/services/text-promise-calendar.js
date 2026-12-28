@@ -101,8 +101,10 @@ function nextDayAt(clock, sentAt) {
 // The hours promised: a clock in the promise, else in our own words, else the part of the day.
 const hoursIn = (said, quoted) => clockFields(clockIn(said) || clockIn(quoted) || daypartIn(said) || daypartIn(quoted));
 
+// "I'm going to move your visit ...": what is moved, and where, comes after the verb.
+const afterMove = (words) => String(words || '').replace(/^.*?\b(?:mov|reschedul|push|bump|switch)\w*/i, '');
 // Where a move goes: the words after "to", else after "for" or "until".
-const goesTo = (words) => (/\bto\b(.*)$/i.exec(words || '') || /\b(?:for|until)\b(.*)$/i.exec(words || ''))?.[1] || '';
+const goesTo = (words) => (/\bto\b(.*)$/i.exec(afterMove(words)) || /\b(?:for|until)\b(.*)$/i.exec(afterMove(words)))?.[1] || '';
 
 // "Move your Tuesday visit to Friday at 10": the day after "to" is the promise; the one before it is the visit's old day.
 function movePromise(item, sentAt) {
@@ -221,7 +223,7 @@ async function heldNow(conn, { types, words, message, customerId, propertyId }) 
   const older = () => conn('scheduled_services').where({ customer_id: customerId }).where('scheduled_services.created_at', '<=', message.created_at)
     .modify(ofTypes(types));
   // The day named is the visit's own: only what still stands there can be compared.
-  const from = onlyDayIn(words.split(/\b(?:to|for|until)\b/i)[0], message.created_at);
+  const from = onlyDayIn(afterMove(words).split(/\b(?:to|for|until)\b/i)[0], message.created_at);
   const left = !from && (await older().where(cameOffSince(message.created_at)).where('scheduled_date', '>=', today).first('id')
     || await whereMadeSince(older(), conn, message.created_at).first('id'));
   if (left) return [];

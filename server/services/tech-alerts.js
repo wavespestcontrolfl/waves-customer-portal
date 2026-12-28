@@ -169,14 +169,15 @@ async function stopToldAlready(trx, { technicianId, visitId }) {
 }
 
 function lateStopNotice({ technicianId, visitId, cardId, revivedAt, customer, pushBody, promisedWindow, url }, stop) {
+  const canMakeIt = Date.parse(promisedWindow?.end_at) > Date.now();
   return {
-    technicianId, customerId: stop.customerId, customer: customer || 'the next visit', say: (who) => (Date.parse(promisedWindow?.end_at) > Date.now() ? `leave now for ${who}` : `arrival window passed for ${who}`),
+    technicianId, customerId: stop.customerId, customer: customer || 'the next visit', say: (who) => (canMakeIt ? `leave now for ${who}` : `arrival window passed for ${who}`),
     why: () => pushBody || 'The arrival window is almost over',
     link: url, subject: { type: 'visit', id: String(visitId) },
     // The same card comes back when the visit returns to this route: that is a new late stop.
     key: [lateStopKey(cardId), revivedAt && new Date(revivedAt).getTime()].filter(Boolean).join(':'),
-    // Minutes matter, also before 7 AM.
-    bannerMeta: { bannerAnyHour: true }, expiresAt: new Date(Date.now() + LATE_STOP_LIFE_MS).toISOString(),
+    // Minutes matter, also before 7 AM; a window already missed can wait.
+    bannerMeta: { bannerAnyHour: canMakeIt }, expiresAt: new Date(Date.now() + LATE_STOP_LIFE_MS).toISOString(),
   };
 }
 

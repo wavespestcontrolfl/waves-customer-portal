@@ -40,6 +40,8 @@ test('"DONE!" answers the link they asked for just before, never another ask', a
   expect(await waits(thread('Please resend the link and call me'))).toBe(1);
   expect(await waits(thread('Please review the form'))).toBe(1);
   expect(await waits(thread('Please send the link to my tenant'))).toBe(1);
+  expect(await waits(thread('Can you resend the link to the portal?'))).toBe(0);
+  expect(await waits(thread('Can you resend the link to my email?'))).toBe(0);
   expect(await waits(thread('Can you change my email address in the portal?'))).toBe(1);
 });
 test('the customer did it themselves', () => {

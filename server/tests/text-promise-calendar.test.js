@@ -27,6 +27,7 @@ describe('which text promises only the calendar can keep', () => {
     ['move your visit', { due_text: 'Friday', due_date: '2027-01-01', quote: 'We will move your visit to Friday after 3 PM' }, { type: 'move', day: '2027-01-01', clock: '15:00', side: 'after' }],
     ['move your visit', { due_text: 'Friday', due_date: '2027-01-01', quote: 'We will move your 9 AM visit to Friday' }, { type: 'move', day: '2027-01-01' }],
     ['move your visit', { quote: 'We will move your visit to Friday' }, { type: 'move', day: '2027-01-01' }],
+    ['move your visit', { due_text: 'Friday', quote: 'I am going to move your visit from Tuesday to Friday' }, { type: 'move', day: '2027-01-01' }],
     ['move your visit to Friday at noon', {}, { type: 'move', day: '2027-01-01', clock: '12:00' }],
     ['move your visit to Friday at 14:30', {}, { type: 'move', day: '2027-01-01', clock: '14:30' }],
     ['move your visit to 11:75 pm', {}, { type: 'move' }], // no such time

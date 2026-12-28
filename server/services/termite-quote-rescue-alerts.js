@@ -20,7 +20,7 @@ const { parseEstimateData, serviceKeysFromText } = require('./estimate-service-l
 const { loadContactBundles } = require('./admin-alert-contact-witnesses');
 const { personSentFilter, extractEmailAddresses } = require('./email/email-customer-link');
 const { raiseAdminAlert, cutAtWord, breaksAlertRules, MAX_HEADLINE_CHARS, MAX_WHY_CHARS } = require('./admin-alert-compose');
-const { closeAdminAlertKeys, openAdminAlertKeys } = require('./admin-alert-episodes');
+const { closeAdminAlertKeys, openAdminAlertKeys, openAdminAlertMetadata } = require('./admin-alert-episodes');
 const { stripEmoji } = require('../utils/strip-emoji');
 
 const STALE_DRAFT_PREFIX = 'termite-draft-stale:';
@@ -415,7 +415,7 @@ async function runTermiteQuoteRescueSweep({ conn = defaultDb, now = new Date(), 
     closeAdminAlertKeys(conn, hotKeysToClose, 'termite_hot_quote_followed_up', { now, resolution: 'Followed up or quote closed' }),
   ]);
 
-  const unsentKeys = new Set(staleDrafts.length ? await openAdminAlertKeys(conn, 'estimate-unsent:') : []);
+  const unsentKeys = new Set(staleDrafts.length ? (await openAdminAlertMetadata(conn, 'estimate-unsent:', { undone: true })).map((meta) => meta.dedupeKey) : []);
   let raised = 0;
   const dispatchErrors = [];
   for (const [list, prefix, kind] of [[staleDrafts, STALE_DRAFT_PREFIX, 'stale_draft'], [unfollowedHot, HOT_UNFOLLOWED_PREFIX, 'viewed_no_followup']]) {
