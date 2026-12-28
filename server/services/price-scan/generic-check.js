@@ -6,7 +6,7 @@
 // It writes nothing. Approving a generic, buying it and switching a pair off or on are the owner's.
 const dbModule = require('../../models/db');
 const { loadMatchCatalog } = require('../purchase-receipts/product-matcher');
-const { isGenericProduct, namesBrand, ouncesIn, isOneContainer, PRICE_MAX_AGE_DAYS } = require('./invoice-check');
+const { isGenericProduct, namesBrand, isOneContainer, PRICE_MAX_AGE_DAYS } = require('./invoice-check');
 const { loadAllPrices, rankOffers, isProven, isBrandOffer, isCheaper } = require('./find-prices');
 const { addETDays, etDateString } = require('../../utils/datetime-et');
 
@@ -41,11 +41,10 @@ function verdictOf(brand, generic) {
 
 // What we last paid SiteOne for the brand itself, when no store's own listing of it is on file. An invoice is proof of a price too.
 function paidFor(product, items, now) {
-  const [item] = items.filter((one) => one.productId === product.id && !one.generic && namesBrand({ vendor_product_url: one.title }, product))
-    .map((one) => ({ ...one, ounces: ouncesIn(one.title) }))
-    .filter((one) => one.ounces > 0 && isOneContainer(one) && one.latest.on >= etDateString(addETDays(now, -PRICE_MAX_AGE_DAYS)))
-    .sort((a, b) => b.latest.on.localeCompare(a.latest.on));
-  return item && { delivered: item.latest.price, pack: `${item.ounces} oz`, store: 'SiteOne', url: null, checkedOn: item.latest.on, rate: item.latest.price / item.ounces, per: 'oz' };
+  const [last] = items.filter((item) => item.productId === product.id && item.lastOfBrand).map((item) => item.lastOfBrand)
+    .filter((line) => namesBrand({ vendor_product_url: line.title }, product) && line.ounces > 0 && isOneContainer(line) && line.on >= etDateString(addETDays(now, -PRICE_MAX_AGE_DAYS)))
+    .sort((a, b) => b.on.localeCompare(a.on));
+  return last && { delivered: last.price, pack: `${last.ounces} oz`, store: 'SiteOne', url: null, checkedOn: last.on, rate: last.price / last.ounces, per: 'oz' };
 }
 
 // One pair's answer. `offers` are the brand's and all its generics', cheapest per ounce first.

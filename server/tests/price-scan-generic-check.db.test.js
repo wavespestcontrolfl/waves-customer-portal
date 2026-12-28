@@ -28,7 +28,7 @@ describeDb('approved generics against their brand', () => {
     approval_status: 'approved', is_active: true, last_checked_at: new Date('2026-12-20T12:00:00Z'), ...extra,
   });
   const pairIs = (values) => knex('approved_product_generics').update(values);
-  const check = async (spend = []) => checkGenerics({ conn: knex, now, items: spend.map(([productId, yearlySpend, extra]) => ({ productId, yearlySpend, title: 'x', latest: { price: 1, on: '2026-12-01' }, ...extra })) });
+  const check = async (spend = []) => checkGenerics({ conn: knex, now, items: spend.map(([productId, yearlySpend, extra]) => ({ productId, yearlySpend, lastOfBrand: extra || null })) });
   const verdict = async () => (await check()).pairs.map((pair) => pair.verdict);
 
   beforeEach(async () => {
@@ -80,13 +80,12 @@ describeDb('approved generics against their brand', () => {
     expect(await verdict()).toEqual(['no_price']);
   });
 
-  test('a recent invoice that names the brand proves its price when no store listing does; an old one or a generic one does not', async () => {
+  test('a recent invoice that names the brand proves its price when no store listing does; an old one or another product does not', async () => {
     await price(ids.generic, 80);
     await knex('vendor_pricing').where({ product_id: ids.brand }).del();
-    const paid = async (extra) => (await check([[ids.brand, 500, { title: 'ZORVEX SC 32 fl oz. Bottle', uom: 'EA', generic: null, latest: { price: 96, on: '2026-12-20' }, ...extra }]])).pairs[0];
+    const paid = async (extra) => (await check([[ids.brand, 500, { title: 'ZORVEX SC 32 fl oz. Bottle', uom: 'EA', ounces: 32, price: 96, on: '2026-12-20', ...extra }]])).pairs[0];
     expect(await paid({})).toMatchObject({ verdict: 'cheaper', brandPrice: { delivered: 96, store: 'SiteOne', checkedOn: '2026-12-20' } });
-    expect((await paid({ latest: { price: 96, on: '2026-08-01' } })).verdict).toBe('no_price');
-    expect((await paid({ generic: 'Quillmark SC' })).verdict).toBe('no_price');
+    expect((await paid({ on: '2026-08-01' })).verdict).toBe('no_price');
     expect((await paid({ title: 'SOMETHING ELSE 32 fl oz. Bottle' })).verdict).toBe('no_price');
   });
 

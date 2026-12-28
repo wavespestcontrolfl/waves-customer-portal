@@ -84,9 +84,10 @@ async function loadWeek({ conn = dbModule, now = new Date(), days, scoreVendorRo
   );
   const decisions = rows.map(toRow);
   const since = addETDays(now, -SKIP_DAYS);
-  // Nothing says "buy the generic" at a price that does not beat its brand's: then it is only one to ask Mark for.
+  // Nothing says "buy the generic" at a price that does not beat its brand's, or is lower than any the generic has now: then it
+  // is only one to ask Mark for.
   const beatsBrand = ({ productId, best }) => generics.pairs.some((pair) => pair.generic === best.generic
-    && [pair.brandId, pair.genericId].includes(productId) && isCheaper(best, pair.brandPrice));
+    && [pair.brandId, pair.genericId].includes(productId) && pair.verdict === 'cheaper' && isCheaper(best, pair.brandPrice) && !isCheaper(best, pair.genericPrice));
   const isUnproven = (finding) => finding.best?.action === 'buy' && Boolean(finding.best.generic) && !beatsBrand(finding);
   const withListing = (found) => {
     const finding = isUnproven(found) ? { ...found, best: { ...found.best, action: 'ask_match' } } : found;

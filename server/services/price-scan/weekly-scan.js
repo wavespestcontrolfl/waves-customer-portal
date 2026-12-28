@@ -40,7 +40,7 @@ function realPackSize(v) {
 // across every scrapable vendor, so this bounds total live page loads.
 const DEFAULT_LIMIT = Number(process.env.PRICE_SCAN_MAX_PRODUCTS) || 25;
 const WEEKLY_LIMIT = 10;
-const GENERICS_LIMIT = 10; // approved generics of what we buy, looked up beside them
+const GENERICS_LIMIT = 10; // approved generics of what we buy, looked up on top of DEFAULT_LIMIT: they take no product's turn
 const FIRST_MONDAY = new Date('2026-01-05T17:00:00Z'); // weeks are counted from here
 
 // The Monday this run belongs to, also for its rerun on Tuesday, else undefined: the catch-up also reruns a check that was
