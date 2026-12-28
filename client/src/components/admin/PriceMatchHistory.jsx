@@ -15,7 +15,7 @@ const PAGE = 5;
 export default function PriceMatchHistory({ again }) {
   const [rows, setRows] = useState([]);
   const [more, setMore] = useState(false);
-  const [failed, setFailed] = useState(null); // { page }: the read to try again, a next page or the list from the top
+  const [failed, setFailed] = useState(null); // { top }: a read failed. `top`: the list from the top is not read yet
   const [asked, setAsked] = useState(null); // "top" or "page": what a tap asked for and is not read yet
   const [open, setOpen] = useState(null); // { id, draft, failed }: the email in the pop-up
   const reads = useRef({ running: false, followed: -1 });
@@ -38,9 +38,9 @@ export default function PriceMatchHistory({ again }) {
       }
       setRows((earlier) => (after ? [...earlier, ...drafts] : drafts));
       setMore(data.more);
-      setFailed((was) => (after && was && !was.page ? was : null)); // a page that read fine does not hide a failed read from the top
+      setFailed((was) => (after && was?.top ? was : null)); // only a read from the top clears a failed read from the top
     } catch {
-      setFailed({ page: Boolean(after) }); // a new one each time: every read that ends draws the screen again
+      setFailed((was) => ({ top: !after || Boolean(was?.top) })); // a new one each time: every read that ends draws the screen again
     } finally {
       reads.current.running = false;
       if (tapped) setAsked(null);
@@ -72,7 +72,7 @@ export default function PriceMatchHistory({ again }) {
       {rows.map((draft) => <DraftRow key={draft.id} draft={draft} onClick={() => view(draft.id)} />)}
       {failed && (
         <CardBody>
-          <ActionFeedback error onRetry={() => setAsked(failed.page ? "page" : "top")}>Earlier emails did not load.</ActionFeedback>
+          <ActionFeedback error onRetry={() => setAsked(failed.top ? "top" : "page")}>Earlier emails did not load.</ActionFeedback>
         </CardBody>
       )}
       {more && !failed && (

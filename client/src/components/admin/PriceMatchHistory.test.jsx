@@ -188,14 +188,18 @@ it("runs a Retry tapped during a read that fails the same way again: the tap is 
   expect(screen.queryByText("Earlier emails did not load.")).toBeNull();
 });
 
-it("keeps a failed read from the top on the screen when a page tapped during it reads fine", async () => {
+// A read from the top that failed stays failed until a read from the top succeeds, whatever a page does after it.
+it.each([
+  ["reads fine", false, 7],
+  ["fails too", true, 5],
+])("keeps a failed read from the top on the screen when a page tapped during it %s, and Retry reads from the top", async (_, pageFails, shown) => {
   let failTop;
   let tops = 0;
   adminFetch.mockImplementation((path) => {
-    if (path.includes("before=")) return Promise.resolve(page([15, 14], false));
+    if (path.includes("before=")) return pageFails ? Promise.reject(new Error("Synthetic read failure")) : Promise.resolve(page([15, 14], false));
     tops += 1;
     if (tops === 2) return new Promise((_, reject) => { failTop = reject; });
-    return Promise.resolve(page(tops === 1 ? [20, 19, 18, 17, 16] : [21, 20, 19, 18, 17, 16, 15], true));
+    return Promise.resolve(page(tops === 1 ? [20, 19, 18, 17, 16] : [21, 20, 19, 18, 17, 16, 15].slice(0, shown), true));
   });
   const { rerender } = render(<PriceMatchHistory again={0} />);
   await screen.findByRole("button", { name: "Load" });
@@ -203,13 +207,14 @@ it("keeps a failed read from the top on the screen when a page tapped during it 
   await waitFor(() => expect(failTop).toBeTypeOf("function"));
   fireEvent.click(screen.getByRole("button", { name: "Load" }));
   await act(async () => { failTop(new Error("Synthetic read failure")); });
-  await waitFor(() => expect(lines()).toHaveLength(7)); // the page that was held behind it
+  await waitFor(() => expect(paths().filter((path) => path.includes("before="))).toHaveLength(1)); // the page held behind it
+  await waitFor(() => expect(lines()).toHaveLength(shown));
   expect(screen.getByText("Earlier emails did not load.")).toBeInTheDocument(); // the top is still not read
 
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(lines()[0]).toBe("Email 21"));
+  expect(paths()[paths().length - 1]).toBe(`/admin/price-match/drafts?status=history&limit=${shown}`);
   expect(screen.queryByText("Earlier emails did not load.")).toBeNull();
-  expect(paths()[paths().length - 1]).toBe("/admin/price-match/drafts?status=history&limit=7");
 });
 
 it("opens a line in a pop-up to read: no button there sends or dismisses, and the X closes it", async () => {
