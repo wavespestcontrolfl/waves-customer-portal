@@ -54,20 +54,23 @@ function serviceKeyOf(visit) {
     if (isConsultationServiceType(type) || /appointment|estimate/i.test(type)) return 'assessments';
     if (visit.is_callback || isAlwaysFreeServiceType(type)) return 'returns';
   }
-  return SERVICES.find(([, , pattern]) => pattern.test(type))?.[0] || 'other';
+  // A name that says nothing ("Trap-Only Retainer") is placed by the catalog service it was booked as.
+  const booked = `${visit.service_key_snapshot || ''} ${visit.service_category_snapshot || ''}`.replace(/_/g, ' ');
+  return [type, booked].map((text) => SERVICES.find(([, , pattern]) => pattern.test(text))?.[0]).find((key) => key && key !== 'other') || 'other';
 }
 
 // A visit or a record known not to be finished is out, as on the dashboard. A visit with no record of its own stays in.
-const ledger = (db, from, to) => db('job_costs as jc')
+const finished = (db) => db('job_costs as jc')
   .leftJoin('scheduled_services as ss', 'ss.id', 'jc.scheduled_service_id')
   .leftJoin('service_records as sr', 'sr.id', 'jc.service_record_id')
-  .whereBetween('jc.service_date', [from, to])
   .whereRaw("COALESCE(ss.status, 'completed') = 'completed' AND COALESCE(sr.status, 'completed') = 'completed'")
   .modify(whereNotInternalTestCustomer, 'jc.customer_id');
 
+const ledger = (db, from, to) => finished(db).whereBetween('jc.service_date', [from, to]);
+
 const visitRows = (db, from, to) => ledger(db, from, to)
   .select('jc.scheduled_service_id', 'jc.technician_id', 'jc.service_date', 'jc.service_type', 'jc.revenue', 'jc.labor_cost', 'jc.drive_cost',
-    'jc.products_cost', 'jc.total_cost', 'jc.products_used', 'jc.charged_on_job_minutes', 'jc.charged_drive_minutes', 'ss.followup_included', 'jc.service_record_id', 'sr.structured_notes',
+    'jc.products_cost', 'jc.total_cost', 'jc.products_used', 'jc.charged_on_job_minutes', 'jc.charged_drive_minutes', 'ss.followup_included', 'ss.service_key_snapshot', 'ss.service_category_snapshot', 'jc.service_record_id', 'sr.structured_notes',
     db.raw('(COALESCE(ss.is_callback, false) OR COALESCE(sr.is_callback, false)) AS is_callback'));
 
 /** The loaded labor rate a visit of a given day was costed at, read once per rate change. */
@@ -142,6 +145,16 @@ function timeOf(visit, { rateOn, drives, cards, buyerRate }) {
   };
 }
 
+/** A visit's product lines in whole cents that add up to its products cost, which was rounded once for the whole visit. */
+function inCents(lines) {
+  let run = 0;
+  return lines.map((used) => {
+    const before = toCents(run);
+    run += num(used.line);
+    return { ...used, cents: toCents(run) - before };
+  });
+}
+
 function priceVisit(visit, context) {
   const time = timeOf(visit, context);
   const products = toCents(visit.products_cost);
@@ -152,7 +165,7 @@ function priceVisit(visit, context) {
     billed: toCents(visit.revenue),
     products,
     other: toCents(visit.total_cost) - toCents(visit.labor_cost) - toCents(visit.drive_cost) - products,
-    listed: [...visit.products_used, ...(context.uncosted.get(visit.service_record_id) || [])],
+    listed: inCents([...visit.products_used, ...(context.uncosted.get(visit.service_record_id) || [])]),
     noProducts: products === 0 && !NO_PRODUCTS_EXPECTED.test(visit.service_type),
     noTime: time.onJob === 0,
   };
@@ -164,7 +177,10 @@ function basisOf(visits, basis) {
   const [labor, drive, van] = ['labor', 'drive', 'van'].map((part) => sum(visits, (visit) => visit[basis][part]));
   const billed = sum(visits, (visit) => visit.billed);
   const cost = labor + drive + van + sum(visits, (visit) => visit.products + visit.other);
-  const hours = sum(visits, (visit) => visit.onJob + visit.drive) / 60;
+  // An hour's profit comes only from visits whose time is known: the others would add money and no hours.
+  const timed = visits.filter((visit) => !visit.noTime);
+  const hours = sum(timed, (visit) => visit.onJob + visit.drive) / 60;
+  const timedKept = sum(timed, (visit) => visit.billed - visit.products - visit.other - visit[basis].labor - visit[basis].drive - visit[basis].van);
   return {
     labor: labor / 100,
     drive: drive / 100,
@@ -172,7 +188,7 @@ function basisOf(visits, basis) {
     cost: cost / 100,
     kept: (billed - cost) / 100,
     marginPct: billed > 0 ? Math.round(((billed - cost) / billed) * 1000) / 10 : null,
-    keptPerHour: hours > 0 ? Math.round((billed - cost) / hours) / 100 : null,
+    keptPerHour: hours > 0 ? Math.round(timedKept / hours) / 100 : null,
   };
 }
 
@@ -198,7 +214,7 @@ function productLines(visits, catalog) {
     const line = lines.get(used.product_id) || { id: used.product_id, cost: 0, amounts: {}, uses: 0, unpriced: 0 };
     line.uses += 1;
     if (!num(used.line) && !num(used.unit_cost)) line.unpriced += 1;
-    line.cost += num(used.line);
+    line.cost += used.cents;
     if (used.unit) line.amounts[used.unit] = (line.amounts[used.unit] || 0) + num(used.qty);
     lines.set(used.product_id, line);
   }
@@ -210,7 +226,7 @@ function productLines(visits, catalog) {
     return {
       id,
       name: now.name || 'Product no longer in the catalog',
-      cost: Math.round(cost * 100) / 100,
+      cost: cost / 100,
       amounts: Object.entries(amounts).map(([unit, amount]) => ({ unit, amount: Math.round(amount * 100) / 100 })),
       uses,
       unpriced,
@@ -243,8 +259,8 @@ async function officeLine(db, visits, from) {
   const own = visits.filter((visit) => visit.month === month);
   const { startDate, endDate } = monthWindow(month);
   const booked = await officeLedgerCost(db, startDate, endDate);
-  // Whatever month its visit was in: that visit's costs hold it.
-  const carried = await officeLedgerCost(db, startDate, endDate, { visitIds: db('job_costs').whereNotNull('scheduled_service_id').select('scheduled_service_id') });
+  // Whatever month its visit was in: a finished visit's costs hold it.
+  const carried = await officeLedgerCost(db, startDate, endDate, { visitIds: finished(db).whereNotNull('jc.scheduled_service_id').select('jc.scheduled_service_id') });
   const bills = (toCents(booked) - toCents(carried)) / 100;
   const { yours, buyer } = figures(own);
   const after = (basis) => basis && { kept: basis.kept, after: Math.round((basis.kept - bills) * 100) / 100 };

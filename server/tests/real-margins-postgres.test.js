@@ -27,6 +27,12 @@ describe('which row a visit belongs to', () => {
     ['Bee / Wasp Nest Removal Service', 'stinging'], ['WaveGuard Mosquito Treatment', 'mosquito'], ['Wildlife Removal', 'other'],
   ])('%s is %s', (service_type, key) => expect(serviceKeyOf({ service_type, revenue: '50.00' })).toBe(key));
 
+  it('a name that says nothing is placed by the catalog service it was booked as', () => {
+    const booked = { revenue: '50.00', service_key_snapshot: 'trap_only_retainer_monthly', service_category_snapshot: 'rodent' };
+    expect(serviceKeyOf({ ...booked, service_type: 'Monthly Trap-Only Retainer Service' })).toBe('rodent');
+    expect(serviceKeyOf({ ...booked, service_type: 'Quarterly Pest Control Service' })).toBe('pest');
+  });
+
   it('a free return or look is its own number, a paid one or a follow-up sold with the job is not', () => {
     expect(serviceKeyOf({ service_type: 'Pest Control Re-Service', revenue: '0.00' })).toBe('returns');
     expect(serviceKeyOf({ service_type: 'Lawn Care Service', revenue: '0.00', is_callback: true })).toBe('returns');
@@ -269,5 +275,24 @@ postgres('real margins (live Postgres)', () => {
     await bill(10, { scheduled_service_id: id });
     await bill(7, { scheduled_service_id: await visit('2026-10-11', 'Lawn Care Service', { total_cost: 7 }) }); // billed the month after its visit
     expect((await read()).office).toMatchObject({ bills: 25, buyer: { kept: 70, after: 45 } });
+    // A cancelled visit is not on the screen, so its bill stays with the office.
+    await bill(5, { scheduled_service_id: await visit('2026-11-12', 'Lawn Care Service', { total_cost: 5 }, { scheduled: { status: 'cancelled' } }) });
+    expect((await read()).office).toMatchObject({ bills: 30, buyer: { kept: 70, after: 40 } });
+  });
+
+  it('adds product lines up to the booked cents of each visit', async () => {
+    const product_id = randomUUID();
+    await trx('products_catalog').insert({ id: product_id, name: `Sample ${product_id}` });
+    const used = (...lines) => ({ products_used: JSON.stringify(lines.map((line) => ({ product_id, qty: 1, unit: 'oz', line }))) });
+    await visit('2026-12-08', 'Lawn Care Service', { products_cost: 1, total_cost: 1, ...used(1.004) });
+    await visit('2026-12-09', 'Lawn Care Service', { products_cost: 1.01, total_cost: 1.01, ...used(0.504, 0.504) });
+    const lawn = serviceOf(await read(), 'lawn');
+    expect([lawn.products, lawn.productLines[0].cost, lawn.months[0].productLines[0].cost]).toEqual([2.01, 2.01, 2.01]);
+  });
+
+  it("works out an hour's profit from the visits whose time is known", async () => {
+    await visit('2026-12-08', 'Lawn Care Service', { labor_cost: 40, total_cost: 40, revenue: 100 });
+    await visit('2026-12-09', 'Lawn Care Service', { revenue: 500 });
+    expect(serviceOf(await read(), 'lawn')).toMatchObject({ noTime: 1, buyer: { kept: 570, keptPerHour: 70 } });
   });
 });
