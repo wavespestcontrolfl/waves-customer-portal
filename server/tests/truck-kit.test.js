@@ -129,7 +129,10 @@ jest.mock('../services/admin-alert-compose', () => {
 });
 jest.mock('../services/admin-alert-episodes', () => ({ closeAdminAlertKeys: jest.fn(async () => 1) }));
 
+jest.mock('../services/photos', () => ({ putPhotoBuffer: jest.fn(async () => {}), deletePhoto: jest.fn(async () => {}), getViewUrl: jest.fn(async (key) => `https://signed/${key}`) }));
+
 const db = require('../models/db');
+const PhotoService = require('../services/photos');
 const { reportEquipmentIssue } = require('../services/equipment-maintenance');
 const { raiseAdminAlert, composeAdminAlert } = require('../services/admin-alert-compose');
 const { closeAdminAlertKeys } = require('../services/admin-alert-episodes');
@@ -168,7 +171,7 @@ beforeEach(() => {
 describe('truckKitStatus', () => {
   test('no truck assigned: nothing due, nothing listed', async () => {
     seed({ truckAssigned: false });
-    expect(await truckKit.truckKitStatus(TECH, { now: NOW })).toEqual({ enabled: true, truck: null, kit: [], lastCheck: null, due: false, intervalDays: 7, gaps: [] });
+    expect(await truckKit.truckKitStatus(TECH, { now: NOW })).toEqual({ enabled: true, truck: null, truckParts: [], kit: [], lastCheck: null, due: false, intervalDays: 7, gaps: [] });
   });
 
   test('lists the live rows on the truck, never a retired one, and is due with no check on record', async () => {
@@ -344,6 +347,67 @@ describe('recordTruckCheck', () => {
       technician: { name: 'Synthetic Tech' }, missing: [{ name: 'Flashlight' }], damaged: [],
     });
     expect(composeAdminAlert(spec).headline.length).toBeLessThanOrEqual(60);
+  });
+});
+
+describe('the truck itself on the check', () => {
+  const tools = [{ equipmentId: METER, state: 'present' }, { equipmentId: SPRAYER, state: 'present' }];
+  const parts = (problems = {}) => ['tires', 'lights', 'leaks', 'warning_lights'].map((part) => (part in problems ? { part, state: 'problem', note: problems[part] } : { part, state: 'ok' }));
+  const check = (truck, more = {}) => truckKit.recordTruckCheck({ technicianId: TECH, results: tools, truck, now: NOW, ...more });
+  const jpg = (name) => ({ originalname: name, buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1]) });
+  const openTypes = () => db.__state.maintenance_alerts.filter((a) => a.status === 'new').map((a) => a.alert_type);
+
+  test('a problem opens an alert on the truck, keeps its note and pictures there, and rings the office without the note', async () => {
+    await check(parts({ lights: 'Left brake light out' }), { photos: new Map([['lights', [jpg('light.jpg')]]]) });
+    const [alert] = db.__state.maintenance_alerts;
+    expect(alert).toEqual(expect.objectContaining({ equipment_id: TRUCK, alert_type: 'truck_lights', title: 'Problem: Lights VEH-001 (truck check by Synthetic Tech)', description: expect.stringContaining('Left brake light out') }));
+    expect(JSON.parse(alert.photos)).toEqual([{ key: expect.stringContaining(TECH), mimeType: 'image/jpeg' }]);
+    expect(JSON.parse(db.__state.equipment_checks[0].truck_results).map((r) => [r.part, r.state])).toEqual([['tires', 'ok'], ['lights', 'problem'], ['leaks', 'ok'], ['warning_lights', 'ok']]);
+    const [, spec, opts] = raiseAdminAlert.mock.calls[0];
+    const composed = composeAdminAlert(spec);
+    expect(composed.headline).toBe('Inventory — check the lights on VEH-001');
+    expect(composed.why).toBe('Synthetic found a problem with the lights on the truck check');
+    expect(opts.detail).toBe('Problem: Lights (VEH-001)');
+    expect(closeAdminAlertKeys).not.toHaveBeenCalled();
+    expect((await truckKit.truckKitStatus(TECH, { now: NOW })).truckParts.filter((p) => p.open_issue).map((p) => p.part)).toEqual(['lights']);
+  });
+
+  test('truck and tool problems ring one bell whose copy passes the rule', async () => {
+    await check(parts({ tires: '', warning_lights: '' }), { results: [{ equipmentId: METER, state: 'missing' }, tools[1]] });
+    expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
+    expect(composeAdminAlert(raiseAdminAlert.mock.calls[0][1]).headline).toBe('Inventory — 3 problems to fix on VEH-001');
+  });
+
+  test('an open truck problem holds the bell until a check says OK; a check without the truck leaves it open', async () => {
+    await check(parts({ leaks: 'Oil under the engine' }));
+    await check(undefined);
+    expect(openTypes()).toEqual(['truck_leaks']);
+    expect(closeAdminAlertKeys).not.toHaveBeenCalled();
+    await check(parts());
+    expect(openTypes()).toEqual([]);
+    expect(closeAdminAlertKeys).toHaveBeenCalledTimes(1);
+  });
+
+  test('refuses a truck answer that is not every part, before any picture goes up', async () => {
+    const photos = new Map([['lights', [jpg('light.jpg')]]]);
+    for (const truck of [[], parts().slice(1), [...parts().slice(1), { part: 'tires', state: 'flat' }], 'ok']) {
+      await expect(check(truck, { photos })).rejects.toMatchObject({ code: 'invalid_results' });
+    }
+    expect(PhotoService.putPhotoBuffer).not.toHaveBeenCalled();
+    expect(db.__state.equipment_checks).toHaveLength(0);
+  });
+
+  test('pictures of a refused or repeated check are taken back out; a repeat report without any keeps the first ones', async () => {
+    const photos = new Map([['lights', [jpg('light.jpg')]]]);
+    await expect(check(parts({ lights: '' }), { results: [tools[0]], photos })).rejects.toMatchObject({ code: 'kit_changed' });
+    expect(PhotoService.deletePhoto).toHaveBeenCalledTimes(1);
+    await check(parts({ lights: '' }), { photos, clientKey: 'page-key-0001' });
+    await check(parts({ lights: '' }), { photos, clientKey: 'page-key-0001' });
+    expect(PhotoService.deletePhoto).toHaveBeenCalledTimes(2);
+    const kept = db.__state.maintenance_alerts[0].photos;
+    await check(parts({ lights: 'Still out' }));
+    expect(db.__state.maintenance_alerts).toHaveLength(1);
+    expect(db.__state.maintenance_alerts[0].photos).toBe(kept);
   });
 });
 

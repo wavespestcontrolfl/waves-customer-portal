@@ -3,6 +3,7 @@ import { Fragment, useState, useEffect, useCallback, useMemo, useRef } from "rea
 import useIsMobile from "../../hooks/useIsMobile";
 import { ChevronRight, Truck, Wrench, Droplets, Cog, RotateCw, Syringe, Leaf, ShieldCheck } from "lucide-react";
 import EquipmentPicture from "../../components/EquipmentPicture";
+import { StaffChatPhotos } from "../../components/admin/StaffChat";
 import { CompactStatSummary } from "../../components/admin/CompactStatSummary";
 import { etDateString, formatETDate, formatETDateOnly } from "../../lib/timezone";
 import EquipmentListFilters, { matchesEquipmentSearch } from "./EquipmentListFilters";
@@ -136,6 +137,8 @@ const TOOL_ALERT_OUTCOMES = {
     sets: "retired"
   }]
 };
+// The truck's own parts (server/services/truck-check-extras.js) are fixed.
+for (const type of ["truck_tires", "truck_lights", "truck_leaks", "truck_warning_lights"]) TOOL_ALERT_OUTCOMES[type] = [{ label: "Fixed", outcome: "repaired" }];
 const DISMISS_ONLY = [{
   label: "Dismiss",
   outcome: null
@@ -333,8 +336,8 @@ export default function EquipmentMaintenancePage({
 // Open alerts. The text sits above its actions, so three buttons never
 // squeeze it on a phone. Lost and Retired change the item's status on the
 // server: both ask first. Only the pressed button shows busy.
-// The job an alert is about: its stored title without the state in front, which AlertNote says.
-const alertJob = (alert) => alert.title.replace(/^(OVERDUE|DUE SOON|Follow-up Due): /, "").replace(" — ", ", ");
+// The job an alert is about: its stored title without the state in front and who checked the truck, which AlertNote says.
+const alertJob = (alert) => alert.title.replace(/^(OVERDUE|DUE SOON|Follow-up Due): /, "").replace(/ \(truck check by .*\)$/, "").replace(" — ", ", ");
 
 // Why it is overdue: the days since a date that has passed, and any mileage or hours limit. Otherwise the stored text.
 function overdueNote(description) {
@@ -368,10 +371,11 @@ function FleetAlerts({ alerts, onResolve, resolving, readOnly }) {
         {alerts.length} need{alerts.length > 1 ? "" : "s"} work
       </div>
       {(showAll ? alerts : alerts.slice(0, 5)).map(a => <div key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-zinc-200 py-2 last:border-b-0">
-          <span className="min-w-0 flex-1 text-14 text-ink-primary">
+          <div className="min-w-0 flex-1 basis-60 text-14 text-ink-primary">
             {alertJob(a)}
             <AlertNote alert={a} />
-          </span>
+            <StaffChatPhotos photos={a.photos} />
+          </div>
           {!readOnly && <div className="flex shrink-0 flex-wrap gap-2">
               {(TOOL_ALERT_OUTCOMES[a.alert_type] || DISMISS_ONLY).map(option => <Button key={option.label} onClick={() => resolve(a, option)} disabled={!!resolving} loading={resolving === `${a.id}:${option.outcome}`} type="button" variant={option.outcome == null || option.sets ? "ghost" : "primary"} className="min-w-11">
                   {option.label}
