@@ -47,9 +47,9 @@ function adminFetch(path, options = {}) {
 }
 
 const TOOL_HEALTH_WINDOWS = [
-  { key: 1, label: "1h" },
-  { key: 24, label: "24h" },
-  { key: 24 * 7, label: "7d" },
+  { key: 1, label: "1 hour" },
+  { key: 24, label: "24 hours" },
+  { key: 24 * 7, label: "7 days" },
 ];
 
 function statusLabel(status) {
@@ -65,13 +65,20 @@ function statusTone(status) {
   return "neutral";
 }
 
+// A figure with nothing to say (no calls, a zero, no time yet) comes back as null and is left out.
+// The page shows no dash and no zero in its place.
 function pct(rate, total) {
-  if (rate == null || total === 0) return "—";
+  if (rate == null || total === 0) return null;
   return `${Math.round(rate * 100)}%`;
 }
 
+const some = (n) => (n > 0 ? n.toLocaleString() : null);
+const count = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
+// On a phone a table row is a list of labelled lines: a line with no value is left out.
+const DROP_EMPTY = "max-[1100px]:empty:!hidden";
+
 function formatRelative(iso) {
-  if (!iso) return "—";
+  if (!iso) return "";
   // A server clock a little ahead of the browser must not print "-2s ago".
   const diff = Math.max(0, Date.now() - new Date(iso).getTime());
   if (diff < 60_000) return `${Math.round(diff / 1000)}s ago`;
@@ -135,7 +142,7 @@ export default function ToolHealthPage() {
           {/* With a snapshot on screen, say which one it is: the header
               already marks the newly picked window. */}
           {data
-            ? `Refresh failed: ${err}. Showing the ${TOOL_HEALTH_WINDOWS.find((w) => w.key === loadedHours)?.label || `${loadedHours}h`} snapshot from ${formatRelative(data.generatedAt)}.`
+            ? `Refresh failed: ${err}. Showing ${TOOL_HEALTH_WINDOWS.find((w) => w.key === loadedHours)?.label} from ${formatRelative(data.generatedAt)}.`
             : `Failed to load: ${err}`}
         </ActionFeedback>
       )}
@@ -147,7 +154,6 @@ export default function ToolHealthPage() {
           // A failed refresh keeps the last snapshot, marked as not current
           // (health audit HE-04): its status and totals are not live.
           stale={Boolean(err)}
-          staleWindow={loadedHours !== hours ? TOOL_HEALTH_WINDOWS.find((w) => w.key === loadedHours)?.label : null}
           expanded={expanded}
           setExpanded={setExpanded}
         />
@@ -172,43 +178,36 @@ function PdfRendererCard({ pdfRenderer }) {
   const pdfStatus = resolvePdfStatus(pdfRenderer);
   return (
     <Card className={pdfStatus === "critical" ? "border-alert-fg" : undefined}>
-      <CardHeader className="flex flex-wrap items-start justify-between gap-3">
+      <CardHeader className="flex flex-wrap items-start justify-between gap-3 last:border-b-0">
         <CardTitle>PDFs, last hour</CardTitle>
         <Badge tone={statusTone(pdfStatus)} dot>
           {statusLabel(pdfStatus)}
         </Badge>
       </CardHeader>
-      <CardBody>
-        <dl className="grid grid-cols-2 gap-4 md:grid-cols-4">
-          <Metric
-            label="Success rate"
-            value={pct(pdfRenderer.successRate)}
-          />
-          <Metric label="Succeeded" value={pdfRenderer.succeeded || 0} />
-          <Metric
-            label="Terminal failures"
-            value={pdfRenderer.terminalFailed || 0}
-            alert={pdfRenderer.terminalFailed > 0}
-          />
-          <Metric
-            label="Slowest PDFs"
-            value={pdfRenderer.p95LatencyMs ? `${pdfRenderer.p95LatencyMs}ms` : "—"}
-          />
-        </dl>
-      </CardBody>
+      <Metrics
+        className="grid grid-cols-2 gap-4 md:grid-cols-4"
+        items={[
+          ["Success rate", pct(pdfRenderer.successRate)],
+          ["Succeeded", some(pdfRenderer.succeeded)],
+          ["Failed", some(pdfRenderer.terminalFailed), true],
+          ["Slowest PDFs (ms)", some(pdfRenderer.p95LatencyMs)],
+        ]}
+      />
     </Card>
   );
 }
 
-function ToolHealthContent({ data, stale, staleWindow, expanded, setExpanded }) {
+function ToolHealthContent({ data, stale, expanded, setExpanded }) {
   const { overallStatus, summary, agents, contexts, pdfRenderer, recentErrors, alerts, liveCircuitBreakers } =
     data;
   const liveCircuitOpen = Boolean(liveCircuitBreakers?.anyOpen);
+  // A tool's source reads by the name its agent card carries, not by its stored key.
+  const sourceNames = Object.fromEntries(agents.map((agent) => [agent.source, agent.label]));
 
   return (
     <div className="space-y-5 [overflow-wrap:anywhere]">
       <Card className={!stale && overallStatus === "critical" ? "border-alert-fg" : undefined}>
-        <CardHeader className="flex flex-wrap items-center justify-between gap-3">
+        <CardHeader className="flex flex-wrap items-center justify-between gap-3 last:border-b-0">
           <CardTitle>Overall status</CardTitle>
           {stale ? (
             <Badge tone="neutral" dot>
@@ -220,22 +219,18 @@ function ToolHealthContent({ data, stale, staleWindow, expanded, setExpanded }) 
             </Badge>
           )}
         </CardHeader>
-        <CardBody>
-          <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
-            <Metric label="Total calls" value={summary.total.toLocaleString()} />
-            <Metric label="Success rate" value={pct(1 - summary.errorRate, summary.total)} />
-            <Metric label="Failures" value={summary.failed.toLocaleString()} alert={summary.failed > 0} />
-            <Metric
-              label={liveCircuitOpen ? "Shut-offs (one is off now)" : "Shut-offs"}
-              value={summary.circuitOpenCount}
-              alert={summary.circuitOpenCount > 0 || liveCircuitOpen}
-            />
-            <Metric
-              label="Avg duration"
-              value={summary.avgDurationMs ? `${summary.avgDurationMs}ms` : "—"}
-            />
-          </dl>
-        </CardBody>
+        <Metrics
+          className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5"
+          items={[
+            ["Total calls", some(summary.total)],
+            ["Success rate", pct(1 - summary.errorRate, summary.total)],
+            ["Failures", some(summary.failed), true],
+            liveCircuitOpen
+              ? ["Shut-offs (one is off now)", summary.circuitOpenCount, true]
+              : ["Shut-offs", some(summary.circuitOpenCount), true],
+            ["Avg duration (ms)", some(summary.avgDurationMs)],
+          ]}
+        />
       </Card>
 
       <PdfRendererCard pdfRenderer={pdfRenderer} />
@@ -273,71 +268,55 @@ function ToolHealthContent({ data, stale, staleWindow, expanded, setExpanded }) 
         <h2 id="agent-health-heading" className="mb-3 text-18 leading-[1.35] font-medium text-zinc-900">
           Agent health
         </h2>
-        {agents.length === 0 ? (
-          <Card>
-            <CardBody className="py-8 text-center text-ink-secondary">
-              No agent activity in the selected window.
-            </CardBody>
-          </Card>
-        ) : (
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            {agents.map((agent) => (
-              <Card key={agent.source} className={agent.status === "critical" ? "border-alert-fg" : undefined}>
-                <CardHeader className="flex flex-wrap items-center justify-between gap-2">
-                  <CardTitle>{agent.label}</CardTitle>
-                  <Badge tone={statusTone(agent.status)} dot>
-                    {statusLabel(agent.status)}
-                  </Badge>
-                </CardHeader>
-                <CardBody>
-                  <dl className="grid grid-cols-3 gap-3">
-                    <Metric label="Calls" value={agent.total} />
-                    <Metric label="Errors" value={agent.failed} alert={agent.failed > 0} />
-                    <Metric
-                      label="Avg"
-                      value={agent.avgDurationMs ? `${agent.avgDurationMs}ms` : "—"}
-                    />
-                  </dl>
-                  <p className="mt-3 text-ui-caption text-ink-secondary">
-                    Last call {formatRelative(agent.lastCallAt)}
-                  </p>
-                </CardBody>
-              </Card>
-            ))}
-          </div>
-        )}
+        <div className="grid items-start gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {agents.map((agent) => (
+            <Card key={agent.source} className={agent.status === "critical" ? "border-alert-fg" : undefined}>
+              <CardHeader className="flex flex-wrap items-center justify-between gap-2 last:border-b-0">
+                <CardTitle>{agent.label}</CardTitle>
+                <Badge tone={statusTone(agent.status)} dot>
+                  {statusLabel(agent.status)}
+                </Badge>
+              </CardHeader>
+              <Metrics
+                className="grid grid-cols-3 gap-3"
+                items={[
+                  ["Calls", some(agent.total)],
+                  ["Errors", some(agent.failed), true],
+                  ["Avg (ms)", some(agent.avgDurationMs)],
+                ]}
+              >
+                <p className="mt-3 text-ui-caption text-ink-secondary">
+                  Last call {formatRelative(agent.lastCallAt)}
+                </p>
+              </Metrics>
+            </Card>
+          ))}
+        </div>
       </section>
 
       <section aria-labelledby="contexts-heading">
         <h2 id="contexts-heading" className="mb-3 text-18 leading-[1.35] font-medium text-zinc-900">
           Tools by context
         </h2>
-        {contexts.length === 0 ? (
-          <Card>
-            <CardBody className="py-8 text-center text-ink-secondary">
-              No tool activity in the selected window.
-            </CardBody>
-          </Card>
-        ) : (
-          <div className="space-y-3">
-            {contexts.map((context, index) => (
-              <ContextCard
-                key={context.context}
-                context={context}
-                panelId={`tool-context-${index}`}
-                isOpen={expanded[context.context] !== undefined ? expanded[context.context] : context.failed > 0}
-                onToggle={() =>
-                  setExpanded((current) => ({
-                    ...current,
-                    [context.context]: !(current[context.context] !== undefined
-                      ? current[context.context]
-                      : context.failed > 0),
-                  }))
-                }
-              />
-            ))}
-          </div>
-        )}
+        <div className="space-y-3">
+          {contexts.map((context, index) => (
+            <ContextCard
+              key={context.context}
+              context={context}
+              sourceNames={sourceNames}
+              panelId={`tool-context-${index}`}
+              isOpen={expanded[context.context] !== undefined ? expanded[context.context] : context.failed > 0}
+              onToggle={() =>
+                setExpanded((current) => ({
+                  ...current,
+                  [context.context]: !(current[context.context] !== undefined
+                    ? current[context.context]
+                    : context.failed > 0),
+                }))
+              }
+            />
+          ))}
+        </div>
       </section>
 
       <section aria-labelledby="recent-errors-heading">
@@ -354,42 +333,49 @@ function ToolHealthContent({ data, stale, staleWindow, expanded, setExpanded }) 
             </Badge>
           )}
         </div>
-        <Card>
-          {recentErrors.length === 0 ? (
-            <CardBody className="py-8 text-center text-ink-secondary">
-              No errors in the selected window.
-            </CardBody>
-          ) : (
+        {recentErrors.length > 0 && (
+          <Card>
             <div className="divide-y divide-zinc-200">
               {recentErrors.map((error) => (
-                <RecentErrorRow key={error.id} err={error} />
+                <RecentErrorRow key={error.id} err={error} sourceNames={sourceNames} />
               ))}
             </div>
-          )}
-        </Card>
+          </Card>
+        )}
       </section>
 
-      <p className="pb-5 text-center text-ui-caption text-ink-secondary">
-        {stale
-          ? `Not current: last successful update ${formatRelative(data.generatedAt)}${staleWindow ? ` (${staleWindow} window)` : ""} · retrying every 30s`
-          : `Updated ${formatRelative(data.generatedAt)} · auto-refreshes every 30s`}
-      </p>
+      {/* A failed refresh is said once, in the red line at the top, with which view is on screen and how old it is. */}
+      {!stale && (
+        <p className="pb-5 text-center text-ui-caption text-ink-secondary">
+          Updated {formatRelative(data.generatedAt)}
+        </p>
+      )}
     </div>
   );
 }
 
-function Metric({ label, value, alert = false }) {
+// items: [label, value, alert]. A value of null is left out; with none left the card is its title and status alone.
+function Metrics({ items, className, children }) {
+  const shown = items.filter(([, value]) => value != null);
+  if (shown.length === 0) return null;
   return (
-    <div>
-      <dt className="text-ui-caption text-ink-secondary">{label}</dt>
-      <dd className={cn("mt-1 text-22 leading-[1.3] font-medium u-nums", alert && "text-alert-fg")}>
-        {value}
-      </dd>
-    </div>
+    <CardBody>
+      <dl className={className}>
+        {shown.map(([label, value, alert]) => (
+          <div key={label}>
+            <dt className="text-ui-caption text-ink-secondary">{label}</dt>
+            <dd className={cn("mt-1 text-22 leading-[1.3] font-medium u-nums", alert && "text-alert-fg")}>
+              {value}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {children}
+    </CardBody>
   );
 }
 
-function ContextCard({ context, panelId, isOpen, onToggle }) {
+function ContextCard({ context, sourceNames, panelId, isOpen, onToggle }) {
   const status = context.failed > 0
     ? context.errorRate >= 0.2 ? "critical" : "warning"
     : "ok";
@@ -411,7 +397,8 @@ function ContextCard({ context, panelId, isOpen, onToggle }) {
               {context.context}
             </span>
             <span className="mt-1 block text-ui-caption font-normal text-ink-secondary u-nums">
-              {context.toolsUsed} tools · {context.total} calls · {context.failed} failed ({pct(context.errorRate, context.total)})
+              {count(context.toolsUsed, "tool")} · {count(context.total, "call")}
+              {context.failed > 0 && ` · ${context.failed} failed (${pct(context.errorRate, context.total)})`}
             </span>
           </span>
           <Badge tone={statusTone(status)} dot className="shrink-0">
@@ -429,7 +416,7 @@ function ContextCard({ context, panelId, isOpen, onToggle }) {
                 <TH>Calls</TH>
                 <TH>Failed</TH>
                 <TH>Error rate</TH>
-                <TH>Avg</TH>
+                <TH>Avg (ms)</TH>
               </TR>
             </THead>
             <TBody>
@@ -439,15 +426,13 @@ function ContextCard({ context, panelId, isOpen, onToggle }) {
                 .map((tool) => (
                   <TR key={`${tool.toolName}-${tool.source}`}>
                     <TD data-label="Tool" className="font-medium">{tool.toolName}</TD>
-                    <TD data-label="Source" className="text-ink-secondary">{tool.source}</TD>
-                    <TD data-label="Calls" nums>{tool.total}</TD>
-                    <TD data-label="Failed" nums className={tool.failed > 0 ? "text-alert-fg" : "text-ink-secondary"}>
-                      {tool.failed}
+                    <TD data-label="Source" className="text-ink-secondary">{sourceNames[tool.source] || tool.source}</TD>
+                    <TD data-label="Calls" nums>{tool.total.toLocaleString()}</TD>
+                    <TD data-label="Failed" nums className={cn("text-alert-fg", DROP_EMPTY)}>{some(tool.failed)}</TD>
+                    <TD data-label="Error rate" nums className={cn("text-alert-fg", DROP_EMPTY)}>
+                      {tool.failed > 0 ? pct(tool.errorRate, tool.total) : null}
                     </TD>
-                    <TD data-label="Error rate" nums className={tool.errorRate > 0 ? "text-alert-fg" : "text-ink-secondary"}>
-                      {pct(tool.errorRate, tool.total)}
-                    </TD>
-                    <TD data-label="Avg" nums>{tool.avgDurationMs ? `${tool.avgDurationMs}ms` : "—"}</TD>
+                    <TD data-label="Avg (ms)" nums className={DROP_EMPTY}>{some(tool.avgDurationMs)}</TD>
                   </TR>
                 ))}
             </TBody>
@@ -458,9 +443,9 @@ function ContextCard({ context, panelId, isOpen, onToggle }) {
   );
 }
 
-function RecentErrorRow({ err }) {
+function RecentErrorRow({ err, sourceNames }) {
   const [open, setOpen] = useState(false);
-  const msg = err.errorMessage || "(no message)";
+  const msg = err.errorMessage || "";
   const canExpand = msg.length > 120 || msg.includes("\n");
   const content = (
     <>
@@ -471,13 +456,13 @@ function RecentErrorRow({ err }) {
         <span className="flex min-w-0 items-center gap-2">
           <span className="min-w-0 font-medium text-zinc-900">{err.toolName}</span>
           {err.circuitOpen && (
-            <Badge tone="alert" title="Circuit breaker is open" className="shrink-0">
-              Open
+            <Badge tone="alert" className="shrink-0">
+              Shut off
             </Badge>
           )}
         </span>
         <span className="block text-ui-caption text-ink-secondary">
-          {err.context || err.source}
+          {err.context || sourceNames[err.source] || err.source}
         </span>
       </span>
       <span

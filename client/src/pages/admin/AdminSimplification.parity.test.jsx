@@ -75,7 +75,7 @@ describe("preserved Settings and diagnostic capabilities", () => {
     mount(<ToolHealthPage />);
     expect(await screen.findByText("Synthetic runtime failure")).toBeInTheDocument();
     expect(fetch.mock.calls.some(([url]) => url.includes("/integrations/health"))).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "1h" }));
+    fireEvent.click(screen.getByRole("button", { name: "1 hour" }));
     await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.endsWith("tool-health?hours=1"))).toBe(true));
     const before = fetch.mock.calls.filter(([url]) => url.endsWith("tool-health?hours=1")).length;
     fireEvent(window, new Event("focus"));

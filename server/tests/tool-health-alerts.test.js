@@ -90,7 +90,8 @@ describe('GET /api/admin/tool-health alert & blind-spot hardening', () => {
     expect(res.body.overallStatus).toBe('critical');
     expect(res.body.alerts).toContainEqual(expect.objectContaining({
       severity: 'critical',
-      title: 'PDF render success rate below threshold',
+      title: 'PDFs are failing',
+      detail: '1 of 2 PDFs succeeded (50%) in the last hour.',
     }));
   });
 
@@ -104,7 +105,8 @@ describe('GET /api/admin/tool-health alert & blind-spot hardening', () => {
     expect(res.body.overallStatus).toBe('warning');
     expect(res.body.alerts).toContainEqual(expect.objectContaining({
       severity: 'warning',
-      title: 'PDF render terminal failures detected',
+      title: 'Some PDFs failed',
+      detail: '1 of 50 PDFs failed in the last hour.',
     }));
   });
 
@@ -129,6 +131,7 @@ describe('GET /api/admin/tool-health alert & blind-spot hardening', () => {
     });
     expect(res.body.alerts).toContainEqual(expect.objectContaining({
       title: 'Admin MCP failing',
+      detail: '3/10 calls failed (30%) in the last 24 hours.',
     }));
   });
 
@@ -142,7 +145,9 @@ describe('GET /api/admin/tool-health alert & blind-spot hardening', () => {
     expect(res.body.overallStatus).toBe('warning');
     expect(res.body.alerts).toContainEqual(expect.objectContaining({
       severity: 'warning',
-      title: 'Historical circuit breaker trips',
+      title: 'Earlier shut-offs',
+      // The period reads the way the page's tabs do (7 days), not as "168h".
+      detail: '2 tool calls were refused in the last 7 days. Every tool is back on.',
     }));
   });
 
@@ -159,7 +164,8 @@ describe('GET /api/admin/tool-health alert & blind-spot hardening', () => {
     expect(res.body.overallStatus).toBe('critical');
     expect(res.body.alerts).toContainEqual(expect.objectContaining({
       severity: 'critical',
-      title: 'Circuit breaker open',
+      title: 'A tool is shut off',
+      detail: expect.stringMatching(/^Shut off now: .*send_sms/),
     }));
   });
 });

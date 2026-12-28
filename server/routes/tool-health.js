@@ -152,19 +152,26 @@ function readLiveCircuitBreakers(now = Date.now()) {
   };
 }
 
+// The page's own tabs say 1 hour, 24 hours, 7 days: the alert lines say the period the same way, not "168h".
+function periodWords(hours) {
+  if (hours > 24 && hours % 24 === 0) return `${hours / 24} days`;
+  return hours === 1 ? 'hour' : `${hours} hours`;
+}
+
+// The page calls a tripped circuit breaker a shut-off ("Shut-offs" on the status card): the alerts use the same word.
 function buildCircuitAlerts(liveCircuitBreakers, historicalCircuitOpenCount, hours) {
   const alerts = [];
   if (liveCircuitBreakers.anyOpen) {
     alerts.push({
       severity: 'critical',
-      title: 'Circuit breaker open',
-      detail: `Live circuit breaker open for ${liveCircuitBreakers.openNames.join(', ')}.`,
+      title: 'A tool is shut off',
+      detail: `Shut off now: ${liveCircuitBreakers.openNames.join(', ')}.`,
     });
   } else if (historicalCircuitOpenCount > 0) {
     alerts.push({
       severity: 'warning',
-      title: 'Historical circuit breaker trips',
-      detail: `${historicalCircuitOpenCount} tool calls short-circuited in the last ${hours}h (all circuit breakers have since recovered).`,
+      title: 'Earlier shut-offs',
+      detail: `${historicalCircuitOpenCount} tool calls were refused in the last ${periodWords(hours)}. Every tool is back on.`,
     });
   }
   return alerts;
@@ -176,15 +183,14 @@ function buildPdfAlerts(pdfMetrics) {
   if (pdfMetrics.status === 'critical') {
     return [{
       severity: 'critical',
-      title: 'PDF render success rate below threshold',
-      detail: `${pdfMetrics.succeeded}/${denominator} terminal PDF renders succeeded (${Math.round(pdfMetrics.successRate * 100)}%) in the last hour.`,
+      title: 'PDFs are failing',
+      detail: `${pdfMetrics.succeeded} of ${denominator} PDFs succeeded (${Math.round(pdfMetrics.successRate * 100)}%) in the last hour.`,
     }];
   }
-  const noun = pdfMetrics.terminalFailed === 1 ? 'failure' : 'failures';
   return [{
     severity: 'warning',
-    title: 'PDF render terminal failures detected',
-    detail: `${pdfMetrics.terminalFailed} terminal PDF render ${noun} (${pdfMetrics.succeeded}/${denominator} succeeded) in the last hour.`,
+    title: 'Some PDFs failed',
+    detail: `${pdfMetrics.terminalFailed} of ${denominator} PDFs failed in the last hour.`,
   }];
 }
 
@@ -197,7 +203,7 @@ function buildToolHealthAlerts({ liveCircuitBreakers, historicalCircuitOpenCount
     alerts.push({
       severity: agent.critical ? agent.status : 'warning',
       title: `${agent.label} ${agent.status === 'critical' ? 'failing' : 'degraded'}`,
-      detail: `${agent.failed}/${agent.total} calls failed (${Math.round(agent.errorRate * 100)}%) in the last ${hours}h.`,
+      detail: `${agent.failed}/${agent.total} calls failed (${Math.round(agent.errorRate * 100)}%) in the last ${periodWords(hours)}.`,
     });
   }
   for (const ctx of contexts) {
