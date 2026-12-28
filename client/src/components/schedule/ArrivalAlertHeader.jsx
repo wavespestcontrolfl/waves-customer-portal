@@ -11,19 +11,17 @@ function AlertBanner({ title, stage, serviceType, when, disabled, onDismiss }) {
   const subline = [serviceType, when].filter(Boolean).join(' · ');
   const style = {
     padding: '10px 12px',
-    background: overdue ? '#FEF2F2' : '#FFFBEB',
-    borderColor: overdue ? '#FCA5A5' : '#FCD34D',
-    borderLeftWidth: 4,
-    borderLeftColor: overdue ? '#B91C1C' : '#B45309',
+    background: overdue ? 'var(--waves-tint-alert-bg)' : 'var(--waves-tint-warn-bg)',
+    borderColor: overdue ? 'var(--waves-tint-alert-border)' : 'var(--waves-tint-warn-border)',
   };
   return (
-    <div data-testid="arrival-alert-banner" className="rounded-sm border border-hairline border-solid mb-3" style={style}>
+    <div data-testid="arrival-alert-banner" className="rounded-[14px] border border-solid mb-3" style={style}>
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
-          <div style={{ fontSize: 15, fontWeight: 700, color: overdue ? '#991B1B' : '#92400E' }}>
+          <div style={{ fontSize: 15, fontWeight: 700, color: overdue ? 'var(--waves-ring-alert)' : 'var(--waves-tint-warn-ink)' }}>
             {title}
           </div>
-          {subline && <div style={{ fontSize: 14, color: overdue ? '#7F1D1D' : '#78350F', marginTop: 2, overflowWrap: 'anywhere' }}>{subline}</div>}
+          {subline && <div style={{ fontSize: 14, color: 'var(--text-secondary)', marginTop: 2, overflowWrap: 'anywhere' }}>{subline}</div>}
         </div>
         {onDismiss && (
           <button type="button" disabled={disabled} onClick={onDismiss} className="shrink-0 rounded-sm bg-white border border-hairline border-solid border-zinc-300 text-zinc-900 font-medium u-focus-ring disabled:opacity-50" style={{ minHeight: 36, padding: '4px 10px', fontSize: 14 }}>

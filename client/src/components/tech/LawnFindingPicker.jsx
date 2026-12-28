@@ -1,10 +1,11 @@
 import { useState } from 'react';
+import { Button } from '../ui';
 import { InlineSearchInput } from '../InlineSearchInput';
 import library from '../../../../shared/lawn-condition-findings.json';
 const { groups, locations, extents } = library;
 const quickLabels = ['Sedge — unidentified', 'Dollarweed', 'Gray leaf spot — suspected', 'Moisture stress', 'Improved color', 'Reduced weeds'];
 
-const input = { width: '100%', minHeight: 44, padding: '8px 10px', fontSize: 14, color: '#0f172a', background: '#fff', border: '1px solid #cbd5e1', borderRadius: 8, boxSizing: 'border-box' };
+const input = { width: '100%', minHeight: 44, padding: '8px 10px', fontSize: 14, color: 'var(--text-primary)', background: 'var(--surface-primary)', border: '1px solid var(--border-strong)', borderRadius: 10, boxSizing: 'border-box' };
 
 export default function LawnFindingPicker({ disabled, onAdd }) {
   const [query, setQuery] = useState('');
@@ -15,11 +16,10 @@ export default function LawnFindingPicker({ disabled, onAdd }) {
   const filtered = groups.map((group) => ({ ...group, findings: group.findings.filter((finding) => `${group.label} ${finding.label}`.toLowerCase().includes(query.trim().toLowerCase())) }));
   const text = [statement, location && `Location: ${location}.`, extent && `Extent: ${extent}.`].filter(Boolean).join(' ');
   return (
-    <details style={{ margin: '12px 0', padding: 14, border: '1px solid #d4d4d4', borderRadius: 12 }}>
+    <details style={{ margin: '12px 0', padding: 14, border: '1px solid var(--border-default)', borderRadius: 14 }}>
       <summary style={{ fontSize: 14, cursor: 'pointer', minHeight: 28 }}>Add an issue or improvement</summary>
-    <fieldset disabled={disabled} style={{ padding: 14, margin: '16px 0', border: '1px solid #cbd5e1', borderRadius: 12, minWidth: 0 }}>
-      <legend style={{ fontSize: 14, fontWeight: 500 }}>Lawn findings</legend>
-      <p style={{ fontSize: 14, color: '#475569', lineHeight: 1.4, margin: '0 0 12px' }}>Select only what you observed or checked today.</p>
+    <fieldset disabled={disabled} style={{ padding: 0, margin: '12px 0 0', border: 0, minWidth: 0 }}>
+      <legend style={{ fontSize: 14, fontWeight: 500, marginBottom: 8 }}>Seen or checked today</legend>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
         {quickLabels.map((label) => <button key={label} type="button" style={{ ...input, width: 'auto' }} onClick={() => { setStatement(groups.flatMap((group) => group.findings).find((finding) => finding.label === label).statement); setAdded(false); }}>{label}</button>)}
       </div>
@@ -46,7 +46,7 @@ export default function LawnFindingPicker({ disabled, onAdd }) {
         </select>
       </label>
       {statement && <p style={{ fontSize: 14, lineHeight: 1.5 }}>{text}</p>}
-      <button aria-label="Add finding to report" type="button" disabled={!statement || !location || text.length > 240 || disabled} onClick={() => { onAdd(text); setStatement(''); setAdded(true); }} style={{ ...input, marginTop: 12, cursor: 'pointer' }}>Add</button>
+      <Button density="touch" aria-label="Add finding to report" disabled={!statement || !location || text.length > 240 || disabled} onClick={() => { onAdd(text); setStatement(''); setAdded(true); }} className="w-full mt-3">Add</Button>
       {added && <div role="status" style={{ fontSize: 14, marginTop: 8 }}>Finding added. Record any work performed under Protocol actions and Products applied.</div>}
     </fieldset>
     </details>

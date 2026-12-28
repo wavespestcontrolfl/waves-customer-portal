@@ -1238,7 +1238,6 @@ export default function MobileAppointmentDetailSheet({
           serviceId={service.id}
           customerName={service.customerName}
           request={adminFetch}
-          theme="light"
           onClose={() => setShowOutcome(false)}
           onSaved={() => setShowOutcome(false)}
         />

@@ -6048,7 +6048,6 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               )}
               {!comboTogether && (
                 <SeriesMoveNotice
-                  tone="inline"
                   preview={seriesPreview.preview}
                   loading={seriesPreview.loading}
                   stale={seriesStale}
@@ -9327,7 +9326,7 @@ export function StandardWordingCard({ wording }) {
         gap: 8,
       }}
     >
-      <div style={{ fontSize: 11, fontWeight: 500, letterSpacing: "0.06em", textTransform: "uppercase", color: CP_M.ink4 }}>
+      <div style={{ fontSize: 14, fontWeight: 500, color: CP_M.ink4 }}>
         Report the customer will see · standard wording
       </div>
       {wording.headline && <p style={text}>{wording.headline}</p>}
@@ -19136,7 +19135,7 @@ export function CompletionPanel({
   const photoReconcileHandedOff = completionResult?.completionPhotoUpload?.handedOff === true;
   const photoRecoveryNotice = (completionResult?.completionPhotoUpload?.failed > 0 || photoReconcileOwed) && (
     <div role="status" style={{ marginTop: 16, padding: 16, width: "100%", maxWidth: 360, boxSizing: "border-box",
-      color: "#111111", background: "#FFFFFF", border: "1px solid #E5E5E5", borderRadius: 12, fontSize: 14, lineHeight: 1.5 }}>
+      color: CP_M.ink, background: CP_M.card, border: `1px solid ${CP_M.hairline}`, borderRadius: 14, fontSize: 14, lineHeight: 1.5 }}>
       <p style={{ margin: "0 0 12px" }}>
         {photoReconcileHandedOff
           ? "The visit is saved. Report repair was handed to the office because your access changed."
@@ -19148,23 +19147,23 @@ export function CompletionPanel({
       {draftStorageStatus}
       {!photoRetryConflict && !photoReconcileHandedOff && (
         <button type="button" onClick={retryCompletionPhotos} disabled={photoRetrying}
-          style={{ padding: "12px 16px", borderRadius: 24, border: "none", background: "#111111", color: "#FFFFFF", fontSize: 14 }}>
+          style={{ padding: "12px 16px", borderRadius: 10, border: "none", background: CP_M.actionBg, color: CP_M.actionFg, fontSize: 14 }}>
           {photoRetrying ? (photoReconcileOwed ? "Updating report…" : "Uploading photos…") : (photoReconcileOwed ? "Finish report update" : "Retry")}
         </button>
       )}
       {!photoReconcileOwed && (
         <button type="button" onClick={discardRetainedCompletionPhotos} disabled={photoRetrying}
-          style={{ marginLeft: photoRetryConflict ? 0 : 8, padding: "12px 16px", borderRadius: 24, border: "none", background: "#111111", color: "#FFFFFF", fontSize: 14 }}>
+          style={{ marginLeft: photoRetryConflict ? 0 : 8, padding: "12px 16px", borderRadius: 10, border: "none", background: "transparent", color: CP_M.ink, fontSize: 14 }}>
           Discard retained photos
         </button>
       )}
       {photoReconcileHandedOff && (
         <button type="button" onClick={discardRetainedCompletionPhotos}
-          style={{ padding: "12px 16px", borderRadius: 24, border: "none", background: "#111111", color: "#FFFFFF", fontSize: 14 }}>
+          style={{ padding: "12px 16px", borderRadius: 10, border: "none", background: "transparent", color: CP_M.ink, fontSize: 14 }}>
           Dismiss local recovery
         </button>
       )}
-      <button type="button" onClick={() => onClose(true)} style={{ marginLeft: 8, padding: 12, border: "none", background: "transparent", color: "#111111", fontSize: 14 }}>
+      <button type="button" onClick={() => onClose(true)} style={{ marginLeft: 8, padding: 12, border: "none", background: "transparent", color: CP_M.ink, fontSize: 14 }}>
         Later
       </button>
     </div>
@@ -21926,8 +21925,6 @@ export function CompletionPanel({
                     fontSize: 10,
                     fontWeight: 500,
                     color: D.teal,
-                    textTransform: "uppercase",
-                    letterSpacing: 0.5,
                   }}
                 >
                   Time on-site
@@ -22667,7 +22664,7 @@ export function CompletionPanel({
           )}
           {!quickComplete && <StandardWordingCard wording={standardWording} />}
           {!quickComplete && generatedReportCleared && (
-            <div style={{ fontSize: 13, color: "#B45309", marginTop: -14, marginBottom: 18 }}>
+            <div style={{ fontSize: 14, color: CP_M.warn, marginTop: -14, marginBottom: 18 }}>
               Findings changed after the AI report was generated — the draft
               was cleared. Generate again to include the updated findings.
             </div>
@@ -23463,11 +23460,11 @@ export function CompletionPanel({
               style={{
                 padding: "10px 12px",
                 marginBottom: 8,
-                background: "#FFF7ED",
-                border: "1px solid #FDBA74",
-                borderRadius: 8,
-                fontSize: 13,
-                color: "#9A3412",
+                background: CP_M.warnBg,
+                border: `1px solid ${CP_M.warn}`,
+                borderRadius: 10,
+                fontSize: 14,
+                color: CP_M.warn,
               }}
             >
               {payerBanner}
@@ -23767,8 +23764,6 @@ export function CompletionPanel({
                   fontSize: 12,
                   fontWeight: 500,
                   color: D.muted,
-                  textTransform: "uppercase",
-                  letterSpacing: 0.5,
                   marginBottom: 6,
                 }}
               >
@@ -23911,8 +23906,6 @@ const labelStyle = {
   fontSize: 12,
   fontWeight: 500,
   color: D.muted,
-  textTransform: "uppercase",
-  letterSpacing: 0.8,
   marginBottom: 8,
 };
 const checkboxRow = {
@@ -24287,7 +24280,7 @@ function ProtocolMixSummary({ protocol, mixItems = [], carrierGalPer1000, invent
       ) : null}
       {rows.length ? (
         <div style={{ marginTop: 10 }}>
-          <div style={{ fontFamily: t.font, fontSize: 11, fontWeight: 500, color: t.muted, textTransform: "uppercase", letterSpacing: 0.3 }}>
+          <div style={{ fontFamily: t.font, fontSize: 14, fontWeight: 500, color: t.muted }}>
             Mix for a {PROTOCOL_TANK_GAL}-gal tank
           </div>
           <div style={{ marginTop: 6, display: "flex", flexDirection: "column", gap: 5 }}>
@@ -24696,10 +24689,8 @@ function TechTipPicker({
                 <div
                   style={{
                     fontFamily: theme.font,
-                    fontSize: 11,
+                    fontSize: 14,
                     fontWeight: 500,
-                    letterSpacing: "0.3px",
-                    textTransform: "uppercase",
                     color: theme.labelColor,
                     padding: "12px 14px 5px",
                     background: theme.groupBg,
