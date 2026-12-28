@@ -163,11 +163,11 @@ describe('CompletionPanel dialog shell', () => {
     launcher.focus();
     fireEvent.click(launcher);
 
-    const mapper = await screen.findByRole('dialog', { name: 'Treatment Zone' });
+    const mapper = await screen.findByRole('dialog', { name: 'Treatment zone' });
     expect(document.activeElement).toBe(mapper);
     fireEvent.keyDown(document, { key: 'Escape' });
 
-    expect(screen.queryByRole('dialog', { name: 'Treatment Zone' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Treatment zone' })).toBeNull();
     expect(screen.getByRole('dialog', { name: /Complete Service/i })).toBeTruthy();
     expect(notes().value).toBe('Draft survives the mapper');
     expect(document.activeElement).toBe(launcher);

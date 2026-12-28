@@ -295,9 +295,7 @@ export function ConfirmDeleteDialog({ title, action, onCancel, onConfirm, childr
       <DialogFooter>
         <div className="grid w-full grid-cols-2 gap-2">
           <Button type="button" variant="ghost" className="w-full" disabled={busy} onClick={onCancel}>Cancel</Button>
-          <Button type="button" variant="primary" className="w-full" disabled={busy} onClick={confirm}>
-            {busy ? "Deleting…" : action}
-          </Button>
+          <Button type="button" variant="primary" className="w-full" loading={busy} onClick={confirm}>{action}</Button>
         </div>
       </DialogFooter>
     </Dialog>

@@ -1893,7 +1893,7 @@ describe('the treatment zone map', () => {
   test('opens the lawn tracer over the sheet for this visit, makes the sheet inert, and marks it saved', async () => {
     await openSheet();
     await openLawnExtras();
-    fireEvent.click(screen.getByRole('button', { name: 'Outline (optional)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Outline' }));
     const tracer = await screen.findByRole('dialog', { name: 'Tracer' });
     expect(tracer.getAttribute('data-lawn')).toBe('true');
     expect(tracer.getAttribute('data-service')).toBe('svc-lawn');
@@ -1905,14 +1905,14 @@ describe('the treatment zone map', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Tracer' })).toBeNull());
     const row = screen.getByRole('region', { name: 'Treatment zone map' });
     expect(within(row).getByText('Saved')).toBeTruthy();
-    expect(within(row).getByRole('button', { name: 'Edit (optional)' })).toBeTruthy();
+    expect(within(row).getByRole('button', { name: 'Edit' })).toBeTruthy();
   });
 
   test('when the property already has a prior outline, notes it honestly and stays optional', async () => {
     await openSheet({ request: makeRequest({ ctx: context({ hasPriorTreatmentZone: true }) }) });
     const row = screen.getByRole('region', { name: 'Treatment zone map' });
     expect(within(row).getByText('Prior outline on file')).toBeTruthy();
-    expect(within(row).getByRole('button', { name: 'Outline (optional)' })).toBeTruthy();
+    expect(within(row).getByRole('button', { name: 'Outline' })).toBeTruthy();
   });
 
   test('a visit the schedule says cannot be traced shows no row', async () => {

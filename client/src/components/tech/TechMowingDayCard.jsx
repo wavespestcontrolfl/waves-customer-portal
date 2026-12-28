@@ -1,4 +1,6 @@
+// admin-ui-standard: v1
 import { useEffect, useState } from 'react';
+import { ActionFeedback, Button } from '../ui';
 
 const MOW_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -16,23 +18,18 @@ function isAlreadySavedConflict(err) {
 function statusLabel({ customerNote, savingDay, savedDay }) {
   if (customerNote) return 'On file';
   if (savingDay) return 'Saving…';
-  return savedDay ? `Saved · ${savedDay}` : 'Optional';
+  return savedDay ? `Saved · ${savedDay}` : '';
 }
 
+// Seven across, like the watering days on the same sheet: 48px field targets, 14px words.
 function MowingDayChips({ savedDay, disabled, onPick }) {
   return (
-    <div role="group" aria-label="Mowing day" className="mt-2.5 grid grid-cols-7 gap-1">
-      {MOW_DAYS.map((day) => {
-        const active = savedDay === day;
-        const cls = active
-          ? 'min-h-[44px] rounded-md border border-sky-800 bg-sky-800 px-0.5 text-xs font-semibold text-white'
-          : 'min-h-[44px] rounded-md border border-zinc-200 bg-zinc-50 px-0.5 text-xs font-medium text-zinc-800 hover:bg-zinc-100';
-        return (
-          <button key={day} type="button" aria-pressed={active} disabled={disabled} onClick={() => onPick(day)} className={cls}>
-            {day}
-          </button>
-        );
-      })}
+    <div role="group" aria-label="Mowing day" className="mt-2.5 grid grid-cols-7 gap-0.5">
+      {MOW_DAYS.map((day) => (
+        <Button key={day} density="touch" className="min-w-0 !px-0" aria-pressed={savedDay === day} disabled={disabled} onClick={() => onPick(day)}>
+          {day}
+        </Button>
+      ))}
     </div>
   );
 }
@@ -81,17 +78,17 @@ export default function TechMowingDayCard({ service, request, eligible = false, 
   };
 
   return (
-    <div data-testid="tech-mowing-day-card" className="mt-3 rounded-lg border border-zinc-200 bg-white p-3">
+    <div data-testid="tech-mowing-day-card" className="tech-visit-light-card mt-3">
       <div className="flex items-baseline justify-between gap-2">
-        <span className="text-ui-body font-medium text-zinc-900">Which day is this lawn mowed?</span>
-        <span className="shrink-0 text-xs text-zinc-500">{statusLabel({ customerNote, savingDay, savedDay })}</span>
+        <span className="text-ui-body font-medium">Which day is this lawn mowed?</span>
+        <span role="status" className="shrink-0 text-14 text-ink-secondary">{statusLabel({ customerNote, savingDay, savedDay })}</span>
       </div>
       {customerNote ? (
-        <div data-testid="tech-mowing-day-conflict" className="mt-2 text-xs font-medium text-zinc-700">{customerNote}</div>
+        <div data-testid="tech-mowing-day-conflict" className="mt-2 text-14 font-medium">{customerNote}</div>
       ) : (
         <MowingDayChips savedDay={savedDay} disabled={disabled} onPick={handlePick} />
       )}
-      {error ? <div role="alert" className="mt-2 text-xs text-red-600">{error}</div> : null}
+      {error ? <ActionFeedback error className="mt-2">{error}</ActionFeedback> : null}
     </div>
   );
 }
