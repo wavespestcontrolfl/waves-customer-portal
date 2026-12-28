@@ -38,6 +38,8 @@ const SERVICES = [
 ];
 const NO_PRODUCTS_EXPECTED = /inspection|assessment|appointment|estimate/i;
 
+const NO_DRIVE = { minutes: 0, miles: 0 };
+
 const num = (value) => Number(value) || 0;
 const toCents = (dollars) => Math.round(num(dollars) * 100);
 const sum = (list, valueOf) => list.reduce((total, item) => total + valueOf(item), 0);
@@ -52,12 +54,15 @@ function serviceKeyOf(visit) {
   return SERVICES.find(([, , pattern]) => pattern.test(type))?.[0] || 'other';
 }
 
+// A visit or a record known not to be finished is out, as on the dashboard. A visit with no record of its own stays in.
 const ledger = (db, from, to) => db('job_costs as jc')
+  .leftJoin('scheduled_services as ss', 'ss.id', 'jc.scheduled_service_id')
+  .leftJoin('service_records as sr', 'sr.id', 'jc.service_record_id')
   .whereBetween('jc.service_date', [from, to])
+  .whereRaw("COALESCE(ss.status, 'completed') = 'completed' AND COALESCE(sr.status, 'completed') = 'completed'")
   .modify(whereNotInternalTestCustomer, 'jc.customer_id');
 
 const visitRows = (db, from, to) => ledger(db, from, to)
-  .leftJoin('scheduled_services as ss', 'ss.id', 'jc.scheduled_service_id')
   .select('jc.scheduled_service_id', 'jc.technician_id', 'jc.service_date', 'jc.service_type', 'jc.revenue', 'jc.labor_cost', 'jc.drive_cost',
     'jc.products_cost', 'jc.total_cost', 'jc.products_used', 'jc.charged_on_job_minutes', 'jc.charged_drive_minutes', 'ss.is_callback', 'ss.followup_included');
 
@@ -68,17 +73,18 @@ async function loadedRates(db) {
   return (day) => (rates.filter((step) => step.day && step.day <= day).at(-1) || rates[0]).rate;
 }
 
-/** Each visit's matched GPS leg by visit id. Visits that share one leg have it on the first of them. */
-async function drivesByVisit(db, ids) {
-  const legs = await db('visit_gps_legs').where({ status: 'matched' })
-    .whereIn('leg_group_key', db('visit_gps_legs').whereIn('scheduled_service_id', ids).where({ status: 'matched' }).select('leg_group_key'))
-    .orderBy('scheduled_service_id')
+const droveTo = (visit) => num(visit.charged_drive_minutes ?? visit.drive_cost) > 0;
+
+/** The matched GPS leg of each visit that was charged a drive. Charged visits that share one leg have it on the first of them. */
+async function drivesByVisit(db, rows) {
+  const ids = rows.filter((row) => row.scheduled_service_id && droveTo(row)).map((row) => row.scheduled_service_id);
+  const legs = await db('visit_gps_legs').where({ status: 'matched' }).whereIn('scheduled_service_id', ids).orderBy('scheduled_service_id')
     .select('scheduled_service_id', 'leg_group_key', 'drive_minutes', 'drive_miles', 'shared_stop_count');
   const taken = new Set();
   return new Map(legs.map((leg) => {
     const first = !taken.has(leg.leg_group_key);
     taken.add(leg.leg_group_key);
-    return [leg.scheduled_service_id, first ? jobCosting.driveOfLeg(leg) : { minutes: 0, miles: 0 }];
+    return [leg.scheduled_service_id, first ? jobCosting.driveOfLeg(leg) : NO_DRIVE];
   }));
 }
 
@@ -92,14 +98,13 @@ async function cardsByTechnician(db, technicianIds, today) {
   return cards;
 }
 
-const NO_DRIVE = { minutes: 0, miles: 0 };
 const DEFAULT_DRIVE = { minutes: jobCosting.DEFAULT_DRIVE_MINUTES_PER_STOP, miles: jobCosting.DEFAULT_DRIVE_MILES_PER_STOP };
 
 /** One visit's minutes, and its time in cents on both bases. */
 function priceVisit(visit, { rateOn, drives, cards, buyerRate }) {
   const charged = visit.charged_on_job_minutes;
   const onJob = charged != null ? num(charged) : (num(visit.labor_cost) / rateOn(dateOnlyString(visit.service_date))) * 60;
-  const drove = num(visit.charged_drive_minutes ?? visit.drive_cost) > 0;
+  const drove = droveTo(visit);
   const leg = drives.get(visit.scheduled_service_id);
   const drive = drove ? leg || DEFAULT_DRIVE : NO_DRIVE;
   const card = cards.get(visit.technician_id);
@@ -109,7 +114,6 @@ function priceVisit(visit, { rateOn, drives, cards, buyerRate }) {
     month: dateOnlyString(visit.service_date).slice(0, 7),
     key: serviceKeyOf(visit),
     billed: toCents(visit.revenue),
-    recorded: toCents(visit.total_cost),
     products,
     other,
     onJob,
@@ -167,7 +171,7 @@ function productLines(visits, catalog) {
   for (const used of visits.flatMap((visit) => visit.listed)) {
     const line = lines.get(used.product_id) || { id: used.product_id, cost: 0, amounts: {}, uses: 0, unpriced: 0 };
     line.uses += 1;
-    if (!num(used.line)) line.unpriced += 1;
+    if (!num(used.line) && !num(used.unit_cost)) line.unpriced += 1;
     line.cost += num(used.line);
     if (used.unit) line.amounts[used.unit] = (line.amounts[used.unit] || 0) + num(used.qty);
     lines.set(used.product_id, line);
@@ -175,7 +179,8 @@ function productLines(visits, catalog) {
   return [...lines.values()].sort((a, b) => b.cost - a.cost).map(({ id, cost, amounts, uses, unpriced }) => {
     const now = catalog.get(id) || {};
     // The vendor row's old price is for the same pack only while its price is the one the catalog uses.
-    const before = now.previous_price != null && toCents(now.vendor_price) === toCents(now.best_price) && toCents(now.previous_price) !== toCents(now.best_price);
+    const stale = now.best_price_status === 'stale';
+    const before = !stale && now.previous_price != null && toCents(now.vendor_price) === toCents(now.best_price) && toCents(now.previous_price) !== toCents(now.best_price);
     return {
       id,
       name: now.name || 'Product no longer in the catalog',
@@ -184,6 +189,7 @@ function productLines(visits, catalog) {
       uses,
       unpriced,
       price: now.best_price == null ? null : num(now.best_price),
+      stale,
       pack: now.container_size || null,
       vendor: now.best_vendor || null,
       previousPrice: before ? num(now.previous_price) : null,
@@ -195,7 +201,7 @@ function productLines(visits, catalog) {
 async function catalogOf(db, visits) {
   const ids = [...new Set(visits.flatMap((visit) => visit.listed.map((used) => used.product_id)).filter(Boolean))];
   const rows = await db('products_catalog as pc').leftJoin('vendor_pricing as vp', 'vp.id', 'pc.best_vendor_pricing_id').whereIn('pc.id', ids)
-    .select('pc.id', 'pc.name', 'pc.best_price', 'pc.best_vendor', 'pc.container_size', 'vp.price as vendor_price', 'vp.previous_price',
+    .select('pc.id', 'pc.name', 'pc.best_price', 'pc.best_price_status', 'pc.best_vendor', 'pc.container_size', 'vp.price as vendor_price', 'vp.previous_price',
       db.raw("to_char(COALESCE(vp.last_checked_at, pc.best_price_updated_at) AT TIME ZONE 'America/New_York', 'YYYY-MM-DD') as price_day"));
   return new Map(rows.map((row) => [row.id, row]));
 }
@@ -213,6 +219,15 @@ async function officeLine(db, visits, from) {
 
 const monthsBetween = (now, count) => Array.from({ length: count }, (_, i) => etMonthStart(now, i - count + 1).slice(0, 7));
 
+/** Whether the rows shown add up to what PostgreSQL sums from the ledger, part by part, and to the whole on both bases. */
+async function addsUp(db, { from, to, total, shown }) {
+  const booked = await ledger(db, from, to).first(db.raw(`COUNT(*) AS visits, SUM(jc.revenue) AS billed, SUM(jc.products_cost) AS products,
+    SUM(jc.total_cost - jc.labor_cost - jc.drive_cost - jc.products_cost) AS other`));
+  const parts = ['visits', 'billed', 'products', 'other'];
+  return parts.every((part) => sum(shown, (row) => toCents(row[part])) === toCents(booked[part]))
+    && ['yours', 'buyer'].every((basis) => !total[basis] || sum(shown, (row) => toCents(row[basis]?.cost)) === toCents(total[basis].cost));
+}
+
 async function readMargins(db, months, now) {
   const list = monthsBetween(now, months);
   const [from, to] = [`${list[0]}-01`, etDateString(now)];
@@ -221,31 +236,29 @@ async function readMargins(db, months, now) {
   const context = {
     buyerRate,
     rateOn: await loadedRates(db),
-    drives: await drivesByVisit(db, rows.map((row) => row.scheduled_service_id).filter(Boolean)),
+    drives: await drivesByVisit(db, rows),
     cards: await cardsByTechnician(db, new Set(rows.map((row) => row.technician_id)), to),
   };
   const visits = rows.map((row) => priceVisit(row, context));
   const catalog = await catalogOf(db, visits);
   const rowOf = (key, name) => {
     const own = visits.filter((visit) => visit.key === key);
-    const byMonth = list.map((month) => ({ month, ...figures(own.filter((visit) => visit.month === month)) })).filter((month) => month.visits);
+    const byMonth = list.map((month) => [month, own.filter((visit) => visit.month === month)]).filter(([, its]) => its.length)
+      .map(([month, its]) => ({ month, ...figures(its), productLines: productLines(its, catalog) }));
     return { key, name, ...figures(own), months: byMonth, productLines: productLines(own, catalog) };
   };
-  const booked = await ledger(db, from, to).sum({ billed: 'jc.revenue', cost: 'jc.total_cost' }).count({ visits: '*' }).first();
   const services = SERVICES.map(([key, name]) => rowOf(key, name)).filter((row) => row.visits || row.key !== 'other');
   const free = [rowOf('returns', 'Free return visits'), rowOf('assessments', 'Free assessments')];
-  const shown = [...services, ...free];
+  const total = figures(visits);
   return {
     from,
     to,
     buyerRate,
     services,
     free,
-    total: figures(visits),
+    total,
     office: await officeLine(db, visits, from),
-    reconciled: Number(booked.visits) === sum(shown, (row) => row.visits)
-      && toCents(booked.billed) === sum(shown, (row) => toCents(row.billed))
-      && toCents(booked.cost) === sum(visits, (visit) => visit.recorded),
+    reconciled: await addsUp(db, { from, to, total, shown: [...services, ...free] }),
   };
 }
 

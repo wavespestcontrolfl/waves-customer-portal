@@ -7,7 +7,7 @@ export const money = (n) => `${n < 0 ? "-" : ""}$${Math.abs(Math.round(n)).toLoc
 export const plural = (n, noun) => `${n.toLocaleString("en-US")} ${noun}${n === 1 ? "" : "s"}`;
 const inside = (name) => name.charAt(0).toLowerCase() + name.slice(1);
 
-/** A service whose margin can be judged: enough visits, and under a third of them list no products. */
+/** A service whose margin can be judged: enough visits, and under a third of them have no product cost. */
 export const sure = ({ visits, noProducts }) => visits >= ENOUGH && noProducts * 3 < visits;
 
 /** What each service keeps for an hour of work and driving, most first. A service that cannot be judged is not ranked. */
@@ -39,13 +39,24 @@ export function afterOffice({ month, bills, buyer }) {
   };
 }
 
-/** What makes a row's margin less sure than it looks. `alert` when what is missing is a large part of it. */
-export function warnings({ visits, noProducts, noTime }) {
-  if (!visits) return [{ text: "No data yet" }];
-  const missing = (n, text) => n > 0 && { text: `${n} of ${plural(visits, "visit")} ${text}`, alert: n * 3 >= visits };
-  return [
-    visits < ENOUGH && { text: "Too few visits to judge" },
-    missing(noProducts, "list no products"),
-    missing(noTime, "have no time"),
-  ].filter(Boolean);
+export const tooFew = ({ visits }) => visits < ENOUGH;
+
+/** The one problem worth a line on a closed row. `alert` when it touches a third or more of the visits. */
+export function problem({ visits, noProducts, noTime }) {
+  const [n, what] = noProducts > 0 ? [noProducts, "products"] : [noTime, "time"];
+  return visits > 0 && n > 0 ? { text: `${n} of ${visits} without ${what}`, alert: n * 3 >= visits } : null;
 }
+
+/** The buyer margin month by month. A month with too few visits says nothing, so it is left out. */
+export function byMonth(months) {
+  const points = months.filter((m) => !tooFew(m) && m.buyer?.marginPct != null).map((m) => {
+    const name = longMonth(`${m.month}-01`);
+    return { key: m.month, name, label: name.slice(0, 3), value: m.buyer.marginPct, text: `${Math.round(m.buyer.marginPct)}%` };
+  });
+  if (points.length < 2) return null;
+  const [first, last] = [points[0], points.at(-1)];
+  return { say: `${last.name} made ${last.text}, ${first.name} ${first.text}`, sub: "Buyer margin by month", points };
+}
+
+/** A product's name up to its fertilizer grade, without the analysis that follows or a note in brackets. The grade never breaks over two lines. */
+export const shortProduct = (name) => name.replace(/\b(\d+)-(\d+)-(\d+)\b.*$/, "$1\u2011$2\u2011$3").replace(/\s*\([^)]*\)\s*$/, "");

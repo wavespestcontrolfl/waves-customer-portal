@@ -5,11 +5,12 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { ActionFeedback, Button, Card, Select, cn } from "../../components/ui";
 import { BarRows, ChartSlides, Exhibit } from "../../components/dashboard/exhibits";
+import SmoothLine from "../../components/dashboard/SmoothLine";
 import { BesideProductPhoto } from "../../components/ProductPhoto";
 import PricingRow from "../../components/admin/PricingRow";
-import { day } from "../../components/dashboard/slide-parts";
+import { day, longMonth } from "../../components/dashboard/slide-parts";
 import { adminFetch } from "../../lib/adminFetch";
-import { afterOffice, money, perHour, plural, sure, warnings } from "./margin-heads";
+import { afterOffice, money, perHour, byMonth, plural, problem, shortProduct, sure, tooFew } from "./margin-heads";
 
 const PERIODS = [[3, "3 months"], [12, "12 months"]];
 const SOPS = { lawn: "lawn", tree_shrub: "tree-shrub" };
@@ -17,34 +18,32 @@ const percent = (basis) => (basis?.marginPct == null ? "" : `${Math.round(basis.
 const hours = (minutes) => plural(Math.round(minutes / 60), "hour");
 const cents = (n) => `$${n.toFixed(2)}`;
 
-const COLUMNS = "grid grid-cols-[minmax(0,1fr)_64px_64px] items-baseline gap-x-2 px-4";
-const HEADS = "text-14 font-medium text-ink-secondary";
+const COLUMNS = "grid grid-cols-[minmax(0,1fr)_54px_54px] items-baseline gap-x-1 pl-4 pr-12"; // the arrow's room stays free, so figures line up
+const SHOWN = 5;
 
-// Every figure lines up under the closed row's, which has an arrow after it.
 function Heads({ children }) {
-  return <div className={cn(COLUMNS, HEADS, "py-2 pr-12")}><span>{children}</span><span className="text-right">Yours</span><span className="text-right">Buyer</span></div>;
+  return <div className={cn(COLUMNS, "py-2 text-14 font-medium text-ink-secondary")}><span>{children}</span><span className="text-right">Yours</span><span className="text-right">Buyer</span></div>;
 }
 
 function CostLine({ name, from, yours, buyer, strong }) {
   return (
-    <div className={cn(COLUMNS, "pr-12 min-h-11 border-t border-hairline border-zinc-200 py-2 text-14", strong && "font-semibold")}>
-      <span className="min-w-0"><span className="text-ink-primary">{name}</span>{from && <span className="block font-normal text-ink-secondary">{from}</span>}</span>
+    <div className={cn(COLUMNS, "py-1 text-14", strong && "font-semibold")}>
+      <span className="min-w-0"><span className="text-ink-primary">{name}</span>{from && <span className="block text-ink-secondary">{from}</span>}</span>
       <span className="u-nums text-right">{yours}</span>
       <span className="u-nums text-right">{buyer}</span>
     </div>
   );
 }
 
-function Costs({ service: { yours, buyer, billed, products, other, onJobMinutes, driveMinutes, trips, trackedTrips } }) {
+function Costs({ service: { yours, buyer, billed, products, other, onJobMinutes, trips, trackedTrips } }) {
   const both = (part) => ({ yours: yours && money(yours[part]), buyer: buyer && money(buyer[part]) });
   return (
     <div>
-      <Heads />
       {billed > 0 && <CostLine name="Billed" yours={money(billed)} buyer={money(billed)} />}
       <CostLine name="Labor" from={`${hours(onJobMinutes)} on the job`} {...both("labor")} />
-      <CostLine name="Driving" from={`${hours(driveMinutes)} and miles, ${trackedTrips} of ${plural(trips, "trip")} tracked`} {...both("drive")} />
+      <CostLine name="Driving" from={`${trackedTrips} of ${plural(trips, "trip")} tracked`} {...both("drive")} />
       <CostLine name="Van" from="Van cost card" yours={yours && money(yours.van)} buyer="In labor" />
-      <CostLine name="Products" from="Amounts logged, price that day" yours={money(products)} buyer={money(products)} />
+      <CostLine name="Products" from="Amounts logged" yours={money(products)} buyer={money(products)} />
       {other !== 0 && <CostLine name="Other" from="Bills tied to the visit" yours={money(other)} buyer={money(other)} />}
       <CostLine name="Kept" strong {...both("kept")} />
       <CostLine name="Kept an hour" {...both("keptPerHour")} />
@@ -52,63 +51,81 @@ function Costs({ service: { yours, buyer, billed, products, other, onJobMinutes,
   );
 }
 
-const monthName = (month) => day(`${month}-01`, { day: undefined, month: "long" });
+function priceNow({ price, pack, previousPrice, stale, priceDate }) {
+  if (price == null) return "No price";
+  const was = previousPrice == null ? "" : `, was ${cents(previousPrice)}`;
+  return `${cents(price)}${pack ? ` for ${pack}` : ""}${was}${stale ? `, out of date${priceDate ? ` since ${day(priceDate)}` : ""}` : ""}`;
+}
 
 function Product({ product }) {
-  const { id, name, cost, amounts, uses, unpriced, price, pack, previousPrice, priceDate } = product;
-  const now = price == null ? "No price" : `${cents(price)}${pack ? ` for ${pack}` : ""}${previousPrice == null ? "" : `, was ${cents(previousPrice)}`}${priceDate ? `, checked ${day(priceDate)}` : ""}`;
+  const { id, name, cost, amounts, uses, unpriced, price, stale } = product;
   return (
-    <Link to={`/admin/inventory?tab=products&productId=${encodeURIComponent(id)}`} className="block border-t border-hairline border-zinc-200 px-4 py-2 text-14 text-ink-primary no-underline hover:bg-[var(--surface-hover)] u-focus-ring">
+    <Link to={`/admin/inventory?tab=products&productId=${encodeURIComponent(id)}`} className="block px-4 py-2 text-14 text-ink-primary no-underline hover:bg-[var(--surface-hover)] u-focus-ring">
       <BesideProductPhoto as="span" productId={id}>
-        <span className="flex items-baseline justify-between gap-3"><span className="min-w-0 break-words font-medium">{name}</span><span className="u-nums">{cents(cost)}</span></span>
-        <span className="u-nums block text-ink-secondary">{amounts.map(({ unit, amount }) => `${amount.toLocaleString("en-US")} ${unit.replace("_", " ")}`).join(" + ")}</span>
-        {unpriced > 0 && <span className="u-nums block text-alert-fg">{`${unpriced} of ${plural(uses, "use")} had no price`}</span>}
-        <span className={cn("u-nums block", price == null ? "text-alert-fg" : "text-ink-secondary")}>{now}</span>
+        <span className="flex items-baseline justify-between gap-3"><span className="min-w-0 break-words font-medium">{shortProduct(name)}</span><span className="u-nums">{cents(cost)}</span></span>
+        <span className="u-nums block text-ink-secondary">{amounts.map(({ unit, amount }) => `${amount.toLocaleString("en-US", { maximumFractionDigits: amount < 1 ? 2 : 1 })} ${unit.replace("_", " ")}`).join(" + ")}</span>
+        <span className={cn("u-nums block", price == null || stale ? "text-alert-fg" : "text-ink-secondary")}>{priceNow(product)}</span>
+        {unpriced > 0 && <span className="u-nums block text-alert-fg">{`${unpriced} of ${plural(uses, "use")} cost $0`}</span>}
       </BesideProductPhoto>
     </Link>
   );
 }
 
-function Details({ service }) {
+function Products({ lines }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? lines : lines.slice(0, SHOWN);
+  return (
+    <div>
+      {shown.map((product) => <Product key={product.id} product={product} />)}
+      {shown.length < lines.length && <div className="py-2 text-center"><Button variant="ghost" onClick={() => setAll(true)}>Load</Button></div>}
+    </div>
+  );
+}
+
+const LINK = "inline-flex min-h-11 items-center text-ink-primary underline u-focus-ring";
+
+function Details({ service, free }) {
+  const line = byMonth(service.months);
   return (
     <div className="space-y-4 pb-4">
-      <Costs service={service} />
-      {service.billed > 0 && <div>
-        <Heads>By month</Heads>
-        {service.months.map((m) => <CostLine key={m.month} name={monthName(m.month)} from={`${plural(m.visits, "visit")}, ${money(m.billed)} billed`} yours={percent(m.yours)} buyer={percent(m.buyer)} />)}
-      </div>}
-      {service.productLines.length > 0 && <div>
-        <div className={cn(HEADS, "px-4 py-2")}>Products</div>
-        {service.productLines.map((product) => <Product key={product.id} product={product} />)}
-      </div>}
+      <div><Costs service={service} /><Products lines={service.productLines} /></div>
+      {line && <Exhibit card={false} className="px-4" headline={line}><SmoothLine label={line.sub} points={line.points} /></Exhibit>}
+      <div>{service.months.map((month) => <VisitsRow key={month.month} name={longMonth(`${month.month}-01`)} visits={month} free={free}><Costs service={month} /><Products lines={month.productLines} /></VisitsRow>)}</div>
       <div className="flex gap-6 px-4 text-14">
-        <Link className="inline-flex min-h-11 items-center text-ink-primary underline u-focus-ring" to={`/admin/dispatch?tab=protocols&view=${SOPS[service.key] || "pest"}`}>SOP</Link>
-        <Link className="inline-flex min-h-11 items-center text-ink-primary underline u-focus-ring" to="/admin/inventory?tab=price-match">Price match</Link>
+        <Link className={LINK} to={`/admin/dispatch?tab=protocols&view=${SOPS[service.key] || "pest"}`}>SOP</Link>
+        <Link className={LINK} to="/admin/inventory?tab=price-match">Price match</Link>
       </div>
     </div>
   );
 }
 
-function ServiceRow({ service, free }) {
-  const [open, setOpen] = useState(false);
-  const { name, visits, billed, yours, buyer } = service;
+function Figure({ service, free }) {
+  if (!free && tooFew(service)) return <span className="shrink-0 text-14 text-ink-secondary">Too few visits</span>;
   const show = (basis) => (free ? basis && money(basis.cost) : percent(basis));
+  return <span className="u-nums grid shrink-0 grid-cols-[54px_54px] gap-x-1 text-right text-16 font-semibold text-ink-primary"><span>{show(service.yours)}</span><span>{show(service.buyer)}</span></span>;
+}
+
+/** Some visits as one row, a service's or one month's of it: what they billed, what is missing, both margins. A tap opens their costs. */
+function VisitsRow({ name, visits: some, free, children }) {
+  const [open, setOpen] = useState(false);
+  const { visits, billed } = some;
+  const wrong = problem(some);
   const facts = <>
-    {visits > 0 && <span className="block">{plural(visits, "visit")}{billed > 0 && `, ${money(billed)} billed`}</span>}
-    {warnings(service).map(({ text, alert }) => <span key={text} className={cn("block", alert && "text-alert-fg")}>{text}</span>)}
+    <span className="block whitespace-nowrap">{plural(visits, "visit")}{billed > 0 && `, ${money(billed)} billed`}</span>
+    {wrong && <span className={cn("block", wrong.alert && "text-alert-fg")}>{wrong.text}</span>}
   </>;
-  if (!visits) return <div className="px-4 py-3"><span className="block text-16 font-medium text-ink-primary">{name}</span><span className="mt-1 block text-14 text-ink-secondary">{facts}</span></div>;
-  return (
-    <PricingRow name={name} facts={facts} open={open} onToggle={() => setOpen(!open)}
-      figure={<span className="u-nums grid shrink-0 grid-cols-[64px_64px] gap-x-2 text-right text-16 font-semibold text-ink-primary"><span>{show(yours)}</span><span>{show(buyer)}</span></span>}>
-      <Details service={service} />
-    </PricingRow>
-  );
+  return <PricingRow name={name} facts={facts} open={open} onToggle={() => setOpen(!open)} figure={<Figure service={some} free={free} />}>{children}</PricingRow>;
+}
+
+function ServiceRow({ service, free }) {
+  const { name, visits } = service;
+  if (!visits) return <div className="px-4 py-3"><span className="block text-16 font-medium text-ink-primary">{name}</span><span className="mt-1 block text-14 text-ink-secondary">No data yet</span></div>;
+  return <VisitsRow name={name} visits={service} free={free}><Details service={service} free={free} /></VisitsRow>;
 }
 
 function Rows({ label, rows, free }) {
   return (
-    <Card role="group" aria-label={label} className="divide-y divide-hairline divide-zinc-200 overflow-hidden">
+    <Card role="group" aria-label={label} className="overflow-hidden">
       <Heads>{label}</Heads>
       {rows.map((service) => <ServiceRow key={service.key} service={service} free={free} />)}
     </Card>
@@ -134,19 +151,20 @@ function Margins({ value, old }) {
   );
 }
 
-export default function RealMargins() {
+export default function RealMargins({ lastPriceRequest }) {
   const [months, setMonths] = useState(PERIODS[0][0]);
   const [attempt, setAttempt] = useState(0);
   const [{ value, error, read }, setAnswer] = useState({});
   const asked = `${months}:${attempt}`;
   useEffect(() => {
     let current = true;
-    adminFetch(`/admin/job-costs/margins?months=${months}`)
+    lastPriceRequest.current // a price can still be on its way
+      .then(() => adminFetch(`/admin/job-costs/margins?months=${months}`))
       .then((response) => (response.ok ? response.json() : Promise.reject(new Error(`HTTP ${response.status}`))))
       .then((next) => current && setAnswer({ value: next, read: asked }))
       .catch(() => current && setAnswer({ error: true, read: asked }));
     return () => { current = false; };
-  }, [asked, months]);
+  }, [asked, months, lastPriceRequest]);
   return (
     <div className="space-y-5">
       <div className="w-[132px]"><Select data-swipe-free className="waves-ice-select" aria-label="Time" value={months} onChange={(event) => setMonths(Number(event.target.value))}>{PERIODS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</Select></div>

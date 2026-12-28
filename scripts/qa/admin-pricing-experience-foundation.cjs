@@ -87,8 +87,8 @@ async function main() {
     // .first(): the hub's outer surface, which holds the whole page.
     const surface = page.locator('[data-ui-density="comfortable"]').first();
     await surface.waitFor();
-    // The shared search box draws the Waves icon as a mask and a chart bar its length, which need their own style.
-    const inlineStyles = await surface.locator('[style]:not(.ui-select):not(span[style*="mask"]):not(.waves-chart-mark, .waves-chart-mark *)').evaluateAll((elements) => elements.filter((element) => element.getAttribute('style')?.trim()).map((element) => ({ tag: element.tagName, style: element.getAttribute('style') })).slice(0, 8));
+    // The shared search box draws the Waves icon as a mask and a chart places its bars and points, which need their own style.
+    const inlineStyles = await surface.locator('[style]:not(.ui-select):not(span[style*="mask"]):not(figure *)').evaluateAll((elements) => elements.filter((element) => element.getAttribute('style')?.trim()).map((element) => ({ tag: element.tagName, style: element.getAttribute('style') })).slice(0, 8));
     assert.deepEqual(inlineStyles, [], `page-local inline styles must be absent: ${JSON.stringify(inlineStyles)}`);
     const undersizedText = await surface.evaluate((rootElement) => Array.from(rootElement.querySelectorAll('*'))
       .filter((element) => element.children.length === 0 && element.textContent.trim() && getComputedStyle(element).display !== 'none')
@@ -183,7 +183,8 @@ async function main() {
         await page.getByRole('group', { name: 'Service margins' }).waitFor();
         const lawn = page.getByRole('button', { name: /^Lawn/ });
         await lawn.click();
-        await page.getByText('By month', { exact: true }).waitFor();
+        await page.getByRole('button', { name: /^December ?\d+ visits/ }).click();
+        await page.getByText('8 of 10 trips tracked').waitFor();
         return lawn;
       }],
     ]) {

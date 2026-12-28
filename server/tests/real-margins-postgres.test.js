@@ -44,7 +44,7 @@ postgres('real margins (live Postgres)', () => {
   let technicianId;
 
   const visit = async (date, service_type, costs, { scheduled = {}, leg = null } = {}) => {
-    const id = randomUUID();
+    const id = scheduled.id || randomUUID();
     await trx('scheduled_services').insert({ id, customer_id: customerId, scheduled_date: date, service_type, status: 'completed', ...scheduled });
     await trx('job_costs').insert({
       scheduled_service_id: id, customer_id: customerId, technician_id: technicianId, service_date: date, service_type,
@@ -132,6 +132,28 @@ postgres('real margins (live Postgres)', () => {
     expect(serviceOf(margins, 'mosquito')).toMatchObject({ driveMinutes: 0, trips: 0, trackedTrips: 0 });
   });
 
+  it('gives a shared trip to the visit that was charged for it, once', async () => {
+    const leg = { drive_minutes: 30, drive_miles: 10, leg_group_key: randomUUID() };
+    const costs = { labor_cost: 40, total_cost: 48, revenue: 100 };
+    const ids = [randomUUID(), randomUUID()].sort();
+    await visit('2026-12-01', 'Lawn Care Service', { ...costs, drive_cost: 0 }, { leg, scheduled: { id: ids[0] } });
+    await visit('2026-12-01', 'Mosquito Service', { ...costs, drive_cost: 8 }, { leg, scheduled: { id: ids[1] } });
+    let margins = await read();
+    expect([serviceOf(margins, 'lawn').driveMinutes, serviceOf(margins, 'mosquito').driveMinutes]).toEqual([0, 30]);
+    await trx('job_costs').update({ drive_cost: 8 });
+    margins = await read();
+    expect([serviceOf(margins, 'lawn').driveMinutes, serviceOf(margins, 'mosquito').driveMinutes]).toEqual([30, 0]);
+  });
+
+  it('leaves out a visit or a record that is not finished', async () => {
+    const costs = { labor_cost: 40, total_cost: 40, revenue: 100 };
+    await visit('2026-12-01', 'Lawn Care Service', costs);
+    await visit('2026-12-02', 'Lawn Care Service', costs, { scheduled: { status: 'cancelled' } });
+    const [record] = await trx('service_records').insert({ customer_id: customerId, technician_id: technicianId, service_date: '2026-12-03', service_type: 'Lawn Care Service', status: 'incomplete' }).returning('id');
+    await visit('2026-12-03', 'Lawn Care Service', { ...costs, service_record_id: record.id });
+    expect(await read()).toMatchObject({ total: { visits: 1, billed: 100 }, reconciled: true });
+  });
+
   it('adds up to the job costs, every visit once, with bills tied to a visit shown', async () => {
     await visit('2026-10-01', 'Quarterly Pest Control Service', { labor_cost: 20.01, drive_cost: 8.33, products_cost: 3.33, total_cost: 41.67, revenue: 99.99 }); // $10 bill
     await visit('2026-11-15', 'Every 6 Weeks Lawn Care Service', { labor_cost: 13.37, drive_cost: 7, products_cost: 21.19, total_cost: 41.56, revenue: 61.01 });
@@ -174,6 +196,14 @@ postgres('real margins (live Postgres)', () => {
     expect(await lines()).toEqual([expect.objectContaining({
       id: productId, cost: 9.5, amounts: [{ unit: 'lb', amount: 16.5 }], uses: 3, unpriced: 1, price: 30, pack: '50 lb', previousPrice: 28.5, priceDate: '2026-12-02',
     })]);
+    // Each month has its own visits, costs and products, and they add up to the service.
+    const lawn = serviceOf(await read(), 'lawn');
+    expect(lawn.months.map(({ month, visits, products, productLines: [line] }) => [month, visits, products, line.cost, line.amounts[0].amount, line.unpriced]))
+      .toEqual([['2026-11', 1, 6, 6, 10, 0], ['2026-12', 2, 3.5, 3.5, 6.5, 1]]);
+    expect(lawn).toMatchObject({ visits: 3, products: 9.5 });
+    await trx('products_catalog').where({ id: productId }).update({ best_price_status: 'stale' });
+    expect((await lines())[0]).toMatchObject({ price: 30, stale: true, previousPrice: null });
+    await trx('products_catalog').where({ id: productId }).update({ best_price_status: 'current' });
     // The catalog price is no longer that vendor row's: its old price would be for another pack.
     await trx('products_catalog').where({ id: productId }).update({ best_price: 10 });
     expect((await lines())[0]).toMatchObject({ price: 10, previousPrice: null });
