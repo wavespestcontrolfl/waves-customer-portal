@@ -14,6 +14,7 @@
  */
 const { spawnSync } = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const MAIN = 'refs/remotes/origin/main';
@@ -32,7 +33,7 @@ const SHARED_LISTS = new Set([
 ]);
 const ARG = '(?:"[^"]*"|\'[^\']*\'|[^\\s;&|()"\'])+';
 const PUSH_RX = new RegExp(`(?:^|[\\n;&|(])\\s*(?:\\w+=(?:${ARG})?\\s+)*git((?:\\s+-[cC]\\s+${ARG}|\\s+--${ARG})*)\\s+push(?=\\s|$|[;&|)])`);
-const C_FLAG_RX = new RegExp(`\\s-C\\s+(${ARG})`);
+const C_FLAG_RX = new RegExp(`\\s-C\\s+(${ARG})`, 'g');
 const CD_RX = new RegExp(`(?:^|[\\n;&|(])\\s*cd\\s+(${ARG})`, 'g');
 
 function git(cwd, args, timeout = 3000) {
@@ -91,15 +92,15 @@ function startText(cwd, main, found) {
   return out.concat(report(found));
 }
 
-/** Where the push runs: `git -C dir push`, or the last `cd dir` before it. */
+/** Where the push runs: every `cd` before it, then every `git -C`, each one from where the last one ended. */
 function pushDir(command, cwd) {
   const match = PUSH_RX.exec(command);
   if (!match) return null;
-  const flag = C_FLAG_RX.exec(match[1]);
-  const moved = [...command.slice(0, match.index + 1).matchAll(CD_RX)].pop();
-  const target = (flag || moved || [])[1];
-  const dir = target ? path.resolve(cwd, target.replace(/["']/g, '')) : cwd;
-  return fs.existsSync(dir) ? dir : cwd;
+  const steps = [...command.slice(0, match.index + 1).matchAll(CD_RX), ...match[1].matchAll(C_FLAG_RX)];
+  return steps.reduce((dir, [, step]) => {
+    const next = path.resolve(dir, step.replace(/["']/g, '').replace(/^~(?=\/|$)/, os.homedir()));
+    return fs.existsSync(next) ? next : dir;
+  }, cwd);
 }
 
 function check(mode, cwd, now = Date.now()) {

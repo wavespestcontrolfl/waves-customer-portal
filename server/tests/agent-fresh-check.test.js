@@ -109,6 +109,10 @@ test('a push is checked in the folder it runs in', () => {
   expect(pushDir(`git -C "${spaced}" push`, work)).toBe(spaced);
   expect(pushDir(`git -C '../work tree' -c user.name="A B" push`, work)).toBe(spaced);
   expect(pushDir(`cd "${spaced}" && NOTE="a b" git push`, work)).toBe(spaced);
+  expect(pushDir(`cd "${other}" && git -C . push`, work)).toBe(other);
+  expect(pushDir(`cd ${root} && cd other && git push`, work)).toBe(other);
+  expect(pushDir(`git -C ${root} -C other push`, work)).toBe(other);
+  expect(pushDir('cd ~ && git push', work)).toBe(os.homedir());
   expect(pushDir('git add a && git push', work)).toBe(work);
   expect(pushDir('git log --grep push', work)).toBeNull();
 });
