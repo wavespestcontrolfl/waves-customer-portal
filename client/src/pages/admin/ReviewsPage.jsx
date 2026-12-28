@@ -1021,10 +1021,10 @@ function fmtDateTime(value) {
   }
 }
 // Owner 2026-11-20 D4: the monthly cap on paid reviews per technician (null = none).
-// "No monthly cap" only for a policy that loaded; a failed load shows "Unavailable", never a guess.
+// "No monthly cap" only for a policy that loaded; a failed load shows a dash, never a guess. The red line above says why.
 function monthlyCapLabel(policy, readFailed) {
   // A failed policy read, first or a later refresh, means the policy on screen may be stale: say so.
-  if (!policy || readFailed) return "Unavailable";
+  if (!policy || readFailed) return "—";
   return policy.monthlyCapCount
     ? `${policy.monthlyCapCount} reviews a month`
     : "No monthly cap";

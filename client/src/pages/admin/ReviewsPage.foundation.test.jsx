@@ -483,7 +483,7 @@ describe("Reviews workspace foundation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Incentives" }));
     expect(await screen.findByText("No monthly cap")).toBeInTheDocument();
 
-    // A failed policy load shows Unavailable, never "No monthly cap".
+    // A failed policy load shows its error, never "No monthly cap".
     revisit();
     vi.stubGlobal("fetch", vi.fn(async (url) => {
       const path = String(url);
@@ -501,7 +501,7 @@ describe("Reviews workspace foundation", () => {
     expect(screen.queryByText("No monthly cap")).toBeNull();
   }, 30000);
 
-  it("the cap card says Unavailable when a refresh fails after a successful load", async () => {
+  it("the cap card shows a dash under the red line when a refresh fails after a successful load", async () => {
     let failing = false;
     vi.stubGlobal("fetch", vi.fn(async (url) => {
       const path = String(url);
@@ -522,7 +522,9 @@ describe("Reviews workspace foundation", () => {
     expect(await screen.findByText("15 reviews a month")).toBeInTheDocument();
     failing = true;
     await act(async () => refresh.callback());
-    expect(await screen.findByText("Unavailable")).toBeInTheDocument();
+    expect(await screen.findByText(/Synthetic refresh failure/)).toBeInTheDocument();
+    expect(screen.getByText("Cap per technician").parentElement).toHaveTextContent("—");
+    expect(screen.queryByText("Unavailable")).toBeNull();
     expect(screen.queryByText("15 reviews a month")).toBeNull();
   }, 30000);
 

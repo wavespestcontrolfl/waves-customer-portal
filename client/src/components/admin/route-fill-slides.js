@@ -2,7 +2,7 @@
 // The two charts of the Routes tab in PPC, from GET /admin/ads/route-fill. Pure: no React, no fetches.
 import { CHART_BAR, CHART_BAR_SOFT } from "../dashboard/chartPrimitives";
 import { pct, row } from "../dashboard/slide-parts";
-import { blankSlide, money } from "../../pages/admin/dashboard/key-numbers";
+import { money } from "../../pages/admin/dashboard/key-numbers";
 
 const PLATFORMS = [["google_ads", "Google Ads"], ["google_lsa", "Google LSA"], ["facebook", "Meta"]];
 const stops = (n) => `${n} stop${n === 1 ? "" : "s"}`;
@@ -25,8 +25,8 @@ function spend({ monthSpend, capDollars, isFloor, tripped, byPlatform = {} }) {
   };
 }
 
-/** Openings only while the crews share one pool. Spend that could not be read says so. */
+/** Openings only while the crews share one pool. Spend that could not be read has no chart: its row on the screen says so. */
 export function routeFillSlides({ capacityPool, portfolio }) {
   const known = portfolio?.monthSpend != null && portfolio.capDollars > 0;
-  return [...(capacityPool?.sharedPool ? [openings(capacityPool)] : []), known ? spend(portfolio) : blankSlide("Spend", portfolio, true)];
+  return [...(capacityPool?.sharedPool ? [openings(capacityPool)] : []), ...(known ? [spend(portfolio)] : [])];
 }
