@@ -48,13 +48,13 @@ const VISIT_IS_CALLBACK_SQL = (alias) => `(${alias}.is_callback IS TRUE OR (${al
          SELECT 1 FROM service_records vcb WHERE vcb.scheduled_service_id = ${alias}.scheduled_service_id AND vcb.is_callback IS TRUE)))`;
 
 // SQL for an address as one comparable text: street words spelled as customer-property-address-keys.js spells them ("Dr" =
-// "Drive"), the unit exactly as saved without its "Apt", "Unit" or "#" ("Unit E" is not "Unit East"), then the ZIP, or the city
+// "Drive"), the unit exactly as saved without its "Apt", "Unit" or "#" ("Unit E" is not "Unit East"; one written on both lines counts once), then the ZIP, or the city
 // without one.
 const STREET_WORDS_SQL = Object.entries({ ...STREET_SUFFIX_CANON, ...DIRECTIONAL_CANON })
   .filter(([word, spelled]) => word !== spelled).map(([word, spelled]) => `('${word}', '${spelled}')`).join(', ');
 const UNIT_WORDS_SQL = [...UNIT_DESIGNATOR_WORDS].map((word) => `'${word}'`).join(', ');
-const ADDRESS_SQL = (line, zip, city) => `(SELECT string_agg(CASE WHEN part.in_unit THEN part.word ELSE COALESCE(known.spelled, part.word) END, ' ' ORDER BY part.at)
-               || '|' || COALESCE(NULLIF(left(btrim(${zip}), 5), ''), lower(btrim(${city})), '')
+const ADDRESS_SQL = (line, zip, city) => `(SELECT concat_ws('|', string_agg(COALESCE(known.spelled, part.word), ' ' ORDER BY part.at) FILTER (WHERE NOT part.in_unit),
+               COALESCE(string_agg(DISTINCT part.word, ' ' ORDER BY part.word) FILTER (WHERE part.in_unit), ''), COALESCE(NULLIF(left(btrim(${zip}), 5), ''), lower(btrim(${city})), ''))
              FROM (SELECT w.word, w.at, bool_or(w.word IN (${UNIT_WORDS_SQL})) OVER (ORDER BY w.at) AS in_unit
                      FROM regexp_split_to_table(lower(replace(concat_ws(' unit ', ${line}1, NULLIF(btrim(${line}2), '')), '#', ' unit ')), '[^a-z0-9]+') WITH ORDINALITY w(word, at)) part
              LEFT JOIN (VALUES ${STREET_WORDS_SQL}) known(word, spelled) ON known.word = part.word

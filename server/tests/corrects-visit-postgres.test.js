@@ -182,7 +182,7 @@ postgres('the visit a re-service puts right (real Postgres)', () => {
   test('two units of one building are two homes', async () => {
     const c = await customer();
     const [one, two] = [await home(c, '5 Bay Dr', { address_line2: 'Unit 1', is_primary: true }), await home(c, '5 Bay Dr', { address_line2: 'Unit 2', address_key: '5 bay dr unit 2' })];
-    const unitTwo = await visit(c, '2066-03-20', { service_address_line1: '5 Bay Drive #2', service_address_zip: '00000' });
+    const unitTwo = await visit(c, '2066-03-20', { service_address_line1: '5 Bay Drive #2', service_address_line2: 'Unit 2', service_address_zip: '00000' });
     const [atOne, atTwo] = [await reservice(c, '2066-04-01', { property_id: one }), await reservice(c, '2066-04-02', { property_id: two })];
 
     await sync([atOne, atTwo]);
@@ -216,6 +216,17 @@ postgres('the visit a re-service puts right (real Postgres)', () => {
     await sync(next, { wholePlan: true });
 
     expect(await linkOf(id)).toEqual([older, 'office']);
+  });
+
+  test('an open re-service changed to another service drops the office\'s pick too', async () => {
+    const c = await customer();
+    const pest = await visit(c, '2041-03-20');
+    const id = await reservice(c, '2041-04-01');
+    const { box } = await links.readBox(id);
+    await links.setLink(id, { pick: pest, stamp: box.stamp });
+    await db('scheduled_services').where({ id }).update({ service_type: 'Lawn Care Re-Service' });
+    await sync(id);
+    expect(await linkOf(id)).toEqual([null, null]);
   });
 
   test('a link more than 60 days old still counts, in a report of that month alone', async () => {
@@ -324,6 +335,10 @@ postgres('the visit a re-service puts right (real Postgres)', () => {
     const { box } = await links.readBox(id);
     await visit(c, '2041-03-20');
     for (const pick of [null, box.visits[0].id]) await expect(links.setLink(id, { pick, stamp: box.stamp })).rejects.toMatchObject({ status: 409 });
+
+    const now = (await links.readBox(id)).box;
+    await db('scheduled_services').where({ id }).update({ scheduled_date: '2041-04-02' });
+    await expect(links.setLink(id, { pick: null, stamp: now.stamp })).rejects.toMatchObject({ status: 409 });
     expect(await linkOf(id)).toEqual([null, null]);
   });
 

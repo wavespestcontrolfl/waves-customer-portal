@@ -66,9 +66,9 @@ const save = (trx, id, link, setBy) => trx('scheduled_services').where({ id }).u
 async function settle(trx, visit) {
   if (visit.is_callback !== true) return save(trx, visit.id, null, null);
   if (visit.corrects_visit_set_by === 'cleared') return null;
-  // The office's own pick stays for as long as it counts; the app's stays while it still fits.
+  // A link stays while it fits. The office's pick on a finished re-service stays for as long as it counts.
   const kept = (await candidatesFor(trx, visit.id)).find(({ id }) => id && id === visit.corrects_visit_id);
-  if (kept && (kept.fits || visit.corrects_visit_set_by === 'office')) return null;
+  if (kept && (kept.fits || (visit.corrects_visit_set_by === 'office' && visit.status === 'completed'))) return null;
   const only = await onlyCandidate(trx, visit.id);
   const link = only && await isFree(trx, only.id) ? only.id : null;
   return link || visit.corrects_visit_set_by ? save(trx, visit.id, link, link && 'automatic') : null;
@@ -91,7 +91,7 @@ async function syncReserviceLinks(conn, visitIds, { wholePlan = false } = {}) {
           if (wholePlan) q.orWhereIn('recurring_parent_id', trx('scheduled_services').whereIn('id', ids).select(trx.raw('COALESCE(recurring_parent_id, id)')));
         })
         .where((q) => q.where({ is_callback: true }).orWhereNotNull('corrects_visit_set_by'))
-        .forUpdate().skipLocked().select('id', 'is_callback', 'corrects_visit_id', 'corrects_visit_set_by');
+        .forUpdate().skipLocked().select('id', 'status', 'is_callback', 'corrects_visit_id', 'corrects_visit_set_by');
       for (const visit of visits) await settle(trx, visit);
     });
   } catch (err) {
@@ -111,15 +111,16 @@ async function dropLinksAcrossCustomers(trx, customerIds) {
     FROM scheduled_services sv WHERE sv.id = cv.corrects_visit_id AND sv.customer_id <> cv.customer_id AND cv.customer_id = ANY(?::uuid[])`, [customerIds]);
 }
 
-const readVisit = (conn, visitId) => conn('scheduled_services').where({ id: visitId }).first('id', 'is_callback', 'corrects_visit_id', 'corrects_visit_set_by');
+const readVisit = (conn, visitId) => conn('scheduled_services').where({ id: visitId }).first('id', 'is_callback', 'scheduled_date', 'service_type', 'corrects_visit_id', 'corrects_visit_set_by');
 
-// The box on one re-service, or null with nothing it could put right. `stamp` changes with anything the box shows.
+// The box on one re-service, or null with nothing it could put right. `stamp` changes with anything the box shows, and with the
+// re-service's own day and service.
 async function boxOf(conn, visit) {
   const found = visit.is_callback === true ? (await candidatesFor(conn, visit.id)).filter(({ id }) => id) : [];
   if (!found.length) return null;
   const none = visit.corrects_visit_set_by === 'cleared';
   const visits = found.map(({ id, date, service, technician }) => ({ id, date, service, technician, picked: id === visit.corrects_visit_id }));
-  return { stamp: createHash('sha256').update(JSON.stringify([visit.corrects_visit_set_by, visits])).digest('hex'), none, visits };
+  return { stamp: createHash('sha256').update(JSON.stringify([visit.scheduled_date, visit.service_type, visit.corrects_visit_set_by, visits])).digest('hex'), none, visits };
 }
 
 /** The office's box on one visit: undefined = no such visit, { box: null } = not a re-service, or nothing it could put right. */
