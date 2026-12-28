@@ -66,6 +66,14 @@ test('spot rates and water are those of the use\'s own words', async () => {
   expect(uses(await card('Oct'), 'Take-all')[0].rate).toEqual({ low: 3, high: null, unit: 'fl oz', gal: 5 });
 });
 
+test('Velista for dollar spot always says its lowest rate needs a second fungicide, as every line of that use does', async () => {
+  for (const month of ['Apr', 'May', 'Jun', 'Oct', 'Nov']) {
+    for (const grass of ['bermuda', 'zoysia']) {
+      expect(uses(await card(month, grass), 'Dollar spot').find(({ product }) => product === 'Velista').how).toContain('At 0.3 oz: mix in a fungicide from another group');
+    }
+  }
+});
+
 test('take-all is never Artavia in October or December, though those lines name it', async () => {
   expect(uses(await card('Oct'), 'Take-all').map(({ product }) => product)).toEqual(['Headway Fungicide']);
   expect(uses(await card('Dec'), 'Take-all')).toBeUndefined();

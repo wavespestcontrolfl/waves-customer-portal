@@ -54,7 +54,7 @@ const SPOTS = [
     { product: 'Artavia 2 SC (Azoxy)', line: /root rot/, how: ['Can repeat every 10 to 14 days'], stop: ['Wind over 15 mph', 'A third time in a row'] },
   ] },
   { see: 'Dollar spot', look: 'Dollar spot', uses: [
-    { ...VELISTA, line: /dollar spot/, how: ['Can repeat every 14 to 21 days'] },
+    { ...VELISTA, line: /dollar spot/, how: ['At 0.3 oz: mix in a fungicide from another group', 'Can repeat every 14 to 21 days'] },
     { product: 'Gravex 20 EW', line: /dollar spot/, how: ['Can repeat every 14 days'], stop: ['A fourth time in a row'] },
   ] },
   { see: 'Rust', look: 'Rust', uses: [

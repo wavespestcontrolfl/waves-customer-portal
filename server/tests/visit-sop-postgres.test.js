@@ -332,6 +332,23 @@ describeDb('SOP on the job (PostgreSQL)', () => {
     expect(content.flea).toBeUndefined();
   });
 
+  test.each([['flea_tick', 'flea'], ['bed_bug_treatment', 'bedBug']])('a %s package booked up front has the day of its next visit on each card, never an open-ended series', async (serviceKey, key) => {
+    const first = await visit(serviceKey);
+    const { customer_id: customerId, service_id: serviceId, service_type: serviceType } = await mockPg('scheduled_services').where({ id: first }).first();
+    await mockPg('scheduled_services').where({ id: first }).update({ recurring_ongoing: false });
+    const later = async (day, fields) => (await mockPg('scheduled_services').insert({ customer_id: customerId, service_id: serviceId, service_type: serviceType, scheduled_date: day, status: 'pending', recurring_parent_id: first, recurring_ongoing: false, ...fields }).returning('id'))[0].id;
+    await later('2026-06-17', { status: 'cancelled' });
+    await later('2026-06-18', { recurring_ongoing: true });
+    const second = await later('2026-06-24');
+    const third = await later('2026-07-08');
+    const nextDay = async (id) => (await loadVisitSop(id))[key].nextDay;
+    expect(await nextDay(first)).toBe('2026-06-24');
+    expect(await nextDay(second)).toBe('2026-07-08');
+    expect(await nextDay(third)).toBeNull();
+    await mockPg('scheduled_services').where({ id: first }).update({ recurring_ongoing: true });
+    expect(await nextDay(first)).toBeNull();
+  });
+
   test('a Bora-Care visit still to do has its card and its own safety rules; the card is never saved with the words', async () => {
     const sop = await loadVisitSop(await visit('bora_care'));
     expect(sop.boraCare.parts).toEqual(['Bring', 'Check', 'Mix', 'Spray', 'Finish']);
