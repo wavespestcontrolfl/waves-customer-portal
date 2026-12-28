@@ -153,10 +153,10 @@ async function collectEvents(today, now, customerIds = null) {
   return due;
 }
 
-// Auto Pay went off BY ITSELF when a method was removed or detached, the default card was swapped, or a contract was
-// cancelled. Every other autopay_disabled event is a person's choice: the customer's toggle (no source), or staff through
+// Auto Pay went off BY ITSELF when a method was removed or detached, its bank authorization was revoked, the default card
+// was swapped, or a contract was cancelled. Every other autopay_disabled event is a person's choice: the customer's toggle (no source), or staff through
 // the office or the Intelligence Bar (a source of their own).
-const AUTOMATIC_DISABLE_SOURCES = new Set(['payment_method_removed', 'payment_method_detached', 'set_default_card']);
+const AUTOMATIC_DISABLE_SOURCES = new Set(['payment_method_removed', 'payment_method_detached', 'ach_mandate_revoked', 'set_default_card']);
 
 // Customer or staff turned Auto Pay off on purpose, and nothing turned it back on.
 async function autopayTurnedOffOnPurpose(customer) {
