@@ -148,7 +148,7 @@ Currently live:
 - **Gemini 3.8 Flash** (`MODEL_GEMINI_VISION`; per-service override
   `GEMINI_VISION_MODEL`): every Gemini image-analysis leg — the photo lanes
   (`lawn-assessment.js`, `pest-identification.js`, `tree-shrub-assessment.js`,
-  `treatment-zone-suggest.js`, `satellite-analyzer.js`,
+  `treatment-zone-suggest.js`,
   `property-lookup-v2.js`, `ai-chart-builder.js` image intent) plus the per-service-env lanes that default to the
   same registry selector (`GEMINI_TURF_OCR_MODEL`, `LAWN_VISION_MODEL`,
   `GEMINI_PROPERTY_MODEL`). Owner ruling 2026-09-06: one model for all of them.
@@ -166,7 +166,7 @@ a provider issue never causes a gap:
   THEN Claude VISION only if both Gemini rungs miss. Two exceptions make ONE
   Gemini call with no retry: completion-photo captions
   (`TEXT_POLICIES.photoCaptions`, Gemini → Claude through the dispatcher) and
-  `satellite-analyzer.js` (Gemini → Sol; see the estimate-image ruling below). **Owner ruling
+  the property lookup in `property-lookup-v2.js` (Gemini → Sol; see the estimate-image ruling below). **Owner ruling
   2026-09-24: the four customer photo-scoring lanes below (lawn, pest,
   tree-shrub, satellite) are Gemini-first ladders — no parallel fan-out or
   averaging.** The ruling does NOT cover every vision lane: `property_trio` (text/web records, not images)
@@ -199,7 +199,8 @@ a provider issue never causes a gap:
   (lawn/tree/shrub/palm photo ID) uses `TEXT_POLICIES.plantIdVision`: Gemini
   3.8 Flash first, GPT-6 Sol (`OPENAI_PLANT_ID`, its own selector off
   `OPENAI_FRONTIER`) as the second opinion, sequential, same trigger rules as
-  `photoIdVision`. Beyond that: Claude Fable 5.1 at effort `high`
+  `photoIdVision`. **The deciding third look below was removed 2026-11-29
+  (#8982): the first look and the second opinion are the whole ladder now.** Beyond that: Claude Fable 5.1 at effort `high`
   (`MODELS.ROUTES.plantIdReferee`, single-leg, no automatic fallback) gets
   one more look at the same photos as a deciding vote — ships DARK behind
   `GATE_PLANT_ID_REFEREE` (`server/config/feature-gates.js`'s
@@ -216,7 +217,8 @@ a provider issue never causes a gap:
   the repo an LLM call site is intentionally single-provider with a Fable leg
   outside `EXTREME`/`DEEP` — do not copy this shape elsewhere without a
   fresh owner ruling.
-  **Estimate-image ruling 2026-09-25:** `satellite-analyzer.js` and
+  **Estimate-image ruling 2026-09-25** (`satellite-analyzer.js` was removed
+  2026-12-01, #9025; the rest stands): `satellite-analyzer.js` and
   `property-lookup-v2.js` use `TEXT_POLICIES.estimateVision`: Gemini 3.8 Flash
   first, GPT-6 Sol only when Gemini fails or its output is invalid. No Claude,
   third model, or parallel vision calls. `MODEL_OPENAI_ESTIMATE_VISION` owns

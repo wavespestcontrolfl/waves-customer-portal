@@ -695,7 +695,7 @@ function warmDayBeside(day) {
 }
 
 function warmDay(day) {
-  return warmLastList(`day:${day}`, () => adminFetch(`/admin/schedule?date=${day}`));
+  return warmLastList(`day:${day}`, () => adminFetch(`/admin/schedule?date=${day}`, { dedup: true }));
 }
 
 const PAGE = "min-h-full bg-surface-page font-sans text-zinc-900 [&_button]:appearance-none";
@@ -1154,7 +1154,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
 
   const fetchSchedule = useCallback(async (
     d,
-    { silent = false, updateState = true } = {},
+    { silent = false, updateState = true, opening } = {},
   ) => {
     // silent: refresh data without tripping the page-level loading/error
     // gates — both render ABOVE the overlays, so a loud refresh (or a
@@ -1179,7 +1179,8 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
         date: d,
         staffId: dispatchStaffRef.current.staffId,
         role: dispatchStaffRef.current.role,
-        loadLive: async (options) => [await adminFetch(`/admin/schedule?date=${d}`, options)],
+        // A day being opened joins a read of it that is already on its way (warmDay, useUnfinishedVisits). Every refresh asks again.
+        loadLive: async (options) => [await adminFetch(`/admin/schedule?date=${d}`, opening ? { dedup: true } : options)],
       });
       if (sessionEnded) return null;
       if (isCurrent()) {
@@ -1201,7 +1202,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
   }, []);
 
   useLayoutEffect(() => {
-    fetchSchedule(date);
+    fetchSchedule(date, { opening: true });
   }, [date, fetchSchedule]);
 
   // The saved copy is one day; the multi-day views ask the server themselves. Only when it comes on: a view picked after that stays.
@@ -1209,9 +1210,10 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
 
   useReportToday(loading ? null : data, onToday);
 
-  const refreshScheduleSilently = useCallback(() => {
-    void fetchSchedule(displayedDateRef.current, { silent: true });
-  }, [fetchSchedule]);
+  // Settles with the read: a page back on screen gets several events at once, and this makes them one read.
+  const rereadDay = useCallback(() => fetchSchedule(displayedDateRef.current, { silent: true }), [fetchSchedule]);
+  // For a tap that must not wait for the day.
+  const refreshScheduleSilently = useCallback(() => { void rereadDay(); }, [rereadDay]);
 
   useDispatchOnlineReplay({
     staffId: dispatchStaff.staffId,
@@ -1485,7 +1487,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
   };
 
   const holds = useScheduleHolds({ services: data?.services, operatorId: fastCompleteOperatorId, request: adminFetch, onOpenService: handleComplete, closeSheets: closeFastSheetsBehindDetails, onRefresh: refreshScheduleSilently });
-  useLiveRoute({ data, services: holds.day, loading, error, saved: Boolean(offlineSnapshotAt), staffId: fastCompleteOperatorId, onChange: refreshScheduleSilently });
+  useLiveRoute({ data, services: holds.day, loading, error, saved: Boolean(offlineSnapshotAt), staffId: fastCompleteOperatorId, onChange: rereadDay });
   const handleEnRoute = useCallback(
     async (service) => {
       if (blockOfflineEnRoute(confirm)) return;
