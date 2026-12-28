@@ -2164,10 +2164,6 @@ function CommercialProposalEditor() {
             title="Corrective work (one-time)" open={openSections.corrective} onToggle={() => toggleSection('corrective')}
             summary={correctiveSummary} bodyClassName="space-y-3"
           >
-            <div className="text-14 text-zinc-500">
-              Optional — one-time remediation separated from the recurring programs.
-              Amounts count toward the one-time and first-year totals.
-            </div>
             {correctiveWork.map((w, idx) => (
               <div key={idx} className="space-y-2 border-b border-hairline border-zinc-100 pb-3 last:border-0 last:pb-0">
                 <div className="flex flex-wrap gap-2 items-end">
@@ -2236,15 +2232,10 @@ function CommercialProposalEditor() {
             summary={termsSummary}
           >
             {(bidToolsEnabled || validThrough) && <label className="block mb-4 text-14">
-              Valid through (Eastern time)
+              Valid through (blank is 7 days after sending)
               <Input type="date" value={validThrough} disabled={!!locked || !bidToolsEnabled} className="mt-1 max-w-xs"
                 onChange={(e) => { setValidThrough(e.target.value); markEdit(); }} />
-              <span className="block mt-1 text-zinc-600">Prices remain valid through the end of this date, including resends. Leave blank for the standard seven days after sending. For a bid hold, enter the date required by the solicitation.</span>
             </label>}
-            <div className="text-14 text-zinc-500 mb-2">
-              Optional — structured terms shown as their own section on the proposal.
-              Free-text terms below become &ldquo;Additional terms&rdquo; once any of these are set.
-            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="block">
                 <span className={LABEL}>Payment terms</span>
