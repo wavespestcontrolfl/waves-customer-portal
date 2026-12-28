@@ -92,6 +92,11 @@ function spreaderInfoForProduct(productName) {
   };
 }
 
+// What a Complete sheet shows under a granule: each rate on file with its dial number, and how far apart to walk when it is not the usual. A number for another spreader is left out.
+const dialRatesFor = (name) => rowsFor([name]).filter((row) => !row.spreaderModel || row.spreaderModel === config.spreaderModel).map(({ lbPer1000, setting, swathFt }) => ({
+  lbPer1000, dial: settingText(setting), walkFt: swathFt && swathFt !== config.swathFt ? swathFt : null,
+}));
+
 function spreaderForMixRow(row) {
   if (!row || row.perGallon || !row.product) return null;
   const info = spreaderInfoForProduct(row.product);
@@ -150,6 +155,7 @@ module.exports = {
   spreaderSetting,
   spreaderForLine,
   spreaderForMixRow,
+  dialRatesFor,
   spreaderInfoForProduct,
   spreaderCatalog,
   bagWeightForProduct,

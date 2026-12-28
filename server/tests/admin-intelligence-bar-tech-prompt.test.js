@@ -28,7 +28,7 @@ jest.mock('../services/intelligence-bar/circuit-breaker', () => ({
   })),
 }));
 jest.mock('../services/intelligence-bar/tool-events', () => ({ recordToolEvent: jest.fn() }));
-jest.mock('../config/models', () => ({ FLAGSHIP: 'test-model' }));
+jest.mock('../config/models', () => ({ FLAGSHIP: 'test-model', anthropicThinkingAlwaysOn: () => false }));
 jest.mock('../services/agent-gap-reports', () => ({
   gapReportPromptLine: jest.fn(() => ''),
   createGapCollector: jest.fn(() => ({ flush: jest.fn(async () => {}), discovery: jest.fn(), toolResult: jest.fn() })),

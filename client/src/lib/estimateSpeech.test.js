@@ -104,14 +104,19 @@ describe('what the estimate box understands', () => {
 
 describe('the list under the box', () => {
   const names = (text, flags) => searchServices(text, offeredServices(flags)).map((service) => service.label);
-  it('shows every service we offer while the box is empty, and hides the ones that are switched off', () => {
-    expect(names('', { newServices: true, misting: true, deadAnimal: true })).toHaveLength(ESTIMATE_SERVICES.length);
-    expect(names('')).not.toContain('Tick control');
+  it('shows every service we offer while the box is empty, and hides the ones that are switched off or no longer sold', () => {
+    const shown = names('', { misting: true, deadAnimal: true });
+    expect(shown).toHaveLength(ESTIMATE_SERVICES.length - 3);
+    expect(shown).not.toContain('Trap-only monitoring');
+    expect(names('trap only')).toEqual(['Rodent trapping']);
+    expect(shown).not.toContain('Tick control');
+    expect(shown).not.toContain('Fire ant yard treatment');
+    expect(names('')).not.toContain('Mosquito misting system');
   });
   it('finds a service by its name or by an everyday word', () => {
     expect(names('law')).toContain('Lawn care');
     expect(names('rat')).toEqual(['Rodent bait stations', 'Rodent trapping']);
-    expect(names('ant', { newServices: true })).toEqual(['Fire ant yard treatment', 'Pest control']);
+    expect(names('ant')).toEqual(['Pest control']);
     expect(names('zzz')).toEqual([]);
   });
 });

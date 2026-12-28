@@ -26,7 +26,7 @@ const { monthlySpentCents } = require('../services/procurement/order-dispatch');
 jest.setTimeout(60000);
 const env = {
   GATE_AMAZON_PUNCHOUT: 'true', AMAZON_PUNCHOUT_LOGIN: 'login-1', AMAZON_PUNCHOUT_SECRET: 'secret-1', AMAZON_PUNCHOUT_USER_EMAIL: 'buyer@example.com',
-  AMAZON_PUNCHOUT_ORDER_URL: 'https://orders.amazonsedi.com/po', AMAZON_PUNCHOUT_MODE: 'test', AMAZON_PUNCHOUT_MAX_EXTRA_CENTS: '0', AUTO_ORDER_MAX_PER_ORDER_CENTS: '35000', AUTO_ORDER_MAX_MONTHLY_CENTS: '40000',
+  AMAZON_PUNCHOUT_ORDER_URL: 'https://orders.amazonsedi.com/po', AMAZON_PUNCHOUT_MODE: 'test', AMAZON_PUNCHOUT_MAX_EXTRA_CENTS: '0', AUTO_ORDER_MAX_PER_ORDER_CENTS: '35000', AUTO_ORDER_MAX_WEEKLY_CENTS: '40000',
 };
 const SESSION = '135-4871846-5290837';
 let carts = 0; // each cart is another one of Amazon's, unless a test says which
@@ -181,13 +181,13 @@ const SKIP = !process.env.DATABASE_URL;
       ['over the limit for one order', { price: '340.00', header: '<Tax><Money currency="USD">23.80</Money></Tax>' }, {}, 'over_per_order_cap'],
       ['no tax given, and tax could take it over', { price: '330.00', header: '' }, {}, 'over_per_order_cap'],
       ['a tax of zero in the cart, and the real one could take it over', { price: '340.00', header: '<Tax><Money currency="USD">0.00</Money></Tax>' }, {}, 'over_per_order_cap'],
-      ['over the limit for the month', {}, { AUTO_ORDER_MAX_MONTHLY_CENTS: '10999' }, 'over_monthly_cap'],
-      ['no limit set', {}, { AUTO_ORDER_MAX_MONTHLY_CENTS: '' }, 'caps_unconfigured'],
+      ['over the limit for the week', {}, { AUTO_ORDER_MAX_WEEKLY_CENTS: '10999' }, 'over_weekly_cap'],
+      ['no limit set', {}, { AUTO_ORDER_MAX_WEEKLY_CENTS: '' }, 'caps_unconfigured'],
       ['filled on the test connection, live now', {}, { AMAZON_PUNCHOUT_MODE: 'live' }, 'switch_changed'],
       ['what Amazon may add could take it over', { price: '320.00', header: '<Tax><Money currency="USD">22.40</Money></Tax>' }, { AMAZON_PUNCHOUT_MAX_EXTRA_CENTS: '1000' }, 'over_per_order_cap'],
       ['switched off', {}, { GATE_AMAZON_PUNCHOUT: '' }, 'switched_off'],
     ])('%s: nothing is sent', async (_, filled, over, code) => {
-      await mockTrx('vendor_orders').whereNull('evidence').orWhereNotNull('evidence').update({ created_at: new Date(0) }); // an empty month
+      await mockTrx('vendor_orders').whereNull('evidence').orWhereNotNull('evidence').update({ created_at: new Date(0) }); // an empty week
       const cart = await waiting(filled);
       const fetchImpl = status(200);
       await expect(buy(cart, fetchImpl, over)).rejects.toMatchObject({ code });
@@ -251,6 +251,17 @@ const SKIP = !process.env.DATABASE_URL;
       expect((await alerts()).filter(isOpen)).toHaveLength(1);
       expect(raiseAdminAlert).toHaveBeenCalledTimes(2);
     });
+    test('an Amazon order takes its part of the one weekly limit, and the next cart says so before anybody taps', async () => {
+      await mockTrx('vendor_orders').update({ created_at: new Date(0) }); // an empty week
+      await buy(await waiting(), status(200));
+      const next = await waiting();
+      const fetchImpl = status(200);
+      const week = { AUTO_ORDER_MAX_WEEKLY_CENTS: '21999' }; // one order is 110.00
+      expect((await amazon.readAmazonCarts({ env: { ...env, ...week } })).carts.find((one) => one.id === next.id).why).toBe('Over the limit for this week');
+      await expect(buy(next, fetchImpl, week)).rejects.toMatchObject({ code: 'over_weekly_cap' });
+      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(await buy(next, fetchImpl, { AUTO_ORDER_MAX_WEEKLY_CENTS: '22000' })).toEqual({ state: 'sent' });
+    });
     test('a sender that stood still until recovery took its order for lost sends nothing', async () => {
       const cart = await waiting();
       const fetchImpl = status(200);
@@ -308,7 +319,7 @@ const SKIP = !process.env.DATABASE_URL;
       await conn('technicians').insert({ id: person, name: 'Sam Example' });
       const carts = await conn('amazon_carts').insert(Array.from({ length: count }, row)).returning('*');
       const fetchImpl = jest.fn(async () => { await new Promise((resolve) => { setTimeout(resolve, 200); }); return { text: async () => '<cXML><Response><Status code="200"/></Response></cXML>' }; });
-      const taps = await Promise.allSettled([carts[0], carts[count - 1]].map((cart) => buy(cart, fetchImpl, { AUTO_ORDER_MAX_MONTHLY_CENTS: '99999999' })));
+      const taps = await Promise.allSettled([carts[0], carts[count - 1]].map((cart) => buy(cart, fetchImpl, { AUTO_ORDER_MAX_WEEKLY_CENTS: '99999999' })));
       expect(taps.map((tap) => tap.status).sort()).toEqual(['fulfilled', 'rejected']);
       expect(fetchImpl).toHaveBeenCalledTimes(1);
     } finally {

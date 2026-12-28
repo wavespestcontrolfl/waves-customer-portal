@@ -161,7 +161,7 @@ const SERVICE_OPTION_SCHEMAS = {
   stinging: {
     type: 'object',
     properties: {
-      species: { enum: ['PAPER_WASP', 'YELLOW_JACKET', 'HORNET', 'HONEY_BEE'] },
+      species: { enum: ['PAPER_WASP', 'YELLOW_JACKET', 'HORNET'] },
       tier: { type: 'integer', minimum: 1, maximum: 3 },
       // priceStingingInsect's removal add-on vocab — a generic 'NEST' fell
       // through with removalPrice = 0 (silent underquote). RELOCATE (live

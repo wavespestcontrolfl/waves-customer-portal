@@ -149,10 +149,10 @@ test('lawn_pricing_v2 carries the area add-on catalog beside the Bermuda flag, b
         expect(response.status).toBe(200);
         expect(response.json.areaAddOns.enabled).toBe(enabled);
         expect(response.json.areaAddOns.visitContexts).toEqual(['standalone', 'sameTripAddOn']);
-        expect(response.json.areaAddOns.items.map((item) => item.key)).toEqual(Object.keys(AREA_ADDONS.items));
+        expect(response.json.areaAddOns.items.map((item) => item.key)).toEqual([]); // none of the six is sold now
         expect(response.json.subFeaturesAvailable).toHaveProperty('bermudaSuppression');
       }
-      const { items } = (await call(baseUrl, 'GET', '/lawn_pricing_v2', { role: 'admin' })).json.areaAddOns;
+      const items = require('../services/pricing-engine/service-pricing').areaAddOnCatalog();
       expect(items.find((item) => item.key === 'bed_pre_emergent')).toEqual({
         key: 'bed_pre_emergent', name: 'Bed Pre-Emergent Weed Control', category: 'lawn_care', areaLabel: 'bed', tiers: [1000, 2000, 3500], maxPerYear: 4, minDaysApart: 60, limitText: '4 in 12 months, at least 60 days apart', requiresGrassTrack: null,
       });

@@ -31,6 +31,7 @@
 const MODELS = require('../../config/models');
 
 const INLINE_TOOLS_BETA = 'inline-tools-2026-09-15';
+const THINKING_BINDING_BETA = 'thinking-binding-controls-2026-08-01';
 
 // Read at call time. A test's whole-module mock that lacks the reader reads as
 // unsupported, so the request keeps the merge into `tools`.
@@ -58,12 +59,22 @@ function additionMessage(definitions) {
   return { role: 'system', content: definitions.map(definition => ({ type: 'tool_addition', tool: { type: 'tool_definition', definition } })) };
 }
 
-// The SDK request options for one call: the beta header whenever the messages
-// it sends hold an addition (a resumed history too).
-function requestOptions(messages) {
-  return (Array.isArray(messages) ? messages : []).some(isAdditionMessage)
-    ? { headers: { 'anthropic-beta': INLINE_TOOLS_BETA } }
-    : undefined;
+// A thinking block is tied to the system prompt, tools and messages before it. A resumed request can meet a changed prompt
+// or tool (a deploy, a setting), and Opus 5.6 and Sonnet 5.6 refuse the whole call then. This asks the API to leave the
+// old thinking out and answer. Nothing is sent for a model that can run without thinking.
+function thinkingConfig(model) {
+  return MODELS.anthropicThinkingAlwaysOn(model)
+    ? { thinking: { type: 'adaptive', block_binding: { prefix_mismatch_behavior: 'drop_block' } } } : {};
+}
+
+// The SDK request options for one call: a beta header for an addition message
+// (a resumed history too) and one for thinkingConfig.
+function requestOptions(messages, model) {
+  const betas = [
+    ...((Array.isArray(messages) ? messages : []).some(isAdditionMessage) ? [INLINE_TOOLS_BETA] : []),
+    ...(MODELS.anthropicThinkingAlwaysOn(model) ? [THINKING_BINDING_BETA] : []),
+  ];
+  return betas.length ? { headers: { 'anthropic-beta': betas.join(',') } } : undefined;
 }
 
 // `tools` with every added definition merged back in (a later definition of a
@@ -156,6 +167,7 @@ module.exports = {
   addedDefinitions,
   additionMessage,
   requestOptions,
+  thinkingConfig,
   foldAdditions,
   withoutTrailingAddition,
   forModel,

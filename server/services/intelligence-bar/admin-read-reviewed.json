@@ -784,7 +784,7 @@
     },
     {
       "endpoint": "/admin/dispatch/products/catalog",
-      "reviewed": "Handler + stripCatalogOwnerPricing: select from products_catalog where active (product, label and price columns; no credential column); read end to end. Re-reviewed 2026-12-04 (catalog quarantine): query filters products_catalog by tech_selectable: true (no new columns, tables, writes, outside calls, signals, or unresolved callees).",
+      "reviewed": "Handler + stripCatalogOwnerPricing: select from products_catalog where active (product, label and price columns; no credential column); read end to end. Re-reviewed 2026-12-04 (catalog quarantine): query filters products_catalog by tech_selectable: true (no new columns, tables, writes, outside calls, signals, or unresolved callees). Re-reviewed 2026-12-28: each product also carries dial_rates, the spreader dial numbers dialRatesFor reads from config/spreader-settings.json by product name (no new query, table, write or outside call).",
       "scope": "broad",
       "freeText": {
         "compatibility_notes": "content",
@@ -806,7 +806,7 @@
       },
       "signals": [],
       "unresolved": [],
-      "hash": "04dfb846146c2dbc053353b273d616a7"
+      "hash": "79bfb2b60710210d8563e5a07b3ebcaa"
     },
     {
       "endpoint": "/admin/dispatch/technicians",

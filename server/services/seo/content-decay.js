@@ -2,6 +2,25 @@ const db = require('../../models/db');
 const logger = require('../logger');
 const { etDateString, addETDays } = require('../../utils/datetime-et');
 
+// The fall, in percent, that opens each alert, and the count it watches.
+const DROPS = {
+  traffic_drop: { count: 'clicks', pct: 20 },
+  impression_drop: { count: 'impressions', pct: 30 },
+};
+
+// Resolves the open alerts of pages that are back to within that fall of what they had BEFORE it. A page that settled at
+// its lower level no longer falls month over month, but it has not recovered, so its alert stays.
+async function resolveRecovered(current) {
+  const pages = new Map(current.map((page) => [page.page_url, page]));
+  const open = await db('seo_content_decay_alerts').where('status', 'open').whereIn('alert_type', Object.keys(DROPS));
+  const recovered = open.filter((alert) => {
+    const { count, pct } = DROPS[alert.alert_type];
+    return pages.has(alert.url) && Number(pages.get(alert.url)[count]) >= Number(alert.previous_value) * (1 - pct / 100);
+  });
+  return db('seo_content_decay_alerts').whereIn('id', recovered.map((alert) => alert.id)).where('status', 'open')
+    .update({ status: 'resolved', updated_at: db.fn.now() });
+}
+
 class ContentDecayDetector {
   async detect() {
     logger.info('Content decay detection running...');
@@ -30,6 +49,9 @@ class ContentDecayDetector {
     const prevMap = {};
     previous.forEach(p => { prevMap[p.page_url] = p; });
 
+    // First, so a page that recovered and then fell from a new high gets a new alert with that high.
+    const resolved = await resolveRecovered(current);
+
     let alerts = 0;
     for (const cur of current) {
       const prev = prevMap[cur.page_url];
@@ -45,8 +67,7 @@ class ContentDecayDetector {
       const clickChange = prevClicks > 0 ? ((curClicks - prevClicks) / prevClicks * 100) : 0;
       const imprChange = prevImpr > 0 ? ((curImpr - prevImpr) / prevImpr * 100) : 0;
 
-      // Flag if >20% drop in clicks or impressions
-      if (clickChange < -20) {
+      if (clickChange < -DROPS.traffic_drop.pct) {
         const existing = await db('seo_content_decay_alerts')
           .where('url', cur.page_url).where('status', 'open').where('alert_type', 'traffic_drop').first();
         if (!existing) {
@@ -68,7 +89,7 @@ class ContentDecayDetector {
         }
       }
 
-      if (imprChange < -30) {
+      if (imprChange < -DROPS.impression_drop.pct) {
         const existing = await db('seo_content_decay_alerts')
           .where('url', cur.page_url).where('status', 'open').where('alert_type', 'impression_drop').first();
         if (!existing) {
@@ -86,8 +107,8 @@ class ContentDecayDetector {
       }
     }
 
-    logger.info(`Content decay: ${alerts} new alerts`);
-    return { alerts };
+    logger.info(`Content decay: ${alerts} new alerts, ${resolved} resolved`);
+    return { alerts, resolved };
   }
 
   async getDashboard() {

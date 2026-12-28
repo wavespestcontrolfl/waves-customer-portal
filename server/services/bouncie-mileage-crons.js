@@ -16,9 +16,12 @@ const { runExclusive } = require('../utils/cron-lock');
 
 async function runLockedAutoMatch(sinceDays, label) {
   const sinceDate = etDateString(addETDays(new Date(), -sinceDays));
-  const lockRes = await runExclusive('bouncie-mileage-auto-match', () => (
-    mileageService.autoMatchUnclassifiedTrips({ sinceDate })
-  ));
+  const lockRes = await runExclusive('bouncie-mileage-auto-match', async () => {
+    const matched = await mileageService.autoMatchUnclassifiedTrips({ sinceDate });
+    const returns = await mileageService.tagJobReturnTrips();
+    logger.info(`[bouncie-crons] ${label}: ${returns.tagged} trip(s) back from a job tagged`);
+    return matched;
+  });
   if (lockRes?.skipped) {
     logger.info(`[bouncie-crons] ${label} skipped (${lockRes.reason || 'locked'})`);
     return;

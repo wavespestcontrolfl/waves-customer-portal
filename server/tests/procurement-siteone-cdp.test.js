@@ -149,7 +149,9 @@ function screens(w) {
   const rv = w.reviewNodes;
   const review = {
     [S.body]: [el({ text: w.reviewBody, throws: w.bodyThrows })],
-    [S.reviewTender]: w.hideTender ? [] : [rv.tender],
+    // Walked live: the box is always there; only Pay at Branch has the inner node.
+    [S.reviewTender]: w.hideTender || w.cardLayout ? [] : [rv.tender],
+    [S.reviewCard]: w.hideTender ? [] : [rv.tender],
     [S.reviewPickup]: [rv.pickup],
     [S.reviewAccount]: w.hideReviewAccount ? [] : [rv.account],
     [S.reviewItemCode]: [rv.item, ...rv.more],
@@ -1388,7 +1390,7 @@ describe('the branch it buys at', () => {
 describe('paying with the saved card (owner 2026-12-26)', () => {
   const CARD = 'Spark-4321';
   const paying = { env: { ...ENV, SITEONE_SAVED_CARD: CARD } };
-  const listed = (over = {}) => ({ savedCards: ['Other-8765', CARD], reviewTenderText: 'Payment Method Spark ending in 4321, exp 05/2030', ...over });
+  const listed = (over = {}) => ({ savedCards: ['Other-8765', CARD], cardLayout: true, reviewTenderText: 'Payment Method\n MasterCard XXXX-4321', ...over });
   const expectNoBuy = ({ w, error }, refuse) => {
     expect(error).toMatchObject({ refuse, clicked: false });
     expect(w.placed).toBe(0);
@@ -1435,6 +1437,7 @@ describe('paying with the saved card (owner 2026-12-26)', () => {
     ['the button could pay right there', { cardButtonText: 'Pay Now' }, 'not_saved_card'],
     ['the review says Pay at Branch', { reviewTenderText: 'Payment Method Pay At branch, Lakewood Ranch 238' }, 'not_saved_card'],
     ['the review names another card', { reviewTenderText: 'Payment Method Visa ending in 8765' }, 'not_saved_card'],
+    ['the review shows no way to pay', { hideTender: true }, 'review_fields_unreadable'],
     ['the review names no card number', { reviewTenderText: 'Payment Method Credit Card' }, 'not_saved_card'],
     ['the review names two cards', { reviewTenderText: 'Payment Method Spark-4321 and Visa-8765' }, 'not_saved_card'],
   ])('stops before the click when %s', async (_what, over, refuse) => { expectNoBuy(await run(listed(over), paying), refuse); });

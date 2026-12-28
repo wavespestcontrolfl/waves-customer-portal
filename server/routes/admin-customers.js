@@ -420,10 +420,9 @@ const SERVICE_KEY_ALIASES = {
   mosquito: ['mosquito_monthly'],
   termite_bait: ['termite_bait'],
   termite_bait_installation: ['termite_bait'],
-  rodent_bait: ['rodent_bait_quarterly', 'rodent_monitoring'],
-  rodent_bait_station: ['rodent_bait_quarterly', 'rodent_monitoring'],
-  rodent_bait_stations: ['rodent_bait_quarterly', 'rodent_monitoring'],
-  rodent_monitoring: ['rodent_monitoring'],
+  rodent_bait: ['rodent_bait_quarterly'],
+  rodent_bait_station: ['rodent_bait_quarterly'],
+  rodent_bait_stations: ['rodent_bait_quarterly'],
   rodent_trapping: ['rodent_exclusion'],
   rodent_exclusion: ['rodent_exclusion'],
   trenching: ['termite_liquid'],
@@ -776,8 +775,7 @@ function lineServiceCatalogMatch(line, serviceIndex) {
 
   const text = `${rawKey} ${labelKey}`.replace(/_/g, ' ');
   const pick = (...keys) => keys.map((key) => serviceIndex.byKey.get(key)).find(Boolean);
-  if (/rodent|rat|mouse/.test(text) && /monitor|monthly/.test(text)) return pick('rodent_monitoring');
-  if (/rodent|rat|mouse/.test(text) && /bait|station/.test(text)) return pick('rodent_bait_quarterly') || pick('rodent_monitoring');
+  if (/rodent|rat|mouse/.test(text) && /bait|station|monitor|monthly/.test(text)) return pick('rodent_bait_quarterly');
   if (/rodent|rat|mouse|exclusion|trapping/.test(text)) return pick('rodent_exclusion');
   if (/termite|wdo|subterranean|sentricon/.test(text) && /install|station|bait/.test(text)) return pick('termite_bait');
   if (/termite|wdo/.test(text) && /inspect|letter/.test(text)) return pick('wdo_inspection');
@@ -2111,6 +2109,10 @@ function mapAnnualPrepayTerm(term) {
     updatedAt: term.updated_at,
   };
 }
+
+// The Billing tab as a technician reads it, for the customer screen and the Intelligence Bar.
+const billingForTechnician = (req, customerId) => require('../services/customers/tech-customer-billing')
+  .techCustomerBilling(req, customerId, { mapAnnualPrepayTerm, dateOnlyForApi });
 
 function adminNotificationPrefsDbUpdates(body = {}, existing = {}) {
   const dbUpdates = {};
@@ -4042,7 +4044,7 @@ router.get('/:id', async (req, res, next) => {
     });
     if (!isTechnician) return res.json(payload);
     const techPayload = techSafe360Payload(payload, { technicianId: req.technicianId });
-    const billing = await require('../services/customers/tech-customer-billing').techCustomerBilling(req, c.id, { mapAnnualPrepayTerm, dateOnlyForApi });
+    const billing = await billingForTechnician(req, c.id);
     const bookFor = await require('../services/tech-book-visit').newCustomerBooker(req, c.id);
     res.json({ ...techPayload, ...billing, bookFor });
   } catch (err) { next(err); }
@@ -7627,6 +7629,7 @@ function refundPaymentFromBar({ customerId, paymentId, amount, actor }) {
   });
 }
 module.exports.refundPaymentFromBar = refundPaymentFromBar;
+module.exports.billingForTechnician = billingForTechnician;
 module.exports.setCustomerBillToFromBar = setCustomerBillToFromBar;
 module.exports.setServiceContactsFromBar = setServiceContactsFromBar;
 module.exports.setCustomerAddressFromPick = setCustomerAddressFromPick;

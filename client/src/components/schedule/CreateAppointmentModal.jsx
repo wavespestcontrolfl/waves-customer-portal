@@ -54,7 +54,7 @@ import {
   percentageDiscountDollars,
 } from '../../lib/discountStack';
 import { useDiscountStackingState, ensureStackingFresh } from '../../hooks/useDiscountStacking';
-import { labelNamesRetiredSale, retiredSaleKeyForLabel, retiredSaleServiceKeys, setLawnStandardRetired } from '../../constants/retiredSaleLabels';
+import { REMOVED_SERVICES, labelNamesRetiredSale, retiredSaleKeyForLabel, retiredSaleServiceKeys, setLawnStandardRetired } from '../../constants/retiredSaleLabels';
 import { propertyRelationshipChip } from '../../lib/contact-roles';
 import { addressAskQuery, formatPickedAddress } from '../../lib/addressAsks';
 import AddressAskBox from './AddressAskBox';
@@ -2394,11 +2394,11 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     // the new customer) vouches for its own retired lines on the server
     // (retiredSaleKeysVouchedByAcceptedEstimate), so they stay. A quote owned
     // by another customer is unlinked, lines and all, by the estimate effect
-    // below (codex r2 on #4855). A German roach cleanout is honored at any status.
+    // below (codex r2 on #4855). A German roach cleanout, and work off the list since 2026-12-27, is honored at any status.
     const keptQuote = defaultEstimateId && linkedEstimate && (!linkedEstimate.customerId || String(linkedEstimate.customerId) === String(customerId || ''))
       ? String(linkedEstimate.id)
       : null;
-    const honored = (line) => linkedEstimate.status === 'accepted' || [line.serviceKey, retiredSaleKeyForLabel(line.name)].includes('german_roach');
+    const honored = (line) => linkedEstimate.status === 'accepted' || [line.serviceKey, retiredSaleKeyForLabel(line.name)].some((key) => key === 'german_roach' || REMOVED_SERVICES[key]);
     const drops = (line) => lineIsRetiredSale(line) && !(keptQuote && String(line.sourceEstimateId ?? '') === keptQuote && honored(line));
     setServices((arr) => (arr.some(drops) ? arr.filter((line) => !drops(line)) : arr));
     // The previous customer's search results (a retired row among them) are

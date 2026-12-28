@@ -7,7 +7,7 @@
  *     one request goes out, and nothing here ever sends a second one: not after an error, a timeout or a restart.
  *   - An answer that is not a clear yes or a clear no is "check Amazon": counted in full, the office is told, and no other
  *     Amazon cart can be bought until a person says whether that one went through.
- *   - The limits are the ones every portal order has, checked under their one lock (limitCheck).
+ *   - The limits are the ones every cart order has, one order's and the company's week, checked under their one lock (limitRefusal).
  *   - A yes from Amazon means it has the order. It can still refuse it by email, so the cart says sent, never bought.
  *   - Stock never changes here. The delivery email does that, for what it can match (purchase-receipts/sweep.js).
  */
@@ -18,7 +18,8 @@ const { amazonPunchoutLive } = require('../../config/feature-gates');
 const { portalUrl } = require('../../utils/portal-url');
 const { auditVendorOrder } = require('../audit-log');
 const cxml = require('./amazon-cxml');
-const { caps, capInputError, monthlySpentCents, CAPS_LOCK_KEY, CART_APPROVAL_MS } = require('./order-dispatch');
+const { CAPS_LOCK_KEY, CART_APPROVAL_MS } = require('./order-dispatch');
+const { limitRefusal } = require('./cart-order-dispatch');
 const { whyWords } = require('./cart-stop');
 
 const ADAPTER = 'amazon';
@@ -116,18 +117,6 @@ const countedCents = (cart, { extraCents }) => {
   return taxed + Math.max(cart.tax_cents || 0, Math.ceil(taxed * 0.1));
 };
 
-/** The one limit check for Amazon orders, or null. Buy calls it under CAPS_LOCK_KEY. */
-async function limitCheck(conn, { now, env }) {
-  const limits = caps(env);
-  const spent = await monthlySpentCents(conn, { now });
-  return (cents) => {
-    const bad = capInputError({ ...limits, cents });
-    if (bad) return bad.reason;
-    if (cents > limits.perOrder) return 'over_per_order_cap';
-    return spent + cents > limits.monthly ? 'over_monthly_cap' : null;
-  };
-}
-
 const amazonOrders = (conn) => conn('vendor_orders').whereNotNull('amazon_cart_id');
 // Sent, and nobody knows yet whether Amazon has it: being sent now, or waiting for a person to look.
 const unsettled = (conn) => amazonOrders(conn).whereIn('status', ['placing', 'needs_review']).whereRaw("NULLIF(evidence->>'revokedAt', '') IS NULL");
@@ -154,8 +143,8 @@ async function claimCart(trx, { cartId, totalCents, maxCents, adminId, config, e
   const again = await trx('amazon_carts').where({ status: 'sent' }).whereRaw("split_part(lines->0->>'auxiliaryId', ',', 1) = ?", [cxml.amazonCartOf(cart.lines[0])]).first('id');
   if (again) throw refuse('This Amazon cart was already sent. Fill a new one on Amazon.', 'cart_used');
   const cents = countedCents(cart, config);
-  const over = (await limitCheck(trx, { now, env }))(cents);
-  if (over) throw refuse(`${whyWords(over)}. Nothing was ordered.`, over);
+  const over = await limitRefusal(trx, { cents, now, env });
+  if (over) throw refuse(`${whyWords(over.reason)}. Nothing was ordered.`, over.reason);
   const vendor = await trx('vendors').where({ code: VENDOR_CODE }).first('id');
   const poNumber = `WAVES-${cart.id.replace(/-/g, '').slice(0, 10).toUpperCase()}`;
   await trx('amazon_carts').where({ id: cart.id }).update({ status: 'sent', updated_at: now });
@@ -294,12 +283,14 @@ async function readAmazonCarts({ env = process.env, now = new Date() } = {}) {
     .where((q) => q.where('c.status', 'returned').orWhere((sent) => sent.where('c.status', 'sent').where((s) => s.whereIn('vo.status', ['placing', 'needs_review']).orWhere('vo.updated_at', '>', new Date(now.getTime() - SHOWN_MS)))))
     .orderBy('c.returned_at').select('c.*', 'vo.status as order_status', 'vo.updated_at as order_version', db.raw("vo.request_payload->>'poNumber' as po_number"));
   if (!rows.length) return { on: Boolean(config), carts: [] };
-  const [unclear, limitOf] = await Promise.all([unsettled(db).first('id'), limitCheck(db, { now, env })]);
+  const unclear = await unsettled(db).first('id');
+  const overs = new Map();
+  if (config) for (const row of rows) if (row.status === 'returned') overs.set(row.id, await limitRefusal(db, { cents: countedCents(row, config), now, env }));
   const blocked = (cart) => {
     if (!config) return 'Amazon ordering is switched off.';
     if (unclear) return 'Check the last Amazon order first.';
-    const over = limitOf(countedCents(cart, config));
-    return over && whyWords(over);
+    const over = overs.get(cart.id);
+    return over && whyWords(over.reason);
   };
   return { on: Boolean(config), carts: rows.map((row) => cartView(row, { config, blocked, now })) };
 }

@@ -26,7 +26,7 @@ jest.mock('../services/intelligence-bar/circuit-breaker', () => ({
   })),
 }));
 jest.mock('../services/intelligence-bar/tool-events', () => ({ recordToolEvent: jest.fn() }));
-jest.mock('../config/models', () => ({ FLAGSHIP: 'test-model' }));
+jest.mock('../config/models', () => ({ FLAGSHIP: 'test-model', anthropicThinkingAlwaysOn: () => false }));
 jest.mock('../services/intelligence-bar/pending-actions', () => ({
   ...jest.requireActual('../services/intelligence-bar/pending-actions'),
   createPendingAction: (...args) => mockCreatePendingAction(...args),

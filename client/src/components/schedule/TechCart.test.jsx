@@ -27,7 +27,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 const mount = (isAdmin, children = null) => render(
   <MemoryRouter initialEntries={['/admin/schedule']}><StockOrdersProvider isAdmin={isAdmin} onStale={vi.fn()}>{children}<OrderCart /></StockOrdersProvider></MemoryRouter>,
 );
-const tech = (lines) => { answers['tech-cart'] = { readAt: '2026-12-23T10:00:00Z', lines }; };
+const tech = (lines, rest = {}) => { answers['tech-cart'] = { readAt: '2026-12-23T10:00:00Z', lines, ...rest }; };
 
 describe('the technician cart', () => {
   it('asks for one store at a time, and never shows a price', async () => {
@@ -67,6 +67,30 @@ describe('the technician cart', () => {
     expect(screen.getByRole('button', { name: 'Ask from North Supply' })).toBeTruthy();
   });
 
+  it('one who buys on their own taps Order, and Ask where the office has to look', async () => {
+    tech([line('a', 'Synthetic spray'), line('b', 'Synthetic dust', { store: SOUTH, why: 'store_by_hand' })], { buys: true });
+    mount(false);
+    fireEvent.click(await screen.findByRole('button', { name: 'Cart 2' }));
+    expect(screen.getByRole('button', { name: 'Ask from South Supply' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Ask from North Supply' })).toBeNull();
+    answers.post = { request: { id: 'r-a', status: 'open', source: 'tech_cart', unit: 'oz', requested_quantity: '20', updated_at: '2026-12-23T10:00:09Z' } };
+    fireEvent.click(screen.getByRole('button', { name: 'One more Synthetic spray' }));
+    const order = screen.getByRole('button', { name: 'Order from North Supply' });
+    await waitFor(() => expect(order.disabled).toBe(false));
+    fireEvent.click(order); // it says what it saw, the new amount too: the server buys nothing else
+    await waitFor(() => expect(posts().at(-1)).toEqual(['/admin/inventory/tech-cart/order', { requestIds: ['r-a'], buy: { storeId: 's1', quantities: { 'r-a': 20 } } }]));
+    expect(screen.getByRole('dialog').textContent).not.toMatch(/\$|price/);
+  });
+
+  it('a line whose amount cannot be changed any more is an Ask, also for one who buys on their own', async () => {
+    tech([line('a', 'Synthetic spray', { order: { cart: true, orderSize: size, onList: 'Asked', request: null } }), line('b', 'Synthetic dust', { store: SOUTH, order: null })], { buys: true });
+    mount(false);
+    fireEvent.click(await screen.findByRole('button', { name: 'Cart 2' }));
+    expect(screen.queryByRole('button', { name: /^Order from/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Ask from North Supply' }));
+    await waitFor(() => expect(posts()).toEqual([['/admin/inventory/tech-cart/order', { requestIds: ['r-a'] }]]));
+  });
+
   it('shows what was sent, with nothing left to tap', async () => {
     const sent = { order: { cart: true, orderSize: size, onList: 'Ordered', request: null } };
     tech([line('a', 'Synthetic spray', { ...sent, state: 'ordered' }), line('b', 'Synthetic dust', { ...sent, state: 'asked' })]);
@@ -78,6 +102,22 @@ describe('the technician cart', () => {
     const buttons = within(dialog).getAllByRole('button');
     expect(buttons).toHaveLength(1);
     expect(buttons[0].getAttribute('aria-label')).toBe('Close');
+  });
+
+  it('while an order is on its way the open cart follows it by itself', async () => {
+    const sent = (state) => line('a', 'Synthetic spray', { state, order: { cart: true, orderSize: size, onList: 'Asked', request: null } });
+    tech([sent('approved')], { buys: true });
+    mount(false);
+    const button = await screen.findByRole('button', { name: 'Cart 1' });
+    vi.useFakeTimers();
+    await act(async () => { fireEvent.click(button); });
+    expect(screen.getByText('Ordering')).toBeTruthy();
+    tech([sent('asked')], { buys: true });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+    expect(screen.queryByText('Ordering')).toBeNull();
+    const reads = adminFetch.mock.calls.length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+    expect(adminFetch.mock.calls.length).toBe(reads); // nothing on its way, nothing asked
   });
 
   it('shows what the office decided meanwhile, on opening the cart and on coming back to the page', async () => {
@@ -114,12 +154,12 @@ describe('the technician cart', () => {
 
 describe('the office sees what a technician asked', () => {
   it('approves in one tap, asks before a decline, and shows the week', async () => {
-    answers['order-cart'] = { readAt: '2026-12-23T10:00:00Z', lines: [], techs: { limitCents: 50000, asked: [line('a', 'Synthetic spray', { techId: 't1', techName: 'Sam Example', state: 'asked', costCents: 10000, plusShipping: false, coming: true })], spent: [{ techId: 't1', name: 'Sam Example', cents: 18800 }] } };
+    answers['order-cart'] = { readAt: '2026-12-23T10:00:00Z', lines: [], techs: { asked: [line('a', 'Synthetic spray', { techId: 't1', techName: 'Sam Example', state: 'asked', costCents: 10000, plusShipping: false, coming: true })], spent: [{ techId: 't1', name: 'Sam Example', cents: 18800 }] } };
     mount(true);
     fireEvent.click(await screen.findByRole('button', { name: 'Cart 1' }));
     expect(screen.getByText('Sam asked, $100.00')).toBeTruthy();
     expect(screen.getByText(/Already being bought/)).toBeTruthy();
-    expect(screen.getByText('$188.00 of $500.00')).toBeTruthy();
+    expect(screen.getByText('$188.00')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Approve Sam' }));
     await waitFor(() => expect(posts()).toEqual([['/admin/inventory/tech-cart/decide', { requestIds: ['r-a'], approve: true }]]));
     fireEvent.click(await screen.findByRole('button', { name: 'Decline Sam' }));
@@ -131,16 +171,37 @@ describe('the office sees what a technician asked', () => {
 });
 
 describe('the office buys what a technician asked for', () => {
-  const asked = (quote) => { answers['order-cart'] = { readAt: '2026-12-23T10:00:00Z', lines: [], sent: [], orderStores: [], techs: { limitCents: 50000, quotes: quote ? { q1: quote } : {}, asked: [line('a', 'Synthetic spray', { techId: 't1', techName: 'Sam Example', state: 'asked', askKey: 'q1', branch: 'Sarasota', costCents: 10000, plusShipping: false })], spent: [{ techId: 't1', name: 'Sam Example', cents: 40000 }] } }; };
-  it('at the store total, with the branch and the week next to it', async () => {
+  const asked = (quote) => { answers['order-cart'] = { readAt: '2026-12-23T10:00:00Z', lines: [], sent: [], orderStores: [], techs: { quotes: quote ? { q1: quote } : {}, asked: [line('a', 'Synthetic spray', { techId: 't1', techName: 'Sam Example', state: 'asked', askKey: 'q1', branch: 'Sarasota', costCents: 10000, plusShipping: false })], spent: [{ techId: 't1', name: 'Sam Example', cents: 40000 }] } }; };
+  it('at the store total, with the branch next to it', async () => {
     asked({ id: 'q1', state: 'ready', count: 1, inStock: 1, totalCents: 10700, branchId: '9', branch: 'Sarasota' });
     mount(true);
     fireEvent.click(await screen.findByRole('button', { name: 'Cart 1' }));
     expect(screen.getByText('Pick up: Sarasota')).toBeTruthy();
-    expect(screen.getByText("Over Sam's limit for the week")).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Approve|Order/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Buy from North Supply for $107.00' }));
     await waitFor(() => expect(posts()).toEqual([['/admin/inventory/order-cart/buy', { quoteId: 'q1', totalCents: 10700 }]]));
+  });
+
+  it('unless they buy on their own: then it can only be declined', async () => {
+    asked({ id: 'q1', state: 'ready', count: 1, inStock: 1, totalCents: 10700, branchId: '9', branch: 'Sarasota' });
+    answers['order-cart'].techs.asked[0].auto = true;
+    mount(true);
+    fireEvent.click(await screen.findByRole('button', { name: 'Cart 1' }));
+    expect(screen.getByText('Sam is ordering, $100.00')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Approve|^Order|Buy/ })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Decline Sam' })).toBeTruthy();
+  });
+
+  it('and the open cart follows it by itself, also once the price is there', async () => {
+    asked({ id: 'q1', state: 'ready', count: 1, inStock: 1, totalCents: 10700, branchId: '9', branch: 'Sarasota' });
+    answers['order-cart'].techs.asked[0].auto = true;
+    mount(true);
+    const button = await screen.findByRole('button', { name: 'Cart 1' });
+    vi.useFakeTimers();
+    await act(async () => { fireEvent.click(button); });
+    answers['order-cart'].techs.asked[0].auto = false; // handed to the office
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+    expect(screen.getByRole('button', { name: 'Buy from North Supply for $107.00' })).toBeTruthy();
   });
 
   it('or asks the store again when the price is too old', async () => {
@@ -158,7 +219,7 @@ describe('orders that came back to the office', () => {
     ['from two asks', ['Sarasota', 'Sarasota'], ['2026-12-23T09:00:00Z', '2026-12-23T09:30:00Z']],
   ])('%s are asked again one at a time', async (_what, branches, times) => {
     const back = (key, branch, askedAt) => line(key, `Synthetic ${key}`, { techId: 't1', techName: 'Sam Example', state: 'asked', askKey: null, askedAt, branch, costCents: 10000, plusShipping: false });
-    answers['order-cart'] = { readAt: '2026-12-23T10:00:00Z', lines: [], sent: [], orderStores: [], techs: { limitCents: 50000, quotes: {}, asked: [back('a', branches[0], times[0]), back('b', branches[1], times[1])], spent: [] } };
+    answers['order-cart'] = { readAt: '2026-12-23T10:00:00Z', lines: [], sent: [], orderStores: [], techs: { quotes: {}, asked: [back('a', branches[0], times[0]), back('b', branches[1], times[1])], spent: [] } };
     mount(true);
     fireEvent.click(await screen.findByRole('button', { name: 'Cart 2' }));
     fireEvent.click(screen.getAllByRole('button', { name: 'Approve Sam' })[0]);
@@ -168,10 +229,10 @@ describe('orders that came back to the office', () => {
 
 describe('what the technicians spent', () => {
   it('can be opened with nothing in the office cart', async () => {
-    answers['order-cart'] = { readAt: '2026-12-23T10:00:00Z', lines: [], techs: { limitCents: 50000, asked: [], spent: [{ techId: 't1', name: 'Sam Example', cents: 18800 }] } };
+    answers['order-cart'] = { readAt: '2026-12-23T10:00:00Z', lines: [], techs: { asked: [], spent: [{ techId: 't1', name: 'Sam Example', cents: 18800 }] } };
     mount(true);
     fireEvent.click(await screen.findByRole('button', { name: 'Tech spending, $188.00' }));
-    expect(screen.getByText('$188.00 of $500.00')).toBeTruthy();
+    expect(screen.getByText('$188.00')).toBeTruthy();
   });
 });
 

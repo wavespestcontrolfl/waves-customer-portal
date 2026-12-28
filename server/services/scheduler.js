@@ -4772,6 +4772,8 @@ function initScheduledJobs() {
   // (purchase_receipt_lines' own UNIQUE constraint is the hard backstop).
   // =========================================================================
   cron.schedule('*/15 * * * *', async () => {
+    // Technicians who buy on their own: what the order Mac left undecided or untold when it stopped (it logs its own errors).
+    await require('./procurement/tech-auto-buy').settleTechBuys().catch(() => {});
     if (!gateEnvValue('GATE_PURCHASE_RECEIPT_RESTOCK')) return;
     try {
       await runExclusive('purchase-receipt-restock', async () => {
@@ -4791,8 +4793,7 @@ function initScheduledJobs() {
         // right after the sweep, so it never races another tick over the
         // same lines. Self-gated (also cheap to check twice).
         if (gateEnvValue('GATE_INVENTORY_AGENT')) {
-          const { runInventoryAgent } = require('./purchase-receipts/inventory-agent');
-          const agentResult = await runInventoryAgent();
+          const agentResult = await require('./purchase-receipts/inventory-agent').runInventoryAgent();
           if (!agentResult.skipped && shouldLogInventoryAgentSummary(agentResult)) {
             logger.info(`[inventory-agent] ${agentResult.logged} logged, ${agentResult.held} held for a person, `
               + `${agentResult.ignored} ignored, ${agentResult.stillPending} still pending, ${agentResult.errors} error(s)`);

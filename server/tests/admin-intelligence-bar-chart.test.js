@@ -13,7 +13,7 @@ jest.mock('@anthropic-ai/sdk', () => jest.fn().mockImplementation(() => ({ messa
 jest.mock('../models/db', () => jest.fn(() => ({ insert: jest.fn(async () => undefined) })));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/intelligence-bar/tool-events', () => ({ recordToolEvent: jest.fn() }));
-jest.mock('../config/models', () => ({ FLAGSHIP: 'test-model', WORKHORSE: 'test-model' }));
+jest.mock('../config/models', () => ({ FLAGSHIP: 'test-model', WORKHORSE: 'test-model', anthropicThinkingAlwaysOn: () => false }));
 jest.mock('../services/ai-chart-run', () => ({ runChart: (...a) => mockRunChart(...a), aiChartsEnabled: (...a) => mockEnabled(...a) }));
 // The saved task: what checkpoint was given is what a later snapshot shows, as in the real store.
 jest.mock('../services/intelligence-bar/tasks', () => {
