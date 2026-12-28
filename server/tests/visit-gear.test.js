@@ -74,6 +74,14 @@ describe('visit gear', () => {
     expect(keys('Waves Assessment')).toEqual([]);
   });
 
+  test('a Brief pictures the go-to traps and sealing materials, and leaves the rest of the gear to Truck', async () => {
+    const brief = async (serviceType, visitNumber) => (await gearForCard({ facts: { serviceId: 'v1', serviceType }, procedure: { programKey: 'rodent', visitNumber }, products: [], conn: () => ({ whereIn: () => ({ select: async () => [] }) }) }));
+    const sealing = await brief('Rodent Exclusion Service', 3);
+    expect(sealing.map(({ name }) => name)).toEqual(['Copper mesh', 'Hardware cloth, 1/4 in', 'DAP Concrete sealant, walls', 'ASI 502 silicone, metal', 'Steel wool']);
+    expect(sealing.every(({ photo }) => /^data:image\/webp;base64,.+#/.test(photo))).toBe(true);
+    expect((await brief('Rodent Trapping Service', 2)).map(({ name }) => name)).toEqual(['Victor rat snap traps']);
+  });
+
   test('every entry names a real protocol visit and known gear', () => {
     for (const [visit, { keys: gear }] of Object.entries(VISIT_GEAR)) {
       const [program, number] = visit.split('/');
