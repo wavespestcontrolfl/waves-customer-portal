@@ -9,23 +9,23 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { isEnabled, payerStatementAutoCloseLive } = require('../config/feature-gates');
 const { etDateString } = require('../utils/datetime-et');
-const { finalizeStatement } = require('./payer-statements');
+const { finalizeStatement, loadStatementLines } = require('./payer-statements');
 const { sendStatementEmail, resolveApRecipient } = require('./payer-statement-email');
 const { raiseAdminAlert } = require('./admin-alert-compose');
 const { fitAction } = require('./admin-alert-names');
 const { openAdminAlertKeys, closeAdminAlertKeys } = require('./admin-alert-episodes');
 
 const KEY = 'payer-statement-close:';
-const NOTHING_OWED = 'STATEMENT_NOTHING_OWED';
 
-async function ring(statement, company, kind) {
-  const amount = `$${Number(statement.total).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  const visits = `${statement.invoice_count} ${Number(statement.invoice_count) === 1 ? 'visit' : 'visits'}`;
+async function ring(statement, company, kind, { owed, count }) {
+  const amount = `$${owed.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const visits = `${count} ${count === 1 ? 'visit' : 'visits'}`;
   const why = {
     ready: `${amount} for ${visits}; the month has ended and it is not sent.`,
     no_email: `${amount} for ${visits} cannot go out until they have a billing email.`,
     failed: `${amount} for ${visits} is closed, but the email did not go out.`,
   }[kind];
+  // A changed amount rewrites the standing bell without ringing it again.
   await raiseAdminAlert('billing', {
     area: 'Billing',
     action: fitAction('Billing', company || 'a company', [(who) => `send ${who}'s monthly statement`, (who) => `send ${who}'s statement`]),
@@ -35,60 +35,60 @@ async function ring(statement, company, kind) {
     subject: { type: 'check', id: `payer-statement:${statement.id}` },
     doneWhen: 'statement_sent',
     who: 'person',
-  }, { dedupeKey: `${KEY}${statement.id}:${kind}`, bellDefault: true });
+  }, { dedupeKey: `${KEY}${statement.id}:${kind}`, bellDefault: true, refreshOnDedupe: true, ringOnRefresh: () => false });
 }
 
-/** Closes and emails one statement. Returns 'sent', 'failed', or 'nothing_owed' (left open, no email). */
 async function closeAndSend(statement, conn) {
   try {
-    await conn.transaction(async (trx) => {
-      const frozen = await finalizeStatement(statement.id, { database: trx });
-      // The close recounts what is still owed; a statement that comes to $0 is put back as it was.
-      if (!(Number(frozen.total) > 0)) throw Object.assign(new Error(NOTHING_OWED), { code: NOTHING_OWED });
-    });
+    await conn.transaction((trx) => finalizeStatement(statement.id, { database: trx }));
     const delivery = await sendStatementEmail(statement.id, { firstDelivery: true, database: conn });
     return delivery.ok ? 'sent' : 'failed';
   } catch (err) {
-    if (err.code === NOTHING_OWED) return 'nothing_owed';
     logger.error(`[payer-statement-autoclose] statement ${statement.id} failed: ${err.message}`);
     return 'failed';
   }
 }
 
 async function handleStatement(statement, conn, live) {
+  // What is owed now: a visit voided or paid since the last rollup is not in it.
+  const lines = await loadStatementLines(statement.id, conn, { status: 'open' });
+  const owed = lines.reduce((sum, line) => sum + Number(line.total), 0);
+  if (!(owed > 0)) return 'nothing_owed';
   const { apEmail, company } = await resolveApRecipient(statement, conn);
   const outcome = !apEmail ? 'no_email' : live ? await closeAndSend(statement, conn) : 'ready';
-  if (['ready', 'no_email', 'failed'].includes(outcome)) await ring(statement, company, outcome);
+  if (outcome !== 'sent') await ring(statement, company, outcome, { owed, count: lines.length });
   return outcome;
 }
 
-/** Closes the bell of every statement that has since been sent, paid or voided. */
-async function settleBells(conn) {
+/** Closes every bell this run did not confirm. A failed send keeps its bell while the statement is closed but unsent. */
+async function settleBells(conn, outcomes) {
   const keys = await openAdminAlertKeys(conn, KEY);
   if (!keys.length) return;
-  const idOf = (key) => key.slice(KEY.length).split(':')[0];
-  const waiting = await conn('payer_statements').whereIn('id', keys.map(idOf)).whereIn('status', ['open', 'finalized']).pluck('id');
-  const still = new Set(waiting.map(String));
-  await closeAdminAlertKeys(conn, keys.filter((key) => !still.has(idOf(key))), 'statement_sent');
+  const bells = keys.map((key) => {
+    const [id, kind] = key.slice(KEY.length).split(':');
+    return { key, id, kind };
+  });
+  const unsent = await conn('payer_statements').whereIn('id', bells.map((bell) => bell.id)).where({ status: 'finalized' }).pluck('id');
+  const unsentIds = new Set(unsent.map(String));
+  const stands = ({ id, kind }) => ['error', kind].includes(outcomes.get(id)) || (kind === 'failed' && unsentIds.has(id));
+  await closeAdminAlertKeys(conn, bells.filter((bell) => !stands(bell)).map((bell) => bell.key), 'statement_sent');
 }
 
 async function runMonthEndStatements({ conn = db, today = etDateString() } = {}) {
   if (!isEnabled('payerStatements')) return { skipped: 'gate_off' };
   const live = payerStatementAutoCloseLive();
-  const ended = await conn('payer_statements')
-    .where({ status: 'open' })
-    .where('period_end', '<', today)
-    .where('total', '>', 0)
-    .orderBy('id');
+  const ended = await conn('payer_statements').where({ status: 'open' }).where('period_end', '<', today).orderBy('id');
+  const outcomes = new Map();
   const counts = {};
   for (const statement of ended) {
     const outcome = await handleStatement(statement, conn, live).catch((err) => {
       logger.error(`[payer-statement-autoclose] statement ${statement.id}: ${err.message}`);
       return 'error';
     });
+    outcomes.set(String(statement.id), outcome);
     counts[outcome] = (counts[outcome] || 0) + 1;
   }
-  await settleBells(conn);
+  await settleBells(conn, outcomes);
   return { live, ...counts };
 }
 

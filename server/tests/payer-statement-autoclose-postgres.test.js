@@ -54,11 +54,16 @@ describeDb('month-end company statements', () => {
       payer_id: payerId, period_start: `${month}-01`, period_end: `${month}-28`, status: 'open', terms_snapshot: 'net30',
       total, subtotal: total, invoice_count: 1, token: randomUUID(),
     }).returning('id');
-    await db('invoices').insert({
-      id: randomUUID(), customer_id: customerId, payer_id: payerId, payer_statement_id: row.id, invoice_number: `QA-${randomUUID().slice(0, 8)}`,
-      token: randomUUID(), status: invoiceStatus, subtotal: total, tax_amount: 0, total, line_items: '[]',
-    });
+    await addVisit(row.id, payerId, { status: invoiceStatus, total });
     return row.id;
+  }
+  async function addVisit(statementId, payerId, { status = 'draft', total }) {
+    const id = randomUUID();
+    await db('invoices').insert({
+      id, customer_id: customerId, payer_id: payerId, payer_statement_id: statementId, invoice_number: `QA-${id.slice(0, 8)}`,
+      token: randomUUID(), status, subtotal: total, tax_amount: 0, total, line_items: '[]',
+    });
+    return id;
   }
   const run = () => runMonthEndStatements({ today: '2020-06-01' });
   const read = (id) => db('payer_statements').where({ id }).first();
@@ -88,6 +93,22 @@ describeDb('month-end company statements', () => {
     process.env[GATE] = 'true';
     await run();
     expect((await bells(id))[0].done_at).not.toBeNull();
+  });
+
+  test('the preview follows what is owed: voiding one visit lowers it, voiding the last one clears the bell', async () => {
+    delete process.env[GATE];
+    const id = await statement({ total: 200 });
+    const second = await addVisit(id, payerIds[0], { total: 150 });
+    await run();
+    expect((await bells(id))[0].body).toContain('$350.00 for 2 visits');
+    await db('invoices').where({ id: second }).update({ status: 'void' });
+    await run();
+    expect((await bells(id))[0]).toMatchObject({ done_at: null, body: expect.stringContaining('$200.00 for 1 visit') });
+    await db('invoices').where({ payer_statement_id: id }).update({ status: 'void' });
+    await run();
+    const rows = await bells(id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].done_at).not.toBeNull();
   });
 
   test('a month still running is left alone', async () => {
