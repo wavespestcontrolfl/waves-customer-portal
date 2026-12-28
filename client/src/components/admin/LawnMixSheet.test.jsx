@@ -64,6 +64,7 @@ describe("the lawn mix sheet", () => {
     expect(mix.getByText("Fixture heat note.")).toBeInTheDocument();
     expect(mix.getByRole("button", { name: "1 gal" })).toBeInTheDocument();
     expect(amountBeside(mix, "Celsius")).toHaveTextContent("Add 11.6 g");
+    expect(mix.getByText("Measure with: Celsius cup")).toBeInTheDocument();
     expect(screen.getAllByText("Celsius")).toHaveLength(1);
     expect(section("Only if you see it").getByText("Arena")).toBeInTheDocument();
     expect(screen.queryByText("Whole lawn")).toBeNull();
