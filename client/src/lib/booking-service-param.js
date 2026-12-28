@@ -34,10 +34,10 @@ export const UNLOCKED_SPECIALTY_SERVICES = Object.freeze([
   ['lawn_fungus_one_time', 'One-Time Lawn Fungus Control Service', 60, 'sprout', 'One lawn fungus treatment'], ['rodent_inspection', 'Rodent Inspection Service', 45, 'mouse', 'Thorough interior, attic, and exterior rodent inspection'],
   ['mosquito_misting_service', 'Mosquito Misting Service Plan', 45, 'bug', 'Mosquito misting system maintenance and service'], ['mosquito_misting_refill', 'Mosquito Misting Refill', 30, 'bug', 'Mosquito misting tank refill and check'],
 ].map(([id, label, duration, icon, desc]) => Object.freeze({ id, label, duration, icon, desc })));
-export const PACKAGE_SERVICE_IDS = new Set(['cockroach_control', 'german_roach', 'flea_tick', 'vehicle_german_roach']);
-const SINGLE_SELECT_SERVICE_IDS = new Set([...PACKAGE_SERVICE_IDS, 'area_addon_fire_ant_yard']);
-export const isSingleSelectBooking = ({ tokenEntry, quotedServiceLabel, multiServiceEnabled, selectedServiceIds }) => Boolean(tokenEntry || quotedServiceLabel || !multiServiceEnabled || (Array.isArray(selectedServiceIds) && selectedServiceIds.some((id) => SINGLE_SELECT_SERVICE_IDS.has(id))));
-export const visibleChipServices = (selected, core) => [...selected.filter((s) => !core.some((c) => c.id === s.id)), ...core];
+// Bookable only from a quote already sent (owner 2026-12-27).
+const NO_LONGER_SOLD = new Set(['tick_control', 'area_addon_fire_ant_yard', 'area_addon_web_sweep']);
+// The office books or quotes these (owner 2026-12-28): a plain link never opens their times.
+const OFFICE_BOOKS = new Set(['termite', 'rodent', 'bora_care']);
 
 export const MAX_BOOKING_SERVICES = 3;
 
@@ -72,3 +72,7 @@ export function parseServiceParam(param, validIds) {
     .filter(Boolean);
   return [...new Set(ids)].slice(0, MAX_BOOKING_SERVICES);
 }
+
+// The services a /book link may open. `quoted`: the link comes from an estimate.
+export const bookableServiceIds = (param, validIds, { tokenEntry, quoted }) => parseServiceParam(param, validIds)
+  .filter((id) => (tokenEntry || !NO_LONGER_SOLD.has(id)) && (quoted || !OFFICE_BOOKS.has(id)));

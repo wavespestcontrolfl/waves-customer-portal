@@ -103,6 +103,7 @@ function stubFetch({ config, confirmMode, browseDay, defaultPayload } = {}) {
     if (parsed.pathname.endsWith('/booking/confirm')) {
       // A 2xx whose body doesn't parse (captive portal, truncation).
       if (confirmMode === 'non-json') return { ok: true, status: 200, json: async () => { throw new Error('unparseable'); } };
+      if (confirmMode === 'taken') return jsonResponse({ error: 'That time was just taken.' }, 409);
       return jsonResponse({ confirmationCode: 'WPC-1234' });
     }
     if (parsed.searchParams.has('date_from')) {
@@ -266,7 +267,7 @@ describe('PublicBookingPage customers-only gate (GATE_BOOKING_CUSTOMERS_ONLY)', 
   it('signing in from a link that names a service still says it leads to booking', async () => {
     stubFetch({ config: { enabled: true, customers_only: true } });
 
-    render(<MemoryRouter initialEntries={['/book?service=rodent']}><PublicBookingPage /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/book?service=pest_control']}><PublicBookingPage /></MemoryRouter>);
 
     expect(await screen.findByRole('heading', { name: 'Book your next visit' })).toBeInTheDocument();
     expect(screen.getByLabelText('Mobile number')).toBeInTheDocument();
@@ -333,15 +334,13 @@ describe('PublicBookingPage customers-only gate (GATE_BOOKING_CUSTOMERS_ONLY)', 
     expect(screen.queryByText('Book your next visit')).not.toBeInTheDocument();
   });
 
-  it('a signed-in customer on a link that names a service still gets the booking steps', async () => {
+  it.each(['termite', 'rodent', 'bora-care', 'termite+rodent', 'gutter-cleaning'])('a signed-in customer on an old %s link sees their visits', async (service) => {
     authState.isAuthenticated = true;
     authState.customer = { id: 'cust-1' };
-    stubFetch({ config: { enabled: true, customers_only: true, multi_service: true } });
-
-    render(<MemoryRouter initialEntries={['/book?service=rodent']}><PublicBookingPage /></MemoryRouter>);
-
-    expect(await screen.findByLabelText('Service address')).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'Your visits' })).not.toBeInTheDocument();
+    const fetchMock = stubFetch({ config: { enabled: true, customers_only: true, multi_service: true } });
+    render(<MemoryRouter initialEntries={[`/book?service=${service}`]}><PublicBookingPage /></MemoryRouter>);
+    expect(await screen.findByRole('heading', { name: 'No visits scheduled' })).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/booking/availability'))).toBe(false);
   });
 
   it('token entries never ride the ambient portal session — no bearer, no prefill, no body customer_id', async () => {
@@ -584,7 +583,6 @@ describe('PublicBookingPage contact phone normalization', () => {
 });
 
 describe('PublicBookingPage ?service= names', () => {
-  const chip = (name) => screen.queryByRole('button', { name: new RegExp(`^${name}$`) });
   const renderAt = (url) => render(<MemoryRouter initialEntries={[url]}><PublicBookingPage /></MemoryRouter>);
   const fillAddress = async () => {
     fireEvent.change(await screen.findByLabelText('Service address'), { target: { value: '123 Main St' } });
@@ -596,79 +594,40 @@ describe('PublicBookingPage ?service= names', () => {
     const fetchMock = stubFetch({ config: { enabled: true, multi_service: true } });
     renderAt('/book');
     await fillAddress();
-    await waitFor(() => expect(chip('Pest Control')).toHaveAttribute('aria-pressed', 'true'));
     fireEvent.click(screen.getByRole('button', { name: /Find my best times/ }));
     await screen.findByRole('button', { name: /^Choose 9:00 AM/ });
     expect(new URL(String(availabilityCalls(fetchMock)[0][0]), 'https://portal.test').searchParams.get('service_type')).toBe('pest_control');
   });
 
-  it('a website name (mosquito-control) preselects Mosquito Control, not Pest Control', async () => {
+  it('a website name (mosquito-control) books Mosquito Control, not Pest Control', async () => {
     const fetchMock = stubFetch({ config: { enabled: true, multi_service: true } });
     renderAt('/book?service=mosquito-control');
     await fillAddress();
-    await waitFor(() => expect(chip('Mosquito Control')).toHaveAttribute('aria-pressed', 'true'));
-    expect(chip('Pest Control')).toHaveAttribute('aria-pressed', 'false');
     fireEvent.click(screen.getByRole('button', { name: /Find my best times/ }));
     await screen.findByRole('button', { name: /^Choose 9:00 AM/ });
     expect(new URL(String(availabilityCalls(fetchMock)[0][0]), 'https://portal.test').searchParams.get('service_type')).toBe('mosquito');
   });
 
-  it('an unreadable name starts with nothing selected and holds the continue button until one is picked', async () => {
+  it.each(['/book?service=gutter-cleaning', '/book?service=termite', '/book?service=gutter-cleaning&estimate_id=est-1&estimate_token=tok-1'])('%s has no service to book: call or text, never a list', async (url) => {
     const fetchMock = stubFetch({ config: { enabled: true, multi_service: true } });
-    renderAt('/book?service=gutter-cleaning');
-    await fillAddress();
-    expect(await screen.findByText('Pick your service.')).toBeInTheDocument();
-    const next = screen.getByRole('button', { name: /Find my best times/ });
-    expect(next).toBeDisabled();
-    for (const name of ['Pest Control', 'Mosquito Control']) expect(chip(name)).toHaveAttribute('aria-pressed', 'false');
-    fireEvent.click(next);
+    renderAt(url);
+    expect(await screen.findByRole('heading', { name: 'Call or text us to book' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Service address')).not.toBeInTheDocument();
     expect(availabilityCalls(fetchMock)).toHaveLength(0);
-
-    fireEvent.click(chip('Mosquito Control'));
-    await waitFor(() => expect(screen.getByRole('button', { name: /Find my best times/ })).toBeEnabled());
-    expect(screen.queryByText('Pick your service.')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Find my best times/ }));
-    await screen.findByRole('button', { name: /^Choose 9:00 AM/ });
-    expect(new URL(String(availabilityCalls(fetchMock)[0][0]), 'https://portal.test').searchParams.get('service_type')).toBe('mosquito');
   });
 
-  it('an unreadable name still shows the chips when multi-service is off (one at a time)', async () => {
-    stubFetch({ config: { enabled: true, multi_service: false } });
-    renderAt('/book?service=gutter-cleaning');
-    await fillAddress();
-    expect(await screen.findByText('Pick your service.')).toBeInTheDocument();
-    fireEvent.click(chip('Lawn Care'));
-    fireEvent.click(chip('Rodent Control'));
-    expect(chip('Lawn Care')).toHaveAttribute('aria-pressed', 'false');
-    expect(chip('Rodent Control')).toHaveAttribute('aria-pressed', 'true');
-  });
-
-  it('a token entry with an unreadable name shows the chips (single select) and holds the continue button', async () => {
+  it.each(['termite', 'rodent', 'bora-care', 'mosquito-control'])('a quote link for %s still books what was quoted, with no service list', async (service) => {
     stubFetch({ config: { enabled: true, multi_service: true } });
-    renderAt('/book?service=gutter-cleaning&estimate_id=est-1&estimate_token=tok-1');
-    await fillAddress();
-    expect(await screen.findByText('Pick your service.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Find my best times/ })).toBeDisabled();
-    fireEvent.click(chip('Termite Inspection'));
-    fireEvent.click(chip('Rodent Control'));
-    expect(chip('Termite Inspection')).toHaveAttribute('aria-pressed', 'false');
-    expect(chip('Rodent Control')).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('button', { name: /Find my best times/ })).toBeEnabled();
-  });
-
-  it('a token entry with a readable name keeps the chips hidden', async () => {
-    stubFetch({ config: { enabled: true, multi_service: true } });
-    renderAt('/book?service=mosquito-control&estimate_id=est-1&estimate_token=tok-1');
+    renderAt(`/book?service=${service}&estimate_id=est-1&estimate_token=tok-1`);
     await fillAddress();
     await waitFor(() => expect(screen.getByRole('button', { name: /Find my best times/ })).toBeEnabled());
-    expect(chip('Mosquito Control')).not.toBeInTheDocument();
-    expect(chip('Pest Control')).not.toBeInTheDocument();
-    expect(screen.queryByText('Pick your service.')).not.toBeInTheDocument();
+    expect(screen.queryByText(/What can we help with|Pick up to 3/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Pest Control' })).not.toBeInTheDocument();
   });
 
   it('quotes 2-hour arrival windows on step 2 and step 3 even for 60-min and 90-min services', async () => {
     stubFetch({ config: { enabled: true, multi_service: false } });
-    renderAt('/book?service=termite');
+    renderAt('/book?service=termite&estimate_id=est-1&estimate_token=tok-1');
     await fillAddress();
     fireEvent.click(screen.getByRole('button', { name: /Find my best times/ }));
     expect(await screen.findByText(/within 2 hours of the time you pick/i)).toBeInTheDocument();
@@ -742,86 +701,91 @@ describe('PublicBookingPage ?service= names', () => {
   });
 });
 
+describe('PublicBookingPage one screen for a signed-in customer', () => {
+  const day = futureDay(3);
+  const later = futureDay(4);
+  const slot = (start_time, extra = {}) => ({ start_time, end_time: '10:00', start_label: start_time, slot_sig: `sig-${start_time}`, ...extra });
+  const offer = {
+    capture_token: 'capture-1',
+    days: [{ date: day, fullDate: 'Soon', slots: [slot('09:00'), slot('13:00')] }, { date: later, fullDate: 'Later', slots: [slot('08:00')] }],
+    slots: [{ date: day, start_time: '09:00' }],
+  };
+  const open = (service = 'pest_control', options = {}) => {
+    authState.isAuthenticated = true;
+    authState.customer = {
+      id: 'member-1', firstName: 'Jordan', lastName: 'Sample', phone: '9415550199', email: 'jordan@example.com',
+      address: { line1: '450 Palm Way', line2: 'Unit 2B', city: 'Sarasota', state: 'FL', zip: '34236' },
+    };
+    const fetchMock = stubFetch({ config: { enabled: true, customers_only: true, multi_service: true }, defaultPayload: offer, ...options });
+    render(<MemoryRouter initialEntries={[`/book?service=${service}`]}><PublicBookingPage /></MemoryRouter>);
+    return fetchMock;
+  };
+  const times = () => screen.getAllByRole('button', { name: /Arriving/ });
+  const sent = (path) => apiMock.fetchRaw.mock.calls.filter(([url]) => String(url).includes(path));
+
+  it('opens on the service, the saved address and its times, and books with one tap and Book', async () => {
+    open();
+    expect(await screen.findByRole('heading', { name: 'Pest Control' })).toBeInTheDocument();
+    expect(await screen.findByText('450 Palm Way, Unit 2B, Sarasota')).toBeInTheDocument();
+    await screen.findByRole('heading', { name: 'Best times' });
+    expect(screen.queryByText(/What can we help with|Pick up to 3/)).not.toBeInTheDocument();
+    const query = new URL(String(sent('/booking/availability')[0][0]), 'https://portal.test').searchParams;
+    expect(Object.fromEntries(['service_type', 'address', 'unit', 'city', 'zip'].map((key) => [key, query.get(key)])))
+      .toEqual({ service_type: 'pest_control', address: '450 Palm Way', unit: 'Unit 2B', city: 'Sarasota', zip: '34236' });
+
+    expect(screen.getByRole('button', { name: 'Book' })).toBeDisabled();
+    fireEvent.click(times()[0]);
+    fireEvent.click(screen.getByRole('button', { name: /^Book .*9–11 AM$/ }));
+    expect(await screen.findByRole('heading', { name: /re booked/ })).toBeInTheDocument();
+    const body = JSON.parse(sent('/booking/confirm')[0][1].body);
+    expect(body).toMatchObject({ customer_id: 'member-1', service_id: 'pest_control', slot_date: day, slot_start: '09:00', slot_sig: 'sig-09:00' });
+  });
+
+  it('a day on the calendar lists all of its times', async () => {
+    open('lawn-care');
+    await screen.findByRole('heading', { name: 'Best times' });
+    expect(times()).toHaveLength(1);
+    fireEvent.click(screen.getAllByRole('button').find((button) => button.textContent === String(Number(later.slice(8))) && !button.disabled));
+    expect(times()).toHaveLength(2);
+    fireEvent.click(times()[1]);
+    expect(screen.getByRole('button', { name: /^Book .*8–10 AM$/ })).toBeEnabled();
+  });
+
+  it('later days ask for the next two weeks', async () => {
+    open('pest_control', { browseDay: { date: futureDay(16), fullDate: 'Far', slots: [slot('11:00')] } });
+    await screen.findByRole('heading', { name: 'Best times' });
+    fireEvent.click(screen.getByRole('button', { name: 'Later days' }));
+    await waitFor(() => expect(sent('date_from')).toHaveLength(1));
+    const query = new URL(String(sent('date_from')[0][0]), 'https://portal.test').searchParams;
+    expect((new Date(query.get('date_to')) - new Date(query.get('date_from'))) / 86400000).toBe(13);
+  });
+
+  it('a changed address looks up times once, when saved, with nothing left of the old one', async () => {
+    open();
+    await screen.findByRole('heading', { name: 'Best times' });
+    const before = sent('/booking/availability').length;
+    fireEvent.click(screen.getByRole('button', { name: 'Change' }));
+    fireEvent.change(screen.getByLabelText('Service address'), { target: { value: '900 Oak St' } });
+    expect(sent('/booking/availability')).toHaveLength(before);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent('/booking/availability')).toHaveLength(before + 1));
+    const query = new URL(String(sent('/booking/availability').at(-1)[0]), 'https://portal.test').searchParams;
+    expect([query.get('address'), query.get('unit'), query.get('city'), query.get('zip')]).toEqual(['900 Oak St', null, null, null]);
+  });
+
+  it('a time someone else took says so, clears the pick and loads fresh times', async () => {
+    open('pest_control', { confirmMode: 'taken' });
+    await screen.findByRole('heading', { name: 'Best times' });
+    const before = sent('/booking/availability').length;
+    fireEvent.click(times()[0]);
+    fireEvent.click(screen.getByRole('button', { name: /^Book / }));
+    expect(await screen.findByText('That time was just taken.')).toBeInTheDocument();
+    expect(sent('/booking/availability')).toHaveLength(before + 1);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Book' })).toBeDisabled());
+  });
+});
+
 describe('PublicBookingPage member saved-address auto-fill', () => {
-  it('auto-fills a signed-in member address and sends it on availability without re-typing', async () => {
-    authState.isAuthenticated = true;
-    authState.customer = {
-      id: 'member-1',
-      firstName: 'Jordan',
-      lastName: 'Sample',
-      phone: '9415550199',
-      email: 'jordan@example.com',
-      address: {
-        line1: '450 Palm Way',
-        line2: 'Unit 2B',
-        city: 'Sarasota',
-        state: 'FL',
-        zip: '34236',
-      },
-    };
-    stubFetch({ config: { enabled: true, customers_only: true } });
-
-    render(<MemoryRouter initialEntries={['/book?service=rodent']}><PublicBookingPage /></MemoryRouter>);
-
-    expect(await screen.findByDisplayValue('450 Palm Way')).toBeInTheDocument();
-    expect(screen.getByDisplayValue('Unit 2B')).toBeInTheDocument();
-    expect(screen.getByText(/Using your saved address/)).toBeInTheDocument();
-
-    const next = screen.getByRole('button', { name: /Find my best times/ });
-    expect(next).toBeEnabled();
-    fireEvent.click(next);
-    await screen.findByRole('button', { name: /^Choose 9:00 AM/ });
-
-    const availCall = apiMock.fetchRaw.mock.calls.find(([url]) => String(url).includes('/booking/availability'));
-    expect(availCall).toBeTruthy();
-    const parsed = new URL(String(availCall[0]), 'https://portal.test');
-    expect(parsed.searchParams.get('service_type')).toBe('rodent');
-    expect(parsed.searchParams.get('address')).toBe('450 Palm Way');
-    expect(parsed.searchParams.get('unit')).toBe('Unit 2B');
-    expect(parsed.searchParams.get('city')).toBe('Sarasota');
-    expect(parsed.searchParams.get('state')).toBe('FL');
-    expect(parsed.searchParams.get('zip')).toBe('34236');
-  });
-
-  it('allows editing or clearing the auto-filled street without snapping back or leaking old city/zip', async () => {
-    authState.isAuthenticated = true;
-    authState.customer = {
-      id: 'member-1',
-      firstName: 'Jordan',
-      lastName: 'Sample',
-      phone: '9415550199',
-      email: 'jordan@example.com',
-      address: {
-        line1: '450 Palm Way',
-        line2: 'Unit 2B',
-        city: 'Sarasota',
-        state: 'FL',
-        zip: '34236',
-      },
-    };
-    stubFetch({ config: { enabled: true, customers_only: true } });
-
-    render(<MemoryRouter initialEntries={['/book?service=pest_control']}><PublicBookingPage /></MemoryRouter>);
-    const streetInput = await screen.findByLabelText('Service address');
-    expect(streetInput).toHaveValue('450 Palm Way');
-
-    fireEvent.change(streetInput, { target: { value: '' } });
-    expect(streetInput).toHaveValue('');
-    expect(screen.queryByText(/Using your saved address/)).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Find my best times/ })).toBeDisabled();
-
-    fireEvent.change(streetInput, { target: { value: '900 Oak St' } });
-    fireEvent.click(screen.getByRole('button', { name: /Find my best times/ }));
-    await screen.findByRole('button', { name: /^Choose 9:00 AM/ });
-
-    const availCall = apiMock.fetchRaw.mock.calls.find(([url]) => String(url).includes('/booking/availability'));
-    const parsed = new URL(String(availCall[0]), 'https://portal.test');
-    expect(parsed.searchParams.get('address')).toBe('900 Oak St');
-    expect(parsed.searchParams.get('city')).toBeNull();
-    expect(parsed.searchParams.get('zip')).toBeNull();
-    expect(parsed.searchParams.get('unit')).toBeNull();
-  });
-
   it('never auto-fills an ambient signed-in member address on a token-entry booking link', async () => {
     authState.isAuthenticated = true;
     authState.customer = {
@@ -843,49 +807,6 @@ describe('PublicBookingPage member saved-address auto-fill', () => {
     expect(streetInput).toHaveValue('');
     expect(screen.queryByText(/Using your saved address/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Find my best times/ })).toBeDisabled();
-  });
-
-  it('preserves a saved unit when the prefilled street loses focus or blur-geocodes to the same street', async () => {
-    authState.isAuthenticated = true;
-    authState.customer = {
-      id: 'member-1',
-      firstName: 'Jordan',
-      lastName: 'Sample',
-      phone: '9415550199',
-      email: 'jordan@example.com',
-      address: {
-        line1: '450 Palm Way',
-        line2: 'Unit 2B',
-        city: 'Sarasota',
-        state: 'FL',
-        zip: '34236',
-      },
-    };
-    stubFetch({ config: { enabled: true, customers_only: true } });
-
-    render(<MemoryRouter initialEntries={['/book?service=rodent']}><PublicBookingPage /></MemoryRouter>);
-
-    const streetInput = await screen.findByLabelText('Service address');
-    const unitInput = screen.getByLabelText('Apartment or unit (optional)');
-    expect(streetInput).toHaveValue('450 Palm Way');
-    expect(streetInput).toHaveAttribute('data-geocode-on-blur', 'false');
-    expect(unitInput).toHaveValue('Unit 2B');
-
-    // Leaving the auto-focused prefilled input does not geocode or clear the unit.
-    fireEvent.blur(streetInput);
-    expect(unitInput).toHaveValue('Unit 2B');
-
-    // Editing and re-entering the same street enables blur-geocode, yet sameAutocompleteAddress keeps the unit.
-    fireEvent.change(streetInput, { target: { value: '451 Palm Way' } });
-    fireEvent.change(streetInput, { target: { value: '450 Palm Way' } });
-    fireEvent.change(unitInput, { target: { value: 'Unit 2B' } });
-    expect(streetInput).toHaveAttribute('data-geocode-on-blur', 'true');
-    fireEvent.blur(streetInput);
-    expect(unitInput).toHaveValue('Unit 2B');
-
-    // Switching to a different suggestion without a subpremise still clears the old unit.
-    fireEvent.click(screen.getByRole('button', { name: 'Choose address with Apt A' }));
-    expect(unitInput).toHaveValue('Apt A');
   });
 
   it('accepts unlocked specialty quote links (?service=cockroach_control) through availability and confirm', async () => {

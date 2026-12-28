@@ -2,7 +2,6 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import AddressAutocomplete, { sameAutocompleteAddress } from '../components/AddressAutocomplete';
 import { Button } from '../components/Button';
-import Icon from '../components/Icon';
 import { WavesShell } from '../components/brand';
 import { COLORS, FONTS } from '../theme-brand';
 import { fireGlassConfetti, useGlassSurface } from '../glass/glass-engine';
@@ -11,12 +10,13 @@ import WavesAIScheduleSearch from '../components/booking/WavesAIScheduleSearch';
 import SchedulePicker from '../components/booking/SchedulePicker';
 import CantFindTimeBlock from '../components/booking/CantFindTimeBlock';
 import CustomerVisits from '../components/booking/CustomerVisits';
+import OneServiceBooking, { CallOrText } from '../components/booking/OneServiceBooking';
 import { track, FUNNEL_EVENTS } from '../lib/analytics/events';
 import { useAuth } from '../hooks/useAuth';
 import { api } from '../utils/api';
 import { ESTIMATE_QUOTE_URL } from '../lib/estimateMarketingRedirects';
 import { WAVES_SUPPORT_PHONE_DISPLAY, WAVES_SUPPORT_PHONE_TEL } from '../constants/business';
-import { parseServiceParam, UNLOCKED_SPECIALTY_SERVICES, isSingleSelectBooking, visibleChipServices } from '../lib/booking-service-param';
+import { bookableServiceIds, UNLOCKED_SPECIALTY_SERVICES } from '../lib/booking-service-param';
 import { etDateString, addETDays } from '../lib/timezone';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
@@ -85,13 +85,17 @@ function savedCustomerAddress(customer) {
 // estimate-token entries, accepted-estimate links, and already-signed-in
 // customers skip the gate entirely (the server re-verifies their tokens at
 // /confirm either way). A signed-in customer with no service in the link is not
-// asked for one: they see their own visits.
-function bookingView({ customersOnly, tokenEntry, isAuthenticated, serviceParam }) {
-  if (tokenEntry) return 'steps';
+// asked for one: they see their own visits. A link that names one opens straight to
+// its times, on one screen; a link from a quote keeps the quote's own steps.
+// Steps with no service to book show Call and Text.
+function bookingView({ customersOnly, tokenEntry, isAuthenticated, service, serviceNamed, quoted }) {
+  const steps = service ? 'steps' : 'call';
+  if (tokenEntry) return steps;
   if (customersOnly === null) return 'checking';
-  if (!customersOnly) return 'steps';
+  if (!customersOnly) return steps;
   if (!isAuthenticated) return 'verify';
-  return serviceParam ? 'steps' : 'visits';
+  if (!serviceNamed) return 'visits';
+  return quoted ? steps : 'one';
 }
 
 // Signing in from a link that names a service leads to booking it; a bare entry
@@ -149,8 +153,6 @@ const SERVICES = [
   { id: 'bora_care', label: 'Bora-Care Wood Treatment Service', duration: 120, icon: 'shield', desc: 'Borate treatment for termites, beetles & wood-decay fungi' },
 ];
 const ALL_SERVICES = [...SERVICES, ...UNLOCKED_SPECIALTY_SERVICES];
-// Bookable only from a quote already sent (owner 2026-12-27).
-const NO_LONGER_SOLD = new Set(['tick_control', 'area_addon_fire_ant_yard', 'area_addon_web_sweep']);
 
 // Keep in sync with the server's ONE_TIME_BOOKING_SOURCE_VALUES
 // (services/self-booking-plan-sync.js) — a source missing here posts a
@@ -290,12 +292,10 @@ export default function PublicBookingPage() {
   const tokenEntry = !!(estimateTokenParam || acceptTokenParam);
   // ?service= may be a composite id from a multi-service recovery link
   // (a+b+c) — parse every valid component; unknown parts drop.
+  const quoted = [tokenEntry, estimateIdParam, quotedServiceLabel].some(Boolean);
   const initialServiceIds = serviceParam === null
     ? [SERVICES[0].id]
-    : parseServiceParam(serviceParam, ALL_SERVICES.map((s) => s.id).filter((id) => tokenEntry || !NO_LONGER_SOLD.has(id)));
-  // The link named a service we cannot read: start with nothing selected and
-  // show the chips (all entries, token links included) until one is picked.
-  const serviceUnreadable = initialServiceIds.length === 0;
+    : bookableServiceIds(serviceParam, ALL_SERVICES.map((s) => s.id), { tokenEntry, quoted });
   const isEmbedded = window !== window.parent;
 
   // Post height updates to parent when embedded in an iframe
@@ -327,10 +327,6 @@ export default function PublicBookingPage() {
     isAuthenticated && !tokenEntry ? api.fetchRaw(url, options) : fetch(url, options)
   ), [isAuthenticated, tokenEntry]);
   const [customersOnly, setCustomersOnly] = useState(null);
-  // Multi-service selector (GATE_MULTI_SERVICE_BOOKING) — fail-closed:
-  // renders only when /booking/config affirms; the server also refuses
-  // composite service keys while the gate is off.
-  const [multiServiceEnabled, setMultiServiceEnabled] = useState(false);
   // "Can't find a time?" block + preferred-time form (GATE_BOOK_PREFERRED_TIME)
   // — fail-closed: renders only when /booking/config affirms.
   const [preferredTimeEnabled, setPreferredTimeEnabled] = useState(false);
@@ -358,13 +354,11 @@ export default function PublicBookingPage() {
         if (cancelled) return;
         setCustomersOnly(cfg?.customers_only === true);
         setPreferredTimeEnabled(cfg?.preferred_time === true);
-        const multiOn = cfg?.multi_service === true;
-        setMultiServiceEnabled(multiOn);
         // Kill-switch fail-closed for deep/recovery links: a composite
         // ?service= selection must collapse to its first service when the
         // gate is off — otherwise the server normalizes the composite key
         // to '' and /confirm rejects every slot (#2957 codex r4).
-        if (!multiOn) {
+        if (cfg?.multi_service !== true) {
           setSelectedServiceIds((prev) => (prev.length > 1 ? [prev[0]] : prev));
         }
       })
@@ -396,41 +390,9 @@ export default function PublicBookingPage() {
     // Keyed on the joined id string deliberately — the arrays are rebuilt
     // each render; the string is the stable identity.
   ), [selectedServiceIds.join('+')]);
-  // No service picked yet (unreadable ?service=) pins the wizard to step 1:
+  // No service (unreadable ?service=) pins the wizard to step 1:
   // availability, slot search, capture and confirm all need a service.
   const step = service ? stepState : 1;
-  // One service at a time when the link is token-bound, carries a quoted
-  // label, or the multi-service gate is off; otherwise up to 3.
-  const singleSelect = isSingleSelectBooking({ tokenEntry, quotedServiceLabel, multiServiceEnabled, selectedServiceIds });
-  const toggleService = (id) => {
-    setSelectedServiceIds((prev) => {
-      if (singleSelect) return [id];
-      if (prev.includes(id)) {
-        // The anchor (first selection) can't be removed below one service.
-        const next = prev.filter((x) => x !== id);
-        return next.length ? next : prev;
-      }
-      return prev.length >= 3 ? prev : [...prev, id];
-    });
-    // A different service set voids EVERY previously fetched offer — the
-    // old slot_sigs were minted for the old scope and /confirm would
-    // reject them (#2957 codex P2). Clear the main availability AND the
-    // AI-search/browse/open-day slot sources so step 2 refetches for the
-    // new scope.
-    setAvailability([]);
-    setAvailabilityLoaded(false);
-    setRankedSlots([]);
-    setSelectedDate(null);
-    setSelectedSlot(null);
-    setSlotMovedNotice('');
-    setSearchResult(null);
-    setBrowseDays(null);
-    // Bump the same sequence the address edit uses: any IN-FLIGHT
-    // find-slots/browse/availability response for the old service scope
-    // fails its seq guard instead of repopulating stale-scope slot_sigs
-    // (#2957 codex r3).
-    addressLookupSeqRef.current += 1;
-  };
   const [address, setAddress] = useState({ line1: '', line2: '', formatted: '', city: '', state: 'FL', zip: '' });
   const [coords, setCoords] = useState(null);
   const [availability, setAvailability] = useState([]);
@@ -697,6 +659,9 @@ export default function PublicBookingPage() {
     } catch { /* best-effort */ }
   }, []);
 
+  const serviceNamed = !!(serviceParam && service);
+  const view = bookingView({ customersOnly, tokenEntry, isAuthenticated, service, serviceNamed, quoted });
+
   // Top of the booking funnel — fires once on mount.
   useEffect(() => {
     // `source` comes from the public query string — map to a known enum so a
@@ -708,8 +673,8 @@ export default function PublicBookingPage() {
   }, []);
 
   useEffect(() => {
-    if (step === 2) loadAvailability();
-  }, [step, loadAvailability]);
+    if (step === 2 || (view === 'one' && step === 1)) loadAvailability();
+  }, [step, view, loadAvailability]);
 
   // Restore ?slot=YYYY-MM-DD|HH:MM from abandoned-booking recovery links once
   // availability loads; if the recovered date is outside the default window,
@@ -884,6 +849,8 @@ export default function PublicBookingPage() {
     : RECURRING_SERVICE_PATTERNS[cadenceServiceId] || null;
 
   const handleConfirm = async () => {
+    let status;
+    let failure = null;
     setLoading(true);
     setError('');
     setRefusal(null);
@@ -964,6 +931,7 @@ export default function PublicBookingPage() {
           },
         }),
       });
+      status = res.status;
       // Non-JSON tolerance applies to ERROR statuses only (audit S3-17): a
       // proxy 5xx shouldn't surface a parse error. A 2xx that doesn't parse
       // is different — claiming "You're booked!" off a captive-portal or
@@ -997,8 +965,10 @@ export default function PublicBookingPage() {
       fireGlassConfetti(window.innerWidth / 2, window.innerHeight / 3);
     } catch (err) {
       setError(err.message);
+      failure = { status, message: err.message };
     }
     setLoading(false);
+    return failure;
   };
 
   // ── customers-only gate handlers ──
@@ -1031,7 +1001,6 @@ export default function PublicBookingPage() {
     setGateSending(false);
     if (!ok) setGateFailedVerifies((n) => n + 1);
   };
-  const view = bookingView({ customersOnly, tokenEntry, isAuthenticated, serviceParam });
 
   // ── shared styles ──
   // CTAs use <Button variant="primary"|"tertiary"> (see usages below).
@@ -1087,7 +1056,7 @@ export default function PublicBookingPage() {
     }
   };
 
-  const onPickDate = async (date) => {
+  const onPickDate = async (date, dateTo) => {
     appliedSlotParamRef.current = true;
     latestPickedDateRef.current = date;
     // Also bind to the address: a same-date browse started for address A must
@@ -1113,7 +1082,7 @@ export default function PublicBookingPage() {
         duration_minutes: String(service.duration),
         expand: 'open',
         date_from: date,
-        date_to: date,
+        date_to: dateTo,
       });
       if (estimateIdParam) params.set('estimate_id', estimateIdParam);
       if (coords?.lat && coords?.lng) { params.set('lat', String(coords.lat)); params.set('lng', String(coords.lng)); }
@@ -1185,7 +1154,7 @@ export default function PublicBookingPage() {
         {/* Customers-only verification gate (GATE_BOOKING_CUSTOMERS_ONLY) */}
         {view === 'verify' && (
           <div data-booking-motion="" style={{ animation: 'slideUp 0.4s ease-out' }}>
-            <SignInIntro booking={!!serviceParam} />
+            <SignInIntro booking={serviceNamed} />
 
             {gateStep === 'phone' ? (
               <>
@@ -1312,6 +1281,19 @@ export default function PublicBookingPage() {
 
         {view === 'visits' && <CustomerVisits key={authCustomer?.id} customer={authCustomer} />}
 
+        {view === 'one' && (
+          <OneServiceBooking
+            service={service} address={address} booked={step === 4} secureCardUrl={secureCardUrl} error={error} refusal={refusal}
+            booking={{ days: availability, rankedSlots, selectedSlot, loading, windowDays: browseDays, firstDay: browseMin, windowFrom: pickedDate,
+              windowLoading: browseLoading, windowError: browseError, onPick: (slot) => selectSlot(slot.date, slot),
+              onWindow: onPickDate, onTaken: () => { setSelectedSlot(null); loadAvailability(); } }}
+            onSaveAddress={({ coords: found, ...next }) => { updateAddress(next); setCoords(found); }}
+            onBook={handleConfirm}
+          />
+        )}
+
+        {view === 'call' && <CallOrText title="Call or text us to book" />}
+
         {view === 'steps' && (<>
 
         {/* STEP 1 — Address */}
@@ -1320,51 +1302,6 @@ export default function PublicBookingPage() {
             <h1 style={{ fontSize: 22, fontWeight: 600, color: COLORS.glassNavy, marginBottom: 8, marginTop: 0, letterSpacing: '-0.5px' }}>
               Find a date &amp; time that works for you
             </h1>
-            {((multiServiceEnabled && !quotedServiceLabel && !tokenEntry) || serviceUnreadable) && (
-              <div style={{ marginTop: 18 }}>
-                <div style={{ fontSize: 14, fontWeight: 600, color: COLORS.glassNavy, marginBottom: 8 }}>
-                  What can we help with?{' '}
-                  <span style={{ fontWeight: 400, color: '#475569' }}>
-                    {!selectedServices.length
-                      ? 'Pick your service.'
-                      : singleSelect ? '' : 'Pick up to 3 — one visit, one arrival window.'}
-                  </span>
-                </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                  {visibleChipServices(selectedServices, SERVICES).map((s) => {
-                    const selected = selectedServiceIds.includes(s.id);
-                    return (
-                      <button
-                        key={s.id}
-                        type="button"
-                        onClick={() => toggleService(s.id)}
-                        aria-pressed={selected}
-                        className="waves-focus-ring"
-                        style={{
-                          padding: '11px 14px',
-                          minHeight: 44,
-                          borderRadius: 999,
-                          fontSize: 14,
-                          fontWeight: 600,
-                          border: `1.5px solid ${selected ? COLORS.glassNavy : '#D1D5DB'}`,
-                          background: selected ? COLORS.glassNavy : '#fff',
-                          color: selected ? '#fff' : COLORS.glassNavy,
-                          cursor: 'pointer',
-                        }}
-                      >
-                        {selected && <Icon name="check" size={14} strokeWidth={2.5} style={{ marginRight: 5, verticalAlign: -2 }} />}
-                        {s.label}
-                      </button>
-                    );
-                  })}
-                </div>
-                {selectedServices.length > 1 && (
-                  <div style={{ marginTop: 8, fontSize: 14, color: '#475569' }}>
-                    {service.label} — about {Math.round(service.duration / 60 * 10) / 10} hours in one visit.
-                  </div>
-                )}
-              </div>
-            )}
             <div style={{ display: 'grid', gap: 14, marginBottom: 24, marginTop: 18 }}>
               <div>
                 <AddressAutocomplete
@@ -1536,7 +1473,7 @@ export default function PublicBookingPage() {
                     max={browseMax}
                     placeholder="mm/dd/yyyy"
                     value={pickedDate || ''}
-                    onChange={(e) => onPickDate(e.target.value)}
+                    onChange={(e) => onPickDate(e.target.value, e.target.value)}
                     className="waves-focus-ring" style={inputStyle}
                   />
                   <div style={{ fontSize: 14, color: COLORS.slate600, marginTop: 8 }}>
@@ -1552,7 +1489,7 @@ export default function PublicBookingPage() {
                     {browseError}{' '}
                     <button
                       type="button"
-                      onClick={() => onPickDate(pickedDate)}
+                      onClick={() => onPickDate(pickedDate, pickedDate)}
                       style={{ border: 0, padding: 0, background: 'none', color: COLORS.wavesBlue, font: 'inherit', fontWeight: 700, cursor: 'pointer' }}
                     >
                       Try again
