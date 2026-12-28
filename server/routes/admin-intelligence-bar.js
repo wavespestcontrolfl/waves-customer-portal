@@ -4020,10 +4020,18 @@ function canReadOwnerAlerts(req, context) {
   return req.techRole === 'admin' && context !== 'agent_estimate' && context !== 'tech' && ibFullAccess(req);
 }
 
+// A change the model asks for. For words said earlier, with no signal, only a house note or the finish of that visit gets
+// a card (services/glasses-late-words.js). The short path makes only other changes, so it takes no such words.
+async function proposeForModel(request) {
+  const tooLate = require('../services/glasses-late-words').refusal(request.req.spokenEarlier, request.toolUse);
+  return tooLate ? { failed: true, modelResult: tooLate } : proposePendingWrite(request);
+}
+
 // Words from the microphone, as one new request: never a resumed task, a photo, pasted text or a picked customer.
 function takesVoiceFastPath(req, images) {
   return require('../config/feature-gates').ibVoiceFastLive() && req.body.dictation_used === true && req.body.pasted_text !== true
-    && !req.ibResumedTask && !images.length && !req.body.selected_target && !ibWritesDisabled();
+    && !req.ibResumedTask && !images.length && !req.body.selected_target && !ibWritesDisabled()
+    && !req.spokenEarlier?.at;
 }
 
 // A spoken command on the short path (services/intelligence-bar/voice-fast.js). The card is made by proposePendingWrite,
@@ -4641,7 +4649,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
             errorMessage = result.error;
           } else {
           try {
-            const proposed = await proposePendingWrite({
+            const proposed = await proposeForModel({
               toolUse,
               req,
               context,

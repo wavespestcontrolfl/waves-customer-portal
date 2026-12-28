@@ -189,6 +189,7 @@
  *   GATE_IB_EN_ROUTE=true (the Intelligence Bar's mark_en_route write tool, owner ruling 2026-12-24: an admin can mark ONE of today's visits En route by running the Schedule page's status handler (PUT /admin/schedule/:id/status) in process, on a confirm card (never owner-direct). It MESSAGES THE CUSTOMER that their technician is on the way. Needs GATE_IB_PLATFORM. Read at call time via ibEnRouteLive(), strict 'true', dark by default; off = the tool is not offered and a forced call refuses, sending nothing.)
  *   GATE_IB_SPLIT_VISIT=true (the Intelligence Bar's split_visit write tool, owner ruling 2026-12-24: an admin can separate ONE service from a shared stop by running the day board's split (visit-groups.js splitChild) on a confirm card (never owner-direct). It sends nothing and can't be put back. Needs GATE_IB_PLATFORM. Read at call time via ibSplitVisitLive(), strict 'true'; unset = kill)
  *   GATE_IB_LABEL_PHOTO=true (the Intelligence Bar's label_visit_photo write tool, owner "Yes, add 3 through 8." 2026-12-28: an admin says what the last photo of an open visit shows and it is saved as that photo's label, on a confirm card (never owner-direct), through the photo list's own writer and its check of customer wording. It has a gate because the customer reads the label on the visit report. It sends nothing and uses no model of its own. From the glasses, with app 1.17, it takes the photo he took last, by its time, or none; with GATE_GLASSES_PRESS_FINISH on, this card takes the double press too. Needs GATE_IB_PLATFORM. Read at call time via ibLabelPhotoLive(), strict 'true', dark by default; unset = kill)
+ *   GATE_GLASSES_LATE_COMMANDS=true (needs GATE_GLASSES_COMMANDS and app 1.17; a command spoken with no signal is kept on the iPhone and sent when there is signal, owner "Yes, add 3 through 8." 2026-12-28. It has a gate because words run later than he said them. Only a house note, the finish of the visit he was at and look-ups may (owner "Yes." 2026-12-28), only on the same day and only when no word points at the moment or place he said them; else nothing runs and he hears them again (services/glasses-late-words.js, checked again where every change is proposed). Every change is still a card with its own readback and its own two presses; a press is never kept. The app keeps words only after an answer said `keep`. Read at call time via glassesLateCommandsLive(), strict 'true', dark by default; off = words older than two minutes are refused and nothing new is kept, as before. Kill: unset.)
  *   GATE_IB_COMPLETE_VISIT=true (the Intelligence Bar's complete_visit write tool, owner ruling 2026-12-24: an admin can complete ONE of today's regular pest visits or pest re-services by running the Complete sheet's own completion (complete-scheduled-service.js) on a confirm card (never owner-direct) that lists the products, the report, what the customer is sent and the bill. It asks for anything missing. Needs GATE_IB_PLATFORM. Read at call time via ibCompleteVisitLive(), strict 'true'; unset = kill)
  *   GATE_IB_COMPLETE_TREE_LAWN=true (needs GATE_IB_COMPLETE_VISIT; complete_visit also takes regular tree & shrub visits and lawn re-services, owner "Yes, build the glasses plan in that order" 2026-12-28. Same card, same completion, same refusals: it asks for the product, amount and method, and the square feet where that method or product needs them. It has a gate because it messages the customer and can bill or charge a saved card. With GATE_GLASSES_PRESS_FINISH on, these cards take the double press too. Read at call time via ibCompleteTreeLawnLive(), strict 'true', dark by default; off = these visits are refused like any other kind. Kill: unset.)
  *   GATE_IB_COMPLETE_TRAP_MOSQUITO=true (needs GATE_IB_COMPLETE_VISIT; complete_visit also takes rodent trapping visits (traps set or checked, and caught) and mosquito visits (the gallons of the visit's own mix, or a product and its amount), owner "Yes, build the glasses plan in that order" 2026-12-28. Same card, same completion, same refusals. It has a gate because it messages the customer and can bill or charge a saved card. With GATE_GLASSES_PRESS_FINISH on, these cards take the double press too. Read at call time via ibCompleteTrapMosquitoLive(), strict 'true', dark by default; off = these visits are refused like any other kind. Kill: unset.)
@@ -5294,6 +5295,11 @@ function ibSplitVisitLive() {
   return process.env.GATE_IB_SPLIT_VISIT === 'true' && gateEnvValue('GATE_IB_PLATFORM');
 }
 
+// GATE_GLASSES_LATE_COMMANDS read at CALL time: strict `=== 'true'`, dark. Words said with no signal come later. Kill: unset.
+function glassesLateCommandsLive() {
+  return process.env.GATE_GLASSES_LATE_COMMANDS === 'true' && glassesCommandsLive();
+}
+
 // GATE_IB_LABEL_PHOTO read at CALL time: strict `=== 'true'`, dark, and it needs GATE_IB_PLATFORM. The Intelligence
 // Bar's label_visit_photo tool (services/intelligence-bar/photo-label-tools.js). It messages nobody. Kill: unset.
 function ibLabelPhotoLive() {
@@ -8319,6 +8325,7 @@ module.exports.ibSocialPostLive = ibSocialPostLive;
 module.exports.ibEnRouteLive = ibEnRouteLive;
 module.exports.ibSplitVisitLive = ibSplitVisitLive;
 module.exports.ibLabelPhotoLive = ibLabelPhotoLive;
+module.exports.glassesLateCommandsLive = glassesLateCommandsLive;
 module.exports.ibCompleteVisitLive = ibCompleteVisitLive;
 module.exports.ibCompleteTreeLawnLive = ibCompleteTreeLawnLive;
 module.exports.ibCompleteTrapMosquitoLive = ibCompleteTrapMosquitoLive;

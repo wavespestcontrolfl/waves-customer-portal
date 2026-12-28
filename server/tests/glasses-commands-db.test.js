@@ -312,6 +312,107 @@ suite('commands from the glasses', () => {
       expect(mockModel).not.toHaveBeenCalled();
     });
 
+    describe('said with no signal and sent later', () => {
+      const LATER = 5000; // said just before, so a run after midnight still has the same day
+      const late = (text, over = {}) => say(text, { late: true, at: Date.now() - LATER, ...over });
+      beforeEach(() => { process.env.GATE_GLASSES_LATE_COMMANDS = 'true'; process.env.GATE_GLASSES_SOS = 'true'; });
+      afterEach(() => { delete process.env.GATE_GLASSES_LATE_COMMANDS; delete process.env.GATE_GLASSES_SOS; });
+
+      const note = (id) => uses('add_house_note', { customer_id: id, note: 'The gate sticks' });
+      const waiting = async () => Number((await db('ib_pending_actions').where({ requested_by: owner, status: 'pending' }).count('* as n').first()).n);
+
+      test('a house note makes a card, says from when it is, and the same id runs once', async () => {
+        const { id: customer } = await visitFor('Ida');
+        const id = uuid(), text = `House note for Ida ${name}: the gate sticks`;
+        mockModel.mockResolvedValueOnce(uses('discover_capabilities', { query: 'house note' })).mockResolvedValueOnce(note(customer)).mockResolvedValueOnce(words('It waits on the card.'));
+        const { body } = await late(text, { id });
+        expect(body).toMatchObject({ cardId: expect.any(String), ends: 'phone', keep: true, say: expect.stringMatching(/^From \d+:\d\d [AP]M, with no signal\. .*It waits on your phone\.$/) });
+        const asked = mockModel.mock.calls.length;
+        expect((await late(text, { id })).body.say).toMatch(/I have that one already\. Look at your phone\.$/);
+        expect(mockModel).toHaveBeenCalledTimes(asked);
+      }, 30000);
+
+      test('whatever the model makes of allowed words, another change is refused, the card beside it is taken back, and he says it again', async () => {
+        const { id: customer, visitId } = await visitFor('Ivy');
+        const text = `House note for Ivy ${name}: the gate sticks, and Friday fits better`;
+        const before = await waiting();
+        mockModel.mockResolvedValueOnce(uses('discover_capabilities', { query: 'assign technician' })).mockResolvedValueOnce(uses('assign_technician', { service_ids: [visitId], technician_name: 'Synthetic glasses owner' }))
+          .mockResolvedValueOnce(uses('discover_capabilities', { query: 'house note' })).mockResolvedValueOnce(note(customer)).mockResolvedValue(words('Both wait on the card.'));
+        const { body } = await late(text);
+        mockModel.mockReset();
+        expect(body).toMatchObject({ again: true, ends: null, say: expect.stringContaining('Nothing was done.') });
+        expect(body).not.toHaveProperty('cardId');
+        expect(await waiting()).toBe(before);
+        expect((await rows())[0]).toMatchObject({ outcome: 'say_again' });
+      }, 30000);
+
+      test('a late command that needs an answer is said again: his next words are for now', async () => {
+        mockModel.mockResolvedValueOnce(words('Which house do you mean?'));
+        expect((await late('Add a house note, the gate sticks')).body).toMatchObject({ again: true, ends: null });
+        mockModel.mockResolvedValueOnce(unknown()).mockResolvedValueOnce(words('Which one?'));
+        await say('Text her');
+        expect(JSON.stringify(longCalls().at(-1).messages)).not.toContain('gate sticks');
+      }, 30000);
+
+      test.each([
+        ['words that point at the moment', 'What is my next stop?', {}],
+        ['a message', 'Email Ida that I finished the treatment', {}],
+        ['a change that is not on the list', 'Move Ida to Friday', {}],
+        ['words from another day', 'What did we use for Ida', { at: Date.now() - 26 * 60 * 60 * 1000 }],
+        ['words that point at a place, with no visit open', 'Finish this visit', {}],
+        ['a call for help', 'SOS', {}],
+        ['the end of one', 'Cancel the SOS', {}],
+        ['an undo', 'Undo', {}],
+      ])('%s run nothing: he hears them again', async (_label, text, over) => {
+        const { status, body } = await late(text, over);
+        expect(status).toBe(200);
+        expect(body).toMatchObject({ again: true, ends: null, say: expect.stringContaining(`You said: ${text.replace(/\?$/, '')}. Nothing was done.`) });
+        expect(body).not.toHaveProperty('cardId');
+        expect(mockModel).not.toHaveBeenCalled();
+        expect((await rows())[0]).toMatchObject({ outcome: 'say_again', task_id: null });
+      });
+
+      test('it is not told of a question asked since, nor of the stop he is at now: only the visit of the moment he spoke', async () => {
+        const { visitId } = await visitFor('Jan', 0);
+        await db('scheduled_services').where({ id: visitId }).update({ technician_id: owner, status: 'on_site' });
+        mockModel.mockResolvedValueOnce(unknown()).mockResolvedValueOnce(words('Which product do you mean?'));
+        expect((await say('How much is there?')).body.say).toBe('Which product do you mean?');
+        const told = async (ask, over) => {
+          mockModel.mockReset();
+          if (ask === say) mockModel.mockResolvedValueOnce(unknown());
+          mockModel.mockResolvedValueOnce(words('It is on the list below.'));
+          await ask('What is the gate like', over);
+          return JSON.stringify(longCalls().at(-1).messages);
+        };
+        expect(await told(say)).toContain('current_stop_hint');
+        expect(await told(late)).not.toMatch(new RegExp(`current_stop_hint|${visitId}|Which product`));
+        expect(await told(late, { visitId })).toContain(visitId);
+        await db('scheduled_services').where({ id: visitId }).update({ technician_id: null });
+      }, 30000);
+
+      test.each([['the switch off', () => { delete process.env.GATE_GLASSES_LATE_COMMANDS; }, {}], ['no `late` mark', () => {}, { late: undefined }], ['a time in the future', () => {}, { at: Date.now() + 600000 }],
+        ['a time before any pass', () => {}, { at: Date.now() - 8 * 24 * 60 * 60 * 1000 }]])('%s: old words are refused as before', async (_label, change, over) => {
+        change();
+        const { status, body } = await late('Move Ida to Friday', { at: Date.now() - 200000, ...over });
+        expect([status, body.say]).toEqual([409, 'That came too late. Say it again.']);
+        expect(mockModel).not.toHaveBeenCalled();
+      });
+
+      test('the switch off: a kept command is refused also when it is only seconds old, never taken for one said now', async () => {
+        delete process.env.GATE_GLASSES_LATE_COMMANDS;
+        const { status, body } = await late('Text the customer I am on my way');
+        expect([status, body.say]).toEqual([409, 'That came too late. Say it again.']);
+        expect(mockModel).not.toHaveBeenCalled();
+      });
+
+      test('the iPhone is told it may keep words only while the switch is on', async () => {
+        const answer = async () => { mockModel.mockResolvedValueOnce(unknown()).mockResolvedValueOnce(words('Which one?')); return (await say('Order it')).body; };
+        expect(await answer()).toMatchObject({ keep: true });
+        delete process.env.GATE_GLASSES_LATE_COMMANDS;
+        expect(await answer()).not.toHaveProperty('keep');
+      }, 30000);
+    });
+
     test('every body is read as JSON of at most 16kb, whatever type it says', async () => {
       const raw = (type, body) => fetch(`${origin}/api/glasses/command`, { method: 'POST', headers: { Authorization: `Bearer ${pass}`, 'Content-Type': type }, body }).then((response) => response.status);
       expect(await raw('application/json', '{"id":')).toBe(400);
