@@ -476,23 +476,24 @@ suite('commands from the glasses', () => {
     }, 30000);
 
     test.each([
-      ['fails', { status: 500, body: { error: 'no' } }, 1],
-      ['works', done, 0],
-    ])('a slow one answers before the phone stops waiting, and notifies only when it %s', async (_label, ending, notices) => {
+      ['fails', { status: 500, body: { error: 'no' } }, 'That did not go through.'],
+      ['finishes without its text', { status: 200, body: { success: true, completionSmsStatus: 'failed' } }, 'The visit is finished, but the report text did not go out'],
+      ['works', done, null],
+    ])('a slow one answers before the phone stops waiting, and says what went wrong when it %s', async (_label, ending, notice) => {
       await db('push_subscriptions').where({ admin_user_id: owner }).del();
       await db('push_subscriptions').insert({ admin_user_id: owner, role: 'admin', platform: 'ios', device_token: uuid(), active: true, staff_token_version: 1,
         subscription_data: JSON.stringify({ topic: require('../services/apns').STAFF_APP_BUNDLE_ID, environment: 'production', session_sid: sid, session_exp: Math.floor(Date.now() / 1000) + 3600 }) });
-      const card = await finish(notices ? 'Uma' : 'Vic');
+      const card = await finish(notice ? 'Uma' : 'Vic');
       let end;
       complete.mockReturnValue(new Promise((resolve) => { end = resolve; }));
       const startedAt = Date.now();
-      expect((await press(card)).body).toEqual({ done: true, say: 'Working on it. Your phone tells you if it does not go through.' });
+      expect((await press(card)).body).toEqual({ done: true, say: 'Working on it. Your phone tells you if something goes wrong.' });
       expect(Date.now() - startedAt).toBeLessThan(4800);
       end(ending);
       for (let i = 0; i < 50 && !(await rows())[0].press_outcome; i += 1) await new Promise((r) => { setTimeout(r, 50); });
       await new Promise((r) => { setTimeout(r, 200); });
-      expect(mockPush).toHaveBeenCalledTimes(notices);
-      if (notices) expect(mockPush.mock.calls[0][1]).toMatchObject({ body: 'That did not go through. Open it to see why.', silent: false });
+      expect(mockPush).toHaveBeenCalledTimes(notice ? 1 : 0);
+      if (notice) expect(mockPush.mock.calls[0][1]).toMatchObject({ body: expect.stringContaining(notice), silent: false });
     }, 30000);
   });
 });

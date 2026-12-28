@@ -36,7 +36,7 @@ const SAY = {
   failed: 'That did not work. Look at your phone.',
   later: "That takes longer. I'll send it to your phone.",
   done: 'Done.',
-  working: 'Working on it. Your phone tells you if it does not go through.',
+  working: 'Working on it. Your phone tells you if something goes wrong.',
   notDone: 'That did not go through. Look at your phone.',
   notSure: 'I could not check that. Look at your phone.',
 };
@@ -209,8 +209,8 @@ async function press(holder, { cardId, cardHash }) {
   const late = new Promise((resolve) => { setTimeout(resolve, PRESS_ANSWER_MS).unref(); });
   const answer = await Promise.race([work, late]);
   if (answer) return answer;
-  // He is told now, and hears of it again only when it did not go through.
-  void work.then(({ done }) => done || tellPhone(holder, row.request_id, { body: 'That did not go through. Open it to see why.', silent: false }))
+  // He is told now, and hears of it again only when something went wrong.
+  void work.then(({ done, say }) => done || tellPhone(holder, row.request_id, { body: say.replace(/ Look at your phone\.$/, ''), silent: false }))
     .catch((err) => logger.warn(`[glasses-commands] the phone was not told (${err.code || err.name || 'error'})`));
   return { done: true, say: SAY.working };
 }

@@ -387,7 +387,9 @@ function cardAloud(preview) {
     ...preview.answers.map((item) => stop(answerLine(item))),
     `The report says: ${stop(preview.report)}`,
     preview.may_reword && 'The online report may reword that.',
-    preview.has_phone ? 'It goes to the customer by text, and a review ask if one is due.' : 'There is no phone number on file, so no text goes out.',
+    preview.has_phone
+      ? `It goes to the customer by text${preview.pay_link ? ' with a pay link' : ''}, maybe by email too, and a review ask if one is due.`
+      : 'There is no phone number on file, so no text goes out. The report may still be emailed, with a review ask if one is due.',
     billAloud(preview.bill),
     'Press twice to finish and send.',
   ].filter(Boolean).join(' ');
@@ -403,6 +405,15 @@ const TEXT_OUTCOMES = {
   skipped_recap_sms_already_sent: 'The customer was already texted about this visit, so no second text went out.',
 };
 
+// Said after the press when the visit is finished but not all he approved happened. A failed invoice never stops a completion.
+function troubleAloud(plan, body) {
+  const missing = [
+    !TEXT_OUTCOMES[body.completionSmsStatus] && 'the report text did not go out',
+    plan.bill.invoice > 0 && !body.invoiceId && 'no invoice was made',
+  ].filter(Boolean);
+  return missing.length ? { aloud: `The visit is finished, but ${missing.join(' and ')}. Look at your phone.` } : {};
+}
+
 // What the completion itself answered: the text and the invoice. Product warnings go to the admin notifications only (owner 2026-12-26).
 function doneResult(plan, body) {
   const text = TEXT_OUTCOMES[body.completionSmsStatus] || 'The report text did NOT go out. Check the visit’s messages.';
@@ -413,7 +424,7 @@ function doneResult(plan, body) {
     appointment_id: plan.appointment_id,
     customer_name: plan.customer_name,
     invoice_id: body.invoiceId || null,
-    ...(TEXT_OUTCOMES[body.completionSmsStatus] ? {} : { aloud: 'The visit is finished, but the report text did not go out. Look at your phone.' }),
+    ...troubleAloud(plan, body),
     note: `The visit is completed. ${text} ${invoice}`,
   };
 }
