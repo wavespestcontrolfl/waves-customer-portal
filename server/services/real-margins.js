@@ -13,6 +13,7 @@
  * Money is in whole cents per visit, so every service adds up to the ledger. `reconciled` says that it does.
  * Office bills are a line of their own (monthly-financial-snapshot.js), never inside a service.
  */
+const { createHash } = require('node:crypto');
 const { etMonthStart, etDateString } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
 const { whereNotInternalTestCustomer } = require('./internal-test-customers');
@@ -70,7 +71,7 @@ const finished = (db) => db('job_costs as jc')
 const ledger = (db, from, to) => finished(db).whereBetween('jc.service_date', [from, to]);
 
 const visitRows = (db, from, to) => ledger(db, from, to)
-  .select('jc.scheduled_service_id', 'jc.technician_id', 'jc.service_date', 'jc.service_type', 'jc.revenue', 'jc.labor_cost', 'jc.drive_cost',
+  .select('jc.id', 'jc.scheduled_service_id', 'jc.technician_id', 'jc.service_date', 'jc.service_type', 'jc.revenue', 'jc.labor_cost', 'jc.drive_cost',
     'jc.products_cost', 'jc.total_cost', 'jc.products_used', 'jc.charged_on_job_minutes', 'jc.charged_drive_minutes', 'ss.followup_included', 'ss.service_key_snapshot', 'ss.service_category_snapshot', 'jc.service_record_id', 'sr.structured_notes',
     db.raw('(COALESCE(ss.is_callback, false) OR COALESCE(sr.is_callback, false)) AS is_callback'));
 
@@ -168,6 +169,7 @@ function priceVisit(visit, context) {
   const products = toCents(visit.products_cost);
   return {
     ...time,
+    id: visit.id,
     month: dateOnlyString(visit.service_date).slice(0, 7),
     key: serviceKeyOf(visit),
     billed: toCents(visit.revenue),
@@ -274,8 +276,11 @@ async function officeLine(db, visits, from) {
   const bills = (toCents(booked) - toCents(carried)) / 100;
   const { yours, buyer } = figures(own);
   const after = (basis) => basis && { kept: basis.kept, after: Math.round((basis.kept - bills) * 100) / 100 };
-  return { month, bills, yours: after(yours), buyer: after(buyer) };
+  return { month, bills, onVisits: carried, yours: after(yours), buyer: after(buyer) };
 }
+
+/** The same mark means the very same visits, so a figure that moved was changed after the fact (margin-days.js). */
+const markOf = (visits) => createHash('sha256').update(visits.map((visit) => visit.id).sort().join()).digest('hex').slice(0, 16);
 
 const monthsBetween = (now, count) => Array.from({ length: count }, (_, i) => etMonthStart(now, i - count + 1).slice(0, 7));
 
@@ -306,7 +311,7 @@ async function readMargins(db, months, now) {
   const rowOf = (key, name) => {
     const own = visits.filter((visit) => visit.key === key);
     const byMonth = list.map((month) => [month, own.filter((visit) => visit.month === month)]).filter(([, its]) => its.length)
-      .map(([month, its]) => ({ month, ...figures(its), productLines: productLines(its, catalog) }));
+      .map(([month, its]) => ({ month, mark: markOf(its), ...figures(its), productLines: productLines(its, catalog) }));
     return { key, name, ...figures(own), months: byMonth, productLines: productLines(own, catalog) };
   };
   const services = SERVICES.map(([key, name]) => rowOf(key, name)).filter((row) => row.visits || row.key !== 'other');

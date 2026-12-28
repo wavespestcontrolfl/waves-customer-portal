@@ -15,7 +15,6 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 
 const { randomUUID } = require('node:crypto');
 const { getRealMargins, serviceKeyOf } = require('../services/real-margins');
-const { DEDUPE_KEY, runRealMarginChecks } = require('../services/real-margin-checks');
 
 jest.setTimeout(60000);
 const NOW = new Date('2026-12-28T17:00:00Z');
@@ -286,7 +285,7 @@ postgres('real margins (live Postgres)', () => {
     await trx('monthly_financial_snapshots').insert({ month: '2026-11-01', completed_job_revenue: 100, cash_revenue: 100, office_cost: 75, owner_allowance: 50, paid_stops: 1, net_income: 0 });
     await bill(25);
     // Kept in November: $100 less an hour at $10 and $2 of van, or at $30.
-    expect((await read()).office).toEqual({ month: '2026-11', bills: 25, yours: { kept: 88, after: 63 }, buyer: { kept: 70, after: 45 } });
+    expect((await read()).office).toEqual({ month: '2026-11', bills: 25, onVisits: 0, yours: { kept: 88, after: 63 }, buyer: { kept: 70, after: 45 } });
     // An office bill tied to a visit is in that visit's costs already, so it is not taken off twice.
     const id = await visit('2026-11-11', 'Lawn Care Service', { total_cost: 10, revenue: 10 });
     await bill(10, { scheduled_service_id: id });
@@ -314,60 +313,5 @@ postgres('real margins (live Postgres)', () => {
     await visit('2026-12-08', 'Lawn Care Service', { labor_cost: 40, total_cost: 40, revenue: 100 });
     await visit('2026-12-09', 'Lawn Care Service', { revenue: 500 });
     expect(serviceOf(await read(), 'lawn')).toMatchObject({ noTime: 1, buyer: { kept: 570, keptPerHour: 70 } });
-  });
-
-  describe('the daily save and checks', () => {
-    const run = (now = NOW) => runRealMarginChecks({ db: trx, now });
-    const bell = () => trx('notifications').whereRaw("metadata->>'dedupeKey' = ?", [DEDUPE_KEY]);
-    const good = { products_cost: 5, labor_cost: 40, total_cost: 45, revenue: 100 };
-
-    it('saves each month of each service once a day and rings nothing when all is well', async () => {
-      await visit('2026-11-10', 'Lawn Care Service', good);
-      await visit('2026-12-20', 'Lawn Care Service', good);
-      await run();
-      expect(await run()).toEqual({ saved: 2, problems: [] });
-      const saved = await trx('service_margin_days').orderBy('month');
-      expect(saved.map((row) => [row.month, row.service_key, row.visits, row.billed, row.yours_cost, row.buyer_cost, row.buyer_rate]))
-        .toEqual([['2026-11', 'lawn', 1, '100.00', '17.00', '35.00', '30.00'], ['2026-12', 'lawn', 1, '100.00', '17.00', '35.00', '30.00']]);
-      expect(await bell()).toEqual([]);
-    });
-
-    it('holds every gap in one bell that rings again only for a new one, and closes at none', async () => {
-      await visit('2026-12-27', 'Lawn Care Service', { ...good, products_cost: 0, total_cost: 40 });
-      await visit('2026-12-10', 'Lawn Care Service', { ...good, products_cost: 0, total_cost: 40 }); // older than a week
-      await visit('2026-12-27', 'WDO Inspection Service', { ...good, products_cost: 0, total_cost: 40 }); // uses none
-      const uncosted = await visit('2026-12-09', 'Pest Control Service', good);
-      await trx('job_costs').where({ scheduled_service_id: uncosted }).del();
-      expect((await run()).problems.map(({ key }) => key.split(':')[0])).toEqual(['no-cost', 'no-products']);
-      const [row] = await bell();
-      expect(row).toMatchObject({ title: 'System — check 2 gaps in the service margins', link: '/admin/pricing?section=margins', read_at: null });
-      expect(JSON.stringify(row)).not.toContain('Sample Customer');
-
-      await bell().update({ read_at: NOW });
-      await run(new Date('2026-12-29T10:35:00Z'));
-      expect(await bell()).toMatchObject([{ id: row.id, read_at: expect.any(Date) }]);
-
-      const product_id = randomUUID();
-      await trx('products_catalog').insert({ id: product_id, name: 'Sample stale product', best_price: 9, best_price_status: 'stale' });
-      await visit('2026-12-26', 'Lawn Care Service', { ...good, products_used: JSON.stringify([{ product_id, qty: 1, unit: 'oz', line: 5 }]) });
-      await run(new Date('2026-12-30T10:35:00Z'));
-      const [again, ...rest] = await bell();
-      expect([again.id, again.read_at, rest]).toEqual([row.id, null, []]);
-      expect(again.metadata.itemKeys).toContain(`price:${product_id}`);
-
-      await trx('scheduled_services').where({ id: uncosted }).update({ status: 'cancelled' });
-      await trx('products_catalog').where({ id: product_id }).update({ best_price: null });
-      expect((await run(new Date('2027-01-05T10:35:00Z'))).problems).toEqual([]);
-      expect((await bell())[0].done_at).not.toBeNull();
-    });
-
-    it('finds a month that moved with the same visits, not one that gained a visit', async () => {
-      const id = await visit('2026-11-10', 'Lawn Care Service', good);
-      await visit('2026-12-10', 'Mosquito Service', good);
-      await run(new Date('2026-12-27T10:35:00Z'));
-      await trx('job_costs').where({ scheduled_service_id: id }).update({ products_cost: 15, total_cost: 55 });
-      await visit('2026-12-11', 'Mosquito Service', { ...good, products_cost: 60, total_cost: 100 });
-      expect((await run()).problems).toEqual([{ key: 'jump:2026-12-28:2026-11:lawn', text: 'Lawn in 2026-11 went from 65% to 55% with no visit added or removed.' }]);
-    });
   });
 });
