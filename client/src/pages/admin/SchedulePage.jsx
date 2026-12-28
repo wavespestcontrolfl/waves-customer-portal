@@ -7481,9 +7481,14 @@ function VisitSheetButtons({ card, onOpen, D }) {
   const sheets = [
     !card.hideTank && ["tank", "Tank"],
     ["mix", "Other products"],
-    ["lawn", "tree_shrub", "pest"].includes(mixLineOf(card)) && ["photo", "Diagnose"],
   ].filter(Boolean);
   return sheets.map(([sheet, label]) => <button key={sheet} type="button" onClick={() => onOpen(sheet)} style={{ ...D.action, flex: "1 0 auto", whiteSpace: "nowrap" }}>{label}</button>);
+}
+
+// Right under Ask, where the technician is when they spot something (owner 2026-12-28).
+function DiagnoseButton({ card, onOpen, D }) {
+  if (!["lawn", "tree_shrub", "pest"].includes(mixLineOf(card))) return null;
+  return <button type="button" onClick={() => onOpen("photo")} style={{ ...D.action, width: "100%", marginTop: 10, fontSize: 16 }}>Diagnose</button>;
 }
 
 // What those buttons open, over the visit. The rates set in them are kept for its finish screen.
@@ -7502,9 +7507,10 @@ function VisitSheets({ open, onOpen, card, lawn, D }) {
 // box; it reads the server's own selection (`!conditional`), or the local tick while a re-read is pending. While
 // `pending` the card's amounts, the mixing orders and the Tank search belong to the old selection, so none shows.
 // `grassBox`: what the grass and size box saves with ({ customerId, turf, onSaved }).
-export function JobCardTab({ card, service, dayServices, loading, error, D, lawn = null, pestSize, grassBox, onInfoChanged }) {
-  // By row id, so an open product shows the card's newest read.
-  const [openSheet, setOpenSheet] = useState(null);
+export function JobCardTab({ card, service, dayServices, loading, error, D, lawn = null, pestSize, grassBox, onInfoChanged, sheet }) {
+  // By row id, so an open product shows the card's newest read. `sheet`: the panel's own state, which Diagnose above opens too.
+  const ownSheet = useState(null);
+  const [openSheet, setOpenSheet] = sheet || ownSheet;
   if (loading) {
     return <div style={{ padding: 40, textAlign: "center", color: D.muted }}>Loading job card...</div>;
   }
@@ -7646,6 +7652,7 @@ export function ProtocolPanel({ service, onClose, dayServices, onOpenDetails, in
   // Job card (GATE_JOB_CARD): { enabled:false } from the server shows the older tabs instead of the one screen.
   const [jobCard, setJobCard] = useState(null);
   const [jobCardLoading, setJobCardLoading] = useState(true);
+  const sheet = useState(null);
   const [jobCardError, setJobCardError] = useState(false);
   // The tick query the shown card was read with: a card read with another one is pending its re-read.
   const [jobCardQuery, setJobCardQuery] = useState("");
@@ -8007,6 +8014,7 @@ export function ProtocolPanel({ service, onClose, dayServices, onOpenDetails, in
             dictationContext={{ customerId: service.customerId }}
             placeholder="Ask about this stop"
           />
+          <DiagnoseButton card={jobCard} onOpen={sheet[1]} D={D} />
         </div>
       )}
       {!jobCardEnabled && !jobCardLoading && <div
@@ -8062,7 +8070,7 @@ export function ProtocolPanel({ service, onClose, dayServices, onOpenDetails, in
         )}
         {jobCardEnabled || jobCardLoading ? (
           <VisitStock readiness={service.readiness}><JobCardTab
-            card={jobCard} service={service} dayServices={dayServices}
+            card={jobCard} service={service} dayServices={dayServices} sheet={sheet}
             loading={jobCardLoading} error={jobCardError}
             D={D} onInfoChanged={rereadCard} pestSize={pestSize}
             grassBox={{ customerId: service.customerId, turf: lawnContext.turf, onSaved: onLawnGrassSaved }}

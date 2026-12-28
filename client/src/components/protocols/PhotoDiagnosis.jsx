@@ -127,7 +127,7 @@ function Rows({ read, photos, visitId, line, isAdmin }) {
           <div className="px-4 pb-4">
             {caution && <div className="mb-3">{caution}</div>}
             <DiagnoseAnswer answer={answer} actions={(part, better) => <Actions part={part} better={better} visitId={visitId} line={line} slug={slug} readAt={readAt} onUse={(on) => use(slug, on)} />} />
-            {answer.answer === "adam" && ask(slug, name)}
+            {(isAdmin || answer.answer === "adam") && ask(slug, name)}
           </div>
         </OpenRow>
       ))}

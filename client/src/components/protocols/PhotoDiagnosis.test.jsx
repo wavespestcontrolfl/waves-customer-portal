@@ -148,6 +148,19 @@ it("on the owner's login it reads Save, and sends no message", async () => {
   expect(sent("/tech/office-chat")).toEqual([]);
 });
 
+it("the owner can save any name without using its product, and a technician is not offered it", async () => {
+  await diagnose({ line: "pest", visitId: "v1", isAdmin: true });
+  await tap(/^Ghost Ant/);
+  await tap("Save");
+  expect(screen.getByRole("status")).toHaveTextContent("Saved");
+  expect(sent("/tech/snap-id/read/r1").at(-1)).toEqual({ ownerSlug: "ghost-ant" });
+  expect(visitPicks("v1", "pest")).toEqual([]);
+  cleanup();
+  await diagnose({ line: "pest", visitId: "v1" });
+  await tap(/^Ghost Ant/);
+  expect(screen.queryByRole("button", { name: /^(Save|Ask Adam)$/ })).toBeNull();
+});
+
 it("a read that was not kept says so to the owner, with nothing to tap that cannot work", async () => {
   answers["/tech/snap-id/read"] = async () => reply({ id: null, readAt: "2026-12-27T12:00:00Z", result });
   await diagnose({ line: "pest", isAdmin: true });

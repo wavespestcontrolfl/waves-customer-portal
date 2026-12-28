@@ -201,7 +201,7 @@ const TECH_360_SERVICE_FIELDS = [
   'customer_interaction_source', 'service_tier', 'service_tier_source',
   'visit_number', 'started_at', 'arrived_at', 'actual_start_time', 'check_in_time',
   'ended_at', 'completed_at', 'actual_end_time', 'check_out_time',
-  'created_at', 'updated_at',
+  'created_at', 'updated_at', 'diagnoses',
 ];
 
 // Customer 360 appointment consumers need identity, timing, assignment and

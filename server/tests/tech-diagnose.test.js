@@ -10,7 +10,8 @@ jest.mock('../middleware/admin-auth', () => ({
 jest.mock('../services/intelligence-bar/ib-access', () => ({ ibFullAccess: (req) => req.techRole === 'admin' }));
 jest.mock('../services/llm/call', () => ({ dispatchWithFallback: jest.fn() }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
-jest.mock('../services/diagnose-reads', () => ({ saveRead: jest.fn(async () => 'read-1'), noteRead: jest.fn(async () => true) }));
+jest.mock('../services/diagnose-reads', () => ({ saveRead: jest.fn(async () => 'read-1'), noteRead: jest.fn(async () => true), visitPhoto: jest.fn(async () => null) }));
+jest.mock('../services/technician-visit-scope', () => ({ ...jest.requireActual('../services/technician-visit-scope'), technicianServicesCustomer: jest.fn(async () => true) }));
 jest.mock('../services/diagnose-visit', () => ({ diagnoseVisit: jest.fn(async () => null) }));
 jest.mock('../services/diagnose-answers', () => ({ ...jest.requireActual('../services/diagnose-answers'), usesFor: jest.fn(async () => ({ 'ghost-ant': ['p1'] })) }));
 
@@ -18,7 +19,8 @@ const logger = require('../services/logger');
 const { dispatchWithFallback } = require('../services/llm/call');
 const { diagnoseVisit } = require('../services/diagnose-visit');
 const { usesFor } = require('../services/diagnose-answers');
-const { noteRead, saveRead } = require('../services/diagnose-reads');
+const { noteRead, saveRead, visitPhoto } = require('../services/diagnose-reads');
+const { technicianServicesCustomer } = require('../services/technician-visit-scope');
 const { technicianMayReach } = require('../middleware/technician-scope');
 const router = require('../routes/tech-snap-id');
 
@@ -112,4 +114,23 @@ test('a note goes to the read\'s own maker, and an id that is not one is refused
   expect((await send('/read/nope', {}, 'PATCH')).status).toBe(400);
   expect(technicianMayReach('POST', '/api/tech/snap-id/diagnose')).toBeFalsy();
   expect([technicianMayReach('GET', `/api/tech/snap-id/visit/${ID}/uses`), technicianMayReach('GET', '/api/tech/snap-id/visit/all/uses')]).toEqual([true, false]);
+});
+
+test('a visit\'s photo opens for staff who may open that customer, with the gate off too, and is not fetched for anyone else', async () => {
+  delete process.env.GATE_TECH_SNAP_ID;
+  mockRole = 'technician';
+  const load = jest.fn(async () => ({ buffer: Buffer.from('hi'), contentType: 'image/png' }));
+  visitPhoto.mockResolvedValue({ customerId: 'cust-1', load });
+  const get = (path) => fetch(`${url}/read/${path}`);
+  const res = await get(`${ID}/photo/0`);
+  expect([res.status, res.headers.get('content-type'), res.headers.get('cache-control'), await res.text()]).toEqual([200, 'image/png', 'private, max-age=3600', 'hi']);
+  technicianServicesCustomer.mockResolvedValueOnce(false);
+  expect((await get(`${ID}/photo/0`)).status).toBe(404);
+  expect(technicianServicesCustomer).toHaveBeenLastCalledWith(expect.objectContaining({ techRole: 'technician' }), 'cust-1');
+  expect(load).toHaveBeenCalledTimes(1);
+  visitPhoto.mockReset().mockResolvedValue(null);
+  expect((await get(`${ID}/photo/3`)).status).toBe(404);
+  expect((await get('nope/photo/0')).status).toBe(404);
+  expect(visitPhoto).toHaveBeenCalledTimes(1);
+  expect(technicianMayReach('GET', `/api/tech/snap-id/read/${ID}/photo/0`)).toBe(true);
 });

@@ -5,7 +5,7 @@
  * /analyze is stateless: it validates JPEG/PNG/WebP photo bytes, returns deterministic Waves
  * protocol data from protocols.json, never stores photos and never reads or writes customer records.
  * /read (Diagnose from the approved library) reads the stop's grass and product history and keeps its photos
- * one year for staff (services/diagnose-reads.js). Neither sends a customer message.
+ * for staff, a year or as long as its visit (services/diagnose-reads.js). Neither sends a customer message.
  */
 const express = require('express');
 const rateLimit = require('express-rate-limit');
@@ -19,8 +19,9 @@ const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const { SNAP_ID_MODE_LIST, analyzeSnapId } = require('../services/tech-snap-id');
 const { usesFor } = require('../services/diagnose-answers');
 const { readDiagnosis } = require('../services/diagnose-read');
-const { noteRead, saveRead } = require('../services/diagnose-reads');
+const { noteRead, saveRead, visitPhoto } = require('../services/diagnose-reads');
 const { diagnoseVisit } = require('../services/diagnose-visit');
+const { technicianServicesCustomer } = require('../services/technician-visit-scope');
 
 // Shared express-rate-limit + rateLimitKey identity bucket (matches
 // server/services/dictation-upload.js) so a stuck client cannot bill unbounded
@@ -141,6 +142,23 @@ router.patch('/read/:id', requireSnapIdGate, ownerFirst, answer('note', async (r
   const saved = await noteRead({ id: req.params.id, technicianId: req.technicianId, tapped, seconds, used, ownerSlug: req.techRole === 'admin' && ownerSlug });
   return saved ? { status: 200, ok: true } : { status: 404, error: 'Not found' };
 }));
+
+// GET /api/tech/snap-id/read/:id/photo/:index: one photo kept with a visit, for staff who may open that customer. It shows on past visits,
+// so it stays there with GATE_TECH_SNAP_ID off. Nothing here is paid for.
+router.get('/read/:id/photo/:index', async (req, res) => {
+  const { id, index } = req.params;
+  const none = () => res.status(404).json({ error: 'Photo not found' });
+  try {
+    const photo = UUID_RE.test(id) && /^\d$/.test(index) ? await visitPhoto(id, Number(index)) : null;
+    if (!photo || !(await technicianServicesCustomer(req, photo.customerId))) return none();
+    const { buffer, contentType } = await photo.load();
+    res.set({ 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff' });
+    return res.type(contentType || 'image/jpeg').send(buffer);
+  } catch (err) {
+    logger.error(`[tech-snap-id] photo failed (${safeErrorCode(err)})`);
+    return res.status(500).json({ error: 'That did not work. Try again.' });
+  }
+});
 
 router._resetRateLimiter = () => snapIdStore.resetAll();
 

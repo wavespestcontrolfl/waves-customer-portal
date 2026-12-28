@@ -1092,7 +1092,7 @@ async function runDictationPilotPurge() {
   }
 }
 
-// Diagnose photos and reads are kept one year (owner 2026-12-27), whatever GATE_CRON_JOBS says: reads are saved with it off too.
+// Diagnose photos and reads that are on no visit are kept one year (owner 2026-12-28), whatever GATE_CRON_JOBS says: reads are saved with it off too.
 async function runDiagnoseReadsPurge() {
   try {
     await runExclusive('diagnose-reads-purge', () => require('./diagnose-reads').purgeOldReads());

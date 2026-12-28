@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import { onStationPhoto, photoOf, stationsOnPhotos } from "../../lib/station-checks";
 import AdminLink from "./AdminLink";
+import VisitDiagnoses from "../VisitDiagnoses";
 import { useCanHandleBilling, useIsStaffAdmin } from "../../hooks/useStaffRole";
 /**
  * The customer record. One layout (`CustomerRecordLayout`) in two frames (`CustomerRecordFrame`):
@@ -1996,6 +1997,7 @@ function ServiceRowV2({ service: s, initiallyExpanded = false }) {
             </div>
           )}
           {s.notes && <div className="text-ink-primary">{s.notes}</div>}
+          <VisitDiagnoses diagnoses={s.diagnoses} />
           {s.products_used && (
             <div className="text-ink-secondary">
               Products: {s.products_used}
