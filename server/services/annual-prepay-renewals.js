@@ -1328,6 +1328,20 @@ async function fileCoverageException(term, reason, body, {
   }
 }
 
+// A paid term whose window has no room left for any visit: paid after the
+// customer's next term began (the slide stops the day before it), or a fixed
+// window that ended before payment. Nothing can be scheduled, so the office
+// has to know. Once per term: a refresh on every page open finds it again.
+async function refuseNoVisitDates(conn, term, bookedCount, soldCount) {
+  const refusal = { createdCount: 0, targetDates: [], reason: 'coverage_not_configured' };
+  if (bookedCount >= soldCount) return refusal;
+  logger.warn(`[annual-prepay] term ${term.id} is paid but no visit date fits its coverage window — nothing scheduled`);
+  await fileCoverageExceptionAfterCommit(conn, term, 'no_visit_dates',
+    `Paid, but ${bookedCount} of ${soldCount} visits are booked and no date fits. Extend the term or book them by hand.`,
+    { title: 'Annual prepay: paid visits could not be scheduled', dedupeDays: null });
+  return refusal;
+}
+
 // The pre-tax per-visit price ensureCoverageRowsForTerm gives a visit IT
 // seeds: the prepay invoice subtotal minus one-time setup lines, divided by
 // the sold visit count. Shared with the stamp-time price check so the two can
@@ -1762,7 +1776,7 @@ async function ensureCoverageRowsForTerm(term, conn = db, {
     ? (anchorOptions.roundAnchor || paidAnchor)
     : null;
   if (!targetDates.length) {
-    return { createdCount: 0, targetDates: [], reason: 'coverage_not_configured' };
+    return refuseNoVisitDates(conn, term, existingRows.length, coverageVisitCount);
   }
   // A slid window can newly cover rows between the old and new end — refetch
   // so tolerance matching sees them instead of seeding alongside.
@@ -2075,8 +2089,7 @@ async function ensureCoverageRowsForTerm(term, conn = db, {
     term.term_end = effectiveTermEnd;
     logger.warn(`[annual-prepay] term ${term.id} paid ${anchorLagDays} day(s) after its anchor — coverage window slid to ${effectiveTermEnd} so all ${coverageVisitCount} sold visits stay in-window`);
   }
-  // With the window sliding on shift, a shortfall can only mean a deliberately
-  // short custom term — pre-existing behavior, surfaced for the operator.
+  // Short: a deliberately short custom term, or a slide the customer's next term stopped.
   if (targetDates.length < coverageVisitCount) {
     logger.warn(`[annual-prepay] term ${term.id} only ${targetDates.length} of ${coverageVisitCount} sold visits fit between ${firstTargetDate} and ${dateOnly(term.term_end)} — term needs extending or the remaining visits need manual scheduling`);
     await fileCoverageException(term, 'coverage_shortfall',
@@ -8946,7 +8959,8 @@ async function createTermForAnnualPrepay({
   // A brand-new insert never carries a renewal_decision, so this stays
   // ACTIVE-only in practice (same rule as the "existing" branch above).
   if (await termCountsAsPaidAfterCreate(refreshed, anchorInstallation, conn)) {
-    await syncCustomerRenewalDate(customerId, normalizedEnd, conn);
+    // The refresh may have moved the end (paid late): its end, not the one passed in.
+    await syncCustomerRenewalDate(customerId, dateOnly(refreshed.term_end), conn);
     // Born already paid (Customer 360 records the payment before creating the
     // term), so the payment sync's reconcile never fires for this term — run
     // it here (post-commit when inside a caller trx) or its pending-window
