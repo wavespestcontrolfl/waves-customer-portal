@@ -78,7 +78,7 @@ export function SavedRecord({ receipt }) {
 const NO_REASON = "The bar was not told why.";
 export const NO_ANSWER = "The action could not be completed";
 export const NO_OUTCOME = "The outcome is not established. Check status before taking further action.";
-const ASK_AGAIN = "Ask again to get a new card.";
+export const ASK_AGAIN = "Ask again to get a new card.";
 const saysNextStep = (text) => /\b(ask|try|check|open|use|call|pick|choose)\b/i.test(text || "");
 
 function resultWords(plain, status, said) {

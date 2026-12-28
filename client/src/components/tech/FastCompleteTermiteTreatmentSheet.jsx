@@ -13,8 +13,8 @@
 // what the tech does not say stays blank. No type in the note shows a reminder
 // that never holds Complete. No activity score is asked or sent.
 //
-// The posted notice is always a tap, never read from the note, and a trench or
-// rod job waits for Yes (the server refuses it otherwise).
+// The posted notice opens on Yes (owner 2026-12-27) and is never read from the note. A trench or
+// rod job marked No waits for Yes (the server refuses it otherwise).
 //
 // Context, visit identity and the catalog come from GET
 // /admin/dispatch/:id/termite-treatment/fast-context. The sheet itself is shared
@@ -34,7 +34,6 @@ import SlideRow from './SlideRow';
 import { ChoiceChips, TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
 import { Input } from '../ui';
 
-const WORK = 'termite treatment';
 // `photoType` is the record's own before / after; the notice is told apart by its caption.
 const PHOTO_SLOTS = [
   { key: 'termite_before', label: 'Before', caption: 'The area before you treat', photoType: 'before' },
@@ -43,7 +42,7 @@ const PHOTO_SLOTS = [
 ];
 
 // The tech's words for the typed form's posted_notice options.
-const NOTICE_CHOICES = [{ value: 'Yes', label: 'Yes' }, { value: 'No', label: 'No' }, { value: 'Not applicable', label: 'Not needed' }];
+const NOTICE_CHOICES = [{ value: 'Yes', label: 'Yes' }, { value: 'No', label: 'No' }];
 const TYPE_REMINDER = 'Your note doesn’t say which termites. Add it if you know. You can still finish.';
 
 // `active` is null until the tech taps the product: it is on while the work is what it is `usualFor`.
@@ -87,7 +86,6 @@ function useProductRows(ctx, form) {
 }
 
 function noticeHold(work, notice) {
-  if (!notice) return 'Was the notice posted?';
   return isSoilRun(work) && notice !== 'Yes' ? 'Post the notice, then tap Yes.' : '';
 }
 
@@ -122,12 +120,12 @@ function missingTreatment(form, active) {
 }
 
 export default function FastCompleteTermiteTreatmentSheet(props) {
-  return <TermiteSheet {...props} work={WORK} contextPath="termite-treatment" contextExtra={treatmentContext} form={TreatmentForm} />;
+  return <TermiteSheet {...props} contextPath="termite-treatment" contextExtra={treatmentContext} form={TreatmentForm} />;
 }
 
 function TreatmentForm(props) {
   const { service, ctx, locked, dictationPending, onFullForm, isMobile } = props;
-  const state = useTermiteForm({ service, initial: { feet: String(ctx.feet), depth: ctx.depth, notice: '' }, readNote: readTermiteNote });
+  const state = useTermiteForm({ service, initial: { feet: String(ctx.feet), depth: ctx.depth, notice: 'Yes' }, readNote: readTermiteNote });
   const { setField, said, heard } = state;
   const form = useMemo(() => ({ ...state.form, work: heard.work || ctx.work }), [state.form, heard.work, ctx.work]);
   const products = useProductRows(ctx, form);
@@ -154,7 +152,7 @@ function TreatmentForm(props) {
       picker={picker}
     >
       <ProductsSection products={products} form={form} locked={locked} setField={setField} picker={picker} />
-      <ChoiceChips title="Notice posted?" columns={3} choices={NOTICE_CHOICES} value={form.notice} locked={locked} onPick={(value) => setField('notice', value)} />
+      <ChoiceChips title="Notice posted?" choices={NOTICE_CHOICES} value={form.notice} locked={locked} onPick={(value) => setField('notice', value)} />
     </TermiteVisitForm>
   );
 }

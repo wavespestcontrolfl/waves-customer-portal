@@ -35,6 +35,7 @@ import { useAdminPortalShellClass, useFieldPortalClass } from "../tech/fieldPort
 import { useIntelligenceBar } from "../../hooks/useIntelligenceBar";
 import PendingActionsCard from "./PendingActionsCard";
 import IntelligenceTaskCard from "./IntelligenceTaskCard";
+import StatusFailure, { isStatusFailure } from "./StatusFailure";
 import { renderAnswerInline } from "./answerInline";
 
 // Bold, links and `code` in answer text (components/admin/answerInline).
@@ -110,6 +111,17 @@ export function renderMarkdown(text) {
 const COMPOSER_MAX_HEIGHT = 148;
 const PROMPT_TAKES_WORDS = () => true;
 
+function ShellAnswer({ response, task }) {
+  // An open request's card says it, beside its Refresh.
+  if (isStatusFailure(response)) return task ? null : <StatusFailure response={response} />;
+  const isError = response && response.startsWith("Error:");
+  return (
+    <div role={isError ? "alert" : undefined} className={cn("text-14 leading-relaxed mt-3", isError ? "text-alert-fg" : "text-ink-primary")}>
+      {renderMarkdown(response)}
+    </div>
+  );
+}
+
 export default function IntelligenceBarShell({
   context,
   buildPageData,
@@ -163,7 +175,6 @@ export default function IntelligenceBarShell({
   const sendSpoken = useSendWhenSpoken(() => submit(), waiting);
   const answered = Boolean(response || activeTask || pendingActions.length > 0);
   const inUse = expanded || Boolean(prompt.trim()) || attachments.length > 0 || attachmentsLoading;
-  const isError = response && response.startsWith("Error:");
   const resolvedHeader =
     typeof headerSlot === "function"
       ? headerSlot({ expanded, loading, hasResponse: !!response })
@@ -271,15 +282,7 @@ export default function IntelligenceBarShell({
           aria-live="polite"
         >
           {" "}
-          <div
-            role={isError ? "alert" : undefined}
-            className={cn(
-              "text-14 leading-relaxed mt-3",
-              isError ? "text-alert-fg" : "text-ink-primary",
-            )}
-          >
-            {renderMarkdown(response)}
-          </div>
+          <ShellAnswer response={response} task={activeTask} />
           {activeTask ? <IntelligenceTaskCard task={activeTask} response={response}
             onSelectTarget={candidate => refreshTask(activeTask.taskId, 'select-target', candidate)}
             onRefresh={() => refreshTask()} onContinue={() => refreshTask(activeTask.taskId, 'resume')}

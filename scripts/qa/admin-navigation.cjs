@@ -70,6 +70,18 @@ async function main() {
         '/tech/staff-documents/availability': { available: false },
         '/admin/intelligence-bar/tasks': { tasks: [] },
         '/admin/intelligence-bar/waiting': { waiting: [] },
+        '/admin/communications/log': { messages: [], total: 0 },
+        '/admin/communications/blocked-numbers': { numbers: [] },
+        '/admin/command-center/stale-visits': { visits: [], total: 0 },
+        '/admin/dispatch/alerts': { alerts: [], total: 0 },
+        '/admin/schedule/forgotten-money': { stuckOnSite: [], droppedBookings: [], forgottenQuotes: [] },
+        '/admin/schedule/on-hold': { visits: [] },
+        '/admin/schedule/unassigned': { visits: [] },
+        '/admin/inventory/order-cart': { lines: [], groups: [] },
+        '/admin/inventory/tech-cart': { lines: [], groups: [] },
+        '/tech/timetracking/status': { clockedIn: false },
+        '/tech/follow-ups': { visits: [], alerts: [] },
+        '/tech/walkup-estimates/setup': { enabled: false },
       };
       if (!Object.hasOwn(fixtures, api)) {
         report.unmatched.push(api);
@@ -99,7 +111,7 @@ async function main() {
 
     const daily = nav.getByRole('group', { name: 'Daily', exact: true });
     const manage = nav.getByRole('group', { name: 'Manage', exact: true });
-    check('Desktop Daily lists 6 one-click links with Customers active',
+    check('Desktop Daily lists 5 one-click links with Customers active',
       (await hrefs(daily.getByRole('link'))).join(',') === '/admin/schedule,/admin/communications,/admin/pipeline?tab=leads,/admin/customers,/admin/dashboard'
       && await daily.getByRole('link', { name: 'Customers', exact: true }).getAttribute('aria-current') === 'page');
     check('Desktop Manage lists 4 collapsed groups',
@@ -111,17 +123,17 @@ async function main() {
       && await nav.getByRole('button', { name: 'Sales', exact: true }).count() === 0);
 
     const fieldBtn = manage.getByRole('button', { name: 'Field', exact: true });
-    const formsLink = manage.getByRole('link', { name: 'Documents', exact: true });
+    const documentsLink = manage.getByRole('link', { name: 'Documents', exact: true });
     const inventory = manage.getByRole('link', { name: 'Inventory', exact: true });
     await fieldBtn.click();
-    await formsLink.waitFor();
+    await documentsLink.waitFor();
     await inventory.waitFor();
-    check('Field opens Forms and Inventory without navigating',
+    check('Field opens Documents and Inventory without navigating',
       new URL(desktop.url()).pathname === '/admin/customers'
-      && await formsLink.getAttribute('href') === '/admin/projects'
+      && await documentsLink.getAttribute('href') === '/admin/projects'
       && await inventory.getAttribute('href') === '/admin/inventory');
     await desktop.reload();
-    await formsLink.waitFor();
+    await documentsLink.waitFor();
     await inventory.waitFor();
     check('Expansion survives reload', await fieldBtn.getAttribute('aria-expanded') === 'true');
     await fieldBtn.click();
@@ -133,7 +145,7 @@ async function main() {
     check('All collapsed sidebar controls fit at 1366 by 768', await nav.evaluate(el => {
       const bounds = el.getBoundingClientRect();
       const rows = [...el.querySelectorAll('a, button')].filter(row => !row.closest('[hidden]'));
-      return rows.length === 10 && rows.every(row => {
+      return rows.length === 9 && rows.every(row => {
         const rect = row.getBoundingClientRect();
         return rect.height > 0 && rect.top >= bounds.top && rect.bottom <= bounds.bottom;
       });
@@ -148,12 +160,12 @@ async function main() {
 
     const sections = desktop.getByRole('navigation', { name: 'Quotes section' });
     check('Quotes has one section row in workflow order',
-      (await sections.getByRole('button').allTextContents()).join('|') === 'Leads|Estimates');
+      (await sections.getByRole('button').allTextContents()).join('|') === 'Leads|Dashboard');
     check('The leads view is selected', await sections.getByRole('button', { name: 'Leads' }).getAttribute('aria-current') === 'page');
     await desktop.goto(`${server.baseUrl}/admin/pipeline?tab=estimates`);
-    await sections.getByRole('button', { name: 'Estimates', exact: true }).waitFor();
-    check('A direct Estimates link selects Estimates and retains Quotes in the sidebar',
-      await sections.getByRole('button', { name: 'Estimates', exact: true }).getAttribute('aria-current') === 'page'
+    await sections.locator('button[aria-current="page"]', { hasText: /^Leads$/ }).waitFor();
+    check('An old Estimates link opens Leads and retains Quotes in the sidebar',
+      await sections.locator('button[aria-current="page"]').count() === 1
       && await quotesLink.getAttribute('aria-current') === 'page');
 
     await desktop.setViewportSize({ width: 1440, height: 900 });
@@ -180,7 +192,7 @@ async function main() {
 
     for (const alias of ['Reports', 'State Forms']) {
       await search.fill(alias);
-      check(`${alias} finds Forms`, await pagesList.getByRole('link', { name: /^Forms\b/ }).getAttribute('href') === '/admin/projects');
+      check(`${alias} finds Documents`, await pagesList.getByRole('link', { name: /^Documents\b/ }).getAttribute('href') === '/admin/projects');
     }
     await search.fill('Recovery');
     check('Old page names retain their canonical routes', await pagesList.getByRole('link', { name: /Recovery/ }).getAttribute('href') === '/admin/billing-recovery');
@@ -280,7 +292,7 @@ async function main() {
       && await mobileMain.getByRole('link', { name: /^(Schedule|Messages|Quotes|Customers)$/ }).count() === 0);
     await workspaces.getByRole('button', { name: 'Field', exact: true }).click();
     await workspaces.getByRole('link', { name: 'Documents', exact: true }).waitFor();
-    check('Phone Menu Field section lists Forms, and not the technician time clock',
+    check('Phone Menu Field section lists Documents, and not the technician time clock',
       await workspaces.getByRole('link', { name: 'Time clock and truck check', exact: true }).count() === 0
       && await workspaces.getByRole('link', { name: 'Documents', exact: true }).getAttribute('href') === '/admin/projects');
     await shot(mobile, 'mobile-directory-390');
@@ -303,7 +315,7 @@ async function main() {
     await mobile.goto(`${server.baseUrl}/admin/more`);
     await fieldViewSwitch.waitFor();
     check('Field view shows the technician tabs and menu',
-      (await hrefs(mobileTabs.getByRole('link'))).join(',') === '/admin/schedule,/admin/communications,/admin/customers,/admin/inventory,/admin/more'
+      (await hrefs(mobileTabs.getByRole('link'))).join(',') === '/admin/dispatch?tab=schedule,/admin/communications,/admin/customers,/admin/inventory,/admin/more'
       && await fieldViewSwitch.getAttribute('aria-checked') === 'true'
       && await mobileMain.getByRole('button', { name: /^(Money|Sales|Growth)$/ }).count() === 0
       && await mobileMain.getByRole('link', { name: 'Agents', exact: true }).count() === 0);
@@ -375,7 +387,7 @@ async function main() {
     await tech.getByRole('heading', { level: 1, name: 'Menu', exact: true }).waitFor();
     const techTabs = tech.getByRole('navigation', { name: 'Primary' });
     check('Technician phone tabs and Menu exclude owner-only destinations',
-      (await hrefs(techTabs.getByRole('link'))).join(',') === '/admin/schedule,/admin/communications,/admin/customers,/admin/inventory,/admin/more'
+      (await hrefs(techTabs.getByRole('link'))).join(',') === '/admin/dispatch?tab=schedule,/admin/communications,/admin/customers,/admin/inventory,/admin/more'
       && await tech.getByRole('button', { name: /^(Money|Sales|Growth)$/ }).count() === 0
       && await tech.getByRole('link', { name: 'Agents', exact: true }).count() === 0
       && await tech.getByRole('switch', { name: 'Field view', exact: true }).count() === 0);

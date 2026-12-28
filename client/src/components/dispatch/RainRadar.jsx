@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-// Rain on Board's map: a button, and the radar over the map while it is on. The picture is the national weather radar as Iowa State
+// Rain on Board's map: the radar over it from the start, and a button that takes it off, as heavy rain hides the roads. The picture is the national weather radar as Iowa State
 // University serves it (mesonet.agron.iastate.edu, free and public, a new one every 5 minutes, no promise that it is up).
 import { useCallback, useEffect, useState } from 'react';
 import { useClock } from '../../pages/admin/board/whereabouts';
@@ -35,7 +35,7 @@ function Radar({ map, onFail }) {
 
 /** Old rain is never left on the map: when the radar does not load it goes off and says so, and Rain asks again. */
 export default function RainRadar({ map }) {
-  const [rain, setRain] = useState('off');
+  const [rain, setRain] = useState('on');
   const fail = useCallback(() => setRain((now) => (now === 'on' ? 'failed' : now)), []);
   const on = rain === 'on';
   return (

@@ -30,6 +30,9 @@ vi.mock('./DictationButton', () => ({
 import FastCompleteSheet from './FastCompleteSheet';
 import { NOTE_CLIP_ERROR, PRODUCT_READ_FAILED, useNoteClip } from './FastCompleteVoiceFill';
 
+const openCustomer = () => fireEvent.click(within(screen.getByRole('group', { name: 'Customer' })).getAllByRole('button')[0]);
+const pickCustomer = (name) => { openCustomer(); fireEvent.click(screen.getByRole('button', { name })); };
+
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); mic.props = null; });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -189,7 +192,7 @@ describe('report flow, voice fill on: products from the note', () => {
     await generate();
     fireEvent.click(screen.getByRole('button', { name: '✓ Done' }));
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
+    pickCustomer('Not home — full access');
     await generate('Rewrite');
     await waitFor(() => expect(request.bodies('/voice-fill/products')).toHaveLength(2));
     expect(screen.queryByRole('region', { name: 'Check' })).toBeNull();
@@ -249,7 +252,7 @@ describe('report flow, voice fill on: products from the note', () => {
     await openSheet(request);
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
+    pickCustomer('Not home — full access');
     await generate('Rewrite');
     await waitFor(() => expect(request.bodies('/generate-report')).toHaveLength(2));
     expect(request.bodies('/voice-fill/products')).toHaveLength(1);
@@ -264,7 +267,7 @@ describe('report flow, voice fill on: products from the note', () => {
     expect(screen.getByText(PRODUCT_READ_FAILED)).toBeTruthy();
     request.fill = read([]);
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
+    pickCustomer('Not home — full access');
     await generate('Rewrite');
     await waitFor(() => expect(request.bodies('/voice-fill/products')).toHaveLength(2));
     expect(screen.queryByText(PRODUCT_READ_FAILED)).toBeNull();
@@ -292,7 +295,7 @@ describe('report flow, voice fill on: products from the note', () => {
     await openSheet(request);
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
+    pickCustomer('Not home — full access');
     expect(screen.getByText('Enter the amount for Advion Ant Bait Gel.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Rewrite' }).disabled).toBe(true);
   });
@@ -311,7 +314,7 @@ describe('report flow, voice fill on: a pest visit that opens with no product (a
   test('Generate reads the note for products first, then writes the report from them', async () => {
     const request = makeRequest();
     await openCleanout(request);
-    expect(document.querySelectorAll('.tech-product-line')).toHaveLength(0);
+    expect(document.querySelectorAll('.tech-product-line:not([aria-label="Customer"])')).toHaveLength(0);
     await generate();
     const order = request.calls.map((call) => call.path).filter((path) => /voice-facts|voice-fill|generate-report/.test(path)).map((path) => path.split('/').pop());
     expect(order).toEqual(['products', 'voice-facts', 'generate-report']);

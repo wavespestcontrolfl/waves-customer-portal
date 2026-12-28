@@ -70,7 +70,7 @@ it('keeps the known task when status retrieval fails and ignores a response afte
   fireEvent.keyDown(screen.getByPlaceholderText(/Questions/), { key: 'Enter' });
   fireEvent.click(await screen.findByRole('button', { name: 'Refresh' }));
   await act(async () => settle({ ok: false, status: 503, json: async () => ({ error: 'Unavailable' }) }));
-  expect(await screen.findByText('Status unavailable: Unavailable')).toBeInTheDocument();
+  expect(await screen.findByText('Couldn\'t check the latest status.')).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Synthetic Selected' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Confirm', exact: true })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
@@ -92,7 +92,7 @@ it.each([['Confirm', '✓ Done'], ['Cancel', 'Cancelled']])('retains %s after th
   fireEvent.change(screen.getByPlaceholderText(/Questions/), { target: { value: 'Update this customer' } });
   fireEvent.keyDown(screen.getByPlaceholderText(/Questions/), { key: 'Enter' });
   fireEvent.click(await screen.findByRole('button', { name: decision, exact: true }));
-  await screen.findByText('Status unavailable: Unavailable');
+  await screen.findByText('Couldn\'t check the latest status.');
   expect(screen.getByText(label, { exact: true })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Refresh' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Confirm', exact: true })).not.toBeInTheDocument();

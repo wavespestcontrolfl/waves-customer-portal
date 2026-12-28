@@ -103,7 +103,7 @@ function Finder({ onClose, onAsk, onNavigate }) {
             const pinned = pinnedItems.some((pin) => pin.id === item.id);
             const Icon = item.icon;
             return <li key={item.id} className="flex items-center gap-1">
-              <WorkspaceLink item={item} source="palette" className="text-ink-primary hover:bg-zinc-50" onNavigate={finishNavigate}>
+              <WorkspaceLink item={item} source="palette" className="!min-h-11 text-ink-primary hover:bg-zinc-50" onNavigate={finishNavigate}>
                 <Icon size={18} className="shrink-0" aria-hidden />
                 <span className="min-w-0 flex-1">{item.label}</span>
               </WorkspaceLink>
