@@ -10,6 +10,7 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
+import AccessCard from "../../components/admin/AccessCard";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { AdminMobileActionSlot } from "../../components/admin/AdminMobileActionSlot";
 import IntegrationsHubTab from "../../components/admin/integrations/IntegrationsHubTab";
@@ -347,11 +348,8 @@ export default function SettingsPage() {
     );
   }
 
-
-  // Owner-only groups are hidden from non-admin roles instead of rendering
-  // panels that can only 403 (2026-08-25 role lockdown). `user` is the
-  // server-verified /auth/me row; a failed read leaves it null, which counts
-  // as non-admin here.
+  // Other roles never see owner-only groups, whose panels could only 403 (2026-08-25 role lockdown).
+  // `user` is the server-verified /auth/me row; a failed read leaves it null, which counts as non-admin.
   const isAdminRole = user?.role === "admin";
   const visibleGroups = SETTINGS_TAB_GROUPS.map((g) => (
     isAdminRole
@@ -404,6 +402,7 @@ export default function SettingsPage() {
             </ActionFeedback>
           )}
           <AccountProfileCard user={user} />
+          {isAdminRole && <AccessCard />}
         </div>
       )}
       {Panel && <Panel />}

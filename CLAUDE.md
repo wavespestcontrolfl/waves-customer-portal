@@ -102,6 +102,7 @@ One Express route (`server/routes/admin-intelligence-bar.js`) + per-context modu
 
 # Other Systems & Env Vars
 
+- **Reading live portal data from a Claude session:** `docs/claude-portal-access.md` (look-ups only, owner's switches in Settings > Account > Access).
 - **Managed Agents:** `server/services/*-agent-config.js` (Content, Backlink, Customer Assistant, Lead Response, Weekly BI). No automated churn outreach; retention drafts stay owner-approved in `/admin`.
 - **Pricing Engine:** Read live `pricing_config.global_labor_rate` before price claims. **Ops scripts:** check `ops/agents/README.md` (dry-run by default; `--execute` writes).
 - **Error monitoring:** Query Sentry (`waves-pest-control` / `node-express`), not Railway's short HTTP buffer; put `Fixes NODE-EXPRESS-<id>` in the commit to auto-close.

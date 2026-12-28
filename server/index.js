@@ -1248,6 +1248,8 @@ app.use('/api/mcp-admin', require('./routes/mcp-admin'));
 app.use('/api/glasses', require('./routes/glasses-commands'));
 // The signed-in page and the glasses pass of its iPhone, gated.
 app.use('/api/admin/glasses', require('./routes/admin-glasses'));
+// Settings > Access: the owner's Claude key and the areas it reaches.
+app.use('/api/admin/claude-access', require('./routes/admin-claude-access'));
 // External ops-cron findings → ops_digest bell rows — machine auth
 // (OPS_DIGEST_INGEST_TOKEN); 404 until the token is set.
 app.use('/api/ops/digest', require('./routes/ops-digest-ingest'));
