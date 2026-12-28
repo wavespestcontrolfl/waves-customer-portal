@@ -23,7 +23,8 @@ const CHANGED = 'This visit changed. Check it and try again.';
 const refuse = (status, code, message) => Object.assign(new Error(message), { status, code, isOperational: true });
 
 /**
- * The visits `visitId` may put right, newest first: { id, date, service, technician, inWindow }. The visit it is linked to
+ * The visits `visitId` may put right, newest first: { id, date, service, technician, inWindow }. An
+ * old record with no visit fits too (id null): it cannot be linked or picked, but it means another visit is not the only one. The visit it is linked to
  * now is listed even once the re-service has moved more than LOOKBACK_DAYS past it (inWindow false). A finished re-service is
  * read as the score reads it: the day and service of its newest completed, performed record.
  */
@@ -36,8 +37,7 @@ async function candidatesFor(conn, visitId) {
         WHERE r.scheduled_service_id = cv.id AND r.status = 'completed' AND ${PERFORMED_OUTCOME_SQL('r')} ORDER BY r.created_at DESC, r.id DESC LIMIT 1) own ON true
      CROSS JOIN LATERAL (SELECT COALESCE(own.service_date, cv.scheduled_date) AS day, COALESCE(own.created_at, cv.completed_at, now()) AS recorded_at) cb
       JOIN ${SOURCES_SQL} src
-        ON src.scheduled_service_id IS NOT NULL
-       AND ${SOURCE_OF_SQL('src', { customer: 'cv.customer_id', visit: 'cv.id', property: 'cv.property_id', day: 'cb.day', recordedAt: 'cb.recorded_at' })}
+        ON ${SOURCE_OF_SQL('src', { customer: 'cv.customer_id', visit: 'cv.id', scheduled: 'cv', day: 'cb.day', recordedAt: 'cb.recorded_at' })}
        AND (src.service_date >= cb.day - CAST(? AS integer) OR src.scheduled_service_id = cv.corrects_visit_id)
       LEFT JOIN technicians t ON t.id = src.technician_id
      WHERE cv.id = ?
@@ -46,10 +46,10 @@ async function candidatesFor(conn, visitId) {
     .map((row) => ({ id: row.id, date: row.date, service: row.service, technician: row.technician, inWindow: row.in_window }));
 }
 
-/** The one visit that fits, or null when several or none do. */
+/** The one visit that fits, or null when several or none do, or when it is an old record with no visit. */
 async function onlyCandidate(conn, visitId) {
   const open = (await candidatesFor(conn, visitId)).filter((visit) => visit.inWindow);
-  return open.length === 1 ? open[0] : null;
+  return open.length === 1 && open[0].id ? open[0] : null;
 }
 
 // The foreign key takes this same lock on the linked visit. Taking it only when it is free means a booking never waits for,
@@ -108,7 +108,7 @@ const readVisit = (conn, visitId) => conn('scheduled_services').where({ id: visi
 
 // The box on one re-service, or null with nothing it could put right. `stamp` changes with anything the box shows.
 async function boxOf(conn, visit) {
-  const found = visit.is_callback === true ? await candidatesFor(conn, visit.id) : [];
+  const found = visit.is_callback === true ? (await candidatesFor(conn, visit.id)).filter(({ id }) => id) : [];
   if (!found.length) return null;
   const none = visit.corrects_visit_set_by === 'cleared';
   const visits = found.map(({ id, date, service, technician }) => ({ id, date, service, technician, picked: id === visit.corrects_visit_id }));

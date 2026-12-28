@@ -44,13 +44,18 @@ const PERFORMED_OUTCOME_SQL = (alias) => `COALESCE(${alias}.structured_notes->>'
 const VISIT_IS_CALLBACK_SQL = (alias) => `(${alias}.is_callback IS TRUE OR (${alias}.scheduled_service_id IS NOT NULL AND EXISTS (
          SELECT 1 FROM service_records vcb WHERE vcb.scheduled_service_id = ${alias}.scheduled_service_id AND vcb.is_callback IS TRUE)))`;
 
-// SQL for the home a visit was at: one with no property was at the customer's primary home (reservice-fold.js's rule).
-const HOME_SQL = (customer, property) => `COALESCE(${property}, (SELECT home.id FROM customer_properties home
-         WHERE home.customer_id = ${customer} AND home.is_primary AND home.active LIMIT 1))`;
+// SQL for the home a visit was at, as text: its property; else the address saved on it (a customer merge keeps one), as the
+// customer's property on that street, or the street itself when they have none; else the customer's primary home
+// (reservice-fold.js's rule). `visit` names the scheduled_services row, which may be missing.
+const HOME_SQL = (customer, visit) => `COALESCE(${visit}.property_id::text,
+         CASE WHEN btrim(${visit}.service_address_line1) <> '' THEN COALESCE((SELECT home.id::text FROM customer_properties home
+           WHERE home.customer_id = ${customer} AND lower(btrim(home.address_line1)) = lower(btrim(${visit}.service_address_line1))
+           ORDER BY home.is_primary DESC, home.active DESC, home.id LIMIT 1), lower(btrim(${visit}.service_address_line1))) END,
+         (SELECT home.id::text FROM customer_properties home WHERE home.customer_id = ${customer} AND home.is_primary AND home.active LIMIT 1))`;
 // SQL table: the work a callback can correct, one row per visit: the newest completed, performed record of a regular, completed
 // visit (a legacy record with no visit stands for itself), with the home it was at.
 const SOURCES_SQL = `(SELECT sr.id, sr.scheduled_service_id, sr.customer_id, sr.technician_id, sr.service_type, sr.service_date, sr.created_at,
-           ${HOME_SQL('sr.customer_id', 'sv.property_id')} AS home_id
+           ${HOME_SQL('sr.customer_id', 'sv')} AS home
       FROM service_records sr
       LEFT JOIN scheduled_services sv ON sv.id = sr.scheduled_service_id
      WHERE sr.status = 'completed' AND ${PERFORMED_OUTCOME_SQL('sr')}
@@ -59,10 +64,10 @@ const SOURCES_SQL = `(SELECT sr.id, sr.scheduled_service_id, sr.customer_id, sr.
        AND NOT EXISTS (SELECT 1 FROM service_records newer WHERE newer.scheduled_service_id = sr.scheduled_service_id
          AND newer.status = 'completed' AND ${PERFORMED_OUTCOME_SQL('newer')} AND (newer.created_at, newer.id) > (sr.created_at, sr.id)))`;
 // SQL condition: that work (a SOURCES_SQL row) came before this callback, for the same customer and home. `callback` names
-// the callback's SQL expressions.
+// the callback's SQL expressions (`scheduled` = its scheduled_services row).
 const SOURCE_OF_SQL = (src, callback) => `${src}.customer_id = ${callback.customer}
        AND (${callback.visit} IS NULL OR ${src}.scheduled_service_id IS DISTINCT FROM ${callback.visit})
-       AND ${src}.home_id IS NOT DISTINCT FROM ${HOME_SQL(callback.customer, callback.property)}
+       AND ${src}.home IS NOT DISTINCT FROM ${HOME_SQL(callback.customer, callback.scheduled)}
        AND (${src}.service_date < ${callback.day} OR (${src}.service_date = ${callback.day} AND ${src}.created_at < ${callback.recordedAt}))`;
 
 const visitKey = (alias) => `COALESCE(${alias}.scheduled_service_id::text, ${alias}.id::text)`;
@@ -128,7 +133,7 @@ async function callbackCreditByTechnician(conn, {
       LEFT JOIN scheduled_services cv ON cv.id = cb.scheduled_service_id
       LEFT JOIN src
         ON src.id <> cb.id
-       AND ${SOURCE_OF_SQL('src', { customer: 'cb.customer_id', visit: 'cb.scheduled_service_id', property: 'cv.property_id', day: 'cb.service_date', recordedAt: 'cb.created_at' })}
+       AND ${SOURCE_OF_SQL('src', { customer: 'cb.customer_id', visit: 'cb.scheduled_service_id', scheduled: 'cv', day: 'cb.service_date', recordedAt: 'cb.created_at' })}
        AND ((src.service_date >= cb.service_date - CAST(? AS integer) AND src.technician_id IS NOT NULL) OR src.scheduled_service_id = cv.corrects_visit_id)
      WHERE ${side.where}
        AND cb.service_date >= ?

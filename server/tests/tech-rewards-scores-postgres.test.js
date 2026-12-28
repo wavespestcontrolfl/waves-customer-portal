@@ -111,12 +111,14 @@ describe('tech rewards scores input checks', () => {
       t.text('status').defaultTo('completed');
       t.boolean('is_callback').defaultTo(false);
       t.uuid('property_id');
+      t.text('service_address_line1');
       t.uuid('corrects_visit_id');
       t.text('corrects_visit_set_by');
     });
     await db.schema.withSchema(mockSchema).createTable('customer_properties', (t) => {
       t.uuid('id').primary().defaultTo(db.raw('gen_random_uuid()'));
       t.uuid('customer_id');
+      t.text('address_line1');
       t.boolean('is_primary');
       t.boolean('active');
     });

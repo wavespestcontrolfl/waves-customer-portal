@@ -6,6 +6,7 @@
 const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
 
+jest.mock('../middleware/admin-auth', () => ({ adminAuthenticate: (_req, _res, next) => next(), requireAdmin: (_req, _res, next) => next() }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const { randomUUID } = require('node:crypto');
@@ -132,6 +133,57 @@ postgres('the visit a re-service puts right (real Postgres)', () => {
     await sync([blank, onPrimary, onRental]);
 
     expect([await linkOf(blank), await linkOf(onPrimary), await linkOf(onRental)]).toEqual([[atHome, 'automatic'], [atHome, 'automatic'], [atRental, 'automatic']]);
+  });
+
+  test('a visit with an address saved on it was at that address, on file or not', async () => {
+    const c = await customer();
+    await home(c, '1 Palm Ave', { is_primary: true });
+    const rental = await home(c, '2 Shell St');
+    const atHome = await visit(c, '2064-03-01');
+    const atRental = await visit(c, '2064-03-10', { service_address_line1: '2 shell st ' });
+    await visit(c, '2064-03-20', { service_address_line1: '9 Old House Rd', technician_id: owner });
+    const [main, second] = [await reservice(c, '2064-04-01'), await reservice(c, '2064-04-03', { property_id: rental })];
+
+    await sync([main, second]);
+
+    expect([await linkOf(main), await linkOf(second)]).toEqual([[atHome, 'automatic'], [atRental, 'automatic']]);
+  });
+
+  test('an old record with no visit counts as a second one that fits, and is not offered', async () => {
+    const c = await customer();
+    const listed = await visit(c, '2065-03-01');
+    await finish({ id: null, customer_id: c, technician_id: owner, scheduled_date: '2065-03-20', service_type: 'Quarterly Pest Control', is_callback: false });
+    const id = await reservice(c, '2065-04-01');
+
+    await sync(id);
+
+    expect(await linkOf(id)).toEqual([null, null]);
+    expect((await links.readBox(id)).box.visits.map((v) => v.id)).toEqual([listed]);
+  });
+
+  test('the route: a pick left out is refused, null is None of these', async () => {
+    const c = await customer();
+    await visit(c, '2041-03-20');
+    const id = await reservice(c, '2041-04-01');
+    await sync(id);
+    const express = require('express');
+    const app = express().use(express.json()).use('/:visitId/corrects-visit', require('../routes/admin-corrects-visit'));
+    const server = app.listen(0);
+    try {
+      const url = `http://127.0.0.1:${server.address().port}/${id}/corrects-visit`;
+      const post = (body) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const { box } = await (await fetch(url)).json();
+      expect((await post({ stamp: box.stamp })).status).toBe(400);
+      expect((await linkOf(id))[1]).toBe('automatic');
+      expect((await (await post({ stamp: box.stamp, pick: null })).json()).box.none).toBe(true);
+    } finally { server.close(); }
+  });
+
+  test('an address move links by the saved day, and leaves an edit that also moves the day to the edit', async () => {
+    const src = require('fs').readFileSync(require.resolve('../services/appointment-address'), 'utf8');
+    expect(src).toContain('syncReserviceLinks(trx, movedIds.filter(() => !plan.editedVisit))');
+    const route = require('fs').readFileSync(require.resolve('../routes/admin-schedule'), 'utf8');
+    expect(route).toContain('syncReserviceLinks(trx, [req.params.id, ...addressUpdatedIds], { wholePlan: true })');
   });
 
   test('a finished re-service is read as the score reads it, not from a later record where nothing was done', async () => {

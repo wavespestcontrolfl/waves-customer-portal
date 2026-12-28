@@ -3,7 +3,7 @@
 /**
  * The "Re-service for" box on one visit (services/corrects-visit.js), mounted at /api/admin/schedule/:visitId/corrects-visit.
  * GET = the earlier visits this re-service may put right and which one it is linked to, or { box: null }. POST { pick, stamp } =
- * the office's pick (a visit id, or null for none of them), with the stamp its box carried (409 when it changed since).
+ * the office's pick (a visit id, or null for none of them), with the stamp its box carried (409 when it changed since; 400 with no pick).
  * Admins only. It texts nobody and changes no bill, time or status.
  */
 const express = require('express');
@@ -26,7 +26,7 @@ router.get('/', async (req, res, next) => {
 });
 
 router.post('/', async (req, res, next) => {
-  try { send(res, await setLink(req.params.visitId, { pick: req.body?.pick ?? null, stamp: req.body?.stamp })); } catch (err) { failed(err, res, next); }
+  try { send(res, await setLink(req.params.visitId, { pick: req.body?.pick, stamp: req.body?.stamp })); } catch (err) { failed(err, res, next); }
 });
 
 module.exports = router;
