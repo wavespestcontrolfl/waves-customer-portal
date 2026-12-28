@@ -210,6 +210,11 @@ describe('appointment tagger prep email', () => {
     expect(sendCustomerMessage).not.toHaveBeenCalled();
   });
 
+  test('a termite inspection is not a WDO: it gets no real-estate research', () => {
+    expect(AppointmentTagger.classifyAppointmentType('Termite Inspection Service').tag).toBe('termite_inspection');
+    expect(AppointmentTagger.classifyAppointmentType('WDO Inspection Service').tag).toBe('wdo_inspection');
+  });
+
   test('classifier tags flea service types', () => {
     expect(AppointmentTagger.classifyAppointmentType('Flea Treatment')).toEqual({
       tag: 'flea',

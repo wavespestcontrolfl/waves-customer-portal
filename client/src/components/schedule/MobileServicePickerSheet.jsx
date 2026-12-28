@@ -9,7 +9,7 @@ import { SearchInput } from '../ui/SearchInput';
 import { useEffect, useState } from 'react';
 import { cleanSearchInput } from '@search-query';
 import { filterAndRankServices } from '@service-search';
-import { ServicePickerSubtitle, TermiteInspectionHint } from './ServiceSearchResults';
+import { ServicePickerSubtitle } from './ServiceSearchResults';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -132,12 +132,6 @@ export default function MobileServicePickerSheet({
             })}
           </div>
         )}
-        <TermiteInspectionHint
-          query={cleanedQuery}
-          loading={loading}
-          error={loadError}
-          className="mt-3 rounded-sm visit-sheet-muted"
-        />
       </div>
     </VisitSheet>
   );

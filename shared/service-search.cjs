@@ -81,11 +81,6 @@ const SERVICE_SEARCH_ALIASES = Object.freeze({
 });
 
 const WDO_PICKER_SUBTITLE = 'Paid · Real Estate Form 13645';
-const MEMBER_TERMITE_INSPECTION_HINT =
-  'WaveGuard member free annual termite inspection stays on-request (not directly bookable yet).';
-
-const TERMITE_INSPECTION_WORDS = ['inspection', 'inspect', 'check', 'member', 'free'];
-
 function aliasesForServiceKey(serviceKey) {
   return SERVICE_SEARCH_ALIASES[serviceKey] || [];
 }
@@ -94,18 +89,6 @@ function servicePickerSubtitle(service) {
   if (!service) return null;
   if (service.service_key === 'wdo_inspection') return WDO_PICKER_SUBTITLE;
   return null;
-}
-
-function isTermiteInspectionSearch(query) {
-  const tokens = tokenizeSearch(query);
-  if (tokens.length < 2) return false;
-  const hasTermite = tokens.some(
-    (tok) => (tok.length >= 4 && 'termite'.startsWith(tok)) || tok.startsWith('termite'),
-  );
-  if (!hasTermite) return false;
-  return tokens.some(
-    (tok) => tok.length >= 3 && TERMITE_INSPECTION_WORDS.some((w) => w.startsWith(tok)),
-  );
 }
 
 function buildServiceHaystack(service, includeDescription) {
@@ -200,10 +183,8 @@ function filterAndRankServices(services, query, { includeDescription = false } =
 module.exports = {
   SERVICE_SEARCH_ALIASES,
   WDO_PICKER_SUBTITLE,
-  MEMBER_TERMITE_INSPECTION_HINT,
   aliasesForServiceKey,
   servicePickerSubtitle,
-  isTermiteInspectionSearch,
   scoreServiceMatch,
   filterAndRankServices,
 };

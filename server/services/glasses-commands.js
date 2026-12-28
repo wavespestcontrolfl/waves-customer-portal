@@ -16,7 +16,8 @@ const Wallet = require('./intelligence-bar/spoken-wallet');
 const { UUID_RE } = require('./intelligence-bar/task-context');
 const { etDateString } = require('../utils/datetime-et');
 const { barAuthorization } = require('./glasses-pass');
-const { glassesPressFinishLive } = require('../config/feature-gates');
+const { readSos, answerSos } = require('./glasses-sos');
+const { glassesPressFinishLive, glassesSosLive } = require('../config/feature-gates');
 const Undo = require('./glasses-undo');
 
 const FULL_LANE = 'glasses_full_bar';
@@ -168,8 +169,10 @@ async function askBar(holder, body, wallet) {
   return { status: 200, body: { spokenLimit: true, taskId: wallet.taskId } };
 }
 
-/** One command: { answer, seq, asksAloud }, `answer` = what the phone gets. */
+/** One command: { answer, seq, asksAloud }, `answer` = what the phone gets. A call for help also says what its notification reads. */
 async function run(holder, { id, words, visitId }) {
+  const sos = glassesSosLive() ? readSos(words) : null; // before any model and any limit
+  if (sos) return answerSos(holder, sos, { id, words, visitId });
   const startedAt = Date.now();
   const [row] = await db('glasses_commands').insert({ pass_id: holder.passId, request_id: id }).onConflict(['pass_id', 'request_id']).ignore().returning('seq');
   if (!row) return { answer: { say: SAY.repeat, ends: 'phone' } };

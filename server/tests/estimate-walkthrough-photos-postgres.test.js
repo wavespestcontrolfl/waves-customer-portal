@@ -115,6 +115,27 @@ postgres('estimate_walkthrough_photos against migrated PostgreSQL', () => {
     return row;
   }
 
+  test('a sanitation or exclusion quote with no photo of its own is reminded, and nothing else is', async () => {
+    const { rodentQuoteNeedsPhotos } = require('../services/estimate-walkthrough-photos');
+    const needs = (est) => rodentQuoteNeedsPhotos(est, { knex: trx });
+    const sanitation = await seedEstimate({ estimate_data: { inputs: { svcRodentSanitation: true } } });
+    const exclusion = await seedEstimate({ estimate_data: { inputs: { svcExclusion: true } } });
+    expect(await needs(sanitation)).toBe(true);
+    expect(await needs(exclusion)).toBe(true);
+    expect(await needs(await seedEstimate({ estimate_data: { inputs: { svcPest: true, svcRodentTrap: true } } }))).toBe(false);
+
+    await seedPhoto(exclusion, { address_snapshot: '999 Other Rd, Venice, FL 34285' });
+    expect(await needs(exclusion)).toBe(true);
+    await seedPhoto(exclusion);
+    expect(await needs(exclusion)).toBe(false);
+    expect(await needs(await seedEstimate({
+      estimate_data: { inputs: { svcExclusion: true }, exclusionStudio: { pins: [{ photoKey: 'service-photos/exclusion-studio/x.jpg' }] } },
+    }))).toBe(false);
+
+    delete process.env.GATE_ESTIMATE_PHOTO_WALKTHROUGH;
+    expect(await needs(sanitation)).toBe(false);
+  });
+
   test('guards ordinary PDF downloads, serves resend delivery PDFs from pending edits, and pulls hidden/deleted rows', async () => {
     const est = await seedEstimate();
     const p1 = await seedPhoto(est, { sort_order: 0, title: 'Thin side turf' });

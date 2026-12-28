@@ -104,7 +104,10 @@ export const ESTIMATE_SERVICES = [
     ask: [NEEDS_DETAILS('Bora-Care needs the attic or wood size', (form) => Number(form.boracareSqft) > 0 || Number(form.boracareSurfaceLinearFt) > 0)] },
   { key: 'svcPreslab', label: 'Slab pre-treat', group: 'Termite', lines: ['pre_slab_termiticide'], details: true,
     say: ['pre slab', 'preslab', 'pre treat', 'pretreat', 'slab treatment', 'new construction termite'],
-    ask: [{ field: 'preslabSqft', label: 'How many sq ft is the slab?', number: true }] },
+    ask: [
+      { field: 'preslabSqft', label: 'How many sq ft is the slab?', number: true, when: (form) => form.preslabJobType !== 'footers' },
+      { field: 'preslabFooterFt', label: 'How many ft of footer?', number: true, when: (form) => form.preslabJobType === 'footers' },
+    ] },
   { key: 'svcFoam', label: 'Termite foam', group: 'Termite', lines: ['foam_drill'], details: true,
     say: ['foam', 'foam treatment', 'drill and foam', 'termite foam'],
     ask: [{ field: 'foamPoints', label: 'How many drill points?', always: true, options: DRILL_POINTS }] },
@@ -123,7 +126,8 @@ export const ESTIMATE_SERVICES = [
     ask: [NEEDS_DETAILS('Exclusion needs the openings to seal', hasExclusionScope)] },
   { key: 'svcRodentSanitation', label: 'Rodent sanitation', group: 'Rodent', lines: ['rodent_sanitation'], details: true,
     say: ['sanitation', 'droppings cleanup', 'attic cleanup', 'rodent cleanup'],
-    ask: [{ field: 'sanitationArea', label: 'How many sq ft to clean?', number: true }] },
+    ask: [{ field: 'sanitationArea', label: 'How many sq ft to clean?', number: true },
+      { field: 'sanitationDebris', label: 'How many cubic feet of debris to haul away? Enter 0 for none.', number: true, zero: true }] },
   { key: 'svcRodentDeadAnimal', label: 'Dead rodent removal', group: 'Rodent', lines: ['rodent_dead_animal_removal', 'rodent_dead_animal_sanitation'], flag: 'deadAnimal', details: true,
     say: ['dead animal', 'dead rat', 'dead rodent', 'dead mouse'],
     ask: [NEEDS_DETAILS('Dead rodent removal needs where it is', (form) => Boolean(form.deadAnimalAccess))] },
@@ -132,8 +136,10 @@ export const ESTIMATE_SERVICES = [
     ask: [NEEDS_DETAILS('The guarantee needs three checks first', (form) => Boolean(form.rgTrappingCompleted && form.rgExclusionCompleted && form.rgNoActivityAfterFinalCheck))] },
 ];
 
+// What the price request sends: whole spots and feet, and eave footage only while the roof is barrel tile.
 function hasExclusionScope(form) {
-  return form.exclSealScope === 'whole_home' || Object.keys(form).some((key) => /^excl(Standard|Advanced|TileHigh|Custom|Mesh)/.test(key) && Number(form[key]) > 0);
+  return form.exclSealScope === 'whole_home' || (form.exclRoofStyle === 'barrel_tile' && Number(form.exclBarrelEaveFt) > 0)
+    || Object.keys(form).some((key) => /^excl(Standard|Advanced|TileHigh|Custom|Mesh)/.test(key) && parseInt(form[key], 10) > 0);
 }
 
 export const serviceByKey = (key) => ESTIMATE_SERVICES.find((service) => service.key === key);
@@ -157,6 +163,16 @@ export function openQuestion(service, form, answered) {
     if (question.when && !question.when(form)) return false;
     if (question.always && !answered.has(`${service.key}.${question.field}`)) return true;
     if (question.unless?.(form)) return false;
+    if (question.zero) return String(form[question.field] ?? '').trim() === '';
     return question.number ? !(Number(form[question.field]) > 0) : !form[question.field];
   }) || null;
+}
+
+// Sanitation and exclusion get no price until their size is in (owner 2026-12-27, "these need to be mandated").
+export function rodentDetailsBlock(form) {
+  for (const service of ['svcRodentSanitation', 'svcExclusion'].filter((key) => form[key]).map(serviceByKey)) {
+    const missing = openQuestion(service, form, new Set());
+    if (missing) return missing.details ? missing.label : `${service.label}: ${missing.label}`;
+  }
+  return '';
 }

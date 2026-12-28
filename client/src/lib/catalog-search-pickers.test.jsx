@@ -7,7 +7,7 @@ import { rankDiscounts } from './catalog-search';
 import { rankProducts } from './fast-complete-products';
 import MobileServicePickerSheet from '../components/schedule/MobileServicePickerSheet';
 import MobileItemDiscountPickerSheet from '../components/schedule/MobileItemDiscountPickerSheet';
-import { ServicePickerSubtitle, TermiteInspectionHint } from '../components/schedule/ServiceSearchResults';
+import { ServicePickerSubtitle } from '../components/schedule/ServiceSearchResults';
 
 vi.mock('../hooks/useStaffRole', () => ({
   useStaffRole: () => 'admin',
@@ -230,9 +230,6 @@ describe('MobileServicePickerSheet multi-word & WDO alias search', () => {
 
     expect(screen.getByText('WDO Inspection')).toBeInTheDocument();
     expect(screen.getByText('Paid · Real Estate Form 13645')).toBeInTheDocument();
-    expect(screen.getByTestId('member-termite-inspection-hint')).toHaveTextContent(
-      /WaveGuard member free annual termite inspection/i,
-    );
     expect(screen.queryByText('Termite Bond Service (10-Year Term)')).not.toBeInTheDocument();
 
     fireEvent.change(input, { target: { value: 'lawn bimonthly' } });
@@ -269,25 +266,14 @@ describe('MobileItemDiscountPickerSheet multi-word search', () => {
   });
 });
 
-describe('ServicePickerSubtitle and TermiteInspectionHint', () => {
-  it('renders Paid Form 13645 subtitle for WDO and WaveGuard member termite inspection note', () => {
+describe('ServicePickerSubtitle', () => {
+  it('renders Paid Form 13645 subtitle for WDO', () => {
     render(
       <div>
         <ServicePickerSubtitle service={SAMPLE_SERVICES[1]} />
         <ServicePickerSubtitle service={SAMPLE_SERVICES[0]} />
-        <TermiteInspectionHint query="termite insp" />
       </div>,
     );
     expect(screen.getByText('Paid · Real Estate Form 13645')).toBeInTheDocument();
-    expect(screen.getByTestId('member-termite-inspection-hint')).toHaveTextContent(
-      /WaveGuard member free annual termite inspection/i,
-    );
-  });
-
-  it('hides the termite inspection hint while loading or on error', () => {
-    const { rerender } = render(<TermiteInspectionHint query="termite insp" loading />);
-    expect(screen.queryByTestId('member-termite-inspection-hint')).not.toBeInTheDocument();
-    rerender(<TermiteInspectionHint query="termite insp" error="unavailable" />);
-    expect(screen.queryByTestId('member-termite-inspection-hint')).not.toBeInTheDocument();
   });
 });

@@ -20,8 +20,9 @@ const NITRILE_14 = [
   '228-610', // GrubOut
   '64405-1', // Bora-Care: its label lists nitrile with no thickness; 14 mil is the owner's choice (2026-12-28)
 ];
-// Nitrile is not on the label's list. Barrier laminate is on every one of them.
-const BARRIER_LAMINATE = [
+// These labels list barrier laminate and not nitrile. The owner was told so and chose the blue disposable ones (2026-12-28: "replace it with
+// the blue gloves"), so they are listed with no product under them: no screen says they meet the label.
+const OWNER_CHOSE_BLUE = [
   '59639-96', // Distance IGR
   '91234-58', // Defiance IGR
   '53883-371', // Quali-Pro Abamectin 0.15 EC
@@ -31,7 +32,7 @@ const BARRIER_LAMINATE = [
   '10404-43', // LESCO Three-Way
   '48813-1', // TriTek and SuffOil-X
 ];
-const GLOVES = new Map([...NITRILE_14.map((epa) => [epa, 'nitrile_gloves_14']), ...BARRIER_LAMINATE.map((epa) => [epa, 'laminate_gloves'])]);
+const GLOVES = new Map([...NITRILE_14.map((epa) => [epa, 'nitrile_gloves_14']), ...OWNER_CHOSE_BLUE.map((epa) => [epa, 'gloves'])]);
 
 // No line, the owner's call (2026-12-28), though each label asks for more than the disposable gloves: Taurus SC 53883-279, Termidor SC
 // 7969-210, Navigator SC 93182-23, Certainty 59639-226, Drive XLR8 7969-272, Tetrino 432-1591 and 101563-196, Xonerate 101563-365 and 279-3621.

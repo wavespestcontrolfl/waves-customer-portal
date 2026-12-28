@@ -2095,7 +2095,13 @@ function clientPreSlabWarrantyAdd(warrantyTier, psSqft, useLargeRules) {
   return 170 + Math.ceil((psSqft - PRE_SLAB_LARGE_RULES.warrantyBaseSqFt) / 1000) * PRE_SLAB_LARGE_RULES.warrantyExtraPer1000SqFt;
 }
 
-function buildPreSlabOneTimeItem(inputs, psSqft, isCommercial, { LABOR = 35, DRIVE = 20 } = {}) {
+// What a pre-slab job is priced on. Footers only (the form's footerJob): the slab that takes the same gallons, as the server does.
+function preSlabSize({ preslabFooters: footers }, slabSqft) {
+  if (footers) return { psSqft: footers.gallons * 10, sizeText: footers.text, missing: 'Footer feet and depth required', sizes: { footers } };
+  return { psSqft: slabSqft, sizeText: `${Number(slabSqft || 0).toLocaleString()} sf`, missing: 'Slab sqft required', sizes: { psSqft: slabSqft } };
+}
+
+function buildPreSlabOneTimeItem(inputs, { psSqft, sizeText, missing, sizes }, isCommercial, { LABOR = 35, DRIVE = 20 } = {}) {
   if (isCommercial && inputs.commercialOneTimeScoped !== true) return null;
   const commercialFields = isCommercial ? {
     isCommercial: true,
@@ -2109,7 +2115,7 @@ function buildPreSlabOneTimeItem(inputs, psSqft, isCommercial, { LABOR = 35, DRI
       name: 'Pre-Slab',
       service: 'pre_slab_termiticide',
       price: null,
-      detail: 'Slab sqft required',
+      detail: missing,
       quoteRequired: true,
       ...commercialFields,
     };
@@ -2150,7 +2156,7 @@ function buildPreSlabOneTimeItem(inputs, psSqft, isCommercial, { LABOR = 35, DRI
   const labelConfirmed = [true, 'true'].includes(inputs.preslabLabelConfirmed);
   const warrantyStatus = warranty.tier === 'EXTENDED' ? 'Extended 5-year warranty' : warranty.label;
   const detail = [
-    psSqft.toLocaleString() + ' sf',
+    sizeText,
     product.shortLabel,
     Math.round(productOz * 100) / 100 + ' oz',
     units + (units === 1 ? ' unit' : ' units'),
@@ -2163,7 +2169,7 @@ function buildPreSlabOneTimeItem(inputs, psSqft, isCommercial, { LABOR = 35, DRI
     service: 'pre_slab_termiticide',
     price: fp,
     detail,
-    psSqft,
+    ...sizes,
     productKey,
     productLabel: product.label,
     activeIngredient: product.activeIngredient,
@@ -3563,7 +3569,7 @@ export function calculateEstimate(inputs) {
   }
 
   /* ── Pre-Slab Termiticide ────────────────────────────────── */
-  const psItem = svcPreslab ? buildPreSlabOneTimeItem(inputs, psSqft, isCommercial, { LABOR, DRIVE }) : null;
+  const psItem = svcPreslab ? buildPreSlabOneTimeItem(inputs, preSlabSize(inputs, psSqft), isCommercial, { LABOR, DRIVE }) : null;
   if (psItem) {
     if (!psItem.quoteRequired) hasOT = true;
     otItems.push(psItem);
