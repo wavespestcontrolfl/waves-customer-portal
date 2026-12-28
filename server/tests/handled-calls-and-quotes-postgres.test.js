@@ -355,6 +355,16 @@ postgres('handled calls and quotes (PostgreSQL)', () => {
       expect(await chased(open)).toBe(true);
     });
 
+    test('a tap on the quote\'s link after they left brings it back; a tap before does not', async () => {
+      const id = await customer();
+      const open = await quote(id, { created_at: hours(-60) });
+      await leaves(id, hours(-5));
+      await mockTrx('short_codes').insert({ code: randomUUID(), target_url: 'https://example.invalid/book', entity_type: 'estimates', entity_id: open, click_count: 1, last_clicked_at: hours(-6) });
+      expect(await chased(open)).toBe(false);
+      await mockTrx('short_codes').where({ entity_id: open }).update({ last_clicked_at: hours(-1) });
+      expect(await chased(open)).toBe(true);
+    });
+
     test('SQL and JS give the same answer around the day they left', async () => {
       const id = await customer();
       for (const sent of [-72, -49, -24, -3, -1, 0]) {

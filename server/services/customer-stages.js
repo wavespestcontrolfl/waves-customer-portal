@@ -60,8 +60,9 @@ const customerLeftSql = (customerCol, sinceSql) => `EXISTS (SELECT 1 FROM custom
   AND left_c.pipeline_stage = 'churned' AND (left_c.churned_at > (${sinceSql} AT TIME ZONE 'America/New_York')::date
     OR (left_c.churned_at = (${sinceSql} AT TIME ZONE 'America/New_York')::date AND left_c.pipeline_stage_changed_at > ${sinceSql})))`;
 // A quote or a lead (`t` is its table or alias) nobody chases any more: its customer has left since they last had to do
-// with it. Opening the quote, calling or texting us after leaving is somebody coming back, so it counts again.
-const quoteCustomerLeftSql = (t) => customerLeftSql(`${t}.customer_id`, `GREATEST(${t}.created_at, ${t}.sent_at, ${t}.viewed_at, ${t}.last_viewed_at)`);
+// with it. Opening the quote or tapping its link, or (a lead) calling or texting us, after leaving is somebody coming back, so it counts again.
+const quoteCustomerLeftSql = (t) => customerLeftSql(`${t}.customer_id`, `GREATEST(${t}.created_at, ${t}.sent_at, ${t}.viewed_at, ${t}.last_viewed_at,
+  (SELECT MAX(tap.last_clicked_at) FROM short_codes tap WHERE tap.entity_type = 'estimates' AND tap.entity_id = ${t}.id))`);
 const leadCustomerLeftSql = (t) => customerLeftSql(`${t}.customer_id`, `GREATEST(${t}.created_at, ${['call_log', 'sms_log']
   .map((log) => `(SELECT MAX(wrote.created_at) FROM ${log} wrote WHERE wrote.customer_id = ${t}.customer_id AND wrote.direction = 'inbound')`).join(', ')})`);
 
