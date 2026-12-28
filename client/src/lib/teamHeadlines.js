@@ -25,3 +25,25 @@ export function usageHeadline({ rows, days, everyone }) {
   const who = everyone ? "The team opens" : "You open";
   return { say: top ? `${who} ${top.label} the most` : `${who} several pages equally`, sub: `Most used pages, days opened in the last ${days}` };
 }
+
+// CSR Coach: why calls were lost.
+const LOSS_LABELS = {
+  bad_lead: "Bad leads (CSR couldn't save)",
+  csr_missed_script: "CSR missed script",
+  pricing: "Price objection unhandled",
+  no_availability: "No availability",
+  customer_shopping: "Customer shopping",
+  after_hours: "After hours",
+  no_answer: "No answer",
+};
+
+// A tie, or fewer than five lost calls, names no reason.
+export function lostCallsHeadline(reasons = []) {
+  const sub = "Lost calls by reason, last 30 days";
+  if (reasons.length === 0) return { say: "No reasons recorded for lost calls", sub };
+  const top = soleLeader(reasons, (r) => r.count);
+  if (!top || reasons.reduce((sum, r) => sum + r.count, 0) < 5) return { say: "Why calls were lost", sub };
+  return { say: `Top reason for a lost call: ${LOSS_LABELS[top.reason] || top.reason}, ${top.pct}%`, sub };
+}
+
+export const lostCallRows = (reasons = []) => reasons.map((r) => ({ key: r.reason, label: LOSS_LABELS[r.reason] || r.reason, amount: r.count, value: `${r.pct}%` }));

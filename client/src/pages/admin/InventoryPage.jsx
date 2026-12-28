@@ -3410,7 +3410,7 @@ function ProtocolsTab({
         onSelect={selectLine} onAdd={openAddForLine} onShowMissing={highlightMissingCosts}
         onOpenSops={(lineKey) => navigate(protocolLibraryHref(lineKey))} />
       {!showNewService && (
-        <MobileCreateAction variant="primary" className="mb-3 w-full md:w-auto" onClick={() => setShowNewService(true)}>New service type</MobileCreateAction>
+        <MobileCreateAction aria-label="New service type" variant="primary" className="mb-3 w-full md:w-auto" onClick={() => setShowNewService(true)}>+ Service</MobileCreateAction>
       )}
       {showNewService && (
         <MobileInlineFormReveal><Card className="mb-3 grid grid-cols-2 gap-2 p-4">

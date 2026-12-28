@@ -152,6 +152,11 @@ postgres('linked jobs of one day: one invoice, one charge, one text, one email (
     const [bill, ...more] = await invoices();
     expect(more).toEqual([]);
     expect(Number(bill.subtotal)).toBe(200.5);
+    // Every later notice says how many services it bills; the service it is booked under stays the first job's.
+    expect(bill.title).toBe('3 services');
+    expect(bill.service_type).toBe((await mockPg('scheduled_services').where({ id: bill.scheduled_service_id }).first()).service_type);
+    expect(require('../services/invoice').chooseInvoiceSmsTemplate(bill, { first_name: 'Fixture' }, { payUrl: 'x' }).vars.service_type).toBe('3 services');
+    expect((await require('../services/billing-email-details').invoiceServiceDetails(bill)).label).toBe('3 services');
     expect(bill.line_items.map((line) => [Number(line.amount), line.property_address.address_line1])).toEqual([[100, '12 Test Palm Ave'], [60.5, '48 Test Shell St'], [40, '12 Test Palm Ave']]);
     expect(texts()).toHaveLength(1);
     expect(texts()[0].body).toMatch(/^Hi Fixture, your 3 Waves services today are done\.\n\nReports: \S+\nInvoice: \S+$/);

@@ -102,7 +102,7 @@ export default function LeadSourceActions({ onSaved }) {
   return (
     <div className="mt-4">
       <div className="grid grid-cols-2 gap-2 md:flex">
-        <Button onClick={() => setOpen("source")}>Add source</Button>
+        <Button aria-label="Add source" onClick={() => setOpen("source")}>+ Source</Button>
         <Button onClick={openCost}>Log cost</Button>
       </div>
       {error && <p role="alert" className="m-0 mt-3 text-ui-body text-alert-fg">{error}</p>}

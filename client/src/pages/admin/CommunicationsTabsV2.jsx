@@ -54,6 +54,8 @@ import {
   TD,
   cn,
 } from "../../components/ui";
+import { BarRows, Exhibit } from "../../components/dashboard/exhibits";
+import { lostCallRows, lostCallsHeadline } from "../../lib/teamHeadlines";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -683,70 +685,19 @@ export function CSRCoachTabV2() {
       {/* Lead Quality */}
       {sectionNotice("leadQuality", "Lead quality")}
       {leadQuality && (
-        <Card>
-          {" "}
-          <CardBody>
-            {" "}
-            <div className="text-13 font-medium text-ink-primary mb-1">
-              Lead quality vs CSR performance
-            </div>{" "}
-            <div className="text-12 text-ink-tertiary mb-3">
-              Lost calls breakdown (last 30 days):
+        <Exhibit headline={lostCallsHeadline(leadQuality.lossReasons)}>
+          <BarRows rows={lostCallRows(leadQuality.lossReasons)} />
+          {overview?.fixableLossCount > 0 && (
+            <div className="mt-3 p-3 bg-alert-bg rounded-md border-l-[3px] border-l-alert-fg">
+              {" "}
+              <span className="text-13 text-alert-fg font-medium">
+                {overview.fixableLossCount} fixable CSR errors = ~$
+                {overview.fixableRevenue?.toLocaleString()}/mo in lost
+                bookings
+              </span>{" "}
             </div>
-            {(leadQuality.lossReasons || []).map((r, i) => {
-              const reasonLabels = {
-                bad_lead: "Bad leads (CSR couldn't save)",
-                csr_missed_script: "CSR missed script",
-                pricing: "Price objection unhandled",
-                no_availability: "No availability",
-                customer_shopping: "Customer shopping",
-                after_hours: "After hours",
-                no_answer: "No answer",
-              };
-              const isCsr =
-                r.reason === "csr_missed_script" || r.reason === "pricing";
-              return (
-                <div key={i} className="flex items-center gap-3 mb-1.5">
-                  {" "}
-                  <div className="flex-1 h-4 bg-zinc-100 rounded-xs overflow-hidden">
-                    {" "}
-                    <div
-                      className={cn(
-                        "h-full rounded-xs",
-                        isCsr ? "bg-zinc-900" : "bg-zinc-400",
-                      )}
-                      style={{
-                        width: `${r.pct}%`,
-                        minWidth: r.pct > 0 ? 4 : 0,
-                      }}
-                    />{" "}
-                  </div>{" "}
-                  <span
-                    className={cn(
-                      "text-12 w-[250px] text-right",
-                      isCsr ? "text-alert-fg" : "text-ink-secondary",
-                    )}
-                  >
-                    {reasonLabels[r.reason] || r.reason}
-                  </span>{" "}
-                  <span className="text-12 font-mono u-nums text-ink-tertiary w-9 text-right">
-                    {r.pct}%
-                  </span>{" "}
-                </div>
-              );
-            })}
-            {overview?.fixableLossCount > 0 && (
-              <div className="mt-3 p-3 bg-alert-bg rounded-md border-l-[3px] border-l-alert-fg">
-                {" "}
-                <span className="text-13 text-alert-fg font-medium">
-                  {overview.fixableLossCount} fixable CSR errors = ~$
-                  {overview.fixableRevenue?.toLocaleString()}/mo in lost
-                  bookings
-                </span>{" "}
-              </div>
-            )}
-          </CardBody>{" "}
-        </Card>
+          )}
+        </Exhibit>
       )}
 
       {/* Follow-Up Tasks */}

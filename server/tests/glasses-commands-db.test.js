@@ -376,8 +376,10 @@ suite('commands from the glasses', () => {
     }, 30000);
   });
 
-  // No card is marked `press` yet (endsFor); these rows are marked by hand to hold the door's own rules.
+  // These cards end on the phone; their rows are marked by hand to hold the door's own rules.
   describe('press twice', () => {
+    beforeAll(() => { process.env.GATE_GLASSES_PRESS_FINISH = 'true'; });
+    afterAll(() => { delete process.env.GATE_GLASSES_PRESS_FINISH; });
     const mark = (cardId, over = {}) => db('glasses_commands').where({ card_id: cardId }).update({ ends: 'press', press_until: db.raw("now() + interval '60 seconds'"), ...over });
     const notDone = { done: false, say: 'That did not go through. Look at your phone.' };
 
@@ -394,12 +396,14 @@ suite('commands from the glasses', () => {
     test.each([
       ['a card that ends on the phone', (card) => mark(card.cardId, { ends: 'phone' })],
       ['a yes after its time', (card) => mark(card.cardId, { press_until: db.raw("now() - interval '1 second'") })],
+      ['the switch for it off', async (card) => { await mark(card.cardId); process.env.GATE_GLASSES_PRESS_FINISH = 'false'; }],
       ['another hash', async (card) => { await mark(card.cardId); card.cardHash = 'b'.repeat(64); }],
       ['a card of an older command', async (card) => { await mark(card.cardId); mockModel.mockResolvedValueOnce(heard({ action: 'move_visit', person: 'Nobody Known' })); await say('Move nobody'); }],
     ])('%s is refused and moves nothing', async (_label, change) => {
       const card = await moveCard('Hal');
       await change(card);
       expect((await press(card)).body).toEqual(notDone);
+      process.env.GATE_GLASSES_PRESS_FINISH = 'true';
       expect(await visitDay(card.visitId)).toBe(addDays(3));
       await db('scheduled_services').where({ id: card.visitId }).del();
       await db('customers').where({ first_name: 'Hal', last_name: name }).update({ deleted_at: db.fn.now(), active: false });
@@ -411,6 +415,85 @@ suite('commands from the glasses', () => {
       sid = uuid();
       expect((await press(card, await turnOn(signIn()))).body).toEqual(notDone);
       expect(await visitDay(card.visitId)).toBe(addDays(3));
+    }, 30000);
+  });
+
+  // Only the completion itself is faked: it texts, bills and renders. Its card, its bill and its checks are the real ones.
+  describe('finishing a visit', () => {
+    let complete, product;
+    const done = { status: 200, body: { success: true, completionSmsStatus: 'sent' } };
+    beforeAll(async () => {
+      Object.assign(process.env, { GATE_GLASSES_PRESS_FINISH: 'true', GATE_IB_COMPLETE_VISIT: 'true' });
+      product = { id: uuid(), name: `Fixol ${tag}` };
+      await db('products_catalog').insert({ id: product.id, name: product.name, category: 'insecticide', formulation: 'SC', active: true, tech_selectable: true });
+    });
+    beforeEach(() => { complete = jest.spyOn(require('../services/complete-scheduled-service'), 'completeScheduledService').mockResolvedValue(done); });
+    afterEach(() => complete.mockRestore());
+    afterAll(async () => {
+      delete process.env.GATE_GLASSES_PRESS_FINISH; delete process.env.GATE_IB_COMPLETE_VISIT;
+      await db('products_catalog').where({ id: product.id }).del();
+    });
+
+    async function openVisit(first) {
+      const { id, visitId } = await visitFor(first, 0);
+      const service = await db('services').where({ service_key: 'pest_general_quarterly' }).first('id', 'name');
+      const [property] = await db('customer_properties').insert({ customer_id: id, address_line1: '100 Example Street', city: 'Sampletown', zip: '34201', is_primary: true }).returning('id');
+      await db('scheduled_services').where({ id: visitId }).update({ property_id: property.id, technician_id: owner, service_id: service.id, service_type: service.name, is_recurring: true, status: 'on_site' });
+      return visitId;
+    }
+    const work = (visitId, over = {}) => ({ appointment_id: visitId, products: [{ name: product.name, amount: 4, unit: 'oz', method: 'perimeter_spray' }], areas: ['Outside'], report: 'Treated the outside for ants.', ...over });
+    async function finish(first) {
+      const visitId = await openVisit(first);
+      mockModel.mockResolvedValueOnce(unknown()).mockResolvedValueOnce(uses('complete_visit', work(visitId))).mockResolvedValue(words('Check the card.'));
+      return { visitId, ...(await say('Finish this visit, four ounces of Fixol outside, treated for ants', { visitId })).body };
+    }
+
+    test('the whole card is read out, nothing happens until he presses twice, and then it runs once with what he heard', async () => {
+      const card = await finish('Rae');
+      expect(card).toMatchObject({ ends: 'press', cardId: expect.any(String) });
+      expect(card.say).toMatch(new RegExp(`^Finish .* for Rae ${name}\\. 4 fluid ounces of ${product.name}, perimeter spray\\. .*Treated the outside for ants\\. .*bill.*Press twice to finish and send\\.$`, 'i'));
+      expect(complete).not.toHaveBeenCalled();
+      const twice = await Promise.all([press(card), press(card)]);
+      expect(twice.map(({ body }) => body.done).sort()).toEqual([false, true]);
+      expect(complete).toHaveBeenCalledTimes(1);
+      expect(complete.mock.calls[0][0]).toMatchObject({ serviceId: card.visitId, body: { customerRecap: 'Treated the outside for ants.', sendCompletionSms: true, products: [{ productId: product.id, totalAmount: 4 }] } });
+      expect((await rows())[0]).toMatchObject({ press_outcome: 'completed' });
+    }, 30000);
+
+    test('a visit that changed after he heard the card is not finished', async () => {
+      const card = await finish('Sol');
+      await db('scheduled_services').where({ id: card.visitId }).update({ technician_id: null });
+      expect((await press(card)).body).toEqual({ done: false, say: 'That did not go through. Look at your phone.' });
+      expect(complete).not.toHaveBeenCalled();
+    }, 30000);
+
+    test('what is missing is asked aloud, and no card is made', async () => {
+      const visitId = await openVisit('Tess');
+      mockModel.mockResolvedValueOnce(unknown()).mockResolvedValueOnce(uses('complete_visit', work(visitId, { products: [{ name: product.name, method: 'perimeter_spray' }] })))
+        .mockResolvedValueOnce(words('How much Fixol did you use?'));
+      expect((await say('Finish this visit', { visitId })).body).toEqual({ say: 'How much Fixol did you use?', ends: null });
+      expect((await rows())[0]).toMatchObject({ outcome: 'answered', asked_aloud: true, card_id: null });
+    }, 30000);
+
+    test.each([
+      ['fails', { status: 500, body: { error: 'no' } }, 'That did not go through.'],
+      ['finishes without its text', { status: 200, body: { success: true, completionSmsStatus: 'failed' } }, 'The visit is finished, but the report text did not go out'],
+      ['works', done, null],
+    ])('a slow one answers before the phone stops waiting, and says what went wrong when it %s', async (_label, ending, notice) => {
+      await db('push_subscriptions').where({ admin_user_id: owner }).del();
+      await db('push_subscriptions').insert({ admin_user_id: owner, role: 'admin', platform: 'ios', device_token: uuid(), active: true, staff_token_version: 1,
+        subscription_data: JSON.stringify({ topic: require('../services/apns').STAFF_APP_BUNDLE_ID, environment: 'production', session_sid: sid, session_exp: Math.floor(Date.now() / 1000) + 3600 }) });
+      const card = await finish(notice ? 'Uma' : 'Vic');
+      let end;
+      complete.mockReturnValue(new Promise((resolve) => { end = resolve; }));
+      const startedAt = Date.now();
+      expect((await press(card)).body).toEqual({ done: true, say: 'Working on it. Your phone tells you if something goes wrong.' });
+      expect(Date.now() - startedAt).toBeLessThan(4800);
+      end(ending);
+      for (let i = 0; i < 50 && !(await rows())[0].press_outcome; i += 1) await new Promise((r) => { setTimeout(r, 50); });
+      await new Promise((r) => { setTimeout(r, 200); });
+      expect(mockPush).toHaveBeenCalledTimes(notice ? 1 : 0);
+      if (notice) expect(mockPush.mock.calls[0][1]).toMatchObject({ body: expect.stringContaining(notice), silent: false });
     }, 30000);
   });
 });

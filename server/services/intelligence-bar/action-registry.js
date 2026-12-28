@@ -143,6 +143,8 @@ for (const [moduleName, exportName, executeName] of MODULES) {
       || !validScope(p)
       // say_aloud: the glasses may read such an answer aloud. Never a tool that returns a balance, code, rate or customer.
       || !(p.say_aloud === undefined || (p.say_aloud === true && p.kind === 'read'))
+      // asks_aloud: a change that asks for what is missing; the glasses may read that question aloud, never a claim.
+      || !(p.asks_aloud === undefined || (p.asks_aloud === true && p.kind !== 'read'))
       || typeof mod[executeName] !== 'function' || actions.has(tool.name)) {
       policyErrors.push(tool.name);
       continue;

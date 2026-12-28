@@ -2464,6 +2464,7 @@
     "kind": "external_action",
     "role": "admin",
     "approval": "ui_confirm",
+    "asks_aloud": true,
     "scope": "record"
   },
   "switch_visit_to_annual_prepay": {

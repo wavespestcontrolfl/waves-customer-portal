@@ -473,7 +473,7 @@ export default function JournalEntriesTab({ onChanged }) {
           onClearAll={() => { setOffset(0); setSearch(""); setTerm(""); setFromDate(""); setToDate(""); }}
         />
         <div className="hidden items-center gap-2 md:flex">
-          <MobileCreateAction onClick={() => openPopup(entryPost, () => setJeOpen(true))}>New entry</MobileCreateAction>
+          <MobileCreateAction aria-label="New entry" onClick={() => openPopup(entryPost, () => setJeOpen(true))}>+ Entry</MobileCreateAction>
           <MobileCreateAction onClick={() => openPopup(xferPost, () => setXferOpen(true))}>Record transfer</MobileCreateAction>
         </div>
       </div>

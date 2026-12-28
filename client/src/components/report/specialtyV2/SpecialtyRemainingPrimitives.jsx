@@ -30,7 +30,7 @@ export function PalmInjectionVisual({ visual }) {
                 cx="180"
                 cy={cy}
                 r="4"
-                fill={COLORS.blue}
+                fill={COLORS.wavesBlue}
                 className="sv-flow-up"
                 style={{ animationDelay: `${idx * 0.35}s` }}
               />
@@ -115,7 +115,7 @@ export function TermiteBarrierVisual({ visual }) {
 
 export function StingingInsectsVisual({ visual }) {
   const isReferral = visual.subtype === 'honey_bee_referral';
-  const accent = isReferral ? COLORS.amber || '#d97706' : (visual.inspectionOnly ? COLORS.slate400 : COLORS.blue);
+  const accent = isReferral ? COLORS.amber || '#d97706' : (visual.inspectionOnly ? COLORS.slate400 : COLORS.wavesBlue);
 
   return (
     <div style={{ fontFamily: FONTS.body }}>
@@ -133,7 +133,7 @@ export function StingingInsectsVisual({ visual }) {
         <div className="sv-detail-box" style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
           {isReferral
             ? <AlertTriangle size={18} color={COLORS.amber || '#d97706'} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
-            : <CheckCircle2 size={18} color={COLORS.blue} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />}
+            : <CheckCircle2 size={18} color={COLORS.wavesBlue} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />}
           <span>{visual.followupWindow}</span>
         </div>
       )}
@@ -156,7 +156,7 @@ export function LawnAddonVisual({ visual }) {
           <line x1="28" y1="34" x2="332" y2="34" stroke={COLORS.green} strokeWidth="4" />
           {xs.map((x, idx) => (
             <g key={x}>
-              <line x1={x} y1="36" x2={x} y2="64" stroke={COLORS.blueLight || COLORS.blue} strokeWidth="3" strokeDasharray="4 3" />
+              <line x1={x} y1="36" x2={x} y2="64" stroke={COLORS.wavesBlue} strokeWidth="3" strokeDasharray="4 3" />
               {animated && (
                 <circle
                   cx={x}
@@ -198,7 +198,7 @@ export function HabitatShieldVisual({ visual }) {
     <div style={{ fontFamily: FONTS.body }}>
       <div className="sv-visual-stage">
         <svg viewBox="0 0 360 92" role="img" aria-label={visual.title} style={{ width: '100%', maxHeight: 100, display: 'block' }}>
-          <rect x="34" y="16" width="292" height="46" rx="14" fill={COLORS.white} stroke={animated ? COLORS.blue : COLORS.slate400} strokeWidth="2.5" strokeDasharray={animated ? undefined : '6 4'} />
+          <rect x="34" y="16" width="292" height="46" rx="14" fill={COLORS.white} stroke={animated ? COLORS.wavesBlue : COLORS.slate400} strokeWidth="2.5" strokeDasharray={animated ? undefined : '6 4'} />
           {[96, 180, 264].map((cx) => (
             <circle
               key={cx}

@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const { redactEmailAddresses } = require('../utils/redact-contact');
 const db = require('../models/db');
 const sendgrid = require('./sendgrid-mail');
+const { blocksForCount } = require('./service-phrase');
 const {
   wrapServiceEmail,
   wrapNewsletter,
@@ -859,7 +860,7 @@ function renderTemplate({ template, version, payload: rawPayload = {}, unsubscri
   const payload = payloadWithNameFallback(rawPayload);
   const subject = renderInline(version.subject || template.name, payload, { html: false }).trim();
   const previewText = renderInline(version.preview_text || '', payload, { html: false }).trim();
-  let { bodyHtml, bodyText } = renderBlocks(version.blocks, payload);
+  let { bodyHtml, bodyText } = renderBlocks(blocksForCount(version.blocks, payload.service_type), payload);
   let defaultCta = { bodyHtml: '', bodyText: '' };
   if (!hasCtaBlock(version.blocks)) {
     defaultCta = renderDefaultCta(template, payload);

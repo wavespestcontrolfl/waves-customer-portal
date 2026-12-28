@@ -1133,6 +1133,14 @@ async function runDailyForgottenMoneyCron() {
     }
   }
   await runUnsentDraftAgingCron();
+  try {
+    await runExclusive('payer-statement-autoclose', async () => {
+      const result = await require('./payer-statement-autoclose').runMonthEndStatements();
+      logger.info(`Month-end company statements: ${JSON.stringify(result)}`);
+    });
+  } catch (err) {
+    logger.error(`Month-end company statements failed: ${err.message}`);
+  }
 }
 
 async function runUnsentDraftAgingCron() {

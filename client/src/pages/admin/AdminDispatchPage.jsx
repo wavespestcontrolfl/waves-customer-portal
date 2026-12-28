@@ -28,7 +28,7 @@ import { lazyPanel } from "../../components/LazyPanel";
 import { Navigate, useOutletContext, useSearchParams } from "react-router-dom";
 import {
   CalendarDays,
-  CalendarPlus,
+  Plus,
 } from "lucide-react";
 import { MobileActionScope } from "../../components/admin/AdminMobileActionSlot";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
@@ -133,7 +133,8 @@ function withoutLink(params) {
 
 // The header of every Schedule tab. Creating an appointment is office-only on the server; a technician adds a reminder here instead.
 function ScheduleHeader({ isAdmin, activeKey, openCreate, actions, ...own }) {
-  const create = { label: isAdmin ? "Add Appointment" : "Add Reminder", icon: CalendarPlus, onClick: openCreate, disabled: !openCreate };
+  const makes = isAdmin ? "Appointment" : "Reminder";
+  const create = { label: makes, "aria-label": `Add ${makes}`, icon: Plus, onClick: openCreate, disabled: !openCreate };
   return (
     <div className="shrink-0">
       <AdminCommandHeader swipe title="Schedule" icon={CalendarDays} activeKey={activeKey} ariaLabel="Schedule section"

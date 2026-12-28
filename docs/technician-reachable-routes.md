@@ -361,6 +361,10 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/treatment-plans/:serviceId/build` | admin-treatment-plans |
 | GET | `/api/admin/usage/summary` | admin-usage |
 | POST | `/api/admin/usage/track` | admin-usage |
+| GET | `/api/admin/visit-captures/visits/:visitId` | admin-visit-captures |
+| GET | `/api/admin/visit-captures/visits/:visitId/captures/:id` | admin-visit-captures |
+| POST | `/api/admin/visit-captures/visits/:visitId/photos` | admin-visit-captures |
+| POST | `/api/admin/visit-captures/visits/:visitId/video` | admin-visit-captures |
 | GET | `/api/admin/visit-closeouts/:visitId` | admin-visit-closeouts |
 | POST | `/api/admin/visit-closeouts/:visitId` | admin-visit-closeouts |
 | POST | `/api/admin/visit-closeouts/:visitId/resume` | admin-visit-closeouts |
@@ -708,10 +712,6 @@ A Team tab switch for each technician, off by default (owner 2026-12-22). It als
 | GET | `/api/admin/review-requests/tech-voice-drafts` | admin-review-requests (router exemption gate: admin-only unless its named staff exemption applies) |
 | PATCH | `/api/admin/turf-height/:id/resolve` | admin-turf-height |
 | GET | `/api/admin/turf-height/review` | admin-turf-height |
-| GET | `/api/admin/visit-captures/visits/:visitId` | admin-visit-captures |
-| GET | `/api/admin/visit-captures/visits/:visitId/captures/:id` | admin-visit-captures |
-| POST | `/api/admin/visit-captures/visits/:visitId/photos` | admin-visit-captures |
-| POST | `/api/admin/visit-captures/visits/:visitId/video` | admin-visit-captures |
 | GET | `/api/ai/admin/stats` | ai-assistant |
 | POST | `/api/dispatch/jobs/:id/cancel` | dispatch |
 | POST | `/api/knowledge/queries/:id/file-back` | knowledge |

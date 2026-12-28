@@ -17,9 +17,9 @@ const NO_FILTERS = { technicianId: "", startDate: "", endDate: "", entryType: ""
 
 function EntriesAddAction({ mobileActionTarget, onAdd }) {
   return (
-    <AdminMobileAction target={mobileActionTarget} onClick={onAdd} label="Add missed shift">
+    <AdminMobileAction target={mobileActionTarget} onClick={onAdd} label="Shift" aria-label="Add missed shift">
       <div className="flex justify-end">
-        <Button onClick={onAdd}>Add missed shift</Button>
+        <Button aria-label="Add missed shift" onClick={onAdd}>+ Shift</Button>
       </div>
     </AdminMobileAction>
   );

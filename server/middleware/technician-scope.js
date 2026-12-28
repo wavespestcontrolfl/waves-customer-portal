@@ -56,6 +56,9 @@ const TECHNICIAN_ALLOW_LIST = [
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/access-codes\/visits\/[^/]+$/ },
   // The clip a technician adds on Complete service, on their own visit (the router scopes it).
   { bucket: 'own-visits', methods: ['GET', 'HEAD', 'POST', 'DELETE'], pattern: /^\/api\/admin\/social-videos\/visits\/[^/]+\/clip(\/.*)?$/ },
+  // Video and Photos on Complete service (GATE_VISIT_CAPTURE, owner 2026-12-27), on their own visit (the router scopes it).
+  { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/visit-captures\/visits\/[^/]+(\/captures\/[^/]+)?$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/visit-captures\/visits\/[^/]+\/(video|photos)$/ },
   // Schedule > Reports: past service reports of EVERY customer, read-only (owner 2026-12-20, "Yes, every
   // customer's report"). The route returns name, address, service and the report link: no price, no phone.
   { bucket: 'reports-read', methods: READ, pattern: /^\/api\/admin\/report-archive$/ },
