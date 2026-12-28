@@ -960,6 +960,21 @@ declined or archived. Each date search, hold start and hold end is an `audit_log
 
 `server/services/live-call-early-summary.js` raises one bell row per call an office person (not the owner) answered, after it saves the call's early summary (category `live_call_next_step`, dedupeKey `live-call-next-step:<callSid>`, area Comms, who person; needs-you when the call left a next step, else an FYI row, written with `fyiRow`). Fixed words only, never call text (a spoken gate code, card or address has too many shapes to screen for a lock screen): headline "Comms — next step on Virginia's call" (or "read Virginia's call summary" when no next step), why "Open the call to see the next step and what was promised." Skipped when every admin turned its Bell switch off (bellWanted), and an internal test customer's call rings nobody (customerId in the metadata). The link opens the call in Communications. Phone banner (`bell-banners.js` kind `live_call_next_step`, 7:00 AM to 9:00 PM Eastern); no gate of its own (it rides `GATE_CALL_EARLY_SUMMARY`). Nobody is raised when the owner answered, the answerer's number is unknown, or the call has no `forward_acceptance`.
 
+Alerts that wait for proof (owner 2026-12-27). A text of ours that only PROMISES something does not finish an alert:
+- A staff text promising a visit, a move or a cancellation is stamped at intake with what the calendar must show
+  (`sms_context.calendar`, `server/services/text-promise-calendar.js`). Only `scheduled_services` keeps it: no later text, no
+  thumbs-up, no model. A move to a named day counts only on that day, and a visit that ran anyway is not a cancellation. The office hears two hours after the text, or at once when that would be in the quiet hours. A text naming
+  two days, or a visit with no day or time, is left to the ordinary rules.
+- While such a promise, or a promise of a quote not sent, is open, the relevance sweep closes no alert of that customer on contact
+  alone (`server/services/admin-alert-open-promises.js`), unless the promise already has its own open alert. A staff text the reader
+  has not read yet holds it for at most 20 minutes. A call-back ask is not held: any contact clears it (owner 2026-12-26).
+- A callback on the open follow-up list (`followup-sla-watcher.js`) stays listed past its 24 hours until someone reaches the
+  person, without ringing again, and the 72-hour quiet close leaves that list alone. The nightly age-out still ends it after
+  30 days (`promise-age-out.js`), and the list then says so. A list a person marked done keeps nothing.
+- `live_call_upset` closes when the call ends. `live_call_next_step` also closes once every promise of the call is kept.
+- "See you then", a thank-you with a name in it, and "I was able to ... DONE!" need no reply.
+- A promised follow-up visit is kept once the technician arrived on the promised day, even for a visit made before the call.
+
 Held technician estimate (owner 2026-11-09, technician estimate tool step 2b; under `GATE_TECH_ESTIMATES`, no gate of its own):
 `server/services/tech-estimate-office-bell.js` raises one bell when a technician saves a NEW estimate that the office must check
 first (`tech_estimates.office_first_reasons` is not empty), after the save commits. Category `estimate` with `bell: true`, headline
