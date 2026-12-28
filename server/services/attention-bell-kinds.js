@@ -210,19 +210,21 @@ async function loadUnsentInvoices() {
   }));
 }
 
+// One stop, one alert (owner 2026-12-27): the visits of one customer, day and address share one id, the lowest of
+// them all, open or not, so finishing one of them neither closes the alert nor rings a new one.
+const STOP_ID = `(SELECT MIN(s.id::text) FROM scheduled_services s WHERE s.customer_id = ss.customer_id AND s.scheduled_date = ss.scheduled_date
+  AND s.property_id IS NOT DISTINCT FROM ss.property_id
+  AND lower(concat_ws('|', s.service_address_line1, NULLIF(s.service_address_line2, ''), s.service_address_zip)) = lower(concat_ws('|', ss.service_address_line1, NULLIF(ss.service_address_line2, ''), ss.service_address_zip)))`;
+
 async function loadOverdueVisits() {
   const { applyStaleVisitEligibility } = require('./stale-visit-sweep');
   const rows = await applyStaleVisitEligibility(db('scheduled_services as ss'), etDateString(), 'ss')
-    .join('customers as c', 'c.id', 'ss.customer_id')
-    .select('ss.id', 'ss.customer_id', 'ss.property_id', 'ss.service_address_line1', 'ss.service_address_line2', 'ss.service_address_zip', 'ss.service_type', 'c.first_name', 'c.last_name', db.raw("to_char(ss.scheduled_date, 'YYYY-MM-DD') as day"));
-  // One stop, one alert (owner 2026-12-27): the services of one customer, day and address share the first one's.
+    .join('customers as c', 'c.id', 'ss.customer_id').orderBy('ss.id')
+    .select('ss.id', 'ss.customer_id', 'ss.service_type', 'c.first_name', 'c.last_name', db.raw("to_char(ss.scheduled_date, 'YYYY-MM-DD') as day"), db.raw(`${STOP_ID} as stop_id`));
   const stops = new Map();
-  for (const row of rows.filter((r) => !isTest(nameOf(r))).sort((a, b) => String(a.id).localeCompare(String(b.id)))) {
-    const stop = [row.customer_id, row.day, row.property_id, row.service_address_line1, row.service_address_line2, row.service_address_zip].join('|').toLowerCase();
-    stops.set(stop, [...(stops.get(stop) || []), row]);
-  }
-  return [...stops.values()].map(([row, ...more]) => item({
-    id: row.id, area: 'Schedule', name: nameOf(row) || 'A customer', templates: [(who) => `${possessive(who)} visit is overdue`],
+  for (const row of rows.filter((r) => !isTest(nameOf(r)))) stops.set(row.stop_id, [...(stops.get(row.stop_id) || []), row]);
+  return [...stops].map(([stopId, [row, ...more]]) => item({
+    id: stopId, area: 'Schedule', name: nameOf(row) || 'A customer', templates: [(who) => `${possessive(who)} visit is overdue`],
     why: more.length ? 'More than one service was open at this stop.' : row.service_type || 'It is still open.', dueDate: row.day,
     link: `/admin/schedule?date=${row.day}&appointment=${row.id}`, subject: { type: 'visit', id: String(row.id) },
     doneWhen: 'visit_closed_or_moved', customerId: row.customer_id, refs: { scheduledServiceId: String(row.id) },

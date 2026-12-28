@@ -5377,7 +5377,8 @@ postgres('SMS commitments on PostgreSQL', () => {
       const before = { created_at: new Date(message.created_at.getTime() - 86400000) };
       await visit(before);
       const [{ id: other }] = await visit({ ...before, scheduled_date: at(3) });
-      await promise(`move your ${word(tomorrow)} visit to ${word(at(5))}`);
+      const [was, next] = [word(tomorrow), word(at(5))];
+      await promise('move your visit', { quote: `The ${was} visit we will move to ${next}` });
       await mockPg('reschedule_log').insert({ scheduled_service_id: other, customer_id: message.customer_id, original_date: at(3), new_date: at(5), initiated_by: 'admin', created_at: new Date(message.created_at.getTime() + 60000) });
       await mockPg('scheduled_services').where({ id: other }).update({ scheduled_date: at(5) });
       await tick();

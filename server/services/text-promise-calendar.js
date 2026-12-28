@@ -98,8 +98,9 @@ function nextDayAt(clock, sentAt) {
   return etDateString(clock.minutes > hour * 60 + minute ? sentAt : addETDays(sentAt, 1));
 }
 
-// The hours promised: a clock in the promise, else in our own words, else the part of the day.
-const hoursIn = (said, quoted) => clockFields(clockIn(said) || clockIn(quoted) || daypartIn(said) || daypartIn(quoted));
+// The first clock in any of these, read one by one; the hours promised: a clock, else the part of the day.
+const firstOf = (read, texts) => texts.map(read).find(Boolean);
+const hoursIn = (...texts) => clockFields(firstOf(clockIn, texts) || firstOf(daypartIn, texts));
 
 // "I'm going to move your visit ...": what is moved, and where, comes after the verb.
 const afterMove = (words) => String(words || '').replace(/^.*?\b(?:mov|reschedul|push|bump|switch)\w*/i, '');
@@ -107,13 +108,13 @@ const afterMove = (words) => String(words || '').replace(/^.*?\b(?:mov|reschedul
 const goesTo = (words) => (/\bto\b(.*)$/i.exec(afterMove(words)) || /\b(?:for|until)\b(.*)$/i.exec(afterMove(words)))?.[1] || '';
 
 // "Move your Tuesday visit to Friday at 10": the day after "to" is the promise; the one before it is the visit's old day.
-function movePromise(item, sentAt) {
+function movePromise(item, sentAt, shortened) {
   const due = item.due_text || goesTo(item.quote);
   const to = goesTo(item.description);
   const target = namesADay(to) ? to : due;
   // "To next week": any move would look like it, so the ordinary rules judge it.
   if (!namesADay(target) && BROAD.test(`${item.description} ${due}`)) return null;
-  const clock = hoursIn(`${to} ${due}`, goesTo(item.quote));
+  const clock = hoursIn(`${to} ${due}`, goesTo(item.quote), goesTo(shortened));
   if (namesADay(target)) {
     // The reader's date is the new day unless the words tie a day to the visit as it stands.
     const day = onlyDayIn(target, sentAt) || (target === due && item.due_date);
@@ -126,11 +127,11 @@ function movePromise(item, sentAt) {
   return { type: 'move', ...(read ? { day: read } : {}), ...clock };
 }
 
-function visitPromise(day, said, sentAt, previous, quote) {
-  const clock = clockIn(said) || clockIn(quote);
+function visitPromise(day, said, sentAt, previous) {
+  const clock = firstOf(clockIn, said);
   const when = day || (clock && (onlyDayIn(previous?.message_body, previous?.created_at) || nextDayAt(clock, sentAt)));
   if (!when || when < etDateString(sentAt)) return null;
-  return { type: 'visit', day: when, ...hoursIn(said, quote) };
+  return { type: 'visit', day: when, ...hoursIn(...said) };
 }
 
 // "Between 9 and 11", "9-11 AM": a range is no one clock.
@@ -158,10 +159,10 @@ function calendarPromise(read, message, previous = null) {
   // The reader may shorten "9 AM or 3 PM"; its flag sends us to the whole text.
   if (unsureWhen(item, `${said} ${item.quote || ''} ${item.timing_unverified ? message.message_body || '' : ''}`)) return null;
   const sentAt = new Date(message.created_at);
-  if (type === 'move') return movePromise(item, sentAt);
+  if (type === 'move') return movePromise(item, sentAt, read.description);
   const day = statedDay(item, said, sentAt);
   if (day === false) return null;
-  return type === 'remove' ? { type, day } : visitPromise(day, said, sentAt, previous, `${item.quote || ''} ${read.description}`);
+  return type === 'remove' ? { type, day } : visitPromise(day, [said, item.quote, read.description], sentAt, previous);
 }
 
 // On the books and not on hold: a visit put on hold (visit-hold.js) is off the schedule until it is rebooked.
@@ -223,7 +224,9 @@ async function heldNow(conn, { types, words, message, customerId, propertyId }) 
   const older = () => conn('scheduled_services').where({ customer_id: customerId }).where('scheduled_services.created_at', '<=', message.created_at)
     .modify(ofTypes(types));
   // The day named is the visit's own: only what still stands there can be compared.
-  const from = onlyDayIn(afterMove(words).split(/\b(?:to|for|until)\b/i)[0], message.created_at);
+  // It may come before the verb: "Tuesday's visit we will move to Friday".
+  const moved = afterMove(words);
+  const from = onlyDayIn(`${words.slice(0, words.length - moved.length)} ${moved.split(/\b(?:to|for|until)\b/i)[0]}`, message.created_at);
   const left = !from && (await older().where(cameOffSince(message.created_at)).where('scheduled_date', '>=', today).first('id')
     || await whereMadeSince(older(), conn, message.created_at).first('id'));
   if (left) return [];

@@ -248,7 +248,7 @@ maybeDescribe('self-clearing admin bells (live Postgres)', () => {
   });
 
   test('a stop with three open services is one overdue alert; the same day at another address is another (owner 2026-12-27)', async () => {
-    const day = etDateString(addETDays(new Date(), -2));
+    const day = etDateString(addETDays(new Date(), -9));
     const at = (extra = {}) => insert('scheduled_services', { customer_id: customer.id, scheduled_date: day, service_type: 'General Pest Control', status: 'confirmed', ...extra });
     const stop = [await at(), await at(), await at()];
     const elsewhere = await at({ service_address_line1: '2 Other Way' });
@@ -257,6 +257,9 @@ maybeDescribe('self-clearing admin bells (live Postgres)', () => {
     expect(items).toHaveLength(3);
     expect(items.map(({ id }) => id)).toEqual(expect.arrayContaining([elsewhere.id, unit.id]));
     expect(items.find(({ id }) => ![elsewhere.id, unit.id].includes(id))).toMatchObject({ id: stop.map(({ id }) => id).sort()[0], spec: { why: 'More than one service was open at this stop.' } });
+    // The first one done: still the same alert for the two left.
+    await change('scheduled_services', { id: stop.map(({ id }) => id).sort()[0] }, { status: 'completed' });
+    expect((await kindOf('visit-overdue:').load()).map(({ id }) => id).sort()).toEqual(items.map(({ id }) => id).sort());
   });
 
   test('stock: running low clears on a restock, a missing unit once it is set', async () => {
