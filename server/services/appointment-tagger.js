@@ -66,7 +66,8 @@ const PREP_TERMINAL_STATUSES = new Set(['completed', 'cancelled', 'rescheduled',
 // enrollment (codex #6162 r1 P1). Admin Schedule books any active catalog row,
 // and both names carry "vehicle" and "roach".
 const APPOINTMENT_TYPE_RULES = [
-  { tag: 'wdo_inspection', label: 'WDO Inspection', test: (s) => ['wdo', 'wood destroying', 'termite inspection', 'real estate inspection'].some((k) => s.includes(k)) },
+  { tag: 'wdo_inspection', label: 'WDO Inspection', test: (s) => ['wdo', 'wood destroying', 'real estate inspection'].some((k) => s.includes(k)) },
+  { tag: 'termite_inspection', label: 'Termite Inspection', test: (s) => s.includes('termite inspection') },
   { tag: 'vehicle_roach', label: 'Vehicle Roach Treatment', test: (s) => s.includes('vehicle') && s.includes('roach') },
   { tag: 'german_roach', label: 'German Roach Treatment', test: (s) => s.includes('german') || (s.includes('roach') && s.includes('interior')) },
   { tag: 'cockroach', label: 'Cockroach Treatment Service', test: (s) => s.includes('roach') },

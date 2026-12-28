@@ -3507,6 +3507,7 @@ async function ibBookingPricing({ customer, serviceType, statedPrice, propertyId
     // with the mosquito ladder's own override above so a tierless recurring
     // customer's one-time mosquito line prices at the member rate too.
     recurringMembershipBooking: !!memberDiscount?.recurringCustomer || mosquitoRecurringOverride,
+    alreadyOnPlan: mosquitoRecurringOverride,
     customer,
     // The WDO table price this pass already has (null = none): the builder never reads it again, so the locked pass
     // below reads no property record inside its transaction.
@@ -4177,7 +4178,7 @@ async function createAppointment(input, actionContext = {}) {
       created_at: new Date(),
       updated_at: new Date(),
     }).returning('*');
-    appointment = created;
+    appointment = await require('../corrects-visit').linkIfReservice(trx, created);
     // Route check (owner 2026-10-29; a no-op when arrival-window routing is
     // off): the booked visit's technician day is numbered first in the
     // order the arrival-window check certifies (inside this transaction), THEN the visit gets the check Edit's

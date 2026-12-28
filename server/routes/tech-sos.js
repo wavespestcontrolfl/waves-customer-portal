@@ -12,22 +12,12 @@ const db = require('../models/db');
 const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
 const { recordOwnerAlert } = require('../services/owner-alerts');
 const { recordAuditEvent } = require('../services/audit-log');
+const { SOS_CATEGORIES, raiseTechSos } = require('../services/tech-sos-alert');
 const logger = require('../services/logger');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-const SOS_CATEGORIES = Object.freeze({
-  // Nobody picked a playbook before the alert.
-  general: 'General emergency',
-  chemical_exposure: 'Chemical exposure / eye splash',
-  chemical_spill: 'Chemical / tank spill',
-  dog_bite_heat: 'Dog bite / severe sting / heat',
-  property_damage: 'Property damage / plant burn',
-  hostile_customer: 'Hostile or upset customer',
-  vehicle_crash: 'Vehicle crash / rig breakdown',
-});
 
 const FIELD_FLAG_KINDS = Object.freeze({
   missing_rate: 'Missing label rate',
@@ -85,32 +75,9 @@ router.post('/alert', async (req, res, next) => {
     const { category, label, incidentId, note, serviceId, techName, occurredAt } = parsed;
     const recordedAt = new Date().toISOString();
 
-    const alertRes = await recordOwnerAlert('tech-sos', {
-      action: `Schedule: ${techName} triggered SOS (${label})`,
-      why: note || `${techName} tapped Emergency SOS for ${label.toLowerCase()} on the route.`,
-      link: serviceId ? `/admin/schedule?appointment=${encodeURIComponent(serviceId)}` : '/admin/schedule',
-      subject: { type: 'tech_sos', id: incidentId },
-      text: `SOS (${label}) from ${techName}${note ? `: ${note}` : ''}`,
-      dedupeKey: `owner-alert:tech-sos:${req.technicianId}:${incidentId}`,
-      itemKeys: [incidentId],
-      metadata: { category, technicianId: req.technicianId, serviceId, occurredAt },
-    });
-
+    const alertRes = await raiseTechSos({ technicianId: req.technicianId, techName, category, incidentId, note, serviceId, occurredAt });
     if (!alertRes || !alertRes.ok) {
       return res.status(503).json({ error: 'Office alert could not be recorded. Call 911 or Adam directly right now.' });
-    }
-
-    try {
-      await recordAuditEvent({
-        action: 'tech_sos_alert',
-        actor_type: 'technician',
-        actor_id: req.technicianId,
-        resource_type: 'tech_sos',
-        resource_id: incidentId,
-        metadata: { category, label, serviceId, occurredAt, hasNote: Boolean(note) },
-      });
-    } catch (err) {
-      logger.warn(`[tech-sos] audit log failed: ${err.message}`);
     }
 
     return res.status(201).json({ ok: true, incidentId, category, label, occurredAt, recordedAt });

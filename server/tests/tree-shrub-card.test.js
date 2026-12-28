@@ -34,7 +34,7 @@ test('January in the library: what goes down, what treats each find, and no amou
   expect(whitefly).toMatchObject({ gloves: 'nitrile14', labelUrl: 'https://portal.wavespestcontrol.com/labels/tristar.pdf', rates: [{ perGallon: { amount: 0.085, amountMax: 0.165 } }] });
   expect(mealybugs.rates).toEqual([expect.objectContaining({ perGallon: { amount: 0.085, unit: 'fl oz' } })]);
   expect(aphids.rates).toEqual([expect.objectContaining({ perGallon: { amount: 0.04, unit: 'fl oz' } })]);
-  expect(card.finds.find(({ key }) => key === 'tritek').gloves).toBe('laminate');
+  expect(card.finds.find(({ key }) => key === 'tritek').gloves).toBe('nitrile');
 });
 
 test('a visit has the pounds of the dose plan, or why a product is skipped today', async () => {

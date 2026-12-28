@@ -23,7 +23,7 @@ const { etDateString, addETDays } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
 const { excludeHeld } = require('./visit-hold');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
-const { TERMINAL_CALL_STATUSES, callEndedAt } = require('../utils/call-timeline');
+const { TERMINAL_CALL_STATUSES, callStartedAt, callEndedAt } = require('../utils/call-timeline');
 const { QUARANTINE_WHERE_SQL } = require('./live-call-transcription');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { isCollectibleOwnInvoice, invoiceAmountDue } = require('./invoice-helpers');
@@ -34,6 +34,8 @@ const { outboundIsAnswer, DRAFT_REPLY_TYPES, NON_ACTIONABLE_INBOUND_TYPES, inbou
 
 const ADMIN_ROOM = 'admins:only';
 const SCREEN_POP_EVENT = 'dispatch:call_screen_pop';
+// Its own event: a tab still on an older client opens a card for anything on SCREEN_POP_EVENT.
+const SCREEN_POP_END_EVENT = 'dispatch:call_screen_pop_ended';
 const ACTIVE_WINDOW_MS = 2 * 60 * 60 * 1000;
 const POST_HANGUP_GRACE_MS = 15 * 60 * 1000;
 const SLOT_LOOKAHEAD_DAYS = 14;
@@ -51,16 +53,20 @@ const formatAddress = (row) => (row ? cleanText([row.address_line1 || row.addres
 function callStateOf(call, nowMs) {
   const meta = parseMeta(call.metadata);
   const status = String(call.status || '').toLowerCase();
-  if ((status && TERMINAL_SET.has(status)) || meta.ended_at) return 'ended';
+  if ((status && TERMINAL_SET.has(status)) || hangupAt(call)) return 'ended';
   if (meta.forward_acceptance?.accepted_at || meta.conference_path?.accepted_leg_sid || meta.live_transcription?.live_at || status === 'in-progress') return 'live';
   const createdMs = Date.parse(call.created_at || '');
   if (Number.isFinite(createdMs) && nowMs - createdMs > POST_HANGUP_GRACE_MS && status !== 'ringing') return 'ended';
   return 'ringing';
 }
 
+// Only the hang-up time /call-status stamped. A terminal status alone can be a missed dial whose caller is still
+// leaving a voicemail, and the card closes itself on this time.
+const hangupAt = (call) => { const meta = parseMeta(call.metadata); return meta.ended_at || meta.hangup_seen_at || null; };
+
 function isWithinScreenPopWindow(call, nowMs) {
   if (callStateOf(call, nowMs) !== 'ended') return true;
-  const endedAt = callEndedAt(call)?.getTime();
+  const endedAt = Date.parse(hangupAt(call) || '') || callEndedAt(call)?.getTime();
   return Number.isFinite(endedAt) && nowMs - endedAt <= POST_HANGUP_GRACE_MS;
 }
 
@@ -414,7 +420,8 @@ async function buildScreenPopForCall(callRow, { propertyId = null, now = new Dat
   return {
     call_id: callRow.id,
     state: callStateOf(callRow, now.getTime()),
-    started_at: callRow.created_at || null,
+    started_at: callStartedAt(callRow),
+    ended_at: hangupAt(callRow),
     caller_phone: callRow.from_phone || null,
     office_line: cleanText(meta.location || meta.dialed_label, 60),
     caller_type: identity.caller_type,
@@ -430,7 +437,7 @@ async function buildScreenPopForCall(callRow, { propertyId = null, now = new Dat
 function buildScreenPopEvent(callRow, id, stage) {
   return {
     call_id: callRow.id, stage, state: stage === 'answered' ? 'live' : 'ringing',
-    started_at: callRow.created_at || new Date().toISOString(), caller_phone: callRow.from_phone || null,
+    started_at: callStartedAt(callRow) || new Date(), ended_at: hangupAt(callRow), caller_phone: callRow.from_phone || null,
     caller_type: id.caller_type, caller_name: id.customer?.display_name || id.lead?.display_name || callRow.from_phone || 'New Caller',
     customer_id: id.customer?.id || null, lead_id: id.lead?.id || null, address: id.customer?.address || id.lead?.address || null,
   };
@@ -471,6 +478,21 @@ async function listActiveScreenPopCalls({ now = new Date(), db = defaultDb } = {
   return { enabled: true, calls };
 }
 
+const loadNotifyCall = (callSid, db) => safeRead('notify_call', () => whereNotSandboxCall(db('call_log'))
+  .where({ twilio_call_sid: callSid, direction: 'inbound' })
+  .whereRaw(`NOT ${QUARANTINE_WHERE_SQL}`)
+  .first('id', 'twilio_call_sid', 'customer_id', 'from_phone', 'to_phone', 'direction', 'status', 'metadata', 'created_at', 'updated_at'), null);
+
+/** Tell open cards the caller hung up. It names the call and nothing else, and never pushes. */
+async function notifyInboundCallEnded({ callSid, db = defaultDb, io = null } = {}) {
+  if (!callScreenPopLive() || !callSid) return { skipped: 'gate_off' };
+  const callRow = await loadNotifyCall(callSid, db);
+  if (!callRow) return { skipped: 'not_found' };
+  const socketIo = io || require('../sockets').getIo?.();
+  if (socketIo) socketIo.to(ADMIN_ROOM).emit(SCREEN_POP_END_EVENT, { call_id: callRow.id, ended_at: hangupAt(callRow) || new Date().toISOString() });
+  return { ok: true, emitted: Boolean(socketIo) };
+}
+
 /**
  * Emit real-time admin-only Socket.IO event (`admins:only`) and admin-only
  * APNs push banner (Virginia + Adam; never Tech #2).
@@ -478,10 +500,7 @@ async function listActiveScreenPopCalls({ now = new Date(), db = defaultDb } = {
  */
 async function notifyInboundCallScreenPop({ callSid, stage = 'ring', db = defaultDb, io = null, push = null } = {}) {
   if (!callScreenPopLive() || !callSid) return { skipped: 'gate_off' };
-  const callRow = await safeRead('notify_call', () => whereNotSandboxCall(db('call_log'))
-    .where({ twilio_call_sid: callSid, direction: 'inbound' })
-    .whereRaw(`NOT ${QUARANTINE_WHERE_SQL}`)
-    .first('id', 'twilio_call_sid', 'customer_id', 'from_phone', 'to_phone', 'direction', 'status', 'metadata', 'created_at', 'updated_at'), null);
+  const callRow = await loadNotifyCall(callSid, db);
   if (!callRow) return { skipped: 'not_found' };
 
   const id = await resolveCallerIdentity(callRow, db);
@@ -508,8 +527,10 @@ async function notifyInboundCallScreenPop({ callSid, stage = 'ring', db = defaul
 module.exports = {
   ADMIN_ROOM,
   SCREEN_POP_EVENT,
+  SCREEN_POP_END_EVENT,
   buildScreenPopForCall,
   listActiveScreenPopCalls,
   notifyInboundCallScreenPop,
+  notifyInboundCallEnded,
   _test: { deriveUnansweredTexts, pickFiveBestSlots, callStateOf, phoneLast10 },
 };

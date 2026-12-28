@@ -132,7 +132,7 @@ describe('hand-scheduled one-time mosquito lot-ladder default', () => {
     expect(pricing.finalPrice).toBe(priceOneTimeMosquito({ lotSqFt }).price);
   });
 
-  test('recurring-plan member with no lot data gets the perk applied to the catalog base, never under the $199 minimum', async () => {
+  test('recurring-plan member with no lot data gets the perk applied to the catalog base, never under the $149 minimum', async () => {
     const memberNoLot = (basePrice) => buildAppointmentPricing({
       serviceRecord: { ...mosquitoService, base_price: basePrice },
       estimatedPrice: null,
@@ -141,8 +141,9 @@ describe('hand-scheduled one-time mosquito lot-ladder default', () => {
       customer: { id: 'customer-1', lot_sqft: null, waveguard_tier: 'Gold' },
     });
 
-    // The live catalog base (199): 199 x 0.85 = 169 lifts back to the minimum.
-    expect((await memberNoLot(199)).finalPrice).toBe(199);
+    // The live catalog base (199): the full 15% off, as on an estimate for a small yard.
+    expect((await memberNoLot(199)).finalPrice).toBe(169);
+    expect((await memberNoLot(170)).finalPrice).toBe(149);
     // A higher catalog base clears the minimum and keeps the full 15%.
     expect((await memberNoLot(280)).finalPrice).toBe(Math.round(280 * 0.85));
     // A catalog base an admin set under the minimum: the member never pays
@@ -160,7 +161,7 @@ describe('hand-scheduled one-time mosquito lot-ladder default', () => {
       customer: { id: 'customer-1', lot_sqft: lotSqFt, waveguard_tier: 'Gold' },
     });
 
-    const expected = priceOneTimeMosquito({ lotSqFt }, { isRecurringCustomer: true }).price;
+    const expected = priceOneTimeMosquito({ lotSqFt }, { isRecurringCustomer: true, planCustomerMinimum: true }).price;
     expect(expected).toBeLessThan(priceOneTimeMosquito({ lotSqFt }).price);
     expect(pricing.finalPrice).toBe(expected);
   });
@@ -193,6 +194,37 @@ describe('hand-scheduled one-time mosquito lot-ladder default', () => {
     const memberExpected = priceOneTimeMosquito({ lotSqFt }, { isRecurringCustomer: true }).price;
     expect(memberExpected).toBeLessThan(nonMemberPricing.finalPrice);
     expect(recurringCoveragePricing.finalPrice).toBe(memberExpected);
+  });
+
+  describe('the minimum matches an estimate (owner 2026-12-28)', () => {
+    const { generateEstimate } = require('../services/pricing-engine');
+    const SMALL_LOT = 7000;
+    const book = (customer, extra = {}) => buildAppointmentPricing({
+      serviceRecord: { ...mosquitoService, base_price: 199 }, estimatedPrice: null, primaryLinePrice: null, serviceAddons: [],
+      customer: { id: 'customer-1', lot_sqft: SMALL_LOT, ...customer }, ...extra,
+    }).then((pricing) => pricing.finalPrice);
+    // The estimate line: it takes the house off the lot first, which the schedule cannot, so the same treated area is compared.
+    const quoted = (lotSqFt, plan) => generateEstimate({
+      homeSqFt: 0, footprint: 0, lotSqFt, stories: 1, propertyType: 'single_family', services: { oneTimeMosquito: {} },
+      ...(plan ? { priorQualifyingServices: ['pest_control'], recurringCustomer: true } : {}),
+    }).lineItems.find((line) => line.service === 'one_time_mosquito');
+
+    test('a customer already on a plan pays the estimate price, $169 on a small yard', async () => {
+      expect(await book({ waveguard_tier: 'Bronze' })).toBe(169);
+      expect(await book({ monthly_rate: 45 })).toBe(169);
+      expect(await book({}, { recurringMembershipBooking: true, alreadyOnPlan: true })).toBe(169);
+      for (const lotSqFt of [3000, 7000, 12000, 30000, 80000]) {
+        const [onPlan, noPlan] = [quoted(lotSqFt, true), quoted(lotSqFt, false)];
+        expect(await book({ waveguard_tier: 'Gold', lot_sqft: onPlan.mosquitoTreatableSqFt })).toBe(onPlan.price);
+        expect(await book({ lot_sqft: noPlan.mosquitoTreatableSqFt })).toBe(noPlan.price);
+      }
+    });
+
+    test('nobody else goes under $199: no plan, a first plan on this booking, or a cancelled customer', async () => {
+      expect(await book({})).toBe(199);
+      expect(await book({}, { recurringMembershipBooking: true })).toBe(199);
+      expect(await book({ waveguard_tier: 'Gold', active: false })).toBe(199);
+    });
   });
 
   test('non-mosquito services keep the catalog base fallback untouched', async () => {
