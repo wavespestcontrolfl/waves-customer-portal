@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-// The Order tab's "add" half: search, then the products people usually need. The office adds; a technician asks.
+// The Buy tab's "add" half: search, then the products people usually need. The office adds; a technician asks.
 import { ProductPhotoById } from "../../components/ProductPhoto";
 import { useEffect, useRef, useState } from "react";
 import { Camera, Minus, Plus } from "lucide-react";
@@ -26,7 +26,7 @@ function StockLeft({ product }) {
 }
 
 // How many containers: one less, the number (tap it to type a big one), one more.
-function CountStepper({ value, onChange, disabled }) {
+export function CountStepper({ value, onChange, disabled }) {
   const step = (by) => onChange(String(Math.max(1, (Number(value) || 0) + by)));
   return (
     <div className="flex items-center gap-1">
@@ -131,6 +131,26 @@ function AddPhotos({ draft, disabled }) {
   );
 }
 
+// What the office adds to an item that is not listed: whether it is a yes yet, about what one costs, and where to buy it.
+export const NO_OFFICE = { deciding: false, price: "", storeUrl: "" };
+export function OfficeFields({ value, onChange, disabled }) {
+  const set = (key, next) => onChange({ ...value, [key]: next });
+  return (
+    <>
+      <div role="radiogroup" aria-label="To buy or deciding" className="flex gap-6">
+        {[[false, "To buy"], [true, "Deciding"]].map(([deciding, label]) => (
+          <label key={label} className="flex min-h-11 items-center gap-2">
+            <Radio name="item-ask-deciding" checked={value.deciding === deciding} disabled={disabled} onChange={() => set("deciding", deciding)} />
+            {label}
+          </label>
+        ))}
+      </div>
+      <Field label="Price each ($)"><Input inputMode="decimal" maxLength={12} value={value.price} disabled={disabled} onChange={(e) => set("price", e.target.value)} /></Field>
+      <Field label="Store link"><Input type="url" inputMode="url" maxLength={500} value={value.storeUrl} disabled={disabled} onChange={(e) => set("storeUrl", e.target.value)} /></Field>
+    </>
+  );
+}
+
 // typed: the words in the search box, so nobody types them twice. only: the one kind this form is for (the truck check asks
 // for equipment), so there is nothing to pick.
 export function AskForm({ typed = "", only = "", canAuthor = false, onCancel, onSent }) {
@@ -138,23 +158,25 @@ export function AskForm({ typed = "", only = "", canAuthor = false, onCancel, on
   const [kind, setKind] = useState(only); // no default: a tool sent as a product would open the wrong form for the office
   const [count, setCount] = useState("1");
   const [reason, setReason] = useState("");
+  const [office, setOffice] = useState(NO_OFFICE);
   const [error, setError] = useState("");
   const draft = useDraftPhotos(setError);
   const { sending, send } = useSendAsk(onSent, setError);
   // A slow upload left halfway would lose the photos, and a second try could reach the office twice.
-  const edited = [name, kind, count, reason].join("\n") !== [typed, only, "1", ""].join("\n");
+  const edited = [name, kind, count, reason, ...Object.values(office)].join("\n") !== [typed, only, "1", "", ...Object.values(NO_OFFICE)].join("\n");
   useUnsavedLeaveGuard(edited || sending || draft.preparing || draft.photos.length > 0, "Leave? This has not been sent.");
   const ready = name.trim() && kind && Number(count) >= 1 && !draft.preparing;
   return (
     <form className="grid gap-3" aria-label="Ask for something not listed"
-      onSubmit={(e) => { e.preventDefault(); if (ready && !sending) send({ name: name.trim(), kind, quantity: count, reason: reason.trim() }, draft.photos); }}>
+      onSubmit={(e) => { e.preventDefault(); if (ready && !sending) send({ name: name.trim(), kind, quantity: count, reason: reason.trim(), ...(canAuthor && office) }, draft.photos); }}>
       <Field label="What is it?"><Input value={name} maxLength={120} disabled={sending} onChange={(e) => setName(e.target.value)} /></Field>
       {!only && <KindPicker value={kind} onChange={setKind} disabled={sending} />}
       <div className="flex items-center justify-between gap-3">
         <span>How many</span>
         <CountStepper value={count} onChange={setCount} disabled={sending} />
       </div>
-      <Field label="Why (optional)"><Input value={reason} maxLength={500} disabled={sending} onChange={(e) => setReason(e.target.value)} /></Field>
+      <Field label="What for (optional)"><Input value={reason} maxLength={500} disabled={sending} onChange={(e) => setReason(e.target.value)} /></Field>
+      {canAuthor && <OfficeFields value={office} onChange={setOffice} disabled={sending} />}
       <AddPhotos draft={draft} disabled={sending} />
       {error && <ActionFeedback error>{error}</ActionFeedback>}
       <div className="grid grid-cols-2 gap-2">

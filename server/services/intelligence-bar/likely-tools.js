@@ -31,6 +31,7 @@ const INTENTS = [
   [/\b(?:primary|secondary|extra|second|another) contact\b/, ['set_customer_service_contact']],
   [/\b(?:accept(?:ed|s)?|per application|annual prepay|said yes)\b/, ['accept_estimate', 'get_closeout_bill_preview']],
   [/\b(?:polic(?:y|ies)|handbook|sops?|procedures?|staff documents?|pto|paid time off|time off|holidays?|dress code|uniforms?)\b/, ['search_staff_documents']],
+  [/\bdraft\b.*\b(?:polic(?:y|ies)|handbook|sops?|procedures?|staff documents?)\b/, ['read_staff_document', 'draft_staff_document']],
   [/\b(?:label|mix(?:es|ed|ing)?|fl oz|ounces?|grams?|gallons?|per (?:1,?000|thousand|gallon)|flow ?zone|backpack|sprayer|rates?)\b/, ['get_product_info']],
   [/\b(?:texts?|texted|sms|messages?|messaged)\b/, ['send_sms', 'search_messages']],
   [/\bemails?\b|\binbox\b|\S@\S/, ['search_emails', 'get_email_thread']],

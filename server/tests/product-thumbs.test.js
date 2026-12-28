@@ -1,7 +1,7 @@
 // The starter pictures: a catalog name gets its own product's picture or none, never another formulation's.
 const fs = require('fs');
 const path = require('path');
-const { largeProductPicture, productThumb } = require('../services/product-thumbs');
+const { buyListPicture, largeProductPicture, productThumb } = require('../services/product-thumbs');
 
 const DIR = path.join(__dirname, '..', 'assets', 'product-thumbs');
 const LARGE_DIR = path.join(__dirname, '..', 'assets', 'product-pictures-large');
@@ -468,4 +468,14 @@ test('every large picture belongs to a small one and stays under 150 KB', () => 
     expect(fs.existsSync(path.join(DIR, file))).toBe(true);
     expect(fs.statSync(path.join(LARGE_DIR, file)).size).toBeLessThan(150_000);
   }
+});
+
+// Owner 2026-12-28, on the Buy list: "they'll need to have pictures".
+test('every line loaded on the Buy list has a picture', () => {
+  const file = path.join(__dirname, '..', 'models', 'migrations', '20261228100100_buy_list_from_past_work.js');
+  const names = [...fs.readFileSync(file, 'utf8').matchAll(/ name: '([^']+)'/g)].map((match) => match[1]);
+  expect(names).toHaveLength(34);
+  expect(names.filter((name) => !buyListPicture(name))).toEqual([]);
+  // A stand-in is for that list alone: the catalog shows a product's own picture or none.
+  expect(productThumb('Rain jacket')).toBeNull();
 });

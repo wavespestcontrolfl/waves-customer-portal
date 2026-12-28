@@ -19,7 +19,7 @@ const { readsAllMessages } = require('../services/tech-messages');
 const LeadScorer = require('../services/lead-scorer');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
 const { sendCharts } = require('../services/chart-window');
-const { billingAccess, billingTech, alertTechBilling, alertUnsettledTechRefund, refundablePayment, refundForCaller, money, customerOfProfile } = require('../services/tech-billing');
+const { billingAccess, billingTech, alertTechBilling, alertUnsettledRefund, refundablePayment, refundForCaller, money, customerOfProfile } = require('../services/tech-billing');
 const logger = require('../services/logger');
 const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
 const { stageLifecycleStamps } = require('../services/customer-stages');
@@ -7282,10 +7282,10 @@ async function refundPaymentHandler(req, res, next) {
     }, true);
     const StripeService = require('../services/stripe');
     const result = await StripeService.refund(paymentId, { amount, reason, billingTech: billingTech(req) });
-    await alertTechBilling(req, { customerId: req.params.id, what: `${money(result.refund_issued_amount)} refund`, did: 'refunded a payment', paymentId: result.stripe_refund_id });
+    await alertTechBilling(req, { customerId: req.params.id, what: `${money(result.refund_issued_amount)} refund`, did: 'refunded a payment', paymentId: result.stripe_refund_id, office: true });
     res.json(refundForCaller(req, result));
   } catch (err) {
-    await alertUnsettledTechRefund(req, payment);
+    await alertUnsettledRefund(req, payment);
     next(err);
   }
 }

@@ -115,8 +115,8 @@ describe('visit gear', () => {
 
   test('every gear has a picture, and two tools that look alike have their own', () => {
     const photos = gearPhotos();
-    // The two gloves a label asks for are not in Equipment yet, so they show the hand symbol.
-    expect(Object.keys(GEAR).filter((key) => !photos[key])).toEqual(['nitrile_gloves_14', 'laminate_gloves']);
+    expect(Object.keys(GEAR).filter((key) => !photos[key])).toEqual([]);
+    expect(new Set([photos.gloves, photos.nitrile_gloves_14, photos.laminate_gloves]).size).toBe(3);
     expect(photos.driver).not.toBe(photos.drill);
     expect(photos.bait_station_key).not.toBe(photos.station_key);
   });
@@ -153,6 +153,10 @@ describe('visit gear', () => {
     const pest = await gearForCard({ facts: { serviceId: 'v', serviceType: 'Quarterly Pest Control' }, procedure: { programKey: 'pest', visitNumber: 1 }, products: [use({ name: 'Sample' }, { sprayers: ['flowzone_4_gal'] })], conn });
     expect(pest.map(({ key, steps }) => [key, steps[0].title])).toContainEqual(['backpack_sprayer', 'Safety']);
     expect(pest.every(({ steps }) => steps?.length)).toBe(true);
+    // The gloves a label names are on the Brief too, with their picture and the product they are for.
+    const special = [use({ name: 'Trinity', epa_reg_number: '7969-295' }), use({ name: 'Distance IGR', epa_reg_number: '59639-96' })];
+    const gloved = await gearForCard({ facts: { serviceId: 'v', serviceType: 'Quarterly Pest Control' }, procedure: { programKey: 'pest', visitNumber: 1 }, products: special, conn });
+    expect(gloved.filter(({ key }) => /gloves/.test(key)).map(({ name, note, photo }) => [name, note, /^data:image\/webp/.test(photo)])).toEqual([['14 mil nitrile gloves', 'For Trinity', true], ['Barrier laminate gloves', 'For Distance IGR', true]]);
     const down = () => { throw new Error('read'); };
     expect(await gearForCard({ facts, procedure: { programKey: 'pest', visitNumber: 1 }, products: [], conn: down })).toBeNull();
   });
