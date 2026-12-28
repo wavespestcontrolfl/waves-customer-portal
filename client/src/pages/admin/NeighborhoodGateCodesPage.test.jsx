@@ -74,7 +74,7 @@ it("lists each neighborhood with its homes in one card, and a row opens its pop-
   rawAdminFetch.mockImplementation((path) => withOne(path));
   renderPage();
   const row = await screen.findByRole("button", { name: /^Synthetic Oaks/ });
-  expect(rows("Neighborhoods")).toEqual(["Synthetic Oaks3 properties", "Sample Pines1 property"]);
+  expect(rows("Neighborhoods")).toEqual(["Synthetic Oaks3 homes", "Sample Pines1 home"]);
   expect(listReads().map(([path]) => path)).toEqual(["/admin/neighborhood-access?limit=200&offset=0"]);
   fireEvent.click(row);
   const popUp = await screen.findByRole("dialog", { name: "Synthetic Oaks" });
@@ -339,7 +339,7 @@ it("Missing lists the ones without a code, keeps the search, and Add opens the b
   await screen.findByRole("region", { name: "Neighborhoods" });
   const askedLast = () => rawAdminFetch.mock.calls.map(([path]) => path).filter((path) => path.includes("filter=")).at(-1);
   fireEvent.click(screen.getByRole("button", { name: "Missing" }));
-  await waitFor(() => expect(rows("No code")).toEqual(["Missing Palms2 propertiesAdd"]));
+  await waitFor(() => expect(rows("No code")).toEqual(["Missing Palms2 homesAdd"]));
   expect(screen.getByRole("button", { name: "Missing" })).toHaveAttribute("aria-current", "page");
   expect(askedLast()).toBe("/admin/neighborhood-access?filter=missing_codes&limit=200&offset=0");
 

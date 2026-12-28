@@ -60,7 +60,7 @@ it('offers only another neighborhood of the same county, says what moves, then m
   await find(' lakes ');
   // The server is asked for this county's only, so names of the other county do not fill its short list.
   expect(calls('search')).toEqual([['/admin/neighborhood-access?q=lakes&limit=8&picker=1&county=Manatee']]);
-  expect((await into().findAllByRole('listitem')).map((row) => row.textContent)).toEqual(['Sample LakesManatee, 5 properties']);
+  expect((await into().findAllByRole('listitem')).map((row) => row.textContent)).toEqual(['Sample LakesManatee, 5 homes']);
   fireEvent.click(into().getByRole('button', { name: /Sample Lakes/ }));
   expect(await into().findByText('2 homes and 1 entrance move to Sample Lakes. Cove at Sample Lakes stays as another name for it.')).toBeInTheDocument();
   expect(into().getByRole('heading', { name: 'Merge into Sample Lakes' })).toBeInTheDocument();
