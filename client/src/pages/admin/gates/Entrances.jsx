@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { OpenRow, RowCard } from '../../../components/protocols/SheetRows';
 import { ActionFeedback, Button } from '../../../components/ui';
+import useOneAtATime from '../../../hooks/useOneAtATime';
 import { adminFetch } from '../../../utils/admin-fetch';
 import useOfficeList, { readPages } from '../followUps/useOfficeList';
 import ListState from './ListState';
@@ -20,7 +21,8 @@ const found = ({ gatesInserted, gatesUpdated }) => [gatesInserted > 0 && plural(
 /** Scan in the page's header. `said` is how it went, `failed` why it did not. */
 export function useScan(onDone) {
   const [state, setState] = useState({}); // { busy, said, failed }
-  const start = async () => {
+  const once = useOneAtATime();
+  const start = () => once(async () => {
     setState({ busy: true, said: 'Scanning' });
     try {
       const said = `${found(await scanDrives())}.`;
@@ -29,14 +31,15 @@ export function useScan(onDone) {
     } catch (error) {
       setState({ failed: `Not scanned. ${reason(error)}` });
     }
-  };
+  });
   return { ...state, start };
 }
 
 function PinRow({ pin, onOpen, onChanged }) {
   const [state, setState] = useState({}); // { busy, failed }
   const why = pinState(pin);
-  const verify = async () => {
+  const once = useOneAtATime();
+  const verify = () => once(async () => {
     setState({ busy: true });
     try {
       await changePin(pin.id, ANSWERS.Verify);
@@ -45,7 +48,7 @@ function PinRow({ pin, onOpen, onChanged }) {
     } catch (error) {
       setState({ failed: `Not saved. ${reason(error)}` });
     }
-  };
+  });
   return (
     <OpenRow name={pin.label} onOpen={() => { setState({}); onOpen(); }} expanded={Boolean(state.failed)}
       note={<>
