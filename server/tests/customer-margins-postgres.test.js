@@ -87,6 +87,28 @@ postgres('margins by customer (live Postgres)', () => {
     expect((await read()).under[0]).toMatchObject({ billed: 50, discounts: 15 });
   });
 
+  it('adds the work, products and discounts of a service booked inside the visit, and nothing for a line that is only a bill', async () => {
+    const [plain, inside] = [await customer('Plain'), await customer('Inside')];
+    await done(await customer('Past'), '2026-11-01', { products_cost: 12 }, { service_type: 'Seasonal Mosquito Control Service' });
+    const pest = { service_type: 'Quarterly Pest Control Service', estimated_price: 10 };
+    await booked(plain, '2026-12-30', pest);
+    const visit = await booked(inside, '2026-12-30', pest);
+    const line = (service_name, discount_dollars = null) => trx('scheduled_service_addons').insert({ scheduled_service_id: visit, service_name, estimated_price: 5, discount_dollars });
+    await line('Seasonal Mosquito Control Service', 20);
+    await line('Termite Bond Service (1-Year Term)');
+    await line('Prior Unbilled Visit — Quarterly Pest Control Service');
+    const { under } = await read();
+    const of = (id) => under.find((row) => row.id === id);
+    expect(of(inside).cost - of(plain).cost).toBeCloseTo(27, 2); // 30 minutes at $30 an hour and the $12 mosquito visits averaged; one drive
+    expect(of(inside)).toMatchObject({ visits: 1, discounts: 20 });
+  });
+
+  it('lists a customer a hair under the target', async () => {
+    const id = await customer('Hair');
+    await done(id, '2026-11-01', { products_cost: 25.01 }); // 44.99%
+    expect((await read()).under).toMatchObject([{ id, marginPct: 45, short: 0.02 }]);
+  });
+
   it('keeps a customer at the target off the list, and one who was never billed out of the count', async () => {
     const [good, free] = [await customer('Good'), await customer('Free')];
     await done(good, '2026-11-01', { products_cost: 25 }); // $55 of $100: exactly 45%

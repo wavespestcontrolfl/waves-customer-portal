@@ -6,6 +6,7 @@
  *   labor      the owner's standard minutes for the home, else the booked length, at the all-in labor rate
  *   drive      10 minutes, once for a customer's visits of one day
  *   products   the lawn program's step or the stored list (planned-costs.js), else what that service's visits averaged over 12 months
+ *   add-ons    each service booked inside the visit adds its own standard minutes and that average; a line that is only a bill adds none
  *
  * Only visits on the calendar count, so a plan that is not booked to December yet shows the part that is.
  * The target is the owner's (2026-10-09): labor at the buyer's rate against a 45% margin. Office bills are not in it, as on the services.
@@ -16,6 +17,7 @@ const { whereNotInternalTestCustomer } = require('./internal-test-customers');
 const jobCosting = require('./job-costing');
 const { attachPropertySizing } = require('./property-sizing-sync');
 const { LISTED_SERVICES, PLANNED_DRIVE_MINUTES, productsAhead } = require('./planned-costs');
+const { addOnWork } = require('./scheduling/planning-minutes');
 const { pricedVisits, serviceKeyOf, serviceName } = require('./real-margins');
 
 const TARGET_PCT = 45;
@@ -42,6 +44,13 @@ function averageProducts(visits) {
   return new Map([...groupBy(visits, (visit) => visit.key)].map(([key, own]) => [key, Math.round(sum(own, (visit) => visit.products) / own.length)]));
 }
 
+/** Minutes on the job. A booked length, used when the service has no standard, already holds what is inside the visit. */
+function minutesAhead(row) {
+  const standard = jobCosting.standardLaborMinutesFor(row);
+  if (standard == null) return num(row.estimated_duration_minutes);
+  return standard + sum(addOnWork(row), (addOn) => num(jobCosting.standardLaborMinutesFor(addOn)));
+}
+
 async function visitsAhead(db, { from, to, buyerRate, averages }) {
   const rows = await db('scheduled_services as ss').join('customers as c', 'c.id', 'ss.customer_id').whereIn('ss.status', AHEAD)
     .whereBetween('ss.scheduled_date', [from, to]).modify(whereNotInternalTestCustomer, 'ss.customer_id').orderBy(['ss.scheduled_date', 'ss.id']).select('ss.*', 'c.monthly_rate');
@@ -56,17 +65,20 @@ async function visitsAhead(db, { from, to, buyerRate, averages }) {
   const trips = new Set();
   return visits.map(({ row, billed, key }) => {
     const trip = `${row.customer_id} ${dateOnlyString(row.scheduled_date)}`;
-    const minutes = (jobCosting.standardLaborMinutesFor(row) ?? num(row.estimated_duration_minutes)) + (trips.has(trip) ? 0 : PLANNED_DRIVE_MINUTES);
+    const minutes = minutesAhead(row) + (trips.has(trip) ? 0 : PLANNED_DRIVE_MINUTES);
     trips.add(trip);
-    return { customerId: row.customer_id, visitId: row.id, key, billed, cost: Math.round((minutes / 60) * buyerRate * 100) + (planned.get(row.id) ?? averages.get(key) ?? 0), ahead: true };
+    const average = (service) => averages.get(service) ?? 0;
+    const products = (planned.get(row.id) ?? average(key)) + sum(addOnWork(row), (addOn) => average(serviceKeyOf({ service_type: addOn.service_type, revenue: 1 })));
+    return { customerId: row.customer_id, visitId: row.id, key, billed, cost: Math.round((minutes / 60) * buyerRate * 100) + products, ahead: true };
   });
 }
 
 const costOf = ({ buyer, products, other }) => buyer.labor + buyer.drive + products + other;
 
-/** Dollars taken off these visits, from the discounts saved on them. */
+/** Dollars taken off these visits, from the discounts saved on them and on the services booked inside them. */
 async function discountsByVisit(db, visitIds) {
-  const rows = await db('scheduled_services').whereIn('id', visitIds).select('id', db.raw('COALESCE(discount_dollars, 0) + COALESCE(line_discount_dollars, 0) AS off'));
+  const rows = await db('scheduled_services').whereIn('id', visitIds).select('id', db.raw(`COALESCE(discount_dollars, 0) + COALESCE(line_discount_dollars, 0)
+    + (SELECT COALESCE(SUM(a.discount_dollars), 0) FROM scheduled_service_addons a WHERE a.scheduled_service_id = scheduled_services.id) AS off`));
   return new Map(rows.map((row) => [row.id, toCents(row.off)]));
 }
 
@@ -82,7 +94,7 @@ function figures(visits) {
     discounts: discounts / 100,
     marginPct: billed > 0 ? Math.round((kept / billed) * 1000) / 10 : null,
     // What it would have to bill more, at the same costs, to reach the target.
-    short: Math.max(0, Math.ceil(cost / (1 - TARGET_PCT / 100)) - billed) / 100,
+    short: Math.max(0, Math.ceil((cost * 100) / (100 - TARGET_PCT)) - billed) / 100,
   };
 }
 
@@ -108,7 +120,7 @@ async function readCustomerMargins(db, year, now) {
     targetPct: TARGET_PCT,
     total: figures([...byCustomer.values()].flat()),
     customers: paying.length,
-    under: paying.filter((row) => row.marginPct < TARGET_PCT).sort((a, b) => b.short - a.short),
+    under: paying.filter((row) => row.short > 0).sort((a, b) => b.short - a.short),
     unbilled: { customers: rows.length - paying.length, cost: sum(rows.filter((row) => !(row.billed > 0)), (row) => row.cost) },
   };
 }

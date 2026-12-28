@@ -97,7 +97,8 @@ async function lawnPlans(db, recordIds) {
   return plans;
 }
 
-/** What the products of visits still to come should cost, in whole cents by visit: a lawn by the step of its month, a listed service by its list. */
+/** What the products of visits still to come should cost, in whole cents by visit: a lawn by the step of its round, else its month, a listed
+ * service by its list. A visit with a product that cannot be priced is left out, so its cost is never understated. */
 async function productsAhead(db, { lawn, listed }) {
   const ahead = new Map();
   const program = lawn.length ? await pricedLawnProgram(db) : null;
@@ -105,11 +106,14 @@ async function productsAhead(db, { lawn, listed }) {
     .where('turf.active', true).where('turf.lawn_sqft', '>', 0).whereNotNull('ss.recurring_pattern')
     .select('ss.id', db.raw('EXTRACT(MONTH FROM ss.scheduled_date)::int AS month'), 'ss.scheduled_date', 'ss.recurring_pattern', 'ss.recurring_interval_days', 'ss.service_id', 'ss.service_type', 'turf.lawn_sqft', 'turf.track_key', 'turf.grass_type') : [];
   for (const row of lawns.filter((one) => ![one.track_key, one.grass_type].some(isBahiaGrass))) {
-    const { visit: step } = await engine.visitForPlan(db, program.visits[row.month - 1], row, null, { trackKey: TRACK });
-    ahead.set(row.id, Math.round((program.steps.get(stepKey(step)).per1000 * row.lawn_sqft) / 10));
+    const month = engine.roundRouting(row, TRACK)?.month || row.month;
+    const { visit: step } = await engine.visitForPlan(db, program.visits[month - 1], row, null, { trackKey: TRACK });
+    const { per1000, missing } = program.steps.get(stepKey(step));
+    if (!missing.length) ahead.set(row.id, Math.round((per1000 * row.lawn_sqft) / 10));
   }
   for (const { id, rows, areaSqFt } of listed.length ? await usageOfRecords(db, listed, { booked: true }) : []) {
-    if (rows.length) ahead.set(id, Math.round(sum(rows, (row) => costLineFromUsage(row, areaSqFt).cost) * 100));
+    const priced = rows.map((row) => costLineFromUsage(row, areaSqFt));
+    if (priced.length && priced.every((line) => line.source)) ahead.set(id, Math.round(sum(priced, (line) => line.cost) * 100));
   }
   return ahead;
 }

@@ -49,7 +49,7 @@ function useMarginViews(shown, searchParams, setSearchParams) {
 }
 
 function Margins({ view, isAdmin, sample, onSampleChange, lastPriceRequest }) {
-  if (view === "customers") return <CustomerMargins />;
+  if (view === "customers") return <CustomerMargins lastPriceRequest={lastPriceRequest} />;
   return <div className="space-y-5">{isAdmin && <><RealMargins lastPriceRequest={lastPriceRequest} /><h2 className="m-0 text-18 font-medium text-ink-primary">Sample home</h2></>}<MarginCalculator sample={sample} onSampleChange={onSampleChange} lastPriceRequest={lastPriceRequest} /></div>;
 }
 

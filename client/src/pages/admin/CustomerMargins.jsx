@@ -71,7 +71,7 @@ function Year({ value, old }) {
   );
 }
 
-export default function CustomerMargins() {
+export default function CustomerMargins({ lastPriceRequest }) {
   const [thisYear] = useState(() => Number(etDateString().slice(0, 4)));
   const [year, setYear] = useState(thisYear);
   const [attempt, setAttempt] = useState(0);
@@ -79,12 +79,13 @@ export default function CustomerMargins() {
   const asked = `${year}:${attempt}`;
   useEffect(() => {
     let current = true;
-    adminFetch(`/admin/job-costs/margins/customers?year=${year}`)
+    lastPriceRequest.current // a price can still be on its way
+      .then(() => adminFetch(`/admin/job-costs/margins/customers?year=${year}`))
       .then((response) => (response.ok ? response.json() : Promise.reject(new Error(`HTTP ${response.status}`))))
       .then((next) => current && setAnswer({ value: next, read: asked }))
       .catch(() => current && setAnswer({ error: true, read: asked }));
     return () => { current = false; };
-  }, [asked, year]);
+  }, [asked, year, lastPriceRequest]);
   return (
     <div className="space-y-5">
       <div className="w-[132px]"><Select data-swipe-free className="waves-ice-select" aria-label="Year" value={year} onChange={(event) => setYear(Number(event.target.value))}>{[thisYear, thisYear + 1].map((one) => <option key={one} value={one}>{one}</option>)}</Select></div>
