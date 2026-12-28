@@ -52,12 +52,21 @@ jest.setTimeout(30000);
     expect(await pricesOf(trx, 'Cyzmic CS')).toEqual([[70, null], [85.56, '82002403']]);
   }));
 
+  test('a wrong price the office saved again later stays, though its stock date is old', () => rolledBack(async (trx) => {
+    await price(trx, 'Gravex 20 EW', 3, 139.96);
+    const row = await trx('vendor_pricing').where({ product_id: (await product(trx, 'Gravex 20 EW')).id }).first();
+    const [{ id }] = await trx('price_snapshots').insert({ product_id: row.product_id, vendor_id: row.vendor_id, vendor_pricing_id: row.id, price: 139.96, captured_at: '2026-12-29T12:00:00Z' }).returning('id');
+    await trx('vendor_pricing').where({ id: row.id }).update({ latest_snapshot_id: id });
+    await migration.up(trx);
+    expect(await pricesOf(trx, 'Gravex 20 EW')).toEqual([[139.96, null], [179.98, null]]);
+  }));
+
   test('what does not cost less is switched off, pair and product, and written down; one in stock keeps its product', () => rolledBack(async (trx) => {
     await trx('products_catalog').where({ name: 'SuffOil-X Spray Oil Emulsion' }).update({ inventory_on_hand: 5 });
     await migration.up(trx);
     const pairs = await trx('approved_product_generics').where({ active: false }).orderBy('generic_name').distinct('generic_name', 'off_for_price');
     expect(pairs.map((pair) => [pair.generic_name, pair.off_for_price])).toEqual([
-      ['Atticus Savitri Cockroach Gel Bait', true], ['BRANDT TriTek', false], ['D-Fense Dust', true], ['Halo 75WDG Select', true], ['Myclobutanil 20EW T&O', true], ['SuffOil-X', true], ['Verdesian Fungi-Phite', false],
+      ['BRANDT TriTek', false], ['D-Fense Dust', true], ['Halo 75WDG Select', true], ['Myclobutanil 20EW T&O', true], ['SuffOil-X', true], ['Verdesian Fungi-Phite', false],
     ]);
     const dust = await product(trx, 'D-Fense Dust');
     expect([dust.active, (await product(trx, 'SuffOil-X Spray Oil Emulsion')).active, (await product(trx, 'Defiance IGR')).active]).toEqual([false, true, true]);

@@ -1,7 +1,9 @@
 /**
- * Two more generics, each its own product and each an approved pair (owner 2026-12-28: "add both if tehir cheaper, also add all
- * genrics to inventory"). Read 2026-12-28: DoMyOwn's price, the EPA label, and an active Florida registration for both.
+ * Three generics that had no product of their own (owner 2026-12-28: "add both if tehir cheaper, also add all genrics to
+ * inventory"). Strobe 50WG and Empero are new approved pairs; Savitri was approved by name only. Read 2026-12-28: DoMyOwn's price, the
+ * EPA label, and an active Florida registration for each.
  *   Strobe 50WG $132.37 a pound, Heritage WDG $445.20 (SiteOne $385). Empero $61.00 a bottle, Sedgehammer 75% $64.48.
+ *   Savitri $29.85 for four tubes, Advion Evolution $30.20.
  * Nothing is bought: buy_ok stays off and no stock is written. New rows stay internal and not approved for reports, like the eight of
  * 20261224060000. A product the office already added is left alone; its pair is still made.
  * down() is a no-op: these rows are admin-editable, and audit_log holds what was written.
@@ -70,10 +72,27 @@ const PRODUCTS = [
       { vendor: DIY, price: 70.98, quantity: '37.7 g', oz: 1.33, url: 'https://diypestcontrol.com/empero-selective-herbicide', availability: 'in_stock' },
     ],
   },
+  {
+    pair: 'Advion Evolution Cockroach Gel Bait', brand: 'Advion Evolution Cockroach Gel Bait', pairName: 'Atticus Savitri Cockroach Gel Bait',
+    row: {
+      name: 'Savitri Cockroach Gel Bait', category: 'insecticide', active_ingredient: 'Indoxacarb 0.6%', epa_reg_number: '91234-260', manufacturer: 'Atticus, LLC',
+      signal_word: 'Caution', moa_group: 'Group 22A', formulation: 'gel bait', container_size: '4 x 30 g', unit_size_oz: 4.23, inventory_unit: 'g', application_method: 'bait_placement',
+      service_lines: ['pest'], default_rate: 0.5, default_unit: 'g/spot', target_pests: ['German cockroaches', 'American cockroaches'],
+      mixing_instructions: 'Ready to use. Spots of about 0.5 g (1/4 inch): 1 to 3 per 10 linear feet for light to moderate activity, 3 to 5 for heavy.',
+      compatibility_notes: 'Label: do not put it where a repellent spray was just used, and do not spray a repellent over it.',
+      ppe_text: `${SHIRT}.`, reentry_text: 'Placed into concealed cracks, crevices, and voids away from accessible contact surfaces.',
+      reentry_summary: 'No re-entry wait for living spaces; leave placements undisturbed.',
+      customer_precaution_summary: 'Placed in cracks, voids, or protected placements away from people and pets — please do not disturb, remove, or clean off placements.',
+      service_report_summary: 'A targeted bait: foraging pests feed on it and share it within the nest or colony, reducing activity at the source instead of only the visible trail.',
+      label_url: `${EPA}091234-00260-20230504.pdf`, label_version: 'EPA PPLS 091234-00260-20230504.pdf', sds_url: 'https://www.domyown.com/msds/Savitri_Cockroach_SDS_2023.pdf',
+      label_source_note: 'Same active and strength as Advion Evolution (indoxacarb 0.6%). Never within easy reach of children or pets, never on a food surface, never above 120°F. Toxic to fish.',
+    },
+    prices: [{ vendor: DOMYOWN, price: 29.85, quantity: '4 x 30 g', oz: 4.23, url: 'https://www.domyown.com/savitri-cockroach-gel-bait-p-25483.html', availability: 'unknown' }],
+  },
 ];
-const JSON_COLUMNS = ['use_site_rates', 'target_pests', 'post_application_watering'];
+const JSON_COLUMNS = ['service_lines', 'use_site_rates', 'target_pests', 'post_application_watering'];
 const SHARED = {
-  service_lines: JSON.stringify(['lawn']), product_type: 'pesticide', active: true, tech_selectable: true, restricted_use: false, bid_list: false, needs_pricing: true,
+  service_lines: ['lawn'], product_type: 'pesticide', active: true, tech_selectable: true, restricted_use: false, bid_list: false, needs_pricing: true,
   auto_reorder_enabled: false, customer_visibility: 'internal_only', content_status: 'draft', rate_public_visibility: 'hidden',
   approved_for_public_page: false, approved_for_estimate_packet: false, approved_for_service_report: false, label_verified_at: READ_AT, label_verified_by: READ_BY,
   reentry_text: DRY, reentry_summary: 'Stay off treated areas until the application has dried.', customer_precaution_summary: `Per the product label: ${DRY[0].toLowerCase()}${DRY.slice(1)}`,
@@ -105,7 +124,7 @@ async function addPrices(knex, product, prices) {
 
 async function addProduct(knex, { row, prices }) {
   const values = { ...SHARED, ...row, label_source_url: row.label_url };
-  for (const column of JSON_COLUMNS) values[column] = JSON.stringify(values[column]);
+  for (const column of JSON_COLUMNS) if (values[column]) values[column] = JSON.stringify(values[column]);
   const [product] = await knex('products_catalog').insert(values).returning(['id', 'name']);
   await audit(knex, 'product_added', 'products_catalog', product.id, { product: product.name, epa: row.epa_reg_number, label: row.label_url });
   await addPrices(knex, product, prices);
@@ -114,13 +133,16 @@ async function addProduct(knex, { row, prices }) {
 
 exports.up = async function up(knex) {
   for (const entry of PRODUCTS) {
-    const { pair, brand: brandName, brandPrices, row } = entry;
+    const { pair, brand: brandName, brandPrices, row, pairName = row.name } = entry;
     const existing = await knex('products_catalog').whereRaw('LOWER(name) = LOWER(?)', [row.name]).orWhere({ epa_reg_number: row.epa_reg_number }).first('id');
     const generic = existing || await addProduct(knex, entry);
     const brand = await knex('products_catalog').where({ name: brandName, active: true }).first('id', 'name');
     if (brand && brandPrices) await addPrices(knex, brand, brandPrices);
-    await knex('approved_product_generics').insert({ product_name: pair, product_id: brand?.id, generic_name: row.name, generic_product_id: generic.id, approved_on: '2026-12-28' })
+    await knex('approved_product_generics').insert({ product_name: pair, product_id: brand?.id, generic_name: pairName, generic_product_id: generic.id, approved_on: '2026-12-28' })
       .onConflict(knex.raw('(LOWER(product_name), LOWER(generic_name))')).ignore();
+    await knex('approved_product_generics').where({ product_name: pair, generic_name: pairName }).whereNull('generic_product_id').update({ generic_product_id: generic.id, updated_at: knex.fn.now() });
+    // Its name was a second name on the brand: it now belongs to the generic's own row.
+    if (brand) await knex('product_aliases').where({ product_id: brand.id }).whereIn('alias_name', [row.name, pairName]).update({ product_id: generic.id, updated_at: knex.fn.now() });
   }
 };
 

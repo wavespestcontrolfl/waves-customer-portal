@@ -3791,7 +3791,7 @@
       "Species-specific. German roach: non-repellent, IGR, sanitation, follow-up; gel bait optional. Exterior palmetto bug: perimeter and exclusion.",
       "Do not contaminate bait placements with repellent sprays.",
       "Document sanitation, moisture, harborage and prep issues.",
-      "Approved same-active generics on the truck (log under the catalog name): Atticus Antapex WSG (formerly Alpine WSG)."
+      "Approved same-active generics on the truck (log under the catalog name): Atticus Antapex WSG (formerly Alpine WSG), Advion Evolution Cockroach Gel Bait (or Atticus Savitri Cockroach Gel Bait)."
     ],
     "safety_rules": [
       "To mix and spray: gloves, eye protection, long sleeves and long pants. Inside, the respirator too.",
@@ -3915,6 +3915,7 @@
           },
           {
             "product": "Advion Evolution Cockroach Gel Bait",
+            "generic": "Atticus Savitri Cockroach Gel Bait",
             "condition": "Optional",
             "where": "Hinges, appliance motors, cabinet corners",
             "dose": "0.5 g per spot; 1 to 3 spots per 10 linear ft, 3 to 5 when heavy",
@@ -4098,6 +4099,7 @@
           },
           {
             "product": "Advion Evolution Cockroach Gel Bait",
+            "generic": "Atticus Savitri Cockroach Gel Bait",
             "condition": "Optional",
             "where": "Vehicle: out of reach of children and pets",
             "dose": "0.5 g per spot",
@@ -4217,6 +4219,7 @@
           },
           {
             "product": "Advion Evolution Cockroach Gel Bait",
+            "generic": "Atticus Savitri Cockroach Gel Bait",
             "condition": "Optional",
             "where": "Vehicle: out of reach of children and pets",
             "dose": "0.5 g per spot",

@@ -29,7 +29,8 @@ const BRAND_PRICES = [
   { name: 'Contrac Blox', vendor: SITEONE, wrong: 95.19, price: 111.42, quantity: '18 lb', oz: 288, sku: 'CB4051', url: `${S1}cb40base-contrac-all-weather-blox-rats-mice-bait/p/574226` },
   { name: 'Avid Insecticide', vendor: SITEONE, wrong: 77.14 }, // Quali-Pro's number; SiteOne's own Avid price is not on file
   { name: 'Avid Insecticide', vendor: DOMYOWN, price: 224.75, quantity: '1 qt', oz: 32, url: `${DMO}avid-015-ec-miticide-insecticide-p-2330.html` },
-  { name: 'Advion Evolution Cockroach Gel Bait', vendor: DOMYOWN, wrong: 29.85, price: 27.86, quantity: '4 x 30 g', oz: 4.23, url: `${DMO}advion-cockroach-gel-bait-p-304.html` },
+  { name: 'Advion Evolution Cockroach Gel Bait', vendor: DOMYOWN, wrong: 29.85 }, // Savitri's price; $27.86 there is regular Advion, not Evolution
+  { name: 'Advion Evolution Cockroach Gel Bait', vendor: SITEONE, price: 30.20, quantity: '4 x 30 g', oz: 4.23, sku: '88504', url: `${S1}88504-advion-evolution-cockroach-get-bait-4-x-106-oz-30-g-syringes-agency/p/1044548` },
   { name: 'Artavia 2 SC (Azoxy)', vendor: DOMYOWN, wrong: 285.27, price: 191.60, quantity: '1 gal', oz: 128, url: `${DMO}artavia-sc-p-20864.html` },
   { name: 'Fusilade II Post Emergent Liquid Herbicide', vendor: DOMYOWN, wrong: 84.98, price: 96.38, quantity: '1 qt', oz: 32, url: `${DMO}fusilade-ii-herbicide-p-1774.html` },
   { name: 'Reliant Systemic Fungicide', vendor: SITEONE, wrong: 126.73 }, // Fungi-Phite's number; no store in use sells Reliant
@@ -48,7 +49,6 @@ const GENERIC_PRICES = [
   { name: 'Azoxy 2SC Select', vendor: DOMYOWN, price: 285.27, quantity: '2.5 gal', oz: 320, url: `${DMO}azoxy-2sc-select-p-15183.html` },
   { name: 'Quali-Pro Strobe Pro SC', vendor: DOMYOWN, price: 299.98, quantity: '1 gal', oz: 128, url: `${DMO}strobe-pro-p-18972.html` },
   { name: 'Quali-Pro Myclobutanil 20EW T&O', vendor: DOMYOWN, price: 195, quantity: '1 gal', oz: 128, url: `${DMO}myclobutanil-20ew-to-fungicide-p-16654.html` },
-  { name: 'SuffOil-X Spray Oil Emulsion', vendor: DOMYOWN, price: 111.42, quantity: '2.5 gal', oz: 320, url: `${DMO}suffoil-spray-oil-emulsion-fungicide-insecticide-and-miticide-p-23811.html` },
   { name: 'Cyzmic CS', vendor: SITEONE, price: 85.56, quantity: '32 oz', oz: 32, sku: '82002403', url: `${S1}82002403-control-solutions-cyzmic-cs-controlled-release-liquid-concentrate-insecticide-32-fl-oz-bottle/p/424881` },
   { name: 'Cyzmic CS', vendor: DIY, price: 74.98, quantity: '32 oz', oz: 32, url: 'https://diypestcontrol.com/cyzmic-cs' },
 ];
@@ -67,29 +67,36 @@ const LINKS = [
 const SWITCHED_OFF = [
   { generic: 'D-Fense Dust', product: 'D-Fense Dust', forPrice: true }, // $1.19 an ounce, Delta Dust $1.06
   { generic: 'Halo 75WDG Select', product: 'Halo 75WDG Select', forPrice: true }, // $65.13, Sedgehammer $64.48, same bottle
-  { generic: 'SuffOil-X', product: 'SuffOil-X Spray Oil Emulsion', forPrice: true }, // $111.42, TriTek $51.27, same jug
+  { generic: 'SuffOil-X', product: 'SuffOil-X Spray Oil Emulsion', forPrice: true }, // $111.42 where last listed, TriTek $51.27, same jug
   { generic: 'Myclobutanil 20EW T&O', product: 'Quali-Pro Myclobutanil 20EW T&O', forPrice: true }, // $194.98 a gallon, Gravex $179.98
-  { generic: 'Atticus Savitri Cockroach Gel Bait', forPrice: true }, // $29.85, Advion $27.86, same four tubes
   { generic: 'Verdesian Fungi-Phite', forPrice: false },
   { generic: 'BRANDT TriTek', forPrice: false }, // the same pair turned around: TriTek is the oil we use, and SuffOil-X is off
 ];
-const KB_LINE = ', Advion Evolution Cockroach Gel Bait (or Atticus Savitri Cockroach Gel Bait)';
 
 const audit = (knex, action, type, id, metadata) => require('../../services/audit-log').recordAuditEvent({
   actor_type: 'system', action: `${TAG}:${action}`, resource_type: type, resource_id: String(id), metadata, critical: true, trx: knex,
 });
-const productNamed = (knex, name) => knex('products_catalog').where({ name, active: true }).first('id', 'name', 'inventory_on_hand');
+const productNamed = (knex, name) => knex('products_catalog').where({ name, active: true }).first('id', 'name');
 
 // The columns the Inventory price form writes. Only delivery a seller states as free is stored.
+// SiteOne and DIY showed these in stock; DoMyOwn's page did not say.
 function valuesOf({ vendor, price, quantity, oz, sku = null, url }) {
   const perOz = Math.round((price / oz) * 10000) / 10000;
   const shipping = vendor === SITEONE ? null : 0;
+  const availability = vendor === DOMYOWN ? 'unknown' : 'in_stock';
   return {
     price, price_amount: price, landed_cost: price, quantity, vendor_product_url: url, vendor_sku: sku, shipping_cost: shipping, shipping_estimate: shipping, tax_rate: null,
     currency: 'USD', unit_normalized: 'oz', price_per_oz: perOz, normalized_unit_price: perOz, landed_unit_price: perOz, price_type: 'manual', source_type: 'manual',
-    source_confidence: 0.75, price_confidence: 0.8, availability: 'in_stock', availability_status: 'in_stock', approval_status: 'approved', is_active: true,
+    source_confidence: 0.75, price_confidence: 0.8, availability, availability_status: availability, available_quantity: null, approval_status: 'approved', is_active: true,
     latest_snapshot_id: null, expires_at: null, last_checked_at: READ_AT, updated_at: READ_AT,
   };
+}
+
+// last_checked_at stays put when only the price was changed; the row's snapshot says when that was.
+async function isNewer(knex, row) {
+  if (!row) return false;
+  const snapshot = row.latest_snapshot_id && await knex('price_snapshots').where({ id: row.latest_snapshot_id }).first('captured_at');
+  return [row.last_checked_at, snapshot?.captured_at].some((at) => at && new Date(at) > new Date(READ_AT));
 }
 
 // Returns whether the row changed. A row someone priced after this was read, or a brand row that no longer holds the wrong price, stays.
@@ -98,7 +105,7 @@ async function setPrice(knex, product, entry) {
   if (!vendor) return false;
   const key = { product_id: product.id, vendor_id: vendor.id };
   const before = await knex('vendor_pricing').where(key).first();
-  if (entry.wrong ? Number(before?.price) !== entry.wrong : before && new Date(before.last_checked_at) > new Date(READ_AT)) return false;
+  if ((entry.wrong && Number(before?.price) !== entry.wrong) || await isNewer(knex, before)) return false;
   const after = entry.price ? valuesOf(entry) : { is_active: false, is_best_price: false };
   if (before) await knex('vendor_pricing').where({ id: before.id }).update({ ...after, previous_price: before.price });
   else await knex('vendor_pricing').insert({ ...key, ...after });
@@ -138,16 +145,15 @@ async function switchOff(knex, { generic, product: name, forPrice }) {
   const pairs = await knex('approved_product_generics').where({ generic_name: generic, active: true }).update({ active: false, off_for_price: forPrice, updated_at: knex.fn.now() }).returning(['id', 'product_name']);
   for (const { id, product_name: brand } of pairs) await audit(knex, 'pair_off', 'approved_product_generics', id, { brand, generic, forPrice });
   const product = name && await productNamed(knex, name);
-  if (!product || Number(product.inventory_on_hand) > 0) return; // one that is in stock is used up first
-  await knex('products_catalog').where({ id: product.id }).update({ active: false, updated_at: knex.fn.now() });
-  await audit(knex, 'product_off', 'products_catalog', product.id, { product: product.name, before: { active: true } });
+  // One that is in stock is used up first.
+  const off = product && await knex('products_catalog').where({ id: product.id }).whereRaw('COALESCE(inventory_on_hand, 0) <= 0').update({ active: false, updated_at: knex.fn.now() });
+  if (off) await audit(knex, 'product_off', 'products_catalog', product.id, { product: product.name, before: { active: true } });
 }
 
 exports.up = async function up(knex) {
   await setPrices(knex);
   await linkPairs(knex);
   for (const entry of SWITCHED_OFF) await switchOff(knex, entry);
-  await knex('knowledge_base').where({ slug: 'pest-cockroach-field-judgment-rules' }).update({ content: knex.raw("REPLACE(content, ?, '')", [KB_LINE]) });
 };
 
 exports.down = async function down() {};
