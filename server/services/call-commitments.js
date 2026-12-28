@@ -2006,6 +2006,8 @@ const ARRIVED_BASIS = "technician_arrived_on_the_promised_day";
 async function arrivedOnPromisedDay(conn, commitment, call, { customerId, after }) {
   // "Schedule the follow-up by Tuesday" is a deadline for booking it, not the day of the visit.
   if (commitment.kind === "schedule_visit" && commitment.due_type === "deadline") return null;
+  // "The technician will call you Tuesday" is no visit.
+  if (/\b(?:call|phone|text|email)\b/i.test(String(commitment.description || ""))) return null;
   const { etDateString, parseQuotedETDay } = require("../utils/datetime-et");
   const quoted = /\(([^()]{3,40})\)\s*$/.exec(String(commitment.description || ""))?.[1];
   const day = commitment.due_at && commitment.due_basis !== 'default_kind' ? etDateString(new Date(commitment.due_at)) : parseQuotedETDay(quoted, new Date(call.created_at));
@@ -2018,10 +2020,14 @@ async function arrivedOnPromisedDay(conn, commitment, call, { customerId, after 
   const early = commitment.due_type === "floor" ? 0 : 3600000;
   const stated = commitment.due_basis === "default_kind" ? after : associationFrom(commitment, after);
   const from = new Date(Math.max(after.getTime(), stated.getTime() - early));
-  const visit = await conn("scheduled_services").where({ customer_id: customerId })
+  const arrivals = await conn("scheduled_services").where({ customer_id: customerId })
     .modify(proof.atProperty(home)).where("arrived_at", ">", from).whereNotIn("status", SLOT_OFF_BOOKS_STATUSES)
     .whereRaw("(arrived_at AT TIME ZONE 'America/New_York')::date = ?::date", [day])
-    .orderBy("arrived_at", "asc").first("id", "arrived_at");
+    .orderBy("arrived_at", "asc").select("id", "arrived_at", "service_type");
+  // A lawn visit never keeps a promise about pests; a promise or a visit that names no line fits any.
+  const { serviceLinesConflict } = require("./call-estimate-service-match");
+  const promised = linesOfServiceName(commitment.description);
+  const visit = arrivals.find((row) => row.arrived_at && !serviceLinesConflict(promised, linesOfServiceName(row.service_type)));
   return visit ? { kind: "visit_completed", record_type: "scheduled_service", record_id: visit.id, matched_at: visit.arrived_at, strength: "association", basis: ARRIVED_BASIS } : null;
 }
 

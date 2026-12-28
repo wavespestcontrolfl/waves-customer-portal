@@ -72,7 +72,13 @@ describe('which text promises only the calendar can keep', () => {
     expect(read(words)).toBeNull();
   });
 
+  test('sending something about a visit is not a visit', () => {
+    expect(read('send confirmation of your visit on the schedule for Friday', { kind: 'send_appointment_confirmation' })).toBeNull();
+  });
+
   test('a shortened due text never settles a choice of days', () => {
+    expect(read('be there Tuesday', { quote: 'We will be there Tuesday or Wednesday', due_date: '2026-12-29' })).toBeNull();
+    expect(read('be there tomorrow at 9 AM', { quote: 'We will be there tomorrow at 9 AM or 3 PM' })).toBeNull();
     expect(read('move your visit to Tuesday or Wednesday', { due_text: 'Tuesday', due_date: '2026-12-29' })).toBeNull();
   });
 

@@ -46,6 +46,16 @@ function isSelfDone(body) {
     && !COURTESY_TAIL_REJECT_CHARS_RE.test(raw) && !COURTESY_TAIL_BLOCK_RE.test(raw) && !hasSchedulingIntent(raw) && !hasRescheduleOrAwayIntent(raw);
 }
 
+// What a customer can do without us: a link, a form, the portal. Never a refund, a cancellation or work at the home.
+const SELF_SERVICE_RE = /\b(?:link|log ?in|sign ?in|password|portal|app|page|form|website)\b/i;
+const NOT_SELF_SERVICE_RE = /\b(?:refund|cancel|charge|bill|credit|correct|fix|wrong)/i;
+const SELF_DONE_WINDOW_MS = 2 * 3600000;
+const isSelfService = (words) => SELF_SERVICE_RE.test(words) && !NOT_SELF_SERVICE_RE.test(words) && !hasSchedulingIntent(words);
+
+// The ask that their next text says they did themselves ("Can you resend the link?", then "... DONE!").
+const doneByThem = (row, next) => Boolean(next) && isSelfDone(next.message_body) && isSelfService(row.message_body)
+  && !(row.media || []).length && new Date(next.created_at) - new Date(row.created_at) <= SELF_DONE_WINDOW_MS;
+
 // A row of loadPendingSmsConversations: does its newest text still want a person? A picture always does.
 function leavesNothingToAnswer(row) {
   if ((Array.isArray(row.media) ? row.media : []).length || (row.metadata?.media || []).length) return false;
@@ -58,8 +68,12 @@ function leavesNothingToAnswer(row) {
 async function peersStillWaiting(pending, loadEvery) {
   const waiting = new Set(pending.filter((row) => !leavesNothingToAnswer(row)).map((row) => row.peer));
   const closed = [...new Set(pending.map((row) => row.peer))].filter((peer) => !waiting.has(peer));
-  for (const row of closed.length ? await loadEvery(closed) : []) if (!leavesNothingToAnswer(row)) waiting.add(row.peer);
+  const every = (closed.length ? await loadEvery(closed) : []).sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+  for (const [i, row] of every.entries()) {
+    const next = every.slice(i + 1).find((later) => later.peer === row.peer && later.endpoint === row.endpoint);
+    if (!leavesNothingToAnswer(row) && !doneByThem(row, next)) waiting.add(row.peer);
+  }
   return waiting;
 }
 
-module.exports = { peersStillWaiting, closesThread, asksForAnswer, isSelfDone, leavesNothingToAnswer };
+module.exports = { peersStillWaiting, closesThread, asksForAnswer, isSelfDone, isSelfService, SELF_DONE_WINDOW_MS, leavesNothingToAnswer };

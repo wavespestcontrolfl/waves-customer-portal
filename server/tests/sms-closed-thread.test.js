@@ -29,6 +29,15 @@ test('a closing text never hides an earlier question of theirs', async () => {
   expect(await peersStillWaiting([every[1], every[2], row('c', 'Hello?')], loadEvery)).toEqual(new Set(['a', 'c']));
   expect(loadEvery).toHaveBeenCalledWith(['a', 'b']);
 });
+test('"DONE!" answers the link they asked for just before, never another ask', async () => {
+  const thread = (ask, minutes = 5) => [ask, 'I was able to copy and paste. DONE!'].map((message_body, i) => (
+    { peer: 'a', endpoint: 'w', message_body, prior_outbound_body: 'Your report is ready.', media: [], metadata: {}, created_at: new Date(Date.UTC(2026, 11, 27, 15, i * minutes)) }));
+  const waits = async (rows) => (await peersStillWaiting([rows[1]], async () => [...rows].reverse())).size;
+  expect(await waits(thread('Can you resend the link?'))).toBe(0);
+  expect(await waits(thread('Can you resend the link?', 200))).toBe(1);
+  expect(await waits(thread('The portal charged me twice, please refund me'))).toBe(1);
+  expect(await waits(thread('I still have ants'))).toBe(1);
+});
 test('the customer did it themselves', () => {
   expect(isSelfDone('I was able to copy and paste. DONE!')).toBe(true);
   for (const body of ['DONE!', 'I was able to pay but still see ants', 'I was able to log in and now it fails', 'I was able to get an error message', 'I was able to get an error message. Done!', 'I was able to log in. Can you call me?', 'I was able to move it to Friday', '']) expect([body, isSelfDone(body)]).toEqual([body, false]);

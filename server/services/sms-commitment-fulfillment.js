@@ -1565,14 +1565,10 @@ async function checkSmsFulfillment(commitment, evidence, { eventOnly = false, re
 
 // "I was able to copy and paste. DONE!": the customer did what they had just asked for. Counts only for the one thing they
 // have open with us by text, asked within two hours before, never a visit, a quote or a call.
-// What they can do without us: a link, a form, the portal. Never a refund, a cancellation or work at the home.
-const SELF_SERVICE = /\b(?:link|log ?in|sign ?in|password|portal|app|page|form|website)\b/i;
-const SELF_DONE_WINDOW_MS = 2 * 3600000;
 async function customerDidIt(conn, current, message) {
   if (current.kind !== 'other' || current.sms_context?.basis !== 'request' || message.direction !== 'inbound') return false;
-  const { hasSchedulingIntent } = require('./sms-intent');
-  const { isSelfDone, closesThread } = require('./sms-closed-thread');
-  if (!SELF_SERVICE.test(current.description) || /\b(?:refund|cancel|charge|bill|credit|correct|fix|wrong)/i.test(current.description) || hasSchedulingIntent(current.description)) return false;
+  const { isSelfDone, closesThread, isSelfService, SELF_DONE_WINDOW_MS } = require('./sms-closed-thread');
+  if (!isSelfService(current.description)) return false;
   const asked = new Date(message.created_at);
   const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
   const since = await excludeUnresolvedSendReservations(conn('sms_log'), 'sms_log')

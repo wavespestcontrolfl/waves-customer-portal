@@ -117,9 +117,12 @@ function visitPromise(day, said, sentAt, previous) {
 
 // "9 AM or 3 PM", or a clock the reader could not settle: which one we meant is not known.
 const EITHER = /\d\s*(?:[ap]\.?m\.?)?\s+or\s+(?:at\s+)?\d/i;
-const unsureOfTheClock = (item, said) => EITHER.test(said) || Boolean(item.timing_unverified && !clockIn(said));
+const EITHER_DAY = new RegExp(`${DAY_WORD.source}\\s+or\\s+(?:on\\s+)?${DAY_WORD.source}`, 'i');
+const unsureWhen = (item, said) => EITHER.test(said) || EITHER_DAY.test(said) || Boolean(item.timing_unverified && !clockIn(said));
 
-const isOurPromise = (item, message) => item.party === 'waves' && item.basis === 'promise' && message.direction === 'outbound';
+// The reader's kinds that mean a visit; sending a link, a report or a confirmation is done by sending it.
+const VISIT_KINDS = ['schedule_visit', 'technician_follow_up', 'other'];
+const isOurPromise = (item, message) => VISIT_KINDS.includes(item.kind) && item.party === 'waves' && item.basis === 'promise' && message.direction === 'outbound';
 
 // `item`: one obligation of the reader. `previous`: the customer's own text just before ours, whose day a bare "yes, 9 a.m."
 // answers. Returns the promise without a stored visit; intakePromise adds what needs the calendar.
@@ -127,7 +130,7 @@ function calendarPromise(item, message, previous = null) {
   const type = isOurPromise(item, message) ? typeOf(String(item.description || '')) : null;
   if (!type) return null;
   const said = `${item.description} ${item.due_text || ''}`;
-  if (unsureOfTheClock(item, said)) return null;
+  if (unsureWhen(item, `${said} ${item.quote || ''}`)) return null;
   const sentAt = new Date(message.created_at);
   if (type === 'move') return movePromise(item, sentAt);
   const day = statedDay(item, said, sentAt);
@@ -180,10 +183,11 @@ async function heldNow(conn, { service, words, message, customerId, propertyId }
   const today = etDateString(new Date(message.created_at));
   const older = () => conn('scheduled_services').where({ customer_id: customerId }).where('scheduled_services.created_at', '<=', message.created_at)
     .modify(ofService(service));
-  const left = await older().whereIn('status', OFF_BOOKS).where('updated_at', '>=', message.created_at).where('scheduled_date', '>=', today).first('id')
-    || await whereMadeSince(older(), conn, message.created_at).first('id');
-  if (left) return {};
+  // The day named is the visit's own: only what still stands there can be compared.
   const from = onlyDayIn(words.split(/\bto\b/i)[0], message.created_at);
+  const left = !from && (await older().whereIn('status', OFF_BOOKS).where('updated_at', '>=', message.created_at).where('scheduled_date', '>=', today).first('id')
+    || await whereMadeSince(older(), conn, message.created_at).first('id'));
+  if (left) return {};
   const held = await liveVisits(conn, customerId, propertyId).modify(ofService(service)).whereNull('completed_at')
     .where('scheduled_date', '>=', today).where('created_at', '<=', message.created_at)
     .modify((query) => { if (from) query.where('scheduled_date', from); }).select('id', conn.raw(`${SLOT} as slot`));
