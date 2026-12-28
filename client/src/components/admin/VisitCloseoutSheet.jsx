@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import { useEffect, useRef, useState } from 'react';
-import { X, CheckCircle2, ClipboardList } from 'lucide-react';
-import { Button, Sheet, SheetBody, SheetFooter, SheetHeader } from '../ui';
+import { CheckCircle2, ClipboardList } from 'lucide-react';
+import { Button, CloseButton, Sheet, SheetBody, SheetFooter, SheetHeader } from '../ui';
 import { useAdminPortalShellClass, useFieldPortalClass } from '../tech/fieldPortal';
 import { CompletionPanel } from '../../pages/admin/SchedulePage';
 import { putVisitCompletionDraft } from '../../lib/completion-resume-store';
@@ -42,14 +42,10 @@ function MemberCard({ service, form, packet, busy, onOpen }) {
 function CloseoutNotes({ visit, packet, state, result, prepared, total, busy, onRevoke, children }) {
   const finished = isFinishedState(state);
   const officeReview = isOfficeReviewState(state);
-  let intro = 'Review each service form, then close out the visit once. Only eligible completed work is included in the shared invoice.';
-  if (officeReview) intro = 'The service records are saved. The office must review this closeout before the remaining work can finish.';
-  else if (packet) intro = 'The service records are saved. Any remaining invoice, payment, or report delivery continues from this closeout.';
   return (
     <>
-      <p className="text-zinc-600">{intro}</p>
       {children}
-      {!packet && <p className="text-sm text-zinc-600" role="status">{prepared} of {total} forms ready. Saved forms and photos stay on this device until the visit is recorded.</p>}
+      {!packet && <p className="text-sm text-zinc-600" role="status">{prepared} of {total} forms ready</p>}
       {packet && !finished && <p role="status" className="rounded-sm bg-zinc-100 p-4">Records saved. Closeout is still processing; you can safely resume it.</p>}
       {finished && <p role="status" className={`rounded-sm border p-4 ${officeReview ? 'border-alert-fg text-alert-fg' : 'border-zinc-200 bg-zinc-50'}`}>{officeReview ? 'Visit recorded. The office has an alert to review the service closeout, billing, or delivery.' : 'Visit closeout is complete.'}</p>}
       {paymentLine(result) && <p className="text-sm text-zinc-600">{paymentLine(result)}</p>}
@@ -59,19 +55,19 @@ function CloseoutNotes({ visit, packet, state, result, prepared, total, busy, on
   );
 }
 
-export default function VisitCloseoutSheet({ visitId, openedFrom, products, operatorId, onClose, onSaved }) {
+export default function VisitCloseoutSheet({ visitId, openedFrom, products, operatorId, onClose, onSaved, suspended }) {
   const sheetClassName = [useAdminPortalShellClass(), useFieldPortalClass(), 'waves-visit-closeout-sheet'].filter(Boolean).join(' ');
   const scope = operatorScope(operatorId);
   const load = useCloseoutLoad(visitId, scope);
   const [editing, setEditing] = useState(null);
   const { visit, services, draft, error, setDraft, setError } = load;
-  const send = useCloseoutSend({ visitId, scope, load, setEditing, onSaved });
+  const send = useCloseoutSend({ visitId, scope, load, setEditing, onSaved, onClose });
   const packet = visit?.packet;
   const state = packetDisplayState({ result: send.result, detail: visit });
   const finished = isFinishedState(state);
   const formOf = (service) => (draft?.forms?.[service.id]?.body ? draft.forms[service.id] : null);
 
-  const openForm = (service) => setEditing(service ? withOnSiteMinutes(service, openedFrom) : null);
+  const openForm = (service) => setEditing(service && withOnSiteMinutes(service, openedFrom));
   const nextForm = (forms) => services.find((service) => !forms?.[service.id]?.body);
 
   // Opens on the first form still needed. Closing that form shows the list.
@@ -94,7 +90,7 @@ export default function VisitCloseoutSheet({ visitId, openedFrom, products, oper
 
   if (editing) return (
     <CompletionPanel
-      key={editing.id} service={editing} products={products}
+      suspended={suspended} key={editing.id} service={editing} products={products}
       preparedDraft={draft.forms[editing.id]?.draft}
       onPrepared={prepare} onClose={() => setEditing(null)}
     />
@@ -111,7 +107,7 @@ export default function VisitCloseoutSheet({ visitId, openedFrom, products, oper
           <h2 className="text-xl font-medium text-zinc-900">{finished ? 'Visit recorded' : 'Close out visit'}</h2>
           <p className="mt-1 text-sm text-zinc-600">{services[0]?.customerName || 'Combined service visit'}</p>
         </div>
-        <Button variant="ghost" disabled={send.busy} onClick={closeIfIdle} aria-label="Close visit closeout"><X size={20} /></Button>
+        <CloseButton label="Close visit closeout" disabled={send.busy} onClick={closeIfIdle} />
       </SheetHeader>
       <SheetBody className="space-y-5 text-base text-zinc-900">
         {!visit && !error && <p role="status">Loading the visit…</p>}

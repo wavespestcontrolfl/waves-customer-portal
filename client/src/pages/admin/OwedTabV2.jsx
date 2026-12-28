@@ -165,17 +165,20 @@ export function whoLabel(row) {
   return formatPhone(phoneOf(row)) || "Unknown caller";
 }
 
-// Call or text the person the promise is to, or open the call it was made on.
-function CallerButtons({ row, onOpenCall }) {
+// The promise's own buttons. The first is the yellow one: Call, or Done for a login that cannot call.
+function PromiseButtons({ row, canCall, enabled, busy, on }) {
   const openMessages = useCustomerSms();
   const phone = phoneOf(row);
+  const call = canCall && phone;
   const customer = { id: row.customer_id || null, firstName: row.customer_first_name || "", lastName: row.customer_last_name || "", phone };
   return (
-    <>
-      <CallBridgeLink styledButton className={buttonStyles({ variant: "primary" })} phone={phone} customerName={whoLabel(row)} customerIdHint={row.customer_id}>Call</CallBridgeLink>
-      {phone && openMessages && <Button onClick={() => openMessages(customer, { layout: "sheet" })}>Text</Button>}
-      <Button onClick={() => onOpenCall(row)}>Open call</Button>
-    </>
+    <div className="flex md:flex-wrap gap-2 u-mobile-slider u-action-row">
+      {call && <CallBridgeLink styledButton className={buttonStyles({ density: "comfortable" })} phone={phone} customerName={whoLabel(row)} customerIdHint={row.customer_id}>Call</CallBridgeLink>}
+      {enabled && <Button variant={call ? "row" : "primary"} disabled={busy} onClick={() => on.done(row)}>Done</Button>}
+      {call && openMessages && <Button variant="row" onClick={() => openMessages(customer, { layout: "sheet" })}>Text</Button>}
+      {canCall && <Button variant="row" onClick={() => on.openCall(row)}>Open call</Button>}
+      {enabled && <Button variant="ghost" disabled={busy} onClick={() => on.dismiss(row)}>Dismiss</Button>}
+    </div>
   );
 }
 
@@ -498,11 +501,7 @@ export default function OwedTabV2({ navigation }) {
                   <span className="text-ink-tertiary"> · {humanize(hint.basis)} — confirm with Done</span>
                 </div>
               )}
-              <div className="flex md:flex-wrap gap-2 u-mobile-slider u-action-row">
-                {state.enabled && <Button disabled={busyId === row.id} onClick={() => act(row, "fulfill")}>Done</Button>}
-                {canOpenCall && <CallerButtons row={row} onOpenCall={openCall} />}
-                {state.enabled && <Button variant="ghost" disabled={busyId === row.id} onClick={() => dismiss(row)}>Dismiss</Button>}
-              </div>
+              <PromiseButtons row={row} canCall={canOpenCall} enabled={state.enabled} busy={busyId === row.id} on={{ done: (r) => act(r, "fulfill"), openCall, dismiss }} />
             </li>
           );
         })}

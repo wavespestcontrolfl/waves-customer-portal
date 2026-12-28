@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { adminFetch } from "../../utils/admin-fetch";
@@ -11,8 +11,8 @@ vi.mock("../../utils/admin-fetch", async (original) => ({ ...(await original()),
 const heard = vi.hoisted(() => ({ say: null }));
 vi.mock("../../native/wavesAdminGlasses", async (original) => ({ ...(await original()), isGlassesBridgeAvailable: () => true,
   consumePendingGlassesVoiceCommand: async () => null, subscribeGlassesEvents: (listener) => { heard.say = (command) => listener({ event: "voiceCommand", command }); return () => {}; } }));
-const Here = () => <output aria-label="page">{useLocation().pathname}</output>;
-const page = (pathname, role = "technician") => <MemoryRouter initialEntries={[pathname]}><FieldCommands user={{ id: "t1", role }} pathname={pathname} /><Here /></MemoryRouter>;
+const Here = () => <output aria-label="page">{useLocation().pathname}{useLocation().search}</output>;
+const page = (pathname, role = "technician") => <MemoryRouter initialEntries={[pathname]}><FieldCommands user={{ id: "t1", role }} pathname={pathname.split("?")[0]} /><Here /></MemoryRouter>;
 const say = (command) => act(async () => { heard.say(command); });
 const at = new Date().toISOString();
 beforeEach(() => { adminFetch.mockReset().mockResolvedValue({ enabled: true, messages: [
@@ -24,6 +24,13 @@ it.each(["/admin/dispatch", "/admin/customers"])("counts the answers on the butt
   render(page(pathname));
   fireEvent.click(await screen.findByRole("button", { name: "Office, 1 new" }));
   expect(await screen.findByRole("dialog", { name: "Office" })).toHaveTextContent("You asked: Which gate is it?The left one");
+});
+
+it("opens the message a tapped alert is about, once", async () => {
+  render(page("/admin/dispatch?tab=schedule&notices=1&office=1"));
+  expect(await screen.findByRole("dialog", { name: "Office" })).toHaveTextContent("The left one");
+  await waitFor(() => expect(screen.getByLabelText("page")).toHaveTextContent("/admin/dispatch?tab=schedule&notices=1"));
+  expect(screen.getByLabelText("page")).not.toHaveTextContent("office=1");
 });
 
 it("stays off Messages, where it would cover Send, and asks for nothing there", async () => {

@@ -1984,7 +1984,6 @@ function useEstimateDesk({ search, selectedId }) {
     source: (e) => <EstimateSource source={e?.source} />,
     problem: (e) => (e && isOpenEstimate(e) ? estimateProblems(e, on)[0] : null),
     buttons: (e) => estimateButtons(e, on, actionLocks, filter),
-    openHistory: show("customer"),
     renderEstimate: (e, lead) => <EstimateLine key={e.id} estimate={e} on={{ ...on, lost: (row) => on.lost(row, lead) }} toggles={toggles} onSoldByChanged={refreshEstimates} />,
     outcomes: (e, lead) => filter === "call_today" && e && (
       <CallOutcomeButtons estimate={e} onPick={(row, outcome) => callOutcomes.save(row, outcome, lead)} saving={callOutcomes.saving.has(e.id)} className="mt-2" />

@@ -167,6 +167,15 @@ describe("OwedTabV2", () => {
     expect(screen.queryByText(/Call the caller back/)).not.toBeInTheDocument();
   });
 
+  it("has one yellow button on a row: Call, before Done", async () => {
+    render(<OwedTabV2 />);
+    const row = (await screen.findByText(/Call the caller back/)).closest("li");
+    const done = within(row).getByRole("button", { name: "Done" });
+    expect(within(row).getByRole("button", { name: /^Call/ }).compareDocumentPosition(done)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(done.className).toBe(within(row).getByRole("button", { name: "Open call" }).className);
+    expect(done.className).not.toBe(within(row).getByRole("button", { name: /^Call/ }).className);
+  });
+
   it("refreshes the hidden cards when a callback is marked done from search results", async () => {
     cards.summary = { enabled: true, open: 1, overdue: 0, hasMore: false };
     render(<OwedTabV2 />);

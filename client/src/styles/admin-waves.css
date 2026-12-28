@@ -1008,7 +1008,7 @@ html.admin-app:has(.admin-shell-v2) .waves-fig-swipe > div:only-child { flex-bas
   overflow-wrap: anywhere;
 }
 .admin-shell-v2 .waves-cs-contact strong { font-size: 17px; font-weight: 600; }
-.admin-shell-v2 .waves-cs-contact a:not(.waves-cs-contact-btn) {
+.admin-shell-v2 .waves-cs-contact :is(a:not(.waves-cs-contact-btn), .tech-visit-header-link) {
   color: var(--tech-link-color, var(--waves-ocean));
   text-decoration: underline;
   text-underline-offset: 3px;

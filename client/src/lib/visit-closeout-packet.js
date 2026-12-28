@@ -151,6 +151,10 @@ const PAYMENT_LABELS = {
 };
 export const paymentLine = (result) => (result?.payment ? `Payment: ${PAYMENT_LABELS[result.payment.state] || 'Recorded'}.` : null);
 
+// Money that is settled needs nobody's eye; anything else stays on the screen.
+const SETTLED = ['paid', 'prepaid', 'no_charge', 'payer_billed'];
+export const paymentSettled = (result) => !result?.payment || SETTLED.includes(result.payment.state);
+
 // What the stop is doing, from the last send's answer and the server's packet. One rule for the long form and the
 // one-screen container. Precedence: a send's own answer, else the packet the server reports (a rediscovered finished
 // packet clears the earlier answer, see resolveSendFailure's `found`); a finished packet is done, office review (a closed

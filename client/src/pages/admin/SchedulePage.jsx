@@ -11869,6 +11869,11 @@ function completionOutcomeLine({ typedDeliveryMode, completionSmsStatus: sms, co
   return "SMS + Report sent";
 }
 
+// A full form under the customer's record or Details: out of sight, with everything typed in it kept.
+const waitingBehind = (suspended) => (suspended
+  ? { style: { display: "none" }, inert: "" }
+  : { style: { display: "contents" } });
+
 export function CompletionPanel({
   service,
   products,
@@ -11877,7 +11882,7 @@ export function CompletionPanel({
   // The stop sheet prepares every canonical form before one visit submit.
   onPrepared,
   preparedDraft,
-  onViewDetails,
+  onViewDetails, suspended,
   // Typed specialty completion (PR 4): parent-owned success-screen
   // follow-up CTA (the button only renders when provided).
   onScheduleFollowup,
@@ -12242,7 +12247,7 @@ export function CompletionPanel({
   const [success, setSuccess] = useState(false);
   // Keep nested trace/capture state mounted if the viewport rotates mid-form.
   const [isMobile] = useState(() => window.innerWidth < 640);
-  const panelRef = useModalFocus(true, () => onClose(success));
+  const panelRef = useModalFocus(!suspended, () => onClose(success));
   const successRef = useModalFocus(success, () => onClose(true));
   useLockBodyScroll();
   const [submitError, setSubmitError] = useState("");
@@ -19289,7 +19294,7 @@ export function CompletionPanel({
     const Chip = CPChip;
 
     return createPortal(
-      <>
+      <div {...waitingBehind(suspended)}>
         {dialog}
         <div
           role="presentation"
@@ -21707,7 +21712,7 @@ export function CompletionPanel({
             </button>{" "}
           </div>{" "}
         </div>{" "}
-      </>,
+      </div>,
       document.body,
     );
   }
@@ -21726,7 +21731,7 @@ export function CompletionPanel({
    
   const inputStyle = CP_DESKTOP_INPUT;
   return createPortal(
-    <>
+    <div {...waitingBehind(suspended)}>
       {dialog}
       <div
         onClick={(event) => { event.stopPropagation(); onClose(false); }}
@@ -23897,7 +23902,7 @@ export function CompletionPanel({
           </button>{" "}
         </div>{" "}
       </div>{" "}
-    </>,
+    </div>,
     document.body,
   );
   }

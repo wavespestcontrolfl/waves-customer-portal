@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { clearEmailDrafts, loadEmailDrafts, updateEmailDrafts } from '../../lib/emailDrafts';
 import { AdminPortalShellContext } from './fieldPortal';
 import { VisitBody, SheetHeader } from './FastCompleteParts';
-import { VisitDetailsContext } from './FastCompleteHeaderParts';
+import { CustomerRecordContext, VisitDetailsContext } from './FastCompleteHeaderParts';
 import CompleteServiceContactBlock from './CompleteServiceContactBlock';
 
 vi.mock('../../hooks/useIsMobile', () => ({ default: () => false }));
@@ -51,6 +51,16 @@ describe('Admin Complete Service', () => {
     }
     const address = screen.getByRole('link', { name: '5 Example St, Bradenton' });
     expect(new URL(address.href).searchParams.get('waypoints')).toBe('27,-82');
+  });
+
+  test('opens the customer over the form where the page can hold it', () => {
+    const openRecord = vi.fn();
+    render(<MemoryRouter><AdminPortalShellContext.Provider value="admin-shell-v2"><CustomerRecordContext.Provider value={openRecord}>
+      <CompleteServiceContactBlock service={service} />
+    </CustomerRecordContext.Provider></AdminPortalShellContext.Provider></MemoryRouter>);
+    expect(screen.queryByRole('link', { name: 'Pat Example' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Pat Example' }));
+    expect(openRecord).toHaveBeenCalledWith('customer/1');
   });
 
   test('uses the Waves call confirmation and targets the portal text composer without sending on open', async () => {

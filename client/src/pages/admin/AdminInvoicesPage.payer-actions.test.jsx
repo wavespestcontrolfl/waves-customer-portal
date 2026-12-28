@@ -124,18 +124,28 @@ describe("invoice row actions for payer invoices", () => {
 
 describe("invoice row bar", () => {
   it.each([
-    ["draft", {}, ["Send", "Payment", "More"]],
-    ["sent", {}, ["Resend", "Payment", "More"]],
-    ["paid", { token: "synthetic" }, ["Receipt", "PDF", "More"]],
-    ["paid", { token: "synthetic", receipt_sent_at: "2026-09-08T12:00:00Z" }, ["Receipt", "PDF", "More"]],
-    ["prepaid", { token: "synthetic" }, ["PDF", "More"]],
-    ["void", {}, ["Unvoid", "Archive"]],
-    ["void", { archived_at: "2026-09-08T12:00:00Z" }, ["Unvoid", "Unarchive"]],
-    ["void", { active_payment_plan: { id: "plan-example" } }, ["Unvoid", "Archive", "More"]],
-    ["sent", { payer_id: "payer-example", payer_statement_id: "statement-example" }, ["Resend", "Statement", "More"]],
+    ["draft", {}, ["Send", "Payment", "More", "Add files"]],
+    ["sent", {}, ["Resend", "Payment", "More", "Add files"]],
+    ["paid", { token: "synthetic" }, ["Receipt", "PDF", "More", "Add files"]],
+    ["paid", { token: "synthetic", receipt_sent_at: "2026-09-08T12:00:00Z" }, ["Receipt", "PDF", "More", "Add files"]],
+    ["prepaid", { token: "synthetic" }, ["PDF", "More", "Add files"]],
+    ["void", {}, ["Unvoid", "Archive", "Add files"]],
+    ["void", { archived_at: "2026-09-08T12:00:00Z" }, ["Unvoid", "Unarchive", "Add files"]],
+    ["void", { active_payment_plan: { id: "plan-example" } }, ["Unvoid", "Archive", "More", "Add files"]],
+    ["sent", { payer_id: "payer-example", payer_statement_id: "statement-example" }, ["Resend", "Statement", "More", "Add files"]],
   ])("a %s invoice %j shows %j", async (status, extra, words) => {
     await expandInvoice({ status, ...extra });
     expect(barWords()).toEqual(words);
+  });
+
+  it("adds files from the bar, and shows the file list only once there is a file", async () => {
+    await expandInvoice({});
+    expect(screen.queryByText("Files on the customer's pay link")).not.toBeInTheDocument();
+    const picker = document.querySelector("input[name=invoice_attachments]");
+    const pick = vi.spyOn(picker, "click").mockImplementation(() => {});
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add files" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Add files" }));
+    expect(pick).toHaveBeenCalledTimes(1);
   });
 
   it("keeps every other action in More, with Void last", async () => {
