@@ -73,6 +73,21 @@ postgres('what to check on the margins (live Postgres)', () => {
     expect(found.get('returns')).toMatchObject({ dollars: 38, rows: [{ day: '2026-12-23', dollars: 38 }] });
   });
 
+  it('names a visit whose planned product went over the plan, and not while that product has no price', async () => {
+    const id = await customer('Over');
+    const product_id = randomUUID();
+    await trx('products_catalog').insert({ id: product_id, name: 'Sample Spray', category: 'insecticide', inventory_unit: 'fl_oz', cost_per_unit: 0.1, cost_unit: 'fl_oz' });
+    await trx('service_product_usage').where({ service_type: 'Quarterly Pest Control' }).del();
+    await trx('service_product_usage').insert({ service_type: 'Quarterly Pest Control', product_id, usage_amount: 2, usage_unit: 'fl_oz', updated_at: '2026-12-10T17:00:00Z' });
+    const service_type = 'Quarterly Pest Control Service';
+    const visit = await done(id, '2026-12-26', { products_cost: 9, products_used: JSON.stringify([{ product_id, product_name: 'Sample Spray', qty: 90, unit: 'fl_oz', line: 9 }]) }, { service_type });
+    const [record] = await trx('service_records').insert({ customer_id: id, scheduled_service_id: visit, service_type, service_date: '2026-12-26', status: 'completed' }).returning('id');
+    await trx('job_costs').where({ scheduled_service_id: visit }).update({ service_record_id: record.id });
+    expect((await read()).get('products')).toMatchObject({ dollars: 8.8, rows: [{ customerId: id, service: 'Pest', dollars: 8.8 }] }); // $9 used, 20 cents planned
+    await trx('products_catalog').where({ id: product_id }).update({ cost_per_unit: null });
+    expect((await read()).has('products')).toBe(false);
+  });
+
   it('names a paid year booked too high, and a commercial bill with no tax, with the record to open', async () => {
     const [prepaid, shop] = [await customer('Year'), await customer('Shop')];
     const prepay_invoice_id = await bill(prepaid, { total: 400, created_at: '2026-06-01T15:00:00Z' });
