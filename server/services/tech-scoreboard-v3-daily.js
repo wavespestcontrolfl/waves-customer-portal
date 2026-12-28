@@ -169,7 +169,8 @@ function classifyCommissionSettlements(entries, paidByEntry) {
     const offsetSettledCents = remaining - openCents;
     const status = commCents === 0 && refundCountedCents > 0 ? 'refunded' : (openCents > 0 ? 'open' : (offsetSettledCents > 0 ? 'offset_settled' : 'paid'));
     return { id: e.id, paymentOn: e.payment_on, acceptedOn: e.accepted_on, planLabel: planLabelOf(e.service_category), basisType: e.basis_type || 'collected', milestoneLabel: e.milestone_label || null, rateBps: Number(e.rate_bps) || STARTER_FLOOR_BPS, mixedRate: paysTwoRates(e.rate_bps, e.flat_value_cents), countedCents: Number(e.counted_cents) || 0, commissionCents: commCents, refundCountedCents, paidCents, openCents, offsetSettledCents, status };
-  });
+    // A one-time sale still waiting for its check or its job has earned nothing yet, so there is nothing to show.
+  }).filter((line) => line.commissionCents || line.refundCountedCents || line.paidCents);
 }
 
 async function readFridayPayProof(conn, technicianId, today, clockStatus) {

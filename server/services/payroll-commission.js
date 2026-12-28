@@ -965,7 +965,9 @@ async function countedFigures(trx, { sale, existing, waiting, paidIds }, weekEnd
   if (waiting) {
     // Refunds are still followed, so one made during the wait is not lost.
     const held = await entryFigures(trx, sale, old, weekEnd, today, techState);
-    return [...figures, ...held.map((figure) => ({ ...figure, counted: 0n, commission: 0n }))];
+    // A paid entry does not grow meanwhile either: a refund that is reversed counts again once the job qualifies.
+    return [...figures.filter(({ entry, commission }) => commission <= BigInt(entry.commission_cents)),
+      ...held.map((figure) => ({ ...figure, counted: 0n, commission: 0n }))];
   }
   const requalified = old.map((entry) => ({
     ...entry, job_done_on: sale.jobDoneOn, payment_on: laterDay(entry.payment_on, sale.jobDoneOn), requalified: true,

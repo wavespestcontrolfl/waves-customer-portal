@@ -285,6 +285,13 @@ postgres('sales check', () => {
       subtotal: '50.00', total: '50.00', line_items: JSON.stringify([{ description: 'Dues', membership_dues_month: '2027-01' }]),
     }).returning('id'))[0]);
     await expect(step(id, { secondPaidOn: '2027-01-20' })).rejects.toThrow('The first or second visit still has an unpaid bill.');
+    // Nor does a paid invoice of the visit's own hide it.
+    const own = await trx('invoices').insert((await trx('scheduled_services').where({ source_estimate_id: id }).select('id')).map((row, n) => ({
+      customer_id: customerId, scheduled_service_id: row.id, invoice_number: `SAMPLE-SC-9${n}`, token: randomUUID(),
+      status: 'paid', paid_at: '2027-01-15T16:00:00Z', subtotal: '10.00', total: '10.00', line_items: '[]',
+    }))).returning('id');
+    await expect(step(id, { secondPaidOn: '2027-01-20' })).rejects.toThrow('The first or second visit still has an unpaid bill.');
+    await trx('invoices').whereIn('id', own.map(idOf)).del();
     // Dues paid for the month do not hide the open bill.
     await trx('payments').insert({ customer_id: customerId, amount: '50.00', payment_date: '2027-01-16', description: 'WaveGuard Monthly', status: 'paid' });
     await expect(step(id, { secondPaidOn: '2027-01-20' })).rejects.toThrow('The first or second visit still has an unpaid bill.');
@@ -449,10 +456,15 @@ postgres('sales check', () => {
     await expect(save(id, { ...CHECK, flatValueCents: undefined })).rejects.toThrow(/Enter 0 if none/);
     await expect(save(id, { ...CHECK, flatValueCents: 60000 })).rejects.toThrow(/must be less than the first-year value/);
     await save(id, { ...CHECK, flatValueCents: 20000 });
+    // Before 2027 there is one rate for the whole quote.
+    const old = await sale(tech, '2026-12-20', { accepted_service_mode: null });
+    await trx('technicians').where({ id: tech }).update({ hire_date: '2026-01-04' });
+    await trx('commission_plan_events').where({ estimate_id: id }).update({ accepted_on: '2026-12-19' });
+    await save(old, { ...CHECK, flatValueCents: 20000 });
     const lawn = await sale(tech, '2027-01-09');
     await save(lawn, { ...CHECK, serviceCategory: 'lawn', flatValueCents: undefined });
     const flat = async (estimateId) => (await trx('commission_plan_events').where({ estimate_id: estimateId }).first()).flat_value_cents;
-    expect([await flat(id), await flat(lawn)]).toEqual(['20000', '0']);
+    expect([await flat(id), await flat(old), await flat(lawn)]).toEqual(['20000', '0', '0']);
   });
 
   it('marks an older sale that a newer check locked out, and refuses it in plain words', async () => {

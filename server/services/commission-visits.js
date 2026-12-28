@@ -104,10 +104,10 @@ async function readDues(conn, row, visit) {
 async function addDuesPayments(conn, rows, visits) {
   for (const row of rows) {
     for (const visit of Object.values(visits.get(row.estimate_id) || {})) {
-      if (row.second_on || visit.paid || visit.owes) continue;
+      if (row.second_on || visit.owes) continue;
       const { paidOn, owes } = await readDues(conn, row, visit);
       if (owes) visit.owes = true;
-      if (paidOn) Object.assign(visit, { paid: true, settled_on: paidOn > visit.settled_on ? paidOn : visit.settled_on });
+      if (paidOn && !visit.paid) Object.assign(visit, { paid: true, settled_on: paidOn > visit.settled_on ? paidOn : visit.settled_on });
     }
   }
 }

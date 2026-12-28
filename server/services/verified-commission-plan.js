@@ -115,11 +115,10 @@ function day180Patch(patch, merged) {
 }
 
 // The lawn and tree & shrub part of a quote that also holds a ladder service. It pays 5%, so it is asked for whenever the
-// rest can pay more. A plan of 5% services alone has no such part.
+// rest can pay more. A plan of 5% services alone has no such part, and a sale before 2027 pays one rate on all of it.
 function flatValueCents(input, terms, firstYearValue, day) {
   const flat = input.flatValueCents;
-  if (!terms.is_recurring || ladder.SERVICE_RATE_CAPS_BPS[terms.service_category] === ladder.STARTER_FLOOR_BPS) return 0;
-  if (flat === undefined && (day < ladder.OFFER_V11_EFFECTIVE_ON || !(firstYearValue > 0))) return 0;
+  if (!terms.is_recurring || day < ladder.OFFER_V11_EFFECTIVE_ON || ladder.SERVICE_RATE_CAPS_BPS[terms.service_category] === ladder.STARTER_FLOOR_BPS) return 0;
   if (flat === undefined) throw new Error('Confirmed lawn and tree & shrub value is required');
   if (!Number.isSafeInteger(flat) || flat < 0 || (flat > 0 && flat >= firstYearValue)) throw new Error('Invalid lawn and tree & shrub value');
   return flat;

@@ -719,8 +719,10 @@ postgres('payroll commission ledger', () => {
         await trx('commission_plan_events').where({ estimate_id: est }).del();
         await syncTo('2026-08-23');
         expect(await cents()).toEqual([]);
-        // The scoreboard reads the entry itself, so it says nothing is earned too.
+        // The scoreboard reads the entry itself: nothing earned, and no line that says paid.
         expect(Number((await entries())[0].commission_cents)).toBe(0);
+        const { readFridayPayProof } = require('../services/tech-scoreboard-v3-daily');
+        expect((await readFridayPayProof(trx, tech, '2026-10-15', 'off_duty')).ownSoldPlanLines).toEqual([]);
         await verifyCommissionPlan(trx, { ...terms, estimateId: est, serviceCategory: 'one_time', isRecurring: false });
         await syncTo('2026-08-23');
         expect(await cents()).toEqual([1000]);
@@ -765,6 +767,23 @@ postgres('payroll commission ledger', () => {
         await trx('technician_employment_periods').insert({ technician_id: tech, started_on: '2026-08-01', ended_on: '2026-08-25' });
         for (let i = 0; i < 2; i += 1) await syncTo('2026-09-06');
         expect((await entries()).map((entry) => Number(entry.commission_cents)).sort()).toEqual([1000]);
+      });
+
+      it('does not grow a paid old entry while its sale waits', async () => {
+        const { tech, cust, est, pay } = await job();
+        const id = await visit(cust, est, done('2026-08-18'));
+        await trx('payments').where({ id: pay }).update({ refund_amount: '100.00' });
+        await approvedWeek(tech, '2026-08-17');
+        expect((await finalize((await draft('2026-08-17')).body.run.id)).status).toBe(200);
+        expect(await cents()).toEqual([500]);
+        await trx('commission_entries').update({ job_done_on: null });
+        await set(id, { status: 'confirmed', completed_at: null });
+        await trx('payments').where({ id: pay }).update({ refund_amount: null });
+        await syncTo('2026-08-23');
+        expect(await cents()).toEqual([500]);
+        await set(id, done('2026-08-18'));
+        await syncTo('2026-08-23');
+        expect((await cents()).sort()).toEqual([500, 500]);
       });
 
       it('follows a refund made while an old entry waits, past the 12 months too', async () => {
