@@ -915,6 +915,9 @@ async function sendDueReferralRewardEmails({ now = new Date() } = {}) {
     if (earlier && !shouldRetryExistingMessage(earlier)) continue;
     const promoter = await db('referral_promoters').where({ id: row.promoter_id }).first();
     if (!promoter) continue;
+    // A member who turned email off gets none; a promoter who is not a customer has no such setting.
+    const memberId = row.referrer_customer_id || promoter.customer_id;
+    if (memberId && !(await customerEmailEnabled(memberId))) continue;
     // Best-effort, as before: sendRewardEarnedEmail logs a send error, and the
     // next run tries again while the credit is inside the lookback.
     await sendRewardEarnedEmail(promoter, row, dollars, destination);

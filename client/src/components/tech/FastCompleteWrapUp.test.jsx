@@ -622,4 +622,16 @@ describe('48px on every Complete service sheet', () => {
     expect(body('.tech-tap-tools button.ui-mic::after')).toContain('inset: -5px');
     expect(body('.tech-visit-note-row--inside .tech-visit-note-mic')).toContain('gap: 8px');
   });
+
+  test('the add-on note box and the option bar\'s arrows are 48px', () => {
+    // The touch floor for a text box is !important and reads --ui-control-height, so the box has to name it.
+    expect(body('.tech-addon-input')).toContain('--ui-control-height: 48px; min-height: 48px');
+    // The arrows' rule is written over several lines: read them from its selector to its closing brace.
+    const lines = css.split('\n');
+    const arrow = [];
+    for (let i = lines.findIndex((line) => line.startsWith('.tech-estimate-arrow {')); i > -1 && i < lines.length && lines[i] !== '}'; i += 1) arrow.push(lines[i].trim());
+    expect(arrow).toContain('width: 48px;');
+    expect(arrow).toContain('height: 48px;');
+    expect(arrow.join(' ')).not.toContain('44px');
+  });
 });

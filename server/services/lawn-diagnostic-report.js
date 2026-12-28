@@ -1,4 +1,5 @@
-const { PRODUCT_ROWS } = require('../config/lawn-expectations');
+const { PRODUCT_ROWS, PRODUCT_CLASS } = require('../config/lawn-expectations');
+const { ACTIVE_INGREDIENT_TERMS } = require('./content/content-guardrails');
 const { lawnResultTimingViolation } = require('./service-report/report-writer-rules');
 const { wateringSequenceInForce } = require('./lawn-public-findings');
 
@@ -967,7 +968,7 @@ function withoutResultTimingSentences(text, alsoDrop = null) {
 
 function safeCustomerSummary(summary, confidence) {
   let scrubbed = scrubCustomerText(summary);
-  if (!scrubbed) return null;
+  if (!scrubbed) return String(summary || '').trim() ? GENERIC_LOW_CONFIDENCE_SUMMARY : null;
   scrubbed = withoutResultTimingSentences(scrubbed);
   if (scrubbed === null) return GENERIC_LOW_CONFIDENCE_SUMMARY;
   if (confidenceRank(confidence) < CONFIDENCE_ORDER.moderate && SUMMARY_CAUSE_RE.test(scrubbed)) {
@@ -1092,6 +1093,64 @@ function stripConfirmedLanguage(text) {
 // Product/active-ingredient names that must never reach customer-facing copy.
 const CUSTOMER_TEXT_BRANDS = /\b(?:talstar|arena|celsius|sedgehammer|prodiamine|dimension|barricade|bifenthrin|fipronil|imidacloprid|acelepryn|chlorantraniliprole|tenacity|mesotrione)\b/gi;
 
+// Every product the lawn program logs, by the word people say: "blindside", "velista". A name that is also an everyday
+// word is left out: only namesUnknownApplication catches it.
+const MAKERS = new Set(['lesco', 'atticus', 'quali-pro']);
+const EVERYDAY = new Set(['three-way', 'dismiss', 'dimension', 'high', 'black', 'green', 'elite', 'chelated', 'arena', 'torque', 'barricade', 'headway', 'medallion', 'recognition', 'dispatch', 'drive', 'certainty', 'tenacity', 'moisture']);
+const PRODUCT_WORDS = [...new Set([...PRODUCT_CLASS.keys()].map((name) => name.split(' ').find((word) => !MAKERS.has(word))))]
+  .filter((word) => /^[a-z][a-z-]{3,}$/.test(word) && !EVERYDAY.has(word));
+const PRODUCT_NAMES = new RegExp(`\\b(?:${[...MAKERS, ...PRODUCT_WORDS].join('|')})\\b`, 'i');
+const INGREDIENT_NAMES = new RegExp(`\\b(?:${ACTIVE_INGREDIENT_TERMS.join('|')})\\b`, 'i');
+
+// "X was applied", "we applied X", "treated with X", "an application of X": X may only be made of these words. Any other
+// word may be a product name, so it fails.
+const wordSet = (text) => new Set(text.trim().split(/\s+/));
+const GENERIC_APPLIED = wordSet(`treatment treatments product products material materials application applications fertilizer fertilizers
+  fertility nutrient nutrients micronutrient micronutrients nitrogen potassium iron herbicide herbicides fungicide fungicides insecticide
+  insecticides pesticide pesticides pre-emergent post-emergent preventive curative selective systemic granular granules liquid organic
+  slow-release balanced weed weeds insect pest disease fungus control soil amendment wetting agent agents water irrigation mulch sod
+  sand seed spot blanket perimeter foliar follow-up first second last next previous recent prior earlier light heavy even full new same
+  other different more less weed-control pest-control lawn turf grass yard property area areas zone zones section sections patch patches side strip edge edges bed beds front
+  back rear left right north south east west whole entire technician technicians team crew care`);
+const PHRASE_END = wordSet(`the a an and or but your our their its this that these those we you they it he she i of to on in at for from by
+  with near along around across over under into onto where when while after before since during until as if so then today today's visit's yesterday
+  include includes tomorrow again now here there only just also not no once twice is are was were be been being has have had will may can could should`);
+const ARTICLES = wordSet('the a an some our your this that');
+const PASSIVE = wordSet('is are was were be been being has have had will may can could should not just also');
+
+// Reads the phrase that starts at `from` and runs in direction `step`; true when it holds a word that is not generic.
+function phraseNamesSomething(words, from, step) {
+  const start = step > 0 && ARTICLES.has(words[from]) ? from + 1 : from;
+  for (let i = start; /^[a-z0-9]/.test(words[i] || '') && !PHRASE_END.has(words[i]) && !words[i].endsWith('ly'); i += step) {
+    if (!GENERIC_APPLIED.has(words[i])) return true;
+  }
+  return false;
+}
+
+function namesUnknownApplication(sentence) {
+  const words = sentence.toLowerCase().match(/[a-z0-9][\w'’-]*|[^\s\w]/g) || [];
+  const subjectEnd = (i) => {
+    let end = i - 1;
+    while (PASSIVE.has(words[end]) || words[end]?.endsWith('ly')) end -= 1;
+    return end;
+  };
+  return words.some((word, i) => {
+    if (word === 'apply' || word === 'applying') return phraseNamesSomething(words, i + 1, 1);
+    if (word === 'applied' || word === 'sprayed') return phraseNamesSomething(words, subjectEnd(i), -1) || phraseNamesSomething(words, i + 1, 1);
+    if (word === 'used' && PASSIVE.has(words[i - 1])) return phraseNamesSomething(words, subjectEnd(i), -1);
+    if (word === 'with') return /^(?:treat|spray)/.test(words[i - 1] || '') && phraseNamesSomething(words, i + 1, 1);
+    if (word === 'application' || word === 'applications') return phraseNamesSomething(words, i - 1, -1) || (words[i + 1] === 'of' && phraseNamesSomething(words, i + 2, 1));
+    return false;
+  });
+}
+
+// Customer text names no product. Known brands are reworded; a sentence that names another one is held back whole.
+function withoutOtherProducts(text) {
+  const sentences = text.split(/(?<=[.!?])\s+/);
+  const kept = sentences.filter((sentence) => ![PRODUCT_NAMES, INGREDIENT_NAMES].some((names) => names.test(sentence)) && !namesUnknownApplication(sentence));
+  return kept.length === sentences.length ? text : kept.join(' ');
+}
+
 // Street-address pattern (leading house number + street + suffix). Customer copy
 // should reference "the property", never a street line that could leak elsewhere.
 const STREET_ADDRESS = /\b\d{1,6}\s+[A-Za-z0-9.'-]+(?:\s+[A-Za-z0-9.'-]+){0,3}\s+(?:st|street|ave|avenue|rd|road|dr|drive|ln|lane|blvd|boulevard|ct|court|way|cir|circle|ter|terrace|pl|place|hwy|highway|pkwy|parkway|trl|trail)\b\.?/gi;
@@ -1113,8 +1172,7 @@ const CUSTOMER_TEXT_PHONE = /(?:\+|\b00[\s.-]?)\d(?:[\s.()-]*\d){6,14}\b|(?:\+?1
 // leaves the server.
 function scrubCustomerText(text) {
   if (text == null) return text;
-  return stripConfirmedLanguage(String(text))
-    .replace(CUSTOMER_TEXT_BRANDS, 'the treatment product')
+  return withoutOtherProducts(stripConfirmedLanguage(String(text)).replace(CUSTOMER_TEXT_BRANDS, 'the treatment product'))
     .replace(CUSTOMER_TEXT_URL, '')
     .replace(CUSTOMER_TEXT_EMAIL, '')
     .replace(CUSTOMER_TEXT_PHONE, '')
@@ -1238,6 +1296,7 @@ module.exports = {
   normalizeSeverity,
   runQaSafetyCheck,
   scrubCustomerText,
+  PRODUCT_NAMES,
   safeConditionLabel,
   namesAssertedCause,
   residualDefinitiveClaim,

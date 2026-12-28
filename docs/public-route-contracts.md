@@ -6202,6 +6202,8 @@ success/autoExtended/expiresAt/smsSent/emailSent — no PII),
 diagnostics, strictly whitelisted customer-safe payload — no internal
 scores, raw AI, product names, label constraints, reconciliation/QA
 internals, or tech notes — generic 404 for missing/draft/expired/malformed.
+Free text names no product: a sentence that names one we do not reword is left
+out whole, and a `summary` left empty by that becomes the general wording.
 `GATE_LAWN_DIAGNOSTIC_EVIDENCE` (dark; off leaves the payload unchanged, key
 for key, and makes no extra read) adds two things. `basis`: one fixed sentence,
 "Based on N photos." from a count of the diagnostic's stored photos (capped at
