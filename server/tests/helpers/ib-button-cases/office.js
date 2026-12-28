@@ -14,6 +14,20 @@ const stockItem = async (cast) => {
   });
   return s;
 };
+// One product a technician may order; with `count`, already in this technician's own cart.
+const cartGates = ['GATE_TECH_CART_ORDERS'];
+const cartProduct = (count) => async (cast, h) => {
+  const s = { id: uuid(), name: `Fixture Product ${uuid().slice(0, 8)}` };
+  await cast.db('products_catalog').insert({ id: s.id, name: s.name, active: true, tech_selectable: true, category: 'Fixture', inventory_unit: 'fl_oz', container_size: '10 fl oz', inventory_on_hand: 1 });
+  if (count) await cast.db('product_restock_requests').insert({ id: uuid(), product_id: s.id, status: 'open', source: 'tech_cart', requested_quantity: 10 * count, unit: 'fl_oz', created_by: h.actors.tech.id, created_by_name: 'Fixture Tech' });
+  cast.onRetire(async (db) => {
+    await db('product_restock_requests').where({ product_id: s.id }).del();
+    await db('products_catalog').where({ id: s.id }).del();
+  });
+  return s;
+};
+const cartRow = async (h, s) => (await h.db('product_restock_requests').where({ product_id: s.id }).select('status', 'source', 'requested_quantity', 'created_by', 'metadata'))
+  .map((r) => ({ status: r.status, source: r.source, amount: Number(r.requested_quantity), mine: r.created_by === h.actors.tech.id, sent: r.metadata?.cart?.state || null }));
 const approvals = async (h, s) => (await h.db('price_approvals').where({ product_id: s.product.id }).select('status', 'new_price')).map((r) => ({ status: r.status, price: Number(r.new_price) }));
 
 module.exports = {
@@ -82,6 +96,22 @@ module.exports = {
     ask: () => 'Tell the office the sprayer is leaking', input: (s) => ({ message: 'The sprayer is leaking', service_id: s.visit }),
     read: async (h) => h.db('staff_chat_messages').where({ technician_id: h.actors.tech.id }).select('sender', 'body', 'scheduled_service_id'),
     expect: (s) => [{ sender: 'technician', body: 'The sprayer is leaking', scheduled_service_id: s.visit }],
+  },
+  // Their own cart on Schedule: in it, more of it, and sent. With no price on file the office is asked, and nothing is bought.
+  change_my_cart: {
+    actor: 'tech', context: 'tech', gates: cartGates, seed: cartProduct(0),
+    ask: (s) => `Put two of ${s.name} in my cart`, input: (s) => ({ product: s.name, count: 2 }),
+    read: cartRow, expect: () => [{ status: 'open', source: 'tech_cart', amount: 20, mine: true, sent: null }],
+  },
+  'change_my_cart (already in it)': {
+    actor: 'tech', context: 'tech', gates: cartGates, seed: cartProduct(1),
+    ask: (s) => `Make it three of ${s.name}`, input: (s) => ({ product: s.name, count: 3 }),
+    read: cartRow, expect: () => [{ status: 'open', source: 'tech_cart', amount: 30, mine: true, sent: null }],
+  },
+  order_my_cart: {
+    actor: 'tech', context: 'tech', gates: cartGates, seed: cartProduct(1),
+    ask: () => 'Order my cart', input: () => ({}),
+    read: cartRow, expect: () => [{ status: 'open', source: 'tech_cart', amount: 10, mine: true, sent: 'asked' }],
   },
   approve_price: {
     context: 'procurement', page: () => ({ route: '/admin/inventory' }),

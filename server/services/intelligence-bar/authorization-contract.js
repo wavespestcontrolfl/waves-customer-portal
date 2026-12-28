@@ -225,6 +225,8 @@ CURATED_PREVIEW_TOOL_NAMES.add('add_house_note');
 CURATED_PREVIEW_TOOL_NAMES.add('message_office');
 CURATED_PREVIEW_TOOL_NAMES.add('add_customer');
 CURATED_PREVIEW_TOOL_NAMES.add('book_visit');
+CURATED_PREVIEW_TOOL_NAMES.add('change_my_cart');
+CURATED_PREVIEW_TOOL_NAMES.add('order_my_cart');
 CURATED_PREVIEW_TOOL_NAMES.add('remember_customer_decision');
 // split_visit: its card lines come from its own preview (split-visit-tools.js cardLines). It messages nobody.
 CURATED_PREVIEW_TOOL_NAMES.add('split_visit');
@@ -316,6 +318,8 @@ const ACTION_LABELS = {
   message_office: 'Message the office',
   add_customer: 'Add a customer',
   book_visit: 'Book a visit',
+  change_my_cart: 'Change my cart',
+  order_my_cart: 'Order my cart',
   remember_customer_decision: 'Remember a decision about a customer',
   merge_customers: 'Merge duplicate customer',
   delete_duplicate_customer: 'Delete empty duplicate customer',
@@ -488,6 +492,8 @@ const OWN_CARD_LINES = {
   message_office: (p) => require('./tech-action-tools').cardLines(p),
   add_customer: (p) => require('./tech-action-tools').cardLines(p),
   book_visit: (p) => require('./tech-action-tools').cardLines(p),
+  change_my_cart: (p) => require('./tech-action-tools').cardLines(p),
+  order_my_cart: (p) => require('./tech-action-tools').cardLines(p),
   // The decision, what it is about, and that nothing else changes.
   remember_customer_decision: (p) => require('./customer-decision-tools').cardLines(p),
 };
