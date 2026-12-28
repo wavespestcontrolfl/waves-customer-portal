@@ -212,7 +212,7 @@ export default function ChartOfAccountsTab({ onChanged }) {
         <div className="min-w-0 flex-1">
           <SearchInput aria-label="Search accounts" value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
-        <MobileCreateAction onClick={() => { setSaveError(""); setCreateOpen(true); }}>New account</MobileCreateAction>
+        <MobileCreateAction aria-label="New account" onClick={() => { setSaveError(""); setCreateOpen(true); }}>+ Account</MobileCreateAction>
       </div>
 
       <AccountListFeedback error={error} loading={loading} empty={empty} />

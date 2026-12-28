@@ -2260,7 +2260,7 @@ function LinkBuildingBoard({ canRun }) {
         </div>
         {canRun && (
           <div className="flex [gap:8px]">
-            <MobileCreateAction hideOnMobile={view === "approvals"} onClick={() => setAdding((a) => !a)}>+ Add prospect</MobileCreateAction>
+            <MobileCreateAction aria-label="Add prospect" hideOnMobile={view === "approvals"} onClick={() => setAdding((a) => !a)}>+ Prospect</MobileCreateAction>
             <Button onClick={runVerify} disabled={busy}>
               {busy ? "Verifying..." : "Verify"}
             </Button>
