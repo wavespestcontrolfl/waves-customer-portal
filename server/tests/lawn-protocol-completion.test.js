@@ -568,6 +568,23 @@ describe('recordLawnProtocolCompletion — Codex #4113 round fixes', () => {
     });
   });
 
+  test('each product keeps the rate the visit\'s own plan gave it, and none when the visit is on no protocol', async () => {
+    process.env.GATE_LAWN_ACTUALS_LEDGER = 'true';
+    const applied = [{ id: 'sp-1', product_id: 'prod-2', product_name: 'Fixture bifenthrin' }, { id: 'sp-2', product_id: 'extra', product_name: 'Extra product' }];
+    const items = [
+      { selected: false, product: { id: 'prod-2' }, mix: { ratePer1000: 9, rateUnit: 'fl_oz' } },
+      { selected: true, product: { id: 'prod-2' }, mix: { ratePer1000: 0.5, rateUnit: 'fl_oz' } }, // cut for the day
+    ];
+    const rates = async (plan) => {
+      const actuals = [];
+      await recordLawnProtocolCompletion(fakeTrx([], actuals), { service: visit, serviceRecord: { id: 'record-3' }, plan, serviceProducts: applied, completionInput: {} });
+      return actuals.map((row) => JSON.parse(row.metadata).planRate ?? null);
+    };
+    const plan = { ...insectPlan, mixCalculator: { ...insectPlan.mixCalculator, items } };
+    expect(await rates(plan)).toEqual([{ rate: 0.5, unit: 'fl_oz' }, null]);
+    expect(await rates({ ...plan, protocol: null })).toEqual([null, null]);
+  });
+
   test('withheld attribution also withholds the plan\'s substitution labels: the applied substitute is a plain application', async () => {
     process.env.GATE_LAWN_ACTUALS_LEDGER = 'true';
     const actuals = []; const completions = [];
