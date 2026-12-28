@@ -24,6 +24,7 @@ const NITRILE_14 = [
   '1001-92', // Anuew EZ
   '228-610', // GrubOut
   '101563-365', '279-3621', // Xonerate 2SC
+  '64405-1', // Bora-Care: its label lists nitrile with no thickness; 14 mil is the owner's choice (2026-12-28)
 ];
 // Nitrile is not on the label's list. Barrier laminate is on every one of them.
 const BARRIER_LAMINATE = [

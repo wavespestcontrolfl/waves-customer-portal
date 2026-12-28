@@ -101,6 +101,8 @@ describe('visit gear', () => {
     // A distributor's number is the same label, and one product listed twice is said once.
     const taurus = labelled('Taurus SC', '53883-279-1234');
     expect(gloves(taurus, taurus, labelled('Termidor SC', '7969-210'))).toEqual([['14 mil nitrile gloves', 'For Taurus SC, Termidor SC']]);
+    // Bora-Care's label gives no thickness; the owner chose the 14 mil pair for it.
+    expect(gloves(labelled('Bora-Care', '64405-1'))).toEqual([['14 mil nitrile gloves', 'For Bora-Care']]);
     // Used only if the pest is found: the gloves still have to be on the truck.
     expect(gloves(labelled('Distance IGR', '59639-96', { selected: false }))).toEqual([['Barrier laminate gloves', 'For Distance IGR']]);
     // Stonewall 4L's label has no glove rule, a longer number is another product, and some products have no number.
