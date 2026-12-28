@@ -1,5 +1,5 @@
 // Real migrated PostgreSQL, synthetic records, rolled back after every test. A technician's Estimates page lists their own
-// estimates (owner 2026-12-26) and those of the customers on their route (owner 2026-12-27), and no others.
+// estimates and nobody else's (owner 2026-12-26).
 const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
@@ -92,31 +92,15 @@ postgres("a technician's own estimates against migrated PostgreSQL", () => {
     expect(body[2]).toMatchObject({ name: 'Office Name', address: '9 Office Rd', token: null, editIntakeId: null });
   });
 
-  test('lists every estimate of a customer on their route, to look at and not to edit, and of no other customer', async () => {
-    const { etDateString, addETDays } = require('../utils/datetime-et');
-    const customer = async (tech, daysFromToday, visitFields = {}) => {
-      const id = randomUUID();
-      await trx('customers').insert({ id, first_name: 'Route', last_name: 'Sample', phone: `fixture-${id.slice(0, 8)}` });
-      await trx('scheduled_services').insert({ id: randomUUID(), customer_id: id, technician_id: tech.id, scheduled_date: etDateString(addETDays(new Date(), daysFromToday)), service_type: 'Synthetic', status: 'confirmed', ...visitFields });
-      return id;
-    };
-    const day = (n) => new Date(Date.now() - n * 86400000);
-    const theirs = await customer(mockStaff, 3);
-    const sent = await estimate({ customer_id: theirs, status: 'sent', sent_at: day(1), created_at: day(1), expires_at: day(-5), notes: 'staff only' });
-    const draft = await estimate({ customer_id: theirs, created_at: day(2) });
-    const expired = await estimate({ customer_id: await customer(mockStaff, -5, { status: 'completed' }), status: 'sent', sent_at: day(9), created_at: day(9), expires_at: day(2) });
-    await estimate({ customer_id: theirs, archived_at: new Date() });
-    await estimate({ customer_id: await customer(await technician(), 1) });
-    await estimate({ customer_id: await customer(mockStaff, -20, { status: 'completed' }) });
-    await estimate({ customer_id: await customer(mockStaff, 1, { status: 'cancelled' }) });
-    await estimate({ customer_id: null });
+  test('leaves out an estimate the office made for a customer on their route', async () => {
+    const { etDateString } = require('../utils/datetime-et');
+    const id = randomUUID();
+    await trx('customers').insert({ id, first_name: 'Route', last_name: 'Sample', phone: `fixture-${id.slice(0, 8)}` });
+    await trx('scheduled_services').insert({ id: randomUUID(), customer_id: id, technician_id: mockStaff.id, scheduled_date: etDateString(new Date()), service_type: 'Synthetic', status: 'confirmed' });
+    await estimate({ customer_id: id, status: 'sent', sent_at: new Date() });
+    const own = await walkup(mockStaff, { customer_id: id });
 
-    const { body } = await mine();
-    expect(body.map(({ id }) => id)).toEqual([sent.id, draft.id, expired.id]);
-    // An expired one has no page to open.
-    expect(body.map(({ token }) => token)).toEqual([sent.token, draft.token, null]);
-    expect(body.map(({ editIntakeId }) => editIntakeId)).toEqual([null, null, null]);
-    expect(JSON.stringify(body)).not.toMatch(/staff only|estimate_data|estimatorEngine/);
+    expect((await mine()).body).toEqual([expect.objectContaining({ token: own.est.token })]);
   });
 
   test('an answered estimate is not offered for editing', async () => {
