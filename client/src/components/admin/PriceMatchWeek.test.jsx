@@ -35,6 +35,17 @@ it("shows two sizes of one product apart, and that SiteOne asks more now", async
   expect(screen.getAllByText(/SiteOne asks/)).toHaveLength(1);
 });
 
+// A vendor's link can come from a price sheet's URL column, saved as typed, so without "https://" too. The browser
+// would read that as a page of the portal: no place to send a tap.
+it("links to the cheaper listing only when its saved link is a web address", async () => {
+  const best = (url) => ({ ...finding().best, url });
+  await show(week({ week: [finding({ best: best("https://example.test/item") }), finding({ key: "p2", name: "Other SC", size: "null|16", best: best("example.test/item") })] }));
+  expect(screen.getAllByText(/Approved generic: Quillmark SC/)).toHaveLength(2);
+  const links = screen.getAllByRole("link", { name: "See it" });
+  expect(links).toHaveLength(1);
+  expect(links[0]).toHaveAttribute("href", "https://example.test/item");
+});
+
 it("skipping an item that SiteOne already asks more for remembers that price", async () => {
   await show(week({ week: [finding({ priceNow: 110 })] }));
   fireEvent.click(screen.getByRole("button", { name: "Skip" }));
