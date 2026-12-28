@@ -32,6 +32,7 @@ describeDb('truck miles, gallons and fuel dollars', () => {
     await charge('2031-07-02', 60, { description: 'WAWA 0002' });
     await charge('2031-07-03', 10, { direction: 'credit' });
     await charge('2031-07-04', 9, { matched_expense_id: lunch.id, status: 'matched_expense' });
+    await charge('2031-07-08', 9, { direction: 'credit', status: 'refund_applied', suggestion: { refundAppliedTo: lunch.id } });
     await charge('2031-07-05', 30, { status: 'ignored', suggestion: { ignore: true } });
     await charge('2031-07-06', 31, { suggestion: { personal: true } });
     await charge('2031-07-07', 500, { description: 'SITEONE LANDSCAPE' });
@@ -51,6 +52,15 @@ describeDb('truck miles, gallons and fuel dollars', () => {
     const cost = async (days) => Object.fromEntries((await truckUse(days, trx)).trucks.filter(({ id }) => [one, two].includes(id)).map((t) => [t.name, t.total_fuel_cost]));
     expect(await cost(JULY)).toEqual({ 'Sample one': 60, 'Sample two': 20 });
     expect(await cost({ from: '2031-07-01', to: '2031-08-31' })).toEqual({ 'Sample one': 150, 'Sample two': 30 });
+  });
+
+  test('a charge splits the same way in a period that starts mid-month', async () => {
+    const [one, two] = [await truck('Sample one'), await truck('Sample two')];
+    await trip(one, '2031-07-01', 50, 5);
+    await trip(two, '2031-07-20', 50, 5);
+    await charge('2031-07-25', 100);
+    const { trucks } = await truckUse({ from: '2031-07-16', to: '2031-08-14' }, trx);
+    expect(trucks.map((t) => [t.name, t.total_miles, t.total_fuel_cost]).sort()).toEqual([['Sample one', 0, 50], ['Sample two', 50, 50]]);
   });
 
   test('miles per gallon uses only trips that have gallons, and a day shows its business share once every trip is marked', async () => {

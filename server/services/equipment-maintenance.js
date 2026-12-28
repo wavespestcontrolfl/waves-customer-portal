@@ -252,9 +252,9 @@ async function recordMaintenance({
 
 // ─── Cost of Ownership ──────────────────────────────────────────
 /**
- * Calculate total cost of ownership for an equipment item.
+ * Calculate total cost of ownership for an equipment item. `useOf` answers an item's miles and fuel; a list passes one read of all the trucks.
  */
-async function costOfOwnership(equipmentId) {
+async function costOfOwnership(equipmentId, useOf = oneTruck) {
   const tag = '[equipment-maintenance] costOfOwnership';
   try {
     const equipment = await db('equipment').where('id', equipmentId).first();
@@ -270,7 +270,7 @@ async function costOfOwnership(equipmentId) {
       )
       .first();
 
-    const use = await oneTruck(equipmentId);
+    const use = await useOf(equipmentId);
 
     const purchasePrice = parseFloat(equipment.purchase_price || 0);
     const totalMaintenance = parseFloat(maintenanceAgg.total_maintenance);

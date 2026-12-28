@@ -88,7 +88,7 @@ function query(table) {
   const q = {};
   for (const method of ['leftJoin', 'join', 'select', 'orderBy', 'orderByRaw', 'limit', 'offset',
     'groupBy', 'whereIn', 'whereNot', 'whereNotIn', 'whereILike', 'whereNull', 'whereNotNull', 'whereRaw',
-    'count', 'orWhereILike', 'modify', 'groupByRaw']) {
+    'count', 'orWhereILike', 'modify', 'groupByRaw', 'joinRaw']) {
     q[method] = jest.fn(() => q);
   }
   q.where = jest.fn((value) => { if (value && typeof value === 'object') where = value; return q; });

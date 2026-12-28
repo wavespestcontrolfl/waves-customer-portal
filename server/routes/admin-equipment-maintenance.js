@@ -13,7 +13,7 @@ const logger = require('../services/logger');
 const equipmentService = require('../services/equipment-maintenance');
 const { etDateString, etParts, addETDays } = require('../utils/datetime-et');
 const { runBoundedPool, effectivePoolConcurrency } = require('../utils/bounded-pool');
-const { truckUse, oneTruck, truckDays } = require('../services/vehicle-mileage');
+const { truckUse, pickTruck, oneTruck, truckDays } = require('../services/vehicle-mileage');
 const techProjection = require('../services/equipment-tech-projection');
 const { sendCharts } = require('../services/chart-window');
 const { productThumb } = require('../services/product-thumbs');
@@ -616,9 +616,9 @@ router.get('/analytics/overview', async (req, res, next) => {
 // GET /analytics/costs — cost of ownership all equipment
 router.get('/analytics/costs', async (req, res, next) => {
   try {
-    const equipment = await db('equipment').whereNot('status', 'retired').orderBy('name');
+    const [equipment, { trucks }] = await Promise.all([db('equipment').whereNot('status', 'retired').orderBy('name'), truckUse()]);
     const costs = await Promise.all(
-      equipment.map(eq => equipmentService.costOfOwnership(eq.id).catch(() => null))
+      equipment.map(eq => equipmentService.costOfOwnership(eq.id, (id) => pickTruck(trucks, id)).catch(() => null))
     );
     res.json({ costs: costs.filter(Boolean) });
   } catch (err) {

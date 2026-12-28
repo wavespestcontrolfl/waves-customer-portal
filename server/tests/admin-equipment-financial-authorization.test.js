@@ -50,7 +50,7 @@ function query(table) {
   const q = {};
   for (const method of ['leftJoin', 'join', 'select', 'orderBy', 'orderByRaw',
     'limit', 'offset', 'groupBy', 'sum', 'avg', 'modify', 'count', 'clone', 'whereNot',
-    'whereNotIn', 'whereNotNull', 'whereRaw', 'groupByRaw']) {
+    'whereNotIn', 'whereNotNull', 'whereRaw', 'groupByRaw', 'joinRaw']) {
     q[method] = jest.fn(() => q);
   }
   q.where = jest.fn((value) => { where = value; return q; });

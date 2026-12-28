@@ -5,6 +5,7 @@
  */
 const db = require('../models/db');
 const logger = require('./logger');
+const { etMonthEnd, parseETDateTime } = require('../utils/datetime-et');
 const { SEED_RULES } = require('./tax-ledger-seed-rules');
 
 const FUEL_CATEGORY = 'Vehicle Expenses';
@@ -16,10 +17,10 @@ const onDays = (column, { from, to }) => (query) => {
   if (to) query.where(column, '<=', to);
 };
 
-/** Each gas station charge as { day, cost }; a refund is below zero. Leaves out what the owner put down as personal or as something else. */
+/** Each gas station charge as { day, cost }; a refund is below zero and goes by what its purchase was booked as. Leaves out what the owner put down as personal or as something else. */
 async function fuelCharges(days, conn = db) {
   const rows = await conn('bank_transactions as b')
-    .leftJoin('expenses as x', 'x.id', 'b.matched_expense_id').leftJoin('expense_categories as c', 'c.id', 'x.category_id')
+    .joinRaw("LEFT JOIN expenses x ON x.id::text = COALESCE(b.matched_expense_id::text, b.suggestion->>'refundAppliedTo')").leftJoin('expense_categories as c', 'c.id', 'x.category_id')
     .modify(onDays('b.txn_date', days)).whereNot('b.status', 'ignored')
     .whereRaw("COALESCE(b.suggestion->>'personal', 'false') <> 'true'")
     .where((q) => q.whereNull('c.name').orWhere('c.name', FUEL_CATEGORY))
@@ -40,17 +41,19 @@ const monthlyUse = (days, conn) => conn('mileage_log as m').join('equipment as e
   .modify(onDays('m.trip_date', days)).groupBy('e.id', 'e.name', 'e.asset_tag').groupByRaw("to_char(m.trip_date, 'YYYY-MM')")
   .select('e.id', 'e.name', 'e.asset_tag', conn.raw("to_char(m.trip_date, 'YYYY-MM') AS month"), conn.raw(USE), conn.raw('COUNT(DISTINCT m.job_id)::int AS jobs'));
 
-// The month's charges over the trucks driven that month.
-function shareCharges(use, charges) {
-  const months = new Map();
-  for (const row of use) months.set(row.month, [...(months.get(row.month) || []), row]);
-  for (const [month, trucks] of months) {
+// The month's charges over the trucks driven that month. `month` rows cover whole months, so a charge splits the same way in every period.
+function shareCharges(months, charges) {
+  const byMonth = new Map();
+  for (const row of months) byMonth.set(row.month, [...(byMonth.get(row.month) || []), row]);
+  return [...byMonth].flatMap(([month, trucks]) => {
     const spent = total(charges.filter(({ day }) => day.startsWith(month)), 'cost');
     const by = trucks.every(({ gallons }) => gallons > 0) ? 'gallons' : 'miles';
     const all = total(trucks, by);
-    for (const truck of trucks) truck.fuel_cost = all > 0 ? spent * (truck[by] / all) : 0;
-  }
+    return trucks.map((truck) => ({ id: truck.id, name: truck.name, asset_tag: truck.asset_tag, fuel_cost: all > 0 ? spent * (truck[by] / all) : 0 }));
+  });
 }
+
+const wholeMonths = ({ from, to }) => ({ from: from && `${from.slice(0, 7)}-01`, to: to && etMonthEnd(parseETDateTime(`${to}T12:00`)) });
 
 function truckTotals(rows) {
   const [{ id, name, asset_tag: assetTag }] = rows;
@@ -65,19 +68,17 @@ function truckTotals(rows) {
 
 /** Every truck driven from `from` to `to` (Eastern days, both counted, either left out), and all the fuel paid for in that time. */
 async function truckUse(days = {}, conn = db) {
-  const [use, charges] = await Promise.all([monthlyUse(days, conn), fuelCharges(days, conn)]);
-  shareCharges(use, charges);
+  const [use, months, charges] = await Promise.all([monthlyUse(days, conn), monthlyUse(wholeMonths(days), conn), fuelCharges(days, conn)]);
   const trucks = new Map();
-  for (const row of use) trucks.set(row.id, [...(trucks.get(row.id) || []), row]);
+  for (const row of [...use, ...shareCharges(months, charges).filter(({ fuel_cost: cost }) => cost)]) trucks.set(row.id, [...(trucks.get(row.id) || []), row]);
   return { trucks: [...trucks.values()].map(truckTotals), fuelCost: cents(total(charges, 'cost')) };
 }
 
 const NO_USE = { total_miles: 0, business_miles: 0, total_fuel_cost: 0, total_irs_deduction: 0 };
-/** One truck since its first trip; all zero for one with no trips, or for anything that is not a truck. */
-async function oneTruck(id, conn = db) {
-  const { trucks } = await truckUse({}, conn);
-  return trucks.find((truck) => truck.id === id) || NO_USE;
-}
+/** One truck of `trucks`; all zero for one with no trips, or for anything that is not a truck. */
+const pickTruck = (trucks, id) => trucks.find((truck) => truck.id === id) || NO_USE;
+/** One truck since its first trip. */
+const oneTruck = async (id, conn = db) => pickTruck((await truckUse({}, conn)).trucks, id);
 
 /** One truck's days, newest first. A day with a trip nobody has marked yet has no business share. */
 async function truckDays(id, { from, to, limit = 30 } = {}, conn = db) {
@@ -115,4 +116,4 @@ async function fillTripGallons(conn = db) {
   }
 }
 
-module.exports = { fuelCharges, truckUse, oneTruck, truckDays, fillTripGallons };
+module.exports = { fuelCharges, truckUse, pickTruck, oneTruck, truckDays, fillTripGallons };
