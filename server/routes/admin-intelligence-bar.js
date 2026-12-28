@@ -4038,6 +4038,25 @@ async function answerOnShortPath({ req, res, context, activeTask, taskContext, r
   return true;
 }
 
+// A change Claude asks for with the owner's key (services/claude-changes.js): one request, one card, no model. It waits in
+// "Waiting for you" (voice-waiting.js) and only the owner's own tap on it commits. `req` is his login, read fresh there.
+async function proposeForClaude(req, { tool, input, why, context }) {
+  const actorId = getAdminActorId(req);
+  const taskContext = TaskContext.ownerDirectContext({});
+  const { task, error } = await IbTasks.begin({ actorId, sessionId: crypto.randomUUID(), requestKey: crypto.randomUUID(), request: { prompt: why, context, asked_by: 'claude' }, pageContext: {} });
+  if (error) return { failed: true, modelResult: { error } };
+  const proposed = await proposePendingWrite({ req, context, task, taskContext, requestStartedAt: Date.now(),
+    toolUse: { type: 'tool_use', id: `toolu_claude_${task.id.replace(/-/g, '')}`, name: tool, input } })
+    .catch((err) => {
+      logger.error(`[intelligence-bar] a change Claude asked for failed (${tool}, code=${err.code || err.name || 'unknown'})`);
+      return { failed: true, modelResult: null };
+    });
+  const waiting = !proposed.failed && Boolean(proposed.clientPayload);
+  await IbTasks.checkpoint(task.id, actorId, { runnerToken: task.runner_token, target: taskContext, state: waiting ? 'awaiting_approval' : 'failed',
+    response: { response: waiting ? 'Claude asked for this change.' : 'This change could not be prepared.', pendingActions: waiting ? [proposed.clientPayload] : [] } });
+  return proposed;
+}
+
 // A command from the glasses (services/glasses-commands.js) asks its monthly limit before the long path starts. Past the
 // limit it ends here, with nothing proposed. True = answered.
 const LIMIT_REACHED = 'This one needs your phone: long answers from the glasses reached their limit for this month. Ask it here.';
@@ -5885,7 +5904,7 @@ router.post('/show-again', async (req, res, next) => {
   }
 });
 
-// "Waiting for you": today's spoken requests with no decision yet. A live card
+// "Waiting for you": today's spoken requests, and what Claude asked for, with no decision yet. A live card
 // comes along; an ended one is asked for again through /show-again.
 router.get('/waiting', async (req, res, next) => {
   if (!VoiceWaiting.live()) return res.status(404).json({ error: 'Not found' });
@@ -6012,6 +6031,7 @@ module.exports.taskRequestsFor = taskRequestsFor;
 // The glasses' door runs the same two functions as /query and /confirm-action (services/glasses-commands.js).
 module.exports.queryHandler = runQueryWithConcurrency;
 module.exports.commitPendingAction = commitPendingAction;
+module.exports.proposeForClaude = proposeForClaude;
 module.exports.startFreshWhenThreadIdle = startFreshWhenThreadIdle;
 module.exports.AGENT_ESTIMATE_TOOL_NAMES = new Set(AGENT_ESTIMATE_TOOLS.map((tool) => tool.name));
 // Exposed for the full-access tool-offering test (owner ruling 2026-09-28) —

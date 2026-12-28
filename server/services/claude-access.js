@@ -7,7 +7,8 @@
  * `access: 'full'`. It works only while its row here says so, read again on every request: the switch is on, it is the
  * newest key and it has not run out. A key without that claim (ops/agents/mint-mcp-admin-key.js) keeps its short list.
  *
- * Look-ups only. Areas (claude-access-areas.js) are on until the owner turns one off.
+ * Look-ups, and changes the owner taps (claude-changes.js) while "Make changes" is on. Areas (claude-access-areas.js)
+ * are on until the owner turns one off.
  */
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
@@ -27,6 +28,7 @@ function shown(row) {
   const live = Boolean(row?.key_id) && new Date(row.key_expires_at) > new Date();
   return {
     on: row ? row.is_on : true,
+    changes: row ? row.changes_on : true,
     key: live ? { endsAt: row.key_expires_at, lastUsedAt: row.last_used_at } : null,
     areas: AREAS.map(({ id, label }) => ({ id, label, on: !(row?.areas_off || []).includes(id) })),
   };
@@ -48,9 +50,10 @@ async function makeKey(tech, staffToken) {
   return { key, access: shown(row) };
 }
 
-async function save(technicianId, { on, areasOff }) {
+async function save(technicianId, { on, changes, areasOff }) {
   const change = {
     ...(on === undefined ? {} : { is_on: on }),
+    ...(changes === undefined ? {} : { changes_on: changes }),
     ...(areasOff === undefined ? {} : { areas_off: JSON.stringify(areasOff) }),
     updated_at: db.fn.now(),
   };
@@ -68,8 +71,8 @@ async function deleteKey(technicianId) {
 async function holderOf(decoded, tech) {
   if (!mcpKeyEligible(tech, decoded.tokenVersion) || sessionMfaBlock(decoded, tech)) return null;
   const [row] = await db('claude_access').where({ technician_id: tech.id, key_id: decoded.jti, is_on: true })
-    .where('key_expires_at', '>', db.fn.now()).update({ last_used_at: db.fn.now() }).returning('areas_off');
-  return row ? { id: tech.id, full: true, areasOff: row.areas_off, authorization: () => barAuthorization({ tech, sid: decoded.jti, mfa: decoded.mfa === true }) } : null;
+    .where('key_expires_at', '>', db.fn.now()).update({ last_used_at: db.fn.now() }).returning(['areas_off', 'changes_on']);
+  return row ? { id: tech.id, tech, full: true, areasOff: row.areas_off, canChange: row.changes_on, authorization: () => barAuthorization({ tech, sid: decoded.jti, mfa: decoded.mfa === true }) } : null;
 }
 
 const HIDDEN = '[removed]';
