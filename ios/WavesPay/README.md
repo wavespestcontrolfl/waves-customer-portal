@@ -224,7 +224,7 @@ With a pass on this iPhone a hold is a command, also with the phone locked and w
 visit; words that start with "note" stay a house note. Without a pass nothing changes from 1.14.
 The page fetches the pass and hands it over with `{ type: 'glassesSetPass', pass }` (`null` =
 forget it); it sits in the Keychain of this device and opens only `/api/glasses/command` and
-`/api/glasses/press`, and from 1.17 `/api/glasses/photo`. The app holds no list of abilities: it sends the words and gets one line to
+`/api/glasses/press`, and from 1.17 `/api/glasses/photo` and `/api/glasses/here`. The app holds no list of abilities: it sends the words and gets one line to
 say and how it ends. `press`: a double press within 15 seconds after the last word is the yes to
 that card, sent once. `phone`, or an answer he did not hear to its end: one silent notification that
 opens it. A new hold, a photo press, a call, driving, a hand-off and a sign-out end a waiting yes. No
@@ -251,6 +251,12 @@ Photos with the phone locked (1.17 and later). With a pass, and only while the p
 `service_photo` items of the queue one by one after a photo press and with each command. A photo Waves took leaves the
 queue. One it refused is marked `failed` and stays for the page, and so does every photo while there is no signal, no pass or the switch
 `GATE_GLASSES_PHOTOS` is off (404). The page's own way is unchanged.
+
+The next visit with the phone locked (1.17 and later). The page sleeps in his pocket, so at each photo press and each hold the
+app asks `/api/glasses/here` which visit is on site and takes that one over (`followVisit`), with its home for a house note.
+Waves answers from the visit's status: he has to be marked on site, by the truck's GPS after En route or on the phone. No visit
+on site: no photo and no note. Two homes on site, no signal or no answer in 3 seconds: what the page said last stands. His
+position is not sent; the app itself refuses a new home more than 500 meters away. With the page open nothing is asked.
 
 The app version is set once, in `project.yml` (`MARKETING_VERSION` and `CURRENT_PROJECT_VERSION`). `Info.plist` reads both.
 

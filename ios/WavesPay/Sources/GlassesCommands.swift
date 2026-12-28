@@ -85,6 +85,29 @@ final class GlassesCommands {
     private var lastPhoto: (visitId: String, takenAt: String)?
     func photoSaved(_ photo: GlassesQueuedCapture) { lastPhoto = photo.stopId.map { ($0, photo.createdAtISO) } }
 
+    // MARK: - Which visit he is at
+
+    // The page sleeps in his pocket and cannot say that he is at the next visit (owner 2026-12-28, app 1.17). So Waves is
+    // asked at each press. His position is not sent: the home's place comes back, and the distance is checked here.
+    struct Here: Decodable {
+        struct Visit: Decodable {
+            let id, staffId, customerId, customerName: String
+            var lat: Double?, lng: Double?
+        }
+        let at: String // "visit", "none", or "unsure" with two homes on site at once
+        var visit: Visit?
+    }
+    var hereWithin: TimeInterval = 3
+    var asksWhere: Bool { isOn && !pageIsOpen() }
+
+    // nil = no answer, or Waves is not sure: what the page said last stands.
+    func whereIsHe(_ known: String?) async -> Here? {
+        var body: [String: Any] = [:]
+        if let known { body["visitId"] = known }
+        guard asksWhere, case .success(let here) = await request(Here.self, "here", body, within: hereWithin), asksWhere else { return nil }
+        return here.at == "none" || (here.at == "visit" && here.visit != nil) ? here : nil
+    }
+
     // MARK: - Photos
 
     // A locked iPhone sends the photos of the button itself (owner 2026-12-28, app 1.17). The open page has its own way

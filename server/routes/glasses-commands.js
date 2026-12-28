@@ -1,11 +1,12 @@
 'use strict';
 
 /**
- * /api/glasses — the three doors for an iPhone whose Waves Admin app is locked (owner 2026-12-21, GATE_GLASSES_COMMANDS,
+ * /api/glasses — the four doors for an iPhone whose Waves Admin app is locked (owner 2026-12-21, GATE_GLASSES_COMMANDS,
  * off). Bearer = the glasses pass of that iPhone (services/glasses-pass.js), nothing else:
  *   POST /command  { id, words, at, visitId?, photoAt?, late? }  -> { say, ends, cardId?, cardHash?, keep?, again? }   what he said into the glasses
  *   POST /press    { cardId, cardHash }         -> { done, say }                       press twice = yes to that card
  *   POST /photo    ?visitId=&takenAt=  <JPEG>    -> { saved }                          a photo for his own open visit (GATE_GLASSES_PHOTOS)
+ *   POST /here     { visitId? }                 -> { at, visit? }                      the visit he is at (glasses-here.js)
  * Order, before any body is read: switch off -> 404, dead or wrong pass -> 401 with the sentence to say, then the limit
  * for one pass. Contract: docs/public-route-contracts.md. The work is in services/glasses-commands.js.
  */
@@ -18,6 +19,7 @@ const GlassesPass = require('../services/glasses-pass');
 const { readPlace } = require('../services/glasses-sos');
 const Commands = require('../services/glasses-commands');
 const Photos = require('../services/glasses-photos');
+const { visitHere } = require('../services/glasses-here');
 const { MAX_SERVICE_PHOTO_BYTES } = require('../services/service-photos');
 
 const router = express.Router();
@@ -28,6 +30,7 @@ const LATE_WITHIN_MS = 7 * 24 * 60 * 60 * 1000;
 
 // As the router matches it: any case, with or without a slash at the end.
 const isPhoto = (req) => /^\/photo\/?$/i.test(req.path);
+const isHere = (req) => /^\/here\/?$/i.test(req.path);
 const glassesGate = (req, res, next) => ((isPhoto(req) ? glassesPhotosLive() : glassesCommandsLive()) ? next() : res.status(404).json({ error: 'Not found' }));
 
 async function glassesPassAuth(req, res, next) {
@@ -43,8 +46,8 @@ async function glassesPassAuth(req, res, next) {
 }
 
 const glassesLimiter = rateLimit({ windowMs: 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false,
-  // Photos count apart, so a run of them never uses up his commands.
-  keyGenerator: (req) => `glasses:${isPhoto(req) ? 'photo:' : ''}${req.glassesPass?.passId}`, message: { error: 'rate limit exceeded', say: Commands.SAY.failed } });
+  // Photos count apart, and so does the question before each press, so a run of them never uses up his commands.
+  keyGenerator: (req) => `glasses:${isPhoto(req) ? 'photo:' : ''}${isHere(req) ? 'here:' : ''}${req.glassesPass?.passId}`, message: { error: 'rate limit exceeded', say: Commands.SAY.failed } });
 
 const after = (ms) => new Promise((resolve) => { setTimeout(resolve, ms).unref(); });
 
@@ -102,10 +105,18 @@ async function photo(req, res, next) {
   } catch (err) { return next(err); }
 }
 
+async function here(req, res, next) {
+  try {
+    const { visitId } = req.body || {};
+    return res.json(await visitHere(req.glassesPass, isId(visitId) ? visitId.toLowerCase() : null));
+  } catch (err) { return next(err); }
+}
+
 router.use(noStore, glassesGate);
 router.post('/command', glassesPassAuth, command);
 router.post('/press', glassesPassAuth, press);
 router.post('/photo', glassesPassAuth, photo);
+router.post('/here', glassesPassAuth, here);
 
 function bodyError(err, req, res, next) {
   if (!(err?.status >= 400 && err.status < 500)) return next(err);
