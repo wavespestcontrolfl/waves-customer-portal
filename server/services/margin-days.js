@@ -37,10 +37,13 @@ async function saveMarginDay({ now = new Date(), db = require('../models/db') } 
   return rows.length;
 }
 
+const showing = (billed, cost) => (billed > 0 ? `${Math.round(100 - (cost / billed) * 100)}%` : 'nothing billed');
+
 /** JUMP_POINTS or more between two margins, in whole cents: |costA/billedA - costB/billedB| without dividing. */
 function jumped(old, month) {
   const [billedWas, costWas, billed, cost] = [old.billed, old.buyer_cost, month.billed, month.buyer.cost].map(cents);
-  return billedWas > 0 && billed > 0 && Math.abs(costWas * billed - cost * billedWas) * 100 >= JUMP_POINTS * billed * billedWas;
+  if (billedWas > 0 !== billed > 0) return true; // it earned money and now it does not, or the other way round
+  return billed > 0 && Math.abs(costWas * billed - cost * billedWas) * 100 >= JUMP_POINTS * billed * billedWas;
 }
 
 /** { day, moved }: the last day saved before today (null = none), and the months whose Buyer margin moved since then with the very same visits
@@ -49,8 +52,8 @@ async function movedMonths(db, margins, today) {
   const saved = await db('service_margin_days').whereRaw('day = (SELECT MAX(day) FROM service_margin_days WHERE day < ?)', [today]);
   const before = new Map(saved.map((row) => [`${row.month}:${row.service_key}`, row]));
   const moved = allRows(margins).flatMap((service) => service.months.map((month) => ({ service, month, old: before.get(`${month.month}:${service.key}`) })))
-    .filter(({ month, old }) => old?.buyer_cost != null && old.visits_mark === month.mark && cents(old.buyer_rate) === cents(margins.buyerRate) && month.buyer && jumped(old, month))
-    .map(({ service, month, old }) => ({ name: service.name, month: month.month, was: 100 - (old.buyer_cost / old.billed) * 100, now: month.buyer.marginPct }));
+    .filter(({ month, old }) => old?.buyer_cost != null && old.visits_mark === month.mark && Math.abs(old.buyer_rate - margins.buyerRate) < 0.01 && month.buyer && jumped(old, month))
+    .map(({ service, month, old }) => ({ name: service.name, month: month.month, was: showing(old.billed, old.buyer_cost), now: showing(month.billed, month.buyer.cost) }));
   return { day: saved.length ? dateOnlyString(saved[0].day) : null, moved };
 }
 

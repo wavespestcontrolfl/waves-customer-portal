@@ -3,7 +3,7 @@
 /**
  * What the business costs and what each service makes, held against a second record (owner 2026-12-28). Part of number-checks.js:
  * the same shape, the same 5:30 AM email. Each reader is the screen's own code, never a copy of its query. A line names services,
- * dates and expense categories, never a customer.
+ * dates and expense categories, never a customer. What staff typed stays in brackets: dashboard-reader.js drops those before a model reads it.
  */
 const { addETDays, etDateString, etMonthStart } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
@@ -64,7 +64,7 @@ async function everyExpense(conn, now) {
   const [money, charges, shown] = [total(booked, (row) => row.amount), total(lines.flatMap((line) => line.charges), (charge) => charge.amount), total(lines, (line) => line.amount)];
   const unplaced = booked.filter((row) => cents(row.amount) !== 0 && ![...OFFICE_CATEGORIES, ...NOT_OFFICE].includes(row.name));
   return answer(`Every expense in ${lastMonth(now)}`, [
-    unplaced.length && `nobody has said whether these are office costs: ${some(unplaced.map((row) => `${row.name || 'no category'} ${usd(row.amount)}`))}`,
+    unplaced.length && `${unplaced.length} in no named place, office cost or not (${some(unplaced.map((row) => `${row.name || 'no category'} ${usd(row.amount)}`))})`,
     apart(money, charges) && `${usd(money)} is booked, but the Costs screen lists ${usd(charges)}`,
     apart(money, shown) && `${usd(money)} is booked, but the Costs lines add up to ${usd(shown)}`,
   ].filter(Boolean), `all ${usd(money)} booked is on the Costs screen, in a named place`);
@@ -77,7 +77,7 @@ async function margins(conn, now) {
   return answer('Margins, 3 months', [
     !value.reconciled && 'the services do not add up to the job costs',
     day && day < etDateString(addETDays(now, -1)) && `no figures saved since ${day}`,
-    ...moved.map((row) => `${row.name} in ${row.month} went from ${Math.round(row.was)}% to ${Math.round(row.now)}% with the same visits`),
+    ...moved.map((row) => `${row.name} in ${row.month} went from ${row.was} to ${row.now} with the same visits`),
   ].filter(Boolean), `the services add up to the job costs, and ${day ? `no month moved since ${day}` : 'no earlier day is saved to compare with yet'}`);
 }
 
@@ -95,10 +95,10 @@ async function visitsCosted(conn, now) {
   const [stale, unpriced] = [named((product) => product.stale), named((product) => product.unpriced > 0 || product.price == null)];
   const visits = (rows) => some(rows.map((row) => `${row.service_type || 'Visit'} ${dateOnlyString(row.date)}`));
   return answer('Costs of finished visits', [
-    missing.length && `${missing.length} finished but not on Margins: no costs, or costs it cannot count: ${visits(missing)}`,
-    bare.length && `${bare.length} in the last week with no products: ${visits(bare)}`,
-    unpriced.length && `${unpriced.length} used products with no price, now or on some visits: ${some(unpriced)}`,
-    stale.length && `${stale.length} used products with an out-of-date price: ${some(stale)}`,
+    missing.length && `${missing.length} finished but not on Margins, with no costs or costs it cannot count (${visits(missing)})`,
+    bare.length && `${bare.length} in the last week with no products (${visits(bare)})`,
+    unpriced.length && `${unpriced.length} used products with no price, now or on some visits (${some(unpriced)})`,
+    stale.length && `${stale.length} used products with an out-of-date price (${some(stale)})`,
   ].filter(Boolean), 'every visit has its costs and products, at prices that are up to date');
 }
 

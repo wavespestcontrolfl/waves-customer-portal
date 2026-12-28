@@ -29,7 +29,7 @@ postgres('costs and margins against a second record (live Postgres)', () => {
     trx = await database.transaction();
     await trx('job_costs').del();
     await trx('service_margin_days').del();
-    await trx('pricing_config').insert({ config_key: 'global_labor_rate', name: 'Labor', category: 'global', data: JSON.stringify({ value: 30.125 }) }).onConflict('config_key').merge(['data']);
+    await trx('pricing_config').insert({ config_key: 'global_labor_rate', name: 'Labor', category: 'global', data: JSON.stringify({ value: 32.035 }) }).onConflict('config_key').merge(['data']);
     [customer_id, technician_id] = [randomUUID(), randomUUID()];
     await trx('customers').insert({ id: customer_id, first_name: 'Sample', last_name: 'Customer', phone: '+19415550142' });
     await trx('technicians').insert({ id: technician_id, name: 'Sample Tech' });
@@ -118,6 +118,8 @@ postgres('costs and margins against a second record (live Postgres)', () => {
     await trx('job_costs').where({ id: pest.id }).del(); // one visit out, a dearer one in: still one visit
     await visit('2003-11-12', 'Pest Control Service', { products_cost: 60, total_cost: 60 });
     expect(await check('number_margins')).toEqual({ off: true, line: expect.stringMatching(/^Margins, 3 months: Lawn in 2003-11 went from \d+% to \d+% with the same visits\.$/) });
+    await trx('job_costs').where({ id: lawn.id }).update({ revenue: 0 });
+    expect((await check('number_margins')).line).toMatch(/Lawn in 2003-11 went from \d+% to nothing billed with the same visits/);
   });
 
   test('a second save on one day replaces the first, a service with no visit left included', async () => {
@@ -150,7 +152,7 @@ postgres('costs and margins against a second record (live Postgres)', () => {
     const free = randomUUID();
     await trx('products_catalog').insert({ id: free, name: 'Sample sticker' });
     await visit('2003-12-14', 'Lawn Care Service', { products_used: JSON.stringify([{ product_id, qty: 1, unit: 'oz', line: 5 }, { product_id: free, qty: 1, unit: 'each', line: 0 }]) });
-    expect(await check('number_costed')).toEqual({ off: true, line: 'Costs of finished visits: 2 finished but not on Margins: no costs, or costs it cannot count: Mosquito Service 2003-12-16, Rodent Trapping Service 2003-12-13; '
-      + '2 in the last week with no products: Pest Control Service 2003-12-15, Visit 2003-12-14; 1 used products with no price, now or on some visits: Sample sticker; 1 used products with an out-of-date price: Sample feed.' });
+    expect(await check('number_costed')).toEqual({ off: true, line: 'Costs of finished visits: 2 finished but not on Margins, with no costs or costs it cannot count (Mosquito Service 2003-12-16, Rodent Trapping Service 2003-12-13); '
+      + '2 in the last week with no products (Pest Control Service 2003-12-15, Visit 2003-12-14); 1 used products with no price, now or on some visits (Sample sticker); 1 used products with an out-of-date price (Sample feed).' });
   });
 });
