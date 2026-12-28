@@ -32,6 +32,7 @@ describe('which row a visit belongs to', () => {
     expect(serviceKeyOf({ service_type: 'Lawn Care Service', revenue: '0.00', is_callback: true })).toBe('returns');
     expect(serviceKeyOf({ service_type: 'Lawn Care Service', revenue: '40.00', is_callback: true })).toBe('lawn');
     expect(serviceKeyOf({ service_type: 'Lawn Care Service', revenue: '0.00' })).toBe('lawn'); // "Care Service" is not a re-service
+    expect(serviceKeyOf({ service_type: 'Rodent Trapping Follow-Up', revenue: '0.00', is_callback: true })).toBe('rodent');
     expect(serviceKeyOf({ service_type: 'Waves Assessment', revenue: '0.00' })).toBe('assessments');
     expect(serviceKeyOf({ service_type: 'Cockroach Treatment Service', revenue: '0.00', followup_included: true })).toBe('cockroach');
   });
@@ -221,7 +222,7 @@ postgres('real margins (live Postgres)', () => {
     const [vendorId, productId, pricingId] = [randomUUID(), randomUUID(), randomUUID()];
     await trx('vendors').insert({ id: vendorId, name: `Sample Supply ${vendorId}` });
     await trx('products_catalog').insert({ id: productId, name: `Sample feed ${productId}`, best_price: 30, best_price_status: 'current', best_vendor: 'Sample Supply', container_size: '50 lb' });
-    await trx('vendor_pricing').insert({ id: pricingId, product_id: productId, vendor_id: vendorId, price: 30, previous_price: 28.5, quantity: '50 lb', last_checked_at: '2026-12-02T17:00:00Z' });
+    await trx('vendor_pricing').insert({ id: pricingId, product_id: productId, vendor_id: vendorId, price: 30, previous_price: 28.5, quantity: '50 lb', approval_status: 'approved', is_active: true, last_checked_at: '2026-12-02T17:00:00Z' });
     await trx('products_catalog').where({ id: productId }).update({ best_vendor_pricing_id: pricingId });
     const history = { product_id: productId, vendor_id: vendorId, price: 28.5, quantity: '50 lb' };
     await trx('price_history').insert(history);
@@ -245,6 +246,9 @@ postgres('real margins (live Postgres)', () => {
     await trx('products_catalog').where({ id: productId }).update({ best_price_status: 'stale' });
     expect((await lines())[0]).toMatchObject({ price: 30, stale: true, previousPrice: null });
     await trx('products_catalog').where({ id: productId }).update({ best_price_status: 'current' });
+    await trx('vendor_pricing').where({ id: pricingId }).update({ expires_at: '2026-12-20T12:00:00Z' });
+    expect((await lines())[0]).toMatchObject({ price: 30, stale: true, previousPrice: null });
+    await trx('vendor_pricing').where({ id: pricingId }).update({ expires_at: null });
     // The catalog price is no longer that vendor row's: its old price would be for another pack.
     await trx('products_catalog').where({ id: productId }).update({ best_price: 10 });
     expect((await lines())[0]).toMatchObject({ price: 10, previousPrice: null });
@@ -263,6 +267,7 @@ postgres('real margins (live Postgres)', () => {
     // An office bill tied to a visit is in that visit's costs already, so it is not taken off twice.
     const id = await visit('2026-11-11', 'Lawn Care Service', { total_cost: 10, revenue: 10 });
     await bill(10, { scheduled_service_id: id });
+    await bill(7, { scheduled_service_id: await visit('2026-10-11', 'Lawn Care Service', { total_cost: 7 }) }); // billed the month after its visit
     expect((await read()).office).toMatchObject({ bills: 25, buyer: { kept: 70, after: 45 } });
   });
 });

@@ -18,6 +18,7 @@ const { dateOnlyString } = require('../utils/date-only');
 const { whereNotInternalTestCustomer } = require('./internal-test-customers');
 const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cost-visit-types');
 const { resolveConfiguredLaborRate } = require('./labor-rate');
+const { eligibleVendorPricing } = require('./vendor-pricing-eligibility');
 const { loadVisitRates } = require('./tech-cost-rates');
 const { monthWindow, officeLedgerCost } = require('./monthly-financial-snapshot');
 const jobCosting = require('./job-costing');
@@ -46,10 +47,10 @@ const num = (value) => Number(value) || 0;
 const toCents = (dollars) => Math.round(num(dollars) * 100);
 const sum = (list, valueOf) => list.reduce((total, item) => total + valueOf(item), 0);
 
-/** The row a visit belongs to. A free return and a free look are numbers of their own; a follow-up sold with a job stays with it. */
+/** The row a visit belongs to. A free return and a free look are numbers of their own; a follow-up or a trap check sold with a job stays with it. */
 function serviceKeyOf(visit) {
   const type = String(visit.service_type || '');
-  if (toCents(visit.revenue) === 0 && !visit.followup_included) {
+  if (toCents(visit.revenue) === 0 && !visit.followup_included && !/\btrap/i.test(type)) {
     if (isConsultationServiceType(type) || /appointment|estimate/i.test(type)) return 'assessments';
     if (visit.is_callback || isAlwaysFreeServiceType(type)) return 'returns';
   }
@@ -146,7 +147,6 @@ function priceVisit(visit, context) {
   const products = toCents(visit.products_cost);
   return {
     ...time,
-    id: visit.scheduled_service_id,
     month: dateOnlyString(visit.service_date).slice(0, 7),
     key: serviceKeyOf(visit),
     billed: toCents(visit.revenue),
@@ -205,7 +205,7 @@ function productLines(visits, catalog) {
   return [...lines.values()].sort((a, b) => b.cost - a.cost).map(({ id, cost, amounts, uses, unpriced }) => {
     const now = catalog.get(id) || {};
     // The vendor row's old price is shown while its price is the one the catalog uses, and was for the same pack.
-    const stale = now.best_price != null && now.best_price_status !== 'current';
+    const stale = now.best_price != null && !(now.best_price_status === 'current' && now.quote_stands);
     const before = !stale && now.previous_same_pack && toCents(now.vendor_price) === toCents(now.best_price) && toCents(now.previous_price) !== toCents(now.best_price);
     return {
       id,
@@ -224,10 +224,11 @@ function productLines(visits, catalog) {
   });
 }
 
-async function catalogOf(db, visits) {
+async function catalogOf(db, visits, now) {
   const ids = [...new Set(visits.flatMap((visit) => visit.listed.map((used) => used.product_id)).filter(Boolean))];
   const rows = await db('products_catalog as pc').leftJoin('vendor_pricing as vp', 'vp.id', 'pc.best_vendor_pricing_id').whereIn('pc.id', ids)
     .select('pc.id', 'pc.name', 'pc.best_price', 'pc.best_price_status', 'pc.best_vendor', 'pc.container_size', 'vp.price as vendor_price', 'vp.previous_price',
+      eligibleVendorPricing(db('vendor_pricing').whereRaw('vendor_pricing.id = pc.best_vendor_pricing_id'), now).select(db.raw('true')).as('quote_stands'),
       db.raw(`EXISTS (SELECT 1 FROM price_history ph WHERE ph.product_id = vp.product_id AND ph.vendor_id = vp.vendor_id
         AND ph.price = vp.previous_price AND ph.quantity = vp.quantity) AS previous_same_pack`),
       db.raw("to_char(COALESCE(vp.last_checked_at, pc.best_price_updated_at) AT TIME ZONE 'America/New_York', 'YYYY-MM-DD') as price_day"));
@@ -242,7 +243,8 @@ async function officeLine(db, visits, from) {
   const own = visits.filter((visit) => visit.month === month);
   const { startDate, endDate } = monthWindow(month);
   const booked = await officeLedgerCost(db, startDate, endDate);
-  const carried = await officeLedgerCost(db, startDate, endDate, { visitIds: own.map((visit) => visit.id).filter(Boolean) });
+  // Whatever month its visit was in: that visit's costs hold it.
+  const carried = await officeLedgerCost(db, startDate, endDate, { visitIds: db('job_costs').whereNotNull('scheduled_service_id').select('scheduled_service_id') });
   const bills = (toCents(booked) - toCents(carried)) / 100;
   const { yours, buyer } = figures(own);
   const after = (basis) => basis && { kept: basis.kept, after: Math.round((basis.kept - bills) * 100) / 100 };
@@ -274,7 +276,7 @@ async function readMargins(db, months, now) {
     cards: await cardsByTechnician(db, new Set(rows.map((row) => row.technician_id)), to),
   };
   const visits = rows.map((row) => priceVisit(row, context));
-  const catalog = await catalogOf(db, visits);
+  const catalog = await catalogOf(db, visits, now);
   const rowOf = (key, name) => {
     const own = visits.filter((visit) => visit.key === key);
     const byMonth = list.map((month) => [month, own.filter((visit) => visit.month === month)]).filter(([, its]) => its.length)
