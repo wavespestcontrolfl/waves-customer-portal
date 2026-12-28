@@ -385,9 +385,7 @@ export default function SettingsPage() {
       {shownTab === "general" && (
         <div className="space-y-5">
           {searchParams.get("passwordChanged") === "1" && (
-            <ActionFeedback>
-              Password updated. Older staff sessions have been signed out.
-            </ActionFeedback>
+            <ActionFeedback>Password updated. Older staff sessions have been signed out.</ActionFeedback>
           )}
           {/* No profile means no role: owner settings stay hidden until it loads. */}
           {!user && (
