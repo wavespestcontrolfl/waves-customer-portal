@@ -933,13 +933,13 @@ function checkDeadBellCatalog(baseline) {
 
 function checkDocReferences(onRailway) {
   if (onRailway) return 0; // the build has no git checkout to list files from, and stale prose must not stop a deploy
-  const { missingReferences, loadBaseline, newMisses } = require('./doc-references');
-  const missing = newMisses(missingReferences(), loadBaseline());
-  if (!missing.length) return 0;
+  const { own, onMain } = require('./doc-references').judgeMisses();
+  for (const entry of onMain) console.warn(`doc-references: already on main, not blocking: ${entry}`);
+  if (!own.length) return 0;
   console.error('Docs name something that is not in the code  [doc-references]');
-  for (const entry of missing) console.error(`    ${entry}`);
+  for (const entry of own) console.error(`    ${entry}`);
   console.error('    Correct the doc in this PR, or say there that it is retired. Never add to the baseline. A doc correction keeps the words and date of an owner ruling.\n');
-  return missing.length;
+  return own.length;
 }
 
 function main() {

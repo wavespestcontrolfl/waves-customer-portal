@@ -15,6 +15,7 @@
  *   node scripts/doc-references.js --trim   drop fixed entries from the baseline
  */
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { scanGates } = require('./lib/gate-scan');
@@ -36,8 +37,15 @@ const COMMENTS = /^\s*\/\*[\s\S]*?\*\/|^\s*(\/\/|\*|#(?!!)).*$|\s\/\/\s.*$/gm;
 const PLACEHOLDER = /YYYY|\.\.\./;
 const EXAMPLE_GATE = /^GATE_(X|NAME)$/;
 
+// A git hook sets GIT_DIR and GIT_INDEX_FILE, which would aim these commands at
+// the wrong tree, so they are left out.
+function git(root, ...args) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_(DIR|INDEX_FILE|WORK_TREE|PREFIX)$/.test(name)));
+  return execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd: root, env, encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'pipe'] });
+}
+
 function repoFiles(root) {
-  const out = execFileSync('git', ['ls-files', '-co', '--exclude-standard'], { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28 });
+  const out = git(root, 'ls-files', '-co', '--exclude-standard');
   return out.split('\n').filter((f) => f && fs.existsSync(path.join(root, f)));
 }
 
@@ -219,6 +227,41 @@ function newMisses(missing, baseline) {
   return missing.filter((entry) => !accepted.has(entry));
 }
 
+/** The misses of the repo as it was at one commit, read from a temporary checkout. */
+function missingAt(root, commit) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'doc-refs-at-'));
+  const tree = path.join(dir, 'tree');
+  try {
+    git(root, 'worktree', 'add', '--detach', '--quiet', tree, commit);
+    return missingReferences(tree);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    git(root, 'worktree', 'prune');
+  }
+}
+
+function missingOnMain(root) {
+  try {
+    return missingAt(root, git(root, 'merge-base', 'origin/main', 'HEAD').trim());
+  } catch {
+    return []; // no main to compare with: every miss counts as this change's own
+  }
+}
+
+/**
+ * The misses outside the baseline, split by who made them. Only this change's
+ * own may fail a check. Two PRs can each pass and clash once both are on main;
+ * failing there would hold every release, and failing the next PRs for it would
+ * stop every lane over one sentence.
+ */
+function judgeMisses({ root = ROOT, env = process.env, baseline = loadBaseline() } = {}) {
+  const fresh = newMisses(missingReferences(root), baseline);
+  if (!fresh.length) return { own: [], onMain: [] };
+  if (env.GITHUB_REF === 'refs/heads/main') return { own: [], onMain: fresh };
+  const before = new Set(missingOnMain(root));
+  return { own: fresh.filter((entry) => !before.has(entry)), onMain: fresh.filter((entry) => before.has(entry)) };
+}
+
 function trimBaseline(missing) {
   const still = new Set(missing);
   const before = loadBaseline();
@@ -227,7 +270,7 @@ function trimBaseline(missing) {
   return before.length - references.length;
 }
 
-module.exports = { saysGone, missingReferences, missingInDoc, liveNames, repoFiles, loadBaseline, newMisses };
+module.exports = { saysGone, missingReferences, missingInDoc, liveNames, repoFiles, loadBaseline, newMisses, missingAt, judgeMisses };
 
 if (require.main === module) {
   const missing = missingReferences();
