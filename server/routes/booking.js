@@ -1809,7 +1809,9 @@ function travelGapMirrorVerdict({ graceBuild, slot, slotGrace, candidateEntity, 
 // keeps every removal. `verifiedOnly` (the hourly route check's asks, which
 // count openings and run in the background) waits up to
 // VERIFIED_CHECK_BUDGET_MS, and takes no list the check kept unchecked
-// (applyRouteCheck throws).
+// (applyRouteCheck throws). The hourly route check counts the days after today
+// (its 'route_check' label), so a route that cannot be scored today, a stop
+// being under way, does not cost it those days.
 const VERIFIED_CHECK_BUDGET_MS = 15000;
 function routeCheckTargetSpec({ lat, lng, duration, excludeServiceIds, serviceIdentity, serviceLabels, serviceKey, surface, routeCheckServiceId = null }) {
   if (routeCheckServiceId) return { serviceId: routeCheckServiceId, excludeServiceIds };
@@ -1833,6 +1835,7 @@ function routeCheckPlan({
       durationMinutes: duration,
       target: routeCheckTargetSpec({ lat, lng, duration, excludeServiceIds, serviceIdentity, serviceLabels, serviceKey, surface, routeCheckServiceId }),
       floor, verifiedOnly,
+      verifiedFrom: surface === 'route_check' ? etDateString(addETDays(today, 1)) : null,
       ...(verifiedOnly ? { budgetMs: VERIFIED_CHECK_BUDGET_MS } : {}),
     };
   } catch (err) {
@@ -1906,7 +1909,7 @@ async function applyRouteCheck(plan, candidates, { stripUncertified = false, con
     return fallbackRouteCandidates(candidates, stripUncertified);
   }
   // A caller that counts openings takes no list the check kept unchecked (customer-route-check.js uncheckedReason).
-  const unchecked = plan.verifiedOnly && plan.routeCheck.uncheckedReason(report);
+  const unchecked = plan.verifiedOnly && plan.routeCheck.uncheckedReason(report, { from: plan.verifiedFrom });
   if (unchecked) throw new Error(`route check: ${unchecked}`);
   return slots || fallbackRouteCandidates(candidates, stripUncertified);
 }
@@ -3078,7 +3081,8 @@ async function availabilityForExistingCustomer({ customerId, serviceKey }) {
 //     the notice window): the run's own; unset = the wall clock;
 //   `surface` labels the ask for the customer route check (default 'book'):
 //     the route check's asks log as 'route_check', apart from customer
-//     searches, under the same rules;
+//     searches, under the same rules (`verifiedOnly` then judges the days
+//     after today only);
 //   `verifiedOnly` takes no fallback list: an unreadable closed-day list
 //     (blackout dates, weekly days off, holidays), service-line map or
 //     territory, a failed occupancy read, or a customer route check that

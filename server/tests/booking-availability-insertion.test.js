@@ -236,7 +236,7 @@ describe("availabilityForPin — the hourly route check's read-only ask", () => 
     const routeCheck = require('../services/scheduling/customer-route-check');
     const mode = jest.spyOn(routeCheck, 'customerRouteCheckMode').mockReturnValue('on');
     let report = {};
-    const filter = jest.spyOn(routeCheck, 'filterOfferedSlots').mockImplementation(async ({ slots }) => ({ slots, report: { mode: 'on', ...report } }));
+    const filter = jest.spyOn(routeCheck, 'filterOfferedSlots').mockImplementation(async ({ slots }) => ({ slots, report: { mode: 'on', unverifiedDates: [], ...report } }));
     findAvailableSlots.mockResolvedValue({ slots: [sharedStart('tech-1', 1)], total_feasible: 1 });
     const pin = { lat: 27.4, lng: -82.4, serviceKey: 'pest_control', paidLookups: false, surface: 'route_check' };
     try {
@@ -263,6 +263,39 @@ describe("availabilityForPin — the hourly route check's read-only ask", () => 
     } finally {
       mode.mockRestore();
       filter.mockRestore();
+    }
+  });
+
+  test('route_check: a stop under way today does not cost the later days their answer; another verified ask still gets none', async () => {
+    const { availabilityForPin } = require('../routes/booking')._internals;
+    const routeCheck = require('../services/scheduling/customer-route-check');
+    const arrivalRoute = require('../services/scheduling/arrival-route');
+    wireDayCapCounts([]).first = jest.fn(async () => ({ ...CONFIG, advance_days_min: 0 })); // same-day booking open
+    const [TODAY, NEXT] = [dayOffset(0), dayOffset(2)];
+    const saved = process.env.SELF_SERVE_NOTICE_HOURS;
+    process.env.SELF_SERVE_NOTICE_HOURS = '0';
+    const unverified = new Set([TODAY]);
+    const spies = [
+      jest.spyOn(routeCheck, 'customerRouteCheckMode').mockReturnValue('on'),
+      jest.spyOn(arrivalRoute, 'arrivalWindowRoutingEnabled').mockReturnValue(true),
+      jest.spyOn(arrivalRoute, 'loadArrivalRouteContext').mockImplementation(async ({ date }) => ({ date, rows: [] })),
+      jest.spyOn(arrivalRoute, 'evaluateArrivalPlacement').mockImplementation((context) => (
+        unverified.has(context.date) ? { feasible: false, reason: 'route_unverified' } : { feasible: true })),
+    ];
+    const pin = { lat: 27.4, lng: -82.4, serviceKey: 'pest_control', paidLookups: false, verifiedOnly: true, now: new Date(`${TODAY}T12:30:00Z`) };
+    findAvailableSlots.mockResolvedValue({ total_feasible: 2,
+      slots: [{ ...sharedStart('tech-1', 1), date: TODAY, start_time: '17:00' }, { ...sharedStart('tech-1', 1), date: NEXT }] });
+    try {
+      const offer = await availabilityForPin({ ...pin, surface: 'route_check' });
+      expect(offer.days.find((d) => d.date === NEXT).slots.map((s) => s.start_time)).toEqual(['09:00']);
+      await expect(availabilityForPin(pin)).rejects.toThrow('route check: kept_unverified=1');
+      // A later day whose route cannot be scored is still no answer.
+      unverified.add(NEXT);
+      await expect(availabilityForPin({ ...pin, surface: 'route_check' })).rejects.toThrow('route check: kept_unverified=1');
+    } finally {
+      spies.forEach((spy) => spy.mockRestore());
+      if (saved === undefined) delete process.env.SELF_SERVE_NOTICE_HOURS;
+      else process.env.SELF_SERVE_NOTICE_HOURS = saved;
     }
   });
 
