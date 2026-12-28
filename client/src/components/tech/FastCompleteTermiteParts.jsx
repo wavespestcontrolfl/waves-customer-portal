@@ -272,14 +272,13 @@ function useTermiteCompletion({ service, request, ctx, submission, locked, dicta
  * search, if any. `capture` names what its Video and Photos read (visit-capture/work.js); a sheet with those buttons on a card of its own
  * leaves it out and says when they show (`captureElsewhere`).
  */
-export function TermiteVisitForm({ placeholder, state, heardNames, reportLines, reminder, picker = null, capture, captureElsewhere = false, children, ...props }) {
+export function TermiteVisitForm({ placeholder, state, heardNames, reportLines, reminder, picker = null, capture, captureElsewhere, children, ...props }) {
   const { service, request, ctx, submission, locked, dictationPending, slots } = props;
   const phase1 = ctx.fastCompletePhase1 === true;
   const { form, setField, off, toggleHeard } = state;
   const dictating = useDictationSources(props.onDictationPending);
   const tipAndPost = useTipAndPost({ service, request, form, setForm: state.setForm });
   const { photos, takeSlot, previewGuard, addonCheck, wrapUp, missingReason, submit } = useTermiteCompletion({ ...props, form, tipAndPost });
-  const filmed = useVisitCapture({ serviceId: service?.id, request, work: capture, onNote: state.appendNote, onSlot: takeSlot });
 
   return (
     <div className="tech-visit-form-area">
@@ -292,9 +291,7 @@ export function TermiteVisitForm({ placeholder, state, heardNames, reportLines, 
           <HeardSection title="From your note" names={heardNames} off={off} locked={locked} onToggle={toggleHeard} />
           <HeardSection title="The report will say" columns={1} names={reportLines} off={off} locked={locked} onToggle={toggleHeard} />
           <VisitPhotoReview visit={service} locked={locked} />
-          <PhotosSection slots={slotsToShow(slots, photos, filmed.enabled || captureElsewhere)} photos={photos} locked={locked || dictationPending}>
-            {filmed.enabled && <CaptureButtons capture={filmed} locked={locked} />}
-          </PhotosSection>
+          <PhotosSection slots={slots} photos={photos} captureFor={{ service, request, work: capture, onNote: state.appendNote, onSlot: takeSlot }} captureElsewhere={captureElsewhere} locked={locked} busy={dictationPending} />
           {children}
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
           <VisitCustomer value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
@@ -339,24 +336,27 @@ function HeardSection({ title, columns, names = [], off, locked, onToggle }) {
   );
 }
 
-function PhotosSection({ slots, photos, locked, children }) {
-  if (!slots.length) return children ? <section className="tech-visit-choice-section">{children}</section> : null;
+function PhotosSection({ slots, photos, captureFor: { service, ...work }, captureElsewhere, locked, busy }) {
+  const capture = useVisitCapture({ serviceId: service?.id, ...work });
+  const buttons = capture.enabled && <CaptureButtons capture={capture} locked={locked} />;
+  const shown = slotsToShow(slots, photos, capture.enabled || captureElsewhere);
+  if (!shown.length) return buttons && <section className="tech-visit-choice-section">{buttons}</section>;
   return (
     <section className="tech-visit-choice-section">
       <div className="tech-visit-section-head">
         <h3 className="tech-visit-section-title">Photos</h3>
         {photos.list.length > 0 && <span className="tech-visit-muted">{`${photos.list.length} added`}</span>}
       </div>
-      {children}
+      {buttons}
       <div className="tech-ts-slots u-scroll-strip" role="group" aria-label="Photos">
-        {slots.map((slot) => (
+        {shown.map((slot) => (
           <PhotoSlot
             key={slot.key}
             slot={slot}
             photo={photos.slots[slot.key]}
             busy={photos.busyKeys.has(slot.key)}
             error={photos.errors[slot.key]}
-            locked={locked}
+            locked={locked || busy}
             onFile={(file) => photos.addPhoto(slot.key, file)}
             onClear={() => photos.clearPhoto(slot.key)}
           />

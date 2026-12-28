@@ -2115,7 +2115,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
             <div className="tech-visit-section-head"><h3 className="tech-visit-section-title">Lawn photos</h3></div>
             <LawnPhotos
               block={block}
-              captureFor={{ serviceId: service?.id, onNote: appendNote, locked }}
+              captureFor={{ serviceId, onNote: appendNote, locked }}
               photosOptional={typed}
               service={blockService}
               request={request}
