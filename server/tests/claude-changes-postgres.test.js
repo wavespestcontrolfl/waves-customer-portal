@@ -138,4 +138,63 @@ suite('a change Claude asks for', () => {
     expect(found.changes[0].input_schema.type).toBe('object');
     expect(found.every_change).toEqual(expect.arrayContaining(['send_sms', 'reschedule_appointment', 'adjust_stock']));
   });
+
+  describe('a staff document', () => {
+    const paper = crypto.randomUUID();
+    const title = `Synthetic letter ${paper.slice(0, 8)}`;
+    const versions = () => db('document_template_versions').where({ template_id: paper }).orderBy('version_number').select('version_number', 'body', 'published_at');
+    const suggest = (edits) => use('suggest_change', { change: 'draft_staff_document', input: { document: title, edits }, why: 'New score wording' });
+    beforeAll(async () => {
+      process.env.GATE_CONTROLLED_STAFF_DOCUMENTS = 'true';
+      await db('document_templates').insert({ id: paper, template_key: `staff.${paper}`, name: title, category: 'staff', document_type: 'policy', audience: 'staff', staff_kind: 'policy', staff_access: 'admin', status: 'active' });
+    });
+    beforeEach(async () => {
+      await db('document_template_versions').where({ template_id: paper }).del();
+      await db('document_template_versions').insert({ template_id: paper, version_number: 1, title, body: '## Score {#score}\n\nThe limit is 79.\n\n## Phones {#phones}\n\nHands free. Hands free.',
+        staff_metadata: JSON.stringify({ owner_role: null, review_on: null, citations: [], fields: [] }), published_at: new Date(), effective_at: new Date() });
+    });
+    afterAll(() => db('document_templates').where({ id: paper }).del());
+
+    test('is read word for word, and the owner\'s tap saves a draft that is not issued', async () => {
+      expect((await use('read_staff_document', { document: title.toUpperCase() })).data).toMatchObject({ document: title, version: 1, waiting_draft: false, text: expect.stringContaining('The limit is 79.') });
+      const asked = await suggest([{ old_text: 'The limit is 79.', new_text: 'Truck care is 15%.' }]);
+      expect(asked.data).toMatchObject({ waiting_for_owner: true });
+      expect(await versions()).toHaveLength(1);
+      const [item] = await waiting();
+      expect(JSON.stringify(item.card.contract.plain)).toEqual(expect.stringMatching(/The limit is 79\..*Truck care is 15%\..*Nobody works from it until you issue it/));
+      expect((await confirm(item.card)).status).toBe(200);
+      const [first, second] = await versions();
+      expect(first.body).toContain('The limit is 79.');
+      expect(second).toMatchObject({ version_number: 2, published_at: null, body: first.body.replace('The limit is 79.', 'Truck care is 15%.') });
+      expect((await use('read_staff_document', { document: title })).data).toMatchObject({ version: 2, waiting_draft: true });
+    });
+
+    test('words that are missing or there twice make no card', async () => {
+      expect(JSON.stringify(await suggest([{ old_text: 'Not in there.', new_text: 'x' }]))).toContain('not in the document');
+      expect(JSON.stringify(await suggest([{ old_text: 'Hands free.', new_text: 'x' }]))).toContain('more than once');
+      expect(await waiting()).toEqual([]);
+    });
+
+    test('a version somebody saved after the card was made wins: the card saves nothing', async () => {
+      await suggest([{ old_text: 'The limit is 79.', new_text: 'Truck care is 15%.' }]);
+      const [item] = await waiting();
+      const [first] = await db('document_template_versions').where({ template_id: paper });
+      await db('document_template_versions').insert({ template_id: paper, version_number: 2, title, body: `${first.body} Edited.`, staff_metadata: JSON.stringify(first.staff_metadata) });
+      await confirm(item.card);
+      expect(await versions()).toHaveLength(2);
+    });
+  });
+
+  test('the equipment list, and one machine with its service and maintenance', async () => {
+    const tag = `Synthetic Fogger ${owner.slice(0, 8)}`;
+    const [kept] = await db('equipment').insert({ name: `${tag} A`, category: 'tool', status: 'active', purchase_price: 412.5, purchase_date: '2026-03-01' }).returning('id');
+    const [gone] = await db('equipment').insert({ name: `${tag} B`, category: 'tool', status: 'retired' }).returning('id');
+    try {
+      await db('maintenance_schedules').insert({ equipment_id: kept.id, task_name: 'Oil change', interval_days: 90, is_active: true });
+      await db('maintenance_records').insert({ equipment_id: kept.id, maintenance_type: 'preventive', task_name: 'Oil change', performed_at: '2026-09-01' });
+      expect((await use('get_equipment', { name: tag })).data.equipment).toMatchObject({ name: `${tag} A`, price: '412.50', bought_on: '2026-03-01', service: [{ task_name: 'Oil change' }], maintenance: [{ task_name: 'Oil change' }] });
+      expect((await use('get_equipment', { name: tag, include_gone: true })).data).toMatchObject({ count: 2 });
+      expect((await use('get_equipment', { name: '100%_none' })).data).toMatchObject({ count: 0 });
+    } finally { await db('equipment').whereIn('id', [kept.id, gone.id]).del(); }
+  });
 });

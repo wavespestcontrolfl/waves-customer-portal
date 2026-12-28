@@ -27,7 +27,7 @@ const PLACES = [
   ['messages', 'get_sms_stats get_blocked_senders get_twilio_alerts search_quick_links'],
   ['money', `get_stripe_balance get_payout_history get_cash_flow get_fee_analysis list_pending_payouts get_unreconciled_payouts export_payouts
     get_mrr_trend compute_estimate read_pricing_config recent_pricing_changes get_waveguard_tiers get_filing_deadlines get_quarterly_estimate get_advisor_alerts`],
-  ['staff', 'search_staff_documents'],
+  ['staff', 'search_staff_documents read_staff_document'],
   ['equipment', 'query_vendors query_stock get_tool_issues get_product_info'],
   ['marketing', `get_dataforseo_balance get_ga4_snapshot get_gbp_status get_google_ads_disapprovals get_meta_ads_issues get_social_channel_status get_review_stats get_review_trends
     query_gsc_performance query_top_queries query_top_pages query_seo_rankings check_site_health query_blog_performance get_content_pipeline get_backlink_overview
@@ -48,7 +48,7 @@ const PLACES = [
   ['schedule equipment', 'get_truck_kit'],
   ['messages money', 'get_vendor_invoices'],
   ['money staff', 'get_expenses get_pnl'],
-  ['money equipment', `query_products compare_vendor_pricing find_cheapest_vendor get_approval_queue get_price_trends get_unpriced_summary get_restock_queue
+  ['money equipment', `get_equipment query_products compare_vendor_pricing find_cheapest_vendor get_approval_queue get_price_trends get_unpriced_summary get_restock_queue
     get_equipment_depreciation`],
   ['money marketing', 'get_google_ads_serving_status get_meta_ads_delivery_status'],
   ['money systems', 'get_stripe_webhook_endpoints get_stripe_webhook_failures'],
@@ -81,7 +81,7 @@ const CHANGE_PLACES = [
     add_house_note update_customer_irrigation link_customer_family unlink_customer_family set_customer_service_contact remember_customer_decision`],
   ['messages', 'block_sender unblock_sender'],
   ['money', 'send_payout cancel_payout enter_expense run_tax_advisor'],
-  ['staff', 'staff_login'],
+  ['staff', 'staff_login draft_staff_document'],
   ['equipment', 'adjust_stock save_shelf_counts create_restock_request update_restock_request'],
   ['marketing', 'submit_gsc_sitemap hold_newsletter open_blog_preview publish_blog_post post_to_social'],
   ['systems', `redeploy_railway_service restart_railway_service set_railway_gate resolve_sentry_issue ignore_sentry_issue assign_sentry_issue purge_cloudflare_cache

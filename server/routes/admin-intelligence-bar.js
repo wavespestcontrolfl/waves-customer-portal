@@ -285,6 +285,7 @@ const ADMIN_ONLY_TOOL_NAMES = new Set([
   'unlink_customer_family', // mirrors requireAdmin DELETE /api/admin/customers/:id/multi-home-family
   'save_field_dev_note', // owner fullAccess capture-only Field Dev Inbox
   'list_field_dev_notes', // owner fullAccess capture-only Field Dev Inbox
+  'read_staff_document', 'draft_staff_document', // mirror requireAdmin POST /api/admin/staff-documents/drafts
   // Billing readers show invoices, balances and payment evidence: admin only,
   // like the requireAdmin invoice routes they mirror.
   ...BILLING_READER_TOOLS.map(t => t.name),
@@ -1177,6 +1178,7 @@ const PINNED_DISPLAY_BUILDERS = {
   // link_customer_family / unlink_customer_family: the card names both profiles and the family size; the lines ride the contract.
   link_customer_family: (params, preview) => require('../services/intelligence-bar/family-link-tools').pinnedDisplay('link_customer_family', preview),
   unlink_customer_family: (params, preview) => require('../services/intelligence-bar/family-link-tools').pinnedDisplay('unlink_customer_family', preview),
+  draft_staff_document: (params, preview) => (preview?.preview === true ? { document: preview.document } : null),
   save_field_dev_note: (params, preview) => require('../services/intelligence-bar/field-dev-notes-tools').pinnedDisplay('save_field_dev_note', preview),
   // Feature switches (Codex r1 on #5489): the card must show the live facts
   // the preview read — current → new, what it means, the target and the
@@ -1312,6 +1314,8 @@ const VERIFIED_VERSION_PARAMS = {
   save_field_dev_note: '_verified_field_dev_note_version',
   // remember_customer_decision binds the records the card named and the earlier decisions it said it replaces.
   remember_customer_decision: '_verified_customer_decision_version',
+  // draft_staff_document binds the version the edits were made to and the whole new text.
+  draft_staff_document: '_verified_staff_document_version',
   // compose_email binds the recipient, customer link, From, subject and a digest of the exact body the card showed.
   compose_email: '_verified_compose_email_version',
   cancel_queued_message: '_verified_message_version',

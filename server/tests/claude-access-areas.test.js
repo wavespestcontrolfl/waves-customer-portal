@@ -23,7 +23,7 @@ test('every real look-up is placed by name, once, under real areas', () => {
 
 test('every change behind a card is placed by name, once, under real areas', () => {
   const placed = CHANGE_PLACES.flatMap(([, ids]) => ids.split(/\s+/));
-  expect([...placed].sort()).toEqual(actions.filter((row) => row.approval === 'ui_confirm').map((row) => row.id).sort());
+  expect([...placed].sort()).toEqual(actions.filter((row) => row.approval === 'ui_confirm' && row.role !== 'technician').map((row) => row.id).sort());
   expect(CHANGE_PLACES.flatMap(([areas]) => areas.split(' ')).filter((id) => !EVERY.includes(id))).toEqual([]);
 });
 

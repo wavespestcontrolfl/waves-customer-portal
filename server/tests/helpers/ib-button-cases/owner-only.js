@@ -70,6 +70,20 @@ module.exports = {
   },
   price_store_order: { ...storeOrder({ expected: { source: 'admin_order_screen', quote: 'asked', maxCents: null } }), ask: () => 'Ask SiteOne what the cart costs', input: () => ({ store: 'SiteOne' }) },
   buy_store_order: { ...storeOrder({ priced: 21400, expected: { source: 'cart_order', quote: null, maxCents: 21400 } }), ask: () => 'Buy the SiteOne order', input: () => ({ store: 'SiteOne' }) },
+  // The draft is saved beside the issued version; nothing is issued.
+  draft_staff_document: {
+    gates: ['GATE_CONTROLLED_STAFF_DOCUMENTS'],
+    seed: async (cast) => {
+      const s = { id: uuid(), title: `Fixture policy ${uuid().slice(0, 8)}` };
+      cast.onRetire((db) => db('document_templates').where({ id: s.id }).del());
+      await cast.db('document_templates').insert({ id: s.id, template_key: `staff.fixture-${s.id}`, name: s.title, category: 'staff', document_type: 'procedure', audience: 'staff', staff_kind: 'procedure', staff_access: 'staff', status: 'draft' });
+      await cast.db('document_template_versions').insert({ template_id: s.id, version_number: 1, title: s.title, body: '## Phones {#phones}\n\nHands free.', staff_metadata: JSON.stringify({ owner_role: null, review_on: null, citations: [], fields: [] }) });
+      return s;
+    },
+    ask: (s) => `In ${s.title} make it hands free only`, input: (s) => ({ document: s.title, edits: [{ old_text: 'Hands free.', new_text: 'Hands free only.' }] }),
+    read: (h, s) => h.db('document_template_versions').where({ template_id: s.id }).orderBy('version_number').select('version_number', 'body', 'published_at'),
+    expect: () => [{ version_number: 1, body: '## Phones {#phones}\n\nHands free.', published_at: null }, { version_number: 2, body: '## Phones {#phones}\n\nHands free only.', published_at: null }],
+  },
   hold_newsletter: {
     gates: ['GATE_IB_NEWSLETTER_HOLD'], ask: () => 'Hold the newsletter', input: (s) => ({ subject: s.send.subject }),
     seed: async (cast) => {

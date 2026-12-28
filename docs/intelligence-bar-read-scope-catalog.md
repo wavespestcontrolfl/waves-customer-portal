@@ -182,6 +182,8 @@ old list).
   readers return aggregates only and stay `none`.
 - `search_staff_documents` is `broad`: issued staff documents are operator text (`staff-document-search.js`).
   It reads only what the login can open on the Staff documents page, never signatures or filled-in forms.
+- `read_staff_document` is `broad`: the stored wording of any staff document, a waiting draft included, owner login only (`staff-document-draft-tools.js`).
+- `get_equipment` is `none`: the company's own trucks, tools and machines (`truck-kit-tools.js`).
 - `search_field_intelligence`, `search_knowledge_base`, `get_restock_queue`,
   `recent_pricing_changes`, `get_estimate_funnel` and `get_lost_analysis` are `broad` (self-sweep of
   every `none` reader after round 11): each returns operator free text
