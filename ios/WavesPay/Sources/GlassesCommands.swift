@@ -176,6 +176,7 @@ final class GlassesCommands {
                                photoAt: visitId != nil && lastPhoto?.visitId == visitId ? lastPhoto?.takenAt : nil,
                                place: SpokenSos.read(words) == .help ? bridge.lastPlace : nil)
         let sos = SpokenSos.read(words), isKept = sos == nil && kept.add(said) // an SOS, or its end, is for now or never
+        onTheirWay.insert(said.id) // from here on, so that the loop for kept words never takes it as well
         sendPhotos() // and what waits for signal, this one included
         take(outOfTime: { [self] in
             outOfTime(said, sos: sos, isKept: isKept)

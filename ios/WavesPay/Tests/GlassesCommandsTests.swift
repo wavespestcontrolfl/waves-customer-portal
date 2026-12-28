@@ -223,6 +223,7 @@ final class GlassesCommandsTests: XCTestCase {
         XCTAssertEqual(first["at"] as? Int, last["at"] as? Int)
         XCTAssertFalse(rig.door.asked.contains { $0.door == "press" }, "It never says yes by itself.")
         XCTAssertTrue(rig.bridge.commands.kept.list.isEmpty)
+        try? await Task.sleep(nanoseconds: 150_000_000) // the card is said to its end, as in heardTheCard
         rig.bridge.handleCapturePress("doublePress")
         await until { rig.mouth.said.last == "Done." }
         XCTAssertEqual(rig.door.asked.last?.door, "press")
