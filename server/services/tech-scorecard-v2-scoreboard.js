@@ -24,6 +24,7 @@ const {
   SOURCE_TYPE: REVIEW_LINE_SOURCE_TYPE,
   CATCHUP_SOURCE_TYPE: REVIEW_CATCHUP_SOURCE_TYPE,
 } = require('./payroll-review-bonuses');
+const { readTerms } = require('./tech-truck-care');
 const truckPhotoCheck = require('./tech-truck-photo-check');
 const { applyAssignable } = require('./technician-eligibility');
 const {
@@ -57,7 +58,7 @@ const PART_META = Object.freeze({
   callbacks: { label: 'Return visits', target: '2 or fewer per 100 visits (3-month rolling)' },
   arrival: { label: 'Arrival on time', target: 'First stop on time + 95% inside 2-hour window' },
   productUse: { label: 'Product use in line', target: 'SiteOne buys within 15% of protocol (3-month rolling)' },
-  truck: { label: 'Truck clean & complete', target: '7 payday truck photos clean and complete' },
+  truck: { label: 'Truck care', target: 'The truck check every week, and photos twice a month' },
   closeout: { label: 'Visit closed in 2 hours', target: 'Report, photos and products logged within 2 hours (97%)' },
   reviews: { label: 'Reviews', target: '4+ confirmed Google reviews in the month (2–3 = half)' },
 });
@@ -114,9 +115,7 @@ const DETAIL_FORMATTERS = {
   productUse: (d) => (d.deviationPct != null
     ? `${Math.abs(d.deviationPct)}% off protocol expected use across ${d.totals?.serviceCount || 0} visits.`
     : `Compared ${d.totals?.buyCount || 0} SiteOne buys against ${d.totals?.serviceCount || 0} visits.`),
-  truck: (d) => (d.totalChecks != null
-    ? `${d.passedChecks || 0}/${(d.passedChecks || 0) + (d.failedChecks || 0)} payday photo checks passed.`
-    : 'Equipment check pass rate for the month.'),
+  truck: (d) => `${d.done} of ${d.due} done on time.`,
   closeout: (d) => `${d.onTime || 0}/${d.owed || 0} visits closed within 2 hours.`,
   reviews: (d) => {
     const n = d.reviewCount || 0;
@@ -134,7 +133,7 @@ function describePartDetail(key, status, detail) {
 }
 
 function formatParts(monthly) {
-  const weights = v2Calc.MONTHLY_DEFAULT_WEIGHTS;
+  const weights = monthly.weights;
   return v2Calc.MONTHLY_PART_KEYS.map((key) => {
     const eff = monthly.effectiveParts?.[key] || { status: 'low_volume', score: null };
     return {
@@ -145,6 +144,7 @@ function formatParts(monthly) {
       status: eff.status,
       score: eff.score,
       detail: describePartDetail(key, eff.status, monthly.details?.[key]),
+      ...(key === 'truck' && monthly.details?.truck ? { tasks: monthly.details.truck.tasks } : {}),
     };
   });
 }
@@ -509,6 +509,7 @@ async function readScoreboardV2Snapshot(conn, technicianId, targetMonth, today, 
     },
     leanV3,
     game,
+    ...(includeAdminNotes ? { truckCare: await readTerms(technicianId, conn) } : {}),
   };
 }
 

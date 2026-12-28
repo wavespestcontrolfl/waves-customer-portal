@@ -74,11 +74,12 @@ function monthlyPayload(ym, score, { safetyCapped = false } = {}) {
     tier: v2Calc.monthlyTier(safetyCapped ? Math.min(79, score) : score),
     safetyCapped,
     effectiveParts,
+    weights: v2Calc.MONTHLY_DEFAULT_WEIGHTS,
     details: {
       callbacks: { callbacks: 1, completedVisits: 60 },
       arrival: { workedDays: 20, firstStopOnTimeDays: 19, onTimeStops: 58, measuredStops: 60 },
       productUse: { status: 'owner_missing' },
-      truck: { totalChecks: 4, passedChecks: 4, failedChecks: 0 },
+      truck: { done: 5, due: 6, tasks: [] },
       closeout: { onTime: 59, owed: 60 },
       reviews: { reviewCount: 4 },
     },
