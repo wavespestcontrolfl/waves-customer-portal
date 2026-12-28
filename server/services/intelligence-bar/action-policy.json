@@ -2658,5 +2658,29 @@
     "role": "technician_or_admin",
     "approval": null,
     "scope": "record"
+  },
+  "message_office": {
+    "module": "tech-action-tools.js",
+    "domain": "tech",
+    "kind": "internal_write",
+    "role": "technician",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
+  "add_customer": {
+    "module": "tech-action-tools.js",
+    "domain": "tech",
+    "kind": "internal_write",
+    "role": "technician",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
+  "book_visit": {
+    "module": "tech-action-tools.js",
+    "domain": "tech",
+    "kind": "external_action",
+    "role": "technician",
+    "approval": "ui_confirm",
+    "scope": "record"
   }
 }

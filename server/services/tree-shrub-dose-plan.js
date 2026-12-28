@@ -10,12 +10,11 @@ const palmSizes = require('../../shared/palm-feed-sizes.json');
 const { reviewedAreas, resolveVisitPropertyId, savedPalmSizes } = require('./property-service-areas');
 const { sizingFromPropertyRow } = require('./property-sizing-sync');
 const { inferTreeShrubOrdinanceZone } = require('./tree-shrub-closeout');
-const { filterTreeShrubDefaults } = require('./tree-shrub-completion-defaults');
+const { SNAPSHOT_PROGRAM_LB_PER_1000, filterTreeShrubDefaults } = require('./tree-shrub-completion-defaults');
 const { dueKeyFor, lastPalmCount } = require('./tree-shrub-fast-context');
 
-// lb per 1,000 sq ft of bed: Snapshot's middle label rate (the rate the bed pre-emergent add-on is sold at) and the
-// 13-0-13 Waves rate, which is the county nitrogen limit.
-const BED_LB_PER_1000 = { snapshot: 3.45, f13013: 7.5 };
+// lb per 1,000 sq ft of bed: Snapshot's program rate and the 13-0-13 Waves rate, which is the county nitrogen limit.
+const BED_LB_PER_1000 = { snapshot: SNAPSHOT_PROGRAM_LB_PER_1000, f13013: 7.5 };
 // How a technician measures it: the Snapshot label's 1 lb is 3 cups, so a cup per 100 sq ft is just under the rate (owner 2026-12-28).
 const BED_CUPS = { snapshot: '1 cup per 100 sq ft' };
 const floorTo = (value, step) => Math.floor(value / step + 1e-9) * step;

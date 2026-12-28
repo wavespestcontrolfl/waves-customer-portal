@@ -73,6 +73,9 @@ const ORIGINAL_PLATFORM_GATE = process.env.GATE_IB_PLATFORM;
 beforeAll(() => {
   // reprice_future_visits is dark behind GATE_IB_REPRICE_VISITS; off, its preview refuses.
   process.env.GATE_IB_REPRICE_VISITS = 'true';
+  // message_office is dark behind GATE_OFFICE_CHAT, book_visit behind GATE_TECH_BOOK_VISIT; off, their previews refuse.
+  process.env.GATE_TECH_BOOK_VISIT = 'true';
+  process.env.GATE_OFFICE_CHAT = 'true';
   // book_plan_visits is dark behind GATE_IB_BOOK_PLAN_VISITS; off, its preview refuses.
   process.env.GATE_IB_BOOK_PLAN_VISITS = 'true';
   // quick_move is dark behind GATE_IB_QUICK_MOVE; off, its preview refuses.
@@ -169,7 +172,7 @@ afterAll(() => {
 // Helpers in services/intelligence-bar/ that are not tool modules. A new
 // non-tool helper added to the directory must be listed here explicitly —
 // otherwise the suite fails, which is the safe default.
-const NON_TOOL_FILES = new Set(['circuit-breaker.js', 'compared-days.js', 'plain-card.js', 'model-failure.js', 'estimate-detail.js', 'tool-events.js', 'write-gates.js', 'pending-actions.js', 'threads.js', 'authorization-contract.js', 'proposal-pins.js', 'action-registry.js', 'agent-estimate-policy.js', 'outcomes.js', 'task-context.js', 'tasks.js', 'tool-definition.js', 'scope-policy.js', 'pii-tools.js', 'ib-access.js', 'outside-write-pins.js', 'invoice-action-effects.js', 'owner-direct.js', 'price-read-back.js', 'rate-change.js', 'billing-mode-change.js', 'tier-upgrade-email.js', 'name-match.js', 'booking-service-match.js', 'tool-search.js', 'tool-additions.js', 'multi-card.js', 'ib-openai-backup.js', 'openai-tool-adapter.js', 'admin-write-snapshots.js', 'record-payment-fences.js', 'model-context.js', 'series-move.js', 'fast-mode.js', 'service-record-facts.js', 'safety-guards.js', 'lawn-field-tools.js', 'tech-account-reads.js', 'mix-coach-tools.js', 'voice-waiting.js', 'voice-fields.js', 'voice-spend.js', 'spoken-wallet.js', 'voice-words.js', 'voice-fast.js', 'voice-reply.js', 'turn-limits.js', 'likely-tools.js', 'current-stop-hint.js', 'customer-card.js', 'card-ending.js', 'complete-visit-lines.js', 'answer-stream.js', 'product-rate-card.js', 'matching-totals.js', 'staff-document-search.js', 'field-forecast.js', 'booking-technician.js']);
+const NON_TOOL_FILES = new Set(['circuit-breaker.js', 'compared-days.js', 'plain-card.js', 'model-failure.js', 'estimate-detail.js', 'tool-events.js', 'write-gates.js', 'pending-actions.js', 'threads.js', 'authorization-contract.js', 'proposal-pins.js', 'action-registry.js', 'agent-estimate-policy.js', 'outcomes.js', 'task-context.js', 'tasks.js', 'tool-definition.js', 'scope-policy.js', 'pii-tools.js', 'ib-access.js', 'outside-write-pins.js', 'invoice-action-effects.js', 'owner-direct.js', 'price-read-back.js', 'rate-change.js', 'billing-mode-change.js', 'tier-upgrade-email.js', 'name-match.js', 'booking-service-match.js', 'tool-search.js', 'tool-additions.js', 'multi-card.js', 'ib-openai-backup.js', 'openai-tool-adapter.js', 'admin-write-snapshots.js', 'record-payment-fences.js', 'model-context.js', 'series-move.js', 'fast-mode.js', 'service-record-facts.js', 'safety-guards.js', 'lawn-field-tools.js', 'tech-account-reads.js', 'tech-app-call.js', 'tech-book-action.js', 'mix-coach-tools.js', 'voice-waiting.js', 'voice-fields.js', 'voice-spend.js', 'spoken-wallet.js', 'voice-words.js', 'voice-fast.js', 'voice-reply.js', 'turn-limits.js', 'likely-tools.js', 'current-stop-hint.js', 'customer-card.js', 'card-ending.js', 'complete-visit-lines.js', 'complete-visit-lawn.js', 'answer-stream.js', 'product-rate-card.js', 'matching-totals.js', 'staff-document-search.js', 'field-forecast.js', 'booking-technician.js']);
 
 function isToolShaped(entry) {
   return entry && typeof entry === 'object'
@@ -223,6 +226,12 @@ const WRITE_TWO_STEP = [
   'create_customer',
   'update_property_access',
   'add_house_note',
+  // tech-action-tools.js: a technician's message to the office, technician logins only.
+  'message_office',
+  // tech-action-tools.js: a technician adds a customer, technician logins only.
+  'add_customer',
+  // tech-book-action.js: a technician books a visit, technician logins only.
+  'book_visit',
   'remember_customer_decision',
   'optimize_all_routes',
   'optimize_tech_route',
@@ -759,6 +768,9 @@ const UNCONFIRMED_CALLS = [
     }],
     ['tools', 'executeTool', 'create_customer', { first_name: 'Contract', phone: '9415550100' }],
     ['tools', 'executeTool', 'update_property_access', { customer_id: 'cust-1', pets_secured_plan: 'Keep screen doors closed' }],
+    ['tech-action-tools', 'executeTechActionTool', 'book_visit', { service_id: STOPS[0].id, service: 'Fixture Service', date: '2099-02-03', start: '10:00' }, { customers: [{ id: 'cust-1', first_name: 'Pat', last_name: 'Tester' }] }],
+    ['tech-action-tools', 'executeTechActionTool', 'add_customer', { first_name: 'Nia', phone: '9415550142', address: '12 Test Way', city: 'Bradenton', zip: '34205' }],
+    ['tech-action-tools', 'executeTechActionTool', 'message_office', { message: 'The sprayer is leaking' }],
     ['house-note-tools', 'executeHouseNoteTool', 'add_house_note', { customer_id: 'cust-1', note: 'The dog is friendly' }, { customers: [{ id: 'cust-1', first_name: 'Pat', last_name: 'Tester' }] }],
     ['customer-decision-tools', 'executeCustomerDecisionTool', 'remember_customer_decision', { customer_id: 'cust-1', action: 'keep_visit', words: 'Keep it.' }, { customers: [{ id: 'cust-1', first_name: 'Pat', last_name: 'Tester' }] }],
     // The seeded lead's first name differs, so the preview reaches the gate
@@ -1503,10 +1515,16 @@ const UNCONFIRMED_CALLS = [
     }
     let result;
     // propose_admin_edit and the family link tools are owner login only (FULL_ACCESS_TWO_STEP_TOOL_NAMES).
-    const ownerContext = toolName === 'propose_admin_edit'
+    const ownerContext = ['message_office', 'add_customer', 'book_visit'].includes(toolName)
+      ? { techRole: 'technician', techId: 'tech-1' }
+      : toolName === 'propose_admin_edit'
       ? { fullAccess: true, isAdmin: true, staffAuthorization: 'Bearer synthetic-owner-token-0000' }
       : ['link_customer_family', 'unlink_customer_family', 'save_field_dev_note', 'remember_customer_decision', 'refund_payment', 'charge_saved_card', 'apply_account_credit', 'change_invoice_amounts', 'send_payout', 'cancel_payout', 'staff_login', 'price_store_order', 'buy_store_order', 'hold_newsletter', 'open_blog_preview', 'publish_blog_post', 'post_to_social'].includes(toolName) ? { fullAccess: true, isAdmin: true } : undefined;
-    try { result = await executor(toolName, input, ownerContext); } finally {
+    // book_visit asks the app's own routes for the service list, the price and the time check.
+    const appAnswers = toolName === 'book_visit' ? jest.spyOn(global, 'fetch').mockImplementation(async (url) => ({ ok: true, status: 200,
+      json: async () => (/services-dropdown/.test(url) ? { groups: [{ items: [{ id: 'svc-1', name: 'Fixture Service', duration: 60 }] }] } : { price: 120, place: {}, results: [{ conflicts: [] }] }) })) : null;
+    try { result = await executor(toolName, input, ownerContext, { staffAuthorization: 'Bearer synthetic-token' }); } finally {
+      appAnswers?.mockRestore();
       pricingSync?.mockRestore();
       employmentDates?.mockRestore();
       cartReaders.forEach((spy) => spy.mockRestore());

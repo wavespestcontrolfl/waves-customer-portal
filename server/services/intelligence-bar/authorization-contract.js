@@ -222,6 +222,9 @@ CURATED_PREVIEW_TOOL_NAMES.add('schedule_sms');
 CURATED_PREVIEW_TOOL_NAMES.add('mark_en_route');
 CURATED_PREVIEW_TOOL_NAMES.add('save_shelf_counts');
 CURATED_PREVIEW_TOOL_NAMES.add('add_house_note');
+CURATED_PREVIEW_TOOL_NAMES.add('message_office');
+CURATED_PREVIEW_TOOL_NAMES.add('add_customer');
+CURATED_PREVIEW_TOOL_NAMES.add('book_visit');
 CURATED_PREVIEW_TOOL_NAMES.add('remember_customer_decision');
 // split_visit: its card lines come from its own preview (split-visit-tools.js cardLines). It messages nobody.
 CURATED_PREVIEW_TOOL_NAMES.add('split_visit');
@@ -310,6 +313,9 @@ const ACTION_LABELS = {
   bulk_update_customers: 'Update multiple customers',
   update_property_access: 'Update property access notes',
   add_house_note: 'Add to the house note',
+  message_office: 'Message the office',
+  add_customer: 'Add a customer',
+  book_visit: 'Book a visit',
   remember_customer_decision: 'Remember a decision about a customer',
   merge_customers: 'Merge duplicate customer',
   delete_duplicate_customer: 'Delete empty duplicate customer',
@@ -478,6 +484,10 @@ const OWN_CARD_LINES = {
   enter_expense: (p) => require('./enter-expense-tools').cardLines(p),
   // The words that are added, and that nothing is replaced.
   add_house_note: (p) => require('./house-note-tools').cardLines(p),
+  // The words the office gets, and which stop they are about.
+  message_office: (p) => require('./tech-action-tools').cardLines(p),
+  add_customer: (p) => require('./tech-action-tools').cardLines(p),
+  book_visit: (p) => require('./tech-action-tools').cardLines(p),
   // The decision, what it is about, and that nothing else changes.
   remember_customer_decision: (p) => require('./customer-decision-tools').cardLines(p),
 };
@@ -489,6 +499,7 @@ const PREVIEW_CONTACT_LABELS = {
   accept_estimate: 'Customer will be emailed (see the Message lines)',
   // The first visit's booking confirmation, unless the card says no texts (its own comms lines say which).
   book_plan_visits: 'Customer will get the first visit\'s booking confirmation (see the Message lines)',
+  book_visit: 'Customer will get the usual visit reminders',
   // Only when the operator asked (the card quotes the text).
   quick_move: 'Customer will be texted that the visit moved',
 };

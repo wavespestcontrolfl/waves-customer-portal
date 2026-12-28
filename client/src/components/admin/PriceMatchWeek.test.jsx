@@ -130,3 +130,18 @@ it("knows a search result that was put on the list from the week", async () => {
   expect(await screen.findByText("On your list for Mark")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Add to my list for Mark" })).toBeNull();
 });
+
+it("says of each generic whether it costs less than its brand, and lists the ones without a price apart", async () => {
+  const price = (delivered) => ({ delivered, pack: "1 qt", store: "Seller", rate: delivered / 32, per: "oz" });
+  const pair = (generic, extra) => ({ brandId: "b", brand: "Zorvex SC", generic, on: true, verdict: "cheaper", brandPrice: price(100), genericPrice: price(80), lessPct: 0.2, ...extra });
+  await show(week({ generics: {
+    pairs: [pair("Dear", { verdict: "not_cheaper", genericPrice: price(110), lessPct: -0.1 }), pair("Good"), pair("Unread", { verdict: "no_price", brandPrice: null, genericPrice: null, lessPct: null })],
+    possible: [{ product: "Brindle", possible: "Copycat", price: price(50), possiblePrice: price(25), lessPct: 0.5 }],
+  } }));
+  expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Good", "Dear", "Possible new ones, not approved"]);
+  expect(screen.getByText("20% cheaper")).toBeInTheDocument();
+  expect(screen.getByText("Do not use")).toBeInTheDocument();
+  expect(screen.getByText("Still switched on")).toBeInTheDocument();
+  expect(screen.getByText("No price to compare, do not use (1)")).toBeInTheDocument();
+  expect(screen.getByText("Copycat for Brindle: $25.00 for 1 qt at Seller, $0.78 an ounce, 50% less")).toBeInTheDocument();
+});

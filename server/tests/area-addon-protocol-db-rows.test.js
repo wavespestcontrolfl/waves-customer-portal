@@ -21,7 +21,13 @@ const visitOf = (serviceKey) => program.visits.find((v) => v.visit === migration
 
 // 20261226110000 moves the Arena row the seed wrote: 6.2 g (0.2203 oz), once a year.
 const arenaOnce = require('../models/migrations/20261226110000_arena_once_a_year');
-const ROWS = migration.ADDONS.map((a) => (a.serviceKey === arenaOnce.SERVICE_KEY ? { ...a, ratePer1000: arenaOnce.NEW.rate, maxPerYear: 1, minDaysApart: null } : a));
+// 20261228090000 moves the Snapshot row to 3.4 lb.
+const snapshotRate = require('../models/migrations/20261228090000_snapshot_addon_rate');
+const MOVED = {
+  [arenaOnce.SERVICE_KEY]: { ratePer1000: arenaOnce.NEW.rate, maxPerYear: 1, minDaysApart: null },
+  [snapshotRate.SERVICE_KEY]: { ratePer1000: snapshotRate.NEW_RATE },
+};
+const ROWS = migration.ADDONS.map((a) => ({ ...a, ...MOVED[a.serviceKey] }));
 
 describe('the DB rows and the JSON program agree, add-on by add-on', () => {
   test('one row per chemical add-on, none for the web sweep, in the program\'s visit order', () => {

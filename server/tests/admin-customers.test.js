@@ -547,6 +547,18 @@ describe('admin customers route helpers', () => {
     expect(isSchedulableOneTimeEstimateLine({ service: 'termite_bait', label: 'Termite bait installation', amount: 499 })).toBe(true);
   });
 
+  test('a quoted exclusion books as Rodent Exclusion and traps as Rodent Trapping, never as the old two in one', () => {
+    const index = indexServicesForSchedule([
+      { id: 1, service_key: 'rodent_exclusion', name: 'Rodent Exclusion & Trapping Service', short_name: 'Rodent' },
+      { id: 2, service_key: 'rodent_exclusion_only', name: 'Rodent Exclusion Service', short_name: 'Rodent Excl' },
+      { id: 3, service_key: 'rodent_trapping', name: 'Rodent Trapping Service', short_name: 'Rodent Trapping' },
+    ]);
+    const key = (line) => serviceCatalogMatch(line, index)?.service_key;
+    expect([{ service: 'rodent_exclusion' }, { service: 'exclusion', name: 'Exclusion' }, { name: 'Rodent Exclusion' }].map(key)).toEqual(Array(3).fill('rodent_exclusion_only'));
+    expect([{ service: 'rodent_trapping' }, { name: 'Rat trapping' }].map(key)).toEqual(Array(2).fill('rodent_trapping'));
+    expect(key({ service: 'rodent_sanitation', name: 'Rodent Sanitation' })).toBeUndefined();
+  });
+
   test('rodent bait estimate lines route to the quarterly profile-backed service (Codex P2)', () => {
     const serviceIndex = indexServicesForSchedule([
       { id: 1, service_key: 'rodent_bait_quarterly', name: 'Quarterly Rodent Bait Station Service', short_name: 'Rodent Bait', billing_type: 'recurring', frequency: 'quarterly', visits_per_year: 4 },

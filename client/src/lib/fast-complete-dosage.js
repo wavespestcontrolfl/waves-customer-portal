@@ -173,7 +173,8 @@ export function suggestedTreeShrubDose(row, { bedSqft, palmCount, palmLarge, las
   if (!name) return null;
   if (/\bsnapshot\b/i.test(name) && Number(bedSqft) > 0) {
     const sqft = Number(bedSqft);
-    const amount = Math.max(0.1, round1((sqft / 1000) * 3.45));
+    // The program rate on the visit card (tree-shrub-dose-plan.js), rounded down like the card so four rounds stay under the label's year.
+    const amount = Math.max(0.1, Math.floor((sqft / 1000) * 3.4 * 10 + 1e-9) / 10);
     return { amount: fmtNum(amount), unit: 'lb', label: `1 cup/100 sq ft · ${fmtSqft(sqft)} bed` };
   }
   if (/\b13-0-13\b/i.test(name)) {

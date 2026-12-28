@@ -201,7 +201,7 @@ describe('runWeeklyScan (injected deps)', () => {
     const scanMany = jest.fn();
     const r = await runWeeklyScan({ vendorByName: siteoneOnly, vendors: VENDORS, specs, selectOnly: true, scanMany });
     expect(scanMany).not.toHaveBeenCalled();
-    expect(r).toEqual({ ok: true, selectOnly: true, evaluated: 3, vendors: ['DoMyOwn', 'Solutions Pest & Lawn'], products: ['A', 'B', 'C'] });
+    expect(r).toEqual({ ok: true, selectOnly: true, evaluated: 3, vendors: ['DoMyOwn', 'Solutions Pest & Lawn'], products: ['A', 'B', 'C'], generics: [] });
   });
 
   test('stages one draft from the opportunity rows + reports per-vendor breakdown', async () => {
@@ -217,6 +217,22 @@ describe('runWeeklyScan (injected deps)', () => {
     expect(createDraft.mock.calls[0][1][0].product).toBe('A');
     expect(r).toMatchObject({ ok: true, evaluated: 3, scanned: 2, opportunities: 1, errors: 1, draftId: 7, includedCount: 1, productsMatched: 1, verifiedTotal: 1 });
     expect(r.vendorBreakdown.DoMyOwn).toEqual({ verified: 1, skipped: { unverified: 1 } });
+  });
+
+  test('an approved generic is priced beside the products and its price is kept, but it never becomes an ask to Mark', async () => {
+    const generic = { product: { name: 'Quillmark SC', baseline: null, isGeneric: true }, vendors: [], spend: 0 };
+    const cheap = { isOpportunity: true, baseline: { vendor: 'SiteOne', price: 95, quantity: '78 oz' }, best: { vendor: 'DoMyOwn', price: 1, quantity: '78 oz', source_url: 'https://d/q' } };
+    const scanMany = jest.fn(async (all) => all.map(({ product }) => ({ product, scan: { verified: [{ vendor: 'DoMyOwn' }], skipped: [], opportunity: product.isGeneric ? cheap : { isOpportunity: false } } })));
+    const keepPrices = jest.fn(async () => 4);
+    const createDraft = jest.fn();
+    const r = await runWeeklyScan({ vendorByName: siteoneOnly, vendors: VENDORS, specs, genericSpecs: [generic], scanMany, keepPrices, createDraft, pastAsks: NO_PAST });
+    expect(keepPrices.mock.calls[0][0].map(({ product }) => product.name)).toEqual(['A', 'B', 'C', 'Quillmark SC']);
+    expect(createDraft).not.toHaveBeenCalled();
+    expect(r).toMatchObject({ ok: true, evaluated: 3, scanned: 3, generics: 1, opportunities: 0, pricesKept: 4 });
+    const alone = await runWeeklyScan({ vendorByName: siteoneOnly, vendors: VENDORS, specs: [], genericSpecs: [generic], scanMany, keepPrices, createDraft, pastAsks: NO_PAST });
+    expect(alone).toMatchObject({ ok: true, evaluated: 0, generics: 1, pricesKept: 4 });
+    const failed = jest.fn(async (all) => all.map(({ product }) => ({ product, scan: { verified: [], skipped: [{ vendor: 'DoMyOwn', reason: 'fetch_error' }], opportunity: { isOpportunity: false } } })));
+    expect(await runWeeklyScan({ vendorByName: siteoneOnly, vendors: VENDORS, specs: [], genericSpecs: [generic], scanMany: failed, keepPrices, createDraft, pastAsks: NO_PAST })).toMatchObject({ ok: false, reason: 'degraded' });
   });
 
   test('no opportunities -> no draft, but breakdown still explains why', async () => {

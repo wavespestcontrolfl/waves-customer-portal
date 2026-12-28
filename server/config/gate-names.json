@@ -28,6 +28,7 @@
   "GATE_AI_CONTENT_REPORT": ["Report an AI answer button", "Lets customers report an AI chat answer, and stays on unless it is set to off."],
   "GATE_AI_CREDIT_KEYS": ["Use included AI credits first", "Spends the monthly credits from our AI plans before using the main paid account."],
   "GATE_ALERT_CATALOG": ["Record of silenced office alerts", "Keeps a record of office alerts that the quieter bell setting silenced, when set to watch."],
+  "GATE_AMAZON_PUNCHOUT": ["Ordering from Amazon Business", "Lets the office fill a cart on Amazon and place a real order from the portal that spends money."],
   "GATE_ANNUAL_PREPAY_ADDON_BILLING": ["Bill add-ons on prepaid visits", "Bills the customer for priced add-ons on a prepaid visit and sends them a pay link."],
   "GATE_ANSWER_GAP_MINING": ["Content ideas from unanswered searches", "Queues page updates for searches we nearly rank for but whose question the page does not answer."],
   "GATE_APPOINTMENT_PAGE": ["Customer appointment page", "Opens the private web page where a customer views an appointment from a link."],

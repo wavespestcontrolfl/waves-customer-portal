@@ -377,7 +377,7 @@ describe('source contract: the route carries the token and the pin and nothing e
 
   test('the preview, the commit preflight and the commit pass the request\'s Authorization header', () => {
     // typedText: the operator's typed message, for staff_login's email check.
-    expect(route).toMatch(/executeToolByName\(toolUse\.name, \{ \.\.\.params \}, null, \{ fullAccess: ibFullAccess\(req\), staffAuthorization: req\.headers\.authorization, typedText: typedText\(req\) \}\)/);
+    expect(route).toMatch(/executeToolByName\(toolUse\.name, \{ \.\.\.params \}, techContextForExecution\(req\), \{ fullAccess: ibFullAccess\(req\), staffAuthorization: req\.headers\.authorization, typedText: typedText\(req\) \}\)/);
     expect(route.match(/fullAccess: ibFullAccess\(req\), staffAuthorization: req\.headers\.authorization,\n\s+confirmed: (false|true),/g)).toHaveLength(2);
   });
 

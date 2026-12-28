@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import EquipmentMaintenancePage from './EquipmentMaintenancePage';
 const ok = body => ({ ok: true, json: async () => body });
-const eq = { id: 'v1', name: 'Service truck', category: 'vehicle', status: 'active', condition: 'good', assigned_tech_name: 'Sam', current_miles: 1000 };
+const eq = { id: 'v1', name: 'Service truck', category: 'vehicle', status: 'active', condition: 'good', assigned_tech_name: 'Sam', current_miles: 1000, license_plate: 'TEST01' };
 const lostEq = { id: 'm1', name: 'Missing blower', category: 'tool', status: 'lost', condition: 'unknown', assigned_tech_name: 'Unassigned' };
 const detail = {
  equipment: eq,
@@ -47,6 +47,10 @@ it('names the card opener from its visible details and the expanded state', asyn
  expect(opener).toHaveAttribute('aria-expanded', 'true');
  fireEvent.click(opener);
  expect(opener).toHaveAttribute('aria-expanded', 'false');
+});
+it('shows the plate on an opened truck', async () => {
+ await expandCard();
+ expect(screen.getByText('TEST01')).toBeInTheDocument();
 });
 it('shows a status only when equipment is not active, in the alert tone when lost', async () => {
  render(<MemoryRouter><EquipmentMaintenancePage /></MemoryRouter>);

@@ -617,7 +617,7 @@ async function retiredServicesNotHeldBy({ customerId, serviceIds, serviceTypes, 
   // Free-text bookings (Intelligence Bar, lead booking without a catalog
   // pick): exact key / name / short_name only, the first tier of
   // resolveServiceType — a partial match would refuse unrelated services.
-  const { retiredSaleServiceKeys, retiredSaleKeyForLabel, labelMayNameRetiredSale } = require('./pricing-engine/retired-sale-catalog');
+  const { retiredSaleServiceKeys, retiredSaleKeyForLabel, labelMayNameRetiredSale, retiredKeySpelledOut } = require('./pricing-engine/retired-sale-catalog');
   const bookingCadence = recurrenceWords(recurrence);
   const labelled = (serviceTypes || [])
     // A line with no pattern of its own rides the booking's recurrence,
@@ -639,7 +639,7 @@ async function retiredServicesNotHeldBy({ customerId, serviceIds, serviceTypes, 
   const lower = (v) => String(v || '').trim().toLowerCase();
   const retired = (Array.isArray(retiredRows) ? retiredRows : []).filter((r) => ids.has(String(r.id))
     || names.has(lower(r.name)) || (r.short_name && names.has(lower(r.short_name)))
-    || [...names].some((n) => n.replace(/\s+/g, '_') === r.service_key)
+    || [...names].some((n) => retiredKeySpelledOut(n) === r.service_key)
     || labelKeys.has(r.service_key));
   if (!retired.length) return [];
   const held = await retiredSaleKeysHeldBy(customerId, retired);
