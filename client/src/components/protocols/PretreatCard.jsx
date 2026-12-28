@@ -14,6 +14,7 @@ const STEPS = ["Bring", "Check", "Mix", "Spray", "Finish"];
 const LABELS = { area: "Slab sq ft", feet: "Footer ft", depth: "Depth ft" };
 // 10 gallons or less goes in the backpack (owner 2026-12-28: 100 sq ft).
 const TANK = { name: "Tank #2", picture: "tank", gallons: 110 };
+const PUMP = "Udor KAPPA-18/12-HP pump";
 const BACKPACK = { name: "FlowZone #2 or #3", picture: "backpack", gallons: 4 };
 const DEEP = "4 gal per 10 ft, per ft deep";
 const AREA = "1 gal per 10 sq ft";
@@ -62,7 +63,7 @@ function Bring({ job, product, mix, pictures, steps = {}, layer }) {
   return <>
     <RowCard title="Spray">
       <Item url={pictures[mix.sprayer.picture]} name={mix.sprayer.name} note={`${mix.sprayer.gallons} gal`} onOpen={opens(mix.sprayer.picture, mix.sprayer.name)} />
-      {tank && <Item url={pictures.pump} name="Udor pump" onOpen={opens("pump", "Udor pump")} />}
+      {tank && <Item url={pictures.pump} name={PUMP} onOpen={opens("pump", PUMP)} />}
       {tank && <Item url={pictures.gun} name="LESCO MAG1 gun" />}
       {tank && <OpenRow picture={<Icon of={HelpCircle} />} name="Low-pressure tip" note="Not picked yet" />}
       <Item url={product.picture} name={product.name} value={mix.ounces > 0 && `${number(mix.ounces)} fl oz`} />

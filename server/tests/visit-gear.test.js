@@ -148,7 +148,7 @@ describe('visit gear', () => {
     expect(gear.map(({ name }) => name)).toEqual(['B&G sprayer', 'Pro-Trade 1 gal sprayer', 'Antapex cup (10, 20, 30 g)', 'Gloves', 'P100 respirator', 'Safety glasses', 'Hoover vacuum', 'AlorAir fan', 'Glue boards', 'Flashlight']);
     expect(gear.every(({ photo }) => /^data:image\/webp/.test(photo))).toBe(true);
     const pest = await gearForCard({ facts: { serviceId: 'v', serviceType: 'Quarterly Pest Control' }, procedure: { programKey: 'pest', visitNumber: 1 }, products: [use({ name: 'Sample' }, { sprayers: ['flowzone_4_gal'] })], conn });
-    expect(pest.map(({ key, steps }) => [key, steps[0].title])).toContainEqual(['backpack_sprayer', 'Settings']);
+    expect(pest.map(({ key, steps }) => [key, steps[0].title])).toContainEqual(['backpack_sprayer', 'Safety']);
     expect(pest.every(({ steps }) => steps?.length)).toBe(true);
     const down = () => { throw new Error('read'); };
     expect(await gearForCard({ facts, procedure: { programKey: 'pest', visitNumber: 1 }, products: [], conn: down })).toBeNull();
@@ -158,15 +158,15 @@ describe('visit gear', () => {
     const tank = [use({ name: 'Sample liquid' }, { tank: true })];
     const lawn = (products) => gearFor({ services: [{ name: 'Lawn Care' }], required: [[]], products, isLawn: true });
     expect(lawn(tank).map(({ key }) => key)).not.toContain('lawn_rig');
-    expect(withLawnRig(lawn(tank))).toEqual([{ key: 'lawn_rig', name: 'Honda and Udor pump' }, ...lawn(tank)]);
+    expect(withLawnRig(lawn(tank))).toEqual([{ key: 'lawn_rig', name: 'Udor KAPPA-55/GR5 Pump + Honda GX160' }, ...lawn(tank)]);
     expect(withLawnRig(lawn([]))).toEqual(lawn([]));
   });
 
-  test('every page of steps belongs to a real piece of equipment, and a sprayer without a test says so', () => {
+  test('every page of steps belongs to a real piece of equipment, and says nothing that is not tested', () => {
     expect(Object.keys(EQUIPMENT_STEPS).filter((key) => !GEAR[key])).toEqual(['tank_2_pump']);
     for (const page of Object.values(EQUIPMENT_STEPS)) for (const { title, rows, lines } of page) expect([title, (rows || lines).length > 0]).toEqual([title, true]);
     const settings = (key) => Object.fromEntries(EQUIPMENT_STEPS[key].find(({ title }) => title === 'Settings').rows);
-    expect(settings('lawn_rig')).toEqual({ Tip: 'Yellow, 2 gal/min', 'Pressure while spraying': 'Not tested', 'Walk time, 1,000 sq ft': 'Not tested' });
+    expect(settings('lawn_rig')).toEqual({ Tip: 'Yellow, 2 gal/min' });
     expect(EQUIPMENT_STEPS.mist_blower).toBeUndefined();
   });
 });

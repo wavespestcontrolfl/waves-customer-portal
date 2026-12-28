@@ -9,7 +9,7 @@ import { Slide } from './SlideRow';
 /** How to run one piece of equipment, over the screen it was tapped on. */
 export function StepsSheet({ item, layer, onClose }) {
   return (
-    <InfoSheet title={item.name} note={item.flow} layer={layer} onClose={onClose}>
+    <InfoSheet title={item.name} layer={layer} onClose={onClose}>
       {item.steps.map(({ title, rows, lines, ordered }) => (rows
         ? <RowCard key={title} title={title}>{rows.map(([name, value]) => <OpenRow key={name} name={name} value={value} />)}</RowCard>
         : <SheetRows key={title} title={title} lines={lines} ordered={ordered} />))}

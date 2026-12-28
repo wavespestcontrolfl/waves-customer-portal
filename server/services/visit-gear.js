@@ -32,7 +32,7 @@ const GEAR = {
   // (007433), the one the lawn tank's 2 gal per 1,000 sq ft is set for.
   lawn_gun_tip: { name: 'Yellow 2 gpm tip, lawn broadcast', machine: 'LESCO yellow 2 gpm lawn gun tip' },
   // The pump stays on the truck, so no Bring list has it: only the Brief and the SOP do, for how to run them (owner 2026-12-28).
-  lawn_rig: { name: 'Honda and Udor pump', machine: 'Udor KAPPA-55/GR5 Pump + Honda GX160' },
+  lawn_rig: { name: 'Udor KAPPA-55/GR5 Pump + Honda GX160', machine: 'Udor KAPPA-55/GR5 Pump + Honda GX160' },
   sprinkler_gauges: { name: 'Sprinkler gauges', machine: 'NYKKOLA sprinkler gauge' },
   push_spreader: { name: 'LESCO spreader', machine: 'LESCO 50 lb broadcast spreader' },
   hand_spreader: { name: 'Hand spreader', machine: 'LESCO 5 lb handheld spreader' },
