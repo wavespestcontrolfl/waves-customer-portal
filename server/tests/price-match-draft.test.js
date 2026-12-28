@@ -2,6 +2,12 @@ const {
   createDraft, listDrafts, getDraft, sendDraft, dismissDraft, resetStuckDraft, markEmail,
 } = require('../services/price-scan/price-match-draft');
 
+// No test in this file sends a real email: the owner's copy of a new draft stays off unless a test switches it on
+// with its own mailer.
+const ownerCopy = process.env.PRICE_MATCH_NOTIFY_OWNER;
+beforeEach(() => { delete process.env.PRICE_MATCH_NOTIFY_OWNER; });
+afterAll(() => { if (ownerCopy !== undefined) process.env.PRICE_MATCH_NOTIFY_OWNER = ownerCopy; });
+
 // Minimal in-memory knex-like stub for the price_match_drafts chains used.
 function makeFakeDb() {
   const rows = [];

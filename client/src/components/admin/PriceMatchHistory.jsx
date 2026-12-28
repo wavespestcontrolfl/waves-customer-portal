@@ -8,36 +8,31 @@ import PriceMatchDraft, { DraftRow } from "./PriceMatchDraft";
 
 const PAGE = 5;
 
-// `again` rises each time the waiting list above has been read again. The earlier emails read again with it: a draft
-// can be written and sent from another tab, so what left the list on this screen is not enough to go by.
+// `again` rises each time the waiting list above has been read again, and the earlier emails then read again too: a
+// draft can be written and sent from another tab, so what left the list on this screen is not enough to go by.
+// One read at a time. A read that follows the waiting list waits for the one on its way, and a tap on Load or Retry
+// waits for it in turn, so no page is dropped and a page always starts after the last line as it is then.
 export default function PriceMatchHistory({ again }) {
   const [rows, setRows] = useState([]);
   const [more, setMore] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(null); // { after }: the read to try again
+  const [failed, setFailed] = useState(null); // { page }: the read to try again, a next page or the list from the top
+  const [asked, setAsked] = useState(null); // "top" or "page": what a tap asked for and is not read yet
   const [open, setOpen] = useState(null); // { id, draft, failed }: the email in the pop-up
-  const reads = useRef({ last: 0, running: 0 });
+  const reads = useRef({ running: false, followed: -1 });
   const opens = useRef(0);
-  const shown = useRef(0);
-  shown.current = rows.length;
+  reads.current.shown = rows.length;
 
   // `after` is the id of the last line, for the next five. Without it the list reads again from the top, as long as
-  // it is now: the server gives 50 at most, so a longer list comes in more than one read. Only the newest read shows.
-  // A `quiet` read is the one that follows the waiting list: it never starts while a read is on its way, so it drops
-  // no page, and it leaves Load alone, so a tap on Load goes ahead of it.
-  const read = useCallback(async (after, quiet) => {
-    if (quiet && reads.current.running) return;
-    const request = ++reads.current.last;
-    reads.current.running += 1;
-    if (!quiet) setBusy(true);
+  // it is now: the server gives 50 at most, so a longer list comes in more than one read.
+  const read = useCallback(async (after, tapped) => {
+    reads.current.running = true;
     try {
-      const want = after ? PAGE : Math.max(PAGE, shown.current);
+      const want = after ? PAGE : Math.max(PAGE, reads.current.shown);
       let drafts = [];
       let data = { more: true };
       while (data.more && drafts.length < want) {
         const from = drafts.length ? drafts[drafts.length - 1].id : after;
         data = await adminFetch(`/admin/price-match/drafts?status=history&limit=${want - drafts.length}${from ? `&before=${from}` : ""}`);
-        if (request !== reads.current.last) return;
         if (!data.drafts.length) break;
         drafts = [...drafts, ...data.drafts];
       }
@@ -45,13 +40,18 @@ export default function PriceMatchHistory({ again }) {
       setMore(data.more);
       setFailed(null);
     } catch {
-      if (request === reads.current.last) setFailed({ after });
+      setFailed({ page: Boolean(after) }); // a new one each time: every read that ends draws the screen again
     } finally {
-      reads.current.running -= 1;
-      if (request === reads.current.last) setBusy(false);
+      reads.current.running = false;
+      if (tapped) setAsked(null);
     }
   }, []);
-  useEffect(() => { read(undefined, again > 0); }, [read, again]);
+  // After every draw: a tap first, then the read that follows the waiting list. The first of those is the screen's own.
+  useEffect(() => {
+    if (reads.current.running) return;
+    if (asked) read(asked === "page" ? rows[rows.length - 1]?.id : undefined, true);
+    else if (reads.current.followed !== again) { reads.current.followed = again; read(); }
+  });
 
   const view = useCallback(async (id) => {
     const request = ++opens.current;
@@ -63,10 +63,7 @@ export default function PriceMatchHistory({ again }) {
       if (request === opens.current) setOpen({ id, failed: true });
     }
   }, []);
-  const close = useCallback(() => {
-    opens.current += 1; // a read still on its way opens nothing
-    setOpen(null);
-  }, []);
+  const close = useCallback(() => { opens.current += 1; setOpen(null); }, []); // a read still on its way opens nothing
 
   if (!rows.length && !failed) return null;
   return (
@@ -75,12 +72,12 @@ export default function PriceMatchHistory({ again }) {
       {rows.map((draft) => <DraftRow key={draft.id} draft={draft} onClick={() => view(draft.id)} />)}
       {failed && (
         <CardBody>
-          <ActionFeedback error onRetry={() => read(failed.after)}>Earlier emails did not load.</ActionFeedback>
+          <ActionFeedback error onRetry={() => setAsked(failed.page ? "page" : "top")}>Earlier emails did not load.</ActionFeedback>
         </CardBody>
       )}
       {more && !failed && (
         <div className="p-3">
-          <Button className="w-full" disabled={busy} onClick={() => read(rows[rows.length - 1].id)}>Load</Button>
+          <Button className="w-full" disabled={Boolean(asked)} onClick={() => setAsked("page")}>Load</Button>
         </div>
       )}
       <Dialog open={Boolean(open)} onClose={close} size="lg">
