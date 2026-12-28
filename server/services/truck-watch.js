@@ -7,7 +7,7 @@
  *   truck-not-started:  it is past the time to leave for the day's first stop and the truck has made no trip today.
  *                       Clears itself when the truck moves, a stop starts, or the stops are gone.
  *   truck-off-hours:    a finished drive on a day off, or outside work hours ("Personal use is not allowed").
- *   truck-extra-stops:  the morning after, one list of the stops that were nowhere we work.
+ *   truck-extra-stop:   a long stop that was nowhere we work, told when the truck drives off again.
  *
  * What a record cannot settle rings nothing: a tracker moved to this technician that day, hours nobody has set, a
  * home base not yet known.
@@ -23,7 +23,7 @@ const { loadDriveMinutes, scheduledSlotStartMs } = require('./no-show-tracking-r
 const { absentTechDays, storedShift } = require('./technician-eligibility');
 const { tellOffice } = require('./tech-alerts');
 const { isStaffMaintenanceEnabled } = require('../middleware/staff-maintenance');
-const { addETDays, endOfETDay, etDateString, etParts, formatETDayDate, formatETTime } = require('../utils/datetime-et');
+const { endOfETDay, etDateString, formatETDayDate, formatETTime } = require('../utils/datetime-et');
 
 const MIN = 60000;
 const HOUR = 60 * MIN;
@@ -44,8 +44,6 @@ const LATE_POSITIONS_MS = 12 * HOUR;
 const LAST_POSITION_MS = 2 * MIN;
 const OUTING_GAP_MS = 3 * HOUR;
 const EXTRA_STOP_MINUTES = 15;
-// The list of yesterday's stops goes out once, on the first tick of these Eastern hours.
-const LIST_HOURS = [7, 8];
 const NEAR_CUSTOMER_DEGREES = 0.15;
 
 const dayLink = (day) => `/admin/dispatch?tab=schedule&date=${day}`;
@@ -59,16 +57,13 @@ const trucks = (day) => db('technicians').where({ role: 'technician', active: tr
 
 /** One technician's failed read never costs the others theirs. */
 async function eachTruck(list, label, run) {
-  let clean = true;
   for (const tech of list) {
     try {
       await run(tech);
     } catch (err) {
-      clean = false;
       logger.error(`[truck-watch] ${label} failed for ${tech.id}: ${errTag(err)}`);
     }
   }
-  return clean;
 }
 
 // ---------- the truck has not started ----------
@@ -228,6 +223,8 @@ function outingsOf(trips, isHome) {
   return first;
 }
 
+const heardLately = (tech, now, types, ms) => db('bouncie_webhook_log').where({ vehicle_imei: tech.imei }).whereIn('event_type', types)
+  .where('received_at', '>=', new Date(now.getTime() - ms)).where('received_at', '<=', now);
 const tripIdOf = ({ payload }) => String(firstPresent(payload.transactionId, payload.transaction_id, payload.tripId, payload.trip_id) || '');
 
 /**
@@ -235,11 +232,9 @@ const tripIdOf = ({ payload }) => String(firstPresent(payload.transactionId, pay
  * sent. A trip's last positions can come hours after its end, so new positions bring the trip back.
  */
 async function justEnded(tech, now) {
-  const events = (types, ms) => db('bouncie_webhook_log').where({ vehicle_imei: tech.imei }).whereIn('event_type', types)
-    .where('received_at', '>=', new Date(now.getTime() - ms)).where('received_at', '<=', now).select('payload');
-  const heard = new Set((await events(['trip-data', 'trip-end'], ENDED_LOOKBACK_MS)).map(tripIdOf));
+  const heard = new Set((await heardLately(tech, now, ['trip-data', 'trip-end'], ENDED_LOOKBACK_MS).select('payload')).map(tripIdOf));
   if (!heard.size) return new Map();
-  const ends = (await events(['trip-end'], LATE_POSITIONS_MS)).filter((row) => heard.has(tripIdOf(row)));
+  const ends = (await heardLately(tech, now, ['trip-end'], LATE_POSITIONS_MS).select('payload')).filter((row) => heard.has(tripIdOf(row)));
   return new Map(ends.map((row) => [tripIdOf(row), { endMs: Date.parse(tripEndTime(row.payload)), point: pointFromPayload(row.payload, 'trip-end') }]));
 }
 
@@ -281,57 +276,50 @@ async function watchDrives(tech, now, places) {
 
 // ---------- stops that were nowhere we work ----------
 
-/** Yesterday's long stops that were not home, a customer, a supplier or one of our places, during the work day. */
-async function extraStops(tech, day, now, places) {
-  const { startMs, endMs } = ctx.etDayBounds(day);
-  const { stops } = await truckStops.loadTruckDay(db, tech.imei, { fromMs: startMs, toMs: endMs, maxGapMeters: places.radius, now: now.getTime() });
-  const long = stops.filter((stop) => stop.minutes >= EXTRA_STOP_MINUTES);
-  const home = long.length ? await homeOf(tech, now) : null;
-  if (!home) return [];
-  const work = await workDay(tech, day, now);
-  const booked = await visitPins(day);
-  const extra = [];
-  for (const stop of long) {
-    // Outside work hours the drive itself was already told.
-    if (outsideWork(work, stop.startMs) || knownPlace(stop, places, home)) continue;
-    if (booked.some((pin) => ctx.within(pin, stop, places.radius))) continue;
-    const near = await nearestCustomer(stop);
-    if (!near || !ctx.isWithin(near.meters, places.radius)) extra.push({ ...stop, place: nearWords(near) });
-  }
-  return extra;
+/** Words for where a stop off the route was; null for a place we know, or outside the work day (that drive was told). */
+async function placeOffRoute(tech, stop, now, places, home) {
+  const day = etDateString(new Date(stop.startMs));
+  if (ctx.dayBeforeMapping(day, tech.bouncie_imei_changed_at) || knownPlace(stop, places, home)) return null;
+  if (outsideWork(await workDay(tech, day, now), stop.startMs)) return null;
+  if ((await visitPins(day)).some((pin) => ctx.within(pin, stop, places.radius))) return null;
+  const near = await nearestCustomer(stop);
+  return near && ctx.isWithin(near.meters, places.radius) ? null : nearWords(near);
 }
 
-const stopLine = (stop) => `${formatETTime(new Date(stop.startMs))} for ${Math.round(stop.minutes)} min ${stop.place}`;
-
-async function listStops(tech, day, now, places) {
-  if (ctx.dayBeforeMapping(day, tech.bouncie_imei_changed_at)) return;
-  const extra = await extraStops(tech, day, now, places);
-  if (!extra.length) return;
-  const saved = await tellOffice({
-    technicianId: tech.id, key: `truck-extra-stops:${tech.id}:${day}`, link: dayLink(day),
-    say: (_who, name) => `${name} made ${extra.length} stop${extra.length === 1 ? '' : 's'} not on the route`,
-    why: () => `${formatETDayDate(new Date(extra[0].startMs))}: ${extra.map(stopLine).join(', ')}`,
-    detail: extra.map((stop) => `${stopLine(stop)}: ${mapLink(stop)}`).join('\n'),
+/** A stop is over, and its length known, when the truck drives off: the next trip's first positions. Late ones count too. */
+async function watchStops(tech, now, places) {
+  if (!await heardLately(tech, now, ['trip-data'], ENDED_LOOKBACK_MS).first('id')) return;
+  const { trips, stops } = await truckStops.loadTruckDay(db, tech.imei, {
+    fromMs: now.getTime() - 24 * HOUR, toMs: now.getTime() + MIN, maxGapMeters: places.radius, now: now.getTime(),
   });
-  if (!saved) throw new Error('not saved');
-}
-
-let listedDay = null;
-async function listYesterday(now) {
-  const day = etDateString(addETDays(now, -1));
-  if (listedDay === day || !LIST_HOURS.includes(etParts(now).hour)) return;
-  const places = await loadPlaces();
-  if (await eachTruck(await trucks(day), 'stop list', (tech) => listStops(tech, day, now, places))) listedDay = day;
+  const long = stops.filter((stop) => stop.minutes >= EXTRA_STOP_MINUTES && stop.endMs >= now.getTime() - LATE_POSITIONS_MS);
+  const home = long.length ? await homeOf(tech, now) : null;
+  if (!home) return;
+  for (const stop of long) {
+    const place = await placeOffRoute(tech, stop, now, places, home);
+    if (!place) continue;
+    const start = new Date(stop.startMs);
+    // Named by the trip that ended there: late positions can move the stop's times, never that.
+    const { tripId } = trips.find((trip) => trip.endMs === stop.startMs);
+    await tellOffice({
+      technicianId: tech.id, key: `truck-extra-stop:${tech.id}:${tripId}`, link: dayLink(etDateString(start)),
+      say: (_who, name) => `${name} made a stop not on the route`,
+      why: () => `${formatETDayDate(start)}, ${formatETTime(start)} to ${formatETTime(new Date(stop.endMs))}, ${place}`,
+      detail: `Where it was: ${mapLink(stop)}`,
+    });
+  }
 }
 
 /** The three watches. Silent in staff maintenance, like the rest of the tick. Never throws. */
 async function runTruckWatch(now = new Date()) {
   if (isStaffMaintenanceEnabled()) return;
-  const drives = async () => {
+  const moves = async () => {
     const places = await loadPlaces();
-    await eachTruck(await trucks(etDateString(now)), 'drive', (tech) => watchDrives(tech, now, places));
+    const list = await trucks(etDateString(now));
+    await eachTruck(list, 'drive', (tech) => watchDrives(tech, now, places));
+    await eachTruck(list, 'stop', (tech) => watchStops(tech, now, places));
   };
-  for (const [label, watch] of [['starts', watchStarts], ['drives', drives], ['stop list', listYesterday]]) {
+  for (const [label, watch] of [['starts', watchStarts], ['moves', moves]]) {
     await watch(now).catch((err) => logger.error(`[truck-watch] ${label} failed: ${errTag(err)}`));
   }
 }
