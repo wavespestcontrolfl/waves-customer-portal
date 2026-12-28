@@ -6,7 +6,7 @@
  * It draws the routes it is given: each technician's photo where they are, a line through the stops they still have, and a dot per
  * stop. A line follows the roads where they are known (`roads`), and is straight where they are not. A finished stop is a small
  * check, a late one is red, one nobody has is gray. With every technician on the map only the next stop and late ones carry their
- * words; with one, each stop does.
+ * words; with one, each stop does. The area of a storm warning (`storms`) has a red outline.
  *
  * Drag to reassign (a wide screen with everyone on it): on dragend the drop point is hit-tested against the rows with
  * document.elementFromPoint, up to a [data-tech-card-id] ancestor, and drag.drop(jobId, techId) saves it. Elsewhere it does
@@ -16,7 +16,7 @@
  * The API key is VITE_GOOGLE_MAPS_API_KEY and MUST be HTTP-referrer restricted in the Google Cloud Console.
  */
 import { useEffect, useRef, useState } from 'react';
-import { GoogleMap, MarkerF, OverlayViewF, PolylineF, useJsApiLoader } from '@react-google-maps/api';
+import { GoogleMap, MarkerF, OverlayViewF, PolygonF, PolylineF, useJsApiLoader } from '@react-google-maps/api';
 import { arrivalWords, timeOf } from '../../pages/admin/board/routes';
 import { customerOf } from '../../pages/admin/board/whereabouts';
 import { cn } from '../ui';
@@ -38,6 +38,7 @@ export const TECH_COLORS = ['#04395E', '#F0A500', '#0A7EC2', '#2E7D32', '#6D28D9
 // White does not read on the gold one.
 const NAME_INK = { '#F0A500': '#04395E' };
 const LATE = '#C8312F';
+const STORM = { strokeColor: LATE, strokeWeight: 3, fillColor: LATE, fillOpacity: 0.12, clickable: false, zIndex: 0 };
 const NOBODY = '#71717A';
 const DONE = '#64748B';
 
@@ -136,7 +137,7 @@ const middleOf = (points) => {
 };
 
 /** `routes` are the ones to show, `shown` says whose they are ("all", or a technician), `loose` the visits nobody has. */
-export default function DispatchMap({ routes, roads = {}, done, loose = [], shown, gestureHandling = 'auto', onOpenTech, onOpenJob, drag }) {
+export default function DispatchMap({ routes, roads = {}, storms = [], done, loose = [], shown, gestureHandling = 'auto', onOpenTech, onOpenJob, drag }) {
   const { isLoaded, loadError } = useJsApiLoader({ id: 'google-map-script', googleMapsApiKey: MAPS_KEY });
   const [map, setMap] = useState(null);
   const stops = routes.flatMap((route) => route.stops.map((stop) => ({ ...stop, route })));
@@ -154,6 +155,7 @@ export default function DispatchMap({ routes, roads = {}, done, loose = [], show
     <div className="absolute inset-0" data-own-swipe>
       <GoogleMap mapContainerStyle={FILLS} center={DEFAULT_CENTER} zoom={11} onLoad={setMap}
         options={{ gestureHandling, streetViewControl: false, mapTypeControl: false, fullscreenControl: false, isFractionalZoomEnabled: true }}>
+        {storms.map((area, place) => <PolygonF key={place} path={area} options={STORM} />)}
         {routes.map((route) => <RouteLine key={route.tech.id} route={route} road={roads[route.tech.id]} />)}
         {done.map((job) => <JobMarker key={job.id} job={job} icon={check()} zIndex={1} onOpen={() => onOpenJob(job.id)} />)}
         {loose.map((job) => <JobMarker key={job.id} job={job} icon={dot(NOBODY)} zIndex={2} onOpen={() => onOpenJob(job.id)} drag={drag} />)}

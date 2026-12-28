@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const { adminFetch } = vi.hoisted(() => ({ adminFetch: vi.fn() }));
 vi.mock('../../../utils/admin-fetch', () => ({ adminFetch }));
 
-import { arrivalWords, rainWords, timeOf, useArrivals, useRoads, useRoutes } from './routes';
+import { arrivalWords, timeOf, useArrivals, useRoads, useRoutes, weatherWords } from './routes';
 
 const tech = (id, name, patch) => ({ id, name, status: 'idle', current_job_id: null, out_today: false, ...patch });
 const job = (id, technician, start, patch) => ({ id, technician_id: technician, status: 'confirmed', window_start: start, ...patch });
@@ -85,8 +85,9 @@ describe('asking for the arrivals', () => {
   });
 });
 
-it('says rain only when it is likely, and not for someone who is out', () => {
-  expect([null, undefined, 0, 49, 50, 60].map((rain) => rainWords({ rain }))).toEqual([null, null, null, null, 'Rain 50%', 'Rain 60%']);
+it('says the weather only where it matters, and not for someone who is out', () => {
+  expect([null, undefined, 0, 49, 50, 60].map((rain) => weatherWords({ rain }))).toEqual([[], [], [], [], ['Rain 50%'], ['Rain 60%']]);
+  expect(weatherWords({ rain: 80, storms: true, wind: 28, heat: 106 })).toEqual(['Storms 80%', 'Wind 28 mph', 'Feels like 106\u00b0']);
   const wet = { t1: [{ ...stop('a'), rain: 60 }] };
   const rainOf = (patch) => routes([tech('t1', 'Tech One', patch)], [job('a', 't1', '09:00')], wet)[0].stops[0].rain;
   expect([rainOf(), rainOf({ out_today: true })]).toEqual([60, null]);

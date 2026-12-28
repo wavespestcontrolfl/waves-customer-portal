@@ -7932,13 +7932,24 @@ router.get('/board', requireAdmin, async (req, res, next) => {
 });
 
 // GET /api/admin/dispatch/arrivals: when each technician reaches the stops they still have today, in the order they drive them.
-// { arrivals: { [technicianId]: [{ job_id, arrival_min, late, rain }] } }. Apart from /board, which stays fast.
+// { arrivals: { [technicianId]: [{ job_id, arrival_min, late, rain, storms, wind, heat }] } }. Apart from /board, which stays fast.
 router.get('/arrivals', requireAdmin, async (req, res, next) => {
   try {
     res.json({ arrivals: await require('../services/scheduling/live-arrivals').loadLiveArrivals() });
   } catch (err) {
     logger.error(`[dispatch/arrivals] lookup failed: ${err.message}`);
     next(err);
+  }
+});
+
+// GET /api/admin/dispatch/storm-warnings: what the National Weather Service warns of now in our counties, for Board.
+// { warnings: [{ id, event, ends, areas: [[{ lat, lng }]] }] }. Not known is a 503, never an empty list.
+router.get('/storm-warnings', requireAdmin, async (req, res, next) => {
+  try {
+    const warnings = await require('../services/weather-forecast').getStormWarnings();
+    return warnings ? res.json({ warnings }) : res.status(503).json({ error: 'The storm warnings did not load.' });
+  } catch (err) {
+    return next(err);
   }
 });
 
