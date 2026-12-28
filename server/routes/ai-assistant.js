@@ -511,18 +511,8 @@ router.get('/admin/calls', adminAuthenticate, officeMessagesAccess, async (req, 
     ]);
     const callIds = calls.map((call) => call.id).filter(Boolean);
     const routeDecisionByCall = new Map();
-
-    if (callIds.length && await tableExists('route_decisions')) {
-      const decisionRows = await db('route_decisions')
-        .whereIn('call_log_id', callIds)
-        .select('route_decisions.*');
-      for (const row of decisionRows) {
-        const selected = preferredRouteDecisionForFeedback([
-          routeDecisionByCall.get(row.call_log_id),
-          row,
-        ]);
-        if (selected) routeDecisionByCall.set(row.call_log_id, selected);
-      }
+    for (const row of await db('route_decisions').whereIn('call_log_id', callIds)) {
+      routeDecisionByCall.set(row.call_log_id, preferredRouteDecisionForFeedback([routeDecisionByCall.get(row.call_log_id), row]));
     }
 
     const decoratedCalls = await decorateCalls(db, calls);
