@@ -124,9 +124,9 @@ postgres('real margins (live Postgres)', () => {
     const margins = await read();
     const [lawn, mosquito] = ['lawn', 'mosquito'].map((key) => serviceOf(margins, key));
     expect(lawn).toMatchObject({ onJobMinutes: 60, driveMinutes: 30, trips: 1, trackedTrips: 1, billed: 100, products: 5, other: 0 });
-    // Measured: the GPS drive and the products. The hour on the job is the owner's standard.
+    // Measured: the GPS drive, its third of the van, and the products. The hour on the job is the owner's standard.
     // Yours: $10 on the job, $5 driving + $5 miles, $3 van, $5 products. Buyer: $30 + $15 at the all-in rate, $5 products.
-    expect(lawn.yours).toEqual({ labor: 10, drive: 10, van: 3, cost: 28, measuredPct: 54, kept: 72, marginPct: 72, keptPerHour: 48 });
+    expect(lawn.yours).toEqual({ labor: 10, drive: 10, van: 3, cost: 28, measuredPct: 57, kept: 72, marginPct: 72, keptPerHour: 48 });
     expect(lawn.buyer).toEqual({ labor: 30, drive: 15, van: 0, cost: 50, measuredPct: 40, kept: 50, marginPct: 50, keptPerHour: 33.33 });
     expect(mosquito.yours).toEqual(lawn.yours);
     expect(mosquito.buyer).toEqual(lawn.buyer);
@@ -147,6 +147,13 @@ postgres('real margins (live Postgres)', () => {
     const bait = [{ product_id: randomUUID(), qty: 16, unit: 'g', line: 6, source: 'service_product_usage_default' }];
     await visit('2026-12-12', 'Rodent Bait Station Service', { products_cost: 6, products_used: JSON.stringify(bait), total_cost: 10 }); // $4 of bills, no time
     expect(await share('rodent')).toBe(40);
+  });
+
+  it('counts the default miles of a GPS drive with no mileage as an estimate', async () => {
+    await visit('2026-12-10', 'Lawn Care Service', { labor_cost: 40, drive_cost: 8, total_cost: 48, revenue: 100 }, { leg: { drive_minutes: 30, drive_miles: null } });
+    const { yours, buyer } = serviceOf(await read(), 'lawn');
+    expect(yours.measuredPct).toBe(Math.round((6 / yours.cost) * 100)); // half an hour of pay and $1 of van
+    expect(buyer.measuredPct).toBe(33); // $15 of $45: this column has no mileage of its own
   });
 
   it('has no Yours column while the cost cards are switched off', async () => {

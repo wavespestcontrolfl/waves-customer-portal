@@ -110,7 +110,8 @@ async function drivesByVisit(db, rows) {
     const trip = [leg.leg_group_key, leg.technician_id, dateOnlyString(leg.service_date)].join();
     const first = !taken.has(trip);
     taken.add(trip);
-    return [leg.scheduled_service_id, first ? jobCosting.driveOfLeg(leg) : NO_DRIVE];
+    // What the leg does not hold, driveOfLeg fills with a default.
+    return [leg.scheduled_service_id, first ? { ...jobCosting.driveOfLeg(leg), timed: leg.drive_minutes != null, metered: leg.drive_miles != null } : NO_DRIVE];
   }));
 }
 
@@ -138,38 +139,41 @@ async function cardsByTechnician(db, technicianIds, today) {
 
 const DEFAULT_DRIVE = { minutes: jobCosting.DEFAULT_DRIVE_MINUTES_PER_STOP, miles: jobCosting.DEFAULT_DRIVE_MILES_PER_STOP };
 
-/** A visit's time at a cost card. Pay and the vehicle are each rounded once, as job costing rounds them, then shared out. */
-function cardCents(card, onJob, drive) {
+/** A visit's time at a cost card. Pay and the vehicle are each rounded once, as job costing rounds them, then shared out. `timed`: the job was, by the clock. */
+function cardCents(card, onJob, drive, timed) {
   const hours = (onJob + drive.minutes) / 60;
   const labor = Math.round((onJob / 60) * card.laborPerWorkedHourCents);
   const van = Math.round(hours * card.vehicle.fixedPerWorkedHourCents);
   const pay = Math.round(hours * card.laborPerWorkedHourCents);
   const vehicle = Math.round((drive.miles * card.vehicle.perMileTenThousandths) / 100 + hours * card.vehicle.fixedPerWorkedHourCents);
-  return { labor, drive: pay - labor + vehicle - van, van };
+  const vanOnJob = hours > 0 ? Math.round((van * onJob) / 60 / hours) : 0;
+  const measured = (timed ? labor + vanOnJob : 0) + (drive.timed ? pay - labor + van - vanOnJob : 0) + (drive.metered ? vehicle - van : 0);
+  return { labor, drive: pay - labor + vehicle - van, van, measured };
 }
 
 /** One visit's minutes, and its time in cents on both bases. */
 function timeOf(visit, { rateOn, drives, cards, buyerRate }) {
   // A cost row typed in by hand has no visit and no minutes to price again, so both columns keep the costs typed.
   if (!visit.scheduled_service_id) {
-    const typed = { labor: toCents(visit.labor_cost), drive: toCents(visit.drive_cost), van: 0 };
-    return { onJob: 0, drive: 0, drove: false, tracked: false, timed: true, driveMeasured: true, yours: typed, buyer: typed };
+    const [labor, drive] = [toCents(visit.labor_cost), toCents(visit.drive_cost)];
+    const typed = { labor, drive, van: 0, measured: labor + drive };
+    return { onJob: 0, drive: 0, drove: false, tracked: false, yours: typed, buyer: typed };
   }
   const onJob = visit.charged_on_job_minutes != null ? num(visit.charged_on_job_minutes) : (num(visit.labor_cost) / rateOn(dateOnlyString(visit.service_date))) * 60;
   const leg = drives.get(visit.scheduled_service_id);
   const drove = droveTo(visit) && leg !== NO_DRIVE; // a trip shared with another visit is that visit's
   const drive = drove ? leg || DEFAULT_DRIVE : NO_DRIVE;
   const card = cards.get(visit.technician_id);
+  // Minutes equal to the booked length are the booked length: job costing falls back to it when nothing timed the job.
+  const timed = jobCosting.standardLaborMinutesFor(visit) == null && Math.round(onJob) !== num(visit.estimated_duration_minutes);
+  const [labor, driving] = [onJob, drive.minutes].map((minutes) => Math.round((minutes / 60) * buyerRate * 100));
   return {
     onJob,
     drive: drive.minutes,
     drove,
     tracked: drove && Boolean(leg),
-    // Minutes equal to the booked length are the booked length: job costing falls back to it when nothing timed the job.
-    timed: jobCosting.standardLaborMinutesFor(visit) == null && Math.round(onJob) !== num(visit.estimated_duration_minutes),
-    driveMeasured: Boolean(leg),
-    yours: card && cardCents(card, onJob, drive),
-    buyer: { labor: Math.round((onJob / 60) * buyerRate * 100), drive: Math.round((drive.minutes / 60) * buyerRate * 100), van: 0 },
+    yours: card && cardCents(card, onJob, drive, timed),
+    buyer: { labor, drive: driving, van: 0, measured: (timed ? labor : 0) + (drive.timed ? driving : 0) },
   };
 }
 
@@ -208,7 +212,7 @@ function basisOf(visits, basis) {
   const [labor, drive, van] = ['labor', 'drive', 'van'].map((part) => sum(visits, (visit) => visit[basis][part]));
   const billed = sum(visits, (visit) => visit.billed);
   const cost = labor + drive + van + sum(visits, (visit) => visit.products + visit.other);
-  const measured = sum(visits, (visit) => (visit.timed ? visit[basis].labor + visit[basis].van : 0) + (visit.driveMeasured ? visit[basis].drive : 0) + visit.products - visit.guessedProducts + visit.other);
+  const measured = sum(visits, (visit) => visit[basis].measured + visit.products - visit.guessedProducts + visit.other);
   // An hour's profit comes only from visits whose time is known: the others would add money and no hours.
   const timed = visits.filter((visit) => !visit.noTime);
   const hours = sum(timed, (visit) => visit.onJob + visit.drive) / 60;
