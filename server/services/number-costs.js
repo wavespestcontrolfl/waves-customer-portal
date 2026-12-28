@@ -7,9 +7,9 @@
  */
 const { addETDays, etDateString, etMonthStart } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
-const { getRealMargins, finished, visitsLeftOut, NO_PRODUCTS_EXPECTED, UNTREATED } = require('./real-margins');
+const { getRealMargins, finished, serviceKeyOf, visitsLeftOut, NO_PRODUCTS_EXPECTED, UNTREATED } = require('./real-margins');
 const { movedMonths } = require('./margin-days');
-const { pricedLawnProgram } = require('./planned-costs');
+const { LISTED_SERVICES, pricedLawnProgram, unpricedUsage } = require('./planned-costs');
 const { monthRange, getBookCosts } = require('./book-costs');
 const { OFFICE_CATEGORIES } = require('./monthly-financial-snapshot');
 const { leaveOutPayRunCategory } = require('./pay-run-books');
@@ -90,14 +90,15 @@ async function visitsCosted(conn, now) {
   const named = (fits) => [...new Set(products.filter(fits).map((product) => product.name))];
   const [stale, unpriced] = [named((product) => product.stale), named((product) => product.unpriced > 0 || product.price == null)];
   const program = await pricedLawnProgram(conn);
-  const unplanned = [...new Set([...(program?.steps.values() || [])].flatMap((step) => step.missing))];
+  const listed = (await unpricedUsage(conn)).filter((row) => LISTED_SERVICES.includes(serviceKeyOf({ service_type: row.service_type, revenue: 1 })));
+  const unplanned = [...new Set([...[...(program?.steps.values() || [])].flatMap((step) => step.missing), ...listed.map((row) => row.product_name)])];
   const visits = (rows) => some(rows.map((row) => `${row.service_type || 'Visit'} ${dateOnlyString(row.date)}`));
   return answer('Costs of finished visits', [
     missing.length && `${missing.length} finished but not on Margins, with no costs or costs it cannot count (${visits(missing)})`,
     bare.length && `${bare.length} in the last week with no product cost (${visits(bare)})`,
     unpriced.length && `${unpriced.length} used products with no price, now or on some visits (${some(unpriced)})`,
     stale.length && `${stale.length} used products with an out-of-date price (${some(stale)})`,
-    unplanned.length && `${unplanned.length} products on the lawn plan with no price, or a rate that cannot be priced (${some(unplanned)})`,
+    unplanned.length && `${unplanned.length} products on a service plan with no price, or a rate that cannot be priced (${some(unplanned)})`,
   ].filter(Boolean), 'every visit has its costs and products, at prices that are up to date');
 }
 
