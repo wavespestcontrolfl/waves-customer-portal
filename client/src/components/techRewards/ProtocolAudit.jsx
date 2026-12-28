@@ -8,6 +8,7 @@ import { Input } from '../ui/Input';
 import { Radio } from '../ui/Radio';
 import { Table, TBody, TD, TH, THead, TR } from '../ui/Table';
 import { Textarea } from '../ui/Textarea';
+import { UiSurface } from '../ui/UiSurface';
 import { adminFetch } from '../../lib/adminFetch';
 import { etDateString } from '../../lib/timezone';
 import { dayLabel } from '../payroll/payrollFormat';
@@ -30,7 +31,6 @@ const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 const protocolWords = protocol => (protocol
   ? [protocol.version && `version ${protocol.version}`, (protocol.windowTitle || protocol.windowKey) && `window ${protocol.windowTitle || protocol.windowKey}`].filter(Boolean).join(' · ')
   : 'not recorded');
-const photoCountWords = counts => Object.entries(counts || {}).map(([type, n]) => `${n} ${type}`).join(', ');
 const productAmount = p => [
   p.rate != null ? `${p.rate} ${p.rateUnit || ''}`.trim() : null,
   p.area,
@@ -43,7 +43,7 @@ function Products({ products }) {
     <THead><TR><TH>Product</TH><TH>Amount</TH><TH>Targets</TH></TR></THead>
     <TBody>
       {products.map((p, i) => <TR key={`${p.name}-${i}`}>
-        <TD data-label="Product">{p.name}</TD>
+        <TD className="font-medium">{p.name}</TD>
         <TD data-label="Amount">{productAmount(p) || 'Not recorded'}</TD>
         <TD data-label="Targets">{p.targets.length ? p.targets.join(', ') : 'None listed'}</TD>
       </TR>)}
@@ -121,9 +121,6 @@ function VisitCard({ visit, onSaved }) {
         {[LINE_WORDS[visit.serviceLine], visit.customerName, visit.protocolName, visit.areaSqft ? `${visit.areaSqft} sq ft` : null].filter(Boolean).join(' · ')}
       </p>
       <p className="m-0 text-ui-caption text-ink-secondary">{protocolLabel}: {protocolWords(visit.protocol)}</p>
-      <p className="m-0 text-ui-caption text-ink-secondary">
-        {visit.counts.products} products · {visit.counts.photos} photos{visit.counts.photos ? ` (${photoCountWords(visit.counts.photosByType)})` : ''}
-      </p>
     </div>
     <Products products={visit.products} />
     <Photos photos={visit.photos} totalCount={visit.counts.photos} />
@@ -158,7 +155,7 @@ export default function ProtocolAudit() {
     }),
   }));
 
-  return <Card className="grid gap-4 p-4" aria-label="Audit">
+  return <UiSurface density="comfortable"><Card className="grid gap-4 p-4" aria-label="Audit">
     <div className="flex flex-wrap items-end gap-2">
       <Field label="Month"><Input data-swipe-free type="month" value={month} onChange={event => MONTH_RE.test(event.target.value) && setMonth(event.target.value)} /></Field>
       <Button type="button" onClick={() => setReloadTick(t => t + 1)}>Reload</Button>
@@ -175,5 +172,5 @@ export default function ProtocolAudit() {
       </h3>
       {tech.visits.map(visit => <VisitCard key={visit.scheduledServiceId} visit={visit} onSaved={mark => applyMark(tech.id, mark, board.month)} />)}
     </section>)}
-  </Card>;
+  </Card></UiSurface>;
 }
