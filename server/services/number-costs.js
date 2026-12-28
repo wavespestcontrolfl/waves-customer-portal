@@ -14,8 +14,7 @@ const { OFFICE_CATEGORIES } = require('./monthly-financial-snapshot');
 const { leaveOutPayRunCategory } = require('./pay-run-books');
 const featureGates = require('../config/feature-gates');
 
-// Every other expense category, left out of office cost on purpose. One in neither list is reported, so new money is never dropped
-// unseen. Rent is in neither: nobody has said yet whether it is an office cost.
+// Every other expense category, left out of office cost on purpose. One in neither list is reported, so new money is never dropped unseen.
 const NOT_OFFICE = [
   'Home Office', 'Interest', 'Depreciation', // the owner's home, and not running costs
   'Supplies', 'Tools & Equipment', 'Uniforms', 'Vehicle Expenses', 'Contract Labor', 'Insurance', 'Repairs & Maintenance', 'Travel', // the field

@@ -32,6 +32,7 @@ const logger = require('./logger');
 const OFFICE_CATEGORIES = [
   'Legal & Professional',
   'Office Expenses',
+  'Rent', // the office's rent; home rent is Home Office
   'Utilities',
   'Software & Technology',
   'AI Tools',

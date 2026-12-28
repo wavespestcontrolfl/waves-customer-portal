@@ -58,12 +58,14 @@ postgres('costs and margins against a second record (live Postgres)', () => {
     await expense('Office Expenses', 20);
     await expense('Utilities', 80, { tax_deductible_amount: 50 });
     await expense('Home Office', 900);
+    if (!(await trx('expense_categories').where({ name: 'Rent' }).first('id'))) await trx('expense_categories').insert({ name: 'Rent' }); // made on the live books, not by a migration
+    await expense('Rent', 500); // the office
     await expense('Supplies', 300);
     await expense('Software & Technology', 7, { scheduled_service_id: (await visit('2003-11-10', 'Lawn Care Service', { total_cost: 12 })).scheduled_service_id }); // on a visit, still an office bill
-    await store(217);
-    expect(await check('number_office')).toEqual({ off: false, line: 'Office cost in 2003-11: the screens agree on $177.00.' });
+    await store(717);
+    expect(await check('number_office')).toEqual({ off: false, line: 'Office cost in 2003-11: the screens agree on $677.00.' });
     await trx('monthly_financial_snapshots').where({ month: '2003-11-01' }).update({ office_cost: 1147 });
-    expect(await check('number_office')).toEqual({ off: true, line: 'Office cost in 2003-11: the screens differ (Margins $177.00, Costs $177.00, the saved month $1,107.00).' });
+    expect(await check('number_office')).toEqual({ off: true, line: 'Office cost in 2003-11: the screens differ (Margins $677.00, Costs $677.00, the saved month $1,107.00).' });
   });
 
   test('office cost: a month is judged from the 2nd, once it is stored, and one never stored is named', async () => {
@@ -139,6 +141,8 @@ postgres('costs and margins against a second record (live Postgres)', () => {
     const declined = await visit('2003-12-18', 'Lawn Care Service', { products_cost: 0 }); // nothing was applied
     const [record] = await trx('service_records').insert({ scheduled_service_id: declined.scheduled_service_id, customer_id, technician_id, service_date: '2003-12-18', service_type: 'Lawn Care Service', status: 'completed', structured_notes: JSON.stringify({ visitOutcome: 'customer_declined' }) }).returning('id');
     await trx('job_costs').where({ id: declined.id }).update({ service_record_id: record.id });
+    expect((await check('number_costed')).off).toBe(false);
+    await trx('service_records').where({ id: record.id }).update({ structured_notes: JSON.stringify({ visitOutcome: 'completed', noPesticideApplied: true }) });
     // Costs typed in against the visit's record, not the visit.
     const typed = await visit('2003-12-17', 'Pest Control Service', null);
     const service_record_id = randomUUID();
