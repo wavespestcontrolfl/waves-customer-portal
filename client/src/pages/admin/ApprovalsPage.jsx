@@ -42,15 +42,18 @@ export default function ApprovalsPage() {
   const [busy, setBusy] = useState("");
   const load = useCallback(async () => {
     try {
-      setItems((await adminFetch("/admin/intelligence-bar/waiting")).waiting || []);
+      const { waiting } = await adminFetch("/admin/intelligence-bar/waiting?from=claude");
+      const receivedAt = Date.now();
+      setItems(waiting.map((item) => (item.card ? { ...item, card: { ...item.card, receivedAt } } : item)));
       setFailed("");
     } catch { setFailed("Approvals did not load."); }
   }, []);
   useEffect(() => { load(); }, [load]);
   useVisiblePageRefresh(load, { intervalMs: 120_000 });
 
-  // The card is made again at the tap, from the records as they are now.
+  // A card ends after 10 minutes. One that ended is made again at the tap, from the records as they are now.
   const review = async (item) => {
+    if (item.card && item.card.receivedAt + item.card.expiresInMs > Date.now()) { setOpen({ item, card: item.card }); return; }
     setBusy(item.id);
     try {
       const { pendingAction } = await adminFetch("/admin/intelligence-bar/show-again", { method: "POST", body: JSON.stringify({ pending_action_id: item.id }) });
@@ -59,7 +62,7 @@ export default function ApprovalsPage() {
     } catch (err) { setFailed(err.message || "That did not open."); }
     setBusy("");
   };
-  const decided = (item) => setItems((was) => was.filter(({ id }) => id !== item.id));
+  const decided = (item) => setItems((was) => was.filter(({ taskId }) => taskId !== item.taskId));
 
   return (
     <UiSurface density="comfortable">
@@ -76,7 +79,7 @@ export default function ApprovalsPage() {
           </Card>
         )}
       </div>
-      {open && <ApprovalDialog key={open.card.id} open={open} next={items.find(({ id }) => id !== open.item.id)} onClose={() => setOpen(null)} onDecided={decided} onNext={review} />}
+      {open && <ApprovalDialog key={open.card.id} open={open} next={items.find(({ taskId }) => taskId !== open.item.taskId)} onClose={() => { setOpen(null); load(); }} onDecided={decided} onNext={review} />}
     </UiSurface>
   );
 }

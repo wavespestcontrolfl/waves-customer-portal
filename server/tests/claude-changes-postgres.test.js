@@ -1,5 +1,5 @@
-/** Changes Claude asks for with the owner's key (services/claude-changes.js): the real key, card store, "Waiting for you"
- * list and confirm route on real Postgres. No model runs. Needs DATABASE_URL. Made-up people only. */
+/** Changes Claude asks for with the owner's key (services/claude-changes.js): the real key, card store, Approvals list,
+ * its bell and the confirm route on real Postgres. No model runs. Needs DATABASE_URL. Made-up people only. */
 const crypto = require('crypto');
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
@@ -22,7 +22,8 @@ suite('a change Claude asks for', () => {
   const use = async (name, args) => JSON.parse((await rpc('tools/call', { name, arguments: args })).content[0].text);
   const access = (body) => send('PUT', '/api/admin/claude-access', staff(), body);
   const rename = (city = 'Nokomis') => use('suggest_change', { change: 'update_customer', input: { customer_id: customer, updates: { city } }, why: 'Fix the city for Test Customer' });
-  const waiting = async (as = staff()) => (await send('GET', `${IB}/waiting`, as)).body.waiting;
+  const waiting = async (as = staff()) => (await send('GET', `${IB}/waiting?from=claude`, as)).body.waiting;
+  const bells = () => db('notifications').whereRaw("metadata->>'dedupeKey' = ?", [`approvals:${owner}`]).select('id', 'link', 'metadata', 'read_at', 'done_at');
   const confirm = (card, token = staff()) => send('POST', `${IB}/confirm-action`, token, { pending_action_id: card.id, contract_hash: card.contract_hash });
   const cityNow = async () => (await db('customers').where({ id: customer }).first('city')).city;
 
@@ -50,6 +51,7 @@ suite('a change Claude asks for', () => {
   }, 60000);
   beforeEach(async () => {
     delete process.env.IB_WRITES_DISABLED;
+    await db('notifications').whereIn('id', (await bells()).map(({ id }) => id)).del();
     await db('ib_pending_actions').where({ requested_by: owner }).del();
     await db('ib_tasks').where({ actor_id: owner }).del();
     await db('claude_access').where({ technician_id: owner }).del();
@@ -59,6 +61,7 @@ suite('a change Claude asks for', () => {
   afterAll(async () => {
     if (server) await new Promise((resolve) => { server.close(resolve); });
     if (db) {
+      await db('notifications').whereIn('id', (await bells()).map(({ id }) => id)).del();
       await db('ib_pending_actions').where({ requested_by: owner }).del();
       await db('ib_tasks').where({ actor_id: owner }).del();
       await db('audit_log').where({ actor_id: owner }).del().catch(() => {});
@@ -74,7 +77,8 @@ suite('a change Claude asks for', () => {
     expect(asked.data).toMatchObject({ waiting_for_owner: true });
     expect(await cityNow()).toBe('Venice');
     const [item] = await waiting();
-    expect(item).toMatchObject({ said: 'Fix the city for Test Customer', byClaude: true, tool: 'update_customer' });
+    expect(item).toMatchObject({ said: 'Fix the city for Test Customer', title: expect.stringMatching(/^Change .*record$/), fact: expect.any(String), tool: 'update_customer' });
+    expect((await send('GET', `${IB}/waiting`, staff())).body.waiting).toEqual([]);
     expect((await confirm(item.card)).body).toMatchObject({ success: true });
     expect(await cityNow()).toBe('Nokomis');
     expect(await waiting()).toEqual([]);
@@ -91,7 +95,28 @@ suite('a change Claude asks for', () => {
     expect(await cityNow()).toBe('Venice');
   });
 
-  test('a card that ran out is made again for a day, then it is gone', async () => {
+  test('one bell rings for each new request and closes itself only when the last one is decided', async () => {
+    await rename();
+    const [first] = await bells();
+    expect(first).toMatchObject({ link: '/admin/approvals', read_at: null, done_at: null, metadata: { ownerOnly: true } });
+    await db('notifications').where({ id: first.id }).update({ read_at: new Date() });
+    await rename('Osprey');
+    expect(await bells()).toEqual([expect.objectContaining({ id: first.id, read_at: null, done_at: null })]);
+    const [newest] = await waiting();
+    const drop = ({ id }) => send('POST', `${IB}/cancel-action`, staff(), { pending_action_id: id });
+    expect((await drop(newest)).status).toBe(200);
+    for (const left of await waiting()) {
+      expect((await bells())[0].done_at).toBeNull();
+      expect((await drop(left)).status).toBe(200);
+    }
+    expect((await bells())[0].done_at).not.toBeNull();
+    await rename('Laurel');
+    expect(await bells()).toEqual([expect.objectContaining({ id: first.id, read_at: null, done_at: null })]);
+    await confirm((await waiting())[0].card);
+    expect((await bells())[0].done_at).not.toBeNull();
+  });
+
+  test('a card that ran out is made again, however long the request waited', async () => {
     await rename();
     const [item] = await waiting();
     await db('ib_pending_actions').where({ id: item.id }).update({ expires_at: new Date(Date.now() - 1000) });
@@ -100,8 +125,16 @@ suite('a change Claude asks for', () => {
     expect((await confirm(again.body.pendingAction)).body).toMatchObject({ success: true });
     expect(await cityNow()).toBe('Nokomis');
     await rename('Osprey');
-    await db('ib_tasks').where({ actor_id: owner }).update({ created_at: new Date(Date.now() - 25 * 3600 * 1000) });
-    expect(await waiting()).toEqual([]);
+    const long = new Date(Date.now() - 40 * 86400 * 1000);
+    await db('ib_pending_actions').where({ requested_by: owner, status: 'pending' }).update({ expires_at: long });
+    await db('ib_tasks').where({ actor_id: owner }).update({ created_at: long, expires_at: long, lease_expires_at: long });
+    await require('../services/intelligence-bar/tasks').purgeExpiredTasks();
+    const [old, ...rest] = await waiting();
+    expect(rest).toEqual([]);
+    expect(await db('ib_tasks').where({ actor_id: owner })).toHaveLength(1);
+    const late = await send('POST', `${IB}/show-again`, staff(), { pending_action_id: old.id });
+    expect((await confirm(late.body.pendingAction)).body).toMatchObject({ success: true });
+    expect(await cityNow()).toBe('Osprey');
   });
 
   test('a request that waited through the nightly cleanup still opens as a fresh card', async () => {
