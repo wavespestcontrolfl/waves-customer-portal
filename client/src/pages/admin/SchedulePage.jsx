@@ -119,6 +119,7 @@ import TreeShrubMixSheet from "../../components/admin/TreeShrubMixSheet";
 import MixSheet from "../../components/protocols/MixSheet";
 import VisitDiagnose, { OVER_VISIT } from "../../components/admin/VisitDiagnose";
 import ServiceMixSheet from "../../components/admin/ServiceMixSheet";
+import EquipmentSection from "../../components/schedule/EquipmentSection";
 import { OnSiteContactSection } from "../../components/schedule/OnSiteContactRow";
 import { ScheduleAccessSection } from "../../components/schedule/ScheduleAccess";
 import LawnMixSheet from "../../components/admin/LawnMixSheet";
@@ -1857,7 +1858,6 @@ const EDIT_FALLBACK_SERVICES = [
     items: [
       { name: "Pest Control Service", serviceKey: "one_time_pest_control" },
       { name: "Mosquito Control Service", serviceKey: "mosquito_one_time" },
-      { name: "Tick Control Service", serviceKey: "tick_control" },
       { name: "Wasp Control Service", serviceKey: "bee_wasp_removal" },
       { name: "Quarterly Pest Control Service", serviceKey: "pest_general_quarterly" },
       { name: "Bi-Monthly Pest Control Service", serviceKey: "pest_general_bimonthly" },
@@ -1867,7 +1867,7 @@ const EDIT_FALLBACK_SERVICES = [
   {
     category: "rodent",
     items: [
-      { name: "Rodent Control Service", serviceKey: "rodent_general_one_time" },
+      { name: "Rodent Inspection Service", serviceKey: "rodent_inspection" },
       { name: "Rodent Trapping Service", serviceKey: "rodent_trapping" },
       { name: "Rodent Exclusion Service", serviceKey: "rodent_exclusion_only" },
       { name: "Dead Rodent Removal", serviceKey: "rodent_dead_animal_removal" },
@@ -1887,7 +1887,6 @@ const EDIT_FALLBACK_SERVICES = [
   {
     category: "termite",
     items: [
-      { name: "Termite Monitoring Service", serviceKey: "termite_monitoring" },
       { name: "Quarterly Termite Active Bait Station Service", serviceKey: "termite_active_bait_quarterly" },
       { name: "Termite Spot Treatment Service", serviceKey: "termite_spot_treatment" },
       { name: "Termite Trenching Service", serviceKey: "termite_trenching" },
@@ -7568,6 +7567,7 @@ export function JobCardTab({ card, service, dayServices, loading, error, D, lawn
       </OrderProductContext.Provider>
       </OpenProductContext.Provider>
       </VisitRatesContext.Provider>
+      <div style={{ margin: "18px 0" }}><EquipmentSection gear={card.equipment} layer={OVER_VISIT} /></div>
       {lawn && !pending && <LawnNitrogen plan={lawn.plan} D={D} />}
       {card.protocol?.enabled && !pending ? <VisitProtocol key={card.serviceId} card={card} D={D} action={sheetButtons} reference={<StopLookFor card={card} request={adminFetch} D={D} />} /> : <div className="u-scroll-strip" style={{ display: "flex", gap: 8, marginBottom: 20 }}>{sheetButtons}</div>}
       {opened && <StopSheet title={jobCardProductTitle(opened)} onClose={closeSheet} D={D}>{productCard(opened, ProductSheetBody)}</StopSheet>}

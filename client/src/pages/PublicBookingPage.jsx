@@ -149,6 +149,8 @@ const SERVICES = [
   { id: 'bora_care', label: 'Bora-Care Wood Treatment Service', duration: 120, icon: 'shield', desc: 'Borate treatment for termites, beetles & wood-decay fungi' },
 ];
 const ALL_SERVICES = [...SERVICES, ...UNLOCKED_SPECIALTY_SERVICES];
+// Bookable only from a quote already sent (owner 2026-12-27).
+const NO_LONGER_SOLD = new Set(['tick_control', 'area_addon_fire_ant_yard', 'area_addon_web_sweep']);
 
 // Keep in sync with the server's ONE_TIME_BOOKING_SOURCE_VALUES
 // (services/self-booking-plan-sync.js) — a source missing here posts a
@@ -290,7 +292,7 @@ export default function PublicBookingPage() {
   // (a+b+c) — parse every valid component; unknown parts drop.
   const initialServiceIds = serviceParam === null
     ? [SERVICES[0].id]
-    : parseServiceParam(serviceParam, ALL_SERVICES.map((s) => s.id));
+    : parseServiceParam(serviceParam, ALL_SERVICES.map((s) => s.id).filter((id) => tokenEntry || !NO_LONGER_SOLD.has(id)));
   // The link named a service we cannot read: start with nothing selected and
   // show the chips (all entries, token links included) until one is picked.
   const serviceUnreadable = initialServiceIds.length === 0;

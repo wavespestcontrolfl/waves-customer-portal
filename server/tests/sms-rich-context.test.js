@@ -276,6 +276,10 @@ describe('sms-rich-context', () => {
 
     const ctx = await buildRichSmsContext({ phone: '+19415550142', db: mockDb, now: new Date('2026-12-08T01:49:00Z') });
     expect(smsInFilters).toContainEqual(['status', ['sent', 'delivered', 'read']]);
+    expect(ctx.factsBlock).toContain('not a current Waves customer');
+    expect(ctx.factsBlock).toContain('We already have their phone number');
+    expect(ctx.factsBlock).toContain('Email on file: yes.');
+    expect(ctx.ownerContext).toContain('Not a current customer (no active account has this number).');
     expect(ctx.factsBlock).not.toContain('Should be excluded');
     expect(ctx.factsBlock).not.toContain('Other person quote');
     expect(ctx.factsBlock).toContain('Your Waves Estimate');

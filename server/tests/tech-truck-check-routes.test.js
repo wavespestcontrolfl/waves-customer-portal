@@ -14,8 +14,11 @@ jest.mock('../services/truck-kit', () => ({
 
 jest.mock('../services/truck-photos', () => ({ saveTruckPhotos: jest.fn(), truckPhotosDue: jest.fn(async () => true) }));
 
+jest.mock('../services/equipment-maintenance', () => ({ servicesDueOn: jest.fn(async () => [{ task: 'Oil change', unit: 'miles', left: 400 }]) }));
+
 const truckKit = require('../services/truck-kit');
 const { saveTruckPhotos, truckPhotosDue } = require('../services/truck-photos');
+const { servicesDueOn } = require('../services/equipment-maintenance');
 const router = require('../routes/tech-truck-check');
 
 function layerFor(method, path) {
@@ -61,6 +64,14 @@ test('GET says whether the truck photos are due, and never for a login without a
   expect(truckPhotosDue).toHaveBeenCalledWith('v1');
   truckKit.truckKitStatus.mockResolvedValue({ truck: null, kit: [] });
   expect((await run('get')).body.photosDue).toBe(false);
+});
+
+test('GET lists the service the truck is due for, and none for a login without a truck', async () => {
+  truckKit.truckKitStatus.mockResolvedValue({ truck: { id: 'v1' }, kit: [] });
+  expect((await run('get')).body.services).toEqual([{ task: 'Oil change', unit: 'miles', left: 400 }]);
+  expect(servicesDueOn).toHaveBeenCalledWith('v1');
+  truckKit.truckKitStatus.mockResolvedValue({ truck: null, kit: [] });
+  expect((await run('get')).body.services).toEqual([]);
 });
 
 test('POST /photos saves a set for the signed-in technician, and a refusal keeps its status', async () => {

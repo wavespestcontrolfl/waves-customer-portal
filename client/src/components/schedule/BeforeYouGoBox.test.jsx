@@ -25,6 +25,18 @@ describe('BeforeYouGoBox', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it('tells the office which person the technician already sees', async () => {
+    signIn('admin');
+    render(<BeforeYouGoBox visitId="v1" request={vi.fn().mockResolvedValue(box({ offers: [{ ...offer, techSees: true }] }))} />);
+    expect(await screen.findByText('The tech sees this person.')).toBeInTheDocument();
+    expect(screen.queryByText(/Techs can't see these/)).not.toBeInTheDocument();
+    cleanup();
+    // No number: nothing to save, and a name heard wrong can still come off.
+    render(<BeforeYouGoBox visitId="v1" request={vi.fn().mockResolvedValue(box({ offers: [{ ...offer, techSees: true, person: { ...offer.person, phone: null } }] }))} />);
+    expect(await screen.findByRole('button', { name: /Not needed/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Add to visit/ })).not.toBeInTheDocument();
+  });
+
   it('says so when the notes could not be read', async () => {
     render(<BeforeYouGoBox visitId="v1" request={vi.fn().mockRejectedValue(new Error('offline'))} />);
     expect(await screen.findByText("Couldn't load notes from calls.")).toBeInTheDocument();

@@ -21,9 +21,10 @@ const cardOf = async (month, visitId) => (await withTreeShrubCard(sop(month), co
 test('January in the library: what goes down, what treats each find, and no amounts for a home', async () => {
   const card = await cardOf('Jan');
   expect(card.home).toBeNull();
-  expect(card.spread.map(({ name, use, kind, rate, lb }) => ({ name, use, kind, rate, lb }))).toEqual([
-    { name: 'Snapshot 2.5TG', use: 'Weed barrier', kind: 'beds', rate: 3.4, lb: null },
-    { name: 'LESCO 8-0-12 #511542', use: 'Palm food', kind: 'palms', rate: undefined, lb: null },
+  expect(Object.values(card.steps).map((page) => page[0].title)).toEqual(['Safety', 'Safety']);
+  expect(card.spread.map(({ name, use, kind, cups, lb }) => ({ name, use, kind, cups, lb }))).toEqual([
+    { name: 'Snapshot 2.5TG', use: 'Weed barrier', kind: 'beds', cups: '1 cup per 100 sq ft', lb: null },
+    { name: 'LESCO 8-0-12 #511542', use: 'Palm food', kind: 'palms', cups: undefined, lb: null },
   ]);
   expect(card.finds.map(({ see, name }) => [see, name])).toEqual([
     ['Whitefly', 'TriStar 8.5 SL'], ['Mealybugs', 'TriStar 8.5 SL'], ['Aphids', 'TriStar 8.5 SL'], ['Soft scale', 'TriStar 8.5 SL'],

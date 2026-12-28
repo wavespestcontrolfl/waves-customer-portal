@@ -392,7 +392,7 @@ it('resolves the live customer phone before messaging from a reopened estimate',
 it('retains Wasp service but clears all previous nest scope on the next estimate', async () => {
   const base = fetchMock.getMockImplementation();
   fetchMock.mockImplementation((url, options) => String(url).endsWith('/edit-source')
-    ? Promise.resolve(jsonResponse({ ...SOURCE, inputs: { ...SOURCE.inputs, svcWasp: true, stingSpecies: 'YELLOW', stingTier: '4', stingRemoval: 'LARGE', stingAggressive: 'HIGH', stingHeight: 'HIGH', stingConfined: 'YES' } }))
+    ? Promise.resolve(jsonResponse({ ...SOURCE, inputs: { ...SOURCE.inputs, svcWasp: true, stingSpecies: 'HONEYBEE_NEW', stingTier: '4', stingRemoval: 'LARGE', stingAggressive: 'HIGH', stingHeight: 'HIGH', stingConfined: 'YES' } }))
     : base(url, options));
   function Workspace() {
     const [editId, setEditId] = useState(SOURCE.id);
@@ -400,9 +400,12 @@ it('retains Wasp service but clears all previous nest scope on the next estimate
   }
   render(<MemoryRouter><Workspace /></MemoryRouter>);
   await screen.findByDisplayValue('QA Contact');
+  // Honey bees are no longer sold: the saved estimate keeps its choice, and the next one is not offered it.
+  expect(screen.getByLabelText('Species')).toHaveValue('HONEYBEE_NEW');
   expect(screen.getByLabelText('Scope tier')).toHaveValue('4');
   fireEvent.click(screen.getByRole('button', { name: 'Next estimate (keep services)' }));
   expect(screen.getByLabelText('Species')).toHaveValue('PAPER_WASP');
+  expect(screen.getByLabelText('Species')).not.toHaveTextContent(/honeybee/i);
   expect(screen.getByLabelText('Scope tier')).toHaveValue('2');
   expect(screen.getByLabelText('Nest removal')).toHaveValue('NONE');
   expect(screen.getByLabelText('Aggressiveness')).toHaveValue('NO');

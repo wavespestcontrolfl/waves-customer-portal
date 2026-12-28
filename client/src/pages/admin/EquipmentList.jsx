@@ -29,10 +29,6 @@ const ASSET_DETAIL_CELLS = [{
   show: e => e.book_value > 0,
   value: e => fmt(e.book_value)
 }, {
-  label: "Condition",
-  show: e => e.condition_rating != null,
-  value: e => `${e.condition_rating}/10`
-}, {
   label: "Kept",
   show: e => Boolean(e.location),
   value: e => e.location
@@ -71,13 +67,18 @@ function parseSpecEntries(specs) {
     .map(([k, v]) => [k, specLabel(k), formatSpecValue(v)])
     .filter(([, , text]) => text !== "");
 }
+// The last 1,000 miles of a truck's warranty, or "".
+function warrantyText({ warranty_miles: end, current_miles: now }) {
+  const left = end && now ? end - now : 0;
+  return left > 0 && left <= 1000 ? `Warranty ends in ${left.toLocaleString()} miles` : "";
+}
 // What needs someone's attention on a row, or "" (owner 2026-12-22: a status shows only then).
 function attentionText(e) {
   if (["retired", "sold"].includes(e.status)) return "";
   if (e.status === "lost") return "Lost";
   if (e.status === "maintenance") return "In repair";
   const hoursLeft = e.next_service_hours ? e.next_service_hours - (e.current_hours || 0) : null;
-  if (hoursLeft === null || hoursLeft > 10) return "";
+  if (hoursLeft === null || hoursLeft > 10) return warrantyText(e);
   return hoursLeft > 0 ? `Service due in ${Math.round(hoursLeft)} hours` : "Service overdue";
 }
 const isGone = e => ["retired", "sold"].includes(e.status);

@@ -14,6 +14,7 @@ const truckKit = require('./truck-kit');
 const { matchServiceProtocol } = require('./protocol-matcher');
 const { productThumb } = require('./product-thumbs');
 const { labelGloves } = require('../config/label-gloves');
+const { EQUIPMENT_STEPS } = require('../config/equipment-steps');
 
 // Gear key -> its short name and, where there is one, the name in Equipment or the picture file (product-thumbs.js) it is shown with.
 // A name equal to a product's in Inventory also lists that product under these services (product-services.js), so gloves and the spray
@@ -30,8 +31,10 @@ const GEAR = {
   // The gun stays on the truck (owner 2026-12-26); its screw-on tip is what to bring. Yellow is LESCO's 2 gpm tip (009510) for this gun
   // (007433), the one the lawn tank's 2 gal per 1,000 sq ft is set for.
   lawn_gun_tip: { name: 'Yellow 2 gpm tip, lawn broadcast', machine: 'LESCO yellow 2 gpm lawn gun tip' },
+  // The pump stays on the truck, so no Bring list has it: only the Brief and the SOP do, for how to run them (owner 2026-12-28).
+  lawn_rig: { name: 'Udor KAPPA-55/GR5 Pump + Honda GX160', machine: 'Udor KAPPA-55/GR5 Pump + Honda GX160' },
   sprinkler_gauges: { name: 'Sprinkler gauges', machine: 'NYKKOLA sprinkler gauge' },
-  push_spreader: { name: 'LESCO spreader', machine: 'LESCO 50 lb broadcast spreader' },
+  push_spreader: { name: 'LESCO spreader', machine: 'LESCO 80 lb broadcast spreader (stainless)' },
   hand_spreader: { name: 'Hand spreader', machine: 'LESCO 5 lb handheld spreader' },
   mist_blower: { name: 'Invatech sprayer', machine: 'Invatech Italia Mister Duster' },
   eye_ear_protection: { name: 'Eye and ear protection', machine: 'eye-and-ear-protection' },
@@ -210,14 +213,19 @@ async function gearForVisit({ facts, products, conn = db }) {
 /** Gear key -> its stock picture, where there is one. */
 const gearPhotos = () => Object.fromEntries(Object.entries(GEAR).map(([key, { machine }]) => [key, productThumb(machine)]).filter(([, url]) => url));
 
-/** The same gear, each with its stock picture or null and its flow, for a screen. */
-const withGearPhotos = (gear) => { const photos = gearPhotos(); return gear.map((item) => ({ ...item, photo: photos[item.key] || null, flow: GEAR[item.key]?.flow })); };
+/** The same gear, each with its stock picture or null, its flow and how to run it, for a screen. */
+const withGearPhotos = (gear) => { const photos = gearPhotos(); return gear.map((item) => ({ ...item, photo: photos[item.key] || null, flow: GEAR[item.key]?.flow, steps: EQUIPMENT_STEPS[item.key] })); };
 
-/** A cockroach visit's gear with its pictures, for the stop's Products screen (owner 2026-12-27); every other program's is on Truck alone. */
+/** Pure: the gear, led by the pump that sprays a lawn whenever the lawn gun's tip is out. A pre-treat's pump is on its own card (pretreat-card.js). */
+const withLawnRig = (gear) => (gear.some(({ key }) => key === 'lawn_gun_tip') ? [{ key: 'lawn_rig', name: GEAR.lawn_rig.name }, ...gear] : gear);
+
+/** A visit's gear for its Brief: all of it on a cockroach visit (owner 2026-12-27), and on every other only what has steps to open; the rest is on Truck. */
 async function gearForCard({ facts, procedure, products, conn = db }) {
-  if (procedure?.programKey !== 'cockroach') return null;
-  const gear = await gearForVisit({ facts: { ...facts, protocolVisit: `cockroach/${procedure.visitNumber}` }, products, conn });
-  return gear && withGearPhotos(gear);
+  const roach = procedure?.programKey === 'cockroach';
+  const gear = await gearForVisit({ facts: roach ? { ...facts, protocolVisit: `cockroach/${procedure.visitNumber}` } : facts, products, conn });
+  if (!gear) return null;
+  const shown = withGearPhotos(withLawnRig(gear));
+  return roach ? shown : shown.filter(({ steps }) => steps);
 }
 
-module.exports = { gearFor, gearForCard, gearForVisit, gearPhotos, withGearPhotos, GEAR, VISIT_GEAR };
+module.exports = { gearFor, gearForCard, gearForVisit, gearPhotos, withGearPhotos, withLawnRig, GEAR, VISIT_GEAR };

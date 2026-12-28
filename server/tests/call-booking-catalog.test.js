@@ -80,7 +80,6 @@ const CATALOG = [
     requires_follow_up: false,
     follow_up_interval_days: null,
   },
-  { id: 'svc-rodent-general', service_key: 'rodent_general_one_time', name: 'Rodent Pest Control Service', short_name: 'Rodent', billing_type: 'one_time', pricing_type: 'variable', base_price: null, default_duration_minutes: 60 },
   { id: 'svc-rodent-inspection', service_key: 'rodent_inspection', name: 'Rodent Inspection Service', short_name: 'Rodent Insp', billing_type: 'one_time', pricing_type: 'fixed', base_price: '75.00', default_duration_minutes: 60 },
   { id: 'svc-rodent-trapping', service_key: 'rodent_trapping', name: 'Rodent Trapping Service', short_name: 'Rodent Trap', billing_type: 'one_time', pricing_type: 'variable', base_price: null, default_duration_minutes: 60 },
   { id: 'svc-rodent-bundle', service_key: 'rodent_trapping_exclusion', name: 'Rodent Trapping + Exclusion', short_name: 'Trap + Excl', billing_type: 'one_time', pricing_type: 'variable', base_price: null, default_duration_minutes: 240 },
@@ -88,8 +87,8 @@ const CATALOG = [
 
 describe('rodent intent → catalog service (owner directive)', () => {
   const R = (transcription, extracted = {}) => resolveCallBookingCatalogService({ extracted, transcription, services: CATALOG })?.service_key;
-  test('general rodent mention defaults to Rodent Pest Control Service', () => {
-    expect(R('I have rats in my attic')).toBe('rodent_general_one_time');
+  test('general rodent mention books the Rodent Inspection (owner 2026-12-27)', () => {
+    expect(R('I have rats in my attic')).toBe('rodent_inspection');
   });
   test('inspection wins over general and trapping', () => {
     expect(R('I need a rodent inspection', { requested_service: 'rodent inspection' })).toBe('rodent_inspection');
@@ -98,27 +97,18 @@ describe('rodent intent → catalog service (owner directive)', () => {
   test('trapping mention maps to Rodent Trapping Service', () => {
     expect(R('I need rat trapping')).toBe('rodent_trapping');
   });
-  test('trapping + exclusion maps to the dedicated bundle SKU (P2)', () => {
-    expect(R('rats, need trapping and exclusion to seal them out')).toBe('rodent_trapping_exclusion');
-  });
-  test('trapping + exclusion falls back to rodent_exclusion when the bundle row is absent (P2)', () => {
-    const withoutBundle = CATALOG.filter((s) => s.service_key !== 'rodent_trapping_exclusion');
-    const row = resolveCallBookingCatalogService({
-      extracted: {},
-      transcription: 'rats, need trapping and exclusion to seal them out',
-      services: withoutBundle,
-    });
-    expect(row?.service_key).toBe('rodent_exclusion');
+  test('trapping + exclusion books the trapping: there is no package for both', () => {
+    expect(R('rats, need trapping and exclusion to seal them out')).toBe('rodent_trapping');
   });
   test('a non-rodent call never maps to a rodent service', () => {
     expect(R('I have ants in the kitchen')).toBeUndefined();
   });
   test('plural "rodents" maps to the general rodent service (P2)', () => {
-    expect(R('I have rodents in the attic')).toBe('rodent_general_one_time');
+    expect(R('I have rodents in the attic')).toBe('rodent_inspection');
   });
   test('"inspector" context is not an inspection request (P2)', () => {
     expect(R('the home inspector found rats, I need trapping')).toBe('rodent_trapping');
-    expect(R('the home inspector said we have mice')).toBe('rodent_general_one_time');
+    expect(R('the home inspector said we have mice')).toBe('rodent_inspection');
   });
   test('negated rodent mention ("not rats, just ants") does NOT map to a rodent service (P2)', () => {
     expect(R('No, it is not rats, just ants everywhere in the kitchen')).toBeUndefined();
@@ -135,15 +125,15 @@ describe('rodent intent → catalog service (owner directive)', () => {
     expect(R('We had rats a year ago, now the problem is ants')).toBeUndefined();
   });
   test('a CURRENT problem with an onset time ("showed up two days ago") still books (P2)', () => {
-    expect(R('rats showed up two days ago and we need someone out')).toBe('rodent_general_one_time');
-    expect(R('the mice came back a week ago')).toBe('rodent_general_one_time');
+    expect(R('rats showed up two days ago and we need someone out')).toBe('rodent_inspection');
+    expect(R('the mice came back a week ago')).toBe('rodent_inspection');
   });
   test('a contrast cue after a history phrase preserves the CURRENT rodent mention (P2)', () => {
-    expect(R('Last visit we treated ants, now I have mice')).toBe('rodent_general_one_time');
-    expect(R('previously it was spiders but today rats are in the garage')).toBe('rodent_general_one_time');
+    expect(R('Last visit we treated ants, now I have mice')).toBe('rodent_inspection');
+    expect(R('previously it was spiders but today rats are in the garage')).toBe('rodent_inspection');
   });
   test('adversative after a negation keeps the affirmative rodent mention (P2)', () => {
-    expect(R("We don't have ants but rats are everywhere in the attic")).toBe('rodent_general_one_time');
+    expect(R("We don't have ants but rats are everywhere in the attic")).toBe('rodent_inspection');
   });
 });
 
@@ -374,7 +364,7 @@ describe('Waves Assessment pick is the offered visit, not a placeholder (2026-10
       transcription: 'I have rats in my attic',
       services: CATALOG_WITH_ASSESSMENT,
     });
-    expect(row?.service_key).toBe('rodent_general_one_time');
+    expect(row?.service_key).toBe('rodent_inspection');
   });
 
   test('revisit intent from a plan customer still replaces an assessment pick', () => {
@@ -1044,11 +1034,11 @@ describe('resolveCallFollowUpPlan', () => {
 
   test('a rodent service never plans a trap-check visit, even when the call discussed one (owner ruling 2026-11-02)', () => {
     // Staff said the trapping price includes one trap check, and even named a
-    // day. Every rodent_* row is covered: the trapping family, the general
-    // rodent service a plain "rats" call books, and rodent_inspection.
+    // day. Every rodent_* row is covered: the trapping family and rodent_inspection,
+    // which a plain "rats" call books.
     const discussed = { follow_up_visit_mentioned: true, follow_up_date_time: '2026-11-06T13:00' };
     const rodentRows = CATALOG.filter((s) => /^rodent_/.test(s.service_key));
-    expect(rodentRows.map((s) => s.service_key)).toEqual(expect.arrayContaining(['rodent_trapping', 'rodent_general_one_time', 'rodent_inspection']));
+    expect(rodentRows.map((s) => s.service_key)).toEqual(expect.arrayContaining(['rodent_trapping', 'rodent_inspection']));
     for (const catalogRow of rodentRows) {
       expect(resolveCallFollowUpPlan({ extracted: discussed, catalogRow, parentDate: '2026-11-03', parentWindowStart: '13:00' })).toBeNull();
     }
@@ -2791,7 +2781,7 @@ describe('existing-customer lawn/pest callback & structured V2 re-service intent
   });
 
   test('V2 structured category and pests block stray rodent/roach transcript mentions from hijacking service selection', () => {
-    // Use CATALOG (contains rodent_general_one_time, rodent_trapping, cockroach_control, etc.)
+    // Use CATALOG (contains rodent_inspection, rodent_trapping, cockroach_control, etc.)
     // General pest ant call where caller mentions an earlier rat job -> must NOT book rodent service
     const antCallWithOldRat = resolveCallBookingCatalogService({
       extracted: { specific_service_name: null, requested_service: 'General Pest Control', pain_points: 'sugar ants in the kitchen' },
@@ -2874,7 +2864,7 @@ describe('existing-customer lawn/pest callback & structured V2 re-service intent
       v2Extraction: {
         service_request: { primary_service_category: 'pest_general', secondary_categories: ['rodent'], pests_observed: [{ pest_type: 'ants_general', severity_signal: 'sighting_multiple' }] },
       },
-    })?.service_key).toBe('rodent_general_one_time');
+    })?.service_key).toBe('rodent_inspection');
 
     expect(resolveCallBookingCatalogService({
       extracted: { specific_service_name: null, requested_service: 'Pest Control' },
@@ -2891,7 +2881,7 @@ describe('existing-customer lawn/pest callback & structured V2 re-service intent
       transcription: 'Caller: I have a rat in the attic.',
       services: CATALOG,
       v2Extraction: null,
-    })?.service_key).toBe('rodent_general_one_time');
+    })?.service_key).toBe('rodent_inspection');
   });
 });
 

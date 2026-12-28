@@ -1228,7 +1228,7 @@ const SIMPLE_PUBLIC_QUOTE_LABELS = Object.entries({
   trenching: 'Termite Trenching', preSlab: 'Pre-Slab Termite Treatment', oneTimeLawn: 'One-Time Lawn Treatment',
   dethatching: LAWN_QUESTION_LABEL, plugging: 'Lawn Plugging Service', topDressing: LAWN_QUESTION_LABEL,
   lawnPestControl: 'Lawn Pest Control', oneTimeMosquito: 'One-Time Mosquito Treatment',
-  bedBug: 'Bed Bug Treatment Service', rodentInspection: 'Rodent Inspection Service', fireAnt: 'Fire Ant Yard Treatment',
+  bedBug: 'Bed Bug Treatment Service', rodentInspection: 'Rodent Inspection Service',
 });
 
 function buildPublicQuoteServiceInterest(services = {}) {
@@ -1241,9 +1241,6 @@ function buildPublicQuoteServiceInterest(services = {}) {
   // scale, so the lead label reads that scale's configured name (pre-push
   // codex P1 — the two names are admin-editable independently).
   if (services.pestInitialRoach) parts.push(publicQuoteRoachDisplayName('regular_standalone'));
-  if (Array.isArray(services.areaAddOns) && services.areaAddOns.some((e) => e?.key === 'web_sweep')) {
-    parts.push('Web Sweep');
-  }
   return [...new Set(parts)].join(' + ');
 }
 
@@ -1457,15 +1454,6 @@ function publicDraftExtraLineFields(item) {
   };
 }
 
-function applyTurfV2KeyedServices(engineInput, services) {
-  if (services.fireAnt) {
-    engineInput.services.fireAnt = {};
-  }
-  if (Array.isArray(services.areaAddOns) && services.areaAddOns.some((e) => e?.key === 'web_sweep')) {
-    engineInput.services.areaAddOns = [{ key: 'web_sweep' }];
-    engineInput.services.areaAddOnVisit = 'standalone';
-  }
-}
 function dropKeyedOnlyServices(bodyServices) {
   if (!bodyServices || typeof bodyServices !== 'object') return bodyServices;
   if (!KEYED_ONLY_SERVICE_KEYS.some((k) => k in bodyServices)) return bodyServices;
@@ -2339,7 +2327,6 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
         catalogServiceKey: keyedService.service_key,
       };
     }
-    applyTurfV2KeyedServices(engineInput, services);
     if (services.bedBug) {
       engineInput.services.bedBug = publicQuoteBedBugInput(services.bedBug);
     }

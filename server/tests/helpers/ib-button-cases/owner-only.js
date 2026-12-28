@@ -8,7 +8,7 @@ const noPayout = async (cast) => { cast.onRetire(async (db) => { await db('strip
 const payOut = (method) => ({ seed: noPayout, params: () => ({ amount: 250 }), stripe: () => [`payouts.create 25000 ${method}`], read: payouts, expect: () => ({ payouts: [{ status: 'pending', amount: 250, method }] }) });
 
 // One priced SiteOne line in the office's cart; `priced` is the store's own total, already answered.
-const cartEnv = { GATE_OFFICE_CART_ORDERS: 'true', GATE_AUTO_ORDER: 'true', GATE_AUTO_ORDER_SITEONE: 'true', SITEONE_ORDER_RUNNER: 'mac', AUTO_ORDER_MAX_PER_ORDER_CENTS: '70000', AUTO_ORDER_MAX_MONTHLY_CENTS: '9000000' };
+const cartEnv = { GATE_OFFICE_CART_ORDERS: 'true', GATE_AUTO_ORDER: 'true', GATE_AUTO_ORDER_SITEONE: 'true', SITEONE_ORDER_RUNNER: 'mac', AUTO_ORDER_MAX_PER_ORDER_CENTS: '70000', AUTO_ORDER_MAX_WEEKLY_CENTS: '9000000' };
 const storeOrder = ({ priced = null, expected }) => ({
   gates: ['GATE_IB_STORE_ORDERS'], env: cartEnv,
   seed: async (cast) => {

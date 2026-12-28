@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Button, buttonStyles } from '../ui/Button';
 import CallBridgeLink from '../admin/CallBridgeLink';
+import LineTextBox from '../tech/LineTextBox';
+import { useStaffRole } from '../../hooks/useStaffRole';
+import { adminFetch } from '../../utils/admin-fetch';
+import { showAdminDialog } from '../admin/showAdminDialog';
+import { callFromTechLine } from './techLineCall';
 import { PhoneMark } from '../admin/brandMarks';
 import CustomerSmsPanel from '../admin/customer360/CustomerSmsPanel';
 import BeforeYouGoBox from './BeforeYouGoBox';
@@ -20,11 +25,32 @@ export function buildOnSiteMessageTarget(isAdminRole, svc, contact) {
   };
 }
 
+const FIELD_BUTTON = 'flex-1 !min-h-12';
+
+// Their line was taken away since this loaded: never the technician's own cell.
+const noLine = () => { void showAdminDialog('You have no Waves number right now, so this call cannot go out. Ask the office.', { confirmLabel: 'OK', cancelLabel: null }); };
+
+// A technician's Call and Text go out from their own Waves line. The server sends the number only to one who holds a line.
+function LineButtons({ contact, visitId, optedOut }) {
+  const [texting, setTexting] = useState(false);
+  const send = (text) => adminFetch('/tech/line/sms', { method: 'POST', body: JSON.stringify({ scheduledServiceId: visitId, target: 'onsite', ...text }) });
+  return (
+    <>
+      <div className="flex items-center gap-2 mt-3">
+        <Button density="touch" className={FIELD_BUTTON} onClick={() => callFromTechLine({ id: visitId }, contact.phone, contact.name, noLine, 'onsite')}>Call</Button>
+        <Button density="touch" className={FIELD_BUTTON} disabled={optedOut} aria-expanded={texting} onClick={() => setTexting(true)}>Text</Button>
+      </div>
+      {texting && <LineTextBox heading={`Text ${contact.name} from your Waves line`} to={{ onSiteVisitId: visitId }} onSend={send} onClose={() => setTexting(false)} />}
+    </>
+  );
+}
+
 /**
  * Shared admin-facing On-Site Contact block for JobDrawer, MobileAppointmentDetailSheet,
  * and ScheduleCustomerSidebar. Reserve alert text for the opt-out notice.
  */
 export default function OnSiteContactRow({ contact, visitId, onMessage, nameButtons = false, className = '' }) {
+  const field = useStaffRole() === 'technician';
   if (!contact || !contact.name) return null;
   const phone = contact.phone || '';
   const displayPhone = contact.formattedPhone || phone;
@@ -59,7 +85,7 @@ export default function OnSiteContactRow({ contact, visitId, onMessage, nameButt
         </div>
       )}
 
-      {phone && (
+      {phone && (field ? <LineButtons key={visitId} contact={contact} visitId={visitId} optedOut={optedOut} /> : (
         <div className="flex items-center gap-2 mt-3">
           <CallBridgeLink
             phone={phone}
@@ -81,9 +107,15 @@ export default function OnSiteContactRow({ contact, visitId, onMessage, nameButt
             </Button>
           )}
         </div>
-      )}
+      ))}
     </div>
   );
+}
+
+// The schedule's own copy holds no number for a technician: the box's answer, read as this person, may.
+function contactOf(service, saved) {
+  const contact = resolveOnSiteContact(service) || saved;
+  return contact && !contact.phone && saved?.phone ? saved : contact;
 }
 
 export function OnSiteContactSection({ service, canMessage, onMessage, onClose, wrapMessage, className = '' }) {
@@ -98,14 +130,14 @@ export function OnSiteContactSection({ service, canMessage, onMessage, onClose, 
     ? <div className={className}><OnSiteContactRow contact={contact} visitId={service.id} onMessage={handleMessage} /></div>
     : null);
   if (!service?.id) return row(resolveOnSiteContact(service));
-  return <BeforeYouGoBox visitId={service.id} className={className}>{(saved) => row(resolveOnSiteContact(service) || saved)}</BeforeYouGoBox>;
+  return <BeforeYouGoBox visitId={service.id} className={className}>{(saved) => row(contactOf(service, saved))}</BeforeYouGoBox>;
 }
 
 export function JobOnSiteContactSection({ job }) {
   if (!job?.id) return null;
   return (
     <BeforeYouGoBox visitId={job.id}>
-      {(saved) => <JobOnSiteContact job={job} contact={resolveOnSiteContact(job) || saved} />}
+      {(saved) => <JobOnSiteContact job={job} contact={contactOf(job, saved)} />}
     </BeforeYouGoBox>
   );
 }

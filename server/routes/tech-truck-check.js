@@ -1,7 +1,7 @@
 /**
  * Tech API for the truck check (docs/tool-inventory-tracker-scope.md).
  *
- *   GET  /api/tech/truck-check   the signed-in technician's truck, its kit with each item's stock picture, the last check, due
+ *   GET  /api/tech/truck-check   the signed-in technician's truck, its kit with each item's stock picture, the last check, due, and the service the truck is due for
  *   POST /api/tech/truck-check   body { results: [{ equipmentId, state, note? }], truck: [{ part, state, note? }] } — one check.
  *        With pictures it is multipart: the same body as JSON in `check`, and files named `photos:<equipmentId or part>`
  *   POST /api/tech/truck-check/photos   the twice-a-month set (services/truck-photos.js), multipart: { vehicleId, clientKey } as
@@ -17,6 +17,7 @@ const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-a
 const truckKit = require('../services/truck-kit');
 const truckCheckUpload = require('../middleware/truck-check-upload');
 const { saveTruckPhotos, truckPhotosDue } = require('../services/truck-photos');
+const { servicesDueOn } = require('../services/equipment-maintenance');
 const { productThumb } = require('../services/product-thumbs');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
@@ -27,10 +28,10 @@ router.get('/', async (req, res, next) => {
   try {
     res.set('Cache-Control', 'private, no-store');
     const status = await truckKit.truckKitStatus(req.technicianId);
-    // The picture Equipment shows, and whether the truck's photos are due. Only here: the service also answers Ask Waves and the
+    // The picture Equipment shows, whether the truck's photos are due, and its service. Only here: the service also answers Ask Waves and the
     // clock-in check, which have no use for them.
-    const photosDue = Boolean(status.truck) && await truckPhotosDue(status.truck.id);
-    res.json({ ...status, photosDue, kit: status.kit.map((item) => ({ ...item, photoUrl: productThumb(item.name) })) });
+    const [photosDue, services] = status.truck ? await Promise.all([truckPhotosDue(status.truck.id), servicesDueOn(status.truck.id)]) : [false, []];
+    res.json({ ...status, photosDue, services, kit: status.kit.map((item) => ({ ...item, photoUrl: productThumb(item.name) })) });
   } catch (err) {
     const status = ERROR_STATUS[err.code];
     if (!status) return next(err);

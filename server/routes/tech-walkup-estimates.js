@@ -76,7 +76,7 @@ router.get('/setup', (req, res) => {
   });
 });
 
-// The technician's own estimates and those of the customers on their route, for their Estimates page.
+// The technician's own estimates, for their Estimates page.
 router.get('/mine', (req, res, next) => answer(req, res, next, 'mine', () => (
   require('../services/tech-own-estimates').listOwnEstimates(req.walkupTech.id)
 )));

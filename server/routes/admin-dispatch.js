@@ -4084,6 +4084,7 @@ router.put('/reorder/bulk', async (req, res, next) => {
 // This route selected the raw row with none of that projection
 // (ADMIN-BUG-R43); pest-recap.js's own read of this same table already
 // avoids the trap with an explicit agronomic select list.
+const { dialRatesFor } = require('../services/spreader-settings');
 const CATALOG_OWNER_ONLY_FIELDS = [
   'best_price', 'best_vendor', 'best_vendor_pricing_id',
   'best_price_amount_cached', 'best_price_vendor_id_cached',
@@ -4105,7 +4106,8 @@ router.get('/products/catalog', async (req, res, next) => {
       .orderBy('category')
       .orderBy('name');
     const isAdminRequest = req.techRole === 'admin';
-    res.json({ products: isAdminRequest ? products : products.map(stripCatalogOwnerPricing) });
+    const shown = isAdminRequest ? products : products.map(stripCatalogOwnerPricing);
+    res.json({ products: shown.map((product) => ({ ...product, dial_rates: dialRatesFor(product.name) })) });
   } catch (err) { next(err); }
 });
 

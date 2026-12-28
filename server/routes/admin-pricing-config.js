@@ -1427,17 +1427,16 @@ const { gateEnvValue: gateEnvOn, termiteAnnualPlanSelectionEnabled } = require('
 // read that carries bermudaSuppression whether the add-ons are offered and
 // which ones, so the screen never hardcodes the table. `items` is the pricer's
 // own table (areaAddOnCatalog); `enabled` false means hide the whole section.
-const TURF_PRICING_V2_AREA_ADDON_KEYS = new Set(['fire_ant_yard', 'web_sweep']);
 function areaAddOnsAvailability() {
   const full = gateEnvOn('GATE_AREA_ADDONS');
   const turfV2 = require('../config/feature-gates').turfPricingV2Live?.() === true;
-  const allItems = require('../services/pricing-engine/service-pricing').areaAddOnCatalog();
+  const removed = require('../services/pricing-engine/retired-sale-catalog').retiredSaleServiceKeys();
   return {
     enabled: full || turfV2,
     // The values of the ONE group-level options.areaAddOnVisit (the visit is
     // chosen once for all selected add-ons, never per add-on).
     visitContexts: ['standalone', 'sameTripAddOn'],
-    items: full || !turfV2 ? allItems : allItems.filter((item) => TURF_PRICING_V2_AREA_ADDON_KEYS.has(item.key)),
+    items: require('../services/pricing-engine/service-pricing').areaAddOnCatalog().filter((item) => !removed.has(`area_addon_${item.key}`)),
   };
 }
 

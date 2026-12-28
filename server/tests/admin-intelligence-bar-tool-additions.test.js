@@ -1,6 +1,6 @@
 /**
  * POST /admin/intelligence-bar/query on the
- * production model (MODEL_FLAGSHIP=claude-opus-5-5, which thinks by default,
+ * production model (MODEL_FLAGSHIP=claude-opus-5-6, which thinks by default,
  * so the bar has no tool search and loads tools with discover_capabilities).
  * A found tool must not change `tools` (rendered first, the start of the
  * cached prefix): it comes in a role:"system" message of tool_addition blocks
@@ -10,7 +10,7 @@
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
 process.env.ANTHROPIC_API_KEY = 'test-key';
 process.env.GATE_IB_PLATFORM = 'true';
-process.env.MODEL_FLAGSHIP = 'claude-opus-5-5';
+process.env.MODEL_FLAGSHIP = 'claude-opus-5-6';
 
 const mockMessagesCreate = jest.fn();
 
@@ -69,9 +69,10 @@ jest.isolateModules(() => {
   process.env.MODEL_FLAGSHIP = 'claude-sonnet-5';
   sonnetRouter = require('../routes/admin-intelligence-bar');
 });
-process.env.MODEL_FLAGSHIP = 'claude-opus-5-5';
+process.env.MODEL_FLAGSHIP = 'claude-opus-5-6';
 
-const BETA = { headers: { 'anthropic-beta': 'inline-tools-2026-09-15' } };
+const THINKING_BETA = { headers: { 'anthropic-beta': 'thinking-binding-controls-2026-08-01' } };
+const BETA = { headers: { 'anthropic-beta': 'inline-tools-2026-09-15,thinking-binding-controls-2026-08-01' } };
 const names = list => list.map(t => t.name);
 const withoutMarkers = value => JSON.parse(JSON.stringify(value, (key, v) => (key === 'cache_control' ? undefined : v)));
 
@@ -122,7 +123,7 @@ describe('on the production model', () => {
     expect(additions.filter(b => b.cache_control).length).toBe(1);
     expect(additions[additions.length - 1].cache_control).toEqual({ type: 'ephemeral' });
 
-    expect(first.options).toBeUndefined();
+    expect(first.options).toEqual(THINKING_BETA);
     expect(second.options).toEqual(BETA);
   });
 

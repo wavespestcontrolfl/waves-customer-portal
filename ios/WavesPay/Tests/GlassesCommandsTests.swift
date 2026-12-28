@@ -114,6 +114,75 @@ final class GlassesCommandsTests: XCTestCase {
         try? await Task.sleep(nanoseconds: 150_000_000)
     }
 
+    // What the photo door of these tests was sent. `refuses` answers like the server for one visit.
+    @MainActor
+    private final class PhotoDoor {
+        var sent: [URL] = [], trouble: GlassesCommands.Trouble?, refuses: String?
+        func send(_ photo: Data, _ door: URL) async throws {
+            if let refuses, door.query?.contains(refuses) == true { throw GlassesCommands.Trouble.refused(status: 409, say: nil) }
+            if let trouble { throw trouble }
+            sent.append(door)
+        }
+    }
+    private func photoRig(pass: String? = "the-pass", pageIsOpen: Bool = false) -> (Rig, PhotoDoor) {
+        let rig = rig(stop: "svc-1", pass: pass), photos = PhotoDoor()
+        rig.bridge.commands.pageIsOpen = { pageIsOpen }
+        rig.bridge.commands.sendPhoto = photos.send
+        return (rig, photos)
+    }
+    private func keep(_ rig: Rig, _ stop: String) {
+        _ = try? rig.bridge.offlineQueue.enqueue(data: Data([0xFF, 0xD8, 0xFF]), kind: "service_photo", contentType: "image/jpeg", stopId: stop)
+    }
+
+    func testALockedIPhoneSendsItsPhotosToTheirOwnVisitsAndForgetsThem() async {
+        let (rig, photos) = photoRig()
+        keep(rig, "svc-1")
+        keep(rig, "svc-2")
+        _ = try? rig.bridge.offlineQueue.enqueue(data: Data("note".utf8), kind: "house_note", contentType: "text/plain", stopId: "svc-1")
+        rig.bridge.commands.sendPhotos()
+        await until { rig.bridge.offlineQueue.list().count == 1 }
+        XCTAssertEqual(rig.bridge.offlineQueue.list().map(\.kind), ["house_note"])
+        XCTAssertEqual(photos.sent.map(\.path), ["/api/glasses/photo", "/api/glasses/photo"])
+        XCTAssertTrue(photos.sent[0].query?.hasPrefix("visitId=svc-1&takenAt=20") == true)
+        XCTAssertTrue(photos.sent[1].query?.hasPrefix("visitId=svc-2&") == true)
+    }
+
+    func testAPhotoStaysOnTheIPhoneWithNoSignalAndGoesWithTheNextCommand() async {
+        let (rig, photos) = photoRig()
+        photos.trouble = .noSignal
+        keep(rig, "svc-1")
+        rig.bridge.commands.sendPhotos()
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(rig.bridge.offlineQueue.list().map(\.status), ["saved_local"])
+        photos.trouble = nil
+        rig.door.answers = ["command": ["say": "Fine."]]
+        await hold(rig, "What is the gate code")
+        await finished(rig)
+        await until { rig.bridge.offlineQueue.list().isEmpty }
+        XCTAssertEqual(photos.sent.count, 1)
+    }
+
+    func testARefusedPhotoWaitsForThePageAndTheNextOneGoes() async {
+        let (rig, photos) = photoRig()
+        photos.refuses = "svc-1"
+        keep(rig, "svc-1")
+        keep(rig, "svc-2")
+        rig.bridge.commands.sendPhotos()
+        await until { photos.sent.count == 1 && rig.bridge.offlineQueue.list().count == 1 }
+        XCTAssertEqual(rig.bridge.offlineQueue.list().map(\.stopId), ["svc-1"])
+        XCTAssertEqual(rig.bridge.offlineQueue.list().map(\.status), ["failed"])
+    }
+
+    func testTheOpenPageAndAnIPhoneWithoutAPassSendNothingFromHere() async {
+        for (rig, photos) in [photoRig(pageIsOpen: true), photoRig(pass: nil)] {
+            keep(rig, "svc-1")
+            rig.bridge.commands.sendPhotos()
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            XCTAssertTrue(photos.sent.isEmpty)
+            XCTAssertEqual(rig.bridge.offlineQueue.list().map(\.status), ["saved_local"])
+        }
+    }
+
     func testWithoutAPassAHoldIsAHouseNoteAsBefore() async {
         let rig = rig(stop: "svc-1", pass: nil)
         await hold(rig, "Move Shakedown Test to Tuesday")

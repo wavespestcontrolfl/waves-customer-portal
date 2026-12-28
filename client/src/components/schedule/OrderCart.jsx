@@ -18,8 +18,8 @@ import './OrderCart.css';
 // Said before the tap, because it changes when the order goes out.
 const MAC_TROUBLE = { offline: 'The Mac is not running. Prices and orders wait until it is.', failing: 'The Mac could not order. Check Chrome on it.' };
 
-// What the Mac is working on for this cart: a price, or an order.
-const macWorks = ({ quotes, techs, sent }) => [...Object.values(quotes || {}), ...Object.values(techs?.quotes || {})].some((quote) => quote.state === 'asked') || Boolean(sent?.some((line) => line.state === 'ordering'));
+// What the Mac is working on for this cart: a price, or an order, a technician's own included.
+const macWorks = ({ quotes, techs, sent }) => [...Object.values(quotes || {}), ...Object.values(techs?.quotes || {})].some((quote) => quote.state === 'asked') || Boolean(sent?.some((line) => line.state === 'ordering') || techs?.asked?.some((line) => line.auto));
 
 // Ordering through the portal: the branch, then Order, then the store's own total with Buy. The answer is for one branch, so
 // picking another needs a new one. Order is last in the one row of actions: when it goes, a late second tap lands on Open.

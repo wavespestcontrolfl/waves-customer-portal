@@ -8,7 +8,7 @@ import TreeShrubCard, { TreeShrubYear } from "./TreeShrubCard";
 afterEach(cleanup);
 
 const palmSizes = [{ key: "small", label: "Small", hint: "8 to 10 ft wide", lb: 0.5 }, { key: "medium", label: "Medium", hint: "11 to 15 ft wide", lb: 1 }, { key: "large", label: "Large", hint: "16 ft or wider", lb: 2 }];
-const snapshot = { key: "snapshot", kind: "beds", name: "Snapshot 2.5TG", use: "Weed barrier", rate: 3.4, lb: 6.8, scoops: 6.5, skip: null };
+const snapshot = { key: "snapshot", kind: "beds", name: "Snapshot 2.5TG", use: "Weed barrier", cups: "1 cup per 100 sq ft", lb: 6.8, scoops: 6.5, skip: null };
 const palm = { key: "f8012", kind: "palms", name: "LESCO 8-0-12", use: "Palm food", lb: 5, scoops: 5, skip: null };
 const find = (see, fields) => ({ see, key: see, name: "TriStar 8.5 SL", gloves: "nitrile14", stop: ["Bees on the plant"], most: [["Mix per 1,000 sq ft", "3.5 gal"]], how: [], rates: [{ perGallon: { amount: 0.085, amountMax: 0.165, unit: "fl oz" } }], ...fields });
 const CARD = {
@@ -35,6 +35,17 @@ it("walks the home's own amounts from Bring to the next visit", () => {
   step("Finish");
   expect(part("Used today").getByText("5 lb")).toBeInTheDocument();
   expect(part("Next visit").getByText("March 4")).toBeInTheDocument();
+});
+
+it("opens how to run each sprayer", () => {
+  const steps = (line) => [{ title: "Start", lines: [line], ordered: true }];
+  show({ steps: { bg: steps("Tighten the cap."), flowzone: steps("Put in a charged battery.") } });
+  for (const [name, line] of [["B&G", "Tighten the cap."], ["FlowZone #2 or #3", "Put in a charged battery."]]) {
+    fireEvent.click(part("Spray").getByText(name));
+    const page = screen.getByRole("dialog", { name });
+    expect(page).toHaveTextContent(line);
+    fireEvent.click(within(page).getByRole("button", { name: "Close" }));
+  }
 });
 
 it("mixes a find for each sprayer inside the label's range, and goes back to the list", () => {
@@ -87,7 +98,7 @@ it("shows the rate and every palm size with no home behind it", () => {
   step("Spread");
   expect(part("Only if due").getByText("60 days since the last, once a quarter")).toBeInTheDocument();
   expect(part("Only if due").getByText("3 months since the last")).toBeInTheDocument();
-  expect(part("Weed barrier").getByText("3.4 lb per 1,000 sq ft")).toBeInTheDocument();
+  expect(part("Weed barrier").getByText("1 cup per 100 sq ft")).toBeInTheDocument();
   expect(part("Palm food").getByText("½ scoop each")).toBeInTheDocument();
   step("Finish");
   expect(screen.queryByRole("region", { name: "Next visit" })).toBeNull();

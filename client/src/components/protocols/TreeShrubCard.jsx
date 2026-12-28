@@ -7,6 +7,7 @@ import YEAR from "../../../../shared/tree-shrub-year.json";
 import { formatMeasuredRange } from "../../lib/mix-amount";
 import { formatETDateOnly } from "../../lib/timezone";
 import ProductPhoto from "../ProductPhoto";
+import { useEquipmentSteps } from "../schedule/EquipmentSection";
 import { ProductWarning } from "../ProductWarnings";
 import { scoopText } from "../admin/MixParts";
 import { sentences } from "../admin/SeenProducts";
@@ -32,8 +33,9 @@ const noneHere = (home, { kind }) => (kind === "beds" ? home?.beds.sqft === 0 : 
 const DUE = { beds: "60 days since the last, once a quarter", palms: "3 months since the last" };
 const due = ({ spread, home }) => spread.filter((product) => !product.skip && !noneHere(home, product));
 
-function Bring({ card }) {
-  const { pictures, finds, home } = card;
+function Bring({ card, layer }) {
+  const { pictures, finds, home, steps } = card;
+  const [opens, page] = useEquipmentSteps(steps, layer);
   const spread = due(card);
   const special = [...new Set(finds.map((find) => find.gloves))].filter((key) => key !== "nitrile");
   const usedFor = (key) => `For ${[...new Set(finds.filter((find) => find.gloves === key).map((find) => find.name))].join(", ")}`;
@@ -44,8 +46,8 @@ function Bring({ card }) {
       <Item name="1 lb scoop" />
     </RowCard>}
     <RowCard title="Spray">
-      <Item url={pictures.bg} name="B&G" note="1 or 2 plants" />
-      <Item url={pictures.flowzone} name="FlowZone #2 or #3" note="3 plants or more" />
+      <Item url={pictures.bg} name="B&G" note="1 or 2 plants" onOpen={opens("bg", "B&G")} />
+      <Item url={pictures.flowzone} name="FlowZone #2 or #3" note="3 plants or more" onOpen={opens("flowzone", "FlowZone #2 or #3")} />
     </RowCard>
     <RowCard title="Safety">
       <Item url={pictures.gloves} name="Nitrile gloves" />
@@ -56,6 +58,7 @@ function Bring({ card }) {
       <Item url={pictures.blower} name="Leaf blower" />
       <Item url={pictures.sign} name="Yard sign" />
     </RowCard>
+    {page}
   </>;
 }
 
@@ -80,7 +83,8 @@ const Check = ({ card }) => <>
 
 function BedsCard({ product }) {
   return <RowCard title={product.use}>
-    <Item url={product.picture} name={product.name} note="All beds, two passes" value={pounds(product) || `${product.rate} lb per 1,000 sq ft`} />
+    <Item url={product.picture} name={product.name} note="All beds, two passes" value={pounds(product)} />
+    <OpenRow name="Measure" value={product.cups} />
     {product.scoops > 0 && <OpenRow name="Scoops" value={scoopText(product.scoops).replace(/ scoops?$/, "")} />}
   </RowCard>;
 }
@@ -167,7 +171,7 @@ function Finish({ card }) {
 
 const BODY = { Bring, Check, Spread, Treat, Finish };
 
-export default function TreeShrubCard({ card }) {
+export default function TreeShrubCard({ card, layer }) {
   const [step, setStep] = useState("Bring");
   const [see, setSee] = useState(null);
   const go = (to) => { setSee(null); setStep(to); };
@@ -176,7 +180,7 @@ export default function TreeShrubCard({ card }) {
   const next = STEPS[STEPS.indexOf(step) + 1];
   return <>
     <Tabs value={step} onValueChange={go}><TabList aria-label="Steps" className="flex justify-between sm:justify-center sm:gap-8">{STEPS.map((each) => <Tab key={each} value={each}>{each}</Tab>)}</TabList></Tabs>
-    {find ? <Find find={find} pictures={card.pictures} onBack={() => setSee(null)} /> : <Body card={card} onStep={go} onFind={setSee} />}
+    {find ? <Find find={find} pictures={card.pictures} onBack={() => setSee(null)} /> : <Body card={card} layer={layer} onStep={go} onFind={setSee} />}
     {next && !find && <Button variant="primary" density="touch" className="w-full" onClick={() => go(next)}>{next}</Button>}
   </>;
 }

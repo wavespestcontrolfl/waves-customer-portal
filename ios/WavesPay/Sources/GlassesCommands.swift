@@ -6,7 +6,7 @@ import UserNotifications
 // can be done is the Intelligence Bar's list on the server, and so are the rules.
 //
 // The locked app has no staff sign-in. The open Waves Admin page fetches a pass for this iPhone and hands it over
-// (glassesSetPass); it opens only these two doors. Without a pass a hold is a house note, as in 1.14.
+// (glassesSetPass); it opens only these doors. Without a pass a hold is a house note, as in 1.14.
 //
 // No word he said and no word of an answer goes to the iPhone's log or a notification.
 @MainActor
@@ -28,7 +28,9 @@ final class GlassesCommands {
     var yesCounts: TimeInterval = 15
 
     var isOnCall: () -> Bool = { SpokenAlerts.shared.isOnCall() }
-    lazy var send: (String, [String: Any], TimeInterval) async throws -> Data = { [unowned self] in try await post($0, $1, within: $2) }
+    lazy var send: (String, [String: Any], TimeInterval) async throws -> Data = { [unowned self] in
+        try await post(GlassesCommands.door($0), JSONSerialization.data(withJSONObject: $1), type: "application/json", within: $2)
+    }
     var showOnPhone: () -> Void = GlassesCommands.notify
     private unowned let bridge: GlassesBridge
 
@@ -63,11 +65,71 @@ final class GlassesCommands {
     // A photo ends a waiting yes: the next double press is not for the card.
     func photoPressed() { yes = nil }
 
+    // MARK: - Photos
+
+    // A locked iPhone sends the photos of the button itself (owner 2026-12-28, app 1.17). The open page has its own way
+    // (glasses-stop-photos.js). What did not go waits in the queue for the next photo, the next command or the page.
+    lazy var sendPhoto: (Data, URL) async throws -> Void = { [unowned self] in
+        _ = try await post($1, $0, type: "image/jpeg", within: photoWithin)
+    }
+    var pageIsOpen: () -> Bool = { UIApplication.shared.applicationState == .active }
+    var photoWithin: TimeInterval = 25
+    private var photoRun: Task<Void, Never>?
+    private var morePhotos = false
+
+    func sendPhotos() {
+        guard photoRun == nil else { return morePhotos = true }
+        guard isOn, !pageIsOpen() else { return }
+        var time = UIBackgroundTaskIdentifier.invalid
+        let giveBack = {
+            UIApplication.shared.endBackgroundTask(time)
+            time = .invalid
+        }
+        time = UIApplication.shared.beginBackgroundTask(withName: "waves.glasses.photo") { [self] in
+            photoRun?.cancel()
+            giveBack()
+        }
+        photoRun = Task { [bridge] in // holds the bridge until the photos are through
+            repeat {
+                morePhotos = false
+                await sendWaitingPhotos()
+            } while morePhotos && !Task.isCancelled
+            photoRun = nil
+            giveBack()
+            _ = bridge
+        }
+    }
+
+    private func sendWaitingPhotos() async {
+        let queue = bridge.offlineQueue
+        for item in queue.list() where item.kind == "service_photo" && item.status == "saved_local" {
+            guard let door = Self.photoDoor(item), let photo = try? queue.readData(id: item.id).data else { continue }
+            guard isOn, !pageIsOpen(), !Task.isCancelled else { return }
+            do {
+                try await sendPhoto(photo, door)
+                queue.remove(id: item.id)
+                bridge.notifyQueueChanged()
+            } catch Trouble.refused(let status, _) where [400, 409, 413].contains(status) {
+                // Not sent again from here: the page tries it once more and shows it. The next one may go.
+                queue.markStatus(id: item.id, status: "failed", errorMessage: "Waves did not take this photo.")
+                bridge.notifyQueueChanged()
+            } catch { return }
+        }
+    }
+
+    static func photoDoor(_ item: GlassesQueuedCapture) -> URL? {
+        guard let visit = item.stopId, !visit.isEmpty else { return nil }
+        var parts = URLComponents(url: door("photo"), resolvingAgainstBaseURL: false)
+        parts?.queryItems = [URLQueryItem(name: "visitId", value: visit), URLQueryItem(name: "takenAt", value: item.createdAtISO)]
+        return parts?.url
+    }
+
     // MARK: - A command
 
     func ask(_ words: String, visitId: String?) {
         var body: [String: Any] = ["id": UUID().uuidString.lowercased(), "words": words, "at": Int(Date().timeIntervalSince1970 * 1000)]
         if let visitId { body["visitId"] = visitId }
+        sendPhotos()
         take { [self] mine in await answer(body, mine) }
     }
 
@@ -178,7 +240,9 @@ final class GlassesCommands {
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "waves.glasses.answer", content: content, trigger: nil))
     }
 
-    // MARK: - The two doors
+    // MARK: - The doors
+
+    private static func door(_ name: String) -> URL { API.portalOrigin.appendingPathComponent("api/glasses/\(name)") }
 
     private func request<T: Decodable>(_: T.Type, _ door: String, _ body: [String: Any], within: TimeInterval) async -> Result<T, Trouble> {
         do { return .success(try JSONDecoder().decode(T.self, from: try await send(door, body, within))) }
@@ -186,19 +250,19 @@ final class GlassesCommands {
         catch { return .failure(.noAnswer) }
     }
 
-    // Nothing is stored, and nothing is tried again. The words are gone when this returns.
-    private func post(_ door: String, _ body: [String: Any], within: TimeInterval) async throws -> Data {
+    // Nothing is stored here, and nothing is tried again. The words are gone when this returns.
+    private func post(_ door: URL, _ body: Data, type: String, within: TimeInterval) async throws -> Data {
         guard let pass else { throw Trouble.refused(status: 401, say: nil) }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = within
         configuration.timeoutIntervalForResource = within
         let session = URLSession(configuration: configuration)
         defer { session.finishTasksAndInvalidate() }
-        var request = URLRequest(url: API.portalOrigin.appendingPathComponent("api/glasses/\(door)"))
+        var request = URLRequest(url: door)
         request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(type, forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(pass)", forHTTPHeaderField: "Authorization")
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        request.httpBody = body
         do {
             let (data, response) = try await session.data(for: request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0

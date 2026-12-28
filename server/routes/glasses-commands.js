@@ -1,27 +1,32 @@
 'use strict';
 
 /**
- * /api/glasses — the two doors for an iPhone whose Waves Admin app is locked (owner 2026-12-21, GATE_GLASSES_COMMANDS,
+ * /api/glasses — the three doors for an iPhone whose Waves Admin app is locked (owner 2026-12-21, GATE_GLASSES_COMMANDS,
  * off). Bearer = the glasses pass of that iPhone (services/glasses-pass.js), nothing else:
  *   POST /command  { id, words, at, visitId? }  -> { say, ends, cardId?, cardHash? }   what he said into the glasses
  *   POST /press    { cardId, cardHash }         -> { done, say }                       press twice = yes to that card
+ *   POST /photo    ?visitId=&takenAt=  <JPEG>    -> { saved }                          a photo for his own open visit (GATE_GLASSES_PHOTOS)
  * Order, before any body is read: switch off -> 404, dead or wrong pass -> 401 with the sentence to say, then the limit
  * for one pass. Contract: docs/public-route-contracts.md. The work is in services/glasses-commands.js.
  */
 const express = require('express');
 const rateLimit = require('express-rate-limit');
 const logger = require('../services/logger');
-const { glassesCommandsLive } = require('../config/feature-gates');
+const { glassesCommandsLive, glassesPhotosLive } = require('../config/feature-gates');
 const { noStore } = require('../middleware/no-store');
 const GlassesPass = require('../services/glasses-pass');
 const Commands = require('../services/glasses-commands');
+const Photos = require('../services/glasses-photos');
+const { MAX_SERVICE_PHOTO_BYTES } = require('../services/service-photos');
 
 const router = express.Router();
 const WORDS_MAX = 1000;
 const ANSWER_WITHIN_MS = 24000; // the phone waits 25 seconds
 const HEARD_WITHIN_MS = 2 * 60 * 1000; // a command is never kept to run later
 
-const glassesGate = (req, res, next) => (glassesCommandsLive() ? next() : res.status(404).json({ error: 'Not found' }));
+// As the router matches it: any case, with or without a slash at the end.
+const isPhoto = (req) => /^\/photo\/?$/i.test(req.path);
+const glassesGate = (req, res, next) => ((isPhoto(req) ? glassesPhotosLive() : glassesCommandsLive()) ? next() : res.status(404).json({ error: 'Not found' }));
 
 async function glassesPassAuth(req, res, next) {
   if (req.glassesPass) return next(); // checked before the body was read
@@ -36,7 +41,8 @@ async function glassesPassAuth(req, res, next) {
 }
 
 const glassesLimiter = rateLimit({ windowMs: 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false,
-  keyGenerator: (req) => `glasses:${req.glassesPass?.passId}`, message: { error: 'rate limit exceeded', say: Commands.SAY.failed } });
+  // Photos count apart, so a run of them never uses up his commands.
+  keyGenerator: (req) => `glasses:${isPhoto(req) ? 'photo:' : ''}${req.glassesPass?.passId}`, message: { error: 'rate limit exceeded', say: Commands.SAY.failed } });
 
 const after = (ms) => new Promise((resolve) => { setTimeout(resolve, ms).unref(); });
 
@@ -76,19 +82,33 @@ async function press(req, res, next) {
   } catch (err) { return next(err); }
 }
 
+async function photo(req, res, next) {
+  try {
+    const { visitId, takenAt } = req.query;
+    if (!isId(visitId) || !isText(takenAt, /^\d{4}-\d{2}-\d{2}T/) || Number.isNaN(Date.parse(takenAt))) return res.status(400).json({ error: 'visitId and takenAt are required' });
+    if (!Photos.isJpeg(req.body)) return res.status(400).json({ error: 'the body must be a JPEG' });
+    const { refused, error } = await Photos.save(req.glassesPass, { visitId: visitId.toLowerCase(), takenAt, photo: req.body });
+    return refused ? res.status(refused).json({ error }) : res.json({ saved: true });
+  } catch (err) { return next(err); }
+}
+
 router.use(noStore, glassesGate);
 router.post('/command', glassesPassAuth, command);
 router.post('/press', glassesPassAuth, press);
+router.post('/photo', glassesPassAuth, photo);
 
 function bodyError(err, req, res, next) {
   if (!(err?.status >= 400 && err.status < 500)) return next(err);
-  return res.status(err.status).json({ error: err.type === 'entity.too.large' ? 'body too large (max 16kb)' : 'body must be JSON' });
+  return res.status(err.status).json({ error: err.type === 'entity.too.large' ? `body too large (max ${err.limit} bytes)` : 'the body could not be read' });
 }
 
 // Mounted by server/index.js on /api/glasses ahead of the global limiter (the switch) and of the global body parsers (the
-// rest). Every body is read here as JSON, whatever type it says, so none reaches a larger parser.
+// rest). Every body is read here, whatever type it says, so none reaches a larger parser: a photo as bytes, the rest as JSON.
 const glassesDarkGuard = [noStore, glassesGate];
-const glassesPreParsers = [glassesPassAuth, glassesLimiter, express.json({ limit: '16kb', type: () => true }), bodyError];
+const readJson = express.json({ limit: '16kb', type: () => true });
+const readPhoto = express.raw({ limit: MAX_SERVICE_PHOTO_BYTES, type: () => true });
+const readBody = (req, res, next) => (isPhoto(req) ? readPhoto : readJson)(req, res, next);
+const glassesPreParsers = [glassesPassAuth, glassesLimiter, readBody, bodyError];
 
 module.exports = router;
 module.exports.glassesDarkGuard = glassesDarkGuard;

@@ -244,4 +244,4 @@ function afterCallerUtterance(callSid) {
 }
 
 // staffAnswered, staffNameOf and transferTakenByOwner are also read by live-call-early-summary.js and admin-call-recordings.js.
-module.exports = { afterCallerUtterance, checkCall, ownerAnswered, staffAnswered, staffNameOf, transferTakenByOwner, _test: { whyFrom, callEnded } };
+module.exports = { afterCallerUtterance, checkCall, ownerAnswered, staffAnswered, staffNameOf, transferTakenByOwner, callEnded, _test: { whyFrom, callEnded } };

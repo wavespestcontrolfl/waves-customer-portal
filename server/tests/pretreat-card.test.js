@@ -49,6 +49,7 @@ test('only the pre-treat procedure gets the card', async () => {
 test('every item has its picture, and the label opens when it is on file', async () => {
   const card = await pretreatCard(conn);
   expect(Object.values(card.pictures).every(Boolean)).toBe(true);
+  expect(Object.values(card.steps).map((page) => page[0].title)).toEqual(['Safety', 'Safety']);
   expect(card.products[0]).toMatchObject({ labelUrl: 'https://example.test/termidor.pdf', picture: expect.any(String), labelPicture: expect.any(String) });
 });
 

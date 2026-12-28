@@ -167,12 +167,30 @@ function ToolsTitle({ truck, isAdmin }) {
   );
 }
 
+// "Oil change due in 400 miles." What is due comes from the truck's service list (services/equipment-maintenance.js).
+function serviceWords({ task, unit, left }) {
+  const name = task.replace(/\s*\(.*?\)/g, '');
+  if (left <= 0) return `${name} overdue.`;
+  const count = Math.ceil(left);
+  return `${name} due in ${count.toLocaleString()} ${count === 1 ? unit.slice(0, -1) : unit}.`;
+}
+
+function ServiceDue({ services }) {
+  if (!services?.length) return null;
+  return (
+    <div className="space-y-1 text-16 font-semibold">
+      {services.map((service) => <div key={service.task} className={service.left <= 0 ? 'text-alert-fg' : 'text-ink-primary'}>{serviceWords(service)}</div>)}
+    </div>
+  );
+}
+
 function CheckList({ check, isAdmin }) {
   const { data, save } = check;
   const lines = new Map(linesOf(data).map((line) => [line.id, line]));
   const line = (id) => ({ answer: check.answerOf(lines.get(id)), busy: save.busy, onMark: (change) => check.mark(id, change) });
   return (
     <div className="space-y-6">
+      <ServiceDue services={data.services} />
       <section className="space-y-3">
         <h3 className={TITLE}>Truck</h3>
         <Card><ul className="m-0 list-none p-0">{data.truckParts.map(({ part, label }) => <TruckPart key={part} label={label} {...line(part)} />)}</ul></Card>

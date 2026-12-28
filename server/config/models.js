@@ -133,8 +133,8 @@ const ANTHROPIC_THINKING_FLOOR_RE = /^claude-opus-[5-9](?![0-9])|^claude-sonnet-
 // not in the feature's model list). Exact ids: an unknown id is NOT supported
 // (fail closed: the caller merges new tools into `tools`).
 const ANTHROPIC_MID_CONVERSATION_TOOLS = new Set([
-  'claude-fable-5-1', 'claude-mythos-5-1', 'claude-fable-5', 'claude-mythos-5',
-  'claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-opus-4-8',
+  'claude-fable-5-2', 'claude-mythos-5-2', 'claude-fable-5-1', 'claude-mythos-5-1', 'claude-fable-5', 'claude-mythos-5',
+  'claude-opus-5-6', 'claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5-6', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-opus-4-8',
 ]);
 function anthropicSupportsMidConversationTools(model) {
   return ANTHROPIC_MID_CONVERSATION_TOOLS.has(String(model || ''));
@@ -168,8 +168,12 @@ function anthropicThinkingAlwaysOn(model) {
 // (zero prod spend delta; approved via harness-audit cleanup ruling), while
 // OPENAI_SMS_DRAFT remains pinned independently to Luna.
 const DEFAULTS = Object.freeze({
-  FLAGSHIP: 'claude-opus-5-5',
-  WORKHORSE: 'claude-sonnet-5-5',
+  // Owner 2026-12-28 ("whatever the best model is, choose that"): every Opus 5.5 lane below moved to 5.6 and every
+  // Sonnet 5.5 lane to 5.6, at the same prices. The dated notes on single lanes name the model that was tested then.
+  // Kept on purpose: VOICE (live calls need thinking off, which Sonnet 5.6 refuses), CALL_EXTRACTION_ANTHROPIC and
+  // VOICE_JUDGE (moved only by a fresh test), OPENAI_FAST_INTERACTIVE (picked for speed).
+  FLAGSHIP: 'claude-opus-5-6',
+  WORKHORSE: 'claude-sonnet-5-6',
   // Routine internal lanes that used to ride the flagship (owner 2026-10-04):
   // staff wiki Q&A, vendor invoice PDFs, lead synopsis. Expense categories
   // stay on the flagship (2026-10-04 bake-off: Sonnet 5.5 filed equipment as
@@ -179,13 +183,13 @@ const DEFAULTS = Object.freeze({
   // are not spent on thinking. Roll back with MODEL_ROUTINE=claude-opus-4-8.
   // Not for Fable / Mythos: the two direct sites treat a refusal as a failed
   // read, with no second provider.
-  ROUTINE: 'claude-sonnet-5-5',
-  FAST: 'claude-sonnet-5-5',
+  ROUTINE: 'claude-sonnet-5-6',
+  FAST: 'claude-sonnet-5-6',
   VOICE: 'claude-sonnet-5',
-  VISION: 'claude-opus-5-5',
-  DEEP: 'claude-opus-5-5',
+  VISION: 'claude-opus-5-6',
+  DEEP: 'claude-opus-5-6',
   EXTREME: 'claude-fable-5-2',
-  LAWN_CHALLENGE: 'claude-opus-5-5',
+  LAWN_CHALLENGE: 'claude-opus-5-6',
   // Live-call upset-caller check (owner 2026-11-16 "use haiku"): a tiny classifier read, Haiku 5.5.
   LIVE_CALL: 'claude-haiku-5-5',
   VOICE_COMMAND: 'claude-haiku-5-5',
@@ -197,20 +201,20 @@ const DEFAULTS = Object.freeze({
   // emails with a blind referee on the 92 where three models differed found
   // this model right on 58, the stored labels on 33 (26 "spam" labels were
   // really "other"). Override with MODEL_EMAIL_CLASSIFY.
-  EMAIL_CLASSIFY: 'claude-opus-5-5',
+  EMAIL_CLASSIFY: 'claude-opus-5-6',
   CALL_EXTRACTION_ANTHROPIC: 'claude-opus-4-8',
   VOICE_JUDGE: 'claude-opus-4-8',
   // Newsletter writer + event-curation scoring (owner ruling 2026-09-27):
   // Opus 5.5 at effort 'max' — Opus 5.5 defaults to 'medium', so the
   // newsletterWriter policy pins effort explicitly rather than relying on
   // the model's own default.
-  NEWSLETTER: 'claude-opus-5-5',
+  NEWSLETTER: 'claude-opus-5-6',
   // Website content writers (owner 2026-10-24, "make them all claude opus
   // 5.5"): blog-writer drafts (websiteContent policy), the Codex remediation
   // fix on content PRs, and the content Managed Agent configs. The direct
   // paths take effort from MODEL_ANTHROPIC_EFFORT; each Managed Agent keeps
   // the level it was registered with.
-  CONTENT: 'claude-opus-5-5',
+  CONTENT: 'claude-opus-5-6',
   OPENAI_BALANCED: 'gpt-6.2-sol',
   OPENAI_FAST: 'gpt-6.2-sol',
   // Structured reads a technician waits on: the Fast Complete fact readers
@@ -227,8 +231,8 @@ const DEFAULTS = Object.freeze({
   // Single-brain native tool-calling Realtime voice model for Waves Front Desk V2
   // (GATE_VOICE_REALTIME_V2, owner 2026-12-03 "OK GO"). Override: MODEL_OPENAI_VOICE_REALTIME.
   OPENAI_VOICE_REALTIME: 'gpt-realtime-2.1',
-  OPENAI_REPORT_WRITER: 'gpt-5.6-sol',
-  OPENAI_FRONTIER: 'gpt-6-astra',
+  OPENAI_REPORT_WRITER: 'gpt-6.2-sol',
+  OPENAI_FRONTIER: 'gpt-6.3-astra',
   OPENAI_ESTIMATE_VISION: 'gpt-6.2-sol',
   OPENAI_IMAGE_SCREEN: 'gpt-6.2-sol',
   // Plant/tree/shrub/palm photo ID second opinion (owner ruling 2026-09-28,
@@ -244,7 +248,7 @@ const DEFAULTS = Object.freeze({
   // 5.1 at high effort, a tie-break on grass type / finding names only, and
   // only when Gemini and the Sol second opinion disagreed. Dark behind
   // GATE_LAWN_ASSESSMENT_REFEREE.
-  LAWN_ASSESSMENT_REFEREE: 'claude-fable-5-1',
+  LAWN_ASSESSMENT_REFEREE: 'claude-fable-5-2',
   // Weekly Google Ads campaign advisor (owner 2026-10-01; moved to weekly 2026-11-27):
   // Claude Fable 5.2 at high effort writes the report (5.1 until 2026-12-28; 5.2 costs a fifth less). requires:'deep' in
   // MODEL_CATALOG; dispatched through services/llm/call.js, which floors
@@ -255,7 +259,7 @@ const DEFAULTS = Object.freeze({
   // and names the slot they accepted, if any. Bake-off 09-29: Sonnet 5.5
   // alone 10/13 right, 1 wrong; Opus 5.5 alone 10/13, 2 wrong. A route so a
   // second model can be added later. Shadow only behind GATE_SMS_SCHEDULING_DECIDE.
-  SMS_SCHEDULING_DECIDE: 'claude-sonnet-5-5',
+  SMS_SCHEDULING_DECIDE: 'claude-sonnet-5-6',
   // Auto-dispatch move proofreader (owner 2026-10-09, "proofreader yes";
   // services/auto-dispatch/proofreader): reads the customer record before an
   // automatic move and answers allow / hold / unknown. Owner 2026-10-12
@@ -264,18 +268,18 @@ const DEFAULTS = Object.freeze({
   // models got 18 of 18 made-up hard cases; Opus stopped or questioned 30
   // moves and Sonnet 23. The owner gave no labels, so this is the more
   // careful reader, not a measured error rate.
-  AUTO_DISPATCH_PROOFREADER: 'claude-opus-5-5',
+  AUTO_DISPATCH_PROOFREADER: 'claude-opus-5-6',
   // Service report "Ask Waves" answer writer (owner 2026-10-05, "use sonnet
   // 5.5"): writes the answer to a customer's typed question from the report's
   // own facts. Customer-facing generated text, so it rides the two-provider
   // TEXT_POLICIES.reportAsk (this model first, OpenAI backup). Dark behind
   // GATE_REPORT_ASK_AI; override with MODEL_REPORT_ASK.
-  REPORT_ASK: 'claude-sonnet-5-5',
+  REPORT_ASK: 'claude-sonnet-5-6',
   // Customer-comms personalized Day-0 & Day-4 review texts (owner 2026-11-29,
   // "build both"): grounded only in customer communications (SMS, calls,
   // emails, portal messages/requests/chat), cross-checked by fastStructured.
   // Dark behind GATE_REVIEW_ASK_DAY0_COMMS; override with MODEL_REVIEW_ASK_COMMS.
-  REVIEW_ASK_COMMS: 'claude-sonnet-5-5',
+  REVIEW_ASK_COMMS: 'claude-sonnet-5-6',
   // Wrap-up 1-call 5-option review middle-line rewrite (owner 2026-12-18 "do all",
   // dark behind GATE_VISIT_FOLLOWUP_AI_REWRITE; override with MODEL_VISIT_FOLLOWUP_AI_REWRITE).
   VISIT_FOLLOWUP_AI_REWRITE: 'claude-haiku-5-5',
@@ -286,7 +290,7 @@ const DEFAULTS = Object.freeze({
   // this model was at least as good both times (missed asks 4 vs 9 and 7 vs
   // 9). The email channel was not tested and stays on highStakes. Override
   // with MODEL_SMS_OPERATIONAL_ACTIONS (the old model: claude-opus-5-5).
-  SMS_OPERATIONAL_ACTIONS: 'claude-sonnet-5-5',
+  SMS_OPERATIONAL_ACTIONS: 'claude-sonnet-5-6',
   GEMINI_VISION_BEST: 'gemini-3.8-flash',
   // Lawn visit assessment + paired recheck Gemini leg (owner 2026-10-24, lawn
   // scoring review): its own selector, off MODEL_GEMINI_VISION, so the lawn read
@@ -341,9 +345,11 @@ const DEFAULTS = Object.freeze({
   GEMINI_VISION_FALLBACK: 'gemini-3.8-flash',
   OPENAI_EMBEDDING: 'text-embedding-3-small',
   OPENAI_SMS_DRAFT: 'gpt-5.6-luna',
-  SMS_SONNET: 'claude-sonnet-5-5',
+  SMS_SONNET: 'claude-sonnet-5-6',
   // The message box's star (Rewrite), which also cleans up dictation (owner 2026-12-24: Opus 5.6).
   SMS_TONE_REWRITE: 'claude-opus-5-6',
+  // A visit video's headline, caption and word check (owner 2026-12-28: the newest Opus, same price).
+  SOCIAL_VIDEO_COPY: 'claude-opus-5-6',
   GEMINI_IMAGE_PRO: 'gemini-3-pro-image',
   GEMINI_IMAGE_BEST: 'gemini-3.1-flash-image',
   GEMINI_IMAGE_STABLE: 'gemini-3.1-flash-lite-image',
@@ -561,6 +567,7 @@ const EMBEDDING_DIMS = 1536; // must match knowledge_embeddings vector(1536)
 const OPENAI_SMS_DRAFT = process.env.MODEL_OPENAI_SMS_DRAFT || DEFAULTS.OPENAI_SMS_DRAFT;
 const SMS_SONNET       = process.env.MODEL_SMS_SONNET       || DEFAULTS.SMS_SONNET;
 const SMS_TONE_REWRITE = process.env.MODEL_SMS_TONE_REWRITE || DEFAULTS.SMS_TONE_REWRITE;
+const SOCIAL_VIDEO_COPY = process.env.MODEL_SOCIAL_VIDEO_COPY || DEFAULTS.SOCIAL_VIDEO_COPY;
 
 // Path 1 overflow rebalance (owner 2026-12-01): follow OPENAI_BALANCED / OPENAI_FAST with per-lane env overrides.
 const OPENAI_EVENTS_INGEST    = process.env.MODEL_EVENTS_INGEST      || OPENAI_BALANCED;
@@ -638,7 +645,6 @@ const MODEL_CATALOG = {
   'gpt-5.6-sol': { label: 'GPT-5.6 Sol', provider: 'openai', caps: ['text', 'vision'], status: 'current' },
   'gpt-5.6-terra': { label: 'GPT-5.6 Terra', provider: 'openai', caps: ['text', 'vision'], status: 'current', voice: { reasoning: 'none' } },
   'gpt-5.6-luna': { label: 'GPT-5.6 Luna', provider: 'openai', caps: ['text', 'vision'], status: 'current', voice: { reasoning: 'none' } },
-  'gpt-5.5': { label: 'GPT-5.5', provider: 'openai', caps: ['text', 'vision'], status: 'current' },
   'gemini-4-carbon': { label: 'Gemini 4 Carbon', provider: 'gemini', caps: ['text', 'vision'], status: 'current' },
   'gemini-4-neon': { label: 'Gemini 4 Neon', provider: 'gemini', caps: ['text', 'vision'], status: 'current' },
   'gemini-4-hydrogen': { label: 'Gemini 4 Hydrogen', provider: 'gemini', caps: ['text', 'vision'], status: 'current' },
@@ -747,6 +753,11 @@ const TEXT_POLICIES = Object.freeze({
     // Owner 2026-07-21: customer-facing recap copy rides the flagship —
     // "sonnet is not cutting it" on the report/recap surfaces.
     primary: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: FLAGSHIP }),
+    fallback: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_BALANCED }),
+  }),
+  socialVideoCopy: Object.freeze({
+    name: 'socialVideoCopy',
+    primary: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: SOCIAL_VIDEO_COPY }),
     fallback: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_BALANCED }),
   }),
   smsRichDraft: Object.freeze({
@@ -1112,6 +1123,7 @@ module.exports = {
   EMBEDDING_DIMS,
   SMS_SONNET,
   SMS_TONE_REWRITE,
+  SOCIAL_VIDEO_COPY,
   GEMINI_VISION_BEST,
   GEMINI_PHOTO_ID_PEST,
   GEMINI_LAWN_ASSESSMENT,

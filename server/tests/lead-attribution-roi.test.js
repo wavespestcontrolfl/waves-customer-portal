@@ -16,6 +16,9 @@ jest.mock('../models/db', () => {
       whereNotIn(...args) { mockWhereCalls.push([table, 'whereNotIn', ...args]); return builder; },
       whereRaw(...args) { mockWhereCalls.push([table, 'whereRaw', ...args]); return builder; },
       modify(fn) { fn(builder); return builder; },
+      join() { return builder; },
+      groupByRaw() { return builder; },
+      havingRaw() { return builder; },
       first: async () => (Array.isArray(rows) ? (rows[0] ?? null) : (rows ?? null)),
       select: async () => (Array.isArray(rows) ? rows : []),
       then(resolve, reject) {

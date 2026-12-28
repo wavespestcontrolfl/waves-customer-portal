@@ -4,6 +4,7 @@
  *
  * Read-only tools for field technicians. No bulk updates, no cancellations,
  * no pricing changes. Just the data a tech needs mid-route.
+ * Prices, bills and texts are in tech-account-reads.js.
  */
 
 const db = require('../../models/db');
@@ -26,6 +27,7 @@ const { searchApprovedSpecies } = require('../species-staff-search');
 const { productRateCard, closeProductNames } = require('./product-rate-card');
 const { PRODUCT_LABEL_COLUMNS, productLabelText } = require('../knowledge-index/connectors');
 const { isEnabled } = require('../../config/feature-gates');
+const { accountReads } = require('./tech-account-reads');
 const { hoursAhead, forecastDay, SPRAY_WIND_MPH, SPRAY_RAIN_PCT } = require('./field-forecast');
 
 const TECH_TOOLS = [
@@ -114,8 +116,8 @@ Use for: "what do I mix here?", "read me the mix sheet", "what goes down at the 
   },
   {
     name: 'check_customer_status',
-    description: `Quick status check on a customer: tier, balance owed, last service, next service, health score, any notes/flags.
-Use for: "is this customer current on payments?", "what tier is Henderson?", "any flags on this account?"`,
+    description: `Quick status check on a customer: plan tier, whether the account is active, last service, customer since. Bills and what is owed are in get_customer_billing.
+Use for: "what tier is Henderson?", "is this account active?"`,
     input_schema: {
       type: 'object',
       properties: {
@@ -218,6 +220,7 @@ Use for: "what's my morning tank mix plan?", "I have 35 gallons left in Tank 1, 
       required: ['calc'],
     },
   },
+  ...accountReads.tools,
 ];
 
 
@@ -319,6 +322,9 @@ const TECH_TOOL_HANDLERS = {
   get_lawn_stop_context: (input, { techId, technician, forTech }) => require('./lawn-field-tools').getLawnStopContext(input, {
     techId, technician, forTech, resolveAuthorizedCustomer, isMlUnit,
   }),
+  ...Object.fromEntries(Object.entries(accountReads.handlers).map(([name, run]) => [
+    name, (input, { techId, technician }) => run(input, { techId, technician, resolveAuthorizedCustomer }),
+  ])),
   get_mix_coach: (input, { techId, technician }) => require('./mix-coach-tools').getMixCoach(input, {
     techId, technician,
   }),
