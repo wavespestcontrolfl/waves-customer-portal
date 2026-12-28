@@ -73,7 +73,7 @@ function cardKeyFor(visit, serviceKey) {
   return CARD_KEYS[named[0][0]];
 }
 
-/** The columns cardKeyFor reads, beside service_type. */
-const CARD_COLUMNS = ['customer_request', 'customer_request_pests', 'notes', 'is_callback'];
+/** The columns cardKeyFor reads, beside service_type, and the picked roach (roach-kind.js). */
+const CARD_COLUMNS = ['customer_request', 'customer_request_pests', 'notes', 'is_callback', 'roach_kind'];
 
 module.exports = { CARD_KEYS, CARD_COLUMNS, cardKeyFor };

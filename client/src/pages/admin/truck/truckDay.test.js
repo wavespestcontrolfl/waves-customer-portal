@@ -24,6 +24,11 @@ describe('truck day', () => {
       { trucks: [truck({ missingTools: [{ serviceId: 'a', tools: ['Flashlight'] }] })], gearPhotos: { bg_sprayer: 'photo' } });
     expect(sam.bring).toEqual([{ key: 'bg_sprayer', name: 'B&G sprayer', flow: '8.9 oz/min', photo: 'photo' }]);
     expect(sam.tools).toEqual(['Flashlight']);
+    // What it is for stays only when every stop that brings it says the same.
+    const gloves = (note) => check({ gear: [{ key: 'nitrile_gloves_14', name: '14 mil nitrile gloves', checklist: null, note }] });
+    const noteOf = (...notes) => row(notes.map((_, i) => visit(`v${i}`)), Object.fromEntries(notes.map((note, i) => [`v${i}`, gloves(note)]))).bring[0].note;
+    expect(noteOf('For Taurus SC', 'For Taurus SC')).toBe('For Taurus SC');
+    expect(noteOf('For Taurus SC', 'For Certainty', 'For Certainty')).toBeUndefined();
     expect(row([visit('a')], { a: check({ gear: null }) }).bring).toEqual([]);
   });
 

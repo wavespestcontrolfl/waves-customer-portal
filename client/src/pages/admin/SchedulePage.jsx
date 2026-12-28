@@ -114,6 +114,7 @@ import { pickedFeetByStop, shownTanks } from "../../lib/pest-tanks";
 import { bandOf, pestBandNote } from "../../lib/spray-gallons";
 import JobCardLawnGrass from "../../components/schedule/JobCardLawnGrass";
 import JobCardLawnTreatment from "../../components/schedule/JobCardLawnTreatment";
+import JobCardRoachKind from "../../components/schedule/JobCardRoachKind";
 import TreeShrubMixSheet from "../../components/admin/TreeShrubMixSheet";
 import MixSheet from "../../components/protocols/MixSheet";
 import VisitDiagnose, { OVER_VISIT } from "../../components/admin/VisitDiagnose";
@@ -7527,6 +7528,7 @@ export function JobCardTab({ card, service, dayServices, loading, error, D, lawn
     <div>
       {/* The customer and the home are the Brief's; only what changes the spraying is said here too (owner 2026-12-26). */}
       <JobCardLawnTreatment lawnTreatment={card.lawnTreatment} {...grassBox} serviceId={card.serviceId} request={adminFetch} D={D} />
+      <JobCardRoachKind roach={card.roach} serviceId={card.serviceId} request={adminFetch} onSaved={onInfoChanged} D={D} />
       <JobCardLawnGrass {...grassBox} lawnGrass={card.lawnGrass} request={adminFetch} D={D} />
       <JobCardCareful notes={notes} service={service} dayServices={dayServices} D={D} />
       <JobCardWeatherSection card={card} products={products} D={D} />

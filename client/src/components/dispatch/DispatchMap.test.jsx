@@ -27,7 +27,7 @@ const map = (props) => <DispatchMap routes={[]} done={[]} shown="all" onOpenTech
 const words = () => screen.getAllByRole('button').map((button) => button.getAttribute('aria-label')).filter(Boolean);
 
 beforeEach(() => {
-  Object.assign(google, { map: { fitBounds: vi.fn() }, markers: {}, lines: [], loader: { isLoaded: true } });
+  Object.assign(google, { map: { fitBounds: vi.fn(), overlayMapTypes: { push: vi.fn(), removeAt: vi.fn(), getArray: () => [] } }, markers: {}, lines: [], loader: { isLoaded: true } });
   vi.stubGlobal('google', { maps: { Size: class {}, Point: class {}, LatLngBounds: class { extend() {} } } });
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });

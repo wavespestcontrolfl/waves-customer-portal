@@ -13,6 +13,7 @@ const protocols = require('../config/protocols.json');
 const truckKit = require('./truck-kit');
 const { matchServiceProtocol } = require('./protocol-matcher');
 const { productThumb } = require('./product-thumbs');
+const { labelGloves } = require('../config/label-gloves');
 
 // Gear key -> its short name and, where there is one, the name in Equipment or the picture file (product-thumbs.js) it is shown with.
 // A name equal to a product's in Inventory also lists that product under these services (product-services.js), so gloves and the spray
@@ -53,6 +54,9 @@ const GEAR = {
   exclusion: { name: 'Hardware cloth, copper mesh, steel wool, sealant and snips', machine: 'Craftsman tin snips' },
   headlamp: { name: 'Headlamp or Milwaukee light', machine: 'Milwaukee M18 Rover work light' },
   gloves: { name: 'Gloves', machine: 'Vulcan blue nitrile gloves' },
+  // The gloves a product's label asks for by name (config/label-gloves.js). No pair is in Equipment yet, so they have no picture.
+  nitrile_gloves_14: { name: '14 mil nitrile gloves' },
+  laminate_gloves: { name: 'Barrier laminate gloves' },
   safety_glasses: { name: 'Safety glasses', machine: 'safety-goggles' },
   bleach: { name: 'Bleach spray and contractor bags', machine: 'trigger-spray-bottle' },
   respirator: { name: 'P100 respirator', machine: '3M half-face respirator with pink/yellow cartridges' },
@@ -142,8 +146,19 @@ function gearOfProducts(uses, keys, isLawn) {
   return out;
 }
 
+// The gloves the products' labels name -> "For Taurus SC, Navigator SC". Every product the visit names counts, one used only if the pest
+// is found too: the gloves have to be on the truck when it is.
+function glovesOfProducts(uses) {
+  const names = new Map();
+  for (const { product } of uses) {
+    const key = labelGloves(product);
+    if (key) names.set(key, new Set([...(names.get(key) || []), product.name]));
+  }
+  return [...names].map(([key, of]) => [key, `For ${[...of].join(', ')}`]);
+}
+
 /**
- * Pure: the gear of one visit, [{ key, name, checklist, note }]. `note` ("Optional") goes when another service there needs the tool. `services`: the visit's service, then its add-ons. `required`: the
+ * Pure: the gear of one visit, [{ key, name, checklist, note }]. `note` ("Optional", "For Taurus SC") goes when another service there needs the tool. `services`: the visit's service, then its add-ons. `required`: the
  * keyed tools of their checklists ({ kit_key, label }, truck-kit.js), per service. `products`: every product its protocol names
  * ({ product, selected, sprayers, tank }); once they are known, a visit with no granules leaves the spreader behind.
  */
@@ -164,6 +179,7 @@ function gearFor({ services, required, products, isLawn = false }) {
   });
   if (products.length && !products.some(({ product }) => isGranular(product))) SPREADERS.forEach((key) => keys.delete(key));
   gearOfProducts(products.filter((use) => use.selected), keys, isLawn).forEach((key) => keys.add(key));
+  glovesOfProducts(products).forEach(([key, note]) => { keys.add(key); notes.set(key, note); });
   pairedWith(keys, isLawn).forEach((key) => keys.add(key));
   return [...keys].sort((a, b) => (notes.get(a) === OPTIONAL) - (notes.get(b) === OPTIONAL))
     .map((key) => ({ key, name: GEAR[key]?.name || labels.get(key), checklist: labels.get(key) || null, flow: GEAR[key]?.flow, ...(notes.has(key) && { note: notes.get(key) }) }));
