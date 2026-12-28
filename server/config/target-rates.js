@@ -63,6 +63,13 @@ const DISMISS = { ...HOME_LAWN, warn: 'Not on coarse sand with under 1% organic 
 const CELSIUS = { ...LAWN, unit: 'oz', way: 'spots', highNote: 'After high, only one low Celsius spray is left this year.' };
 // Velista (EPA 100-1534) in grams: 0.5 to 0.7 oz for large patch and fairy ring, 0.3 to 0.5 oz for the rest (owner 2026-12-28).
 const VELISTA = { ...LAWN, unit: 'g', carrierGalPer1000: 2, start: 'Low', note: 'At most 62 g per 1,000 sq ft a year.' };
+// Three rates that were wrong on file (owner 2026-12-28, "fix the wrong rates"), under each name the catalog has for the product.
+// Primo Maxx (EPA 100-937), Table 1, St. Augustinegrass on a home lawn; Texas Common is the low rate.
+const PRIMO = each(['St. Augustine lawn'], [0.1, 0.125, 0.15], { ...HOME_LAWN, way: 'lawn', start: 'Low', note: 'St. Augustine only: other grasses have their own label rates. Texas Common takes the low rate. At most 7 fl oz per 1,000 sq ft a year.' });
+// Chelated Iron Plus 12-0-0 (LESCO label 510979), lawns: 6 to 9 oz in 3 to 5 gal of water.
+const IRON_PLUS = each(['Lawn color'], [6, 7.5, 9], { ...LAWN, unit: 'fl oz', carrierGalPer1000: 3, way: 'lawn', start: 'Low', note: 'Use 3 to 5 gal of water per 1,000 sq ft. No watering for 24 hours after.' });
+// Dimension 0.21% 18-0-10 (EPA 10404-87), Coastal South, high-cut turf. The 9-visit program's round 2 stays at its own 0.5 lb N.
+const DIMENSION_BAG = { ...LAWN, unit: 'lb', note: 'At most 16.38 lb per 1,000 sq ft a year. Round 2 of the 9-visit program is set at 2.78 lb.' };
 const MEDALLION = { ...HOME_LAWN, note: 'At most 6 fl oz per 1,000 sq ft a year.' };
 const SOUTHERN = { ...HOME_LAWN, note: 'At most 2 whole-lawn sprays a year.' };
 
@@ -120,6 +127,14 @@ module.exports = {
   Velista: [
     ...each(['Large patch', 'Fairy ring'], [14.2, 17, 19.8], VELISTA),
     ...each(['Brown patch', 'Dollar spot', 'Leaf spot', 'Anthracnose'], [8.5, 11.3, 14.2], VELISTA),
+  ],
+  'Primo Maxx': PRIMO,
+  'Primo Maxx Plant Growth Regulator for Turf': PRIMO,
+  'LESCO Chelated Iron Plus': IRON_PLUS,
+  'LESCO 12-0-0 Chelated Iron Plus': IRON_PLUS,
+  'LESCO Dimension 0.21% 18-0-10 50% PolyPlus OPTI45 MOP Pre-Emergent Plus Fertilizer': [
+    ...each(['Before crabgrass comes up'], [4.04, null, null], DIMENSION_BAG),
+    ...each(['Crabgrass just coming up'], [null, null, 5.46], DIMENSION_BAG),
   ],
   'Medallion SC': [
     ...inFlowZone(['Brown patch, every 7 days'], [1.5, 1.75, 2], MEDALLION),
