@@ -18,21 +18,31 @@ describe("the mix", () => {
     const mix = pretreatMix(TERMIDOR, "Slab", { area: "2,000", feet: "180", depth: "1" });
     expect(mix.gallons).toBe(272);
     expect(mix.sprayer.name).toBe("Tank #2");
-    expect(mix.fills).toEqual([{ gallons: 110, ounces: 88 }, { gallons: 110, ounces: 88 }, { gallons: 52, ounces: 42 }]);
-    expect(mix.ounces).toBe(218);
+    expect(mix.fills).toEqual([{ gallons: 110, ounces: 88 }, { gallons: 110, ounces: 88 }, { gallons: 52, ounces: 41.6 }]);
+    expect(mix.ounces).toBeCloseTo(217.6);
   });
 
   it("uses the backpack for 10 gallons or less, and the tank for more", () => {
     const small = pretreatMix(TERMIDOR, "Slab", { area: "100" });
     expect(small.sprayer.name).toBe("FlowZone #2 or #3");
     expect(small.fills.map(({ gallons, ounces }) => [gallons, +ounces.toFixed(1)])).toEqual([[4, 3.2], [4, 3.2], [2, 1.6]]);
+    expect(pretreatMix(TERMIDOR, "Slab", { area: "81" }).fills.map(({ gallons }) => +gallons.toFixed(2))).toEqual([4, 2.05, 2.05]);
     expect(pretreatMix(TERMIDOR, "Slab", { area: "101" }).sprayer.name).toBe("Tank #2");
   });
 
-  it("is never weaker than the label", () => {
-    for (let area = 5; area < 3000; area += 7) {
+  it("shares a small last fill with the one before it", () => {
+    const { fills } = pretreatMix(TERMIDOR, "Slab", { area: "1101" });
+    expect(fills.map(({ gallons, ounces }) => [+gallons.toFixed(2), ounces])).toEqual([[55.05, 44.1], [55.05, 44.1]]);
+  });
+
+  it("is never weaker than the label, never much stronger, and adds up to the job", () => {
+    for (let area = 10; area < 3500; area += 1) {
       for (const [product, rate] of [[TERMIDOR, 0.8], [CROSSCHECK, 1]]) {
-        for (const { gallons, ounces } of pretreatMix(product, "Slab", { area: String(area) }).fills) expect(ounces).toBeGreaterThanOrEqual(gallons * rate - 1e-6);
+        const { gallons, fills } = pretreatMix(product, "Slab", { area: String(area) });
+        const strengths = fills.map((fill) => fill.ounces / fill.gallons / rate);
+        expect(Math.min(...strengths)).toBeGreaterThanOrEqual(1 - 1e-6);
+        expect(Math.max(...strengths)).toBeLessThan(1.08);
+        expect(fills.reduce((sum, fill) => sum + fill.gallons, 0)).toBeCloseTo(gallons, 1);
       }
     }
   });

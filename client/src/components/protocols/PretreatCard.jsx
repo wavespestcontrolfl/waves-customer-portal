@@ -24,8 +24,18 @@ function boxesOf(job, product) {
 }
 
 const number = (n) => n.toLocaleString("en-US", { maximumFractionDigits: 1 });
-// Rounded up, so the mix is never weaker than the label's: to the fluid ounce in the tank, to a tenth in the backpack.
-const roundUp = (n, step) => Math.ceil(n / step - 1e-6) * step;
+// Rounded up to a tenth, so the mix is never weaker than the label's.
+const roundUp = (n) => Math.ceil(n * 10 - 1e-6) / 10;
+
+// Full fills, then the rest. A last fill under a quarter of the sprayer is too small to measure for, so it shares with the one before it.
+function fillVolumes(gallons, size) {
+  const full = Math.floor(gallons / size + 1e-6);
+  const rest = gallons - full * size;
+  const fills = Array(full).fill(size);
+  if (rest < 0.05) return fills;
+  if (!full || rest >= size / 4) return [...fills, rest];
+  return [...fills.slice(1), (size + rest) / 2, (size + rest) / 2];
+}
 
 /** The gallons for the sizes typed, and what goes in each fill. No gallons until a footer's depth is in. */
 export function pretreatMix(product, job, sizes) {
@@ -35,11 +45,7 @@ export function pretreatMix(product, job, sizes) {
   const { gallons } = computePretreatChemistry({ productName: product.name, squareFootage: typed("area"), linearFeet: typed("feet"), trenchDepthFt: typed("depth"), foundationType: job });
   const sprayer = gallons > 0 && gallons <= 10 ? BACKPACK : TANK;
   const { concentrateOzPerGal } = lookupPretreatProduct(product.name);
-  const fills = [];
-  for (let left = gallons || 0; left > 0.05; left -= sprayer.gallons) {
-    const water = Math.min(left, sprayer.gallons);
-    fills.push({ gallons: water, ounces: roundUp(water * concentrateOzPerGal, sprayer === TANK ? 1 : 0.1) });
-  }
+  const fills = fillVolumes(gallons || 0, sprayer.gallons).map((water) => ({ gallons: water, ounces: roundUp(water * concentrateOzPerGal) }));
   return { gallons, sprayer, fills, ounces: fills.reduce((sum, fill) => sum + fill.ounces, 0) };
 }
 
