@@ -128,6 +128,21 @@ suite('the Claude key', () => {
     expect(JSON.stringify(data)).not.toMatch(/hunter22|abc123|tok_1|000123456789|063100277|123-45-6789|4242 4242 4242/);
   });
 
+  test('a calendar day leaves as that day, and a time keeps its time', async () => {
+    const key = await makeKey();
+    const customer = crypto.randomUUID();
+    await db('customers').insert({ id: customer, first_name: 'Synthetic', last_name: `Day${customer.slice(0, 8)}`, phone: '+19415550199', member_since: '2026-10-31' });
+    try {
+      const { data } = await lookUp(key, 'get_customer_detail', { customer_id: customer });
+      expect(data.profile.member_since).toBe('2026-10-31');
+    } finally {
+      await db('customers').where({ id: customer }).del();
+    }
+    const midnight = new Date('2026-10-31T00:00:00.000Z');
+    jest.spyOn(ActionRegistry, 'execute').mockResolvedValue({ visits: [{ date: midnight, scheduled_for: midnight, completed_at: new Date('2026-10-31T14:05:09.120Z') }] });
+    expect((await lookUp(key, 'get_pnl')).data.visits).toEqual([{ date: '2026-10-31', scheduled_for: '2026-10-31T00:00:00.000Z', completed_at: '2026-10-31T14:05:09.120Z' }]);
+  });
+
   test('refuses an area that does not exist', async () => {
     expect((await send('PUT', '/api/admin/claude-access', staff(), { areasOff: ['everything'] })).status).toBe(400);
     expect((await send('PUT', '/api/admin/claude-access', staff(), { on: 'yes' })).status).toBe(400);

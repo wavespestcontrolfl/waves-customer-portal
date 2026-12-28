@@ -29,7 +29,7 @@ test('every screen is placed by its exact name, once', () => {
 
 test.each([
   ['get_customer_detail', 'money'], ['query_customers', 'money'], ['get_invoice_detail', 'money'], ['get_day_summary', 'money'], ['get_pnl', 'money'],
-  ['get_stock_movements', 'customers'], ['get_stock_movements', 'schedule'], ['get_stock_movements', 'money'], ['get_payout_details', 'customers'], ['get_restock_queue', 'money'], ['get_invoice_detail', 'schedule'], ['get_closeout_status', 'messages'], ['get_expenses', 'staff'],
+  ['get_stock_movements', 'customers'], ['get_stock_movements', 'schedule'], ['get_stock_movements', 'money'], ['get_payout_details', 'customers'], ['get_restock_queue', 'money'], ['get_invoice_detail', 'schedule'], ['get_protocol', 'money'], ['get_mix_sheet', 'schedule'], ['search_knowledge_base', 'money'], ['get_closeout_status', 'messages'], ['get_expenses', 'staff'],
   ['compare_technicians', 'staff'], ['search_staff_documents', 'staff'], ['get_truck_trips', 'staff'], ['get_conversation_thread', 'messages'], ['get_customer_history', 'messages'],
 ])('%s is closed while %s is off', (id, area) => {
   expect(areasFor(action(id))).toContain(area);

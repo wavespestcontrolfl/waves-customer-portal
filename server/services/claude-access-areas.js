@@ -17,17 +17,18 @@ const AREAS = Object.freeze([
 const EVERY = AREAS.map(({ id }) => id);
 
 // Every look-up by name, under every area its answer holds. Read what it returns before placing one: a stock movement
-// names the customer, the visit and the cost. A technician's name on a visit or a truck is not Staff; paid hours, pay,
-// scores, workload and where they drove are. The services someone has or had are Schedule. The day of the last contact and
-// how a customer found Waves are Customers; what was said is Messages.
+// names the customer, the visit and the cost. A technician's name on a visit or a truck is not Staff; a person's paid
+// hours, pay, scores, workload and where they drove are. The company's labor rate and costs are Money. The services
+// someone has or had are Schedule. The day of the last contact and how a customer found Waves are Customers; what was
+// said is Messages.
 const PLACES = [
   ['customers', 'check_address get_sprinkler_timer_counts lookup_property get_neighborhood_grass_profile'],
-  ['schedule', 'get_protocol get_weather_conditions'],
+  ['schedule', 'get_weather_conditions'],
   ['messages', 'get_sms_stats get_blocked_senders get_twilio_alerts search_quick_links'],
   ['money', `get_stripe_balance get_payout_history get_cash_flow get_fee_analysis list_pending_payouts get_unreconciled_payouts export_payouts
     get_mrr_trend compute_estimate read_pricing_config recent_pricing_changes get_waveguard_tiers get_filing_deadlines get_quarterly_estimate get_advisor_alerts`],
   ['staff', 'search_staff_documents'],
-  ['equipment', 'query_vendors query_stock get_tool_issues get_product_info get_mix_sheet'],
+  ['equipment', 'query_vendors query_stock get_tool_issues get_product_info'],
   ['marketing', `get_dataforseo_balance get_ga4_snapshot get_gbp_status get_google_ads_disapprovals get_meta_ads_issues get_social_channel_status get_review_stats get_review_trends
     query_gsc_performance query_top_queries query_top_pages query_seo_rankings check_site_health query_blog_performance get_content_pipeline get_backlink_overview
     compare_domains get_content_decay_alerts get_semantic_concept_map score_page_refresh_priority get_content_workflow_brief inspect_url scan_url_issues indexation_report
@@ -42,13 +43,13 @@ const PLACES = [
   ['customers money', `find_duplicates query_revenue get_payout_details get_stripe_payment_intents get_estimate_funnel get_churn_analysis
     get_outstanding_balances get_payer_ar_aging get_ar_aging find_similar_estimates list_commercial_proposals get_lead_funnel get_lost_analysis`],
   ['customers marketing', 'get_velocity_pipeline get_unresponded_reviews search_reviews draft_review_reply'],
-  ['schedule money', 'get_service_mix get_revenue_overview get_service_line_pnl compare_revenue_periods'],
+  ['schedule money', 'get_protocol get_service_mix get_revenue_overview get_service_line_pnl compare_revenue_periods'],
   ['schedule staff', 'find_schedule_gaps'],
-  ['schedule equipment', 'get_truck_kit search_knowledge_base search_field_intelligence'],
+  ['schedule equipment', 'get_truck_kit'],
   ['messages money', 'get_vendor_invoices'],
   ['money staff', 'get_expenses get_pnl'],
-  ['money equipment', `query_products compare_vendor_pricing find_cheapest_vendor get_approval_queue get_price_trends get_unpriced_summary analyze_margins get_restock_queue
-    get_tax_dashboard get_equipment_depreciation`],
+  ['money equipment', `query_products compare_vendor_pricing find_cheapest_vendor get_approval_queue get_price_trends get_unpriced_summary get_restock_queue
+    get_equipment_depreciation`],
   ['money marketing', 'get_google_ads_serving_status get_meta_ads_delivery_status'],
   ['money systems', 'get_stripe_webhook_endpoints get_stripe_webhook_failures'],
   ['staff equipment', 'get_truck_status get_truck_trips'],
@@ -56,12 +57,14 @@ const PLACES = [
   ['customers schedule money', `get_schedule_view check_customer_status query_customers get_customer_invoices get_invoice_detail get_revenue_breakdown
     get_top_revenue_customers match_existing_customer get_customer_estimate_context get_estimate_detail get_customer_detail find_overdue_customers
     get_kpi_snapshot compare_periods get_closeout_bill_preview`],
+  ['customers schedule equipment', 'get_mix_sheet'],
+  ['schedule money equipment', 'search_knowledge_base search_field_intelligence analyze_margins'],
   ['customers schedule marketing', 'get_outreach_candidates'],
   ['customers messages money', 'query_leads get_stale_leads'],
   ['customers messages staff', 'get_csr_overview'],
   ['customers money marketing', 'get_source_performance get_customer_acquisition get_ad_attribution'],
   ['schedule money staff', 'get_tech_revenue_performance'],
-  ['money staff equipment', 'get_mileage_summary'],
+  ['money staff equipment', 'get_tax_dashboard get_mileage_summary'],
   ['customers messages money marketing', 'get_lead_overview'],
   ['customers schedule messages money', 'get_closeout_status list_open_closeouts get_customer_history trace_message draft_sms_reply draft_email_reply'],
   ['customers schedule money staff', 'get_day_summary compare_technicians'],
@@ -81,7 +84,7 @@ const SCREEN_PLACES = [
   ['schedule', '/admin/schedule/blackout-dates /admin/job-forms/templates/by-service/:serviceType /admin/protocols/scripts /admin/protocols/seasonal-index'],
   ['messages', '/admin/call-recordings/stats /admin/email-templates /admin/sms-templates'],
   ['money', `/admin/discounts /admin/discounts/stacking /admin/discounts/stats /admin/invoices/stats /admin/kpi-targets /admin/pricing-config/discount-rules
-    /admin/pricing-config/lawn-brackets /admin/pricing/offers /admin/pricing/upsell-rules`],
+    /admin/pricing-config/lawn-brackets /admin/pricing/offers /admin/pricing/upsell-rules /admin/revenue/settings`],
   ['customers schedule', '/admin/customers/:id/latest-scheduled-service'],
   ['customers messages', '/admin/customers/:id/comms /admin/communications/blocked-numbers'],
   ['customers money', `/admin/customers/:id/autopay-state /admin/customers/:id/cards /admin/customers/:id/collection-holds /admin/customers/:id/credits
@@ -90,7 +93,6 @@ const SCREEN_PLACES = [
   ['schedule money', '/admin/schedule/annual-prepay-availability'],
   ['schedule staff', '/admin/dispatch/technicians'],
   ['schedule equipment', '/admin/protocols/equipment'],
-  ['money staff', '/admin/revenue/settings'], // the labor rate
   ['money equipment', '/admin/dispatch/products/catalog'],
   ['money marketing', '/admin/ads/campaigns'],
   ['customers schedule money', `/admin/customers /admin/invoices /admin/invoices/:id /admin/invoices/service-records/:customerId /admin/schedule/list
