@@ -31,8 +31,8 @@ const env = {
 const SESSION = '135-4871846-5290837';
 let carts = 0; // each cart is another one of Amazon's, unless a test says which
 const cartXml = ({ cookie, session = `135-4871846-${String(1000000 + (carts += 1))}`, price = '100.00', quantity = 1, header = '<Tax><Money currency="USD">7.00</Money></Tax>', items = null }) => `<cXML><Message><PunchOutOrderMessage><BuyerCookie>${cookie}</BuyerCookie><PunchOutOrderMessageHeader>${header}</PunchOutOrderMessageHeader>${items ?? `<ItemIn quantity="${quantity}"><ItemID><SupplierPartID>B000EXMPL1</SupplierPartID><SupplierPartAuxiliaryID>${session},1</SupplierPartAuxiliaryID></ItemID><ItemDetail><UnitPrice><Money currency="USD">${price}</Money></UnitPrice><Description>Synthetic item</Description><UnitOfMeasure>EA</UnitOfMeasure><Classification>1</Classification></ItemDetail></ItemIn>`}</PunchOutOrderMessage></Message></cXML>`;
-const says = (body) => jest.fn(async () => ({ text: async () => body }));
-const status = (code) => says(`<cXML><Response><Status code="${code}"/></Response></cXML>`);
+const says = (body, http = 200) => jest.fn(async () => ({ status: http, text: async () => body }));
+const status = (code, http) => says(`<cXML><Response><Status code="${code}"/></Response></cXML>`, http);
 const SKIP = !process.env.DATABASE_URL;
 (SKIP ? describe.skip : describe)('ordering from Amazon, on PostgreSQL', () => {
   let conn;
@@ -128,6 +128,7 @@ const SKIP = !process.env.DATABASE_URL;
     });
     test.each([
       ['no answer', jest.fn(async () => { throw new Error('timeout'); })], ['an error page', says('<html>Bad gateway</html>')], ['a server error', status(500)], ['a code we do not know', status(409)],
+      ['a yes on an error page', status(200, 502)], ['a no on an error page', status(401, 503)],
     ])('%s: never sent again, counted, the office is told, and nothing else is bought until a person answers', async (_, fetchImpl) => {
       const before = await monthlySpentCents(mockTrx);
       const cart = await waiting();
@@ -226,8 +227,37 @@ const SKIP = !process.env.DATABASE_URL;
       const [one, two] = [await waiting({ session: SESSION }), await waiting({ session: SESSION })];
       const fetchImpl = status(200);
       await buy(one, fetchImpl);
+      expect((await shown(two)).why).toMatch('already sent');
+      await expect(buy(two, fetchImpl)).rejects.toMatchObject({ code: 'cart_used' });
+      await say(one, 'refused');
       await expect(buy(two, fetchImpl)).rejects.toMatchObject({ code: 'cart_used' });
       expect(fetchImpl).toHaveBeenCalledTimes(1);
+    });
+    test('a late yes counts again even when the alert fails, and recovery raises it once', async () => {
+      const before = await monthlySpentCents(mockTrx);
+      const cart = await waiting();
+      const slow = jest.fn(async () => {
+        await amazon.markDeadOrders({ now: new Date(Date.now() + 11 * 60 * 1000) });
+        await say(cart, 'not_there');
+        raiseAdminAlert.mockReset().mockRejectedValueOnce(new Error('no bell')).mockResolvedValue({ id: null });
+        return { status: 200, text: async () => '<cXML><Response><Status code="200"/></Response></cXML>' };
+      });
+      expect(await buy(cart, slow)).toEqual({ state: 'check' });
+      expect(await monthlySpentCents(mockTrx)).toBe(before + 11000);
+      expect(await shown(cart)).toMatchObject({ state: 'check' }); // reading the cart runs recovery
+      await amazon.markDeadOrders();
+      expect(raiseAdminAlert).toHaveBeenCalledTimes(2);
+      expect((await order(cart)).evidence).not.toHaveProperty('alertDue');
+    });
+    test('an order that waits for a person never leaves the list, and a cart nobody bought does after a day', async () => {
+      const [asked, left] = [await waiting(), await waiting()];
+      await buy(asked, status(500));
+      const at = (hours) => mockTrx('amazon_carts').whereIn('id', [asked.id, left.id]).update({ returned_at: new Date(Date.now() - hours * 3600 * 1000) });
+      await at(23);
+      expect((await shown(left)).why).toMatch('two hours');
+      await at(25);
+      expect(await shown(left)).toBeUndefined();
+      expect(await shown(asked)).toMatchObject({ state: 'check' });
     });
     test.each([['a yes', '<cXML><Response><Status code="200"/></Response></cXML>'], ['no clear answer', '<html>busy</html>']])('%s that comes after a person said it is not there counts again and goes back to a person', async (_name, reply) => {
       const before = await monthlySpentCents(mockTrx);
@@ -240,7 +270,7 @@ const SKIP = !process.env.DATABASE_URL;
         asked = (await order(cart)).updated_at.toISOString();
         await say(cart, 'not_there', asked);
         expect(await monthlySpentCents(mockTrx)).toBe(before);
-        return { text: async () => reply };
+        return { status: 200, text: async () => reply };
       });
       expect(await buy(cart, slow)).toEqual({ state: 'check' });
       expect(await monthlySpentCents(mockTrx)).toBe(before + 11000);
@@ -270,34 +300,36 @@ const SKIP = !process.env.DATABASE_URL;
       expect(mockAfterNext).toBeNull();
       expect(fetchImpl).not.toHaveBeenCalled();
     });
-    test('a sender that stood still sends nothing, also when recovery has not run yet', async () => {
+    test('a sender that stood still for over a minute sends nothing, and the order does not count', async () => {
+      const before = await monthlySpentCents(mockTrx);
       const cart = await waiting();
       const fetchImpl = status(200);
-      mockAfterNext = () => mockTrx('vendor_orders').where({ amazon_cart_id: cart.id }).update({ updated_at: new Date(Date.now() - 11 * 60 * 1000) });
-      expect(await buy(cart, fetchImpl)).toEqual({ state: 'check' });
+      mockAfterNext = () => mockTrx('vendor_orders').where({ amazon_cart_id: cart.id }).update({ updated_at: new Date(Date.now() - 61 * 1000) });
+      expect(await buy(cart, fetchImpl)).toEqual({ state: 'stopped' });
       expect(fetchImpl).not.toHaveBeenCalled();
-      await amazon.markDeadOrders();
-      expect((await order(cart)).status).toBe('needs_review');
+      expect((await order(cart)).error).toMatch('not_sent');
+      expect(await monthlySpentCents(mockTrx)).toBe(before);
+      expect(raiseAdminAlert).not.toHaveBeenCalled();
     });
     test('a sender whose last look was answered late sends nothing', async () => {
       const cart = await waiting();
       const fetchImpl = status(200);
       const realNow = Date.now;
       let late = 0;
-      const answered = () => { late = 11 * 60 * 1000; };
+      const answered = () => { late = 61 * 1000; };
       const clock = jest.spyOn(Date, 'now').mockImplementation(() => realNow() + late);
       mockAfterNext = () => conn.once('query-response', answered);
       try {
-        expect(await buy(cart, fetchImpl)).toEqual({ state: 'check' });
+        expect(await buy(cart, fetchImpl)).toEqual({ state: 'stopped' });
       } finally { clock.mockRestore(); conn.removeListener('query-response', answered); }
       expect(late).toBeGreaterThan(0);
       expect(fetchImpl).not.toHaveBeenCalled();
-      expect((await order(cart)).status).toBe('placing');
+      expect((await order(cart)).status).toBe('failed');
     });
     test('recovery leaves an order alone whose sender went on in the same moment', async () => {
       const cart = await waiting();
-      mockAfterNext = () => mockTrx('vendor_orders').where({ amazon_cart_id: cart.id }).update({ updated_at: new Date(Date.now() - 11 * 60 * 1000) });
       await buy(cart, status(200));
+      await mockTrx('vendor_orders').where({ amazon_cart_id: cart.id }).update({ status: 'placing', updated_at: new Date(Date.now() - 11 * 60 * 1000) });
       mockBeforeNext = () => mockTrx('vendor_orders').where({ amazon_cart_id: cart.id }).update({ updated_at: new Date() });
       await amazon.markDeadOrders();
       expect(mockBeforeNext).toBeNull();

@@ -28,8 +28,10 @@ const SETUP_URL = 'https://abintegrations.amazon.com/punchout';
 const RETURN_PATH = '/api/public/amazon-cart';
 const SHOPPING_MS = 2 * 3600 * 1000; // how long the return address works
 const ANSWER_MS = 30000;
-const DEAD_MS = 10 * 60 * 1000; // far past ANSWER_MS: the process that sent it is gone
+const SEND_WITHIN_MS = 60 * 1000; // from the claim to the request: what the claim checked (age, limits, the week) is never older than this
+const DEAD_MS = 10 * 60 * 1000; // far past both: the process that sent it is gone
 const SHOWN_MS = 7 * 24 * 3600 * 1000; // how long a finished order stays in the cart, so a late no from Amazon can be told
+const WAITING_SHOWN_MS = 24 * 3600 * 1000; // how long a cart nobody bought stays in the list (it can be bought for two hours)
 const NOT_TAKEN = new Set([400, 401, 403, 406]); // cXML answers that say the order was refused as it stands
 const UNCLEAR = 'ambiguous_after_submit';
 const STATES = { placing: 'ordering', placed: 'sent', needs_review: 'check', failed: 'stopped' }; // the ledger's word, as the cart shows it
@@ -74,7 +76,7 @@ const headerOf = ({ login, secret, live }) => ({ login, secret, live, payloadId:
 
 async function post(url, body, fetchImpl) {
   const answer = await fetchImpl(url, { method: 'POST', headers: { 'Content-Type': 'text/xml; charset=UTF-8' }, body, redirect: 'error', signal: AbortSignal.timeout(ANSWER_MS) });
-  return answer.text();
+  return { http: answer.status, xml: await answer.text() };
 }
 
 /** Opens a shopping session for one staff member: `{ url }`, Amazon's own page. Buys nothing. */
@@ -85,7 +87,7 @@ async function startShopping({ adminId, env = process.env, fetchImpl = fetch }) 
     started_by: adminId, test_mode: !config.live, buyer_cookie: randomUUID(), return_token_hash: hashOf(token), return_expires_at: new Date(Date.now() + SHOPPING_MS),
   }).returning(['id', 'buyer_cookie']);
   const body = cxml.setupRequest(headerOf(config), { buyerCookie: cart.buyer_cookie, userEmail: config.userEmail, returnUrl: portalUrl(`${RETURN_PATH}/${token}`) });
-  const url = await post(config.live ? SETUP_URL : `${SETUP_URL}/test`, body, fetchImpl).then(cxml.readSetup).catch((err) => {
+  const url = await post(config.live ? SETUP_URL : `${SETUP_URL}/test`, body, fetchImpl).then(({ xml }) => cxml.readSetup(xml)).catch((err) => {
     logger.error(`[amazon-cart] ${cart.id} setup: ${err.name}`);
     return null;
   });
@@ -122,6 +124,15 @@ const amazonOrders = (conn) => conn('vendor_orders').whereNotNull('amazon_cart_i
 const unsettled = (conn) => amazonOrders(conn).whereIn('status', ['placing', 'needs_review']).whereRaw("NULLIF(evidence->>'revokedAt', '') IS NULL");
 const lockLimits = (trx) => trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [CAPS_LOCK_KEY]);
 
+// Which of these Amazon carts were sent before, by Amazon's own number: the same one can come back through two of our sessions.
+const cartNumber = (cart) => cxml.amazonCartOf(cart.lines[0]);
+async function sentNumbers(conn, carts) {
+  const number = "split_part(lines->0->>'auxiliaryId', ',', 1)";
+  const sent = await conn('amazon_carts').where({ status: 'sent' }).whereRaw(`${number} = ANY(?)`, [carts.map(cartNumber)]).select(conn.raw(`${number} as number`));
+  return new Set(sent.map((row) => row.number));
+}
+const SENT_BEFORE = 'This Amazon cart was already sent. Fill a new one on Amazon.';
+
 /** Why this cart cannot be bought now, or null. */
 function cartRefusal(cart, { totalCents, maxCents, config, now }) {
   if (cart?.status !== 'returned') return refuse('This cart was already sent or removed.', 'cart_used');
@@ -139,9 +150,8 @@ async function claimCart(trx, { cartId, totalCents, maxCents, adminId, config, e
   const no = cartRefusal(cart, { totalCents, maxCents, config, now });
   if (no) throw no;
   if (await unsettled(trx).first('id')) throw refuse('Check the last Amazon order first.', 'order_unclear');
-  // The same Amazon cart can come back through two of our sessions: it is ordered once, for ever.
-  const again = await trx('amazon_carts').where({ status: 'sent' }).whereRaw("split_part(lines->0->>'auxiliaryId', ',', 1) = ?", [cxml.amazonCartOf(cart.lines[0])]).first('id');
-  if (again) throw refuse('This Amazon cart was already sent. Fill a new one on Amazon.', 'cart_used');
+  // Ordered once, for ever: also when a person said the first one is not on Amazon.
+  if ((await sentNumbers(trx, [cart])).size) throw refuse(SENT_BEFORE, 'cart_used');
   const cents = countedCents(cart, config);
   const over = await limitRefusal(trx, { cents, now, env });
   if (over) throw refuse(`${whyWords(over.reason)}. Nothing was ordered.`, over.reason);
@@ -152,7 +162,7 @@ async function claimCart(trx, { cartId, totalCents, maxCents, adminId, config, e
     amazon_cart_id: cart.id, vendor_id: vendor?.id || null, adapter: ADAPTER, status: 'placing', amount_cents: cents, created_at: now, updated_at: now,
     request_payload: JSON.stringify({ poNumber, totalCents, testMode: cart.test_mode, boughtBy: adminId }), evidence: JSON.stringify({ armedAt: now.toISOString() }),
   }).returning(['id', 'vendor_id', 'amount_cents', 'amazon_cart_id']);
-  return { cart, order, poNumber };
+  return { cart, order, poNumber, claimedAt: now.getTime() };
 }
 
 async function tellOffice(trx, order) {
@@ -180,51 +190,65 @@ async function settle(conn, order, { status, error = null, answer = null, staleB
 
 /**
  * Amazon's answer came after the row was settled without it: recovery took the order for lost, and a person may have said it is
- * not there. Unless Amazon clearly said no, it then counts again and goes back to a person.
+ * not there. Unless Amazon clearly said no, it then counts again and goes back to a person. That is saved before the office is
+ * told, so an alert that fails cannot take the order out of the limits again: `alertDue` stays, and recovery tells them.
  */
 async function settleLate(order, { status, answer }) {
   if (status === 'failed') return;
   const reason = status === 'placed' ? 'Amazon said yes late' : 'sent late, no clear answer';
-  await db.transaction(async (trx) => {
+  const restored = await db.transaction(async (trx) => {
     await lockLimits(trx);
     const now = new Date();
     const changed = await trx('vendor_orders').where({ id: order.id }).whereRaw("(status <> 'placed' OR NULLIF(evidence->>'revokedAt', '') IS NOT NULL)").update({
       status: 'needs_review', error: `${UNCLEAR}: ${reason}`, placed_at: now, updated_at: now, response_payload: JSON.stringify({ cxmlStatus: answer }),
-      evidence: trx.raw("(evidence - 'revokedAt' - 'revokedBy') || ?::jsonb", [JSON.stringify({ lateAnswerAt: now.toISOString() })]),
+      evidence: trx.raw("(evidence - 'revokedAt' - 'revokedBy') || ?::jsonb", [JSON.stringify({ lateAnswerAt: now.toISOString(), alertDue: true })]),
     });
-    if (changed !== 1) return;
-    await tellOffice(trx, order);
+    if (changed !== 1) return false;
     await auditVendorOrder({ vendor_order_id: order.id, restock_request_id: null, vendor_id: order.vendor_id, adapter: ADAPTER, outcome: 'needs_review', amount_cents: order.amount_cents, reason, trx });
+    return true;
   });
+  if (restored) await tellDue(db, order);
 }
 
-const readOutcome = (code) => {
-  if (code === 200) return { status: 'placed', answer: code };
-  return NOT_TAKEN.has(code) ? { status: 'failed', error: `refused_by_store: ${code}`, answer: code } : { status: 'needs_review', error: `${UNCLEAR}: ${code || 'no answer'}`, answer: code };
+/** The alert an order still owes the office. Whoever takes `alertDue` off raises it, so it is raised once; if that fails, it is back. */
+async function tellDue(conn, order) {
+  await conn.transaction(async (trx) => {
+    const due = await unsettled(trx).where({ id: order.id }).whereRaw("evidence->>'alertDue' = 'true'").update({ evidence: trx.raw("evidence - 'alertDue'") });
+    if (due === 1) await tellOffice(trx, order);
+  }).catch((err) => logger.error(`[amazon-cart] ${order.amazon_cart_id} alert not raised, will try again: ${err.message}`));
+}
+
+// Amazon answers twice, in HTTP and in the cXML inside it. A yes or a no is clear only when the two do not disagree.
+const readOutcome = ({ http, code }) => {
+  const agree = http === 200 || http === code;
+  if (agree && code === 200) return { status: 'placed', answer: code };
+  return agree && NOT_TAKEN.has(code) ? { status: 'failed', error: `refused_by_store: ${code}`, answer: code } : { status: 'needs_review', error: `${UNCLEAR}: ${code || 'no answer'}${agree ? '' : `, HTTP ${http}`}`, answer: code };
 };
 
 /** Buy: `totalCents` is the total on the button, `maxCents` the most it can cost, shown with it. Sends the cart to Amazon once. */
 async function buyCart({ cartId, totalCents, maxCents, adminId, env = process.env, fetchImpl = fetch }) {
   const config = mustBeOn(env);
-  const { cart, order, poNumber } = await db.transaction((trx) => claimCart(trx, { cartId, totalCents, maxCents, adminId, config, env }));
+  const { cart, order, poNumber, claimedAt } = await db.transaction((trx) => claimCart(trx, { cartId, totalCents, maxCents, adminId, config, env }));
   const body = cxml.orderRequest(headerOf(config), { poNumber, userEmail: config.userEmail, lines: cart.lines, itemCents: cart.item_cents, shippingCents: cart.shipping_cents, taxCents: cart.tax_cents });
-  const lookedAt = Date.now(); // the last look before it goes out: if this process stood still, before it or during it, nothing is sent
-  if (await db('vendor_orders').where({ id: order.id, status: 'placing' }).where('updated_at', '>=', new Date(lookedAt - DEAD_MS)).update({ updated_at: new Date(lookedAt) }) !== 1 || Date.now() - lookedAt > ANSWER_MS) return { state: 'check' };
-  const code = await post(config.orderUrl, body, fetchImpl).then(cxml.readStatus).catch((err) => {
+  // The last look before it goes out: if this process stood still, before it or during it, nothing is sent, and it says so.
+  const lookedAt = Date.now();
+  const mine = await db('vendor_orders').where({ id: order.id, status: 'placing' }).where('updated_at', '>=', new Date(lookedAt - SEND_WITHIN_MS)).update({ updated_at: new Date(lookedAt) });
+  if (mine !== 1 || Date.now() - claimedAt > SEND_WITHIN_MS) return { state: await settle(db, order, { status: 'failed', error: 'not_sent: the portal was too slow' }) ? STATES.failed : 'check' };
+  const outcome = await post(config.orderUrl, body, fetchImpl).then(({ http, xml }) => readOutcome({ http, code: cxml.readStatus(xml) })).catch((err) => {
     logger.error(`[amazon-cart] ${cart.id} order sent, no answer: ${err.name}`);
-    return null;
+    return readOutcome({ http: 200, code: null });
   });
-  const outcome = readOutcome(code);
   // If this write fails, the row stays `placing` and markDeadOrders asks a person.
   if (await settle(db, order, outcome)) return { state: STATES[outcome.status] };
   await settleLate(order, outcome);
   return { state: 'check' };
 }
 
-/** Orders whose process died before it wrote Amazon's answer: a person looks. Never sent again. */
+/** Orders whose process died before it wrote Amazon's answer: a person looks. Never sent again. And alerts that failed. */
 async function markDeadOrders({ conn = db, now = new Date(), staleBefore = new Date(now.getTime() - DEAD_MS) } = {}) {
   const dead = await amazonOrders(conn).where({ status: 'placing' }).where('updated_at', '<', staleBefore).select('id', 'vendor_id', 'amount_cents', 'amazon_cart_id');
   for (const order of dead) await settle(conn, order, { status: 'needs_review', error: 'stale_placing: the portal stopped while it was sent', staleBefore });
+  for (const order of await unsettled(conn).whereRaw("evidence->>'alertDue' = 'true'").select('id', 'amazon_cart_id')) await tellDue(conn, order);
   return dead.length;
 }
 
@@ -248,7 +272,7 @@ async function answerOrder({ cartId, answer, version, adminId }) {
     const now = new Date();
     const seen = wentThrough ? { confirmedBy: adminId, confirmedAt: now.toISOString() } : { revokedBy: adminId, revokedAt: now.toISOString() };
     await trx('vendor_orders').where({ id: order.id }).update({
-      ...(wentThrough ? { status: 'placed', error: null } : {}), evidence: trx.raw('evidence || ?::jsonb', [JSON.stringify(seen)]), updated_at: now,
+      ...(wentThrough ? { status: 'placed', error: null } : {}), evidence: trx.raw("(evidence - 'alertDue') || ?::jsonb", [JSON.stringify(seen)]), updated_at: now,
     });
     await auditVendorOrder({ vendor_order_id: order.id, restock_request_id: null, vendor_id: order.vendor_id, adapter: ADAPTER, outcome: wentThrough ? 'placed' : 'revoked', amount_cents: order.amount_cents, reason: `checked on Amazon: ${answer}`, actor_type: 'admin', actor_id: adminId, trx });
     const ids = await trx('notifications').where({ recipient_type: 'admin' }).whereRaw("metadata->>'dedupeKey' = ?", [alertKey(cartId)]).pluck('id');
@@ -263,9 +287,12 @@ async function removeCart({ cartId }) {
   return { state: 'removed' };
 }
 
+// What is wrong with the cart itself, whatever else was ordered.
+const ownRefusal = (row, { config, now }) => cartRefusal(row, { totalCents: row.total_cents, maxCents: countedCents(row, config), config, now });
+
 function cartView(row, { config, blocked, now }) {
   const state = row.order_status ? STATES[row.order_status] : 'waiting';
-  const no = state === 'waiting' ? (config && cartRefusal(row, { totalCents: row.total_cents, maxCents: countedCents(row, config), config, now })?.message) || blocked(row) : null;
+  const no = state === 'waiting' ? (config && ownRefusal(row, { config, now })?.message) || blocked(row) : null;
   return {
     id: row.id, state, why: state === 'stopped' ? 'Amazon did not take it. Nothing was ordered.' : no, testMode: row.test_mode, poNumber: row.po_number, version: row.order_version, at: row.returned_at,
     lines: row.lines.map(({ itemId, name, quantity, unitCents }) => ({ itemId, name, quantity, unitCents })),
@@ -280,14 +307,17 @@ async function readAmazonCarts({ env = process.env, now = new Date() } = {}) {
   const config = orderingConfig(env);
   const rows = await db('amazon_carts as c').leftJoin('vendor_orders as vo', 'vo.amazon_cart_id', 'c.id')
     .whereRaw("NULLIF(vo.evidence->>'revokedAt', '') IS NULL")
-    .where((q) => q.where('c.status', 'returned').orWhere((sent) => sent.where('c.status', 'sent').where((s) => s.whereIn('vo.status', ['placing', 'needs_review']).orWhere('vo.updated_at', '>', new Date(now.getTime() - SHOWN_MS)))))
+    .where((q) => q.where((back) => back.where('c.status', 'returned').where('c.returned_at', '>', new Date(now.getTime() - WAITING_SHOWN_MS))).orWhere((sent) => sent.where('c.status', 'sent').where((s) => s.whereIn('vo.status', ['placing', 'needs_review']).orWhere('vo.updated_at', '>', new Date(now.getTime() - SHOWN_MS)))))
     .orderBy('c.returned_at').select('c.*', 'vo.status as order_status', 'vo.updated_at as order_version', db.raw("vo.request_payload->>'poNumber' as po_number"));
   if (!rows.length) return { on: Boolean(config), carts: [] };
   const unclear = await unsettled(db).first('id');
+  const waiting = config ? rows.filter((row) => row.status === 'returned' && !ownRefusal(row, { config, now })) : [];
+  const sentBefore = await sentNumbers(db, waiting);
   const overs = new Map();
-  if (config) for (const row of rows) if (row.status === 'returned') overs.set(row.id, await limitRefusal(db, { cents: countedCents(row, config), now, env }));
+  for (const row of waiting) if (!sentBefore.has(cartNumber(row))) overs.set(row.id, await limitRefusal(db, { cents: countedCents(row, config), now, env }));
   const blocked = (cart) => {
     if (!config) return 'Amazon ordering is switched off.';
+    if (sentBefore.has(cartNumber(cart))) return SENT_BEFORE;
     if (unclear) return 'Check the last Amazon order first.';
     const over = overs.get(cart.id);
     return over && whyWords(over.reason);
