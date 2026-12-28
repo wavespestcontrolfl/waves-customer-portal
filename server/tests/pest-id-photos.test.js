@@ -42,6 +42,15 @@ describe('staff Pest ID pictures', () => {
     expect(photo).not.toHaveProperty('author');
   });
 
+  test('a photo from a yard we service carries no credit fields and is never marked AI', () => {
+    expect(photoProblems({ id: 'x-1', ourPhoto: true })).toEqual([]);
+    expect(photoProblems({ ...GOOD, ourPhoto: true })).toEqual(['author', 'license', 'source']);
+    const photo = photosForSpecies('eastern-mole').find((p) => p.ourPhoto);
+    expect(photo.caption).toMatch(/we service/);
+    expect(photo).not.toHaveProperty('aiMade');
+    expect(photo).not.toHaveProperty('author');
+  });
+
   test('every record is credited, unique, captioned and on a real entry', () => {
     expect(records.filter((r) => photoProblems(r).length)).toEqual([]);
     expect(new Set(records.map((r) => r.id)).size).toBe(records.length);

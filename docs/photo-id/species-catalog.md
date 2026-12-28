@@ -295,7 +295,9 @@ photos miss the damage a tech looks for; there it goes after the real ones. Its
 record has `aiMade: true` in place of `author`, `license` and `source`; both
 files carry a stamp, and the screen says it is not a real case. Take it out when
 a real photo of the same thing is added. This repo is public, so a customer's
-photo never goes in without the owner's yes.
+photo never goes in without the owner's yes. A photo from a yard we service has
+`ourPhoto: true` in place of the credit fields, says so in its caption, and is
+cropped so no name, house number, face or plate shows.
 
 ### Staff field checks
 
