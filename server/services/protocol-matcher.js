@@ -747,7 +747,8 @@ function matchServiceProtocol(protocols, serviceType, { serviceKey = null, month
   const keyRule = MATCH_RULES.find((rule) => rule.serviceKeys?.includes(serviceKey));
   const fallbackProgramKey = keyRule?.programKey || programKeyForService(serviceType);
   const rules = MATCH_RULES.filter((rule) => rule.programKey === fallbackProgramKey);
-  const matchedRule = ruleFor(keyRule, rules, normalized, serviceType, fallbackProgramKey, !serviceKey);
+  // A picked native roach wins over the name's stage: "Treatment 2" is the German follow-up.
+  const matchedRule = serviceKey === NATIVE_CARD_KEY ? keyRule : ruleFor(keyRule, rules, normalized, serviceType, fallbackProgramKey, !serviceKey);
   const programKey = matchedRule?.programKey || fallbackProgramKey;
   const program = protocols?.[programKey] || null;
   if (!program) return { programKey, program: null, matchedVisit: null, matched: false, reason: 'program_missing' };

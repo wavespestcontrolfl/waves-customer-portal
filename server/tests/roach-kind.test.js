@@ -21,6 +21,8 @@ describe('which roach a cockroach visit treats', () => {
 
   test('a native second treatment does not get the German follow-up card', () => {
     expect(cardOf('Cockroach Treatment Service', NATIVE_CARD_KEY, true)).toBe(2);
+    expect(cardOf('German Roach Treatment 2', NATIVE_CARD_KEY)).toBe(2);
+    expect(cardOf('German Roach Treatment 2', 'german_roach')).toBe(3);
     expect(cardOf('Cockroach Treatment Service', 'german_roach', true)).toBe(3);
   });
 
