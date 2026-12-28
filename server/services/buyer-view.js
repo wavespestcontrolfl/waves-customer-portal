@@ -143,8 +143,9 @@ function grossMarginMetric({ window }, rates = {}) {
 }
 
 function ownerProfitMetric({ window }, rates = {}) {
-  const profit = sumColumn(window.filter((r) => r.owner_paid_profit != null), 'owner_paid_profit');
-  const revenue = sumColumn(window.filter((r) => r.owner_paid_profit != null), 'cash_revenue');
+  const paid = window.filter((r) => r.owner_paid_profit != null);
+  const profit = sumColumn(paid, 'owner_paid_profit');
+  const revenue = sumColumn(paid, 'cash_revenue');
   const sde = sumColumn(window, 'sde');
   const officeMonths = window.filter((r) => num(r.owner_allowance) > 0).length;
   const fieldMonths = window.filter((r) => num(r.owner_field_allowance) > 0).length;
@@ -155,6 +156,10 @@ function ownerProfitMetric({ window }, rates = {}) {
     marginPct: pctOf(profit.total, revenue.total),
     ownerPaidProfit: round2(profit.total),
     sde: round2(sde.total),
+    // The same months as ownerPaidProfit, so EBITDA less the two pays is that profit.
+    ebitda: round2(sumColumn(paid, 'sde').total),
+    fieldPay: round2(sumColumn(paid, 'owner_field_allowance').total),
+    officePay: round2(sumColumn(paid, 'owner_allowance').total),
     monthsCounted: profit.months,
     sdeMonthsCounted: sde.months,
     ownerPay: { officeMonths, fieldMonths, months: window.length, missingMonths },
@@ -275,6 +280,27 @@ async function ownerHoursPerWeek(db, now) {
 }
 
 /** Each metric runs alone: a failure is { error } for that one tile, never a failed response. */
+const TOP_CUSTOMERS = 10;
+
+/** How much of the money received over the stored months came from the ten biggest customers. Payments less their refunds, test accounts left out. */
+async function topCustomers(db, window) {
+  if (!window.length) return { pct: null, customers: 0 };
+  const from = monthWindow(window[0].month).startDate;
+  const to = monthWindow(window[window.length - 1].month).endDate;
+  const rows = await db('payments as p')
+    .join('customers as c', 'c.id', 'p.customer_id')
+    .modify(excludeInternalTestCustomers(db))
+    .whereIn('p.status', ['paid', 'refunded', 'disputed'])
+    .whereRaw("COALESCE(p.metadata->>'source', '') <> 'invoice_refund'")
+    .whereBetween('p.payment_date', [from, to])
+    .groupBy('p.customer_id')
+    .havingRaw('SUM(p.amount - COALESCE(p.refund_amount, 0)) > 0')
+    .select(db.raw('SUM(p.amount - COALESCE(p.refund_amount, 0))::text as total'));
+  const totals = rows.map((r) => num(r.total)).sort((a, b) => b - a);
+  const sum = (list) => list.reduce((total, amount) => total + amount, 0);
+  return { pct: totals.length > TOP_CUSTOMERS ? pctOf(sum(totals.slice(0, TOP_CUSTOMERS)), sum(totals)) : null, customers: totals.length };
+}
+
 async function settled(label, logger, work) {
   try {
     return await work();
@@ -297,9 +323,10 @@ async function getBuyerView({ db = require('../models/db'), now = new Date(), lo
     officeHourly: financials && !financials.error ? financials.owner_office_hourly_rate : null,
     fieldHourly: financials && !financials.error ? financials.owner_field_hourly_rate : null,
   };
-  const [kept, hours] = await Promise.all([
+  const [kept, hours, top] = await Promise.all([
     settled('plan revenue kept', logger, () => planRevenueKept(db, now)),
     settled('owner hours', logger, () => ownerHoursPerWeek(db, now)),
+    settled('top customers', logger, () => topCustomers(db, windows.window)),
   ]);
   return {
     asOf: etDateString(now),
@@ -307,6 +334,7 @@ async function getBuyerView({ db = require('../models/db'), now = new Date(), lo
     revenue: revenueMetric(windows),
     recurring: recurringMetric(windows),
     planRevenueKept: kept,
+    topCustomers: top,
     grossMargin: grossMarginMetric(windows, rates),
     ownerProfit: ownerProfitMetric(windows, rates),
     officeCost: officeCostMetric(windows, rates),
@@ -329,6 +357,7 @@ module.exports = {
   getBuyerView,
   planRevenueKept,
   ownerHoursPerWeek,
+  topCustomers,
   splitWindows,
   sumColumn,
   revenueMetric,

@@ -1,79 +1,71 @@
 // admin-ui-standard: v1
-import { fmtMoneyCompact } from "../../../components/dashboard/chartPrimitives";
-import DashboardFeed from "./DashboardFeed";
-import { KpiGrid, KpiTile } from "./KpiTile";
-import { isBuyerViewPayload } from "./buyer-view-shape";
+import SmoothLine from "../../../components/dashboard/SmoothLine";
+import { BarRow, CHART_ALERT, CHART_BAR, CHART_BAR_SOFT, CHART_SUCCESS, ChartCard, SplitBar, fmtMonth } from "../../../components/dashboard/chartPrimitives";
 import { formatETDateOnly } from "../../../lib/timezone";
+import { dollars } from "../bookCostHeads";
+import DashboardFeed from "./DashboardFeed";
+import { afterPayHead, keptHead, revenueYearHead, topHead } from "./buyer-heads";
+import { isBuyerViewPayload } from "./buyer-view-shape";
 
-// Buyer view (/admin/dashboard/buyer-view): what a buyer of the business asks about that the scorecard above does
-// not already show, over the newest 12 stored months. A figure the server has no months for is left out,
-// never a zero; the sub line says how many months stand behind a partial figure.
-const signedPct = (n) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(n)}%`;
-const partial = (counted, wanted = 12) => (counted < wanted ? ` · ${counted} of ${wanted} months` : "");
-
-const GROWTH_UNAVAILABLE_COPY = {
-  prior_incomplete: "prior 12 months incomplete",
-  needs_24_months: "growth needs 24 stored months",
-};
-
-function revenueGrowthText(revenue) {
-  if (revenue.growthPct != null) return `${signedPct(revenue.growthPct)} vs the 12 months before`;
-  return GROWTH_UNAVAILABLE_COPY[revenue.growthUnavailableReason] || GROWTH_UNAVAILABLE_COPY.needs_24_months;
+// Buyer view (/admin/dashboard/buyer-view): what a buyer of the business asks about that the scorecard above does not already
+// show, over the newest 12 stored months. A chart with nothing behind it is left out, never a zero.
+function AfterPay({ profit }) {
+  const { ebitda, fieldPay, officePay, ownerPaidProfit } = profit;
+  const most = Math.max(1, Math.abs(ebitda), fieldPay, officePay, Math.abs(ownerPaidProfit));
+  const bar = (label, amount, shown, color) => (
+    <BarRow as="li" key={label} label={label} thick share={(Math.abs(amount) / most) * 100} color={amount < 0 ? CHART_ALERT : color}
+      value={<span className={amount < 0 ? "font-medium text-alert-fg" : "font-medium text-zinc-900"}>{dollars(shown)}</span>} />
+  );
+  return (
+    <ul className="m-0 list-none space-y-3 p-0">
+      {bar("EBITDA", ebitda, ebitda, CHART_BAR)}
+      {fieldPay > 0 && bar("Your field work", fieldPay, -fieldPay, CHART_BAR_SOFT)}
+      {officePay > 0 && bar("Your office work", officePay, -officePay, CHART_BAR_SOFT)}
+      {fieldPay + officePay > 0 && bar("Left after your pay", ownerPaidProfit, ownerPaidProfit, CHART_SUCCESS)}
+    </ul>
+  );
 }
 
-// Work done for the same plans a year apart. The scorecard's "Plan revenue kept" counts a plan as whole while the customer stays.
-function planWorkTile(kept) {
-  if (kept?.error) return { label: "Plan work kept, 12 months", value: "—", sub: "unavailable" };
-  return kept?.pct != null && {
-    label: "Plan work kept, 12 months",
-    value: `${kept.pct}%`,
-    sub: `${kept.customers} plans from 12 months ago, price rises not counted`,
-  };
+function Share({ pct, label, rest }) {
+  const left = Math.max(0, Math.round((100 - pct) * 10) / 10);
+  return (
+    <SplitBar parts={[
+      { label, amount: Math.min(pct, 100), value: `${pct}%`, color: CHART_BAR },
+      ...(left > 0 ? [{ label: rest, amount: left, value: `${left}%`, color: CHART_BAR_SOFT }] : []),
+    ]} />
+  );
 }
 
-function tiles({ revenue, planRevenueKept, ownerProfit }) {
+const revenuePoints = (series) => series.map(({ month, revenue }) => ({
+  key: month, name: fmtMonth(month.slice(0, 7)), label: formatETDateOnly(month, { month: "narrow" }), value: revenue, text: dollars(revenue),
+}));
+
+// The one or two live reads that can fail by themselves say so in their own card.
+const failed = (name, onRetry) => <ChartCard key={name} title={name}><DashboardFeed value={null} pending={false} label={name.toLowerCase()} onRetry={onRetry} /></ChartCard>;
+
+function charts({ revenue, series, planRevenueKept: kept, topCustomers: top, ownerProfit }, onRetry) {
+  const months = (series || []).filter((month) => month.revenue != null);
   return [
-    revenue.monthsCounted > 0 && {
-      label: "Revenue, 12 months",
-      value: fmtMoneyCompact(revenue.value),
-      sub: `${revenueGrowthText(revenue)}${partial(revenue.monthsCounted)}`,
-    },
-    planWorkTile(planRevenueKept),
-    ownerProfit.sdeMonthsCounted > 0 && {
-      label: "SDE, 12 months",
-      value: fmtMoneyCompact(ownerProfit.sde),
-      sub: `profit before owner pay${partial(ownerProfit.sdeMonthsCounted)}`,
-    },
+    ownerProfit.monthsCounted > 0 && <ChartCard key="pay" {...afterPayHead(ownerProfit)} animate><AfterPay profit={ownerProfit} /></ChartCard>,
+    months.length > 1 && <ChartCard key="revenue" {...revenueYearHead(revenue, months)} animate><SmoothLine label="Revenue" points={revenuePoints(months)} /></ChartCard>,
+    kept.error ? failed("Plan work kept", onRetry) : kept.pct != null && <ChartCard key="kept" {...keptHead(kept)} animate><Share pct={kept.pct} label="Kept" rest="Lost" /></ChartCard>,
+    top?.error ? failed("Biggest customers", onRetry) : top?.pct != null && <ChartCard key="top" {...topHead(top, revenue.monthsCounted)} animate><Share pct={top.pct} label="Top 10" rest="Everyone else" /></ChartCard>,
   ].filter(Boolean);
 }
 
 export default function BuyerViewRow({ data, pending, onRetry }) {
   const ready = isBuyerViewPayload(data);
-  const shown = ready ? tiles(data) : [];
-  if (ready && !shown.length && !data.pnlIncompleteMonths?.length) return null;
+  const shown = ready ? charts(data, onRetry) : [];
+  const late = (ready && data.pnlIncompleteMonths) || [];
+  if (ready && !shown.length && !late.length) return null;
   return (
     <section aria-label="Buyer view" className="mb-6">
-      <div className="mb-3 flex items-baseline justify-between gap-3">
-        <h3 className="m-0 text-18 font-medium leading-[1.35] text-[var(--waves-navy)]">Buyer view</h3>
-        {ready && data.months.count > 0 && (
-          <span className="text-14 text-ink-secondary">
-            {data.months.count} months to {formatETDateOnly(data.months.to, { month: "short", year: "numeric" })}
-          </span>
-        )}
-      </div>
+      <h3 className="m-0 mb-3 text-18 font-medium leading-[1.35] text-[var(--waves-navy)]">Buyer view</h3>
       <DashboardFeed value={ready ? data : null} pending={pending} label="buyer view" onRetry={onRetry}>
-        {ready && (
-          <>
-            <KpiGrid className="grid grid-cols-2 gap-2 sm:gap-3 md:grid-flow-col md:auto-cols-fr md:grid-cols-none [&>:last-child:nth-child(odd)]:col-span-2 md:[&>:last-child:nth-child(odd)]:col-span-1">
-              {shown.map((tile) => <KpiTile key={tile.label} {...tile} />)}
-            </KpiGrid>
-            {data.pnlIncompleteMonths?.length > 0 && (
-              <div className="mt-2 text-ui-caption text-ink-secondary">
-                {data.pnlIncompleteMonths.length} stored month(s) were written before the Stripe ledger finished syncing, so their cash figures can still change.
-              </div>
-            )}
-          </>
+        {late.length > 0 && (
+          <div className="mb-3 text-14 text-alert-fg">Card fees and refunds are not up to date for {late.map((month) => fmtMonth(month.slice(0, 7))).join(", ")}.</div>
         )}
+        <div className="grid gap-4 lg:grid-cols-2 lg:items-start">{shown}</div>
       </DashboardFeed>
     </section>
   );

@@ -4,107 +4,80 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import BuyerViewRow from "./BuyerViewRow";
 
+const PROFIT = { marginPct: 14.2, ebitda: 31000, fieldPay: 12000, officePay: 2000, ownerPaidProfit: 17000, sde: 31000, sdeMonthsCounted: 12, monthsCounted: 12 };
 const DATA = {
   months: { count: 12, from: "2025-06-01", to: "2026-05-01" },
-  revenue: { value: 120000, growthPct: 12.5, monthsCounted: 12, basis: "Revenue basis text." },
-  recurring: { share: 61.2, matureShareOfRecurring: 70, monthsCounted: 12, basis: "Recurring basis text." },
-  planRevenueKept: { pct: 94.1, customers: 40, basis: "Kept basis text." },
-  grossMargin: { bookPct: 48.3, bookMonthsCounted: 12, perJobAtStandardPct: 55.1, basis: "Margin basis text." },
-  ownerProfit: { marginPct: 14.2, sde: 31000, sdeMonthsCounted: 12, monthsCounted: 12, ownerPay: { officeMonths: 12, fieldMonths: 12, months: 12 }, basis: "Profit basis text." },
-  officeCost: { perStop: 11.5, pctOfRevenue: 8.1, monthsCounted: 12, basis: "Office basis text." },
-  ownerFieldHoursPerWeek: { value: 21.5, available: true },
+  revenue: { value: 120000, growthPct: 12.5, monthsCounted: 12 },
+  series: [{ month: "2026-04-01", revenue: 9000 }, { month: "2026-05-01", revenue: 11000 }],
+  recurring: { share: 61.2, monthsCounted: 12 },
+  planRevenueKept: { pct: 94.1, customers: 40 },
+  topCustomers: { pct: 9.4, customers: 200 },
+  grossMargin: { bookPct: 48.3 },
+  ownerProfit: PROFIT,
+  officeCost: { perStop: 11.5 },
   pnlIncompleteMonths: [],
 };
+const show = (over = {}) => render(<BuyerViewRow data={{ ...DATA, ...over }} />);
 
 describe("BuyerViewRow", () => {
   afterEach(cleanup);
 
-  test("three tiles, and none of the numbers the scorecard or the Profit tab already shows", () => {
-    render(<BuyerViewRow data={DATA} />);
-    expect(screen.getByText("$120.0k")).toBeInTheDocument();
-    expect(screen.getByText(/\+12.5% vs the 12 months before/)).toBeInTheDocument();
-    expect(screen.getByText("Plan work kept, 12 months")).toBeInTheDocument();
-    expect(screen.getByText("94.1%")).toBeInTheDocument();
-    expect(screen.getByText("SDE, 12 months")).toBeInTheDocument();
-    expect(screen.getByText("$31.0k")).toBeInTheDocument();
-    for (const label of ["Plan revenue kept", "Recurring share", "Gross margin", "Owner-paid profit", "Office cost per stop"]) {
-      expect(screen.queryByText(label)).not.toBeInTheDocument();
-    }
-    // No partial-month note when every metric has all 12 months.
-    expect(screen.queryByText(/of 12 months/)).not.toBeInTheDocument();
+  test("four charts, each opening with its point", () => {
+    show();
+    expect(screen.getByText("$17,000 is left after your pay, 14% of revenue")).toBeInTheDocument();
+    expect(screen.getByText("−$12,000")).toBeInTheDocument();
+    expect(screen.getByText("Revenue grew 12.5% in a year")).toBeInTheDocument();
+    expect(screen.getByText("Plans from a year ago still bring in 94.1% of their work")).toBeInTheDocument();
+    expect(screen.getByText("The 10 biggest customers bring in 9.4% of the money")).toBeInTheDocument();
+    expect(screen.getByText("90.6%")).toBeInTheDocument();
   });
 
-  test("SDE says how many stored months it rests on", () => {
-    render(<BuyerViewRow data={{ ...DATA, ownerProfit: { ...DATA.ownerProfit, sdeMonthsCounted: 11 } }} />);
-    expect(screen.getByText("profit before owner pay · 11 of 12 months")).toBeInTheDocument();
+  test("with no pay counted it says so and shows no pay rows", () => {
+    show({ ownerProfit: { ...PROFIT, fieldPay: 0, officePay: 0, ownerPaidProfit: 31000 } });
+    expect(screen.getByText("EBITDA is $31,000, before any pay for you")).toBeInTheDocument();
+    expect(screen.queryByText("Left after your pay")).not.toBeInTheDocument();
   });
 
-  test("blank figures are left out, never a zero, and a partial year says how many months", () => {
-    const data = {
-      ...DATA,
-      revenue: { ...DATA.revenue, value: 4000, growthPct: null, monthsCounted: 5 },
-      recurring: { ...DATA.recurring, share: null, matureShareOfRecurring: null, monthsCounted: 0 },
-      planRevenueKept: { pct: null, customers: 0, basis: "Kept basis text." },
-      grossMargin: { ...DATA.grossMargin, bookPct: null, bookMonthsCounted: 0 },
-      ownerProfit: { ...DATA.ownerProfit, marginPct: null, sde: 0, sdeMonthsCounted: 0, monthsCounted: 0, ownerPay: { officeMonths: 0, fieldMonths: 0, months: 12 } },
-      officeCost: { ...DATA.officeCost, perStop: null, pctOfRevenue: null },
-      ownerFieldHoursPerWeek: { value: null, available: false },
-    };
-    render(<BuyerViewRow data={data} />);
-    expect(screen.getByText(/growth needs 24 stored months · 5 of 12 months/)).toBeInTheDocument();
-    expect(screen.queryByText("Plan work kept, 12 months")).not.toBeInTheDocument();
-    expect(screen.queryByText("SDE, 12 months")).not.toBeInTheDocument();
-    expect(screen.queryByText("$0")).not.toBeInTheDocument();
-    expect(screen.queryByText("0%")).not.toBeInTheDocument();
+  test("a loss after pay is said plainly", () => {
+    show({ ownerProfit: { ...PROFIT, ebitda: 10000, ownerPaidProfit: -4000, marginPct: -3 } });
+    expect(screen.getByText("Your pay is $4,000 more than the business makes")).toBeInTheDocument();
+    expect(screen.getByText("−$4,000")).toHaveClass("text-alert-fg");
+  });
+
+  test("without a year to compare, revenue names its best month and says how many months", () => {
+    show({ revenue: { value: 20000, growthPct: null, monthsCounted: 2 } });
+    expect(screen.getByText("May brought in the most, $11,000")).toBeInTheDocument();
+    expect(screen.getByText("Revenue by month, 2 of the last 12 months")).toBeInTheDocument();
+  });
+
+  test("a chart with nothing behind it is left out, and nothing at all leaves no section", () => {
+    const none = { planRevenueKept: { pct: null, customers: 0 }, topCustomers: { pct: null, customers: 3 }, series: [], ownerProfit: { ...PROFIT, monthsCounted: 0 } };
+    expect(show(none).container).toBeEmptyDOMElement();
   });
 
   test.each(["months", "revenue", "recurring", "planRevenueKept", "grossMargin", "ownerProfit", "officeCost"])(
-    "a response missing %s shows the unavailable state and reads nothing from it", (missing) => {
-      const data = { ...DATA };
-      delete data[missing];
-      render(<BuyerViewRow data={data} pending={false} />);
+    "a response missing %s shows the unavailable state", (missing) => {
+      show({ [missing]: undefined });
       expect(screen.getByText("Could not load buyer view.")).toBeInTheDocument();
-      expect(screen.queryByText("SDE, 12 months")).not.toBeInTheDocument();
     },
   );
 
-  test("the old minimal shape {revenue, officeCost} is unavailable, not a crash", () => {
-    render(<BuyerViewRow data={{ revenue: {}, officeCost: {} }} pending={false} />);
-    expect(screen.getByText("Could not load buyer view.")).toBeInTheDocument();
-  });
-
-  test("a failed plan work query is that tile only", () => {
-    render(<BuyerViewRow data={{ ...DATA, planRevenueKept: { error: "unavailable" } }} />);
-    expect(screen.getByText("unavailable")).toBeInTheDocument();
-    expect(screen.getByText("$31.0k")).toBeInTheDocument();
-  });
-
-  test("with no stored months at all there is no section", () => {
-    const none = { ...DATA, planRevenueKept: { pct: null, customers: 0 }, revenue: { ...DATA.revenue, monthsCounted: 0 }, ownerProfit: { ...DATA.ownerProfit, sdeMonthsCounted: 0 } };
-    expect(render(<BuyerViewRow data={none} />).container).toBeEmptyDOMElement();
-  });
-
-  test("while loading, or after a failed load, there are no tiles, and a failed load offers a retry", () => {
+  test("a read that failed by itself is that card only, with a retry", () => {
     const retry = vi.fn();
+    render(<BuyerViewRow data={{ ...DATA, topCustomers: { error: "unavailable" } }} onRetry={retry} />);
+    expect(screen.getByText("Could not load biggest customers.")).toBeInTheDocument();
+    expect(screen.getByText("$17,000")).toBeInTheDocument();
+  });
+
+  test("loading and failed loads show no charts", () => {
     const { rerender } = render(<BuyerViewRow data={null} pending />);
     expect(screen.getByText("Loading buyer view…")).toBeInTheDocument();
-    expect(screen.queryByText("SDE, 12 months")).not.toBeInTheDocument();
-    rerender(<BuyerViewRow data={null} pending={false} onRetry={retry} />);
+    rerender(<BuyerViewRow data={null} pending={false} onRetry={vi.fn()} />);
     expect(screen.getByText("Could not load buyer view.")).toBeInTheDocument();
-    expect(screen.queryByText("SDE, 12 months")).not.toBeInTheDocument();
   });
 
-  test("sparse prior baseline renders 'prior 12 months incomplete' instead of a misleading growth spike", () => {
-    const data = {
-      ...DATA,
-      revenue: { ...DATA.revenue, growthPct: null, growthUnavailableReason: "prior_incomplete", monthsCounted: 12 },
-    };
-    render(<BuyerViewRow data={data} />);
-    expect(screen.getByText(/prior 12 months incomplete/)).toBeInTheDocument();
-  });
-
-  test("stored months written before the Stripe ledger finished are called out", () => {
-    render(<BuyerViewRow data={{ ...DATA, pnlIncompleteMonths: ["2026-05-01"] }} />);
-    expect(screen.getByText(/1 stored month\(s\) were written before the Stripe ledger finished/)).toBeInTheDocument();
+  test("months whose card fees are behind are named", () => {
+    show({ pnlIncompleteMonths: ["2026-05-01"] });
+    expect(screen.getByText(/Card fees and refunds are not up to date for May/)).toBeInTheDocument();
   });
 });
