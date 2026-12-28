@@ -94,6 +94,7 @@ import {
 } from "../../lib/areaAddOns";
 import { formatCalendarDate, moveEstimateForm } from "../../lib/moveEstimateForm";
 import { MISTING_FORM_DEFAULTS, NO_MISTING, defaultMistingLabel, mistingOption, readMistingAvailability } from "../../lib/mosquitoMisting";
+import { rodentDetailsBlock } from "../../lib/estimateServiceCatalog";
 import { hydratedLawnTreatment, lawnTreatmentBlock, linkedLawnTreatment } from "../../lib/oneTimeLawnTreatment";
 import LawnTreatmentPicker from "../../components/estimates/LawnTreatmentPicker";
 import MistingLayoutDesigner from "../../components/admin/MistingLayoutDesigner";
@@ -2795,7 +2796,7 @@ function EstimateToolViewV2({
     rodentTrappingEmergency: false,
     sanitationTier: "standard",
     sanitationArea: "",
-    sanitationDebris: "0",
+    sanitationDebris: "",
     sanitationAccess: "normal",
     // Dead Rodent Removal: no default access tier. An unchosen
     // tier goes to the server as a custom-quote line.
@@ -5294,7 +5295,7 @@ function EstimateToolViewV2({
     // An open scope question blocks pricing (the server refuses it too).
     if (scopeQuestion) return null;
     const pricingBlock = [wholeHomeRegenerateBlock(calcForm, exclusionWholeHomeAvailable),
-      roofStyleRegenerateBlock(calcForm, exclusionRoofStyleAvailable), lawnTreatmentBlock(calcForm, isCommercialEstimateInput(calcForm))].find(Boolean);
+      roofStyleRegenerateBlock(calcForm, exclusionRoofStyleAvailable), lawnTreatmentBlock(calcForm, isCommercialEstimateInput(calcForm)), rodentDetailsBlock(calcForm)].find(Boolean);
     if (pricingBlock) {
       await tell(pricingBlock);
       return null;
@@ -9094,7 +9095,6 @@ function EstimateToolViewV2({
                         k="sanitationArea"
                         type="number"
                         min="0"
-                        placeholder="Auto from footprint"
                       />
                     </Field>{" "}
                     <Field label="Insulation / Debris Removal (cu ft)" id="estimate-sanitationDebris" className="mb-4">

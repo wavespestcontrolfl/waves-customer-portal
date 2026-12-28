@@ -150,6 +150,8 @@ describe("what the calculate request carries", () => {
     renderNew();
     fireEvent.click(await checkbox());
     fireEvent.click(screen.getByRole("checkbox", { name: "Rodent Sanitation", exact: true }));
+    fireEvent.change(screen.getByLabelText("Affected Sq Ft"), { target: { value: "400" } });
+    fireEvent.change(screen.getByLabelText("Insulation / Debris Removal (cu ft)"), { target: { value: "0" } });
     await lookUp();
     fireEvent.change(screen.getByLabelText("Access (required)"), { target: { value: "attic" } });
     const body = await generate();
