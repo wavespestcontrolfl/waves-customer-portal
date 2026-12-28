@@ -1574,40 +1574,6 @@ router.get('/stats', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// =========================================================================
-// QR CODE — generate QR for a location's review page
-// =========================================================================
-
-// GET /api/admin/reviews/qr/:locationId
-router.get('/qr/:locationId', async (req, res, next) => {
-  try {
-    const loc = WAVES_LOCATIONS.find(l => l.id === req.params.locationId);
-    if (!loc) return res.status(404).json({ error: 'Location not found' });
-
-    const reviewUrl = loc.googleReviewUrl;
-
-    // QR via the QR Server API — avoids adding a QR library dependency.
-    // (Google Image Charts, the previous primary, was retired and returned
-    // 404s — review audit 2026-08-07. qrImageUrlAlt used to carry this same
-    // qrserver URL; collapsed since the primary now IS the working one.)
-    const qrApiUrl = `https://api.qrserver.com/v1/create-qr-code/?size=400x400&data=${encodeURIComponent(reviewUrl)}`;
-
-    const { format } = req.query;
-
-    if (format === 'redirect') {
-      return res.redirect(qrApiUrl);
-    }
-
-    // Default: return JSON with the QR image URL and review URL
-    res.json({
-      locationId: loc.id,
-      locationName: loc.name,
-      reviewUrl,
-      qrImageUrl: qrApiUrl,
-    });
-  } catch (err) { next(err); }
-});
-
 // ─────────────────────────────────────────────────────────────
 // Competitor Review Tracking
 // ─────────────────────────────────────────────────────────────
