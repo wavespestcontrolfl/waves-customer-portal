@@ -2658,14 +2658,14 @@ function initScheduledJobs() {
   // DAILY 5:35 AM ET — monthly financial snapshot (office cost per stop). On the 2nd it writes last month's row and
   // re-writes the month before it; days 3-7 are the catch-up for a lost tick on the 2nd. Every day it then brings the
   // last three closed months up to date when their books changed (late or edited expenses, a Stripe sync).
-  // Writes one table (monthly_financial_snapshots), sends nothing. runExclusive: a deploy overlap must not
+  // Then it saves and checks the Margins screen (service_margin_days, one admin bell). Sends a customer nothing. runExclusive: a deploy overlap must not
   // double-write.
   // =========================================================================
   cron.schedule('35 5 * * *', async () => {
     try {
       await runExclusive('monthly-financial-snapshot', async () => {
-        const { runDailyFinancialSnapshots } = require('./monthly-financial-snapshot');
-        await runDailyFinancialSnapshots();
+        const { runMorningFinancials } = require('./real-margin-checks');
+        await runMorningFinancials();
       });
     } catch (err) {
       logger.error(`[monthly-financial-snapshot] cron failed: ${err.message}`);

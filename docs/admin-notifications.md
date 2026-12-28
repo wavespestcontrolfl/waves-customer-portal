@@ -1145,6 +1145,15 @@ dedupeKey `stripe-webhook-health`, raised through `raiseAdminAlertWithReopen` wi
 only when a new event or a newly broken check joins the set or the total grows, so one standing problem never rings daily. A clean run closes it
 (`closeAdminAlertKeys`); a person's Done on a still-standing problem stays done. No `RERING` entry is owed (no `dedupeOpenOnly`).
 
+**Margin checks, daily** (owner brief 2026-12-28; `server/services/real-margin-checks.js`, inside the 5:35 AM ET snapshot job). After the
+day's figures are saved it looks for what makes the Margins screen wrong: services that do not add up to the job costs, a finished visit with
+no costs, a visit of the last week with no products, an out-of-date price, and a month whose margin moved 5 points with no visit added or
+removed. One standing row: category `system` with `bell: true`, headline "System — check 3 gaps in the service margins", link
+`/admin/pricing?section=margins`, done-when `count_zero`, who `either`; each finding is a line in `detail`, by service and date, never by
+customer. dedupeKey `real-margin-checks`, raised through `raiseAdminAlertWithReopen` with `refreshOnDedupe`: it rings when it first appears
+and again only when a new finding joins, so at most once a day. A clean run closes it (`closeAdminAlertKeys`); a person's Done on a
+still-standing gap stays done. No `RERING` entry is owed (no `dedupeOpenOnly`).
+
 **Knowledge gaps, weekly** (same ruling; `server/services/knowledge/knowledge-gaps-weekly.js`, Monday 8:43 AM ET plus hourly catch-up
 through Tuesday, kill `KNOWLEDGE_GAPS_WEEKLY=off`). It replaced the Monday email. Exception-based: a week with no unanswered question writes
 nothing (the old "none recorded" email was reassurance, not a signal). Category `knowledge` with `bell: true`, headline "Content — fill 12

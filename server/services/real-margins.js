@@ -329,4 +329,4 @@ function getRealMargins(db, { months = PERIODS[0], now = new Date() } = {}) {
   return db.transaction((trx) => readMargins(trx, months, now), { isolationLevel: 'repeatable read', readOnly: true });
 }
 
-module.exports = { PERIODS, getRealMargins, serviceKeyOf };
+module.exports = { PERIODS, NO_PRODUCTS_EXPECTED, finished, getRealMargins, serviceKeyOf };
