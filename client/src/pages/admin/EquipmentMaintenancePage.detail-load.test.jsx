@@ -54,13 +54,13 @@ it('keeps the detail and its button when only the mileage read fails, and Retry 
   });
   await expandCard();
   expect(await screen.findByText(/Failed to load mileage: Synthetic mileage outage/)).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Record Maintenance' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Record maintenance' })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await waitFor(() => expect(screen.queryByText(/Failed to load mileage/)).not.toBeInTheDocument());
   expect(await screen.findByText(/4,321/)).toBeInTheDocument();
   expect(reads('detail')).toBe(1);
   expect(reads('mileage')).toBe(2);
-  expect(screen.getByRole('button', { name: 'Record Maintenance' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Record maintenance' })).toBeInTheDocument();
 });
 
 it('shows a loading line, then the error and Retry when the detail read fails', async () => {
@@ -75,7 +75,7 @@ it('shows a loading line, then the error and Retry when the detail read fails', 
   expect(await screen.findByText(/Failed to load equipment details: Synthetic detail outage/)).toBeInTheDocument();
   expect(screen.queryByText(/Loading equipment details/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-  expect(await screen.findByRole('button', { name: 'Record Maintenance' })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: 'Record maintenance' })).toBeInTheDocument();
   expect(screen.queryByText(/Failed to load equipment details/)).not.toBeInTheDocument();
   expect(reads('detail')).toBe(2);
 });
@@ -86,12 +86,12 @@ it('shows the error and Retry, not a blank card, when the reload after a save fa
     mileage: [() => response(mileageBody)],
   });
   await expandCard();
-  fireEvent.click(await screen.findByRole('button', { name: 'Record Maintenance' }));
-  fireEvent.change(screen.getByText('Task Name *').parentElement.querySelector('input'), { target: { value: 'Oil change' } });
+  fireEvent.click(await screen.findByRole('button', { name: 'Record maintenance' }));
+  fireEvent.change(screen.getByLabelText('Task *'), { target: { value: 'Oil change' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   expect(await screen.findByText(/Failed to load equipment details: Synthetic reload outage/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-  expect(await screen.findByRole('button', { name: 'Record Maintenance' })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: 'Record maintenance' })).toBeInTheDocument();
 });
 
 it('ignores a detail reply that lands after the card collapsed', async () => {
@@ -105,7 +105,7 @@ it('ignores a detail reply that lands after the card collapsed', async () => {
   fireEvent.click(expand);
   expect(expand).toHaveAttribute('aria-expanded', 'false');
   await act(async () => { finish(response(detailBody)); });
-  expect(screen.queryByRole('button', { name: 'Record Maintenance' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Record maintenance' })).not.toBeInTheDocument();
   fireEvent.click(expand);
   expect(await screen.findByText(/Loading equipment details/)).toBeInTheDocument();
 });

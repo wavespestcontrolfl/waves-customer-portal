@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActionFeedback, Badge, Button, CloseButton, Card, CardBody, CardHeader, CardTitle } from '../ui';
+import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
 import { CompactStatSummary } from './CompactStatSummary';
 import { formatETDateOnly } from '../../lib/timezone';
 
@@ -110,12 +111,11 @@ function EveningSpotCheckCard({ check, asOfDate }) {
   );
 }
 
-function GrassLockCard({ grass, savingId, onConfirm, onRefresh }) {
+function GrassLockCard({ grass, savingId, onConfirm }) {
   return (
     <Card>
-      <CardHeader className="flex flex-row items-center justify-between gap-2">
+      <CardHeader>
         <CardTitle>Confirm active lawn grass types ({grass.unconfirmedCount} of {grass.totalActiveLawns} left)</CardTitle>
-        <Button type="button" onClick={onRefresh}>Refresh</Button>
       </CardHeader>
       <CardBody>
           <div className="divide-y divide-zinc-200">
@@ -153,7 +153,10 @@ export default function FieldAiScoreboardTab({ token }) {
   const [error, setError] = useState('');
   const [savingId, setSavingId] = useState(null);
 
+  // A confirmed lawn or a newer read makes an older read stale, so that read is dropped.
+  const reads = useRef(0);
   const load = useCallback(async () => {
+    const read = ++reads.current;
     setLoading(true); setLoadError(''); setError('');
     try {
       const [bRes, gRes] = await Promise.all([
@@ -162,11 +165,13 @@ export default function FieldAiScoreboardTab({ token }) {
       ]);
       if (!bRes.ok || !gRes.ok) throw new Error(`HTTP ${!bRes.ok ? bRes.status : gRes.status}`);
       const [bData, gData] = await Promise.all([bRes.json(), gRes.json()]);
+      if (read !== reads.current) return;
       setBoard(bData); setGrass(gData);
-    } catch (err) { setLoadError(`Couldn't load Field AI: ${err?.message || 'no answer from the server'}`); } finally { setLoading(false); }
+    } catch (err) { if (read === reads.current) setLoadError(`Couldn't load Field AI: ${err?.message || 'no answer from the server'}`); } finally { setLoading(false); }
   }, [token]);
 
   useEffect(() => { load(); }, [load]);
+  useVisiblePageRefresh(load, { intervalMs: 0, enabled: !savingId });
 
   useEffect(() => {
     const id = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('flagPhoto') : null;
@@ -191,6 +196,7 @@ export default function FieldAiScoreboardTab({ token }) {
         return;
       }
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      reads.current += 1;
       setGrass((prev) => prev ? { ...prev, unconfirmedCount: Math.max(0, prev.unconfirmedCount - 1), lawns: prev.lawns.filter((l) => l.customerId !== customerId) } : prev);
     } catch (err) { setError(`Couldn't save the grass type: ${err?.message || 'no answer from the server'}`); } finally { setSavingId(null); }
   };
@@ -203,7 +209,7 @@ export default function FieldAiScoreboardTab({ token }) {
       <FlagPhotoCard photo={flagPhoto} onClose={() => setFlagPhoto(null)} />
       {board && <ScoreboardGrid board={board} />}
       {board && <EveningSpotCheckCard check={board.mattEveningSpotCheck} asOfDate={board.asOfDate} />}
-      {grass?.lawns.length > 0 && <GrassLockCard grass={grass} savingId={savingId} onConfirm={confirmGrass} onRefresh={load} />}
+      {grass?.lawns.length > 0 && <GrassLockCard grass={grass} savingId={savingId} onConfirm={confirmGrass} />}
     </div>
   );
 }

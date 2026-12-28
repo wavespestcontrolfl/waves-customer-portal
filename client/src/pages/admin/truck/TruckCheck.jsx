@@ -9,11 +9,11 @@ import BoxWithTools from '../../../components/admin/BoxWithTools';
 import { useDraftPhotos } from '../../../components/admin/StaffChat';
 import { TextPhotoTray } from '../../../components/admin/TextPhotos';
 import DictationButton from '../../../components/tech/DictationButton';
-import { ActionFeedback, Button, CloseButton, Card, Sheet, SheetBody, SheetHeader, Textarea, UiSurface, buttonStyles } from '../../../components/ui';
+import { ActionFeedback, Button, Card, Textarea, buttonStyles } from '../../../components/ui';
 import useTruckKit from '../../../components/tech/useTruckKit';
-import { useUnsavedLeaveGuard } from '../../../hooks/useUnsavedLeaveGuard';
 import { adminFetch } from '../../../utils/admin-fetch';
 import { AskForm } from '../InventoryOrderSection';
+import TruckSheet, { TITLE } from './TruckSheet';
 
 const TOOL_STATES = [['present', 'Here'], ['missing', 'Missing'], ['damaged', 'Damaged']];
 const PART_STATES = [['ok', 'OK'], ['problem', 'Problem']];
@@ -150,15 +150,6 @@ function KitItem({ item, name, answer, onMark, busy }) {
   );
 }
 
-// What stands where the check goes while there is none.
-function NoCheck({ check }) {
-  if (check.loading) return <ActionFeedback>Loading</ActionFeedback>;
-  if (check.error) return <ActionFeedback error onRetry={check.reload}>{check.error}</ActionFeedback>;
-  return <div className="text-ink-secondary">No truck is assigned to you.</div>;
-}
-
-const TITLE = 'm-0 text-18 font-medium text-ink-primary';
-
 // Something that is not on the list: the office adds it to this truck, a technician asks for it.
 function ToolsTitle({ truck, isAdmin }) {
   const [ask, setAsk] = useState('');
@@ -197,32 +188,11 @@ function CheckList({ check, isAdmin }) {
 
 export default function TruckCheck({ isAdmin, onClose, onSaved }) {
   const check = useTruckCheck(onSaved);
-  const { data, save } = check;
-  const ready = !check.loading && !check.error && Boolean(data?.truck);
-  useUnsavedLeaveGuard(check.edited, 'Leave? This check has not been saved.');
-  // What is being saved is not left behind: a failure has to be seen.
-  const close = save.busy ? undefined : onClose;
+  const { save } = check;
   return (
-    <Sheet open onClose={close} ariaLabel="Truck check">
-      <UiSurface density="touch" className="flex min-h-0 flex-1 flex-col">
-        <SheetHeader>
-          <div className="min-w-0">
-            <h2 className="m-0 text-18 font-semibold text-ink-primary">Truck check</h2>
-            {data?.truck && <div className="break-words text-14 text-ink-secondary">{data.truck.name}</div>}
-          </div>
-          <CloseButton onClick={close} disabled={save.busy} />
-        </SheetHeader>
-        {ready && (
-          // Save stays in reach while the list scrolls.
-          <div className="shrink-0 space-y-3 bg-[var(--surface-page)] px-5 pb-2 pt-5">
-            <Button className="w-full" loading={save.busy === true} disabled={check.preparing} onClick={check.submit}>Save</Button>
-            {save.error && <ActionFeedback error>{save.error}</ActionFeedback>}
-          </div>
-        )}
-        <SheetBody className="bg-[var(--surface-page)]">
-          {ready ? <CheckList check={check} isAdmin={isAdmin} /> : <NoCheck check={check} />}
-        </SheetBody>
-      </UiSurface>
-    </Sheet>
+    <TruckSheet title="Truck check" kit={check} save={save} preparing={check.preparing} onSave={check.submit} onClose={onClose}
+      unsaved={check.edited && 'Leave? This check has not been saved.'}>
+      {() => <CheckList check={check} isAdmin={isAdmin} />}
+    </TruckSheet>
   );
 }

@@ -345,7 +345,6 @@ function SuppressionsPanel({
   busy,
   onFilter,
   onForm,
-  onRefresh,
   onCreate,
   onRelease,
 }) {
@@ -356,9 +355,6 @@ function SuppressionsPanel({
           <div className="flex items-center gap-2">
             <CardTitle>Preferences & suppressions</CardTitle>
           </div>
-          <Button variant="primary" size="sm" onClick={onRefresh} disabled={loading}>
-            Refresh
-          </Button>
         </CardHeader>
         <CardBody className="space-y-4">
           <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-[1fr_208px_180px_auto] gap-2">
@@ -523,8 +519,8 @@ function DeliverabilityPanel({ data, loading }) {
   const health = data?.health || {};
   const counts = data?.status_counts || {};
   const configItems = [
-    ["Service ASM", provider.service_asm_group_id || "Not set", !!provider.service_asm_group_id],
-    ["Newsletter ASM", provider.newsletter_asm_group_id || "Not set", !!provider.newsletter_asm_group_id],
+    ["Service unsubscribe group", provider.service_asm_group_id || "Missing", !!provider.service_asm_group_id],
+    ["Newsletter unsubscribe group", provider.newsletter_asm_group_id || "Missing", !!provider.newsletter_asm_group_id],
   ];
 
   return (
@@ -1140,8 +1136,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [templateIssues, setTemplateIssues] = useState([]);
   const [templateIssuesLoading, setTemplateIssuesLoading] = useState(false);
-  const [suppressions, setSuppressions] = useState([]);
-  const [suppressionStats, setSuppressionStats] = useState([]);
+  const [suppressionRead, setSuppressionRead] = useState({ suppressions: [], stats: [] });
   const [suppressionLoading, setSuppressionLoading] = useState(false);
   const [suppressionFilter, setSuppressionFilter] = useState({ email: "", groupKey: "", status: "active" });
   const [suppressionForm, setSuppressionForm] = useState({
@@ -1253,9 +1248,9 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
       });
   }, []);
 
-  const loadSuppressions = useCallback(() => {
+  const loadSuppressions = useCallback(({ background = false } = {}) => {
     const seq = ++suppressionsSequence.current;
-    setSuppressionLoading(true);
+    if (!background) setSuppressionLoading(true);
     const params = new URLSearchParams();
     params.set("limit", "150");
     if (suppressionFilter.email) params.set("email", suppressionFilter.email);
@@ -1264,11 +1259,11 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
     return adminFetch(`/admin/email-templates/suppressions?${params.toString()}`)
       .then((d) => {
         if (seq !== suppressionsSequence.current) return;
-        setSuppressions(d.suppressions || []);
-        setSuppressionStats(d.stats || []);
+        setSuppressionRead({ suppressions: [], stats: [], ...d });
+        setReadErrors((prev) => ({ ...prev, suppressions: null }));
       })
       .catch((e) => {
-        if (seq === suppressionsSequence.current) setToast(`Suppressions load failed: ${e.message}`);
+        if (seq === suppressionsSequence.current) setReadErrors((prev) => ({ ...prev, suppressions: `Suppressions load failed: ${e.message}` }));
       })
       .finally(() => {
         if (seq === suppressionsSequence.current) setSuppressionLoading(false);
@@ -1295,6 +1290,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
   const refreshReadView = () => {
     if (activeView === "history" && !historyLoading) return loadHistory({ background: true });
     if (activeView === "issues" && !templateIssuesLoading) return loadTemplateIssues({ background: true });
+    if (activeView === "suppressions" && !suppressionLoading) return loadSuppressions({ background: true });
     if (activeView === "deliverability" && !deliverabilityLoading) return loadDeliverability({ background: true });
   };
   useVisiblePageRefresh(refreshReadView, { intervalMs: 60000, enabled: !loading && !busy });
@@ -1781,15 +1777,14 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
       ) : activeView === "suppressions" ? (
         <SuppressionsPanel
           groups={groups}
-          suppressions={suppressions}
-          stats={suppressionStats}
+          suppressions={suppressionRead.suppressions}
+          stats={suppressionRead.stats}
           loading={suppressionLoading}
           filter={suppressionFilter}
           form={suppressionForm}
           busy={busy}
           onFilter={setSuppressionFilter}
           onForm={setSuppressionForm}
-          onRefresh={loadSuppressions}
           onCreate={createSuppression}
           onRelease={releaseSuppression}
         />
