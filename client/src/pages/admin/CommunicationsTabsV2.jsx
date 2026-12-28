@@ -55,7 +55,7 @@ import {
   cn,
 } from "../../components/ui";
 import { BarRows, Exhibit } from "../../components/dashboard/exhibits";
-import { LOSS_LABELS, lostCallsHeadline } from "../../lib/teamHeadlines";
+import { lostCallRows, lostCallsHeadline } from "../../lib/teamHeadlines";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -685,8 +685,8 @@ export function CSRCoachTabV2() {
       {/* Lead Quality */}
       {sectionNotice("leadQuality", "Lead quality")}
       {leadQuality && (
-        <Exhibit headline={lostCallsHeadline(leadQuality.lossReasons || [])}>
-          <BarRows rows={(leadQuality.lossReasons || []).map((r) => ({ key: r.reason, label: LOSS_LABELS[r.reason] || r.reason, amount: r.count, value: `${r.pct}%` }))} />
+        <Exhibit headline={lostCallsHeadline(leadQuality.lossReasons)}>
+          <BarRows rows={lostCallRows(leadQuality.lossReasons)} />
           {overview?.fixableLossCount > 0 && (
             <div className="mt-3 p-3 bg-alert-bg rounded-md border-l-[3px] border-l-alert-fg">
               {" "}
