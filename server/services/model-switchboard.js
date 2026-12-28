@@ -566,7 +566,7 @@ const LANES = [
   L('ts_tech_paragraph', 'Tree & shrub report · "From your technician" paragraph', 'service-report/tree-shrub-tech-paragraph.js, service-report/tech-paragraph-engine.js', 'report', P('report', 'primary'), P('report', 'fallback'), { note: 'GATE_TS_TECH_PARAGRAPH, dark; one extraction call at completion (closed-list ids from the note); code writes every sentence from fixed templates; frozen' }),
   L('rodent_narrative', 'Rodent / typed report narrative', 'service-report/rodent-report-narrative.js', 'report', P('report', 'primary'), P('report', 'fallback')),
   L('project_report', 'Project report draft', 'routes/admin-projects.js', 'report', P('report', 'primary'), P('report', 'fallback')),
-  L('lawn_diag_writer', 'Lawn diagnostic · customer narrative', 'lawn-diagnostic-prompt.js', 'report', D('LAWN_WRITER_MODEL', 'gpt-5.5', { accepts: { providers: ['openai'], cap: 'text' } }), T('FLAGSHIP')),
+  L('lawn_diag_writer', 'Lawn diagnostic · customer narrative', 'lawn-diagnostic-prompt.js', 'report', D('LAWN_WRITER_MODEL', 'gpt-6.2-sol', { accepts: { providers: ['openai'], cap: 'text' } }), T('FLAGSHIP')),
 
   // ── Balanced Q&A ──
   L('estimate_assistant', 'Estimate assistant Q&A', 'estimate-assistant.js', 'qa', R('estimateAssistant'), E('ESTIMATE_ASSISTANT_MODEL', T('WORKHORSE'), { live: true }), { inbound: true }),

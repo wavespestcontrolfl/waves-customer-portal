@@ -4425,7 +4425,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
       const response = await ledgerCall('anthropic', model, () => createIbMessage(anthropic, {
         model: model,
         // INTELLIGENCE_BAR_EFFORT (IB only) wins over the global pin; unset or invalid = the pin.
-        ...anthropicEffortConfig(model, ibRequestedEffort()),
+        ...anthropicEffortConfig(model, ibRequestedEffort()), ...ToolAdditions.thinkingConfig(model),
         max_tokens: anthropicMaxTokens(model, context === 'tech' ? 1024 : 4096),
         // 1h TTL on the tools+system prefix: operator queries routinely arrive
         // more than 5 minutes apart, so the default TTL expired between them
@@ -4440,7 +4440,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
         tools,
         ...turn.toolChoice,
         messages: requestMessages,
-      }, ToolAdditions.requestOptions(requestMessages), res.answer), { laneId: context === 'tech' ? 'ib_tech' : 'ib_admin' })
+      }, ToolAdditions.requestOptions(requestMessages, model), res.answer), { laneId: context === 'tech' ? 'ib_tech' : 'ib_admin' })
         // Tagged here so the catch below can tell a failed MODEL call from any other error.
         .catch(err => { throw ModelFailure.tagModelCallError(err); });
       // Cache-hit visibility: cache_read > 0 on repeat queries / later rounds
