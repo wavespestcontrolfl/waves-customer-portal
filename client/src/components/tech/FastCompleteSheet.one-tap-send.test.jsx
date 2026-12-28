@@ -149,7 +149,7 @@ describe('PR 2A: 1-tap Screen 1 Send and finish + quiet 60s Undo pill', () => {
     await waitFor(() => expect(completeBtn.disabled).toBe(false));
     expect(previewBtn.disabled).toBe(false);
 
-    fireEvent.change(screen.getByPlaceholderText(/what you treated/i), {
+    fireEvent.change(screen.getByPlaceholderText('What did you do?'), {
       target: { value: 'Sprayed exterior perimeter around home and swept spider webs off eaves.' },
     });
     fireEvent.click(completeBtn);
@@ -179,7 +179,7 @@ describe('PR 2A: 1-tap Screen 1 Send and finish + quiet 60s Undo pill', () => {
     );
 
     const previewBtn = await screen.findByRole('button', { name: 'Preview report' });
-    fireEvent.change(screen.getByPlaceholderText(/what you treated/i), {
+    fireEvent.change(screen.getByPlaceholderText('What did you do?'), {
       target: { value: 'Treated outside perimeter for ants along the patio.' },
     });
     fireEvent.click(previewBtn);
@@ -345,7 +345,7 @@ describe('PR 2A: 1-tap Screen 1 Send and finish + quiet 60s Undo pill', () => {
       />,
     );
 
-    const noteInput = await screen.findByLabelText(/Tell me about the visit|What you treated/i);
+    const noteInput = await screen.findByLabelText(/Tell me about the visit/i);
     expect(noteInput.value).toBe('Treated foundation and swept spider webs off back lanai.');
     expect(noteInput.disabled).toBe(false);
     // Durable draft MUST remain in IndexedDB while editing (never deleted on mount).

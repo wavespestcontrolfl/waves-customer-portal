@@ -609,7 +609,7 @@ describe('the October bag swap and the all-held message', () => {
 
     test('Complete is enabled with zero rows, and the record carries the server\'s sentence after the technician\'s own note', async () => {
       await openSheet(context(FLAGGED, onlyBag));
-      fireEvent.change(screen.getByPlaceholderText('What you treated and saw'), { target: { value: 'Gate was locked.' } });
+      fireEvent.change(screen.getByPlaceholderText('What did you do?'), { target: { value: 'Gate was locked.' } });
       await analyzeAndComplete();
       const body = completeCalls()[0].body;
       expect(body.products).toEqual([]);

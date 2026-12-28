@@ -94,7 +94,7 @@ const BORA_SERVICE = {
 };
 
 const line = (name) => screen.getByRole('group', { name });
-const tapMix = (gallons) => fireEvent.click(within(line('Bora-Care')).getByRole('button', { name: gallons }));
+const tapMix = (strength) => fireEvent.click(within(line('Bora-Care')).getByRole('button', { name: strength }));
 
 describe('Bora-Care Fast Complete routing, 1-tap concentrate chip & guards (owner 2026-12-19)', () => {
   beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
@@ -209,6 +209,7 @@ describe('Bora-Care Fast Complete routing, 1-tap concentrate chip & guards (owne
     expect(within(line('Bora-Care')).getByText('13.6 gal mixed')).toBeInTheDocument();
     expect(screen.getByText('6.8 gal Bora-Care + 6.8 gal water')).toBeInTheDocument();
     for (const gone of ['Drywood termites', 'Attic trusses & rafters', 'Wood injection', 'Painted or sealed wood']) expect(screen.queryByRole('button', { name: gone })).toBeNull();
+    expect(screen.queryByRole('button', { name: '12' })).toBeNull();
     // Every strength is offered, with the estimate's picked.
     const strengths = within(line('Water to Bora-Care')).getAllByRole('button');
     expect(strengths.map((chip) => [chip.textContent, chip.getAttribute('aria-pressed')])).toEqual([['1:1', 'true'], ['2:1', 'false'], ['3:1', 'false'], ['5:1', 'false']]);
@@ -277,10 +278,9 @@ describe('Bora-Care Fast Complete routing, 1-tap concentrate chip & guards (owne
     await screen.findByLabelText('Attic floor, sq ft (estimate)');
     // Its own line is the only place it is asked for.
     expect(screen.queryByRole('button', { name: '+ Bora-Care' })).toBeNull();
-    tapMix('8');
     expect(screen.getAllByRole('group', { name: 'Bora-Care' })).toHaveLength(1);
     fireEvent.click(within(line('Bora-Care')).getByRole('button', { name: 'Change amount' }));
-    fireEvent.change(screen.getByRole('spinbutton', { name: 'Gallons sprayed' }), { target: { value: '11' } });
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Gallons of mix sprayed' }), { target: { value: '11' } });
     expect(screen.getByText('5.5 gal Bora-Care + 5.5 gal water')).toBeInTheDocument();
     fireEvent.click(within(line('Bora-Care')).getAllByRole('button')[0]);
     expect(within(line('Bora-Care')).getByText('Not used')).toBeInTheDocument();
@@ -295,23 +295,26 @@ describe('Bora-Care Fast Complete routing, 1-tap concentrate chip & guards (owne
     expect(attic).toHaveValue(1600);
     fireEvent.change(attic, { target: { value: '2000' } });
     expect(screen.getByLabelText('Attic floor, sq ft')).toHaveValue(2000);
-    // The gallons follow the size, at any strength, until the technician picks their own.
+    // The gallons follow the size, at any strength, until the technician types their own.
     tapMix('5:1');
     expect(screen.getByText('2.92 gal Bora-Care + 14.58 gal water')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Attic floor, sq ft'), { target: { value: '1600' } });
     expect(screen.getByText('2.33 gal Bora-Care + 11.67 gal water')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Attic floor, sq ft'), { target: { value: '2000' } });
     expect(within(line('Bora-Care')).getByText('17½ gal mixed')).toBeInTheDocument();
-    tapMix('12');
+    fireEvent.click(within(line('Bora-Care')).getByRole('button', { name: 'Change amount' }));
+    fireEvent.change(screen.getByLabelText('Gallons of mix sprayed'), { target: { value: '12' } });
     fireEvent.change(screen.getByLabelText('Attic floor, sq ft'), { target: { value: '2400' } });
     expect(within(line('Bora-Care')).getByText('12 gal mixed')).toBeInTheDocument();
   });
 
-  it('with no attic size on file Complete waits for the gallons', async () => {
+  it('with no attic size on file Complete waits for the gallons, typed in the open box', async () => {
     const { request } = makeBoraCareRequest({ hintsOverride: { atticFloorSqFt: null, estimatedFinishedGal: null } });
     render(<FastCompleteSheet service={BORA_SERVICE} request={request} voiceFillEnabled={false} onClose={() => {}} onCompleted={() => {}} />);
     await screen.findByLabelText('Attic floor, sq ft');
     expect(within(line('Bora-Care')).getByText('How much?')).toBeInTheDocument();
     expect(screen.getByText('Enter the amount for Bora-Care.')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Gallons of mix sprayed'), { target: { value: '10' } });
+    expect(screen.getByText('5 gal Bora-Care + 5 gal water')).toBeInTheDocument();
   });
 });

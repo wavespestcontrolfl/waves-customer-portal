@@ -612,6 +612,8 @@
 .tech-visit-note-row--inside textarea.ui-control.tech-visit-control { min-height: 56px; padding: 14px 108px 14px 14px; line-height: 26px; resize: none; }
 .tech-visit-note-row--inside textarea.ui-control.tech-visit-control:not(:focus, :disabled):placeholder-shown { padding-right: 16px; }
 .tech-lawn-sheet .tech-visit-note-row--inside textarea.ui-control.tech-visit-control { padding: 14px 60px 14px 14px; }
+.tech-visit-note-face { position: absolute; left: 10px; top: 15px; pointer-events: none; }
+.tech-visit-note-face + textarea.ui-control.tech-visit-control.tech-visit-control { padding-left: 42px; }
 .tech-lawn-sheet .ui-control.tech-visit-control:focus { border-color: var(--tech-focus); --tw-ring-color: var(--tech-focus); }
 .tech-lawn-sheet .ui-control.tech-visit-control.tech-product-amount-input { width: 120px; min-height: 48px; font-size: 16px; text-align: right; }
 .tech-lawn-sheet select.ui-control.tech-visit-control { padding: 0 32px 0 16px; }

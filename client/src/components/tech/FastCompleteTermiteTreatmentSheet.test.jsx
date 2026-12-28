@@ -52,7 +52,7 @@ async function open(context = {}, props = {}) {
 }
 const tap = (name) => fireEvent.click(screen.getByRole('button', { name }));
 const type = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
-const note = (value) => fireEvent.change(screen.getByPlaceholderText(/What you treated/), { target: { value } });
+const note = (value) => fireEvent.change(screen.getByPlaceholderText('What did you do?'), { target: { value } });
 const line = () => productLine('Termidor SC').textContent;
 const footer = () => document.querySelector('.tech-visit-complete');
 async function addPhoto(label) {

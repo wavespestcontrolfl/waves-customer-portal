@@ -276,20 +276,15 @@ export function readTermiteNote(note, off = new Set()) {
 }
 
 // ── the inspection ──────────────────────────────────────────────────────────
-// The tech's words, and what the typed termite_inspection record calls them.
-export const INSPECTION_RESULTS = [
-  { value: 'No activity', label: 'Nothing' },
-  { value: 'Old / inactive damage', label: 'Old damage' },
-  { value: 'Active infestation', label: 'Active' },
-];
-const NOTHING_FOUND = INSPECTION_RESULTS[0].value;
+const NOTHING_FOUND = 'No activity';
+const OLD_DAMAGE = 'Old / inactive damage';
+const ACTIVE = 'Active infestation';
 export const foundTermites = (result) => !!result && result !== NOTHING_FOUND;
-export const INSPECTION_TERMITES = [
-  { value: 'Eastern subterranean', label: 'Subterranean' },
-  { value: 'Formosan', label: 'Formosan' },
-  { value: 'Drywood', label: 'Drywood' },
-  { value: 'Dampwood', label: 'Dampwood' },
-  { value: 'Unknown', label: 'Not sure' },
+const INSPECTION_TERMITES = [
+  ['Formosan', /\bformosans?\b/i],
+  ['Eastern subterranean', /\bsubterraneans?\b/i],
+  ['Drywood', /\bdry\s?woods?\b/i],
+  ['Dampwood', /\bdamp\s?woods?\b/i],
 ];
 
 // Past tense only: "check the attic" may be advice.
@@ -338,27 +333,81 @@ export function reportLines(note, isSeen = (part) => SEEN.test(part)) {
   return { found: quote((part) => isSeen(part) && !ADVICE.test(part)), advice: quote((part) => ADVICE.test(part)), refused };
 }
 
-/** What the note plainly says: where the tech looked, and the lines the report quotes. `off` holds what the tech tapped off. */
+// What was found, only as the note plainly says it. A sign with no age ("tubes on the wall"), or any
+// doubt about one, leaves it blank, and the sheet asks for it.
+const OLD_SIGN = /\b(?:inactive|old|older|dead|dry|abandoned|previous|prior|past)\s+(?:(?:mud|shelter|termite|wood|drywood|subterranean|formosan)\s+)*(?:tubes?|tubing|damage|activity|galler(?:y|ies)|frass|pellets|wings)\b/i;
+const LIVE_SIGN = /\b(?:active|live)\s+(?:(?:mud|shelter|drywood|dampwood|eastern|subterranean|formosan)\s+)*(?:termites?|swarmers?|tubes?|tubing|activity|infestations?)\b/i;
+const NONE_SEEN = /\bno\s+(?:(?:live|active|visible|current|new|other|signs?|evidence|of|any|drywood|subterranean|formosan)\s+)*(?:termites?|activity|evidence|signs?)\b|\b(?:found|saw)\s+nothing\b|\bnothing\s+(?:found|seen)\b|\b(?:didn['’]?t|did\s+not)\s+(?:find|see)\s+(?:any\s+)?(?:(?:signs?|evidence)\s+of\s+)?(?:termites?|activity|anything)\b/i;
+const DOUBT = /\b(?:possibl[ey]|maybe|might|may|could\s+be|unsure|not\s+sure|suspect\w*|looks?\s+like|probabl[ey])\b/i;
+// "Termite inspection" names the visit, not a termite.
+const VISIT_ITSELF = /\btermites?\s+(?:inspections?|notice|letter|report|check)\b/gi;
+
+function resultIn(note) {
+  const sentences = sentencesOf(note.replace(VISIT_ITSELF, 'visit')).filter((sentence) => !ADVICE.test(sentence));
+  if (sentences.some((sentence) => DOUBT.test(sentence) && SEEN.test(sentence))) return '';
+  const clauses = sentences.flatMap(clausesOf);
+  const says = (phrase) => clauses.some((clause) => states(clause, phrase));
+  if (says(LIVE_SIGN)) return ACTIVE;
+  // "Old damage" goes, so a sign left over is one the note gives no age.
+  const undated = clauses.some((clause) => states(clause.replace(new RegExp(OLD_SIGN, 'gi'), ' '), SEEN));
+  if (undated) return '';
+  // "Old termite damage" reads as another day to `states`, so its own check is only for a denial.
+  if (clauses.some((clause) => OLD_SIGN.test(clause) && !DENIED_BEFORE.test(clause.slice(0, clause.search(OLD_SIGN))))) return OLD_DAMAGE;
+  return sentences.some((sentence) => NONE_SEEN.test(sentence) && !OTHER_DAY.test(sentence)) ? NOTHING_FOUND : '';
+}
+
+// What could not be checked, in the tech's words; "None" only when the note says everywhere was.
+const UNCHECKED = /\b(?:couldn['’]?t|could\s+not|can['’]?t|cannot|unable\s+to|didn['’]?t|did\s+not|wasn['’]?t\s+able\s+to)\s+(?:be\s+)?(?:check\w*|inspect\w*|access\w*|reach\w*|get|enter|look|open)\b|\b(?:inaccessible|not\s+accessible|no\s+access|not\s+(?:checked|inspected))\b/i;
+const CHECKED_ALL = /\b(?:checked|inspected|looked|walked|went)\s+(?:everywhere|everything|all\s+(?:accessible\s+)?areas)\b|\b(?:everywhere|everything|all\s+(?:accessible\s+)?areas)\s+(?:was\s+|were\s+)?(?:checked|inspected|accessible)\b/i;
+
+function uncheckedIn(note) {
+  const parts = sentencesOf(note).map((part) => part.trim()).filter((part) => UNCHECKED.test(part));
+  const refusedBy = (part) => (NOT_FOR_REPORT.exec(part) || REFUSED_WORDS.exec(part))?.[0].toLowerCase();
+  const uncheckedRefused = parts.map(refusedBy).find(Boolean) || '';
+  if (parts.length) return { notChecked: uncheckedRefused ? '' : parts.map(asSentence).join(' '), uncheckedRefused };
+  const all = sentencesOf(note).some((part) => CHECKED_ALL.test(part) && !DENIED_BEFORE.test(part) && !OTHER_DAY.test(part));
+  return { notChecked: all ? 'None' : '', uncheckedRefused: '' };
+}
+
+const RESULT_LINES = { [NOTHING_FOUND]: 'No termites found', [OLD_DAMAGE]: 'Old damage only', [ACTIVE]: 'Active termites' };
+const uncheckedLine = (notChecked) => (notChecked === 'None' ? 'Checked everywhere' : notChecked);
+
+/** What the note plainly says: where the tech looked, what was found, and the lines the report quotes. `off` holds what the tech tapped off. */
 export function readInspectionNote(note, off = new Set()) {
-  const parts = placeClauses(note, { did: INSPECTED, areas: INSPECTED_AREAS });
+  const text = String(note || '');
+  const parts = placeClauses(text, { did: INSPECTED, areas: INSPECTED_AREAS });
   // The verb is spent on naming the part, so "looked in the garage" is a place, not a search for something.
   const clauses = parts.map((part) => part.replace(INSPECTED, ' '));
   const kept = (names) => names.filter((name) => !off.has(name));
-  const { found, advice, refused } = reportLines(note);
-  return { areas: kept(namesStated(clauses, INSPECTED_AREAS)), found: kept(found), advice: kept(advice), refused };
+  const { found, advice, refused } = reportLines(text);
+  const result = resultIn(text);
+  const { notChecked, uncheckedRefused } = uncheckedIn(text);
+  // "Formosan subterranean" names one type; two types are the tech's to settle.
+  const types = namesStated(sentencesOf(text).flatMap(clausesOf), INSPECTION_TERMITES);
+  const named = types.filter((name) => name !== 'Eastern subterranean' || !types.includes('Formosan'));
+  return {
+    areas: kept(namesStated(clauses, INSPECTED_AREAS)),
+    // A line about what couldn't be checked has its own place on the report.
+    found: kept(found.filter((line) => !UNCHECKED.test(line))), advice: kept(advice), refused,
+    result: off.has(RESULT_LINES[result]) ? '' : result,
+    termite: named.length === 1 ? named[0] : '',
+    notChecked: off.has(uncheckedLine(notChecked)) ? '' : notChecked, uncheckedRefused,
+  };
 }
 
-/** The lines the report will quote for this result: what was found only counts when something was. */
-export const quotedLines = (result, { found, advice }) => [...(foundTermites(result) ? found : []), ...advice];
+/** The lines the report will say: what was found is quoted only when something was. */
+export const inspectionReportLines = ({ result, found, advice, notChecked }) => [
+  RESULT_LINES[result], ...(foundTermites(result) ? found : []), uncheckedLine(notChecked), ...advice,
+].filter(Boolean);
 
 /** The typed termite_inspection record. `heard` is readInspectionNote's. */
-export function inspectionFindings({ result, termite, checkedAll, notChecked, notice, heard }) {
-  const { areas, advice } = heard;
+export function inspectionFindings({ notice, heard }) {
+  const { areas, advice, result, termite, notChecked } = heard;
   const extent = foundTermites(result) ? heard.found.join(' ') : '';
   return {
     ...(areas.length ? { areas_inspected: areas.join(', ') } : {}),
-    areas_not_inspected: checkedAll === 'Yes' ? 'None' : notChecked.trim(),
-    termite_type: foundTermites(result) ? termite : 'None observed',
+    areas_not_inspected: notChecked,
+    termite_type: foundTermites(result) ? termite || 'Unknown' : 'None observed',
     activity_status: result,
     ...(extent ? { infestation_extent: extent } : {}),
     ...(advice.length ? { treatment_recommendation: advice.join(' ') } : {}),

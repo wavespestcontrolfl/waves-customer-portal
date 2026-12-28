@@ -97,7 +97,7 @@ function TrappingForm(props) {
     <TermiteVisitForm
       {...props}
       visitOutcome={form.outcome}
-      placeholder="Which rodent, where the traps are, what you saw, what you recommend"
+      placeholder="What did you find?"
       slots={savesMap ? SIGNS_SLOT : PHOTO_SLOTS}
       slotRef={slotRef}
       saveFirst={savesMap ? { needed: traps.map.open, save: traps.map.save, version: traps.registry, loading: traps.state === 'loading', ready: traps.state === 'ready' } : undefined}
