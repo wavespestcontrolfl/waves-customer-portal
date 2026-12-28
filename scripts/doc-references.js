@@ -29,6 +29,9 @@ const NEAR = 160;
 const FILE_EXTENSIONS = 'js|jsx|cjs|mjs|ts|css|md|json|sql|sh|yml|swift|csv|html|py';
 const REPO_PATH = new RegExp(`^(server|client|shared|scripts|ops|docs|packages|ios|android|deploy|\\.claude|\\.github)/[\\w./-]*\\.(${FILE_EXTENSIONS})$`);
 const BARE_SCRIPT = /^[\w-]+(\.[\w-]+)*\.(js|jsx|cjs|mjs)$/;
+// Part of a path, from any folder down (services/x.js). Code only: a partial
+// .md, .json or .ts path is often a file in the website's repo.
+const PARTIAL_PATH = /^([\w-][\w.-]*\/)+[\w.-]+\.(js|jsx|cjs|mjs|css|sql|sh)$/;
 const COMMENTS = /^\s*\/\*[\s\S]*?\*\/|^\s*(\/\/|\*|#(?!!)).*$|\s\/\/\s.*$/gm;
 const PLACEHOLDER = /YYYY|\.\.\./;
 const EXAMPLE_GATE = /^GATE_(X|NAME)$/;
@@ -166,7 +169,7 @@ function codeSpanReference(span, live) {
     return ROUTE_SHORTHAND.test(named) || live.route(named) ? null : named;
   }
   const file = span.replace(/:\d[\d,:–-]*$/, '').replace(/[#?].*$/, '').replace(/^\.\//, '');
-  if (PLACEHOLDER.test(file) || (!REPO_PATH.test(file) && !BARE_SCRIPT.test(file))) return null;
+  if (PLACEHOLDER.test(file) || ![REPO_PATH, BARE_SCRIPT, PARTIAL_PATH].some((shape) => shape.test(file))) return null;
   return live.files.has(file) ? null : file;
 }
 

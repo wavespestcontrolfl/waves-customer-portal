@@ -43,6 +43,7 @@ test('a doc naming live files, routes and gates passes', () => {
 
 test('removing a file fails the docs that name it or link to it', () => {
   expect(missesFor('See `server/routes/dogs.js` and `dogs.js`.')).toEqual(['dogs.js', 'server/routes/dogs.js']);
+  expect(missesFor('See `routes/dogs.js`, never the website\'s `src/lib/dogs.ts`.')).toEqual(['routes/dogs.js']);
   expect(missesFor('See [plan](old-plan.md).')).toEqual(['docs/old-plan.md']);
 });
 
