@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { X, CheckCircle2, ClipboardList } from 'lucide-react';
 import { Button, Sheet, SheetBody, SheetFooter, SheetHeader } from '../ui';
 import { useAdminPortalShellClass, useFieldPortalClass } from '../tech/fieldPortal';
@@ -71,13 +71,24 @@ export default function VisitCloseoutSheet({ visitId, openedFrom, products, oper
   const finished = isFinishedState(state);
   const formOf = (service) => (draft?.forms?.[service.id]?.body ? draft.forms[service.id] : null);
 
+  const openForm = (service) => setEditing(service ? withOnSiteMinutes(service, openedFrom) : null);
+  const nextForm = (forms) => services.find((service) => !forms?.[service.id]?.body);
+
+  // Opens on the first form still needed. Closing that form shows the list.
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!visit || opened.current) return;
+    opened.current = true;
+    if (!packet) openForm(nextForm(draft?.forms));
+  });
+
   async function prepare(serviceId, body, formDraft) {
     const next = { ...draft, forms: { ...draft.forms, [serviceId]: { body, draft: formDraft } } };
     if (!await putVisitCompletionDraft(visitId, next, scope)) {
       throw new Error('Could not save this form and its photos on this device. Free some storage and try again.');
     }
     setDraft(next);
-    setEditing(null);
+    openForm(nextForm(next.forms));
     setError('');
   }
 
@@ -109,7 +120,7 @@ export default function VisitCloseoutSheet({ visitId, openedFrom, products, oper
         {visit && <>
           <CloseoutNotes visit={visit} packet={packet} state={state} result={send.result} prepared={services.filter(formOf).length} total={services.length} busy={send.busy} onRevoke={send.revokeSummary}>
             <div className="space-y-3">
-              {services.map((service) => <MemberCard key={service.id} service={service} form={formOf(service)} packet={packet} busy={send.busy} onOpen={() => setEditing(withOnSiteMinutes(service, openedFrom))} />)}
+              {services.map((service) => <MemberCard key={service.id} service={service} form={formOf(service)} packet={packet} busy={send.busy} onOpen={() => openForm(service)} />)}
             </div>
           </CloseoutNotes>
         </>}
