@@ -19,9 +19,10 @@ const NOTE = 'The visit the operator is at right now, by its on-site status. A h
 const namesSomeone = context => Boolean(context?.target || context?.candidates?.length || context?.namesRequested
   || context?.contactRequested || Object.keys(context?.page?.ids || {}).length);
 
-/** { current_stop_hint } or {} (nobody on site, more than one customer on site, someone named, or a failed read). */
-async function currentStopHint({ technicianId, taskContext }) {
-  if (!technicianId || namesSomeone(taskContext)) return {};
+/** { current_stop_hint } or {} (nobody on site, more than one customer on site, someone named, words said earlier than now
+ * (glasses-late-words.js), or a failed read). */
+async function currentStopHint({ technicianId, taskContext, spokenEarlier }) {
+  if (!technicianId || spokenEarlier?.at || namesSomeone(taskContext)) return {};
   try {
     const visits = await db('scheduled_services as s').join('customers as c', 'c.id', 's.customer_id')
       .where({ 's.technician_id': technicianId, 's.status': 'on_site', 's.scheduled_date': etDateString() }).whereNull('c.deleted_at')

@@ -474,10 +474,9 @@
 .ui-action.tech-visit-action.tech-visit-product-tile { flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 2px; min-height: 60px; padding: 8px 10px; border-radius: 6px; text-align: left; line-height: 1.25; }
 .tech-visit-product-name { font-weight: 500; overflow-wrap: anywhere; }
 .tech-visit-product-amount { font-size: 14px; font-weight: 400; white-space: nowrap; }
-/* Fast Complete voice fill: the big "Tell me what you did" mic, the muted
-   "Heard: ..." lines, and the Check chips that hold Complete. */
+/* Fast Complete voice fill: the big "Tell me what you did" mic
+   and the Check chips that hold Complete. */
 .ui-action.tech-visit-action.tech-voice-mic { gap: 10px; min-height: 64px; font-size: 16px; font-weight: 500; }
-.tech-visit-heard { margin: 4px 0 0; color: var(--tech-muted); font-size: 14px; font-style: italic; overflow-wrap: anywhere; }
 .tech-visit-check-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .tech-visit-check { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 0.5px solid var(--tech-warn-line); border-radius: 6px; background: var(--tech-warn-bg); }
 .tech-visit-check-text { flex: 1; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
@@ -612,6 +611,8 @@
 .tech-visit-note-row--inside textarea.ui-control.tech-visit-control { min-height: 56px; padding: 14px 108px 14px 14px; line-height: 26px; resize: none; }
 .tech-visit-note-row--inside textarea.ui-control.tech-visit-control:not(:focus, :disabled):placeholder-shown { padding-right: 16px; }
 .tech-lawn-sheet .tech-visit-note-row--inside textarea.ui-control.tech-visit-control { padding: 14px 60px 14px 14px; }
+.tech-visit-note-face { position: absolute; left: 10px; top: 15px; pointer-events: none; }
+.tech-visit-note-face + textarea.ui-control.tech-visit-control.tech-visit-control { padding-left: 42px; }
 .tech-lawn-sheet .ui-control.tech-visit-control:focus { border-color: var(--tech-focus); --tw-ring-color: var(--tech-focus); }
 .tech-lawn-sheet .ui-control.tech-visit-control.tech-product-amount-input { width: 120px; min-height: 48px; font-size: 16px; text-align: right; }
 .tech-lawn-sheet select.ui-control.tech-visit-control { padding: 0 32px 0 16px; }

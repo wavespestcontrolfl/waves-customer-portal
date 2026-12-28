@@ -1,8 +1,8 @@
-// 20261228140000_rodent_go_to_materials against PostgreSQL, rolled back (skips without DATABASE_URL; CI runs it).
+// 20261228190000_rodent_go_to_materials against PostgreSQL, rolled back (skips without DATABASE_URL; CI runs it).
 const knexLib = require('knex');
 const seedGuides = require('../models/migrations/20260415000017_seed_rodent_guarantee_docs');
 const neverFoam = require('../models/migrations/20261227230000_rodent_exclusion_never_foam');
-const migration = require('../models/migrations/20261228140000_rodent_go_to_materials');
+const migration = require('../models/migrations/20261228190000_rodent_go_to_materials');
 
 const PATHS = ['protocols/rodent-guarantee-sop.md', 'protocols/rodent-service-phases.md'];
 const describeDb = process.env.DATABASE_URL ? describe : describe.skip;

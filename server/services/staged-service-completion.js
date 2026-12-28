@@ -508,7 +508,8 @@ async function describeUncancelledStage({ knex, scheduledServiceId, stageId }) {
   return { status: 409, body: { ok: false, cancelled: false, code, error, staged: serializeStagedRow(target) } };
 }
 
-async function cancelStagedCompletion({ knex = db, scheduledServiceId, stageId = null, now = new Date() } = {}) {
+// `pendingOnly` (the spoken undo) stops only a finish that has not started: a failed one may have got part way.
+async function cancelStagedCompletion({ knex = db, scheduledServiceId, stageId = null, now = new Date(), pendingOnly = false } = {}) {
   if (!stageId) {
     return { status: 400, body: { ok: false, cancelled: false, code: 'stage_id_required', error: 'Reload the job before undoing.' } };
   }
@@ -521,7 +522,7 @@ async function cancelStagedCompletion({ knex = db, scheduledServiceId, stageId =
   const nowDate = now instanceof Date ? now : new Date(now);
   const updated = await knex(TABLE)
     .where({ id: stageId, scheduled_service_id: scheduledServiceId })
-    .whereIn('status', ['pending', 'failed'])
+    .whereIn('status', pendingOnly ? ['pending'] : ['pending', 'failed'])
     .update({
       status: 'cancelled',
       lease_token: null,

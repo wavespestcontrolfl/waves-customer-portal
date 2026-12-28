@@ -1,20 +1,20 @@
 'use strict';
 
 // The go-to trap and sealing materials in the two rodent guides and the truck checklist (owner 2026-12-28): Victor traps, not T-Rex;
-// steel wool, no copper mesh; DAP Concrete sealant on walls and ASI 502 silicone on metal. Each edit replaces one
+// steel wool in dry indoor spots and wire mesh or sheet metal outside, no copper mesh; DAP Concrete sealant on walls and ASI 502 silicone on metal. Each edit replaces one
 // exact phrase, so office edits stay; a phrase that is not there is logged. down() is a documented no-op: it would erase office edits made since.
 
 const GUIDE_EDITS = {
   'protocols/rodent-guarantee-sop.md': [
     ['snap traps (T-Rex preferred)', 'Victor M326 snap traps'],
     ['Place snap traps (T-Rex in tamper-resistant stations)', 'Place Victor M326 snap traps (outside, in tamper-resistant stations)'],
-    ['Use copper mesh or steel wool, then sealant, as the standard repair.', 'Use steel wool, then sealant, as the standard repair: DAP Concrete sealant on stucco, block and concrete, ASI 502 silicone on metal.'],
+    ['Use copper mesh or steel wool, then sealant, as the standard repair.', 'Standard repair: steel wool with sealant over it in dry indoor spots, 1/4 in wire mesh or sheet metal with sealant outside. Sealant: DAP Concrete sealant on stucco, block and concrete, ASI 502 silicone on metal.'],
   ],
   'protocols/rodent-service-phases.md': [
     ['T-Rex rat snap traps (preferred) or Victor M9 Professional snap traps in tamper-resistant Protecta LP stations for outdoor placement.', 'Victor M326 expanded-trigger rat snap traps. Outdoors, in tamper-resistant Protecta LP stations.'],
-    ['| Copper mesh (Stuf-Fit) or steel wool + sealant | Stuff the mesh or steel wool into the gap first', '| Steel wool + sealant | Stuff the steel wool into the gap first'],
-    ['| Copper mesh or steel wool + exterior sealant | Fill the gap with mesh or steel wool', '| Steel wool + exterior sealant | Fill the gap with steel wool'],
-    ['| Copper mesh or steel wool + sealant | Pack tightly', '| Steel wool + sealant | Pack tightly'],
+    ['| Copper mesh (Stuf-Fit) or steel wool + sealant | Stuff the mesh or steel wool into the gap first', '| Dry indoor spots: steel wool + sealant. Outside: 1/4 in wire mesh or sheet metal + sealant | Stuff steel wool into the gap first, or cut mesh to cover it'],
+    ['| Copper mesh or steel wool + exterior sealant | Fill the gap with mesh or steel wool', '| Dry indoor spots: steel wool + sealant. Outside: 1/4 in wire mesh or sheet metal + exterior sealant | Fill the gap with steel wool, or cover it with mesh'],
+    ['| Copper mesh or steel wool + sealant | Pack tightly', '| 1/4 in wire mesh or sheet metal + sealant outside, steel wool + sealant inside | Pack tightly'],
   ],
 };
 const CHECKLIST_ITEM = ['Copper mesh, steel wool & exterior sealant', 'Steel wool, DAP Concrete sealant & ASI 502 silicone'];

@@ -23,6 +23,7 @@ import { onStopPhotosChanged } from '../../lib/glasses-stop-photos';
 import RATE_UNITS from '../../../../shared/rate-units.json';
 import DictationButton from './DictationButton';
 import SlideRow from './SlideRow';
+import { WavesFace } from '../WavesIcons';
 import { ProductPhotoById } from '../ProductPhoto';
 import NoteDictationAssist from './NoteDictationAssist';
 import { useAutoGrowTextarea } from '../../hooks/useAutoGrowTextarea';
@@ -1056,7 +1057,7 @@ function noteMaxHeight(el) {
 
 export function VisitNote({
   note, onChange, onDictated, onDictationPending, serviceId, locked, onClip, noteClip, children,
-  micInside = false, addPhoto = null, placeholder = 'What you treated and saw', onBlur,
+  micInside = false, addPhoto = null, placeholder = 'What did you do?', onBlur,
 }) {
   const noteId = useId();
   const noteRef = useRef(null);
@@ -1088,6 +1089,7 @@ export function VisitNote({
           (() => {
             const field = (
               <div className="tech-visit-note-field tech-tap">
+                <WavesFace className="tech-visit-note-face text-ink-tertiary" />
                 {text}
                 <TapTools busy={talking} className="tech-visit-note-mic">
                   {addPhoto && !talking && (

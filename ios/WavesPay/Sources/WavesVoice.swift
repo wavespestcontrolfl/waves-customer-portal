@@ -25,8 +25,14 @@ enum WavesLine {
     static let nothingToRead = "Nothing to read out."
     static let oneMoment = "One moment."
     static let noSignal = "No signal. That was not sent."
+    static let keptNoSignal = "No signal. I kept it and will send it later."
+    static let keptNoAnswer = "I got no answer. I kept it and will try again."
     static let noAnswer = "I got no answer. Look at your phone."
     static let notChecked = "I could not check that. Look at your phone."
+    // After a call for help. Never that it was kept: nobody comes because of a kept one.
+    static let sosNoSignal = "No signal. The office was not alerted. If this is an emergency, call 911 yourself now."
+    static let sosNotSent = "The office was not alerted. If this is an emergency, call 911 yourself now."
+    static let sosNotSure = "I cannot tell if the office was alerted. If this is an emergency, call 911 yourself now."
     static let commandsOff = "Commands are switched off."
 }
 

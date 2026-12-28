@@ -28,25 +28,25 @@ export function conflictLabel(c) {
   return `${who}${what}`;
 }
 
-const cardStyle = { ...noticeCardStyle, display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 14, color: '#854D0E' };
+const cardStyle = { ...noticeCardStyle, display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 14, color: 'var(--waves-tint-warn-ink)' };
 const redCardStyle = {
   ...noticeCardStyle,
   display: 'flex',
   alignItems: 'flex-start',
   gap: 8,
   fontSize: 14,
-  color: '#991B1B',
-  background: '#FEF2F2',
-  border: '1px solid #FCA5A5',
+  color: 'var(--waves-ring-alert)',
+  background: 'var(--waves-tint-alert-bg)',
+  border: '1px solid var(--waves-tint-alert-border)',
 };
 
 function BadPairCard({ warning, style }) {
   return (
     <div role="alert" data-testid="slot-bad-pair-warning" style={{ ...redCardStyle, ...style }}>
-      <span aria-hidden="true" style={{ ...noticeDotStyle, background: '#B91C1C' }} />
+      <span aria-hidden="true" style={{ ...noticeDotStyle, background: 'var(--waves-ring-alert)' }} />
       <div style={{ minWidth: 0, overflowWrap: 'break-word' }}>
         <div style={{ fontWeight: 600 }}>{warning.title}</div>
-        <div style={{ color: '#52525B', marginTop: 2 }}>{warning.detail}</div>
+        <div style={{ color: 'var(--text-secondary)', marginTop: 2 }}>{warning.detail}</div>
       </div>
     </div>
   );
@@ -55,10 +55,10 @@ function BadPairCard({ warning, style }) {
 function ShiftCard({ warning, style }) {
   return (
     <div data-testid="slot-shift-warning" style={{ ...cardStyle, ...style }}>
-      <span aria-hidden="true" style={{ ...noticeDotStyle, background: '#854D0E' }} />
+      <span aria-hidden="true" style={{ ...noticeDotStyle, background: 'var(--waves-tint-warn-ink)' }} />
       <div>
         <div style={{ fontWeight: 500 }}>{warning}</div>
-        <div style={{ color: '#52525B' }}>Shift hours do not block saving.</div>
+        <div style={{ color: 'var(--text-secondary)' }}>Shift hours do not block saving.</div>
       </div>
     </div>
   );
@@ -81,14 +81,14 @@ function AmberConflictCard({ conflicts, style }) {
     : '';
   return (
     <div style={{ ...cardStyle, ...style }}>
-      <span aria-hidden="true" style={{ ...noticeDotStyle, background: '#854D0E' }} />
+      <span aria-hidden="true" style={{ ...noticeDotStyle, background: 'var(--waves-tint-warn-ink)' }} />
       {first.warning ? <div>{first.warning}</div> : (
         <div>
           <div style={{ fontWeight: 500 }}>
             {`${conflictLabel(first)} is already booked${span} on this date`}
             {conflicts.length > 1 ? `, and ${conflicts.length - 1} more.` : '.'}
           </div>
-          <div style={{ color: '#52525B' }}>Saving will double-book this time slot.</div>
+          <div style={{ color: 'var(--text-secondary)' }}>Saving will double-book this time slot.</div>
         </div>
       )}
     </div>

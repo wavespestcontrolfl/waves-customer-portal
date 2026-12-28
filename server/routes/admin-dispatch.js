@@ -5827,7 +5827,7 @@ router.post('/:serviceId/fast-complete/voice-fill/products', fastCompleteVoiceFi
       return res.json({ enabled: true, available: true, status: 'failed', reason: result.reason, products: [], unclear: [], ...extras });
     }
     logger.info(`[voice-fill] products service=${req.params.serviceId} tech=${req.technicianId} chars=${result.chars} ok=true products=${result.fill.products.length} unclear=${result.fill.unclear.length}`);
-    return res.json({ enabled: true, available: true, status: 'read', products: result.fill.products, unclear: result.fill.unclear, ...extras });
+    return res.json({ enabled: true, available: true, status: 'read', products: result.fill.products, notUsed: result.fill.notUsed, unclear: result.fill.unclear, ...extras });
   } catch (err) { next(err); }
 });
 

@@ -71,23 +71,9 @@ const GERMAN_ONLY_PACKAGE_KEYS = new Set(['cockroach_control', 'vehicle_german_r
 // a replacement can actually be booked once a child enters these states.
 const FOLLOWUP_CHILD_INACTIVE_STATUSES = ['cancelled', 'skipped', 'no_show'];
 
-// Sealing with traps left in owes one final check about a week later (owner 2026-12-24). Only the sealing visit itself earns it:
-// the check is booked at $0, and any check after it is billed separately.
-const SEALING_KEYS = new Set([
-  'rodent_exclusion', 'rodent_exclusion_only', 'rodent_wire_mesh', 'rodent_trapping_exclusion', 'rodent_trapping_exclusion_sanitation',
-]);
-const picked = (value, choice) => String(value || '').split(',').some((part) => part.trim() === choice);
-const NOT_LEFT_IN = ['Inspection only', 'All traps removed (final check)'];
-// Entry points and materials are the sealing record on both report forms. Traps all counted out are not left in.
-const trapsLeftAfterSealing = (values) => Boolean(values.exclusion_materials || values.entry_points_addressed)
-  && !NOT_LEFT_IN.some((choice) => picked(values.exclusion_work_completed, choice) || picked(values.trap_actions, choice))
-  && (picked(values.remaining_concerns, 'Trapping still active') || Number(values.traps_checked) > Number(values.traps_removed || 0));
-
 // Services whose profile owes no follow-up until the technician's report shows one is needed.
 const TECH_MARKED_FOLLOWUPS = [
   { days: 14, marked: ({ findingsType, values }) => findingsType === 'palmetto_roach_knockdown' && String(values.followup_needed) === 'Yes' },
-  { days: 7, marked: ({ serviceKey, scheduledService, values }) => SEALING_KEYS.has(serviceKey)
-    && !scheduledService.followup_included && !scheduledService.followup_source_service_id && trapsLeftAfterSealing(values) },
 ];
 
 function parseJsonObjectSafe(value) {
@@ -115,8 +101,8 @@ function parseJsonObjectSafe(value) {
  *    standing ALERT policy; the selected window drives the suggested date.
  *  - palmetto_roach_knockdown: profile policy is 'none', but a checklist
  *    "Yes" earns the suggestion (same 14-day default interval as German).
- *  - sealing visits (exclusion only, wire mesh, trapping + exclusion): traps
- *    left in earn one final check, 7 days out; that check earns no other.
+ *  - sealing visits earn none: traps are picked up only when the customer
+ *    asks, so no trip is planned (owner 2026-12-28).
  */
 function typedFollowupVerdict({ scheduledService = {}, profile = {}, findingsType = null, values = {} } = {}) {
   // Lazy require: project-completion requires job-status, and job-status
@@ -159,7 +145,7 @@ function typedFollowupVerdict({ scheduledService = {}, profile = {}, findingsTyp
       }
     }
   }
-  const techMarked = TECH_MARKED_FOLLOWUPS.find((rule) => rule.marked({ findingsType, serviceKey: profile?.serviceKey, scheduledService, values: vals }));
+  const techMarked = TECH_MARKED_FOLLOWUPS.find((rule) => rule.marked({ findingsType, values: vals }));
   if (techMarked && !suggestion?.required) {
     suggestion = {
       ...projectFollowupSuggestion({

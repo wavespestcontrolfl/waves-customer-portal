@@ -884,7 +884,7 @@ function EstimatePricingAuditModal({
                 {" "}
                 <Card className="p-4">
                   {" "}
-                  <div className="text-ui-body uppercase tracking-label text-ink-tertiary mb-2">
+                  <div className="text-ui-body text-ink-tertiary mb-2">
                     Sent Snapshot
                   </div>{" "}
                   <div className="grid grid-cols-3 gap-3">
@@ -920,7 +920,7 @@ function EstimatePricingAuditModal({
                 </Card>{" "}
                 <Card className="p-4">
                   {" "}
-                  <div className="text-ui-body uppercase tracking-label text-ink-tertiary mb-2">
+                  <div className="text-ui-body text-ink-tertiary mb-2">
                     Current Audit
                   </div>{" "}
                   <div className="grid grid-cols-3 gap-3">
@@ -997,7 +997,7 @@ function EstimatePricingAuditModal({
             </div>{" "}
             <div className="border-hairline border-zinc-200 rounded-md overflow-hidden">
               {" "}
-              <div className="hidden md:grid grid-cols-[1.1fr_0.85fr_0.75fr_0.65fr_0.75fr_1fr_0.65fr] gap-3 px-3 py-2 bg-zinc-50 text-ui-body uppercase tracking-label text-ink-tertiary font-medium">
+              <div className="hidden md:grid grid-cols-[1.1fr_0.85fr_0.75fr_0.65fr_0.75fr_1fr_0.65fr] gap-3 px-3 py-2 bg-zinc-50 text-ui-body text-ink-tertiary font-medium">
                 {" "}
                 <div>Line</div> <div>Price Source</div> <div>Protocol</div>{" "}
                 <div>Revenue</div> <div>COGS</div> <div>Margin / Warnings</div>{" "}
@@ -1277,7 +1277,7 @@ export function EngineReviewModal({ estimate, onClose }) {
         </Badge>
         {(engine.laneReasons || []).length > 0 && (
           <div>
-            <div className="text-ui-body uppercase tracking-label text-ink-tertiary mb-2">
+            <div className="text-ui-body text-ink-tertiary mb-2">
               Review reasons
             </div>
             <ul className="list-disc pl-5 space-y-1 text-ui-body text-zinc-800">
@@ -1289,7 +1289,7 @@ export function EngineReviewModal({ estimate, onClose }) {
         )}
         {engine.reviewNotes && (
           <div>
-            <div className="text-ui-body uppercase tracking-label text-ink-tertiary mb-2">
+            <div className="text-ui-body text-ink-tertiary mb-2">
               Engine notes and evidence
             </div>
             <pre className="whitespace-pre-wrap font-sans text-ui-body text-zinc-800 bg-zinc-50 border-hairline border-zinc-200 rounded-xs p-3">
@@ -1299,7 +1299,7 @@ export function EngineReviewModal({ estimate, onClose }) {
         )}
         {(engine.marginWarnings || []).length > 0 && (
           <div>
-            <div className="text-ui-body uppercase tracking-label text-ink-tertiary mb-2">
+            <div className="text-ui-body text-ink-tertiary mb-2">
               Margin review (report-only — nothing moved the price)
             </div>
             <ul className="list-disc pl-5 space-y-1 text-ui-body text-zinc-800">
@@ -1316,7 +1316,7 @@ export function EngineReviewModal({ estimate, onClose }) {
         )}
         {agentReview?.reasoning && (
           <div>
-            <div className="text-ui-body uppercase tracking-label text-ink-tertiary mb-2">
+            <div className="text-ui-body text-ink-tertiary mb-2">
               Agent reasoning
             </div>
             <pre className="whitespace-pre-wrap font-sans text-ui-body text-zinc-800 bg-zinc-50 border-hairline border-zinc-200 rounded-xs p-3">
@@ -1334,7 +1334,7 @@ export function EngineReviewModal({ estimate, onClose }) {
         )}
         {(agentReview?.assumptions || []).length > 0 && (
           <div>
-            <div className="text-ui-body uppercase tracking-label text-ink-tertiary mb-2">
+            <div className="text-ui-body text-ink-tertiary mb-2">
               Assumptions made
             </div>
             <ul className="list-disc pl-5 space-y-1 text-ui-body text-zinc-800">
@@ -1346,7 +1346,7 @@ export function EngineReviewModal({ estimate, onClose }) {
         )}
         {(agentReview?.uncertainty || []).length > 0 && (
           <div>
-            <div className="text-ui-body uppercase tracking-label text-ink-tertiary mb-2">
+            <div className="text-ui-body text-ink-tertiary mb-2">
               Uncertainty flags
             </div>
             <ul className="list-disc pl-5 space-y-1 text-ui-body text-zinc-800">
@@ -1358,7 +1358,7 @@ export function EngineReviewModal({ estimate, onClose }) {
         )}
         {(agentReview?.belowTargetServices || []).length > 0 && (
           <div>
-            <div className="text-ui-body uppercase tracking-label text-ink-tertiary mb-2">
+            <div className="text-ui-body text-ink-tertiary mb-2">
               Below margin target
             </div>
             <ul className="list-disc pl-5 space-y-1 text-ui-body text-zinc-800">

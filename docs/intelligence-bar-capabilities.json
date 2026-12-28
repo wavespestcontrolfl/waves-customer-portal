@@ -9553,27 +9553,6 @@
       }
     },
     {
-      "id": "3793a6a62572e63c551bf2f0",
-      "module": "CallLogTabV2.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/CallLogTabV2.jsx",
-        "line": 725,
-        "handler": "handleRouteFeedback"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/calls/:param/route-feedback",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "uWeQoGISDKBVVvjDu4uF0Y4eBa368an2_OxO4fAXbLM",
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "y8a3zVx6G6abfc2Tp0Hcs6bZCgsJ8qc1auSfiID9VRE",
-      "exception": {
-        "review": "PR #5446 (auto-routed verdict binding): the calls-tab route-feedback POST now also sends routeDecisionRevision (the decision row's xmin, which changes on every update) beside routeDecisionId; the server rejects a stale displayed decision with 409 and the tab reloads the call.",
-        "reason": "Same existing request, method and handler; the payload gains the displayed decision id and its revision (the row's xmin) so the server can refuse a verdict on a decision refreshed or superseded since it rendered (409 STALE_ROUTE_DECISION). No new Intelligence Bar tool or verified capability is introduced: this site remains unsupported/unverified."
-      }
-    },
-    {
       "id": "37b7e77053920ebb5819c740",
       "module": "CostCardsSection.jsx",
       "ui": {
@@ -14764,7 +14743,7 @@
       "reviewedFingerprint": "4aa2t13jwmpQVWOwc3_NkGGylB2n9s4HL_PbrNGlfwU",
       "exception": {
         "review": "PR #6976 (Undo last manual payment); server/services/invoice-manual-payment-undo.js; server/tests/invoice-manual-payment-undo-postgres.test.js, client/src/pages/admin/AdminInvoicesFoundation.test.jsx",
-        "reason": "New Invoices page write: Undo the last manual payment (cash, check, Zelle, Venmo, PayPal, other) the same Eastern day, before any receipt, reminder or later event (undoManualPayment), dark behind GATE_UNDO_MANUAL_PAYMENT. The Intelligence Bar has no undo tool and cannot undo a payment; that is a later PR. Parity remains unverified."
+        "reason": "New Invoices page write: Undo the last manual payment (cash, check, Zelle, Venmo, PayPal, other), also on a later day or after a receipt or reminder (undoManualPayment), dark behind GATE_UNDO_MANUAL_PAYMENT. The Intelligence Bar has no undo tool and cannot undo a payment; that is a later PR. Parity remains unverified."
       }
     },
     {
@@ -30137,22 +30116,6 @@
       }
     },
     {
-      "id": "b5a973430662dd0c4778b6ea",
-      "module": "TriageInboxTabV2.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/TriageInboxTabV2.jsx",
-        "line": 342,
-        "handler": "TriageInboxTabV2"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": null,
-        "resolution": "unresolved"
-      },
-      "baselineFingerprint": "mkEWg5GxLQXTY2bn4urpe5SJWPaF8VLZyrAiTvXJk8Q",
-      "status": "unmapped"
-    },
-    {
       "id": "b5cba6efe7bc71e07313a9a9",
       "module": "OwedTabV2.jsx",
       "ui": {
@@ -36077,24 +36040,6 @@
       }
     },
     {
-      "id": "d96c3b40de6a9de0e2813126",
-      "module": "CallLogTabV2.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/CallLogTabV2.jsx",
-        "line": 502,
-        "handler": "loadCalls"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/calls/route-calibration",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "MvZ4mJ4rudBJLuh4YaG4Eg01yHhXNr4KJWZlvCHS9dU",
-      "reviewedFingerprint": "4wS9u8i4Cpl8FYb7_vH8pGgXDasTng16pSm10jLU3Z0",
-      "status": "reviewed_unmapped",
-      "exception": {"review":"2026-12-22 technician office messages: Vitest and fixture browser checks.","reason":"Read-only call list. A technician skips the routing review and pipeline reads the server would refuse. No write or Intelligence Bar action."}
-    },
-    {
       "id": "d97a6da8ae132b6593f3e995",
       "module": "PricingStrategyPage.jsx",
       "ui": {
@@ -36322,27 +36267,6 @@
       "exception": {
         "review": "Admin audit 2026-12-19 (Reports lane): the first send says so (expected_sent: false), so the server refuses a second copy. Endpoint and method are unchanged.",
         "reason": "Sends a customer message after a staff confirm or a saved-card charge. No Intelligence Bar parity is claimed."
-      }
-    },
-    {
-      "id": "dabfee7ff116a992c03b7a6f",
-      "module": "TriageInboxTabV2.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/TriageInboxTabV2.jsx",
-        "line": 394,
-        "handler": "recordVerdict"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": null,
-        "resolution": "unresolved"
-      },
-      "baselineFingerprint": "leuQzP-sN7LIOqNHt0ccqBAXwP8NSz9MZTK27W8iLpo",
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "ACQlve3rEXnlpDtrR-4uhY_R1Y8Fjla9SJJJ-jzo6UY",
-      "exception": {
-        "review": "PR #5446 (auto-routed verdict binding): the auto-routed verdict POST now also sends route_decision_id and route_decision_revision (the decision row's xmin); the client reloads the list on a 409 STALE_ROUTE_DECISION.",
-        "reason": "Same existing request, method and handler; the payload gains the displayed decision id and its revision (the row's xmin) so the server can refuse a verdict on a decision refreshed or superseded since it rendered (409 STALE_ROUTE_DECISION). No new Intelligence Bar tool or verified capability is introduced: this site remains unsupported/unverified."
       }
     },
     {
@@ -53739,18 +53663,6 @@
           "line": 549,
           "method": "POST",
           "path": "/:id/verdict",
-          "guards": []
-        },
-        {
-          "line": 772,
-          "method": "GET",
-          "path": "/auto-routed",
-          "guards": []
-        },
-        {
-          "line": 821,
-          "method": "POST",
-          "path": "/auto-routed/:callLogId/verdict",
           "guards": []
         }
       ]

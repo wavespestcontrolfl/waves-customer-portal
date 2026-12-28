@@ -530,7 +530,7 @@ export default function PrepaySwitchSheet({ service, onClose, onSaved }) {
 
       {supersedes.length > 0 && (
         <div className="border border-hairline border-zinc-200 bg-zinc-50 rounded-sm" style={{ padding: 12, marginBottom: 12 }}>
-          <div className="u-label text-ink-secondary" style={{ marginBottom: 4 }}>Replaces</div>
+          <div className="text-14 font-medium text-ink-secondary" style={{ marginBottom: 4 }}>Replaces</div>
           {supersedes.map((inv) => (
             <div key={inv.id} className="text-zinc-900" style={{ fontSize: 14 }}>
               {inv.invoiceNumber || 'Invoice'} — {money(inv.total)} ({inv.status})

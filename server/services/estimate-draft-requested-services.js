@@ -34,7 +34,7 @@ const SERVICE_KEY_GROUPS = Object.freeze([
   ['svcRodentGuarantee', ['rodentguarantee', 'rodentguaranteecombo']],
   ['svcRodentSanitation', ['sanitation', 'rodentsanitation']],
   ['svcRodentDeadAnimal', ['deadanimal', 'deadanimalremoval', 'rodentdeadanimalremoval', 'rodentdeadanimalsanitation']],
-  ['svcRoach', ['germanroach', 'germanroachinitial']],
+  ['svcRoach', ['germanroach', 'germanroachinitial', 'vehicleroach', 'vehiclegermanroach']],
   ['svcFlea', ['flea', 'fleapackage', 'fleaelimination']],
   ['svcFleaExterior', ['fleaexterior']],
   ['svcFireAnt', ['fireant']],
@@ -111,6 +111,7 @@ function applyServiceSubtypes(key, val, flags) {
 
 function markService(cb, key, val, flags) {
   flags[cb] = true;
+  if (key === 'vehicleroach' || key === 'vehiclegermanroach') flags.roachPlace = 'VEHICLE';
   // The cleanup sold with a dead rodent removal: lose it and a regenerated draft drops the sanitation price.
   if (key === 'rodentdeadanimalsanitation' || val?.sanitation === 'light') flags.deadAnimalSanitation = true;
   applyServiceSubtypes(key, val, flags);

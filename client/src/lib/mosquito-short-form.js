@@ -9,7 +9,7 @@ import shortForm from '../../../shared/mosquito-short-form.json';
 import { submittedAmount } from './measure-units';
 import { hasAmount } from './fast-complete-products';
 import { GALLON_CHOICES, gallonsOf } from './lawn-weed-gallons';
-import { OTHER_DAY, clausesOf, namesStated, placeClauses, reportLines, sentencesOf } from './termite-short-form';
+import { OTHER_DAY, REPORTED, clausesOf, namesStated, placeClauses, reportLines, sentencesOf } from './termite-short-form';
 
 export const MOSQUITO_SHORT_FORM = 'mosquito';
 export const MOSQUITO_EVENT_TYPE = 'mosquito_event';
@@ -125,8 +125,6 @@ function statementsOf(sentence) {
   const parts = clausesOf(sentence).flatMap((clause) => clause.split(/\b(?:and|then)\b/i));
   return parts.reduce((list, part) => (list.length && !NEW_STATEMENT.test(part) ? [...list.slice(0, -1), [...list.at(-1), part]] : [...list, [part]]), []);
 }
-// What someone else said or did is not what the tech saw or did.
-const REPORTED = /\b(?:said|says|mentioned|report(?:s|ed)|thinks|claim(?:s|ed))\b|\b(?:customers?|homeowners?|owners?|tenants?|clients?|neighbou?rs?|they)\s+(?:\w+\s+)?(?:had|has|have|dumped|tipped|emptied|drained|flipped|poured|found|saw|sees?)\b/i;
 const waterStatements = (note) => sentencesOf(note).flatMap(statementsOf).filter((parts) => !REPORTED.test(parts.join(', ')));
 // The whole statement is judged at once, so "no", "will" or "should" anywhere in it covers
 // every item it lists: the tech is not shown what was read, so a doubtful one stays out.

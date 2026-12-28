@@ -53,9 +53,10 @@ import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import { CustomerContact } from './FastCompleteLawnSheet';
 import useVisitPicks from './useVisitPicks';
 import { ProductWarning, useProductWarnings, useWarned } from '../ProductWarnings';
-import VisitCapture from './VisitCapture';
+import { CaptureButtons } from './VisitCapture';
+import useVisitCapture from '../../hooks/useVisitCapture';
 import VisitPhotoReview from './VisitPhotoReview';
-import { GuidedQueueClearer, PhotoSlot, VisitPhotoIdentityContext, buildVisitPhotoIdentity, usePhotoSlotState } from './FastCompletePhotoSlots';
+import { GuidedQueueClearer, PhotoSlot, VisitPhotoIdentityContext, buildVisitPhotoIdentity, slotsToShow, usePhotoSlotState } from './FastCompletePhotoSlots';
 import { defaultApplicationMethodForLine } from '../../lib/product-rate-prefill';
 import {
   UNIT_CHOICES, amountText, hasAmount, measureUnit, productUnits, stockHolds,
@@ -839,18 +840,22 @@ function usePhotoSlots({ base, request }) {
   return { ...photos, ...read, takeSlot };
 }
 
-function PhotosSection({ photos, lastPhotos, previewCurrent, locked, ...capture }) {
+function PhotosSection({ photos, lastPhotos, previewCurrent, locked, service, request, onNote }) {
+  const capture = useVisitCapture({ serviceId: service?.id, request, work: 'tree_shrub', onNote, onSlot: photos.takeSlot });
+  const shown = slotsToShow(PHOTO_SLOTS, photos, capture.enabled);
   const count = photos.list.length;
   const result = previewCurrent ? photos.preview.result : null;
   return (
     <section className="tech-visit-choice-section">
-      <div className="tech-visit-section-head">
-        <h3 className="tech-visit-section-title">Photos</h3>
-        {count > 0 && <span className="tech-visit-muted">{`${count} added`}</span>}
-      </div>
-      <VisitCapture {...capture} work="tree_shrub" onSlot={photos.takeSlot} locked={locked} />
+      {shown.length > 0 && (
+        <div className="tech-visit-section-head">
+          <h3 className="tech-visit-section-title">Photos</h3>
+          {count > 0 && <span className="tech-visit-muted">{`${count} added`}</span>}
+        </div>
+      )}
+      <CaptureButtons capture={capture} locked={locked} />
       <div className="tech-ts-slots u-scroll-strip" role="group" aria-label="Photos">
-        {PHOTO_SLOTS.filter((slot) => !slot.retired || photos.slots[slot.key]).map((slot) => (
+        {shown.map((slot) => (
           <PhotoSlot
             key={slot.key}
             slot={slot}

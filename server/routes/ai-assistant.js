@@ -20,7 +20,6 @@ const { isTechnicianRequest } = require('../services/technician-visit-scope');
 const { officeMessagesAccess, bellRole, hideApplicantCalls, callsForLogin } = require('../services/tech-messages');
 const { sendManualCustomerSms } = require('../services/messaging/send-manual-customer-sms');
 const { preferredRouteDecisionForFeedback } = require('../services/call-route-decisions');
-const { withLockedRouteDecisions, innerJoinRouteFeedback, resolveDisplayedRouteDecision, STALE_ROUTE_DECISION, ROUTE_DECISION_REVISION_SQL } = require('../services/call-routing-gates');
 const {
   addSourceRegistryJoin,
   applyCallListOrder,
@@ -43,32 +42,6 @@ function parseJson(value, fallback) {
   }
 }
 
-// technicians has one `name` column (no first_name / last_name), so reading those
-// always fell through to the staff email.
-function actorName(req) {
-  return req.technician?.name
-    || req.technician?.email
-    || req.technicianId
-    || 'Admin';
-}
-
-const ROUTE_FEEDBACK_WRONG_FIELDS = new Set([
-  'name',
-  'address',
-  'service',
-  'scheduling',
-  'consent',
-  'spam_status',
-  'routing',
-]);
-
-function sanitizeWrongFields(input) {
-  if (!Array.isArray(input)) return [];
-  return [...new Set(input
-    .map((item) => String(item || '').trim())
-    .filter((item) => ROUTE_FEEDBACK_WRONG_FIELDS.has(item)))];
-}
-
 function mapRouteDecision(row) {
   if (!row) return null;
   return {
@@ -82,25 +55,6 @@ function mapRouteDecision(row) {
     decisionVersion: row.decision_version,
     mode: row.mode,
     createdAt: row.created_at,
-    // the row's revision (xmin as text): the review sends it back so a decision
-    // updated since it was shown is refused (STALE_ROUTE_DECISION)
-    revision: row.revision == null ? null : String(row.revision),
-  };
-}
-
-function mapRouteFeedback(row) {
-  if (!row) return null;
-  return {
-    id: row.id,
-    routeDecisionId: row.route_decision_id,
-    triageItemId: row.triage_item_id,
-    decisionKind: row.decision_kind,
-    verdict: row.verdict,
-    wrongFields: parseJson(row.wrong_fields, []),
-    note: row.note || null,
-    reviewedBy: row.reviewed_by || null,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
   };
 }
 
@@ -557,41 +511,8 @@ router.get('/admin/calls', adminAuthenticate, officeMessagesAccess, async (req, 
     ]);
     const callIds = calls.map((call) => call.id).filter(Boolean);
     const routeDecisionByCall = new Map();
-    const routeFeedbackByCall = new Map();
-
-    if (callIds.length && await tableExists('route_decisions')) {
-      const decisionRows = await db('route_decisions')
-        .whereIn('call_log_id', callIds)
-        .select('route_decisions.*', db.raw(ROUTE_DECISION_REVISION_SQL));
-      for (const row of decisionRows) {
-        const selected = preferredRouteDecisionForFeedback([
-          routeDecisionByCall.get(row.call_log_id),
-          row,
-        ]);
-        if (selected) routeDecisionByCall.set(row.call_log_id, selected);
-      }
-    }
-
-    if (callIds.length && await tableExists('route_feedback')) {
-      // The verdict shown beside a call's decision is the one that decision
-      // carries (innerJoinRouteFeedback, the ONE join every reader uses: only the
-      // row the verdict points at — codex #5377 r9 P1), so a newer decision
-      // reads unreviewed. Calls with no decision
-      // row keep their by-call verdict.
-      const chosenIds = [...routeDecisionByCall.values()].map((row) => row.id).filter(Boolean);
-      const feedbackRows = [];
-      if (chosenIds.length) {
-        feedbackRows.push(...await innerJoinRouteFeedback(db('route_decisions').whereIn('route_decisions.id', chosenIds))
-          .select('route_feedback.*'));
-      }
-      const undecided = callIds.filter((id) => !routeDecisionByCall.has(id));
-      if (undecided.length) {
-        feedbackRows.push(...await db('route_feedback').whereIn('call_log_id', undecided));
-      }
-      feedbackRows.sort((a, b) => new Date(b.updated_at) - new Date(a.updated_at));
-      for (const row of feedbackRows) {
-        if (!routeFeedbackByCall.has(row.call_log_id)) routeFeedbackByCall.set(row.call_log_id, row);
-      }
+    for (const row of await db('route_decisions').whereIn('call_log_id', callIds)) {
+      routeDecisionByCall.set(row.call_log_id, preferredRouteDecisionForFeedback([routeDecisionByCall.get(row.call_log_id), row]));
     }
 
     const decoratedCalls = await decorateCalls(db, calls);
@@ -603,7 +524,6 @@ router.get('/admin/calls', adminAuthenticate, officeMessagesAccess, async (req, 
     const callsWithRouting = callsWithEvidence.map((call) => ({
       ...call,
       routeDecision: mapRouteDecision(routeDecisionByCall.get(call.id)),
-      routeFeedback: mapRouteFeedback(routeFeedbackByCall.get(call.id)),
     }));
 
     const stats = {
@@ -623,212 +543,6 @@ router.get('/admin/calls', adminAuthenticate, officeMessagesAccess, async (req, 
       calls: await callsForLogin(req, callsWithRouting),
       stats,
     });
-  } catch (err) { next(err); }
-});
-
-// GET /api/ai/admin/calls/route-calibration — Right/Wrong label summary
-router.get('/admin/calls/route-calibration', adminAuthenticate, requireAdmin, async (req, res, next) => {
-  try {
-    if (!(await tableExists('route_feedback'))) {
-      return res.json({
-        missingTable: true,
-        windowDays: Number.parseInt(req.query.days || '30', 10) || 30,
-        total: 0,
-        accepted: 0,
-        denied: 0,
-        denyRate: 0,
-        byDecisionKind: {},
-        byAction: [],
-        byBlockedReason: [],
-        wrongFields: [],
-        recentDenied: [],
-      });
-    }
-
-    const days = Math.max(1, Math.min(365, Number.parseInt(req.query.days || '30', 10) || 30));
-    const since = new Date(Date.now() - days * 86400000);
-
-    const rows = await db('route_feedback as rf')
-      .leftJoin('route_decisions as rd', 'rf.route_decision_id', 'rd.id')
-      .leftJoin('call_log as cl', 'rf.call_log_id', 'cl.id')
-      .where('rf.created_at', '>=', since)
-      .orderBy('rf.updated_at', 'desc')
-      .select(
-        'rf.*',
-        'rd.final_action_taken',
-        'rd.validator_recommendation',
-        'rd.blocked_reasons',
-        'cl.twilio_call_sid',
-        'cl.from_phone',
-        'cl.to_phone',
-        'cl.created_at as call_created_at',
-        'cl.processing_status'
-      );
-
-    const summary = {
-      missingTable: false,
-      windowDays: days,
-      total: rows.length,
-      accepted: 0,
-      denied: 0,
-      denyRate: 0,
-      byDecisionKind: {
-        auto_routed: { total: 0, accepted: 0, denied: 0 },
-        triaged: { total: 0, accepted: 0, denied: 0 },
-      },
-      byAction: new Map(),
-      byBlockedReason: new Map(),
-      wrongFields: new Map(),
-      recentDenied: [],
-    };
-
-    function bump(map, key, verdict) {
-      const name = key || 'unknown';
-      const row = map.get(name) || { key: name, total: 0, accepted: 0, denied: 0, denyRate: 0 };
-      row.total += 1;
-      if (verdict === 'accept') row.accepted += 1;
-      if (verdict === 'deny') row.denied += 1;
-      map.set(name, row);
-    }
-
-    for (const row of rows) {
-      const verdict = row.verdict === 'deny' ? 'deny' : 'accept';
-      if (verdict === 'accept') summary.accepted += 1;
-      if (verdict === 'deny') summary.denied += 1;
-
-      const kind = row.decision_kind === 'auto_routed' ? 'auto_routed' : 'triaged';
-      summary.byDecisionKind[kind].total += 1;
-      if (verdict === 'accept') summary.byDecisionKind[kind].accepted += 1;
-      if (verdict === 'deny') summary.byDecisionKind[kind].denied += 1;
-
-      bump(summary.byAction, row.final_action_taken || row.validator_recommendation || row.decision_kind, verdict);
-
-      const blockedReasons = parseJson(row.blocked_reasons, []);
-      for (const reason of Array.isArray(blockedReasons) ? blockedReasons : []) {
-        bump(summary.byBlockedReason, reason, verdict);
-      }
-
-      const fields = parseJson(row.wrong_fields, []);
-      for (const field of Array.isArray(fields) ? fields : []) {
-        bump(summary.wrongFields, field, verdict);
-      }
-
-      if (verdict === 'deny' && summary.recentDenied.length < 10) {
-        summary.recentDenied.push({
-          id: row.id,
-          callLogId: row.call_log_id,
-          routeDecisionId: row.route_decision_id,
-          action: row.final_action_taken || null,
-          note: row.note || null,
-          wrongFields: Array.isArray(fields) ? fields : [],
-          reviewedBy: row.reviewed_by || null,
-          reviewedAt: row.updated_at || row.created_at,
-          callCreatedAt: row.call_created_at,
-        });
-      }
-    }
-
-    summary.denyRate = summary.total ? summary.denied / summary.total : 0;
-    for (const value of Object.values(summary.byDecisionKind)) {
-      value.denyRate = value.total ? value.denied / value.total : 0;
-    }
-
-    const ranked = (map) => [...map.values()]
-      .map((row) => ({ ...row, denyRate: row.total ? row.denied / row.total : 0 }))
-      .sort((a, b) => b.denied - a.denied || b.total - a.total || a.key.localeCompare(b.key))
-      .slice(0, 12);
-
-    res.json({
-      ...summary,
-      byAction: ranked(summary.byAction),
-      byBlockedReason: ranked(summary.byBlockedReason),
-      wrongFields: ranked(summary.wrongFields),
-    });
-  } catch (err) { next(err); }
-});
-
-// POST /api/ai/admin/calls/:id/route-feedback — calibration verdict
-router.post('/admin/calls/:id/route-feedback', adminAuthenticate, requireAdmin, async (req, res, next) => {
-  try {
-    if (!(await tableExists('route_feedback'))) {
-      return res.status(409).json({ error: 'route_feedback table has not been migrated yet' });
-    }
-
-    const call = await db('call_log').where('id', req.params.id).first();
-    if (!call) return res.status(404).json({ error: 'Call not found' });
-
-    const verdict = String(req.body?.verdict || '').trim();
-    if (!['accept', 'deny'].includes(verdict)) {
-      return res.status(400).json({ error: 'verdict must be accept or deny' });
-    }
-
-    const wrongFields = verdict === 'deny' ? sanitizeWrongFields(req.body?.wrongFields) : [];
-    const note = String(req.body?.note || '').trim().slice(0, 500);
-    const requestedRouteDecisionId = String(req.body?.routeDecisionId || '').trim();
-    const triageItemId = String(req.body?.triageItemId || '').trim() || null;
-    // The revision (xmin, as text) the reviewer saw on that decision: a decision row
-    // is updated IN PLACE after it is shown (a reprocess refresh, the outcome update)
-    // under the SAME id (resolveDisplayedRouteDecision).
-    const requestedRouteDecisionRevision = String(req.body?.routeDecisionRevision || '').trim() || null;
-    if (requestedRouteDecisionRevision && !/^\d{1,12}$/.test(requestedRouteDecisionRevision)) {
-      return res.status(400).json({ error: 'routeDecisionRevision must be a revision token' });
-    }
-
-    // The decision row(s) are resolved AND locked (FOR UPDATE) in the same
-    // transaction as the feedback write (withLockedRouteDecisions), so a
-    // reprocess refresh (upsertRouteDecision, same row lock) and this verdict
-    // serialize: the decision the verdict is classified against is the one it is
-    // stored on, never a row refreshed in between (codex #5371 r9 P1). The UI
-    // sends only the decision's id (not what it saw), so the lock is the fix.
-    const writeFeedback = async (conn, routeDecision) => {
-      const finalAction = String(routeDecision?.final_action_taken || '').toLowerCase();
-      const decisionKind = req.body?.decisionKind === 'triaged' || req.body?.decisionKind === 'auto_routed'
-        ? req.body.decisionKind
-        : (/^(auto_|upsert_|create_|reuse_)/.test(finalAction) ? 'auto_routed' : 'triaged');
-
-      const payload = {
-        call_log_id: call.id,
-        route_decision_id: routeDecision?.id || null,
-        triage_item_id: triageItemId,
-        decision_kind: decisionKind,
-        verdict,
-        wrong_fields: JSON.stringify(wrongFields),
-        note: note || null,
-        reviewed_by: actorName(req),
-        updated_at: new Date(),
-      };
-
-      const [row] = await conn('route_feedback')
-        .insert(payload)
-        .onConflict('call_log_id')
-        .merge(payload)
-        .returning('*');
-      return row;
-    };
-
-    let row;
-    if (await tableExists('route_decisions')) {
-      // The call's decision rows are locked whole (not narrowed to the requested
-      // one): the displayed decision must still be the NEWEST one under the lock
-      // (resolveDisplayedRouteDecision) or the verdict is rejected with 409 — a
-      // reprocess since the page loaded would otherwise have it judge a decision
-      // the reviewer never saw. No id (an older client): the newest row, as before.
-      const outcome = await withLockedRouteDecisions(db, { callLogId: call.id }, async (trx, decisionRows) => {
-        const picked = resolveDisplayedRouteDecision(decisionRows, requestedRouteDecisionId || null, preferredRouteDecisionForFeedback, requestedRouteDecisionRevision);
-        if (picked.missing) return { missing: true };
-        if (picked.stale) return { stale: true };
-        return { row: await writeFeedback(trx, picked.decision) };
-      });
-      if (outcome.missing) return res.status(400).json({ error: 'routeDecisionId does not belong to this call' });
-      if (outcome.stale) {
-        return res.status(409).json({ error: 'This decision changed since it loaded — review the refreshed decision before answering.', code: STALE_ROUTE_DECISION });
-      }
-      row = outcome.row;
-    } else {
-      row = await writeFeedback(db, null);
-    }
-
-    res.json({ feedback: mapRouteFeedback(row) });
   } catch (err) { next(err); }
 });
 

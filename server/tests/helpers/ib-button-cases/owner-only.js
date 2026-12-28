@@ -133,6 +133,18 @@ module.exports = {
     read: async (h, s) => ({ posts: await h.db('social_media_posts').where({ title: s.text }).select('status', 'published_content') }),
     expect: (s) => ({ posts: [{ status: 'published', published_content: { facebook: s.text } }] }),
   },
+  unschedule_social_post: {
+    ask: (s) => `Unschedule the post ${s.post.title}`, input: (s) => ({ post: s.post.title }),
+    seed: async (cast) => {
+      const id = uuid();
+      const s = { post: { id, title: `fixture-post-${id.slice(0, 8)}`, source_type: 'series', status: 'scheduled', publish_status: 'pending', scheduled_for: new Date(Date.now() + 7 * 86400000), platforms_posted: JSON.stringify(['gbp']) } };
+      await cast.db('social_media_posts').insert(s.post);
+      cast.onRetire((db) => db('social_media_posts').where({ id }).del());
+      return s;
+    },
+    read: (h, s) => h.db('social_media_posts').where({ id: s.post.id }).first('status', 'publish_status', 'scheduled_for'),
+    expect: () => ({ status: 'draft', publish_status: null, scheduled_for: null }),
+  },
   cancel_pending_payout: {
     seed: async (cast) => { await noPayout(cast); await cast.db('stripe_payouts').insert({ stripe_payout_id: 'po_test_new', amount: 250, currency: 'usd', status: 'pending', method: 'standard' }); return {}; },
     params: () => ({ payout_id: 'po_test_new' }), stripe: () => ['payouts.cancel po_test_new'], read: payouts, expect: () => ({ payouts: [{ status: 'canceled', amount: 250, method: 'standard' }] }),

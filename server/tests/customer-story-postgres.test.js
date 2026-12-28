@@ -54,7 +54,7 @@ jest.setTimeout(30000);
       `customer_properties (${owned}, active boolean DEFAULT true, is_primary boolean DEFAULT false, label text, address_line1 text, address_line2 text, city text, zip text, neighborhood_id uuid)`,
       `scheduled_services (${owned}, service_address_line1 text, service_address_line2 text, service_address_city text, service_address_zip text, property_id uuid, scheduled_date date, window_start time, service_type text, status text, estimated_price numeric, notes text, internal_notes text, arrived_at timestamptz, check_in_time timestamptz, customer_confirmed boolean, held_at timestamptz)`,
       `invoices (${owned}, invoice_number text, title text, total numeric, status text, service_date date, scheduled_service_id uuid, payer_id uuid, scheduled_send_error text, sent_at timestamptz, sms_sent_at timestamptz)`,
-      `estimates (${owned}, status text, sent_at timestamptz, expires_at timestamptz, accepted_at timestamptz, declined_at timestamptz, archived_at timestamptz)`,
+      `estimates (${owned}, source text, estimate_data jsonb, status text, sent_at timestamptz, expires_at timestamptz, accepted_at timestamptz, declined_at timestamptz, archived_at timestamptz)`,
       `invoice_followup_sequences (${owned}, invoice_id uuid, status text, next_touch_at timestamptz, step_index int DEFAULT 0, anchor_at timestamptz)`,
       `sms_log (${owned}, direction text, status text, message_type text, metadata jsonb, admin_user_id uuid, from_phone text)`,
       `call_log (${owned}, direction text, duration_seconds int)`,
@@ -206,6 +206,32 @@ jest.setTimeout(30000);
     await one('estimates', { customer_id: jane, status: 'declined', sent_at: addETDays(new Date(), -9), declined_at: addETDays(new Date(), -2) });
     await one('estimates', { customer_id: jane, status: 'sent', archived_at: new Date() });
     expect((await story()).quotes).toEqual([{ id: expect.any(String), status: 'declined', sent: dayAt(-9), declined: dayAt(-2) }]);
+  });
+
+  test('a quote the customer made online is not called sent until staff delivered it', async () => {
+    const made = { customer_id: jane, source: 'plan_start', status: 'sent', sent_at: addETDays(new Date(), -3) };
+    await one('estimates', made);
+    expect((await story()).quotes).toEqual([{ id: expect.any(String), status: 'sent', made_by_customer_never_sent: true }]);
+    await db('estimates').update({ estimate_data: { deliveryState: { firstDeliveredAt: addETDays(new Date(), -1).toISOString() } } });
+    expect((await story()).quotes).toEqual([{ id: expect.any(String), status: 'sent', sent: dayAt(-1) }]);
+  });
+
+  test('a reminder is never shown on a day whose last run is over', async () => {
+    const at = (iso) => loadCustomerStory(db, jane, { now: new Date(iso) }).then(({ bills }) => bills[0].reminders_start);
+    const invoice_id = await bill({ sent_at: new Date('2027-01-01T15:00:00Z') });
+    await one('customer_dunning_schedules', { customer_id: jane, status: 'active', next_touch_at: new Date('2027-01-08T15:00:00Z') });
+    mockSet.mockResolvedValue({ kind: 'single', activeCount: 1, members: [{ invoice_id }] });
+    expect(await at('2027-01-08T14:00:00Z')).toBe('2027-01-08'); // Friday 9 AM
+    expect(await at('2027-01-08T16:00:00Z')).toBe('2027-01-12'); // Friday 11 AM: Tuesday is next
+    process.env.GATE_MONEY_NOTICE_CATCHUP = 'true';
+    try {
+      expect(await at('2027-01-08T16:00:00Z')).toBe('2027-01-08'); // the 1:16 PM run is still to come
+      expect(await at('2027-01-08T21:00:00Z')).toBe('2027-01-12');
+    } finally { delete process.env.GATE_MONEY_NOTICE_CATCHUP; }
+    // On its own: missed on Tuesday, it is too late by Wednesday's run, so the next step's day is the one shown.
+    await db('customer_dunning_schedules').del();
+    await one('invoice_followup_sequences', { customer_id: jane, invoice_id, status: 'active', step_index: 0, next_touch_at: new Date('2027-01-05T15:00:00Z') });
+    expect(await at('2027-01-06T07:00:00Z') > '2027-01-06').toBe(true);
   });
 
   test('nothing is saved when the customer or a named record changed after the plan', async () => {

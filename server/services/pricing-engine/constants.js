@@ -2362,6 +2362,8 @@ const SPECIALTY = {
       heavy: { price: 550, visits: 4 },
     },
   },
+  // The Vehicle choice inside Cockroach Treatment (owner 2026-12-28): one price for a car, truck or van, two visits.
+  vehicleRoach: { price: r(199), visits: 2 },
   bedBug: {
     chemical: {
       materialPerRoom: 50.42,

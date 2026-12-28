@@ -21,12 +21,13 @@ const INSTALLS = { termite_bait: TERMITE, termite_installation_setup: TERMITE, r
 
 // One line of the sheet: what it is called, the item or items in Inventory it takes from, and how it is entered. A count goes up by `step`;
 // `slide` is part of a tube. `choices` are sizes to
-// tap. Steel wool is counted in pads and wire mesh in 6 × 9 pieces, so Inventory counts them that way too.
+// tap. `perUnit` is how many the technician counts in one of Inventory's:
+// 12 pads to a bag of steel wool (owner 2026-12-28). Inventory counts wire mesh in 6 × 9 pieces.
 const count = (label, names, step = 1) => ({ label, names, step });
 const slide = (label, name) => ({ label, names: [name], slide: true });
 // Owner 2026-12-28: steel wool, no copper mesh, and nothing typed.
 const SEALING = [
-  count('Steel wool pads', [/steel wool/i]),
+  { ...count('Steel wool pads', [/steel wool, grade #2$/i]), perUnit: 12 }, // the go-to grade
   { label: 'Wire mesh', names: [/hardware cloth/i], choices: [{ label: '6 × 9', amount: 1 }, { label: '12 × 9', amount: 2 }] },
   slide('Concrete sealant', /^dap concrete sealant/i),
   slide('Metal sealant', /^asi 502/i),
@@ -77,15 +78,15 @@ async function visitMaterials(conn, { serviceKey, findingsType }) {
 
 /** The same list as the sheet draws it. */
 const sheetMaterials = async (conn, profile) => (await visitMaterials(conn, profile))
-  .map(({ products, ...line }) => ({ ...line, productIds: products.map(({ id }) => id) }));
+  .map(({ products, perUnit, ...line }) => ({ ...line, productIds: products.map(({ id }) => id) }));
 
 async function materialLines(trx, { sections, completionProfile, materialsUsed, loggedProducts }) {
   const amounts = materialAmounts(materialsUsed);
   if (!amounts.size) return [];
   const logged = new Set(loggedProducts.map((product) => String(product.id)));
   const materials = await visitMaterials(trx, { serviceKey: completionProfile?.serviceKey, findingsType: sections[0]?.type });
-  return materials.flatMap(({ products }) => products).map((product) => ({ product, quantity: amounts.get(String(product.id)) }))
-    .filter(({ product, quantity }) => quantity && !logged.has(String(product.id)));
+  return materials.flatMap(({ products, perUnit = 1 }) => products.map((product) => ({ product, quantity: (amounts.get(String(product.id)) || 0) / perUnit })))
+    .filter(({ product, quantity }) => quantity > 0 && !logged.has(String(product.id)));
 }
 
 /** Whether this home had its stations before the map did: an earlier bait visit is on record and no pin is older than today's. */

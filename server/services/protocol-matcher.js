@@ -114,7 +114,7 @@ const MATCH_RULES = [
     visit: 4,
     reason: 'vehicle_roach',
     serviceKeys: ['vehicle_german_roach'],
-    terms: ['vehicle german roach', 'vehicle roach', 'vehicle cockroach'],
+    terms: ['vehicle german roach', 'vehicle roach', 'vehicle cockroach', 'cockroach treatment service vehicle'],
   },
   {
     programKey: 'cockroach',
@@ -196,8 +196,8 @@ const MATCH_RULES = [
       'rodent followup',
     ],
   },
-  // An exclusion follow-up: a re-inspection of the sealed entries about a week later. Traps left in from before the sealing come out
-  // on this card once it is quiet (owner 2026-12-24). Not named *_followup: followupVisitMatch takes the program's one *_followup rule.
+  // An exclusion follow-up: a re-inspection of the sealed entries, only when one is booked. Traps left in come out
+  // on this card once it is quiet. Not named *_followup: followupVisitMatch takes the program's one *_followup rule.
   {
     programKey: 'rodent',
     visit: 7,

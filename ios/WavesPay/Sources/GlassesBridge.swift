@@ -685,7 +685,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
             try checkStillAtStop(stopId)
             let jpg = try await capturePressPhoto { [weak self] in try self?.checkStillAtStop(stopId) }
             guard gen == generation else { return }
-            _ = try offlineQueue.enqueue(data: jpg, kind: "service_photo", contentType: "image/jpeg", stopId: stopId)
+            commands.photoSaved(try offlineQueue.enqueue(data: jpg, kind: "service_photo", contentType: "image/jpeg", stopId: stopId))
             notifyQueueChanged()
             commands.sendPhotos()
             reportPress(stopId: stopId, failure: nil)

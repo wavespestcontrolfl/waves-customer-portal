@@ -517,7 +517,7 @@ async function summaryReceiptTextHandled(database, invoice) {
   if (job?.status === 'running' && String(job.locked_by || '').startsWith('operator:')) return true;
   return Boolean(await database('sms_log')
     .where({ customer_id: invoice.customer_id, direction: 'outbound' })
-    .whereRaw("metadata->>'notificationEventKey' = ?", [`invoice:${invoice.id}:receipt`])
+    .whereRaw("metadata->>'notificationEventKey' = ?", [await require('./receipt-round').receiptEventKey(invoice.id, database)])
     .whereNotIn('status', ['failed', 'blocked', 'cancelled', 'undelivered']).first('id'));
 }
 

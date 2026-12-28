@@ -74,6 +74,8 @@ const IRREVERSIBLE_TOOL_NAMES = new Set([
   'buy_store_order',
   'publish_blog_post',
   'post_to_social',
+  // The post leaves the Social page and nothing there puts it back.
+  'unschedule_social_post',
   // A charged late-cancel fee, a voided invoice, and a reversed inspection
   // credit are all real money movement no portal path undoes (Codex
   // round-1 P2) — the status flip alone is editable, but this tool's money
@@ -176,6 +178,8 @@ const CUSTOMER_CONTACT_TOOL_NAMES = new Set([
   'approve_agent_review_draft',
   'revise_agent_review_draft',
 ]);
+// A visit closed as not finished is the exception: its preview says it sends nothing (complete-visit-outcomes.js).
+const contactsCustomer = (toolName, preview) => CUSTOMER_CONTACT_TOOL_NAMES.has(toolName) && preview?.sends_nothing !== true;
 
 // send_invoice: its card lines come from its own preview
 // (invoice-action-tools.js cardLines), never the generic dump; it bills the customer.
@@ -214,6 +218,8 @@ CURATED_PREVIEW_TOOL_NAMES.add('open_blog_preview');
 CURATED_PREVIEW_TOOL_NAMES.add('publish_blog_post');
 // post_to_social: its card lines come from its own preview (social-post-tools.js cardLines). No customer is contacted.
 CURATED_PREVIEW_TOOL_NAMES.add('post_to_social');
+// unschedule_social_post: its card lines come from its own preview (social-unschedule-tools.js cardLines). No customer is contacted.
+CURATED_PREVIEW_TOOL_NAMES.add('unschedule_social_post');
 // switch_visit_to_annual_prepay: its card lines come from its own preview (prepay-switch-tools.js cardLines). It sends nothing.
 CURATED_PREVIEW_TOOL_NAMES.add('switch_visit_to_annual_prepay');
 // schedule_sms: its card lines come from its own preview (schedule-sms-tools.js cardLines): the exact text, who and when.
@@ -231,6 +237,8 @@ CURATED_PREVIEW_TOOL_NAMES.add('remember_customer_decision');
 CURATED_PREVIEW_TOOL_NAMES.add('draft_staff_document');
 // split_visit: its card lines come from its own preview (split-visit-tools.js cardLines). It messages nobody.
 CURATED_PREVIEW_TOOL_NAMES.add('split_visit');
+// label_visit_photo: its card lines come from its own preview (photo-label-tools.js cardLines). It messages nobody.
+CURATED_PREVIEW_TOOL_NAMES.add('label_visit_photo');
 // complete_visit: its card lines come from its own preview (complete-visit-tools.js cardLines).
 CURATED_PREVIEW_TOOL_NAMES.add('complete_visit');
 // place_call: its card lines come from its own preview (place-call-tools.js cardLines).
@@ -362,10 +370,12 @@ const ACTION_LABELS = {
   open_blog_preview: 'Open a blog preview',
   publish_blog_post: 'Publish a blog post',
   post_to_social: 'Post to our social pages',
+  unschedule_social_post: 'Unschedule a social post',
   switch_visit_to_annual_prepay: 'Switch a customer to annual prepay (unpaid prepay invoice; sends nothing)',
   schedule_sms: 'Schedule a text to a customer',
   mark_en_route: 'Mark a visit En route (messages the customer)',
   split_visit: 'Separate a service into its own visit',
+  label_visit_photo: 'Label a visit photo',
   complete_visit: 'Complete a pest visit',
   place_call: 'Call a customer or lead',
   send_contract: 'Send a document to a customer',
@@ -472,12 +482,16 @@ const OWN_CARD_LINES = {
   publish_blog_post: (p) => require('./blog-publish-tools').cardLines(p),
   // Every page, the exact words and the link.
   post_to_social: (p) => require('./social-post-tools').cardLines(p),
+  // The post, its time and sites.
+  unschedule_social_post: (p) => require('./social-unschedule-tools').cardLines(p),
   // Who is told, the visit, the technician, and the other visits that move with it.
   mark_en_route: (p) => require('./en-route-tools').cardLines(p),
   // Every product, the count before and after, the words it came from, and every count not saved yet.
   save_shelf_counts: (p) => require('./shelf-count-tools').cardLines(p),
   // The service that comes off, what stays, and that it can't be put back.
   split_visit: (p) => require('./split-visit-tools').cardLines(p),
+  // Which photo, its label, what that replaces, and that the customer reads it.
+  label_visit_photo: (p) => require('./photo-label-tools').cardLines(p),
   // Every product and amount, the report word for word, what the customer is sent, and the bill.
   complete_visit: (p) => require('./complete-visit-tools').cardLines(p),
   // Who is called, at which number, and whose phone rings first.
@@ -1454,7 +1468,7 @@ function buildContract({ toolName, params, displayParams, preview, summary }) {
   const cancelTextGoesOut = cancelEffects !== null && cancelEffects.notify_customer === true && cancelEffects.customer_text?.would_send === true;
   const notifiesCustomer = toolName === 'move_stops_to_day'
     ? params?.notify_customers === true
-    : (CUSTOMER_CONTACT_TOOL_NAMES.has(toolName) || emailReplyToCustomer || composeToCustomer || emailChangeMayContact || bookingConfirmationText
+    : (contactsCustomer(toolName, preview) || emailReplyToCustomer || composeToCustomer || emailChangeMayContact || bookingConfirmationText
       // A repair plan that queues a report email or receipt contacts the
       // customer through the delivery workers.
       || (toolName === 'repair_closeout' && preview?.notifies_customer === true)
@@ -1470,7 +1484,7 @@ function buildContract({ toolName, params, displayParams, preview, summary }) {
   // double-opt-in path says "may" (GH r12 P2) — notifies_customer and the
   // irreversibility derivation stay conservative either way.
   if (notifiesCustomer) {
-    let contactLabel = CUSTOMER_CONTACT_TOOL_NAMES.has(toolName) || emailReplyToCustomer || toolName === 'move_stops_to_day' || toolName === 'repair_closeout'
+    let contactLabel = contactsCustomer(toolName, preview) || emailReplyToCustomer || toolName === 'move_stops_to_day' || toolName === 'repair_closeout'
       ? 'Customer will be contacted'
       : 'Customer may be contacted (conditional double-opt-in re-send only)';
     if (toolName === 'remove_saved_payment_method') contactLabel = String(preview?.customer_emails?.summary || contactLabel);

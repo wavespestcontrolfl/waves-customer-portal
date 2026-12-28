@@ -9,11 +9,11 @@ export default function BigJobDurationWarning({ serviceType, fallbackServiceType
       data-testid="big-job-duration-warning"
       style={{
         marginTop: 6,
-        padding: '6px 10px',
-        borderRadius: 6,
-        border: '1px solid #FCD34D',
-        background: '#FFFBEB',
-        color: '#92400E',
+        padding: 12,
+        borderRadius: 14,
+        border: '1px solid var(--waves-tint-warn-border)',
+        background: 'var(--waves-tint-warn-bg)',
+        color: 'var(--waves-tint-warn-ink)',
         fontSize: 14,
         lineHeight: 1.4,
         fontWeight: 500,

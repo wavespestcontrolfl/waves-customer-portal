@@ -218,8 +218,8 @@ Use for: "what's my morning tank mix plan?", "I have 35 gallons left in Tank 1, 
         bag_weight_lb: { type: 'number', description: 'Bag weight in lb (default 50)' },
         canopy_width_ft: { type: 'number', description: 'Palm canopy width in feet for palm_canopy' },
         season: { type: 'string', description: 'Season for palm_canopy (e.g. summer)' },
-        bed_sqft: { type: 'number', description: 'Ornamental bed sq ft for bed_granular or Sequestar soil_drench' },
-        product_key: { type: 'string', description: 'Product key: 13-0-13, 8-0-12, snapshot_2_5tg (bed_granular) or merit_2f, zylam, sequestar (soil_drench)' },
+        bed_sqft: { type: 'number', description: 'Ornamental bed sq ft for bed_granular, or for Sequestar or Safari soil_drench' },
+        product_key: { type: 'string', description: 'Product key: 13-0-13, 8-0-12, snapshot_2_5tg (bed_granular) or merit_2f, zylam, safari, sequestar (soil_drench)' },
         tree_dbh_in: { type: 'number', description: 'Tree trunk diameter at breast height (inches) for soil_drench' },
         shrub_height_ft: { type: 'number', description: 'Single shrub or sago height (feet) for soil_drench' },
       },
@@ -680,7 +680,7 @@ async function getMixSheet(input, scope) {
   const { stop, choices } = await mixSheetStop(input, scope);
   if (choices) return { choices: choices.map(mixSheetVisit), message: 'More than one visit that day. Ask which one.' };
   if (!stop) return { error: 'No open stop on your route matches that.' };
-  const sheet = await require('../stop-mix-sheet').stopMixSheet(stop.id, { productWarnings: require('../tech-alerts').techAlertsOn() });
+  const sheet = await require('../stop-mix-sheet').stopMixSheet(stop.id, { productWarnings: false });
   return sheet ? { stop: mixSheetVisit(stop), ...sheet } : { error: 'The mix sheet could not be read. Open the stop\'s Job tab.' };
 }
 

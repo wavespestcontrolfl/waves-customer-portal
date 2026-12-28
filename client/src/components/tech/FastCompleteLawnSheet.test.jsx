@@ -1963,8 +1963,9 @@ describe('the note box', () => {
     // The mic shares the textarea's own wrapper, so it sits in the text area's corner.
     const field = note.closest('.tech-visit-note-field');
     expect(field.querySelector('.tech-visit-note-mic')).not.toBeNull();
-    // The textarea leads its wrapper, and the wrapper leads the row: nothing to its left.
-    expect(field.firstElementChild).toBe(note);
+    // Only the Waves face comes before the textarea, and the wrapper leads the row.
+    expect(note.previousElementSibling.dataset.icon).toBe('waves-face');
+    expect(field.firstElementChild).toBe(note.previousElementSibling);
     expect(row.firstElementChild).toBe(field);
   });
 });

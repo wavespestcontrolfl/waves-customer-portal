@@ -266,6 +266,11 @@ postgres('what a small service takes off stock', () => {
     expect(visit.movements).toHaveLength(1);
   });
 
+  test('steel wool is tapped by the pad and comes off by the bag, 12 pads to a bag', async () => {
+    const visit = await stockAfterVisit({ serviceKey: 'rodent_exclusion_only', product: 'Rhodes American steel wool, grade #2', stock: 6, unit: 'each', body: exclusion((product) => [{ productId: product.id, amount: 3 }]) });
+    expect(visit.left).toBe(5.75);
+  });
+
   test('a material never counted is listed as missed', async () => {
     const visit = await meshVisit(null, exclusion((product) => [{ productId: product.id, amount: 1 }]));
     expect([visit.left, visit.movements]).toEqual([null, []]);

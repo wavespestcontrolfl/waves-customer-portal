@@ -707,7 +707,7 @@ function AppointmentBlock({ service, top, height, planned = null, durationMin, l
       {owesCompletion?.(service) && <CloseoutOwedChip />}
       {service.prepaidAmount != null && Number(service.prepaidAmount) > 0 && effectiveHeight >= SLOT_HEIGHT * 2 && (
         <span
-          className="inline-flex items-center shrink-0 rounded-full uppercase tracking-label font-medium"
+          className="inline-flex items-center shrink-0 rounded-full font-medium"
           style={{ height: 18, padding: '0 6px', background: 'var(--waves-tint-success-bg)', color: 'var(--waves-tint-success-ink)', fontSize: 14 }}
           title="Prepaid"
         >$</span>
@@ -718,7 +718,7 @@ function AppointmentBlock({ service, top, height, planned = null, durationMin, l
           attaches `visit` only to grouped rows. */}
       {service.visit && Number(service.visit.serviceCount) > 1 && (
         <span
-          className="inline-flex items-center shrink-0 rounded-full uppercase tracking-label font-medium bg-zinc-200 text-zinc-800"
+          className="inline-flex items-center shrink-0 rounded-full font-medium bg-zinc-200 text-zinc-800"
           // A one-slot (30 min) block carries the chip on its first row
           // (the time shares it), which leaves room for the 18px pill.
           style={{ height: 18, padding: '0 6px', fontSize: 14 }}
@@ -1237,7 +1237,7 @@ function AllDayStrip({ services, onEdit, onProtocol, onTreatmentPlan, onViewAudi
       className="bg-zinc-50/50 px-2 py-2 flex flex-wrap gap-1"
       style={{ borderBottom: '1px solid var(--border-default, #e4e4e7)' }}
     >
-      <span className="text-14 uppercase tracking-label text-ink-tertiary self-center mr-2">All-day</span>
+      <span className="text-14 text-ink-tertiary self-center mr-2">All-day</span>
       {services.map((svc) => (
         <span key={svc.id} className="inline-flex items-center gap-1">
           <button
@@ -1437,7 +1437,7 @@ function UnassignedRail({ services, onEdit, onProtocol, onTreatmentPlan, onViewA
       >
         {open ? (
           <>
-            <span className="text-14 uppercase tracking-label text-ink-tertiary font-medium">Unassigned</span>
+            <span className="text-14 text-ink-tertiary font-medium">Unassigned</span>
             <span className="flex items-center gap-1.5">
               <span className="u-nums text-14 text-zinc-700">{sorted.length}</span>
               <span className="text-14 text-zinc-500" aria-hidden>‹</span>

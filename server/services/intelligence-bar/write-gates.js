@@ -81,6 +81,8 @@ const FULL_ACCESS_TWO_STEP_TOOL_NAMES = new Set([
   'publish_blog_post',
   // Posting to our own social pages (owner ruling 2026-12-24): owner login only, always behind a confirmation card.
   'post_to_social',
+  // Stopping a waiting social post (owner "Yes." 2026-12-28): owner login only, always behind a confirmation card.
+  'unschedule_social_post',
 ]);
 
 // General admin reads (owner ruling 2026-10-12, GATE_IB_GENERAL_READ):
@@ -179,6 +181,8 @@ const WRITE_TWO_STEP_TOOL_NAMES = new Set([
   'publish_blog_post',
   // Posting to our own social pages (owner ruling 2026-12-24): owner login only, always behind a confirmation card.
   'post_to_social',
+  // Stopping a waiting social post (owner "Yes." 2026-12-28): owner login only, always behind a confirmation card.
+  'unschedule_social_post',
   // switch_visit_to_annual_prepay (owner request 2026-11-05): the Schedule on-site switch's own
   // one-transaction switch (runPrepaySwitch), in process behind a card; voids the per-application
   // draft and mints an UNPAID prepay invoice. Sends nothing, charges nothing.
@@ -190,6 +194,8 @@ const WRITE_TWO_STEP_TOOL_NAMES = new Set([
   'mark_en_route',
   // split_visit (owner ruling 2026-12-24): the day board's Separate button behind a card on every login; it can't be put back.
   'split_visit',
+  // label_visit_photo (owner 2026-12-28): the photo list's description box behind a card on every login; the customer reads it on the report.
+  'label_visit_photo',
   // complete_visit (owner ruling 2026-12-24): the pest Complete sheet behind a card on every login; it messages and can bill.
   'complete_visit',
   // place_call (owner ruling 2026-12-24): the Call button behind a card on every login; it rings a staff phone, then the customer.

@@ -82,26 +82,26 @@ function ProtocolTierLegend({ isLawnTrack, visits }) {
   return (
     <div className="flex gap-3 flex-wrap items-center px-3.5 py-2 bg-white border border-hairline border-zinc-200 rounded-md">
       {" "}
-      <span className="text-11 font-medium u-label text-ink-tertiary">
+      <span className="text-14 font-medium text-ink-tertiary">
         Tier Legend
       </span>{" "}
-      <span className="text-12 text-ink-secondary inline-flex items-center gap-1">
+      <span className="text-14 text-ink-secondary inline-flex items-center gap-1">
         {" "}
         <span className="inline-block w-2 h-2 rounded-full bg-zinc-900" />
         included
       </span>{" "}
-      <span className="text-12 text-ink-tertiary inline-flex items-center gap-1">
+      <span className="text-14 text-ink-tertiary inline-flex items-center gap-1">
         {" "}
         <span className="inline-block w-2 h-2 rounded-full border-hairline border-zinc-400 box-border" />
         not included
       </span>{" "}
       {isShrubTrack && (
-        <span className="text-11 text-ink-tertiary u-label">
+        <span className="text-14 font-medium text-ink-tertiary">
           4x / 6x visits per year
         </span>
       )}{" "}
       {hasSpotReserve && (
-        <span className="text-11 text-ink-tertiary u-label">
+        <span className="text-14 font-medium text-ink-tertiary">
           Spot reserve = ¼ gated fungicide/insecticide · ⅛ herbicide spot
         </span>
       )}{" "}
@@ -220,7 +220,7 @@ function TierDotV2({ active, label }) {
       />{" "}
       <span
         className={cn(
-          "text-11 font-medium u-label",
+          "text-14 font-medium",
           active ? "text-zinc-900" : "text-ink-tertiary",
         )}
       >
@@ -277,13 +277,13 @@ function ProductLineRow({ line, muted }) {
       <div className="min-w-0 flex-1">
         <div
           className={cn(
-            "text-13 leading-normal",
+            "text-14 leading-normal",
             muted ? "text-ink-secondary" : "text-ink-primary",
             line.warning && "text-alert-fg",
           )}
         >
           {line.conditional && (
-            <span className="mr-1.5 inline-block align-middle rounded-xs border-hairline border-zinc-300 px-1 text-11 font-medium u-label text-ink-tertiary">
+            <span className="mr-1.5 inline-block align-middle rounded-xs border-hairline border-zinc-300 px-1 text-14 font-medium text-ink-tertiary">
               IF
             </span>
           )}
@@ -291,20 +291,20 @@ function ProductLineRow({ line, muted }) {
           <span className="font-normal text-ink-secondary">{tag}</span>
         </div>
         {line.detail && (
-          <div className="text-12 text-ink-tertiary leading-normal">
+          <div className="text-14 text-ink-tertiary leading-normal">
             {line.detail}
           </div>
         )}
         {line.description && (
-          <div className="text-11 text-ink-tertiary italic leading-normal">
+          <div className="text-14 text-ink-tertiary italic leading-normal">
             {line.description}
           </div>
         )}
       </div>
-      <div className="flex-shrink-0 text-12 font-mono u-nums text-ink-primary whitespace-nowrap">
+      <div className="flex-shrink-0 text-14 font-mono u-nums text-ink-primary whitespace-nowrap">
         {line.cost != null ? `$${line.cost.toFixed(2)}` : "—"}
         {line.estimated && (
-          <span className="ml-0.5 text-11 text-ink-tertiary">est</span>
+          <span className="ml-0.5 text-14 text-ink-tertiary">est</span>
         )}
       </div>
     </div>
@@ -326,7 +326,7 @@ function CalendarLine({ line, muted }) {
     <div className="mb-1 last:mb-0 flex items-baseline gap-2">
       <div className="min-w-0 flex-1 leading-normal">
         {line.conditional && (
-          <span className="mr-1 inline-block align-middle rounded-xs border-hairline border-zinc-300 px-0.5 text-11 font-medium u-label text-ink-tertiary">
+          <span className="mr-1 inline-block align-middle rounded-xs border-hairline border-zinc-300 px-0.5 text-14 font-medium text-ink-tertiary">
             IF
           </span>
         )}
@@ -343,16 +343,16 @@ function CalendarLine({ line, muted }) {
           <span className="text-ink-tertiary"> — {line.detail}</span>
         )}
         {line.description && (
-          <div className="text-12 text-ink-tertiary italic">
+          <div className="text-14 text-ink-tertiary italic">
             {line.description}
           </div>
         )}
       </div>
       {line.cost != null && (
-        <span className="flex-shrink-0 font-mono u-nums text-11 text-ink-primary whitespace-nowrap">
+        <span className="flex-shrink-0 font-mono u-nums text-14 text-ink-primary whitespace-nowrap">
           ${line.cost.toFixed(2)}
           {line.estimated && (
-            <span className="ml-0.5 text-11 text-ink-tertiary">est</span>
+            <span className="ml-0.5 text-14 text-ink-tertiary">est</span>
           )}
         </span>
       )}
@@ -423,12 +423,12 @@ function CurrentVisitCardV2({ visit, isLawnTrack, pricingRestricted, description
         {(visit.visit_type || visit.main_goal) && (
           <div className="mb-3 rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-2">
             {visit.visit_type && (
-              <div className="text-11 font-medium u-label text-ink-tertiary mb-1">
+              <div className="text-14 font-medium text-ink-tertiary mb-1">
                 {visit.visit_type}
               </div>
             )}
             {visit.main_goal && (
-              <div className="text-12 text-ink-secondary leading-normal">
+              <div className="text-14 text-ink-secondary leading-normal">
                 {visit.main_goal}
               </div>
             )}
@@ -438,7 +438,7 @@ function CurrentVisitCardV2({ visit, isLawnTrack, pricingRestricted, description
         {" "}
         <div className="mb-3 rounded-sm border-hairline border-zinc-200 overflow-hidden">
           {" "}
-          <div className="text-11 font-medium u-label text-ink-tertiary px-3 py-1.5 bg-zinc-50 border-b border-hairline border-zinc-200">
+          <div className="text-14 font-medium text-ink-tertiary px-3 py-1.5 bg-zinc-50 border-b border-hairline border-zinc-200">
             Primary Applications
           </div>
           <div className="px-3 py-1">
@@ -450,7 +450,7 @@ function CurrentVisitCardV2({ visit, isLawnTrack, pricingRestricted, description
         {secondaryProducts.length > 0 && (
           <div className="mb-3 rounded-sm border-hairline border-zinc-200 overflow-hidden">
             {" "}
-            <div className="text-11 font-medium u-label text-ink-tertiary px-3 py-1.5 bg-zinc-50 border-b border-hairline border-zinc-200">
+            <div className="text-14 font-medium text-ink-tertiary px-3 py-1.5 bg-zinc-50 border-b border-hairline border-zinc-200">
               Conditional / Spot Treatments
             </div>
             <div className="px-3 py-1">
@@ -468,10 +468,10 @@ function CurrentVisitCardV2({ visit, isLawnTrack, pricingRestricted, description
                 className="flex items-start gap-1.5 mb-1 px-2.5 py-1.5 rounded bg-alert-bg border border-hairline border-alert-fg/30"
               >
                 {" "}
-                <span className="text-alert-fg text-13 flex-shrink-0">
+                <span className="text-alert-fg text-14 flex-shrink-0">
                   !
                 </span>{" "}
-                <span className="text-12 text-alert-fg leading-normal">
+                <span className="text-14 text-alert-fg leading-normal">
                   {w}
                 </span>{" "}
               </div>
@@ -485,28 +485,28 @@ function CurrentVisitCardV2({ visit, isLawnTrack, pricingRestricted, description
         {!pricingRestricted && (
         <div className="flex gap-3 flex-wrap items-center px-3 py-2 bg-zinc-50 rounded border border-hairline border-zinc-200">
           {" "}
-          <div className="text-12 text-ink-tertiary">
+          <div className="text-14 text-ink-tertiary">
             Materials:{" "}
             <span className="font-mono u-nums text-ink-primary font-medium">
               {formatProtocolCost(visit.material_cost)}
             </span>{" "}
           </div>
           {Number.isFinite(conditionalCost) && (
-            <div className="text-12 text-ink-tertiary">
+            <div className="text-14 text-ink-tertiary">
               Spot reserve:{" "}
               <span className="font-mono u-nums text-ink-primary font-medium">
                 ${conditionalCost.toFixed(2)}
               </span>{" "}
             </div>
           )}
-          <div className="text-12 text-ink-tertiary">
+          <div className="text-14 text-ink-tertiary">
             Labor:{" "}
             <span className="font-mono u-nums text-ink-primary font-medium">
               {formatProtocolCost(visit.labor_cost)}
             </span>{" "}
           </div>
           {hasNumericCost && (
-            <div className="ml-auto text-13 text-ink-primary font-medium font-mono u-nums">
+            <div className="ml-auto text-14 text-ink-primary font-medium font-mono u-nums">
               {Number.isFinite(laborCost)
                 ? `Expected: $${expectedTotal.toFixed(2)}`
                 : `Materials + reserve: $${expectedTotal.toFixed(2)}`}
@@ -515,7 +515,7 @@ function CurrentVisitCardV2({ visit, isLawnTrack, pricingRestricted, description
         </div>
         )}
         {visit.notes && stripLegacyBoilerplate(visit.notes) && (
-          <div className="mt-2.5 text-12 text-ink-tertiary leading-normal px-2.5 py-2 bg-zinc-50 rounded">
+          <div className="mt-2.5 text-14 text-ink-tertiary leading-normal px-2.5 py-2 bg-zinc-50 rounded">
             {stripLegacyBoilerplate(visit.notes)}
           </div>
         )}
@@ -607,9 +607,9 @@ export function ProtocolMixCard({
     const tankMix = item.fullTankMix || item.plannedFullTankMix;
     const plannedOnly = !item.jobMix && !!item.plannedMix;
     const numClass = plannedOnly
-      ? "u-nums text-13 text-ink-tertiary"
-      : "u-nums text-13 font-medium text-zinc-900";
-    const dash = <div className="u-nums text-13 font-medium text-zinc-900">—</div>;
+      ? "u-nums text-14 text-ink-tertiary"
+      : "u-nums text-14 font-medium text-zinc-900";
+    const dash = <div className="u-nums text-14 font-medium text-zinc-900">—</div>;
     return {
       key: `${idx}-${item.raw}`,
       hasProduct: !!item.product,
@@ -625,15 +625,15 @@ export function ProtocolMixCard({
             />
           )}
           <BesideProductPhoto top productId={productId}>
-            <div className="text-13 font-medium text-zinc-900">
+            <div className="text-14 font-medium text-zinc-900">
               {item.product?.name || item.raw}
             </div>
-            <div className="text-11 text-ink-secondary leading-normal mt-1">
+            <div className="text-14 text-ink-secondary leading-normal mt-1">
               {item.raw}
             </div>
             {/* The same lines as the tank card, by product id: each Do not mix or Caution pair of this line's tank. */}
             {directionLines(itemMixWarnings(item, plan), { productId, verdicts: ["never", "caution"] }).map((text) => (
-              <div key={text} className="text-11 font-medium text-alert-fg leading-normal mt-1">{text}</div>
+              <div key={text} className="text-14 font-medium text-alert-fg leading-normal mt-1">{text}</div>
             ))}
             <div className="mt-1 flex gap-1.5 flex-wrap">
               {(item.fieldHold || item.conditional) && (
@@ -650,12 +650,12 @@ export function ProtocolMixCard({
               )}
             </div>
             {item.unavailable && (
-              <div className="text-11 text-alert-fg leading-normal mt-1">
+              <div className="text-14 text-alert-fg leading-normal mt-1">
                 {item.unavailable.reason}
               </div>
             )}
             {item.spot && (
-              <div className="text-11 text-ink-secondary leading-normal mt-1">
+              <div className="text-14 text-ink-secondary leading-normal mt-1">
                 {item.spot.reference ? `${item.spot.reference}. ` : ""}
                 {item.spot.note}
               </div>
@@ -665,16 +665,16 @@ export function ProtocolMixCard({
       ),
       label: (
         <div>
-          <div className="text-12 text-ink-primary">
+          <div className="text-14 text-ink-primary">
             {item.product?.activeIngredient || "—"}
           </div>
           {groupText(item.product?.groups) && (
-            <div className="text-11 text-ink-secondary mt-1">
+            <div className="text-14 text-ink-secondary mt-1">
               {groupText(item.product.groups)}
             </div>
           )}
           {(item.product?.reiHours || item.product?.rainfastMinutes) && (
-            <div className="text-11 text-ink-secondary mt-1">
+            <div className="text-14 text-ink-secondary mt-1">
               {item.product.reiHours ? `REI ${item.product.reiHours}h` : ""}
               {item.product.reiHours && item.product.rainfastMinutes ? " · " : ""}
               {item.product.rainfastMinutes
@@ -683,7 +683,7 @@ export function ProtocolMixCard({
             </div>
           )}
           {item.product?.excludedTurfSpecies?.length > 0 && (
-            <div className="text-11 text-alert-fg mt-1">
+            <div className="text-14 text-alert-fg mt-1">
               Excludes: {item.product.excludedTurfSpecies.join(", ")}
             </div>
           )}
@@ -695,11 +695,11 @@ export function ProtocolMixCard({
           <div className={numClass}>
             {fmtNumber(areaMix.amount)} {areaMix.amountUnit || ""}
           </div>
-          <div className="text-11 text-ink-secondary">
+          <div className="text-14 text-ink-secondary">
             {fmtNumber(areaMix.ratePer1000)} {areaMix.rateUnit || ""}/1K
           </div>
           {plannedOnly && (
-            <div className="text-11 text-ink-tertiary">if triggered</div>
+            <div className="text-14 text-ink-tertiary">if triggered</div>
           )}
         </>
       ) : (
@@ -709,7 +709,7 @@ export function ProtocolMixCard({
         <>
           <div className={numClass}>{fmtMoney(areaMix?.materialCost)}</div>
           {areaMix?.materialCostSource && (
-            <div className="text-11 text-ink-tertiary">inventory</div>
+            <div className="text-14 text-ink-tertiary">inventory</div>
           )}
         </>
       ),
@@ -718,7 +718,7 @@ export function ProtocolMixCard({
           <div className={numClass}>
             {fmtNumber(tankMix.amount)} {tankMix.amountUnit || ""}
           </div>
-          <div className="text-11 text-ink-secondary">
+          <div className="text-14 text-ink-secondary">
             {fmtNumber(tankMix.carrierGallons, " gal carrier")}
           </div>
         </>
@@ -735,11 +735,11 @@ export function ProtocolMixCard({
           role="alert"
           className="rounded-md border border-hairline border-alert-fg/30 bg-alert-bg px-3 py-2"
         >
-          <div className="text-13 font-medium text-alert-fg">Mix warnings</div>
+          <div className="text-14 font-medium text-alert-fg">Mix warnings</div>
           {plan.blocks.map((b) => (
             <div
               key={`${b.code}-${b.productId}`}
-              className="text-12 text-alert-fg leading-normal"
+              className="text-14 text-alert-fg leading-normal"
             >
               {b.message}
             </div>
@@ -754,7 +754,7 @@ export function ProtocolMixCard({
       {warnings.alerts.length > 0 && (
         <div className="rounded-md border border-hairline border-alert-fg/30 bg-alert-bg px-3 py-2">
           {warnings.alerts.map((w, index) => (
-            <div key={`${w.code}-${index}`} className="text-12 text-alert-fg leading-normal">
+            <div key={`${w.code}-${index}`} className="text-14 text-alert-fg leading-normal">
               {" "}
               <span className="font-medium">{w.code.replace(/_/g, " ")}:</span>{" "}
               {w.message}
@@ -790,7 +790,7 @@ export function ProtocolMixCard({
             {" "}
             <div className="rounded-sm border-hairline border-zinc-200 p-3">
               {" "}
-              <div className="u-label text-ink-tertiary">
+              <div className="text-14 font-medium text-ink-tertiary">
                 Selected Area
               </div>{" "}
               <div className="u-nums text-16 font-medium text-zinc-900">
@@ -799,14 +799,14 @@ export function ProtocolMixCard({
             </div>{" "}
             <div className="rounded-sm border-hairline border-zinc-200 p-3">
               {" "}
-              <div className="u-label text-ink-tertiary">Carrier</div>{" "}
+              <div className="text-14 font-medium text-ink-tertiary">Carrier</div>{" "}
               <div className="u-nums text-16 font-medium text-zinc-900">
                 {fmtNumber(plan.equipment?.carrierGalPer1000, " gal/1K")}
               </div>{" "}
             </div>{" "}
             <div className="rounded-sm border-hairline border-zinc-200 p-3">
               {" "}
-              <div className="u-label text-ink-tertiary">
+              <div className="text-14 font-medium text-ink-tertiary">
                 Tank Coverage
               </div>{" "}
               <div className="u-nums text-16 font-medium text-zinc-900">
@@ -816,23 +816,23 @@ export function ProtocolMixCard({
             {!pricingRestricted && (
               <div className="rounded-sm border-hairline border-zinc-200 p-3">
                 {" "}
-                <div className="u-label text-ink-tertiary">
+                <div className="text-14 font-medium text-ink-tertiary">
                   Material Cost
                 </div>{" "}
                 <div className="u-nums text-16 font-medium text-zinc-900">
                   {fmtMoney(materialTotal)}
                 </div>
-                <div className="text-11 text-ink-tertiary mt-0.5">
+                <div className="text-14 text-ink-tertiary mt-0.5">
                   {materialSummary.pricedLineCount || 0}/{materialSummary.selectedLineCount ?? selectedItems.length} lines priced
                 </div>{" "}
               </div>
             )}{" "}
           </div>{" "}
-          <div className="text-12 text-ink-secondary leading-normal mb-4">
+          <div className="text-14 text-ink-secondary leading-normal mb-4">
             {plan.visit?.objective || "No objective available for this visit."}
           </div>{" "}
           {!hasAnyMix && !plan.equipment?.carrierGalPer1000 && !plan.blocks?.length && (
-            <div className="mb-3 text-12 text-ink-tertiary">
+            <div className="mb-3 text-14 text-ink-tertiary">
               Area mix, material cost and tank amounts appear once a sprayer is selected.
             </div>
           )}
@@ -843,23 +843,23 @@ export function ProtocolMixCard({
             <table className="w-full border-collapse">
               <thead className="bg-zinc-50">
                 <tr>
-                  <th className="px-3 py-2 text-left text-11 u-label text-ink-tertiary">
+                  <th className="px-3 py-2 text-left text-14 font-medium text-ink-tertiary">
                     Product
                   </th>
-                  <th className="px-3 py-2 text-left text-11 u-label text-ink-tertiary">
+                  <th className="px-3 py-2 text-left text-14 font-medium text-ink-tertiary">
                     Label / Safety
                   </th>
                   {hasAnyMix && (
                     <>
-                      <th className="px-3 py-2 text-right text-11 u-label text-ink-tertiary">
+                      <th className="px-3 py-2 text-right text-14 font-medium text-ink-tertiary">
                         Area Mix
                       </th>
                       {!pricingRestricted && (
-                        <th className="px-3 py-2 text-right text-11 u-label text-ink-tertiary">
+                        <th className="px-3 py-2 text-right text-14 font-medium text-ink-tertiary">
                           Mat$
                         </th>
                       )}
-                      <th className="px-3 py-2 text-right text-11 u-label text-ink-tertiary">
+                      <th className="px-3 py-2 text-right text-14 font-medium text-ink-tertiary">
                         {fullTankLabel}
                       </th>
                     </>
@@ -905,17 +905,17 @@ export function ProtocolMixCard({
                 {hasAnyMix && (
                   <div className={`grid ${pricingRestricted ? "grid-cols-2" : "grid-cols-3"} gap-2 border-t border-hairline border-zinc-100 pt-2`}>
                     <div>
-                      <div className="u-label text-ink-tertiary">Area mix</div>
+                      <div className="text-14 font-medium text-ink-tertiary">Area mix</div>
                       {row.areaMix}
                     </div>
                     {!pricingRestricted && (
                       <div>
-                        <div className="u-label text-ink-tertiary">Mat$</div>
+                        <div className="text-14 font-medium text-ink-tertiary">Mat$</div>
                         {row.matCost}
                       </div>
                     )}
                     <div>
-                      <div className="u-label text-ink-tertiary">{fullTankLabel}</div>
+                      <div className="text-14 font-medium text-ink-tertiary">{fullTankLabel}</div>
                       {row.tankMix}
                     </div>
                   </div>
@@ -929,19 +929,19 @@ export function ProtocolMixCard({
         {" "}
         <div className="px-4 py-3 border-b border-hairline border-zinc-200 bg-zinc-50">
           {" "}
-          <div className="text-13 font-medium text-zinc-900">
+          <div className="text-14 font-medium text-zinc-900">
             Mixing order
           </div>{" "}
         </div>{" "}
         <div className="p-4 space-y-2">
           {plan.mixingOrder?.length ? (
-            <MixOrderSteps steps={plan.mixingOrder} tanks={sheetTanks(plan).base} mixCheck={plan.mixCheck} nameClass="text-13" textClass="text-12" />
+            <MixOrderSteps steps={plan.mixingOrder} tanks={sheetTanks(plan).base} mixCheck={plan.mixCheck} nameClass="text-14" textClass="text-14" />
           ) : plan.blocks?.length ? (
-            <div className="text-13 text-alert-fg">
+            <div className="text-14 text-alert-fg">
               {plan.blocks.map((b) => b.message).join(" ")}
             </div>
           ) : (
-            <div className="text-13 text-ink-secondary">
+            <div className="text-14 text-ink-secondary">
               Select a sprayer and products to build a mixing order.
             </div>
           )}
@@ -978,7 +978,7 @@ function MixOrderSteps({ steps, tanks, mixCheck, nameClass, textClass }) {
           key={`${step.step}-${step.productId}`}
           className="flex gap-3 rounded-sm border-hairline border-zinc-200 p-3"
         >
-          <div className="h-6 w-6 rounded-xs bg-zinc-900 text-white text-12 u-nums flex items-center justify-center flex-shrink-0">
+          <div className="h-6 w-6 rounded-xs bg-zinc-900 text-white text-14 u-nums flex items-center justify-center flex-shrink-0">
             {step.step}
           </div>
           <BesideProductPhoto top productId={step.productId}>
@@ -1010,10 +1010,10 @@ function ProductLabelsCard({ items }) {
       {" "}
       <div className="px-4 py-3 border-b border-hairline border-zinc-200 bg-zinc-50">
         {" "}
-        <div className="text-13 font-medium text-zinc-900">
+        <div className="text-14 font-medium text-zinc-900">
           Product labels
         </div>{" "}
-        <div className="text-11 text-ink-tertiary mt-0.5">
+        <div className="text-14 text-ink-tertiary mt-0.5">
           Label and SDS documents for every product in this visit
         </div>{" "}
       </div>{" "}
@@ -1027,10 +1027,10 @@ function ProductLabelsCard({ items }) {
             >
               {" "}
               <BesideProductPhoto productId={product.id}>
-                <div className="text-13 font-medium text-zinc-900">
+                <div className="text-14 font-medium text-zinc-900">
                   {product.name}
                 </div>{" "}
-                <div className="text-11 text-ink-secondary mt-0.5">
+                <div className="text-14 text-ink-secondary mt-0.5">
                   <MakerName of={product.manufacturer}>
                     {[
                       product.manufacturer,
@@ -1046,7 +1046,7 @@ function ProductLabelsCard({ items }) {
                   </MakerName>
                 </div>
                 {product.labelSourceNote && (
-                  <div className="text-11 text-ink-tertiary mt-1 leading-normal">
+                  <div className="text-14 text-ink-tertiary mt-1 leading-normal">
                     {product.labelSourceNote}
                   </div>
                 )}
@@ -1055,7 +1055,7 @@ function ProductLabelsCard({ items }) {
                 {labelLink || product.sdsUrl ? (
                   <LabelLinks product={product} />
                 ) : (
-                  <span className="text-11 text-ink-tertiary">
+                  <span className="text-14 text-ink-tertiary">
                     No label document on file
                   </span>
                 )}
@@ -1076,7 +1076,7 @@ function TankFillList({ lines, numClass, dash }) {
 function TankCoverage({ equipment }) {
   const lines = tankCoverageLines(equipment);
   if (!lines.length) return fmtNumber(equipment?.tankCoverageSqft, " sq ft");
-  return lines.map((line) => <div key={line} className="text-12">{line}</div>);
+  return lines.map((line) => <div key={line} className="text-14">{line}</div>);
 }
 
 export default function ProtocolReferenceTabV2() {
@@ -1254,7 +1254,7 @@ export default function ProtocolReferenceTabV2() {
 
   if (loading) {
     return (
-      <div className="text-ink-tertiary p-10 text-center text-13">
+      <div className="text-ink-tertiary p-10 text-center text-14">
         Loading protocols…
       </div>
     );
@@ -1315,7 +1315,7 @@ export default function ProtocolReferenceTabV2() {
         {trackError && (
           <div
             role="alert"
-            className="mt-2 flex flex-wrap items-center gap-2 text-12 text-alert-fg"
+            className="mt-2 flex flex-wrap items-center gap-2 text-14 text-alert-fg"
           >
             <span>Couldn't load that protocol: {trackError.message}</span>
             <Button
@@ -1362,7 +1362,7 @@ export default function ProtocolReferenceTabV2() {
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   <div>
                     {" "}
-                    <label className="u-label text-ink-tertiary block mb-1">
+                    <label className="text-14 font-medium text-ink-tertiary block mb-1">
                       Equipment
                     </label>{" "}
                     <Select data-swipe-free
@@ -1381,7 +1381,7 @@ export default function ProtocolReferenceTabV2() {
                   </div>{" "}
                   <div>
                     {" "}
-                    <label className="u-label text-ink-tertiary block mb-1">
+                    <label className="text-14 font-medium text-ink-tertiary block mb-1">
                       Treatment Area
                     </label>{" "}
                     <Input
@@ -1394,7 +1394,7 @@ export default function ProtocolReferenceTabV2() {
                   </div>{" "}
                   <div className="rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-2">
                     {" "}
-                    <div className="u-label text-ink-tertiary">
+                    <div className="text-14 font-medium text-ink-tertiary">
                       Tank Coverage
                     </div>{" "}
                     <div className="u-nums text-14 font-medium text-zinc-900">
@@ -1408,7 +1408,7 @@ export default function ProtocolReferenceTabV2() {
           {!isLawnTrack && safetyRules.length > 0 && (
             <div className="flex flex-wrap gap-2 px-3.5 py-2.5 bg-alert-bg border border-hairline border-alert-fg/30 rounded-md items-center">
               {" "}
-              <span className="text-12 font-medium u-label text-alert-fg mr-1 flex-shrink-0">
+              <span className="text-14 font-medium text-alert-fg mr-1 flex-shrink-0">
                 SAFETY
               </span>
               {safetyRules.map((rule, i) => (
@@ -1421,7 +1421,7 @@ export default function ProtocolReferenceTabV2() {
           {mixError && isLawnTrack && <div role="alert" className="text-14 text-alert-fg">{mixError}</div>}
           {isLawnTrack &&
             (mixLoading ? (
-              <Card className="px-5 py-4 text-center text-13 text-ink-tertiary">
+              <Card className="px-5 py-4 text-center text-14 text-ink-tertiary">
                 Calculating mix…
               </Card>
             ) : (
@@ -1462,7 +1462,7 @@ export default function ProtocolReferenceTabV2() {
           {!currentVisit && trackData.visits?.length > 0 && (
             <Card className="px-5 py-4 text-center">
               {" "}
-              <div className="text-13 text-ink-tertiary">
+              <div className="text-14 text-ink-tertiary">
                 No visit mapped to {currentMonthAbbr} for this track.
               </div>{" "}
             </Card>
@@ -1486,7 +1486,7 @@ export default function ProtocolReferenceTabV2() {
                       <div
                         key={i}
                         className={cn(
-                          "text-12 mb-1 leading-normal last:mb-0",
+                          "text-14 mb-1 leading-normal last:mb-0",
                           isWarning ? "text-alert-fg" : "text-ink-secondary",
                         )}
                       >
@@ -1516,7 +1516,7 @@ export default function ProtocolReferenceTabV2() {
                         <th
                           key={h.k}
                           className={cn(
-                            "px-2.5 py-2 text-11 font-medium u-label text-ink-tertiary",
+                            "px-2.5 py-2 text-14 font-medium text-ink-tertiary",
                             h.cls?.includes("text-") ? "" : "text-left",
                             h.cls,
                           )}
@@ -1539,7 +1539,7 @@ export default function ProtocolReferenceTabV2() {
                         >
                           <td
                             className={cn(
-                              "px-2.5 py-2 text-12 font-medium text-center align-top",
+                              "px-2.5 py-2 text-14 font-medium text-center align-top",
                               isCurrentMonth
                                 ? "text-ink-primary"
                                 : "text-ink-secondary",
@@ -1547,20 +1547,20 @@ export default function ProtocolReferenceTabV2() {
                           >
                             {v.visit}
                           </td>
-                          <td className="px-2.5 py-2 text-12 font-medium text-ink-primary whitespace-nowrap align-top">
+                          <td className="px-2.5 py-2 text-14 font-medium text-ink-primary whitespace-nowrap align-top">
                             {v.month}
                             {isCurrentMonth && (
-                              <span className="ml-1.5 text-11 font-medium u-label text-ink-primary">
+                              <span className="ml-1.5 text-14 font-medium text-ink-primary">
                                 NOW
                               </span>
                             )}
                           </td>
-                          <td className="px-2.5 py-2 text-12 text-ink-primary align-top">
+                          <td className="px-2.5 py-2 text-14 text-ink-primary align-top">
                             {parseProductLines(v.primary, productDescriptionsFor(trackData)).map((p, pi) => (
                               <CalendarLine key={pi} line={p} />
                             ))}
                           </td>
-                          <td className="px-2.5 py-2 text-12 text-ink-secondary align-top">
+                          <td className="px-2.5 py-2 text-14 text-ink-secondary align-top">
                             {parseProductLines(v.secondary, productDescriptionsFor(trackData)).map((p, pi) => (
                               <CalendarLine key={pi} line={p} muted />
                             ))}
@@ -1572,17 +1572,17 @@ export default function ProtocolReferenceTabV2() {
                                 {parseProductLines(swap.primary, productDescriptionsFor(trackData)).map((p, pi) => (
                                   <CalendarLine key={pi} line={{ ...p, conditional: true }} muted />
                                 ))}
-                                {swap.summary && <div className="text-12 text-ink-tertiary">{swap.summary}</div>}
+                                {swap.summary && <div className="text-14 text-ink-tertiary">{swap.summary}</div>}
                               </div>
                             ))}
                             {!v.secondary && !Object.keys(v.swaps || {}).length && "\u2014"}
                           </td>
                           {!pricingRestricted && (<>
-                          <td className="px-2.5 py-2 text-12 font-mono u-nums text-ink-primary whitespace-nowrap align-top text-right">
+                          <td className="px-2.5 py-2 text-14 font-mono u-nums text-ink-primary whitespace-nowrap align-top text-right">
                             {formatProtocolCost(v.material_cost)}
                             {Number.isFinite(parseFloat(v.conditional_cost)) &&
                               parseFloat(v.conditional_cost) > 0 && (
-                                <div className="text-11 text-ink-tertiary">
+                                <div className="text-14 text-ink-tertiary">
                                   {/* Lawn material_cost is the 10,000 sqft
                                       basis; conditional_cost reserves derive
                                       from the ~4,500 sqft inline line costs —
@@ -1599,7 +1599,7 @@ export default function ProtocolReferenceTabV2() {
                                 </div>
                               )}
                           </td>
-                          <td className="px-2.5 py-2 text-12 font-mono u-nums text-ink-primary whitespace-nowrap align-top text-right">
+                          <td className="px-2.5 py-2 text-14 font-mono u-nums text-ink-primary whitespace-nowrap align-top text-right">
                             {formatProtocolCost(v.labor_cost)}
                           </td>
                           </>)}
@@ -1611,7 +1611,7 @@ export default function ProtocolReferenceTabV2() {
                               tier6x={v.tier_6x}
                             />{" "}
                           </td>
-                          <td className="px-2.5 py-2 text-11 text-ink-tertiary whitespace-pre-wrap align-top">
+                          <td className="px-2.5 py-2 text-14 text-ink-tertiary whitespace-pre-wrap align-top">
                             {visitSopText(v) || "\u2014"}
                           </td>
                         </tr>
@@ -1630,7 +1630,7 @@ export default function ProtocolReferenceTabV2() {
           <div className="text-14 font-medium text-ink-primary mb-1">
             Select a program above
           </div>{" "}
-          <div className="text-13 text-ink-tertiary">
+          <div className="text-14 text-ink-tertiary">
             View the full visit-by-visit protocol with products, rates, costs,
             and tier requirements.
           </div>{" "}

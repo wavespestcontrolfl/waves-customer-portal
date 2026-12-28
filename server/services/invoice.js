@@ -11188,7 +11188,7 @@ const InvoiceService = {
       metadata: {
         original_message_type: "receipt",
         billingDeliveryCategory: "payment_receipt",
-        notificationEventKey: `invoice:${invoiceId}:receipt`,
+        notificationEventKey: await require("./receipt-round").receiptEventKey(invoiceId),
         templateKey: "invoice_receipt",
       },
       // Caller-declared (see the sendReceipt option doc above) — only flows

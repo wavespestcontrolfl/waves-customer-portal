@@ -780,7 +780,8 @@ async function stagedReportPhotoCaptions(knex, scheduledServiceId) {
   return reportPhotoCaptionsOf(staged);
 }
 
-async function updateStagedServicePhotoCaption({ scheduledServiceId, photoId, caption, ifEmpty = false, actor, knex = db }) {
+// `photoType` sets the kind too. `expected` = { caption, photoType } the caller saw: something else now answers { changed }.
+async function updateStagedServicePhotoCaption({ scheduledServiceId, photoId, caption, photoType, expected, ifEmpty = false, actor, knex = db }) {
   const clean = sanitizeCustomerFacingPhotoCaption(caption);
   return withPhotoDbTransaction(knex, async (trx) => {
     const locked = await lockStagedPhotoForChange(trx, { scheduledServiceId, photoId, actor });
@@ -788,9 +789,10 @@ async function updateStagedServicePhotoCaption({ scheduledServiceId, photoId, ca
     if (ifEmpty && String(locked.photo?.caption || '').trim()) {
       return { photo: locked.photo, skipped: true };
     }
+    if (expected && ((locked.photo.caption || null) !== expected.caption || locked.photo.photo_type !== expected.photoType)) return { changed: true };
     const [photo] = await trx('scheduled_service_photo_staging')
       .where({ id: photoId })
-      .update({ caption: clean, updated_at: new Date() })
+      .update({ caption: clean, ...(photoType ? { photo_type: photoType } : {}), updated_at: new Date() })
       .returning('*');
     return { photo };
   });

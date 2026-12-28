@@ -118,6 +118,7 @@ function Mix({ job, product, mix, pictures, sizes, onSize }) {
     </>}
     {job !== "Outside" && <RowCard title="Add to the total">
       {job === "Slab" && <OpenRow name="Around pipes" value={product.pipes} />}
+      {job === "Slab" && <OpenRow name="Sides of a thick edge trench" value={AREA} />}
       <OpenRow name="Block voids" value="2 gal per 10 ft" />
     </RowCard>}
     <SheetRows title="Order" ordered lines={order} />
@@ -126,7 +127,7 @@ function Mix({ job, product, mix, pictures, sizes, onSize }) {
 
 const WHERE = {
   Footers: ["Soil beside the footer, both sides"],
-  Slab: ["All soil under the slab, with porch and garage"],
+  Slab: ["All soil under the slab, with porch and garage", "Thick edge: bottom and sides of the edge trench"],
   Outside: ["Soil along the outside wall, all the way around"],
 };
 
@@ -136,10 +137,11 @@ function Spray({ job, product, mix, pictures }) {
     <RowCard title="Settings"><Item url={mix.sprayer === TANK ? pictures.gun : pictures.backpack} name="At the nozzle" value={job === "Outside" ? "25 PSI or less" : product.psi} /></RowCard>
     <RowCard title="Amounts">
       {job === "Slab" && <OpenRow name="Slab soil" value={AREA} />}
+      {job === "Slab" && <OpenRow name="Thick edge trench" value={AREA} />}
       {job === "Footers" && product.openTrench && <OpenRow name="Open trench" value={AREA} />}
       <OpenRow name={deep} value={DEEP} />
     </RowCard>
-    <SheetRows title="Where" lines={[job === "Footers" && product.openTrench && "All soil in the open trench", ...WHERE[job], "Ground down to the top of the footing, never below the footing", "No gaps", "Clean up any leak before you leave"]} />
+    <SheetRows title="Where" lines={[job === "Footers" && product.openTrench && "All soil in the open trench", ...WHERE[job], "Ground down to the top of the footing, never below the footing", job === "Slab" && "Never below the thick edge", "No gaps", "Clean up any leak before you leave"]} />
   </>;
 }
 

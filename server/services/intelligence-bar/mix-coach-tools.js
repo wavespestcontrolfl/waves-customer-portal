@@ -212,7 +212,8 @@ function runSoilDrench(input) {
   if (out.error) return { calc: 'soil_drench', error: out.error, speak: out.error };
   const range = out.amount === out.amountMax ? `${out.amount} ${out.unit}` : `${out.amount} to ${out.amountMax} ${out.unit}`;
   const warnText = out.warnings.length ? ` Warning: ${out.warnings.join(' ')}` : '';
-  const speak = `${out.product} soil drench: ${range}.${warnText}`;
+  const spoons = out.teaspoons ? `, or ${out.teaspoons[0]} to ${out.teaspoons[1]} level teaspoons` : '';
+  const speak = `${out.product} soil drench: ${range}${spoons}.${warnText}`;
   return { calc: 'soil_drench', inputs: params, speak, result: out };
 }
 

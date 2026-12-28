@@ -1953,11 +1953,11 @@ function roachInitialCostModel({ roachType, standalone, treatments, price }) {
   };
 }
 
-function germanRoachCleanoutCostModel(visits, price) {
+function germanRoachCleanoutCostModel(visits, price, first = 'germanRoach') {
   const { SERVICE_TIME_STANDARDS } = require('../scheduling/service-time-standards');
   const count = Math.max(1, Number(visits) || 1);
-  const totalOnSiteMin = SERVICE_TIME_STANDARDS.germanRoach.workMinutes
-    + Math.max(0, count - 1) * SERVICE_TIME_STANDARDS.germanRoachFollowUp.workMinutes;
+  const totalOnSiteMin = SERVICE_TIME_STANDARDS[first].workMinutes
+    + Math.max(0, count - 1) * SERVICE_TIME_STANDARDS[`${first}FollowUp`].workMinutes;
   const totalDriveMin = count * reportingDriveMinutes();
   const materialCost = roundMoney(count * 11.27 + 5.50); // Advion $7.46 + Antapex $2.81 + boards $1.00 per visit + Tekko Pro $5.50 once
   const onSiteLaborCost = roundMoney(GLOBAL.LABOR_RATE * totalOnSiteMin / 60);
@@ -9260,6 +9260,25 @@ function priceGermanRoach(property, options = {}) {
   };
 }
 
+// Cockroach Treatment for a car, truck or van. Its own line, so a saved vehicle price is never read as a home's.
+function priceVehicleRoach() {
+  const { price, visits } = SPECIALTY.vehicleRoach;
+  const { costs, margin } = germanRoachCleanoutCostModel(visits, price, 'vehicleRoach');
+  return {
+    service: 'vehicle_german_roach',
+    catalogServiceKey: 'vehicle_german_roach',
+    label: 'Cockroach Treatment Service (Vehicle)',
+    detail: 'Treatment inside one car, truck or van. Two visits, about 14 days apart.',
+    price,
+    total: price,
+    visits,
+    noRecurringDiscount: true,
+    costs,
+    margin,
+    warnings: [],
+  };
+}
+
 // Legacy explicit German roach initial. The current v2 adapter uses
 // pest_initial_roach for recurring German roach auto-fire; this remains for
 // older direct engine callers that still pass services.germanRoachInitial.
@@ -12415,7 +12434,7 @@ module.exports = {
   priceOneTimePest, priceOneTimeLawn, priceOneTimeMosquito,
   pricePestControlUnitBand, priceOneTimePestUnitBand, unitBandQuoteRequiredLine,
   priceTrenching, priceBoraCare, pricePreSlabTermiticide, pricePreSlabTermidor,
-  priceGermanRoach, priceCommercialGermanRoach, priceGermanRoachInitial,
+  priceGermanRoach, priceVehicleRoach, priceCommercialGermanRoach, priceGermanRoachInitial,
   priceFireAntYardStandalone, priceTickControl, priceBedBug, priceBedBugTreatment, priceWDO, priceFlea, priceFleaExterior,
   priceAreaAddOn,
   priceAreaAddOnList,

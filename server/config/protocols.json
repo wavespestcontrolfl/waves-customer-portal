@@ -851,7 +851,7 @@
     "version": "2026.11-tree-shrub-protocol-audit",
     "service_area": "Venice / North Port / Parrish",
     "notes": [
-      "Track rotation by IRAC/FRAC group and active ingredient. Merit, Zylam, and IMA-jet all count as Group 4A/neonic-style pressure.",
+      "Track rotation by IRAC/FRAC group and active ingredient. Merit, Zylam, Safari, and IMA-jet all count as Group 4A/neonic-style pressure.",
       "Snapshot 2.5TG is the quarterly bed pre-emergent. Match the rate to the target weed and labeled site; treatment history determines whether an application is due.",
       "CRM ordinance zone is required. Sarasota/Venice and Manatee/Parrish landscape N/P blackout runs June 1-Sept. 30. North Port turf blackout starts April 1, but landscape plants are route-gated separately. Unknown zone defaults to Sarasota/Manatee conservative.",
       "Palm/tree injections are add-ons only. Minimum $35/palm, not included in Tree & Shrub tiers.",
@@ -864,7 +864,7 @@
       "Account that also has mosquito service: check for scale, sooty mold and mites at every visit; photo any find.",
       "LESCO 13-0-13 bed fertilizer: On the Feb, Mar, Apr, May, Oct, Nov and Dec cards, only when a documented plant or site need supports feeding and the history rule says it is due. Timing alone is not a need. Spring and late fall only, at most twice in 12 months, at least 5 months apart, never June 1 to Sept. 30. Beds 0.75 lb per 100 sq ft; trees and large shrubs ½ lb per inch of trunk diameter, never more than 0.75 lb per 100 sq ft of the area under the canopy. The bag allows 1 to 1½ lb per 100 sq ft, but that is over the county 1 lb nitrogen per 1,000 sq ft limit, so do not raise the rate. Sequestar 6% Fe EDDHA is for iron chlorosis only. Label direction for shrubs and trees: apply annually in the spring before the flush of growth, or when deficiency symptoms appear.",
       "NutriRoot is a 2-2-3 liquid fertilizer, not a nutrient-free root stimulant; its nitrogen is all water-soluble. It is not a routine program recommendation. Sarasota/Venice and North Port require at least 50% slow-release nitrogen. In Manatee/Parrish it may be recorded outside June 1-Sept. 30 only when a filed soil test documents phosphorus-deficient soil. An already-applied exception stays on the application record and is routed to the office for review. When office-approved outside restrictions: soil drench 1.25-1.5 fl oz/gal (0.5-1 gal/in DBH or ft canopy); deep root injection 16 fl oz/gal alone or 8 fl oz/gal tank-mixed (6-8 in deep on an 18 in on-center grid).",
-      "Soil drench & deep root equipment rules: use a calibrated bucket or FlowZone soil injector kit for DBH-dosed systemic insecticides (Merit 2F / Zylam Liquid — never the 110-gal tank). Tree & Shrub plan visits never use the 110-gal tank. Green Garde Heavy Duty Root Feeder (38919 + 4-hole tip 38901) needs Tank #2, so it is for separately quoted jobs only: nutrients and root biostimulants only (2-3 ft grid inside drip line, 4-8 in deep, low pressure). Never put Sequestar 6% Fe EDDHA in Tank #2 (stains concrete, pavers, and stucco red — dedicated bucket or watering can only, and irrigate in the same day).",
+      "Soil drench & deep root equipment rules: use a calibrated bucket or FlowZone soil injector kit for DBH-dosed systemic insecticides (Merit 2F / Zylam Liquid / Safari 20 SG — never the 110-gal tank). Tree & Shrub plan visits never use the 110-gal tank. Green Garde Heavy Duty Root Feeder (38919 + 4-hole tip 38901) needs Tank #2, so it is for separately quoted jobs only: nutrients and root biostimulants only (2-3 ft grid inside drip line, 4-8 in deep, low pressure). Never put Sequestar 6% Fe EDDHA in Tank #2 (stains concrete, pavers, and stucco red — dedicated bucket or watering can only, and irrigate in the same day).",
       "Cheaper generics first, the brand as the backup (log under the brand name): Acelepryn Insecticide (or Atticus Asenra SC), Atticus Defiance 0.86 EC (or Distance IGR), LESCO Bandit 2F — T&O only (or Merit 2F), Quali-Pro Abamectin 0.15 EC (or Avid)."
     ],
     "safety_rules": [
@@ -932,7 +932,7 @@
     ],
     "annual_rotation": {
       "insect_miticide": [
-        "4A/neonic-style pressure: Merit, Zylam, IMA-jet. Selective use only; track annually.",
+        "4A/neonic-style pressure: Merit, Zylam, Safari, IMA-jet. Selective use only; track annually.",
         "28: Mainspring for whiteflies, leafminers, and resistance management. Acelepryn Insecticide (chlorantraniliprole alone, not Acelepryn Xtra) for leaf-feeding caterpillars; it is also group 28, so it is not a rotation partner for Mainspring.",
         "7C: Distance IGR for whitefly eggs and nymphs. Scale use is on hold until Valent confirms the label's yearly limit; do not apply Distance for scale.",
         "4A/neonic: TriStar 8.5 SL (acetamiprid) counts toward the annual 4A log; whitefly, mealybug, aphid or soft scale (Florida wax, cottony maple), live finds only; foliar only; not for armored scale.",
@@ -1136,7 +1136,7 @@
         "visit_type": "Foliar/systemic PHC visit",
         "main_goal": "Break whitefly/scale cycles before summer without back-to-back 4A pressure.",
         "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter); never more than 13.8 lb per 1,000 sq ft in 12 months\nLESCO 8-0-12 #511542 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago\n13-0-13 ornamental fertilizer (LESCO 13-0-13, 50 lb): beds 0.75 lb per 100 sq ft (a 1,200 sq ft bed is 9 lb); trees and large shrubs ½ lb per inch of trunk diameter spread under the drip line, never more than 0.75 lb per 100 sq ft of the area under it; Waves runs below the bag's 1 to 1½ lb per 100 sq ft because the Sarasota County fertilizer code caps nitrogen at 1 lb per 1,000 sq ft; only when a documented plant or site need supports feeding and history says it is due (at most 2 a year, spring and late fall, at least 5 months apart; none June 1 to Sept. 30); sweep granules off walks\nMainspring GNL: 4-8 fl oz/100 gal, IRAC 28 where target pest fits ($26.98)\nDistance IGR on live whitefly egg or nymph finds only: 6–8 fl oz/100 gal at the label volume of 5 gal of mix per 1,000 sq ft, one 8 fl oz spray a year or 6 then 6 with 21 to 28 days between; scale: HOLD — do not apply it for scale (the label's yearly limit is unresolved) ($16.52)",
-        "secondary": "Zylam rescue only for severe documented pressure; log as 4A/neonic pressure and apply pollinator gate ($17.63)\nCytogro is premium/stressed-account support, not universal ($4.82)\nInspect ficus and spiraling whitefly undersides, honeydew, and sooty mold\nTriStar 8.5 SL (acetamiprid): whitefly, mealybug, aphid or soft scale (Florida wax, cottony maple), live finds only; foliar only; not for armored scale (Distance scale use is on hold; use oil on live crawlers or a label-supported Zylam drench); label rate\nDiPel PRO DF (Bt): young oleander or other leaf-eating caterpillars, live finds only; trees 1–2 tsp/gal, shrubs and beds 0.2–0.7 oz per 1,000 sq ft\nReliant Systemic Fungicide (phosphite) only on beds with root-rot history or replacement plantings; foliar spray 2–4 tsp/gal, repeat at 14–21 days; not on dormant, heat-stressed or drought-stressed plants; not when rain is forecast within 24 hours; keep people and pets out until the spray dries; no tank mix with copper; no soil drench on the program; FRAC P07\nAcelepryn Insecticide: 2–16 fl oz/100 gal for leaf-feeding caterpillars, live finds only; not for whitefly; no more than 0.37 fl oz per 1,000 sq ft in one spray and 0.88 fl oz per 1,000 sq ft a year, lawn Acelepryn on the same area included; at least 1 gal of mix per 1,000 sq ft; not when rain is forecast within 48 hours; keep people and pets out until the spray dries; at least 7 days between sprays ($5.66)",
+        "secondary": "Zylam rescue only for severe documented pressure; log as 4A/neonic pressure and apply pollinator gate ($17.63)\nSafari 20 SG is the backup when Zylam is not on hand: same pests and the same yearly limit; weigh it in grams\nCytogro is premium/stressed-account support, not universal ($4.82)\nInspect ficus and spiraling whitefly undersides, honeydew, and sooty mold\nTriStar 8.5 SL (acetamiprid): whitefly, mealybug, aphid or soft scale (Florida wax, cottony maple), live finds only; foliar only; not for armored scale (Distance scale use is on hold; use oil on live crawlers or a label-supported Zylam drench); label rate\nDiPel PRO DF (Bt): young oleander or other leaf-eating caterpillars, live finds only; trees 1–2 tsp/gal, shrubs and beds 0.2–0.7 oz per 1,000 sq ft\nReliant Systemic Fungicide (phosphite) only on beds with root-rot history or replacement plantings; foliar spray 2–4 tsp/gal, repeat at 14–21 days; not on dormant, heat-stressed or drought-stressed plants; not when rain is forecast within 24 hours; keep people and pets out until the spray dries; no tank mix with copper; no soil drench on the program; FRAC P07\nAcelepryn Insecticide: 2–16 fl oz/100 gal for leaf-feeding caterpillars, live finds only; not for whitefly; no more than 0.37 fl oz per 1,000 sq ft in one spray and 0.88 fl oz per 1,000 sq ft a year, lawn Acelepryn on the same area included; at least 1 gal of mix per 1,000 sq ft; not when rain is forecast within 48 hours; keep people and pets out until the spray dries; at least 7 days between sprays ($5.66)",
         "material_cost": null,
         "labor_cost": "standard",
         "tier_4x": true,
@@ -1192,7 +1192,7 @@
           ],
           "dont": [
             "No Kontos (not labeled for landscapes)",
-            "No Zylam or Merit on blooming plants"
+            "No Zylam, Safari or Merit on blooming plants"
           ],
           "decision": "March product program awaits confirmation after removing Kontos. Treatments below require a finding."
         },
@@ -1755,7 +1755,7 @@
         "visit_type": "Scout/report + selective nutrition/systemic",
         "main_goal": "Retention, customer proof of value, winter palm nutrition where due, and next-year correction plan.",
         "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter); never more than 13.8 lb per 1,000 sq ft in 12 months\nLESCO 8-0-12 #511542 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago\n13-0-13 ornamental fertilizer (LESCO 13-0-13, 50 lb): beds 0.75 lb per 100 sq ft (a 1,200 sq ft bed is 9 lb); trees and large shrubs ½ lb per inch of trunk diameter spread under the drip line, never more than 0.75 lb per 100 sq ft of the area under it; Waves runs below the bag's 1 to 1½ lb per 100 sq ft because the Sarasota County fertilizer code caps nitrogen at 1 lb per 1,000 sq ft; only when a documented plant or site need supports feeding and history says it is due (at most 2 a year, spring and late fall, at least 5 months apart; none June 1 to Sept. 30); sweep granules off walks\nCytogro: label rate for premium/stressed accounts ($4.82)\nAnnual health report with photos, IRAC/FRAC history, Snapshot history, fertility dates, pest pressure, and next-year plan",
-        "secondary": "Zylam only if pest history/pressure and 4A log allow ($17.63)\nDo not treat blooming plants with bee-toxic systemic/contact products while bees forage\nInspect declining palms: photo, note, and refer for diagnosis; quote an injection only after a diagnosis supports it and the palm is eligible (see the palm diagnosis note)\nNote soil pH, irrigation water, or salt issues for chronic chlorosis\nDiPel PRO DF (Bt): young oleander or other leaf-eating caterpillars, live finds only; trees 1–2 tsp/gal, shrubs and beds 0.2–0.7 oz per 1,000 sq ft\nSequestar 6% Fe EDDHA: only for iron chlorosis (yellow new leaves with green veins; ixora, gardenia and others on high-pH soil near slabs); 2 oz per small shrub, up to 2 oz per inch of trunk diameter on large shrubs and trees, or up to 2 oz per 100 sq ft of bed; dissolve in water, pour at the root zone and water in; label direction for shrubs and trees: apply annually in the spring before the flush of growth, or when deficiency symptoms appear; never tank-mix with oil",
+        "secondary": "Zylam only if pest history/pressure and 4A log allow ($17.63)\nSafari 20 SG is the backup when Zylam is not on hand: same pests and the same yearly limit; weigh it in grams\nDo not treat blooming plants with bee-toxic systemic/contact products while bees forage\nInspect declining palms: photo, note, and refer for diagnosis; quote an injection only after a diagnosis supports it and the palm is eligible (see the palm diagnosis note)\nNote soil pH, irrigation water, or salt issues for chronic chlorosis\nDiPel PRO DF (Bt): young oleander or other leaf-eating caterpillars, live finds only; trees 1–2 tsp/gal, shrubs and beds 0.2–0.7 oz per 1,000 sq ft\nSequestar 6% Fe EDDHA: only for iron chlorosis (yellow new leaves with green veins; ixora, gardenia and others on high-pH soil near slabs); 2 oz per small shrub, up to 2 oz per inch of trunk diameter on large shrubs and trees, or up to 2 oz per 100 sq ft of bed; dissolve in water, pour at the root zone and water in; label direction for shrubs and trees: apply annually in the spring before the flush of growth, or when deficiency symptoms appear; never tank-mix with oil",
         "material_cost": null,
         "labor_cost": "report",
         "tier_4x": true,
@@ -1789,12 +1789,16 @@
               "where": "Pest history, and the 4A log allows"
             },
             {
+              "key": "safari",
+              "where": "Backup when Zylam is not on hand; same limits"
+            },
+            {
               "key": "sequestar",
               "where": "Yellowing on high-pH soil"
             }
           ],
           "dont": [
-            "No Zylam on blooming plants"
+            "No Zylam or Safari on blooming plants"
           ]
         },
         "completionDefaultProducts": [
@@ -2447,6 +2451,7 @@
       "Spray a dead rat and its droppings with 1 part bleach to 9 parts water, wait 5 minutes, then double-bag. Never sweep or vacuum dry droppings, never mix bleach with ammonia/vinegar/enzymes, and never oversaturate attic insulation above drywall.",
       "Heavy sanitation needs a fit-tested P100 half-mask (never N95) under OSHA medical clearance; heavy sanitation stays in Adam's lane.",
       "Outdoors: never an open snap trap. Bait only in locked, anchored stations within 100 ft of man-made structures (EPA 12455-132 / 12455-79 labels), out of reach of children and pets.",
+      "Roof edge: set the ladder on level ground, tie or brace it, and work from the ladder. Nobody walks on tile, a wet roof or a steep one.",
       "Check for bats before sealing any entry point (Florida maternity blackout Apr 15 to Aug 15)."
     ],
     "visits": [
@@ -2567,8 +2572,8 @@
       {
         "visit": 3,
         "month": "Any",
-        "primary": "Exclusion / Entry-Point Repair\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: steel wool, then sealant over it. Big openings: 1/4 in wire mesh (hardware cloth) or sheet metal. Tile eaves: mortar\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nFasten mesh with self-tapping screws and washers, fold cut edges under, leave no loose edge\nNever use foam. Chicken wire is not exclusion\nTraps already set: log catches by trap number, ask about peanut allergies in the home, then rebait (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nLeave them in until the final check about a week after sealing; mark Trapping still active on the report so the office books it",
-        "secondary": "Flag inaccessible or declined repairs in the customer note\nRats still active and no traps set: call the office to add trapping to this visit\nAn entry you cannot reach or find: do not call the home sealed; tell the office trapping must continue\nRecommend sanitation or trimming when pressure is recurring",
+        "primary": "Exclusion / Entry-Point Repair\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: steel wool with sealant over it in dry indoor spots. Outside, or a big opening: 1/4 in wire mesh (hardware cloth) or sheet metal, with sealant. Tile eaves: mortar\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nFasten mesh with hex-head self-tapping screws and rubber-backed washers; on block or stucco, pre-drill for concrete screws. Fold cut edges under, leave no loose edge\nPest block foam only behind mesh or flashing, never alone. No chicken wire. Never put mesh on a dryer vent\nTraps already set: log catches by trap number, ask about peanut allergies in the home, then rebait (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nAsk the customer: leave the traps in, or take them out today. Left in: we pick them up only when the customer asks",
+        "secondary": "Bats found: stop and call the office. Nothing is sealed Apr 15 to Aug 15; other times a one-way device runs 4 nights in a row above 50°F first\nFlag inaccessible or declined repairs in the customer note\nRats still active and no traps set: call the office to add trapping to this visit\nAn entry you cannot reach or find: do not call the home sealed; tell the office trapping must continue\nRecommend sanitation or trimming when pressure is recurring",
         "material_cost": "materials",
         "labor_cost": "scope",
         "tiers": {
@@ -2577,8 +2582,12 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Traps stay in after sealing; the final check about a week later removes them. Exclusion is a separate scope unless on the estimate.",
+        "notes": "The customer chooses whether traps stay in after sealing. We pick them up only when asked; no trip is planned (owner 2026-12-28). Exclusion is a separate scope unless on the estimate.",
         "lineMeta": {
+          "Bats found: stop and call the office. Nothing is sealed Apr 15 to Aug 15; other times a one-way device runs 4 nights in a row above 50°F first": {
+            "scope": "exterior",
+            "treatmentApplied": false
+          },
           "Rats still active and no traps set: call the office to add trapping to this visit": {
             "scope": "interior",
             "treatmentApplied": false
@@ -2591,7 +2600,7 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Leave them in until the final check about a week after sealing; mark Trapping still active on the report so the office books it": {
+          "Ask the customer: leave the traps in, or take them out today. Left in: we pick them up only when the customer asks": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2599,19 +2608,19 @@
             "scope": "interior",
             "treatmentApplied": false
           },
+          "Fasten mesh with hex-head self-tapping screws and rubber-backed washers; on block or stucco, pre-drill for concrete screws. Fold cut edges under, leave no loose edge": {
+            "scope": "exterior",
+            "treatmentApplied": false
+          },
           "Sealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete": {
             "scope": "exterior",
             "treatmentApplied": false
           },
-          "Fasten mesh with self-tapping screws and washers, fold cut edges under, leave no loose edge": {
+          "Seal each numbered entry: steel wool with sealant over it in dry indoor spots. Outside, or a big opening: 1/4 in wire mesh (hardware cloth) or sheet metal, with sealant. Tile eaves: mortar": {
             "scope": "exterior",
             "treatmentApplied": false
           },
-          "Seal each numbered entry: steel wool, then sealant over it. Big openings: 1/4 in wire mesh (hardware cloth) or sheet metal. Tile eaves: mortar": {
-            "scope": "exterior",
-            "treatmentApplied": false
-          },
-          "Never use foam. Chicken wire is not exclusion": {
+          "Pest block foam only behind mesh or flashing, never alone. No chicken wire. Never put mesh on a dryer vent": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2632,7 +2641,7 @@
       {
         "visit": 4,
         "month": "Any",
-        "primary": "Rodent Trap Check (on the customer's report, the final check after sealing, or a retainer's scheduled check)\nRemove each catch in nitrile gloves: spray 1 part bleach to 9 parts water, wait 5 minutes, double-bag\nAsk about peanut allergies in the home, then re-bait and reset each sprung trap (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nLog which trap numbers caught\nLast check (no new catches, no fresh signs; if sealing was sold, every entry sealed): count out and remove every trap against the hatch count tag, record Traps removed on closeout, and pull the hatch tag",
+        "primary": "Rodent Trap Check (on the customer's report or pickup request, or a retainer's scheduled check)\nRemove each catch in nitrile gloves: spray 1 part bleach to 9 parts water, wait 5 minutes, double-bag\nAsk about peanut allergies in the home, then re-bait and reset each sprung trap (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nLog which trap numbers caught\nLast check (no new catches, no fresh signs; if sealing was sold, every entry sealed): count out and remove every trap against the hatch count tag, record Traps removed on closeout, and pull the hatch tag",
         "secondary": "Repeat catches on one side mean an entry is still open: quote exclusion\nIf activity does not match rats or mice, refer wildlife out\nTrapping only, sealing declined: note in writing that the entries are still open, new rats can get in, and there is no guarantee\nTrap-only retainer: the numbered trap check and catch map each booked visit; traps come out when it ends",
         "material_cost": "inventory",
         "labor_cost": "follow_up",
@@ -2642,7 +2651,7 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "A check comes on the customer's report of a sound or smell, plus one final check about a week after sealing. Some customers buy trapping without sealing: their traps come out once a check is quiet. A trap-only retainer also gets its booked checks; traps stay while it runs. Report catches by trap, new evidence, entries found.",
+        "notes": "A check comes on the customer's report of a sound or smell (owner 2026-11-23) or a request to pick the traps up. No check is planned after sealing (owner 2026-12-28). Some customers buy trapping without sealing (owner 2026-12-26): their traps come out once a check is quiet. A trap-only retainer also gets its booked checks; traps stay while it runs. Report catches by trap, new evidence, entries found.",
         "lineMeta": {
           "Ask about peanut allergies in the home, then re-bait and reset each sprung trap (peanut allergy: Provoke Pro nut-free attractant or dried fruit)": {
             "scope": "interior",
@@ -2668,7 +2677,7 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Rodent Trap Check (on the customer's report, the final check after sealing, or a retainer's scheduled check)": {
+          "Rodent Trap Check (on the customer's report or pickup request, or a retainer's scheduled check)": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2746,9 +2755,13 @@
       {
         "visit": 6,
         "month": "Any",
-        "primary": "Rodent Exclusion & Trapping\nInspect top down and number every entry point (photo each)\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: steel wool, then sealant over it. Big openings: 1/4 in wire mesh (hardware cloth) or sheet metal. Tile eaves: mortar\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nFasten mesh with self-tapping screws and washers, fold cut edges under, leave no loose edge\nAttic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched\nAsk about peanut allergies in the home before baiting\nScrew or zip-tie every trap; bait pea-size (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nMap each numbered trap and hang a dated hatch count tag with the number set; the final check, about a week after sealing, counts out and removes every trap",
-        "secondary": "Never use foam. Chicken wire is not exclusion\nTell the customer: call us on a snap or a dead-rat smell",
+        "primary": "Rodent Exclusion & Trapping\nInspect top down and number every entry point (photo each)\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: steel wool with sealant over it in dry indoor spots. Outside, or a big opening: 1/4 in wire mesh (hardware cloth) or sheet metal, with sealant. Tile eaves: mortar\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nFasten mesh with hex-head self-tapping screws and rubber-backed washers; on block or stucco, pre-drill for concrete screws. Fold cut edges under, leave no loose edge\nAttic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched\nAsk about peanut allergies in the home before baiting\nScrew or zip-tie every trap; bait pea-size (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nMap each numbered trap and hang a dated hatch count tag with the number set",
+        "secondary": "Bats found: stop and call the office. Nothing is sealed Apr 15 to Aug 15; other times a one-way device runs 4 nights in a row above 50°F first\nPest block foam only behind mesh or flashing, never alone. No chicken wire. Never put mesh on a dryer vent\nTell the customer: call us on a snap, a dead-rat smell, or to have the traps picked up. No return trip is booked",
         "lineMeta": {
+          "Bats found: stop and call the office. Nothing is sealed Apr 15 to Aug 15; other times a one-way device runs 4 nights in a row above 50°F first": {
+            "scope": "exterior",
+            "treatmentApplied": false
+          },
           "Attic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched": {
             "scope": "interior",
             "treatmentApplied": false
@@ -2757,7 +2770,7 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Map each numbered trap and hang a dated hatch count tag with the number set; the final check, about a week after sealing, counts out and removes every trap": {
+          "Map each numbered trap and hang a dated hatch count tag with the number set": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2769,15 +2782,15 @@
             "scope": "interior",
             "treatmentApplied": false
           },
+          "Fasten mesh with hex-head self-tapping screws and rubber-backed washers; on block or stucco, pre-drill for concrete screws. Fold cut edges under, leave no loose edge": {
+            "scope": "exterior",
+            "treatmentApplied": false
+          },
           "Sealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete": {
             "scope": "exterior",
             "treatmentApplied": false
           },
-          "Fasten mesh with self-tapping screws and washers, fold cut edges under, leave no loose edge": {
-            "scope": "exterior",
-            "treatmentApplied": false
-          },
-          "Seal each numbered entry: steel wool, then sealant over it. Big openings: 1/4 in wire mesh (hardware cloth) or sheet metal. Tile eaves: mortar": {
+          "Seal each numbered entry: steel wool with sealant over it in dry indoor spots. Outside, or a big opening: 1/4 in wire mesh (hardware cloth) or sheet metal, with sealant. Tile eaves: mortar": {
             "scope": "exterior",
             "treatmentApplied": false
           },
@@ -2789,11 +2802,11 @@
             "scope": "exterior",
             "treatmentApplied": false
           },
-          "Never use foam. Chicken wire is not exclusion": {
+          "Pest block foam only behind mesh or flashing, never alone. No chicken wire. Never put mesh on a dryer vent": {
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Tell the customer: call us on a snap or a dead-rat smell": {
+          "Tell the customer: call us on a snap, a dead-rat smell, or to have the traps picked up. No return trip is booked": {
             "scope": "interior",
             "treatmentApplied": false
           }
@@ -2806,13 +2819,13 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Seals first, then traps the rats left inside. Trap checks on the customer's report, and a final check about a week after sealing removes every trap."
+        "notes": "Seals first, then traps the rats left inside. Trap checks and pickup only when the customer asks; no trip is planned (owner 2026-12-28)."
       },
       {
         "visit": 7,
         "month": "Any",
         "primary": "Rodent Exclusion Re-inspection\nCheck each numbered seal: intact, chewed, pulled or moved; photograph each\nInspect top down for new entries, fresh droppings, rub marks or gnawing\nTraps still in, every entry closed (new ones too), no catches and no fresh signs: count out and remove every trap against the hatch count tag (record Traps removed)\nOtherwise leave the traps in: ask about peanut allergies in the home, then rebait (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nCheck for bats and live animals before closing any reopened entry\nFailed seal: repair only under an active exclusion guarantee that covers the cause; otherwise quote it. Quote a new entry separately",
-        "secondary": "Fresh activity inside, every seal intact: look for a missed entry before quoting trapping",
+        "secondary": "Bats found: stop and call the office. Nothing is sealed Apr 15 to Aug 15; other times a one-way device runs 4 nights in a row above 50°F first\nFresh activity inside, every seal intact: look for a missed entry before quoting trapping",
         "material_cost": "materials",
         "labor_cost": "standard",
         "tiers": {
@@ -2821,8 +2834,12 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Exclusion follow-up, about a week after sealing: any traps left in come out here once it is quiet. No new traps and no poison bait.",
+        "notes": "Re-inspection of the sealed entries, only when one is booked; none is planned (owner 2026-12-28). Traps left in come out here once it is quiet. No new traps and no poison bait.",
         "lineMeta": {
+          "Bats found: stop and call the office. Nothing is sealed Apr 15 to Aug 15; other times a one-way device runs 4 nights in a row above 50°F first": {
+            "scope": "exterior",
+            "treatmentApplied": false
+          },
           "Traps still in, every entry closed (new ones too), no catches and no fresh signs: count out and remove every trap against the hatch count tag (record Traps removed)": {
             "scope": "interior",
             "treatmentApplied": false
@@ -2889,7 +2906,7 @@
         "visit_type": "Roof-Entry Cover / Bird Box Installation",
         "stepsOnly": true,
         "primary": "Roof-Entry Cover / Bird Box Installation\nCheck overhead power lines and set level, secure ladder footing before roof-edge access\nInspect roof-wall junction, soffit returns, and vents for bats or live animals before sealing (Florida bat maternity blackout Apr 15 to Aug 15: never seal occupied bat roosts)\nMeasure, cut, and fit galvanized flashing or a 1/4 in wire mesh (hardware cloth) bird box with self-tapping screws and washers and exterior sealant\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nPhotograph every finished cover before and after installation",
-        "secondary": "Never use foam. Chicken wire is not exclusion\nQuote additional roofline entries or attic trapping separately if fresh rodent evidence is present",
+        "secondary": "Bats found: stop and call the office. Nothing is sealed Apr 15 to Aug 15; other times a one-way device runs 4 nights in a row above 50°F first\nPest block foam only behind mesh or flashing, never alone. No chicken wire. Never put mesh on a dryer vent\nQuote additional roofline entries or attic trapping separately if fresh rodent evidence is present",
         "material_cost": "materials",
         "labor_cost": "scope",
         "notes": "Mechanical exclusion cover only; zero rodenticide or spray prefilled."
@@ -2899,8 +2916,8 @@
         "month": "Any",
         "visit_type": "Rodent Trapping, Exclusion & Sanitation",
         "stepsOnly": true,
-        "primary": "Rodent Trapping, Exclusion & Sanitation\nPut on biohazard PPE (nitrile gloves, eye protection; fit-tested P100 half-mask for heavy sanitation)\nWet droppings and nesting with 1 part bleach to 9 parts water, wait 5 minutes, and double-bag; never sweep or vacuum dry droppings or saturate drywall\nIf exclusion is in scope: check for bats and live animals first (Apr 15 to Aug 15 bat maternity blackout), then seal entries: steel wool, then sealant; wire mesh or sheet metal on big gaps; mortar at tile eaves\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nFasten mesh with self-tapping screws and washers, fold cut edges under, leave no loose edge\nAttic trapping: ask about peanut allergies (if so, Provoke Pro nut-free lure or dried fruit), fasten the Victor M326 traps this attic needs, 8 at most, spread out, numbered from A1; hang a dated hatch count tag; photo each trap and seal\nAfter bleach dries, apply Biokleen Bac-Out enzyme odor spray to accessible soiled zones if needed (never mix with bleach) and document inaccessible limits",
-        "secondary": "Never use foam. Chicken wire is not exclusion\nTell the customer: call on a snap or odor. Sealing done: the final check is about a week later. The traps come out once it is quiet",
+        "primary": "Rodent Trapping, Exclusion & Sanitation\nPut on biohazard PPE (nitrile gloves, eye protection; fit-tested P100 half-mask for heavy sanitation)\nWet droppings and nesting with 1 part bleach to 9 parts water, wait 5 minutes, and double-bag; never sweep or vacuum dry droppings or saturate drywall\nIf exclusion is in scope: check for bats and live animals first (Apr 15 to Aug 15 blackout), then seal entries: steel wool and sealant in dry indoor spots; 1/4 in wire mesh or sheet metal outside and on big gaps; mortar at tile eaves\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nFasten mesh with hex-head self-tapping screws and rubber-backed washers; on block or stucco, pre-drill for concrete screws. Fold cut edges under, leave no loose edge\nAttic trapping: ask about peanut allergies (if so, Provoke Pro nut-free lure or dried fruit), fasten the Victor M326 traps this attic needs, 8 at most, spread out, numbered from A1; hang a dated hatch count tag; photo each trap and seal\nAfter bleach dries, apply Biokleen Bac-Out enzyme odor spray to accessible soiled zones if needed (never mix with bleach) and document inaccessible limits",
+        "secondary": "Bats found: stop and call the office. Nothing is sealed Apr 15 to Aug 15; other times a one-way device runs 4 nights in a row above 50°F first\nPest block foam only behind mesh or flashing, never alone. No chicken wire. Never put mesh on a dryer vent\nTell the customer: call on a snap or odor, or to have the traps picked up. No return trip is booked",
         "material_cost": "materials",
         "labor_cost": "scope",
         "notes": "Combined trapping and sanitation (plus exclusion when sold): preserves biohazard PPE, bleach soak, and trap-map rules."

@@ -821,7 +821,7 @@ describe('every route_feedback writer takes the route_decisions row lock (codex 
   const fs = require('fs');
   const path = require('path');
 
-  test('the only writers are admin-triage upsertFeedback and the ai-assistant route-feedback handler, both via withLockedRouteDecisions', () => {
+  test('the only writer is admin-triage upsertFeedback, via withLockedRouteDecisions', () => {
     const root = path.join(__dirname, '..');
     const writers = [];
     const walk = (dir) => {
@@ -833,7 +833,7 @@ describe('every route_feedback writer takes the route_decisions row lock (codex 
       }
     };
     walk(root);
-    expect(writers.sort()).toEqual(['routes/admin-triage.js', 'routes/ai-assistant.js']);
+    expect(writers.sort()).toEqual(['routes/admin-triage.js']);
     for (const f of writers) {
       const src = fs.readFileSync(path.join(root, f), 'utf8');
       expect(src).toMatch(/withLockedRouteDecisions/);
@@ -841,9 +841,6 @@ describe('every route_feedback writer takes the route_decisions row lock (codex 
     const triage = fs.readFileSync(path.join(root, 'routes/admin-triage.js'), 'utf8');
     expect(triage).toMatch(/withLockedRouteDecisions\(db, \{ callLogId, mode: 'enforce' \}, async \(trx, rows\) => \{[\s\S]*?trx\('route_feedback'\)/);
     expect(triage).not.toMatch(/db\('route_feedback'\)\s*\.insert/);
-    const ai = fs.readFileSync(path.join(root, 'routes/ai-assistant.js'), 'utf8');
-    expect(ai).toMatch(/withLockedRouteDecisions\(db, \{[\s\S]*?writeFeedback\(trx, picked\.decision\)/);
-    expect(ai).not.toMatch(/db\('route_feedback'\)\s*\.insert/);
   });
 
   test('withLockedRouteDecisions locks the call\'s decision rows FOR UPDATE inside the transaction, then hands them over', async () => {
@@ -861,7 +858,6 @@ describe('every route_feedback writer takes the route_decisions row lock (codex 
     expect(seen).toEqual([{ id: 'rd-1' }]);
     // the call row first (codex #5446 r1 P1), then the decision rows
     expect(sqls[0].sql).toMatch(/^select "id" from "call_log" where "id" = \? limit \? for update$/i);
-    // ...read with its revision (xmin as text) for the displayed-revision check
-    expect(sqls[1].sql).toMatch(/^select \*, route_decisions\.xmin::text AS revision from "route_decisions" where "call_log_id" = \? and "id" = \? and "mode" = \? for update$/i);
+    expect(sqls[1].sql).toMatch(/^select \* from "route_decisions" where "call_log_id" = \? and "id" = \? and "mode" = \? for update$/i);
   });
 });

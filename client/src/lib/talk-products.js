@@ -14,6 +14,7 @@ import { applyPropertySizedPestRows } from './fast-complete-dosage';
 import { inOneUnit } from './pest-sheet-rows';
 import { pickedFeetByStop, shownFeetByStop } from './pest-tanks';
 import { atMixedRate } from './spray-gallons';
+import { amountByHand } from './fast-complete-voice-plan';
 
 const USUAL_RE = /\b(?:the|our|my|did)\s+usual\b|\busual\s+(?:mix|spray|treatment|outside|exterior|perimeter|service|products?)\b|\bhouse\s+mix\b/i;
 const NOT_BEFORE_RE = /\b(?:not|no|never|without|skipped|skip|instead\s+of|except|didn['’]?t|did\s+not|couldn['’]?t|could\s+not|wasn['’]?t)\b[^.;!?]{0,30}$/i;
@@ -136,11 +137,11 @@ export function withTalkRules(fill, { note, usualIds, mix, rows }) {
   const without = (key) => leftOut.keys.has(keyOf.get(key)) || (keyOf.get(key) === 'surfactant' && leftOut.keys.has('crosscheck'));
   const contradicted = rows.filter((row) => row.active !== false && !said.has(id(row.productId)) && without(id(row.productId)));
   // An amount the technician set by hand is theirs: that one is asked about.
-  const dropped = contradicted.filter((row) => !row.amountPicked).map((row) => id(row.productId));
+  const dropped = contradicted.filter((row) => !amountByHand(row)).map((row) => id(row.productId));
   // Words that name what was used replace the mix on the sheet; a note that names none of it leaves it there.
   const named = products.some((product) => keyOf.has(id(product.productId)));
   const crosscheckSaid = [...said].some((key) => keyOf.get(key) === 'crosscheck');
-  const stands = (row) => said.has(id(row.productId)) || row.amountPicked || (crosscheckSaid && mixKeyOf(row.name) === 'surfactant');
+  const stands = (row) => said.has(id(row.productId)) || amountByHand(row) || (crosscheckSaid && mixKeyOf(row.name) === 'surfactant');
   if (!usual && (named || saysNoUsualMix(note))) {
     dropped.push(...rows.filter((row) => row.fromMix && row.active !== false && !stands(row)).map((row) => id(row.productId)).filter((key) => !dropped.includes(key)));
   }
@@ -160,7 +161,7 @@ export function withTalkRules(fill, { note, usualIds, mix, rows }) {
   const place = (product) => { const at = mix.findIndex((row) => id(row.productId) === id(product.productId)); return at < 0 ? mix.length : at; };
   products.sort((a, b) => place(a) - place(b));
   const unclear = (fill.unclear || []).filter((item) => !isAnswered(String(item?.heard || ''), usual, leftOut));
-  const asked = contradicted.filter((row) => row.amountPicked).map((row) => ({ heard: row.name, reason: 'negated_product' }));
+  const asked = contradicted.filter((row) => amountByHand(row)).map((row) => ({ heard: row.name, reason: 'negated_product' }));
   return { ...fill, products, unclear: [...unclear, ...asked], dropped, kept: rows.filter((row) => !dropped.includes(id(row.productId))) };
 }
 

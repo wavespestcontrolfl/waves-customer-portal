@@ -312,6 +312,118 @@ suite('commands from the glasses', () => {
       expect(mockModel).not.toHaveBeenCalled();
     });
 
+    describe('said with no signal and sent later', () => {
+      const LATER = 5000; // said just before, so a run after midnight still has the same day
+      const late = (text, over = {}) => say(text, { late: true, at: Date.now() - LATER, ...over });
+      beforeEach(() => { process.env.GATE_GLASSES_LATE_COMMANDS = 'true'; process.env.GATE_GLASSES_SOS = 'true'; });
+      afterEach(() => { delete process.env.GATE_GLASSES_LATE_COMMANDS; delete process.env.GATE_GLASSES_SOS; });
+
+      const note = (id) => uses('add_house_note', { customer_id: id, note: 'The gate sticks' });
+      const waiting = async () => Number((await db('ib_pending_actions').where({ requested_by: owner, status: 'pending' }).count('* as n').first()).n);
+
+      test('a house note makes a card, says from when it is, and the same id runs once', async () => {
+        const { id: customer } = await visitFor('Ida');
+        const id = uuid(), text = `House note for Ida ${name}: the gate sticks`;
+        mockModel.mockResolvedValueOnce(uses('discover_capabilities', { query: 'house note' })).mockResolvedValueOnce(note(customer)).mockResolvedValueOnce(words('It waits on the card.'));
+        const { body } = await late(text, { id });
+        expect(body).toMatchObject({ cardId: expect.any(String), ends: 'phone', keep: true, say: expect.stringMatching(/^From \d+:\d\d [AP]M, with no signal\. .*It waits on your phone\.$/) });
+        const asked = mockModel.mock.calls.length;
+        expect((await late(text, { id })).body.say).toMatch(/I have that one already\. Look at your phone\.$/);
+        expect(mockModel).toHaveBeenCalledTimes(asked);
+      }, 30000);
+
+      test.each([['first', true], ['after the card', false]])('whatever the model makes of allowed words, another change, asked for %s, is refused, the card beside it is taken back, and he says it again', async (_order, isFirst) => {
+        const { id: customer, visitId } = await visitFor('Ivy');
+        const text = `House note for Ivy ${name}: the gate sticks, and Friday fits better`;
+        const before = await waiting();
+        const find = (query) => uses('discover_capabilities', { query });
+        const other = uses('assign_technician', { service_ids: [visitId], technician_name: 'Synthetic glasses owner' });
+        mockModel.mockResolvedValueOnce(find('house note')).mockResolvedValueOnce(find('assign technician'));
+        for (const step of isFirst ? [other, note(customer)] : [note(customer), other]) mockModel.mockResolvedValueOnce(step);
+        mockModel.mockResolvedValue(words('Both wait on the card.'));
+        const { body } = await late(text);
+        mockModel.mockReset();
+        expect(body).toMatchObject({ again: true, ends: null, say: expect.stringContaining('Nothing was done.') });
+        expect(body).not.toHaveProperty('cardId');
+        expect(await waiting()).toBe(before);
+        expect((await rows())[0]).toMatchObject({ outcome: 'say_again' });
+      }, 30000);
+
+      test('the answer "say it again" was lost on its way: the same id gets it once more and runs nothing', async () => {
+        const id = uuid(), text = 'Email Ida that I finished the treatment';
+        const { body } = await late(text, { id });
+        expect(body).toMatchObject({ again: true });
+        expect((await late(text, { id })).body).toMatchObject({ again: true, ends: null, say: expect.stringContaining(`You said: ${text}. Nothing was done.`) });
+        expect(mockModel).not.toHaveBeenCalled();
+      });
+
+      test('a late command that needs an answer is said again: his next words are for now', async () => {
+        mockModel.mockResolvedValueOnce(words('Which house do you mean?'));
+        expect((await late('Add a house note, the gate sticks')).body).toMatchObject({ again: true, ends: null });
+        mockModel.mockResolvedValueOnce(unknown()).mockResolvedValueOnce(words('Which one?'));
+        await say('Text her');
+        expect(JSON.stringify(longCalls().at(-1).messages)).not.toContain('gate sticks');
+      }, 30000);
+
+      test.each([
+        ['words that point at the moment', 'What is my next stop?', {}],
+        ['a message', 'Email Ida that I finished the treatment', {}],
+        ['a change that is not on the list', 'Move Ida to Friday', {}],
+        ['words from another day', 'What did we use for Ida', { at: Date.now() - 26 * 60 * 60 * 1000 }],
+        ['words that point at a place, with no visit open', 'Finish this visit', {}],
+        ['a call for help', 'SOS', {}],
+        ['the end of one', 'Cancel the SOS', {}],
+        ['an undo', 'Undo', {}],
+      ])('%s run nothing: he hears them again', async (_label, text, over) => {
+        const { status, body } = await late(text, over);
+        expect(status).toBe(200);
+        expect(body).toMatchObject({ again: true, ends: null, say: expect.stringContaining(`You said: ${text.replace(/\?$/, '')}. Nothing was done.`) });
+        expect(body).not.toHaveProperty('cardId');
+        expect(mockModel).not.toHaveBeenCalled();
+        expect((await rows())[0]).toMatchObject({ outcome: 'say_again', task_id: null });
+      });
+
+      test('it is not told of a question asked since, nor of the stop he is at now: only the visit of the moment he spoke', async () => {
+        const { visitId } = await visitFor('Jan', 0);
+        await db('scheduled_services').where({ id: visitId }).update({ technician_id: owner, status: 'on_site' });
+        mockModel.mockResolvedValueOnce(unknown()).mockResolvedValueOnce(words('Which product do you mean?'));
+        expect((await say('How much is there?')).body.say).toBe('Which product do you mean?');
+        const told = async (ask, over) => {
+          mockModel.mockReset();
+          if (ask === say) mockModel.mockResolvedValueOnce(unknown());
+          mockModel.mockResolvedValueOnce(words('It is on the list below.'));
+          await ask('What is the gate like', over);
+          return JSON.stringify(longCalls().at(-1).messages);
+        };
+        expect(await told(say)).toContain('current_stop_hint');
+        expect(await told(late)).not.toMatch(new RegExp(`current_stop_hint|${visitId}|Which product`));
+        expect(await told(late, { visitId })).toContain(visitId);
+        await db('scheduled_services').where({ id: visitId }).update({ technician_id: null });
+      }, 30000);
+
+      test.each([['the switch off', () => { delete process.env.GATE_GLASSES_LATE_COMMANDS; }, {}], ['no `late` mark', () => {}, { late: undefined }], ['a time in the future', () => {}, { at: Date.now() + 600000 }],
+        ['a time before any pass', () => {}, { at: Date.now() - 8 * 24 * 60 * 60 * 1000 }]])('%s: old words are refused as before', async (_label, change, over) => {
+        change();
+        const { status, body } = await late('Move Ida to Friday', { at: Date.now() - 200000, ...over });
+        expect([status, body.say]).toEqual([409, 'That came too late. Say it again.']);
+        expect(mockModel).not.toHaveBeenCalled();
+      });
+
+      test('the switch off: a kept command is refused also when it is only seconds old, never taken for one said now', async () => {
+        delete process.env.GATE_GLASSES_LATE_COMMANDS;
+        const { status, body } = await late('Text the customer I am on my way');
+        expect([status, body.say]).toEqual([409, 'That came too late. Say it again.']);
+        expect(mockModel).not.toHaveBeenCalled();
+      });
+
+      test('the iPhone is told it may keep words only while the switch is on', async () => {
+        const answer = async () => { mockModel.mockResolvedValueOnce(unknown()).mockResolvedValueOnce(words('Which one?')); return (await say('Order it')).body; };
+        expect(await answer()).toMatchObject({ keep: true });
+        delete process.env.GATE_GLASSES_LATE_COMMANDS;
+        expect(await answer()).not.toHaveProperty('keep');
+      }, 30000);
+    });
+
     test('every body is read as JSON of at most 16kb, whatever type it says', async () => {
       const raw = (type, body) => fetch(`${origin}/api/glasses/command`, { method: 'POST', headers: { Authorization: `Bearer ${pass}`, 'Content-Type': type }, body }).then((response) => response.status);
       expect(await raw('application/json', '{"id":')).toBe(400);
@@ -328,6 +440,72 @@ suite('commands from the glasses', () => {
       mockModel.mockResolvedValueOnce(unknown()).mockResolvedValueOnce(uses('get_customer_detail', { customer_id: id })).mockResolvedValueOnce(words('Dee owes $120.'));
       expect((await say(`what does Dee ${name} owe`)).body).toEqual({ say: "It's on your phone.", ends: 'phone' });
     }, 30000);
+
+    describe('answers about a stop, in sentences made by code', () => {
+      const LOOKUPS = ['get_my_route', 'get_stop_details', 'get_service_history'];
+      const ask = async (tool, input) => {
+        mockModel.mockResolvedValueOnce(unknown()).mockResolvedValueOnce(uses(tool, input)).mockResolvedValueOnce(words('The gate code is 4821 and she owes $120.'));
+        return (await say('tell me about it')).body;
+      };
+      const offered = () => longCalls()[0].tools.map((tool) => tool.name).filter((tool) => LOOKUPS.includes(tool)).sort();
+      beforeEach(() => { process.env.GATE_GLASSES_ANSWERS = 'true'; });
+      afterEach(() => { delete process.env.GATE_GLASSES_ANSWERS; });
+
+      test('his next stop is his own, not another technician\'s earlier one', async () => {
+        const other = await visitFor('Abe', 0);
+        await db('scheduled_services').where({ id: other.visitId }).update({ window_start: '07:00' });
+        const { visitId } = await visitFor('Bea', 0);
+        await db('scheduled_services').where({ id: visitId }).update({ technician_id: owner });
+        const { say: heardText, ends } = await ask('get_my_route', {});
+        expect(heardText).toMatch(new RegExp(`^Your next stop is Bea ${name} at 9 AM, Quarterly Pest Control Service, \\d+ Example Street\\. It is your last one today\\.$`));
+        expect(ends).toBeNull();
+        expect((await rows())[0]).toMatchObject({ outcome: 'answered', action: 'get_my_route' });
+        expect(offered()).toEqual(LOOKUPS.slice().sort());
+        await db('scheduled_services').where({ id: visitId }).update({ status: 'cancelled' });
+        expect((await ask('get_my_route', {})).say).toBe('You have no more stops today.');
+      }, 30000);
+
+      test('a visit on hold is no next stop, and asked for by name it is called on hold', async () => {
+        const [held, open] = [await visitFor('Oona', 0), await visitFor('Pia', 0)];
+        await db('scheduled_services').whereIn('id', [held.visitId, open.visitId]).update({ technician_id: owner });
+        await db('scheduled_services').where({ id: held.visitId }).update({ window_start: '07:00', held_at: new Date() });
+        process.env.GATE_VISIT_HOLD = 'true';
+        try {
+          expect((await ask('get_my_route', {})).say).toMatch(new RegExp(`^Your next stop is Pia ${name} .* It is your last one today\\.$`));
+          expect((await ask('get_stop_details', { customer_id: held.id })).say).toBe(`Oona ${name}, Quarterly Pest Control Service today at 7 AM, on hold.`);
+        } finally {
+          delete process.env.GATE_VISIT_HOLD;
+          await db('scheduled_services').whereIn('id', [held.visitId, open.visitId]).update({ status: 'cancelled' });
+        }
+      }, 30000);
+
+      test('a stop: pets and access aloud, the code and the notes only on the phone', async () => {
+        const { id, visitId } = await visitFor('Cal', 0);
+        await db('scheduled_services').where({ id: visitId }).update({ notes: 'Unhappy about the last bill' });
+        await db('property_preferences').insert({ customer_id: id, property_gate_code: '4821', pet_details: 'Two dogs in the yard', access_notes: 'Side gate, code 4821' });
+        const answer = await ask('get_stop_details', { customer_id: id });
+        expect(answer).toEqual({ say: `Cal ${name}, Quarterly Pest Control Service today at 9 AM. On your phone: a gate or door code and notes. Pets: Two dogs in the yard.`, ends: 'phone' });
+        await db('property_preferences').where({ customer_id: id }).del();
+      }, 30000);
+
+      test('the last visit and what was used', async () => {
+        const { id } = await visitFor('Deb');
+        const [record] = await db('service_records').insert({ customer_id: id, technician_id: owner, service_type: 'Lawn Care', service_date: '2026-11-30', status: 'completed' }).returning('id');
+        await db('service_products').insert({ service_record_id: record.id, product_name: 'Fixture Barrier', total_amount: 6, amount_unit: 'fl_oz' });
+        expect(await ask('get_service_history', { customer_id: id })).toEqual({ ends: null,
+          say: `The last report for Deb ${name} is from Monday, November 30, Lawn Care, by Synthetic glasses owner. Used 6 fluid ounces of Fixture Barrier.` });
+        await db('service_products').where({ service_record_id: record.id }).del();
+        await db('service_records').where({ id: record.id }).del();
+      }, 30000);
+
+      test('switched off, nothing of it is said or offered', async () => {
+        delete process.env.GATE_GLASSES_ANSWERS;
+        const { id } = await visitFor('Wyn', 0);
+        expect(await ask('get_stop_details', { customer_id: id })).toEqual({ say: "It's on your phone.", ends: 'phone' });
+        expect(offered()).toEqual([]);
+        expect(JSON.stringify(longCalls()[0].system)).not.toContain('get_service_history');
+      }, 30000);
+    });
 
     test('a question he heard may be answered by the next command; any other command starts new', async () => {
       mockModel.mockResolvedValueOnce(unknown()).mockResolvedValueOnce(words('Which product do you mean?'));
@@ -577,6 +755,90 @@ suite('commands from the glasses', () => {
       expect(mockS3).not.toHaveBeenCalled();
     }, 30000);
 
+    describe('and what it shows', () => {
+      const NEWER = '2026-12-28T15:10:00Z';
+      const label = async (visitId, over, ...input) => {
+        mockModel.mockReset();
+        mockModel.mockResolvedValueOnce(unknown());
+        for (const each of input) mockModel.mockResolvedValueOnce(uses('label_visit_photo', { appointment_id: visitId, ...each }));
+        mockModel.mockResolvedValueOnce(words('Can you say that again in a minute, when the photo is in Waves?'));
+        return (await say('That photo is termite tubes on the garage wall', { visitId, ...over })).body;
+      };
+      const TUBES = { label: 'Termite tubes on the garage wall' };
+      const labels = async (visitId) => (await saved(visitId).orderBy('captured_at')).map(({ caption, photo_type }) => [caption, photo_type]);
+      beforeAll(() => { Object.assign(process.env, { GATE_IB_LABEL_PHOTO: 'true', GATE_GLASSES_PRESS_FINISH: 'true', GATE_IB_COMPLETE_VISIT: 'true' }); });
+      afterAll(() => { for (const gate of ['GATE_IB_LABEL_PHOTO', 'GATE_GLASSES_PRESS_FINISH', 'GATE_IB_COMPLETE_VISIT']) delete process.env[gate]; });
+
+      test('he hears the label with the time of the photo he took last, and two presses save it on that one', async () => {
+        const visitId = await mine('Abe');
+        await photo(visitId, jpeg());
+        await photo(visitId, jpeg(), { at: NEWER });
+        const card = await label(visitId, { photoAt: takenAt }, { ...TUBES, photo_type: 'issue' });
+        expect(card).toMatchObject({ ends: 'press', say: `Label the 10:04 AM photo for Abe ${name}: Termite tubes on the garage wall. It is marked as a problem photo. The customer reads it on the report. Press twice to save it.` });
+        expect(await labels(visitId)).toEqual([[null, 'progress'], [null, 'progress']]);
+        expect((await press(card)).body).toEqual({ done: true, say: 'Done.' });
+        expect(await labels(visitId)).toEqual([[TUBES.label, 'issue'], [null, 'progress']]);
+      }, 60000);
+
+      test('a photo that is not here yet: no other photo takes its label, and he is asked to say it again', async () => {
+        const visitId = await mine('Bo');
+        await photo(visitId, jpeg());
+        const body = await label(visitId, { photoAt: NEWER }, TUBES);
+        expect(body).toMatchObject({ ends: null, say: 'Can you say that again in a minute, when the photo is in Waves?' });
+        expect(body).not.toHaveProperty('cardId');
+        expect(await labels(visitId)).toEqual([[null, 'progress']]);
+      }, 60000);
+
+      test('no photo time with his words, for the last press saved none: the photo before it takes no label', async () => {
+        const visitId = await mine('Bea');
+        await photo(visitId, jpeg());
+        expect(await label(visitId, {}, TUBES)).not.toHaveProperty('cardId');
+        expect(JSON.stringify(mockModel.mock.calls.at(-1))).toContain('no_new_photo');
+        expect(await labels(visitId)).toEqual([[null, 'progress']]);
+      }, 60000);
+
+      test('a photo that changed after the readback keeps what it says', async () => {
+        const visitId = await mine('Cy');
+        await photo(visitId, jpeg());
+        const card = await label(visitId, { photoAt: takenAt }, TUBES);
+        await saved(visitId).update({ caption: 'Typed on the phone' });
+        expect((await press(card)).body.done).toBe(false);
+        expect(await labels(visitId)).toEqual([['Typed on the phone', 'progress']]);
+      }, 60000);
+
+      test.each([['a gate code', { label: 'The gate code is 4821#' }], ['words no customer may read', { label: 'Safe for pets and kids' }]])('%s makes no card', async (_label, input) => {
+        const visitId = await mine('Di');
+        await photo(visitId, jpeg());
+        expect(await label(visitId, { photoAt: takenAt }, input)).not.toHaveProperty('cardId');
+        expect(await labels(visitId)).toEqual([[null, 'progress']]);
+      }, 60000);
+
+      test('the front yard photo of the lawn check takes no label, and neither does another photo', async () => {
+        const visitId = await mine('Ed');
+        await photo(visitId, jpeg(), { at: '2026-12-28T14:00:00Z' });
+        const { customer_id: customerId } = await db('scheduled_services').where({ id: visitId }).first('customer_id');
+        const [{ id: assessment }] = await db('lawn_assessments').insert({ customer_id: customerId, service_id: visitId, service_date: addDays(0) }).returning('id');
+        await db('lawn_assessment_photos').insert({ assessment_id: assessment, customer_id: customerId, s3_key: 'synthetic/front.jpg', filename: 'glasses-front-abc.jpg' });
+        const { executePhotoLabelTool } = require('../services/intelligence-bar/photo-label-tools');
+        expect(await executePhotoLabelTool('label_visit_photo', { appointment_id: visitId, ...TUBES }, { photoTakenAt: '2026-01-01T15:04:05Z' })).toMatchObject({ code: 'in_lawn_check' });
+        await db('lawn_assessment_photos').where({ assessment_id: assessment }).del();
+        await db('lawn_assessments').where({ id: assessment }).del();
+      }, 60000);
+
+      test('from the box it is the newest photo, and a finished visit takes none', async () => {
+        const visitId = await mine('Flo');
+        await photo(visitId, jpeg(), { at: NEWER });
+        await photo(visitId, jpeg());
+        const { executePhotoLabelTool } = require('../services/intelligence-bar/photo-label-tools');
+        const ask = () => executePhotoLabelTool('label_visit_photo', { appointment_id: visitId, ...TUBES });
+        expect(await ask()).toMatchObject({ preview: true, taken_at: '10:10 AM' });
+        const { customer_id: customerId } = await db('scheduled_services').where({ id: visitId }).first('customer_id');
+        const [{ id: record }] = await db('service_records').insert({ customer_id: customerId, scheduled_service_id: visitId, service_date: addDays(0), service_type: 'Pest' }).returning('id');
+        expect(await ask()).toMatchObject({ code: 'visit_completed' });
+        await db('service_records').where({ id: record }).del();
+      }, 60000);
+    });
+
     test('stays on the phone when the visit has ten', async () => {
       const visitId = await mine('Yul');
       const first = jpeg();
@@ -646,6 +908,24 @@ suite('commands from the glasses', () => {
       expect(complete).toHaveBeenCalledTimes(1);
       expect(complete.mock.calls[0][0]).toMatchObject({ serviceId: card.visitId, body: { customerRecap: 'Treated the outside for ants.', sendCompletionSms: true, products: [{ productId: product.id, totalAmount: 4 }] } });
       expect((await rows())[0]).toMatchObject({ press_outcome: 'completed' });
+    }, 30000);
+
+    test('with the minute on: two presses send nothing yet, and "undo" stops it with no model and no card', async () => {
+      Object.assign(process.env, { GATE_IB_UNDO_VISIT: 'true', GATE_FAST_COMPLETE_UNDO_SEND: 'true' });
+      try {
+        const card = await finish('Wes');
+        expect((await press(card)).body).toEqual({ done: true, say: 'It goes out in one minute. Say undo to stop it.' });
+        expect(complete).not.toHaveBeenCalled();
+        mockModel.mockClear();
+        expect((await say('Undo that.')).body).toEqual({ say: `Stopped. Nothing was sent or billed. The visit for Wes ${name} is open again.`, ends: null });
+        expect((await say('Undo')).body.say).toBe('That one is stopped already.');
+        expect(mockModel).not.toHaveBeenCalled();
+        expect((await rows())[0]).toMatchObject({ outcome: 'answered', action: 'undo_visit', card_id: null });
+        expect(await db('staged_service_completions').where({ scheduled_service_id: card.visitId }).pluck('status')).toEqual(['cancelled']);
+      } finally {
+        delete process.env.GATE_IB_UNDO_VISIT; delete process.env.GATE_FAST_COMPLETE_UNDO_SEND;
+        await db('staged_service_completions').where({ created_by_technician_id: owner }).del();
+      }
     }, 30000);
 
     test('a visit that changed after he heard the card is not finished', async () => {
