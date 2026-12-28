@@ -99,6 +99,26 @@ postgres('records looked at once a week (live Postgres)', () => {
     expect((await check('number_prepaid')).line).toBe("Prepaid plans: 1 with $200 more in the job costs than their visits' share of the year (Sample Customer).");
   });
 
+  test('prepaid plans: two homes on the same plan keep their own visits', async () => {
+    const homes = [randomUUID(), randomUUID()];
+    for (const [i, id] of homes.entries()) await trx('customer_properties').insert({ id, customer_id, address_line1: `${i} Sample St`, city: 'Bradenton', zip: '34201', is_primary: i === 0 });
+    const plans = [await paidYear({ coverage_visit_count: 2 }), await paidYear({ coverage_visit_count: 2 })];
+    for (const [i, property_id] of homes.entries()) {
+      await visit('2003-07-01', { property_id }, 200); // the first one often has no link
+      await visit('2003-10-01', { property_id, annual_prepay_term_id: plans[i] }, 200);
+    }
+    expect(await check('number_prepaid')).toEqual({ off: false, line: 'Prepaid plans: all 2 match the visits sold and paid.' });
+  });
+
+  test('prepaid plans: an ended year still short is named, and so is unbilled work before the next one', async () => {
+    await paidYear({ term_start: '2002-07-01', term_end: '2003-06-30', coverage_visit_count: 2 });
+    await paidYear({ term_start: '2003-08-01', term_end: '2004-07-31', coverage_visit_count: 1 });
+    await visit('2003-02-01', {}, 200);
+    await visit('2003-07-10');
+    await visit('2003-09-01', {}, 400);
+    expect((await check('number_prepaid')).line).toBe('Prepaid plans: 1 with fewer visits done and booked than were sold (Sample Customer); 1 visit after the paid year ended, with no bill (Sample Customer).');
+  });
+
   test('prepaid plans: work after the paid year with no bill is named, a billed visit is not', async () => {
     await paidYear({ term_start: '2002-11-01', term_end: '2003-10-31', coverage_visit_count: 1 });
     await visit('2003-02-01', {}, 400);
