@@ -190,7 +190,7 @@ function Generics({ pairs, possible }) {
       {known.map((pair) => <Generic key={`${pair.brandId} ${pair.generic}`} pair={pair} />)}
       {unknown.length > 0 && (
         <details className="p-4">
-          <summary className="cursor-pointer text-ui-body">No price to compare, do not use ({unknown.length})</summary>
+          <summary className="cursor-pointer text-ui-body">No price we can buy at now, do not buy yet ({unknown.length})</summary>
           <ul className="mt-2 grid gap-1">
             {unknown.map((pair) => <li key={`${pair.brandId} ${pair.generic}`} className="break-words text-ui-body text-ink-secondary">{pair.generic}, for {pair.brand}</li>)}
           </ul>
