@@ -12,6 +12,7 @@
  *   GATE_EMAIL_LIKE=true (owner 2026-12-25 "finish the email", $0/mo, dark by default because a tap emails a customer: the thumbs-up on a received email sends its sender one Gmail reaction; strict `=== 'true'`, read at call time by emailLikeLive(). Off = no button and the route refuses; reactions people send still show on their email)
  *   GATE_EMAIL_FILE_CLEANUP=true (owner 2026-12-23 "both", $0/mo, dark by default because it deletes stored files: the nightly retention run deletes stored copies of email attachments 30 days after upload, except copies a scheduled email still needs)
  *   GATE_TECH_PRICE_CHANGES=true (owner 2026-12-23 "You might need to edit prices", $0/mo, dark by default because it changes what a customer is billed: a technician may change the price of an open visit on their own route, or add an item or discount at its checkout, with a short reason, and the admins get a Billing bell each time. One visit, never its series; no limit on the amount. Off = only the office changes a price. Read at call time via techPriceChangesLive(), strict 'true'. Owner-flip only. Kill = unset.)
+ *   GATE_UNDO_PAYMENT_CORRECTION=true (owner 2026-12-28: after an undone payment the customer was already told about, the Undo payment window offers a short text already written; only a person's Send sends it, $0/mo, dark until the owner approves the words, unset = no offer)
  *   GATE_TECH_BILLING=true (owner 2026-12-22, a technician handles billing for customers on their own route and the admins get a Billing bell each time, $0/mo, dark by default because it records money: with it on, a technician whose Team tab switch Can handle billing (technicians.can_manage_billing, off for everyone) is on may switch a visit to annual prepay, collect that prepay by Tap to Pay, record a cash or check payment, void an invoice and refund a payment. Off = those routes stay admin only. Read at call time via techBillingLive(), strict 'true'. Owner-flip only. Kill = unset.)
  *   GATE_ASSESSMENT_ESTIMATE_PAGE=true (owner 2026-12-20 "go ahead and build", dark by default: the one switch for every customer-facing part of the photo assessment with built-in estimate build. On: Send report in /admin/lawn-assessments can text the report link as well as email it [sms_templates assessment_report_link, sent through send-customer-message.js, so the STOP list, sms_enabled and consent apply], and the build's later pieces read this same switch as they land [the assessment section above the price on the estimate page, the combined assessment and estimate send, Send assessment on the Complete assessment sheet]. Off = Send report emails only, as it does today, and a text request is refused 403 GATE_DARK; estimates, booking, payment, reminders and the assessment's own report link are unchanged. A text costs about $0.0083 a segment at 1 or 2 segments, under 10 cents/mo at about four sends a month; free option = email or copy link. Read at call time via assessmentEstimatePageLive(). Customer-comms gate — owner flips. Kill = unset.)
  *   GATE_CONTRACT_THIRD_PARTY_SEND=true (owner 2026-12-19 "do what you rec" -> email first, Fable 5.2 + Astra 6.3 advised, $0/mo, dark by default: enables sending eligible contracts [prep, WDO notice, treatment outlines, Bora-Care, residential pest, lawn & ornamental, rodent exclusion guarantee — excluding FDACS-13692, commercial Net-30, termite annual/bond/builder/warranty, and marketing] by email only to an explicit third-party recipient [property manager, landlord, spouse, authorized agent, or other] with zero customer-contact fallback, customer contact-fanout isolation, disabled third-party SMS and auto-reminders, closeout/composer isolation, mandatory signing-authority attestation on public signing, and "on behalf of" executed PDF stamping. Read at call time via contractThirdPartySendLive(), strict 'true'. Off = UI hidden, API refuses third-party issue/send with 403, and existing customer contract paths stay byte-identical. Customer-comms gate — owner-flip only. Kill = unset.)
@@ -3614,11 +3615,17 @@ const gates = {
   slabBusinessSiteTax: gateEnvValue('GATE_SLAB_BUSINESS_SITE_TAX'),
 
   // Undo last manual payment (owner 2026-10-29, built before partial payments): the office can reverse a cash,
-  // check, Zelle, Venmo, PayPal or other off-Stripe entry recorded by hand, the same Eastern day, before any
-  // receipt or reminder went out (services/invoice-manual-payment-undo.js, POST /admin/invoices/:id/undo-payment).
+  // check, Zelle, Venmo, PayPal or other off-Stripe entry recorded by hand, also on a later day or after its receipt
+  // or a reminder went out (owner 2026-12-28; services/invoice-manual-payment-undo.js, POST /admin/invoices/:id/undo-payment).
   // Read at CALL time via undoManualPaymentLive(); strict `true`, dark by default. Off = the route answers 404
   // and the Invoices page hides the button. Kill switch: unset.
   undoManualPayment: process.env.GATE_UNDO_MANUAL_PAYMENT === 'true',
+
+  // The correction text offered after an Undo (owner 2026-12-28): when the customer already got a receipt or a message about
+  // the undone payment, the Undo window shows a short text already written, and only a person's Send sends it
+  // (services/payment-undo-correction.js, POST /admin/communications/sms). Read at CALL time via undoPaymentCorrectionLive();
+  // strict `true`, dark until the owner approves the words. Off = Undo works the same and offers no text. Kill switch: unset.
+  undoPaymentCorrection: process.env.GATE_UNDO_PAYMENT_CORRECTION === 'true',
 
   // Partial payments (owner 2026-10-29): the Invoices page can record PART of a bill paid by a manual tender (cash, check, Zelle,
   // Venmo, PayPal, other) for a customer who is not on Auto Pay (recordManualPayment in services/invoice-manual-payment.js, POST
@@ -7919,6 +7926,12 @@ module.exports.smsLedgerStallFeedLive = smsLedgerStallFeedLive;
 module.exports.publicWateringPlanLive = publicWateringPlanLive;
 // GATE_UNDO_MANUAL_PAYMENT reader, on its own line so gate PRs never conflict.
 module.exports.undoManualPaymentLive = undoManualPaymentLive;
+// GATE_UNDO_PAYMENT_CORRECTION read at CALL time (so a flip needs no redeploy). Strict `=== 'true'`. On, Undo payment answers with the
+// correction text a person may send. Reader and export sit below the `module.exports = {` reassignment.
+function undoPaymentCorrectionLive() {
+  return process.env.GATE_UNDO_PAYMENT_CORRECTION === 'true';
+}
+module.exports.undoPaymentCorrectionLive = undoPaymentCorrectionLive;
 // GATE_CHECKOUT_TENDER_RECEIPT reader. Below the `module.exports = {` reassignment: an export line above it is wiped.
 module.exports.checkoutTenderReceiptLive = checkoutTenderReceiptLive;
 // GATE_REPORT_AFTER_PAY read at CALL time (so a flip needs no redeploy). Strict `=== 'true'`. On, a payment on the visit day holds an
