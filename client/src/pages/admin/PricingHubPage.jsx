@@ -4,6 +4,7 @@ import { Calculator } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { MARGIN_SAMPLE, MarginCalculator } from "./PricingLogicPage";
 import AdminPriceChangePage from "./AdminPriceChangePage";
+import RealMargins from "./RealMargins";
 import RateReviewPage, { useRateReviewAvailable } from "./RateReviewPage";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { getAdminUser } from "../../lib/adminAuth";
@@ -72,7 +73,7 @@ export default function PricingHubPage() {
   // red is for request failures.
   const flagged = activeArea === "prices" && searchParams.get("focus") === "margin" && <div role="status" className="waves-tint-warn mb-5 rounded-md border px-3 py-2 text-14">Review margin rules{flaggedService ? ` for ${flaggedService.replace(/_/g, " ")}` : ""}. The estimate audit flagged this service below the pricing floor.</div>;
   const pages = {
-    margins: <MarginCalculator sample={sample} onSampleChange={setSample} lastPriceRequest={lastPriceRequest} />,
+    margins: <div className="space-y-5">{isAdmin && <><RealMargins lastPriceRequest={lastPriceRequest} /><h2 className="m-0 text-18 font-medium text-ink-primary">Sample home</h2></>}<MarginCalculator sample={sample} onSampleChange={setSample} lastPriceRequest={lastPriceRequest} /></div>,
     "rate-review": <RateReviewPage embedded />,
     notices: <AdminPriceChangePage embedded />,
   };
