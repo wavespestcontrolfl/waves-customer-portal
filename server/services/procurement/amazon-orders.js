@@ -28,7 +28,7 @@ const RETURN_PATH = '/api/public/amazon-cart';
 const SHOPPING_MS = 2 * 3600 * 1000; // how long the return address works
 const ANSWER_MS = 30000;
 const DEAD_MS = 10 * 60 * 1000; // far past ANSWER_MS: the process that sent it is gone
-const SHOWN_MS = 3 * 24 * 3600 * 1000; // how long a finished order stays in the cart
+const SHOWN_MS = 7 * 24 * 3600 * 1000; // how long a finished order stays in the cart, so a late no from Amazon can be told
 const NOT_TAKEN = new Set([400, 401, 403, 406]); // cXML answers that say the order was refused as it stands
 const UNCLEAR = 'ambiguous_after_submit';
 const STATES = { placing: 'ordering', placed: 'sent', needs_review: 'check', failed: 'stopped' }; // the ledger's word, as the cart shows it
@@ -219,8 +219,8 @@ async function buyCart({ cartId, totalCents, maxCents, adminId, env = process.en
   const config = mustBeOn(env);
   const { cart, order, poNumber } = await db.transaction((trx) => claimCart(trx, { cartId, totalCents, maxCents, adminId, config, env }));
   const body = cxml.orderRequest(headerOf(config), { poNumber, userEmail: config.userEmail, lines: cart.lines, itemCents: cart.item_cents, shippingCents: cart.shipping_cents, taxCents: cart.tax_cents });
-  // Last look before it goes out: if this process stood still long enough for recovery to take the order for lost, nothing is sent.
-  if (await db('vendor_orders').where({ id: order.id, status: 'placing' }).where('updated_at', '>=', new Date(Date.now() - DEAD_MS)).update({ updated_at: new Date() }) !== 1) return { state: 'check' };
+  const lookedAt = Date.now(); // the last look before it goes out: if this process stood still, before it or during it, nothing is sent
+  if (await db('vendor_orders').where({ id: order.id, status: 'placing' }).where('updated_at', '>=', new Date(lookedAt - DEAD_MS)).update({ updated_at: new Date(lookedAt) }) !== 1 || Date.now() - lookedAt > ANSWER_MS) return { state: 'check' };
   const code = await post(config.orderUrl, body, fetchImpl).then(cxml.readStatus).catch((err) => {
     logger.error(`[amazon-cart] ${cart.id} order sent, no answer: ${err.name}`);
     return null;

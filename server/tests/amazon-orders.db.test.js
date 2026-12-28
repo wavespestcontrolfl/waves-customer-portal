@@ -268,6 +268,21 @@ const SKIP = !process.env.DATABASE_URL;
       await amazon.markDeadOrders();
       expect((await order(cart)).status).toBe('needs_review');
     });
+    test('a sender whose last look was answered late sends nothing', async () => {
+      const cart = await waiting();
+      const fetchImpl = status(200);
+      const realNow = Date.now;
+      let late = 0;
+      const answered = () => { late = 11 * 60 * 1000; };
+      const clock = jest.spyOn(Date, 'now').mockImplementation(() => realNow() + late);
+      mockAfterNext = () => conn.once('query-response', answered);
+      try {
+        expect(await buy(cart, fetchImpl)).toEqual({ state: 'check' });
+      } finally { clock.mockRestore(); conn.removeListener('query-response', answered); }
+      expect(late).toBeGreaterThan(0);
+      expect(fetchImpl).not.toHaveBeenCalled();
+      expect((await order(cart)).status).toBe('placing');
+    });
     test('recovery leaves an order alone whose sender went on in the same moment', async () => {
       const cart = await waiting();
       mockAfterNext = () => mockTrx('vendor_orders').where({ amazon_cart_id: cart.id }).update({ updated_at: new Date(Date.now() - 11 * 60 * 1000) });
