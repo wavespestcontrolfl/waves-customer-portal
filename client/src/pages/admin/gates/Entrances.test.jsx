@@ -6,6 +6,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const { adminFetch } = vi.hoisted(() => ({ adminFetch: vi.fn() }));
 vi.mock('../../../utils/admin-fetch', () => ({ adminFetch }));
+// The map itself is Google's. Here a tap on it picks one point.
+vi.mock('./PinMap', () => ({ default: ({ onPick }) => <div role="img" aria-label="Map" onClick={() => onPick({ lat: 27.5, lng: -82.5 })} /> }));
 
 import Entrances, { useScan } from './Entrances';
 
@@ -110,6 +112,62 @@ it('an answer keeps what else was changed in the pop-up; a verified entrance has
   expect(sent('PATCH')).toEqual([['/admin/community-gates/gates/g3', {
     label: 'Pine gate', accessKind: 'guardhouse', status: 'verified', entryOk: true, exitOk: true, lat: 27.5, lng: -82.5, laneNote: null, hoursRule: null,
   }]]);
+});
+
+it('the one-tap answers go once the boxes say Resident only, so an answer never contradicts them', async () => {
+  render(<Page />);
+  await loaded();
+  tap(/^Pine gate/);
+  const popUp = await sheet();
+  expect(popUp.getByRole('button', { name: 'Verify' })).toBeInTheDocument();
+  type(popUp, 'Type', 'resident_only');
+  expect(popUp.queryByRole('button', { name: /^(Verify|Exit only|Resident only)$/ })).toBeNull();
+  tap('Save', popUp);
+  await closed();
+  expect(sent('PATCH')).toEqual([['/admin/community-gates/gates/g3', expect.objectContaining({ accessKind: 'resident_only', status: 'restricted', entryOk: false, exitOk: false })]]);
+});
+
+it('an answer does not go with a Name of spaces alone: that is an empty box, as it is for Save', async () => {
+  render(<Page />);
+  await loaded();
+  tap(/^Pine gate/);
+  const popUp = await sheet();
+  type(popUp, 'Name', '   ');
+  expect(popUp.getByLabelText('Name')).toHaveValue('');
+  tap('Verify', popUp);
+  await act(async () => {});
+  expect(calls('PATCH')).toEqual([]);
+  expect(popUp.getByLabelText('Name')).toBeInvalid();
+});
+
+it('two taps on Save in one instant make one entrance', async () => {
+  render(<Page />);
+  await loaded();
+  tap('Add to Palm Village');
+  const popUp = await sheet();
+  type(popUp, 'Map point', '27.4525,-82.4125');
+  const save = popUp.getByRole('button', { name: 'Save' });
+  await act(async () => { save.click(); save.click(); });
+  await closed();
+  expect(calls('POST')).toHaveLength(1);
+});
+
+it('a point picked on the map while a save is on its way is not taken, and the save stays at work', async () => {
+  const keep = answers.PATCH;
+  let end;
+  answers.PATCH = (...asked) => new Promise((resolve) => { end = () => resolve(keep(...asked)); });
+  render(<Page />);
+  await loaded();
+  tap(/^Main gate/);
+  const popUp = await sheet();
+  type(popUp, 'Name', 'Front gate');
+  tap('Save', popUp);
+  await waitFor(() => expect(calls('PATCH')).toHaveLength(1));
+  fireEvent.click(popUp.getByRole('img', { name: 'Map' }));
+  expect(popUp.getByLabelText('Map point')).toHaveValue('27.451, -82.411');
+  expect(popUp.getByRole('button', { name: 'Save' })).toBeDisabled();
+  await act(async () => end());
+  await closed();
 });
 
 it('an entrance for residents opens both ways again when its type is changed', async () => {

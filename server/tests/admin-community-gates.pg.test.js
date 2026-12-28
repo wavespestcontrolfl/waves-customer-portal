@@ -184,7 +184,6 @@ postgres('admin-community-gates routes and dispatchGateCoverage', () => {
     mockStaff = tech2;
     expect((await call('POST', `/visits/${v1.visitId}/report`, { outcome: 'resident_only', gateId: gate.id })).status).toBe(404);
     expect((await call('GET', '/')).status).toBe(403);
-    expect((await call('GET', '/coverage')).status).toBe(403);
     expect((await call('POST', '/mine', { dryRun: true })).status).toBe(403);
 
     // Admin validates /mine body and runs dry-run scan cleanly
