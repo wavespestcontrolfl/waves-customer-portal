@@ -63,7 +63,7 @@
   {"endpoint":"/admin/billing-health/at-risk","blocked":[],"query":[]},
   {"endpoint":"/admin/billing-recovery/at-risk-mrr","blocked":[],"query":[]},
   {"endpoint":"/admin/call-recordings/stats","blocked":[],"query":[]},
-  {"endpoint":"/admin/careers","blocked":[],"query":["limit","offset","q","role","status"]},
+  {"endpoint":"/admin/careers","blocked":[],"query":["limit","offset","q","status"]},
   {"endpoint":"/admin/communications/blocked-numbers","blocked":[],"query":[]},
   {"endpoint":"/admin/communications/collections-voice-status","blocked":[],"query":[]},
   {"endpoint":"/admin/communications/link-library","blocked":[],"query":[]},
