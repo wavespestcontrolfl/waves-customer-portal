@@ -142,6 +142,6 @@ it("says of each generic whether it costs less than its brand, and lists the one
   expect(screen.getByText("20% cheaper")).toBeInTheDocument();
   expect(screen.getByText("Do not use")).toBeInTheDocument();
   expect(screen.getByText("Still switched on")).toBeInTheDocument();
-  expect(screen.getByText("No price to compare, do not use (1)")).toBeInTheDocument();
+  expect(screen.getByText("No price we can buy at now, do not buy yet (1)")).toBeInTheDocument();
   expect(screen.getByText("Copycat for Brindle: $25.00 for 1 qt at Seller, $0.78 an ounce, 50% less")).toBeInTheDocument();
 });

@@ -861,7 +861,7 @@ async function assertNotAlreadyCounted(conn, request, input) {
   const fingerprint = rows.length ? receiptFingerprint(rows, request, order) : null;
   if (closing ? fingerprint === input.confirmFingerprint : (!rows.length || (input.confirm && input.confirmFingerprint === fingerprint))) return;
   // The listed receipt was undone: closing "already counted" would now lose that stock.
-  if (!rows.length) throw inventoryError('The receipts for this product changed while you looked. Reload the Order tab.', 409, 'receipts_changed');
+  if (!rows.length) throw inventoryError('The receipts for this product changed while you looked. Reload the Buy tab.', 409, 'receipts_changed');
   const { formatETDate } = require('../utils/datetime-et');
   const byUnit = new Map();
   for (const row of rows) byUnit.set(row.unit, [...(byUnit.get(row.unit) || []), row]);
@@ -975,7 +975,7 @@ async function assertCountChangeable(trx, request) {
   if (request.status !== 'open') throw inventoryError(`This request is already ${request.status}. Refresh the list.`, 409, 'request_not_open');
   const automatic = require('./procurement/order-dispatch').DISPATCHABLE_SOURCES.includes(request.source)
     || await trx('vendor_orders').where({ restock_request_id: request.id }).first('id');
-  if (automatic) throw inventoryError('An automatic order handles this one. Change it on the Order tab.', 409, 'auto_order_amount');
+  if (automatic) throw inventoryError('An automatic order handles this one. Change it on the Buy tab.', 409, 'auto_order_amount');
 }
 
 // `shownQuantity`: the amount the screen showed, so two people changing one line never overwrite each other.

@@ -86,7 +86,7 @@ function Check({ job, product }) {
   const ready = job === "Footers" && product.openTrench ? "Open trench or poured footer" : READY[job];
   const pour = job === "Slab" || (job === "Footers" && product.openTrench);
   return <>
-    <SheetRows title="Job" lines={[ready, "Customer notice signed", "State notice filed, if our permit needs it", pour && product.cover]} />
+    <SheetRows title="Job" lines={[ready, "Customer notice signed", pour && product.cover]} />
     <SheetRows title="People" lines={["Tell the contractor where you will spray", "Workers and pets out until it soaks in", "14 mil gloves, glasses, long sleeves, long pants"]} />
     <RowCard title="Do not spray">
       <OpenRow name="Raining" />

@@ -138,8 +138,8 @@ async function treeShrubCard(conn, step, visitId) {
       ...(BED_CUPS[key] && { cups: BED_CUPS[key] }), ...doseOf(key) })),
     finds,
     pictures: Object.fromEntries(Object.entries(PICTURES).map(([key, name]) => [key, productThumb(name)])),
-    // How to run its sprayers, by the picture's key.
-    steps: { bg: EQUIPMENT_STEPS.bg_sprayer, flowzone: EQUIPMENT_STEPS.backpack_sprayer },
+    // How to run its sprayers and hand spreader, by the picture's key.
+    steps: { bg: EQUIPMENT_STEPS.bg_sprayer, flowzone: EQUIPMENT_STEPS.backpack_sprayer, handSpreader: EQUIPMENT_STEPS.hand_spreader },
   };
 }
 

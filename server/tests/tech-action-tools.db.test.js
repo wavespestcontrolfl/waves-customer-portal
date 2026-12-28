@@ -134,6 +134,84 @@ describe('book_visit', () => {
   });
 });
 
+describe('the technician\'s cart', () => {
+  const TERMIDOR = { id: 'prod-1', name: 'Termidor SC', orderSize: { key: 'pack:78:fl_oz', label: '78 fl oz' }, onList: null };
+  const TAURUS = { ...TERMIDOR, id: 'prod-2', name: 'Taurus SC' };
+  const SITEONE = { id: 'st-1', name: 'SiteOne' };
+  const line = (more) => ({ requestId: 'req-1', productId: 'prod-1', name: 'Termidor SC', store: SITEONE, amountText: '2 \u00d7 78 fl oz', state: null, why: null, order: { request: { id: 'req-1', quantity: 156, count: 2 } }, ...more });
+  const PICKUP = { storeId: 'st-1', usual: 'b1', branches: [{ id: 'b1', name: 'Bradenton' }, { id: 'b2', name: 'Venice' }] };
+  const realFetch = global.fetch;
+  let app; let saved;
+  beforeEach(() => {
+    process.env.GATE_TECH_CART_ORDERS = 'true';
+    app = { products: [TERMIDOR], cart: { buys: true, pickup: PICKUP, lines: [] }, save: { restockRequest: { id: 'req-1' } } };
+    saved = [];
+    global.fetch = jest.fn(async (url, { method, body }) => {
+      if (method === 'POST') saved.push([url.replace(/^.*tech-cart/, ''), JSON.parse(body)]);
+      return { ok: true, status: 200, json: async () => (method === 'POST' ? app.save : /order-catalog/.test(url) ? { products: app.products } : app.cart) };
+    });
+  });
+  afterEach(() => { delete process.env.GATE_TECH_CART_ORDERS; global.fetch = realFetch; });
+  const run = (tool, input) => executeTechActionTool(tool, input, { techId: 'tech-1', techRole: 'technician' }, { staffAuthorization: 'Bearer synthetic-token' });
+  const confirm = async (tool, input, pin) => { const card = await run(tool, input); return { card, done: await run(tool, { ...input, confirmed: true, [pin]: card._version }) }; };
+  const words = (card) => require('../services/intelligence-bar/tech-action-tools').cardLines(card).map(({ text }) => text).join('\n');
+
+  test('a product goes in, and one already there is changed only from the amount the card showed', async () => {
+    const ask = { product: 'termidor', count: 2 };
+    expect(await run('change_my_cart', { ...ask, confirmed: true })).toMatchObject({ code: 'preview_changed' });
+    expect(saved).toEqual([]);
+    const { card, done } = await confirm('change_my_cart', ask, '_verified_cart_line');
+    expect(words(card)).toBe('Puts 2 \u00d7 78 fl oz of Termidor SC in your cart\nNothing is ordered yet');
+    expect(done).toMatchObject({ success: true });
+    app.cart.lines = [line()];
+    expect(await run('change_my_cart', ask)).toMatchObject({ code: 'no_change' });
+    await confirm('change_my_cart', { ...ask, count: 0 }, '_verified_cart_line');
+    expect(saved).toEqual([['/lines', { productId: 'prod-1', count: 2, sizeKey: 'pack:78:fl_oz' }], ['/req-1/count', { count: 0, sizeKey: 'pack:78:fl_oz', expectedQuantity: 156 }]]);
+  });
+
+  test('two products, none, and one already on the list are asked about or refused; a product that got on the list meanwhile is not called added', async () => {
+    app.products = [TERMIDOR, TAURUS];
+    expect(await run('change_my_cart', { product: 'SC', count: 1 })).toMatchObject({ code: 'which_one', choices: ['Termidor SC', 'Taurus SC'] });
+    expect(await run('change_my_cart', { product: 'taurus sc', count: 1 })).toMatchObject({ product: 'Taurus SC' });
+    app.products = [];
+    expect(await run('change_my_cart', { product: 'x', count: 1 })).toMatchObject({ code: 'not_found' });
+    app.products = [{ ...TERMIDOR, onList: 'On the list' }];
+    expect(await run('change_my_cart', { product: 'termidor', count: 1 })).toMatchObject({ code: 'on_the_list' });
+    app.products = [TERMIDOR];
+    app.save = { existing: true, alreadyOnList: true, restockRequest: null };
+    expect((await confirm('change_my_cart', { product: 'termidor', count: 1 }, '_verified_cart_line')).done).toMatchObject({ code: 'on_the_list' });
+  });
+
+  test('one the owner lets buy alone orders exactly what the card showed', async () => {
+    app.cart.lines = [line(), line({ requestId: 'req-9', state: 'asked' })];
+    app.save = { state: 'asked', why: null };
+    const { card, done } = await confirm('order_my_cart', { branch: 'venice' }, '_verified_cart');
+    expect(words(card)).toBe('Orders one product from SiteOne\nProduct: 2 \u00d7 78 fl oz of Termidor SC\nPick up at Venice\nIt is ordered without the office, inside the weekly limit');
+    expect(saved).toEqual([['/order', { requestIds: ['req-1'], branchId: 'b2', buy: { storeId: 'st-1', quantities: { 'req-1': 156 } } }]]);
+    expect(done).toMatchObject({ success: true, sent_to: 'store' });
+  });
+
+  test('anyone else, over the limit or an odd amount, only asks the office', async () => {
+    const asks = async (cart) => { Object.assign(app.cart, cart); saved = []; const { card } = await confirm('order_my_cart', {}, '_verified_cart'); expect(card.buys).toBe(false); expect(saved[0][1]).toEqual({ requestIds: ['req-1'], branchId: 'b1' }); return words(card); };
+    expect(await asks({ buys: false, lines: [line()] })).toMatch(/^Asks for one product from SiteOne[^]*The office is asked to buy it$/);
+    expect(await asks({ buys: true, lines: [line({ why: 'over_limit' })] })).toMatch(/It is over the weekly limit$/);
+    await asks({ lines: [line({ why: 'store_by_hand' })] });
+    await asks({ lines: [line({ order: { request: null } })] });
+  });
+
+  test('an empty cart, two stores and an unknown branch are asked about, and nothing is sent', async () => {
+    expect(await run('order_my_cart', {})).toMatchObject({ code: 'empty_cart' });
+    app.cart.lines = [line(), line({ requestId: 'req-2', store: { id: 'st-2', name: 'Home Depot' } })];
+    expect(await run('order_my_cart', {})).toMatchObject({ code: 'which_one', choices: ['SiteOne', 'Home Depot'] });
+    expect(await run('order_my_cart', { store: 'home depot' })).toMatchObject({ store: 'Home Depot', branch: null });
+    expect(await run('order_my_cart', { store: 'siteone', branch: 'Tampa' })).toMatchObject({ code: 'not_found' });
+    expect(await run('order_my_cart', { confirmed: true })).toMatchObject({ code: 'preview_changed' });
+    process.env.GATE_TECH_CART_ORDERS = 'false';
+    expect(await run('order_my_cart', {})).toMatchObject({ code: 'switched_off' });
+    expect(saved).toEqual([]);
+  });
+});
+
 (SKIP ? describe.skip : describe)('message_office (PostgreSQL)', () => {
   const TECH = randomUUID();
   const OTHER = randomUUID();

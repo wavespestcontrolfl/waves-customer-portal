@@ -200,6 +200,8 @@ describe('technician allow-list', () => {
       ['GET', `/${OTHER}/year-statement`],
       ['PUT', `/${OTHER}/season-prize-choice`],
       ['PUT', `/${OTHER}/safety-cap`],
+      ['PUT', `/${OTHER}/truck-care`],
+      ['POST', `/${OTHER}/truck-care/excuse`],
       ['POST', '/truck-photo-checks/check-1/resolve'],
     ]) {
       expect(technicianMayReach(method, `/api/admin/tech-rewards-scoreboard${path}`)).toBe(false);

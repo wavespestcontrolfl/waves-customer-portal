@@ -56,6 +56,58 @@ async function noteRead({ id, technicianId, tapped, seconds, used, ownerSlug }) 
   return (await own.update(change)) === 1;
 }
 
+// ── The owner's list ──
+
+// The owner's answers that are not a name on the read: nothing was wrong, or it was something the read did not list.
+const OTHER_ANSWERS = ['nothing', 'other'];
+const SECTIONS = ['Pest', 'Lawn', 'Tree & Shrub'];
+const SECTION_OF_LINE = { lawn: 'Lawn', tree_shrub: 'Tree & Shrub' };
+// A read made off a visit has no service, so the first name on it says which.
+function sectionOf({ line, shown }) {
+  if (line) return SECTION_OF_LINE[line] || 'Pest';
+  const kind = getEntry(shown[0]?.slug)?.site_category || '';
+  if (/^lawn/i.test(kind)) return 'Lawn';
+  return /plant|palm/i.test(kind) ? 'Tree & Shrub' : 'Pest';
+}
+
+/** Whether a read was right, by the owner's name for it: it was on the list, nothing else opened by itself, and no other name's product
+ *  was put on the visit. Which names were only looked at says nothing. Null until he names it. */
+function wasRight({ shows, shown, opened, owner_slug: owner }) {
+  if (!owner || owner === 'not-sure') return null;
+  if (shows === 'nothing_wrong') return owner === 'nothing';
+  return shown.some(({ slug }) => slug === owner) && (!opened || opened === owner) && shown.every(({ slug, used }) => !used || slug === owner);
+}
+
+const nameOf = (slug) => getEntry(slug)?.common_name || slug;
+async function readCard(row) {
+  const photos = await Promise.all(row.photo_keys.map(async (key, i) => ({ id: `${row.id}-${i}`, photoUrl: await PhotoService.getViewUrl(key, 3600) })));
+  return { id: row.id, by: row.by, at: row.created_at, photos, names: row.shown.map(({ slug, used }) => ({ slug, name: nameOf(slug), used: used === true, opened: slug === row.opened })), answer: row.owner_slug, right: wasRight(row) };
+}
+
+/** Every read by service for the owner: how many he named and how many of those were right, and the newest `limit` of each, the ones
+ *  still to name first. A photo that could not be read teaches nothing, so it is left out, and so is
+ *  a read whose photos were not kept, unless he named it on the spot. */
+async function readsForOwner({ limit = 40 } = {}) {
+  const all = await reads().leftJoin('technicians', 'technicians.id', 'diagnose_reads.technician_id').whereIn('shows', ['problem', 'nothing_wrong'])
+    .orderBy('diagnose_reads.created_at', 'desc').select('diagnose_reads.*', 'technicians.name as by');
+  const rows = all.filter((row) => row.photo_keys.length || wasRight(row) !== null);
+  const sections = await Promise.all(SECTIONS.map(async (name) => {
+    const mine = rows.filter((row) => sectionOf(row) === name);
+    const [waiting, named] = [mine.filter((row) => wasRight(row) === null), mine.filter((row) => wasRight(row) !== null)];
+    return { name, waiting: waiting.length, named: named.length, right: named.filter(wasRight).length, reads: await Promise.all([...waiting, ...named].slice(0, limit).map(readCard)) };
+  }));
+  return sections.filter(({ reads: list }) => list.length);
+}
+
+/** The owner's name for a read: one it listed, 'nothing' or 'other'. */
+async function nameRead({ id, answer }) {
+  const row = await reads().where({ id }).first();
+  if (!row) return { statusCode: 404, error: 'Read not found' };
+  if (![...row.shown.map(({ slug }) => slug), ...OTHER_ANSWERS].includes(answer)) return { statusCode: 400, error: 'Pick one of the answers.' };
+  await reads().where({ id }).update({ owner_slug: answer });
+  return { statusCode: 200, right: wasRight({ ...row, owner_slug: answer }) };
+}
+
 // The name a person gave it: the owner's Save, else what Use put on the visit. A row that was only opened names nothing.
 function namedBy({ owner_slug: saved, shown }) {
   const slugs = saved ? [saved] : shown.filter(({ used }) => used).map(({ slug }) => slug);
@@ -98,4 +150,4 @@ async function purgeOldReads({ limit = 200 } = {}) {
   return gone;
 }
 
-module.exports = { diagnosesByVisit, noteRead, purgeOldReads, saveRead, visitPhoto };
+module.exports = { diagnosesByVisit, nameRead, noteRead, purgeOldReads, readsForOwner, saveRead, visitPhoto, wasRight };

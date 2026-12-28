@@ -108,6 +108,20 @@ const LABEL_RAIN_RULES = Object.freeze({
     dryBeforeRain: { hours: 4, page: 7, quote: DRY_4H },
     wind: { mph: 15, page: 20, quote: 'Do not apply when the wind speed is greater than 15 mph.' },
   },
+  '91234-31': {
+    product: 'Empero Herbicide',
+    label: '091234-00031-20261102.pdf',
+    heat: {
+      aboveF: 92,
+      dayHigh: true,
+      page: 11,
+      quote: 'Do not apply tank mixtures if the crop is under heavy stress due to drought, water-saturated soils, poor fertility (especially low nitrogen levels), hail, frost, insects or when the maximum daytime temperature is above 92° F.',
+      text: 'no tank mix above 92°F',
+      action: 'Leave other products out of the tank (the surfactant is fine), or come back on a cooler day.',
+    },
+    dryBeforeRain: { hours: 4, page: 55, quote: 'This product is effective if no rainfall occurs within 3 hours, but best results are obtained with no rainfall or irrigation for at least 4 hours.' },
+    wind: { mph: 15, page: 11, quote: 'Do not apply when wind speed exceeds 15 mph.' },
+  },
   // Read from the current Envu label (the catalog's label_url) on 2026-10-30; the PPLS copy is a 2022 Bayer label
   // with no wind line.
   '101563-363': {

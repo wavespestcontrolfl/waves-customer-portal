@@ -285,6 +285,7 @@ const ADMIN_ONLY_TOOL_NAMES = new Set([
   'unlink_customer_family', // mirrors requireAdmin DELETE /api/admin/customers/:id/multi-home-family
   'save_field_dev_note', // owner fullAccess capture-only Field Dev Inbox
   'list_field_dev_notes', // owner fullAccess capture-only Field Dev Inbox
+  'read_staff_document', 'draft_staff_document', // mirror requireAdmin POST /api/admin/staff-documents/drafts
   // Billing readers show invoices, balances and payment evidence: admin only,
   // like the requireAdmin invoice routes they mirror.
   ...BILLING_READER_TOOLS.map(t => t.name),
@@ -1177,6 +1178,7 @@ const PINNED_DISPLAY_BUILDERS = {
   // link_customer_family / unlink_customer_family: the card names both profiles and the family size; the lines ride the contract.
   link_customer_family: (params, preview) => require('../services/intelligence-bar/family-link-tools').pinnedDisplay('link_customer_family', preview),
   unlink_customer_family: (params, preview) => require('../services/intelligence-bar/family-link-tools').pinnedDisplay('unlink_customer_family', preview),
+  draft_staff_document: (params, preview) => (preview?.preview === true ? { document: preview.document } : null),
   save_field_dev_note: (params, preview) => require('../services/intelligence-bar/field-dev-notes-tools').pinnedDisplay('save_field_dev_note', preview),
   // Feature switches (Codex r1 on #5489): the card must show the live facts
   // the preview read — current → new, what it means, the target and the
@@ -1213,6 +1215,9 @@ const PINNED_DISPLAY_BUILDERS = {
 const VERIFIED_VERSION_PARAMS = {
   // book_visit binds the service and the price the technician's card showed (tech-book-action.js).
   book_visit: '_verified_booking',
+  // A technician's cart binds the line, or the products, amounts and branch, their card showed (tech-cart-action.js).
+  change_my_cart: '_verified_cart_line',
+  order_my_cart: '_verified_cart',
   adjust_stock: '_verified_inventory_version',
   // save_shelf_counts binds every product, its count and the stock it had when the card was shown.
   save_shelf_counts: '_verified_shelf_version',
@@ -1309,6 +1314,8 @@ const VERIFIED_VERSION_PARAMS = {
   save_field_dev_note: '_verified_field_dev_note_version',
   // remember_customer_decision binds the records the card named and the earlier decisions it said it replaces.
   remember_customer_decision: '_verified_customer_decision_version',
+  // draft_staff_document binds the version the edits were made to and the whole new text.
+  draft_staff_document: '_verified_staff_document_version',
   // compose_email binds the recipient, customer link, From, subject and a digest of the exact body the card showed.
   compose_email: '_verified_compose_email_version',
   cancel_queued_message: '_verified_message_version',
@@ -2951,8 +2958,10 @@ async function prepareShownAgain(req, row, input, spoken = null) {
     return prepareProposalCard({ ...base, toolName: row.tool_name, params: card.params, preview: card.preview, cardText: card, sourcePin });
   }
   // The request's own saved target (a phone number it named, a record it opened), with the customers and the login the
-  // first card was approved for.
-  const taskContext = spoken ? { ...spoken.target, ownerDirect: false, ...taskScopeFromProof(stored._ib_task_context) } : null;
+  // first card was approved for. The nightly cleanup drops an ended card's proof, so what Claude asked on the owner's key,
+  // which waits past it, keeps the owner scope proposeForClaude saved on its task.
+  const ownerDirect = VoiceWaiting.fromClaude(spoken) && ibFullAccess(req) && spoken.target?.ownerDirect === true;
+  const taskContext = spoken ? { ...spoken.target, ownerDirect, ...taskScopeFromProof(stored._ib_task_context) } : null;
   const productId = row.tool_name === 'update_restock_request' ? await VoiceWaiting.restockProduct(input.request_id) : stored.product_id;
   return proposePendingWrite({ ...base, toolUse: { name: row.tool_name, input }, taskContext,
     reproposal: { groundedTarget: { productId: productId || null }, answeredPrice: stored._booking_read_back || null, sourcePin } });
@@ -3959,6 +3968,7 @@ WHAT YOU CAN PREPARE (a card, and the technician taps to do it):
 - A message to the office, when message_office is among your tools.
 - A new customer, with add_customer.
 - A visit of the technician's own, from one of their stops or for a customer they just added, when book_visit is among your tools.
+- Their own product cart, when change_my_cart and order_my_cart are among your tools: put a product in it, then send it. Never say a price or what is left of the weekly limit.
 
 WHAT YOU CANNOT DO:
 - You cannot change anything else: no other record, schedule or note, and you cannot send a customer a text, email or invoice.
@@ -4032,6 +4042,25 @@ async function answerOnShortPath({ req, res, context, activeTask, taskContext, r
     assistantText: appendTaintMarker(appendTaintMarker(reply.response, true, PII_TAINT_MARKER), true, UNTRUSTED_READ_V2_MARKER) });
   res.json(saved);
   return true;
+}
+
+// A change Claude asks for with the owner's key (services/claude-changes.js): one request, one card, no model. It waits in
+// "Waiting for you" (voice-waiting.js) and only the owner's own tap on it commits. `req` is his login, read fresh there.
+async function proposeForClaude(req, { tool, input, why, context }) {
+  const actorId = getAdminActorId(req);
+  const taskContext = TaskContext.ownerDirectContext({});
+  const { task, error } = await IbTasks.begin({ actorId, sessionId: crypto.randomUUID(), requestKey: crypto.randomUUID(), request: { prompt: why, context, asked_by: 'claude' }, pageContext: {} });
+  if (error) return { failed: true, modelResult: { error } };
+  const proposed = await proposePendingWrite({ req, context, task, taskContext, requestStartedAt: Date.now(),
+    toolUse: { type: 'tool_use', id: `toolu_claude_${task.id.replace(/-/g, '')}`, name: tool, input } })
+    .catch((err) => {
+      logger.error(`[intelligence-bar] a change Claude asked for failed (${tool}, code=${err.code || err.name || 'unknown'})`);
+      return { failed: true, modelResult: null };
+    });
+  const waiting = !proposed.failed && Boolean(proposed.clientPayload);
+  await IbTasks.checkpoint(task.id, actorId, { runnerToken: task.runner_token, target: taskContext, state: waiting ? 'awaiting_approval' : 'failed',
+    response: { response: waiting ? 'Claude asked for this change.' : 'This change could not be prepared.', pendingActions: waiting ? [proposed.clientPayload] : [] } });
+  return proposed;
 }
 
 // A command from the glasses (services/glasses-commands.js) asks its monthly limit before the long path starts. Past the
@@ -5881,7 +5910,7 @@ router.post('/show-again', async (req, res, next) => {
   }
 });
 
-// "Waiting for you": today's spoken requests with no decision yet. A live card
+// "Waiting for you": today's spoken requests, and what Claude asked for, with no decision yet. A live card
 // comes along; an ended one is asked for again through /show-again.
 router.get('/waiting', async (req, res, next) => {
   if (!VoiceWaiting.live()) return res.status(404).json({ error: 'Not found' });
@@ -6008,6 +6037,7 @@ module.exports.taskRequestsFor = taskRequestsFor;
 // The glasses' door runs the same two functions as /query and /confirm-action (services/glasses-commands.js).
 module.exports.queryHandler = runQueryWithConcurrency;
 module.exports.commitPendingAction = commitPendingAction;
+module.exports.proposeForClaude = proposeForClaude;
 module.exports.startFreshWhenThreadIdle = startFreshWhenThreadIdle;
 module.exports.AGENT_ESTIMATE_TOOL_NAMES = new Set(AGENT_ESTIMATE_TOOLS.map((tool) => tool.name));
 // Exposed for the full-access tool-offering test (owner ruling 2026-09-28) —

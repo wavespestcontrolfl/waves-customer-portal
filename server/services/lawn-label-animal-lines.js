@@ -35,9 +35,9 @@
 
 const logger = require('./logger');
 
-const GRAZING = 'Labels say no grazing on the treated lawn and no clippings as feed: Stonewall, Prodiamine 65 WG, Merit 2F, Advion, Heritage G, Heritage WDG, Headway, Strobe Pro SC, Headway G, T-Storm Flowable, T-Storm 2G. T-Storm names poultry.';
+const GRAZING = 'Labels say no grazing on the treated lawn and no clippings as feed: Stonewall, Prodiamine 65 WG, Merit 2F, Advion, Heritage G, Heritage WDG, Strobe 50WG, Headway, Strobe Pro SC, Headway G, T-Storm Flowable, T-Storm 2G. T-Storm names poultry.';
 const BIRDS = 'Toxic to birds: Topchoice (spread evenly to reduce the risk to birds) and Dylox.';
-const FISH = 'Toxic to fish: Dimension, Talstar P, Talak, LESCO Crosscheck Plus, Advion, Topchoice, Dylox, Artavia, Heritage G, Heritage WDG, Headway, Strobe Pro SC, Headway G, Velista. Lawn distance from water: Topchoice 15 ft (fresh water) or 60 ft (estuarine water), Tetrino 25 ft, LESCO Crosscheck Plus 25 ft (lakes, reservoirs, rivers, permanent streams, marshes, natural ponds, estuaries and commercial fish farm ponds; never spray it into fish pools, ponds, streams or lakes). Talstar P and LESCO Crosscheck Plus: avoid fish and reptile pets in ornamental ponds.';
+const FISH = 'Toxic to fish: Dimension, Talstar P, Talak, LESCO Crosscheck Plus, Advion, Topchoice, Dylox, Artavia, Heritage G, Heritage WDG, Strobe 50WG, Headway, Strobe Pro SC, Headway G, Velista. Lawn distance from water: Topchoice 15 ft (fresh water) or 60 ft (estuarine water), Tetrino 25 ft, LESCO Crosscheck Plus 25 ft (lakes, reservoirs, rivers, permanent streams, marshes, natural ponds, estuaries and commercial fish farm ponds; never spray it into fish pools, ponds, streams or lakes). Talstar P and LESCO Crosscheck Plus: avoid fish and reptile pets in ornamental ponds.';
 const BEES = 'Toxic to bees: Talstar P, Talak, LESCO Crosscheck Plus, Arena, Merit 2F, Alpine, Tetrino. No contact with blooming plants while bees forage: Arena, Merit 2F, LESCO Crosscheck Plus. Tetrino: no contact with blooming plants; manage flowering weeds for 10 days; keep a 10 ft downwind buffer when blooming plants are within 10 ft of the downwind edge.';
 
 // Stored `type` values, lower case (matched case-insensitively), in the order the warnings are shown.

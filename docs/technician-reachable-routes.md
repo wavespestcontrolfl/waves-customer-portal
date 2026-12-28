@@ -255,6 +255,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/projects/wdo-treatment-photo` | admin-projects |
 | GET | `/api/admin/protocols/completion-actions` | admin-protocols |
 | GET | `/api/admin/protocols/diagnose-answers` | admin-protocols |
+| GET | `/api/admin/protocols/diagnose-reads` | admin-protocols |
 | GET | `/api/admin/protocols/equipment` | admin-protocols |
 | GET | `/api/admin/protocols/job-card/:serviceId` | admin-protocols |
 | GET | `/api/admin/protocols/job-card/mix` | admin-protocols |
@@ -643,7 +644,6 @@ A Team tab switch for each technician, off by default (owner 2026-12-22). It als
 | GET | `/api/admin/inventory/missed-stock` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/price-history/:productId` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | POST | `/api/admin/inventory/price-sync/auto-map` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
-| POST | `/api/admin/inventory/price-sync/hermes-login-discovery` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/price-sync/mappings/export` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | POST | `/api/admin/inventory/price-sync/mappings/import` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/price-sync/needs-mapping` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
@@ -705,6 +705,7 @@ A Team tab switch for each technician, off by default (owner 2026-12-22). It als
 | GET | `/api/admin/photo-assessments/visit/:scheduledServiceId/photos` | admin-photo-assessments |
 | DELETE | `/api/admin/protocols/diagnose-answers/:slug/approve` | admin-protocols |
 | POST | `/api/admin/protocols/diagnose-answers/:slug/approve` | admin-protocols |
+| POST | `/api/admin/protocols/diagnose-reads/:id` | admin-protocols |
 | POST | `/api/admin/protocols/pest-photos` | admin-protocols |
 | DELETE | `/api/admin/protocols/pest-photos/:id` | admin-protocols |
 | POST | `/api/admin/protocols/pest-photos/:id/approve` | admin-protocols |

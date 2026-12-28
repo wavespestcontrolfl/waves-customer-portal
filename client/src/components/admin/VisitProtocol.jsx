@@ -13,7 +13,7 @@ import { isOnJobTab } from '../../lib/visit-product-rates';
 function StepText({ text, mutedColor }) {
   const split = splitProtocolStepProduct(text);
   if (!split) return text;
-  return <>{split.product}<span style={{ color: mutedColor }}>{split.genericTag}</span>{split.rest}</>;
+  return <>{split.name}<span style={{ color: mutedColor }}>{split.tag}</span>{split.rest}</>;
 }
 
 // "Treat the band (1 ft up + 1 ft out)": the action reads first, its measurement or condition on a quieter line below.

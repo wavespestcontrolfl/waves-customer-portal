@@ -521,7 +521,7 @@ customer's message by this rule.
 | `needs-estimate:` | a caller waits 2 days with no estimate or visit | an estimate goes out, a visit is booked, the lead closes |
 | `invoice-overdue:` | more than 30 days past due, billed to the customer | paid, voided, written off or archived |
 | `invoice-unsent:` | a scheduled invoice failed five times, or its send stopped partway and nobody knows if it arrived | sent, scheduled again, voided or archived |
-| `visit-overdue:` | the visit's day passed and it is still open | completed, cancelled or moved |
+| `visit-overdue:` | the visit's day passed and it is still open; one per stop (customer, day, address), however many services | completed, cancelled or moved |
 | `stock-low:` | at its low mark, or short for the booked visits | restocked |
 | `stock-unit:` | the unit needs review | the unit is set |
 | `may-cancel:` | the latest health score is at risk | the score recovers |
@@ -974,6 +974,17 @@ Alerts that wait for proof (owner 2026-12-27). A text of ours that only PROMISES
 - `live_call_upset` closes when the call ends. `live_call_next_step` also closes once every promise of the call is kept.
 - "See you then", a thank-you with a name in it, and "I was able to ... DONE!" need no reply.
 - A promised follow-up visit is kept once the technician arrived on the promised day, even for a visit made before the call.
+
+One alert per customer problem, and quiet nights (owner 2026-12-27, "fix alerts" points 3 and 4):
+
+- Schedule banners (`tech_alert_office`, `tech-alerts.js`) rest from 9 PM to 7 AM; the row waits in the alert list, and no banner
+  follows in the morning. The one exception
+  is "leave now" (`bannerAnyHour`): the stop is due within minutes.
+- A stop with several services is one "leave now". Stops at different addresses, or of different customers, stay separate.
+- `live_call_next_step` closes once another alert covers the call: the lead, missed-call or voicemail alert raised after it, the next
+  step of the same customer's next call within the hour, or the open follow-up list naming a promise of the call.
+- "Follow up on viewed quote" takes over from "viewed their estimate", and another look rings nothing while it is open. "Send termite draft"
+  is not raised while "estimate was not sent" is open for the same estimate.
 
 Held technician estimate (owner 2026-11-09, technician estimate tool step 2b; under `GATE_TECH_ESTIMATES`, no gate of its own):
 `server/services/tech-estimate-office-bell.js` raises one bell when a technician saves a NEW estimate that the office must check

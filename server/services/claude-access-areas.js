@@ -1,8 +1,8 @@
 'use strict';
 
 /**
- * Which area switches a look-up needs (services/claude-access.js). A look-up that answers from two areas needs both, so
- * an area that is off is never read through another one. Anything not placed here by name needs every area.
+ * Which area switches a look-up, or a change Claude asks for (claude-changes.js), needs (services/claude-access.js). A look-up that answers from two areas needs both, so
+ * an area that is off is never read or changed through another one. Anything not placed here by name needs every area.
  */
 const AREAS = Object.freeze([
   { id: 'customers', label: 'Customers' },
@@ -27,7 +27,7 @@ const PLACES = [
   ['messages', 'get_sms_stats get_blocked_senders get_twilio_alerts search_quick_links'],
   ['money', `get_stripe_balance get_payout_history get_cash_flow get_fee_analysis list_pending_payouts get_unreconciled_payouts export_payouts
     get_mrr_trend compute_estimate read_pricing_config recent_pricing_changes get_waveguard_tiers get_filing_deadlines get_quarterly_estimate get_advisor_alerts`],
-  ['staff', 'search_staff_documents'],
+  ['staff', 'search_staff_documents read_staff_document'],
   ['equipment', 'query_vendors query_stock get_tool_issues get_product_info'],
   ['marketing', `get_dataforseo_balance get_ga4_snapshot get_gbp_status get_google_ads_disapprovals get_meta_ads_issues get_social_channel_status get_review_stats get_review_trends
     query_gsc_performance query_top_queries query_top_pages query_seo_rankings check_site_health query_blog_performance get_content_pipeline get_backlink_overview
@@ -48,7 +48,7 @@ const PLACES = [
   ['schedule equipment', 'get_truck_kit'],
   ['messages money', 'get_vendor_invoices'],
   ['money staff', 'get_expenses get_pnl'],
-  ['money equipment', `query_products compare_vendor_pricing find_cheapest_vendor get_approval_queue get_price_trends get_unpriced_summary get_restock_queue
+  ['money equipment', `get_equipment query_products compare_vendor_pricing find_cheapest_vendor get_approval_queue get_price_trends get_unpriced_summary get_restock_queue
     get_equipment_depreciation`],
   ['money marketing', 'get_google_ads_serving_status get_meta_ads_delivery_status'],
   ['money systems', 'get_stripe_webhook_endpoints get_stripe_webhook_failures'],
@@ -71,12 +71,40 @@ const PLACES = [
   ['customers schedule money equipment', 'get_stock_movements'],
   ['customers schedule staff equipment', 'get_customer_visit_gps_proof'],
   [EVERY.join(' '), 'get_todays_activity get_today_briefing list_gap_reports needs_me explain_alert list_field_dev_notes search_ib_history'],
-  ['', 'find_admin_reads'], // names screens, reads none
+  ['', 'find_admin_reads find_admin_edits'], // name screens, read none
+];
+
+// Every change that goes behind a card, under every area it writes to or whose records its card reads. A bill is Money
+// and its customer; a text or email to a customer is Messages too; what a plan change does to visits is Schedule.
+const CHANGE_PLACES = [
+  ['customers', `add_customer_property update_customer_property set_primary_property remove_customer_property create_customer update_property_access
+    add_house_note update_customer_irrigation link_customer_family unlink_customer_family set_customer_service_contact remember_customer_decision`],
+  ['messages', 'block_sender unblock_sender'],
+  ['money', 'send_payout cancel_payout enter_expense run_tax_advisor'],
+  ['staff', 'staff_login draft_staff_document'],
+  ['equipment', 'adjust_stock save_shelf_counts create_restock_request update_restock_request'],
+  ['marketing', 'submit_gsc_sitemap hold_newsletter open_blog_preview publish_blog_post post_to_social'],
+  ['systems', `redeploy_railway_service restart_railway_service set_railway_gate resolve_sentry_issue ignore_sentry_issue assign_sentry_issue purge_cloudflare_cache
+    retry_cloudflare_pages_build rerun_failed_github_checks add_github_pr_label request_codex_review set_growthbook_feature_environment save_field_dev_note`],
+  ['customers schedule', 'switch_appointment_property optimize_all_routes optimize_tech_route assign_technician swap_tech_assignments resolve_dispatch_alert'],
+  ['customers messages', 'send_sms send_email_reply reply_via_sms cancel_queued_message place_call schedule_sms compose_email approve_agent_review_draft revise_agent_review_draft ignore_agent_review_draft'],
+  ['customers money', `save_customer_estimate update_customer bulk_update_customers create_pending_estimate create_agent_estimate_draft toggle_estimate_v2_view set_estimate_presentation
+    toggle_show_one_time_option correct_invoice_address remove_saved_payment_method void_invoice apply_account_credit change_invoice_amounts edit_invoice archive_invoice
+    unarchive_invoice unvoid_invoice cancel_payment_plan create_payment_plan set_customer_bill_to record_payment refund_payment charge_saved_card`],
+  ['customers marketing', 'submit_review_reply'],
+  ['money equipment', 'approve_price run_price_lookup price_store_order buy_store_order'],
+  ['customers schedule messages', 'move_stops_to_day quick_move mark_en_route trigger_review_request'],
+  ['customers schedule money', 'reprice_future_visits switch_visit_to_annual_prepay create_invoice split_visit'],
+  ['customers messages money', `create_customer_link send_autopay_setup_link resend_receipt send_estimate send_invoice pause_invoice_reminders resume_invoice_reminders
+    stop_invoice_reminders send_invoice_reminder_now schedule_invoice_send update_lead_status bulk_update_leads update_lead_contact send_contract new_contract`],
+  ['customers schedule messages money', 'create_appointment reschedule_appointment cancel_appointment cancel_plan repair_closeout book_plan_visits accept_estimate complete_visit convert_lead'],
+  // A merge or delete moves every kind of record a customer has; the general admin edit reaches any screen on its list.
+  [EVERY.join(' '), 'merge_customers delete_duplicate_customer propose_admin_edit'],
 ];
 const listed = (areas) => areas.split(/\s+/).filter(Boolean);
 
 // Made for the bar's own screen or for a technician's own day: nothing to answer here.
-const NOT_FOR_CLAUDE = new Set(['offer_choices', 'make_chart', 'find_admin_edits', 'get_my_route', 'get_my_truck_kit', 'get_mix_coach', 'get_stop_details', 'get_lawn_stop_context']);
+const NOT_FOR_CLAUDE = new Set(['offer_choices', 'make_chart', 'get_my_route', 'get_my_truck_kit', 'get_my_cart', 'get_mix_coach', 'get_stop_details', 'get_lawn_stop_context']);
 
 // The same for the screens read_admin_data opens, by exact endpoint (after `/admin/`).
 const SCREEN_PLACES = [
@@ -106,7 +134,7 @@ const SCREEN_PLACES = [
   [EVERY.join(' '), 'customers/:id/timeline'],
 ];
 const byName = (places) => new Map(places.flatMap(([areas, names]) => listed(names).map((name) => [name, listed(areas)])));
-const TOOL_AREAS = byName(PLACES);
+const TOOL_AREAS = byName([...PLACES, ...CHANGE_PLACES]);
 const SCREEN_AREAS = byName(SCREEN_PLACES);
 
 /** The areas a look-up needs. `input` matters only to read_admin_data, where each screen has its own. */
@@ -120,4 +148,4 @@ function areasFor(action, input = null) {
 
 const labelOf = (id) => AREAS.find((area) => area.id === id).label;
 
-module.exports = { AREAS, NOT_FOR_CLAUDE, PLACES, SCREEN_PLACES, areasFor, labelOf };
+module.exports = { AREAS, NOT_FOR_CLAUDE, PLACES, CHANGE_PLACES, SCREEN_PLACES, areasFor, labelOf };

@@ -1,10 +1,12 @@
 /**
  * Intelligence Bar — truck kit reads (docs/tool-inventory-tracker-scope.md
  * PR 3). Read-only: what rides on a truck, what a truck check found, which
- * tool alerts are open. No write tool; Equipment → Assets is the write path.
+ * tool alerts are open, and the equipment list itself. No write tool;
+ * Equipment → Assets is the write path.
  */
 const db = require('../../models/db');
 const truckKit = require('../truck-kit');
+const { dateOnlyString } = require('../../utils/date-only');
 
 const TRUCK_KIT_TOOLS = [
   {
@@ -22,11 +24,27 @@ Use for: "what's on Adam's truck?", "which trucks are overdue for a truck check?
 Use for: "what tools are missing right now?", "any damaged tools?", "what did the truck checks find this week?"`,
     input_schema: { type: 'object', additionalProperties: false, properties: {} },
   },
+  {
+    name: 'get_equipment',
+    description: `The Equipment page: every truck, tool and machine we own, with who has it. Pass name for the ones that match; one match also gives its details, cost, warranty, what service is due next and its last maintenance. For a truck's miles today use get_truck_status.
+Use for: "do we have a folding hand truck?", "when was the van's oil last changed?", "what did the fogger cost?"`,
+    input_schema: {
+      type: 'object', additionalProperties: false,
+      properties: {
+        name: { type: 'string', minLength: 2, maxLength: 80, description: 'Part of its name, make, model or asset tag' },
+        include_gone: { type: 'boolean', description: 'Also the ones retired, sold or lost' },
+      },
+    },
+  },
 ];
+
+const GONE = ['retired', 'sold', 'lost'];
+const LIST_MAX = 300;
 
 async function executeTruckKitTool(name, input = {}) {
   if (name === 'get_truck_kit') return getTruckKit(input.technician_name);
   if (name === 'get_tool_issues') return getToolIssues();
+  if (name === 'get_equipment') return getEquipment(input);
   return { error: 'Unknown truck kit read' };
 }
 
@@ -65,6 +83,40 @@ async function getToolIssues() {
       tool: a.name, kit_key: a.kit_key || null, issue: a.alert_type === 'tool_damaged' ? 'damaged' : 'missing',
       truck: a.vehicle_name || null, technician: a.technician_name || null, note: a.description || null, reported_at: a.created_at,
     })),
+  };
+}
+
+const nameMatches = (words) => (q) => {
+  const like = `%${words.replace(/[\\%_]/g, '\\$&')}%`;
+  for (const column of ['e.name', 'e.make', 'e.model', 'e.asset_tag']) q.orWhereILike(column, like);
+};
+const day = (value) => (value ? dateOnlyString(value) : null);
+
+async function getEquipment({ name, include_gone: includeGone = false }) {
+  const words = String(name || '').trim();
+  const query = db('equipment as e').leftJoin('technicians as t', 't.id', 'e.assigned_to').leftJoin('equipment as v', 'v.id', 'e.assigned_vehicle_id')
+    .orderBy('e.name').limit(LIST_MAX + 1).select('e.*', 't.name as technician', 'v.name as truck');
+  if (words) query.where(nameMatches(words));
+  if (!includeGone) query.whereNotIn('e.status', GONE);
+  const rows = await query;
+  if (words && rows.length === 1) return { equipment: await equipmentDetail(rows[0]) };
+  return {
+    count: Math.min(rows.length, LIST_MAX), ...(rows.length > LIST_MAX ? { more: true } : {}),
+    equipment: rows.slice(0, LIST_MAX).map((row) => ({ name: row.name, category: row.category, status: row.status, technician: row.technician, truck: row.truck })),
+  };
+}
+
+async function equipmentDetail(row) {
+  const due = await db('maintenance_schedules').where({ equipment_id: row.id, is_active: true }).orderByRaw('is_overdue DESC NULLS LAST, next_due_at ASC NULLS LAST')
+    .select('task_name', 'interval_miles', 'interval_days', 'interval_months', 'next_due_at', 'next_due_miles', 'last_performed_at', 'last_performed_miles', 'is_overdue');
+  const records = await db('maintenance_records').where({ equipment_id: row.id }).orderBy('performed_at', 'desc').limit(20)
+    .select('task_name', 'performed_at', 'vendor_name', 'miles_at_service', 'total_cost', 'description');
+  return {
+    name: row.name, category: row.category, status: row.status, technician: row.technician, truck: row.truck, asset_tag: row.asset_tag,
+    make: row.make, model: row.model, year: row.year, serial_number: row.serial_number, specs: row.specs, notes: row.notes,
+    bought_on: day(row.purchase_date), bought_from: row.purchase_vendor, price: row.purchase_price,
+    warranty_ends: day(row.warranty_expiration), warranty_miles: row.warranty_miles, warranty: row.warranty_details,
+    service: due, maintenance: records,
   };
 }
 

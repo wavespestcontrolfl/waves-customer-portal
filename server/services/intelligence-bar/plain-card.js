@@ -78,10 +78,13 @@ const COVERED = {
   enter_expense: /^Records |^(For|Category|Paid with): |^Counts in |This adds another$/,
   complete_visit: /^Completes |\. Comes out of stock$/,
   remember_customer_decision: /^(Remembers for|Forgets for|About: |Replaces: |Holds through|Only saves)/,
+  draft_staff_document: /^(Saves a draft of|Now: |Draft: |Takes the place of the draft|Nobody works from it)/,
   add_house_note: /^(Adds to the house note|Technicians read it)/,
   message_office: /^(Sends the office|About the stop|Only the office)/,
   add_customer: /^(Adds |Phone |Email |Address |Note: |The office is told)/,
   book_visit: /^(Books |At |Starts |Repeats |Price per visit|Visit note|The customer gets|Check: )/,
+  change_my_cart: /^(Puts |Changes |Takes |Nothing is ordered yet)/,
+  order_my_cart: /^(Orders |Asks for |Product: |Pick up at |It is ordered without|The office is asked)/,
 };
 const RECORD_KEEPING = /\baudit (entry|row)\b|activity history|^Clears stale tracker|^Closes any open running-late/;
 const LIVE = ['en_route', 'on_site'];
@@ -327,11 +330,27 @@ WORDS.book_visit = ({ preview: card }) => {
     button: 'Book', done: `Booked for ${slot(card.date, card.start)}.`, not_done: 'Nothing was booked.', says: ['contact', 'price', 'overlap', 'undo'],
   };
 };
+WORDS.change_my_cart = ({ preview: card }) => card.preview === true && {
+  title: `${require('./tech-cart-action').cartActions.changeWords(card)}?`, lines: ['Nothing is ordered yet.'],
+  button: card.count ? 'Save' : 'Remove', done: 'Your cart is changed.', not_done: 'Your cart did not change.', says: [],
+};
+WORDS.order_my_cart = ({ preview: card }) => card.preview === true && {
+  title: card.buys ? `Order from ${card.store}?` : `Ask the office to buy from ${card.store}?`,
+  rows: [...card.products.map((product, i) => ({ label: `Product ${i + 1}`, value: product })), { label: 'Pick up at', value: card.branch }],
+  lines: [`${require('./tech-cart-action').cartActions.whoBuys(card)}.`],
+  button: card.buys ? 'Order' : 'Ask', done: card.buys ? 'It is on its way to the store.' : 'The office has it.', not_done: 'Nothing was sent.', says: card.buys ? ['undo'] : [],
+};
 WORDS.remember_customer_decision = ({ preview }) => preview.preview === true && {
   title: preview.prior_words ? `Forget this decision for ${preview.customer_name}?` : `Remember this for ${preview.customer_name}?`, quote: preview.prior_words || preview.words,
   rows: [{ label: 'Decision', value: preview.means || null }, { label: 'About', value: preview.about.join('; ') }, { label: 'Replaces', value: preview.replaced_words?.length ? preview.replaced_words.map((words) => `"${words}"`).join('; ') : null }, { label: 'Holds through', value: preview.ends_on ? plainDay(preview.ends_on) : null }],
   lines: ['Agents read it before they tell you what to do. No charge, reminder, text or visit changes.'],
   button: preview.prior_words ? 'Forget it' : 'Remember it', done: preview.prior_words ? 'Forgotten.' : 'Remembered.', not_done: 'Nothing was saved.', says: [],
+};
+WORDS.draft_staff_document = ({ preview }) => preview.preview === true && {
+  title: `Save a draft of ${preview.document}?`,
+  rows: preview.edits.flatMap(({ old_text: before, new_text: after }) => [{ label: 'Now', value: before }, { label: 'Draft', value: after || 'Takes those words out' }]),
+  lines: [preview.replaces_draft && 'Takes the place of the draft that is waiting.', 'Nobody works from it until you issue it.'],
+  button: 'Save draft', done: 'Draft saved.', not_done: 'No draft was saved.', says: [],
 };
 WORDS.schedule_sms = ({ preview }) => preview.preview === true && {
   title: `Text ${preview.customer_name} later?`, quote: preview.message,

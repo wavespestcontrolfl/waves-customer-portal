@@ -28,7 +28,7 @@
     "module": "AccessCard.jsx",
     "ui": {
       "file": "client/src/components/admin/AccessCard.jsx",
-      "line": 148,
+      "line": 151,
       "handler": "AccessCard"
     },
     "operation": {
@@ -100,7 +100,7 @@
     "module": "AccessCard.jsx",
     "ui": {
       "file": "client/src/components/admin/AccessCard.jsx",
-      "line": 121,
+      "line": 124,
       "handler": "turnOff"
     },
     "operation": {
@@ -124,7 +124,7 @@
     "module": "AccessCard.jsx",
     "ui": {
       "file": "client/src/components/admin/AccessCard.jsx",
-      "line": 154,
+      "line": 157,
       "handler": "AccessCard"
     },
     "operation": {

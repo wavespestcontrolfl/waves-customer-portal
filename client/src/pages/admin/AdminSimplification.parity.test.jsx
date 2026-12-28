@@ -31,7 +31,7 @@ beforeEach(() => {
       : url.includes("/tool-health?") ? runtime
           : url.endsWith("/health") ? { gates: {} }
             : url.includes("/gbp/locations") ? { locations: [] }
-              : url.endsWith("/admin/claude-access") ? { on: true, key: null, areas: [] }
+              : url.endsWith("/admin/claude-access") ? { on: true, changes: true, key: null, areas: [] }
                 : url.endsWith("/admin/glasses/passes") ? { phones: [] } : {};
     return { ok: true, status: 200, json: async () => data };
   }));

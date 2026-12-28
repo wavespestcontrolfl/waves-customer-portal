@@ -5,7 +5,7 @@ import { InfoSheet, OpenRow, RowCard } from '../../../components/protocols/Sheet
 import { nextWin } from '../../../components/techRewards/ScoreboardGame';
 import { formatETTime } from '../../../lib/timezone';
 import WeeklyChallenge from './WeeklyChallenge';
-import { CARD, TIERS, fullPoints, scoreNote, scoreText } from './words';
+import { CARD, TASK_WORDS, TIERS, fullPoints, scoreNote, scoreText } from './words';
 
 // After clocking out the day's numbers stand still, so the heading says until when they count.
 function Today({ rings }) {
@@ -62,6 +62,9 @@ function PartSheet({ part, onClose }) {
         <OpenRow name="Goal" note={part.target} />
         <OpenRow name="Weight" value={`${part.weight}%`} />
       </RowCard>
+      {part.tasks?.length > 0 && <RowCard title="This month">
+        {part.tasks.map(({ key, label, state }) => <OpenRow key={key} name={label} value={TASK_WORDS[state]} />)}
+      </RowCard>}
     </InfoSheet>
   );
 }

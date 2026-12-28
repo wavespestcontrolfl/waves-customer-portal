@@ -170,6 +170,7 @@ describe('visit gear', () => {
     for (const page of Object.values(EQUIPMENT_STEPS)) for (const { title, rows, lines } of page) expect([title, (rows || lines).length > 0]).toEqual([title, true]);
     const settings = (key) => Object.fromEntries(EQUIPMENT_STEPS[key].find(({ title }) => title === 'Settings').rows);
     expect(settings('lawn_rig')).toEqual({ Tip: 'Yellow, 2 gal/min' });
-    expect(EQUIPMENT_STEPS.mist_blower).toBeUndefined();
+    expect(settings('mist_blower')).toEqual({ Fuel: 'TruFuel 50:1, add no oil' });
+    expect(JSON.stringify(EQUIPMENT_STEPS.hand_spreader)).not.toMatch(/dial/i); // no setting is tested
   });
 });

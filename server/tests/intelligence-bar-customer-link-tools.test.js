@@ -145,19 +145,17 @@ describe('search_quick_links', () => {
     const result = await executeCustomerLinkTool('search_quick_links', { category: 'booking' }, { isAdmin: true });
     expect(result.links.map((l) => l.name)).toEqual([
       'Member self-booking (all services)',
-      'Member book — Rodent',
       'Member book — Pest Control',
       'Member book — Lawn Care',
       'Member book — Mosquito',
-      'Member book — Termite',
     ]);
     const clientSource = require('fs').readFileSync(require('path').join(__dirname, '../../client/src/lib/composerLinks.js'), 'utf8');
     for (const link of result.links) {
       expect(clientSource).toContain(`url: "${link.url.replace(/^https:\/\//, '')}"`);
       expect(clientSource).toContain(`clause: "${link.line.split(': https://')[0]}"`);
     }
-    const rodent = await executeCustomerLinkTool('search_quick_links', { query: 'rodent' }, { isAdmin: true });
-    expect(rodent.links.map((l) => l.url)).toEqual(['https://portal.wavespestcontrol.com/book?service=rodent']);
+    const mosquito = await executeCustomerLinkTool('search_quick_links', { query: 'mosquito' }, { isAdmin: true });
+    expect(mosquito.links.map((l) => l.url)).toEqual(['https://portal.wavespestcontrol.com/book?service=mosquito']);
   });
 
   test('an unreadable library is a plain error, never a throw', async () => {

@@ -1111,8 +1111,9 @@
       "https://ask.ifas.ufl.edu/hs1358"
     ],
     "review": {
-      "status": "draft",
-      "notes": "Draft for owner catalog review (2026-09-30 yard-rotation species set). Timing corrected to the source: HS1358 says death can come three weeks to three months after infection, not the 4 to 8 weeks in the owner brief. Not modeled as regulated: HS1358 recommends reporting to DPI or extension but the catalog rule for regulated entries needs owner direction."
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-28, words and pictures. Timing corrected to the source: HS1358 says death can come three weeks to three months after infection, not the 4 to 8 weeks in the owner brief. Not modeled as regulated: HS1358 recommends reporting to DPI or extension but the catalog rule for regulated entries needs owner direction.",
+      "approval_hash": "2b640c0dff5b593cb7877c64d71080d4dc248e771c4790896e9923ad9273fe19"
     },
     "verification": [],
     "condition": {
@@ -1236,8 +1237,9 @@
       "https://ask.ifas.ufl.edu/hs263"
     ],
     "review": {
-      "status": "draft",
-      "notes": "Draft for owner catalog review (2026-09-30 yard-rotation species set). active_months combine the spore-release months (April-July) with the symptom months (November-January); peak_months [5, 6, 7] follow the owner brief and sit in the spore-release window."
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-28, words and pictures. active_months combine the spore-release months (April-July) with the symptom months (November-January); peak_months [5, 6, 7] follow the owner brief and sit in the spore-release window.",
+      "approval_hash": "bb4270d47207edc25f493ea74d4464744dcbe49e793314d4f64f29d3825e4e0d"
     },
     "verification": [],
     "condition": {
@@ -1363,15 +1365,11 @@
       "https://ask.ifas.ufl.edu/cg019"
     ],
     "review": {
-      "status": "draft",
-      "notes": "Draft for owner catalog review (2026-09-30 yard-rotation species set). Source is the commercial citrus production guide (spring infection window around fruit set); months [3-7] and peak [4, 5, 6] follow the owner brief and match its April start of protection."
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-28, words and pictures. The tear-streak pattern on fruit is on the UF/IFAS citrus pages. Source is the commercial citrus production guide (spring infection window around fruit set); months [3-7] and peak [4, 5, 6] follow the owner brief and match its April start of protection.",
+      "approval_hash": "511be6d50738cf1c0d8b197c74bff8e8374f6224db4696dedd69125c4f9beeb9"
     },
-    "verification": [
-      {
-        "claim": "Streak or tear-drop pattern on fruit",
-        "note": "Common melanose description not stated in the excerpted CG019 text; confirm at review."
-      }
-    ],
+    "verification": [],
     "condition": {
       "hosts": [
         "citrus"
