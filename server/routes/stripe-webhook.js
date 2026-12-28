@@ -3127,6 +3127,35 @@ async function armMonthlyAutopayRetryForAsyncFailure(paymentIntent, processingRo
 }
 
 /**
+ * Is this payment_failed event about an attempt the customer has since replaced?
+ *
+ * The pay page reuses one PaymentIntent across attempts, and a failure event can
+ * land late (out of order, or redelivered after this handler threw). By then a
+ * newer bank debit may be in flight on the same PI. The row-status terminal
+ * guard cannot see that ('processing' isn't terminal), so the old failure would
+ * mark the live debit failed, reopen the invoice for a second payment and tell
+ * the customer it failed. Ask Stripe for the LIVE status, as the processing
+ * handler does. A newer attempt waiting on microdeposit verification is live too
+ * (codex r31 P2).
+ *
+ * Fails CLOSED (codex r20/r35 P1): no Stripe client or an unreadable PI throws,
+ * so the dispatcher answers 500 and Stripe delivers the event again.
+ */
+async function failedIntentHasNewerLiveAttempt(piId) {
+  const stripe = getStripe();
+  if (!stripe) {
+    throw new Error(`payment_failed for PI ${piId} cannot be freshness-checked (Stripe client unavailable); retry`);
+  }
+  const current = await stripe.paymentIntents.retrieve(piId);
+  const live = ['processing', 'succeeded', 'requires_capture'].includes(current.status)
+    || (current.status === 'requires_action' && current.next_action?.type === 'verify_with_microdeposits');
+  if (live) {
+    logger.warn(`[stripe-webhook] stale payment_failed for PI ${piId} — current status is ${current.status}; skipping the ledger revert and the failure notices`);
+  }
+  return live;
+}
+
+/**
  * payment_intent.payment_failed — Update to failed, log failure reason
  */
 async function handlePaymentIntentFailed(paymentIntent, eventId, eventCreated = null) {
@@ -3151,6 +3180,10 @@ async function handlePaymentIntentFailed(paymentIntent, eventId, eventCreated = 
 
   logger.warn(`[stripe-webhook] PaymentIntent failed: ${piId} — ${failureMessage}`);
 
+  // Runs before every write below, the retry arming included: a debit that is
+  // still in flight must not be armed for a second collection either.
+  if (await failedIntentHasNewerLiveAttempt(piId)) return;
+
   // Captured BEFORE the failed flip below: the async-bounce arming path
   // must distinguish a success-at-initiation row (ACH records
   // 'processing' at initiation, so the monthly cron saw success) from a
@@ -3166,38 +3199,6 @@ async function handlePaymentIntentFailed(paymentIntent, eventId, eventCreated = 
   // redelivery the row is still 'processing' and this re-runs; once
   // armed, the whereNull guards make it a no-op.
   await armMonthlyAutopayRetryForAsyncFailure(paymentIntent, processingRowBeforeFailure);
-
-  // Stale-failure guard for COMBINED PIs (codex r20 P1): the reusable PI
-  // is retried after an ACH bounce, and a newer processing delivery can
-  // have already moved every row/invoice back to 'processing' before an
-  // OLDER failure delivery lands — the row-status terminal guard below
-  // can't see that ('processing' isn't terminal). Verify against the LIVE
-  // intent, exactly like the processing handler's freshness check; a
-  // still-moving replacement debit makes this failure event a no-op.
-  // Fail CLOSED: an unreadable PI throws so Stripe redelivers.
-  if (require('../services/pay-combined').isCombinedPiMetadata(paymentIntent.metadata)) {
-    const freshFailStripe = getStripe();
-    // Fail CLOSED on a missing Stripe client (codex r35 P1): skipping the
-    // freshness check would apply an UNVERIFIED stale failure — marking
-    // rows failed and reopening invoices while a newer attempt on the
-    // reusable PI may be live. Throw so Stripe retries the event.
-    if (!freshFailStripe) {
-      throw new Error(`Combined payment_failed for PI ${piId} cannot be freshness-checked (Stripe client unavailable); retry`);
-    }
-    {
-      const currentFailIntent = await freshFailStripe.paymentIntents.retrieve(piId);
-      if (['processing', 'succeeded', 'requires_capture'].includes(currentFailIntent.status)
-        // A NEWER attempt awaiting microdeposit verification is also live
-        // (codex r31 P2): the customer switched to ACH after the old
-        // failure — running the stale failure would ledger-fail rows and
-        // notify the customer while their bank verification stands.
-        || (currentFailIntent.status === 'requires_action'
-          && currentFailIntent.next_action?.type === 'verify_with_microdeposits')) {
-        logger.warn(`[stripe-webhook] stale combined payment_failed for PI ${piId} — current status is ${currentFailIntent.status}${currentFailIntent.next_action?.type ? ` (${currentFailIntent.next_action.type})` : ''}; skipping ledger revert`);
-        return;
-      }
-    }
-  }
 
   // Terminal-status guard: Stripe doesn't guarantee event ordering, and
   // pay-page PIs are reused across attempts — a late-delivered

@@ -21,7 +21,8 @@
  *  - replayed events (ach_failure_log event-id dedupe) skip SMS + follow-up
  *    side effects.
  */
-jest.mock('stripe', () => jest.fn(() => ({})));
+// payment_failed re-reads the live intent before it writes; these failures are current.
+jest.mock('stripe', () => jest.fn(() => ({ paymentIntents: { retrieve: async () => ({ status: 'requires_payment_method' }) } })));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../config/stripe-config', () => ({ secretKey: 'sk_test_mock', webhookSecret: 'whsec_mock' }));
 jest.mock('../routes/stripe-webhook-helpers', () => ({
