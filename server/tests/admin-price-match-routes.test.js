@@ -38,12 +38,20 @@ const WAITING = { status: ['pending', 'sending'] };
 const OVER = ['sent', 'dismissed', 'superseded'];
 
 describe('GET /drafts', () => {
-  test('the waiting drafts by default, whatever an old tab still asks for', async () => {
+  test('the waiting drafts by default', async () => {
     draftSvc.listDrafts.mockResolvedValue(lines(2));
-    for (const query of ['', '?status=active', '?status=all', '?status=sent']) {
+    for (const query of ['', '?status=active']) {
       expect(await read(`/drafts${query}`)).toEqual({ status: 200, body: { drafts: lines(2) } });
       expect(draftSvc.listDrafts).toHaveBeenLastCalledWith(db, WAITING);
     }
+  });
+
+  test('a list that is gone is refused in words for the tab that asked, never answered with the waiting drafts', async () => {
+    draftSvc.listDrafts.mockResolvedValue(lines(2));
+    for (const gone of ['sent', 'dismissed', 'all', 'pending']) {
+      expect(await read(`/drafts?status=${gone}`)).toEqual({ status: 400, body: { code: 'unknown_status', error: 'This list moved. Reload the page.' } });
+    }
+    expect(draftSvc.listDrafts).not.toHaveBeenCalled();
   });
 
   test('the earlier ones five at a time, and whether more follow', async () => {

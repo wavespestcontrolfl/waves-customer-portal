@@ -38,7 +38,7 @@ export default function PriceMatchHistory({ again }) {
       }
       setRows((earlier) => (after ? [...earlier, ...drafts] : drafts));
       setMore(data.more);
-      setFailed(null);
+      setFailed((was) => (after && was && !was.page ? was : null)); // a page that read fine does not hide a failed read from the top
     } catch {
       setFailed({ page: Boolean(after) }); // a new one each time: every read that ends draws the screen again
     } finally {

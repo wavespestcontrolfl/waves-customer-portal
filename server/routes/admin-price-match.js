@@ -21,7 +21,8 @@ const actorOf = (req) => (req.technician && (req.technician.name || req.technici
 // GET /api/admin/price-match/drafts?status=active|history: one line per draft, newest first.
 // active (the default) = pending + sending, so a draft stuck mid-send is never hidden.
 // history = sent, dismissed and out of date, a page at a time: ?limit=5&before=<id of the last line read>.
-// `more` says whether another page follows.
+// `more` says whether another page follows. The old lists (sent, dismissed, all) are refused: a tab that still asks for
+// one must never be answered with the waiting drafts.
 const HISTORY = ['sent', 'dismissed', 'superseded'];
 const PG_INT_MAX = 2147483647;
 // A whole number above zero from the query string, else the fallback.
@@ -31,7 +32,9 @@ const wholeNumber = (value, fallback) => {
 };
 router.get('/drafts', async (req, res, next) => {
   try {
-    if (req.query.status !== 'history') return res.json({ drafts: await draftSvc.listDrafts(db, { status: ['pending', 'sending'] }) });
+    const view = req.query.status || 'active';
+    if (view === 'active') return res.json({ drafts: await draftSvc.listDrafts(db, { status: ['pending', 'sending'] }) });
+    if (view !== 'history') return res.status(400).json({ code: 'unknown_status', error: 'This list moved. Reload the page.' });
     const limit = Math.min(50, wholeNumber(req.query.limit, 5));
     const rows = await draftSvc.listDrafts(db, { status: HISTORY, limit: limit + 1, before: wholeNumber(req.query.before, null) });
     return res.json({ drafts: rows.slice(0, limit), more: rows.length > limit });

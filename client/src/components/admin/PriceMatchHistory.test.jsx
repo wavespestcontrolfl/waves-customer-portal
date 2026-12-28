@@ -188,6 +188,30 @@ it("runs a Retry tapped during a read that fails the same way again: the tap is 
   expect(screen.queryByText("Earlier emails did not load.")).toBeNull();
 });
 
+it("keeps a failed read from the top on the screen when a page tapped during it reads fine", async () => {
+  let failTop;
+  let tops = 0;
+  adminFetch.mockImplementation((path) => {
+    if (path.includes("before=")) return Promise.resolve(page([15, 14], false));
+    tops += 1;
+    if (tops === 2) return new Promise((_, reject) => { failTop = reject; });
+    return Promise.resolve(page(tops === 1 ? [20, 19, 18, 17, 16] : [21, 20, 19, 18, 17, 16, 15], true));
+  });
+  const { rerender } = render(<PriceMatchHistory again={0} />);
+  await screen.findByRole("button", { name: "Load" });
+  rerender(<PriceMatchHistory again={1} />);
+  await waitFor(() => expect(failTop).toBeTypeOf("function"));
+  fireEvent.click(screen.getByRole("button", { name: "Load" }));
+  await act(async () => { failTop(new Error("Synthetic read failure")); });
+  await waitFor(() => expect(lines()).toHaveLength(7)); // the page that was held behind it
+  expect(screen.getByText("Earlier emails did not load.")).toBeInTheDocument(); // the top is still not read
+
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(lines()[0]).toBe("Email 21"));
+  expect(screen.queryByText("Earlier emails did not load.")).toBeNull();
+  expect(paths()[paths().length - 1]).toBe("/admin/price-match/drafts?status=history&limit=7");
+});
+
 it("opens a line in a pop-up to read: no button there sends or dismisses, and the X closes it", async () => {
   const sent = earlier(20, { sent_by: "Dana" });
   adminFetch.mockImplementation((path) => Promise.resolve(path === TOP ? { drafts: [sent], more: false } : { draft: { ...full(sent), message_id: "msg-20" } }));
