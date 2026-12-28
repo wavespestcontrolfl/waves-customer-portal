@@ -603,13 +603,12 @@ async function uploadServicePhotoForVisit({
         newlyUploadedObjects,
         knex: trx,
       });
-      const lockedVisit = servicePhotoVisitSnapshot(visit);
       return {
         photo,
         staged: false,
         reconcileRequired: true,
         serviceRecordId: serviceRecord.id,
-        visit: lockedVisit,
+        visit: servicePhotoVisitSnapshot(visit),
       };
     }
 
@@ -629,13 +628,12 @@ async function uploadServicePhotoForVisit({
       newlyUploadedObjects,
       knex: trx,
     });
-    const lockedVisit = servicePhotoVisitSnapshot(visit);
     return {
       photo,
       staged: true,
       reconcileRequired: false,
       serviceRecordId: null,
-      visit: lockedVisit,
+      visit: servicePhotoVisitSnapshot(visit),
     };
   });
 }
