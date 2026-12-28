@@ -104,6 +104,28 @@ suite('a change Claude asks for', () => {
     expect(await waiting()).toEqual([]);
   });
 
+  test('a request that waited through the nightly cleanup still opens as a fresh card', async () => {
+    await rename();
+    const [item] = await waiting();
+    await db('ib_pending_actions').where({ id: item.id }).update({ expires_at: new Date(Date.now() - 1000) });
+    await require('../services/intelligence-bar/tasks').purgeExpiredTasks();
+    expect((await db('ib_pending_actions').where({ id: item.id }).first('params')).params).not.toHaveProperty('_ib_task_context');
+    const again = await send('POST', `${IB}/show-again`, staff(), { pending_action_id: item.id });
+    expect(again.status).toBe(200);
+    expect((await confirm(again.body.pendingAction)).body).toMatchObject({ success: true });
+    expect(await cityNow()).toBe('Nokomis');
+  });
+
+  test('with the list it waits in switched off, nothing can be asked for and the look-ups stay', async () => {
+    process.env.GATE_IB_PLATFORM = 'false';
+    try {
+      const names = (await rpc('tools/list')).tools.map((tool) => tool.name);
+      expect(names).toContain('query_customers');
+      expect(names).not.toContain('suggest_change');
+      expect((await rename()).error).toContain('unknown tool');
+    } finally { process.env.GATE_IB_PLATFORM = 'true'; }
+  });
+
   test('"Make changes" off leaves the look-ups and takes the asking away', async () => {
     expect((await access({ changes: false })).body.changes).toBe(false);
     const names = (await rpc('tools/list')).tools.map((tool) => tool.name);

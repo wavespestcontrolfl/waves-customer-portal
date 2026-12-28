@@ -2958,8 +2958,10 @@ async function prepareShownAgain(req, row, input, spoken = null) {
     return prepareProposalCard({ ...base, toolName: row.tool_name, params: card.params, preview: card.preview, cardText: card, sourcePin });
   }
   // The request's own saved target (a phone number it named, a record it opened), with the customers and the login the
-  // first card was approved for.
-  const taskContext = spoken ? { ...spoken.target, ownerDirect: false, ...taskScopeFromProof(stored._ib_task_context) } : null;
+  // first card was approved for. The nightly cleanup drops an ended card's proof, so what Claude asked on the owner's key,
+  // which waits past it, keeps the owner scope proposeForClaude saved on its task.
+  const ownerDirect = VoiceWaiting.fromClaude(spoken) && ibFullAccess(req) && spoken.target?.ownerDirect === true;
+  const taskContext = spoken ? { ...spoken.target, ownerDirect, ...taskScopeFromProof(stored._ib_task_context) } : null;
   const productId = row.tool_name === 'update_restock_request' ? await VoiceWaiting.restockProduct(input.request_id) : stored.product_id;
   return proposePendingWrite({ ...base, toolUse: { name: row.tool_name, input }, taskContext,
     reproposal: { groundedTarget: { productId: productId || null }, answeredPrice: stored._booking_read_back || null, sourcePin } });

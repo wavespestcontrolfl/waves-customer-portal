@@ -14,6 +14,7 @@ const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const config = require('../config');
 const db = require('../models/db');
+const { gateEnvValue } = require('../config/feature-gates');
 const { MCP_KEY_TYPE, mcpKeyEligible } = require('./mcp-admin-key');
 const { sessionMfaBlock } = require('./staff-mfa');
 const { barAuthorization } = require('./glasses-pass');
@@ -72,7 +73,7 @@ async function holderOf(decoded, tech) {
   if (!mcpKeyEligible(tech, decoded.tokenVersion) || sessionMfaBlock(decoded, tech)) return null;
   const [row] = await db('claude_access').where({ technician_id: tech.id, key_id: decoded.jti, is_on: true })
     .where('key_expires_at', '>', db.fn.now()).update({ last_used_at: db.fn.now() }).returning(['areas_off', 'changes_on']);
-  return row ? { id: tech.id, tech, full: true, areasOff: row.areas_off, canChange: row.changes_on, authorization: () => barAuthorization({ tech, sid: decoded.jti, mfa: decoded.mfa === true }) } : null;
+  return row ? { id: tech.id, tech, full: true, areasOff: row.areas_off, canChange: row.changes_on && gateEnvValue('GATE_IB_PLATFORM'), authorization: () => barAuthorization({ tech, sid: decoded.jti, mfa: decoded.mfa === true }) } : null;
 }
 
 const HIDDEN = '[removed]';

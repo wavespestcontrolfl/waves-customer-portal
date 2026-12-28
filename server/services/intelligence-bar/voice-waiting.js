@@ -75,4 +75,4 @@ async function list(actorId, now = new Date()) {
   }));
 }
 
-module.exports = { live, stillWaiting, requestFor, restockProduct, isRunning, list, WAITS_UNTIL_HOUR };
+module.exports = { live, fromClaude, stillWaiting, requestFor, restockProduct, isRunning, list, WAITS_UNTIL_HOUR };
