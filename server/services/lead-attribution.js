@@ -259,15 +259,17 @@ function monthShares(from, to) {
 // `channelSpend` is the SHARED channel budget in it, for allocatePooledChannelCost: 'ad_spend' plus 'monthly_fee' (the Log
 // Cost default, how Google spend is normally recorded). One-off classes (setup, domain_renewal, content, other) stay with
 // their row. A month with no shared budget logged is charged the source's own monthly_cost, even beside a one-off cost.
-// In a month of `syncedMonths` the ad platform told us the spend (syncedAdSpend), so what was typed for it does not count.
+// In a month its ad platform told us the spend (syncedAdSpend), what was typed for it does not count. That spend is one budget
+// for all the platform's sources, so only calculateAllSourceROI can add it.
 const SHARED_BUDGET_CATEGORIES = new Set(['ad_spend', 'monthly_fee']);
-async function sourceCosts(source, from, to, syncedMonths) {
+async function sourceCosts(source, from, to) {
+  const paid = POOLED_COST_SOURCE_TYPES.has(source.source_type) && (await syncedAdSpend(from, to)).get(source.source_type);
   const logged = await db('lead_source_costs').where('lead_source_id', source.id)
     .where('month', '>=', `${from.slice(0, 7)}-01`).where('month', '<=', to);
   let totalCost = 0;
   let channelSpend = 0;
   for (const [month, share] of monthShares(from, to)) {
-    const synced = syncedMonths?.has(month);
+    const synced = paid && paid.months.has(month);
     const costs = logged.filter((cost) => dateOnlyString(cost.month).slice(0, 7) === month
       && !(synced && SHARED_BUDGET_CATEGORIES.has(cost.cost_category)));
     const sum = (rows) => rows.reduce((all, row) => all + parseFloat(row.cost_amount || 0), 0);
@@ -295,9 +297,7 @@ async function syncedAdSpend(from, to) {
   return byType;
 }
 
-// One source's leads, revenue and typed costs. The spend an ad platform synced is one budget for all its sources, so only
-// calculateAllSourceROI can add it.
-async function calculateSourceROI(leadSourceId, startDate, endDate, { revenueSourceByCustomer, excludeCustomerNames = [], syncedMonths } = {}) {
+async function calculateSourceROI(leadSourceId, startDate, endDate, { revenueSourceByCustomer, excludeCustomerNames = [] } = {}) {
   const source = await db('lead_sources').where('id', leadSourceId).first();
   if (!source) return null;
 
@@ -327,7 +327,7 @@ async function calculateSourceROI(leadSourceId, startDate, endDate, { revenueSou
   const conversions = wonLeads.length;
   const conversionRate = totalLeads > 0 ? (conversions / totalLeads * 100) : 0;
 
-  const { totalCost, channelSpend } = await sourceCosts(source, etDateString(start), etDateString(end), syncedMonths);
+  const { totalCost, channelSpend } = await sourceCosts(source, etDateString(start), etDateString(end));
 
   // Revenue attributable to THIS source's conversions — per won-lead, strictly
   // bounded, and de-duplicated:
@@ -541,8 +541,7 @@ async function calculateAllSourceROI(startDate, endDate, { includeInactive = fal
   const synced = await syncedAdSpend(etDateString(start), etDateString(end));
   const results = [];
   for (const source of sourcesToCompute) {
-    const syncedMonths = synced.get(source.source_type)?.months;
-    const roi = await calculateSourceROI(source.id, start, end, { revenueSourceByCustomer, excludeCustomerNames, syncedMonths });
+    const roi = await calculateSourceROI(source.id, start, end, { revenueSourceByCustomer, excludeCustomerNames });
     if (roi) results.push(roi);
   }
   return allocatePooledChannelCost(results, synced).filter((r) => returnIds.has(r.source.id));
