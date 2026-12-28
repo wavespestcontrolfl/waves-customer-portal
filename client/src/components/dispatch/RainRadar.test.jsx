@@ -18,20 +18,19 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-it('is off until Rain is pressed, and off again when it is pressed again', () => {
+it('is on from the start, and Rain takes it off and puts it back', () => {
   render(<RainRadar map={map} />);
-  expect(layers).toHaveLength(0);
-  press();
   expect(layers).toHaveLength(1);
   expect(tile().src).toContain('/nexrad-n0q-900913/9/138/215.png');
   expect(screen.getByRole('button', { name: 'Rain' })).toHaveAttribute('aria-pressed', 'true');
   press();
   expect(layers).toHaveLength(0);
+  press();
+  expect(layers).toHaveLength(1);
 });
 
 it('takes the new picture every five minutes, in place of the old one', () => {
   render(<RainRadar map={map} />);
-  press();
   const first = tile().src;
   act(() => { vi.advanceTimersByTime(4 * 60000); });
   expect(tile().src).toBe(first);
@@ -42,7 +41,6 @@ it('takes the new picture every five minutes, in place of the old one', () => {
 
 it('says so when the radar does not load, takes it off the map, and tries again when pressed', () => {
   render(<RainRadar map={map} />);
-  press();
   const image = tile();
   const first = image.src;
   fail(image);
@@ -59,7 +57,6 @@ it('says so when the radar does not load, takes it off the map, and tries again 
 
 it('says nothing about a picture that fails after Rain is off', () => {
   render(<RainRadar map={map} />);
-  press();
   const image = tile();
   fail(image);
   press();
