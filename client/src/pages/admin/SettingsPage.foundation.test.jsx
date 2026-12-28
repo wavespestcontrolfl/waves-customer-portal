@@ -2,9 +2,10 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SettingsPage from "./SettingsPage";
+import { trackAdminPageView } from "../../lib/adminUsage";
 import { KPI_METRIC_LABELS } from "./dashboard/kpi-targets";
 
 vi.mock("../../hooks/useIsMobile", () => ({ default: () => false }));
@@ -648,9 +649,9 @@ describe("Settings audit fixes", () => {
     fireEvent.change(screen.getByLabelText("Blackout date"), { target: { value: "2026-12-31" } });
     fireEvent.click(screen.getByRole("button", { name: "Block day" }));
     await waitFor(() => expect(held).not.toBeNull());
-    // Rows are in date order: the first Unblock is Dec 25 ("Holiday"); the
-    // new Dec 31 row is already listed from the POST reply.
-    fireEvent.click(screen.getAllByRole("button", { name: "Unblock" })[0]);
+    // The new Dec 31 row is already listed from the POST reply.
+    fireEvent.click(screen.getByRole("button", { name: "Unblock Fri, Dec 25, 2026" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Unblock day" }));
     expect(await screen.findByText("Office closed")).toBeInTheDocument();
     held.resolve();
     await settle();
@@ -700,9 +701,12 @@ describe("Settings audit fixes", () => {
     });
     mount("blackout-days");
     await screen.findByText("Holiday");
-    const unblock = screen.getByRole("button", { name: "Unblock" });
+    const unblock = screen.getByRole("button", { name: "Unblock Fri, Dec 25, 2026" });
     fireEvent.click(unblock);
-    fireEvent.click(unblock);
+    fireEvent.click(unblock); // a second question replaces the first: one pop-up
+    fireEvent.click(await screen.findByRole("button", { name: "Unblock day" }));
+    await waitFor(() => expect(deletes).toBe(1));
+    fireEvent.click(unblock); // the rows wait while the DELETE is out
     del.resolve();
     await waitFor(() => expect(screen.queryByText("Holiday")).not.toBeInTheDocument());
     await settle();
@@ -1131,5 +1135,176 @@ describe("Settings audit polish (PR C)", () => {
     expect(await screen.findByText("SendGrid")).toBeInTheDocument();
     expect(await screen.findByText("Expires soon.")).toBeInTheDocument();
     expect(screen.getAllByText("Expiring soon").length).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe("Settings function fixes (2026-12-28 audit)", () => {
+  // Mounts the page with a probe, so a test can read the address the router holds.
+  function mountAt(path) {
+    let location;
+    const Probe = () => { location = useLocation(); return null; };
+    render(<MemoryRouter initialEntries={[path]}><SettingsPage /><Probe /></MemoryRouter>);
+    return () => location.search;
+  }
+  const recordedLeaves = () => trackAdminPageView.mock.calls.map(([view]) => view.search);
+
+  it("a tab tap puts the leaf in the address, records it once, and that address opens the leaf again", async () => {
+    const search = mountAt("/admin/settings");
+    await screen.findByText("Signed in as");
+    trackAdminPageView.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Scheduling" }));
+    expect(await screen.findByText("Weekly days off")).toBeInTheDocument();
+    expect(search()).toBe("?tab=blackout-days");
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    expect(await screen.findByLabelText("Van leaves at")).toBeInTheDocument();
+    expect(search()).toBe("?tab=day-start");
+    expect(recordedLeaves()).toEqual(["?tab=blackout-days", "?tab=day-start"]);
+    // A reload, a shared link and a reopened phone tab all start from that address.
+    cleanup();
+    mount("day-start");
+    expect(await screen.findByLabelText("Van leaves at")).toBeInTheDocument();
+  });
+
+  it("Account carries no ?tab=, and leaving a leaf drops that leaf's own words from the address", async () => {
+    const search = mountAt("/admin/settings?passwordChanged=1");
+    expect(await screen.findByText("Password updated. Older staff sessions have been signed out.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Links" }));
+    expect(await screen.findByText("Link library")).toBeInTheDocument();
+    expect(search()).toBe("?tab=link-library");
+    fireEvent.click(screen.getByRole("button", { name: "Account" }));
+    expect(await screen.findByText("Signed in as")).toBeInTheDocument();
+    expect(search()).toBe("");
+    expect(screen.queryByText(/Password updated/)).not.toBeInTheDocument();
+  });
+
+  it("a category tap writes a fresh address, without the sign-in return words the hub already read", async () => {
+    const search = mountAt("/admin/settings?tab=integrations&gbpOAuth=success&location=bradenton");
+    await screen.findByText("Synthetic provider");
+    fireEvent.click(screen.getByRole("button", { name: "Messaging" }));
+    await waitFor(() => expect(search()).toBe("?tab=integrations&category=messaging"));
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    await waitFor(() => expect(search()).toBe("?tab=integrations"));
+  });
+
+  it("a refused leave keeps the leaf, its address and the unsaved change", async () => {
+    const search = mountAt("/admin/settings?tab=service-reports");
+    fireEvent.click(await screen.findByRole("switch", { name: "Technician en route" }));
+    trackAdminPageView.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Scheduling" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    expect(search()).toBe("?tab=service-reports");
+    expect(screen.getByRole("switch", { name: "Technician en route" })).not.toBeChecked();
+    expect(recordedLeaves()).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Scheduling" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
+    expect(await screen.findByText("Weekly days off")).toBeInTheDocument();
+    expect(search()).toBe("?tab=blackout-days");
+  });
+
+  it("a typed draft link asks before the tab is left", async () => {
+    const search = mountAt("/admin/settings?tab=link-library");
+    fireEvent.change(await screen.findByLabelText(/Link name/), { target: { value: "Draft link" } });
+    fireEvent.click(screen.getByRole("button", { name: "Account" }));
+    expect(await screen.findByText("You have unsaved changes. Leave without saving?")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(search()).toBe("?tab=link-library");
+    expect(screen.getByLabelText(/Link name/)).toHaveValue("Draft link");
+  });
+
+  it("the minimum reliable duration can be retyped, and an empty box is never saved", async () => {
+    const puts = [];
+    override({
+      "/admin/settings/visit-timeline": (options) => {
+        if (options.method !== "PUT") return undefined;
+        puts.push(JSON.parse(options.body).config);
+        return response({ config: puts[puts.length - 1] });
+      },
+    });
+    mount("service-reports");
+    const box = await screen.findByLabelText("Minimum reliable duration (minutes)");
+    expect(box).toHaveValue(5);
+    fireEvent.change(box, { target: { value: "" } });
+    expect(box).toHaveValue(null);
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Enter the minimum reliable duration in minutes.");
+    expect(puts).toHaveLength(0);
+    fireEvent.change(box, { target: { value: "8" } });
+    expect(box).toHaveValue(8);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
+    expect(await screen.findByText("Visit Timeline settings saved.")).toBeInTheDocument();
+    expect(puts).toHaveLength(1);
+    expect(puts[0].minimumDurationMinutes).toBe(8);
+    // An edit after a save takes the "saved" line away: it must not sit over unsaved changes.
+    fireEvent.change(box, { target: { value: "9" } });
+    expect(screen.queryByText("Visit Timeline settings saved.")).not.toBeInTheDocument();
+  });
+
+  it("Restore shows its spinner on Restore, and Save only waits", async () => {
+    const held = deferred();
+    override({ "/admin/settings/visit-timeline/reset": () => held.promise.then(() => response({ config: visitTimeline })) });
+    mount("service-reports");
+    await screen.findByLabelText("Minimum reliable duration (minutes)");
+    fireEvent.click(screen.getAllByRole("button", { name: "Restore defaults" })[0]);
+    const asked = await screen.findAllByRole("button", { name: "Restore defaults" });
+    fireEvent.click(asked[asked.length - 1]);
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Restore defaults" })[0]).toHaveAttribute("aria-busy", "true"));
+    const save = screen.getAllByRole("button", { name: "Save" })[0];
+    expect(save).toBeDisabled();
+    expect(save).not.toHaveAttribute("aria-busy", "true");
+    held.resolve();
+    expect(await screen.findByText("Visit Timeline settings restored to defaults.")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Save" })[0]).toBeEnabled();
+  });
+
+  it("a failed system status read says so once with Retry, and a database that is down still shows", async () => {
+    let reads = 0;
+    override({
+      "/health": () => {
+        reads += 1;
+        if (reads === 1) throw new TypeError("Failed to fetch");
+        return response({ status: "degraded", environment: "synthetic", database: "unavailable", timestamp: "2026-09-11T12:00:00.000Z" }, 503);
+      },
+    });
+    mount("system");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load system status.");
+    expect(screen.queryByText("Environment")).not.toBeInTheDocument();
+    expect(screen.queryByText("\u2014")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("degraded")).toBeInTheDocument();
+    expect(screen.getByText("unavailable")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("Unblock asks first, and Cancel leaves the day blocked", async () => {
+    let deletes = 0;
+    override({ "/admin/schedule/blackout-dates/day-1": () => { deletes += 1; return response({ success: true }); } });
+    mount("blackout-days");
+    await screen.findByText("Holiday");
+    fireEvent.click(screen.getByRole("button", { name: "Unblock Fri, Dec 25, 2026" }));
+    expect(await screen.findByText("Unblock Fri, Dec 25, 2026?")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await settle();
+    expect(deletes).toBe(0);
+    expect(screen.getByText("Holiday")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Unblock Fri, Dec 25, 2026" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Unblock day" }));
+    await waitFor(() => expect(screen.queryByText("Holiday")).not.toBeInTheDocument());
+    expect(deletes).toBe(1);
+  });
+
+  it("a failed usage read has a Retry that reads again", async () => {
+    let reads = 0;
+    const base = fetch.getMockImplementation();
+    fetch.mockImplementation(async (url, options = {}) => {
+      if (!String(url).includes("/admin/usage/summary?")) return base(url, options);
+      reads += 1;
+      return reads === 1 ? response({ error: "Usage read failed" }, 500) : base(url, options);
+    });
+    mount("usage");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load usage data.");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText(/12 page views across 4 active days/)).toBeInTheDocument();
+    expect(reads).toBe(2);
   });
 });
