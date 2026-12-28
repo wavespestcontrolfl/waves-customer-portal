@@ -519,6 +519,29 @@ describe('Automations panel actions', () => {
     expect(within(dialog).getByDisplayValue('Hello there')).toBeInTheDocument();
   });
 
+  it('holds the AI draft box open while a draft is on its way, so the draft cannot land on top of hand edits', async () => {
+    let land;
+    stubPanel({ writes: {
+      'POST /admin/automations/draft-ai': () => new Promise((resolve) => { land = () => resolve(response({ draft: { subject: 'Drafted subject' } })); }),
+    } });
+    render(<EmailAutomationsPanelV2 />);
+    await openEditor();
+    const editor = await screen.findByRole('dialog', { name: 'Welcome sequence' });
+    fireEvent.click(await within(editor).findByRole('button', { name: 'Draft' }));
+    const box = await screen.findByRole('dialog', { name: 'Draft with AI' });
+    fireEvent.change(within(box).getByLabelText('What should this email say?'), { target: { value: 'Thank them for signing up' } });
+    fireEvent.click(within(box).getByRole('button', { name: 'Draft' }));
+    await waitFor(() => expect(within(box).getByRole('button', { name: 'Cancel' })).toBeDisabled());
+
+    // Before: Escape closed the box, and the draft still replaced the step's words when it landed.
+    fireEvent.keyDown(document.activeElement, { key: 'Escape' });
+    expect(screen.getByRole('dialog', { name: 'Draft with AI' })).toBeInTheDocument();
+
+    land();
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Draft with AI' })).not.toBeInTheDocument());
+    expect(within(editor).getByLabelText('Subject')).toHaveValue('Drafted subject');
+  });
+
   it('adds one step when Add step is pressed twice', async () => {
     let finishAdd;
     const { fetchMock } = stubPanel({ writes: {

@@ -11,7 +11,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
-import ReviewVelocityEngine, { decisionLine } from "./ReviewVelocityEngine";
+import ReviewVelocityEngine, { batchSaid, decisionLine } from "./ReviewVelocityEngine";
 
 const render = (ui) => mount(ui, { wrapper: MemoryRouter });
 const response = (body, status = 200) =>
@@ -277,6 +277,15 @@ describe("review-ask hold decisions (GATE_REVIEW_ASK_TECH_VOICE)", () => {
   });
 });
 
+describe("batchSaid", () => {
+  const sent = { ok: true };
+  it("counts only a text that went out as sent", () => {
+    expect(batchSaid([sent, sent])).toBe("2 review requests sent");
+    expect(batchSaid([sent, { ok: true, deferred: true }, { ok: true, queued: true }])).toBe("Review requests: 1 sent · 2 queued");
+    expect(batchSaid([{ ok: false, error: "refused" }, { ok: true, deferred: true }])).toBe("Review requests: 0 sent · 1 queued · 1 failed");
+  });
+});
+
 describe("ReviewVelocityEngine safety and UX fixes", () => {
   const customer2 = {
     ...customer,
@@ -506,6 +515,38 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
     const activityAfter = fetchSpy.mock.calls.filter(([u]) => String(u).includes("outreach-activity")).length;
     expect(analyticsAfter - analyticsBefore).toBe(1);
     expect(activityAfter - activityBefore).toBe(1);
+  });
+
+  it("a batch says what really went out, and keeps the customers it could not text ticked", async () => {
+    const customer3 = { ...customer, id: "customer-44", name: "Casey Third", firstName: "Casey", phone: "+19415550144" };
+    vi.stubGlobal("fetch", vi.fn(async (url, options = {}) => {
+      const path = String(url);
+      if (options.method === "POST" && path.endsWith("/admin/reviews/send-request")) {
+        const { customerId } = JSON.parse(options.body);
+        // One goes out, one is held for the morning, one is refused.
+        if (customerId === "customer-17") return response({ success: true });
+        if (customerId === "customer-22") return response({ success: false, deferred: true, message: "Send deferred." }, 202);
+        return response({ error: "Customer is archived" }, 409);
+      }
+      if (path.includes("outreach-candidates")) return response({ customers: [customer, customer2, customer3], reviewSequencesEnabled: true });
+      if (path.includes("outreach-analytics")) return response({});
+      return response({ items: [] });
+    }));
+    render(<ReviewVelocityEngine view="pipeline" />);
+    const ticked = (name) => within(screen.getByText(name).closest("tr")).getByRole("checkbox");
+    await screen.findByText("Casey Third");
+
+    fireEvent.click(screen.getByLabelText("Select all customers"));
+    fireEvent.click(screen.getByRole("button", { name: "Batch Send" }));
+    const modal = await screen.findByRole("dialog", { name: "Batch send review requests" });
+    fireEvent.click(within(modal).getByRole("button", { name: "Send to 3" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // Before: the held text counted as sent ("2 sent · 1 failed") and every tick was cleared.
+    expect(screen.getByText("Review requests: 1 sent · 1 queued · 1 failed")).toBeInTheDocument();
+    expect(ticked("Casey Third")).toBeChecked();
+    expect(ticked("Taylor Example")).not.toBeChecked();
+    expect(ticked("Jordan Venice")).not.toBeChecked();
   });
 
   it("handles non-JSON server error responses gracefully instead of crashing with SyntaxError", async () => {

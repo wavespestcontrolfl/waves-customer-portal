@@ -826,8 +826,12 @@ function AiDraftModal({ onClose, onDraft }) {
     }
   };
 
+  // Nothing closes the box while a draft is on its way. The draft fills the step's boxes when
+  // it lands, and that must not happen behind the box, on top of what was typed since.
+  const close = () => { if (!loading) onClose(); };
+
   return (
-    <Dialog open onClose={onClose} layer={140}>
+    <Dialog open onClose={close} layer={140}>
       <DialogHeader>
         <DialogTitle>Draft with AI</DialogTitle>
       </DialogHeader>
@@ -842,7 +846,7 @@ function AiDraftModal({ onClose, onDraft }) {
         {err && <ActionFeedback error>{err}</ActionFeedback>}
       </DialogBody>
       <DialogFooter>
-        <Button onClick={onClose} variant="ghost" disabled={loading}>Cancel</Button>
+        <Button onClick={close} variant="ghost" disabled={loading}>Cancel</Button>
         <Button onClick={run} disabled={loading}>{loading ? "Drafting…" : "Draft"}</Button>
       </DialogFooter>
     </Dialog>
