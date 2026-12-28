@@ -80,6 +80,7 @@ postgres('SendGrid webhook attempt fence (PostgreSQL)', () => {
       t.string('event_type'); t.jsonb('raw_event'); t.timestamp('occurred_at');
     });
     await mockPg.schema.createTable('email_suppressions', (t) => {
+      t.uuid('id').primary().defaultTo(mockPg.raw('gen_random_uuid()'));
       t.string('email'); t.string('status'); t.string('suppression_type'); t.string('group_key');
       t.string('source'); t.jsonb('metadata');
       ['suppressed_at', 'created_at', 'updated_at'].forEach((name) => t.timestamp(name));
@@ -302,5 +303,27 @@ postgres('SendGrid webhook attempt fence (PostgreSQL)', () => {
     expect(await mockPg('email_suppressions').where({ email: 'untracked@example.com' }))
       .toEqual([expect.objectContaining({ suppression_type: 'bounce', group_key: null, status: 'active' })]);
     expect(bounceRecovery.alertBouncedContactAddress).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    ['a spam report', { event: 'spamreport' }],
+    ['a drop for an address that reported spam', { event: 'dropped', reason: 'Spam Reporting Address' }],
+  ])('%s on an untracked send blocks the address once, for every stream, and raises no bounce alert', async (_name, over) => {
+    const event = { ...over, email: 'Reporter@example.com', sg_event_id: 'untracked-spam', sg_message_id: 'provider-untracked.filter', timestamp: Math.floor(Date.now() / 1000) };
+    await handleEvent(event);
+    await handleEvent(event);
+    expect(await mockPg('email_suppressions').where({ email: 'reporter@example.com' }))
+      .toEqual([expect.objectContaining({ suppression_type: 'spam_complaint', group_key: null, status: 'active' })]);
+    expect(bounceRecovery.alertBouncedContactAddress).not.toHaveBeenCalled();
+    expect(bounceRescue.rescueBouncedAddress).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['unsubscribe', { event: 'unsubscribe' }],
+    ['group unsubscribe', { event: 'group_unsubscribe', asm_group_id: 101 }],
+    ['open', { event: 'open' }],
+  ])('an untracked %s still records no block', async (_name, over) => {
+    await handleEvent({ ...over, email: 'reader@example.com', sg_event_id: `untracked-${over.event}`, sg_message_id: 'provider-untracked.filter', timestamp: Math.floor(Date.now() / 1000) });
+    expect(await mockPg('email_suppressions')).toHaveLength(0);
   });
 });

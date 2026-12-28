@@ -555,4 +555,22 @@ describe('Wave 1A email-inquiry auto-reply (dark switch)', () => {
     expect(lookupFailRes).toBe('draft-123');
     expect(mockGmail.sendMessage).not.toHaveBeenCalled();
   });
+
+  test('a lead who writes back always gets a draft, even where a first inquiry would be answered automatically', async () => {
+    process.env.GATE_LEAD_EMAIL_INQUIRY_AUTO_REPLY = 'true';
+    process.env.LEAD_EMAIL_INQUIRY_AUTO_REPLY_CREATED_AFTER = '2026-11-28T00:00:00Z';
+    const reply = 'Hi there,\n\nHappy to help with the ants. What is your home address?';
+    mockDispatchWithFallback.mockResolvedValue({ ok: true, text: reply });
+    const extracted = { person_name: 'Alex Example', property_type: 'residential' };
+
+    await draftReplyForEmail(makeLeadEmail(), { tone: 'lead', leadId: 'lead-1', extracted });
+    expect(mockGmail.sendMessage).toHaveBeenCalledTimes(1);
+
+    mockGmail.sendMessage.mockClear();
+    mockGmail.createDraft.mockClear();
+    await draftReplyForEmail(makeLeadEmail(), { tone: 'open_lead', leadId: 'lead-1', extracted });
+    expect(mockGmail.sendMessage).not.toHaveBeenCalled();
+    expect(mockGmail.createDraft).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(mockGmail.createDraft.mock.calls[0])).toContain('Hi Alex,');
+  });
 });
