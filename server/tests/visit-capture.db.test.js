@@ -183,6 +183,9 @@ postgres('video and photos on Complete service', () => {
     const { body: { capture } } = await snap('trapping');
     expect(capture).toMatchObject({ places: [{ name: 'Attic', frame: 1, pin: null }], map: null, stills: {} });
     expect(mockAsk.mock.calls[0][1].images.map((image) => image.label)).toEqual(['Frame 1']);
+    // Traps taken away since leave the map empty again.
+    await db('termite_stations').where({ customer_id: customerId }).update({ is_active: false });
+    expect((await snap('trapping')).body.capture.places).toEqual([{ name: 'Attic', frame: 1, pin: { cx: 0.5, cy: 0.25 } }]);
   });
 
   it('keeps the picture of each place it found in photos, and tells two in one room apart', async () => {

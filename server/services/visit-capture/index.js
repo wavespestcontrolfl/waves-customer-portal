@@ -63,7 +63,7 @@ const homeOf = (visitId) => db('scheduled_services as ss').join('customers as c'
 // The county's photo of the home, for pins: null where none can be placed. A home with pins already keeps the picture they are on.
 async function aerialOf(home, work) {
   if (!work.program || home.lat == null || home.lng == null) return null;
-  if (await db('termite_stations').where({ customer_id: home.customer_id, program: work.program }).first('id')) return null;
+  if (await db('termite_stations').where({ customer_id: home.customer_id, program: work.program, is_active: true }).first('id')) return null;
   try {
     const county = resolveRestrictionCounty({ zip: home.zip, city: home.service_address_city });
     const photo = await countyMapPhoto({ lat: Number(home.lat), lng: Number(home.lng), county });
