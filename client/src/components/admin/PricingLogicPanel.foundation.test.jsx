@@ -64,7 +64,8 @@ describe("PricingLogicPanel foundation", () => {
 
     renderPanel();
     fireEvent.click(await screen.findByRole("button", { name: "One-time" }));
-    expect(await screen.findAllByText("Applies to quotes made before 11-26 and to apartment/condo (bedroom-priced) quotes. New house quotes use a fixed $199 / 1.8x / 10% minimum.")).toHaveLength(2);
+    expect(await screen.findAllByText(/^Applies to quotes made before 11-26 and to apartment\/condo \(bedroom-priced\) quotes\. New house quotes use a fixed \$199 \/ 1\.8x \/ 10% minimum\./)).toHaveLength(2);
+    expect(screen.getByText(/A customer already on a plan pays at least \$149 instead, on quotes made from 12-28\.$/)).toBeInTheDocument();
   });
 
   it("keeps an unsaved raw JSON draft open when its request fails", async () => {

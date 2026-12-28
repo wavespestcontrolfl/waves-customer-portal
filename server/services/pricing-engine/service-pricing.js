@@ -13,6 +13,7 @@ const {
   WAVEGUARD,
 } = require('./constants');
 const { newRuleListPrice } = require('./one-time-pest-price');
+const { oneTimeMinimum } = require('./one-time-minimum');
 const { normalizeConstruction, normalizeFoundation, wdoWallColumn, foundationIsCrawlClass } = require('./structural-facts');
 const { areaAddOnLimitVerdict, limitText } = require('./area-addon-limits');
 const { areaAddOnKnobsFor } = require('./area-addon-config');
@@ -7160,7 +7161,8 @@ function priceOneTimePest(property, options = {}) {
   // and visit-1 clamp below are the same for both.
   const newRule = legacy ? null : newRuleListPrice(base);
   // The new rule's floor is a code constant too (ONE_TIME.pest.newRule.floor); a legacy quote keeps the live onetime_pest.floor.
-  const otFloor = newRule ? ONE_TIME.pest.newRule.floor : ONE_TIME.pest.floor;
+  // A plan customer's new quote goes down to $149 instead (one-time-minimum.js).
+  const otFloor = oneTimeMinimum(newRule ? ONE_TIME.pest.newRule.floor : ONE_TIME.pest.floor, options.planCustomerMinimum);
   const multiplier = newRule
     ? newRule.multiplier
     : (Number.isFinite(Number(ONE_TIME.pest.multiplier)) && Number(ONE_TIME.pest.multiplier) > 0
@@ -7186,7 +7188,7 @@ function priceOneTimePest(property, options = {}) {
   // multiple already clears it (guaranteed by the db-bridge invariant).
   const recurringVisitOneCost = Math.round((base + (PEST.initialFee || 0)) * 100) / 100;
   // Existing WaveGuard recurring members do not pay the $99 setup fee, so when GATE_ONE_TIME_PEST_MEMBER_PERK_UNCLAMP
-  // is on they receive their full 15% perk down to the $199 one-time floor instead of being clamped at Visit 1 + $1.
+  // is on they receive their full 15% perk down to the one-time floor instead of being clamped at Visit 1 + $1.
   const clamped = applyOneTimeMemberPerkClamp({
     price,
     recurringVisitOneCost,
@@ -7407,7 +7409,8 @@ function priceOneTimePestUnitBand(property, options = {}) {
   const discountBaseCents = Math.round(preUrgencyCents * urgencyMultiplier);
   const recurringCustomerDiscountRate = isRecurringCustomer ? (WAVEGUARD.recurringCustomerOneTimePerk || 0) : 0;
   const discountedCents = Math.round(discountBaseCents * (1 - recurringCustomerDiscountRate));
-  const floorCents = Math.round((ONE_TIME.pest.floor || 0) * 100);
+  const selectedFloor = oneTimeMinimum(ONE_TIME.pest.floor || 0, options.planCustomerMinimum);
+  const floorCents = Math.round(selectedFloor * 100);
   let priceCents = Math.max(floorCents, discountedCents);
   const recurringPerVisit = Number(options.recurringPerVisit) > 0 ? Number(options.recurringPerVisit) : null;
   const recurringVisitOneCost = recurringPerVisit === null
@@ -7431,7 +7434,7 @@ function priceOneTimePestUnitBand(property, options = {}) {
     recurringIncentiveClampApplied,
     baseSource: 'unit_band_row',
     baselinePestBasePrice: null,
-    selectedFloor: ONE_TIME.pest.floor,
+    selectedFloor,
     floorAppliedBeforeUrgency: false,
     floorAppliedAfterDiscount: priceCents > discountedCents,
     requestedRoachType: 'none',
@@ -7657,9 +7660,10 @@ function priceOneTimeMosquito(property, options = {}) {
     isRecurringCustomer: !!options.isRecurringCustomer,
   });
   // The $199 list minimum (owner 2026-10-25) binds after the recurring-customer
-  // perk, the same order as one-time pest: a member's small-yard visit is
-  // $199, not $169. 0 = no minimum.
-  const selectedFloor = Math.max(0, Number(ONE_TIME.mosquito.floor) || 0);
+  // perk, the same order as one-time pest. A plan customer's new quote goes
+  // down to $149 instead (one-time-minimum.js), so a small yard is $169.
+  // 0 = no minimum.
+  const selectedFloor = oneTimeMinimum(Math.max(0, Number(ONE_TIME.mosquito.floor) || 0), options.planCustomerMinimum);
   const price = applyOneTimeFloor(discounted.price, selectedFloor);
   const detailParts = [];
   if (stationCount > 0) detailParts.push(`${stationCount} mosquito station${stationCount === 1 ? '' : 's'} (+$${Math.round(stationAddOnTotal)})`);

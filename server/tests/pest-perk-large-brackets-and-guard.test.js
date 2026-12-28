@@ -137,13 +137,13 @@ describe('General Pest gated rules, >20k guard, replay, and client parity', () =
     expect(mixedNewOt.price).toBe(212);
     expect(mixedNewOt.recurringIncentiveClampApplied).toBe(true);
 
-    // Verified existing member (priorQualifyingServices) receives the unclamped $199 floor
+    // Verified existing member (priorQualifyingServices): the full 15% off, down to the plan customer's $149 minimum
     const existingMember = generateEstimate({
       ...baseInput(2000, { oneTimePest: { urgency: 'NONE' } }),
       priorQualifyingServices: ['lawn_care'],
     });
     const memberOt = findLine(existingMember, 'one_time_pest');
-    expect(memberOt.price).toBe(199);
+    expect(memberOt.price).toBe(197);
     expect(memberOt.recurringIncentiveClampApplied).toBe(false);
   });
 
