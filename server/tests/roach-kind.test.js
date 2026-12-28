@@ -1,5 +1,6 @@
 const { NATIVE_CARD_KEY, roachCardKey, roachPick } = require('../services/roach-kind');
 const { followupVisitMatch, matchServiceProtocol } = require('../services/protocol-matcher');
+const { resolveServiceProtocol } = require('../services/protocol-service-library');
 const protocols = require('../config/protocols.json');
 
 const cardOf = (name, serviceKey, isFollowup = false) => followupVisitMatch(matchServiceProtocol(protocols, name, { serviceKey }), isFollowup).matchedVisit.visit;
@@ -24,6 +25,14 @@ describe('which roach a cockroach visit treats', () => {
     expect(cardOf('German Roach Treatment 2', NATIVE_CARD_KEY)).toBe(2);
     expect(cardOf('German Roach Treatment 2', 'german_roach')).toBe(3);
     expect(cardOf('Cockroach Treatment Service', 'german_roach', true)).toBe(3);
+  });
+
+  test.each([
+    ['cockroach_control', 'Cockroach Control Service'], ['german_roach', 'German Roach Treatment'],
+    ['german_roach_initial', 'German Roach Initial Treatment'], ['pest_initial_palmetto_knockdown', 'Initial Native Roach Knockdown Service'],
+  ])('%s has an SOP for every card a pick can open, the German follow-up too', (service_key, name) => {
+    const steps = ['1', '2', '3'].map((visit) => resolveServiceProtocol({ id: 'x', service_key, name, category: 'pest_control' }, protocols, { visit }));
+    expect(steps.map(({ available, visitNumber }) => [available, visitNumber])).toEqual([[true, 1], [true, 2], [true, 3]]);
   });
 
   test('the close-out reads a picked native visit as the native card (roach-sheet-rows.js goes by this reason)', () => {

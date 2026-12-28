@@ -13,6 +13,7 @@ const ROACH_KINDS = Object.freeze({ german: GERMAN_CARD_KEY, native: NATIVE_CARD
 const ROACH_KEYS = new Set(['cockroach_control', 'german_roach', 'german_roach_initial', 'pest_initial_palmetto_knockdown']);
 // The cockroach program's step of each roach's first treatment.
 const ROACH_VISITS = { german: 1, native: 2 };
+const GERMAN_FOLLOWUP = 3;
 const CLOSED = new Set(['completed', 'cancelled', 'canceled', 'rescheduled', 'skipped', 'no_show']);
 
 // A second treatment nobody picked for is the first one's roach.
@@ -32,7 +33,7 @@ async function roachCardKey(dbh, visit, serviceKey) {
 const isPickable = (visit) => ROACH_KEYS.has(visit.service_key) && !CLOSED.has(visit.status);
 
 /** The program's step a service's visit can be asked for because of the pick (its SOP), or null. */
-const pickableStep = (program, serviceKey, visit) => (ROACH_KEYS.has(serviceKey) && Object.values(ROACH_VISITS).includes(Number(visit))
+const pickableStep = (program, serviceKey, visit) => (ROACH_KEYS.has(serviceKey) && [...Object.values(ROACH_VISITS), GERMAN_FOLLOWUP].includes(Number(visit))
   ? program.visits.find((step) => step.visit === Number(visit)) : null);
 
 /** The job card's choice, showing the roach whose card is on the screen. Nothing for any other visit. */
