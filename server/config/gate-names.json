@@ -605,6 +605,7 @@
   "GATE_PERMIT_DETAIL_SYNC": ["Home details from building permits", "Collects home size and room counts from new-home permit pages, without changing any price."],
   "GATE_PERMIT_SYNC": ["Weekly county permit download", "Downloads Manatee County permit reports each week for use in property lookups."],
   "GATE_PEST_FORECAST_HISTORY": ["Pest forecast history", "Saves a daily pest forecast for each city and compares it with past readings."],
+  "GATE_MUD_DAUBER_ADDON": ["Mud dauber nests on a visit", "Lets customers add Mud Dauber Nest Removal to a booked pest visit at $10 for each nest."],
   "GATE_PEST_FREQUENCY_CHANGE": ["Customers change pest visit frequency", "Lets per-visit pest customers switch to monthly or every two months, which changes their visit price."],
   "GATE_PEST_IDENTIFIER": ["Public pest photo identifier", "Lets the public upload a photo to identify a pest, and each upload costs money."],
   "GATE_PEST_INSIDER_AUTO_SEND": ["Pest Insider newsletter sends itself", "Emails the Pest Insider issue to engaged readers on schedule unless the owner holds or cancels it."],

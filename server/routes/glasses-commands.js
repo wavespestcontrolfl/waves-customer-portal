@@ -15,6 +15,7 @@ const logger = require('../services/logger');
 const { glassesCommandsLive, glassesPhotosLive, glassesLateCommandsLive } = require('../config/feature-gates');
 const { noStore } = require('../middleware/no-store');
 const GlassesPass = require('../services/glasses-pass');
+const { readPlace } = require('../services/glasses-sos');
 const Commands = require('../services/glasses-commands');
 const Photos = require('../services/glasses-photos');
 const { MAX_SERVICE_PHOTO_BYTES } = require('../services/service-photos');
@@ -55,14 +56,14 @@ const isId = (value) => isText(value, Commands.UUID_RE);
 const saidInTime = (at, lateFrom) => Number.isFinite(at) && at - Date.now() <= HEARD_WITHIN_MS && Date.now() - at <= (lateFrom ? LATE_WITHIN_MS : HEARD_WITHIN_MS);
 
 /** The command in a request body, or why it is refused: { refused: [status, answer] }. */
-function readCommand({ id, words, at, visitId, photoAt, late } = {}) {
+function readCommand({ id, words, at, visitId, photoAt, late, place } = {}) {
   if (!isId(id) || (visitId != null && !isId(visitId))) return { refused: [400, { error: 'id and visitId must be UUIDs' }] };
   if (typeof words !== 'string' || !words.trim() || words.length > WORDS_MAX) return { refused: [400, { error: `words must be 1 to ${WORDS_MAX} characters` }] };
   const lateFrom = late === true ? at : null;
   // Switched off, a kept one is refused, also a young one: it is never taken for one said now.
   if ((late === true && !glassesLateCommandsLive()) || !saidInTime(at, lateFrom)) return { refused: [409, { error: 'too late', say: Commands.SAY.late }] };
   // Of no use = as if the phone had not said it.
-  return { id: id.toLowerCase(), words: words.trim(), visitId: visitId?.toLowerCase(), lateFrom, photoAt: isTime(photoAt) ? photoAt : null };
+  return { id: id.toLowerCase(), words: words.trim(), visitId: visitId?.toLowerCase(), lateFrom, photoAt: isTime(photoAt) ? photoAt : null, place: readPlace(place, at) };
 }
 
 async function command(req, res, next) {

@@ -55,6 +55,7 @@ export const REMOVED_SERVICES = {
   wildlife_trapping: 'Wildlife Trapping',
   termite_trenching: 'Termite Trenching',
   termite_pretreatment: 'Termite Pretreatment',
+  termite_liquid: 'Termite Liquid Treatment',
 };
 const removedServiceKey = (text) => {
   const name = text.trim().toLowerCase().replace(/\s+service$/, '').replace(/ (?:\+|and) /g, ' & ');

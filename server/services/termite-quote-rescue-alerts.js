@@ -141,7 +141,7 @@ const isStrictlyAfter = (stamp, anchor) => {
 
 function hasFollowUpContact(bundle) {
   if (!bundle || !bundle.anchor) return false;
-  return [bundle.textAt, bundle.backAt, bundle.inAt, bundle.replyAt].some((ts) => isStrictlyAfter(ts, bundle.anchor));
+  return [bundle.textAt, bundle.backAt, bundle.inAt, bundle.replyAt, bundle.portalAt].some((ts) => isStrictlyAfter(ts, bundle.anchor));
 }
 
 const isExpiredRow = (row, nowMs) => Boolean(row?.expires_at && asMs(row.expires_at) <= nowMs);

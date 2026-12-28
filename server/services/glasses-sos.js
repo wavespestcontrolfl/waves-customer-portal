@@ -13,6 +13,8 @@ const WRITTEN_WITHIN_MS = 4000; // the phone waits longer than this, so he alway
 
 const SAY = {
   sentWithVisit: 'If this is an emergency, call 911 yourself now. An SOS is in the office bell, with this visit. Nobody may have seen it yet.',
+  sentWithVisitAndPlace: 'If this is an emergency, call 911 yourself now. An SOS is in the office bell, with this visit and the last known location of your phone. Nobody may have seen it yet.',
+  sentWithPlace: 'If this is an emergency, call 911 yourself now. An SOS is in the office bell, with the last known location of your phone. Nobody may have seen it yet.',
   sent: 'If this is an emergency, call 911 yourself now. An SOS is in the office bell. It does not say where you are. Nobody may have seen it yet.',
   notSent: 'The office was not alerted. If this is an emergency, call 911 yourself now.',
   notSure: 'I cannot tell if the office was alerted. If this is an emergency, call 911 yourself now.',
@@ -46,14 +48,28 @@ function readSos(words) {
   return CALLS_FOR_HELP.some((phrase) => phrase.test(said)) ? 'help' : null;
 }
 
-async function callForHelp({ tech }, { id, words, visitId }) {
+const PLACE_MAX_AGE_MS = 15 * 60 * 1000; // an older one can be another street
+const PLACE_MAX_METERS = 1000;
+const within = (value, low, high) => Number.isFinite(value) && value >= low && value <= high;
+
+/** Where the iPhone was when he called for help (owner "Yes, location's fine." 2026-12-28), or null: a bad one never holds
+ * the alert back. Both times are the iPhone's own clock. */
+function readPlace(place, saidAt) {
+  const { lat, lng, accuracy, at } = place || {};
+  const isPlace = within(lat, -90, 90) && within(lng, -180, 180) && within(accuracy, 0, PLACE_MAX_METERS);
+  return isPlace && within(at, saidAt - PLACE_MAX_AGE_MS, saidAt + 60 * 1000) ? { lat, lng, accuracy, at: new Date(at).toISOString() } : null;
+}
+
+const sentLine = (visitId, place) => SAY[`sent${visitId ? 'WithVisit' : ''}${place ? `${visitId ? 'And' : 'With'}Place` : ''}`];
+
+async function callForHelp({ tech }, { id, words, visitId, place }) {
   const alert = await raiseTechSos({ technicianId: tech.id, techName: tech.name || 'Technician', category: 'general', incidentId: id,
     // One sentence, so the bell shows what happened and not only "SOS".
     note: `Said into the glasses: ${words.replace(/[.!?]+\s+/g, ', ').replace(/\s+/g, ' ').slice(0, 400)}`,
-    serviceId: visitId || null, occurredAt: new Date().toISOString(), fromGlasses: true });
+    serviceId: visitId || null, occurredAt: new Date().toISOString(), fromGlasses: true, place });
   // A row that was held back answers `ok` without an id: then nothing is in the bell.
   if (!alert?.ok || !alert.id) return { outcome: 'sos_not_sent', say: SAY.notSent };
-  return { outcome: 'sos', say: visitId ? SAY.sentWithVisit : SAY.sent };
+  return { outcome: 'sos', say: sentLine(visitId, place) };
 }
 
 // The newest command: a double press after it confirms no older card. Never his words.
@@ -90,4 +106,4 @@ async function answerSos(holder, call, said) {
   return { answer: { say, ends: null }, onPhone: { body: say, silent: false } };
 }
 
-module.exports = { SAY, readSos, answerSos };
+module.exports = { SAY, readSos, readPlace, answerSos };

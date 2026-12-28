@@ -21,6 +21,7 @@ const GENTROL = 'Gentrol IGR';
 const GEL = 'Advion Evolution Cockroach Gel Bait';
 const GRANULE = 'Advion Insect Granule';
 const CROSSCHECK = 'LESCO Crosscheck Plus';
+const SURFACTANT = 'LESCO 90/10 Nonionic Surfactant';
 
 const said = (list, name) => list.map((item) => ({ ...(typeof item === 'string' ? { [name]: item } : item), quote: 'as said' }));
 const facts = (areas, findings) => ({ areas: said(areas, 'area'), findings: said(findings) });
@@ -255,16 +256,23 @@ describe('fire ant, and bee and wasp visits, on the same lines', () => {
 
   test('a nest records only what was tapped, at its own strength', async () => {
     const sheet = await openVisit('wasp');
-    expect([CROSSCHECK, 'Taurus SC', ANTAPEX, 'Delta Dust'].map(isOnVisit)).toEqual([false, false, false, false]);
+    expect([CROSSCHECK, SURFACTANT, ANTAPEX, 'Taurus SC'].map(isOnVisit)).toEqual([false, false, false, false]);
     tapProduct(ANTAPEX);
     tapGallons(ANTAPEX, '½');
-    tapProduct('Delta Dust');
-    fireEvent.change(amountIn(productLine('Delta Dust')), { target: { value: '6' } });
     const sent = await sentProducts(sheet);
-    expect(Object.keys(sent).sort()).toEqual(['antapex', 'dust']);
+    expect(Object.keys(sent).sort()).toEqual(['antapex']);
     expect(sent.antapex).toMatchObject({ totalAmount: 15, amountUnit: 'g', rate: 30 });
-    expect(sent.dust).toMatchObject({ totalAmount: 6, amountUnit: 'g' });
-    expect(sent.dust).not.toHaveProperty('rate');
+  });
+
+  test('Crosscheck at a nest brings its surfactant, both sized by one tap of gallons', async () => {
+    const sheet = await openVisit('wasp');
+    tapProduct(CROSSCHECK);
+    expect(isOnVisit(SURFACTANT)).toBe(true);
+    tapGallons(CROSSCHECK, '2');
+    const sent = await sentProducts(sheet);
+    expect(Object.keys(sent).sort()).toEqual(['crosscheck', 'surfactant']);
+    expect(sent.crosscheck).toMatchObject({ totalAmount: 2, amountUnit: 'fl_oz', rate: 1 });
+    expect(sent.surfactant.totalAmount).toBeCloseTo(0.125, 2);
   });
 
   test('a nest product whose strength the server withholds records its amount and no strength', async () => {

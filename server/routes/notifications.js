@@ -115,7 +115,7 @@ function serviceContactSlotUpdates(contacts = [], before = {}) {
 }
 
 // A number a call recorded as a TENANT on this customer is a tenant in its slot (deny wins), however the person was added
-// (owner 2026-11-27, Give app access): a tenant never reaches the service reports (slotWithheldFromReports). Read under
+// (owner 2026-11-27, Give app access): a tenant reaches the service reports only on the customer's yes (serviceReportWithheldFromSlot). Read under
 // the customers row lock the save holds; the call side marks a slot that already exists (call-visit-recipient.js markTenantSlots).
 async function applyTenantRoles(trx, customerId, updates) {
   const { phoneKeyOf } = require('../services/customer-contact');
@@ -962,7 +962,7 @@ async function contactPreferencePayload(req) {
   ]);
   const emailOnFile = contactEmailOnFile(req.customer, contact.phoneKey);
   const { preferences, accountOff } = ContactPrefs.effectiveContactPreferences(accountRow, own, { emailAvailable: !!emailOnFile });
-  // The report rule (customer-contact.js slotWithheldFromReports) decides
+  // The report rule (customer-contact.js serviceReportWithheldFromSlot) decides
   // whether this contact ever gets the visit's findings; the card says so
   // instead of offering a report toggle that would never fire.
   const reportsWithheld = await require('../services/contact-session-projection').contactSessionReportsWithheld(req);

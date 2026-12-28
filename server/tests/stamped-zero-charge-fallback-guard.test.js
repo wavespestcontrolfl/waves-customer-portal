@@ -56,7 +56,8 @@ const ALLOWLIST = {
   'routes/admin-schedule.js':
     'every fallback here calls the resolver (completionInvoiceAmount / predictCompletionBilling / attachedInvoiceAutoChargeLikely) with the row\'s own values — no independent fallback of its own',
   'routes/estimate-public.js':
-    'the one hit here is an "unpriced appointment" filter feeding an office completeness ALERT (notifyAdmin bell) — it never computes or mints a charge amount; the actual completion charge is decided later by the resolver',
+    'the one hit here is an "unpriced appointment" filter feeding an office completeness ALERT (notifyAdmin bell) — it never computes or mints a charge amount; the actual completion charge is decided later by the resolver',  'services/nest-addon.js':
+    'the one hit asks whether the visit has its own price before nests are offered on it; no price, or a stamped 0, means not offered. monthly_rate is read only to resolve the billing lane, never as an amount',
 };
 
 function walk(dir, out = []) {

@@ -339,6 +339,8 @@ const DECISION_LABELS = {
   payment_hold: "Held: the customer has an overdue bill or a recent payment reminder",
   ask_dropped_payment_hold: "Ask dropped: payment hold outlasted its 3-day window",
   ask_held_repeat: "Ask held: the drafted text repeated an earlier one",
+  ask_held_friction: "Ask skipped: a recent complaint, bill dispute or cancellation",
+  complaint_open: "Held: waiting for the customer's complaint to be resolved",
 };
 // What a review-ask hold saw (decision.detail), in plain words.
 const HOLD_KIND_TEXT = {

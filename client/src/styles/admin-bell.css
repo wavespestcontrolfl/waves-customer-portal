@@ -398,6 +398,7 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-panel {
 }
 
 .admin-bell-btn {
+  text-decoration: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;

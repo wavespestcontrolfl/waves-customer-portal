@@ -16,7 +16,7 @@
  *
  * The card also records who the person is to the account (relationship: spouse_partner, tenant, ...; the call
  * pipeline's own list), stored as the slot's role through the handler's req.ibServiceContactRoles, because the report
- * sender reads it: a tenant never gets service reports. The page's editor cannot set it.
+ * sender reads it: a tenant gets service reports only on the customer's yes. The page's editor cannot set it.
  *
  * What a contact gets, shown on the card: a contact's EMAIL gets this account's visit emails from the next one (the
  * email fan-out reads the slots with no consent step, appointment-email.js); a contact's TEXTS need the account's
@@ -39,7 +39,7 @@ const { UUID_RE } = require('./task-context');
 const ACTIONS = ['add', 'change', 'remove'];
 // The person's relationship to the service, the call pipeline's own list (intake-normalize.js
 // SECONDARY_CONTACT_ROLES) minus 'unknown'. It is stored as the slot's role, which the report sender reads: a tenant
-// never gets service reports (customer-contact.js slotWithheldFromReports).
+// gets service reports only on the customer's yes (customer-contact.js serviceReportWithheldFromSlot).
 const RELATIONSHIPS = [...require('../../utils/intake-normalize').SECONDARY_CONTACT_ROLES].filter((r) => r !== 'unknown');
 const relationshipLabel = (role) => String(role || '').replace(/_/g, ' ');
 // The page editor's body keys per slot, in slot order (admin-customers.js customerUpdateHandler `fields`).
@@ -54,7 +54,7 @@ const SERVICE_CONTACT_TOOLS = [
     name: 'set_customer_service_contact',
     description: `Add, change or remove ONE extra contact on a customer account: the customer page's "Service contacts" (up to three people besides the account holder, such as a spouse, a family member allowed to speak for the account, a tenant, or an on-site manager). The first call returns a PREVIEW and saves nothing; the operator approves it, and the approved run re-checks it and refuses if anything changed.
 action "add": name, relationship, and a phone or an email (both when known); goes in the first empty slot. action "change": slot (1-3), relationship (restate it), plus what changes. action "remove": slot (1-3). Without a slot, the reply lists the numbered contacts on file.
-Effects: a contact with an email can get this account's appointment emails, and service reports unless they are a tenant, as the account's notification settings allow. Texts to contacts need their consent in the app; a change to who is listed clears it. Removing a contact or changing their phone ends their app sign-in. Nothing is sent now. Admin only.
+Effects: a contact with an email can get this account's appointment emails, and service reports (a tenant only once the customer has said yes, which is set on the customer page), as the account's notification settings allow. Texts to contacts need their consent in the app; a change to who is listed clears it. Removing a contact or changing their phone ends their app sign-in. Nothing is sent now. Admin only.
 Not this tool: linking two customer profiles as one family for the multi-home discount (link_customer_family), a payer who receives the invoices (set_customer_bill_to), or the account holder's own name, phone or email.
 Use for: "add his wife as a contact", "add <name> as an authorized family member", "put the tenant on the account", "add a second contact", "change the contact's phone", "remove <name> from the account".`,
     input_schema: {
@@ -184,16 +184,16 @@ function duplicateOf(customer, slots, index, person) {
 
 // What the contact gets by email, in the senders' own terms: appointment emails follow the account's notification
 // settings and the contact's own choices, and skip a seller or an agent (slotExcludedFromAppointments); service reports also
-// skip a tenant (slotWithheldFromReports).
+// skip a tenant the customer has not said yes to (serviceReportWithheldFromSlot).
 function emailLine(account, target) {
   if (!target.email) return null;
-  const { slotWithheldFromReports, slotExcludedFromAppointments } = require('../customer-contact');
-  const withheld = slotWithheldFromReports(account, { contactRole: target.role });
+  const { serviceReportWithheldFromSlot, slotExcludedFromAppointments } = require('../customer-contact');
+  const withheld = serviceReportWithheldFromSlot(account, { ...target, contactRole: target.role });
   if (slotExcludedFromAppointments({ contactRole: target.role, phone: target.phone }, account)) {
     return { kind: 'comms', text: `${target.email} gets no appointment emails (a seller or an agent)${withheld ? ' and no service reports' : ', but can get service reports, as the account\'s notification settings and the contact\'s own choices allow'}.` };
   }
   const reports = withheld
-    ? 'but no service reports (a tenant, or an account a property manager holds)'
+    ? 'but no service reports (a tenant the customer has not said yes to, or an account a property manager holds)'
     : 'and service reports';
   return { kind: 'comms', text: `${target.email} can get this account's appointment emails ${reports}, as the account's notification settings and the contact's own choices allow.` };
 }
@@ -220,8 +220,8 @@ function planEffects({ account, name, before, after, target, plan, consentOnFile
   if (plan.action !== 'remove') lines.push(emailLine(account, target));
   // Report access per address, before and after: an address any withheld slot carries is withheld (the report
   // resolver's deny-wins rule), so removing or re-labelling one slot can open reports for a shared address.
-  const { slotWithheldFromReports } = require('../customer-contact');
-  const withheld = (slots) => new Set(slots.filter((slot) => slot.email && slotWithheldFromReports(account, { contactRole: slot.role })).map((slot) => slot.email.toLowerCase()));
+  const { serviceReportWithheldFromSlot } = require('../customer-contact');
+  const withheld = (slots) => new Set(slots.filter((slot) => slot.email && serviceReportWithheldFromSlot(account, { ...slot, contactRole: slot.role })).map((slot) => slot.email.toLowerCase()));
   const withheldBefore = withheld(before);
   const withheldAfter = withheld(after);
   const opened = after.filter((slot) => slot.email && withheldBefore.has(slot.email.toLowerCase()) && !withheldAfter.has(slot.email.toLowerCase()));

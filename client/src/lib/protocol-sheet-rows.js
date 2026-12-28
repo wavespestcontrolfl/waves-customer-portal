@@ -3,7 +3,7 @@
 // The visits whose visit card's products go on the pest lines (owner 2026-12-26): cockroach, flea, bed bug, fire ant, and bee and
 // wasp. The strengths are the card's own (server/config/protocols.json). What the card leaves to the technician is there, off
 // until it is tapped.
-import { applyPropertySizedSpecialtyRows } from './fast-complete-dosage';
+import { applyPropertySizedSpecialtyRows, houseMixKey } from './fast-complete-dosage';
 import { inOneUnit } from './pest-sheet-rows';
 import { cardRateRow } from './protocol-completion-defaults';
 import { isRoachCard, roachRows } from './roach-sheet-rows';
@@ -71,11 +71,9 @@ function fireAntRows(rows, response, home) {
 
 // What the nest takes is the technician's to say, and a honey bee referral takes nothing: every product the card names is there, off,
 // at the card's own strength for a nest.
-const DUST = /\bdust\b/i;
-function waspRow(row, startRate) {
-  if (DUST.test(row.name)) return { ...row, ...NO_RATE, amountUnit: 'g', rateNote: '2 to 3 g per sq yd' };
-  return { ...inOneUnit(row), ...NO_RATE, methodInput: 'spot_treatment', atNest: true, ...(startRate != null && { mixRate: String(startRate) }) };
-}
+// Crosscheck and its surfactant are one tank here too: a tap on it, or on its gallons, brings both. With its strength withheld it has no gallons.
+const inNestTank = (name, startRate) => houseMixKey(name) === 'surfactant' || (houseMixKey(name) === 'crosscheck' && Number(startRate) > 0);
+const waspRow = (row, startRate) => ({ ...inOneUnit(row), ...NO_RATE, methodInput: 'spot_treatment', atNest: true, tapGallons: inNestTank(row.name, startRate), ...(startRate != null && { mixRate: String(startRate) }) });
 const waspRows = (response, products, makeRow, visitId) => atMixedRate((response.pickerProducts || [])
   .map((item) => products.find((product) => String(product.id) === String(item?.id))).filter(Boolean)
   .map((product) => ({ ...waspRow(makeRow(product), cardRateRow(response, product).startRate), active: false })), visitId);

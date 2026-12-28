@@ -25,7 +25,7 @@ const PUSH_DEADLINE_MS = 10 * 1000;
 const TIMED_OUT = Symbol('portal-ask-push-timed-out');
 
 // Page limits (Codex #7482 security review). A signed-in customer can open many asks (a chat hand-off per
-// session, a request per form), and the late re-ring can find many rows in one sweep. The bell row is always the
+// session, a request per form), and the owed-estimate re-ring can find many rows in one sweep. The bell row is always the
 // record; these bound only the phone pages, in this process:
 // - one page per customer waiting at a time: a newer ask while one waits replaces its words (one page, coalesced);
 // - at most PAGES_PER_CUSTOMER_PER_HOUR pages per customer (an ask with no customer counts by its own key);

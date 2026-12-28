@@ -11,7 +11,7 @@ import SopPhotos from "./PestPhotos";
 const serviceName = (row) => row.serviceTypeDisplay || row.serviceType || row.service_type || "Service";
 const photoLine = (category = "") => category.replace(/_(care|control)$/, "");
 const stepsOf = (sop) => {
-  const card = sop.pretreat || sop.treeShrub || sop.flea;
+  const card = sop.pretreat || sop.treeShrub || sop.flea || sop.beeWasp;
   if (card) return [["Steps", card.parts]];
   const [safety, steps, ifNeeded, notes] = sop.labels.sections;
   return [[steps, mainSteps(sop)], [ifNeeded, sop.secondaryLines], [safety, sop.safetyRules], [notes, sop.notes]].filter(([, lines]) => lines.length);

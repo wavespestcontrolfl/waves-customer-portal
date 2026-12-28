@@ -518,7 +518,7 @@ describe('protocols.json completionDefaultProducts + completionApplicationMethod
   test('bee_wasp keeps products empty and resolves mixRates into pickerProducts in orchestrator', async () => {
     const tables = {
       products_catalog: [
-        { id: 'delta', name: 'Delta Dust', category: 'insecticide', active: true, default_rate: null, default_unit: 'oz', epa_reg_number: '101563-6' },
+        { id: 'nis', name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant', active: true, default_rate: null, default_unit: 'fl_oz', epa_reg_number: null },
         { id: 'antapex', name: 'Atticus Antapex WSG', category: 'insecticide', active: true, default_rate: '10-30', default_unit: 'g/gal', epa_reg_number: '91234-401' },
         { id: 'cc', name: 'LESCO Crosscheck Plus', category: 'insecticide', active: true, default_rate: '0.25-1', default_unit: 'fl_oz/gal', epa_reg_number: '10404-120' },
         { id: 'tau', name: 'Taurus SC', category: 'insecticide', active: true, default_rate: '0.4-0.8', default_unit: 'fl_oz/gal', epa_reg_number: '53883-279' },
@@ -531,15 +531,17 @@ describe('protocols.json completionDefaultProducts + completionApplicationMethod
     expect(res.programKey).toBe('bee_wasp');
     expect(res.source).toBe('none');
     expect(res.products).toEqual([]);
-    expect(res.pickerProducts.map((p) => p.name)).toEqual(['Delta Dust', 'Atticus Antapex WSG', 'LESCO Crosscheck Plus', 'Taurus SC']);
+    expect(res.pickerProducts.map((p) => p.name)).toEqual(['LESCO Crosscheck Plus', 'LESCO 90/10 Nonionic Surfactant', 'Atticus Antapex WSG', 'Taurus SC']);
     expect(res.pickerProducts.find((p) => p.name === 'Atticus Antapex WSG')).toMatchObject({
       completionApplicationMethod: 'spot_treatment',
       cardStartRate: 30,
     });
-    // The sprayers this card sends each product out of; the dust has none.
+    expect(res.cardRates.find((r) => r.id === 'cc')).toMatchObject({ cardStartRate: 1 });
+    // The sprayers this card sends each product out of.
     expect(res.cardSprayers).toEqual([
-      { id: 'antapex', sprayers: ['bg_1_gal'] },
       { id: 'cc', sprayers: ['bg_1_gal', 'flowzone_4_gal'] },
+      { id: 'nis', sprayers: ['bg_1_gal', 'flowzone_4_gal'] },
+      { id: 'antapex', sprayers: ['bg_1_gal'] },
       { id: 'tau', sprayers: ['bg_1_gal'] },
     ]);
   });

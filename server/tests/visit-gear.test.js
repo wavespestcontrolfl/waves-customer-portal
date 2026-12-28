@@ -181,6 +181,16 @@ describe('visit gear', () => {
     expect((await brief(1, [own, use({ name: 'Trinity', epa_reg_number: '7969-295' })])).map(({ key }) => key)).toEqual(['nitrile_gloves_14']);
   });
 
+  test('a bee and wasp stop brings what its safety rules say to wear, and its Brief leaves that to its card', async () => {
+    const conn = () => { const q = { where: () => q, whereIn: () => q, whereNull: () => q, andWhere: () => q, orderBy: () => q, select: async () => [], first: async () => null, then: (ok) => Promise.resolve([]).then(ok) }; return q; };
+    const products = [use({ name: 'Sample' }, { sprayers: ['bg_1_gal'] })];
+    const services = [{ name: 'Bee / Wasp Nest Removal Service', serviceKey: 'bee_wasp_removal' }];
+    expect(gearFor({ services, required: [[]], products }).map(({ key }) => key)).toEqual(expect.arrayContaining(['bee_suit', 'boot_tape', 'gloves', 'safety_glasses', 'respirator', 'ladder']));
+    for (const visitNumber of [1, 2]) {
+      expect(await gearForCard({ facts: { serviceId: 'v', serviceType: services[0].name, serviceKey: 'bee_wasp_removal' }, procedure: { programKey: 'bee_wasp', visitNumber }, products, conn })).toEqual([]);
+    }
+  });
+
   test('the pump leads the equipment of a lawn it sprays, and Truck never lists it', () => {
     const tank = [use({ name: 'Sample liquid' }, { tank: true })];
     const lawn = (products) => gearFor({ services: [{ name: 'Lawn Care' }], required: [[]], products, isLawn: true });

@@ -57,7 +57,7 @@ const { callStartedAt } = require('../utils/call-timeline');
 const { etDateString } = require('../utils/datetime-et');
 const { VISIT_NEVER_RAN_STATUSES } = require('./invoice-helpers');
 const { phoneIdentitySql } = require('./sms-response-policy');
-const { operatorReplySql, smsDeliveredSql, personCallBackSql } = require('./staff-contact');
+const { operatorReplySql, smsDeliveredSql, personCallBackSql, personPortalMessages } = require('./staff-contact');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { personSentFilter, emailCustomerLink, extractEmailAddresses } = require('./email/email-customer-link');
@@ -316,6 +316,14 @@ async function personWitnesses(conn, { customerIds, peers, since, withAi }) {
   const aiInRows = withAi ? await callQuery('inbound', 'cl.from_phone').where('cl.answered_by', 'ai_agent')
     .whereNull('cl.voicemail_callback_alerted_at') : [];
   return { textRows, backRows, inRows, aiInRows };
+}
+
+// The newest message a person wrote in each customer's portal thread after `since`: Map(customer id -> time).
+async function portalMessagesSince(conn, customerIds, since) {
+  if (!customerIds.length) return new Map();
+  const rows = await personPortalMessages(conn).whereIn('pc.customer_id', customerIds).where('pm.created_at', '>', since)
+    .groupBy('pc.customer_id').select('pc.customer_id').max('pm.created_at as at');
+  return new Map(rows.map((r) => [String(r.customer_id), r.at]));
 }
 
 // A quote handed off to the customer after the event: the promise lane's own
@@ -599,7 +607,7 @@ const EARLIER_ASK_MS = 48 * 3600000;
  *   phone only for a visitor with no customer id). keptAt (any kind): when a person last put the bell back, if ever.
  * @param {{conn, bookedVisits: (customerIds: string[]) => Promise<Map>}} deps
  * @returns {Promise<Map<string, object>>} notification id -> bundle
- *   { anchor, shared (sms), pending (sms), textAt, backAt, inAt, aiInAt (voice: a call in the AI answered),
+ *   { anchor, shared (sms), pending (sms), textAt, portalAt (a person's message in the customer's portal), backAt, inAt, aiInAt (voice: a call in the AI answered),
  *     voicemailDoneAt (voice: Mark done in the Voicemail tab), visitAt, quote, replyAt,
  *     visitMovedAt (voice, or refs.visitMoves: visitsMovedAfter),
  *     staffActionAt, staffActionKind (sms) };
@@ -646,6 +654,7 @@ async function loadContactBundles(items, { conn, bookedVisits }) {
   const { textRows, backRows, inRows, aiInRows } = await personWitnesses(conn, { customerIds, peers, since, withAi });
   const shared = smsIdents.length ? await sharedPhoneItems(conn, smsIdents, since) : new Set();
   const replyRows = shared.size ? await ownReplyRows(conn, { customerIds, peers, since }) : [];
+  const portalAt = await portalMessagesSince(conn, customerIds, since);
   const visits = await bookedVisits(customerIds);
   // Voicemails, and an item whose class counts it (refs.visitMoves: the "called back, we still owe" bell).
   const movedVisits = await visitsMovedAfter(conn, idents.filter((i) => i.item.kind === 'voice' || i.item.refs.visitMoves)
@@ -662,6 +671,7 @@ async function loadContactBundles(items, { conn, bookedVisits }) {
       shared: item.kind === 'sms' ? own : null,
       pending: item.kind === 'sms' ? [...ident.peers].some((peer) => pendingPeers.has(peer)) : null,
       textAt: own ? latestFor(replyRows, ident, ownMatch) : latestFor(textRows, ident, matches),
+      portalAt: asDate(portalAt.get(customerId)),
       backAt: latestFor(backRows, ident, matches),
       inAt: latestFor(inRows, ident, matches),
       aiInAt: latestFor(aiInRows, ident, matches),

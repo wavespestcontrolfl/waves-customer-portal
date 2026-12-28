@@ -274,18 +274,6 @@ postgres('dashboard numbers against migrated PostgreSQL', () => {
     expect(sales).toMatchObject({ error: null, leads: 5, booked: 4, bookedFromCalls: 3, inboundCalls: 4, callToBooking: 75 });
   });
 
-  test('the EBITDA bridge leaves the test account out', async () => {
-    const read = async () => (await fetch(`${base}/dashboard/ebitda-bridge`)).json();
-    const before = await read();
-    const record = (customerId, revenue) => trx('service_records').insert({
-      customer_id: customerId, service_date: today, service_type: 'Quarterly Pest Control Service', status: 'completed', revenue,
-    });
-    await record(await customer(testAccount()), 900);
-    expect((await read()).revenue).toBe(before.revenue);
-    await record(await customer(), 100);
-    expect((await read()).revenue - before.revenue).toBeCloseTo(100, 2);
-  });
-
   test('daily revenue has one row for every calendar day, so two months line up day by day', async () => {
     await trx('payments').insert({ customer_id: await customer(), payment_date: '2003-02-12', amount: 80, status: 'paid' });
     expect(await paidRevenueDaily('2003-02-10', '2003-02-13')).toEqual([

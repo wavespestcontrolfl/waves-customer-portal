@@ -74,6 +74,9 @@ const GEAR = {
   station_key: { name: 'EVO station key and stakes', machine: 'evo-bait-station-key' },
   ladder: { name: 'Ladder', machine: 'Little Giant Multi ladder 14 ft reach' },
   scraper: { name: 'Pole scraper', machine: 'pole-scraper' },
+  // Its picture shows the suit with its veil and gloves.
+  bee_suit: { name: 'Bee suit, veil and gloves', machine: 'LONGADS professional bee suit' },
+  boot_tape: { name: 'Tape for boots', machine: 'duct-tape-gray' },
   bags: { name: 'Contractor bags', machine: 'contractor-bags' },
   spill_kit: { name: 'Spill kit', machine: 'spill-kit' },
   drill: { name: 'Drill, 3/8 in bit and #4 plugs', machine: 'Milwaukee M18 drill driver' },
@@ -107,6 +110,9 @@ const INDOOR_ROACH = [...new Set(['bg_sprayer', 'handheld_sprayer', ...ROACH_MIX
 const PROTECTION = ['gloves', 'respirator', 'safety_glasses'];
 const BED_BUG = ['vacuum', 'flashlight', 'bulb_duster', ...PROTECTION];
 const SPRAY_INSIDE = ['flashlight', ...PROTECTION];
+// What the bee and wasp card's Bring step lists (bee-wasp-card.js): what the program's safety rules say to wear, what sprays, and the site.
+const NEST = ['bee_suit', 'boot_tape', ...PROTECTION, 'bg_sprayer', 'backpack_sprayer', 'antapex_cup', 'ladder', 'scraper', 'bags'];
+const BEE_WASP_CARD_GEAR = { 1: NEST, 2: NEST };
 // What the flea card's Bring step lists (flea-card.js), by its visit. The first treatment's sprayer comes from its mix rows.
 const FLEA_CARD_GEAR = { 1: ['bg_sprayer', 'antapex_cup', ...SPRAY_INSIDE], 2: ['bg_sprayer', ...SPRAY_INSIDE] };
 
@@ -118,7 +124,7 @@ const VISIT_GEAR = {
   'cockroach/1': indoorRoach, 'cockroach/2': { keys: ['handheld_sprayer', ...ROACH_MIXING], notes: ROACH_NOTES }, 'cockroach/3': indoorRoach, 'cockroach/4': indoorRoach, 'cockroach/5': indoorRoach,
   'bed_bug/1': { keys: ['flashlight'] }, 'bed_bug/2': { keys: BED_BUG }, 'bed_bug/3': { keys: ['bg_sprayer', ...BED_BUG] },
   'flea/1': { keys: ['antapex_cup', ...SPRAY_INSIDE] }, 'flea/2': { keys: FLEA_CARD_GEAR[2] },
-  'bee_wasp/1': { keys: ['scraper', 'bags', 'ladder'] }, 'bee_wasp/2': { keys: ['scraper', 'bags', 'ladder'] },
+  'bee_wasp/1': { keys: NEST }, 'bee_wasp/2': { keys: NEST },
   'mosquito/1': { keys: ['eye_ear_protection'] }, 'mosquito/3': { keys: ['eye_ear_protection'] },
   'mosquito/6': { keys: ['eye_ear_protection'] }, 'mosquito/7': { keys: ['eye_ear_protection'] },
   'mosquito/5': only([]), 'mosquito/8': only([]),
@@ -238,15 +244,18 @@ const withLawnRig = (gear) => (gear.some(({ key }) => key === 'lawn_gun_tip') ? 
 // What a Brief pictures on any visit that takes it: the go-to traps and sealing materials (owner 2026-12-28).
 const ON_BRIEF = ['rat_traps', ...SEAL];
 
-/** A visit's gear for its Brief: all of it on a cockroach visit (owner 2026-12-27), and on every other what has steps to open, ON_BRIEF and the gloves its products need (owner 2026-12-28); the rest is on Truck. A flea visit's own is on its card (flea-card.js). */
+// The equipment a step card lists itself, by program and visit.
+const CARD_GEAR = { flea: FLEA_CARD_GEAR, bee_wasp: BEE_WASP_CARD_GEAR };
+
+/** A visit's gear for its Brief: all of it on a cockroach visit (owner 2026-12-27), and on every other what has steps to open, ON_BRIEF and the gloves its products need (owner 2026-12-28); the rest is on Truck. A flea or bee and wasp visit's own is on its card. */
 async function gearForCard({ facts, procedure, products, conn = db }) {
   const roach = procedure?.programKey === 'cockroach';
   const gear = await gearForVisit({ facts: roach ? { ...facts, protocolVisit: `cockroach/${procedure.visitNumber}` } : facts, products, conn });
   if (!gear) return null;
   const shown = withGearPhotos(withLawnRig(gear));
   const pictured = new Set([...ON_BRIEF, ...products.map(({ product }) => labelGloves(product))]);
-  const onCard = (procedure?.programKey === 'flea' && FLEA_CARD_GEAR[procedure.visitNumber]) || [];
+  const onCard = CARD_GEAR[procedure?.programKey]?.[procedure.visitNumber] || [];
   return roach ? shown : shown.filter(({ key, steps }) => (steps || pictured.has(key)) && !onCard.includes(key));
 }
 
-module.exports = { gearFor, gearForCard, gearForVisit, gearPhotos, withGearPhotos, withLawnRig, GEAR, VISIT_GEAR, FLEA_CARD_GEAR };
+module.exports = { gearFor, gearForCard, gearForVisit, gearPhotos, withGearPhotos, withLawnRig, GEAR, VISIT_GEAR, FLEA_CARD_GEAR, BEE_WASP_CARD_GEAR };

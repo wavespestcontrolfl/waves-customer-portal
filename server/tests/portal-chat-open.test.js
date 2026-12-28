@@ -138,7 +138,7 @@ describe('gate off: today\'s chat, byte for byte', () => {
 
     const result = await say('The tech was rude');
 
-    expect(result.reply).toBe("Thanks Pat. I've sent this to our team, and they'll reply by text or email, usually within one business hour between 8 AM and 8 PM. Is there anything else you'd like me to pass along?");
+    expect(result.reply).toBe("Thanks Pat. I've sent this to our team, and they'll reply by text or email as soon as they can. Is there anything else you'd like me to pass along?");
     expect(NotificationService.notifyAdmin.mock.calls[0][1]).toBe('Comms — Reply to a portal chat request');
     expect(writes(/update "agent_sessions"/).some((q) => q.bindings.includes('escalated'))).toBe(true);
   });
@@ -450,7 +450,7 @@ describe('request_move and one hand-off item per chat', () => {
     expect(opts.metadata.topic).toBe('account_change');
     const [toolResult] = resultsOfSecondCall();
     expect(toolResult).toEqual(expect.objectContaining({ sent: true, missing: [] }));
-    expect(toolResult.instruction).toContain('Do not promise a price, a date, or that the new address is served.');
+    expect(toolResult.instruction).toContain('Do not promise a price, a date, a reply time, or that the new address is served.');
     // The chat stays open: it is not marked as a closed, escalated session.
     expect(writes(/update "agent_sessions" set "escalated"/)).toHaveLength(0);
   });
@@ -589,7 +589,7 @@ describe('escalate under the gate', () => {
 
     const result = await say('Please turn my emails back on');
 
-    expect(result.reply).toBe("Thanks Pat. I've sent this to our team, and they'll reply by text or email, usually within one business hour between 8 AM and 8 PM. The team will turn our emails back on for you. Is there anything else you'd like me to pass along?");
+    expect(result.reply).toBe("Thanks Pat. I've sent this to our team, and they'll reply by text or email as soon as they can. The team will turn our emails back on for you. Is there anything else you'd like me to pass along?");
   });
 
   test.each([
@@ -614,12 +614,12 @@ describe('escalate under the gate', () => {
 
     const result = await say('The tech was rude');
 
-    expect(result.reply).toBe("Thanks Pat. I've sent this to our team, and they'll reply by text or email, usually within one business hour between 8 AM and 8 PM. Is there anything else you'd like me to pass along?");
+    expect(result.reply).toBe("Thanks Pat. I've sent this to our team, and they'll reply by text or email as soon as they can. Is there anything else you'd like me to pass along?");
   });
 
   // Owner 2026-11-12: once the office can answer inside the portal, the reply names the Messages page.
   test('with portal messages on, the hand-off names the Messages page first; off keeps "by text or email"', async () => {
-    const TODAY = "Thanks Pat. I've sent this to our team, and they'll reply by text or email, usually within one business hour between 8 AM and 8 PM. Is there anything else you'd like me to pass along?";
+    const TODAY = "Thanks Pat. I've sent this to our team, and they'll reply by text or email as soon as they can. Is there anything else you'd like me to pass along?";
     const reply = async (on) => {
       if (on) process.env.GATE_PORTAL_MESSAGES = 'true'; else delete process.env.GATE_PORTAL_MESSAGES;
       mockCreate.mockResolvedValueOnce(handOff({}));
@@ -627,7 +627,7 @@ describe('escalate under the gate', () => {
     };
     try {
       expect(await reply(false)).toBe(TODAY);
-      expect(await reply(true)).toBe("Thanks Pat. I've sent this to our team, and they'll reply on your Messages page here, or by text or email, usually within one business hour between 8 AM and 8 PM. Is there anything else you'd like me to pass along?");
+      expect(await reply(true)).toBe("Thanks Pat. I've sent this to our team, and they'll reply on your Messages page here, or by text or email as soon as they can. Is there anything else you'd like me to pass along?");
     } finally {
       delete process.env.GATE_PORTAL_MESSAGES;
     }
@@ -721,7 +721,7 @@ describe('escalate under the gate', () => {
 
 describe('a turn that ends without a model reply', () => {
   const FALLBACK = `I'm having trouble right now. Please try calling us at ${WAVES_SUPPORT_PHONE_DISPLAY}.`;
-  const HAND_OFF = "Thanks Pat. I've sent this to our team, and they'll reply by text or email, usually within one business hour between 8 AM and 8 PM. Is there anything else you'd like me to pass along?";
+  const HAND_OFF = "Thanks Pat. I've sent this to our team, and they'll reply by text or email as soon as they can. Is there anything else you'd like me to pass along?";
   const MESSAGE = "I was supposed to have a lawn service on Thursday but I don't think a tech came.";
 
   test('a model error files one item (topic other, "chat turn failed") and answers with the hand-off text', async () => {

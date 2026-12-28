@@ -156,7 +156,6 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
         source: 'none',
         products: [],
         pickerProducts: [
-          { id: 'delta', name: 'Delta Dust', completionApplicationMethod: 'spot_treatment' },
           { id: 'antapex', name: 'Atticus Antapex WSG', completionApplicationMethod: 'spot_treatment', cardStartRate: 30 },
         ],
       },
@@ -164,12 +163,9 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
 
     render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Delta Dust — not used' }));
-    const line = screen.getByRole('group', { name: 'Delta Dust' });
-    expect(within(line).getByLabelText('How much?').value).toBe('');
-    expect(within(line).getByText('2 to 3 g per sq yd')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Atticus Antapex WSG — not used' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /^\+ (Delta Dust|Atticus)/ })).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'Atticus Antapex WSG — not used' }));
+    expect(screen.queryByRole('button', { name: 'Atticus Antapex WSG — not used' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^\+ Atticus/ })).toBeNull();
   });
 
   test('a spider re-service opens with nothing recorded, and a tapped product is recorded alone at the strength mixed', async () => {

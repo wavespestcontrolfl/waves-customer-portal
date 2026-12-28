@@ -20,6 +20,7 @@ import {
 } from "../../components/admin/integrations/integrationsHubCatalog";
 import PortalUsageTab from "../../components/admin/PortalUsageTab";
 import ReferralPartnersCard from "../../components/admin/ReferralPartnersCard";
+import BookCostsSection from "./BookCostsSection";
 import CostCardsSection from "./CostCardsSection";
 import { trackAdminPageView } from "../../lib/adminUsage";
 import { handleAdminUnauthorized } from "../../lib/adminAuth";
@@ -975,51 +976,20 @@ function VisitTimelineSettingsCard() {
 }
 
 // Editable red/amber/green thresholds for the dashboard KPI tiles
-// Owner-entered MONTHLY operating overhead (company_financials ovh_* — the
-// adjusted-EBITDA bridge's authoritative overhead once entered; until then the
-// bridge falls back to pricing assumptions and says so). Deliberately separate
-// from the pricing inputs: a pricing tweak must never rewrite the P&L view.
-const OVH_MAX = 99999999.99;
-const OVH_FIELDS_UI = [
-  { key: "ovhOfficePayroll", col: "ovh_office_payroll", label: "Office payroll, not technicians", max: OVH_MAX },
-  { key: "ovhRent", col: "ovh_rent", label: "Rent / storage", max: OVH_MAX },
-  { key: "ovhInsurance", col: "ovh_insurance", label: "Business insurance", max: OVH_MAX },
-  { key: "ovhSoftware", col: "ovh_software", label: "Software & subscriptions", max: OVH_MAX },
-  { key: "ovhVehicleFixed", col: "ovh_vehicle_fixed", label: "Vehicles, not fuel", max: OVH_MAX },
-  { key: "ovhOtherGa", col: "ovh_other_ga", label: "Other G&A", max: OVH_MAX },
-];
-
 // The owner's own office time (company_financials owner_office_*): hours a month x an
 // hourly rate = the allowance the dashboard's "Office cost per stop" card adds to the
-// ledger's office costs. Blank or 0 = not counted. Saved with the same PUT as the costs above.
+// ledger's office costs. Blank or 0 = not counted.
 // The field hourly wage (owner_field_hourly_rate) is a tech wage counted for the owner's completed stops (the job-costing
 // standard minutes, not clock time) in the dashboard's Buyer view profit and gross margin.
 const OWNER_OFFICE_FIELDS_UI = [
-  { key: "ownerOfficeHoursPerMonth", col: "owner_office_hours_per_month", label: "Your office hours", hint: "hours a month you spend on office work instead of in the field", unit: "hours / month", max: 9999.99 },
-  { key: "ownerOfficeHourlyRate", col: "owner_office_hourly_rate", label: "Your office hourly rate", hint: "what an hour of your office time is worth", unit: "$ / hour", max: 999999.99, rate: true },
-  { key: "ownerFieldHourlyRate", col: "owner_field_hourly_rate", label: "Your field hourly wage", hint: "what an hour of your field work is worth as a technician wage; counted for your completed stops at the standard minutes", unit: "$ / hour", max: 999999.99, rate: true },
+  { key: "ownerOfficeHoursPerMonth", col: "owner_office_hours_per_month", label: "Your office hours", unit: "hours / month", max: 9999.99 },
+  { key: "ownerOfficeHourlyRate", col: "owner_office_hourly_rate", label: "Your office hourly rate", unit: "$ / hour", max: 999999.99, rate: true },
+  { key: "ownerFieldHourlyRate", col: "owner_field_hourly_rate", label: "Your field hourly wage", unit: "$ / hour", max: 999999.99, rate: true },
 ];
 // The server (admin-revenue.js OWNER_OFFICE_FIELDS) refuses anything else: plain digits, at most two decimals, up to max.
 const OWNER_OFFICE_NUMBER = /^\d+(\.\d{1,2})?$/;
-const ALL_COST_FIELDS_UI = [...OVH_FIELDS_UI, ...OWNER_OFFICE_FIELDS_UI];
 // An owner rate is a placeholder until he sets a final one: the help line names the figure in the box (stored or typed).
-const rateHelp = (f, value) => (f.rate && Number(value) > 0 ? `${f.hint}. $${Number(value)} an hour is a placeholder, not a final rate.` : f.hint);
-
-function overheadSaveFeedback(result, fallbackRow) {
-  const savedRow = (result && result.settings) || fallbackRow;
-  const count = OVH_FIELDS_UI.filter((f) => savedRow[f.col] != null).length;
-  if (count === OVH_FIELDS_UI.length) {
-    return "Saved. All 6 operating costs are entered — the dashboard's EBITDA bridge switches to these entered costs on its next refresh.";
-  }
-  return `Saved (${count} of ${OVH_FIELDS_UI.length} entered). Type 0 for none.`;
-}
-
-function overheadStatusSummary(row, enteredAt) {
-  const count = OVH_FIELDS_UI.filter((f) => row[f.col] != null).length;
-  const stamp = enteredAt ? ` Last entered ${enteredAt}.` : "";
-  if (count === OVH_FIELDS_UI.length) return `${count} of ${OVH_FIELDS_UI.length} entered.${stamp}`;
-  return `${count} of ${OVH_FIELDS_UI.length} entered.${stamp} Type 0 for none.`;
-}
+const rateHelp = (f, value) => (f.rate && Number(value) > 0 ? `$${Number(value)} an hour is a placeholder, not a final rate.` : undefined);
 
 function OperatingCostsSettingsTab() {
   const [row, setRow] = useState(null); // latest company_financials row
@@ -1055,7 +1025,7 @@ function OperatingCostsSettingsTab() {
     // Inputs stay editable while the PUT runs; only these values go out.
     const submitted = dirty;
     const body = {};
-    for (const f of ALL_COST_FIELDS_UI) {
+    for (const f of OWNER_OFFICE_FIELDS_UI) {
       if (dirty[f.key] === undefined) continue;
       const raw = String(dirty[f.key]).trim();
       if (raw === "") { body[f.key] = null; continue; } // blank clears the figure
@@ -1086,7 +1056,7 @@ function OperatingCostsSettingsTab() {
       // Clear only what this save sent: a figure typed while it ran stays
       // "Unsaved" instead of being dropped.
       setDirty((current) => Object.fromEntries(Object.entries(current).filter(([key, value]) => value !== submitted[key])));
-      setMessage({ text: overheadSaveFeedback(result, row), error: false });
+      setMessage({ text: "Saved.", error: false });
     } catch (err) {
       setMessage({ text: err.message || "Could not save operating costs.", error: true });
     } finally {
@@ -1106,64 +1076,17 @@ function OperatingCostsSettingsTab() {
   const ownerAllowance = Math.round(
     (Math.round((Number(valueOf(OWNER_OFFICE_FIELDS_UI[0])) || 0) * 100) * Math.round((Number(valueOf(OWNER_OFFICE_FIELDS_UI[1])) || 0) * 100)) / 100,
   ) / 100;
-  const monthlyTotal = OVH_FIELDS_UI.reduce((t, f) => {
-    const v = Number(valueOf(f));
-    return t + (Number.isFinite(v) ? v : 0);
-  }, 0);
-  // A timestamp: the Eastern day it was entered, not the UTC one.
-  const enteredAt = row.overhead_entered_at ? formatETDate(row.overhead_entered_at) : null;
-
   return (
     <div className="space-y-5">
-      <Card>
-        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div className="min-w-0 flex-1">
-            <CardTitle>Operating costs</CardTitle>
-            <p className="mt-1 text-ui-caption text-ink-secondary">{overheadStatusSummary(row, enteredAt)}</p>
-          </div>
+      <BookCostsSection api={adminFetch} />
+      <Card data-swipe-free>
+        <CardHeader className="flex items-center justify-between gap-3">
+          <CardTitle>Your own office time</CardTitle>
           <Button onClick={save} loading={saving} disabled={Object.keys(dirty).length === 0}>
             <Save size={15} aria-hidden /> {saving ? "Saving..." : "Save"}
           </Button>
         </CardHeader>
-        {message && (
-          <CardBody><ActionFeedback error={message.error}>{message.text}</ActionFeedback></CardBody>
-        )}
-      </Card>
-
-      <Card data-swipe-free>
-        <CardBody className="divide-y divide-zinc-200">
-          {OVH_FIELDS_UI.map((f) => (
-            <div key={f.key} className="flex flex-col gap-3 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-end sm:justify-between">
-              <Field label={f.label} className="min-w-0 flex-1 sm:max-w-md">
-                <Input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  max={f.max}
-                  value={valueOf(f)}
-                  placeholder="Enter amount or 0"
-                  onChange={(ev) => setDirty((d) => ({ ...d, [f.key]: ev.target.value }))}
-                  className="u-nums"
-                />
-              </Field>
-              <div className="flex items-center gap-2 sm:pb-3">
-                {dirty[f.key] !== undefined && <Badge tone="neutral">Unsaved</Badge>}
-                <span className="text-ui-caption text-ink-secondary">$ / month</span>
-              </div>
-            </div>
-          ))}
-          <div className="flex justify-between gap-3 pt-4">
-            <span className="text-ink-secondary">Monthly overhead total</span>
-            <span className="font-medium text-ink-primary u-nums">
-              ${monthlyTotal.toLocaleString("en-US", { maximumFractionDigits: 2 })}
-            </span>
-          </div>
-        </CardBody>
-      </Card>
-      <Card data-swipe-free>
-        <CardHeader>
-          <CardTitle>Your own office time</CardTitle>
-        </CardHeader>
+        {message && <CardBody><ActionFeedback error={message.error}>{message.text}</ActionFeedback></CardBody>}
         <CardBody className="divide-y divide-zinc-200">
           {OWNER_OFFICE_FIELDS_UI.map((f) => (
             <div key={f.key} className="flex flex-col gap-3 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-end sm:justify-between">

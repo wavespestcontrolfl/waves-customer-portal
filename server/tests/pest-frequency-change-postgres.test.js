@@ -134,6 +134,16 @@ postgres('pest frequency change against migrated PostgreSQL', () => {
     expect(card.options).toEqual([{ frequency: 'monthly', visitsPerYear: 12, perVisit: 91.26, perYear: 1095.12 }]);
   });
 
+  test('mud dauber nests removed on the plan\'s first visit do not stop a later change; on an upcoming visit they do', async () => {
+    await seedPlan();
+    const nests = (visitId) => trx('scheduled_service_addons').insert({ scheduled_service_id: visitId, service_name: 'Mud Dauber Nest Removal (2 nests)',
+      service_key_snapshot: 'mud_dauber_removal', estimated_price: 20, recurring_pattern: 'one_time' });
+    await nests(ids.root);
+    await expect(pestFrequency.status(ids.customer)).resolves.toMatchObject({ available: true });
+    await nests(ids.pending[0]);
+    await expect(pestFrequency.status(ids.customer)).resolves.toMatchObject({ available: false });
+  });
+
   test('a preview writes nothing', async () => {
     await seedPlan();
     const before = JSON.stringify([await planRows(), await trx('customers').where({ id: ids.customer }).first(),

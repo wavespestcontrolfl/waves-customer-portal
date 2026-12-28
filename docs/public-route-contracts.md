@@ -7367,9 +7367,14 @@ quote on request (cached pages). `/api/public/pricing-ranges` no longer carries
 the key from its snapshot first; no blog price card names it). On `/api/estimates/:token/data` a
 one-price cockroach row carries `pricingModel: "cockroach_flat"` and the `cockroach_treatment` page copy; a vehicle row (`vehicle_german_roach`) carries `vehicle_cockroach_treatment`;
 rows of quotes sent before are unchanged. Online booking of `cockroach_control` still needs no advance notice.
+Trenching price row retired (2026-12-28, owner): `/api/public/pricing-ranges` no longer carries `termite_trenching`, and no blog
+price card names it. The site dropped the key first (astro #1143). The engine still prices a sent quote.
 Rodent price rows retired (2026-12-28, owner): `/api/public/pricing-ranges` no longer carries `rodent_wire_mesh`,
 `rodent_bird_boxes` or `trap_only_retainer`: none is sold on its own. The paired astro PR drops the keys from its
 snapshot first, because the site refuses a feed that is missing a snapshot key. The engine still prices them for quotes already sent.
+Termite Liquid Treatment retired (2026-12-28, owner): `/api/public/services/menu` no longer lists `termite_liquid`.
+`/api/public/quote/calculate` still accepts the key from a page saved before then, as a request the office answers.
+The `termite_trenching` row in `/api/public/pricing-ranges` stays until the site drops that key from its snapshot.
 Turf Specialties Pricing V2 (`GATE_TURF_PRICING_V2`, dark, owner 2026-12-02):
 off = `/api/public/pricing-ranges`, `/api/public/services/menu`, and
 `/api/public/quote/calculate` stay byte-identical; on = `lawn_plugging` sweeps
@@ -8863,6 +8868,16 @@ bless a replacement slot the customer never saw. It never touches
 date/window/tech and sends NOTHING to the customer. calendar.ics is a read-only RFC 5545 file for
 the same visit, UID-stable per visit so re-downloading updates rather
 than duplicates.
+`PUT /:token/nests` (`GATE_MUD_DAUBER_ADDON`, dark; owner 2026-12-28, `server/services/nest-addon.js`) sets how many mud
+dauber nests to remove at this visit. Body `{ count, was }`: whole numbers, `count` 0 to 20, `was` the count the page showed.
+200 `{ nests: { count, unitPrice, max } }`. The visit's price moves by $10 a nest and its closeout bills it; the route charges
+and sends nothing. 404 for a bad token, a closed account, a visit that is not upcoming, or the gate off; 400 `NEST_COUNT`;
+409 `CHANGED` when the count is no longer `was`; 409 `NESTS_UNAVAILABLE` when the visit cannot take nests (not a pest visit,
+one whose own price is not billed to this customer at closeout,
+or a plan's first visit whose frozen price sets the later ones). The gate answers before the limiter. 10 a minute for each link. `GET /:token` carries the same
+`nests` object only when they are offered. The signed-in app's twin is `PUT /api/schedule/:id/nests` (the customer's own visit
+at the selected property), with `next.nests` on `GET /api/schedule/next`.
+
 `POST /:token/photos` (dark server foundation, `GATE_VISIT_PREP_PHOTOS`,
 layered on `GATE_APPOINTMENT_PAGE` — this route rides the same router, so
 BOTH must be on): lets the customer attach up to 3 photos + a short note to
@@ -11884,7 +11899,7 @@ A command that had no signal (`GATE_GLASSES_LATE_COMMANDS`, owner "Yes, add 3 th
 
 Photo labels from the glasses (`GATE_IB_LABEL_PHOTO`, owner "Yes, add 3 through 8." 2026-12-28, ships DARK; `POST /api/glasses/command`): `photoAt` (ISO time, app 1.17) is when he took his last photo at that visit; "that photo is ..." labels that photo or none, on a card that `POST /api/glasses/press` also takes when `GATE_GLASSES_PRESS_FINISH` is on. Code: `server/services/intelligence-bar/photo-label-tools.js`.
 
-A spoken SOS (`GATE_GLASSES_SOS`, owner "Yes, add 3 through 8." 2026-12-28, ships DARK; `POST /api/glasses/command`): a sentence that starts with "SOS", or is only a call for help ("emergency", "call 911", "mayday"), never reaches a model: it raises the Emergency SOS alert of `POST /api/tech/sos/alert` in the office bell, once per id, with the visit when `visitId` is sent and no GPS position; "cancel SOS", "stand down" or "false alarm" closes the open ones this technician raised by voice. `say` tells whether the alert is in the bell and to call 911 himself, within 4 seconds; `ends` is `null`. Nobody is called, texted or emailed. Code: `server/services/glasses-sos.js`.
+A spoken SOS (`GATE_GLASSES_SOS`, owner "Yes, add 3 through 8." 2026-12-28, ships DARK; `POST /api/glasses/command`): a sentence that starts with "SOS", or is only a call for help ("emergency", "call 911", "mayday"), never reaches a model: it raises the Emergency SOS alert of `POST /api/tech/sos/alert` in the office bell, once per id, with the visit when `visitId` is sent and, when the iPhone sends a usable `place` (`{ lat, lng, accuracy, at }`: accuracy in meters, 1,000 at most; `at` in ms, 15 minutes old at most; owner "Yes, location's fine." 2026-12-28), where the phone was, which the alert keeps and shows as Map. A `place` that is not usable is dropped and never refuses the command; with any other sentence it is not read by anything or stored; "cancel SOS", "stand down" or "false alarm" closes the open ones this technician raised by voice. `say` tells whether the alert is in the bell and to call 911 himself, within 4 seconds; `ends` is `null`. Nobody is called, texted or emailed. Code: `server/services/glasses-sos.js`.
 
 The glasses pass (`GATE_GLASSES_COMMANDS`, owner "yes" 2026-12-21, "Yes." 2026-12-24 to the pass; ships DARK by default; `server/routes/admin-glasses.js`, `server/services/glasses-pass.js`): `/api/admin/glasses/pass` and `/passes` (staff sign-in, full-access admin, `no-store`) give out, renew, list and end passes. A pass is a JWT of TYPE `glasses_pass`, never `access`, so every staff and customer route and the socket refuse it: 7 days, renewed when the signed-in page opens, one row for each iPhone in `glasses_passes`; it ends with its sign-in, a password change, the account, or that row. No public route is added.
 
@@ -11907,6 +11922,10 @@ Photo assessment report text from Send report (`GATE_ASSESSMENT_ESTIMATE_PAGE`, 
 - `/api/admin/dashboard-ops/*` is admin only, with no gate (owner 2026-12-22): a technician login gets `403` on every route there.
 
 Correction text after an undone payment (`GATE_UNDO_PAYMENT_CORRECTION`, owner 2026-12-28, ships DARK by default, `$0/mo`, no migration; `server/services/payment-undo-correction.js`): admin only. `POST /api/admin/invoices/:id/undo-payment` adds `correction` to its answer: `{ to, customerId, body }`, or `null` while the gate is off, when the customer was told nothing, or when another party pays the bill. The route sends nothing. No public route is added or modified, and no public response reads this gate.
+
+A tenant and the service reports (owner 2026-12-28, live with no gate, no migration; `server/services/customer-contact.js` `serviceReportWithheldFromSlot`): a contact recorded as a tenant gets the service reports, by text, email, app alert and their own portal sign-in, only once the office records the customer's yes for that person. `PUT /api/admin/customers/:id/contacts/:slot/tenant-reports` (staff sign-in, admin role) takes `{ ok, expectedPerson }` and answers the contact choices; 400 on a bad body, 404 on no customer, 409 when the contact is no tenant or changed meanwhile. It sends nothing. Everyone starts at no, and a new tenant in the same slot does too. Project reports, the live tracking link and full app access stay closed to a tenant.
+
+Review asks for everyone (`GATE_REVIEW_ASK_EVERYONE_SINCE`, owner 2026-12-28, ships DARK by default; `server/services/review-ask-holds.js`): decides only which automatic review asks wait. No public route is added or modified, and no public response reads this gate.
 
 Email signature preview (owner 2026-12-22, live with no gate, `$0/mo`, no migration; `server/routes/admin-email.js`, `server/services/email/gmail-client.js`). No public route added or changed:
 - `GET /api/admin/email/signature` (admin only, `requireAdmin`): read-only, answers `{ signature }`, the saved Gmail signature HTML every email send appends, or `""` when none is saved, which is also when a send is refused. `?fresh=1` skips the 60-minute cache. A Gmail failure answers `502` with a fixed message and no provider detail. The Email page shows the HTML only inside a sandboxed frame.

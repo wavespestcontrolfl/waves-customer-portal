@@ -107,6 +107,7 @@ it("home office figures hold the page until they are saved", async () => {
 it("a half-filled cost card holds Settings, beside operating costs that ask for themselves", async () => {
   answers["GET /auth/me"] = [200, { id: "a1", name: "Synthetic operator", role: "admin" }];
   answers["GET /revenue/settings"] = [200, { settings: {} }];
+  answers["GET /revenue/costs"] = [200, { month: "2026-12", running: true, months: ["2026-12"], lines: [], leftOut: [], software: [{ month: "2026-12", amount: 0 }] }];
   answers["GET /cost-cards"] = [200, { enabled: true, today: "2026-12-26", technicians: [], vehicles: [{ id: "v1", name: "Sample Truck", status: "active", cards: [] }] }];
   answers["GET /cost-cards/rates"] = [200, { date: "2026-12-26", technicians: [], vehicles: [] }];
   render(<MemoryRouter initialEntries={["/admin/settings?tab=operating-costs"]}><SettingsPage /></MemoryRouter>);

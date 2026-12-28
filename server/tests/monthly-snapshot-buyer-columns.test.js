@@ -72,9 +72,10 @@ describe('ebitdaOf and profitColumns', () => {
     ] },
   };
 
-  test('EBITDA adds back the asset-schedule depreciation and the interest and depreciation ledger categories, nothing else', () => {
+  test('EBITDA adds back the asset-schedule depreciation and the interest, depreciation and home ledger categories, nothing else', () => {
     expect(cols.ebitdaOf(pnl)).toBe(1260);
     expect(cols.ebitdaOf({ netIncome: 500 })).toBe(500);
+    expect(cols.ebitdaOf({ netIncome: 500, operatingExpenses: { categories: [{ name: 'Home Office', amount: 2000 }, { name: 'Utilities', amount: 100, nonDeductible: 40 }, { name: 'Meals & Entertainment', amount: 60, nonDeductible: 30 }] } })).toBe(2540);
   });
 
   test('owner-paid profit is EBITDA less the office and field allowances; SDE is EBITDA before them', () => {

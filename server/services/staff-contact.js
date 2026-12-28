@@ -124,9 +124,15 @@ const connectedOutboundCallSql = (table = 'call_log') => `(COALESCE(${table}.dur
     AND COALESCE(${table}.metadata->>'callback_policy', '') <> 'card'
     AND ${table}.metadata->>'relatedCommitmentId' IS NULL))`;
 
+// Messages a person at Waves wrote in a customer's portal thread
+// (portal-messages.js staffReply). The Waves AI's after-hours answers there
+// carry author_type 'agent', so they are never a person's.
+const personPortalMessages = (conn) => conn('messages as pm').join('conversations as pc', 'pc.id', 'pm.conversation_id')
+  .where({ 'pc.channel': 'portal', 'pm.channel': 'portal', 'pm.direction': 'outbound', 'pm.author_type': 'admin' });
+
 module.exports = {
   STAFF_APPROVED_SMS_TYPES, STAFF_CALL_SOURCES, SHORT_HUMAN_RECORDING_MIN_SECONDS,
   operatorReply, personCallBack, connectedOutboundCall, smsDelivered,
-  operatorSentSql, smsContactSelects, callContactSelects, connectedCallSelects,
+  personPortalMessages, operatorSentSql, smsContactSelects, callContactSelects, connectedCallSelects,
   operatorReplySql, withoutProactiveDraftSql, smsDeliveredSql, personCallBackSql, connectedOutboundCallSql,
 };

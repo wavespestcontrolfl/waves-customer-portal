@@ -245,6 +245,7 @@ that the open page took has none: then it is the newest photo of the visit, and 
 A call for help (`SpokenSos`, the phrases of `readSos` in `server/services/glasses-sos.js`: change both) is never kept or sent
 again, and neither is "cancel SOS". When it had no signal, no answer or a refusal, the app says that the office was not
 alerted, or that it cannot tell, and to call 911 himself; not heard, it is a notification with a sound.
+It carries `place`, the last position the app has (`lastPlace`); no other command does.
 
 Photos with the phone locked (1.17 and later). With a pass, and only while the page is not open, `sendPhotos` sends the
 `service_photo` items of the queue one by one after a photo press and with each command. A photo Waves took leaves the

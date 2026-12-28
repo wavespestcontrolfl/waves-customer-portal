@@ -388,6 +388,11 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     private let clipWriterBox = ClipWriterBox()
     private let speechOptions: AVAudioSession.CategoryOptions = [.duckOthers, .interruptSpokenAudioAndMixWithOthers]
     private var lastLocation: CLLocation?
+    // Goes to the office with a spoken SOS and with nothing else. The server drops one that is too old or too rough.
+    var lastPlace: KeptCommand.Place? {
+        guard let spot = lastLocation, spot.horizontalAccuracy >= 0 else { return nil }
+        return .init(lat: spot.coordinate.latitude, lng: spot.coordinate.longitude, accuracy: spot.horizontalAccuracy, at: Int(spot.timestamp.timeIntervalSince1970 * 1000))
+    }
     private var parkedAnchor: CLLocation?
     // Where and when the active stop was opened.
     private var activeStopLocation: CLLocation?

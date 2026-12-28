@@ -11,7 +11,7 @@ const TEKKO = row('tekko', 'Tekko Pro IGR', 'fl_oz', '1');
 const CROSSFIRE = row('crossfire', 'MGK Crossfire Bed Bug Concentrate', 'fl_oz', '13');
 const ONSLAUGHT = row('onslaught', 'Onslaught Fastcap', 'fl_oz', '0.5-1');
 const TAURUS = row('taurus', 'Taurus SC', 'fl_oz', '0.2-0.8');
-const DUST = { ...row('dust', 'Delta Dust', 'lb', null), product: { id: 'dust', name: 'Delta Dust', default_rate_per_1000: 0.5, default_unit: 'lb' }, dimension: 'weight' };
+const SURFACTANT = row('surfactant', 'LESCO 90/10 Nonionic Surfactant', 'fl_oz', null);
 const all = [ANTAPEX, TEKKO, CROSSFIRE, ONSLAUGHT];
 const open = (programKey, reason, rows, homeSqft = null, cardRates = [], cardProducts = []) => protocolRows({
   rows, card: { programKey, matchedVisit: { reason }, cardRates, products: cardProducts }, products: all.map((item) => item.product),
@@ -85,8 +85,8 @@ describe('a bed bug visit', () => {
 
 const CROSSCHECK = { ...row('crosscheck', 'LESCO Crosscheck Plus', 'fl_oz', '0.33-1'), mixRate: '1' };
 const openCard = (card, rows, home = {}) => protocolRows({
-  rows, card: { source: 'none', products: [], ...card }, products: [...all, CROSSCHECK, TAURUS, DUST].map((item) => item.product),
-  makeRow: (product) => [...all, CROSSCHECK, TAURUS, DUST].find((item) => item.productId === product.id), home: { propertySizedAutofill: true, ...home },
+  rows, card: { source: 'none', products: [], ...card }, products: [...all, CROSSCHECK, TAURUS, SURFACTANT].map((item) => item.product),
+  makeRow: (product) => [...all, CROSSCHECK, TAURUS, SURFACTANT].find((item) => item.productId === product.id), home: { propertySizedAutofill: true, ...home },
 });
 
 test('a tick visit keeps its own look', () => { expect(onPestLines({ programKey: 'pest', matchedVisit: { reason: 'tick_service' } })).toBe(false); });
@@ -104,7 +104,7 @@ describe('a fire ant visit', () => {
 describe('a bee and wasp visit', () => {
   const nest = (rates) => ({
     programKey: 'bee_wasp', matchedVisit: { reason: 'bee_wasp_removal' }, cardRates: Object.entries(rates).map(([id, cardStartRate]) => ({ id, cardStartRate })),
-    pickerProducts: ['dust', 'antapex', 'crosscheck', 'taurus', 'not-in-the-catalog'].map((id) => ({ id })),
+    pickerProducts: ['surfactant', 'antapex', 'crosscheck', 'taurus', 'not-in-the-catalog'].map((id) => ({ id })),
   });
 
   test('offers what the card names, off, at the strengths for a nest', () => {
@@ -112,20 +112,21 @@ describe('a bee and wasp visit', () => {
     const rows = openCard(card, []);
     expect([onPestLines(card), listsProducts(card)]).toEqual([true, true]);
     expect(rows.map((item) => item.active)).toEqual([false, false, false, false]);
-    expect(strengths(rows)).toEqual([['dust', null], ['antapex', { amount: 30, unit: 'g' }], ['crosscheck', { amount: 1, unit: 'fl_oz' }], ['taurus', { amount: 0.8, unit: 'fl_oz' }]]);
-    expect(rows[0]).toMatchObject({ amountUnit: 'g', rateNote: '2 to 3 g per sq yd' });
+    expect(strengths(rows)).toEqual([['surfactant', { amount: 0.0625, unit: 'fl_oz' }], ['antapex', { amount: 30, unit: 'g' }], ['crosscheck', { amount: 1, unit: 'fl_oz' }], ['taurus', { amount: 0.8, unit: 'fl_oz' }]]);
   });
 
-  test('puts one product on at a time, and holds Crosscheck to no feet around the home', () => {
+  test('puts one tank on at a time, Crosscheck with its surfactant, and holds Crosscheck to no feet around the home', () => {
     const rows = openCard(nest({ antapex: 30, crosscheck: 1, taurus: 0.8 }), []);
-    expect(Object.keys(tapPatches(rows, rows[2]))).toEqual(['crosscheck']);
+    expect(Object.keys(tapPatches(rows, rows[2])).sort()).toEqual(['crosscheck', 'surfactant']);
+    expect(Object.keys(tapPatches(rows, rows[1]))).toEqual(['antapex']);
     const patches = gallonsPatches(rows, rows[3], { amount: 0.8, unit: 'fl_oz' }, { sprayedGallons: 0.5, gallonsOther: false });
     expect([Object.keys(patches), patches.taurus.totalAmount]).toEqual([['taurus'], '0.4']);
     expect(crosscheckWarning([{ ...rows[2], active: true, totalAmount: '2' }], 215)).toBeNull();
   });
 
   test('leaves a strength blank when the server withholds it', () => {
-    expect(eachGallon(openCard(nest({ antapex: '' }), [])[1], 'spot_treatment')).toBeNull();
+    const rows = openCard(nest({ antapex: '', crosscheck: '' }), []);
+    expect([eachGallon(rows[1], 'spot_treatment'), eachGallon(rows[2], 'spot_treatment')]).toEqual([null, null]);
   });
 });
 

@@ -1,3 +1,4 @@
+import CoreLocation
 import MWDATCore
 import XCTest
 @testable import WavesPay
@@ -253,6 +254,31 @@ final class GlassesCommandsTests: XCTestCase {
         for words in ["Emergency visit for Smith", "Book an emergency wasp visit", "Cancel the emergency visit for Smith", "911 Palm Street", "What is at 911 Palm Street", "Call 911 Palm Street back",
                       "It is not an emergency", "Help", "Never mind", "What does SOS mean", ""] {
             XCTAssertNil(SpokenSos.read(words), words)
+        }
+    }
+
+    func testOnlyACallForHelpTellsWhereThePhoneIs() async {
+        let rig = rig()
+        await hold(rig, "SOS")
+        await until { self.commandsAsked(rig).count == 1 }
+        XCTAssertNil(commandsAsked(rig).last?["place"], "No position yet.")
+        await finished(rig)
+        rig.bridge.applyLocation(CLLocation(coordinate: CLLocationCoordinate2D(latitude: 27.3364, longitude: -82.5307), altitude: 0,
+                                            horizontalAccuracy: 8, verticalAccuracy: 8, timestamp: Date()))
+        await hold(rig, "SOS, I fell off the ladder")
+        await until { self.commandsAsked(rig).count == 2 }
+        let place = commandsAsked(rig).last?["place"] as? [String: Any]
+        XCTAssertEqual(place?["lat"] as? Double, 27.3364)
+        XCTAssertEqual(place?["lng"] as? Double, -82.5307)
+        XCTAssertEqual(place?["accuracy"] as? Double, 8)
+        XCTAssertNotNil(place?["at"] as? Int)
+        await finished(rig)
+        for words in ["Cancel the SOS", "What is next"] {
+            let before = commandsAsked(rig).count
+            await hold(rig, words)
+            await until { self.commandsAsked(rig).count == before + 1 }
+            XCTAssertNil(commandsAsked(rig).last?["place"], words)
+            await finished(rig)
         }
     }
 

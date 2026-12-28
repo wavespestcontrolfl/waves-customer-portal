@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   TreatmentAddonsSection,
@@ -146,5 +146,81 @@ describe('Required Treatment Add-On Check (Same-Driveway PR 1C)', () => {
       ],
     });
     expect(filtered.map((a) => a.id)).toEqual(['t1', 'r1']);
+  });
+});
+
+describe('Mud dauber nests at closeout', () => {
+  const nests = [{ id: 'n1', serviceKey: 'mud_dauber_removal', serviceName: 'Mud Dauber Nest Removal (3 nests)', nests: { visitId: 'v1', count: 3, unitPrice: 10, max: 20 } }];
+  let check;
+  function Harness() {
+    check = useTreatmentAddonsCheck(nests);
+    return <TreatmentAddonsSection check={check} />;
+  }
+  const answering = (ok) => {
+    const fetch = vi.fn(async () => ({ ok, status: ok ? 200 : 503, json: async () => ({}) }));
+    vi.stubGlobal('fetch', fetch);
+    render(<Harness />);
+    return fetch;
+  };
+  const sent = (fetch) => fetch.mock.calls.map(([url, options]) => [url, JSON.parse(options.body)]);
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('two of three removed: the count is saved before the closeout may finish, and no note is asked for', async () => {
+    const fetch = answering(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(fetch).not.toHaveBeenCalled();
+    expect(check.holdReason('')).toBe('');
+    fireEvent.click(screen.getByLabelText('One less nest'));
+    expect(check.holdReason('')).toBe('Saving the nest count');
+    await waitFor(() => expect(check.holdReason('')).toBe(''));
+    expect(sent(fetch)).toEqual([['/api/admin/schedule/v1/nests', { count: 2, was: 3 }]]);
+    expect(screen.getByText('$20')).toBeInTheDocument();
+    expect(check.notDoneField().treatmentAddonOutcomes).toEqual([expect.objectContaining({ id: 'n1', status: 'done', note: '2 nests removed' })]);
+  });
+
+  it('more nests than the customer picked asks the technician to check with them first', async () => {
+    answering(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    fireEvent.click(screen.getByLabelText('One more nest'));
+    expect(screen.getByRole('alert')).toHaveTextContent('Ask them before removing more');
+    await waitFor(() => expect(check.holdReason('')).toBe(''));
+  });
+
+  it('a count changed back while the first save is still running holds the closeout until both have landed', async () => {
+    const replies = [];
+    const fetch = vi.fn(() => new Promise((resolve) => { replies.push(() => resolve({ ok: true, status: 200 })); }));
+    vi.stubGlobal('fetch', fetch);
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    fireEvent.click(screen.getByLabelText('One less nest'));
+    fireEvent.click(screen.getByLabelText('One more nest'));
+    expect(check.holdReason('')).toBe('Saving the nest count');
+    replies[0]();
+    await waitFor(() => expect(replies).toHaveLength(2));
+    expect(check.holdReason('')).toBe('Saving the nest count');
+    replies[1]();
+    await waitFor(() => expect(check.holdReason('')).toBe(''));
+    expect(sent(fetch).map(([, body]) => body)).toEqual([{ count: 2, was: 3 }, { count: 3, was: 2 }]);
+  });
+
+  it('not done saves zero nests', async () => {
+    const fetch = answering(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Not done' }));
+    await waitFor(() => expect(check.holdReason('')).toBe(''));
+    expect(sent(fetch)[0][1]).toEqual({ count: 0, was: 3 });
+    expect(check.notDoneField().notDoneTreatmentAddons).toHaveLength(1);
+  });
+
+  it('a count that cannot be saved goes back to the one on the visit, says so, and never blocks the closeout', async () => {
+    const fetch = answering(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    fireEvent.click(screen.getByLabelText('One less nest'));
+    expect(await screen.findByText(/Could not save the count/)).toBeInTheDocument();
+    expect(screen.getByText('$30')).toBeInTheDocument();
+    expect(check.holdReason('')).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'Not done' }));
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(check.holdReason('')).toBe(''));
+    expect(check.notDoneField().notDoneTreatmentAddons).toHaveLength(1);
   });
 });

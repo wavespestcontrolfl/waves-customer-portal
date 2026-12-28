@@ -199,9 +199,9 @@ async function cameTooLate(holder, earlier, { asksAloud }, cards = []) {
 /** One command: { answer, seq, asksAloud }, `answer` = what the phone gets. A call for help also says what its notification
  * reads. `lateFrom` = when he said it, for one that had no signal: it answers no question asked since, and only a few
  * things may run (glasses-late-words.js). */
-async function run(holder, { id, words, visitId, photoAt, lateFrom }) {
+async function run(holder, { id, words, visitId, photoAt, lateFrom, place }) {
   const sos = glassesSosLive() ? readSos(words) : null; // before any model and any limit
-  if (sos && !lateFrom) return answerSos(holder, sos, { id, words, visitId });
+  if (sos && !lateFrom) return answerSos(holder, sos, { id, words, visitId, place });
   const startedAt = Date.now();
   const [row] = await db('glasses_commands').insert({ pass_id: holder.passId, request_id: id }).onConflict(['pass_id', 'request_id']).ignore().returning('seq');
   if (!row) return hadAlready(holder, { id, words, lateFrom });

@@ -7,7 +7,7 @@ describe("section headlines", () => {
   it("keeps the report's name as the title until it is read", () => {
     const heads = [revenueHead(5, null), cityHead(), serviceLineHead(null), leadSourceHead(null), attributionHead(null), funnelHead(null), ebitdaHead(null), techHead(null), duesHead(null), duesMovementHead(), cohortHead(null), billingHead(null), opsHead(null), secondServiceHead([])];
     expect(heads.map((h) => h.title)).toEqual([
-      "Revenue", "Revenue by city", "By service line", "Lead sources", "Marketing attribution", "Lead funnel", "Adjusted EBITDA bridge", "Tech leaderboard", "Monthly dues trend", "Monthly dues movement", "Retention by cohort", "Billing health", "Weekly ops scoreboard", "How the second service came in",
+      "Revenue", "Revenue by city", "By service line", "Lead sources", "Marketing attribution", "Lead funnel", "EBITDA", "Tech leaderboard", "Monthly dues trend", "Monthly dues movement", "Retention by cohort", "Billing health", "Weekly ops scoreboard", "How the second service came in",
     ]);
   });
 
@@ -34,11 +34,10 @@ describe("section headlines", () => {
     expect(opsHead({ aiCallShare: { voicemail: 3, humanAnswered: 6 } }).title).toBe("Weekly ops scoreboard");
   });
 
-  it("says a loss as a loss, and what the profit is after", () => {
-    const bridge = (fields) => ebitdaHead({ rows: [{}], revenue: 1000, contribution: 400, ...fields }).title;
-    expect(bridge({ overheadEntered: true, ebitda: -120 })).toBe("You are $120 short after job costs, marketing and overhead");
-    expect(bridge({ overheadEntered: true, overheadBasis: "pricing_defaults", ebitda: 200 })).toBe("20% of revenue is left after job costs, marketing and estimated overhead");
-    expect(bridge({ overheadEntered: false })).toBe("40% of revenue is left after job costs and marketing");
+  it("says a loss as a loss, and what is left after costs", () => {
+    expect(ebitdaHead({ revenue: 1000, ebitda: -120 }).title).toBe("Costs are $120 more than revenue so far this month");
+    expect(ebitdaHead({ revenue: 1000, ebitda: 200 })).toEqual({ title: "20% of revenue is left after costs so far this month", sub: "EBITDA" });
+    expect(ebitdaHead({ revenue: 0, ebitda: 0 }).title).toBe("EBITDA");
   });
 
   it("says which way a number went", () => {

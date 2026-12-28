@@ -215,9 +215,6 @@ describe('approved generic names on protocol cards (brand names unchanged)', () 
     const roachV1 = protocols.cockroach.visits.find((v) => v.visit === 1);
     expect(roachV1.mixRates.find((r) => r.product === 'Advion Evolution Cockroach Gel Bait').generic).toBeUndefined();
 
-    const beeV1 = protocols.bee_wasp.visits.find((v) => v.visit === 1);
-    expect(beeV1.mixRates.find((r) => r.product === 'Delta Dust').generic).toBeUndefined();
-
     expect(protocols.rodent.notes.join(' ')).toMatch(/EVO station\. Contrac Blox \(second-generation; kills owls/); // JT Eaton 2G costs more a pound
     expect(protocols.termite.notes.join(' ')).toMatch(/Imidacloprid 2F Select T\/I/);
     expect(protocols.termite.notes.join(' ')).toMatch(/do not use T&O-only LESCO Bandit 2F on termite jobs/i);

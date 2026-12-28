@@ -4553,8 +4553,9 @@
       "Step 0 on every call: identify species from 15 ft back before touching anything (paper wasp, yellowjacket, bald-faced hornet, honey bee swarm or colony, carpenter bee, or mud dauber).",
       "Honey bee rule (FL R. 5E-14.151, owner D14): tell the customer both options before any work — live removal by an FDACS-registered beekeeper (fdacs.gov) or eradication by Waves (Waves does not relocate). Waves takes a honey bee colony only if all 4 hold: at or below a single-story eave, Waves can open and close the cavity, no power line within reach, and customer accepts mandatory full comb removal at 48 h+. Otherwise refer to the FDACS beekeeper list.",
       "Treat every feral honey bee colony in SW Florida as Africanized until proven otherwise. A hanging swarm with no comb usually moves on in 1–3 days; offer to wait.",
-      "Label limits: never apply Delta Dust to overhead nests; never apply Antapex WSG to honey bees (not on label); never use Taurus SC as a wasp or hornet nest knockdown; never seal an active entrance.",
-      "Equipment: vented bee suit and veil, bee gloves, bellows or bulb duster with 12–24 in extension, B&G sprayer, FlowZone, pole scraper, contractor bags, 6 ft step ladder; comb-out adds pry bar, saw, insulation, sealant. PT Wasp-Freeze II (EPA 499-550) is on the buy list — confirm stocked before use.",
+      "Label limits: never apply Antapex WSG to honey bees (not on label); never use Taurus SC as a wasp or hornet nest knockdown; Crosscheck no more than once every 7 days; never seal an active entrance.",
+      "Equipment: vented bee suit and veil, bee gloves, tape for boots, unvented goggles, respirator, B&G sprayer, FlowZone, pole scraper, contractor bags, 6 ft step ladder; comb-out adds pry bar, saw, insulation, sealant.",
+      "Crosscheck (bifenthrin) with surfactant treats every wasp, hornet, yellowjacket and honey bee nest. Go in the evening or in the day; the label says late evening, when insects are at rest.",
       "Tell the customer: stay inside with pets during treatment and clear of the nest area for 48 hours; returning wasps hover for 1–2 days; never seal the hole; call if steady traffic remains after 48 hours (1 free re-treat within 14 days for ground or void nests). For honey bee colonies, confirm the 48 h+ comb-removal return.",
       "Cheaper generics first, the brand as the backup (log under the brand name): Navigator SC (or Taurus SC), Atticus Antapex WSG (formerly Alpine WSG)."
     ],
@@ -4562,17 +4563,17 @@
       "No technician with a known sting allergy performs yellowjacket, bald-faced hornet, or honey bee work.",
       "No ladder work on a live nest above a single-story eave; quote specialist access or refer out.",
       "Park the truck facing out and keep the walk-away path clear. Clear people and pets indoors and close nearby doors and windows before treating.",
-      "Wear a full vented bee suit, veil, bee gloves, and taped boots for yellowjackets, bald-faced hornets, and honey bees; veil and gloves at minimum for exposed nests above head height. Wear long sleeves, long pants, waterproof gloves, shoes and socks, eyewear for Antapex, and a particulate respirator when dusting an enclosed void.",
+      "Wear a full vented bee suit, veil, bee gloves, and taped boots for yellowjackets, bald-faced hornets, and honey bees; veil and gloves at minimum for exposed nests above head height. To mix and spray, wear long sleeves, long pants, waterproof gloves, shoes and socks, and eyewear. Overhead or inside a wall or soffit, add unvented goggles and a respirator.",
       "If stung more than about 10 times or experiencing any trouble breathing: leave immediately and call 911.",
-      "Never apply Delta Dust to overhead nests. Never apply Antapex WSG to honey bees. Keep spray out of electrical equipment and off open blooms."
+      "Never apply Antapex WSG to honey bees. Keep spray out of electrical equipment and off open blooms."
     ],
     "visits": [
       {
         "visit": 1,
         "month": "Any",
         "visit_type": "Bee & Wasp Nest Removal",
-        "primary": "Bee & Wasp Nest Removal\nIdentify species from 15 ft back: paper wasp, yellowjacket, bald-faced hornet, honey bee swarm/colony, carpenter bee, or mud dauber\nClear people and pets indoors, close nearby doors and windows, park truck facing out, and put on species PPE\nExposed paper wasp or hornet nest: knock down with PT Wasp-Freeze II (when stocked) from 6–15 ft, wait 3 min, scrape and bag nest and stalk, then apply LESCO Crosscheck Plus 1 fl oz per gallon residual on protected attachment points\nYellowjacket ground nest or chest-height wall void: puff Delta Dust (4–6 puffs) into entrance and surrounding soil\nYellowjacket overhead void (soffit or eave): inject Atticus Antapex WSG 30 g per gallon (about 0.5 gal) via B&G; keep out of electrical hazards\nHoney bee swarm or colony: give customer both options (FDACS registered beekeeper list at fdacs.gov vs eradication by Waves); refer out unless at/below single-story eave, cavity can be opened and closed by Waves, no power line within reach, and customer accepts mandatory 48 h+ comb removal\nLog species, nest type, location, height, nest count, products with EPA numbers, before/after photos, and customer honey bee choice",
-        "secondary": "Honey bee colony Waves takes (first light, full suit): puff Delta Dust at chest height or below, or use PT Wasp-Freeze II (when stocked) overhead; leave entrance open 48 h and book comb removal\nCarpenter bees (dust): puff Delta Dust into wood galleries; plug holes after 48 h and advise painting bare wood\nCarpenter bees (spray): put Taurus SC 0.8 fl oz per gallon directly into the gallery holes (counts toward yearly Taurus limit); plug holes after 48 h\nDo not apply Delta Dust to overhead nests; do not apply Antapex WSG to honey bees; do not use Taurus SC as a nest knockdown; do not seal an active entrance\nTell the customer: stay clear for 48 h, stragglers hover 1–2 days, call if steady traffic remains after 48 h (1 free re-treat within 14 days for ground/void nests)",
+        "primary": "Bee & Wasp Nest Removal\nIdentify species from 15 ft back: paper wasp, yellowjacket, bald-faced hornet, honey bee swarm/colony, carpenter bee, or mud dauber\nClear people and pets indoors, close nearby doors and windows, park truck facing out, and put on species PPE\nExposed paper wasp or hornet nest: soak the nest and where they land with LESCO Crosscheck Plus 1 fl oz per gallon plus surfactant; once nothing moves, scrape and bag nest and stalk, then spray where it hung\nYellowjacket nest in the ground, a wall, a soffit or an eave: soak the entrance and where they land with LESCO Crosscheck Plus 1 fl oz per gallon plus surfactant; leave the entrance open\nYellowjacket nest in a wall, soffit or eave that Crosscheck cannot reach: inject Atticus Antapex WSG 30 g per gallon (about 0.5 gal) via B&G; keep out of electrical hazards\nHoney bee swarm or colony: give customer both options (FDACS registered beekeeper list at fdacs.gov vs eradication by Waves); refer out unless at/below single-story eave, cavity can be opened and closed by Waves, no power line within reach, and customer accepts mandatory 48 h+ comb removal\nLog species, nest type, location, height, nest count, products with EPA numbers, before/after photos, and customer honey bee choice",
+        "secondary": "Honey bee colony Waves takes (full suit): soak the entrance and where they land with LESCO Crosscheck Plus 1 fl oz per gallon plus surfactant; leave entrance open 48 h and book comb removal\nCarpenter bees: put Taurus SC 0.8 fl oz per gallon directly into the gallery holes (counts toward yearly Taurus limit); plug holes after 48 h and advise painting bare wood\nDo not apply Antapex WSG to honey bees; do not use Taurus SC as a nest knockdown; do not seal an active entrance\nTell the customer: stay clear for 48 h, stragglers hover 1–2 days, call if steady traffic remains after 48 h (1 free re-treat within 14 days for ground/void nests)",
         "lineMeta": {
           "Bee & Wasp Nest Removal": {
             "scope": "exterior",
@@ -4586,7 +4587,7 @@
             "scope": "exterior",
             "treatmentApplied": false
           },
-          "Exposed paper wasp or hornet nest: knock down with PT Wasp-Freeze II (when stocked) from 6–15 ft, wait 3 min, scrape and bag nest and stalk, then apply LESCO Crosscheck Plus 1 fl oz per gallon residual on protected attachment points": {
+          "Exposed paper wasp or hornet nest: soak the nest and where they land with LESCO Crosscheck Plus 1 fl oz per gallon plus surfactant; once nothing moves, scrape and bag nest and stalk, then spray where it hung": {
             "scope": "exterior",
             "treatmentApplied": true,
             "catalogProductHints": [
@@ -4598,15 +4599,16 @@
               "unit": "fl_oz"
             }
           },
-          "Yellowjacket ground nest or chest-height wall void: puff Delta Dust (4–6 puffs) into entrance and surrounding soil": {
+          "Yellowjacket nest in the ground, a wall, a soffit or an eave: soak the entrance and where they land with LESCO Crosscheck Plus 1 fl oz per gallon plus surfactant; leave the entrance open": {
             "scope": "exterior",
             "treatmentApplied": true,
             "catalogProductHints": [
-              "Delta Dust"
+              "LESCO Crosscheck Plus",
+              "LESCO 90/10 Nonionic Surfactant"
             ],
             "completionApplicationMethod": "spot_treatment"
           },
-          "Yellowjacket overhead void (soffit or eave): inject Atticus Antapex WSG 30 g per gallon (about 0.5 gal) via B&G; keep out of electrical hazards": {
+          "Yellowjacket nest in a wall, soffit or eave that Crosscheck cannot reach: inject Atticus Antapex WSG 30 g per gallon (about 0.5 gal) via B&G; keep out of electrical hazards": {
             "scope": "exterior",
             "treatmentApplied": true,
             "catalogProductHints": [
@@ -4626,23 +4628,19 @@
             "scope": "exterior",
             "treatmentApplied": false
           },
-          "Honey bee colony Waves takes (first light, full suit): puff Delta Dust at chest height or below, or use PT Wasp-Freeze II (when stocked) overhead; leave entrance open 48 h and book comb removal": {
+          "Honey bee colony Waves takes (full suit): soak the entrance and where they land with LESCO Crosscheck Plus 1 fl oz per gallon plus surfactant; leave entrance open 48 h and book comb removal": {
             "scope": "exterior",
             "treatmentApplied": true,
             "catalogProductHints": [
-              "Delta Dust"
+              "LESCO Crosscheck Plus"
             ],
-            "completionApplicationMethod": "spot_treatment"
+            "completionApplicationMethod": "spot_treatment",
+            "tankRatePerGallon": {
+              "amount": 1,
+              "unit": "fl_oz"
+            }
           },
-          "Carpenter bees (dust): puff Delta Dust into wood galleries; plug holes after 48 h and advise painting bare wood": {
-            "scope": "exterior",
-            "treatmentApplied": true,
-            "catalogProductHints": [
-              "Delta Dust"
-            ],
-            "completionApplicationMethod": "spot_treatment"
-          },
-          "Carpenter bees (spray): put Taurus SC 0.8 fl oz per gallon directly into the gallery holes (counts toward yearly Taurus limit); plug holes after 48 h": {
+          "Carpenter bees: put Taurus SC 0.8 fl oz per gallon directly into the gallery holes (counts toward yearly Taurus limit); plug holes after 48 h and advise painting bare wood": {
             "scope": "exterior",
             "treatmentApplied": true,
             "catalogProductHints": [
@@ -4654,7 +4652,7 @@
               "unit": "fl_oz"
             }
           },
-          "Do not apply Delta Dust to overhead nests; do not apply Antapex WSG to honey bees; do not use Taurus SC as a nest knockdown; do not seal an active entrance": {
+          "Do not apply Antapex WSG to honey bees; do not use Taurus SC as a nest knockdown; do not seal an active entrance": {
             "scope": "exterior",
             "treatmentApplied": false
           },
@@ -4674,30 +4672,8 @@
         "notes": "Identify species before selecting any product. No product prefills automatically because honey bee referrals and swarms may require zero pesticide.",
         "mixRates": [
           {
-            "product": "Delta Dust",
-            "where": "Ground yellowjacket nests, chest-height wall voids, carpenter bee galleries, or chest-height honey bee entries — never overhead nests",
-            "dose": "4–6 puffs into entrance and surrounding soil (about 2–3 g per sq yd)",
-            "limit": "Label prohibits overhead nests; no rain within 24 h outdoors; extremely toxic to fish",
-            "epa": "101563-6"
-          },
-          {
-            "product": "Atticus Antapex WSG",
-            "generic": "formerly Alpine WSG",
-            "where": "Overhead yellowjacket or paper wasp voids (soffits, eaves)",
-            "perGallon": {
-              "amount": 30,
-              "unit": "g"
-            },
-            "sprayers": [
-              "bg_1_gal"
-            ],
-            "sprayVolume": "about 0.5 gal per void",
-            "limit": "Paper wasps and yellowjackets only — not for honey bees; keep out of electrical hazards",
-            "epa": "91234-401"
-          },
-          {
             "product": "LESCO Crosscheck Plus",
-            "where": "Residual on protected eave and soffit attachment points after nest removal",
+            "where": "Wasp, hornet, yellowjacket and honey bee nests: the nest or its entrance, and where they land",
             "perGallon": {
               "amount": 1,
               "unit": "fl oz"
@@ -4709,6 +4685,35 @@
             "sprayVolume": "1 gal per 1,000 sq ft (up to 1 fl oz per 1,000 sq ft)",
             "limit": "Not on open blooms; 25 ft from water; 7 days between applications",
             "epa": "10404-120"
+          },
+          {
+            "product": "LESCO 90/10 Nonionic Surfactant",
+            "generic": "Surf-AC 910",
+            "mixedWith": "LESCO Crosscheck Plus",
+            "where": "In the Crosscheck tank",
+            "perGallon": {
+              "amount": 0.0625,
+              "unit": "fl oz"
+            },
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ]
+          },
+          {
+            "product": "Atticus Antapex WSG",
+            "generic": "formerly Alpine WSG",
+            "where": "Yellowjacket nests in a wall, soffit or eave that Crosscheck cannot reach",
+            "perGallon": {
+              "amount": 30,
+              "unit": "g"
+            },
+            "sprayers": [
+              "bg_1_gal"
+            ],
+            "sprayVolume": "about 0.5 gal per void",
+            "limit": "Paper wasps and yellowjackets only — not for honey bees; keep out of electrical hazards",
+            "epa": "91234-401"
           },
           {
             "product": "Taurus SC",
@@ -4724,13 +4729,6 @@
             "sprayVolume": "into the gallery holes; plug them after 48 h",
             "limit": "Counts toward home's yearly Taurus cap (max 2/yr at 0.8 fl oz/gal) — not a wasp nest knockdown",
             "epa": "53883-279"
-          },
-          {
-            "product": "PT Wasp-Freeze II",
-            "where": "Exposed paper wasp/hornet nests from 6–15 ft, yellowjacket guards, or overhead honey bee entrances (buy-list item — confirm stocked)",
-            "dose": "Wet exposed nest from 6–15 ft, or 6–8 sec into nest opening (about 1 oz per 3-sec burst)",
-            "limit": "Flammable; not into electrical equipment; may stain asphalt or shingles",
-            "epa": "499-550"
           }
         ]
       },
@@ -4738,8 +4736,8 @@
         "visit": 2,
         "month": "Any",
         "visit_type": "Bee & Wasp Follow-Up / Comb Removal",
-        "primary": "Bee & Wasp Follow-Up / Comb Removal (48 h+)\nInspect treated entrance from 15 ft back for live traffic before opening or sealing\nHoney bee comb removal (mandatory after eradication): open cavity, remove all wax comb and honey, scrape clean, and bag as pesticide-treated waste\nFill cleaned honey bee void with insulation, close and seal cavity, and apply LESCO Crosscheck Plus 1 fl oz per gallon residual in a 1-inch band around the closed entry (wider only under an eave or soffit that rain cannot reach) so scout bees do not re-enter\nDocument cavity closure, comb removed, products with EPA numbers, and after photos",
-        "secondary": "Ground nest or chest-height void with steady traffic after 48 h: re-treat entrance with Delta Dust (4–6 puffs) and leave entrance open another 48 h\nOverhead yellowjacket void with steady traffic after 48 h: re-treat with Atticus Antapex WSG 30 g per gallon via B&G and leave entrance open another 48 h\nNo traffic at ground nest, void, or carpenter bee gallery: fill soil entrance or plug and seal wood holes with dowel or caulk\nDo not allow anyone to eat honey or comb from a treated colony; do not seal any entrance while insects remain active",
+        "primary": "Bee & Wasp Follow-Up / Comb Removal (48 h+)\nInspect treated entrance from 15 ft back for live traffic before opening or sealing\nHoney bee comb removal (mandatory after eradication): open cavity, remove all wax comb and honey, scrape clean, and bag as pesticide-treated waste\nFill cleaned honey bee void with insulation, then close and seal cavity\n7 days or more after the last Crosscheck: apply LESCO Crosscheck Plus 1 fl oz per gallon plus surfactant in a 1-inch band around the closed honey bee entry (wider only under an eave or soffit that rain cannot reach) so scout bees do not re-enter\nDocument cavity closure, comb removed, products with EPA numbers, and after photos",
+        "secondary": "Nest still busy 7 days or more after the last Crosscheck: soak the entrance again with LESCO Crosscheck Plus 1 fl oz per gallon plus surfactant and leave the entrance open another 48 h\nYellowjacket or paper wasp nest still busy sooner than 7 days: treat with Atticus Antapex WSG 30 g per gallon via B&G and leave the entrance open another 48 h\nHornets or honey bees still busy sooner than 7 days: call the office\nNo traffic at ground nest, void, or carpenter bee gallery: fill soil entrance or plug and seal wood holes with dowel or caulk\nDo not allow anyone to eat honey or comb from a treated colony; do not seal any entrance while insects remain active",
         "lineMeta": {
           "Bee & Wasp Follow-Up / Comb Removal (48 h+)": {
             "scope": "exterior",
@@ -4753,7 +4751,11 @@
             "scope": "exterior",
             "treatmentApplied": false
           },
-          "Fill cleaned honey bee void with insulation, close and seal cavity, and apply LESCO Crosscheck Plus 1 fl oz per gallon residual in a 1-inch band around the closed entry (wider only under an eave or soffit that rain cannot reach) so scout bees do not re-enter": {
+          "Fill cleaned honey bee void with insulation, then close and seal cavity": {
+            "scope": "exterior",
+            "treatmentApplied": false
+          },
+          "7 days or more after the last Crosscheck: apply LESCO Crosscheck Plus 1 fl oz per gallon plus surfactant in a 1-inch band around the closed honey bee entry (wider only under an eave or soffit that rain cannot reach) so scout bees do not re-enter": {
             "scope": "exterior",
             "treatmentApplied": true,
             "catalogProductHints": [
@@ -4769,15 +4771,16 @@
             "scope": "exterior",
             "treatmentApplied": false
           },
-          "Ground nest or chest-height void with steady traffic after 48 h: re-treat entrance with Delta Dust (4–6 puffs) and leave entrance open another 48 h": {
+          "Nest still busy 7 days or more after the last Crosscheck: soak the entrance again with LESCO Crosscheck Plus 1 fl oz per gallon plus surfactant and leave the entrance open another 48 h": {
             "scope": "exterior",
             "treatmentApplied": true,
             "catalogProductHints": [
-              "Delta Dust"
+              "LESCO Crosscheck Plus",
+              "LESCO 90/10 Nonionic Surfactant"
             ],
             "completionApplicationMethod": "spot_treatment"
           },
-          "Overhead yellowjacket void with steady traffic after 48 h: re-treat with Atticus Antapex WSG 30 g per gallon via B&G and leave entrance open another 48 h": {
+          "Yellowjacket or paper wasp nest still busy sooner than 7 days: treat with Atticus Antapex WSG 30 g per gallon via B&G and leave the entrance open another 48 h": {
             "scope": "exterior",
             "treatmentApplied": true,
             "catalogProductHints": [
@@ -4788,6 +4791,10 @@
               "amount": 30,
               "unit": "g"
             }
+          },
+          "Hornets or honey bees still busy sooner than 7 days: call the office": {
+            "scope": "exterior",
+            "treatmentApplied": false
           },
           "No traffic at ground nest, void, or carpenter bee gallery: fill soil entrance or plug and seal wood holes with dowel or caulk": {
             "scope": "exterior",
@@ -4810,7 +4817,7 @@
         "mixRates": [
           {
             "product": "LESCO Crosscheck Plus",
-            "where": "1-inch band around the closed honey bee entry; wider only under an eave or soffit that rain cannot reach",
+            "where": "7 days or more after the last Crosscheck: a nest still busy, or a 1-inch band around the closed honey bee entry (wider only under an eave or soffit that rain cannot reach)",
             "perGallon": {
               "amount": 1,
               "unit": "fl oz"
@@ -4824,16 +4831,23 @@
             "epa": "10404-120"
           },
           {
-            "product": "Delta Dust",
-            "where": "Ground nest or chest-height void re-treat if steady traffic persists after 48 h — never overhead",
-            "dose": "4–6 puffs into entrance",
-            "limit": "Label prohibits overhead nests; no rain within 24 h outdoors",
-            "epa": "101563-6"
+            "product": "LESCO 90/10 Nonionic Surfactant",
+            "generic": "Surf-AC 910",
+            "mixedWith": "LESCO Crosscheck Plus",
+            "where": "In the Crosscheck tank",
+            "perGallon": {
+              "amount": 0.0625,
+              "unit": "fl oz"
+            },
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ]
           },
           {
             "product": "Atticus Antapex WSG",
             "generic": "formerly Alpine WSG",
-            "where": "Overhead yellowjacket void re-treat if steady traffic persists after 48 h",
+            "where": "Yellowjacket or paper wasp nest still busy sooner than 7 days after Crosscheck",
             "perGallon": {
               "amount": 30,
               "unit": "g"
@@ -4858,7 +4872,7 @@
       "Cheaper generics first, the brand as the backup (log under the brand name): Navigator SC (or Taurus SC); Dominion 2L (or Imidacloprid 2F Select T/I — structural label; do not use T&O-only LESCO Bandit 2F on termite jobs).",
       "Inspection boundary: a real-estate WDO inspection (FDACS-13645) is a paid inspection and is never free for WaveGuard members; members get a separate free annual termite inspection. Never promise a free attic or free WDO inspection.",
       "Guarantee boundary: never verbally promise a termite guarantee or damage warranty in the field. Only the written terms of a customer's signed agreement or purchased bond apply, and all termite quotes go through office review.",
-      "Bait vs liquid: Waves-owned Trelona ATBS stations are primary for prevention (annual monitoring = 1 standalone full annual inspection plus 1 quick check on a bundled pest visit; active feeding gets 60-90 day rechecks (our rule)). Liquid trenching is for active subterranean infestations."
+      "Bait vs liquid: Waves-owned Trelona ATBS stations are primary for prevention (annual monitoring = 1 standalone full annual inspection plus 1 quick check on a bundled pest visit; active feeding gets 60-90 day rechecks (our rule)). Liquid trenching is no longer sold (owner 2026-12-28): for active subterranean termites the office quotes bait stations, foam or spot treatment. A liquid job already booked still follows its own card."
     ],
     "safety_rules": [
       "Obtain and verify the signed Florida consumer notice (FDACS-13692) and required customer disclosures before work begins; post any required treatment notice on site.",
@@ -4875,7 +4889,7 @@
         "visit_type": "Real-Estate WDO Inspection (Form FDACS-13645)",
         "stepsOnly": true,
         "primary": "Real-Estate WDO Inspection (Form FDACS-13645)\nInspect foundation, plumbing penetrations, garage, attic access, windows, bath traps, expansion joints, moisture\nDocument swarmers, wings, mud tubes, damaged wood, conducive conditions, evidence of prior treatment, and inaccessible areas on Florida WDO Inspection Report form FDACS-13645\nCollect wide and close-up photos of findings, inaccessible zones, and posted inspection notice",
-        "secondary": "If active activity or damage is found, prepare a separate bait, liquid, foam, or Bora-Care estimate after the inspection\nDo not state any warranty or guarantee on Form FDACS-13645\nEscalate active structural findings immediately",
+        "secondary": "If active activity or damage is found, prepare a separate bait, foam, or Bora-Care estimate after the inspection\nDo not state any warranty or guarantee on Form FDACS-13645\nEscalate active structural findings immediately",
         "material_cost": "0.00",
         "labor_cost": "inspection",
         "tiers": {
@@ -5365,7 +5379,7 @@
         "month": "Any",
         "visit_type": "Mud Dauber Nest Removal",
         "stepsOnly": true,
-        "primary": "Mud Dauber Nest Removal\nConfirm species from 15 ft back: mud dauber tubes vs active paper wasps or yellowjackets (if active aggressive wasps are present, follow Bee & Wasp protocol)\nWear eye protection and use a pole scraper or putty knife to knock down and remove dry mud tubes without gouging stucco or painted trim\nBrush loose mud dust from eaves, soffits, and walls; collect before and after photos",
+        "primary": "Mud Dauber Nest Removal\nCheck from 15 ft back that no wasps are active: mud dauber tubes vs active paper wasps or yellowjackets (if active aggressive wasps are present, follow Bee & Wasp protocol)\nPut on eye protection\nScrape off each nest with a pole scraper or putty knife without gouging stucco or painted trim\nScrub the surface with a medium brush, vinegar and water\nTake before and after photos",
         "secondary": "Tell the customer: mud daubers are solitary and dry tubes are removed mechanically without broadcast spray; faint mud staining on stucco or paint may remain\nLog nest locations and count; no broadcast chemical spray required",
         "material_cost": "0.00",
         "labor_cost": "standard",

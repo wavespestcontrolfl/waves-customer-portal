@@ -68,7 +68,9 @@ const PUBLISH_PLATFORMS = ['facebook', 'instagram', 'linkedin', 'gbp', 'twitter'
 // Publish All flow posts with channels omitted and only previews/edits the
 // four legacy platforms, so a default-set tweet would publish server-side
 // copy the admin never saw. The autonomous blog-share lanes (shareUrlOnce,
-// RSS, scheduled blog shares) opt into Twitter EXPLICITLY via channels.
+// RSS) use this list too: X charges about 20 cents for a post with a link, and
+// the owner pays for no social posts (2026-12-28). Only visit videos and a post
+// he sends to X himself go there.
 const DEFAULT_PUBLISH_PLATFORMS = ['facebook', 'instagram', 'linkedin', 'gbp'];
 
 function normalizePublishChannels(channels) {
@@ -2476,9 +2478,7 @@ const SocialMediaService = {
             link: normalizedUrl,
             guid: normalizedGuid,
             source: 'rss',
-            // Blog shares opt into every platform incl. Twitter (the omitted-
-            // channels default excludes it — see DEFAULT_PUBLISH_PLATFORMS).
-            channels: PUBLISH_PLATFORMS,
+            channels: DEFAULT_PUBLISH_PLATFORMS, // never X: a link post there costs money
             imageUrl,
             gbpImageUrl,
             gbpImageBranded: gbpImageIsCard,
@@ -2546,9 +2546,7 @@ const SocialMediaService = {
       if (existing) return { skipped: 'already_posted', blocking_status: existing.status || null };
       const result = await this.publishToAll({
         title, description, link: normalized, guid: normalized, source, noAiImage,
-        // Autonomous blog-share lane: opt into every platform incl. Twitter
-        // (the omitted-channels default excludes it).
-        channels: PUBLISH_PLATFORMS,
+        channels: DEFAULT_PUBLISH_PLATFORMS, // never X: a link post there costs money
         trackProgress: true,
       });
       return { shared: true, ...result };

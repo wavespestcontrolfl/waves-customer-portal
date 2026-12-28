@@ -137,6 +137,18 @@ it('shows a flea visit as its card, which has the safety rules on the steps they
   expect(screen.queryByText('Fixture written step')).toBeNull();
 });
 
+it('shows a bee and wasp visit as its card, which has the safety rules on the steps they belong to', () => {
+  const piece = { name: 'Fixture piece', photo: null };
+  const product = (name, amount, unit) => ({ name, amount, unit, picture: null });
+  const beeWasp = { visit: 2, sealant: null, products: { crosscheck: product('LESCO Crosscheck Plus', 1, 'fl oz'), surfactant: product('LESCO 90/10 Nonionic Surfactant', 0.0625, 'fl oz'), antapex: product('Atticus Antapex WSG', 30, 'g') },
+    gear: Object.fromEntries(['bee_suit', 'boot_tape', 'gloves', 'safety_glasses', 'respirator', 'bg_sprayer', 'backpack_sprayer', 'antapex_cup', 'ladder', 'scraper', 'bags'].map((key) => [key, piece])) };
+  const nest = { programKey: 'bee_wasp', name: 'Nest follow-up', visitNotes: [], safety: ['Fixture safety rule.'], steps: ['Fixture written step'], conditional: [], notes: [], beeWasp };
+  render(<VisitProtocol card={{ ...card, protocol: { procedure: nest, addons: [] } }} D={D} />);
+  expect(screen.getByRole('tab', { name: 'Bring' })).toBeVisible();
+  expect(screen.queryByText('Fixture written step')).toBeNull();
+  expect(screen.queryByText('Fixture safety rule.')).toBeNull();
+});
+
 it('a procedure without safety rules renders no Safety section', () => {
   render(<VisitProtocol card={card} D={D} />);
   expect(screen.queryByText('Safety')).not.toBeInTheDocument();

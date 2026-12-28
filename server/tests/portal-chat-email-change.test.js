@@ -141,7 +141,7 @@ test('with portal messages on, the confirmed email change reply names the Messag
 
     const result = await say(afterReadBack('Yes, that is right'));
 
-    expect(result.reply).toBe(`Thanks Pat. I've sent your new email address, ${NEW}, to our team. They'll update your account and reply on your Messages page here, or by text or email, usually within one business hour between 8 AM and 8 PM. Until then our emails go to the address on file. Is there anything else you'd like me to pass along?`);
+    expect(result.reply).toBe(`Thanks Pat. I've sent your new email address, ${NEW}, to our team. They'll update your account and reply on your Messages page here, or by text or email as soon as they can. Until then our emails go to the address on file. Is there anything else you'd like me to pass along?`);
   } finally {
     delete process.env.GATE_PORTAL_MESSAGES;
   }

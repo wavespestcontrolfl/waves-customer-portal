@@ -21,12 +21,6 @@ const SVC_BED_BUG = {
   category: 'specialty',
   name: 'Bed Bug Treatment',
 };
-const SVC_BEE_WASP = {
-  id: '10000000-0000-4000-8000-000000000013',
-  service_key: 'bee_wasp_removal',
-  category: 'specialty',
-  name: 'Bee & Wasp Removal',
-};
 const SVC_FIRE_ANT = {
   id: '10000000-0000-4000-8000-000000000014',
   service_key: 'fire_ant',
@@ -251,19 +245,12 @@ describe('protocol-product-documents (service detail lookup)', () => {
 
   const { PRODUCTS } = require('../models/migrations/20261227190000_diagnose_products_hidden');
   const HIDDEN = PRODUCTS.map((product, i) => ({ id: `hidden-${i}`, ...product, tech_selectable: false }));
-  test.each([['absent from catalog', []], ['on it but hidden from technicians', HIDDEN]])('bed_bug_treatment CimeXa and bee_wasp_removal PT Wasp-Freeze II expose public https document links when %s', async (_state, rows) => {
+  test.each([['absent from catalog', []], ['on it but hidden from technicians', HIDDEN]])('bed_bug_treatment CimeXa exposes public https document links when %s', async (_state, rows) => {
     const bedBugProducts = await productsFor(SVC_BED_BUG, rows);
     for (const cimexa of entriesNamed(bedBugProducts, 'CimeXa Insecticide Dust')) {
       expect(cimexa.labelUrl).toMatch(/^https:\/\/[^\s]+$/i);
       expect(cimexa.sdsUrl).toMatch(/^https:\/\/[^\s]+$/i);
       expect(cimexa.directions).toEqual([]);
-    }
-
-    const beeWaspProducts = await productsFor(SVC_BEE_WASP, rows);
-    for (const waspFreeze of entriesNamed(beeWaspProducts, 'PT Wasp-Freeze II')) {
-      expect(waspFreeze.labelUrl).toMatch(/^https:\/\/[^\s]+$/i);
-      expect(waspFreeze.sdsUrl).toMatch(/^https:\/\/[^\s]+$/i);
-      expect(waspFreeze.directions).toEqual([]);
     }
   });
 

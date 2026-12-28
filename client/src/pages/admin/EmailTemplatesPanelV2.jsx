@@ -514,10 +514,9 @@ function SuppressionsPanel({
 }
 
 function DeliverabilityPanel({ data, loading }) {
-  const provider = data?.provider || {};
-  const rates = data?.rates || {};
-  const health = data?.health || {};
-  const counts = data?.status_counts || {};
+  // Nothing read means nothing to show: the red line above says it once, and no zero or "Missing" stands in for it.
+  if (!data && !loading) return null;
+  const { provider = {}, rates = {}, health = {}, status_counts: counts = {} } = data || {};
   const configItems = [
     ["Service unsubscribe group", provider.service_asm_group_id || "Missing", !!provider.service_asm_group_id],
     ["Newsletter unsubscribe group", provider.newsletter_asm_group_id || "Missing", !!provider.newsletter_asm_group_id],

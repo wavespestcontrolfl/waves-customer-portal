@@ -169,29 +169,9 @@ const FIXTURES = {
     today: "2026-07-04",
   },
   "/admin/dashboard/ebitda-bridge": {
-    rows: [
-      { key: "revenue", label: "Revenue", amount: 497, kind: "start" },
-      { key: "cogs", label: "COGS (labor · materials · drive)", amount: -114, kind: "minus" },
-      { key: "gross_profit", label: "Gross profit", amount: 383, kind: "subtotal", marginPct: 77 },
-      { key: "marketing", label: "Marketing (ads · retainers · referral rewards)", amount: -50, kind: "minus" },
-      { key: "contribution", label: "Contribution", amount: 333, kind: "subtotal", marginPct: 67 },
-      { key: "overhead", label: "Overhead (vehicle · insurance · software · admin)", amount: -160, kind: "minus" },
-      { key: "ebitda", label: "Adjusted EBITDA", amount: 173, kind: "result", marginPct: 34.8 },
-    ],
-    revenue: 497,
-    cogs: 114,
-    grossProfit: 383,
-    grossMarginPct: 77,
-    marketing: { adSpend: 50, fixedCosts: 0, referralRewards: 0, total: 50 },
-    contribution: 333,
-    contributionMarginPct: 67,
-    overhead: { vehicle: 28, insurance: 13, software: 12, admin: 107, total: 160 },
-    overheadEntered: true,
-    ebitda: 173,
-    ebitdaMarginPct: 34.8,
-    monthFraction: 0.033,
-    period: { from: "2026-07-01", to: "2026-07-01", label: "This month", elapsedDays: 1, daysInMonth: 31 },
-    uncostedRevenue: 0,
+    revenue: 497, ebitda: 173, marginPct: 34.8, leftOut: [],
+    lines: [{ key: "supplies", label: "Job supplies", amount: 224 }, { key: "software", label: "Software and AI", amount: 100 }],
+    period: { from: "2026-07-01", to: "2026-07-01" },
   },
   "/admin/dashboard/ops-buyer-metrics": {
     errors: {},
@@ -206,7 +186,7 @@ const FIXTURES = {
     recurring: { share: 61.2, matureShareOfRecurring: 70, monthsCounted: 12, basis: "Recurring basis." },
     planRevenueKept: { pct: 94.1, customers: 40, basis: "Kept basis." },
     grossMargin: { bookPct: 48.3, bookMonthsCounted: 12, perJobAtStandardPct: 55.1, basis: "Margin basis." },
-    ownerProfit: { marginPct: 14.2, sde: 31000, sdeMonthsCounted: 12, monthsCounted: 12, ownerPay: { officeMonths: 12, fieldMonths: 12, months: 12 }, basis: "Profit basis." },
+    ownerProfit: { marginPct: 14.2, sde: 31000, ebitda: 31000, fieldPay: 12000, officePay: 0, ownerPaidProfit: 19000, sdeMonthsCounted: 12, monthsCounted: 12, ownerPay: { officeMonths: 12, fieldMonths: 12, months: 12, missingMonths: 0 }, basis: "Profit basis." },
     officeCost: { perStop: 11.5, pctOfRevenue: 8.1, monthsCounted: 12, basis: "Office basis." },
     ownerFieldHoursPerWeek: { value: 21.5, available: true },
     prepaidOwed: { value: 15500, month: "2026-05-01" },
@@ -352,17 +332,14 @@ describe("DashboardPageV2 sections", () => {
       expect(screen.queryByText(gone)).not.toBeInTheDocument();
     }
     expect(document.getElementById("profit")).toContainElement(
-      screen.getByText("35% of revenue is left after job costs, marketing and overhead"),
+      screen.getByText("35% of revenue is left after costs so far this month"),
     );
-    expect(document.getElementById("profit")).toContainElement(
-      screen.getByText("Adjusted EBITDA"),
-    );
-    // Buyer view: the two numbers the scorecard above it does not show.
+    expect(within(document.getElementById("profit")).getAllByText("EBITDA").length).toBeGreaterThan(0);
+    // Buyer view: what the scorecard above it does not show.
     expect(document.getElementById("today")).toBeInTheDocument();
     expect(screen.getByLabelText("Buyer view")).toBeInTheDocument();
-    expect(screen.getByText("Revenue, 12 months")).toBeInTheDocument();
-    expect(screen.getByText("$120.0k")).toBeInTheDocument();
-    expect(within(screen.getByLabelText("Buyer view")).getByText("$31.0k")).toBeInTheDocument();
+    expect(screen.getByText("Plans from a year ago still bring in 94.1% of their work")).toBeInTheDocument();
+    expect(within(screen.getByLabelText("Buyer view")).getByText("$19,000")).toBeInTheDocument();
     expect(within(screen.getByLabelText("Buyer view")).queryByText("61.2%")).not.toBeInTheDocument();
     // A number the business has no data for is left out of the scorecard.
     expect(within(screen.getByRole("list", { name: "More scorecard numbers" })).getAllByRole("listitem").length).toBeGreaterThan(3);

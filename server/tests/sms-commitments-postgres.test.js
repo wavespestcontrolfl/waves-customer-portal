@@ -3086,13 +3086,55 @@ postgres('SMS commitments on PostgreSQL', () => {
       }
     });
 
-    test('an email ask for a call back reads no calls in', async () => {
+    // Any contact from a person closes it (owner 2026-12-28), by text or email ask alike.
+    const sent = async (table, row) => (await mockPg(table).insert(row).returning('id'))[0];
+    const portalMessage = async (at, extra = {}) => {
+      const thread = await mockPg('conversations').where({ customer_id: message.customer_id, channel: 'portal' }).first('id')
+        || await sent('conversations', { customer_id: message.customer_id, channel: 'portal', our_endpoint_id: 'portal' });
+      return sent('messages', { conversation_id: thread.id, channel: 'portal', direction: 'outbound', author_type: 'admin', body: 'Hello', created_at: at, ...extra });
+    };
+    const staffText = (at, extra = {}) => sent('sms_log', { customer_id: message.customer_id, direction: 'outbound', from_phone: message.to_phone,
+      to_phone: message.from_phone, message_body: 'Hello', message_type: 'manual', status: 'delivered', metadata: { human_authored: 'true' }, created_at: at, ...extra });
+    const staffEmail = async (at, extra = {}) => {
+      await mockPg('customers').where({ id: message.customer_id }).update({ email: 'texted@example.invalid' });
+      return sent('emails', { gmail_id: 'g-any', gmail_thread_id: 't-any', from_address: 'office@wavespestcontrol.com', to_address: 'texted@example.invalid',
+        cc_address: '', bcc_address: '', label_ids: JSON.stringify(['SENT']), subject: 'Hello', body_text: 'Here is your answer.', received_at: at, ...extra });
+    };
+    test.each([['portal_message', portalMessage], ['sms', staffText], ['email_reply', staffEmail]])(
+      'a %s a person sent closes the ask at its deadline, with no model call and no bell', async (type, send) => {
+        const after = await callbackAsk();
+        const record = await send(after);
+        expect(await refreshSmsCommitments({ conn: mockPg, now: new Date(after.getTime() + 120000) })).toMatchObject({ fulfilled: 1 });
+        expect((await mockPg('call_commitments').first()).fulfillment).toMatchObject({ basis: 'person_reply', record_type: type, record_id: record.id });
+        expect(dispatchWithFallback).not.toHaveBeenCalled();
+        expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
+      });
+
+    test('an automatic text or email, the Waves AI in the portal, a call nobody answered and anything sent before the ask leave it open', async () => {
+      const after = await callbackAsk();
+      const before = new Date(message.created_at.getTime() - 60000);
+      dispatchWithFallback.mockResolvedValue({ ok: true, json: { verdict: 'open', record_ref: null, quote: null } });
+      await staffText(after, { message_type: 'appointment_reminder', metadata: {} });
+      await staffText(after, { metadata: {} });
+      await portalMessage(after, { author_type: 'agent' });
+      // An email the lead agent sent by itself: its thread's inbound row carries the stamp.
+      await staffEmail(after);
+      await sent('emails', { gmail_id: 'g-asked', gmail_thread_id: 't-any', from_address: 'texted@example.invalid', label_ids: JSON.stringify(['INBOX']),
+        draft_gmail_id: 'auto_sent:g-any', received_at: before });
+      await portalMessage(before);
+      await staffText(before);
+      await outboundCall(after, { source: 'admin-callback', status: 'no-answer', duration_seconds: 0, ai_extraction_enriched: null, v2_extraction_status: null });
+      expect(await refreshSmsCommitments({ conn: mockPg, now: new Date(after.getTime() + 120000) })).toMatchObject({ fulfilled: 0 });
+      expect((await mockPg('call_commitments').first()).status).toBe('open');
+    });
+
+    test('an email ask for a call back reads the calls in a person answered too', async () => {
       await callbackAsk();
-      await callIn(new Date(message.created_at.getTime() + 1000));
+      const call = await callIn(new Date(message.created_at.getTime() + 1000));
       const row = await mockPg('call_commitments').first();
       const email = { ...row, sms_context: { ...row.sms_context, channel: 'email' } };
       const evidence = await loadSmsFulfillmentEvidence(mockPg, email, message, new Date(message.created_at.getTime() + 120000));
-      expect(evidence.records.filter((r) => r.type === 'call')).toHaveLength(0);
+      expect(replyFulfillment(evidence, email)).toMatchObject({ verdict: 'fulfilled', record_id: call.id });
     });
 
     test('a staff call back that reached the customer closes the ask with no model call; outbound rows keep their old fields', async () => {
@@ -3307,8 +3349,7 @@ postgres('SMS commitments on PostgreSQL', () => {
   test.each([
     ['callback', 4], ['send_appointment_confirmation', 4],
     ['schedule_visit', 24], ['send_estimate', 24], ['other', 24],
-    ['send_report', 48], ['send_paperwork', 48],
-    ['technician_follow_up', 72],
+    ['send_report', 24], ['send_paperwork', 24], ['technician_follow_up', 24],
   ])('R5 owner ruling 2026-09-24: a %s request with no stated due_at gets a %ih default deadline (due_basis default_kind)', async (kind, hours) => {
     result.facts = [];
     result.obligations[0] = { ...result.obligations[0], kind, basis: 'request', due_at: null,

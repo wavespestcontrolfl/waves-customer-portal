@@ -13,7 +13,7 @@ export const ROACH_CATALOG = [
   insecticide('granule', 'Advion Insect Granule', null, 'lb', { category: 'Bait', formulation: 'granular', default_rate_per_1000: 2.3, rate_unit: 'lb/1000sf', inventory_unit: 'lb' }),
   insecticide('crossfire', 'MGK Crossfire Bed Bug Concentrate', '13', 'fl_oz/gal', { inventory_unit: 'fl_oz' }),
   insecticide('taurus', 'Taurus SC', '0.2-0.8', 'fl_oz/gal', { inventory_unit: 'fl_oz' }),
-  insecticide('dust', 'Delta Dust', null, 'lb', { formulation: 'dust', default_rate_per_1000: 0.5, rate_unit: 'lb', inventory_unit: 'lb' }),
+  insecticide('surfactant', 'LESCO 90/10 Nonionic Surfactant', null, 'fl_oz', { category: 'Adjuvant', inventory_unit: 'fl_oz' }),
   insecticide('topchoice', 'Topchoice Granular Insecticide', null, 'lb', { formulation: 'granular', default_rate_per_1000: 2, rate_unit: 'lb', inventory_unit: 'lb', epa_reg_number: '432-1217' }),
   insecticide('onslaught', 'Onslaught Fastcap', '0.5-1', 'fl_oz/gal', { inventory_unit: 'fl_oz' }),
 ];
@@ -55,6 +55,6 @@ export const ROACH_VISITS = {
   bedbug: visit('Bed Bug Treatment', 'bed_bug_treatment', 'bed_bug', card(2, 'bed_bug_treatment', [line('crossfire')], 'bed_bug'), 'Bed Bug'),
   bedbug2: visit('Bed Bug Follow-Up', 'bed_bug_treatment', 'bed_bug', card(3, 'bed_bug_followup', [], 'bed_bug'), 'Bed Bug'),
   fireant: laneVisit('Fire Ant Control Service', 'fire_ant', card(5, 'fire_ant_service', [line('topchoice', 'granular_broadcast')], 'pest')),
-  wasp: laneVisit('Bee & Wasp Nest Removal', 'bee_wasp_removal', nestCard(1, 'bee_wasp_removal', ['dust', 'antapex', 'crosscheck', 'taurus'])),
-  wasp2: laneVisit('Bee & Wasp Follow-Up', 'bee_wasp_removal', nestCard(2, 'bee_wasp_followup', ['crosscheck', 'dust', 'antapex'])),
+  wasp: laneVisit('Bee & Wasp Nest Removal', 'bee_wasp_removal', nestCard(1, 'bee_wasp_removal', ['crosscheck', 'surfactant', 'antapex', 'taurus'])),
+  wasp2: laneVisit('Bee & Wasp Follow-Up', 'bee_wasp_removal', nestCard(2, 'bee_wasp_followup', ['crosscheck', 'surfactant', 'antapex'])),
 };

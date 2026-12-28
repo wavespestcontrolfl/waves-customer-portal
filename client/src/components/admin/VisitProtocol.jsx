@@ -4,6 +4,7 @@ import { ChevronDown } from 'lucide-react';
 import ProtocolMixTable from './ProtocolMixTable';
 import TreeShrubFieldGuide from './TreeShrubFieldGuide';
 import { useProductWarnings } from '../ProductWarnings';
+import BeeWaspCard from '../protocols/BeeWaspCard';
 import FleaCard from '../protocols/FleaCard';
 import PretreatCard from '../protocols/PretreatCard';
 import { OVER_VISIT } from './VisitDiagnose';
@@ -58,6 +59,7 @@ function Part({ title, count = null, open = false, first = false, D, children })
 function Steps({ procedure, products, onJobTab, D }) {
   if (procedure.pretreat) return <UiSurface density="comfortable" className="space-y-5"><PretreatCard card={procedure.pretreat} layer={OVER_VISIT} /></UiSurface>;
   if (procedure.flea) return <UiSurface density="comfortable" className="space-y-5"><FleaCard card={procedure.flea} layer={OVER_VISIT} /></UiSurface>;
+  if (procedure.beeWasp) return <UiSurface density="comfortable" className="space-y-5"><BeeWaspCard card={procedure.beeWasp} layer={OVER_VISIT} /></UiSurface>;
   const guide = procedure.fieldGuide;
   const mixRates = guide ? [] : (procedure.mixRates || []).filter((row) => !onJobTab(row));
   return <div style={cardStyle(D)}>
@@ -80,8 +82,8 @@ function Steps({ procedure, products, onJobTab, D }) {
 const withoutRotation = (procedure) => (procedure?.rotationNote ? { ...procedure, safety: procedure.safety.filter((rule) => rule !== procedure.rotationNote) } : procedure);
 
 const FERTILIZER = 'Fertilizer safety: ';
-// Every service's safety lines, each once. The pre-treat and flea cards have their own, on the step they belong to.
-const safetyLines = (procedures) => [...new Set(procedures.filter((procedure) => !procedure?.pretreat && !procedure?.flea).flatMap((procedure) => [
+// Every service's safety lines, each once. The pre-treat, flea and bee and wasp cards have their own, on the step they belong to.
+const safetyLines = (procedures) => [...new Set(procedures.filter((procedure) => !procedure?.pretreat && !procedure?.flea && !procedure?.beeWasp).flatMap((procedure) => [
   ...(procedure?.fieldGuide?.dont || []), ...(procedure?.safetyRules || []), ...(procedure?.safety || []),
   ...(procedure?.visitNotes || []).filter((note) => note.startsWith(FERTILIZER)).flatMap((note) => note.slice(FERTILIZER.length).split(/(?<=\.) (?=[A-Z])/)),
 ]))];

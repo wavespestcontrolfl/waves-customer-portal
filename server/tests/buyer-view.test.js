@@ -208,7 +208,8 @@ describe('getBuyerView', () => {
     expect(payload.revenue.value).toBe(12000);
     expect(payload.months).toEqual({ count: 12, from: '2026-01-01', to: '2026-12-01' });
     expect(payload.recurring).toMatchObject({ share: 50, recurringRevenue: 7200 }); // stored together: no live read to fail
-    expect(logger.error).toHaveBeenCalledTimes(2);
+    expect(payload.topCustomers).toEqual({ error: 'unavailable' });
+    expect(logger.error).toHaveBeenCalledTimes(3);
   });
 
   test('no stored months is an empty, honest payload: dashes, zero months, no growth', async () => {

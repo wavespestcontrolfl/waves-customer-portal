@@ -25,7 +25,7 @@ export const MESSAGES_COPY = {
   empty: 'No messages yet.',
   loadError: 'Messages couldn’t be loaded.',
   placeholder: 'Write a message to the Waves team',
-  help: 'We answer between 8 AM and 8 PM, usually within one business hour.',
+  help: 'We’ll reply as soon as we can.',
   tooMany: 'Too many messages in a short time. Please wait a little, or call or text our office.',
   sendFailed: 'Your message didn’t send. Check your connection and try again.',
   addPhoto: 'Add a photo',

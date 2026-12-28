@@ -129,6 +129,26 @@ describe('cut-off blog share resumes without posting twice', () => {
     await share({ trackProgress: false });
     expect(statusAtX).toBe('none');
   });
+  // X charges about 20 cents for a post with a link; the owner pays for no social posts (2026-12-28).
+  describe('blog shares never try X, even with X switched on', () => {
+    const db = require('../models/db');
+    const FEED = `<rss><channel><item><title>T</title><link>${LINK}</link><guid>${LINK}</guid><description>D</description></item></channel></rss>`;
+    beforeEach(() => {
+      const trx = Object.assign((t) => db(t), { raw: async () => ({ rows: [{ locked: true }] }) });
+      db.transaction.mockImplementation((work) => work(trx));
+      global.fetch = jest.fn(async () => ({ ok: true, json: async () => ({}), text: async () => FEED }));
+    });
+
+    test.each([
+      ['a post going live', () => social.shareUrlOnce({ title: 'T', description: 'D', link: LINK })],
+      ['the blog feed', async () => (await social.checkAndPublish(undefined, { manual: true })).results[0]],
+    ])('%s', async (_name, run) => {
+      const { platforms } = await run();
+      expect(platforms.map(({ platform }) => platform)).toEqual(['facebook', 'instagram', 'linkedin', 'gbp']);
+      expect(xSpy).not.toHaveBeenCalled();
+    });
+  });
+
   test('a second restart keeps a site the first attempt reached later in the order', async () => {
     // Attempt 1: Facebook failed, X succeeded. Attempt 2 retries Facebook (first in order)
     // and the progress write right after it must still carry the X success.

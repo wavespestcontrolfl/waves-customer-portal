@@ -75,6 +75,10 @@ const frequencyOutcome = (frequency) => {
 // makes the restart stub answer the 409 "priced by hand" state.
 const PERSONA = new URLSearchParams(window.location.search).get('persona') || 'active';
 const CANCELLED = PERSONA === 'cancelled';
+// &nests=0 or a count: Mud Dauber Nest Removal offered on the next visit (GATE_MUD_DAUBER_ADDON).
+const NESTS_PARAM = new URLSearchParams(window.location.search).get('nests');
+const NESTS = { count: Number(NESTS_PARAM), unitPrice: 10, max: 20 };
+const withNests = (visit) => (visit && NESTS_PARAM !== null ? { ...visit, nests: { ...NESTS } } : visit);
 const RESTART_MODE = new URLSearchParams(window.location.search).get('restart') || 'ready';
 // ?properties=saved renders the saved-property scope (GATE_APP_PROPERTY_SCOPE):
 // one profile with three saved properties — the picker, the per-property
@@ -432,7 +436,8 @@ Object.assign(api, {
       reservice: SAVED_PROPERTIES && savedSelected().propertyId !== SAVED_ENTRIES[0].propertyId ? null : { url: '/reservice/demo-reservice-token', lanes: ['pest', 'lawn'] },
       overlayHandoff: true,
     }),
-  getNextService: async () => ({ ...(SAVED_PROPERTIES ? { propertyScope: savedScopeEcho() } : {}), next: CANCELLED ? null : (scopedUpcoming()[0] || null) }),
+  getNextService: async () => ({ ...(SAVED_PROPERTIES ? { propertyScope: savedScopeEcho() } : {}), next: CANCELLED ? null : withNests(scopedUpcoming()[0] || null) }),
+  setVisitNests: async (_id, count) => { NESTS.count = count; return { nests: NESTS }; },
   // C4 restart hand-off: the real route mints a normal estimate and answers
   // its /estimate path. The demo path lands back on this harness so the
   // eyeball loop never leaves the preview.

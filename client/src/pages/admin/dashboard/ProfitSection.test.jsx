@@ -19,18 +19,15 @@ const mount = (activeTechs, extra = {}) => render(
   </MemoryRouter>,
 );
 
-it("shows a loss before the month's first revenue, and no bridge when nothing came in or went out", () => {
-  const bridge = (marketing, overhead) => ({
-    revenue: 0, overheadEntered: true, overheadBasis: "entered", contribution: -marketing, ebitda: -(marketing + overhead),
-    rows: [{ key: "revenue", label: "Revenue", amount: 0, kind: "start" }, { key: "marketing", label: "Marketing", amount: marketing, kind: "minus" },
-      { key: "overhead", label: "Overhead", amount: overhead, kind: "minus" }, { key: "ebitda", label: "Adjusted EBITDA", amount: -(marketing + overhead), kind: "result" }],
-  });
+it("shows a loss before the month's first revenue, names the five biggest costs, and no card when nothing came in or went out", () => {
+  const books = (amounts) => ({ revenue: 0, ebitda: -amounts.reduce((a, b) => a + b, 0), lines: amounts.map((amount, i) => ({ key: `k${i}`, label: `Cost ${i}`, amount })) });
   const show = (ebitda) => render(<MemoryRouter><ProfitSection kpis={{ financial: {} }} ebitda={ebitda} /></MemoryRouter>);
-  show(bridge(100, 300));
-  expect(screen.getByText("You are $400 short after job costs, marketing and overhead")).toBeInTheDocument();
-  expect(screen.getByText("Overhead").closest("li").querySelector(".waves-chart-mark")).toHaveStyle({ width: "75%" });
+  show(books([100, 80, 60, 40, 20, 10, 5]));
+  expect(screen.getByText("Costs are $315 more than revenue so far this month")).toBeInTheDocument();
+  expect(screen.getByText("Other costs").closest("li")).toHaveTextContent("−$15");
+  expect(screen.queryByText("Cost 5")).not.toBeInTheDocument();
   cleanup();
-  show(bridge(0, 0));
+  show(books([]));
   expect(screen.queryByText(/EBITDA/)).not.toBeInTheDocument();
 });
 

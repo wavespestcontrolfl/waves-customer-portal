@@ -476,10 +476,12 @@ function assemblePnl({
   let nonDeductibleExpenses = round2(Number(cogsNonDeductible) || 0);
   for (const row of opexRows) {
     const name = row.category || 'Uncategorized';
-    const prev = byCategory.get(name) || { name, irsLine: row.irs_line || null, amount: 0 };
+    const prev = byCategory.get(name) || { name, irsLine: row.irs_line || null, amount: 0, nonDeductible: 0 };
     prev.amount = round2(prev.amount + (parseFloat(row.total) || 0));
+    const nonDeductible = parseFloat(row.non_deductible) || 0;
+    prev.nonDeductible = round2(prev.nonDeductible + nonDeductible);
     byCategory.set(name, prev);
-    nonDeductibleExpenses = round2(nonDeductibleExpenses + (parseFloat(row.non_deductible) || 0));
+    nonDeductibleExpenses = round2(nonDeductibleExpenses + nonDeductible);
   }
   // Merchant processing fees from the synced Stripe ledger — revenue above is
   // gross charges (incl. card surcharges), so without this line netIncome

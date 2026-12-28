@@ -6286,7 +6286,7 @@ async function loadAddonsByServiceId(serviceIds) {
     for (const row of rows) {
       const key = row.scheduled_service_id;
       if (!map.has(key)) map.set(key, []);
-      map.get(key).push(mapAddonRow(row));
+      map.get(key).push({ ...mapAddonRow(row), ...require('../services/nest-addon').closeoutNests(row, key) });
     }
     return map;
   } catch (e) {
@@ -15347,7 +15347,7 @@ function retiredSaleKeysVouchedByAcceptedEstimate(linkedEstimate) {
   const { recurringSvcList: rows, oneTimeList } = acceptanceServiceLists(data);
   if (require('../services/estimate-german-roach-replay').soldGermanCleanout(data)) vouched.add('german_roach');
   // One-time work off the list since 2026-12-27: whoever was quoted it can still be booked for it.
-  oneTimeList.flatMap((row) => [row.catalogServiceKey, `area_addon_${row.addOnKey}`, row.service, retiredSaleKeyForLabel(row.name), { one_time_lawn: 'lawn_care_one_time' }[row.treatmentType || row.service]])
+  oneTimeList.flatMap((row) => [row.catalogServiceKey, `area_addon_${row.addOnKey}`, row.service, retiredSaleKeyForLabel(row.name), { one_time_lawn: 'lawn_care_one_time', trenching: 'termite_liquid', Trenching: 'termite_liquid' }[row.treatmentType || row.service || row.name]])
     .filter((key) => REMOVED_SERVICES[key]).forEach((key) => vouched.add(key));
   for (const svc of linkedEstimate.status === 'accepted' ? rows : rows.filter((row) => recurringServiceKey(row) === 'tree_shrub' && soldOfficeFourVisits(data))) {
     const prefix = VOUCHED_ESTIMATE_FAMILY_PREFIX[recurringServiceKey(svc)];
@@ -15438,6 +15438,13 @@ router.put('/:id/price', async (req, res, next) => {
     const { status, json } = await require('../services/tech-price-changes').changeVisitPrice(req, updateVisitDetails);
     res.status(status).json(json);
   } catch (err) { next(err); }
+});
+// The mud dauber nests removed on this visit, set as the technician finishes (services/nest-addon.js).
+router.put('/:id/nests', async (req, res, next) => {
+  const nestAddon = require('../services/nest-addon');
+  try {
+    res.json({ nests: await nestAddon.setRemovedNests(req) });
+  } catch (err) { nestAddon.sendNestError(err, res, next); }
 });
 // "Nobody home" from the stop menu: rings the office and changes nothing on the visit (services/tech-no-show.js).
 router.post('/:id/no-show-report', async (req, res, next) => {
@@ -30465,7 +30472,6 @@ router.get('/services-dropdown', async (req, res, next) => {
           S('Termite Installation Setup', 60, 'termite_installation_setup'),
           // One-Time
           S('Termite Spot Treatment Service', 60, 'termite_spot_treatment'),
-          S('Termite Liquid Treatment Service', 60, 'termite_liquid'),
           { name: 'Termite Bait Station Cartridge Replacement', duration: 60, priceMin: 20, priceMax: 20, serviceKey: 'termite_cartridge_replacement', excludedFromPercentDiscount: false },
           S('Slab Pre-Treat Termite Service', 60, 'termite_slab_pretreat'),
         ]},

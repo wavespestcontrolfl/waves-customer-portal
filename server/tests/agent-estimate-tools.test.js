@@ -1768,7 +1768,7 @@ describe('Agent Estimate compute input boundary', () => {
     const result = await executeEstimateTool('compute_estimate', {
       homeSqFt: 2000,
       services: {
-        trenching: { customPriceOverride: 1, measurements: { perimeterLF: 160 } },
+        boraCare: { customPriceOverride: 1, measurements: { perimeterLF: 160 } },
       },
     });
 

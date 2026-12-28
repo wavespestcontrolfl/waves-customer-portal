@@ -44,9 +44,9 @@ it("a roach tank says how long the mix keeps, and no wait of Complete EC3 (owner
   expect(screen.queryByText(/21 days/)).toBeNull();
 });
 
-it("a wasp nest, its residual and carpenter bee wood are never one tank, nor are a roach job's inside and outside sprays", () => {
+it("at a nest only the surfactant goes in the Crosscheck tank, and never one tank for a roach job's inside and outside sprays", () => {
   show("bee_wasp", 1);
-  expect(mixes().every((mix) => mix.length === 1)).toBe(true);
+  expect(mixes().map((mix) => mix.length).sort()).toEqual([1, 1, 2]);
   cleanup();
   show("cockroach", 2);
   expect(mixes().every((mix) => mix.length === 1)).toBe(true);

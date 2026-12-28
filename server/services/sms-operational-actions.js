@@ -428,20 +428,28 @@ async function appliedSmsProfileFields(conn, message) {
 // follow-ups should have different timeframes"). Applied only when the
 // extractor could not resolve an explicit stated due_at (groundExtraction
 // keeps a bare "this morning"/"mid Oct" undated on purpose). Quick
-// request/response asks get a same-day window; deliverables that take real
-// work get a day or two; a technician follow-up gets the longest window.
+// request/response asks get a same-day window; everything else, paperwork,
+// reports and a technician follow-up included, gets a day (owner 2026-12-28,
+// "I think paperwork should be 24 hours", and the same for the technician).
+// The deadline is stamped when the item is written, so an open item keeps the
+// one it has.
 // send_reschedule_link sits with schedule_visit: both ask Waves to move a
 // booking, one by hand and one by texting the self-serve link.
 const DEFAULT_DEADLINE_HOURS = Object.freeze({
   callback: 4, send_appointment_confirmation: 4,
   schedule_visit: 24, send_reschedule_link: 24, send_estimate: 24, other: 24,
-  send_report: 48, send_paperwork: 48,
-  technician_follow_up: 72,
+  send_report: 24, send_paperwork: 24, technician_follow_up: 24,
 });
 // Owner ruling 2026-09-24 (late): a promise Adam made himself is the ask
 // most likely to embarrass him if it slips, so it always gets the tighter
 // 48h window — overriding the per-kind table above, regardless of kind.
 const PROMISE_DEFAULT_DEADLINE_HOURS = 48;
+// The kinds whose own 24 hours (owner 2026-12-28) hold for a promise too keep them. Every kind a Waves promise
+// can carry is in the per-kind table (the extractor's promiseKind).
+const PROMISE_DEADLINE_HOURS = Object.freeze({
+  ...Object.fromEntries(Object.keys(DEFAULT_DEADLINE_HOURS).map((kind) => [kind, PROMISE_DEFAULT_DEADLINE_HOURS])),
+  send_report: 24, send_paperwork: 24, technician_follow_up: 24,
+});
 
 // due_basis: 'stated' when the extractor grounded an explicit deadline in
 // the source text; 'default_kind' when either this per-kind/basis table or
@@ -527,7 +535,7 @@ function resolveDueDeadline(item, messageCreatedAt) {
     const messageDate = new Date(messageCreatedAt);
     return { due_at: endOfBusinessDay(etDateString(messageDate), messageDate).toISOString(), due_basis: 'default_kind' };
   }
-  const hours = item.basis === 'promise' ? PROMISE_DEFAULT_DEADLINE_HOURS : DEFAULT_DEADLINE_HOURS[item.kind];
+  const hours = (item.basis === 'promise' ? PROMISE_DEADLINE_HOURS : DEFAULT_DEADLINE_HOURS)[item.kind];
   if (hours == null) return { due_at: null, due_basis: null };
   return { due_at: new Date(new Date(messageCreatedAt).getTime() + hours * 3600000).toISOString(), due_basis: 'default_kind' };
 }

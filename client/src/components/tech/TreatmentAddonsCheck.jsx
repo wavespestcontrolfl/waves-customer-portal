@@ -1,6 +1,7 @@
 // client/src/components/tech/TreatmentAddonsCheck.jsx
 // Combined-visit treatment add-on confirmation + office-only skip tracking (Same-Driveway PR 1C).
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { adminFetch } from '../../lib/adminFetch';
 
 const NON_TREATMENT_ONE_TIME_ADDON_KEYS = new Set(['waveguard_membership', 'waveguard_initial_setup']);
 const NON_TREATMENT_ADDON_RE = /(termite_bond|\bbond\b|waveguard_membership|waveguard_initial_setup|waveguard\s+(?:membership|initial\s+setup|plan|tier|enrollment|fee)|membership|setup_fee|setup fee|enrollment|onboarding|annual_prepay|^area_addon_|wdo_inspection|assessment|consultation)/i;
@@ -17,17 +18,44 @@ export const treatmentAddonsFromContext = (data) => (Array.isArray(data?.treatme
 export const treatmentAddonsFromService = (service) => (Array.isArray(service?.serviceAddons) ? service.serviceAddons.filter(isTreatmentAddonRow).map((a) => ({
   id: a.id, serviceId: a.serviceId || a.service_id || null, serviceKey: a.serviceKey || a.service_key_snapshot || null,
   serviceName: String(a.serviceName || a.service_name || '').trim() || 'Additional treatment',
+  ...(a.nests ? { nests: a.nests } : {}),
 })) : []);
 export const treatmentAddonsContextFrom = (data) => ({ treatmentAddons: treatmentAddonsFromContext(data), treatmentAddonsUnavailable: data?.treatmentAddonsUnavailable === true });
 const addonKeyOf = (addon) => String(addon.id || addon.serviceKey || addon.serviceName);
+
+// Mud dauber nests (`addon.nests`: { visitId, count, unitPrice, max }): the technician counts the nests removed and the visit's
+// price follows. `saved` = the count on the visit; `count` = the one picked. The closeout waits until they match.
+const nestPick = (count) => ({ status: count ? 'done' : 'not_done', count, saveError: false, doneNote: count ? `${count} ${count === 1 ? 'nest' : 'nests'} removed` : '' });
+const nestsSaved = (addon, ans) => ans?.saved ?? addon.nests.count;
+const nestsWaiting = (addon, ans) => Boolean(addon.nests && ans?.status && ans.count !== nestsSaved(addon, ans));
+
+async function saveNests(addon, ans, setAnswer) {
+  const key = addonKeyOf(addon);
+  const was = nestsSaved(addon, ans);
+  setAnswer(key, { saving: true });
+  try {
+    const res = await adminFetch(`/admin/schedule/${addon.nests.visitId}/nests`, { method: 'PUT', body: { count: ans.count, was } });
+    if (!res.ok) throw new Error(`nests ${res.status}`);
+    setAnswer(key, { saving: false, saved: ans.count });
+  } catch {
+    // The visit still has the old count. Done goes back to it; Not done stays, and the office reviews the bill.
+    setAnswer(key, { ...(ans.count ? nestPick(was) : { count: was }), saving: false, saveError: true });
+  }
+}
+
+function addonHoldReason(addon, ans) {
+  const name = addon.serviceName || 'add-on treatment';
+  if (!ans || (ans.status !== 'done' && ans.status !== 'not_done')) return `Confirm ${name} (Done or Not done) before closing`;
+  if (ans.saving || nestsWaiting(addon, ans)) return 'Saving the nest count';
+  return ans.status === 'done' && !String(ans.doneNote || '').trim() ? `Add a short treatment note for ${name} before closing` : '';
+}
 
 export function treatmentAddonsHoldReason(addons, answers, unavailable = false) {
   if (unavailable) return 'Could not verify additional treatments on this visit — reload before closing';
   if (!Array.isArray(addons) || !addons.length) return '';
   for (const addon of addons) {
-    const ans = answers?.[addonKeyOf(addon)];
-    if (!ans || (ans.status !== 'done' && ans.status !== 'not_done')) return `Confirm ${addon.serviceName || 'add-on treatment'} (Done or Not done) before closing`;
-    if (ans.status === 'done' && !String(ans.doneNote || '').trim()) return `Add a short treatment note for ${addon.serviceName || 'add-on treatment'} before closing`;
+    const reason = addonHoldReason(addon, answers?.[addonKeyOf(addon)]);
+    if (reason) return reason;
   }
   return '';
 }
@@ -48,6 +76,12 @@ export function useTreatmentAddonsCheck(addons, unavailable = false) {
   const list = Array.isArray(addons) ? addons : [];
   const [answers, setAnswers] = useState({});
   const setAnswer = useCallback((key, patch) => setAnswers((prev) => ({ ...prev, [key]: { ...(prev[key] || {}), ...patch } })), []);
+  useEffect(() => {
+    for (const addon of list) {
+      const ans = answers[addonKeyOf(addon)];
+      if (nestsWaiting(addon, ans) && !ans.saving) void saveNests(addon, ans, setAnswer);
+    }
+  }, [list, answers, setAnswer]);
   const holdReason = useCallback((existingReason) => existingReason || treatmentAddonsHoldReason(list, answers, unavailable), [list, answers, unavailable]);
   const withNote = useCallback((form) => (list.length ? { ...form, note: appendTreatmentAddonsToNote(form.note, list, answers) } : form), [list, answers]);
   const notDoneField = useCallback(() => {
@@ -88,6 +122,36 @@ export function useTreatmentAddonsCheck(addons, unavailable = false) {
   return { addons: list, unavailable, answers, setAnswer, holdReason, withNote, appendTo, completionPanelHold, notDoneField, applyToCompletionBody };
 }
 
+function NestCheckRow({ addon, ans, locked, setAnswer }) {
+  const { unitPrice, max, count: booked } = addon.nests;
+  const pick = (count) => setAnswer(addonKeyOf(addon), nestPick(count));
+  const done = ans.status === 'done';
+  return (
+    <div className="tech-addon-check-row">
+      <div className="tech-addon-check-name">Mud Dauber Nest Removal</div>
+      <div className="tech-addon-check-pills" role="group" aria-label="Status for Mud Dauber Nest Removal">
+        <button type="button" className={`tech-addon-pill${done ? ' is-selected' : ''}`} aria-pressed={done} disabled={locked} onClick={() => !done && pick(booked || 1)}>Done</button>
+        <button type="button" className={`tech-addon-pill${ans.status === 'not_done' ? ' is-selected' : ''}`} aria-pressed={ans.status === 'not_done'} disabled={locked} onClick={() => pick(0)}>Not done</button>
+      </div>
+      {done && (
+        <>
+          <div className="tech-addon-line">
+            <span>Nests removed</span>
+            <span className="tech-addon-count">
+              <button type="button" className="tech-addon-pill" aria-label="One less nest" disabled={locked || ans.count <= 1} onClick={() => pick(ans.count - 1)}>−</button>
+              <strong aria-live="polite">{ans.count}</strong>
+              <button type="button" className="tech-addon-pill" aria-label="One more nest" disabled={locked || ans.count >= max} onClick={() => pick(ans.count + 1)}>+</button>
+            </span>
+          </div>
+          <div className="tech-addon-line"><span>Price</span><strong>${ans.count * unitPrice}</strong></div>
+          {ans.count > booked && <div role="alert" className="tech-addon-warn">More than the customer picked. Ask them before removing more.</div>}
+        </>
+      )}
+      {ans.saveError && <div role="alert" className="tech-addon-warn">Could not save the count. Try again, or tell the office.</div>}
+    </div>
+  );
+}
+
 export function TreatmentAddonsSection({ check, locked = false, onlyWhenHeld = false }) {
   if (!check || (!check.addons.length && !check.unavailable)) return null;
   if (onlyWhenHeld && !check.holdReason('')) return null;
@@ -100,6 +164,7 @@ export function TreatmentAddonsSection({ check, locked = false, onlyWhenHeld = f
       {check.addons.map((addon) => {
         const key = addonKeyOf(addon);
         const ans = check.answers[key] || {};
+        if (addon.nests) return <NestCheckRow key={key} addon={addon} ans={ans} locked={locked} setAnswer={check.setAnswer} />;
         return (
           <div key={key} className="tech-addon-check-row">
             <div className="tech-addon-check-name">{addon.serviceName}</div>

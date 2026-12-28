@@ -41,6 +41,7 @@ describe('One-time setup & membership add-on cloning guard', () => {
     'waveguard_initial_setup',
     'termite_installation_setup',
     'rodent_bait_setup',
+    'mud_dauber_removal',
   ];
 
   test.each(SETUP_KEYS)(

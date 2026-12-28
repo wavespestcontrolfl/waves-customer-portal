@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import { Suspense, useRef, useState } from 'react';
 import { useIntelligenceBarActions } from '../../hooks/useIntelligenceBarPageData';
-import { staffRoleFromToken } from '../../lib/adminAlertRow';
+import { placeLinkFor, staffRoleFromToken } from '../../lib/adminAlertRow';
 import { lazyPanel } from '../LazyPanel';
 import AuthenticatedCallAudio from './AuthenticatedCallAudio';
 
@@ -44,6 +44,11 @@ function ExplainButton({ n, onAsked, onInUse }) {
       Explain
     </button>
   );
+}
+
+function MapLink({ n }) {
+  const href = placeLinkFor(n, 'admin');
+  return href ? <a className={BTN} href={href} target="_blank" rel="noopener noreferrer">Map</a> : null;
 }
 
 export function AdminVoicemailListen({ recordingId, isMobile, onListen }) {
@@ -133,6 +138,7 @@ function PrimaryActionButtons({ n, replyHref, draftQuoteUrl, openHref, openLabel
           {n.text === 'estimate' ? 'Send' : 'Text'}
         </button>
       )}
+      <MapLink n={n} />
       {showOpen && (
         <button type="button" className={BTN} onClick={onOpen}>
           {openLabel}
