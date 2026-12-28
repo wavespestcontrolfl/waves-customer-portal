@@ -298,29 +298,29 @@ async function prelockForSavedCardCharge(trx, invoice) {
  * transaction, after its checks and under its locks. Returns null when no code
  * waits; otherwise the code is settled (redeemed, or voided if it is dead) and
  * the caller commits: 'covered' when nothing is left to charge, else
- * 'lowered', and the caller charges in a second pass. An open pay-page payment
- * is retired first; one in flight refuses the charge. A code that cannot be
- * settled refuses it too, and nothing is written.
+ * 'lowered', and the caller charges in a second pass.
+ *
+ * An open pay-page payment is canceled LAST, once nothing here can refuse any
+ * more: a stale `expectedTotal`, or a code that cannot be settled, rolls back
+ * with the customer's session still working. One already in flight refuses.
  */
-async function redeemPromoUnderChargeLock(trx, lockedInvoice, { expectedTotal = null, assertBeforeMoneyMoves = null } = {}) {
+async function redeemPromoUnderChargeLock(trx, lockedInvoice, { paymentMethodId, expectedTotal = null, assertBeforeMoneyMoves = null } = {}) {
   if (!(await strictPendingPromoCredit(lockedInvoice, trx))) return null;
-  if (lockedInvoice.stripe_payment_intent_id) {
-    const verdict = await require('./prepaid-pi-guard').guardOpenPaymentIntentForPrepaid(lockedInvoice, { database: trx });
-    if (!verdict.ok) throw new Error('Invoice has a different active payment');
-    await trx('invoices').where({ id: lockedInvoice.id }).update({ stripe_payment_intent_id: null });
-    lockedInvoice.stripe_payment_intent_id = null;
+  if (expectedTotal != null) {
+    const quote = await require('./stripe').quoteInvoiceSavedCardCharge(lockedInvoice.id, paymentMethodId, trx);
+    if (Math.round(Number(expectedTotal) * 100) !== Math.round(quote.total * 100)) {
+      throw new Error('Invoice amount changed after the payment quote. Review the updated total before charging.');
+    }
   }
   if (assertBeforeMoneyMoves) await assertBeforeMoneyMoves(trx);
-  await redeemAndApplyPromoCode(trx, lockedInvoice);
+  // The credit step refuses an invoice with a payment attached, so detach it first.
+  await trx('invoices').where({ id: lockedInvoice.id }).update({ stripe_payment_intent_id: null });
+  await redeemAndApplyPromoCode(trx, { ...lockedInvoice, stripe_payment_intent_id: null });
   const after = await trx('invoices').where({ id: lockedInvoice.id }).first();
-  if (after.status !== 'prepaid') {
-    await assertNoPendingPromoCode(after, trx, SAVED_CARD_PROMO_REFUSAL);
-    return 'lowered';
-  }
-  if (expectedTotal != null && Math.round(Number(expectedTotal) * 100) !== 0) {
-    throw new Error('Invoice amount changed after the payment quote. Review the updated total before charging.');
-  }
-  return 'covered';
+  if (after.status !== 'prepaid') await assertNoPendingPromoCode(after, trx, SAVED_CARD_PROMO_REFUSAL);
+  const session = await require('./prepaid-pi-guard').guardOpenPaymentIntentForPrepaid(lockedInvoice, { database: trx });
+  if (!session.ok) throw new Error('Invoice has a different active payment');
+  return after.status === 'prepaid' ? 'covered' : 'lowered';
 }
 
 /**

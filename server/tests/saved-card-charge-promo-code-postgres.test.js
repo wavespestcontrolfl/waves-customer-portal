@@ -150,6 +150,23 @@ postgres('saved-card charge on an invoice with a promo code waiting', () => {
     expect((await code(inv)).status).toBe('entered');
   });
 
+  test.each([
+    ['a stale quote, code covering the bill', 20, { expectedTotal: 20 }, false, 'amount changed'],
+    ['a stale quote, code covering part of it', 100, { expectedTotal: 100 }, false, 'amount changed'],
+    ['a code that cannot be applied', 100, {}, true, 'switch the code off'],
+  ])('%s refuses without canceling the open pay-page payment', async (_name, total, opts, blockCredit, message) => {
+    const inv = await invoice({ subtotal: total, total, stripe_payment_intent_id: 'pi_abandoned' });
+    await enter(inv);
+    mockIntents.retrieve.mockResolvedValue({ id: 'pi_abandoned', status: 'requires_payment_method', metadata: {} });
+    if (blockCredit) {
+      jest.spyOn(require('../services/customer-credit'), 'applyAccountCreditToInvoice').mockResolvedValue({ applied: 0, skipped: 'payer_check_failed' });
+    }
+    await expect(charge(inv, opts)).rejects.toThrow(message);
+    expect(mockIntents.cancel).not.toHaveBeenCalled();
+    expect(await fresh(inv)).toMatchObject({ status: 'sent', stripe_payment_intent_id: 'pi_abandoned', credit_applied: '0.00' });
+    expect((await code(inv)).status).toBe('entered');
+  });
+
   test('a code entered while the charge is being prepared still comes off', async () => {
     const inv = await invoice();
     jest.spyOn(StripeService, 'ensureStripeCustomer').mockImplementationOnce(async () => {

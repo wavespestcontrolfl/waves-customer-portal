@@ -2503,11 +2503,11 @@ const StripeService = {
    * the invoice. The charge path recomputes this under its invoice lock and
    * compares the caller's expected total before Stripe sees a request.
    */
-  async quoteInvoiceSavedCardCharge(invoiceId, paymentMethodId) {
+  async quoteInvoiceSavedCardCharge(invoiceId, paymentMethodId, conn = db) {
     const stripe = getStripe();
     if (!stripe) throw new Error('Stripe not configured');
 
-    const invoice = await db('invoices').where({ id: invoiceId }).first();
+    const invoice = await conn('invoices').where({ id: invoiceId }).first();
     if (!invoice) throw new Error('Invoice not found');
     assertInvoiceCollectible(invoice);
     if (invoice.payer_id) {
@@ -2524,7 +2524,7 @@ const StripeService = {
       throw payerBilledGuardError('Invoice is billed to a third-party payer — collect from the payer, not a saved card on the service account');
     }
 
-    const card = await db('payment_methods').where({ id: paymentMethodId }).first();
+    const card = await conn('payment_methods').where({ id: paymentMethodId }).first();
     if (!card) throw new Error('Payment method not found');
     if (card.customer_id !== invoice.customer_id) {
       throw new Error('Payment method does not belong to invoice customer');
@@ -2538,7 +2538,7 @@ const StripeService = {
     }
 
     // A waiting promo code comes off before the charge, so it comes off the quote.
-    const promo = await require('./invoice-promo-code').projectedPromoRedemption(invoice);
+    const promo = await require('./invoice-promo-code').projectedPromoRedemption(invoice, conn);
     let projectedCreditApplied = (Number(invoice.credit_applied) || 0) + promo.applied;
     // Same eligibility as the charge path's apply (gate AND the customer's
     // opt-in, owner ruling 2026-08-28) — an opted-out customer's quote must
@@ -2546,13 +2546,13 @@ const StripeService = {
     // and the charge rejects it as stale.
     const { getBalance, computeApplication, customerAutoApplyEnabled } = require('./customer-credit');
     if (require('../config/feature-gates').gates.autoApplyAccountCredit
-      && await customerAutoApplyEnabled(invoice.customer_id)) {
-      const balance = await getBalance(invoice.customer_id);
+      && await customerAutoApplyEnabled(invoice.customer_id, conn)) {
+      const balance = await getBalance(invoice.customer_id, conn);
       const projection = computeApplication({
         total: invoice.total,
         creditApplied: projectedCreditApplied,
         amountPaid: invoice.amount_paid,
-        balance: (balance || 0) + promo.leftover,
+        balance: balance + promo.leftover,
       });
       projectedCreditApplied = projection.newCreditApplied;
     }
@@ -3144,7 +3144,7 @@ const StripeService = {
         }
         // A promo code waiting on this invoice comes off now that every check above passed. The step commits on its
         // own (return), so no later decline or uncertain charge can roll it back; the next pass charges what is left.
-        promoStep = await Promo.redeemPromoUnderChargeLock(trx, lockedInvoice, { expectedTotal, assertBeforeMoneyMoves });
+        promoStep = await Promo.redeemPromoUnderChargeLock(trx, lockedInvoice, { paymentMethodId, expectedTotal, assertBeforeMoneyMoves });
         coveredByCredit = promoStep === 'covered';
         if (promoStep) return;
         chargeOriginalCreditApplied = Number(lockedInvoice.credit_applied) || 0;
