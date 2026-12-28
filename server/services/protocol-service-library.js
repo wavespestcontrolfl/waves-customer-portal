@@ -210,7 +210,7 @@ async function sopGear(db, service, sources, catalog) {
     const product = catalog.find(p => p.id === listed?.id);
     if (!product && row.requireMatch) return [];
     const { sprayers = [], condition = '', optional } = row;
-    return [{ product: product || { name: row.product }, sprayers: sprayers.map(normalizeSprayerKey), tank: isTankMixable(product),
+    return [{ product: product || { name: row.product, epa_reg_number: row.epa }, sprayers: sprayers.map(normalizeSprayerKey), tank: isTankMixable(product),
       selected: !optional && !/^(if you find|out of|optional)/i.test(condition) }];
   });
   const gear = await gearForVisit({ conn: db, products, facts: { serviceId: service.id, serviceType: service.name, serviceKey: service.serviceKey,
