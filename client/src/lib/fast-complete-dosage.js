@@ -6,7 +6,7 @@
 // Crosscheck tank (pest-tanks.js; Taurus SC stamped 0.4 fl oz/gal = 0.03%, Crosscheck Plus
 // 0.625 fl oz/gal), and Mosquito / Fire Ant / Tick open
 // pre-filled from verified/estimated treatable area while failing closed on
-// TopChoice EPA 432-1217 1x/12-month cap and never auto-filling bait station
+// TopChoice 1x/12-month cap and never auto-filling bait station
 // cartridges. Every pre-filled input stays 1-tap editable.
 
 import { flOzAmount } from '@taurus-concentration';
@@ -33,7 +33,7 @@ const HOUSE_MIX_SPECS = [
 export const houseMixKey = (name) => HOUSE_MIX_SPECS.find((spec) => spec.match.test(String(name || '').trim()))?.key || null;
 
 const TOPCHOICE_NAME_RE = /\btop\s*choice\b/i;
-const TOPCHOICE_EPA_RE = /(?:^|[^0-9])432-1217(?:[^0-9]|$)/;
+const TOPCHOICE_EPA_RE = /(?:^|[^0-9])(?:432-1217|101563-36)(?:[^0-9]|$)/;
 
 // A barrier product's dose in this visit's mix, or null when the mix does not hold it.
 function mosquitoDose(name, dosageHints, { carrierOf, amountOf }) {
@@ -375,7 +375,7 @@ export function topchoiceLimitNote(topchoiceYearly, rows = [], { programKey = nu
   if (!relevant) return null;
   if (topchoiceYearly && topchoiceYearly.eligible === false) {
     const when = topchoiceYearly.lastAppliedDate ? ` on ${topchoiceYearly.lastAppliedDate}` : '';
-    return `TopChoice auto-fill skipped: already applied at this home${when} (EPA 432-1217 allows 1x per 12 months).`;
+    return `TopChoice auto-fill skipped: already applied at this home${when} (EPA 101563-36 allows 1x per 12 months).`;
   }
   if (!topchoiceYearly || typeof topchoiceYearly.eligible !== 'boolean') {
     return 'TopChoice auto-fill skipped: 12-month history is unavailable. Confirm label eligibility before applying.';

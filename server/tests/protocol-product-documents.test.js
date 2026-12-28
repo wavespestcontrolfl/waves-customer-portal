@@ -267,22 +267,20 @@ describe('protocol-product-documents (service detail lookup)', () => {
     }
   });
 
-  test('fire_ant old registration 432-1217 returns only historical PDF link, no sdsUrl or directions, and documentNote referencing 101563-36', async () => {
-    const products = await productsFor(SVC_FIRE_ANT, []);
-    for (const topchoice of entriesNamed(products, 'Topchoice Granular Insecticide')) {
-      expect(topchoice.labelUrl).toMatch(/^https:\/\/.+\/000432-01217-20180320\.pdf$/i);
-      expect(topchoice.sdsUrl).toBeNull();
-      expect(topchoice.directions).toEqual([]);
-      expect(topchoice.documentNote).toContain('101563-36');
+  test('fire_ant names the current registration, so the card opens the current label and safety sheet', async () => {
+    const shown = entriesNamed(await productsFor(SVC_FIRE_ANT, [TOPCHOICE_ROW]), 'Topchoice Granular Insecticide');
+    expect(shown.length).toBeGreaterThan(0);
+    for (const topchoice of shown) {
+      expect(topchoice.epa).toBe('101563-36');
+      expect(topchoice.labelUrl).toMatch(/^https:\/\/bynder\.envu\.com\/.+\.pdf$/i);
+      expect(topchoice.sdsUrl).toBe(TOPCHOICE_ROW.sds_url);
     }
   });
 
   test('an archived registration stays read-only even if a catalog record reappears', async () => {
     const old = { ...TOPCHOICE_ROW, tech_selectable: true, epa_reg_number: '432-1217', label_url: 'https://example.test/wrong.pdf' };
-    const products = await productsFor(SVC_FIRE_ANT, [old]);
-    const expected = { archived: true, labelUrl: STALE_TOPCHOICE_URL, sdsUrl: null, directions: [] };
-    expect(products.find(p => p.product === old.name)).toMatchObject(expected);
-    expect(await loadFieldProduct(db, old.id)).toMatchObject(expected);
+    await productsFor(SVC_FIRE_ANT, [old]);
+    expect(await loadFieldProduct(db, old.id)).toMatchObject({ archived: true, labelUrl: STALE_TOPCHOICE_URL, sdsUrl: null, directions: [] });
   });
 
   test('area_addon_fire_ant_yard replaces stale 432-1217 Topchoice URL with Envu Bynder PDF and leaves a future updated URL untouched', async () => {

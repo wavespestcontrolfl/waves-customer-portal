@@ -159,7 +159,7 @@ const ALSO = {
   'lichtund-soil-probe-12-in': ['lichtund soil probe 12 in t handle stainless'],
   'loctite-pl-marine-fast-cure': ['loctite pl marine fast cure adhesive sealant tube'],
   'loctite-power-grab-ultimate': ['loctite power grab ultimate adhesive tube'],
-  'milwaukee-m18-high-output-battery-kit': ['milwaukee m18 high output battery kit two 6 0 ah charger'],
+  'milwaukee-m18-high-output-battery-kit': ['milwaukee m18 high output battery kit two 6 0 ah charger', 'milwaukee m18 high output battery kit one 6 0 ah charger'],
   'milwaukee-magnetic-nut-driver': ['milwaukee magnetic nut driver with bit holder'],
   'multi-tool-blade-set-milwaukee-case': ['multi tool blade set in milwaukee case'],
   'rivet-nut-tool-kit-1-4-20': ['rivet nut tool kit 1 4 20 hand tool'],

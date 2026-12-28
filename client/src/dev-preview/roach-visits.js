@@ -6,7 +6,7 @@ const insecticide = (id, name, rate, unit, more) => ({ id, name, category: 'Inse
 
 export const ROACH_CATALOG = [
   insecticide('antapex', 'Atticus Antapex WSG', '10-30', 'g/gal', { formulation: 'WSG', inventory_unit: 'g' }),
-  insecticide('gentrol', 'Gentrol Complete EC3', null, 'fl_oz/gal', { category: 'IGR', inventory_unit: 'fl_oz' }),
+  insecticide('gentrol', 'Gentrol IGR', null, 'fl_oz/gal', { category: 'IGR', inventory_unit: 'fl_oz' }),
   insecticide('tekko', 'Tekko Pro IGR', '1', 'fl_oz/gal', { category: 'IGR', inventory_unit: 'fl_oz' }),
   insecticide('gel', 'Advion Evolution Cockroach Gel Bait', '0.5', 'g', { category: 'Bait', formulation: 'gel bait', inventory_unit: 'g' }),
   insecticide('crosscheck', 'LESCO Crosscheck Plus', '0.33-1', 'fl_oz/gal', { inventory_unit: 'fl_oz' }),
@@ -46,7 +46,7 @@ const visit = (serviceType, serviceKey, typedType, defaults, label = 'Cockroach 
 const laneVisit = (serviceType, serviceKey, defaults) => ({ serviceType, serviceKey, defaults, laneKey: serviceKey });
 
 export const ROACH_VISITS = {
-  german: visit('German Roach Cleanout Service', 'german_roach', 'german_roach_knockdown', card(1, 'german_roach_cleanout', [line('antapex'), line('gentrol', 'spot_treatment', '1.3-5.2')])),
+  german: visit('German Roach Cleanout Service', 'german_roach', 'german_roach_knockdown', card(1, 'german_roach_cleanout', [line('antapex'), line('gentrol', 'spot_treatment', '1')])),
   palmetto: visit('Palmetto Roach Knockdown Service', 'pest_initial_palmetto_knockdown', 'palmetto_roach_knockdown', card(2, 'american_roach_exterior', [line('crosscheck'), line('granule', 'granular_broadcast')])),
   followup: visit('Cockroach Follow-Up', 'cockroach_control', 'cockroach', card(3, 'cockroach_followup', [])),
   vehicle: visit('Vehicle German Roach Treatment', 'vehicle_german_roach', 'cockroach', card(4, 'vehicle_roach', [line('antapex'), line('tekko', 'spot_treatment', '2')])),
