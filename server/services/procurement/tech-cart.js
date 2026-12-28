@@ -23,7 +23,7 @@ const { readCartLines, siteLink, officeOpen } = require('./order-cart');
 const { siteoneBranches, branchName, usualBranch } = require('./siteone-branches');
 const { newOrder, shareOut, isTestRun, limitRefusal } = require('./cart-order-dispatch');
 const { whyWords, closeStoppedAlerts } = require('./cart-stop');
-const { buyingAllowedBy, onTheirOwn } = require('./tech-auto-buy');
+const { buyingAllowedBy, aloneStop, onTheirOwn } = require('./tech-auto-buy');
 const { askedQuote, liveQuote, quoteView } = require('./cart-quote');
 const { MAX_LINES } = require('./adapters/siteone-cdp-args');
 
@@ -47,7 +47,7 @@ async function spentThisWeek(conn, now) {
   const query = notOffice(requests(conn)).leftJoin('vendor_orders as vo', 'vo.restock_request_id', 'prr.id')
     .whereRaw(`(prr.status <> 'cancelled' OR ${orderStillLiveSql('vo')})`)
     .whereRaw("prr.metadata->'cart'->>'state' = 'approved'")
-    .whereRaw("(prr.metadata->'cart'->>'at')::timestamptz >= (?::date)::timestamp at time zone 'America/New_York'", [etWeekStart(now)])
+    .whereRaw("coalesce(vo.created_at, (prr.metadata->'cart'->>'at')::timestamptz) >= (?::date)::timestamp at time zone 'America/New_York'", [etWeekStart(now)])
     .groupBy('prr.created_by')
     .select('prr.created_by as techId', conn.raw("sum(case when vo.placed_at is not null and vo.amount_cents is not null then vo.amount_cents else (prr.metadata->'cart'->>'maxCents')::int end)::int as cents"));
   return new Map((await query).map(({ techId: id, cents }) => [String(id), cents]));
@@ -149,7 +149,7 @@ async function askStore(trx, { lines }, branchStoreId, onOwn = null) {
   const quote = askedQuote(rows, { vendorId: lines[0].store.id, branchStoreId });
   for (const row of rows) {
     const { stop: _answered, ...metadata } = restockMeta(row.metadata);
-    if (metadata.cart) { delete metadata.cart.auto; if (onOwn) metadata.cart.auto = { test: isTestRun(process.env), since: onOwn.since }; }
+    if (metadata.cart) { delete metadata.cart.auto; if (onOwn) metadata.cart.auto = { test: isTestRun(process.env), ...onOwn }; }
     await trx('product_restock_requests').where({ id: row.id }).update({ metadata: JSON.stringify({ ...metadata, quote: quote(row) }), updated_at: new Date() });
   }
   await closeStoppedAlerts(trx, ids);
@@ -238,11 +238,14 @@ async function orderOfficeCart({ requestIds, shownCents, branchId = null, now = 
 /** Of the Inventory list's requests, the ones Order in the office's cart would send to the store: it says Order on them. Never what an invoice already brought. */
 async function portalOrderIds(listed, { now = new Date() } = {}) {
   const ids = listed.filter((request) => request.status === 'open' && !request.cameIn?.enough).map((request) => request.id);
-  if (!ids.length || !officeCartOrdersLive()) return [];
+  if (!ids.length) return [];
+  // A technician is buying it alone: the cart shows it, and nobody should buy it by hand meanwhile.
+  const underWay = await requests(db).whereIn('prr.id', ids).modify(onTheirOwn).pluck('prr.id');
+  if (!officeCartOrdersLive()) return underWay;
   const lines = (await readCartLines(officeOpen(requests(db)).whereIn('prr.id', ids), { now })).filter(isBuyable);
   const storeIds = [...new Set(lines.map((line) => line.store.id))];
   const able = await Promise.all(storeIds.map((id) => canAutoOrder({ vendorId: id, adapters: cartAdapters() })));
-  return lines.filter((line) => able[storeIds.indexOf(line.store.id)]).map((line) => line.requestId);
+  return [...underWay, ...lines.filter((line) => able[storeIds.indexOf(line.store.id)]).map((line) => line.requestId)];
 }
 
 // The lines one quote covers, still in the office's cart or still asked for by a technician.
@@ -258,12 +261,10 @@ async function joinedSince(lines, now) {
 // Who gives the approval: the office person who tapped, or, for a technician who buys on their own, who turned that on.
 async function approver(trx, rows, { adminId, bySetting }) {
   if (!bySetting) return { by: adminId };
-  const { at, auto: { since } } = restockMeta(rows[0].metadata).cart;
-  const allowed = await buyingAllowedBy(trx, rows[0].created_by, since);
-  if (!allowed) throw refuse('They no longer buy on their own.', 'buying_off');
-  // Nobody looks at the products again, so one taken off the technicians' list since is the office's to decide.
-  if (await trx('products_catalog').whereIn('id', rows.map((row) => row.product_id)).whereRaw('tech_selectable IS NOT TRUE').first('id')) throw refuse('Not a product technicians order.', 'not_for_techs');
-  return { at, by: allowed.by, bySetting: { since } }; // `at`: the two hours run from the technician's tap
+  const { at, auto: { by, since } } = restockMeta(rows[0].metadata).cart;
+  const why = await aloneStop(trx, rows, since);
+  if (why) throw refuse(`${whyWords(why)}.`, why);
+  return { at, by, bySetting: { since } }; // `at`: the two hours run from the technician's tap
 }
 
 /**

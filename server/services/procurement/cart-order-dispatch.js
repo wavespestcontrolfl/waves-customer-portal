@@ -25,7 +25,7 @@ const { isOtherBranch } = require('./siteone-branches');
 const { savedCard } = require('./siteone-saved-card');
 const { tellStopped } = require('./cart-stop');
 const { askedQuote } = require('./cart-quote');
-const { buyingAllowedBy } = require('./tech-auto-buy');
+const { aloneStop } = require('./tech-auto-buy');
 const dispatch = require('./order-dispatch');
 
 const { SOURCE_CART_ORDER, CART_APPROVAL_MS } = dispatch;
@@ -46,9 +46,9 @@ function shareOut(total, weights) {
 const isTestRun = (env) => env.SITEONE_BOT_DRY_RUN !== 'false';
 const cartOf = (request) => restockMeta(request.metadata).cart || {};
 // One tap is one technician's, so the first line speaks for all.
-async function buyingOff(conn, [{ created_by: techId, metadata }]) {
-  const { bySetting } = restockMeta(metadata).cart || {};
-  return Boolean(bySetting) && !(await buyingAllowedBy(conn, techId, bySetting.since));
+async function settingStop(conn, requests) {
+  const { bySetting } = cartOf(requests[0]);
+  return bySetting ? aloneStop(conn, requests, bySetting.since) : null;
 }
 // Approvals say `test`. The ones from before the weekly limit said `testRun`, which is all a Mac still on that code looks for:
 // it hands a new approval back and never buys without asking about the week and the setting.
@@ -140,7 +140,7 @@ async function approvalStop(trx, requests, env) {
   if (carts.length !== carts[0].order.count) return 'cart_changed';
   // Approved for a test or for real, and for one way to pay: never bought as another. An approval that names no card was shown Pay at Branch.
   if (carts.some((cart) => approvedAsTest(cart) !== isTestRun(env) || (cart.payCard || null) !== savedCard(env))) return 'switch_changed';
-  return await buyingOff(trx, requests) ? 'buying_off' : null;
+  return settingStop(trx, requests);
 }
 
 /** Every line of the order claimed, or none: throws `stop` (why) or `leave` for the caller, and the transaction rolls back. */
@@ -189,7 +189,8 @@ async function reserveRefusal(trx, { lines }, cents, { env, now }) {
   if (held.length !== ids.length) return { ok: false, reason: 'claim_lost', message: 'Another run settled this order' };
   // Last, after every wait for a lock. Turned off later than this check, the click that follows it still goes out, as it does
   // for the gates and the limits.
-  return await buyingOff(trx, requests) ? { ok: false, reason: 'buying_off', message: 'Buying on their own was turned off' } : null;
+  const off = await settingStop(trx, requests);
+  return off && { ok: false, reason: off, message: 'The technician may not buy this alone' };
 }
 
 /** The whole total checked, and each line's share written on its row, in one transaction. */

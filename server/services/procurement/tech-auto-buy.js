@@ -4,7 +4,7 @@
  *
  * The setting is technicians.can_buy_supplies_at, empty for everyone until the owner login turns it on in the Team tab, with
  * who did in can_buy_supplies_by. On, a tap on Order with nothing to ask the office about (tech-cart.js orderCart) leaves
- * `cart.auto = { test, since }` on its lines and asks the store for its total. settleTechBuys() then gives the office's
+ * `cart.auto = { test, by, since }` on its lines and asks the store for its total. settleTechBuys() then gives the office's
  * own Buy (buyQuote) at exactly that total, marked `bySetting`; anything it refuses goes to the office with the reason.
  * `auto` is gone after either, and a stopped order comes back without it, so one tap is approved here at most once. `since`
  * is when the setting was turned on: off and on again, an order from before is not bought.
@@ -32,6 +32,14 @@ async function buyingAllowedBy(conn, techId, since = null) {
   const tech = await conn('technicians').where({ id: techId, active: true }).whereNotNull('can_buy_supplies_by').first('can_buy_supplies_by as by', 'can_buy_supplies_at as at');
   const now = tech?.at ? { by: tech.by, since: tech.at.toISOString() } : null;
   return since && now?.since !== since ? null : now;
+}
+
+/** Why a technician's own order may not be bought without the office now, or null. `rows`: its requests, one technician's. */
+async function aloneStop(conn, rows, since) {
+  if (!(await buyingAllowedBy(conn, rows[0].created_by, since))) return 'buying_off';
+  // Nobody looks at the products again, so one taken off the technicians' list since the tap is the office's to decide.
+  const hidden = await conn('products_catalog').whereIn('id', rows.map((row) => row.product_id)).whereRaw('tech_selectable IS NOT TRUE').first('id');
+  return hidden ? 'not_for_techs' : null;
 }
 
 /** The taps still to be decided here: the store answered, or will not any more (`quote` null). `{ rows, quote }` each. */
@@ -120,4 +128,4 @@ async function settleTechBuys({ now = new Date() } = {}) {
   throw new Error(`technician orders not settled: ${failed.join('; ')}`);
 }
 
-module.exports = { buyingAllowedBy, onTheirOwn, answeredTaps, settleTechBuys };
+module.exports = { buyingAllowedBy, aloneStop, onTheirOwn, answeredTaps, settleTechBuys };

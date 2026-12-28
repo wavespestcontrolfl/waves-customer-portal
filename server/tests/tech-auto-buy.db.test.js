@@ -139,6 +139,24 @@ const SKIP = !process.env.DATABASE_URL;
     expect(await run(store(6420))).toEqual([]);
   });
 
+  test('while it is being bought the Inventory list sends the office to the cart, not to the store', async () => {
+    const [mine, asked] = [await put('A-1'), await put('B-2')];
+    await tap(mine);
+    await techCart.orderCart({ requestIds: [asked], techId: tech, techName: 'Jo Example', branchId: '9' });
+    const listed = () => techCart.portalOrderIds([mine, asked].map((id) => ({ id, status: 'open' })));
+    expect(await listed()).toEqual([mine]);
+  });
+
+  test('tapped on Sunday night and bought on Monday, it is in the same week for the limit and for what they spent', async () => {
+    const id = await tapped();
+    await run(store(6420));
+    const spent = async () => (await techCart.readOfficeApprovals()).spent.map(({ cents }) => cents);
+    await mockTrx.raw("update product_restock_requests set metadata = jsonb_set(metadata, '{cart,at}', to_jsonb((now() - interval '8 days')::text)) where id = ?", [id]);
+    expect(await spent()).toEqual([6420]);
+    await mockTrx('vendor_orders').where({ restock_request_id: id }).update({ created_at: new Date(Date.now() - 8 * 24 * HOUR) });
+    expect(await spent()).toEqual([]);
+  });
+
   test('told late, after everything already came in: the alert is there and closed', async () => {
     const id = await tapped();
     await run(store(6420));
@@ -154,6 +172,9 @@ const SKIP = !process.env.DATABASE_URL;
     await answerQuotes(mockTrx, 6420, { env: GATES });
     await settleTechBuys();
     await expectWithOffice(id, 'not_for_techs', /not a product technicians order\.$/);
+    const later = await tapped();
+    const hide = async () => mockTrx('products_catalog').where({ id: (await row(later)).product_id }).update({ tech_selectable: false });
+    expect(await run(store(6420, { between: hide }))).toMatchObject([{ status: 'returned', reason: 'not_for_techs' }]); // also at the checkout
   });
 
   test('two hours after the tap nothing is bought any more, however late the store answered', async () => {
