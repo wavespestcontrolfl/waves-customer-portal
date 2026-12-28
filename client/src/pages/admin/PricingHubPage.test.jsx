@@ -20,6 +20,7 @@ vi.mock("./PricingLogicPage", () => ({
     <div>Margins workspace<input aria-label="Lot SqFt" value={sample.lotSqFt} onChange={(event) => onSampleChange({ ...sample, lotSqFt: Number(event.target.value) })} /></div>
   ),
 }));
+vi.mock("./RealMargins", () => ({ default: () => <div>Real margins workspace</div> }));
 vi.mock("./AdminPriceChangePage", () => ({
   default: () => <div>Price notices workspace</div>,
 }));

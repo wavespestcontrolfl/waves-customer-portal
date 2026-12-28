@@ -4,10 +4,11 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { previewServer, launchBrowser, waitForFonts, evidence } = require('./browser');
+const { PHONE_TAB_PRELOADS, previewServer, launchBrowser, waitForFonts, evidence } = require('./browser');
 
 const root = path.resolve(__dirname, '../..');
 const output = path.join(root, '.tmp/admin-pricing-experience-foundation');
+const realMargins = require('../../client/src/pages/admin/real-margins.fixture.json');
 const now = new Date().toISOString();
 
 const configs = [
@@ -30,6 +31,8 @@ function fixture(api, method, body) {
     { config_key: 'global_labor_rate', changed_by: 'Fixture operator', changed_at: '2026-09-12T12:14:07Z', reason: 'Synthetic earlier change' },
   ] };
   if (api === '/admin/pricing-config/margin-check') return { waveguardTier: 'gold', services: [{ service: 'pest', annual: 1200, estimatedCost: 300, materialCostSource: 'inventory_cost_per_unit', materialPerVisit: 2.5, afterDiscount: 1020, margin: 0.7 }] };
+  if (api === '/admin/job-costs/margins') return realMargins;
+  if (api === '/admin/inventory/photos') return { photos: {} };
   if (api === '/admin/rate-review/batches') return { enabled: false };
   if (api === '/admin/pricing-config/lawn-brackets') return { tracks: { st_augustine: [
     { sqft_bracket: 5000, tier: 'standard', monthly_price: 70 }, { sqft_bracket: 5000, tier: 'enhanced', monthly_price: 95 }, { sqft_bracket: 5000, tier: 'premium', monthly_price: 120 },
@@ -39,7 +42,7 @@ function fixture(api, method, body) {
   if (/^\/admin\/pricing-config\/[^/]+$/.test(api) && method === 'PUT') return { success: true, received: body };
   if (/^\/admin\/pricing-config\/lawn-brackets\//.test(api) && method === 'PUT') return { success: true };
   if (/^\/admin\/pricing-config\/discount-rules\//.test(api) && method === 'PUT') return { success: true };
-  return null;
+  return PHONE_TAB_PRELOADS[api] || null;
 }
 
 async function main() {
@@ -84,8 +87,8 @@ async function main() {
     // .first(): the hub's outer surface, which holds the whole page.
     const surface = page.locator('[data-ui-density="comfortable"]').first();
     await surface.waitFor();
-    // The shared search box draws the Waves icon as a mask, which needs its own style.
-    const inlineStyles = await surface.locator('[style]:not(.ui-select):not(span[style*="mask"])').evaluateAll((elements) => elements.filter((element) => element.getAttribute('style')?.trim()).map((element) => ({ tag: element.tagName, style: element.getAttribute('style') })).slice(0, 8));
+    // The shared search box draws the Waves icon as a mask and a chart bar its length, which need their own style.
+    const inlineStyles = await surface.locator('[style]:not(.ui-select):not(span[style*="mask"]):not(.waves-chart-mark, .waves-chart-mark *)').evaluateAll((elements) => elements.filter((element) => element.getAttribute('style')?.trim()).map((element) => ({ tag: element.tagName, style: element.getAttribute('style') })).slice(0, 8));
     assert.deepEqual(inlineStyles, [], `page-local inline styles must be absent: ${JSON.stringify(inlineStyles)}`);
     const undersizedText = await surface.evaluate((rootElement) => Array.from(rootElement.querySelectorAll('*'))
       .filter((element) => element.children.length === 0 && element.textContent.trim() && getComputedStyle(element).display !== 'none')
@@ -176,11 +179,17 @@ async function main() {
       ['list', '/admin/pricing-logic', (page) => page.getByRole('button', { name: 'Price history', exact: true })],
       ['service', '/admin/pricing-logic?service=global', (page) => page.getByText('Labor', { exact: true })],
       ['history', '/admin/pricing-logic?service=history', (page) => page.getByText('Recent changes', { exact: true })],
-      ['margins', '/admin/pricing-logic?section=margins', (page) => page.getByRole('group', { name: 'Service margins' })],
+      ['margins', '/admin/pricing-logic?section=margins', async (page) => {
+        await page.getByRole('group', { name: 'Service margins' }).waitFor();
+        const lawn = page.getByRole('button', { name: /^Lawn/ });
+        await lawn.click();
+        await page.getByText('By month', { exact: true }).waitFor();
+        return lawn;
+      }],
     ]) {
       await scenario(`mobile ${name} is readable without page overflow`, async () => {
         await mobile.goto(`${server.baseUrl}${url}`);
-        await ready(mobile).waitFor();
+        await (await ready(mobile)).waitFor();
         await assertFoundation(mobile);
         assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
         await shot(mobile, `pricing-${name}-mobile-390`);

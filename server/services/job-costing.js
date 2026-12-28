@@ -465,6 +465,18 @@ async function chargedMinuteColumns(db) {
   }
 }
 
+// What one matched GPS leg charges its visit. The Margins screen (real-margins.js) reads many visits at once through it.
+function driveOfLeg(leg) {
+  const minutes = leg.drive_minutes == null ? NaN : Number(leg.drive_minutes);
+  const miles = leg.drive_miles == null ? NaN : Number(leg.drive_miles);
+  const sharedBy = Math.max(1, Math.floor(Number(leg.shared_stop_count)) || 1);
+  return {
+    minutes: (Number.isFinite(minutes) && minutes >= 0 ? minutes : DEFAULT_DRIVE_MINUTES_PER_STOP) / sharedBy,
+    miles: (Number.isFinite(miles) && miles >= 0 ? miles : DEFAULT_DRIVE_MILES_PER_STOP) / sharedBy,
+    source: 'gps_leg',
+  };
+}
+
 // The drive one visit is charged (GATE_TECH_COST_RATES). None for a visit
 // that is not completed (it has driven nowhere) or that does not own the
 // stop's drive (`ownsDriveCost`, the combined-closeout owner rule the
@@ -492,14 +504,7 @@ async function loadDriveLeg(db, svc, { ownsDriveCost, marked }) {
         .first('scheduled_service_id');
       if (String(first.scheduled_service_id) !== String(svc.id)) return { ...none, source: 'group_member' };
     }
-    const minutes = leg.drive_minutes == null ? NaN : Number(leg.drive_minutes);
-    const miles = leg.drive_miles == null ? NaN : Number(leg.drive_miles);
-    const sharedBy = Math.max(1, Math.floor(Number(leg.shared_stop_count)) || 1);
-    return {
-      minutes: (Number.isFinite(minutes) && minutes >= 0 ? minutes : DEFAULT_DRIVE_MINUTES_PER_STOP) / sharedBy,
-      miles: (Number.isFinite(miles) && miles >= 0 ? miles : DEFAULT_DRIVE_MILES_PER_STOP) / sharedBy,
-      source: 'gps_leg',
-    };
+    return driveOfLeg(leg);
   } catch {
     return fallback;
   }
@@ -2081,6 +2086,7 @@ module.exports = {
   resolveReportingDriveMinutes,
   DEFAULT_DRIVE_MINUTES_PER_STOP,
   DEFAULT_DRIVE_MILES_PER_STOP,
+  driveOfLeg,
   _resetVisitGpsLegsCache: () => { visitGpsLegsTableKnown = false; visitGpsLegsMissingAt = 0; },
   _internals: {
     loadLinkedInvoiceTotal,

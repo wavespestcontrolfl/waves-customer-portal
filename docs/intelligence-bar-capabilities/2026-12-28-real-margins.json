@@ -1,0 +1,3 @@
+[
+  {"id":"7009defada70a1070467d29a","module":"RealMargins.jsx","ui":{"file":"client/src/pages/admin/RealMargins.jsx","line":141,"handler":"RealMargins"},"operation":{"method":"GET","endpoint":"/admin/job-costs/margins","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"a_4NITU3khaQ099SZaNHXwYAoBjr9fkUCVCD3_pYl2o","exception":{"review":"client/src/pages/admin/RealMargins.test.jsx; server/tests/real-margins-postgres.test.js; docs/design/decisions/2026-12-28-real-margins-by-service.md","reason":"Reads the real margin of every service for Pricing > Margins. Read only and admin only. The bar has no tool for it yet."}}
+]

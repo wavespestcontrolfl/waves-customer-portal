@@ -1,0 +1,32 @@
+{
+  "from": "2026-10-01", "to": "2026-12-28", "buyerRate": 35, "reconciled": true,
+  "office": { "month": "2026-11", "bills": 1000, "yours": { "kept": 3000, "after": 2000 }, "buyer": { "kept": 2600, "after": 1600 } },
+  "services": [
+    { "key": "tree_shrub", "name": "Tree and shrub", "visits": 0, "billed": 0, "products": 0, "other": 0, "onJobMinutes": 0, "driveMinutes": 0, "trips": 0, "trackedTrips": 0, "noProducts": 0, "noTime": 0, "yours": null, "buyer": null, "months": [], "productLines": [] },
+    { "key": "lawn", "name": "Lawn", "visits": 20, "billed": 2000, "products": 400, "other": 0, "onJobMinutes": 600, "driveMinutes": 300, "trips": 20, "trackedTrips": 15, "noProducts": 0, "noTime": 0,
+      "yours": { "labor": 100, "drive": 80, "van": 70, "cost": 650, "kept": 1350, "marginPct": 67.5, "keptPerHour": 90 },
+      "buyer": { "labor": 350, "drive": 175, "van": 0, "cost": 925, "kept": 1075, "marginPct": 53.8, "keptPerHour": 71.67 },
+      "months": [
+        { "month": "2026-11", "visits": 12, "billed": 1200, "yours": { "marginPct": 70 }, "buyer": { "marginPct": 58 } },
+        { "month": "2026-12", "visits": 8, "billed": 800, "yours": { "marginPct": 64 }, "buyer": { "marginPct": 47 } }
+      ],
+      "productLines": [
+        { "id": "sample-feed", "name": "Sample 10-0-20 lawn feed with a long name that has to wrap on a phone", "cost": 300, "amounts": [{ "unit": "lb", "amount": 500 }], "uses": 20, "unpriced": 0, "price": 30, "pack": "50 lb", "vendor": "Sample Supply", "previousPrice": 28.5, "priceDate": "2026-12-02" },
+        { "id": "sample-spray", "name": "Sample spray", "cost": 100, "amounts": [{ "unit": "fl_oz", "amount": 64 }], "uses": 10, "unpriced": 4, "price": null, "pack": null, "vendor": null, "previousPrice": null, "priceDate": null }
+      ] },
+    { "key": "pest", "name": "Pest", "visits": 40, "billed": 4000, "products": 200, "other": 25, "onJobMinutes": 1200, "driveMinutes": 600, "trips": 40, "trackedTrips": 30, "noProducts": 6, "noTime": 2,
+      "yours": { "labor": 200, "drive": 150, "van": 140, "cost": 715, "kept": 3285, "marginPct": 82.1, "keptPerHour": 109.5 },
+      "buyer": { "labor": 700, "drive": 350, "van": 0, "cost": 1275, "kept": 2725, "marginPct": 68.1, "keptPerHour": 90.83 },
+      "months": [{ "month": "2026-12", "visits": 40, "billed": 4000, "yours": { "marginPct": 82.1 }, "buyer": { "marginPct": 68.1 } }], "productLines": [] },
+    { "key": "mosquito", "name": "Mosquito", "visits": 3, "billed": 300, "products": 90, "other": 0, "onJobMinutes": 120, "driveMinutes": 60, "trips": 3, "trackedTrips": 2, "noProducts": 0, "noTime": 0,
+      "yours": { "labor": 20, "drive": 15, "van": 15, "cost": 140, "kept": 160, "marginPct": 53.3, "keptPerHour": 53.33 },
+      "buyer": { "labor": 70, "drive": 35, "van": 0, "cost": 195, "kept": 105, "marginPct": 35, "keptPerHour": 35 },
+      "months": [{ "month": "2026-12", "visits": 3, "billed": 300, "yours": { "marginPct": 53.3 }, "buyer": { "marginPct": 35 } }], "productLines": [] }
+  ],
+  "free": [
+    { "key": "returns", "name": "Free return visits", "visits": 12, "billed": 0, "products": 30, "other": 0, "onJobMinutes": 240, "driveMinutes": 120, "trips": 12, "trackedTrips": 9, "noProducts": 5, "noTime": 0,
+      "yours": { "labor": 40, "drive": 30, "van": 30, "cost": 130, "kept": -130, "marginPct": null, "keptPerHour": -21.67 },
+      "buyer": { "labor": 140, "drive": 70, "van": 0, "cost": 240, "kept": -240, "marginPct": null, "keptPerHour": -40 }, "months": [], "productLines": [] },
+    { "key": "assessments", "name": "Free assessments", "visits": 0, "billed": 0, "products": 0, "other": 0, "onJobMinutes": 0, "driveMinutes": 0, "trips": 0, "trackedTrips": 0, "noProducts": 0, "noTime": 0, "yours": null, "buyer": null, "months": [], "productLines": [] }
+  ]
+}
