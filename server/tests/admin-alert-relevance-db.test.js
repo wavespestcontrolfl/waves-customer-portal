@@ -398,8 +398,8 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
         const ask = async (key) => (await db('call_commitments').insert({ sms_log_id: source.id, commitment_key: `waves:${key}:test`, party: 'waves', kind: 'other', status: 'open',
           description: key, due_at: mins(t0, 60), sms_context: JSON.stringify({ basis: 'request', customer_id: customer.id }) }).returning('id'))[0];
         const first = await ask('schedule');
-        if (second) await ask('bill');
-        return { row, first };
+        const bill = second && await ask('bill');
+        return { row, first, bill };
       };
       const followUp = (promise) => bell({ category: 'schedule', metadata: { triggerKey: 'sms_operational_followup', commitment_ids: [promise.id] } });
       const plain = await asked('+15555558031', { earlier: 'Ok' });
@@ -408,14 +408,19 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
       const answered = await asked('+15555558035', { earlier: 'Is my bill right?', reply: 'delivered' });
       const timeYes = await asked('+15555558036', { earlier: 'Ok', before: 'Does Friday at 9 work?' });
       const two = await asked('+15555558033', { second: true });
+      const partly = await asked('+15555558037', { second: true });
+      const settled = await asked('+15555558038');
+      await db('call_commitments').whereIn('id', [partly.bill.id, settled.first.id]).update({ status: 'fulfilled' });
       await sweep();
       expect((await get(plain.row.id)).done_at).toBeNull(); // nothing has rung for the request yet
-      const [own] = [await followUp(plain.first), await followUp(older.first), await followUp(two.first), await followUp(failed.first), await followUp(answered.first), await followUp(timeYes.first)];
+      const [own] = [await followUp(plain.first), await followUp(older.first), await followUp(two.first), await followUp(failed.first), await followUp(answered.first), await followUp(timeYes.first), await followUp(partly.first)];
       await sweep();
       expect(await get(plain.row.id)).toMatchObject({ done_by: 'relevance', resolution: 'Its follow-up has its own alert' });
       expect((await get(own.id)).done_at).toBeNull();
       expect((await get(older.row.id)).done_at).toBeNull();
       expect((await get(two.row.id)).done_at).toBeNull();
+      expect((await get(partly.row.id)).resolution).toBe('Its follow-up has its own alert'); // the bill part is settled and off the list
+      expect((await get(settled.row.id)).resolution).not.toBe('Its follow-up has its own alert'); // no follow-up ever rang
       expect((await get(failed.row.id)).done_at).toBeNull(); // our answer to the bill question never reached them
       expect((await get(timeYes.row.id)).done_at).toBeNull(); // their yes to a time still wants booking
       expect((await get(answered.row.id)).done_at).not.toBeNull();

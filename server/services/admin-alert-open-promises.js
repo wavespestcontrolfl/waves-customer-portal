@@ -109,9 +109,10 @@ async function coveredCalls(conn, calls) {
 }
 
 /**
- * Text alerts that only repeat a follow-up alert: every open item we read out of the customer's text has rung its own
- * (sms_operational_followup), and they sent no other text we have not answered (an "Ok" to a text that asked nothing needs none). Once rung it counts even
- * after someone marks it done, so the text's alert never comes back for a request already handled.
+ * Text alerts that only repeat a follow-up alert: every item still open that we read out of the customer's text has rung
+ * its own (sms_operational_followup; a settled item leaves that alert's list), and they sent no other text we have not
+ * answered (an "Ok" to a text that asked nothing needs none). Once rung it counts even after someone marks it done, so the
+ * text's alert never comes back for a request already handled.
  * @param {Array<{id: string, sid: string, customerId: string}>} items one text each
  * @returns {Promise<Set<string>>} the item ids
  */
@@ -133,11 +134,12 @@ async function textsWithOwnAlert(conn, items) {
       FROM sms_log e WHERE e.customer_id = s.customer_id AND e.direction = 'inbound' AND e.id <> s.id
         AND e.created_at > s.created_at - ? * interval '1 millisecond' AND NOT EXISTS (?)) AS others FROM sms_log s
     WHERE s.twilio_sid = ANY(?::text[]) AND s.direction = 'inbound'
-      AND EXISTS (SELECT 1 FROM call_commitments cc WHERE cc.sms_log_id = s.id AND cc.party = 'waves')
-      AND NOT EXISTS (SELECT 1 FROM call_commitments cc WHERE cc.sms_log_id = s.id AND cc.party = 'waves' AND NOT EXISTS (
-        SELECT 1 FROM notifications n WHERE n.recipient_type = 'admin' AND n.metadata->>'triggerKey' = 'sms_operational_followup'
-          AND n.metadata->>'feed' IS DISTINCT FROM 'activity'
-          AND (n.metadata->>'commitment_id' = cc.id::text OR COALESCE(n.metadata->'commitment_ids', '[]'::jsonb) @> to_jsonb(cc.id::text))))`,
+      AND (SELECT bool_or(asked.rung) AND bool_and(asked.rung OR asked.status <> 'open') FROM (
+        SELECT cc.status, EXISTS (
+          SELECT 1 FROM notifications n WHERE n.recipient_type = 'admin' AND n.metadata->>'triggerKey' = 'sms_operational_followup'
+            AND n.metadata->>'feed' IS DISTINCT FROM 'activity'
+            AND (n.metadata->>'commitment_id' = cc.id::text OR COALESCE(n.metadata->'commitment_ids', '[]'::jsonb) @> to_jsonb(cc.id::text))) AS rung
+        FROM call_commitments cc WHERE cc.sms_log_id = s.id AND cc.party = 'waves') asked)`,
   [THREAD_MS, answerBetween, items.map((item) => item.sid)]);
   const own = new Set((rows || []).filter((row) => row.others.every(leavesNothingToAnswer)).map((row) => `${row.sid}|${row.customer_id}`));
   return new Set(items.filter((item) => own.has(`${item.sid}|${item.customerId}`)).map((item) => String(item.id)));
