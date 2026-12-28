@@ -101,7 +101,7 @@ const RAIN_OK_KEYS = new Set([
   'palm_injection', 'palm_injection_semiannual',
   // Bora-Care in an attic or crawl space, mud dauber nests scraped under the eaves, misting-system tank refills
   // and nozzle / pump checks.
-  'bora_care', 'mud_dauber_removal', 'mosquito_misting_refill', 'mosquito_misting_system',
+  'bora_care', 'powderpost_beetle', 'mud_dauber_removal', 'mosquito_misting_refill', 'mosquito_misting_system',
   // Termite foam into wall voids (owner 2026-11-01: "these can be done in the rain out"). The trace registry
   // still lists foam as a product lane, so it is the one named exception in the test that keeps spray lanes
   // off this list.

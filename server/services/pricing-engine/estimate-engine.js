@@ -3023,6 +3023,9 @@ function generateEstimate(rawInput, opts) {
     const result = priceBoraCare(property, boraCareOptions);
     lineItems.push(result);
   }
+  if (services.powderpostBeetle && !useCommercialManualQuote(services.powderpostBeetle, 'pest_control')) {
+    lineItems.push(require('./powderpost-beetle').pricePowderpostBeetle(serviceOptions(services.powderpostBeetle)));
+  }
   const canonicalPreSlabService = services.preSlabTermiticide || services.pre_slab_termiticide || services.preSlab;
   const legacyPreSlabService = services.preSlabTermidor || services.pre_slab_termidor;
   const preSlabService = canonicalPreSlabService || legacyPreSlabService;

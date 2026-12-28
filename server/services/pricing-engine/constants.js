@@ -2530,6 +2530,17 @@ const SPECIALTY = {
 };
 
 // ============================================================
+// POWDERPOST BEETLE TREATMENT (owner 2026-12-28)
+// CODE constants, not Settings: an edit must never move the price on a quote already sent. Bare wood is not here, it
+// is priced as Bora-Care (powderpost-beetle.js).
+// ============================================================
+const POWDERPOST_BEETLE = {
+  heat: { basePrice: 1250, includedSqFt: 200, perExtraSqFt: 1, maxSqFt: 650, onSiteMinutes: 600 },
+  subcontractMarkup: 1.25,
+  furnitureOnSiteMinutes: 60,
+};
+
+// ============================================================
 // BED BUG SPECIALTY TREATMENT
 // ============================================================
 const BED_BUG = {
@@ -2825,6 +2836,7 @@ const WAVEGUARD = {
     bed_bug_chemical: true,     // Legacy key; excluded with no flat credit
     bed_bug_heat: true,         // Legacy key; excluded with no flat credit
     bora_care: true,            // Excluded — no discount
+    powderpost_beetle: true,    // Excluded — no discount (heat and vendor work, same as bed bugs)
     pre_slab_termiticide: true, // Excluded — no discount
     pre_slab_termidor: true,    // Excluded — no discount
     foam_recurring: true,       // Recurring spot-foam: standalone, no WaveGuard tier or bundle % discount (cadence multiplier is its only discount)
@@ -2944,7 +2956,7 @@ module.exports = {
   GRASS_TYPE_ALIASES, LAWN_ONE_LANE, LAWN_BRACKETS, SHADE_N_RATE, SHADE_RULES,
   TREE_SHRUB, COMMERCIAL_LAWN, COMMERCIAL_TREE_SHRUB, COMMERCIAL_PEST,
   COMMERCIAL_MOSQUITO, COMMERCIAL_TERMITE_BAIT, COMMERCIAL_RODENT_BAIT, PALM, MOSQUITO, MOSQUITO_MISTING, MOSQUITO_MISTING_CONVERSION_READY, mosquitoMistingPricingDefaults, TERMITE, RODENT,
-  ONE_TIME, AREA_ADDONS, areaAddOnConfig, isAreaAddOnCatalogKey, areaAddOnPricingDefaults, SPECIALTY, BED_BUG, WAVEGUARD, ACH_DISCOUNT,
+  ONE_TIME, AREA_ADDONS, areaAddOnConfig, isAreaAddOnCatalogKey, areaAddOnPricingDefaults, SPECIALTY, BED_BUG, POWDERPOST_BEETLE, WAVEGUARD, ACH_DISCOUNT,
   DEPOSIT, CARD_HOLD, INSPECTION_CREDIT,
   PROCESSING_ADJUSTMENT,
   ANNUAL_PREPAY_DISCOUNT_PCT,

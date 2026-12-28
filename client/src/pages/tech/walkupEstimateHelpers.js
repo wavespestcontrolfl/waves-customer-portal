@@ -10,7 +10,7 @@ const DISALLOWED_WALKUP_KEYS = [
   'managerApproved',
   'managerApprovalReason', 'initialRoachPriceOverride', 'standaloneRoachPriceOverride',
   'roachFeeOverride', 'standaloneRoachFeeOverride', 'customPricePerPalm',
-  'palmCustomPricePerPalm', 'bedbugSubcontractCost', 'subcontractCost', 'priceOverride',
+  'palmCustomPricePerPalm', 'bedbugSubcontractCost', 'subcontractCost', 'beetleSubcontractCost', 'beetlePriceReviewed', 'priceReviewed', 'priceOverride',
   'approvedTotal', 'specialtyCustomTotal', 'pestProgramFloorArmed', 'pestProgramFloorPerVisit',
 ];
 

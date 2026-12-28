@@ -55,6 +55,7 @@ const NON_WORK_SERVICE_KEYS = new Set([
 
 const SERVICE_TEXT_RULES = [
   [/bora[- ]?care|boracare/, 'bora_care'],
+  [/powder ?post/, 'powderpost_beetle'],
   [/pre[- ]?slab|preslab/, 'pre_slab_termiticide'],
   [/trench|liquid termite/, 'trenching'],
   [/termite.*(install|setup|station)|(install|setup|station).*termite/, 'termite_bait_install'],
@@ -353,7 +354,8 @@ function bedBugOnSiteMinutes(line = {}) {
   // Owner locked 2026-12-08: 60m base (1 room) + 15m per extra room (scheduling only).
   const chemMinutes = Math.round(60 + Math.max(0, rooms - 1) * 15);
   if (method === 'CHEMICAL' || !method) return chemMinutes;
-  return Math.max(240, chemMinutes);
+  // Heat runs a full day on site: warm up, hold every cold spot, cool down (owner 2026-12-28). Scheduling only.
+  return Math.max(480, chemMinutes);
 }
 
 function pluggingOnSiteMinutes(line = {}) {
@@ -494,6 +496,7 @@ const SERVICE_DURATION_HANDLERS = Object.freeze({
   rodent_sanitation: (line) => sanitationOnSiteMinutes(line),
   bed_bug: (line) => bedBugOnSiteMinutes(line),
   bed_bug_treatment: (line) => bedBugOnSiteMinutes(line),
+  powderpost_beetle: fixedOrExplicitMinutes(600),
   plugging: (line) => pluggingOnSiteMinutes(line),
   foam_drill: (line) => foamOnSiteMinutes(line),
   foam_recurring: (line) => foamOnSiteMinutes(line),
@@ -1007,7 +1010,7 @@ function resolveDurationForMappedLine(mappedRow = {}, estData = {}, { isInstall 
 }
 
 // Staff-sold only, so the office books it whatever its minutes come to (its catalog row is not bookable online).
-const OFFICE_BOOKED_SERVICE_KEYS = new Set(['rodent_dead_animal_sanitation']);
+const OFFICE_BOOKED_SERVICE_KEYS = new Set(['rodent_dead_animal_sanitation', 'powderpost_beetle']);
 
 function buildMultiHourOfficeVerdict(summary) {
   const baitInstallOfficeHold = summary.hasTermiteBaitInstall === true;
@@ -1173,7 +1176,7 @@ function resolveRecurringSlotBigJobDuration(row = {}, estData = {}, serviceKey =
   return roundToNearestHour(calibrated);
 }
 
-const ONE_TIME_SNAPSHOT_RE = /^one_time_|^area_addon_|install|exclusion|sanitation|trapping|trench|liquid|bora|pre_slab|bed_bug|flea|wasp|roach|plugging|foam_drill|dead_animal|stinging/;
+const ONE_TIME_SNAPSHOT_RE = /^one_time_|^area_addon_|install|exclusion|sanitation|trapping|trench|liquid|bora|pre_slab|bed_bug|powderpost|flea|wasp|roach|plugging|foam_drill|dead_animal|stinging/;
 const RECURRING_CATALOG_PREFIXES = [
   'pest_general_', 'pest_quarterly', 'pest_bimonthly', 'pest_monthly',
   'lawn_care_', 'lawn_program', 'lawn_6week', 'lawn_monthly',

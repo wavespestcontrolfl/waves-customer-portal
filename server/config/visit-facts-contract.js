@@ -1799,7 +1799,7 @@ const VISIT_FACTS_CONTRACT = {
   // (codex follow-up on #5190).
   bora_care: {
     label: 'Bora-Care wood treatment (basic form: one-time termite-adjacent wood treatment)',
-    catalogKeys: ['bora_care'],
+    catalogKeys: ['bora_care', 'powderpost_beetle'],
     voiceFill: true,
     // No pestActivityRatingFact: detectServiceLine reads "bora" as termite
     // (service-line-configs.js), and the technician's activity rating is enabled

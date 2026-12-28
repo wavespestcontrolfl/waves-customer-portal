@@ -15,6 +15,7 @@ const crypto = require('crypto');
 const express = require('express');
 const router = express.Router();
 const logger = require('../services/logger');
+const { addBeetleServices } = require('../services/pricing-engine/powderpost-beetle');
 const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
 const MODELS = require('../config/models');
 const { dispatchWithFallback } = require('../services/llm/call');
@@ -5987,6 +5988,7 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
       measurements: boraCareMeasurements,
     };
   }
+  if (sel.has('POWDERPOST_BEETLE')) addBeetleServices(services, o);
   if (sel.has('FIRE_ANT')) {
     services.fireAnt = { areaSqFt: o.fireAntAreaSqFt };
   }
@@ -6689,6 +6691,9 @@ router.post('/calculate-estimate', refuseOfficeOnlyProgramForTechnician, async (
         if (verdict.eligible) mapped.offerTiersAvailable = true;
       }
     } catch (_) { /* a convenience flag; the save decides */ }
+    const { bindGenerateEstimateAdjustments } = require('../services/pricing-engine/operator-price-adjustments');
+    mapped.bedBugMethodPrices = require('../services/bed-bug-method-prices')
+      .bedBugMethodPrices(v1Input, bindGenerateEstimateAdjustments(pricingEngine.generateEstimate, req.techRole === 'admin'));
     // Shared gate flags exposed to Admin EstimateToolViewV2 independently of replayed line stamps.
     Object.assign(mapped, require('../config/feature-gates').lawnV2FeatureFlags()); require('../services/pricing-engine/line-price-raises').attachAdminPriceRaiseFlag(mapped, req.techRole);
     // The linked member's current services at the tier this quote moves

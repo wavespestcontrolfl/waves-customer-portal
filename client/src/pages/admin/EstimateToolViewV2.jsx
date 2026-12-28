@@ -61,6 +61,7 @@ import { ExternalLink } from "lucide-react";
 import { AcceptedReplacementHomes, ReplacedStationPrices, termiteTermsFormValues } from "../../components/admin/TermiteStationSetup";
 import { useEstimateSend } from "../../components/admin/EstimateSendDialog";
 import { OfficeOnly, createEstimateTransport } from "../tech/walkupEstimateHelpers";
+import { BEETLE_DEFAULTS, BEETLE_FLOOR_OPTIONS, BEETLE_ITEM_OPTIONS, beetleFieldsFor, beetleRequestOptions } from "../../lib/beetleEstimate";
 import {
   buildManualDiscountPayload,
   buildServiceSpecificDiscountPayloads,
@@ -199,8 +200,10 @@ const LABEL_CHECKS = [
   // The trenching box confirms the label rate and treatment depth too ("Label rate and treatment depth confirmed").
   { productField: "trenchingProductKey", checkField: "trenchingLabelConfirmed", serviceField: "svcTrenching", name: "trenching", resolve: normalizeTrenchingProductKey, alsoConfirms: ["trenchingApplicationRate", "trenchingDepthFt"] },
 ];
-const LABEL_CHECK_FOR_FIELD = Object.fromEntries(LABEL_CHECKS.flatMap(({ productField, checkField, alsoConfirms = [] }) =>
-  [productField, ...alsoConfirms].map((field) => [field, checkField])));
+// The owner's review of a beetle heat price is for the job it was checked with, so a new size or place clears it too.
+const LABEL_CHECK_FOR_FIELD = Object.fromEntries([...LABEL_CHECKS.flatMap(({ productField, checkField, alsoConfirms = [] }) =>
+  [productField, ...alsoConfirms].map((field) => [field, checkField])),
+...["beetleItem", "beetleFloorBase", "beetleAreaSqFt"].map((field) => [field, "beetlePriceReviewed"])]);
 
 // The saved fields a reopen canonicalizes: each product field, and the trenching rate (pre-push audit 31).
 const CANONICAL_FIELDS = [
@@ -2544,6 +2547,35 @@ function pluggingSpacingOptions(turfPricingV2Available, currentSpacing) {
   ];
 }
 
+// The same bed bug job priced each way, for staff to offer side by side.
+function BedBugMethodPrices({ prices }) {
+  if (!prices) return null;
+  const labels = [["CHEMICAL", "Chemical"], ["HEAT", "Heat"], ["HYBRID", "Hybrid"]];
+  return <p className="m-0 text-14 text-ink-secondary">{labels.map(([key, label]) => `${label} ${prices[key] ? fmtInt(prices[key]) : "by quote"}`).join(" · ")}</p>;
+}
+
+function BeetleFields({ form, isWalkupScope }) {
+  const need = beetleFieldsFor(form);
+  return (
+    <>
+      <CheckboxV2 k="svcBeetle" label="Powderpost Beetle Treatment Service" />
+      {form.svcBeetle && (
+        <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200 grid grid-cols-1 sm:grid-cols-2 gap-x-3">
+          <Field label="What are the beetles in?" id="estimate-beetleItem" className="mb-4"><SelectV2 k="beetleItem" options={BEETLE_ITEM_OPTIONS} /></Field>
+          {need.floorBase && <Field label="What is under the floor?" id="estimate-beetleFloorBase" className="mb-4"><SelectV2 k="beetleFloorBase" options={BEETLE_FLOOR_OPTIONS} /></Field>}
+          {need.area && <Field label="Room size (sq ft)" id="estimate-beetleAreaSqFt" className="mb-4"><InputV2 k="beetleAreaSqFt" type="number" min="1" /></Field>}
+          {need.walls && <Field label="Wall length (ft)" id="estimate-beetleWallLinearFt" className="mb-4"><InputV2 k="beetleWallLinearFt" type="number" min="1" /></Field>}
+          {need.walls && <Field label="Wall height (ft)" id="estimate-beetleWallHeightFt" className="mb-4"><InputV2 k="beetleWallHeightFt" type="number" min="1" /></Field>}
+          <OfficeOnly hide={isWalkupScope}>
+            {need.vendorCost && <Field label="Vendor Cost" id="estimate-beetleSubcontractCost" className="mb-4"><InputV2 k="beetleSubcontractCost" type="number" min="1" /></Field>}
+            {need.review && <div className="sm:col-span-2"><CheckboxV2 k="beetlePriceReviewed" label="Owner reviewed this heat price. The estimate cannot be sent until this is checked." /></div>}
+          </OfficeOnly>
+        </div>
+      )}
+    </>
+  );
+}
+
 // No longer sold (owner 2026-12-27): each shows only on an estimate that already has it.
 function NewYardServicesFields({ form }) {
   return (
@@ -2960,6 +2992,7 @@ function EstimateToolViewV2({
     svcFireAnt: false,
     fireAntAreaSqFt: "",
     svcTickControl: false,
+    svcBeetle: false, ...BEETLE_DEFAULTS,
     tickAreaSqFt: "",
     fleaOfferKey: "flea_elimination_two_visit",
     fleaComplexity: "light",
@@ -3163,6 +3196,7 @@ function EstimateToolViewV2({
       "svcFireAnt",
       "svcTickControl",
       "svcBedbug",
+      "svcBeetle",
       "svcExclusion",
       "svcRodentGuarantee",
     ];
@@ -5414,6 +5448,7 @@ function EstimateToolViewV2({
       if (form.svcWasp) selectedServices.push("STING");
       if (form.svcRoach) selectedServices.push(roachSale(form));
       if (form.svcBedbug) selectedServices.push("BEDBUG");
+      if (form.svcBeetle) selectedServices.push("POWDERPOST_BEETLE");
       if (form.svcExclusion) selectedServices.push("EXCLUSION");
       if (form.svcRodentGuarantee) selectedServices.push("RODENT_GUARANTEE");
 
@@ -5681,6 +5716,7 @@ function EstimateToolViewV2({
         } : {}),
         ...(form.svcFireAnt ? { fireAntAreaSqFt: parsePositiveNumber(form.fireAntAreaSqFt) || undefined } : {}),
         ...(form.svcTickControl ? { tickAreaSqFt: parsePositiveNumber(form.tickAreaSqFt) || undefined } : {}),
+        ...(form.svcBeetle ? beetleRequestOptions(form) : {}),
         preslabSqft, preslabFooters: preslabFootersFromForm(form),
         preslabProductKey: form.preslabProductKey || "termidor_sc",
         preslabLabelConfirmed: !!form.preslabLabelConfirmed,
@@ -5865,9 +5901,11 @@ function EstimateToolViewV2({
         delete profile.measuredTurfSf;
       }
       if (trenchingPerimeterLF) profile.perimeterLF = trenchingPerimeterLF;
-      if (boracareSqft) {
+      // Beetle work on bare wood is Bora-Care priced from its own floor or wall size, never from the attic.
+      const beetleWithoutBoracare = !!form.svcBeetle && !form.svcBoracare;
+      if (boracareSqft && !beetleWithoutBoracare) {
         profile.atticSqFt = boracareSqft;
-      } else if (form.svcBoracare) {
+      } else if (form.svcBoracare || beetleWithoutBoracare) {
         // Surface-treatment (or attic-cleared) Bora-Care quote: don't inherit a
         // stale lookup attic value, or a surface-only job would be priced as
         // attic+surface. An invalid attic entry is still sent raw via options so
@@ -6995,6 +7033,7 @@ function EstimateToolViewV2({
                       // choices keep their defaults.)
                       termiteFootprintSqFt: "",
                       termitePerimeterLF: "",
+                      ...BEETLE_DEFAULTS,
                       boracareSqft: "",
                       boracareSurfaceLinearFt: "",
                       boracareSurfaceHeightFt: "",
@@ -9045,8 +9084,10 @@ function EstimateToolViewV2({
                       )}</OfficeOnly>
                     </div>
                   )}
+                  <BedBugMethodPrices prices={estimate?.bedBugMethodPrices} />
                 </div>
               )}
+              <BeetleFields form={form} isWalkupScope={isWalkupScope} />
               <SubGroupLabel className="mt-3">Rodent</SubGroupLabel>{" "}
               <div className="space-y-2">
               <div className="rounded-xs border-hairline border-zinc-200 bg-zinc-50/50 px-3 py-2">

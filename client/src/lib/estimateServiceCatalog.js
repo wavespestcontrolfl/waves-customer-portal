@@ -15,6 +15,7 @@
 // flag     the availability switch that must be on for this service to be offered
 
 import { ONE_TIME_LAWN_TREATMENTS } from './oneTimeLawnTreatment';
+import { BEETLE_QUESTIONS } from './beetleEstimate';
 
 const freq = (field, options) => ({ field, label: 'How many a year?', options });
 // Pest, lawn and shrub plans at a home: the customer picks from the plans we sell on their own estimate.
@@ -59,6 +60,9 @@ export const ESTIMATE_SERVICES = [
   { key: 'svcBedbug', label: 'Bed bug treatment', group: 'Pest', lines: ['bed_bug'], details: true,
     say: ['bed bug', 'bed bugs', 'bedbug', 'bedbugs'],
     ask: [{ field: 'bedbugRooms', label: 'How many rooms?', always: true, number: true }] },
+  { key: 'svcBeetle', label: 'Powderpost beetle treatment', group: 'Pest', lines: ['powderpost_beetle', 'bora_care'], details: true,
+    say: ['powderpost beetle', 'powderpost beetles', 'powder post beetle', 'powder post beetles', 'wood beetles'],
+    ask: BEETLE_QUESTIONS },
   { key: 'svcWasp', label: 'Bee and wasp nest removal', group: 'Pest', lines: ['stinging_insect'], details: true,
     say: ['bee', 'bees', 'wasp', 'wasps', 'hornet', 'hornets', 'yellow jackets', 'nest removal', 'wasp nest', 'stinging insects', 'mud daubers'] },
   { key: 'svcFireAnt', label: 'Fire ant yard treatment', group: 'Pest', lines: ['area_addon_fire_ant_yard'], flag: 'notSold', details: true, size: 'lawn',

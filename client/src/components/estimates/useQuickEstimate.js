@@ -12,7 +12,7 @@ const hasLawnSize = (tool) => Number(tool.form.lotSqFt) > 0 || tool.lawnSqFt > 0
 
 // Priced from their own inputs when they are the only service (lib/estimate-footprint.js). Everything else needs the
 // home or the lot: Generate refuses without one of them, also when the lawn was measured.
-const PRICED_ALONE = new Set(['svcBedbug', 'svcPreslab', 'svcBoracare', 'svcFoamRecurring', 'svcMisting', 'svcFireAnt', 'svcTickControl', 'svcPlugging']);
+const PRICED_ALONE = new Set(['svcBedbug', 'svcBeetle', 'svcPreslab', 'svcBoracare', 'svcFoamRecurring', 'svcMisting', 'svcFireAnt', 'svcTickControl', 'svcPlugging']);
 // A vehicle's cockroach treatment is one flat price; a home's reads the home.
 const isVehicle = (tool, service) => service.key === 'svcRoach' && tool.form.roachPlace === 'VEHICLE' && !tool.commercial;
 const pricedAlone = (tool, service) => PRICED_ALONE.has(service.key) || isVehicle(tool, service);

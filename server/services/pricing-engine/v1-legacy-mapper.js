@@ -368,6 +368,7 @@ const SERVICE_LABEL = {
   bed_bug_chemical: 'Bed Bug (Chemical)',
   bed_bug_heat: 'Bed Bug (Heat)',
   bed_bug: 'Bed Bug',
+  powderpost_beetle: 'Powderpost Beetle Treatment Service',
   wdo: 'WDO Inspection',
   wdo_inspection: 'WDO Inspection',
   flea: 'Flea Treatment',

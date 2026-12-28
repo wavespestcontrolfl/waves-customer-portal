@@ -521,7 +521,8 @@ const ADDON_PROGRAMS = Object.freeze({
   // The converted misting system (misting PR 2a): matchServiceProtocol routes its catalog keys (and the keyless plan phrase) to the
   // mosquito_misting program, which must be allowed here or the barrier fallback would hand the visit the barrier spray steps.
   mosquito: { any: ['mosquito', 'mosquito_misting'], fallback: 'mosquito' },
-  termite: { any: ['termite'], fallback: 'termite' },
+  // Beetle heat and vendor work applies no product.
+  termite: { any: ['termite'], fallback: 'termite', nonChemical: ['powderpost_beetle'] },
   rodent: {
     any: ['rodent'],
     fallback: 'rodent',
