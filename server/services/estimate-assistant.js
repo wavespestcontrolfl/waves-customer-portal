@@ -1600,14 +1600,20 @@ function estimateMentionsGermanRoach(context = {}) {
   return rows.some(isGermanRoachCleanoutContextRow);
 }
 
+function roachApproach(context) {
+  if (estimateMentionsGermanRoach(context)) {
+    return 'For German roaches, the cleanout runs as a multi-visit program — each visit targets the live population and the next generation to break the breeding cycle, with prep guidance so the treatment holds. The number of visits is shown on this estimate.';
+  }
+  const oneTimeRows = context.oneTime?.items || [];
+  if (oneTimeRows.some((row) => row?.service === 'pest_initial_roach' && /2 treatment visits/.test(row.detail || ''))) {
+    return 'For cockroaches, one price covers two visits about 14 days apart. We match the treatment to the kind of roach we find and treat where they live, and the second visit treats what is left. A prep email comes before the first visit.';
+  }
+  return 'For cockroaches, treatment targets harborage areas, entry points, and food and moisture sources, with follow-up based on the activity found at your property.';
+}
+
 function treatmentApproachForQuestion(question = '', context = {}) {
   const q = cleanText(question).toLowerCase();
-  if (/\b(roach|roaches|cockroach|cockroaches)\b/.test(q)) {
-    if (estimateMentionsGermanRoach(context)) {
-      return 'For German roaches, the cleanout runs as a multi-visit program — each visit targets the live population and the next generation to break the breeding cycle, with prep guidance so the treatment holds. The number of visits is shown on this estimate.';
-    }
-    return 'For cockroaches, treatment targets harborage areas, entry points, and food and moisture sources, with follow-up based on the activity found at your property.';
-  }
+  if (/\b(roach|roaches|cockroach|cockroaches)\b/.test(q)) return roachApproach(context);
   // Whole-word only: `ants\b` alone would match the suffix of "plants", and
   // watering questions ("can I water my plants after treatment?") route
   // through here via the safety branch.

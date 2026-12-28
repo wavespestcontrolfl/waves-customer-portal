@@ -257,18 +257,17 @@ describe('pest-control pricing hardening', () => {
     expect(unknown.lineItems.filter(line => line.service === 'pest_initial_roach')).toHaveLength(0);
 
     const specialty = generateEstimate({ homeSqFt: 2800, stories: 1, lotSqFt: 10000, services: { germanRoach: { severity: 'light' } } });
-    expect(specialty.lineItems.filter(line => line.service === 'german_roach')).toHaveLength(1);
-    expect(specialty.lineItems.filter(line => line.service === 'pest_initial_roach')).toHaveLength(0);
+    expect(specialty.lineItems.filter(line => line.service === 'german_roach')).toHaveLength(0);
+    expect(specialty.lineItems.filter(line => line.service === 'pest_initial_roach')).toHaveLength(1);
     expect(specialty.lineItems.filter(line => line.service === 'german_roach_initial')).toHaveLength(0);
-    expect(specialty.summary.oneTimeTotal).toBe(0);
-    expect(specialty.summary.specialtyTotal).toBe(350);
+    expect(specialty.summary.oneTimeTotal + specialty.summary.specialtyTotal).toBe(350);
     expect(specialty.summary.year1Total).toBe(350);
     expect(quickQuote({ homeSqFt: 2800, stories: 1, lotSqFt: 10000, services: { germanRoach: { severity: 'light' } } }).services).toContainEqual(
-      expect.objectContaining({ name: 'german_roach', price: 350 })
+      expect.objectContaining({ name: 'pest_initial_roach', price: 350 })
     );
 
     const noSeverity = generateEstimate({ homeSqFt: 2800, stories: 1, lotSqFt: 10000, services: { germanRoach: true } });
-    expect(noSeverity.summary.specialtyTotal).toBe(350);
+    expect(noSeverity.summary.oneTimeTotal + noSeverity.summary.specialtyTotal).toBe(350);
 
     const directDuplicate = generateEstimate({
       homeSqFt: 1800,
@@ -295,7 +294,7 @@ describe('pest-control pricing hardening', () => {
       },
     });
     expect(germanOverlap.pricingMetadata.manualReviewReasons).toContain('german_roach_initial_and_cleanout_both_selected');
-    expect(germanOverlap.lineItems.find(line => line.service === 'german_roach')).toEqual(expect.objectContaining({
+    expect(germanOverlap.lineItems.find(line => line.service === 'pest_initial_roach' && line.standalone)).toEqual(expect.objectContaining({
       requiresManualReview: true,
       manualReviewReasons: expect.arrayContaining(['german_roach_initial_and_cleanout_both_selected']),
     }));
@@ -332,11 +331,11 @@ describe('pest-control pricing hardening', () => {
       recurringCustomer: true,
       services: { germanRoach: { severity: 'light' } },
     });
-    const germanLine = germanCleanout.lineItems.find(line => line.service === 'german_roach');
+    const germanLine = germanCleanout.lineItems.find(line => line.service === 'pest_initial_roach');
     expect(germanLine.priceAfterDiscount).toBe(germanLine.price);
-    expect(germanLine.totalAfterDiscount ?? germanLine.total).toBe(350);
+    expect(germanLine.totalAfterDiscount ?? germanLine.price).toBe(350);
     expect(germanLine.discount.appliedDiscounts).toContainEqual(expect.objectContaining({ type: 'exclusion' }));
-    expect(germanCleanout.summary.specialtyTotal).toBe(350);
+    expect(germanCleanout.summary.oneTimeTotal + germanCleanout.summary.specialtyTotal).toBe(350);
   });
 
   test('one-time pest protocol example and invalid recurring baseline guard are stable', () => {

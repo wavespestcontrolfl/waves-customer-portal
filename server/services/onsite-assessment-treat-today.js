@@ -188,6 +188,8 @@ function violatesTreatTodayBookingPolicy(estimate, estData, { now = new Date(), 
     durationMinutes: Number(catalogRow?.default_duration_minutes) || 60,
     enforceDurationCutoff: true,
     enforceFunnelCombo: true,
+    // The two-day prep notice is for online booking; a technician already in the home can treat roaches now, as before.
+    enforcePrepLead: catalogRow?.service_key !== 'cockroach_control',
   });
   return verdict?.ok === false ? (verdict.code || 'booking_policy_refused') : null;
 }

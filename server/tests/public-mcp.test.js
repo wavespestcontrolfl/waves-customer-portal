@@ -248,6 +248,7 @@ describe('catalog tools', () => {
       'tree_shrub_6week',
       'lawn_care_quarterly',
       'german_roach_initial',
+      'german_roach',
       'top_dressing',
       'dethatching',
       'lawn_care_recurring',

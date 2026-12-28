@@ -1256,7 +1256,7 @@ const APPROVED_REACT_SERVICE_TEMPLATES = Object.freeze({
   lawnPestControl: 'lawn_pest_knockdown',
   oneTimeMosquito: 'one_time_mosquito',
   one_time_mosquito: 'one_time_mosquito',
-  germanRoach: 'german_roach_cleanout',
+  germanRoach: 'cockroach_control',
   german_roach: 'german_roach_cleanout',
   pestInitialRoach: 'cockroach_control',
   pest_initial_roach: 'cockroach_control',
@@ -1522,7 +1522,7 @@ function unknownServiceKeysError(services = {}) {
   // Retired (owner 2026-10-25): the legacy $100 three-visit German roach
   // initial series. Name the live program so the model re-quotes.
   if (Object.keys(services).includes('germanRoachInitial')) {
-    return 'germanRoachInitial is retired and cannot be quoted. Quote germanRoach (the German roach cleanout, one price for two visits) instead.';
+    return 'germanRoachInitial is retired and cannot be quoted. Quote pestInitialRoach (Cockroach Treatment, one price for two visits) instead.';
   }
   const unknown = Object.keys(services).filter((key) => !AGENT_ALLOWED_SERVICE_KEYS.has(key));
   if (!unknown.length) return null;

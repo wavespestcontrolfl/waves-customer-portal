@@ -375,6 +375,14 @@ describe('retiredSaleKeysVouchedByAcceptedEstimate', () => {
     expect([...retiredSaleKeysVouchedByAcceptedEstimate({ status: 'accepted', estimate_data: JSON.stringify(quarterly) })]).toEqual(['tree_shrub_quarterly']);
   });
 
+  test('a German roach cleanout quote, sent or accepted, still books as sold; the Cockroach Treatment vouches for nothing', () => {
+    const quote = (row) => ({ result: { oneTime: { items: [], specItems: [row] } } });
+    for (const row of [{ service: 'german_roach', name: 'German Roach Cleanout Service — 2 Visit Program', price: 350 }, { service: 'german_roach', name: 'Commercial German Roach Cleanout', price: 650, isCommercial: true }]) {
+      for (const status of ['sent', 'accepted']) expect([...retiredSaleKeysVouchedByAcceptedEstimate({ status, estimate_data: quote(row) })]).toEqual(['german_roach']);
+    }
+    expect(retiredSaleKeysVouchedByAcceptedEstimate({ status: 'accepted', estimate_data: quote({ service: 'pest_initial_roach', name: 'Cockroach Treatment Service', price: 350 }) }).size).toBe(0);
+  });
+
   test('only the retired row the quote actually carries is vouched for (codex r22)', () => {
     // A legacy 12x Premium quote is retired too, but was never sold as tree_shrub_quarterly.
     const premium = { recurring: { services: [{ name: 'Tree & Shrub Premium', visitsPerYear: 12 }] } };

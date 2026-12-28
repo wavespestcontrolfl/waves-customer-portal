@@ -2196,7 +2196,7 @@ describe('Agent Estimate recurring-customer flag control', () => {
     });
 
     expect(result.error).toMatch(/germanRoachInitial is retired/);
-    expect(result.error).toMatch(/Quote germanRoach/);
+    expect(result.error).toMatch(/Quote pestInitialRoach \(Cockroach Treatment/);
     expect(mockGenerateEstimate).not.toHaveBeenCalled();
   });
 });

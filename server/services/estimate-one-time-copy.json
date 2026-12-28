@@ -34,6 +34,37 @@
       "sub": "{Visits} targeted visits at one price — approve online and pick your first day. Licensed & insured, 100% guaranteed."
     }
   },
+  "cockroach_treatment": {
+    "outcome": "Your home back, every room and not just the kitchen. {Visits} targeted visits for German roaches and the larger native ones, 100% guaranteed.",
+    "outcomeNoGuarantee": "Your home back, every room and not just the kitchen. {Visits} targeted visits for German roaches and the larger native ones.",
+    "includes": [
+      "We find where the roaches live and match the treatment to the kind you have: German roaches in kitchens and baths, or larger native roaches coming in from outside",
+      "Crack-and-crevice treatment where roaches hide, such as cabinets, appliances and plumbing gaps",
+      "A prep email before your first visit: what to clear and how to get the most out of the treatment"
+    ],
+    "includesByVisits": {
+      "2": [
+        "Visit 2 about 14 days later: we check the activity and treat what is left"
+      ],
+      "default": []
+    },
+    "assurance": "If they come back, so do we — 100% guaranteed with the Waves Guarantee",
+    "terms": "Pay on service day. No recurring schedule, no contract.",
+    "aiTitle": "Waves AI built this treatment for cockroaches",
+    "aiBody": "Roach eggs can keep hatching after the first treatment, so one price covers both visits.",
+    "askChips": [
+      "How do you get rid of cockroaches?",
+      "How long until the roaches are gone?",
+      "What precautions should I follow for pets and children?",
+      "What should I do before the first visit?",
+      "When am I charged?"
+    ],
+    "hero": {
+      "eyebrow": "Your cockroach treatment",
+      "h1": "Hello {first}, your cockroach treatment quote is ready!",
+      "sub": "{Visits} targeted visits at one price. Approve online and pick your first day. Licensed & insured, 100% guaranteed."
+    }
+  },
   "one_time_pest": {
     "outcome": "One thorough visit that knocks the current problem down — no plan, no commitment.",
     "includes": [
