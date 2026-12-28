@@ -1,7 +1,8 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { missingReferences, newMisses } = require('../../scripts/doc-references');
+const { execFileSync } = require('child_process');
+const { missingReferences, newMisses, judgeMisses } = require('../../scripts/doc-references');
 
 const CODE = {
   'server/index.js': `
@@ -79,4 +80,42 @@ test('a doc may name a removed thing where it says so, and history is not checke
 
 test('only misses outside the baseline fail', () => {
   expect(newMisses(['a.md :: x.js', 'a.md :: y.js'], ['a.md :: x.js', 'b.md :: y.js'])).toEqual(['a.md :: y.js']);
+});
+
+describe('who a miss belongs to', () => {
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: root, encoding: 'utf8' });
+  const write = (file, text) => {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), text);
+  };
+  const commit = () => { git('add', '-A'); git('commit', '-qm', 'x'); };
+  const judge = (ref = 'refs/pull/7/merge') => judgeMisses({ root, env: { GITHUB_REF: ref }, baseline: [] });
+  const CLASH = 'docs/guide.md :: server/routes/dogs.js';
+
+  // main holds a clash two merged PRs made together, then a branch starts.
+  beforeEach(() => {
+    git('init', '-q', '-b', 'main');
+    Object.entries(CODE).forEach(([file, body]) => write(file, body));
+    write('docs/guide.md', 'See `server/routes/dogs.js`.');
+    write('docs/cats.md', 'See `server/routes/cats.js`.');
+    commit();
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    git('checkout', '-qb', 'work');
+  });
+
+  test('on main a clash is reported and never fails, so it cannot hold a release', () => {
+    expect(judge('refs/heads/main')).toEqual({ own: [], onMain: [CLASH] });
+  });
+
+  test('a PR fails for the miss it makes, not for the one already on main', () => {
+    fs.rmSync(path.join(root, 'server/routes/cats.js'));
+    commit();
+    expect(judge()).toEqual({ own: ['docs/cats.md :: server/routes/cats.js'], onMain: [CLASH] });
+    expect(git('worktree', 'list').trim().split('\n')).toHaveLength(1);
+  });
+
+  test('without a main to compare with, every miss fails', () => {
+    git('update-ref', '-d', 'refs/remotes/origin/main');
+    expect(judge()).toEqual({ own: [CLASH], onMain: [] });
+  });
 });

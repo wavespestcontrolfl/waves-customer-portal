@@ -45,6 +45,7 @@ const SERVICES = [
   ['pest', 'Pest', /pest/i],
   ['other', 'Other', /./],
 ];
+const serviceName = (key) => SERVICES.find(([own]) => own === key)?.[1] || (key === 'returns' ? 'Free return visits' : 'Free assessments');
 const NO_PRODUCTS_EXPECTED = /inspection|assessment|appointment|estimate|trap.*(check|follow[- ]?up)|additional.*trap/i;
 // In SQL: a visit closed as no treatment, or as done without a product. Its products are $0 because nothing was applied.
 const UNTREATED = `(COALESCE(sr.structured_notes->>'noPesticideApplied', '') = 'true' OR COALESCE(sr.structured_notes->>'visitOutcome', '') IN (${NON_PERFORMED_VISIT_OUTCOMES.map((outcome) => `'${outcome}'`).join(', ')}))`;
@@ -78,7 +79,7 @@ const finished = (db) => db('job_costs as jc')
 const ledger = (db, from, to) => finished(db).whereBetween('jc.service_date', [from, to]);
 
 const visitRows = (db, from, to) => ledger(db, from, to)
-  .select('jc.id', 'jc.scheduled_service_id', 'jc.technician_id', 'jc.service_date', 'jc.service_type', 'jc.revenue', 'jc.labor_cost', 'jc.drive_cost',
+  .select('jc.id', 'jc.customer_id', 'jc.scheduled_service_id', 'jc.technician_id', 'jc.service_date', 'jc.service_type', 'jc.revenue', 'jc.labor_cost', 'jc.drive_cost',
     'jc.products_cost', 'jc.total_cost', 'jc.products_used', 'jc.charged_on_job_minutes', 'jc.charged_drive_minutes', 'ss.followup_included', 'ss.estimated_duration_minutes', 'ss.time_on_site_adjusted_minutes', 'ss.service_time_minutes', 'ss.service_key_snapshot', 'ss.service_category_snapshot', 'jc.service_record_id', 'sr.structured_notes',
     db.raw('(COALESCE(ss.is_callback, false) OR COALESCE(sr.is_callback, false)) AS is_callback'), db.raw(`${UNTREATED} AS untreated`));
 
@@ -199,6 +200,9 @@ function priceVisit(visit, context) {
   return {
     ...time,
     id: visit.id,
+    customerId: visit.customer_id,
+    visitId: visit.scheduled_service_id,
+    day: dateOnlyString(visit.service_date),
     month: dateOnlyString(visit.service_date).slice(0, 7),
     key: serviceKeyOf(visit),
     billed: toCents(visit.revenue),
@@ -339,9 +343,8 @@ async function plansOf(db, rows) {
   ]);
 }
 
-async function readMargins(db, months, now) {
-  const list = monthsBetween(now, months);
-  const [from, to] = [`${list[0]}-01`, etDateString(now)];
+/** Every finished visit between two days, priced on both bases. */
+async function pricedVisits(db, from, to) {
   // A row typed in by hand can hold anything in its product list.
   const rows = (await visitRows(db, from, to)).map((row) => ({ ...row, products_used: Array.isArray(row.products_used) ? row.products_used.filter((used) => UUID.test(used?.product_id)) : [] }));
   const buyerRate = await resolveConfiguredLaborRate(db, { preferPricingConfig: true });
@@ -353,7 +356,13 @@ async function readMargins(db, months, now) {
     cards: await cardsByTechnician(db, new Set(rows.map((row) => row.technician_id)), to),
     plans: await plansOf(db, rows),
   };
-  const visits = rows.map((row) => priceVisit(row, context));
+  return { buyerRate, visits: rows.map((row) => priceVisit(row, context)) };
+}
+
+async function readMargins(db, months, now) {
+  const list = monthsBetween(now, months);
+  const [from, to] = [`${list[0]}-01`, etDateString(now)];
+  const { buyerRate, visits } = await pricedVisits(db, from, to);
   const catalog = await catalogOf(db, visits, now);
   const rowOf = (key, name) => {
     const own = visits.filter((visit) => visit.key === key);
@@ -362,7 +371,7 @@ async function readMargins(db, months, now) {
     return { key, name, ...figures(own, buyerRate), months: byMonth, productLines: productLines(own, catalog) };
   };
   const services = SERVICES.map(([key, name]) => rowOf(key, name)).filter((row) => row.visits || row.key !== 'other');
-  const free = [rowOf('returns', 'Free return visits'), rowOf('assessments', 'Free assessments')];
+  const free = ['returns', 'assessments'].map((key) => rowOf(key, serviceName(key)));
   const total = figures(visits, buyerRate);
   return {
     from,
@@ -383,4 +392,4 @@ function getRealMargins(db, { months = PERIODS[0], now = new Date() } = {}) {
   return db.transaction((trx) => readMargins(trx, months, now), { isolationLevel: 'repeatable read', readOnly: true });
 }
 
-module.exports = { PERIODS, NO_PRODUCTS_EXPECTED, UNTREATED, finished, getRealMargins, serviceKeyOf, visitsLeftOut };
+module.exports = { PERIODS, NO_PRODUCTS_EXPECTED, UNTREATED, finished, getRealMargins, pricedVisits, serviceKeyOf, serviceName, visitsLeftOut };

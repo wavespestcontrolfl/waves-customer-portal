@@ -10,10 +10,9 @@
  * Reads git and files only. Writes nothing in the checkout.
  */
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { currentDocs, missingReferences, repoFiles, saysGone } = require('./doc-references');
+const { currentDocs, missingAt, missingReferences, repoFiles, saysGone } = require('./doc-references');
 
 const ROOT = path.join(__dirname, '..');
 const MAIN = 'origin/main';
@@ -127,22 +126,10 @@ function areaForDate(date) {
   return AREAS[week % AREAS.length][0];
 }
 
-function mentionsAt(root, commit) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'doc-score-'));
-  const tree = path.join(dir, 'tree');
-  try {
-    git(root, 'worktree', 'add', '--detach', '--quiet', tree, commit);
-    return missingReferences(tree).length;
-  } finally {
-    git(root, 'worktree', 'remove', '--force', tree);
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-}
-
 function score(root, now = Date.now()) {
   const weekAgo = new Date(now - 7 * DAY_MS).toISOString();
   const before = git(root, 'rev-list', '-1', '--first-parent', `--before=${weekAgo}`, MAIN).trim();
-  return { now: mentionsAt(root, MAIN), weekAgo: before ? mentionsAt(root, before) : null };
+  return { now: missingAt(root, MAIN).length, weekAgo: before ? missingAt(root, before).length : null };
 }
 
 const COMMANDS = {

@@ -125,7 +125,7 @@ describe('Follow-ups', () => {
     expect(screen.getByTestId('count')).toHaveTextContent('5');
     expect([VISITS, MONEY, HELD, ALERTS].map(asked)).toEqual([0, 0, 0, 0]);
     expect(screen.queryByRole('button', { name: /^(Move|Release|Done|Missed)/ })).toBeNull();
-    expect(linkTo('Close Pat Sample')[1]).toMatchObject({ completeService: 'v2', date: '2026-12-23' });
+    expect(linkTo('Close Pat Sample')[1]).toEqual({ tab: 'schedule', completeService: 'v2', date: '2026-12-23', completeSheet: '1' });
     expect(rowsOf('On hold')[0]).toContain('Back in January');
     // A visit past the days a technician can open it only says it is due; the office books it.
     expect(screen.queryByRole('link', { name: /Late Sample/ })).toBeNull();
@@ -360,7 +360,9 @@ describe('Follow-ups', () => {
         'Sam SampleQuarterly Pest ControlDec 22, Tech OneCloseMissed',
         'No FlagQuarterly Pest ControlDec 21, Tech OneClose',
       ]);
-      expect(linkTo('Close Kim Sample')).toEqual(['/admin/dispatch', { tab: 'schedule', date: '2026-12-25', completeService: 'v-b' }]);
+      expect(linkTo('Close Kim Sample')).toEqual(['/admin/dispatch', { tab: 'schedule', date: '2026-12-25', completeService: 'v-b', completeSheet: '1' }]);
+      // A day that is over keeps the full form, the only one with the quiet late closeout.
+      expect(linkTo('Close Sam Sample')).toEqual(['/admin/dispatch', { tab: 'schedule', date: '2026-12-22', completeService: 'v-a' }]);
       expect(linkTo(/^Kim Sample/)).toEqual(['/admin/dispatch', { tab: 'schedule', date: '2026-12-25', appointment: 'v-b' }]);
     });
 
