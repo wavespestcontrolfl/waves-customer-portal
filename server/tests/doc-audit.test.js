@@ -44,8 +44,13 @@ test('a name the last merges took out of the code is listed with the doc that st
   expect(daily(root, 1)).toMatchObject({ merges: 0, lost: [] });
 });
 
-test('a name that only moved to another file is not listed', () => {
-  merge('Move tips', { 'server/tips.js': 'const tip_total = 2;', 'server/rates.js': 'const oldTipRate = 1;' }, 2);
+test.each([
+  ['moved to another file', { 'server/rates.js': 'const oldTipRate = 1;' }],
+  ['is now the name of a file', { 'server/oldTipRate.js': '' }],
+  ['is only used by a test', { 'server/tests/tips.test.js': 'oldTipRate();' }],
+  ['is called retired by the doc', { 'docs/tips.md': 'The old `oldTipRate` was retired.' }],
+])('a removed name is not listed when it %s', (_, files) => {
+  merge('Tips by hour', { 'server/tips.js': 'const tip_total = 2;', ...files }, 2);
   expect(daily(root, 26).lost).toEqual([]);
 });
 

@@ -13,7 +13,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { currentDocs, missingReferences, repoFiles } = require('./doc-references');
+const { currentDocs, missingReferences, repoFiles, saysGone } = require('./doc-references');
 
 const ROOT = path.join(__dirname, '..');
 const MAIN = 'origin/main';
@@ -60,9 +60,9 @@ function mergesSince(root, hours, now = Date.now()) {
   });
 }
 
-// Names in backticks that look like code: camelCase, snake_case or CAPS.
+// Names in backticks that look like code (camelCase, snake_case or CAPS), unless the doc says there that they are gone.
 function namesInDoc(text) {
-  const spans = [...text.matchAll(/`([^`\n]+)`/g)].flatMap((span) => span[1].match(NAME) || []);
+  const spans = [...text.matchAll(/`([^`\n]+)`/g)].filter((span) => !saysGone(text, span)).flatMap((span) => span[1].match(NAME) || []);
   return new Set(spans.filter((name) => /[a-z][A-Z]|_/.test(name)));
 }
 
@@ -81,8 +81,10 @@ function lostNames(root, merges, files, docs) {
   const oldest = `${merges.at(-1).sha}^`;
   const lines = git(root, 'diff', '-U0', oldest, MAIN, '--', ...CODE_FOLDERS).split('\n').filter((line) => line.startsWith('-'));
   const removed = new Set(lines.flatMap((line) => line.match(NAME) || []).filter((name) => inDocs.has(name)));
-  for (const file of files.filter((f) => CODE.test(f) && !TEST.test(f))) {
-    for (const name of read(root, file).match(NAME) || []) removed.delete(name);
+  // Still there: in any code or test, or as the name of a file.
+  for (const file of files) {
+    const text = CODE.test(file) || /\.(plist|pbxproj)$/.test(file) ? read(root, file) : '';
+    for (const name of `${file} ${text}`.match(NAME) || []) removed.delete(name);
   }
   return [...removed].sort().map((name) => `${name} :: ${[...inDocs.get(name)].join(', ')}`);
 }
