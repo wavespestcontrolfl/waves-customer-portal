@@ -510,7 +510,7 @@ function buildRows() {
 
   add('termite_trenching', () => rangeRow({
     key: 'termite_trenching',
-    name: 'Termite Trenching (liquid barrier)',
+    name: 'Termite Trenching (liquid termite barrier)',
     unit: 'per job',
     // Typical homes' perimeters (the engine's own footprint-to-perimeter
     // estimate at typical landscape complexity) x every product, at
