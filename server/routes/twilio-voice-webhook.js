@@ -5157,22 +5157,21 @@ router.post('/conference-hold-facts', async (req, res) => {
 });
 
 function callStatusMetadataPatch(trx, { existing = null, isOutbound, callStatus, callEndedAt }) {
-  if (!TERMINAL_CALL_STATUSES.has(callStatus)) return {};
+  if (!TERMINAL_CALL_STATUSES.has(callStatus) || (isOutbound && !callEndedAt)) return {};
+  // Without a usable Twilio time, an inbound call keeps when we heard it was over, under its own key: ended_at stays
+  // Twilio's time for every other reader, and only the call card (services/call-screen-pop.js) reads this one.
+  const baseExpr = `jsonb_build_object('${callEndedAt ? 'ended_at' : 'hangup_seen_at'}', ?::text) || COALESCE(metadata, '{}'::jsonb)`;
+  const at = [callEndedAt || new Date().toISOString()];
   const abandonScreen = !isOutbound && parseJsonObject(existing?.metadata).preconnect_screen === 'gated';
   if (abandonScreen) {
-    const baseExpr = callEndedAt
-      ? "jsonb_build_object('ended_at', ?::text) || COALESCE(metadata, '{}'::jsonb)"
-      : "COALESCE(metadata, '{}'::jsonb)";
     return {
       metadata: trx.raw(
         `jsonb_set(${baseExpr}, '{preconnect_screen}', '"abandoned"'::jsonb, true)`,
-        callEndedAt ? [callEndedAt] : [],
+        at,
       ),
     };
   }
-  return callEndedAt
-    ? { metadata: trx.raw("jsonb_build_object('ended_at', ?::text) || COALESCE(metadata, '{}'::jsonb)", [callEndedAt]) }
-    : {};
+  return { metadata: trx.raw(baseExpr, at) };
 }
 
 function isSilentVoicemailRoute(blockResult, screenReentry, langReentry) {

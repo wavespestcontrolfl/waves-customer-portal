@@ -105,8 +105,9 @@ export default function useCallScreenPop(enabled) {
   const openedFromLinkRef = useRef(null);
   const endedCallsRef = useRef(new Map());
 
-  // A ring, answer or read that lands after the hang-up signal must not bring the call back to life.
+  // Once a signal or a read says the caller hung up, nothing that lands later may bring the call back to life.
   const withHangup = useCallback((call) => {
+    if (call.state === 'ended' && call.ended_at) endedCallsRef.current.set(call.call_id, call.ended_at);
     const endedAt = endedCallsRef.current.get(call.call_id);
     return endedAt ? { ...call, state: 'ended', ended_at: endedAt } : call;
   }, []);

@@ -420,6 +420,22 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
       expect(bar()).toHaveTextContent('Call ended');
     });
 
+    it('keeps a hang-up learned on reconnect when an older detail read lands after it', async () => {
+      const answer = global.fetch;
+      let landOldRead;
+      global.fetch = vi.fn((url) => (url.endsWith('/active') ? answer(url) : new Promise((resolve) => { landOldRead = () => resolve(answer(url)); })));
+      renderPop();
+      await signal();
+      server.active = [payload({ state: 'ended', ended_at: iso(T0) })];
+      await act(async () => { socketHandlers.connect(); });
+      expect(bar()).toHaveTextContent('Call ended');
+      await act(async () => { landOldRead(); });
+      expect(screen.getByText(/On site · Quarterly Pest · Adam/)).toBeInTheDocument();
+      expect(bar()).toHaveTextContent('Call ended');
+      await pass(15 * MIN + 10 * 1000);
+      expect(bar()).toBeNull();
+    });
+
     it('recovers a missed hang-up on reconnect: inside the window it says ended, after it the card closes', async () => {
       renderPop();
       await signal();

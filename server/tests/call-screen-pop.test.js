@@ -201,6 +201,12 @@ describe('call end signal', () => {
     expect(io.to).not.toHaveBeenCalled();
   });
 
+  test('a call saved without a Twilio time still gives a reconnecting card its closing time', async () => {
+    const row = { id: CALL_ID, customer_id: null, from_phone: '+19415550101', status: 'completed', created_at: '2035-01-02T15:00:00Z', metadata: { hangup_seen_at: '2035-01-02T15:04:00.000Z' } };
+    const detail = await buildScreenPopForCall(row, { now: new Date('2035-01-02T15:30:00Z'), db: jest.fn(() => makeChain([])) });
+    expect(detail).toMatchObject({ state: 'ended', ended_at: '2035-01-02T15:04:00.000Z' });
+  });
+
   test('uses the current time when the row has no hang-up stamp, and stays silent when no call matches', async () => {
     const before = Date.now();
     const { emit } = await endCall({ id: CALL_ID, status: 'no-answer', created_at: '2035-01-02T15:00:00Z', metadata: {} });

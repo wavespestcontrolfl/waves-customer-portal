@@ -154,6 +154,18 @@ describe('POST /call-status Twilio failure alert filter', () => {
     expect(notifyInboundCallEnded.mock.calls).toEqual(told ? [[{ callSid: body.CallSid }]] : []);
   });
 
+  test.each([
+    ['a usable Twilio time', { Timestamp: 'Tue, 08 Dec 2026 10:29:59 +0000' }, 'ended_at', '2026-12-08T10:29:59.000Z'],
+    ['no Twilio time', {}, 'hangup_seen_at', '2026-12-08T10:30:00.000Z'],
+  ])('saves when the caller hung up with %s', async (_label, patch, key, at) => {
+    setupCallStatusDb({ rowOverrides: { created_at: new Date('2026-12-08T10:29:00.000Z') } });
+    let trx;
+    const run = db.transaction;
+    db.transaction = jest.fn((fn) => run((t) => { trx = t; return fn(t); }));
+    await callStatusHandler({ body: baseInboundNoAnswer(patch) }, mockRes());
+    expect(trx.raw).toHaveBeenCalledWith(expect.stringContaining(`jsonb_build_object('${key}', ?::text)`), [at]);
+  });
+
   test('answers Twilio without waiting for the call card, and survives its failure', async () => {
     setupCallStatusDb();
     let fail;

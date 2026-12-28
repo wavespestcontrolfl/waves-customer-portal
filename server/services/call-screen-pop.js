@@ -62,7 +62,7 @@ function callStateOf(call, nowMs) {
 
 // Only the hang-up time /call-status stamped. A terminal status alone can be a missed dial whose caller is still
 // leaving a voicemail, and the card closes itself on this time.
-const hangupAt = (call) => parseMeta(call.metadata).ended_at || null;
+const hangupAt = (call) => { const meta = parseMeta(call.metadata); return meta.ended_at || meta.hangup_seen_at || null; };
 
 function isWithinScreenPopWindow(call, nowMs) {
   if (callStateOf(call, nowMs) !== 'ended') return true;
