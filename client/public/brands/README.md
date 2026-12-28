@@ -135,5 +135,14 @@ From the maker's own website, or its own YouTube channel where the site could no
 | `roundup.png` | Roundup | `https://roundup.com/on/demandware.static/Sites-Roundup-Site/-/default/dw09cf0d45/images/favicon-180.png` (fetched 2026-12-26) |
 | `sepro.png` | SePRO | `https://www.seproscientific.com/apple-touch-icon.png` (fetched 2026-12-26) |
 | `sumitomo.png` | Sumitomo Biorational | `https://www.sumitomobiorational.com/wp-content/uploads/2026/02/favicon.png` (fetched 2026-12-26) |
+| `carlisle.png` | Sparta (Carlisle FoodService) | `https://www.carlislefsp.com/sites/all/themes/fsp_adaptive/images/touch-icons/default.png` (fetched 2026-12-27) |
+| `echo.png` | Echo | `https://www.youtube.com/@echousa` (channel picture, cropped; fetched 2026-12-27) |
+| `grandpa-gus.png` | Grandpa Gus's | `https://www.grandpagus.com/cdn/shop/files/Property_1_color_Property_2_positive_1.png` (resized; fetched 2026-12-27) |
+| `red-devil.png` | Red Devil | `https://www.reddevil.com/Portals/0/favicon.ico` (fetched 2026-12-27) |
+| `swan.png` | Swan | `https://swanhose.com/cdn/shop/files/495f98c7-c1dc-422f-8556-85ab4d6d9b48_5fd7093d-c1f3-4247-85e6-f16579a24ab7_96x96.png` (fetched 2026-12-27) |
+| `tcp-global.png` | TCP Global | `https://tcpglobal.com/cdn/shop/files/TCP-Favicon.png` (resized; fetched 2026-12-27) |
+| `utopia.png` | Utopia | `https://www.youtube.com/@UtopiaDeals` (channel picture, cropped; fetched 2026-12-27) |
+| `workpro.png` | WORKPRO | `https://workprotools.com/cdn/shop/files/334e4c439e4ffeba7281d27ec6db6cc.png` (resized; fetched 2026-12-27) |
+| `zoecon.svg` | Zoecon | `https://www.zoecon.com/-/media/project/oneweb/zoecon/images/home/zoecon-logo.svg` (fetched 2026-12-27) |
 
 From `simple-icons` 16.41.0 (CC0), in the brand's listed color: `ford.svg`, `honda.svg`.
