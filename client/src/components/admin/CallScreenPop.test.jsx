@@ -467,6 +467,37 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
       expect(bar()).toHaveTextContent('Live call 125:00');
     });
 
+    it('running out never loses a newer call that a reconnect is about to find', async () => {
+      const answer = global.fetch;
+      let held = false;
+      renderPop();
+      await signal({ state: 'ended', ended_at: iso(T0) });
+      // A second call was missed while this browser was offline, and the reconnect read is still out.
+      global.fetch = vi.fn((url) => {
+        if (!url.endsWith('/active') || held) return answer(url);
+        held = true;
+        return new Promise(() => {});
+      });
+      await act(async () => { socketHandlers.connect(); });
+      server.active = [payload({ call_id: 'call-b', caller_name: 'Newer Caller' })];
+      await pass(15 * MIN + 10 * 1000);
+      expect(bar()).toHaveTextContent('Live call');
+    });
+
+    it('running out never cancels another call that is still loading', async () => {
+      const answer = global.fetch;
+      let landDetail;
+      render(<MemoryRouter><CallScreenPop /><Link to="/admin/schedule?callPop=call-b">banner</Link></MemoryRouter>);
+      await signal({ state: 'ended', ended_at: iso(T0) });
+      await pass(14 * MIN);
+      global.fetch = vi.fn((url) => new Promise((resolve) => { landDetail = () => resolve(answer(url)); }));
+      fireEvent.click(screen.getByText('banner'));
+      await pass(2 * MIN);
+      expect(bar()).toBeNull();
+      await act(async () => { landDetail(); });
+      expect(bar()).toHaveTextContent('Live call');
+    });
+
     it('starts the 15 minutes again when the banner is tapped while the ended card is still up', async () => {
       server.detail[CALL] = { state: 'ended', ended_at: iso(T0) };
       const link = `/admin/schedule?callPop=${CALL}`;

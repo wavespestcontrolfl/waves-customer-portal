@@ -62,7 +62,7 @@ function useCloseAfterHangup(call, openedFromLinkRef, close) {
     const check = () => {
       const link = openedFromLinkRef.current;
       const countFrom = Math.max(endedMs, link?.callId === callId ? link.at : 0);
-      if (Date.now() >= countFrom + CLOSE_AFTER_HANGUP_MS) close();
+      if (Date.now() >= countFrom + CLOSE_AFTER_HANGUP_MS) close(callId);
     };
     check();
     const id = setInterval(check, 10 * 1000);
@@ -222,7 +222,12 @@ export default function useCallScreenPop(enabled) {
     if (activeCall?.call_id) { dismissedRef.current.add(activeCall.call_id); saveDismissed(dismissedRef.current); }
     setActiveCall(null); setDetail(null); setLoadingDetail(false); setOpen(false);
   }, [activeCall?.call_id]);
-  useCloseAfterHangup(activeCall, openedFromLinkRef, dismiss);
+  // The card may run out while another call is loading, or while a reconnect is asking for newer calls. Neither is lost.
+  const expire = useCallback((callId) => {
+    setActiveCall((prev) => (prev?.call_id === callId ? null : prev));
+    if (activeCallIdRef.current === callId) { dismiss(); hydrateActive(); }
+  }, [dismiss, hydrateActive]);
+  useCloseAfterHangup(activeCall, openedFromLinkRef, expire);
 
   const selectProperty = useCallback((propertyId) => {
     if (activeCall?.call_id) void loadDetail(activeCall.call_id, propertyId);

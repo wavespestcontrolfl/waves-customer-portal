@@ -166,7 +166,10 @@ describe('POST /call-status Twilio failure alert filter', () => {
     expect(trx.raw).toHaveBeenCalledWith(expect.stringContaining(`jsonb_build_object('${key}', ?::text)`), [at]);
   });
 
-  test('saves the hang-up time on a row first created by the end of the call', async () => {
+  test.each([
+    ['the Twilio time when a late callback carries one', { Timestamp: 'Tue, 08 Dec 2026 09:00:00 +0000' }, '2026-12-08T09:00:00.000Z'],
+    ['now when it carries none', {}, '2026-12-08T10:30:00.000Z'],
+  ])('a row first created by the end of the call saves %s', async (_label, patch, at) => {
     const insert = jest.fn().mockResolvedValue([1]);
     const chain = new Proxy({}, { get: (_t, prop) => {
       if (prop === 'insert') return insert;
@@ -177,9 +180,9 @@ describe('POST /call-status Twilio failure alert filter', () => {
     const trx = Object.assign(jest.fn(() => chain), { raw: jest.fn(async () => ({ rows: [] })) });
     db.mockImplementation(() => chain);
     db.transaction = jest.fn(async (fn) => fn(trx));
-    await callStatusHandler({ body: baseInboundNoAnswer({ CallStatus: 'completed' }) }, mockRes());
+    await callStatusHandler({ body: baseInboundNoAnswer({ CallStatus: 'completed', ...patch }) }, mockRes());
     const row = insert.mock.calls.map(([r]) => r).find((r) => r.twilio_call_sid);
-    expect(JSON.parse(row.metadata)).toMatchObject({ source: 'status_callback', hangup_seen_at: '2026-12-08T10:30:00.000Z' });
+    expect(JSON.parse(row.metadata)).toMatchObject({ source: 'status_callback', hangup_seen_at: at });
   });
 
   test('answers Twilio without waiting for the call card, and survives its failure', async () => {
