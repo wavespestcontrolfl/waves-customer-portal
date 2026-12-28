@@ -1,11 +1,13 @@
 'use strict';
 
-// Every Diagnose read, kept one year for staff only (owner 2026-12-27): its photos, what it showed, what was tapped and how fast, and
-// the owner's own name for it. This is how the reads are proven before a technician is alone with them. Never a customer reader.
+// Every Diagnose read, for staff only (owner 2026-12-27): its photos, what it showed, what was tapped and how fast, and the owner's own
+// name for it. One read on a visit stays with the visit and shows on the home's past visits (owner 2026-12-28); the others go after a
+// year. Never a customer reader.
 const crypto = require('crypto');
 const db = require('../models/db');
 const logger = require('./logger');
 const PhotoService = require('./photos');
+const { getEntry } = require('./species-catalog');
 
 const PREFIX = 'diagnose-reads/';
 const TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
@@ -54,13 +56,46 @@ async function noteRead({ id, technicianId, tapped, seconds, used, ownerSlug }) 
   return (await own.update(change)) === 1;
 }
 
-/** Photos and reads over a year old go. A photo that would not delete keeps its read, so the next run tries again. */
+// The name a person gave it: the owner's Save, else what Use put on the visit. A row that was only opened names nothing.
+function namedBy({ owner_slug: saved, shown }) {
+  const slugs = saved ? [saved] : shown.filter(({ used }) => used).map(({ slug }) => slug);
+  return slugs.map((slug) => getEntry(slug)?.common_name).filter(Boolean).join(' + ') || null;
+}
+
+/** What was diagnosed on each of these visits, oldest first: Map(visit id -> [{ id, name, photos }]), `name` null when nobody named it,
+ *  `photos` how many there are to show. A failed read is an empty map: it never takes the visits themselves away. */
+async function diagnosesByVisit(visitIds, conn = db) {
+  const ids = visitIds.filter(Boolean);
+  const byVisit = new Map();
+  if (!ids.length) return byVisit;
+  try {
+    const rows = await conn('diagnose_reads').whereIn('scheduled_service_id', ids).where({ shows: 'problem' }).orderBy('created_at')
+      .select('id', 'scheduled_service_id', 'photo_keys', 'shown', 'owner_slug');
+    for (const row of rows) {
+      const one = { id: row.id, name: namedBy(row), photos: row.photo_keys.length };
+      if (one.name || one.photos) byVisit.set(row.scheduled_service_id, [...(byVisit.get(row.scheduled_service_id) || []), one]);
+    }
+  } catch (err) {
+    logger.warn(`[diagnose-reads] visits not read: ${codeOf(err)}`);
+  }
+  return byVisit;
+}
+
+/** One photo of a read made on a visit: { customerId, load }, or null when there is none. The caller checks who may see that customer
+ *  before it loads. */
+async function visitPhoto(id, index) {
+  const row = await db('diagnose_reads as r').join('scheduled_services as ss', 'ss.id', 'r.scheduled_service_id').where('r.id', id).first('r.photo_keys', 'ss.customer_id');
+  const key = row?.photo_keys[index];
+  return key ? { customerId: row.customer_id, load: () => PhotoService.getPhotoBuffer(key) } : null;
+}
+
+/** Photos and reads over a year old go, but for the ones on a visit. A photo that would not delete keeps its read, so the next run tries again. */
 async function purgeOldReads({ limit = 200 } = {}) {
-  const old = await reads().whereRaw("created_at < now() - interval '1 year'").orderBy('created_at').limit(limit).select('id', 'photo_keys');
+  const old = await reads().whereNull('scheduled_service_id').whereRaw("created_at < now() - interval '1 year'").orderBy('created_at').limit(limit).select('id', 'photo_keys');
   let gone = 0;
   for (const { id, photo_keys: keys } of old) gone += await removeRead(id, keys);
   if (gone) logger.info(`[diagnose-reads] removed ${gone} read(s) older than a year`);
   return gone;
 }
 
-module.exports = { noteRead, purgeOldReads, saveRead };
+module.exports = { diagnosesByVisit, noteRead, purgeOldReads, saveRead, visitPhoto };

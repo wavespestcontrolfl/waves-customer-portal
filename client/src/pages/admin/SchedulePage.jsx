@@ -7482,9 +7482,20 @@ function VisitSheetButtons({ card, onOpen, D }) {
   const sheets = [
     !card.hideTank && ["tank", "Tank"],
     ["mix", "Other products"],
-    ["lawn", "tree_shrub", "pest"].includes(mixLineOf(card)) && ["photo", "Diagnose"],
   ].filter(Boolean);
   return sheets.map(([sheet, label]) => <button key={sheet} type="button" onClick={() => onOpen(sheet)} style={{ ...D.action, flex: "1 0 auto", whiteSpace: "nowrap" }}>{label}</button>);
+}
+
+// Right under Ask, where the technician is when they spot something (owner 2026-12-28).
+function DiagnoseButton({ card, D }) {
+  const [open, setOpen] = useState(null);
+  if (!["lawn", "tree_shrub", "pest"].includes(mixLineOf(card))) return null;
+  return (
+    <>
+      <button type="button" onClick={() => setOpen("photo")} style={{ ...D.action, width: "100%", marginTop: 10, fontSize: 16 }}>Diagnose</button>
+      <VisitSheets open={open} onOpen={setOpen} card={card} D={D} />
+    </>
+  );
 }
 
 // What those buttons open, over the visit. The rates set in them are kept for its finish screen.
@@ -8005,13 +8016,13 @@ export function ProtocolPanel({ service, onClose, dayServices, onOpenDetails, in
             context="dispatch"
             buildPageData={() => ({
               appointment_id: service.id, visit_protocol: visitProtocolForAsk(jobCard, cardPending, pestSize.picked, productWarnings),
-              customer_id: service.customerId,
-              serviceType: panelServiceType,
+              customer_id: service.customerId, serviceType: panelServiceType,
               date: service.scheduledDate || service.date || null,
             })}
             dictationContext={{ customerId: service.customerId }}
             placeholder="Ask about this stop"
           />
+          <DiagnoseButton card={jobCard} D={D} />
         </div>
       )}
       {!jobCardEnabled && !jobCardLoading && <div
