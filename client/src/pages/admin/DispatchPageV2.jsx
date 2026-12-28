@@ -758,17 +758,21 @@ function useScheduleCalendar(params, calendarRef, place, isMobile) {
 // Details or the customer's record. `brief` is cleared by an action that changes the visit or leaves for another screen.
 function useWayBack({ detailService, setDetailService, setProtocolService }) {
   const brief = useRef(null);
-  const [recordId, openRecord] = useState(null);
+  const [record, setRecord] = useState(null);
   useEffect(() => { if (!detailService) brief.current = null; }, [detailService]);
-  useUnsavedLeaveGuard(Boolean(recordId), "Leave the open Complete form?");
+  useUnsavedLeaveGuard(Boolean(record?.overForm), "Leave the open Complete form?");
   return {
-    brief, openRecord,
-    waiting: Boolean(detailService || recordId),
+    brief,
+    openRecord: (customerId) => setRecord({ customerId, overForm: true }),
+    openAudit: (svc) => setRecord({ customerId: svc.customerId || svc.customer_id, tab: "services", visitId: svc.id }),
+    waiting: Boolean(detailService || record),
     closeDetails: () => {
       if (brief.current) setProtocolService(brief.current);
       setDetailService(null);
     },
-    record: recordId && <Customer360ProfileV2 customerId={recordId} onClose={() => openRecord(null)} />,
+    record: record?.customerId && (
+      <Customer360ProfileV2 customerId={record.customerId} initialTab={record.tab} initialScheduledServiceId={record.visitId} onClose={() => setRecord(null)} />
+    ),
   };
 }
 
@@ -1080,7 +1084,6 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
     setProtocolService(svc);
   };
   const wayBack = useWayBack({ detailService, setDetailService, setProtocolService });
-  const [auditContext, setAuditContext] = useState(null);
   const { selectedScheduleService, setSelectedScheduleService, openScheduleCustomer, openListCustomer } = useScheduleCustomer(isAdminRole);
   const ibSelectedService = [detailService, selectedScheduleService, editingService, rescheduleService, completingService, treeShrubFastService, lawnReserviceFastService, shortFormService, lawnFastService, pestFastService, continueProjectService].find(Boolean);
   usePublishIntelligenceBarPageData({
@@ -1686,7 +1689,6 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
   const technicians = safeData.technicians || [];
   const reminderCtx = buildDispatchReminderProps({ remindersState, safeData, date, isMobile, dayLayout, technicians, services, isAdminRole, verifiedRole, adminFetch, setScheduleRefreshKey, fetchSchedule, setEditingReminder, setShowBlockModal });
   const { inlineReminderIds } = reminderCtx;
-  const zoneColors = safeData.zoneColors || {};
 
   // Stats source by viewMode:
   //   - Day:           single-day `services` from /admin/schedule?date=X.
@@ -1938,12 +1940,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
               onProtocol={(svc) => setProtocolService(svc)}
               onTreatmentPlan={openTreatmentPlan}
               onViewCustomer={openScheduleCustomer}
-              onViewAudit={(svc) =>
-                setAuditContext({
-                  customerId: svc.customerId || svc.customer_id,
-                  scheduledServiceId: svc.id,
-                })
-              }
+              onViewAudit={wayBack.openAudit}
               onChange={() => fetchSchedule(date)}
               onDateChange={setDate}
               showOpenHours={canBook}
@@ -1976,12 +1973,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
             onEnRoute={handleEnRoute} onMessage={openCustomerMessages} onMessageLate={messageLate}
             onOpenStopMenu={setStopMenuService}
             onProtocol={(svc) => setProtocolService(svc)}
-            onViewAudit={(svc) =>
-              setAuditContext({
-                customerId: svc.customerId || svc.customer_id,
-                scheduledServiceId: svc.id,
-              })
-            }
+            onViewAudit={wayBack.openAudit}
           />
           </DaySwipe>
           )}
@@ -2756,14 +2748,6 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
         />
       )}
       {wayBack.record}
-      {auditContext?.customerId && (
-        <Customer360ProfileV2
-          customerId={auditContext.customerId}
-          initialTab="services"
-          initialScheduledServiceId={auditContext.scheduledServiceId}
-          onClose={() => setAuditContext(null)}
-        />
-      )}
       {selectedScheduleService && (
         <ScheduleCustomerSidebar service={selectedScheduleService} canCancel={safeData.techCancelVisits} onClose={() => setSelectedScheduleService(null)} onMessageOnSite={openOnSiteMessages}
           onEdit={(svc) => {
