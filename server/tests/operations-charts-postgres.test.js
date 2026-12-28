@@ -81,6 +81,15 @@ postgres('operations charts against migrated PostgreSQL', () => {
     expect((await equipmentCharts('last_year', NOW)).down).toEqual([{ id: truck, name: 'Sample truck', hours: 24, still_down: false }]);
   });
 
+  test('equipment: fuel refunds above the fuel bought come off the repairs, and an item left at nothing is not shown', async () => {
+    const { equipmentCharts } = require('../services/equipment-charts');
+    const [truck, idle] = [await add('equipment', { name: 'Sample truck' }), await add('equipment', { name: 'Sample idle' })];
+    await trx('maintenance_records').insert({ equipment_id: truck, task_name: 'Synthetic', performed_at: '2031-07-02T15:00:00Z', total_cost: 100 });
+    await trx('mileage_log').insert([{ equipment_id: truck, trip_date: '2031-07-10', distance_miles: 20 }, { equipment_id: idle, trip_date: '2031-06-10', distance_miles: 20 }]);
+    await trx('bank_transactions').insert({ account_label: 'sample-card', account_type: 'card', txn_date: '2031-07-10', description: 'SHELL OIL 0001', amount: 20, direction: 'credit', row_hash: 'sample-refund' });
+    expect((await equipmentCharts('6m', NOW)).items).toEqual([{ id: truck, name: 'Sample truck', cost: 80 }]);
+  });
+
   test('taxes: the parts add up to the profit, and a month that lost money is below zero', async () => {
     const { taxCharts } = require('../services/tax-charts');
     const rent = await trx('expense_categories').whereRaw("name NOT ILIKE '%material%'").first('id');

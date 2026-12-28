@@ -16,7 +16,7 @@ async function reads(window, first, last, now) {
   return Promise.all([
     db('maintenance_records as r').join('equipment as e', 'e.id', 'r.equipment_id').modify(between('r.performed_at', window)).where('r.total_cost', '>', 0)
       .select('e.id', 'e.name', 'r.performed_at', db.raw('r.total_cost::float as cost')),
-    truckUse({ from: first, to: last }).then(({ trucks }) => trucks.map(({ id, name, total_fuel_cost: cost }) => ({ id, name, cost })).filter(({ cost }) => cost > 0)),
+    truckUse({ from: first, to: last }).then(({ trucks }) => trucks.map(({ id, name, total_fuel_cost: cost }) => ({ id, name, cost }))),
     db('equipment_downtime_log as l').join('equipment as e', 'e.id', 'l.equipment_id').where('l.started_at', '<', until).whereRaw(`${DOWN_END} > ?`, [now, window.from])
       .groupBy('e.id', 'e.name').orderBy('hours', 'desc')
       .select('e.id', 'e.name', db.raw(`SUM(${DOWN_HOURS})::float as hours`, [now, until, window.from]),
@@ -24,10 +24,11 @@ async function reads(window, first, last, now) {
   ]);
 }
 
+// Fuel is below zero when refunds beat purchases, so everything is added up before items that cost nothing are left out.
 function costByItem(rows) {
   const items = new Map();
   for (const { id, name, cost } of rows) items.set(id, { id, name, cost: (items.get(id)?.cost || 0) + cost });
-  return [...items.values()].sort((a, b) => b.cost - a.cost);
+  return [...items.values()].filter(({ cost }) => cost > 0).sort((a, b) => b.cost - a.cost);
 }
 
 async function equipmentCharts(period, now = new Date()) {
