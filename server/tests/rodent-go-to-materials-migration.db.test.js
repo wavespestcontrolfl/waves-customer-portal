@@ -31,12 +31,12 @@ describeDb('the go-to rodent materials (migration)', () => {
   });
 
   test('the truck checklist names the sealants, keeps the office\'s other items, and a second run changes nothing', async () => {
-    const items = [{ category: 'Exclusion', items: [{ item: 'Copper mesh & exterior sealant', required: false, note: 'Exclusion visits' }, { item: 'Office item' }] }];
+    const items = [{ category: 'Exclusion', items: [{ item: 'Copper mesh, steel wool & exterior sealant', required: false, note: 'Exclusion visits' }, { item: 'Office item' }] }];
     await trx('equipment_checklists').where({ service_line: 'rodent' }).update({ checklist_items: JSON.stringify(items) });
     const read = () => trx('equipment_checklists').where({ service_line: 'rodent' }).pluck('checklist_items');
     await migration.up(trx);
     const once = await read();
-    expect(once).toEqual([[{ category: 'Exclusion', items: [{ item: 'Copper mesh, DAP Concrete sealant & ASI 502 silicone', required: false, note: 'Exclusion visits' }, { item: 'Office item' }] }]]);
+    expect(once).toEqual([[{ category: 'Exclusion', items: [{ item: 'Steel wool (copper mesh as the backup), DAP Concrete sealant & ASI 502 silicone', required: false, note: 'Exclusion visits' }, { item: 'Office item' }] }]]);
     const text = await guides();
     await migration.up(trx);
     expect([await read(), await guides()]).toEqual([once, text]);

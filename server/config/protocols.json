@@ -2438,7 +2438,7 @@
       "Inspection first: find and photograph the entry points. Traps and bait show where rats come from; exclusion ends it. Only a fully excluded home gets a guarantee.",
       "Trapping: attic only. The number of traps fits the attic and the signs, 8 at most; the most rats caught on one job is 6 (owner 2026-12-24). Spread them apart, never bunched. The catching traps point to the entry side (owner 2026-11-23).",
       "Trap checks only on the customer's report of a sound or a dead-rat smell (owner 2026-11-23). When sealing is sold, seal first and trap on the same visit. If trapping came first, the traps stay in after sealing. The final check, about a week after sealing, removes every trap once there are no catches or fresh signs (owner 2026-12-24).",
-      "Homes: Tomcat Bromethalin in a locked EVO station. JT Eaton Bait Block 2G (or Contrac Blox — second-generation; kills owls and pets that eat the rats): commercial sites only. No glue boards.",
+      "Homes: Tomcat Bromethalin in a locked EVO station. JT Eaton Bait Block 2G (or Contrac Blox — second-generation; kills owls and pets that eat the rats): commercial sites only.",
       "Refer wildlife out (raccoons, opossums, squirrels, bats). Waves does the seal-up after the animal is gone."
     ],
     "safety_rules": [
@@ -2447,7 +2447,7 @@
       "Attic footing: step only on solid wood trusses or joists (never drywall) and verify ladder footing, attic hatch clearance, wiring, and HVAC lines.",
       "Spray a dead rat and its droppings with 1 part bleach to 9 parts water, wait 5 minutes, then double-bag. Never sweep or vacuum dry droppings, never mix bleach with ammonia/vinegar/enzymes, and never oversaturate attic insulation above drywall.",
       "Heavy sanitation needs a fit-tested P100 half-mask (never N95) under OSHA medical clearance; heavy sanitation stays in Adam's lane.",
-      "Outdoors: never an open snap trap or glue board. Bait only in locked, anchored stations within 100 ft of man-made structures (EPA 12455-132 / 12455-79 labels), out of reach of children and pets.",
+      "Outdoors: never an open snap trap. Bait only in locked, anchored stations within 100 ft of man-made structures (EPA 12455-132 / 12455-79 labels), out of reach of children and pets.",
       "Check for bats before sealing any entry point (Florida maternity blackout Apr 15 to Aug 15)."
     ],
     "visits": [
@@ -2512,7 +2512,7 @@
         "visit": 2,
         "month": "Any",
         "primary": "Rodent Trapping Setup\nAttic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched\nSet each on a top plate, joist, rafter, pipe or beam with rub marks or droppings; screw or zip-tie every trap\nOn a floor or ledge: the trap at a right angle to the wall, trigger end against it\nAsk about peanut allergies in the home before baiting\nBait each trap pea-size: rotate peanut butter, nut meat, raisin, prune; peanut allergy: Provoke Pro rat attractant (nut-free) or dried fruit\nMap each numbered trap, hang a dated hatch count tag with the number set at the attic hatch, and photograph traps in place",
-        "secondary": "Outdoor activity: quote the bait-station service (its own card); no rodenticide bait on a trapping visit\nNo glue boards, and no open snap trap outdoors\nTell the customer: nobody in the attic, no children or pets near traps; call us on a snap or a dead-rat smell",
+        "secondary": "Outdoor activity: quote the bait-station service (its own card); no rodenticide bait on a trapping visit\nNo open snap trap outdoors\nTell the customer: nobody in the attic, no children or pets near traps; call us on a snap or a dead-rat smell",
         "lineMeta": {
           "Attic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched": {
             "scope": "interior",
@@ -2538,7 +2538,7 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "No glue boards, and no open snap trap outdoors": {
+          "No open snap trap outdoors": {
             "scope": "exterior",
             "treatmentApplied": false
           },
@@ -2568,7 +2568,7 @@
       {
         "visit": 3,
         "month": "Any",
-        "primary": "Exclusion / Entry-Point Repair\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh or steel wool with sealant, or mortar at tile eaves\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nFasten mesh with self-tapping screws and washers, fold cut edges under, leave no loose edge\nNever use foam. Chicken wire is not exclusion\nTraps already set: log catches by trap number, ask about peanut allergies in the home, then rebait (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nLeave them in until the final check about a week after sealing; mark Trapping still active on the report so the office books it",
+        "primary": "Exclusion / Entry-Point Repair\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: steel wool first, copper mesh as the backup, then sealant over it. Big openings: 1/4 in wire mesh (hardware cloth) or sheet metal. Tile eaves: mortar\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nFasten mesh with self-tapping screws and washers, fold cut edges under, leave no loose edge\nNever use foam. Chicken wire is not exclusion\nTraps already set: log catches by trap number, ask about peanut allergies in the home, then rebait (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nLeave them in until the final check about a week after sealing; mark Trapping still active on the report so the office books it",
         "secondary": "Flag inaccessible or declined repairs in the customer note\nRats still active and no traps set: call the office to add trapping to this visit\nAn entry you cannot reach or find: do not call the home sealed; tell the office trapping must continue\nRecommend sanitation or trimming when pressure is recurring",
         "material_cost": "materials",
         "labor_cost": "scope",
@@ -2608,7 +2608,7 @@
             "scope": "exterior",
             "treatmentApplied": false
           },
-          "Seal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh or steel wool with sealant, or mortar at tile eaves": {
+          "Seal each numbered entry: steel wool first, copper mesh as the backup, then sealant over it. Big openings: 1/4 in wire mesh (hardware cloth) or sheet metal. Tile eaves: mortar": {
             "scope": "exterior",
             "treatmentApplied": false
           },
@@ -2747,7 +2747,7 @@
       {
         "visit": 6,
         "month": "Any",
-        "primary": "Rodent Exclusion & Trapping\nInspect top down and number every entry point (photo each)\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh or steel wool with sealant, or mortar at tile eaves\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nFasten mesh with self-tapping screws and washers, fold cut edges under, leave no loose edge\nAttic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched\nAsk about peanut allergies in the home before baiting\nScrew or zip-tie every trap; bait pea-size (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nMap each numbered trap and hang a dated hatch count tag with the number set; the final check, about a week after sealing, counts out and removes every trap",
+        "primary": "Rodent Exclusion & Trapping\nInspect top down and number every entry point (photo each)\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: steel wool first, copper mesh as the backup, then sealant over it. Big openings: 1/4 in wire mesh (hardware cloth) or sheet metal. Tile eaves: mortar\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nFasten mesh with self-tapping screws and washers, fold cut edges under, leave no loose edge\nAttic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched\nAsk about peanut allergies in the home before baiting\nScrew or zip-tie every trap; bait pea-size (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nMap each numbered trap and hang a dated hatch count tag with the number set; the final check, about a week after sealing, counts out and removes every trap",
         "secondary": "Never use foam. Chicken wire is not exclusion\nTell the customer: call us on a snap or a dead-rat smell",
         "lineMeta": {
           "Attic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched": {
@@ -2778,7 +2778,7 @@
             "scope": "exterior",
             "treatmentApplied": false
           },
-          "Seal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh or steel wool with sealant, or mortar at tile eaves": {
+          "Seal each numbered entry: steel wool first, copper mesh as the backup, then sealant over it. Big openings: 1/4 in wire mesh (hardware cloth) or sheet metal. Tile eaves: mortar": {
             "scope": "exterior",
             "treatmentApplied": false
           },
@@ -2889,7 +2889,7 @@
         "month": "Any",
         "visit_type": "Roof-Entry Cover / Bird Box Installation",
         "stepsOnly": true,
-        "primary": "Roof-Entry Cover / Bird Box Installation\nCheck overhead power lines and set level, secure ladder footing before roof-edge access\nInspect roof-wall junction, soffit returns, and vents for bats or live animals before sealing (Florida bat maternity blackout Apr 15 to Aug 15: never seal occupied bat roosts)\nMeasure, cut, and fit galvanized flashing or 1/4-inch galvanized hardware cloth bird box with self-tapping screws and washers and exterior sealant\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nPhotograph every finished cover before and after installation",
+        "primary": "Roof-Entry Cover / Bird Box Installation\nCheck overhead power lines and set level, secure ladder footing before roof-edge access\nInspect roof-wall junction, soffit returns, and vents for bats or live animals before sealing (Florida bat maternity blackout Apr 15 to Aug 15: never seal occupied bat roosts)\nMeasure, cut, and fit galvanized flashing or a 1/4 in wire mesh (hardware cloth) bird box with self-tapping screws and washers and exterior sealant\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nPhotograph every finished cover before and after installation",
         "secondary": "Never use foam. Chicken wire is not exclusion\nQuote additional roofline entries or attic trapping separately if fresh rodent evidence is present",
         "material_cost": "materials",
         "labor_cost": "scope",
@@ -2900,7 +2900,7 @@
         "month": "Any",
         "visit_type": "Rodent Trapping, Exclusion & Sanitation",
         "stepsOnly": true,
-        "primary": "Rodent Trapping, Exclusion & Sanitation\nPut on biohazard PPE (nitrile gloves, eye protection; fit-tested P100 half-mask for heavy sanitation)\nWet droppings and nesting with 1 part bleach to 9 parts water, wait 5 minutes, and double-bag; never sweep or vacuum dry droppings or saturate drywall\nIf exclusion is in scope: check for bats and live animals first (Apr 15 to Aug 15 bat maternity blackout), then seal numbered entries with 1/4-in galvanized hardware cloth, sheet metal, copper mesh or steel wool with sealant, or mortar\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nFasten mesh with self-tapping screws and washers, fold cut edges under, leave no loose edge\nAttic trapping: ask about peanut allergies (if so, Provoke Pro nut-free lure or dried fruit), fasten the Victor M326 traps this attic needs, 8 at most, spread out, numbered from A1; hang a dated hatch count tag; photo each trap and seal\nAfter bleach dries, apply Biokleen Bac-Out enzyme odor spray to accessible soiled zones if needed (never mix with bleach) and document inaccessible limits",
+        "primary": "Rodent Trapping, Exclusion & Sanitation\nPut on biohazard PPE (nitrile gloves, eye protection; fit-tested P100 half-mask for heavy sanitation)\nWet droppings and nesting with 1 part bleach to 9 parts water, wait 5 minutes, and double-bag; never sweep or vacuum dry droppings or saturate drywall\nIf exclusion is in scope: check for bats and live animals first (Apr 15 to Aug 15 bat maternity blackout), then seal entries: steel wool first, copper mesh as backup, then sealant; wire mesh or sheet metal on big gaps; mortar at tile eaves\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nFasten mesh with self-tapping screws and washers, fold cut edges under, leave no loose edge\nAttic trapping: ask about peanut allergies (if so, Provoke Pro nut-free lure or dried fruit), fasten the Victor M326 traps this attic needs, 8 at most, spread out, numbered from A1; hang a dated hatch count tag; photo each trap and seal\nAfter bleach dries, apply Biokleen Bac-Out enzyme odor spray to accessible soiled zones if needed (never mix with bleach) and document inaccessible limits",
         "secondary": "Never use foam. Chicken wire is not exclusion\nTell the customer: call on a snap or odor. Sealing done: the final check is about a week later. The traps come out once it is quiet",
         "material_cost": "materials",
         "labor_cost": "scope",

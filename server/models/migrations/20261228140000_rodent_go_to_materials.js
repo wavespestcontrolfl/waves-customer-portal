@@ -1,20 +1,23 @@
 'use strict';
 
-// The go-to trap and sealants in the two rodent guides and the truck checklist (owner 2026-12-28): Victor traps, not T-Rex;
-// DAP Concrete sealant on walls and ASI 502 silicone on metal. Each edit replaces one exact phrase, so office edits stay; a phrase
-// that is not there is logged. down() is a documented no-op: it would erase office edits made since.
+// The go-to trap and sealing materials in the two rodent guides and the truck checklist (owner 2026-12-28): Victor traps, not T-Rex;
+// steel wool first, copper mesh as the backup; DAP Concrete sealant on walls and ASI 502 silicone on metal. Each edit replaces one
+// exact phrase, so office edits stay; a phrase that is not there is logged. down() is a documented no-op: it would erase office edits made since.
 
 const GUIDE_EDITS = {
   'protocols/rodent-guarantee-sop.md': [
     ['snap traps (T-Rex preferred)', 'Victor M326 snap traps'],
     ['Place snap traps (T-Rex in tamper-resistant stations)', 'Place Victor M326 snap traps (outside, in tamper-resistant stations)'],
-    ['Use copper mesh or steel wool, then sealant, as the standard repair.', 'Use copper mesh or steel wool, then sealant, as the standard repair: DAP Concrete sealant on stucco, block and concrete, ASI 502 silicone on metal.'],
+    ['Use copper mesh or steel wool, then sealant, as the standard repair.', 'Use steel wool first, with copper mesh as the backup, then sealant, as the standard repair: DAP Concrete sealant on stucco, block and concrete, ASI 502 silicone on metal.'],
   ],
   'protocols/rodent-service-phases.md': [
     ['T-Rex rat snap traps (preferred) or Victor M9 Professional snap traps in tamper-resistant Protecta LP stations for outdoor placement.', 'Victor M326 expanded-trigger rat snap traps. Outdoors, in tamper-resistant Protecta LP stations.'],
+    ['| Copper mesh (Stuf-Fit) or steel wool + sealant | Stuff the mesh or steel wool into the gap first', '| Steel wool first, copper mesh (Stuf-Fit) as the backup, + sealant | Stuff the steel wool or mesh into the gap first'],
+    ['| Copper mesh or steel wool + exterior sealant | Fill the gap with mesh or steel wool', '| Steel wool first, copper mesh as the backup, + exterior sealant | Fill the gap with steel wool or mesh'],
+    ['| Copper mesh or steel wool + sealant | Pack tightly', '| Steel wool first, copper mesh as the backup, + sealant | Pack tightly'],
   ],
 };
-const CHECKLIST_ITEM = ['Copper mesh & exterior sealant', 'Copper mesh, DAP Concrete sealant & ASI 502 silicone'];
+const CHECKLIST_ITEM = ['Copper mesh, steel wool & exterior sealant', 'Steel wool (copper mesh as the backup), DAP Concrete sealant & ASI 502 silicone'];
 
 async function updateGuide(knex, path, edits) {
   const row = await knex('knowledge_base').where({ path }).forUpdate().first();

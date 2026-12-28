@@ -120,7 +120,7 @@ import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsC
 import { customerMessagesFromContext } from './CustomerMessages';
 import ProductsHead from './ProductsHead';
 import ProductList from './ProductList';
-import { useExclusionMaterials } from './ExclusionMaterials';
+import { useVisitMaterials } from './VisitMaterials';
 import PestProductLines from './PestProductLines';
 import { blankRows, inOneUnit, insideSprayRows, pestTankOf, tapPatches } from '../../lib/pest-sheet-rows';
 import AreaAddOnAmounts from './AreaAddOnAmounts';
@@ -700,6 +700,7 @@ function buildFastCompleteContext(data, ratingContract, cardDefaults, {
     contact: data?.contact || null,
     onSiteAt: data?.onSiteAt || null,
     products,
+    materials: data?.materials || [],
     commonProducts: commonProductsFrom(data),
     rows: initialRows,
     ...protocolContextFields({
@@ -741,7 +742,7 @@ function useFastCompleteContext({
   boraCareFlow = false,
 }) {
   const [ctx, setCtx] = useState({
-    loading: true, loadError: '', blockedReason: '', rows: [], products: [], commonProducts: [], visitIdentity: null, visit: null, oneTap: false, fastCompletePhase1: false, oneBreathCloseout: false, taurusYearly: null,
+    loading: true, loadError: '', blockedReason: '', rows: [], products: [], materials: [], commonProducts: [], visitIdentity: null, visit: null, oneTap: false, fastCompletePhase1: false, oneBreathCloseout: false, taurusYearly: null,
     rating: { allowed: false, scaleLabels: null },
   });
   useEffect(() => {
@@ -2370,7 +2371,7 @@ function ReportFlowForm({
   const [form, setForm] = useState(() => initialReportFormFromUndo(service, talk.on ? '' : diagnosticInspectionUi(service).initialCustomerHome));
   const pickCustomer = useCustomerFromNote({ enabled: talk.on, note: form.note, service, setForm });
   const noteOutcome = useDictationOutcome('visit_note', { key: service.id, text: form.note, submitted: submission.done, staged: submission.staged });
-  const [adjustedMinutes, setAdjustedMinutes] = useState(() => initialAdjustedMinutes(service)); const materials = useExclusionMaterials({ enabled: routedTypedOf(service) === 'rodent_exclusion', products: ctx.products, restored: service.restoredFromUndo });
+  const [adjustedMinutes, setAdjustedMinutes] = useState(() => initialAdjustedMinutes(service)); const materials = useVisitMaterials({ items: ctx.materials, restored: service.restoredFromUndo });
   const tips = useTipLibrary({ base, request });
   const diagUi = diagnosticInspectionUi(service, form, tips);
   const tipsAvailable = !!diagUi.tips;

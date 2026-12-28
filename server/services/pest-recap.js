@@ -555,10 +555,13 @@ async function buildRecapContext(serviceId, knex = db, { includeCommonProducts =
   const dosageHints = includeCommonProducts
     ? await require('./closeout-dosage-hints').loadCloseoutDosageHints(knex, svc, { profile, catalog: products })
     : null;
+  // The supplies the visit can count; the boxes are optional, so a failed read leaves them out.
+  const materials = await require('./visit-stock-usage').visitMaterials(knex, { serviceKey: profile?.serviceKey, formType: profile?.findingsType }).catch(() => []);
 
   return {
     ok: true,
     eligible,
+    materials: materials.map(({ label, product }) => ({ label, productId: product.id })),
     ...(typedType ? { typedType } : {}),
     ...boraCareField,
     // Whether a saved trace would show on a lane or typed visit's report,

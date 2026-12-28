@@ -2,7 +2,8 @@
  * visit-stock-usage.js: what a finished visit takes off stock with no product line on it (owner 2026-12-28, "fix the stock gaps").
  *
  *   Traps      trap-stock-usage.js.
- *   Materials  what an exclusion visit used (`materialsUsed`: the mesh, steel wool and sealant boxes on its sheet).
+ *   Materials  what the boxes on its sheet say it used (`materialsUsed`). MATERIALS says which boxes a visit has; the sheet's context
+ *              carries them (pest-recap.js) and client/src/components/tech/VisitMaterials.jsx draws them.
  *   Stations   the bait stations an install put out: one Trelona (termite) or EVO Express (rodent) for each station new to the map
  *              since the visit's day.
  *
@@ -17,6 +18,35 @@ const STATION_NAME = /\bstations?\b|\bhexpro\b/i;
 const TERMITE = { program: 'termite', type: 'termite_bait_station', station: 'Trelona ATBS Bait Station' };
 const RODENT = { program: 'rodent', type: 'rodent_bait_station', station: 'EVO Express Rodent Bait Station' };
 const INSTALLS = { termite_bait: TERMITE, termite_installation_setup: TERMITE, rodent_bait_setup: RODENT, rodent_bait_quarterly: RODENT };
+
+const SCREWS = { label: 'Self-tapping screws', name: /^self-tapping screw/i };
+const ZIP_TIES = { label: 'Zip ties', name: /zip ties with screw hole/i };
+const GLUE_BOARDS = [{ label: 'Glue boards', name: /glue board/i }];
+// Steel wool first, copper mesh as the backup (owner 2026-12-28).
+const SEALING = [
+  { label: 'Steel wool, bags', name: /steel wool/i },
+  { label: 'Copper mesh, rolls', name: /copper mesh/i },
+  { label: 'Wire mesh, rolls', name: /hardware cloth/i },
+  { label: 'Concrete sealant, tubes', name: /^dap concrete sealant/i },
+  { label: 'Metal sealant, tubes', name: /^asi 502/i },
+  SCREWS,
+  { label: 'Washers', name: /sealing washers/i },
+];
+// By the visit's service key, else its form (project-types.js). No glue boards on rodent work (owner 2026-12-28).
+const MATERIALS = {
+  rodent_exclusion: SEALING,
+  rodent_trapping: [SCREWS, ZIP_TIES],
+  rodent_trapping_exclusion: [...SEALING, ZIP_TIES],
+  rodent_trapping_exclusion_sanitation: [...SEALING, ZIP_TIES],
+  german_roach_knockdown: GLUE_BOARDS,
+  palmetto_roach_knockdown: GLUE_BOARDS,
+  cockroach: GLUE_BOARDS,
+  bed_bug_treatment: [
+    { label: 'Interceptor cups', name: /bed bug interceptor/i },
+    { label: 'King encasements', name: /encasement, king/i },
+    { label: 'Queen encasements', name: /encasement, queen/i },
+  ],
+};
 const MOST_USED = 999;
 
 const isNewPin = (entry) => entry?.id == null && entry?.shape != null && entry.retire !== true;
@@ -28,14 +58,28 @@ function materialAmounts(materialsUsed) {
   return new Map(lines.map((line) => [line.productId.toLowerCase(), line.amount]));
 }
 
-async function materialLines(trx, { sections, materialsUsed, loggedProducts }) {
-  if (!sections.some((section) => section?.type === 'rodent_exclusion')) return [];
+/**
+ * The materials a visit can count, in the order above: [{ label, product }]. They are read by name, not from the technicians' product
+ * list, which leaves supplies out. One Inventory lists twice is left out: the wrong one could come off.
+ */
+async function visitMaterials(conn, { serviceKey, formType }) {
+  const listed = MATERIALS[serviceKey] || MATERIALS[formType] || [];
+  if (!listed.length) return [];
+  const products = await conn('products_catalog').where({ active: true })
+    .whereRaw('name ~* ?', [listed.map(({ name }) => name.source).join('|')]).select('*');
+  return listed.flatMap(({ label, name }) => {
+    const matches = products.filter((product) => name.test(product.name));
+    return matches.length === 1 ? [{ label, product: matches[0] }] : [];
+  });
+}
+
+async function materialLines(trx, { sections, completionProfile, materialsUsed, loggedProducts }) {
   const amounts = materialAmounts(materialsUsed);
   if (!amounts.size) return [];
   const logged = new Set(loggedProducts.map((product) => String(product.id)));
-  const products = await trx('products_catalog').whereRaw('id::text = ANY(?)', [[...amounts.keys()]])
-    .where({ category: 'supplies', active: true }).orderBy('id');
-  return products.filter((product) => !logged.has(String(product.id))).map((product) => ({ product, quantity: amounts.get(String(product.id)) }));
+  const materials = await visitMaterials(trx, { serviceKey: completionProfile?.serviceKey, formType: sections[0]?.type });
+  return materials.map(({ product }) => ({ product, quantity: amounts.get(String(product.id)) }))
+    .filter(({ product, quantity }) => quantity && !logged.has(String(product.id)));
 }
 
 /** Whether this home had its stations before the map did: an earlier bait visit is on record and no pin is older than today's. */
@@ -80,4 +124,4 @@ async function moveUnlistedStock(trx, visit) {
   return moved;
 }
 
-module.exports = { moveUnlistedStock };
+module.exports = { moveUnlistedStock, visitMaterials };
