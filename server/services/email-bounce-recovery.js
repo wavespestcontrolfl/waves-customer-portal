@@ -1696,7 +1696,7 @@ async function alertBouncedContactAddress(bouncedEmail, ev = {}) {
       windowHours: 168,
       category: 'alert',
       title: 'Email bounced — needs a correct address',
-      body: `${email} for ${who} hard-bounced (${reason}) and is now suppressed — estimates and receipts will not deliver until it is corrected.${phoneHint}${alsoNote}`,
+      body: `${email} for ${who} bounced (${reason}) — estimates and receipts will not deliver until it is corrected.${phoneHint}${alsoNote}`,
       link: linkCustomerId ? `/admin/customers?customerId=${linkCustomerId}` : '/admin/leads',
       metadata: {
         customer_id: linkCustomerId,
