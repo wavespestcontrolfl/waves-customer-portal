@@ -5,15 +5,21 @@
  * complete-visit-tools.js owns the card, the bill and the completion. A line says which visits are its own, what its Complete
  * sheet asks for, and what that sheet adds to the /complete body. Pest is the first (owner 2026-12-24). Tree & shrub and the
  * lawn re-service (owner "Yes, build the glasses plan in that order" 2026-12-28) are dark behind GATE_IB_COMPLETE_TREE_LAWN;
- * off, they are refused as any other kind of visit. Each reads the visit through its own sheet's context, so it takes no
+ * rodent trapping and mosquito visits behind GATE_IB_COMPLETE_TRAP_MOSQUITO. Off, they are refused as any other kind. Each reads the visit through its own sheet's context, so it takes no
  * visit that sheet would not.
  */
 const db = require('../../models/db');
+const { dateOnlyString } = require('../../utils/date-only');
+const { etDateString } = require('../../utils/datetime-et');
+const { serviceKeys: TRAPPING_KEYS } = require('../../../shared/rodent-trapping-short-form.json');
+const { serviceKeys: MOSQUITO_KEYS, mixes: MOSQUITO_MIXES } = require('../../../shared/mosquito-short-form.json');
 
 const METHOD_WORDS = {
   spot_treatment: 'spot treatment', perimeter_spray: 'perimeter spray', bait_placement: 'bait placement', granular_broadcast: 'granular broadcast',
   broadcast_spray: 'broadcast spray', foliar_spray: 'foliar spray', soil_drench: 'soil drench',
 };
+// Mosquito methods come from the product, so they are never asked or offered.
+const PRODUCT_METHOD_WORDS = { station_check: 'station check' };
 // The pest sheet's own areas (fast-complete-voice-fill.js PEST_SHEET_*; the unit test holds them equal).
 const AREAS = ['Inside', 'Outside', 'Garage'];
 
@@ -82,14 +88,140 @@ const LAWN_RESERVICE = {
   }),
 };
 
-const SHORT = [TREE_SHRUB, LAWN_RESERVICE];
+// ── Rodent trapping: counts, no products (FastCompleteRodentTrappingSheet.jsx) ──
+
+const RODENTS = ['Roof rat', 'Norway rat', 'House mouse', 'Mixed'];
+const TRAP_ACTIONS = ['Traps reset', 'Traps moved', 'Traps replaced', 'New traps added', 'Bait/lure refreshed', 'All traps removed (final check)'];
+const REMOVED_ALL = TRAP_ACTIONS[5];
+const CHECK_KEYS = ['rodent_trapping_followup', 'rodent_trap_check_additional'];
+const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
+const wholeIn = (value, most) => (Number.isInteger(value) && value >= 0 && value <= most ? value : null);
+
+async function trappingContext(id) {
+  const ctx = await shortSheetContext(id, require('../termite-treatment-fast-context').buildRodentTrappingFastContext);
+  if (ctx.eligible !== true) return ctx;
+  const pins = await db('termite_stations').where({ customer_id: ctx.service.customerId, program: 'trapping', is_active: true })
+    .orderBy('station_number').select('id', 'station_number', 'created_at');
+  return { ...ctx, pins, check: ctx.trapsOut === true || pins.length > 0 || CHECK_KEYS.includes(ctx.service.serviceKey) };
+}
+
+// Each trap on the map with what the operator said about it. Asks until the numbers add up: the report prints that map.
+function mappedTraps(pins, { count, caught, caughtIn, notReached }, missing) {
+  const numbers = new Set(pins.map((pin) => pin.station_number));
+  const unknown = [...caughtIn, ...notReached].filter((number) => !numbers.has(number));
+  if (unknown.length) missing.push(`which traps: the map has no trap ${unknown.join(' or ')}`);
+  if (count != null && count + notReached.length !== pins.length) missing.push(`which trap numbers they could not reach (the map has ${plural(pins.length, 'trap')})`);
+  if (caught > 0 && !caughtIn.length) missing.push('which trap numbers caught something');
+  if (caughtIn.some((number) => notReached.includes(number)) || (caughtIn.length > (caught ?? 0))) missing.push('how many rodents were caught, and in which traps');
+  const statusOf = (number) => (caughtIn.includes(number) && 'activity') || (notReached.includes(number) && 'inaccessible');
+  return pins.map((pin) => ({ id: pin.id, ...(statusOf(pin.station_number) ? { status: statusOf(pin.station_number), touched: true } : { status: 'ok' }) }));
+}
+
+function trapWork({ traps = {} }, { pins, check }, missing) {
+  const list = (value) => [...new Set(Array.isArray(value) ? value : [])];
+  const said = { count: wholeIn(traps.count, 99), caught: check ? wholeIn(traps.caught, 99) : null, caughtIn: list(traps.caught_in), notReached: list(traps.not_reached) };
+  if (said.count == null || (!check && said.count === 0)) missing.push(check ? 'how many traps were checked' : 'how many traps were set');
+  if (check && said.caught == null) missing.push('how many rodents were caught');
+  const stations = pins.length ? mappedTraps(pins, said, missing) : [];
+  // The phone form drops these on a setup too: traps going out today cannot have been reset or moved.
+  const actions = check ? TRAP_ACTIONS.filter((action) => list(traps.actions).includes(action)) : [];
+  const used = check && Number.isInteger(traps.from_truck) && Math.abs(traps.from_truck) <= 99 ? traps.from_truck : 0;
+  return { ...said, check, actions, used, stations, rodent: RODENTS.includes(traps.rodent) ? traps.rodent : null };
+}
+
+const trapWords = ({ check, count, caught, caughtIn, notReached, actions, used, rodent }) => [
+  check
+    ? `${plural(count, 'trap')} checked, ${caught} caught${caughtIn.length ? ` in trap ${caughtIn.join(' and ')}` : ''}${rodent ? `, ${rodent.toLowerCase()}` : ''}`
+    : `${plural(count, 'trap')} set${rodent ? ` for ${rodent.toLowerCase()}` : ''}. They come out of stock`,
+  notReached.length && `Could not reach trap ${notReached.join(' and ')}`,
+  actions.length && actions.join(', '),
+  used && (used > 0 ? `${plural(used, 'trap')} off the truck` : `${plural(-used, 'trap')} back in stock`),
+].filter(Boolean);
+
+function trapRefusal({ pins }, { actions }) {
+  // A map made today is this visit's own setup, which the phone form knows and this one can't tell from an earlier one.
+  if (pins.some((pin) => etDateString(new Date(pin.created_at)) === etDateString())) return 'Its traps went on the map today.';
+  return pins.length && actions.includes(REMOVED_ALL) ? 'Its traps have to come off the map.' : null;
+}
+
+function trapBody({ check, count, caught, actions, used, stations, rodent }) {
+  return {
+    structuredFindings: { type: 'rodent_trapping', values: {
+      species: rodent || 'Unknown', trap_visit_type: check ? 'Follow-up check' : 'Initial setup', traps_checked: String(count),
+      ...(check ? { captures: String(caught) } : {}), ...(actions.length ? { trap_actions: actions.join(', ') } : {}),
+    } },
+    ...(stations.length ? { termiteStations: stations } : {}),
+    ...(used ? { trapsUsed: used } : {}),
+  };
+}
+
+const TRAPPING = {
+  serviceLine: 'rodent',
+  keys: new Set(TRAPPING_KEYS),
+  oneTime: true, noAsks: true, noProducts: true,
+  methods: [], areas: [],
+  read: trappingContext,
+  needsSqft: () => false,
+  refuses: () => null,
+  work: trapWork, workWords: trapWords, workRefusal: trapRefusal,
+  body: ({ work }) => ({ ...trapBody(work), includePayLink: true, requestReview: true, reviewTiming: 'auto' }),
+};
+
+// ── Mosquito: a tank by the gallon, or a product and its amount (client/src/lib/mosquito-short-form.js) ──
+
+const LARVICIDE = /\bdunks?\b|\bbits\b|\bbriquets?\b|\blarvicid\w*\b|\baltosid\b|\bbti\b/i;
+const MOSQUITO_STATION = /\bin2care\b|\bstations?\b/i;
+const MOSQUITO_WORK = {
+  barrier: { method: 'foliar_spray', plan: 'Directed barrier treatment', event: 'Barrier treatment' },
+  water: { method: 'spot_treatment', plan: 'Larvicide applied to labeled water source', event: 'Larvicide applied', area: 'Standing-water source' },
+  station: { method: 'station_check', plan: 'Mosquito stations installed or serviced' },
+};
+function mosquitoWork(product) {
+  if (LARVICIDE.test(product.name)) return MOSQUITO_WORK.water;
+  return MOSQUITO_STATION.test(product.name) ? MOSQUITO_WORK.station : MOSQUITO_WORK.barrier;
+}
+
+// The gallons sprayed, as this visit's own mix: each product's fluid ounces at the rate the phone form uses.
+function tankProducts({ tank_gallons: gallons }, { mix }) {
+  if (!(gallons > 0) || gallons > 500) return [];
+  return MOSQUITO_MIXES[mix === 'callback' ? 'none' : mix || 'start'].products.filter((product) => product.flOzPerGallon).map(({ name, flOzPerGallon }) => ({
+    name, unit: 'fl_oz', amount: Math.max(0.01, Math.round(gallons * flOzPerGallon * 100) / 100), tank: { rate: flOzPerGallon, rateUnit: 'fl_oz/gal', sprayedGallons: gallons },
+  }));
+}
+
+function mosquitoBody({ products, ctx }) {
+  const done = [...new Set(products.map(({ row }) => mosquitoWork(row)))];
+  if (!ctx.typed) return { structuredObservations: [], protocolActionsCompleted: done.map((work) => work.plan) };
+  const treated = done.map((work) => work.event).filter(Boolean).join(', ');
+  return { structuredFindings: { type: 'mosquito_event', values: treated ? { treatment_completed: treated } : {} } };
+}
+
+const MOSQUITO = {
+  serviceLine: 'mosquito',
+  keys: new Set(MOSQUITO_KEYS),
+  oneTime: true, noAsks: true,
+  methods: [], areas: [],
+  read: (id) => shortSheetContext(id, require('../termite-treatment-fast-context').buildMosquitoFastContext),
+  needsSqft: () => false,
+  methodOf: (product) => mosquitoWork(product).method,
+  areaOf: (product, ctx) => (ctx.typed ? '' : mosquitoWork(product).area || ''),
+  // A dunk, briquet or station is counted; the catalog often has no unit for one.
+  counted: (product) => LARVICIDE.test(product.name) || MOSQUITO_STATION.test(product.name),
+  targets: ['Mosquitoes'],
+  mixed: tankProducts,
+  refuses: () => null,
+  body: ({ products, ctx }) => ({ ...mosquitoBody({ products, ctx }), includePayLink: true, requestReview: true, reviewTiming: 'auto' }),
+};
+
 const RESERVICE_KEYS = new Set(['pest_re_service', ...LAWN_RESERVICE.keys]);
 
 /** The line a visit belongs to. Pest for anything not named here: its own checks refuse the rest. */
 async function lineOf(id) {
-  if (!require('../../config/feature-gates').ibCompleteTreeLawnLive()) return PEST;
+  const gates = require('../../config/feature-gates');
+  const live = [...(gates.ibCompleteTreeLawnLive() ? [TREE_SHRUB, LAWN_RESERVICE] : []), ...(gates.ibCompleteTrapMosquitoLive() ? [TRAPPING, MOSQUITO] : [])];
+  if (!live.length) return PEST;
   const { profile } = await require('../pest-recap').resolveEligibility(id, db, { strict: true });
-  return SHORT.find((line) => line.keys.has(profile?.serviceKey)) || PEST;
+  return live.find((line) => line.keys.has(profile?.serviceKey)) || PEST;
 }
 
-module.exports = { METHOD_WORDS, AREAS, PEST, TREE_SHRUB, LAWN_RESERVICE, RESERVICE_KEYS, lineOf };
+module.exports = { METHOD_WORDS, PRODUCT_METHOD_WORDS, AREAS, RODENTS, TRAP_ACTIONS, PEST, TREE_SHRUB, LAWN_RESERVICE, TRAPPING, MOSQUITO, RESERVICE_KEYS, lineOf };

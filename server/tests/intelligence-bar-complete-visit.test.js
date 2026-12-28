@@ -416,3 +416,94 @@ describe('tree & shrub visits and lawn re-services', () => {
     expect(complete).not.toHaveBeenCalled();
   });
 });
+
+describe('rodent trapping and mosquito visits', () => {
+  const Short = require('../services/termite-treatment-fast-context');
+  const FROM_BEFORE = new Date(Date.now() - 5 * 86400000);
+  let short;
+  const say = (over) => ({ areas: undefined, pests: undefined, products: undefined, report: 'Checked the attic.', ...over });
+  const bodyOf = async (over) => (await preview(say(over)))._version.body;
+
+  beforeEach(() => {
+    process.env.GATE_IB_COMPLETE_TRAP_MOSQUITO = 'true';
+    jest.spyOn(require('../services/away-watch'), 'visitInAwayWatchWindow').mockResolvedValue(false);
+    jest.spyOn(Short, 'buildRodentTrappingFastContext').mockImplementation(async () => short);
+    jest.spyOn(Short, 'buildMosquitoFastContext').mockImplementation(async () => short);
+  });
+  afterEach(() => { delete process.env.GATE_IB_COMPLETE_TRAP_MOSQUITO; });
+
+  const visit = (serviceKey, serviceType, category, more) => {
+    row.service_type = serviceType;
+    profile = { ...profile, category, serviceKey };
+    short = { ok: true, eligible: true, reason: null, service: { ...ctx.service, serviceKey, serviceType, isRecurring: false }, ...more };
+  };
+  const trapping = (more) => visit('rodent_trapping', 'Rodent Trapping Service', 'rodent', { trapsOut: false, ...more });
+  const mosquito = (more) => visit('mosquito_monthly', 'Monthly Mosquito Control Service', 'mosquito', { typed: false, mix: 'start', products: [
+    { id: 'm1', name: 'Suspend Polyzone', formulation: 'SC' }, { id: 'm2', name: 'Tekko Pro IGR', inventory_unit: 'fl_oz' },
+    { id: 'm3', name: 'Summit Mosquito Dunk Tablets', formulation: 'tablet' }], ...more });
+  const mapped = (created = FROM_BEFORE) => { tables.termite_stations = [1, 2, 3].map((n) => ({ id: `s${n}`, station_number: n, created_at: created })); };
+
+  test('a first trapping visit asks only for the traps set, and says so in the glasses', async () => {
+    trapping();
+    expect((await preview(say())).missing).toEqual(['how many traps were set']);
+    const card = await preview(say({ traps: { count: 8, rodent: 'Roof rat', caught: 3, actions: ['Traps reset'] } }));
+    expect(card._version.body).toMatchObject({ products: [], structuredFindings: { type: 'rodent_trapping', values: { species: 'Roof rat', trap_visit_type: 'Initial setup', traps_checked: '8' } } });
+    expect(card._version.body.structuredFindings.values).not.toHaveProperty('captures');
+    expect(card._version.body.structuredFindings.values).not.toHaveProperty('trap_actions');
+    expect(plainCard({ toolName: 'complete_visit', params: INPUT, preview: card, contract: contract(card) }).aloud)
+      .toMatch(/^Finish Rodent Trapping Service for Pat Tester\. 8 traps set for roof rat\. They come out of stock\. The report says/);
+  });
+
+  test('a trap check with no map records what was checked, caught and taken off the truck', async () => {
+    trapping({ trapsOut: true });
+    expect((await preview(say({ traps: { count: 8 } }))).missing).toEqual(['how many rodents were caught']);
+    const body = await bodyOf({ traps: { count: 8, caught: 0, actions: ['Traps reset'], from_truck: 2 } });
+    expect(body).toMatchObject({ trapsUsed: 2, structuredFindings: { values: { species: 'Unknown', trap_visit_type: 'Follow-up check', traps_checked: '8', captures: '0', trap_actions: 'Traps reset' } } });
+    expect(body).not.toHaveProperty('termiteStations');
+  });
+
+  test('traps on the map: the numbers have to add up before a card is made', async () => {
+    trapping(); mapped();
+    const missing = async (traps) => (await preview(say({ traps }))).missing;
+    expect(await missing({ count: 2, caught: 0 })).toEqual(['which trap numbers they could not reach (the map has 3 traps)']);
+    expect(await missing({ count: 3, caught: 1 })).toEqual(['which trap numbers caught something']);
+    expect(await missing({ count: 3, caught: 1, caught_in: [9] })).toEqual(['which traps: the map has no trap 9']);
+    expect(await missing({ count: 3, caught: 0, caught_in: [1] })).toEqual(['how many rodents were caught, and in which traps']);
+    const body = await bodyOf({ traps: { count: 2, caught: 1, caught_in: [1], not_reached: [3] } });
+    expect(body.termiteStations).toEqual([{ id: 's1', status: 'activity', touched: true }, { id: 's2', status: 'ok' }, { id: 's3', status: 'inaccessible', touched: true }]);
+    expect(body.structuredFindings.values).toMatchObject({ trap_visit_type: 'Follow-up check', traps_checked: '2', captures: '1' });
+  });
+
+  test('a map made today, all traps taken out, or a product goes to the phone', async () => {
+    trapping(); mapped(new Date());
+    expect(await preview(say({ traps: { count: 3, caught: 0 } }))).toMatchObject({ code: 'own_questions' });
+    mapped();
+    expect(await preview(say({ traps: { count: 3, caught: 0, actions: ['All traps removed (final check)'] } }))).toMatchObject({ code: 'own_questions' });
+    expect(await preview(say({ products: [{ name: 'Talstar', amount: 1, unit: 'oz' }] }))).toMatchObject({ code: 'own_questions' });
+  });
+
+  test('mosquito: the gallons become this visit’s own mix, at the phone form’s rates', async () => {
+    mosquito();
+    const card = await preview(say({ tank_gallons: 3 }));
+    expect(card.products).toMatchObject([{ name: 'Suspend Polyzone', amount: '3.3 fl oz', method: 'foliar spray in 3 gallons of mix' }, { name: 'Tekko Pro IGR', amount: '3 fl oz' }]);
+    expect(card._version.body).toMatchObject({ protocolActionsCompleted: ['Directed barrier treatment'], structuredObservations: [],
+      products: [{ productId: 'm1', applicationMethod: 'foliar_spray', totalAmount: 3.3, amountUnit: 'fl_oz', rate: 1.1, rateUnit: 'fl_oz/gal', sprayedGallons: 3, targets: ['Mosquitoes'] }, { productId: 'm2' }] });
+    short.mix = 'none'; // nothing to spray today: the gallons name no product
+    expect((await preview(say({ tank_gallons: 3 }))).missing).toEqual(['which products were used, and how much of each']);
+  });
+
+  test('mosquito dunks are counted, and the one-time spray keeps its own form', async () => {
+    mosquito();
+    const dunks = { products: [{ name: 'dunk', amount: 2, unit: 'each' }] };
+    expect(await bodyOf(dunks)).toMatchObject({ protocolActionsCompleted: ['Larvicide applied to labeled water source'], products: [{ applicationMethod: 'spot_treatment', totalAmount: 2, amountUnit: 'each', applicationArea: 'Standing-water source' }] });
+    short.typed = true;
+    expect(await bodyOf(dunks)).toMatchObject({ structuredFindings: { type: 'mosquito_event', values: { treatment_completed: 'Larvicide applied' } } });
+  });
+
+  test('off, both are refused', async () => {
+    delete process.env.GATE_IB_COMPLETE_TRAP_MOSQUITO;
+    ctx.eligible = false;
+    mosquito();
+    expect(await preview(say({ tank_gallons: 3 }))).toMatchObject({ code: 'wrong_visit_type' });
+  });
+});
