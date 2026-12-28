@@ -2499,6 +2499,14 @@ function compactAgentLine(line) {
   };
 }
 
+// [service asked for, verified fact it needs, why the draft waits for a person when that fact is missing]
+const MEASURED_BEFORE_QUOTING = [
+  [/mosquito/i, /lot|outdoor|treatable|lawn|turf/i, 'mosquito treatable outdoor area was not verified'],
+  [/trench/i, /perimeter|concrete|dirt|linear/i, 'trenching perimeter and concrete/dirt measurements were not verified'],
+  [/termite|bait/i, /perimeter|footprint|building/i, 'termite footprint or perimeter measurement was not verified'],
+  [/palm/i, /palm.*count|treated.*palm/i, 'treated palm count was not operator-confirmed'],
+];
+
 async function computeAgentDraftPreview(input, accountPricing = accountPricingFromContext(), cleanoutTerms) {
   if (!input?.engineInputs || typeof input.engineInputs !== 'object' || Array.isArray(input.engineInputs)) {
     return { error: 'engineInputs must be the exact engine_input returned by compute_estimate' };
@@ -2951,22 +2959,9 @@ async function computeAgentDraftPreview(input, accountPricing = accountPricingFr
   if (isCommercial && !verifiedFactKeys.some((key) => /commercial|building|unit/i.test(key))) {
     laneReasons.push('commercial treated building or unit area was not verified');
   }
-  if (serviceKeys.some((key) => /mosquito/i.test(key))
-    && !verifiedFactKeys.some((key) => /lot|outdoor|treatable|lawn|turf/i.test(key))) {
-    laneReasons.push('mosquito treatable outdoor area was not verified');
-  }
-  if (serviceKeys.some((key) => /trench/i.test(key))
-    && !verifiedFactKeys.some((key) => /perimeter|concrete|dirt|linear/i.test(key))) {
-    laneReasons.push('trenching perimeter and concrete/dirt measurements were not verified');
-  }
-  if (serviceKeys.some((key) => /termite|bait/i.test(key))
-    && !verifiedFactKeys.some((key) => /perimeter|footprint|building/i.test(key))) {
-    laneReasons.push('termite footprint or perimeter measurement was not verified');
-  }
-  if (serviceKeys.some((key) => /palm/i.test(key))
-    && !verifiedFactKeys.some((key) => /palm.*count|treated.*palm/i.test(key))) {
-    laneReasons.push('treated palm count was not operator-confirmed');
-  }
+  laneReasons.push(...MEASURED_BEFORE_QUOTING
+    .filter(([service, fact]) => serviceKeys.some((key) => service.test(key)) && !verifiedFactKeys.some((key) => fact.test(key)))
+    .map(([, , reason]) => reason));
   if (!protocolReview.length) {
     laneReasons.push('complete protocols were not checked for the selected services');
   } else {
