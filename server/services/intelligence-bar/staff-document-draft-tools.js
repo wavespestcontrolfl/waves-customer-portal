@@ -54,10 +54,11 @@ const CHANGED = refusal('The document changed after the card was shown, so no dr
 
 /** Every staff document with its newest version, issued or not. */
 async function library() {
-  return db('document_templates as d')
-    .join(db('document_template_versions').distinctOn('template_id').select('*').orderBy(['template_id', { column: 'version_number', order: 'desc' }]).as('v'), 'v.template_id', 'd.id')
-    .where({ 'd.audience': 'staff' }).orderBy('v.title')
-    .select('d.id', 'd.staff_kind', 'v.id as version_id', 'v.version_number', 'v.title', 'v.body', 'v.staff_metadata', 'v.published_at');
+  const papers = new Map((await db('document_templates').where({ audience: 'staff' }).select('id', 'staff_kind')).map((row) => [row.id, row.staff_kind]));
+  const newest = await db('document_template_versions').whereIn('template_id', [...papers.keys()]).distinctOn('template_id')
+    .orderBy([{ column: 'template_id' }, { column: 'version_number', order: 'desc' }])
+    .select('template_id', 'id as version_id', 'version_number', 'title', 'body', 'staff_metadata', 'published_at');
+  return newest.map((row) => ({ ...row, id: row.template_id, staff_kind: papers.get(row.template_id) })).sort((a, b) => a.title.localeCompare(b.title));
 }
 
 async function findDocument(title) {

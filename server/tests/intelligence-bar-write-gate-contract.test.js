@@ -1155,8 +1155,8 @@ const UNCONFIRMED_CALLS = [
     // save_field_dev_note preview validates inputs and writes nothing without confirmed.
     ['field-dev-notes-tools', 'executeFieldDevNotesTool', 'save_field_dev_note', { category: 'bug', target_lane: 'neon', title: 'Fix map pin label on narrow screens' }, {}],
     ['staff-document-draft-tools', 'executeStaffDocumentDraftTool', 'draft_staff_document', { document: 'Phones', edits: [{ old_text: 'Hands free.', new_text: 'Hands free only.' }] }, {
-      'document_templates as d': [{ id: 'doc-1', staff_kind: 'policy', version_id: 'ver-1', version_number: 1, title: 'Phones', body: 'Hands free.', staff_metadata: {}, published_at: null }],
-      document_template_versions: [],
+      document_templates: [{ id: 'doc-1', staff_kind: 'policy' }],
+      document_template_versions: [{ template_id: 'doc-1', version_id: 'ver-1', version_number: 1, title: 'Phones', body: 'Hands free.', staff_metadata: {}, published_at: null }],
     }],
     // Outside-service writes (IB scope expansion item 1) build their preview
     // from a live third-party API call, never the DB — OUTSIDE_WRITE_FIXTURES
