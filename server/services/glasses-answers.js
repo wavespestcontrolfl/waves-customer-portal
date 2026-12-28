@@ -34,10 +34,18 @@ const DIGIT_WORD = '(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)';
 const TELLS_A_WAY_IN = new RegExp(`\\b(?:codes?|pins?|passcode|password|combo|combination|keys?|keypad|fob|lock ?box|alarm|hidden|hides?|unlocked|away|vacation|out of town|(?:not|nobody|no one)(?: is)?(?: at)? home|${DIGIT_WORD}[ ,-]+${DIGIT_WORD})\\b`, 'i');
 const LONG_NUMBER = /\d{3}|\d[\s.-]+\d|[$#*@]|\[redacted\]/i;
 
+const wordsOf = (text) => String(text).toLowerCase().match(/[a-z0-9]+/g) || [];
+
+/** True when a note holds a saved code, also one that is an ordinary word, or any word of it. */
+function holdsCode(note, codes) {
+  const said = wordsOf(note);
+  return codes.map(wordsOf).some((code) => code.some((word) => word.length > 1 && said.includes(word)) || (code.length > 0 && said.join('').includes(code.join(''))));
+}
+
 /** A note as it may be said, or null: with a code, a way in, a phone number or money in it, it stays on the phone. */
-function sayable(note) {
+function sayable(note, codes) {
   const text = String(note || '').replace(/\s+/g, ' ').trim();
-  return text && !LONG_NUMBER.test(redactFreeTextAccessCodes(text)) && !TELLS_A_WAY_IN.test(text) ? text : null;
+  return text && !holdsCode(text, codes) && !LONG_NUMBER.test(redactFreeTextAccessCodes(text)) && !TELLS_A_WAY_IN.test(text) ? text : null;
 }
 
 // ── His next stop ──
@@ -62,7 +70,7 @@ async function nextStop({ date }, { tech }) {
 function accessOf(property) {
   const { codes, ...block } = property || {};
   return {
-    codes: Object.values(codes || [block.neighborhood_gate_code, block.property_gate_code, block.garage_code, block.lockbox_code]).some(Boolean),
+    codes: Object.values(codes || [block.neighborhood_gate_code, block.property_gate_code, block.garage_code, block.lockbox_code]).filter(Boolean),
     sensitive: Boolean(block.chemicalSensitivities),
     pets: [block.pets || block.pet_details, block.petsSecuredPlan || block.pets_secured_plan],
     access: [block.accessNotes || block.access_notes, block.side_gate_access, block.parkingNotes || block.parking_notes],
@@ -70,11 +78,14 @@ function accessOf(property) {
   };
 }
 
-function noteParts(label, notes) {
+function noteParts(label, notes, codes) {
   const written = notes.filter((note) => String(note || '').trim());
-  const said = written.map(sayable).filter(Boolean);
+  const said = written.map((note) => sayable(note, codes)).filter(Boolean);
   return { said: said.length ? stop(`${label}: ${said.join('; ')}`) : null, held: said.length < written.length };
 }
+
+/** The visit the answer is about: today's, else the next one. */
+const saidVisit = ({ todays_service: today, upcoming_visits: later = [] }) => today || later[0];
 
 function visitWords({ todays_service: today, upcoming_visits: later = [] }) {
   if (today) return `${today.service_type} today${atTime(today.time_window)}`;
@@ -84,10 +95,10 @@ function visitWords({ todays_service: today, upcoming_visits: later = [] }) {
 
 function stopDetails(result) {
   const access = accessOf(result.property);
-  const pets = noteParts('Pets', access.pets);
-  const way = noteParts('Access', access.access);
-  const notes = access.other || pets.held || way.held || Boolean(result.todays_service?.notes || result.customer.notes);
-  const waiting = [access.codes && 'a gate or door code', notes && 'notes'].filter(Boolean);
+  const pets = noteParts('Pets', access.pets, access.codes);
+  const way = noteParts('Access', access.access, access.codes);
+  const notes = access.other || pets.held || way.held || Boolean(saidVisit(result)?.notes || result.customer.notes);
+  const waiting = [access.codes.length > 0 && 'a gate or door code', notes && 'notes'].filter(Boolean);
   return {
     // Safety first: what is cut for length is at the end.
     parts: [stop(`${named(result.customer.name)}, ${visitWords(result)}`), access.sensitive && 'There is a chemical sensitivity on file, look at your phone.',

@@ -30,6 +30,9 @@ describe('what stays on the phone', () => {
     ['a code in a note', { access_notes: 'Side gate 4821' }],
     ['a short code said as one', { access_notes: 'keypad #42' }],
     ['a code with gaps', { side_gate_access: 'press 4 8 2 1' }],
+    ['a code that is an ordinary word', { property_gate_code: 'SPRING', access_notes: 'Use spring' }],
+    ['a word of a code, in a pet note', { codes: { garage: 'Blue Heron' }, pets: 'Dog named Heron' }],
+    ['a code spelled out', { lockbox_code: 'OAK', access_notes: 'O-A-K' }],
     ['a code in words', { access_notes: 'four eight two one' }],
     ['where the key is', { access_notes: 'Key under the mat' }],
     ['that nobody is home', { special_instructions: null, access_notes: 'Away until Friday' }],
@@ -62,6 +65,11 @@ test('a customer without a last name', async () => {
 });
 test('the next visit when there is none today', async () => {
   expect((await hear('get_stop_details', stopOf(null, { todays_service: null, upcoming_visits: [{ date: '2027-01-04', service_type: 'Lawn Care', time_window: '09:00' }] }))).say).toBe('Ada Fixture, Lawn Care on Monday, January 4 at 9 AM.');
+});
+test('notes of the next visit are told of, never said', async () => {
+  const later = [{ date: '2027-01-04', service_type: 'Lawn Care', time_window: null, notes: 'Rude' }];
+  expect(await hear('get_stop_details', stopOf(null, { todays_service: null, upcoming_visits: later }))).toMatchObject({ say: 'Ada Fixture, Lawn Care on Monday, January 4. On your phone: notes.', ends: 'phone' });
+  expect((await hear('get_stop_details', stopOf(null, { upcoming_visits: later }))).ends).toBeNull();
 });
 test('three products are said, the rest counted; an amount in a unit not for the ear is left out', async () => {
   const products = [{ name: 'A', amount: '6 fl_oz' }, { name: 'B', amount: '20 ml' }, { name: 'C', amount: null }, { name: 'D', amount: '1 lb' }];
