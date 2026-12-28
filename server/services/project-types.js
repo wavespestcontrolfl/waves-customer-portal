@@ -386,7 +386,7 @@ const PROJECT_TYPES = {
       ] },
       { key: 'traps_removed', detail: true, label: 'Traps removed (final check)', type: 'count', section: 'Trap count-out' },
       { key: 'exclusion_materials', label: 'Materials used', type: 'chips', section: 'Work completed', requiredUnless: { field: 'exclusion_work_completed', values: ['Inspection only', 'All traps removed (final check)'] }, options: [
-        'Hardware cloth', 'Rodent-resistant mesh', 'Sealant',
+        'Hardware cloth', 'Rodent-resistant mesh', 'Copper mesh', 'Steel wool', 'Sealant',
         'Sheet metal', 'Door sweep / weatherstrip', 'Vent cover', 'Concrete / mortar patch', 'Other',
       ] },
       { key: 'remaining_concerns', label: 'Remaining concerns', type: 'chips', section: 'Remaining concerns', options: [
@@ -550,7 +550,7 @@ const PROJECT_TYPES = {
         'Door sweep gap', 'Weep hole / open masonry gap', 'Foundation gap', 'Other',
       ] },
       { key: 'exclusion_materials', detail: true, label: 'Materials used (combo)', type: 'chips', section: 'Exclusion module', options: [
-        'Hardware cloth', 'Rodent-resistant mesh', 'Sealant',
+        'Hardware cloth', 'Rodent-resistant mesh', 'Copper mesh', 'Steel wool', 'Sealant',
         'Sheet metal', 'Door sweep / weatherstrip', 'Vent cover', 'Concrete / mortar patch', 'Other',
       ] },
       { key: 'remaining_concerns', detail: true, label: 'Remaining access concerns (combo)', type: 'chips', section: 'Exclusion module', options: [
