@@ -29,11 +29,6 @@ vi.mock("./RestaurantProspectsPage", () => ({
   },
 }));
 
-vi.mock("./MailProspectsPage", () => ({
-  default: function MailStub({ view }) {
-    return <div data-testid="mail" data-view={view}>mail</div>;
-  },
-}));
 
 import BidsPage from "./BidsPage";
 import AdminTabRedirect from "../../components/admin/AdminTabRedirect";
@@ -148,16 +143,10 @@ it("opens the Restaurants tab for ?tab=restaurants; switching to it sets the par
   expect(screen.getByTestId("restaurants")).toBeInTheDocument();
 });
 
-it("opens the Mail tab for ?tab=mail; switching to it sets the param", () => {
+it("has no Mail tab, and an old ?tab=mail link opens Open bids", () => {
   renderAt("/admin/bids?tab=mail");
-  expect(screen.getByTestId("mail")).toBeInTheDocument();
-  expect(screen.queryByTestId("restaurants")).toBeNull();
-  expect(screen.getByRole("button", { name: "Mail" })).toHaveAttribute("aria-current", "page");
-  fireEvent.click(screen.getByRole("button", { name: "Restaurants" }));
-  expect(screen.getByTestId("restaurants")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Mail" }));
-  expect(new URLSearchParams(screen.getByTestId("where").textContent.split("?")[1]).get("tab")).toBe("mail");
-  expect(screen.getByTestId("mail")).toBeInTheDocument();
+  expect(screen.getByTestId("desk")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Mail" })).toBeNull();
 });
 
 it("keeps a tab's second row in the URL: the first view needs no param, and another tab drops it", async () => {
@@ -173,8 +162,8 @@ it("keeps a tab's second row in the URL: the first view needs no param, and anot
   await waitFor(() => expect(query().has("view")).toBe(false));
   fireEvent.click(screen.getByRole("button", { name: "Facts" }));
   await waitFor(() => expect(query().get("view")).toBe("facts"));
-  fireEvent.click(screen.getByRole("button", { name: "Mail" }));
-  await waitFor(() => expect(screen.getByTestId("mail")).toHaveAttribute("data-view", "live"));
+  fireEvent.click(screen.getByRole("button", { name: "Builders" }));
+  await waitFor(() => expect(screen.getByTestId("builders")).toHaveAttribute("data-view", "pool"));
   expect(query().has("view")).toBe(false);
 });
 

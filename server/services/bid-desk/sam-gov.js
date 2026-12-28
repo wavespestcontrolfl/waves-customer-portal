@@ -18,9 +18,11 @@
  * agency, a contractor or a customer. The API key is never logged (errors carry the HTTP status only).
  */
 const db = require('../../models/db');
+const logger = require('../logger');
 const { etDateString, addETDays, parseETDateTime, validCalendarDate } = require('../../utils/datetime-et');
 const { deliverOwedAlerts } = require('./index');
 const { OPEN_STATUSES, notOurWork, NOT_OUR_WORK_NOTE } = require('./rules');
+const { remindSamKeyExpiry } = require('./sam-key-expiry');
 
 const LOG = '[bid-desk-sam]';
 const API_URL = 'https://api.sam.gov/opportunities/v2/search';
@@ -412,6 +414,8 @@ async function fileNotices(notices, now) {
 async function runSamGovPoll({ now = new Date(), fetchImpl = globalThis.fetch, apiKey = process.env.SAM_GOV_API_KEY } = {}) {
   const key = String(apiKey || '').trim();
   if (!key) return { skipped: 'no_api_key' };
+  // Before the poll, which an expired key fails. A failed reminder never stops the poll; the next day tries again.
+  await remindSamKeyExpiry({ now, apiKey: key }).catch((err) => logger.error(`${LOG} key reminder failed: ${safeError(err)}`));
 
   const today = etDateString(now);
   // The API refuses a posted-date range longer than a year, so an old cursor (the job off for a long time) is clamped.
