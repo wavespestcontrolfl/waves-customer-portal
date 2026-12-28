@@ -99,7 +99,7 @@ export function SignedCopyView({ copy, onClose }) {
       {!isNativeApp() && (
         <DialogFooter className="waves-field-no-print">
           <Button size="sm" onClick={() => window.print()}>
-            Print / Save PDF
+            Print
           </Button>
         </DialogFooter>
       )}

@@ -258,7 +258,7 @@ function CountersignDialog({ request, onClose, onConfirm }) {
         </Field>
       </DialogBody>
       <DialogFooter>
-        <Button variant="ghost" onClick={onClose}>Not yet</Button>
+        <Button variant="ghost" onClick={onClose}>Cancel</Button>
         <Button variant="primary" disabled={!ready} onClick={() => onConfirm(request, name)}>Countersign</Button>
       </DialogFooter>
     </Dialog>
