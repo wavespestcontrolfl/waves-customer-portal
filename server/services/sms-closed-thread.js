@@ -18,8 +18,11 @@ const SEE_YOU_RE = /\b(?:(?:i|we)(?:'ll|\s+will)\s+)?see\s+(?:you|ya)\s+(?:then|
 // An offer, not a question: "Let us know if you want to reschedule" needs no answer from a customer who does not.
 const OPTIONAL_OFFER_RE = /\blet (?:us|me) know if you (?:want|need|would like|'d like) (?:to reschedule|another (?:day|time)|anything(?: else)?)\b(?![^.!?\n]*\b(?:works?|confirm)\b)(?:(?!\b(?:and|reply|respond|text)\b)[^.!?\n,;])*/gi;
 
-// "Let us know if any more show up": asks nothing of a customer who has seen none.
-const IF_IT_HAPPENS_RE = /\b(?:please )?let (?:us|me) know if (?:any(?! (?:time|day|date|of (?:those|these|that)\b))|you (?:see|notice|spot) (?:any|more|another))\b(?![^.!?\n]*\b(?:works?|confirm|reply|respond|text|call|prefer|available)\b)[^.!?\n,;]*/gi;
+// "Let us know if any more show up", "... if you see any more ants": a report we would want, not an answer we wait for. The
+// whole clause must be one of these; any other ending ("if any of the proposed times suit you") is still a question.
+const PEST_WORDS = '(?:bugs?|insects?|pests?|ants?|(?:cock)?roach(?:es)?|spiders?|mosquito(?:e?s)?|rodents?|mice|rats?|wasps?|bees?|fleas?|ticks?|termites?|critters?|guests?|weeds?|activity)';
+const SIGHTING = `(?:any|more|another|some)(?: (?:more|new|live|other|uninvited|unwanted))*(?: ${PEST_WORDS})?`;
+const IF_IT_HAPPENS_RE = new RegExp(`\\b(?:please )?let (?:us|me) know if (?:${SIGHTING} (?:shows? up|pops? up|comes? back|returns?)|you (?:see|notice|spot) ${SIGHTING})(?: again)?(?=\\s*(?:[.!\\n]|$))`, 'gi');
 // "Have a merry Christmas as well": a holiday wish and nothing else.
 const FESTIVE_WISH_RE = /\b(?:(?:have|and) an? |wishing you an? )?(?:very )?(?:merry (?:christmas|xmas)|happy (?:holidays|new year|thanksgiving|easter|hanukkah))(?: to you(?: and your family)?| and your family)?(?: (?:as well|too|also))?/gi;
 

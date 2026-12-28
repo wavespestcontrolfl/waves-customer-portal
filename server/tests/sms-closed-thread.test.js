@@ -67,5 +67,5 @@ test('a holiday wish closes the thread; one with anything else in it does not', 
 test('"let us know if any show up" asks nothing; the same words about a time do', () => {
   expect(asksForAnswer('Have a nice holiday and please let us know if any uninvited guest shows up!')).toBe(false);
   expect(asksForAnswer('Let me know if you see any more.')).toBe(false);
-  for (const body of ['Let us know if any of those times work', 'Let us know if any day is better', 'Let us know if you see any time you prefer', 'Did it help? Let us know if you see any more.', 'Let us know if you see any and reply YES']) expect([body, asksForAnswer(body)]).toEqual([body, true]);
+  for (const body of ['Let us know if any of the proposed times suit you.', 'Let us know if any opening comes up that suits', 'Let us know if you see any slot you like', 'Let us know if you see more ants and when we can come', 'Let us know if any of those times work', 'Let us know if any day is better', 'Let us know if you see any time you prefer', 'Did it help? Let us know if you see any more.', 'Let us know if you see any and reply YES']) expect([body, asksForAnswer(body)]).toEqual([body, true]);
 });

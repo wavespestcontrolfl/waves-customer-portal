@@ -117,22 +117,26 @@ async function coveredCalls(conn, calls) {
  */
 async function textsWithOwnAlert(conn, items) {
   if (!items.length) return new Set();
-  const { HUMAN_REPLY_TYPES } = require('./sms-response-policy');
   const { closesThread } = require('./sms-closed-thread');
+  const { operatorReplySql, smsDeliveredSql } = require('./staff-contact');
+  const { withoutProactiveDraft } = require('./call-commitments');
+  const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
+  // The witnesses' own rule for a person's answer (admin-alert-contact-witnesses.js personWitnesses): it reached them.
+  const answerBetween = excludeUnresolvedSendReservations(conn('sms_log as os').where('os.direction', 'outbound'), 'os')
+    .whereRaw(operatorReplySql('os')).whereRaw(smsDeliveredSql('os')).modify(withoutProactiveDraft)
+    .whereRaw('os.customer_id = s.customer_id AND os.created_at > e.created_at AND os.created_at < s.created_at').select(conn.raw('1'));
   const { rows } = await conn.raw(`SELECT s.twilio_sid AS sid, s.customer_id, ARRAY(
       SELECT CASE WHEN jsonb_array_length(CASE WHEN jsonb_typeof(e.metadata::jsonb->'media') = 'array' THEN e.metadata::jsonb->'media' ELSE '[]'::jsonb END) > 0
         THEN '' ELSE COALESCE(e.message_body, '') END
       FROM sms_log e WHERE e.customer_id = s.customer_id AND e.direction = 'inbound' AND e.id <> s.id
-        AND e.created_at > s.created_at - ? * interval '1 millisecond' AND NOT EXISTS (
-          SELECT 1 FROM sms_log o WHERE o.customer_id = s.customer_id AND o.direction = 'outbound' AND o.message_type = ANY(?::text[])
-            AND o.created_at > e.created_at AND o.created_at < s.created_at)) AS others FROM sms_log s
+        AND e.created_at > s.created_at - ? * interval '1 millisecond' AND NOT EXISTS (?)) AS others FROM sms_log s
     WHERE s.twilio_sid = ANY(?::text[]) AND s.direction = 'inbound'
       AND EXISTS (SELECT 1 FROM call_commitments cc WHERE cc.sms_log_id = s.id AND cc.party = 'waves')
       AND NOT EXISTS (SELECT 1 FROM call_commitments cc WHERE cc.sms_log_id = s.id AND cc.party = 'waves' AND NOT EXISTS (
         SELECT 1 FROM notifications n WHERE n.recipient_type = 'admin' AND n.metadata->>'triggerKey' = 'sms_operational_followup'
           AND n.metadata->>'feed' IS DISTINCT FROM 'activity'
           AND (n.metadata->>'commitment_id' = cc.id::text OR COALESCE(n.metadata->'commitment_ids', '[]'::jsonb) @> to_jsonb(cc.id::text))))`,
-  [THREAD_MS, [...HUMAN_REPLY_TYPES], items.map((item) => item.sid)]);
+  [THREAD_MS, answerBetween, items.map((item) => item.sid)]);
   const own = new Set((rows || []).filter((row) => row.others.every((body) => closesThread(body, { awaitingAnswer: false }))).map((row) => `${row.sid}|${row.customer_id}`));
   return new Set(items.filter((item) => own.has(`${item.sid}|${item.customerId}`)).map((item) => String(item.id)));
 }

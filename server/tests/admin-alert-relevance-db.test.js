@@ -387,10 +387,11 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
 
     test('a text whose every request has its own follow-up alert is closed; one with a second question stays', async () => {
       const t0 = mins(new Date(), -180);
-      const asked = async (phone, { earlier = null, second = false } = {}) => {
+      const asked = async (phone, { earlier = null, second = false, reply = null } = {}) => {
         const customer = await customerWith(phone);
         if (earlier) await insert('sms_log', { direction: 'inbound', from_phone: phone, to_phone: BIZ, customer_id: customer.id, message_body: earlier,
           message_type: 'customer_reply', status: 'received', twilio_sid: sid('SMI'), created_at: mins(t0, -30) });
+        if (reply) await staffText(customer, phone, mins(t0, -20), { status: reply });
         const { messageSid, row } = await text({ customer, phone, at: t0, body: 'Hey can we schedule the visit' });
         const source = await db('sms_log').where({ twilio_sid: messageSid }).first('id');
         const ask = async (key) => (await db('call_commitments').insert({ sms_log_id: source.id, commitment_key: `waves:${key}:test`, party: 'waves', kind: 'other', status: 'open',
@@ -402,15 +403,25 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
       const followUp = (promise) => bell({ category: 'schedule', metadata: { triggerKey: 'sms_operational_followup', commitment_ids: [promise.id] } });
       const plain = await asked('+15555558031', { earlier: 'Ok' });
       const older = await asked('+15555558032', { earlier: 'Is my bill right?' });
+      const failed = await asked('+15555558034', { earlier: 'Is my bill right?', reply: 'undelivered' });
+      const answered = await asked('+15555558035', { earlier: 'Is my bill right?', reply: 'delivered' });
       const two = await asked('+15555558033', { second: true });
       await sweep();
       expect((await get(plain.row.id)).done_at).toBeNull(); // nothing has rung for the request yet
-      const [own] = [await followUp(plain.first), await followUp(older.first), await followUp(two.first)];
+      const [own] = [await followUp(plain.first), await followUp(older.first), await followUp(two.first), await followUp(failed.first), await followUp(answered.first)];
       await sweep();
       expect(await get(plain.row.id)).toMatchObject({ done_by: 'relevance', resolution: 'Its follow-up has its own alert' });
       expect((await get(own.id)).done_at).toBeNull();
       expect((await get(older.row.id)).done_at).toBeNull();
       expect((await get(two.row.id)).done_at).toBeNull();
+      expect((await get(failed.row.id)).done_at).toBeNull(); // our answer to the bill question never reached them
+      expect((await get(answered.row.id)).done_at).not.toBeNull();
+      // A person puts one back: the follow-up that closed it does not close it again.
+      const { token } = await db('notifications').where({ id: answered.row.id }).first(db.raw('done_at::text as token'));
+      await require('../services/notification-service').reopenAdminDone(answered.row.id, { expectedDoneAt: token });
+      expect((await get(answered.row.id)).done_at).toBeNull();
+      await sweep();
+      expect((await get(answered.row.id)).done_at).toBeNull();
       // Handled there: the text's alert does not come back.
       await db('notifications').where({ id: own.id }).update({ done_at: new Date(), done_by: 'claude' });
       await sweep();
