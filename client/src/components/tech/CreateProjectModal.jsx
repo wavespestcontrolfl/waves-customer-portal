@@ -4,7 +4,7 @@ import { renderWithDidYouMean } from '../admin/DidYouMean';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { wdoFeeIsExplicitZero } from '@waves/report-redaction';
 import { cleanSearchInput } from '@search-query';
-import { ServicePickerSubtitle, TermiteInspectionHint } from '../schedule/ServiceSearchResults';
+import { ServicePickerSubtitle } from '../schedule/ServiceSearchResults';
 import { adminFetch } from '../../lib/adminFetch';
 import { formatPhone } from '../../lib/formatPhone';
 import { readCollectionHold } from '../../hooks/useCollectionHold';
@@ -2189,7 +2189,6 @@ export default function CreateProjectModal({
                       ))}
                     </div>
                   )}
-                  <TermiteInspectionHint query={serviceSearch} loading={serviceLoading} error={serviceSearchError} />
                 </div>
               )}
               {!isCertificate && dateBox}

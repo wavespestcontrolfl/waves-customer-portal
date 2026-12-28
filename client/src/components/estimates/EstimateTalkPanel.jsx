@@ -140,7 +140,7 @@ function QuestionCard({ question, tool, quick }) {
   return (
     <Ask title={service?.label} question={question.label} answers={(question.options || []).map((option) => ({ label: option.label, onPick: () => save(option.value) }))}>
       {question.field === 'plugArea' && <LawnSize sqFt={tool.lawnSqFt} source={tool.lawnSource} />}
-      {question.number && <NumberAnswer key={question.field} label={question.label} onSave={save} />}
+      {question.number && <NumberAnswer key={question.field} label={question.label} zero={question.zero} onSave={save} />}
     </Ask>
   );
 }

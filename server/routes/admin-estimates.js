@@ -2298,6 +2298,7 @@ async function sendPreviewHandler(req, res, next) {
     const onsiteOffer = await require('../services/onsite-assessment-treat-today').buildSendPreviewOffer(db, estimate);
     if (onsiteOffer) preview.onsiteAssessmentOffer = onsiteOffer;
     Object.assign(preview, await photoAssessmentPreviewOffer(estimate));
+    preview.needsPhotos = await require('../services/estimate-walkthrough-photos').rodentQuoteNeedsPhotos(estimate);
     const yardFinding = await fieldFindingPub.buildYardFindingSendPreview(db, estimate);
     if (yardFinding) {
       preview.fieldFinding = yardFinding;

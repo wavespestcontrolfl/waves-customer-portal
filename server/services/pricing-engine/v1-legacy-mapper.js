@@ -516,6 +516,7 @@ const TERMITICIDE_METADATA_FIELDS = [
   'requiresLabelConfirmation',
   'certificateOfTreatmentRequired',
   'slabSqFt',
+  'footers',
   'slabSqFtSource',
   'productOzPer10SqFt',
   'productOz',

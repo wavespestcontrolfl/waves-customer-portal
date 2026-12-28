@@ -159,6 +159,115 @@ suite('commands from the glasses', () => {
     });
   });
 
+  // Owner "Yes, add 3 through 8." 2026-12-28. A made-up technician and this test database only: nothing leaves it.
+  describe('a spoken SOS', () => {
+    const bell = () => db('notifications').whereRaw("metadata->>'ownerAlert' = 'tech-sos' AND metadata->>'technicianId' = ?", [owner]).orderBy('created_at', 'desc');
+    const SOS_GATES = ['GATE_GLASSES_SOS', 'GATE_OPS_DIGESTS_IN_APP', 'GATE_AGENT_ACTIVITY'];
+    beforeEach(async () => {
+      for (const gate of SOS_GATES) process.env[gate] = 'true';
+      await db('technicians').where({ id: owner }).update({ name: 'Ada' });
+    });
+    afterEach(async () => {
+      for (const gate of SOS_GATES) delete process.env[gate];
+      await bell().clearOrder().del();
+      await db('technicians').where({ id: owner }).update({ name: 'Synthetic glasses owner' });
+    });
+
+    test('rings the office bell once with the visit and what happened, and asks no model, spends nothing, texts nobody', async () => {
+      const [id, visitId] = [uuid(), uuid()];
+      const first = await say('S.O.S. I got stung and I feel dizzy.', { id, visitId });
+      expect(first).toEqual({ status: 200, body: { ends: null, say: 'If this is an emergency, call 911 yourself now. An SOS is in the office bell, with this visit. Nobody may have seen it yet.' } });
+      expect(await say('S.O.S. I got stung and I feel dizzy.', { id, visitId })).toEqual(first);
+      const alerts = await bell();
+      expect(alerts).toHaveLength(1);
+      expect(alerts[0]).toMatchObject({ recipient_type: 'admin', done_at: null, link: `/admin/schedule?appointment=${visitId}`, metadata: expect.objectContaining({ severity: 'needs-you', audience: 'owner', from: 'glasses', serviceId: visitId }) });
+      expect(alerts[0].metadata.feed).not.toBe('activity');
+      expect(alerts[0].body).toContain('I got stung and I feel dizzy');
+      expect(mockModel).not.toHaveBeenCalled();
+      expect(mockPush).not.toHaveBeenCalled();
+      expect(await db('voice_command_log')).toHaveLength(0);
+      const [row] = await rows();
+      expect(row).toMatchObject({ request_id: id, outcome: 'sos', card_id: null });
+      expect(JSON.stringify(row)).not.toContain('stung');
+    });
+
+    test('without a visit it says that nobody knows where he is', async () => {
+      expect((await say('Emergency')).body.say).toBe('If this is an emergency, call 911 yourself now. An SOS is in the office bell. It does not say where you are. Nobody may have seen it yet.');
+    });
+
+    test('when no row reaches the bell he hears that the office was not alerted', async () => {
+      process.env.GATE_OPS_DIGESTS_IN_APP = 'false';
+      expect((await say('SOS')).body.say).toBe('The office was not alerted. If this is an emergency, call 911 yourself now.');
+      expect(await bell()).toHaveLength(0);
+    });
+
+    test('a false alarm closes what he raised by voice, and never an SOS from the phone button', async () => {
+      const { raiseTechSos } = require('../services/tech-sos-alert');
+      await raiseTechSos({ technicianId: owner, techName: 'Ada', category: 'general', incidentId: uuid(), note: '', serviceId: null, occurredAt: new Date().toISOString() });
+      await say('SOS');
+      expect((await say('False alarm.')).body.say).toBe('I closed your SOS in the office bell. Someone may have seen it, so tell the office you are safe.');
+      const alerts = await bell();
+      expect(alerts.filter((alert) => alert.done_at)).toEqual([expect.objectContaining({ done_by: owner, resolution: 'Ada stood this SOS down through the glasses.' })]);
+      expect(alerts.filter((alert) => !alert.done_at).map((alert) => alert.metadata.from)).toEqual([undefined]);
+      expect((await say('Cancel the SOS')).body.say).toBe('No SOS from your glasses is open.');
+      expect(mockModel).not.toHaveBeenCalled();
+      expect(await db('audit_log').where({ actor_id: owner, action: 'tech_sos_stood_down' }).pluck('resource_id')).toEqual([alerts.find((alert) => alert.done_at).metadata.incidentId]);
+    });
+
+    test('the same "false alarm" sent again closes no SOS he raised since', async () => {
+      const id = uuid();
+      await say('SOS');
+      await say('False alarm', { id });
+      await say('SOS, I fell');
+      expect((await say('False alarm', { id })).body.say).toBe('I have that one already. Look at your phone.');
+      expect((await bell()).filter((alert) => !alert.done_at)).toEqual([expect.objectContaining({ body: expect.stringContaining('I fell') })]);
+    });
+
+    test('a name too long for the headline is cut, and the alert still goes out', async () => {
+      const { raiseTechSos } = require('../services/tech-sos-alert');
+      process.env.NODE_ENV = 'production'; // a broken wording rule throws in tests only
+      try {
+        const alert = await raiseTechSos({ technicianId: owner, techName: 'Ada Longname-Example', category: 'general', incidentId: uuid(), note: 'SOS', serviceId: null, occurredAt: new Date().toISOString(), fromGlasses: true });
+        expect(alert).toMatchObject({ ok: true, channel: 'in_app', id: expect.any(String) });
+      } finally { process.env.NODE_ENV = 'test'; }
+      expect((await bell())[0].title).toContain('Ada Longname-Example triggered SOS');
+    });
+
+    test('with its own switch off the words go to the bar like any other', async () => {
+      process.env.GATE_GLASSES_SOS = 'false';
+      mockModel.mockResolvedValueOnce(unknown()).mockResolvedValueOnce(words('What happened?'));
+      await say('SOS');
+      expect(mockModel).toHaveBeenCalled();
+      expect(await bell()).toHaveLength(0);
+    });
+
+    test('an iPhone that stopped waiting gets the sentence itself, with a sound', async () => {
+      await db('push_subscriptions').where({ admin_user_id: owner }).del();
+      await db('push_subscriptions').insert({ admin_user_id: owner, role: 'admin', platform: 'ios', device_token: uuid(), active: true, staff_token_version: 1,
+        subscription_data: JSON.stringify({ topic: require('../services/apns').STAFF_APP_BUNDLE_ID, environment: 'production', session_sid: sid, session_exp: Math.floor(Date.now() / 1000) + 3600 }) });
+      const gone = new AbortController();
+      const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+      await db.transaction(async (trx) => {
+        await trx.raw('LOCK TABLE notifications IN EXCLUSIVE MODE'); // the bell is slow
+        const asked = send('POST', '/api/glasses/command', pass, { id: uuid(), words: 'SOS', at: Date.now() }, gone.signal).catch(() => 'gone');
+        await wait(500);
+        gone.abort();
+        expect(await asked).toBe('gone');
+        await wait(100);
+      });
+      for (let i = 0; i < 100 && !mockPush.mock.calls.length; i += 1) await wait(50);
+      expect(mockPush.mock.calls.map(([, notice]) => notice)).toEqual([expect.objectContaining({ silent: false, body: expect.stringContaining('call 911 yourself now. An SOS is in the office bell.') })]);
+    }, 30000);
+
+    test('a press after an SOS confirms no older card', async () => {
+      const { visitId, cardId, cardHash } = await moveCard('Sos');
+      await db('glasses_commands').where({ card_id: cardId }).update({ ends: 'press', press_until: db.raw("now() + interval '60 seconds'") });
+      await say('SOS');
+      expect((await press({ cardId, cardHash })).body.done).toBe(false);
+      expect(await visitDay(visitId)).toBe(addDays(3));
+    }, 30000);
+  });
+
   describe('a command', () => {
     test('a spoken move makes one card, moves nothing, and is logged without his words', async () => {
       const { visitId, say: said, ends, cardId, cardHash } = await moveCard('Ada');

@@ -68,7 +68,7 @@ async function command(req, res, next) {
     if (done && !res.destroyed) await Promise.race([Commands.willBeHeard(done).catch((err) => logger.warn(`[glasses-commands] not marked as heard (${err.code || err.name || 'error'})`)), deadline]);
     if (!res.destroyed) res.json(done?.answer || { say: Commands.SAY.later, ends: 'phone' });
     if (!done || res.destroyed) {
-      void work.then(() => Commands.tellPhone(req.glassesPass, said.id)).catch((err) => logger.warn(`[glasses-commands] the phone was not told (${err.code || err.name || 'error'})`));
+      void work.then(({ onPhone }) => Commands.tellPhone(req.glassesPass, said.id, onPhone)).catch((err) => logger.warn(`[glasses-commands] the phone was not told (${err.code || err.name || 'error'})`));
     }
     return undefined;
   } catch (err) { return next(err); }

@@ -170,10 +170,10 @@ export function Ask({ title, question, answers = [], children }) {
 // The whole lawn, beside a question about part of it.
 export const LawnSize = ({ sqFt, source }) => (sqFt > 0 ? <div className="mt-1 text-14 text-ink-secondary">Lawn: {lawnSizeText(sqFt, source)}</div> : null);
 
-export function NumberAnswer({ label, start = '', onSave }) {
+export function NumberAnswer({ label, start = '', zero = false, onSave }) {
   const [value, setValue] = useState(String(start || ''));
   const number = Number(value.replace(/,/g, ''));
-  const good = Number.isInteger(number) && number > 0;
+  const good = value.trim() !== '' && Number.isInteger(number) && number >= (zero ? 0 : 1);
   return (
     <form className="mt-3 flex gap-2" onSubmit={(event) => { event.preventDefault(); if (good) onSave(String(number)); }}>
       <Input aria-label={label} inputMode="numeric" className="min-h-[48px] flex-1" value={value} onChange={(event) => setValue(event.target.value)} />

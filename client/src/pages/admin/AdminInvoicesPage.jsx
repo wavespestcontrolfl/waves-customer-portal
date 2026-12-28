@@ -87,10 +87,7 @@ import { cleanSearchInput } from "@search-query";
 import AdminLink from "../../components/admin/AdminLink";
 import { TierMark } from "../../components/admin/TierShield";
 import { splitInvoiceStatusWords } from "../../lib/invoiceSearchStatus";
-import {
-  ServicePickerSubtitle,
-  TermiteInspectionHint,
-} from "../../components/schedule/ServiceSearchResults";
+import { ServicePickerSubtitle } from "../../components/schedule/ServiceSearchResults";
 import InvoiceRowActions from "../../components/admin/InvoiceRowActions";
 import InvoiceAddressDialog from "../../components/admin/InvoiceAddressDialog";
 import CheckDepositsSection from "../../components/admin/CheckDepositsSection";
@@ -7098,17 +7095,6 @@ function CreateInvoice({
                           </Button>
                         ))
                       )}
-                      <TermiteInspectionHint
-                        query={item.description}
-                        loading={serviceSearchLoading}
-                        error={serviceSearchError}
-                        style={{
-                          marginTop: 0,
-                          border: "none",
-                          borderTop: "1px solid var(--border-default)",
-                          borderRadius: 0,
-                        }}
-                      />
                     </div>
                   )}
                 {customerProperties.length >= 2 &&

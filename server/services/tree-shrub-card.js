@@ -67,9 +67,9 @@ const HOW = {
 const SPREAD = { snapshot: 'Weed barrier', f8012: 'Palm food', f0016: 'Palm food, no nitrogen' };
 const PICTURES = {
   handSpreader: 'LESCO 5 lb handheld spreader', bg: 'B&G 1 gal sprayer N124-S', flowzone: 'FlowZone Typhoon 3.0', gloves: 'Vulcan blue nitrile gloves',
-  chemicalGloves: 'flocked nitrile gloves', laminateGloves: 'silver shield barrier laminate gloves', glasses: 'safety goggles', blower: 'Milwaukee M18 leaf blower', sign: 'pesticide application sign 4x5 yard sign card',
+  chemicalGloves: 'flocked nitrile gloves', glasses: 'safety goggles', blower: 'Milwaukee M18 leaf blower', sign: 'pesticide application sign 4x5 yard sign card',
 };
-const GLOVES = { nitrile_gloves_14: 'nitrile14', laminate_gloves: 'laminate' };
+const GLOVES = { nitrile_gloves_14: 'nitrile14' };
 const PLAN = { bimonthly: 6, quarterly: 4 };
 
 const isTreeShrub = ({ programKey }) => programKey === 'tree_shrub';
