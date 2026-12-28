@@ -101,8 +101,10 @@ describe('C2-26b: admin-alert-relevance loadQuoteHandoffs anchors on bellEventAt
       }),
       whereEstimateCustomerOwnership: jest.fn((query) => query),
     }));
+    // The customer is still with us: the read of who has left finds nobody.
     const mockConn = jest.fn(() => ({
       first: jest.fn(async () => ({ id: 'est-1' })),
+      whereIn: () => ({ where: () => ({ select: async () => [] }) }),
     }));
     jest.doMock('../models/db', () => mockConn);
 

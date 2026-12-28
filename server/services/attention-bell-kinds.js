@@ -24,6 +24,7 @@ const { DISPATCH_ALERT_KINDS } = require('./dispatch-alert-bell-kinds');
 const { DUPLICATE_KINDS } = require('./duplicate-bell-kinds');
 const { FAILING_CODE_KIND } = require('./gate-code-results');
 const { INTERNAL_TEST_CUSTOMERS } = require('./internal-test-customers');
+const { quoteCustomerLeftSql } = require('./customer-stages');
 const { etDateString, addETDays, dateOnlyString } = require('../utils/datetime-et');
 
 const OVERDUE_DAYS = 30;
@@ -99,10 +100,10 @@ function declinedDone(row) {
 
 const estimatesSettledBy = (reasonOf) => async (conn, ids) => {
   const rows = await conn('estimates').whereRaw('id::text = ANY(?::text[])', [ids])
-    .select('id', 'status', 'sent_at', 'accepted_at', 'archived_at', 'expires_at');
+    .select('id', 'status', 'sent_at', 'accepted_at', 'archived_at', 'expires_at', conn.raw(`${quoteCustomerLeftSql('estimates')} AS customer_left`));
   const byId = new Map(rows.map((row) => [String(row.id), row]));
   const now = new Date();
-  return new Map(ids.map((id) => [id, reasonOf(byId.get(id), now)]).filter(([, reason]) => reason));
+  return new Map(ids.map((id) => [id, reasonOf(byId.get(id), now) || (byId.get(id).customer_left ? 'The customer left' : null)]).filter(([, reason]) => reason));
 };
 
 /* The records each kind is true for now. */
@@ -113,6 +114,7 @@ async function loadExpiring() {
     .whereNull('e.archived_at').whereNull('e.accepted_at').whereIn('e.status', ['sent', 'viewed'])
     .where('e.expires_at', '>', now)
     .whereRaw("(e.expires_at AT TIME ZONE 'America/New_York')::date <= ?::date", [etDateString(addETDays(now, 1))])
+    .whereRaw(`NOT ${quoteCustomerLeftSql('e')}`)
     // A self-serve quote nobody delivered carries a no-follow-up contract (dashboard-alerts.js, C4).
     .where(require('./self-serve-estimates').whereNotUndeliveredSelfServe('e'))
     .select('e.id', 'e.customer_id', 'e.customer_name', 'e.customer_phone', 'e.monthly_total', 'e.onetime_total', 'e.expires_at', 'e.viewed_at', 'c.first_name', 'c.last_name');

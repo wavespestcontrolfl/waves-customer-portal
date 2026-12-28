@@ -518,7 +518,11 @@ async function listHeldVisits(dateET, { now = new Date() } = {}) {
     .map((p) => [p.id, { lat: Number(p.latitude), lng: Number(p.longitude) }]));
 
   const quotedCallIds = await callsWithAQuote(candidates, now);
-  return computeHeldVisits(calls, bookedRows, triageRows, { dateET, namesakes, customerNames, customerPins, quotedCallIds, promisedCallIds, overdueDates, now });
+  const rows = computeHeldVisits(calls, bookedRows, triageRows, { dateET, namesakes, customerNames, customerPins, quotedCallIds, promisedCallIds, overdueDates, now });
+  // What the caller did since the call: a cancel, a text, a call or an email (owner 2026-12-28).
+  const callById = new Map(calls.map((call) => [call.id, call]));
+  const sinceCall = await require('./call-contact-since').contactSince(db, rows.map((row) => callById.get(row.call_log_id)));
+  return rows.map((row) => ({ ...row, since_call: sinceCall.get(row.call_log_id) || null }));
 }
 
 // Dismiss on the Dispatch strip (owner 2026-11-01): the office will not book this row. Stamps

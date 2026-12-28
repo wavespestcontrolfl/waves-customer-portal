@@ -81,7 +81,6 @@ export function serializeLawnProductEdits(rows = [], baselinePlannedIds = [], to
     if (row.added) {
       added.push({
         productId: row.productId,
-        weedGroup: row.weedGroup || false,
         guided: row.guided || null,
         fromProtocol: row.fromProtocol || false,
         ...pickRowPatch(row),

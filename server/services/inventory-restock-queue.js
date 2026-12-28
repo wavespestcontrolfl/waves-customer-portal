@@ -213,7 +213,7 @@ function orderProducts(isAdmin) {
 function onListLabel(requests, { isAdmin, actorId }) {
   const request = requests.find((row) => row.created_by === actorId) || requests[0];
   if (!request) return null;
-  if (request.source === 'cart_order') return request.status === 'ordered' ? 'Ordered' : 'Ordering';
+  if (request.source === 'cart_order' || request.quick) return request.status === 'ordered' ? 'Ordered' : 'Ordering';
   if (request.status === 'ordered') return 'Bought';
   if (!isAdmin) return request.created_by === actorId ? 'Asked' : 'On the list';
   if (request.source !== 'tech_order_ask') return 'On the list';
@@ -227,7 +227,7 @@ function changeableRequest(requests, orderSize, { isAdmin, actorId }) {
   const { DISPATCHABLE_SOURCES } = require('./procurement/order-dispatch');
   // A technician changes only a line still in their own cart (tech-cart.js).
   const mayChange = isAdmin ? request?.source !== 'tech_cart' : request?.source === 'tech_cart' && request.created_by === actorId && !request.cart_state;
-  if (!mayChange || requests.length !== 1 || request.status !== 'open' || DISPATCHABLE_SOURCES.includes(request.source) || request.unit !== orderSize?.unit) return null;
+  if (!mayChange || requests.length !== 1 || request.status !== 'open' || request.quick || DISPATCHABLE_SOURCES.includes(request.source) || request.unit !== orderSize?.unit) return null;
   const quantity = Number(request.requested_quantity);
   const count = quantity / orderSize.amountPerUnit;
   return count >= 1 && Math.abs(count - Math.round(count)) < 0.001 ? { id: request.id, quantity, count: Math.round(count) } : null;
@@ -252,7 +252,7 @@ async function withRequests(products, viewer) {
   const [packSizes, live] = await Promise.all([
     loadVerifiedPackSizes(db, ids),
     db('product_restock_requests').whereIn('product_id', ids).whereIn('status', LIVE_RESTOCK_STATUSES).orderBy('created_at', 'asc')
-      .select('product_id', 'status', 'source', 'created_by', 'created_by_name', 'id', 'requested_quantity', 'unit', db.raw("metadata->'cart'->>'state' as cart_state")),
+      .select('product_id', 'status', 'source', 'created_by', 'created_by_name', 'id', 'requested_quantity', 'unit', db.raw("metadata->'cart'->>'state' as cart_state"), db.raw("metadata->'quick' IS NOT NULL as quick")),
   ]);
   return products.map((product) => ({
     product,
