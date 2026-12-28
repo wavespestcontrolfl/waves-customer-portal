@@ -26,6 +26,7 @@ const logger = require('./logger');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const { RETAINED_HISTORY_STATUSES } = require('./visit-context/statuses');
 const { countedServices } = require('./service-phrase');
+const { sameReminderBucketExpr } = require('./same-slot-visits');
 const { live, loadDayVisits, dayMayBeListed, toldToCustomer } = require('./day-visits');
 
 const HOUR = 3600000;
@@ -87,13 +88,18 @@ function timing(tier, lead, now, helpers) {
 }
 
 // How many of the page's visits the text stands for: the first stop, those it covers, and the visits saved under one of their
-// reminders (suppressed_by_sibling, same hour), which theirs has always spoken for. One reminded on its own does not count.
-async function spokenFor(customerId, listed, lead, covered) {
+// reminders (same home, technician and hour), which theirs has always spoken for. A visit reminded on its own, one saved
+// under a quiet home's reminder, and a placeholder with no hour yet (windows_preclosed) do not count.
+async function spokenFor(listed, lead, covered) {
   if (!covered.length) return 1;
-  const spoken = [lead, ...covered];
-  const saved = await db('appointment_reminders').where({ customer_id: customerId, suppressed_by_sibling: true, cancelled: false })
-    .whereIn('scheduled_service_id', listed.map((v) => v.id)).whereIn('appointment_time', spoken.map((m) => m.apptTime)).pluck('scheduled_service_id');
-  return spoken.length + new Set(saved).size;
+  const spoken = [lead, ...covered].map((m) => m.r.id);
+  const saved = await db('appointment_reminders as own').join('scheduled_services as me', 'me.id', 'own.scheduled_service_id')
+    .join('appointment_reminders as rider', function sameHour() { this.on('rider.customer_id', '=', 'own.customer_id').andOn('rider.appointment_time', '=', 'own.appointment_time'); })
+    .join('scheduled_services as ss', 'ss.id', 'rider.scheduled_service_id')
+    .whereIn('own.id', spoken).whereIn('ss.id', listed.map((v) => v.id))
+    .where({ 'rider.suppressed_by_sibling': true, 'rider.windows_preclosed': false, 'rider.cancelled': false })
+    .whereRaw(sameReminderBucketExpr('me', 'ss')).distinct('ss.id');
+  return spoken.length + saved.length;
 }
 
 /** One customer's day for one tier: { tier, day, lead, covered, state, link }, or null when each visit is judged alone. */
@@ -121,7 +127,7 @@ async function planDay({ tier, entries, now, helpers }) {
   if (!state) return null;
   const link = state === 'send' ? await helpers.buildAppointmentLink(lead.r.scheduled_service_id, { customerId, day }) : null;
   if (link && !link.url) return null;
-  const count = await spokenFor(customerId, listed, lead, covered);
+  const count = await spokenFor(listed, lead, covered);
   return { tier, day, customerId, phone: customer.phone, lead, covered, count, state, link };
 }
 
