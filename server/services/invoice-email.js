@@ -489,7 +489,7 @@ async function sendInvoiceEmailCore(invoiceId, options = {}) {
     }
   }
   const invoiceForPdf = { ...invoice, customer, line_items: invoice.line_items || [] };
-  invoiceForPdf.annual_prepay = await loadInvoiceAnnualPrepay(invoiceForPdf);
+  invoiceForPdf.annual_prepay = await loadInvoiceAnnualPrepay(invoiceForPdf, db, { customerDocument: true });
   if (linkPaysEverything) {
     const totalCents = Math.round(previousBalance.total * 100);
     invoiceForPdf.previous_balance = {

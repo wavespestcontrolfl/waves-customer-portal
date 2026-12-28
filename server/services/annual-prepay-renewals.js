@@ -1050,6 +1050,20 @@ async function coverageCandidateRows(term, conn, termStart, termEnd) {
   return rows.filter((row) => rowInNonSuccessorScope(row, nonSuccessor));
 }
 
+// The end date a not-yet-activated term would get if it were paid on `paidOn`
+// (YYYY-MM-DD). See coverageRowsForTerm below for `activationWindow`; the pay
+// page and the invoice PDF show that one.
+async function projectedActivationEnd(term, conn, paidOn, { activationWindow } = {}) {
+  const termStart = dateOnly(term?.term_start);
+  const termEnd = dateOnly(term?.term_end);
+  if (!termStart || !termEnd || windowFixedAtCreation(term)) return termEnd;
+  const firstVisitDate = term.first_visit_date || null;
+  const mintAnchor = coverageSeriesAnchor(termStart, { firstVisitDate }) || termStart;
+  const lag = daysUntil(mintAnchor, coverageSeriesAnchor(termStart, { firstVisitDate, notBefore: paidOn }) || termStart);
+  if (!(lag > 0)) return termEnd;
+  return activationWindow ? (await firstActivationTermEnd(term, conn, termEnd, lag, { strict: true })).end : addDaysYmd(termEnd, lag);
+}
+
 async function coverageRowsForTerm(term, conn = db, {
   includeTerminalStatuses = false, extraCandidateRows = null, projectFirstActivationOn = null, activationWindow,
 } = {}) {
@@ -1070,16 +1084,7 @@ async function coverageRowsForTerm(term, conn = db, {
   // the day before a later term; a failed read throws), for a caller that
   // names the bill covering a visit, where an over-report would send staff to
   // a bill that does not cover it.
-  if (projectFirstActivationOn && termEnd && termStart && !windowFixedAtCreation(term)) {
-    const mintAnchor = coverageSeriesAnchor(termStart, { firstVisitDate: term?.first_visit_date || null }) || termStart;
-    const paidAnchor = coverageSeriesAnchor(termStart, {
-      firstVisitDate: term?.first_visit_date || null, notBefore: projectFirstActivationOn,
-    }) || termStart;
-    const lag = daysUntil(mintAnchor, paidAnchor);
-    if (lag != null && lag > 0) {
-      termEnd = activationWindow ? (await firstActivationTermEnd(term, conn, termEnd, lag, { strict: true })).end : addDaysYmd(termEnd, lag);
-    }
-  }
+  if (projectFirstActivationOn) termEnd = await projectedActivationEnd(term, conn, projectFirstActivationOn, { activationWindow });
   if (!term?.customer_id || !coverageServiceType || !coverageVisitCount || !termStart || !termEnd) {
     return [];
   }
@@ -1340,6 +1345,13 @@ async function refuseNoVisitDates(conn, term, bookedCount, soldCount) {
     `Paid, but ${bookedCount} of ${soldCount} visits are booked and no date fits. Extend the term or book them by hand.`,
     { title: 'Annual prepay: paid visits could not be scheduled', dedupeDays: null });
   return refusal;
+}
+
+// A plan paid late whose visits were all booked already: its first booked visit.
+// Nothing is seeded, so no payment-day date applies.
+function paidLateFirstVisit(rows, soldCount, lagDays) {
+  if (!(lagDays > 0) || rows.length < soldCount) return null;
+  return rows.map((row) => dateOnly(row.scheduled_date)).filter(Boolean).sort()[0] || null;
 }
 
 // The pre-tax per-visit price ensureCoverageRowsForTerm gives a visit IT
@@ -2578,14 +2590,14 @@ async function ensureCoverageRowsForTerm(term, conn = db, {
   // settled document must not drift with the calendar), so a late payment that
   // shifted the series would otherwise display dates that were never created.
   // Best-effort: a failed stamp only affects display, never the schedule.
-  if (firstTargetDate && (createdRows.length || adoptedPromisedRow)
-    && firstTargetDate !== effectiveFirstVisitDate(term)) {
+  const firstVisit = createdRows.length || adoptedPromisedRow ? firstTargetDate : paidLateFirstVisit(existingRows, coverageVisitCount, anchorLagDays);
+  if (firstVisit && firstVisit !== effectiveFirstVisitDate(term)) {
     try {
       const termCols = await annualPrepayColumns(conn);
       if (termCols.first_visit_date) {
         await conn('annual_prepay_terms')
           .where({ id: term.id })
-          .update({ first_visit_date: firstTargetDate, updated_at: new Date() });
+          .update({ first_visit_date: firstVisit, updated_at: new Date() });
       }
     } catch (err) {
       logger.warn(`[annual-prepay] term ${term.id} effective first-visit stamp failed (${err.message}) — paid-invoice dates may not match the seeded schedule`);
@@ -12390,6 +12402,7 @@ module.exports = {
   // suspendActiveTermsForDisputedInvoice stamps (ADMIN-BUG-R17-FINDING-1).
   annualPrepayColumns,
   _private: {
+    projectedActivationEnd,
     runGenericNoticeLadder,
     NOTICE_CATCHUP_DAYS,
     daysLeftToNoticeAnchor,

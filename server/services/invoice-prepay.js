@@ -44,6 +44,8 @@ async function annualPrepayCoverageCols(conn = db) {
     coverageColsCache = [
       'coverage_service_type', 'coverage_visit_count', 'coverage_cadence',
       'first_visit_date', 'first_visit_window_start',
+      // What fixes a window at creation (annual-prepay-renewals windowFixedAtCreation).
+      'installation_anchored_at', 'renewed_from_term_id',
     ].filter((c) => cols[c]);
   }
   return coverageColsCache;
@@ -150,11 +152,19 @@ function buildPrepayCoverageSummary(prepay) {
   return { serviceLabel, countPhrase, coverageSummary, coverageCount: count };
 }
 
+// The stored end, moved by as many days as `anchorOptions` move the first visit.
+function uncappedEnd(term, anchorOptions) {
+  const { coverageSeriesAnchor, addDaysYmd, daysUntil } = require('./annual-prepay-renewals')._private;
+  const mintAnchor = coverageSeriesAnchor(term.term_start, { firstVisitDate: anchorOptions.firstVisitDate });
+  const lag = daysUntil(mintAnchor, coverageSeriesAnchor(term.term_start, anchorOptions));
+  return lag > 0 ? addDaysYmd(term.term_end, lag) : term.term_end;
+}
+
 // The individual covered visit dates (canonical cadence schedule) with each
 // visit's share of the prepay total. Computed from the term — not a
 // scheduled_services join — so it's correct even before the invoice is paid and
 // coverage rows are seeded. Empty array when coverage isn't configured.
-function buildCoverageVisits(term, prepayAmount, { today = null, roundAnchor } = {}) {
+function buildCoverageVisits(term, prepayAmount, { today = null, roundAnchor, paidEnd } = {}) {
   // A term that has not been paid yet has not seeded any visits, so its
   // displayed schedule is still a forecast; an active/decided term's visits
   // are already on the calendar.
@@ -162,10 +172,7 @@ function buildCoverageVisits(term, prepayAmount, { today = null, roundAnchor } =
   const visitCount = term?.coverage_visit_count != null ? Number(term.coverage_visit_count) : null;
   if (!term?.term_start || !Number.isInteger(visitCount) || visitCount <= 0) return [];
   try {
-    const {
-      coverageScheduleDates, inferCoverageCadence, splitCoverageAmount,
-      coverageSeriesAnchor, addDaysYmd, daysUntil,
-    } = require('./annual-prepay-renewals')._private;
+    const { coverageScheduleDates, inferCoverageCadence, splitCoverageAmount } = require('./annual-prepay-renewals')._private;
     const { etDateString } = require('../utils/datetime-et');
     const cadence = term.coverage_cadence || inferCoverageCadence(term);
     // While payment is PENDING, mirror the payment-time seeder exactly: the
@@ -176,8 +183,8 @@ function buildCoverageVisits(term, prepayAmount, { today = null, roundAnchor } =
     // term is paid the visits exist as scheduled_services rows fixed at their
     // seeded dates — re-flooring a settled invoice or its PDF would make the
     // document drift away from the schedule a day at a time, so the floor is
-    // dropped there. The rare successor-term cap is not mirrored (it needs a
-    // DB read); that case files an operator exception at payment time anyway.
+    // dropped there. `paidEnd` is the exact end payment will store
+    // (endIfPaidToday); without it the slide is worked out uncapped.
     const anchorOptions = {
       firstVisitDate: term.first_visit_date || null,
       notBefore: paymentPending ? (today || etDateString()) : null,
@@ -185,13 +192,7 @@ function buildCoverageVisits(term, prepayAmount, { today = null, roundAnchor } =
       // the payment-time seeder places the dates from.
       roundAnchor,
     };
-    let scheduleEnd = term.term_end;
-    if (paymentPending) {
-      const mintAnchor = coverageSeriesAnchor(term.term_start, { firstVisitDate: term.first_visit_date || null });
-      const paidAnchor = coverageSeriesAnchor(term.term_start, anchorOptions);
-      const lag = mintAnchor && paidAnchor ? daysUntil(mintAnchor, paidAnchor) : null;
-      if (lag != null && lag > 0) scheduleEnd = addDaysYmd(term.term_end, lag);
-    }
+    const scheduleEnd = paidEnd || uncappedEnd(term, anchorOptions);
     const dates = coverageScheduleDates(term.term_start, visitCount, cadence, scheduleEnd, anchorOptions) || [];
     // Split by the sold visitCount so each displayed share equals the
     // prepaid_amount actually stamped on the covered scheduled_services
@@ -321,10 +322,38 @@ async function roundAnchorOptionsForDisplay(term, invoice, conn) {
   }
 }
 
+// A voided/refunded invoice flips its term to a terminal status but keeps the
+// link on the invoice, so an old pay link / PDF would otherwise still list the
+// covered visits as "Included". Drop them for terminal terms so a void/refund
+// never promises future visits — but NOT for a renewal lapse, which the
+// billing guard (annual-prepay-renewals.js coveredTermCustomerIds) treats as
+// still-active coverage: status='cancelled' WITH renewal_decision='cancel'
+// stays covered through term_end (a true refund has a NULL renewal_decision).
+function coverageStillActive(term) {
+  const status = String(term.status || '').toLowerCase();
+  const renewalDecision = String(term.renewal_decision || '').toLowerCase();
+  const renewalLapseStillCovered = status === 'cancelled' && renewalDecision === 'cancel';
+  return renewalLapseStillCovered
+    || !['cancelled', 'canceled', 'refunded'].includes(status);
+}
+
+// The end date paying an unpaid plan today would store: the same calculation
+// payment runs. Null for a plan already paid, and when it cannot be read.
+async function endIfPaidToday(term, conn) {
+  if (String(term.status || '').toLowerCase() !== 'payment_pending') return null;
+  const { projectedActivationEnd } = require('./annual-prepay-renewals')._private;
+  const { etDateString } = require('../utils/datetime-et');
+  return optionalRead(conn, (database) => projectedActivationEnd(term, database, etDateString(), { activationWindow: true }), null);
+}
+
 // Loads + normalizes the annual-prepay term for an invoice, or null when the
 // invoice isn't an annual prepayment. Shape matches the camelCase descriptor
 // returned by /api/auth/me so the client can treat them the same.
-async function loadInvoiceAnnualPrepay(invoice, conn = db) {
+// `customerDocument` (the pay page and the invoice PDF): the coverage end and
+// length of an unpaid plan are the ones paying today gives, matching the visits
+// listed under them. Every other reader gets the stored window; the office's
+// edit form saves it back, and a moved end saved there would move twice.
+async function loadInvoiceAnnualPrepay(invoice, conn = db, { customerDocument = false } = {}) {
   const termId = await resolveInvoiceTermId(invoice, conn);
   if (!termId) return null;
   const hasTable = await optionalRead(conn, (database) => database.schema.hasTable('annual_prepay_terms'), false);
@@ -332,24 +361,15 @@ async function loadInvoiceAnnualPrepay(invoice, conn = db) {
   const coverageCols = await annualPrepayCoverageCols(conn);
   const term = await optionalRead(conn, (database) => database('annual_prepay_terms')
     .where({ id: termId }).first(
-      'id', 'status', 'renewal_decision', 'plan_label', 'monthly_rate', 'prepay_amount',
+      'id', 'customer_id', 'status', 'renewal_decision', 'plan_label', 'monthly_rate', 'prepay_amount',
       'term_start', 'term_end',
       ...coverageCols,
     ), null);
   if (!term) return null;
   const prepayAmount = term.prepay_amount != null ? Number(term.prepay_amount) : null;
-  // A voided/refunded invoice flips its term to a terminal status but keeps the
-  // link on the invoice, so an old pay link / PDF would otherwise still list the
-  // covered visits as "Included". Drop them for terminal terms so a void/refund
-  // never promises future visits — but NOT for a renewal lapse, which the
-  // billing guard (annual-prepay-renewals.js coveredTermCustomerIds) treats as
-  // still-active coverage: status='cancelled' WITH renewal_decision='cancel'
-  // stays covered through term_end (a true refund has a NULL renewal_decision).
-  const status = String(term.status || '').toLowerCase();
-  const renewalDecision = String(term.renewal_decision || '').toLowerCase();
-  const renewalLapseStillCovered = status === 'cancelled' && renewalDecision === 'cancel';
-  const coverageActive = renewalLapseStillCovered
-    || !['cancelled', 'canceled', 'refunded'].includes(status);
+  const coverageActive = coverageStillActive(term);
+  const paidEnd = await endIfPaidToday(term, conn);
+  const termEnd = (customerDocument && paidEnd) || term.term_end;
   return {
     id: term.id,
     status: term.status,
@@ -359,13 +379,13 @@ async function loadInvoiceAnnualPrepay(invoice, conn = db) {
     monthlyRate: term.monthly_rate != null ? Number(term.monthly_rate) : null,
     prepayAmount,
     termStart: term.term_start,
-    termEnd: term.term_end,
-    coverageMonths: coverageMonths(term.term_start, term.term_end),
+    termEnd,
+    coverageMonths: coverageMonths(term.term_start, termEnd),
     coverageServiceType: term.coverage_service_type || null,
     coverageVisitCount: term.coverage_visit_count != null ? Number(term.coverage_visit_count) : null,
     coverageCadence: term.coverage_cadence || null,
     coverageVisits: coverageActive
-      ? buildCoverageVisits(term, prepayAmount, await roundAnchorOptionsForDisplay(term, invoice, conn))
+      ? buildCoverageVisits(term, prepayAmount, { ...(await roundAnchorOptionsForDisplay(term, invoice, conn)), paidEnd })
       : [],
     setupFeeWaived: annualPrepaySetupFeeWaived(invoice),
   };
