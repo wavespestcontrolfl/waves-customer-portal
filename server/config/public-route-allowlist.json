@@ -305,7 +305,7 @@
     {
       "router": "server/routes/admin-auth.js",
       "mount": "/api/admin/auth",
-      "reason": "Staff login / two-step code step / session refresh / forgot-password / reset-password — the routes that mint staff credentials cannot require an active access token (login/mfa requires the signed short-lived challenge /login issued after the password, and shares /login's rate limiter; /refresh requires the HttpOnly SameSite=Strict waves_admin_refresh cookie + X-Waves-Refresh CSRF header and checks tokenVersion, revocation, and MFA status); Sign in with Google (GATE_STAFF_GOOGLE_SIGNIN, owner 2026-11-02, dark = 404): google/status says whether the button shows, google/start and google/callback run Google's code flow (single-use state held in an HttpOnly cookie, nonce, PKCE; the callback accepts only a company-domain ID token linked to an active staff row), google/finish swaps the one-time result for the same answer as /login and needs the starting page's secret",
+      "reason": "Staff login / two-step code step / session refresh / forgot-password / reset-password — the routes that mint staff credentials cannot require an active access token (login/mfa requires the signed short-lived challenge /login issued after the password, and shares /login's rate limiter; /refresh requires the HttpOnly SameSite=Strict waves_admin_refresh cookie + X-Waves-Refresh CSRF header and checks tokenVersion, revocation, and MFA status); Sign in with Google (GATE_STAFF_GOOGLE_SIGNIN, owner 2026-11-02, dark = 404): google/status says whether the button shows, google/start and google/callback run Google's code flow (single-use state held in an HttpOnly cookie, nonce, PKCE; the callback accepts only a company-domain ID token linked to an active staff row), google/finish swaps the one-time result for the same answer as /login and needs the starting page's secret; logout (owner 2026-12-28, \"Yes.\"): with no access token it ends only the login whose HttpOnly refresh cookie this browser holds, and only when the body names that login's session id and X-Waves-Refresh is sent; anything else ends no login. It signs nobody in",
       "routes": [
         "GET /api/admin/auth/google/callback",
         "GET /api/admin/auth/google/start",
@@ -314,6 +314,7 @@
         "POST /api/admin/auth/google/finish",
         "POST /api/admin/auth/login",
         "POST /api/admin/auth/login/mfa",
+        "POST /api/admin/auth/logout",
         "POST /api/admin/auth/refresh",
         "POST /api/admin/auth/reset-password"
       ]
