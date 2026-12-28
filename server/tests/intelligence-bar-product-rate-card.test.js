@@ -155,7 +155,7 @@ test('the seventeen products added on 2026-12-28 give a technician their label r
   expect(ratesOf(byName['Heritage G'], 'Fairy ring')).toEqual([4]);
   expect(ratesOf(byName['Xonerate 2SC Herbicide'], 'Crabgrass in St. Augustine')).toEqual([0.207]);
   expect(byName['Xonerate 2SC Herbicide'][0].warning).toMatch(/90°F/);
-  expect(byName['Extinguish Plus'].find(({ use }) => use === 'Fire ants, whole yard').rates[0].rate).toBe('3 oz per 5,000 sq ft');
+  expect(byName['Extinguish Plus'].find(({ use }) => use === 'Fire ants, whole yard').rates[0]).toMatchObject({ rate: '3 oz per 5,000 sq ft', amount: '2.75 oz' });
   expect(byName['Topchoice Granular Insecticide'][0]).toMatchObject({ warning: expect.stringMatching(/Certified applicator/), rates: [expect.objectContaining({ amount: '10 lb' })] });
 });
 
