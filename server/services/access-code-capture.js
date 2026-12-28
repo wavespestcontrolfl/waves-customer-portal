@@ -1498,9 +1498,8 @@ const EMAIL_SEP = '\u0001';
 // "Open pass". Here each http(s) href the visible text does not already show is
 // kept in the text as "Open pass (https://...)"; mailto:, tel: and other
 // schemes add nothing.
-// A sender controls the HTML, and the shared converter's cost grows with the
-// square of crafted input (many unclosed <style>, <blockquote> or comment
-// openers). So only MAX_EMAIL_HTML characters from <body> are converted (the
+// A sender controls the HTML, and ANCHOR's cost grows with crafted input (many
+// unclosed links). So only MAX_EMAIL_HTML characters from <body> are converted (the
 // customer's new words come first; Outlook puts its styles before <body>), the
 // link words are capped, and each row is converted once.
 const ANCHOR = /<a\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>([\s\S]{0,500}?)<\/a>/gi;

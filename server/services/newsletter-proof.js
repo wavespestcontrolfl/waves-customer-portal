@@ -269,6 +269,75 @@ function extractTopReplyText(bodyText) {
   return kept.join('\n').trim();
 }
 
+// The converter reads mail a stranger wrote, so each step below reads the text once: a plain regex
+// rescans to the end from every unclosed "<style", "<blockquote" or "<div" (80 KB took 7 seconds).
+
+// The first match at or after `from`. `from` may only grow, so no stretch is read twice.
+function forwardSearch(s, re) {
+  let at = -1;
+  return (from) => {
+    if (at < from) {
+      re.lastIndex = from;
+      at = re.exec(s)?.index ?? Infinity;
+    }
+    return at;
+  };
+}
+
+// Same result as s.replace(/<tag[^>]*>/g, ...): nothing after the last ">" can match.
+function replaceTags(s, re, to) {
+  const end = s.lastIndexOf('>') + 1;
+  return s.slice(0, end).replace(re, to) + s.slice(end);
+}
+
+function dropStyles(s) {
+  const closeAt = forwardSearch(s, /<\/style>/gi);
+  let kept = 0;
+  let out = '';
+  for (const { index } of s.matchAll(/<style/gi)) {
+    if (index < kept) continue;
+    const close = closeAt(index);
+    if (close === Infinity) break;
+    out += `${s.slice(kept, index)} `;
+    kept = close + '</style>'.length;
+  }
+  return out + s.slice(kept);
+}
+
+// One pass over the innermost quotes: an opening tag whose next quote tag is a closing one.
+function dropInnerBlockquotes(s) {
+  let open = null;
+  let kept = 0;
+  let out = '';
+  replaceTags(s, /<blockquote\b[^>]*>|<\/blockquote>/gi, (tag, index) => {
+    if (tag[1] !== '/') open = index;
+    else if (open !== null) {
+      out += `${s.slice(kept, open)}\n`;
+      kept = index + tag.length;
+      open = null;
+    }
+    return '';
+  });
+  return out + s.slice(kept);
+}
+
+// Where the first <div whose class names a Gmail or Yahoo quote starts, or -1.
+function quoteMarkerDiv(s) {
+  const marker = forwardSearch(s, /gmail_quote|yahoo_quoted/gi);
+  const ends = { '"': forwardSearch(s, /"/g), "'": forwardSearch(s, /'/g) };
+  const bareEnd = forwardSearch(s, /[\s>]/g);
+  for (const div of s.matchAll(/<div[^>]*/gi)) {
+    for (const cls of div[0].slice(4).matchAll(/class\s*=\s*/gi)) {
+      const value = div.index + 4 + cls.index + cls[0].length;
+      const at = marker(value);
+      if (at === Infinity) return -1;
+      const quoted = ends[s[value]]?.(value + 1) ?? Infinity;
+      if (at < bareEnd(value) || (quoted !== Infinity && at < quoted)) return div.index;
+    }
+  }
+  return -1;
+}
+
 /**
  * Convert an HTML-only reply into text WITHOUT destroying the quote
  * structure. A naive strip-tags pass flattens the quoted proof banner
@@ -279,19 +348,20 @@ function extractTopReplyText(bodyText) {
  * as the text-path defense.
  */
 function htmlReplyToText(html) {
-  let s = String(html || '').replace(/<style[\s\S]*?<\/style>/gi, ' ');
+  let s = dropStyles(String(html || ''));
   // innermost-first so nested quote blocks all disappear; bounded loop
   for (let i = 0; i < 10 && /<blockquote/i.test(s); i++) {
-    s = s.replace(/<blockquote\b[^>]*>(?:(?!<blockquote\b)[\s\S])*?<\/blockquote>/gi, '\n');
+    s = dropInnerBlockquotes(s);
   }
   // Gmail/Yahoo wrap the whole quoted thread in a marker div — drop from
   // the marker to the end (the typed reply always precedes it). Class
   // attributes may be double-quoted, single-quoted, or bare.
-  s = s.replace(/<div[^>]*class\s*=\s*(?:"[^"]*(?:gmail_quote|yahoo_quoted)[^"]*"|'[^']*(?:gmail_quote|yahoo_quoted)[^']*'|[^\s>]*(?:gmail_quote|yahoo_quoted)[^\s>]*)[\s\S]*$/i, '\n');
-  return s
+  const quoteAt = quoteMarkerDiv(s);
+  if (quoteAt >= 0) s = `${s.slice(0, quoteAt)}\n`;
+  s = s
     .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|tr|li|h[1-6]|blockquote)>/gi, '\n')
-    .replace(/<[^>]+>/g, ' ')
+    .replace(/<\/(p|div|tr|li|h[1-6]|blockquote)>/gi, '\n');
+  return replaceTags(s, /<[^>]+>/g, ' ')
     // Decode entities BEFORE the approval matcher runs: "don&rsquo;t" /
     // "can&#8217;t" must become don't/can't or the negation guard never
     // sees them (numeric first, then named; &amp; strictly last).

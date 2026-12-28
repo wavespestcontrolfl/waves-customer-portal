@@ -236,6 +236,24 @@ describe('htmlReplyToText — quote-aware HTML conversion', () => {
     const html = '<p>hold off</p><blockquote>outer APPROVED <blockquote>inner APPROVED</blockquote></blockquote>';
     expect(htmlReplyToText(html)).not.toMatch(/APPROVED/);
   });
+  test.each([
+    ['a style block between words', 'yes<STYLE>.a{}</style>please', 'yes please'],
+    ['an unclosed style is only a tag', 'hold <style>off', 'hold  off'],
+    ['a quote inside an unclosed quote', 'a<blockquote>b<blockquote>c</blockquote>d', 'a b\nd'],
+    ['a quoted class holding ">"', 'ok<div id=x class="a > gmail_quote">APPROVED', 'ok'],
+    ['the marker outside the class', 'ok<div class="a" id="gmail_quote">hold', 'ok hold'],
+    ['an unclosed tag at the end', 'ok <b>now</b> <i', 'ok  now  <i'],
+  ])('%s', (_name, html, text) => {
+    expect(htmlReplyToText(html)).toBe(text);
+  });
+  // The old regexes needed seconds for 80 KB of these, and an inbound body has no size cap.
+  test.each(['<style ', '<!-- ', '<blockquote ', '<div ', '<div class="'])('a 200 KB body of unclosed %s openers does not hold up the server', (opener) => {
+    const html = opener.repeat(Math.floor(200000 / opener.length));
+    const start = process.cpuUsage();
+    htmlReplyToText(html);
+    const { user, system } = process.cpuUsage(start);
+    expect((user + system) / 1000).toBeLessThan(1000);
+  });
 });
 
 describe('maskEmail', () => {
