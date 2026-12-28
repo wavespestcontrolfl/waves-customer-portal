@@ -1631,19 +1631,22 @@ function visitOmissions(visit, ctx, world, unclear) {
 // read filled. "No Talstar in the back yard" is about one place, so it takes nothing back.
 const ONE_PLACE = new Set(['in', 'inside', 'outside', 'indoors', 'outdoors', 'on', 'at', 'along', 'around', 'near', 'by', 'under', 'behind', 'back', 'front', 'side', 'yard']);
 const WHOLE_VISIT = /\bat all\b|\b(?:in|on|at|for) (?:this|today s) (?:visit|trip|job|service|time)\b/g;
-// The clause around the name, with a place said just before it ("In the back yard, no Talstar").
-function namesOnePlace(mention, world) {
+// Whether the denial is about one place or another visit: the clause around the name, with a place said just before it ("In the back yard, no Talstar").
+function onlyPartly(mention, world) {
   const { tokens, breaks, stops } = world;
   let from = mention.start;
   while (from > 0 && !breaks[from] && tokens[from - 1] !== 'and') from -= 1;
   let to = mention.end;
   while (to < tokens.length && !breaks[to] && tokens[to] !== 'and') to += 1;
+  if (tokens.slice(mention.end, to).some((_, i) => isOtherVisitAt(tokens, mention.end + i))) return true;
   let lead = from;
   while (lead > 0 && !stops[from] && (lead === from || !breaks[lead])) lead -= 1;
   const own = [...tokens.slice(from, mention.start), ...tokens.slice(mention.end, to)].join(' ').replace(WHOLE_VISIT, ' ').split(' ');
   return own.some((word) => ONE_PLACE.has(word)) || (lead < from && ONE_PLACE.has(tokens[lead]));
 }
-const saysNotUsed = (mention, world) => isNegatedMention(mention, world) && !namesOnePlace(mention, world)
+// "Last time I used Talstar" says nothing about today.
+const saysNotUsed = (mention, world) => (negatedBefore(mention, world) || negatedAfter(mention, world))
+  && !fromAnotherVisit(mention, world) && !onlyPartly(mention, world)
   && !world.mentions.some((other) => other.id !== mention.id && other.start < mention.end && other.end > mention.start);
 function notUsedProducts(ctx, world, products) {
   const filled = new Set(products.map((row) => row.productId));
