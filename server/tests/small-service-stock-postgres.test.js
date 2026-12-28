@@ -113,6 +113,7 @@ const setup = (count, extra) => trapping({ trap_visit_type: 'Initial setup', tra
 const BY_HAND = {
   [TRAP]: { category: 'rodent_trap', default_unit: 'each' },
   'Tomcat Bait Chunx with Bromethalin': { category: 'rodenticide', unit_weight_oz: 1, epa_reg_number: '12455-132' },
+  'EVO Express Rodent Bait Station': { category: 'rodent_trap', default_unit: 'each' },
   'Advion Ant Bait Gel': { category: 'bait', formulation: 'gel bait', epa_reg_number: '100-1498' },
   'Trelona Compressed Termite Bait Cartridges': { category: 'termite bait', default_unit: 'each/station' },
 };
@@ -300,6 +301,16 @@ postgres('what a small service takes off stock', () => {
       customer_id: f.customerId, station_number: n, program: 'termite', geometry_image: JSON.stringify(pin(n).shape),
     }))));
     expect(visit.left).toBe(6);
+  });
+
+  test('a rodent install takes one EVO Express a new station', async () => {
+    for (const serviceKey of ['rodent_bait_setup', 'rodent_bait_quarterly']) {
+      const visit = await stockAfterVisit({ serviceKey, product: 'EVO Express Rodent Bait Station', stock: 5, unit: 'each', body: {
+        activityScore: 0, structuredFindings: { type: 'rodent_bait_station', values: { stations_checked: '3', station_actions: 'Refilled', bait_consumption: 'Moderate', bait_replaced: 'Yes' } },
+        termiteStations: [pin(1), pin(2), pin(3)],
+      } });
+      expect([visit.left, visit.movements.length]).toEqual([2, 1]);
+    }
   });
 
   test('a check, a station logged as a product and old stations put on the map for the first time take none', async () => {

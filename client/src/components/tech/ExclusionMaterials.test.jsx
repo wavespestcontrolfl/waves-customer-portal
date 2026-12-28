@@ -38,3 +38,9 @@ it('shows nothing on another service', () => {
   expect(container.textContent).toBe('');
   expect(sent()).toEqual({});
 });
+
+it('leaves out a material Inventory lists more than once', () => {
+  render(<Sheet products={[...PRODUCTS, { id: 'seal2', name: 'DAP Concrete sealant, gray (tube)', category: 'supplies' }]} />);
+  expect(screen.queryByLabelText('Sealant, tubes')).toBeNull();
+  expect(screen.getByLabelText('Copper mesh, rolls')).toBeTruthy();
+});

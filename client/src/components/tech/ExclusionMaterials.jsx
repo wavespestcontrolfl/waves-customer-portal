@@ -14,12 +14,12 @@ const MATERIALS = [
   { label: 'Sealant, tubes', name: /sealant|caulk/i },
 ];
 
-/** The materials Inventory carries, in the order above: [{ label, productId }]. */
+/** The materials Inventory carries, in the order above: [{ label, productId }]. One it lists twice has no box: the wrong one could come off. */
 export function exclusionMaterials(products) {
   const supplies = (products || []).filter((product) => product?.category === 'supplies');
   return MATERIALS.flatMap(({ label, name }) => {
-    const product = supplies.find((item) => name.test(item.name || ''));
-    return product ? [{ label, productId: String(product.id) }] : [];
+    const matches = supplies.filter((item) => name.test(item.name || ''));
+    return matches.length === 1 ? [{ label, productId: String(matches[0].id) }] : [];
   });
 }
 
