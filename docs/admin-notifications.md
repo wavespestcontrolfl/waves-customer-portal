@@ -129,6 +129,11 @@ Kinds today:
   the tap sends nothing and moves no money: the $25 credits and the referrer's 9:00 AM email follow
   the first plan visit. The confirm step itself (`deferredOnly`) checks each of these again under its
   locks and saves nothing when one fails. Any other case is answered in the Queue.
+- `referral_joined` (`server/services/referral-joined-bell.js`, always on; owner 2026-12-28): the row for a friend
+  a member gave us ahead of time (an open referral) who is now on a plan, matched by phone, with **Confirm <referrer>**:
+  the Queue's own Convert with `deferredOnly`. Offered only for one open referral, only while rewards wait for a plan
+  visit, and not when it earns the referrer a milestone. The tap sends nothing and moves no money: the credits follow
+  the next completed plan visit. The row closes when the referral is answered anywhere (the 15-minute sweep).
 - `close_note` (`server/services/admin-alert-buttons.js`): close-only
   buttons. **Handled** on a customer's texts (the `sms_reply` thread row), **Called back** on a
   text call-back follow-up (an `sms_operational_followup` row for a call-back promise; other

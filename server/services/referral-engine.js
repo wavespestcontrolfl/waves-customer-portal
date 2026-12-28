@@ -2070,6 +2070,7 @@ module.exports = {
   recentRefereeCreditsQuery,
   checkMilestones,
   milestoneLevelEarned,
+  CONVERTIBLE_STATUSES,
   getSettings,
   convertedReferralCost,
   getLiveSettings,
