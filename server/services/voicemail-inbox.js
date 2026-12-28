@@ -102,7 +102,10 @@ const textedBack = () => db('sms_log as s')
 // An email a person sent the caller's customer record: email-customer-link.js emailCustomerLink as SQL. Every
 // recipient is known (Cc and Bcc were captured), the customer's own address is one of them, no other customer's is,
 // and nobody else's mail is in the thread. Never one the lead agent sent by itself (auto_sent).
-const RECIPIENTS = "regexp_split_to_array(LOWER(CONCAT_WS(',', e.to_address, e.cc_address, e.bcc_address)), '[][[:space:],;:<>(){}\"]+')";
+// Display names and comments go first ("a@b.com" <c@d.com> was sent to c@d.com only), as extractEmailAddresses reads a header.
+const MAILBOXES = [String.raw`"(\\.|[^"\\])*"`, String.raw`\([^()]*\)`, '[^,;<>]*<'].reduce((sql, name) => `regexp_replace(${sql}, '${name}', '', 'g')`,
+  "LOWER(CONCAT_WS(',', e.to_address, e.cc_address, e.bcc_address))");
+const RECIPIENTS = `regexp_split_to_array(${MAILBOXES}, '[][[:space:],;:<>(){}"]+')`;
 const emailedBack = () => db('emails as e')
   .joinRaw('JOIN customers ec ON ec.id = call_log.customer_id AND ec.deleted_at IS NULL')
   .whereRaw(sinceLeft('e.received_at'))

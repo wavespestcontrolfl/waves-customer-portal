@@ -215,6 +215,22 @@ maybeDescribe('voicemail inbox (live Postgres)', () => {
       .sort((a, b) => a.via.localeCompare(b.via))).toEqual([{ id: emailed.vm, via: 'email' }, { id: messaged.vm, via: 'portal' }]);
   });
 
+  test('a customer address in a display name or a comment is no email to them; quoted and grouped real recipients are', async () => {
+    const before = await count();
+    const office = 'office@wavespestcontrol.com';
+    const left = async () => { const c = await madeCustomer(); return { ...c, vm: await call({ customer_id: c.id, from_phone: c.phone, created_at: ago(60 * 60 * 1000) }) }; };
+    const named = [(to) => `"${to}" <${office}>`, (to) => `${to} <${office}>`, (to) => `"Pat, \\"${to}\\"" <${office}>`, (to) => `<${office}> (${to})`];
+    const reached = [(to) => `"Synthetic, Pat" <${to}>`, (to) => `<${office}>, ${to}`, (to) => `${office}, "Pat" <${to}>`];
+    const callers = [];
+    for (const header of [...named, ...reached]) {
+      const customer = await left();
+      callers.push(customer.vm);
+      await email(customer.email, { to_address: header(customer.email) });
+    }
+    expect(await count()).toBe(before + named.length);
+    expect((await returnedFor(callers)).map(({ id }) => id).sort()).toEqual(callers.slice(named.length).sort());
+  });
+
   test('their later call that a person or the AI answered counts as done; a missed one, or one that asked for a callback itself, does not', async () => {
     const before = await count();
     const [answeredPhone, aiPhone, missedPhone, failedPhone] = [phone(), phone(), phone(), phone()];
