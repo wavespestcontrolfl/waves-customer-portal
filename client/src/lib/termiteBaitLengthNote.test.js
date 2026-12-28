@@ -20,6 +20,12 @@ describe("the length line under the termite bait override box", () => {
     expect(note({ homeSqFt: "2400" }, { walls })).toMatch(/estimated from footprint/);
   });
 
+  it.each(["Townhome", "Duplex", "Condo"])("ignores county walls, kept ones too, once staff say the home is a %s", (propertyType) => {
+    expect(note({ propertyType: "Single Family" }, { walls })).toMatch(/county wall drawing/);
+    expect(note({ propertyType }, { walls })).toMatch(/estimated from footprint/);
+    expect(note({ propertyType }, { walls: { kept: { feet: 208 } }, revising: true })).toMatch(/estimated from footprint/);
+  });
+
   it("uses the Perimeter LF box before the footprint, and calls a lookup's own fill an estimate", () => {
     expect(note({ trenchingPerimeterLF: "190" })).toBe("Using 190 ft, from the Perimeter LF box");
     expect(note({ trenchingPerimeterLF: "190", _trenchingPerimeterAuto: true })).toBe("Using about 190 ft, estimated from footprint");

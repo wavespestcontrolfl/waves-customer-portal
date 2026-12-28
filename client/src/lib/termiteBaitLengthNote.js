@@ -1,7 +1,9 @@
 // The one line under the blank termite bait "Perimeter LF Override" box: the length the price uses.
 // Display only. Once priced, the server's own answer is shown. Before that it follows the pricer's order: the county's
 // walls, then the Perimeter LF (trenching) box, then the footprint formula.
-const LIVING_AREA_TOLERANCE = 0.10; // pricing-engine/termite-bait-length.js
+// Both rules are the pricer's own (server/services/pricing-engine/termite-bait-length.js).
+const LIVING_AREA_TOLERANCE = 0.10;
+const NOT_A_DETACHED_HOME = /condo|town|duplex|triplex|quad|attached|multi|villa|apartment|commercial/i;
 
 const positive = (value) => (Number(value) > 0 ? Number(value) : null);
 const fromCounty = (feet) => `Using ${Math.round(feet)} ft, from county wall drawing`;
@@ -30,9 +32,10 @@ export function termiteBaitLengthNote({ form, walls, priced, revising = false })
   if (positive(answer?.value)) {
     return ({ county_walls: fromCounty, property_perimeter: boxNote }[answer.source] || estimated)(answer.value);
   }
-  const county = countyFeet(walls, form, revising);
+  const homeWalls = NOT_A_DETACHED_HOME.test(form.propertyType) ? null : walls;
+  const county = countyFeet(homeWalls, form, revising);
   if (county) return fromCounty(county);
-  if (walls && revising) return null;
+  if (homeWalls && revising) return null;
   const box = positive(form.trenchingPerimeterLF);
   if (box) return boxNote(box);
   const formula = formulaFeet(form);
