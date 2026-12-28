@@ -330,6 +330,7 @@
   "GATE_GEO_GRID": ["Map ranking grid tracking", "Checks Google Maps rankings around each office every week, which costs money for each search."],
   "GATE_GEO_SLOT_RANKING": ["Route-friendly booking times", "Offers customers the soonest time first, then days when a technician is already nearby."],
   "GATE_GLASSES_COMMANDS": ["Voice commands from smart glasses", "Lets the owner give Ask Waves spoken commands through glasses while the phone is locked, using paid AI."],
+  "GATE_GLASSES_PHOTOS": ["Glasses photos with the phone locked", "Lets the locked iPhone put a glasses photo on the technician's own open visit."],
   "GATE_GLASSES_PRESS_FINISH": ["Finish a visit from the glasses", "Pressing twice finishes the visit you just heard, sends the report and bills the customer."],
   "GATE_GOOGLE_ADS_CONVERSION_ADJUSTMENTS": ["Google Ads conversion corrections", "Updates Google Ads when a job is cancelled, refunded or upgraded to a recurring plan."],
   "GATE_GROWTHBOOK": ["Website experiments", "Shows some customers a different version of a page, such as the estimate, to compare results."],
