@@ -14743,7 +14743,7 @@
       "reviewedFingerprint": "4aa2t13jwmpQVWOwc3_NkGGylB2n9s4HL_PbrNGlfwU",
       "exception": {
         "review": "PR #6976 (Undo last manual payment); server/services/invoice-manual-payment-undo.js; server/tests/invoice-manual-payment-undo-postgres.test.js, client/src/pages/admin/AdminInvoicesFoundation.test.jsx",
-        "reason": "New Invoices page write: Undo the last manual payment (cash, check, Zelle, Venmo, PayPal, other) the same Eastern day, before any receipt, reminder or later event (undoManualPayment), dark behind GATE_UNDO_MANUAL_PAYMENT. The Intelligence Bar has no undo tool and cannot undo a payment; that is a later PR. Parity remains unverified."
+        "reason": "New Invoices page write: Undo the last manual payment (cash, check, Zelle, Venmo, PayPal, other), also on a later day or after a receipt or reminder (undoManualPayment), dark behind GATE_UNDO_MANUAL_PAYMENT. The Intelligence Bar has no undo tool and cannot undo a payment; that is a later PR. Parity remains unverified."
       }
     },
     {

@@ -79,6 +79,20 @@ test('Zylam carries the soil-drench dose by plant height, kept out of the per-ga
   expect(zylam.mixes).toBeUndefined();
 });
 
+test('Safari is the backup for Zylam: dosed in grams by plant size, on the cards that carry Zylam', () => {
+  const { safari } = require('../config/tree-shrub-field-guide.json').products;
+  expect(safari.mix).toBeUndefined();
+  expect(safari.mixRates.map(({ dose }) => dose)).toEqual([
+    '3 to 6 g per foot of height, or 1¼ to 2½ level tsp (a sago from the soil to the frond tip).',
+    'Trunks under 24 in DBH: 3 to 12 g per inch DBH, or 1¼ to 5 level tsp. Trunks 24 in DBH or larger: 6 to 12 g per inch DBH, or 2½ to 5 level tsp (multi-stem: sum all stems).',
+    '7 to 28 g per foot of hedge height, for each 100 ft of hedge.',
+  ]);
+  for (const { limit } of safari.mixRates) expect(limit).toMatch(/^Max 28\.1 g per 1,000 sq ft of bed area a year, shared with Zylam\./);
+  for (const { month, secondary } of program.visits) {
+    expect([month, /^Safari 20 SG is the backup/m.test(secondary)]).toEqual([month, /^Zylam/m.test(secondary)]);
+  }
+});
+
 const application = (product_name, date, overrides = {}) => ({ product_name, application_date: date, property_id: 'property-a', rate_unit: 'lb', application_rate: 2.3, ...overrides });
 test('Snapshot respects property, recent applications, rolling limits and unknown history units', () => {
   const due = rows => treeShrubDueReason('snapshot', rows, '2028-07-01', 'property-a');

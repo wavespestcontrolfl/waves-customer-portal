@@ -20,6 +20,7 @@ import {
   useConfirmDialog,
 } from "../../components/ui";
 import ChartsTab from "../../components/dashboard/ChartsTab";
+import PaymentCorrectionText from "../../components/admin/PaymentCorrectionText";
 import { invoiceSlides } from "./invoice-slides";
 import ChemicalReviewHoldBanner, {
   chemicalReviewTimelineEvent,
@@ -4263,18 +4264,12 @@ function RecordPaymentModal({
   );
 }
 
-// Undo payment is offered on a paid invoice whose tender was typed in by the office (not a card), on the day it was recorded and before
-// a receipt goes out: after either, the server always refuses. That is only a display filter; whether the payment CAN be undone is the
-// server's answer, asked when the confirm opens (GET /admin/invoices/:id/undo-payment) and again when it is submitted.
+// Undo payment is offered on an invoice whose tender was typed in by the office (not a card). That is only a display filter; whether the
+// payment CAN be undone is the server's answer, asked when the confirm opens (GET /admin/invoices/:id/undo-payment) and again when it is
+// submitted.
 const UNDO_PAYMENT_TENDERS = ["cash", "check", "zelle", "venmo", "paypal", "other"];
 function offersUndoPayment(inv) {
-  if (
-    !inv.payment_recorded_at ||
-    inv.receipt_sent_at ||
-    inv.receipt_sms_sent_at ||
-    etDateString(new Date(inv.payment_recorded_at)) !== etDateString()
-  )
-    return false;
+  if (!inv.payment_recorded_at) return false;
   // A part payment leaves the invoice open with money received on it; the tender is the server's to check.
   if (invoicePaidSoFar(inv) > 0) return true;
   return (
@@ -4288,17 +4283,13 @@ function UndoPaymentModal({ invoice, onClose, onUndone }) {
   const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
   const [actionError, setActionError] = useState("");
+  // Set once the payment is undone and the customer was already told of it: the text the office may send.
+  const [undone, setUndone] = useState(null);
   useEffect(() => {
     let alive = true;
     adminFetch(`/admin/invoices/${invoice.id}/undo-payment`)
       .then((data) => alive && setCheck(data))
-      .catch((err) =>
-        alive &&
-        setCheck({
-          eligible: false,
-          message: err.message || "Could not check this payment",
-        }),
-      );
+      .catch((err) => alive && setCheck({ eligible: false, message: err.message || "Could not check this payment" }));
     return () => {
       alive = false;
     };
@@ -4314,13 +4305,13 @@ function UndoPaymentModal({ invoice, onClose, onUndone }) {
         // The payment the server described when this opened: if another one sits on the invoice now, the server refuses.
         body: JSON.stringify({ reason: reason.trim(), paymentId: check.payment.id }),
       });
-      onUndone(
-        check.payment.part
-          ? "Part payment undone"
-          : res.remindersRearmed === false
-            ? "Payment undone · reminders were not re-armed, check the reminder panel"
-            : "Payment undone · invoice is open again",
-      );
+      const message = check.payment.part
+        ? "Part payment undone"
+        : res.remindersRearmed === false
+          ? "Payment undone · reminders were not re-armed, check the reminder panel"
+          : "Payment undone · invoice is open again";
+      if (res.correction) setUndone({ message, correction: res.correction });
+      else onUndone(message);
     } catch (err) {
       setActionError(err.message);
     } finally {
@@ -4328,6 +4319,10 @@ function UndoPaymentModal({ invoice, onClose, onUndone }) {
       setSaving(false);
     }
   };
+  if (undone) {
+    const finish = (sent) => onUndone(sent ? `${undone.message} · text sent` : undone.message);
+    return <PaymentCorrectionText draft={undone.correction} onDone={finish} />;
+  }
   return (
     <Dialog open={true} onClose={saving ? undefined : onClose} layer={400}>
       <DialogHeader onClose={onClose} closeDisabled={saving}><DialogTitle>Undo payment</DialogTitle></DialogHeader>
