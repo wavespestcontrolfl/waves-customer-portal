@@ -39,7 +39,7 @@ const PLACES = [
   ['customers schedule', 'get_recent_completions cancel_and_reschedule_far_out get_zone_density find_available_slots get_service_history'],
   ['customers messages', `draft_sms get_conversation_thread get_call_log get_open_commitments get_customer_text_status search_messages get_unanswered_threads list_queued_messages
     list_agent_review_drafts list_call_partners get_partner_call_history get_response_times get_inbox_summary search_emails get_email_thread get_email_stats
-    get_email_suppressions check_email_suppression get_twilio_failed_messages`],
+    get_email_suppressions check_email_suppression get_twilio_failed_messages get_customer_texts`],
   ['customers money', `find_duplicates query_revenue get_payout_details get_stripe_payment_intents get_estimate_funnel get_churn_analysis
     get_outstanding_balances get_payer_ar_aging get_ar_aging find_similar_estimates list_commercial_proposals get_lead_funnel get_lost_analysis`],
   ['customers marketing', 'get_velocity_pipeline get_unresponded_reviews search_reviews draft_review_reply'],
@@ -56,7 +56,7 @@ const PLACES = [
   ['customers schedule messages', 'get_report_engagement'],
   ['customers schedule money', `get_schedule_view check_customer_status query_customers get_customer_invoices get_invoice_detail get_revenue_breakdown
     get_top_revenue_customers match_existing_customer get_customer_estimate_context get_estimate_detail get_customer_detail find_overdue_customers
-    get_kpi_snapshot compare_periods get_closeout_bill_preview`],
+    get_kpi_snapshot compare_periods get_closeout_bill_preview get_visit_prices get_customer_billing`],
   ['customers schedule equipment', 'get_mix_sheet'],
   ['schedule money equipment', 'search_knowledge_base search_field_intelligence analyze_margins'],
   ['customers schedule marketing', 'get_outreach_candidates'],
