@@ -28,6 +28,7 @@ const { dateOnlyString } = require('../../utils/date-only');
 const { etDateString } = require('../../utils/datetime-et');
 const { METHOD_WORDS, PRODUCT_METHOD_WORDS, AREAS, RODENTS, TRAP_ACTIONS, TERMITES, TERMITE_EVIDENCE, TERMITE_AREAS, PEST, RESERVICE_KEYS, matchProduct, lineOf } = require('./complete-visit-lines');
 const Outcomes = require('./complete-visit-outcomes');
+const Hold = require('./complete-visit-hold');
 const { WORK: TERMITE_WORK, SOIL_MIXES } = require('../termite-visit-record');
 
 const { stop } = Outcomes;
@@ -418,7 +419,11 @@ function treatedWords({ areas, pests }, joiner) {
 
 // The card's own lines.
 function cardLines(preview) {
-  if (preview.closed) return Outcomes.closedLines(preview);
+  const own = preview.closed ? Outcomes.closedLines(preview) : finishedLines(preview);
+  return preview.held ? [{ kind: 'operational', text: Hold.CARD_LINE }, ...own] : own;
+}
+
+function finishedLines(preview) {
   const line = (kind) => (text) => ({ kind, text });
   return [
     line('operational')(`Completes ${preview.service} for ${preview.customer_name} on ${preview.date}${preview.marked ? `, marked ${preview.marked}` : ''}. It can’t be reopened from here`),
@@ -524,6 +529,7 @@ function troubleAloud(plan, body) {
 
 // What the completion itself answered: the text and the invoice. Product warnings go to the admin notifications only (owner 2026-12-26).
 function doneResult(plan, body) {
+  if (body.held) return heldResult(plan);
   const text = plan.sends_nothing ? 'Nothing was sent to the customer.' : TEXT_OUTCOMES[body.completionSmsStatus] || 'The report text did NOT go out. Check the visit’s messages.';
   const paid = ['paid', 'prepaid'].includes(body.invoiceStatus);
   const invoice = !body.invoiceId ? 'No invoice was made.' : `The invoice is ${body.invoiceStatus || 'made'}${paid ? '' : `, with ${usd(body.invoiceTotal || 0)} due`}.`;
@@ -536,6 +542,12 @@ function doneResult(plan, body) {
     note: `The visit is ${plan.closed ? `closed as ${plan.closed}` : 'completed'}. ${text} ${invoice}`,
   };
 }
+
+// Nothing is finished, sent or billed yet, and it says so.
+const heldResult = (plan) => ({
+  success: true, appointment_id: plan.appointment_id, customer_name: plan.customer_name, invoice_id: null, said: Hold.SAID,
+  note: 'The visit waits one minute, then it finishes. Nothing was sent or billed yet. Open the visit to stop it.',
+});
 
 // The completion stopped without a yes. The visit's own status says whether it was completed.
 async function afterTrouble(plan, message) {
@@ -556,10 +568,10 @@ async function commit(input, actionContext) {
   // His yes to the card is his yes to what the photo shows. The completion takes only a confirmed one.
   const technicianId = actionContext.technicianId || null;
   await require('../lawn-front-photo').confirmPhoto(pinned.body.lawnAssessmentId, technicianId);
-  const idempotencyKey = `ib-complete:${plan.appointment_id}:${createHash('sha256').update(approved).digest('hex').slice(0, 32)}`;
+  const idempotencyKey = `${Hold.KEY}${plan.appointment_id}:${createHash('sha256').update(approved).digest('hex').slice(0, 32)}`;
   let result;
   try {
-    result = await require('../complete-scheduled-service').completeScheduledService({
+    result = await Hold.completer()({
       serviceId: plan.appointment_id,
       body: plan._version.body,
       actor: { techRole: 'admin', technicianId, technician: null },
@@ -573,13 +585,15 @@ async function commit(input, actionContext) {
   return afterTrouble(plan, result?.body?.error || 'it was refused.');
 }
 
+const waits = (plan) => (plan.preview && Hold.holding() ? { ...plan, held: true } : plan);
+
 async function executeCompleteVisitTool(toolName, input = {}, actionContext = {}) {
   if (toolName !== 'complete_visit') return { error: `Unknown tool: ${toolName}` };
   if (actionContext?.isAdmin === false || (input.confirmed === true && actionContext?.isAdmin !== true)) return refusal('Completing a visit from the bar needs an office login.', 'permission_denied');
   if (!require('../../config/feature-gates').ibCompleteVisitLive()) return refusal('Completing visits from the bar is switched off.', 'gate_off');
   try {
     // Only /confirm-action sets confirmed (route-derived, never a model param).
-    return input.confirmed === true ? await commit(input, actionContext) : await buildPlan(input);
+    return input.confirmed === true ? await commit(input, actionContext) : waits(await buildPlan(input));
   } catch (err) {
     logger.error(`[intelligence-bar:complete-visit] failed (${err.code || err.name || 'error'})`);
     return input.confirmed === true

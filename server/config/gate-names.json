@@ -351,6 +351,7 @@
   "GATE_IB_CHARGE_SAVED_CARD": ["Ask Waves: charge saved card", "Lets the owner charge one open invoice to a saved card or bank account from Ask Waves."],
   "GATE_IB_COMPLETE_LAWN": ["Ask Waves: complete regular lawn visits", "Also finishes regular lawn visits, checks the front yard photo, sends the report and bills the customer."],
   "GATE_IB_COMPLETE_OUTCOMES": ["Ask Waves: visits that could not finish", "Also closes a visit as not finished, declined, only looked at, or needing a follow-up, and tells the office."],
+  "GATE_IB_UNDO_VISIT": ["Glasses: say undo after finishing", "A visit finished by voice waits one minute before it sends or bills, and saying undo stops it."],
   "GATE_IB_COMPLETE_TERMITE": ["Ask Waves: complete termite treatments", "Also finishes termite treatment visits, sends the report and bills the customer."],
   "GATE_IB_COMPLETE_TRAP_MOSQUITO": ["Ask Waves: complete trap, mosquito", "Also finishes rodent trapping and mosquito visits, sends the report and bills the customer."],
   "GATE_IB_COMPLETE_TREE_LAWN": ["Ask Waves: complete tree and lawn visits", "Also finishes tree and shrub visits and lawn re-services, sends the report and bills the customer."],

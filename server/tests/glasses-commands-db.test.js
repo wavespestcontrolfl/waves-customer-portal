@@ -539,6 +539,24 @@ suite('commands from the glasses', () => {
       expect((await rows())[0]).toMatchObject({ press_outcome: 'completed' });
     }, 30000);
 
+    test('with the minute on: two presses send nothing yet, and "undo" stops it with no model and no card', async () => {
+      Object.assign(process.env, { GATE_IB_UNDO_VISIT: 'true', GATE_FAST_COMPLETE_UNDO_SEND: 'true' });
+      try {
+        const card = await finish('Wes');
+        expect((await press(card)).body).toEqual({ done: true, say: 'It goes out in one minute. Say undo to stop it.' });
+        expect(complete).not.toHaveBeenCalled();
+        mockModel.mockClear();
+        expect((await say('Undo that.')).body).toEqual({ say: `Stopped. Nothing was sent or billed. The visit for Wes ${name} is open again.`, ends: null });
+        expect((await say('Undo')).body.say).toBe('That one is stopped already.');
+        expect(mockModel).not.toHaveBeenCalled();
+        expect((await rows())[0]).toMatchObject({ outcome: 'answered', action: 'undo_visit', card_id: null });
+        expect(await db('staged_service_completions').where({ scheduled_service_id: card.visitId }).pluck('status')).toEqual(['cancelled']);
+      } finally {
+        delete process.env.GATE_IB_UNDO_VISIT; delete process.env.GATE_FAST_COMPLETE_UNDO_SEND;
+        await db('staged_service_completions').where({ created_by_technician_id: owner }).del();
+      }
+    }, 30000);
+
     test('a visit that changed after he heard the card is not finished', async () => {
       const card = await finish('Sol');
       await db('scheduled_services').where({ id: card.visitId }).update({ technician_id: null });

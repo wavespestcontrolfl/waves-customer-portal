@@ -87,6 +87,7 @@ postgres('complete_visit on real Postgres', () => {
       const visits = await mockPg('scheduled_services').where({ customer_id: customerId }).pluck('id');
       const records = await mockPg('service_records').where({ customer_id: customerId }).pluck('id');
       await mockPg('property_application_history').where({ customer_id: customerId }).del().catch(() => {});
+      await mockPg('staged_service_completions').whereIn('scheduled_service_id', visits).del().catch(() => {});
       await mockPg('dispatch_alerts').whereIn('job_id', visits).del().catch(() => {});
       await mockPg('service_products').whereIn('service_record_id', records).del().catch(() => {});
       await mockPg('service_completion_attempts').whereIn('service_id', visits).del().catch(() => {});
@@ -118,7 +119,8 @@ postgres('complete_visit on real Postgres', () => {
     const { buildReportV1Data } = require('../services/service-report/report-data');
     return (await buildReportV1Data(await loadServiceRecordForPdf(recordId, mockPg), 'fixture', mockPg, { skipNarrativeGeneration: true })).summary;
   };
-  const run = (f, card, extra) => tool('complete_visit', { ...input(f, extra), ...(card ? { confirmed: true, _verified_complete_visit_version: JSON.parse(JSON.stringify(card._version)) } : {}) }, { isAdmin: true, fullAccess: false, technicianId: null });
+  let signedIn = null; // who confirms the card
+  const run = (f, card, extra) => tool('complete_visit', { ...input(f, extra), ...(card ? { confirmed: true, _verified_complete_visit_version: JSON.parse(JSON.stringify(card._version)) } : {}) }, { isAdmin: true, fullAccess: false, technicianId: signedIn });
   const statusOf = async (f) => (await mockPg('scheduled_services').where({ id: f.id }).first('status')).status;
   const stock = async () => Number((await mockPg('products_catalog').where({ id: product.id }).first('inventory_on_hand')).inventory_on_hand);
 
@@ -371,6 +373,88 @@ postgres('complete_visit on real Postgres', () => {
       expect(outcome === 'customer_concern' ? text(record.structured_notes) : visit.internal_notes).toContain(outcome_note);
       expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
       expect(ReviewService.enrollPostService).toHaveBeenCalledTimes(reviews);
+    });
+  });
+
+  describe('the minute before a finished visit goes out (GATE_IB_UNDO_VISIT)', () => {
+    const Staged = require('../services/staged-service-completion');
+    const Undo = require('../services/glasses-undo');
+    const HOLD = ['GATE_IB_UNDO_VISIT', 'GATE_FAST_COMPLETE_UNDO_SEND'];
+    beforeAll(() => { signedIn = techId; for (const key of HOLD) { saved[key] = process.env[key]; process.env[key] = 'true'; } });
+    afterAll(() => { signedIn = null; for (const key of HOLD) delete process.env[key]; });
+    const undo = async () => (await Undo.answer({ tech: { id: techId } })).say;
+    const nothingYet = async (f) => {
+      expect(await statusOf(f)).toBe('confirmed');
+      for (const table of ['service_records', 'invoices']) expect(await mockPg(table).where({ customer_id: f.customerId })).toHaveLength(0);
+      expect(sendCustomerMessage).not.toHaveBeenCalled();
+    };
+    // The real sweep, run as if the minute had passed, for this visit alone.
+    const afterTheMinute = async (f) => {
+      await mockPg('staged_service_completions').where({ scheduled_service_id: f.id, status: 'pending' }).update({ send_after: new Date(Date.now() - 1000) });
+      return Staged.sweepDueStagedCompletions({ knex: mockPg });
+    };
+
+    test('confirmed: nothing goes out for a minute; undo stops it for good; said again, it finishes once', async () => {
+      const f = await seed('pest_general_quarterly', { price: 100 });
+      const before = await stock();
+      const card = await run(f);
+      expect(card.held).toBe(true);
+      expect(await run(f, card)).toMatchObject({ success: true, said: 'It goes out in one minute. Say undo to stop it.' });
+      await nothingYet(f);
+      expect(await undo()).toBe('Stopped. Nothing was sent or billed. The visit for Fixture Complete is open again.');
+      await afterTheMinute(f);
+      await nothingYet(f);
+      expect(await stock()).toBe(before);
+      expect(await undo()).toBe(Undo.SAY.already);
+
+      expect(await run(f, await run(f))).toMatchObject({ success: true });
+      await afterTheMinute(f);
+      expect(await statusOf(f)).toBe('completed');
+      expect((await mockPg('invoices').where({ customer_id: f.customerId })).map((row) => Number(row.total))).toEqual([card.bill.invoice]);
+      expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
+      expect(await undo()).toBe(Undo.SAY.tooLate);
+      expect(await statusOf(f)).toBe('completed');
+    });
+
+    test('a finish that already started, or failed part way, is never called stopped', async () => {
+      const f = await seed('pest_general_quarterly', { price: 100 });
+      await run(f, await run(f));
+      const row = () => mockPg('staged_service_completions').where({ scheduled_service_id: f.id });
+      for (const [status, say] of [['committing', Undo.SAY.tooLate], ['failed', Undo.SAY.failed]]) {
+        await row().update({ status });
+        expect(await undo()).toBe(say);
+        expect((await row().first()).status).toBe(status);
+      }
+      // It fails between the read and the stop.
+      await row().update({ status: 'pending' });
+      const real = Staged.cancelStagedCompletion;
+      jest.spyOn(Staged, 'cancelStagedCompletion').mockImplementationOnce(async (args) => { await row().update({ status: 'failed' }); return real(args); });
+      expect(await undo()).toBe(Undo.SAY.failed);
+      expect((await row().first()).status).toBe('failed');
+    });
+
+    test("another login's visit, and one finished on its sheet, are never touched", async () => {
+      const f = await seed('pest_general_quarterly', { price: 100 });
+      await run(f, await run(f));
+      const row = () => mockPg('staged_service_completions').where({ scheduled_service_id: f.id });
+      expect((await Undo.answer({ tech: { id: randomUUID() } })).say).toBe(Undo.SAY.none);
+      await row().update({ idempotency_key: 'staged_from_the_sheet' });
+      expect(await undo()).not.toMatch(/^Stopped/);
+      expect((await row().first()).status).toBe('pending');
+      await row().update({ status: 'cancelled' });
+    });
+
+    test('without the hold there is no wait, and undo does not pretend', async () => {
+      process.env.GATE_FAST_COMPLETE_UNDO_SEND = 'false';
+      try {
+        await mockPg('staged_service_completions').where({ created_by_technician_id: techId }).del();
+        const f = await seed('pest_general_quarterly', { price: 100 });
+        const card = await run(f);
+        expect(card.held).toBeUndefined();
+        expect((await run(f, card)).said).toBeUndefined();
+        expect(await statusOf(f)).toBe('completed');
+        expect(await undo()).toBe(Undo.SAY.none);
+      } finally { process.env.GATE_FAST_COMPLETE_UNDO_SEND = 'true'; }
     });
   });
 

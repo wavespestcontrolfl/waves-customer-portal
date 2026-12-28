@@ -6,7 +6,7 @@
  * Owner 2026-12-24: "the glasses should have all the functionality of the intelligence bar, and when we add capability
  * to either, they both get the updates". So no list of abilities here, and nothing that takes a tool away.
  *
- * What is this file's own: which sentence is said aloud, how a card may be confirmed, the money of a long answer, and
+ * What is this file's own: a bare "undo" (glasses-undo.js), which sentence is said aloud, how a card may be confirmed, the money of a long answer, and
  * the log. It never logs or returns the words.
  */
 const db = require('../models/db');
@@ -17,6 +17,7 @@ const { UUID_RE } = require('./intelligence-bar/task-context');
 const { etDateString } = require('../utils/datetime-et');
 const { barAuthorization } = require('./glasses-pass');
 const { glassesPressFinishLive } = require('../config/feature-gates');
+const Undo = require('./glasses-undo');
 
 const FULL_LANE = 'glasses_full_bar';
 const KEPT_FOR_SHORT_PATH_USD = 2;
@@ -172,6 +173,11 @@ async function run(holder, { id, words, visitId }) {
   const startedAt = Date.now();
   const [row] = await db('glasses_commands').insert({ pass_id: holder.passId, request_id: id }).onConflict(['pass_id', 'request_id']).ignore().returning('seq');
   if (!row) return { answer: { say: SAY.repeat, ends: 'phone' } };
+  if (Undo.asked(words)) {
+    const undone = await Undo.answer(holder);
+    await db('glasses_commands').where({ seq: row.seq }).update({ ...logged(undone), total_ms: Date.now() - startedAt });
+    return { seq: row.seq, asksAloud: false, answer: { say: undone.say, ends: undone.ends } };
+  }
   let answered = { status: 500, body: null };
   const wallet = { lane: FULL_LANE, keepUsd: KEPT_FOR_SHORT_PATH_USD };
   try {
@@ -228,8 +234,8 @@ async function confirm(holder, seq, { cardId, cardHash }) {
   const outcome = result?.body?.outcome || (result ? 'refused' : 'outcome_unknown');
   await db('glasses_commands').where({ seq }).update({ press_outcome: outcome })
     .catch((err) => logger.warn(`[glasses-commands] outcome not saved (${err.code || err.name || 'error'})`));
-  const trouble = result?.body?.result?.aloud; // it went through, but he has to look
-  const say = { completed: trouble || SAY.done, outcome_unknown: SAY.notSure }[outcome] || SAY.notDone;
+  const { aloud: trouble, said } = { said: SAY.done, ...result?.body?.result }; // `aloud`: it went through, but he has to look
+  const say = { completed: trouble || said, outcome_unknown: SAY.notSure }[outcome] || SAY.notDone;
   return { done: outcome === 'completed' && !trouble, say };
 }
 

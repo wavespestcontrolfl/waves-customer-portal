@@ -193,6 +193,7 @@
  *   GATE_IB_COMPLETE_TERMITE=true (needs GATE_IB_COMPLETE_VISIT; complete_visit also takes termite treatments: trench, rod, drill, foam, spot and wood. The gallons come from the feet and depth at the label rate the phone form uses, and a trench or rod job waits for the posted notice. Owner "Yes, build the glasses plan in that order" 2026-12-28. It has a gate because it messages the customer and can bill or charge a saved card. With GATE_GLASSES_PRESS_FINISH on, these cards take the double press too. Read at call time via ibCompleteTermiteLive(), strict 'true', dark by default; off = these visits are refused like any other kind. Kill: unset.)
  *   GATE_IB_COMPLETE_LAWN=true (needs GATE_IB_COMPLETE_VISIT; complete_visit also takes regular lawn visits, owner "Yes" 2026-12-28 to the short readback. "As planned" records the plan's products and amounts. The first glasses photo on the visit is read as the front yard when it arrives: one paid model call a visit. It messages customers and can bill. Off, no photo is read and these visits are refused)
  *   GATE_IB_COMPLETE_OUTCOMES=true (needs GATE_IB_COMPLETE_VISIT; complete_visit also saves how a visit ended when it did not go as normal: not finished, customer declined, inspection only, follow-up needed or customer concern, owner "Yes, add 3 through 8" 2026-12-28. Same completion as the Complete sheet; the card says what the customer gets and what bills, and an outcome whose text or bill can't be told beforehand stays on the sheet. It messages customers, can bill, and alerts the office. Read at call time via ibCompleteOutcomesLive(), strict 'true'; unset = kill)
+ *   GATE_IB_UNDO_VISIT=true (needs GATE_IB_COMPLETE_VISIT and, for the wait, GATE_FAST_COMPLETE_UNDO_SEND; a visit finished by complete_visit waits 60 seconds in the Fast Complete hold before anything is sent or billed, and "undo" said into the glasses stops it, owner "Yes, add 3 through 8" 2026-12-28. Once it has started nothing is taken back, and he is told so. No money is given back and no text recalled. Read at call time via ibUndoVisitLive(), strict 'true'; unset = kill)
  *   GATE_IB_PLACE_CALL=true (the Intelligence Bar's place_call write tool, owner ruling 2026-12-24: an admin can call ONE customer or lead at a number saved on their record by running the Call button's handler (POST /admin/communications/call) in process on a confirm card (never owner-direct). Waves rings the staff phone first; the customer is dialed only on press 1. Needs GATE_IB_PLATFORM. Read at call time — ibPlaceCallLive())
  *   GATE_IB_SEND_CONTRACT=true (the Intelligence Bar's send_contract write tool, owner ruling 2026-12-24: an admin can send ONE document that already exists for ONE customer, or remind them about it, with the delivery behind the Contracts page's Email, SMS and Remind buttons, on a confirm card (never owner-direct). Only to the customer's own email or phone on file; it never makes or changes a document. Needs GATE_IB_PLATFORM. Read at call time — ibSendContractLive())
  *   GATE_IB_NEW_CONTRACT=true (the Intelligence Bar's new_contract write tool, owner ruling 2026-12-24: an admin can fill in ONE new document for ONE customer and send it, with the Contracts page's own create handler (POST /admin/document-templates/:key/contracts) and delivery, on a confirm card (never owner-direct) that shows every blank and the whole document. Only blanks the operator filled in; only to the customer's own email or phone on file. Needs GATE_IB_PLATFORM. Read at call time — ibNewContractLive())
@@ -5305,6 +5306,11 @@ function ibCompleteLawnLive() {
   return process.env.GATE_IB_COMPLETE_LAWN === 'true' && ibCompleteVisitLive();
 }
 
+// GATE_IB_UNDO_VISIT read at CALL time: strict `=== 'true'`, dark. It holds a finished visit's messages and bill for 60 seconds. Kill: unset (a visit already waiting still finishes).
+function ibUndoVisitLive() {
+  return process.env.GATE_IB_UNDO_VISIT === 'true' && ibCompleteVisitLive();
+}
+
 // GATE_IB_COMPLETE_OUTCOMES read at CALL time: strict `=== 'true'`, dark. It messages customers and can bill. Kill: unset.
 function ibCompleteOutcomesLive() {
   return process.env.GATE_IB_COMPLETE_OUTCOMES === 'true' && ibCompleteVisitLive();
@@ -8280,6 +8286,7 @@ module.exports.ibCompleteTrapMosquitoLive = ibCompleteTrapMosquitoLive;
 module.exports.ibCompleteTermiteLive = ibCompleteTermiteLive;
 module.exports.ibCompleteLawnLive = ibCompleteLawnLive;
 module.exports.ibCompleteOutcomesLive = ibCompleteOutcomesLive;
+module.exports.ibUndoVisitLive = ibUndoVisitLive;
 module.exports.ibPlaceCallLive = ibPlaceCallLive;
 module.exports.ibSendContractLive = ibSendContractLive;
 module.exports.ibNewContractLive = ibNewContractLive;

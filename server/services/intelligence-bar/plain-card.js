@@ -202,6 +202,7 @@ const WORDS = {
       quote: preview.report,
       lines: [preview.report && 'The customer reads this report.', ...contract.effects.filter((e) => e.kind === 'comms' && !CONTACTED.test(e.label) && !e.label.startsWith('Report the customer reads')).map((e) => e.label)],
       ...(preview.closed ? { button: 'Close visit', done: 'The visit is closed.', not_done: 'Not closed.' } : { button: 'Complete visit', done: 'The visit is completed.', not_done: 'Not completed.' }),
+      ...(preview.held ? { done: 'It goes out in one minute. Open the visit to stop it.' } : {}),
       says: ['contact'],
       // Only a card with these words may be confirmed by pressing twice on the glasses (glasses-commands.js).
       aloud: require('./complete-visit-tools').cardAloud(preview),
