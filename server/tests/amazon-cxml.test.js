@@ -35,7 +35,7 @@ describe('reading a cart', () => {
 });
 
 describe('reading an answer', () => {
-  test.each([[answer(200), 200], [answer(401), 401], ['<html>200</html>', null], ['', null], [answer('2OO'), null], ['<cXML><Response><Status code="401"/><Status code="200"/></Response></cXML>', null], ['<cXML><Response><Status code="401"/></Response><Response><Status code="200"/></Response></cXML>', null], ['<cXML><Response/></cXML>', null], [`${answer(400)}${answer(200)}`, null], [`${answer(400)}<html/>`, null], [answer(400).slice(0, -1), null]])('%s', (xml, code) => expect(cxml.readStatus(xml)).toBe(code));
+  test.each([[answer(200), 200], [answer(401), 401], ['<html>200</html>', null], ['', null], [answer('2OO'), null], ['<cXML><Response><Status code="401"/><Status code="200"/></Response></cXML>', null], ['<cXML><Response><Status code="401"/></Response><Response><Status code="200"/></Response></cXML>', null], ['<cXML><Response/></cXML>', null], [`${answer(400)}${answer(200)}`, null], [`${answer(400)}<html/>`, null], ['<cXML><Response><Status code="400" code="200"/></Response></cXML>', null], ['<cXML><Response><Status code="400" text=">" code="200"/></Response></cXML>', null], ['<cXML><Response><Status code="200" text="OK">Done</Status></Response></cXML>', 200], [answer(400).slice(0, -1), null]])('%s', (xml, code) => expect(cxml.readStatus(xml)).toBe(code));
   const page = (url, code = 200) => cxml.readSetup(answer(code, `<PunchOutSetupResponse><StartPage><URL>${url}</URL></StartPage></PunchOutSetupResponse>`));
   test('sends staff only to an https page on amazon.com', () => {
     expect(page('https://www.amazon.com/eprocurement/punchout?a=1&amp;b=2')).toBe('https://www.amazon.com/eprocurement/punchout?a=1&b=2');

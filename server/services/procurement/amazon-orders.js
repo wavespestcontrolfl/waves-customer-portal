@@ -191,20 +191,21 @@ async function settle(conn, order, { status, error = null, answer = null }) {
 
 /**
  * Amazon's answer came after the row was settled without it: recovery took the order for lost, and a person may have said it is
- * not there. A yes then counts again and goes back to a person. Any other answer changes nothing.
+ * not there. Unless Amazon clearly said no, it then counts again and goes back to a person.
  */
 async function settleLate(order, { status, answer }) {
-  if (status !== 'placed') return;
+  if (status === 'failed') return;
+  const reason = status === 'placed' ? 'Amazon said yes late' : 'sent late, no clear answer';
   await db.transaction(async (trx) => {
     await lockLimits(trx);
     const now = new Date();
     const changed = await trx('vendor_orders').where({ id: order.id }).whereRaw("(status <> 'placed' OR NULLIF(evidence->>'revokedAt', '') IS NOT NULL)").update({
-      status: 'needs_review', error: `${UNCLEAR}: Amazon said yes late`, placed_at: now, updated_at: now, response_payload: JSON.stringify({ cxmlStatus: answer }),
-      evidence: trx.raw("(evidence - 'revokedAt' - 'revokedBy') || ?::jsonb", [JSON.stringify({ lateYesAt: now.toISOString() })]),
+      status: 'needs_review', error: `${UNCLEAR}: ${reason}`, placed_at: now, updated_at: now, response_payload: JSON.stringify({ cxmlStatus: answer }),
+      evidence: trx.raw("(evidence - 'revokedAt' - 'revokedBy') || ?::jsonb", [JSON.stringify({ lateAnswerAt: now.toISOString() })]),
     });
     if (changed !== 1) return;
     await tellOffice(trx, order);
-    await auditVendorOrder({ vendor_order_id: order.id, restock_request_id: null, vendor_id: order.vendor_id, adapter: ADAPTER, outcome: 'needs_review', amount_cents: order.amount_cents, reason: 'Amazon said yes late', trx });
+    await auditVendorOrder({ vendor_order_id: order.id, restock_request_id: null, vendor_id: order.vendor_id, adapter: ADAPTER, outcome: 'needs_review', amount_cents: order.amount_cents, reason, trx });
   });
 }
 
@@ -218,6 +219,8 @@ async function buyCart({ cartId, totalCents, maxCents, adminId, env = process.en
   const config = mustBeOn(env);
   const { cart, order, poNumber } = await db.transaction((trx) => claimCart(trx, { cartId, totalCents, maxCents, adminId, config, env }));
   const body = cxml.orderRequest(headerOf(config), { poNumber, userEmail: config.userEmail, lines: cart.lines, itemCents: cart.item_cents, shippingCents: cart.shipping_cents, taxCents: cart.tax_cents });
+  // Last look before it goes out: if this process stood still and recovery took the order for lost, nothing is sent.
+  if (await db('vendor_orders').where({ id: order.id, status: 'placing' }).update({ updated_at: new Date() }) !== 1) return { state: 'check' };
   const code = await post(config.orderUrl, body, fetchImpl).then(cxml.readStatus).catch((err) => {
     logger.error(`[amazon-cart] ${cart.id} order sent, no answer: ${err.name}`);
     return null;

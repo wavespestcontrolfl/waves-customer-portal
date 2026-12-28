@@ -23,7 +23,7 @@ const FIELDS = ['cxml-urlencoded', 'cxml-base64'];
 const page = (res, status, heading, text) => res.status(status).type('html')
   .send(renderConfirmPage(heading, `<p>${text}</p><a class="btn" href="/admin/schedule?cart=1">Open the cart</a>`));
 // One answer for a cart it cannot read and for a token that is unknown, used or too old: it never says which tokens work.
-const notSaved = (res) => page(res, 404, 'Cart not saved', 'This cart could not be saved. Look in the cart in the portal for one that was saved or sent before you start again.');
+const notSaved = (res, status = 404) => page(res, status, 'Cart not saved', 'This cart could not be saved. Look in the cart in the portal for one that was saved or sent before you start again.');
 
 const router = express.Router();
 router.use(noStore);
@@ -48,7 +48,7 @@ router.post('/:token', async (req, res) => {
     return page(res, 200, 'Cart saved', 'Nothing is ordered yet. Check the cart in the portal and tap Buy there.');
   } catch (err) {
     logger.warn(`[amazon-cart] return refused: ${err.badMessage ? err.message : err.code || err.name}`);
-    return err.badMessage ? notSaved(res) : page(res, 503, 'Cart not saved', 'Something went wrong. Nothing was ordered. Start again from the portal.');
+    return notSaved(res, err.badMessage ? 404 : 503);
   }
 });
 

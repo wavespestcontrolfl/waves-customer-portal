@@ -4,10 +4,17 @@ const { randomUUID, createHash } = require('crypto');
 const knex = require('knex');
 
 let mockTrx;
+let mockAfterNext = null; // runs once, right after the next transaction the service commits
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../models/db', () => new Proxy(function db() {}, {
   apply: (_target, _this, args) => mockTrx(...args),
-  get: (_target, key) => (typeof mockTrx[key] === 'function' ? mockTrx[key].bind(mockTrx) : mockTrx[key]),
+  get: (_target, key) => (key === 'transaction' && mockAfterNext ? async (fn) => {
+    const after = mockAfterNext;
+    mockAfterNext = null;
+    const out = await mockTrx.transaction(fn);
+    await after();
+    return out;
+  } : typeof mockTrx[key] === 'function' ? mockTrx[key].bind(mockTrx) : mockTrx[key]),
 }));
 jest.mock('../services/admin-alert-compose', () => ({ ...jest.requireActual('../services/admin-alert-compose'), raiseAdminAlert: jest.fn(async () => ({ id: null })) }));
 const { raiseAdminAlert } = require('../services/admin-alert-compose');
@@ -220,7 +227,7 @@ const SKIP = !process.env.DATABASE_URL;
       await expect(buy(two, fetchImpl)).rejects.toMatchObject({ code: 'cart_used' });
       expect(fetchImpl).toHaveBeenCalledTimes(1);
     });
-    test('a yes that comes after a person said it is not there counts again and goes back to a person', async () => {
+    test.each([['a yes', '<cXML><Response><Status code="200"/></Response></cXML>'], ['no clear answer', '<html>busy</html>']])('%s that comes after a person said it is not there counts again and goes back to a person', async (_name, reply) => {
       const before = await monthlySpentCents(mockTrx);
       const cart = await waiting();
       raiseAdminAlert.mockImplementation(jest.requireActual('../services/admin-alert-compose').raiseAdminAlert); // the real alerts
@@ -231,7 +238,7 @@ const SKIP = !process.env.DATABASE_URL;
         asked = (await order(cart)).updated_at.toISOString();
         await say(cart, 'not_there', asked);
         expect(await monthlySpentCents(mockTrx)).toBe(before);
-        return { text: async () => '<cXML><Response><Status code="200"/></Response></cXML>' };
+        return { text: async () => reply };
       });
       expect(await buy(cart, slow)).toEqual({ state: 'check' });
       expect(await monthlySpentCents(mockTrx)).toBe(before + 11000);
@@ -241,6 +248,14 @@ const SKIP = !process.env.DATABASE_URL;
       const isOpen = ({ metadata, done_at: doneAt }) => !doneAt && !metadata.autoCleared;
       expect((await alerts()).filter(isOpen)).toHaveLength(1);
       expect(raiseAdminAlert).toHaveBeenCalledTimes(2);
+    });
+    test('a sender that stood still until recovery took its order for lost sends nothing', async () => {
+      const cart = await waiting();
+      const fetchImpl = status(200);
+      mockAfterNext = () => amazon.markDeadOrders({ now: new Date(Date.now() + 11 * 60 * 1000) });
+      expect(await buy(cart, fetchImpl)).toEqual({ state: 'check' });
+      expect(mockAfterNext).toBeNull();
+      expect(fetchImpl).not.toHaveBeenCalled();
     });
     test('a removed cart cannot be bought', async () => {
       const cart = await waiting();

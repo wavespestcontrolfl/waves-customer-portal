@@ -70,6 +70,7 @@ describe('the address Amazon sends a cart back to', () => {
     receiveCart.mockRejectedValueOnce(new Error('database secret'));
     const down = await post();
     expect(down.status).toBe(503);
+    expect(down.text).not.toContain('Nothing was ordered');
     expect(down.text).not.toContain('secret');
   });
   test('the eleventh in a minute waits', async () => {
