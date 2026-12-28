@@ -62,9 +62,8 @@ function additionMessage(definitions) {
 // A thinking block is tied to the system prompt, tools and messages before it. A resumed request can meet a changed prompt
 // or tool (a deploy, a setting), and Opus 5.6 and Sonnet 5.6 refuse the whole call then. This asks the API to leave the
 // old thinking out and answer. Nothing is sent for a model that can run without thinking.
-const thinkingIsAlwaysOn = model => typeof MODELS.anthropicThinkingAlwaysOn === 'function' && MODELS.anthropicThinkingAlwaysOn(model);
 function thinkingConfig(model) {
-  return thinkingIsAlwaysOn(model)
+  return MODELS.anthropicThinkingAlwaysOn(model)
     ? { thinking: { type: 'adaptive', block_binding: { prefix_mismatch_behavior: 'drop_block' } } } : {};
 }
 
@@ -73,7 +72,7 @@ function thinkingConfig(model) {
 function requestOptions(messages, model) {
   const betas = [
     ...((Array.isArray(messages) ? messages : []).some(isAdditionMessage) ? [INLINE_TOOLS_BETA] : []),
-    ...(thinkingIsAlwaysOn(model) ? [THINKING_BINDING_BETA] : []),
+    ...(MODELS.anthropicThinkingAlwaysOn(model) ? [THINKING_BINDING_BETA] : []),
   ];
   return betas.length ? { headers: { 'anthropic-beta': betas.join(',') } } : undefined;
 }
