@@ -162,6 +162,25 @@ final class GlassesCommandsTests: XCTestCase {
         XCTAssertEqual(photos.sent.count, 1)
     }
 
+    func testACommandNamesTheLastPhotoOfItsOwnVisitOnly() async throws {
+        let rig = rig(stop: "svc-1")
+        rig.door.answers = ["command": ["say": "It waits on your phone.", "ends": "phone"]]
+        let photo = try rig.bridge.offlineQueue.enqueue(data: Data([0xFF, 0xD8, 0xFF]), kind: "service_photo", contentType: "image/jpeg", stopId: "svc-1")
+        rig.bridge.commands.photoSaved(photo)
+        await hold(rig, "That photo is termite tubes on the garage wall")
+        await finished(rig)
+        XCTAssertEqual(rig.door.asked.last { $0.door == "command" }?.body["photoAt"] as? String, photo.createdAtISO)
+        rig.bridge.setActiveStop(id: "svc-2", label: "Another Home", staffId: "staff-1", customerId: "home-2")
+        await hold(rig, "That photo is the gate")
+        await finished(rig)
+        XCTAssertNil(rig.door.asked.last { $0.door == "command" }?.body["photoAt"], "A photo of another visit.")
+        rig.bridge.setActiveStop(id: "svc-1", label: "Test Home", staffId: "staff-1", customerId: "home-1")
+        rig.bridge.commands.photoPressed()
+        await hold(rig, "That photo is the gate")
+        await finished(rig)
+        XCTAssertNil(rig.door.asked.last { $0.door == "command" }?.body["photoAt"], "A new photo was asked for and did not come.")
+    }
+
     func testARefusedPhotoWaitsForThePageAndTheNextOneGoes() async {
         let (rig, photos) = photoRig()
         photos.refuses = "svc-1"

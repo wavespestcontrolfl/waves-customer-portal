@@ -3507,6 +3507,7 @@ async function ibBookingPricing({ customer, serviceType, statedPrice, propertyId
     // with the mosquito ladder's own override above so a tierless recurring
     // customer's one-time mosquito line prices at the member rate too.
     recurringMembershipBooking: !!memberDiscount?.recurringCustomer || mosquitoRecurringOverride,
+    alreadyOnPlan: mosquitoRecurringOverride,
     customer,
     // The WDO table price this pass already has (null = none): the builder never reads it again, so the locked pass
     // below reads no property record inside its transaction.

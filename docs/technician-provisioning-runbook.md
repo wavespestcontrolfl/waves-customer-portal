@@ -245,7 +245,7 @@ the schedule save, board drag and assign go through and show a warning line
 ("<Name> does not work on Fridays."). The open-visit nudge still reaches a
 tech who really holds a visit on an off day. Gate off: the setting is ignored.
 
-## Service lines (`GATE_SERVICE_LINE_MAP`, off until Jan 18)
+## Service lines (`GATE_SERVICE_LINE_MAP`, off until Feb 1)
 
 Removed from production on 2026-12-14. For Tech #2 the plan is Home = Tech #2 and Gap = Adam on every line (owner
 2026-12-22: he takes all visits, Adam takes the overflow); the steps are in `docs/tech2-jan1-switchboard.md`. Do not

@@ -22,6 +22,8 @@ const { buttonViolations } = require('./admin-alert-compose');
 const KINDS = {
   // Owner 2026-10-29 "ok go": Confirm is offered only when the tap sends nothing and moves no money.
   referral_inbound: () => require('./referral-inbound-bell').buttonHandler,
+  // Owner 2026-12-28: a friend a member gave us ahead of time joined. The same rule: a tap sends nothing and moves no money.
+  referral_joined: () => require('./referral-joined-bell').buttonHandler,
   // Owner 2026-10-29 "ok go" (PR 2): close-only buttons. The step is the bell's own Done with the button's note.
   close_note: () => closeNoteHandler,
   // Owner 2026-10-29 "bid buttons, as a trial": No bid, and Bid once the due date is confirmed. The Bid desk's save step.

@@ -313,7 +313,7 @@ const {
   priceOneTimePest, priceOneTimeLawn, priceOneTimeMosquito,
   pricePestControlUnitBand, priceOneTimePestUnitBand, unitBandQuoteRequiredLine,
   priceTrenching, priceBoraCare, pricePreSlabTermiticide, pricePreSlabTermidor, normalizePreSlabTermiticideProduct,
-  priceGermanRoach, priceCommercialGermanRoach, priceGermanRoachInitial,
+  priceGermanRoach, priceVehicleRoach, priceCommercialGermanRoach, priceGermanRoachInitial,
   priceFireAntYardStandalone, priceTickControl, priceBedBugTreatment, priceWDO, priceFlea,
   priceAreaAddOnList, assertAreaAddOnHostVisit,
   pricePlugging, pluggingAreaRequiredLine, priceFoamDrill, priceRecurringFoam, priceStingingInsect, priceExclusion, priceRodentExclusionV2, priceRodentGuarantee, barrelMeasurementHold,
@@ -2918,6 +2918,7 @@ function generateEstimate(rawInput, opts) {
     }
     lineItems.push(result);
   }
+  if (services.vehicleRoach && !useCommercialManualQuote(services.vehicleRoach, 'pest_control')) lineItems.push(priceVehicleRoach());
   // Standalone Initial Roach Knockdown — fires when the customer wants the
   // cockroach treatment without recurring pest: one price, two visits (owner
   // 2026-12-27). A saved quote keeps its own price (input.cockroachReplay).
@@ -2940,7 +2941,6 @@ function generateEstimate(rawInput, opts) {
         roachType: standaloneRoachMeta.roachType,
         standalone: true, soldTerms: input.cockroachReplay,
         buildingSizeMeasured: input.buildingSizeMeasured,
-        source: pestInitialRoachOptions.source || 'standalone_native_cockroach_treatment',
       });
       if (result) lineItems.push(result);
     }
@@ -2949,9 +2949,7 @@ function generateEstimate(rawInput, opts) {
   // the recurring pest auto-fire above (`pest_initial_roach`) and does not
   // inject this line, which prevents duplicate German roach first-visit fees.
   if (services.germanRoachInitial && !useCommercialManualQuote(services.germanRoachInitial, 'pest_control')) {
-    const opts = typeof services.germanRoachInitial === 'object'
-      ? services.germanRoachInitial
-      : {};
+    const opts = serviceOptions(services.germanRoachInitial);
     const result = priceGermanRoachInitial({
       urgency: opts.urgency || 'NONE',
       afterHours: !!opts.afterHours,

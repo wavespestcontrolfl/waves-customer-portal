@@ -231,6 +231,10 @@ opens it. A new hold, a photo press, a call, driving, a hand-off and a sign-out 
 alert starts between the hold and the end of the answer. Neither his words nor the answer go to
 the log, a file or a notification.
 
+Photo labels (1.17 and later). Each command carries `photoAt`, the time of the last photo of the button at that visit, so that
+"that photo is ..." labels that photo or none (`GATE_IB_LABEL_PHOTO`, `label_visit_photo` of the Intelligence Bar). A photo
+that the open page took has none: then it is the newest photo of the visit, and the readback says its time.
+
 Photos with the phone locked (1.17 and later). With a pass, and only while the page is not open, `sendPhotos` sends the
 `service_photo` items of the queue one by one after a photo press and with each command. A photo Waves took leaves the
 queue. One it refused is marked `failed` and stays for the page, and so does every photo while there is no signal, no pass or the switch

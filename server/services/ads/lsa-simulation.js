@@ -5,7 +5,7 @@
  * would actually work in real time"). It reads the inputs, plays the model (lsa-practice.js) and shapes the result:
  *  - until Dec 27: the practice ad, day by day, on the newest real callers, at the approved $300 a week and without that
  *    limit (owner 2026-12-21: "we would not limit to 300 per week, if the gaps are there, for matt");
- *  - from Dec 28 to Jan 17: the real ad, next to what the simulation expected for the same number of days;
+ *  - from Dec 28 to Jan 31: the real ad, next to what the simulation expected for the same number of days;
  *  - always: how many of Matt's places are booked in his next weeks, from the ride-along weeks on.
  * Read only: it writes nothing, calls no Google API, sends no message, and returns no name, phone number or record id.
  */
@@ -19,19 +19,19 @@ const { ownsCampaign, _private: { customerId } } = require('./google-lsa');
 const P = require('./lsa-practice');
 
 // The approved LSA run (owner 2026-12-18). The simulation follows this fixed plan, never a live setting: a finished
-// practice day must not change when someone edits the ad later. From Jan 4, when Matt starts, the limit may go up while he
+// practice day must not change when someone edits the ad later. From Jan 18, when Matt starts (owner 2026-12-26), the limit may go up while he
 // has open places (owner 2026-12-21: "we would raise lsa as needed to fill gaps ... begin on jan 4, or when matt starts").
-// So from that day the simulation takes the limit that Google has now. (After a later raise, the days since Jan 4 count
+// So from that day the simulation takes the limit that Google has now. (After a later raise, the days since Jan 18 count
 // with the new limit too: nothing in the database keeps the limit of a past day.)
-const PLAN = { start: '2026-12-28', days: 14, weekBudget: 300.02, followFrom: '2027-01-04', price: { pest: 60, lawn: 40 } };
-const RUN_END = '2027-01-17'; // the last compared day: the end of the ride-along weeks, a test with real money
+const PLAN = { start: '2026-12-28', days: 14, weekBudget: 300.02, followFrom: '2027-01-18', price: { pest: 60, lawn: 40 } };
+const RUN_END = '2027-01-31'; // the last compared day: the end of the ride-along weeks, a test with real money
 const OPEN_WEEK_BUDGET = 1000; // "no $300 limit": the most a week that stays inside the $4,500 a month for ads (owner 2026-11-29)
 // Matt's days: Monday to Thursday, 12 stops a day less one place a day for call-backs (owner 2026-11-29). In the ride-along
 // weeks he and Adam share one truck, so those weeks have the places of one truck too.
-const MATT = { start: '2027-01-04', solo: '2027-01-18', places: 44, weeksShown: 5 };
+const MATT = { start: '2027-01-18', solo: '2027-02-01', places: 44, weeksShown: 5 };
 const PRACTICE_START = '2026-12-07';
-const EMAIL_LAST_DAY = '2027-01-18'; // the day after the run: the email shows the result once
-const LAST_DAY = '2027-01-31'; // the panel is gone after this day
+const EMAIL_LAST_DAY = '2027-02-01'; // the day after the run: the email shows the result once
+const LAST_DAY = '2027-02-14'; // the panel is gone after this day
 const PAST_DAYS = 91; // full past days the ranges are played over
 const CALLS_A_DAY = { enough: 1, few: 0.1 }; // how many calls Google may send; nobody knows before the real ad runs
 const ORDINARY_PICK = 18; // the pick of callers that stays closest to the middle result over all past two-week stretches
@@ -212,7 +212,7 @@ async function buildLsaSimulation({ now = new Date(), conn = db } = {}) {
     today, plan: { ...PLAN, end: RUN_END, openWeekBudget: OPEN_WEEK_BUDGET }, doneDays, rangeDays: doneDays || PLAN.days, weekBudget: campaign.weekBudget, matt: { places: MATT.places, weeks: matt },
     ad: started ? await realAd(conn, campaign, today) : practiceAd(pool, ad, today),
     // No comparison after the run: the limit may change again, and then it would no longer be the limit of those days. None
-    // either while the limit that the days since Jan 4 need is unknown.
+    // either while the limit that the days since Jan 18 need is unknown.
     expected: today > EMAIL_LAST_DAY || (doneDays > planDays && campaign.weekBudget == null) ? null : { enough: range(CALLS_A_DAY.enough), few: range(CALLS_A_DAY.few), ...(started ? {} : { open: range(CALLS_A_DAY.enough, OPEN_WEEK_BUDGET / 7) }) },
     performanceMax: campaign.performanceMax, otherBudget: campaign.otherBudget,
   };

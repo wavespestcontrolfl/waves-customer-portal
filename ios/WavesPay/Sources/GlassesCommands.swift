@@ -62,8 +62,15 @@ final class GlassesCommands {
         isBusy = false
     }
 
-    // A photo ends a waiting yes: the next double press is not for the card.
-    func photoPressed() { yes = nil }
+    // A photo ends a waiting yes: the next double press is not for the card. "That photo" is not the one before it either.
+    func photoPressed() {
+        yes = nil
+        lastPhoto = nil
+    }
+
+    // The photo that "that photo is ..." means (app 1.17): sent as its time, the same one its upload carries.
+    private var lastPhoto: (visitId: String, takenAt: String)?
+    func photoSaved(_ photo: GlassesQueuedCapture) { lastPhoto = photo.stopId.map { ($0, photo.createdAtISO) } }
 
     // MARK: - Photos
 
@@ -129,6 +136,7 @@ final class GlassesCommands {
     func ask(_ words: String, visitId: String?) {
         var body: [String: Any] = ["id": UUID().uuidString.lowercased(), "words": words, "at": Int(Date().timeIntervalSince1970 * 1000)]
         if let visitId { body["visitId"] = visitId }
+        if let lastPhoto, lastPhoto.visitId == visitId { body["photoAt"] = lastPhoto.takenAt }
         sendPhotos()
         take { [self] mine in await answer(body, mine) }
     }

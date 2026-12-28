@@ -16,7 +16,7 @@ const props = {
   callsBySource: { sources: [] },
   leadsBySource: { sources: [] },
   leadFunnel: { sources: [] },
-  leadReports: { callsThisMonth: { start: '2026-12-01', total: 0, sources: [] }, callPipeline: { processing: 0 }, routeCalibration: { total: 0, byAction: [] } },
+  leadReports: { callsThisMonth: { start: '2026-12-01', total: 0, sources: [] }, callPipeline: { processing: 0 } },
   kpis: { sales: { conversion: 50, booked: 1, leads: 2 }, membershipsSold: 3 },
 };
 const mount = (extra) => render(<MemoryRouter><GrowthSection {...props} {...extra} /></MemoryRouter>);
@@ -106,19 +106,16 @@ it('splits this month\'s calls into new leads and everyone else, and flags stuck
       { kind: 'unknown', caller_type: 'existing_customer', label: 'Existing customer', detail: '', segment: 'other', count: 4 },
     ] },
     callPipeline: { processing: 1, stalledClaims: 0, failed: 2, retrying: 1, reviewOpen: 3, parkedRecordings: 0, oldestUnfinishedMinutes: 12, p50PassMs7d: 41000 },
-    routeCalibration: { windowDays: 30, total: 10, accepted: 8, denied: 2, denyRate: 0.2, byAction: [{ key: 'auto_route', denied: 2, total: 10 }] },
   } });
   expect(screen.getByRole('heading', { name: /New-lead calls in December ?5/ })).toBeInTheDocument();
   expect(screen.getByRole('heading', { name: /All other calls in December ?4/ })).toBeInTheDocument();
   expect(screen.getByText('2 (1 retrying)')).toHaveClass('text-warn-fg');
   expect(screen.getByText('41 sec')).toBeInTheDocument();
-  expect(screen.getByText('2 (20%)')).toBeInTheDocument();
-  expect(screen.getByText('Auto route').nextSibling).toHaveTextContent('2 wrong of 10');
 });
 
 it('says the call numbers could not load instead of showing zeros', () => {
   mount({ data, leadReports: {} });
-  for (const label of ["this month's calls", 'call recordings', 'AI routing reviews']) {
+  for (const label of ["this month's calls", 'call recordings']) {
     expect(screen.getByText(`Could not load ${label}.`)).toBeInTheDocument();
   }
 });

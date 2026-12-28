@@ -13,6 +13,10 @@ jest.mock('../models/db', () => {
   return mock;
 });
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+jest.mock('../services/receipt-round', () => ({
+  ...jest.requireActual('../services/receipt-round'),
+  autoReceiptEmailKey: jest.fn(async (id) => `receipt_email_auto:${id}`),
+}));
 // The real registry snapshots env at module load — re-read it per call so
 // the sticky tests can flip GATE_STICKY_CANCEL_WINDOW in beforeEach.
 jest.mock('../config/feature-gates', () => ({

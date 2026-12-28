@@ -62,6 +62,7 @@ const SERVICE_KEY_TO_COPY = {
   german_roach: (item) => (isCommercialGermanRoachItem(item) ? 'commercial_german_roach' : 'german_roach'),
   // Only the one-price treatment: the first-visit fee of a pest plan and a quote sold by home size keep their own text.
   pest_initial_roach: (item) => (item.pricingModel === 'cockroach_flat' ? 'cockroach_treatment' : null),
+  vehicle_german_roach: 'vehicle_cockroach_treatment',
   flea_package: 'flea',
   bed_bug: 'bed_bug',
   bed_bug_chemical: 'bed_bug',

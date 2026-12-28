@@ -6086,9 +6086,8 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
       ? 'german'
       : o.standaloneRoachTreatment ? 'regular' : o.roachType || 'REGULAR'
   );
-  if (standaloneRoachMeta.roachWarnings.length) {
-    pricingMetadata.warnings.push(...standaloneRoachMeta.roachWarnings);
-  }
+  pricingMetadata.warnings.push(...standaloneRoachMeta.roachWarnings);
+  if (sel.has('VEHICLE_ROACH')) services.vehicleRoach = {};
   if (roachServiceSelected) {
     if (standaloneRoachMeta.roachType === 'german') {
       services.germanRoach = {};

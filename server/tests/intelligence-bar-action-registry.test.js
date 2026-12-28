@@ -508,6 +508,8 @@ const SCOPE_SNAPSHOT = {
     'mark_en_route',
     // split_visit carries appointment_id: the visit is that customer's own.
     'split_visit',
+    // label_visit_photo carries appointment_id: the photo is on that customer's own visit.
+    'label_visit_photo',
     // complete_visit carries appointment_id: the visit is that customer's own.
     'complete_visit',
     // add_house_note carries customer_id: the note is that customer's own.

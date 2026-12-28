@@ -80,20 +80,20 @@ test('the palm chart keeps the 105 divisor and says why (owner 2026-10-09)', () 
 test('the Zylam tank amount is named foliar-only, so it is never read as the drench dose (Codex r5 #6200)', () => {
   const december = protocols.tree_shrub.visits.find(v => v.month === 'Dec');
   render(<TreeShrubFieldGuide guide={{ ...december.fieldGuide, month: 'Dec', ...reference }} mode="tech" />);
-  const row = screen.getByRole('button', { name: /Zylam/ });
+  const row = screen.getByRole('button', { name: /^Zylam/ });
   expect(within(row).getByText(/^Foliar spray only: /)).toBeTruthy();
   // A mix with a check against it still shows its amount, with the warning beside it (owner 2026-11-26).
   cleanup();
   const warned = { ...reference.products, zylam: { ...reference.products.zylam, mixWarning: 'Label rate not yet verified' } };
   render(<TreeShrubFieldGuide guide={{ ...december.fieldGuide, month: 'Dec', ...reference, products: warned }} mode="tech" />);
-  const warnedRow = screen.getByRole('button', { name: /Zylam/ });
+  const warnedRow = screen.getByRole('button', { name: /^Zylam/ });
   expect(within(warnedRow).getByText(/^Foliar spray only: /)).toBeTruthy();
   expect(within(warnedRow).getByText('Warning: Label rate not yet verified')).toBeTruthy();
   // A product with no mix at all (no number exists) still shows its summary.
   cleanup();
   const held = { ...reference.products, zylam: { ...reference.products.zylam, mix: null, summary: 'See the product label for the mix' } };
   render(<TreeShrubFieldGuide guide={{ ...december.fieldGuide, month: 'Dec', ...reference, products: held }} mode="tech" />);
-  expect(within(screen.getByRole('button', { name: /Zylam/ })).getByText('See the product label for the mix')).toBeTruthy();
+  expect(within(screen.getByRole('button', { name: /^Zylam/ })).getByText('See the product label for the mix')).toBeTruthy();
 });
 
 test('palm-type table lists every palm, says type does not change price or fertilizer, and cites UF', () => {
@@ -165,7 +165,7 @@ test.each(protocols.tree_shrub.visits.map((visit, index) => [visit.month, index]
 
 test('a stop card names each place Zylam goes with its own dose', () => {
   render(<TreeShrubFieldGuide guide={monthGuide(11)} mode="tech" />);
-  const zylam = screen.getByRole('button', { name: /Zylam/ });
+  const zylam = screen.getByRole('button', { name: /^Zylam/ });
   expect(within(zylam).getByText(/^Foliar spray only: /)).toBeTruthy();
   expect(within(zylam).getByText(/0\.18 to 0\.4 fl oz per foot of height/)).toBeTruthy();
   expect(within(zylam).getByText(/0\.18 to 0\.8 fl oz per inch DBH/)).toBeTruthy();

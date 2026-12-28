@@ -146,6 +146,19 @@ module.exports = {
     }),
     expect: () => ({ status: 'completed', stock: 46, invoices: 0 }),
   }),
+  label_visit_photo: onCustomer('that photo is termite tubes on the garage wall', {
+    gates: ['GATE_IB_LABEL_PHOTO'],
+    seed: async (cast) => {
+      const s = await booked(cast);
+      s.photo = uuid();
+      await cast.db('scheduled_service_photo_staging').insert({ id: s.photo, scheduled_service_id: s.visit.id, technician_id: s.tech.id, photo_type: 'progress', s3_key: `synthetic/${s.photo}.jpg`, image_sha256: 'a'.repeat(64), captured_at: new Date() });
+      cast.onRetire((db) => db('scheduled_service_photo_staging').where({ id: s.photo }).del());
+      return s;
+    },
+    input: (s) => ({ appointment_id: s.visit.id, label: 'Termite tubes on the garage wall', photo_type: 'issue' }),
+    read: (h, s) => h.db('scheduled_service_photo_staging').where({ id: s.photo }).first('caption', 'photo_type'),
+    expect: () => ({ caption: 'Termite tubes on the garage wall', photo_type: 'issue' }),
+  }),
   split_visit: onCustomer('separate the lawn service from the pest visit', {
     gates: ['GATE_IB_SPLIT_VISIT'],
     seed: async (cast) => {

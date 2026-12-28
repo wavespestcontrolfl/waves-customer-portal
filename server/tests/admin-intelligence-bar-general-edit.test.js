@@ -376,12 +376,13 @@ describe('source contract: the route carries the token and the pin and nothing e
   const route = fs.readFileSync(path.join(__dirname, '../routes/admin-intelligence-bar.js'), 'utf8');
 
   test('the preview, the commit preflight and the commit pass the request\'s Authorization header', () => {
-    // typedText: the operator's typed message, for staff_login's email check.
-    expect(route).toMatch(/executeToolByName\(toolUse\.name, \{ \.\.\.params \}, techContextForExecution\(req\), \{ fullAccess: ibFullAccess\(req\), staffAuthorization: req\.headers\.authorization, typedText: typedText\(req\) \}\)/);
+    // typedText: the operator's typed message, for staff_login's email check. photoTakenAt: when the last glasses photo was taken, for label_visit_photo.
+    expect(route).toMatch(/executeToolByName\(toolUse\.name, \{ \.\.\.params \}, techContextForExecution\(req\), \{ fullAccess: ibFullAccess\(req\), staffAuthorization: req\.headers\.authorization, typedText: typedText\(req\), photoTakenAt: req\.spokenPhotoAt \}\)/);
     expect(route.match(/fullAccess: ibFullAccess\(req\), staffAuthorization: req\.headers\.authorization,\n\s+confirmed: (false|true),/g)).toHaveLength(2);
   });
 
   test('the approved pin is stored from the card\'s own preview, never from model input', () => {
-    expect(route).toContain("if (toolUse.name === 'propose_admin_edit' && preview?._version) params._approved_edit_pin = preview._version;");
+    expect(route).toContain('propose_admin_edit: (version) => (version ? { _approved_edit_pin: version } : {}),');
+    expect(route).toContain('Object.assign(params, PREVIEW_PINS[toolUse.name]?.(preview?._version));');
   });
 });

@@ -137,47 +137,23 @@ describe('typedFollowupVerdict — the shared override chain', () => {
     expect(window.suggestedDate).toBe('2026-08-20');
   });
 
-  describe('sealing visits: traps left in earn one final check a week out', () => {
-    // Every fixture must be a report the real form accepts.
-    const verdict = (serviceKey, values, { visit = VISIT, type = 'rodent_exclusion' } = {}) => {
-      expect(validateTypedFindings({ type, values, expectedType: type }).errors || []).toEqual([]);
-      return typedFollowupVerdict({
-        scheduledService: visit, profile: { serviceKey, followupPolicy: 'none', defaultFollowupDays: null }, findingsType: type, values,
-      });
+  test('sealing with traps left in plans no return trip: they are picked up only when the customer asks (owner 2026-12-28)', () => {
+    const sealed = { entry_points_addressed: 'Roof return gap', exclusion_materials: 'Hardware cloth' };
+    const forms = {
+      rodent_exclusion: { ...sealed, exclusion_work_completed: 'Sealed entry point', remaining_concerns: 'Area inaccessible, Trapping still active' },
+      rodent_trapping: { ...sealed, species: 'Roof rat', trap_visit_type: 'Initial setup', traps_checked: '4' },
     };
-    const SEALED = { entry_points_addressed: 'Roof return gap', exclusion_work_completed: 'Sealed entry point', exclusion_materials: 'Hardware cloth' };
-    const LEFT_IN = { ...SEALED, remaining_concerns: 'Area inaccessible, Trapping still active' };
-
-    test.each(['rodent_exclusion', 'rodent_exclusion_only', 'rodent_wire_mesh'])('%s', (key) => {
-      expect(verdict(key, LEFT_IN)).toMatchObject({ required: true, days: 7, reason: 'tech_marked_needed' });
-      expect(verdict(key, SEALED).required).toBe(false);
-      expect(verdict(key, { exclusion_work_completed: 'Inspection only', remaining_concerns: 'Trapping still active' }).required).toBe(false);
-      expect(verdict(key, { ...LEFT_IN, exclusion_work_completed: 'All traps removed (final check)' }).required).toBe(false);
-    });
-
-    test('the check itself never earns another $0 check, and a trap check sold on its own earns none', () => {
-      expect(verdict('rodent_exclusion_only', LEFT_IN, { visit: { ...VISIT, followup_included: true } }).required).toBe(false);
-      expect(verdict('rodent_exclusion_only', LEFT_IN, { visit: { ...VISIT, followup_source_service_id: 'src-1' } }).required).toBe(false);
-      expect(verdict('rodent_trapping_followup', LEFT_IN).required).toBe(false);
-    });
-
-    test('trapping + exclusion needs no extra tick: traps set and sealing recorded are enough', () => {
-      const setup = {
-        species: 'Roof rat', trap_visit_type: 'Initial setup', traps_checked: '4',
-        entry_points_addressed: 'Roof return gap', exclusion_materials: 'Hardware cloth',
-      };
-      const on = (values) => {
-        const [plain, withCleanup] = ['rodent_trapping_exclusion', 'rodent_trapping_exclusion_sanitation']
-          .map((key) => verdict(key, values, { type: 'rodent_trapping' }).required);
-        expect(withCleanup).toBe(plain);
-        return plain;
-      };
-      expect(on(setup)).toBe(true);
-      expect(on({ ...setup, exclusion_materials: '' })).toBe(true);
-      expect(on({ ...setup, exclusion_materials: '', entry_points_addressed: '' })).toBe(false);
-      expect(on({ ...setup, trap_visit_type: 'Follow-up check', traps_removed: '4' })).toBe(false);
-      expect(on({ ...setup, trap_visit_type: 'Follow-up check', trap_actions: 'All traps removed (final check)' })).toBe(false);
-    });
+    const visits = [
+      ['rodent_exclusion', 'rodent_exclusion'], ['rodent_exclusion_only', 'rodent_exclusion'], ['rodent_wire_mesh', 'rodent_exclusion'],
+      ['rodent_trapping_exclusion', 'rodent_trapping'], ['rodent_trapping_exclusion_sanitation', 'rodent_trapping'],
+    ];
+    for (const [serviceKey, type] of visits) {
+      expect(validateTypedFindings({ type, values: forms[type], expectedType: type }).errors || []).toEqual([]);
+      const { required } = typedFollowupVerdict({
+        scheduledService: VISIT, profile: { serviceKey, followupPolicy: 'none', defaultFollowupDays: null }, findingsType: type, values: forms[type],
+      });
+      expect([serviceKey, required]).toEqual([serviceKey, false]);
+    }
   });
 
   test("palmetto knockdown: a checklist Yes earns the follow-up the none-policy profile withholds", () => {

@@ -48,9 +48,10 @@ export const ESTIMATE_SERVICES = [
     commercial: { lines: ['commercial_pest'], ask: [BUSINESS], change: COMMERCIAL_PEST } },
   { key: 'svcOnetimePest', label: 'One-time pest control', group: 'Pest', lines: ['one_time_pest'], size: 'home',
     say: ['one time pest', 'one time spray', 'single pest treatment', 'just once pest'] },
-  { key: 'svcRoach', label: 'Cockroach treatment', group: 'Pest', lines: ['german_roach', 'german_roach_initial', 'pest_initial_roach'], size: 'home',
+  { key: 'svcRoach', label: 'Cockroach treatment', group: 'Pest', lines: ['german_roach', 'german_roach_initial', 'pest_initial_roach', 'vehicle_german_roach'], size: 'home',
+    change: { field: 'roachPlace', label: 'Where?', options: [{ value: 'HOME', label: 'Home' }, { value: 'VEHICLE', label: 'Vehicle' }] },
     say: ['roach', 'roaches', 'cockroach', 'cockroaches', 'german roach', 'german roaches', 'palmetto bugs'],
-    commercial: { ask: [
+    commercial: { change: null, ask: [
       { field: 'roachType', label: 'Which roach?', always: true, options: [{ value: 'GERMAN', label: 'German' }, { value: 'REGULAR', label: 'Other' }] },
     ] } },
   { key: 'svcFlea', label: 'Flea control', group: 'Pest', lines: ['flea_package'], size: 'home', details: true,

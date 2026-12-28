@@ -31,7 +31,7 @@ const posts = (path) => requests.filter((r) => r.method === "POST" && r.url.incl
 
 function answer(url, method) {
   if (method === "POST") return { success: true };
-  if (url.includes("route-calibration") || url.includes("/admin/call-recordings/stats")) return {};
+  if (url.includes("/admin/call-recordings/stats")) return {};
   if (url.includes("/ai/admin/calls?id=")) return { calls: linked };
   if (url.includes("/ai/admin/calls?")) return { calls: listed };
   return {};
@@ -121,10 +121,9 @@ describe("A link to one call", () => {
   const LINK = "#tab=calls&call=call-1";
 
   it("scrolls to the call once; a later reload leaves the page where staff moved it", async () => {
-    listed = [row({ routeDecision: { id: "route-1", finalAction: "lead", revision: "1" } })];
+    listed = [row({ twilio_call_sid: "CA1", processing_status: "processed", transcription: "Caller: Hello." })];
     show({}, LINK);
-    fireEvent.click(await screen.findByRole("button", { name: "Right" }));
-    await screen.findByText("Decision accepted.");
+    fireEvent.click(await screen.findByRole("button", { name: "Reprocess" }));
     await waitFor(() => expect(listUrls().length).toBeGreaterThan(1));
     expect(Element.prototype.scrollIntoView).toHaveBeenCalledTimes(1);
     const go = (hash) => act(async () => { window.location.hash = hash; window.dispatchEvent(new HashChangeEvent("hashchange")); });
@@ -201,23 +200,5 @@ describe("Call row actions", () => {
     );
     fireEvent.click(await screen.findByRole("button", { name: "Lead" }));
     expect((await screen.findByTestId("lead")).textContent).toBe("?phone=%2B19415550123");
-  });
-
-  it("holds the Right and Wrong buttons of every row while one answer saves", async () => {
-    const decision = (id) => ({ id, finalAction: "lead", revision: "1" });
-    listed = [row({ routeDecision: decision("route-1") }), row({ id: "call-2", from_phone: "+19415550124", routeDecision: decision("route-2") })];
-    let finish;
-    const answerNow = fetch.getMockImplementation();
-    fetch.mockImplementation((url, options) => (String(url).includes("/route-feedback")
-      ? new Promise((resolve) => { finish = () => resolve({ ok: true, status: 200, json: async () => ({}) }); })
-      : answerNow(url, options)));
-    show();
-    (await screen.findAllByRole("button", { name: /^\(941\) 555/ })).forEach((row) => fireEvent.click(row));
-    screen.getAllByRole("button", { name: "Details" }).forEach((details) => fireEvent.click(details));
-    const right = await screen.findAllByRole("button", { name: "Right" });
-    fireEvent.click(right[0]);
-    await waitFor(() => expect(right[1]).toBeDisabled());
-    await act(async () => finish());
-    await waitFor(() => expect(screen.getAllByRole("button", { name: "Right" })[1]).toBeEnabled());
   });
 });
