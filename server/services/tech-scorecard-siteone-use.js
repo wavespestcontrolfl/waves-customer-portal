@@ -467,7 +467,7 @@ async function readUsageRows(conn) {
             spu.usage_unit,
             spu.usage_per_1000sf,
             spu.notes,
-            spu.updated_at
+            (SELECT MAX(own.updated_at) FROM service_product_usage own WHERE own.service_type = spu.service_type) AS list_changed_at
        FROM service_product_usage spu
        JOIN products_catalog pc ON pc.id = spu.product_id
       WHERE (spu.usage_amount IS NOT NULL AND spu.usage_amount > 0)
@@ -652,6 +652,7 @@ module.exports = {
   scoreDeviation,
   evaluateProductUse,
   resolveUsageRowsForVisit,
+  readUsageRows,
   usageOfRecords,
   readSiteOneProductUse,
 };

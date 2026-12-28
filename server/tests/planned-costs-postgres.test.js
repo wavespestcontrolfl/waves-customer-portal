@@ -158,6 +158,25 @@ postgres('planned costs (live Postgres)', () => {
     expect(await planOf('pest')).toEqual({ visits: 1, since: '2026-12-10', missing: [], planned: 0.2, used: { whole: 3, asNeeded: 0, other: 1 }, per1000: false });
   });
 
+  it('counts a product taken off the list, or set to nothing, as a change of the list', async () => {
+    const [own, other] = await pestList();
+    const extra = (updated_at) => trx('service_product_usage').insert({ service_type: 'Quarterly Pest Control', product_id: other.id, usage_amount: 1, usage_unit: 'oz', updated_at }).returning('id');
+    const [{ id }] = await extra('2026-12-10T17:00:00Z');
+    await listed(PEST, '2026-12-11', [[own, 3]]);
+    expect(await planOf('pest')).toMatchObject({ visits: 1 });
+    await trx('service_product_usage').where({ id }).update({ usage_amount: 0, updated_at: '2026-12-12T17:00:00Z' });
+    expect(await planOf('pest')).toBeNull();
+
+    await trx('service_product_usage').where({ id }).update({ updated_at: '2026-12-10T17:00:00Z' });
+    expect(await planOf('pest')).toMatchObject({ visits: 1 });
+    const remove = require('../routes/admin-inventory').stack.find((layer) => layer.route?.path === '/service-usage/:id' && layer.route.methods.delete);
+    const [res, next] = [{ json: jest.fn() }, jest.fn()];
+    await remove.route.stack[0].handle({ params: { id } }, res, next);
+    expect(next).not.toHaveBeenCalled();
+    expect(await trx('service_product_usage').where({ service_type: 'Quarterly Pest Control' }).pluck('product_id')).toEqual([own.id]);
+    expect(await planOf('pest')).toBeNull();
+  });
+
   it('gives no planned figure while a listed product has no price', async () => {
     const [own] = await pestList();
     await trx('products_catalog').where({ id: own.id }).update({ best_price: null });

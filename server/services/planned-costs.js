@@ -21,7 +21,7 @@ const { LAWN_V13_ANY_GRASS_TRACK: TRACK, LAWN_V13_VERSION, isAsNeededRow, isBahi
 const { baseQuantityUnit, convertInventoryQuantity } = require('./inventory-units');
 const { calculateInventoryCost } = require('./inventory-cost');
 const { costLineFromUsage } = require('./product-costing');
-const { usageOfRecords } = require('./tech-scorecard-siteone-use');
+const { readUsageRows, usageOfRecords } = require('./tech-scorecard-siteone-use');
 const { etDateString } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
 const featureGates = require('../config/feature-gates');
@@ -97,13 +97,16 @@ async function lawnPlans(db, recordIds) {
   return plans;
 }
 
+/** Every stored amount that cannot be priced, whether or not a visit has used its list yet. */
+const unpricedUsage = async (db) => (await readUsageRows(db)).filter((row) => !costLineFromUsage(row).source);
+
 /** The plan of each finished visit whose service has a list of amounts, by service record. */
 async function listedPlans(db, recordIds) {
   const plans = new Map();
   if (!recordIds.length) return plans;
   for (const { id, service_date: day, rows, areaSqFt } of await usageOfRecords(db, recordIds)) {
     if (!rows.length) continue;
-    const since = etDateString(new Date(Math.max(...rows.map((row) => row.updated_at))));
+    const since = etDateString(new Date(Math.max(...rows.map((row) => row.list_changed_at))));
     if (dateOnlyString(day) < since) continue;
     const priced = rows.map((row) => ({ ...row, ...costLineFromUsage(row, areaSqFt) }));
     plans.set(id, {
@@ -142,4 +145,4 @@ function productsBesidePlan(visits) {
   };
 }
 
-module.exports = { LISTED_SERVICES, PLANNED_DRIVE_MINUTES, lawnPlans, listedPlans, pricedLawnProgram, productsBesidePlan };
+module.exports = { LISTED_SERVICES, PLANNED_DRIVE_MINUTES, lawnPlans, listedPlans, pricedLawnProgram, productsBesidePlan, unpricedUsage };
