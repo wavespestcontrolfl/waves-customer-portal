@@ -177,20 +177,22 @@ const SKIP = !process.env.DATABASE_URL;
     });
   });
 
-  test('two taps at the same moment on two connections: Amazon gets one order', async () => {
+  test.each([['the same cart', 1], ['two carts', 2]])('two taps at the same moment on two connections, %s: Amazon gets one order', async (_, count) => {
     const outer = mockTrx;
     mockTrx = conn; // real commits, cleaned up below
     const person = randomUUID();
-    let cart;
+    const row = () => ({ status: 'returned', test_mode: true, started_by: person, buyer_cookie: randomUUID(), return_token_hash: randomUUID().replace(/-/g, '').repeat(2), return_expires_at: new Date(), returned_at: new Date(), lines: JSON.stringify([{ itemId: 'B000EXMPL1', auxiliaryId: `${SESSION},1`, quantity: 1, unitCents: 100, name: 'x', unit: 'EA', classification: '1' }]), item_cents: 100, tax_cents: 0, total_cents: 100 });
     try {
       await conn('technicians').insert({ id: person, name: 'Sam Example' });
-      [cart] = await conn('amazon_carts').insert({ status: 'returned', test_mode: true, started_by: person, buyer_cookie: randomUUID(), return_token_hash: randomUUID().replace(/-/g, '').repeat(2), return_expires_at: new Date(), returned_at: new Date(), lines: JSON.stringify([{ itemId: 'B000EXMPL1', auxiliaryId: `${SESSION},1`, quantity: 1, unitCents: 100, name: 'x', unit: 'EA', classification: '1' }]), item_cents: 100, tax_cents: 0, total_cents: 100 }).returning('*');
+      const carts = await conn('amazon_carts').insert(Array.from({ length: count }, row)).returning('*');
       const fetchImpl = jest.fn(async () => { await new Promise((resolve) => { setTimeout(resolve, 200); }); return { text: async () => '<cXML><Response><Status code="200"/></Response></cXML>' }; });
-      const taps = await Promise.allSettled([buy(cart, fetchImpl, { AUTO_ORDER_MAX_MONTHLY_CENTS: '99999999' }), buy(cart, fetchImpl, { AUTO_ORDER_MAX_MONTHLY_CENTS: '99999999' })]);
+      const taps = await Promise.allSettled([carts[0], carts[count - 1]].map((cart) => buy(cart, fetchImpl, { AUTO_ORDER_MAX_MONTHLY_CENTS: '99999999' })));
       expect(taps.map((tap) => tap.status).sort()).toEqual(['fulfilled', 'rejected']);
       expect(fetchImpl).toHaveBeenCalledTimes(1);
     } finally {
-      if (cart) { await conn('vendor_orders').where({ amazon_cart_id: cart.id }).delete(); await conn('amazon_carts').where({ id: cart.id }).delete(); }
+      const mine = await conn('amazon_carts').where({ started_by: person }).pluck('id');
+      await conn('vendor_orders').whereIn('amazon_cart_id', mine).delete();
+      await conn('amazon_carts').whereIn('id', mine).delete();
       await conn('technicians').where({ id: person }).delete();
       mockTrx = outer;
     }
