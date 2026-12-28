@@ -4543,7 +4543,7 @@ router.post('/call-status', async (req, res) => {
           // call's START, not post-call (codex #4919 round-14 P1; read by
           // call-timeline.js createdAfterTheCall).
           inserted_on_status: CallStatus || null,
-          ...linkStamp,
+          ...linkStamp, ...hangupSeenStamp(CallStatus),
         }),
       });
 
@@ -5156,12 +5156,14 @@ router.post('/conference-hold-facts', async (req, res) => {
   return sendTwiml(res, twiml);
 });
 
+// When we heard an inbound call was over, for a row with no usable Twilio time. ended_at stays Twilio's own time for
+// every other reader; only the call card (services/call-screen-pop.js) reads this key.
+const hangupSeenStamp = (callStatus) => (TERMINAL_CALL_STATUSES.has(callStatus) ? { hangup_seen_at: new Date().toISOString() } : {});
+
 function callStatusMetadataPatch(trx, { existing = null, isOutbound, callStatus, callEndedAt }) {
   if (!TERMINAL_CALL_STATUSES.has(callStatus) || (isOutbound && !callEndedAt)) return {};
-  // Without a usable Twilio time, an inbound call keeps when we heard it was over, under its own key: ended_at stays
-  // Twilio's time for every other reader, and only the call card (services/call-screen-pop.js) reads this one.
   const baseExpr = `jsonb_build_object('${callEndedAt ? 'ended_at' : 'hangup_seen_at'}', ?::text) || COALESCE(metadata, '{}'::jsonb)`;
-  const at = [callEndedAt || new Date().toISOString()];
+  const at = [callEndedAt || hangupSeenStamp(callStatus).hangup_seen_at];
   const abandonScreen = !isOutbound && parseJsonObject(existing?.metadata).preconnect_screen === 'gated';
   if (abandonScreen) {
     return {

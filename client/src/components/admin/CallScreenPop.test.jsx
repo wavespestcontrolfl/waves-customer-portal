@@ -2,7 +2,7 @@
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act, cleanup, within } from '@testing-library/react';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { Link, MemoryRouter, useLocation } from 'react-router-dom';
 import CallScreenPop from './CallScreenPop';
 
 const socketHandlers = {};
@@ -407,7 +407,9 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
       await hangUp(CALL, T0);
       await hangUp('call-c', T0);
       await signal({ call_id: 'call-c', caller_name: 'Late Signal' });
-      expect(global.fetch).not.toHaveBeenCalledWith(expect.stringContaining('call-c'), expect.anything());
+      // The same when this browser missed the hang-up and the late signal carries the time itself.
+      await signal({ call_id: 'call-d', caller_name: 'Late Signal', ended_at: iso(T0) });
+      expect(global.fetch).not.toHaveBeenCalledWith(expect.stringMatching(/call-[cd]/), expect.anything());
       await pass(20 * MIN);
       expect(bar()).toHaveTextContent('Live call 20:00');
     });
@@ -463,6 +465,18 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
       await pass(125 * MIN);
       await act(async () => { socketHandlers.connect(); });
       expect(bar()).toHaveTextContent('Live call 125:00');
+    });
+
+    it('starts the 15 minutes again when the banner is tapped while the ended card is still up', async () => {
+      server.detail[CALL] = { state: 'ended', ended_at: iso(T0) };
+      const link = `/admin/schedule?callPop=${CALL}`;
+      render(<MemoryRouter initialEntries={[link]}><CallScreenPop /><Link to={link}>banner</Link></MemoryRouter>);
+      await pass(10 * MIN);
+      fireEvent.click(screen.getByText('banner'));
+      await pass(14 * MIN);
+      expect(bar()).toBeInTheDocument();
+      await pass(MIN + 10 * 1000);
+      expect(bar()).toBeNull();
     });
 
     it('gives a banner tapped long after the call its own 15 minutes', async () => {
