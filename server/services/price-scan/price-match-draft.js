@@ -199,10 +199,13 @@ async function emailOwnerNote(note, opts = {}) {
   }, { what: 'Monday note', mailer: opts.sendgrid });
 }
 
+// A line per draft. The email itself (html, text, matches) is read one draft at a time, by getDraft.
+const LIST_COLUMNS = ['id', 'status', 'subject', 'included_count', 'created_at', 'sent_at', 'dismissed_at'];
+
 // status may be a single value or an array (e.g. the 'active' view shows pending
 // AND sending so a stuck claim is never hidden). Falsy status -> all.
 async function listDrafts(db, { status = 'pending', limit = 50 } = {}) {
-  const q = db('price_match_drafts').orderBy('created_at', 'desc').limit(limit);
+  const q = db('price_match_drafts').select(LIST_COLUMNS).orderBy('created_at', 'desc').limit(limit);
   if (Array.isArray(status)) q.whereIn('status', status);
   else if (status) q.where({ status });
   return q;

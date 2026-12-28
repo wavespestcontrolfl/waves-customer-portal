@@ -589,6 +589,7 @@ const OWNER_ONLY_PRODUCT_FIELDS = [
   'bestPriceVendorIdCached', 'bestPriceUpdatedAt', 'bestPriceStatus',
   'costPerUnit', 'costUnit', 'monthlyCost',
   'needsPricing', 'sku', 'autoReorderVendorId', 'reorderQuantity',
+  'labelSourceNote', // a supply's note can name its store
 ];
 function stripOwnerPricing(mapped) {
   const safe = { ...mapped, vendorPricing: [], unitPrices: null };
@@ -1005,7 +1006,7 @@ router.get('/', async (req, res, next) => {
       products: products.map((p) => {
         // Only the Products tab shows pictures; every picker reads this list too.
         const photo = req.query.photos === '1' ? { photoUrl: productThumb(p.name) } : {};
-        const mapped = { ...mapProduct(p, pricingMap[p.id] || []), missingDocuments: missingDocuments(p), ...photo };
+        const mapped = { ...mapProduct(p, pricingMap[p.id] || []), missingDocuments: missingDocuments(p), labelSourceNote: p.label_source_note, ...photo };
         return isAdminRequest ? mapped : stripOwnerPricing(mapped);
       }),
       total: parseInt(totalCount),

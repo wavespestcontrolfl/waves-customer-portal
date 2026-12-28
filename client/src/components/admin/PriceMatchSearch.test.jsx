@@ -95,3 +95,16 @@ it("shows a deal email beside the prices as something to check, never as a savin
   expect(order).toHaveTextContent("For a whole order. Check its terms. Ends Dec 1. Not tested: codes BFCM5, BFCM8. Not counted in the prices below.");
   expect(lines()[0]).toHaveTextContent("$99.00 delivered");
 });
+
+it("says beside the button when adding a result to the list did not go through", async () => {
+  cleanup();
+  const wanted = { offerId: "o1", key: "p1", size: "null|78", itemNumber: "ZX-1", name: "Zorvex SC, 78 oz", seenPrice: 99, wantedPrice: 86, wantedFrom: "Other Store" };
+  const list = { rows: [], busy: false, decide: vi.fn(), failed: { at: "search o1", message: "Could not save that. Try again." } };
+  adminFetch.mockResolvedValue({ matches: [], result: result({ ask: wanted }) });
+  render(<PriceMatchSearch list={list} />);
+  await ask("zorvex");
+  const [line] = lines();
+  expect(within(line).getByRole("alert")).toHaveTextContent("Could not save that. Try again.");
+  fireEvent.click(within(line).getByRole("button", { name: "Add to my list for Mark" }));
+  expect(list.decide).toHaveBeenCalledWith({ key: "p1", size: "null|78", itemNumber: "ZX-1", name: "Zorvex SC, 78 oz", seenPrice: 99, wantedPrice: 86, wantedFrom: "Other Store", status: "open" }, "search o1");
+});

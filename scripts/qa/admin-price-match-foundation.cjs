@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const {
+  PHONE_TAB_PRELOADS,
   previewServer,
   launchBrowser,
   evidence,
@@ -104,7 +105,10 @@ async function main() {
         if (!url.pathname.startsWith("/api/")) return route.continue();
         let body,
           status = 200;
-        if (key === "GET /api/admin/auth/me")
+        // The lists the admin shell reads ahead for its phone tabs.
+        const preload = req.method() === "GET" && PHONE_TAB_PRELOADS[url.pathname.slice(4)];
+        if (preload) body = preload;
+        else if (key === "GET /api/admin/auth/me")
           body = { id: "qa-admin", name: "Fixture operator", role: "admin" };
         else if (key === "GET /api/admin/feature-flags") body = { flags: {} };
         else if (url.pathname.endsWith("/unread-count"))
@@ -293,6 +297,8 @@ async function main() {
         .getByRole("alert")
         .filter({ hasText: "Synthetic list failure" })
         .waitFor();
+      // A read that failed is never shown as an empty list.
+      assert.equal(await page.getByText("No drafts in this view.").count(), 0);
       failList = false;
       empty = true;
       await page.getByRole("button", { name: "Retry", exact: true }).click();

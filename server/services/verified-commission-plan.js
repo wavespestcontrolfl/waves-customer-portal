@@ -9,6 +9,7 @@ const { etDateString, validCalendarDate } = require('../utils/datetime-et');
 
 const { addStaffWorkDays } = require('../utils/staff-time-work-date');
 const { assertFirstSaleOfScan, readScanLeadId } = require('./walkup-scan-credit');
+const { readPlanVisits, owesOnFirstTwo } = require('./commission-visits');
 
 const categories = new Set(['pest', 'mosquito', 'termite', 'rodent', 'lawn', 'tree_shrub', 'commercial', 'one_time']);
 const NON_LADDER_CATEGORIES = new Set(['commercial', 'one_time']);
@@ -31,7 +32,7 @@ async function readWalkupIntakeId(trx, estimateId, sale) {
 // Use the same Eastern acceptance/first non-cancelled booking boundary as the ledger.
 async function readSale(trx, estimateId) {
   const row = await trx('estimates as e').where('e.id', estimateId).forUpdate('e')
-    .first('e.customer_id', 'e.sold_by_technician_id as technician_id', 'e.sold_by_source',
+    .first('e.id as estimate_id', 'e.customer_id', 'e.sold_by_technician_id as technician_id', 'e.sold_by_source',
       'e.sold_by_set_at', 'e.accepted_service_mode', 'e.sold_by_lead_id',
       trx.raw(`coalesce(e.accepted_at, case when e.source = 'quote_wizard' then
         (select min(ss.created_at) from scheduled_services ss
@@ -82,8 +83,7 @@ function commissionWindowEnd(acceptedOn) {
 
 function checkDay180Order(row) {
   if (!row.day_180_active_verified_on) return;
-  const minDay180 = row.day_180_on || (row.accepted_on ? addStaffWorkDays(row.accepted_on, ladder.MILESTONE_DAY_180_DAYS) : null);
-  const beforeDay180 = minDay180 && row.day_180_active_verified_on < minDay180;
+  const beforeDay180 = !row.day_180_on || row.day_180_active_verified_on < row.day_180_on;
   const cancelledOnOrBefore = row.cancelled_on && row.cancelled_on <= row.day_180_active_verified_on;
   if (!row.visit_2_paid_on || beforeDay180 || row.day_180_active_verified_on < row.visit_2_paid_on || cancelledOnOrBefore) {
     throw new Error('Check Day 180 active verification order');
@@ -97,16 +97,31 @@ function checkOrder(row) {
   checkDay180Order(row);
 }
 
-function firstYearValuePatch(fyv, existing, acceptedOn, isRecurring) {
+function firstYearValuePatch(fyv, existing, isRecurring) {
   if (fyv === undefined) return {};
   if (!Number.isSafeInteger(fyv) || fyv < 0) throw new Error('Invalid first-year plan value');
   if (!isRecurring && fyv > 0) throw new Error('First-year plan value applies to recurring plans only');
   const prev = Number(existing?.first_year_value_cents || 0);
   if (prev > 0 && prev !== fyv) throw new Error('Cannot overwrite confirmed first-year plan value');
   if (existing && prev === fyv) return {};
-  const patch = { first_year_value_cents: fyv };
-  if (fyv > 0 && !existing?.day_180_on) patch.day_180_on = addStaffWorkDays(acceptedOn, ladder.MILESTONE_DAY_180_DAYS);
-  return patch;
+  return { first_year_value_cents: fyv };
+}
+
+// Day 180 counts from visit 1, so it is written once both the visit and the plan value are on record.
+function day180Patch(patch, merged) {
+  if (!patch.visit_1_completed_on && !patch.first_year_value_cents) return {};
+  if (!merged.visit_1_completed_on || !(Number(merged.first_year_value_cents) > 0)) return {};
+  return { day_180_on: ladder.day180From(merged.visit_1_completed_on) };
+}
+
+// The lawn and tree & shrub part of a quote that also holds a ladder service. It pays 5%, so it is asked for whenever the
+// rest can pay more. A plan of 5% services alone has no such part, and a sale before 2027 pays one rate on all of it.
+function flatValueCents(input, terms, firstYearValue, day) {
+  const flat = input.flatValueCents;
+  if (!terms.is_recurring || day < ladder.OFFER_V11_EFFECTIVE_ON || ladder.SERVICE_RATE_CAPS_BPS[terms.service_category] === ladder.STARTER_FLOOR_BPS) return 0;
+  if (flat === undefined) throw new Error('Confirmed lawn and tree & shrub value is required');
+  if (!Number.isSafeInteger(flat) || flat < 0 || (flat > 0 && flat >= firstYearValue)) throw new Error('Invalid lawn and tree & shrub value');
+  return flat;
 }
 
 function milestoneRefundPatch(refund, existing, acceptedOn, allowRefundDecrease) {
@@ -125,7 +140,7 @@ function milestoneRefundPatch(refund, existing, acceptedOn, allowRefundDecrease)
 
 function milestoneDollarsPatch(input, existing, acceptedOn, isRecurring) {
   return {
-    ...firstYearValuePatch(input.firstYearValueCents, existing, acceptedOn, isRecurring),
+    ...firstYearValuePatch(input.firstYearValueCents, existing, isRecurring),
     ...milestoneRefundPatch(input.milestoneRefundCents, existing, acceptedOn, input.allowRefundDecrease),
   };
 }
@@ -144,14 +159,27 @@ function milestones(input, existing, acceptedOn, isRecurring) {
     if (existing?.[field] && existing[field] !== day) throw new Error('Cannot overwrite confirmed milestones');
     if (!existing?.[field]) patch[field] = day;
   }
-  const merged = { accepted_on: acceptedOn, ...existing, ...patch, ...milestoneDollarsPatch(input, existing, acceptedOn, isRecurring) };
-  checkOrder(merged);
+  Object.assign(patch, milestoneDollarsPatch(input, existing, acceptedOn, isRecurring));
+  Object.assign(patch, day180Patch(patch, { ...existing, ...patch }));
+  checkOrder({ ...existing, ...patch });
   if (patch.cancelled_on) {
     if (!['other', ...ladder.CANCEL_EXEMPT_REASONS].includes(input.cancelReason)) throw new Error('Invalid cancellation reason');
     patch.cancel_reason_code = input.cancelReason;
     patch.cancel_exempt = ladder.isCancelExempt(patch);
   }
-  return { ...patch, ...milestoneDollarsPatch(input, existing, acceptedOn, isRecurring) };
+  return patch;
+}
+
+// The first half needs both of the first two visits done and paid. A day with an open bill on record, or before a visit or a
+// payment the records show, is refused. Where they show no payment for a visit, the office decides.
+async function assertFirstTwoVisitsPaid(trx, { input, existing, identity, patch }) {
+  const paidOn = patch.visit_2_paid_on;
+  if (!paidOn) return;
+  const customer = await trx('customers').where({ id: identity.customer_id }).first('billing_mode', 'monthly_rate', 'waveguard_tier', 'payer_id');
+  const row = { ...customer, ...identity, is_annual_prepay: existing ? existing.is_annual_prepay : input.isAnnualPrepay };
+  const visits = Object.values((await readPlanVisits(trx, [row])).get(identity.estimate_id) || {});
+  if (await owesOnFirstTwo(trx, identity.estimate_id, visits)) throw new Error('A first or second visit bill is still open');
+  if (visits.some((visit) => visit.settled_on > paidOn)) throw new Error('The first two visits were not both paid by then');
 }
 
 async function rateAtAcceptance(trx, tech, terms, day) {
@@ -166,7 +194,8 @@ async function rateAtAcceptance(trx, tech, terms, day) {
     asOfDate: day, priorMonthQualityScore: quality?.complete ? quality.score : null, isNewHireGrace: grace,
   };
   const preview = ladder.resolveCommissionRateBps(args);
-  // Pre-2027 dark/shadow sales preserve legacy 1000 bps (10%) payroll compatibility; 2027+ uses 500 bps (5%).
+  // With no ladder start on record, a sale before 2027 keeps the 10% of the owner's 2026-10-29 ruling, one-time sales too: the
+  // offer letter's flat 5% covers sales from January 11, 2027. From 2027 it is 500 bps (5%).
   const locked = snap.gateEnabled ? preview : { tier: 'starter', rateBps: ladder.darkFloorBpsForDate(day), qualityFloorApplied: false };
   return { locked, preview };
 }
@@ -195,7 +224,9 @@ async function recordSale(trx, { input, sale, tech, identity, day, patch }) {
   if (day >= ladder.OFFER_V11_EFFECTIVE_ON && terms.is_recurring && !(Number(patch.first_year_value_cents || 0) > 0)) {
     throw new Error('Confirmed first-year plan value is required for recurring plans');
   }
-  if (await trx('commission_plan_events').where({ technician_id: tech.id }).where('accepted_on', '>', day).first('id')) {
+  // Only plans move the ladder, and a one-time sale's rate never depends on it, so its order does not matter.
+  if (terms.is_recurring && await trx('commission_plan_events').where({ technician_id: tech.id, is_recurring: true })
+    .where('accepted_on', '>', day).first('id')) {
     throw new Error('Reconcile later locks before backdating a sale');
   }
   const prior = await trx('commission_sales').where({ estimate_id: input.estimateId })
@@ -203,16 +234,15 @@ async function recordSale(trx, { input, sale, tech, identity, day, patch }) {
   if (prior && !sameSale(prior, sale, day)) {
     throw new Error('Ledger identity mismatch');
   }
-  if (prior && Number(patch.first_year_value_cents || 0) > 0) {
-    throw new Error('Cannot attach milestone payout to an existing invoice-ledger or legacy-prepay sale');
-  }
+  await assertNoMilestoneConflict(trx, input.estimateId, null, patch);
+  const flat = flatValueCents(input, terms, patch.first_year_value_cents, day);
   const { locked, preview } = await rateAtAcceptance(trx, tech, terms, day);
   const rateBps = prior?.rate_bps ?? locked.rateBps;
   await trx('commission_plan_events').insert({
-    ...identity, ...terms, ...patch, sale_id: prior?.id ?? null, accepted_on: day,
+    ...identity, ...terms, ...patch, flat_value_cents: flat, sale_id: prior?.id ?? null, accepted_on: day,
     locked_rate_bps: rateBps, ladder_tier: locked.tier, quality_floor_applied: locked.qualityFloorApplied,
   });
-  return { rateBps, previewBps: preview.rateBps };
+  return { rateBps, previewBps: preview.rateBps, ...(flat ? { flatValueCents: flat } : {}) };
 }
 
 // A creator source alone does not show why the sale qualified; a milestone update checks no origin.
@@ -234,7 +264,7 @@ async function verifyCommissionPlan(trx, input) {
   const tech = await trx('technicians').where({ id: sale.technician_id, employment_type: 'w2' })
     .forUpdate().first('id', trx.raw("to_char(hire_date, 'YYYY-MM-DD') as hire"));
   if (!tech || (tech.hire && tech.hire > day)) throw new Error('Check W-2 seller and hire date');
-  const identity = { estimate_id: estimateId, technician_id: tech.id, customer_id: sale.customer_id };
+  const identity = { estimate_id: sale.estimate_id, technician_id: tech.id, customer_id: sale.customer_id };
   const existing = await trx('commission_plan_events').where({ estimate_id: estimateId }).forUpdate()
     .first('*', ...['accepted_on', 'cancelled_on', 'visit_1_completed_on', 'visit_2_paid_on', 'day_180_on', 'day_180_active_verified_on']
       .map((column) => trx.raw("to_char(??, 'YYYY-MM-DD') as ??", [column, column])));
@@ -243,6 +273,7 @@ async function verifyCommissionPlan(trx, input) {
   if (existing && !sameSale(existing, sale, day)) {
     throw new Error('Sale identity changed after verification');
   }
+  await assertFirstTwoVisitsPaid(trx, { input, existing, identity, patch });
   if (existing && !Object.keys(patch).length) return { recorded: false, rateBps: existing.locked_rate_bps };
   const result = existing ? await updateMilestones(trx, existing, patch)
     : await recordSale(trx, { input, sale, tech, identity, day, patch });
