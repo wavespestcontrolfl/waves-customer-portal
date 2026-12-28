@@ -723,7 +723,7 @@ export function CSRCoachTabV2() {
                   </div>{" "}
                   <span
                     className={cn(
-                      "text-12 w-[250px] text-right",
+                      "text-12 w-1/2 sm:w-[250px] text-right",
                       isCsr ? "text-alert-fg" : "text-ink-secondary",
                     )}
                   >
