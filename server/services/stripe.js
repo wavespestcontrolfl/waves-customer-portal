@@ -163,6 +163,14 @@ async function runCreditCoveragePostSettlement(invoiceId, { label = 'credit cove
   }
 }
 
+// The pay session a saved-card charge replaces, when there is one. A combined PI is stamped on its siblings too: unbind
+// them from the canceled intent (codex #3427 r19 P2), since the charge replaces only THIS invoice's session.
+async function cancelReplacedPaymentIntent(stripe, trx, staleIntent, invoiceId) {
+  if (!staleIntent) return;
+  await stripe.paymentIntents.cancel(staleIntent.id);
+  await require('./pay-combined').clearPaymentIntentStamps(trx, staleIntent.id, { keepInvoiceIds: [String(invoiceId)] });
+}
+
 // requireAutopayForCustomerId's deleted-account check on the LOCKED customer
 // row (see its call site).
 function assertLockedCustomerNotDeleted(lockedCustomer) {
@@ -3203,12 +3211,7 @@ const StripeService = {
             if (expectedTotal != null && Math.round(Number(expectedTotal) * 100) !== 0) {
               throw new Error('Invoice amount changed after the payment quote. Review the updated total before charging.');
             }
-            if (stalePaymentIntentToCancel) {
-              await stripe.paymentIntents.cancel(stalePaymentIntentToCancel.id);
-              // A combined PI is stamped on its siblings — unbind them from
-              // the canceled intent (codex #3427 r19 P2).
-              await require('./pay-combined').clearPaymentIntentStamps(trx, stalePaymentIntentToCancel.id, { keepInvoiceIds: [String(lockedInvoice.id)] });
-            }
+            await cancelReplacedPaymentIntent(stripe, trx, stalePaymentIntentToCancel, lockedInvoice.id);
             // Fully covered by account credit. COMMIT the credit draw-down +
             // prepaid transition (return, don't throw — a throw would roll back
             // the apply AND the PI clearing, stranding the invoice) and skip the
@@ -3253,14 +3256,7 @@ const StripeService = {
         if (maxAuthorizedTotalCents != null && invTotalCents > Math.round(Number(maxAuthorizedTotalCents))) {
           throw new Error('Charge total exceeds the quoted total the customer authorized. Review before charging.');
         }
-        if (stalePaymentIntentToCancel) {
-          await stripe.paymentIntents.cancel(stalePaymentIntentToCancel.id);
-          // Unbind combined siblings from the canceled intent (codex #3427
-          // r19 P2) — the saved-card charge replaces only THIS invoice's
-          // session; the other allocation rows must not stay bound to a
-          // dead PI.
-          await require('./pay-combined').clearPaymentIntentStamps(trx, stalePaymentIntentToCancel.id, { keepInvoiceIds: [String(lockedInvoice.id)] });
-        }
+        await cancelReplacedPaymentIntent(stripe, trx, stalePaymentIntentToCancel, lockedInvoice.id);
 
         const invSurchargeDetails = buildSurchargeAmountDetails(invSurchargeCents);
 
@@ -3414,30 +3410,12 @@ const StripeService = {
       }); while (promoStep === 'lowered');
     } catch (err) {
       if (!paymentIntent) {
-        if ([
-          'Invoice not found',
-          'Invoice already paid',
-          'Bank payment is already processing',
-          'Invoice is void and cannot be paid',
-          'Invoice has been refunded and cannot be paid',
-          'Invoice is canceled and cannot be paid',
-          'Invoice has a different active payment',
-        ].includes(err.message)) {
-          await resolveNoFundsSavedCardChargeAttempt({
-            attemptId: chargeAttempt.id,
-            invoiceId,
-            failureMessage: err.message,
-          }).catch((attemptErr) => {
-            // The original committed claim remains active when this update
-            // fails, so collection stays fail-closed.
-            logger.error(`[stripe] charge-attempt release failed for deterministic error ${chargeAttempt.id}; claim remains blocking: ${attemptErr.message}`);
-          });
-          throw err;
-        }
         if (!stripeChargeSubmitted) {
-          // A stale-PI retrieve/cancel or other setup lookup failed before the
-          // new PaymentIntent create request was sent. No new saved-card charge
-          // can exist, so release the claim and preserve normal collection.
+          // A guard refused, or a stale-PI retrieve/cancel or other setup lookup
+          // failed, before the new PaymentIntent create request was sent. No new
+          // saved-card charge can exist, so release the claim and preserve normal
+          // collection. If this update fails, the committed claim stays active
+          // and collection stays fail-closed.
           await resolveNoFundsSavedCardChargeAttempt({
             attemptId: chargeAttempt.id,
             invoiceId,
