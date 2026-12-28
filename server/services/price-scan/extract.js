@@ -18,7 +18,7 @@ function quantityToOz(quantity) {
   return oz == null ? null : Math.round(oz * 100) / 100;
 }
 
-// Matches the /report contract enum (integrations-vendor-price-worker.js).
+// The words a kept price uses for stock.
 const AVAILABILITY = ['in_stock', 'limited', 'out_of_stock', 'backorder', 'unknown'];
 
 // Map a schema.org availability URL/token OR free DOM text to our enum.

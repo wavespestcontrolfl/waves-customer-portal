@@ -72,6 +72,12 @@ describeDb('the price of a visit (PostgreSQL)', () => {
       { label: 'Each extra sq ft', price: '$0.30' }, { label: 'Each extra cu ft of debris', price: '$12' }] }]);
   });
 
+  test('a cleanup booked with no quote lists the price of every size', async () => {
+    const [group] = (await visitPrice(await visit('rodent_sanitation_standard', { estimated_price: 395 }))).groups;
+    expect(group.title).toBe('Sanitation');
+    expect(group.rows.slice(0, 3).map((line) => line.price)).toEqual(['$395', '$695', '$995']);
+  });
+
   test("the visit's own booked price wins over the quote, and the quote's sizes are not shown under a price they do not add up to", async () => {
     const price = await visitPrice(await visit('rodent_sanitation_standard', { services: SANITATION, estimated_price: 700 }));
     expect(price).toMatchObject({ amount: '$700', rows: [] });

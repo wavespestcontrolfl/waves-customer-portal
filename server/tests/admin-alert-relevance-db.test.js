@@ -415,6 +415,49 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
       expect(await get(row.id)).toMatchObject({ done_by: 'relevance' });
     });
 
+    test('one alert per call: the next step closes once a lead alert for that call, or the same customer\'s next call, has one (owner 2026-12-27)', async () => {
+      const t0 = mins(new Date(), -120);
+      const customer = await customerWith('+15555558002');
+      const step = async (at) => {
+        const callSid = sid('CAN');
+        const call = await insert('call_log', { direction: 'inbound', from_phone: customer.phone, to_phone: BIZ, status: 'completed', twilio_call_sid: callSid, customer_id: customer.id, created_at: at });
+        return { call, row: await bell({ category: 'live_call_next_step', created_at: mins(at, 5), metadata: { dedupeKey: `live-call-next-step:${callSid}`, callSid, customerId: customer.id } }) };
+      };
+      const first = await step(t0);
+      const later = await step(mins(t0, 90));
+      await sweep();
+      expect([(await get(first.row.id)).done_at, (await get(later.row.id)).done_at]).toEqual([null, null]); // over an hour apart
+      const second = await step(mins(t0, 30));
+      await sweep();
+      expect(await get(first.row.id)).toMatchObject({ done_by: 'relevance', resolution: 'Covered by a newer alert for this customer' });
+      expect((await get(later.row.id)).done_at).toBeNull();
+      // Neither the activity log nor an FYI asks anybody for anything.
+      await bell({ category: 'lead', created_at: mins(t0, 98), metadata: { feed: 'activity', payload: { callLogId: later.call.id } } });
+      await bell({ category: 'new_lead', created_at: mins(t0, 99), metadata: { severity: 'fyi', payload: { callLogId: later.call.id } } });
+      await sweep();
+      expect((await get(later.row.id)).done_at).toBeNull();
+      await bell({ category: 'voicemail_callback', created_at: mins(t0, 100), metadata: { callLogId: later.call.id } });
+      await sweep();
+      expect((await get(later.row.id)).resolution).toBe('Covered by a newer alert for this customer');
+      expect(second.row.id).toBeTruthy();
+    });
+
+    test('a promised quote: an older link accepted since, or a resend held back, is not it; a real delivery is (owner 2026-12-27)', async () => {
+      const t0 = mins(new Date(), -120);
+      const customer = await customerWith('+15555558078');
+      const { row } = await text({ customer, phone: customer.phone, at: t0, body: 'Can you send me a lawn quote?' });
+      const sent = await staffText(customer, customer.phone, mins(t0, 5), { message_body: "I'll send that quote over.", operational_analysis: JSON.stringify({ version: 'test' }) });
+      await db('call_commitments').insert({ sms_log_id: sent.id, commitment_key: 'waves:send_estimate:test', party: 'waves', kind: 'send_estimate', status: 'open',
+        description: 'send the quote', sms_context: JSON.stringify({ basis: 'promise', customer_id: customer.id }) });
+      const stamp = (at) => JSON.stringify({ deliveryState: { firstDeliveredAt: mins(t0, -600).toISOString(), lastDeliveredAt: at.toISOString() } });
+      const quote = await insert('estimates', { status: 'accepted', customer_id: customer.id, sent_at: mins(t0, 20), accepted_at: mins(t0, 30), estimate_data: stamp(mins(t0, -600)) });
+      await sweep();
+      expect((await get(row.id)).done_at).toBeNull();
+      await db('estimates').where({ id: quote.id }).update({ estimate_data: stamp(mins(t0, 40)) });
+      await sweep();
+      expect(await get(row.id)).toMatchObject({ done_by: 'relevance' });
+    });
+
     test('a live-call upset alert closes when the call ends (owner 2026-12-27)', async () => {
       const callSid = sid('CAU');
       const call = await insert('call_log', { direction: 'inbound', from_phone: '+15555558002', to_phone: BIZ, status: 'in-progress', twilio_call_sid: callSid });

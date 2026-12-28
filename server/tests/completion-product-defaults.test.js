@@ -403,10 +403,10 @@ describe('protocols.json completionDefaultProducts + completionApplicationMethod
     expect(second.names).toEqual([]);
   });
 
-  test('bed bug: treatment 1 prefills the mattress spray and the crack-and-crevice spray; treatment 2 prefills nothing', () => {
+  test('bed bug: treatment 1 prefills Crossfire alone; treatment 2 prefills nothing', () => {
     const first = resolveCompletionDefaultProductNames({ protocols: realProtocols, serviceType: 'Bed Bug Treatment Service' });
     expect([first.programKey, first.matchedVisit.visit, first.source]).toEqual(['bed_bug', 2, 'protocol_visit']);
-    expect(first.names).toEqual(['MGK Crossfire Bed Bug Concentrate', 'Atticus Antapex WSG']);
+    expect(first.names).toEqual(['MGK Crossfire Bed Bug Concentrate']);
     const second = resolveCompletionDefaultProductNames({ protocols: realProtocols, serviceType: 'Bed Bug Treatment Service', isFollowup: true });
     expect([second.matchedVisit.visit, second.matchedVisit.reason, second.source]).toEqual([3, 'bed_bug_followup', 'none']);
   });

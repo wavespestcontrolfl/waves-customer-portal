@@ -7,11 +7,8 @@ jest.mock('../services/tech-scorecard-arrival', () => ({
 jest.mock('../services/tech-scorecard-closeout', () => ({
   readCloseoutInTwoHours: jest.fn(),
 }));
-jest.mock('../services/tech-rewards-scores', () => ({
-  readTruck: jest.fn(),
-}));
-jest.mock('../services/tech-truck-photo-check', () => ({
-  readTruckPhotoMonthlyScore: jest.fn(),
+jest.mock('../services/tech-truck-care', () => ({
+  readTruckCare: jest.fn(),
 }));
 jest.mock('../services/callback-credit', () => ({
   callbackCreditByTechnician: jest.fn(),
@@ -25,8 +22,7 @@ jest.mock('../services/completion-record-invariants', () => ({
 const { readSiteOneProductUse } = require('../services/tech-scorecard-siteone-use');
 const { readArrivalOnTime } = require('../services/tech-scorecard-arrival');
 const { readCloseoutInTwoHours } = require('../services/tech-scorecard-closeout');
-const { readTruck } = require('../services/tech-rewards-scores');
-const { readTruckPhotoMonthlyScore } = require('../services/tech-truck-photo-check');
+const { readTruckCare } = require('../services/tech-truck-care');
 const { callbackCreditByTechnician } = require('../services/callback-credit');
 const {
   MonthlyScorecardError,
@@ -50,7 +46,6 @@ describe('tech-scorecard-v2-monthly', () => {
     callbackCreditByTechnician.mockResolvedValueOnce(new Map([[TECH_ID, 2]])); // 2/100 -> 100
     readArrivalOnTime.mockResolvedValueOnce({ status: 'scored', score: 95 });
     readSiteOneProductUse.mockResolvedValueOnce({ status: 'scored', score: 100 });
-    readTruck.mockResolvedValueOnce(100);
     readCloseoutInTwoHours.mockResolvedValueOnce({ status: 'scored', score: 90 });
 
     const res = await readMonthlyScorecard(TECH_ID, '2027-05', { consecutiveGoldPrior: 2 }, mockConn);
@@ -72,7 +67,6 @@ describe('tech-scorecard-v2-monthly', () => {
     readArrivalOnTime.mockResolvedValueOnce({ status: 'scored', score: 80 });
     const comparison = { status: 'scored', score: 0, deviationPct: -100 };
     readSiteOneProductUse.mockResolvedValueOnce(comparison);
-    readTruck.mockResolvedValueOnce(null);
     readCloseoutInTwoHours.mockResolvedValueOnce({ status: 'scored', score: 90 });
 
     const res = await readMonthlyScorecard(TECH_ID, '2027-02', {}, mockConn);
@@ -91,7 +85,6 @@ describe('tech-scorecard-v2-monthly', () => {
     callbackCreditByTechnician.mockResolvedValueOnce(new Map([[TECH_ID, 2]])); // 2.5/100 -> 87.5
     readArrivalOnTime.mockResolvedValueOnce({ status: 'low_volume', score: null });
     readSiteOneProductUse.mockResolvedValueOnce({ status: 'low_volume', score: null }); // full points all the same
-    readTruck.mockResolvedValueOnce(null); // low_volume (0 weight)
     readCloseoutInTwoHours.mockResolvedValueOnce({ status: 'owner_missing', score: null });
 
     const res = await readMonthlyScorecard(TECH_ID, '2027-03', {}, mockConn);
@@ -114,7 +107,6 @@ describe('tech-scorecard-v2-monthly', () => {
     callbackCreditByTechnician.mockResolvedValue(new Map([[TECH_ID, 1]]));
     readArrivalOnTime.mockResolvedValue({ status: 'scored', score: 100 });
     readSiteOneProductUse.mockResolvedValue({ status: 'scored', score: 100 });
-    readTruck.mockResolvedValue(100);
     readCloseoutInTwoHours.mockResolvedValue({ status: 'scored', score: 100 });
 
     const season = await readSeasonScorecard(TECH_ID, 2027, {}, mockConn);
@@ -141,32 +133,33 @@ describe('tech-scorecard-v2-monthly', () => {
     expect(reviewCall[0]).not.toContain('review_published_at');
   });
 
-  test('uses readTruckPhotoMonthlyScore when GATE_TECH_TRUCK_PHOTO_CHECK is true', async () => {
-    const prev = process.env.GATE_TECH_TRUCK_PHOTO_CHECK;
-    process.env.GATE_TECH_TRUCK_PHOTO_CHECK = 'true';
-    try {
-      const mockConn = {
-        raw: jest.fn()
-          .mockResolvedValueOnce({ rows: [{ visits: 100, month_visits: 20 }] })
-          .mockResolvedValueOnce({ rows: [{ total: 4 }] }),
-      };
-      callbackCreditByTechnician.mockResolvedValueOnce(new Map([[TECH_ID, 0]]));
-      readArrivalOnTime.mockResolvedValueOnce({ status: 'scored', score: 100 });
-      readSiteOneProductUse.mockResolvedValueOnce({ status: 'scored', score: 100 });
-      readTruckPhotoMonthlyScore.mockResolvedValueOnce({ status: 'scored', score: 50, totalChecks: 2, passedChecks: 1, failedChecks: 1 });
+  describe('truck care (owner 2026-12-28)', () => {
+    const month = (truckCare) => {
+      callbackCreditByTechnician.mockResolvedValueOnce(new Map([[TECH_ID, 0]])); // 100
+      readArrivalOnTime.mockResolvedValueOnce({ status: 'scored', score: 80 });
       readCloseoutInTwoHours.mockResolvedValueOnce({ status: 'scored', score: 100 });
+      readTruckCare.mockResolvedValueOnce(truckCare);
+      return readMonthlyScorecard(TECH_ID, '2027-02', {}, {
+        raw: jest.fn().mockResolvedValueOnce({ rows: [{ visits: 100, month_visits: 20 }] }).mockResolvedValueOnce({ rows: [{ total: 0 }] }),
+      });
+    };
 
-      const res = await readMonthlyScorecard(TECH_ID, '2027-04', {}, mockConn);
-      expect(readTruckPhotoMonthlyScore).toHaveBeenCalledTimes(1);
-      expect(readTruck).not.toHaveBeenCalled();
-      // Truck check detail is captured separately while truck carries 0 weight in the quality score.
-      expect(res.score).toBe(100);
-      expect(res.bonusCents).toBe(20000);
-      expect(res.details.truck).toMatchObject({ status: 'scored', score: 50, totalChecks: 2 });
-    } finally {
-      if (prev === undefined) delete process.env.GATE_TECH_TRUCK_PHOTO_CHECK;
-      else process.env.GATE_TECH_TRUCK_PHOTO_CHECK = prev;
-    }
+    test('is 15% of the score once it counts for the technician', async () => {
+      const res = await month({ status: 'scored', score: 50, done: 3, due: 6, tasks: [] });
+      expect(res.weights).toEqual({ callbacks: 28, arrival: 23, productUse: 23, truck: 15, closeout: 11, reviews: 0 });
+      expect(res.score).toBe(87.9); // 28 + 80% of 23 + 23 + 50% of 15 + 11
+    });
+
+    test('is no part of the score before that: the old weights stand', async () => {
+      const res = await month(null);
+      expect(res.weights.truck).toBe(0);
+      expect(res.score).toBe(94.6); // 33 + 80% of 27 + 27 + 13
+    });
+
+    test('a month that asked for nothing leaves the other parts to make the score', async () => {
+      const res = await month({ status: 'low_volume', score: null, done: 0, due: 0, tasks: [] });
+      expect(res.score).toBe(94.59); // 80.4 of 85
+    });
   });
 
   test('rejects invalid technicianId or year', async () => {
@@ -198,7 +191,6 @@ describe('tech-scorecard-v2-monthly', () => {
     callbackCreditByTechnician.mockResolvedValueOnce(new Map([[TECH_ID, 1]]));
     readArrivalOnTime.mockResolvedValueOnce({ status: 'scored', score: 100 });
     readSiteOneProductUse.mockResolvedValueOnce({ status: 'scored', score: 100 });
-    readTruck.mockResolvedValueOnce(100);
     readCloseoutInTwoHours.mockResolvedValueOnce({ status: 'scored', score: 100 });
 
     const res = await readMonthlyScorecard(TECH_ID, '2027-05', { consecutiveGoldPrior: 2 }, mockConn);

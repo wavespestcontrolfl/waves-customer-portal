@@ -50,6 +50,8 @@ export const REMOVED_SERVICES = {
   rodent_trapping_exclusion: 'Rodent Trapping & Exclusion',
   rodent_trapping_sanitation: 'Rodent Trapping & Sanitation',
   rodent_trapping_exclusion_sanitation: 'Rodent Trapping, Exclusion & Sanitation',
+  rodent_sanitation_light: 'Rodent Sanitation Service — Light',
+  rodent_sanitation_heavy: 'Rodent Sanitation Service — Heavy',
   wildlife_trapping: 'Wildlife Trapping',
   termite_trenching: 'Termite Trenching',
   termite_pretreatment: 'Termite Pretreatment',

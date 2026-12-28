@@ -664,41 +664,6 @@ describe('Automated Payday Truck Photo Check (Scorecard v2 PR 4)', () => {
       .rejects.toMatchObject({ statusCode: 409, code: 'NOT_FAILED' });
   });
 
-  test('readTruckPhotoMonthlyScore returns owner_missing when gate is dark, and scores passed/finalized when live', async () => {
-    const conn = makeFakeDb({
-      checks: [
-        { id: 'c1', technician_id: TECH_ID, vehicle_id: VEHICLE_ID, payday_date: '2027-02-05', effective_result: 'pass', reused_detected: false },
-        { id: 'c2', technician_id: TECH_ID, vehicle_id: VEHICLE_ID, payday_date: '2027-02-12', effective_result: 'fail', reused_detected: false },
-        {
-          id: 'c3',
-          technician_id: TECH_ID,
-          vehicle_id: VEHICLE_ID,
-          payday_date: '2027-02-19',
-          effective_result: 'retake_needed',
-          retake_deadline: new Date('2027-02-20T22:00:00Z'),
-          reused_detected: false,
-        },
-      ],
-    });
-
-    delete process.env.GATE_TECH_TRUCK_PHOTO_CHECK;
-    const dark = await svc.readTruckPhotoMonthlyScore(TECH_ID, { from: '2027-02-01', to: '2027-02-28' }, { now: new Date('2027-02-20T12:00:00Z') }, conn);
-    expect(dark).toMatchObject({ status: 'owner_missing', score: null });
-
-    process.env.GATE_TECH_TRUCK_PHOTO_CHECK = 'true';
-    // While c3 retake is still open: 1 pass / 2 finalized = 50
-    const openRetake = await svc.readTruckPhotoMonthlyScore(TECH_ID, { from: '2027-02-01', to: '2027-02-28' }, { now: new Date('2027-02-20T12:00:00Z') }, conn);
-    expect(openRetake).toMatchObject({
-      status: 'scored', score: 50, passedChecks: 1, failedChecks: 1, pendingRetakeChecks: 1,
-    });
-
-    // After c3 retake deadline expires: 1 pass / 3 finalized = 33.33
-    const expiredRetake = await svc.readTruckPhotoMonthlyScore(TECH_ID, { from: '2027-02-01', to: '2027-02-28' }, { now: new Date('2027-02-21T12:00:00Z') }, conn);
-    expect(expiredRetake).toMatchObject({
-      status: 'scored', score: 33.33, passedChecks: 1, failedChecks: 2, pendingRetakeChecks: 0,
-    });
-  });
-
   test('chemical_box prompt allows properly labeled Florida FAC 5E-14.106(4) service containers while still barring unlabeled bottles', () => {
     expect(svc.TRUCK_PHOTO_SYSTEM_PROMPT).toMatch(/FAC 5E-14\.106\(4\)/);
     expect(svc.TRUCK_PHOTO_SYSTEM_PROMPT).toMatch(/B&G sprayers/);

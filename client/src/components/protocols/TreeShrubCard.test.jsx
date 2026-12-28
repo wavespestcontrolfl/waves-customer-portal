@@ -37,11 +37,11 @@ it("walks the home's own amounts from Bring to the next visit", () => {
   expect(part("Next visit").getByText("March 4")).toBeInTheDocument();
 });
 
-it("opens how to run each sprayer", () => {
+it("opens how to run each sprayer and the hand spreader", () => {
   const steps = (line) => [{ title: "Start", lines: [line], ordered: true }];
-  show({ steps: { bg: steps("Tighten the cap."), flowzone: steps("Put in a charged battery.") } });
-  for (const [name, line] of [["B&G", "Tighten the cap."], ["FlowZone #2 or #3", "Put in a charged battery."]]) {
-    fireEvent.click(part("Spray").getByText(name));
+  show({ steps: { bg: steps("Tighten the cap."), flowzone: steps("Put in a charged battery."), handSpreader: steps("Weigh the product.") } });
+  for (const [box, name, line] of [["Spray", "B&G", "Tighten the cap."], ["Spray", "FlowZone #2 or #3", "Put in a charged battery."], ["Spread", "Hand spreader", "Weigh the product."]]) {
+    fireEvent.click(part(box).getByText(name));
     const page = screen.getByRole("dialog", { name });
     expect(page).toHaveTextContent(line);
     fireEvent.click(within(page).getByRole("button", { name: "Close" }));

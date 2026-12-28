@@ -792,19 +792,15 @@
       "https://edis.ifas.ufl.edu/publication/in1217"
     ],
     "review": {
-      "status": "draft",
-      "notes": "Draft for owner catalog review (2026-09-30 yard-rotation species set). Source page could not be read directly (see verification); symptom wording is consistent with UF/IFAS bermudagrass mite research (witches-broom, shortened internodes)."
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-28, words and pictures. Clemson says scalping can help if the clippings are collected; IN1217 is offline. Months are the owner's. Source page could not be read directly; symptom wording is consistent with UF/IFAS bermudagrass mite research (witches-broom, shortened internodes).",
+      "approval_hash": "1aaeaf7a7617f046e069e2dcec8d0d567c42fdb3624de13a7f92bafb35dd313d"
     },
     "role": "lawn_pest",
     "risk": "low",
     "action": "monitor",
     "season_basis": "year_round",
-    "verification": [
-      {
-        "claim": "Scalping in late spring helps",
-        "note": "From the owner brief. The IN1217 page returned HTTP 410 to the fetch tool, so this statement and the months [5, 6, 7] were not checked against the source text."
-      }
-    ],
+    "verification": [],
     "condition": {
       "hosts": [
         "turf"

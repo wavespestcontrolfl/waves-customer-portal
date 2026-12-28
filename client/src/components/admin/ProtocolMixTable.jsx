@@ -1,7 +1,7 @@
 import { ChevronDown } from "lucide-react";
 import React from "react";
 import { mixTable } from "../../lib/protocol-mix-amounts";
-import { formatGenericTag } from "../../lib/approved-product-generics";
+import { genericFirst } from "@generic-first";
 import { useProductWarnings } from "../ProductWarnings";
 
 function productMatchForRow(row, products) {
@@ -114,8 +114,8 @@ export default function ProtocolMixTable({ mixRates, sprayers, products = null, 
             <tr key={`${row.product}-${index}`} className={`border-t border-hairline border-zinc-100 align-top ${c.row}`}>
               <th scope="row" className={`text-left font-normal ${c.cell}`}>
                 <div className="font-medium">
-                  {row.product}
-                  {row.generic ? <span className="font-normal text-ink-secondary">{formatGenericTag(row.generic)}</span> : null}
+                  {genericFirst(row.product, row.generic).name}
+                  <span className="font-normal text-ink-secondary">{genericFirst(row.product, row.generic).tag}</span>
                 </div>
                 {row.condition ? <div>{row.condition}</div> : null}
                 <div className="text-ink-secondary">{row.where}</div>

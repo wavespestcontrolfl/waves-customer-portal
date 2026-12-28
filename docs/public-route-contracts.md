@@ -8444,38 +8444,15 @@ leaves the request pending, acks, and raises one deduped Billing bell
 `/api/admin/push/vapid-key` (GET; deliberate — the VAPID public key is
 public by protocol).
 `/api/health` (GET; liveness probe, no data).
-`/api/integrations/backlink-worker/claim` (GET) accepts `mode=draft|acquire`:
-`outreach` defaults to drafting and `signup` to acquisition. Drafting requires
-`GATE_OUTREACH_DRAFTER`; acquisition requests return an empty claim because
-execution is restricted to the in-process signup runner. That runner requires
-both authority/runner gates, a current executable free-path authority and a
-reserved daily slot; its citation executor claims signup lanes only. `/report` (POST) binds new leases
-to that authenticated provider and mode; a draft lease cannot report placement.
-The in-process browser must atomically begin the reserved submission before a
-placement report is accepted. Existing unstamped leases retain their report
-contract during rollout. Reports never establish `live` or `indexed` truth.
-`/api/integrations/*-worker` mounts (hermes workers; each authenticates
-via its own HMAC-signed header check inside the router — an
-unauthenticated internal route here is P0). `watchdog-worker` (GET
+`/api/integrations/watchdog-worker` (the outside uptime check on the MacBook
+Air; authenticates via an HMAC-signed header check inside the router — an
+unauthenticated internal route here is P0. The other `*-worker` doors, their
+keys and the shared bearer token were removed 2026-12-28) (GET
 `/status`, key `hermes_watchdog`, gate `GATE_HERMES_WATCHDOG`) serves the
 external agent watchdog a counts-only health snapshot — no customer data,
 no item titles, no error text (job_health.last_error is only digit-masked),
 no sub-read error messages; adding any free-text field is P0. `reasons` are
 count-free stable keys — a count inside a key re-pages one incident.
-`commitments-worker` (GET `/open`, key `hermes_commitments`, capability
-`commitments_read`, gate `GATE_HERMES_COMMITMENTS`) reads existing open Waves
-call commitments. HMAC only; backlink/watchdog keys and legacy bearer cannot
-read it. Dark gate precedes the global `/api/` limiter (`commitmentsDarkGuard`, mounted in server/index.js), the 30/minute IP limiter and auth/audit. Privacy
-headers cover every response. Strict offset/limit-only query, max 100 rows
-plus a has-more probe. Response includes obligation description, bounded
-verbatim evidence with source anchors, identifiers, deadlines, record version,
-and selected fulfillment hints; no contact fields, raw transcript, recording
-URL, full customer row, or unrestricted JSON. Quotes may themselves contain
-customer information: private case evidence only, never a shared wiki/log.
-Reads never refresh/extract/fulfill or send; existing HMAC nonce/audit writes
-remain. Failed audit finalization returns 503, not data. Coverage is stored
-open call commitments, not SMS/email completeness or freshly verified state.
-Offset pages are not a snapshot; absence cannot establish completion.
 Customer authentication (`server/routes/auth.js`, mounted at `/api/auth`):
 `POST /send-code`, `/verify-code`, `/refresh`, `/logout` are unauthenticated
 by definition. send-code and verify-code sit behind the `server/index.js`
@@ -11856,6 +11833,7 @@ Lean Scoreboard v3 UI, Daily Rings, Weekly Pace & Parked Recaps (`GATE_TECH_REWA
 - Staff-only `GET /api/tech/rewards-scoreboard` (dark behind `GATE_TECH_REWARDS_SCOREBOARD`, own-numbers-only) and `GET /api/admin/tech-rewards-scoreboard/:technicianId` (admin-only preview) add read-only `scoreboard.leanV3`: `dailyRings` (3 daily rings pausing at clock-out per `29 CFR §785.11–.13`, exempting day-of customer/office cancels), `weeklyPace` (4-shift stable bar with plan-count price privacy — zero per-stop or revenue dollar figures), `salesLadder` (rolling 90-day `10/13/16/20%` snapshot + `80+` quality gate), and `fridayPay` (latest finalized paycheck + own sold-plan commission proof with zero customer PII). Parked Thu/Fri staff recaps run only while `GATE_TECH_REWARDS_SCOREBOARD='true'`, strictly while clocked in and parked (suppressed while `en_route` or off-clock), capped at 2 pushes/day via advisory-locked `tech_notifications`. No public routes added or modified.
 - Staff-only additions to the same routers (owner 2026-12-22): `scoreboard.game` (current month only: level, points, weekly challenge, perks; points never reach payroll), `POST /api/tech/rewards-scoreboard/challenge` and `POST /api/tech/rewards-scoreboard/perks/:perkId/seen` (same gate, own rows only), and `POST /api/admin/tech-rewards-scoreboard/:technicianId/perks` (full-access admin only). No public routes added or modified.
 - Staff-only additions to the admin router (owner 2026-12-23): `GET /api/admin/tech-rewards-scoreboard/sales-check` (admin) and `POST /api/admin/tech-rewards-scoreboard/sales-check/:estimateId` (full-access admin; previews and rolls back unless `apply` is true). `GET /api/admin/tech-rewards-scoreboard/ladder-start` (admin) and `PUT /api/admin/tech-rewards-scoreboard/ladder-start` (full-access admin; saves the sales ladder's start date and written notice, never the gate). No public routes added or modified.
+- Staff-only additions to the admin router (owner 2026-12-28): `PUT /api/admin/tech-rewards-scoreboard/:technicianId/truck-care` (full-access admin; the signed letter that puts truck care in the score) and `POST /api/admin/tech-rewards-scoreboard/:technicianId/truck-care/excuse` (full-access admin; takes one missed truck task out of the score). `scoreboard.truckCare` is added to the admin read only. No public routes added or modified.
 
 Closeout unsigned-agreement signing-link fallback (`GATE_CLOSEOUT_UNSIGNED_AGREEMENT_EMAIL`, owner 2026-12-18 `"both"`, `server/config/feature-gates.js`, `server/services/closeout-pending-agreement.js`, `server/routes/reports-public.js`, `server/services/service-report/email-delivery.js`, `server/services/invoice-email.js`, `client/src/components/report/panels/PendingAgreementBanner.jsx`, `client/src/pages/ReportViewPage.jsx`):
 - `GATE_CLOSEOUT_UNSIGNED_AGREEMENT_EMAIL` (`closeoutUnsignedAgreementEmailLive()` in `server/config/feature-gates.js`, strict `'true'`, ships DARK by default, `$0/mo`, owner-flip only):

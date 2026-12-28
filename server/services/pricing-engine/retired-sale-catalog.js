@@ -92,6 +92,8 @@ const REMOVED_SERVICES = {
   rodent_trapping_exclusion: 'Rodent Trapping & Exclusion',
   rodent_trapping_sanitation: 'Rodent Trapping & Sanitation',
   rodent_trapping_exclusion_sanitation: 'Rodent Trapping, Exclusion & Sanitation',
+  rodent_sanitation_light: 'Rodent Sanitation Service — Light',
+  rodent_sanitation_heavy: 'Rodent Sanitation Service — Heavy',
   wildlife_trapping: 'Wildlife Trapping',
   termite_trenching: 'Termite Trenching',
   termite_pretreatment: 'Termite Pretreatment',
@@ -99,7 +101,7 @@ const REMOVED_SERVICES = {
 // The catalog's short names for them: a booking that types one still has its catalog row checked.
 const REMOVED_SHORT_NAMES = new Set(['lawn one-time', 'bed pre-emergent', 'lawn insect spot', 'lawn insect preventive', 'hardscape weed', 'fire ant yard', 'fire ants',
   'honey bees', 'termite monitor', 'vehicle add-on', 'new cust insp', 'pest cleanout', 'rodent one-time', 'trap std', 'trap plus', 'trap monthly',
-  'rodent monitor', 'wire mesh', 'bird box', 'trap + excl', 'trap + sanitize', 'full rodent bundle', 'wildlife trap', 'trench', 'pre-treat']);
+  'rodent monitor', 'wire mesh', 'bird box', 'trap + excl', 'trap + sanitize', 'full rodent bundle', 'wildlife trap', 'trench', 'pre-treat', 'sanitize light', 'sanitize heavy']);
 const removedServiceKey = (text) => {
   const name = text.trim().toLowerCase().replace(/\s+service$/, '').replace(/ (?:\+|and) /g, ' & ');
   return Object.keys(REMOVED_SERVICES).find((key) => REMOVED_SERVICES[key].toLowerCase() === name) || null;

@@ -9,8 +9,7 @@
  * (link-prospect-worker.js): no HTTP, no service token, no Hermes deployment.
  *
  * Gated by `outreachDrafter` (GATE_OUTREACH_DRAFTER) at the cron; run() itself is
- * the mechanism (the manual CLI runs it on demand). Drafting playbook adapted from
- * docs/hermes/waves-outreach-drafter-skill.md.
+ * the mechanism (the manual CLI runs it on demand).
  */
 
 const MODELS = require('../../config/models');

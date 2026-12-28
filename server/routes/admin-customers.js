@@ -423,6 +423,7 @@ const SERVICE_KEY_ALIASES = {
   rodent_bait: ['rodent_bait_quarterly'],
   rodent_bait_station: ['rodent_bait_quarterly'],
   rodent_bait_stations: ['rodent_bait_quarterly'],
+  rodent_sanitation: ['rodent_sanitation_standard'],
   rodent_exclusion: ['rodent_exclusion_only'], // the key itself is the old two-in-one service, no longer sold
   trenching: ['termite_liquid'],
   termite_liquid: ['termite_liquid'],

@@ -112,6 +112,9 @@ const WRITE_TWO_STEP_TOOL_NAMES = new Set([
   'add_customer',
   // book_visit (owner 2026-12-28): Book on a stop, technician logins only (tech-book-action.js).
   'book_visit',
+  // The technician's own cart on Schedule (owner 2026-12-28), technician logins only (tech-cart-action.js).
+  'change_my_cart',
+  'order_my_cart',
   'remember_customer_decision',
   'optimize_all_routes',
   'optimize_tech_route',

@@ -98,20 +98,23 @@ function nextDayAt(clock, sentAt) {
   return etDateString(clock.minutes > hour * 60 + minute ? sentAt : addETDays(sentAt, 1));
 }
 
-// The hours promised: a clock in the promise, else in our own words, else the part of the day.
-const hoursIn = (said, quoted) => clockFields(clockIn(said) || clockIn(quoted) || daypartIn(said) || daypartIn(quoted));
+// The first clock in any of these, read one by one; the hours promised: a clock, else the part of the day.
+const firstOf = (read, texts) => texts.map(read).find(Boolean);
+const hoursIn = (...texts) => clockFields(firstOf(clockIn, texts) || firstOf(daypartIn, texts));
 
+// "I'm going to move your visit ...": what is moved, and where, comes after the verb.
+const afterMove = (words) => String(words || '').replace(/^.*?\b(?:mov|reschedul|push|bump|switch)\w*/i, '');
 // Where a move goes: the words after "to", else after "for" or "until".
-const goesTo = (words) => (/\bto\b(.*)$/i.exec(words || '') || /\b(?:for|until)\b(.*)$/i.exec(words || ''))?.[1] || '';
+const goesTo = (words) => (/\bto\b(.*)$/i.exec(afterMove(words)) || /\b(?:for|until)\b(.*)$/i.exec(afterMove(words)))?.[1] || '';
 
 // "Move your Tuesday visit to Friday at 10": the day after "to" is the promise; the one before it is the visit's old day.
-function movePromise(item, sentAt) {
+function movePromise(item, sentAt, shortened) {
   const due = item.due_text || goesTo(item.quote);
   const to = goesTo(item.description);
   const target = namesADay(to) ? to : due;
   // "To next week": any move would look like it, so the ordinary rules judge it.
   if (!namesADay(target) && BROAD.test(`${item.description} ${due}`)) return null;
-  const clock = hoursIn(`${to} ${due}`, goesTo(item.quote));
+  const clock = hoursIn(`${to} ${due}`, goesTo(item.quote), goesTo(shortened));
   if (namesADay(target)) {
     // The reader's date is the new day unless the words tie a day to the visit as it stands.
     const day = onlyDayIn(target, sentAt) || (target === due && item.due_date);
@@ -124,11 +127,11 @@ function movePromise(item, sentAt) {
   return { type: 'move', ...(read ? { day: read } : {}), ...clock };
 }
 
-function visitPromise(day, said, sentAt, previous, quote) {
-  const clock = clockIn(said) || clockIn(quote);
+function visitPromise(day, said, sentAt, previous) {
+  const clock = firstOf(clockIn, said);
   const when = day || (clock && (onlyDayIn(previous?.message_body, previous?.created_at) || nextDayAt(clock, sentAt)));
   if (!when || when < etDateString(sentAt)) return null;
-  return { type: 'visit', day: when, ...hoursIn(said, quote) };
+  return { type: 'visit', day: when, ...hoursIn(...said) };
 }
 
 // "Between 9 and 11", "9-11 AM": a range is no one clock.
@@ -142,19 +145,24 @@ const unsureWhen = (item, said) => EITHER.test(said) || RANGE.test(said) || EITH
 const VISIT_KINDS = ['schedule_visit', 'technician_follow_up', 'other'];
 const isOurPromise = (item, message) => VISIT_KINDS.includes(item.kind) && item.party === 'waves' && item.basis === 'promise' && message.direction === 'outbound';
 
-// `item`: one obligation of the reader. `previous`: the customer's own text just before ours, whose day a bare "yes, 9 a.m."
+// The reader may shorten "move your visit from Tuesday to Friday" to "move your visit": our own words then say which day.
+const inFull = (item) => (!namesADay(item.description) && namesADay(item.quote) && typeOf(item.quote) === typeOf(String(item.description || ''))
+  ? { ...item, description: item.quote } : item);
+
+// `read`: one obligation of the reader. `previous`: the customer's own text just before ours, whose day a bare "yes, 9 a.m."
 // answers. Returns the promise without a stored visit; intakePromise adds what needs the calendar.
-function calendarPromise(item, message, previous = null) {
+function calendarPromise(read, message, previous = null) {
+  const item = inFull(read);
   const type = isOurPromise(item, message) ? typeOf(String(item.description || '')) : null;
   if (!type) return null;
   const said = `${item.description} ${item.due_text || ''}`;
   // The reader may shorten "9 AM or 3 PM"; its flag sends us to the whole text.
   if (unsureWhen(item, `${said} ${item.quote || ''} ${item.timing_unverified ? message.message_body || '' : ''}`)) return null;
   const sentAt = new Date(message.created_at);
-  if (type === 'move') return movePromise(item, sentAt);
+  if (type === 'move') return movePromise(item, sentAt, read.description);
   const day = statedDay(item, said, sentAt);
   if (day === false) return null;
-  return type === 'remove' ? { type, day } : visitPromise(day, said, sentAt, previous, item.quote);
+  return type === 'remove' ? { type, day } : visitPromise(day, [said, item.quote, read.description], sentAt, previous);
 }
 
 // On the books and not on hold: a visit put on hold (visit-hold.js) is off the schedule until it is rebooked.
@@ -163,11 +171,12 @@ const liveVisits = (conn, customerId, propertyId) => conn('scheduled_services').
   .where((q) => q.whereNull('status').orWhereNotIn('status', OFF_BOOKS)).modify(atProperty(propertyId));
 
 // What to store with the promise at intake, or null. "We'll cancel your visit" with no day means the one they have next.
-async function intakePromise(conn, { item, message, previous, customerId, propertyId }) {
-  const promise = calendarPromise(item, message, previous);
+async function intakePromise(conn, { item: read, message, previous, customerId, propertyId }) {
+  const item = inFull(read);
+  const promise = calendarPromise(read, message, previous);
   if (!promise) return null;
   // "Your lawn and pest visits": two services are two things to show, so the ordinary rules judge it.
-  const lines = linesOfServiceName(`${item.description} ${item.quote || ''}`);
+  const lines = linesOfServiceName(`${read.description} ${item.quote || ''}`);
   if (lines.length > 1) return null;
   const service = lines.length ? { service: lines[0] } : {};
   if (promise.type === 'visit') return { ...promise, ...service };
@@ -202,8 +211,9 @@ async function typesOfLine(conn, customerId, line) {
 }
 const ofTypes = (types) => (query) => { if (types) query.whereIn('service_type', types); };
 // Is there one that day to take off? With none, an empty day would prove a cancellation nobody made.
-const holdsOneMeant = async (conn, { day, types, customerId, propertyId }) => Boolean(
-  await liveVisits(conn, customerId, propertyId).where('scheduled_date', day).modify(ofTypes(types)).first('id'));
+const holdsOneMeant = async (conn, { day, types, message, customerId, propertyId }) => Boolean(
+  await liveVisits(conn, customerId, propertyId).where('scheduled_date', day)
+    .where((q) => q.whereNull('completed_at').orWhere('completed_at', '>', message.created_at)).modify(ofTypes(types)).first('id'));
 
 // Where the visits a move may be about stood when we promised it: [{ id, slot }]. None when one was already moved or taken off
 // since the text (the reader runs a little later): the old time is gone, so the ordinary rules judge that promise. "Move your
@@ -214,7 +224,9 @@ async function heldNow(conn, { types, words, message, customerId, propertyId }) 
   const older = () => conn('scheduled_services').where({ customer_id: customerId }).where('scheduled_services.created_at', '<=', message.created_at)
     .modify(ofTypes(types));
   // The day named is the visit's own: only what still stands there can be compared.
-  const from = onlyDayIn(words.split(/\b(?:to|for|until)\b/i)[0], message.created_at);
+  // It may come before the verb: "Tuesday's visit we will move to Friday".
+  const moved = afterMove(words);
+  const from = onlyDayIn(`${words.slice(0, words.length - moved.length)} ${moved.split(/\b(?:to|for|until)\b/i)[0]}`, message.created_at);
   const left = !from && (await older().where(cameOffSince(message.created_at)).where('scheduled_date', '>=', today).first('id')
     || await whereMadeSince(older(), conn, message.created_at).first('id'));
   if (left) return [];
