@@ -29,8 +29,7 @@ it.each(["/admin/dispatch", "/admin/customers"])("counts the answers on the butt
 it("opens the message a tapped alert is about, once", async () => {
   render(page("/admin/dispatch?tab=schedule&notices=1&office=1"));
   expect(await screen.findByRole("dialog", { name: "Office" })).toHaveTextContent("The left one");
-  await waitFor(() => expect(screen.getByLabelText("page")).toHaveTextContent("/admin/dispatch?tab=schedule&notices=1"));
-  expect(screen.getByLabelText("page")).not.toHaveTextContent("office=1");
+  await waitFor(() => expect(screen.getByLabelText("page").textContent).toBe("/admin/dispatch?tab=schedule&notices=1"));
 });
 
 it("stays off Messages, where it would cover Send, and asks for nothing there", async () => {
