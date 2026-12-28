@@ -108,6 +108,7 @@ const INT_PARAM_RE = /^[0-9]{1,10}$/;
 function validParamValue(text, kind) {
   if (kind === 'uuid') return UUID_PARAM_RE.test(text);
   if (kind === 'int') return INT_PARAM_RE.test(text);
+  if (kind === 'id') return UUID_PARAM_RE.test(text) || INT_PARAM_RE.test(text);
   if (kind === 'text') {
     return text.trim().length > 0 && text.length <= TEXT_PARAM_MAX && !TEXT_PARAM_FORBIDDEN_RE.test(text) && !/^\.+$/.test(text);
   }
