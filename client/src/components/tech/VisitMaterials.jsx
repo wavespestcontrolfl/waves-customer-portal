@@ -55,8 +55,8 @@ function CountLine({ item, amount, locked, onPick }) {
   return (
     <div className="tech-wrapup-stepper">
       <Name item={item}><span className="tech-wrapup-stepper-value" role="status">{amount}</span></Name>
-      <Button type="button" variant="secondary" className="tech-visit-action" aria-label={`${step} less: ${label}`} disabled={locked || amount <= 0} onClick={() => onPick(Math.max(0, amount - step))}>{`−${step}`}</Button>
-      <Button type="button" variant="secondary" className="tech-visit-action" aria-label={`${step} more: ${label}`} disabled={locked || amount >= MOST} onClick={() => onPick(Math.min(MOST, amount + step))}>{`+${step}`}</Button>
+      <Button type="button" variant="row" className="tech-visit-action" aria-label={`${step} less: ${label}`} disabled={locked || amount <= 0} onClick={() => onPick(Math.max(0, amount - step))}>{`−${step}`}</Button>
+      <Button type="button" variant="row" className="tech-visit-action" aria-label={`${step} more: ${label}`} disabled={locked || amount >= MOST} onClick={() => onPick(Math.min(MOST, amount + step))}>{`+${step}`}</Button>
     </div>
   );
 }

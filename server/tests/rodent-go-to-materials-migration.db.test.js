@@ -5,7 +5,8 @@ const neverFoam = require('../models/migrations/20261227230000_rodent_exclusion_
 const migration = require('../models/migrations/20261228190000_rodent_go_to_materials');
 
 const PATHS = ['protocols/rodent-guarantee-sop.md', 'protocols/rodent-service-phases.md'];
-const describeDb = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const describeDb = SKIP ? describe.skip : describe;
 
 describeDb('the go-to rodent materials (migration)', () => {
   let db; let trx; let warn;
