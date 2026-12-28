@@ -39,6 +39,7 @@ const SERVICES = [
 ];
 const NO_PRODUCTS_EXPECTED = /inspection|assessment|appointment|estimate/i;
 
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const NO_DRIVE = { minutes: 0, miles: 0 };
 
 const num = (value) => Number(value) || 0;
@@ -204,7 +205,7 @@ function productLines(visits, catalog) {
   return [...lines.values()].sort((a, b) => b.cost - a.cost).map(({ id, cost, amounts, uses, unpriced }) => {
     const now = catalog.get(id) || {};
     // The vendor row's old price is shown while its price is the one the catalog uses, and was for the same pack.
-    const stale = now.best_price_status === 'stale';
+    const stale = now.best_price != null && now.best_price_status !== 'current';
     const before = !stale && now.previous_same_pack && toCents(now.vendor_price) === toCents(now.best_price) && toCents(now.previous_price) !== toCents(now.best_price);
     return {
       id,
@@ -233,15 +234,16 @@ async function catalogOf(db, visits) {
   return new Map(rows.map((row) => [row.id, row]));
 }
 
-/** The newest stored month in the period: its booked office bills, without the owner's own time or a bill a visit already carries, and what its visits kept. */
+/** The newest closed month with stored financials: its booked office bills, without one a visit already carries, and what its visits kept. */
 async function officeLine(db, visits, from) {
-  const stored = await db('monthly_financial_snapshots').where('month', '>=', from).orderBy('month', 'desc').first('month', 'office_cost', 'owner_allowance');
+  const stored = await db('monthly_financial_snapshots').where('month', '>=', from).orderBy('month', 'desc').first('month');
   if (!stored) return null;
   const month = dateOnlyString(stored.month).slice(0, 7);
   const own = visits.filter((visit) => visit.month === month);
   const { startDate, endDate } = monthWindow(month);
+  const booked = await officeLedgerCost(db, startDate, endDate);
   const carried = await officeLedgerCost(db, startDate, endDate, { visitIds: own.map((visit) => visit.id).filter(Boolean) });
-  const bills = (toCents(stored.office_cost) - toCents(stored.owner_allowance) - toCents(carried)) / 100;
+  const bills = (toCents(booked) - toCents(carried)) / 100;
   const { yours, buyer } = figures(own);
   const after = (basis) => basis && { kept: basis.kept, after: Math.round((basis.kept - bills) * 100) / 100 };
   return { month, bills, yours: after(yours), buyer: after(buyer) };
@@ -262,7 +264,7 @@ async function readMargins(db, months, now) {
   const list = monthsBetween(now, months);
   const [from, to] = [`${list[0]}-01`, etDateString(now)];
   // A row typed in by hand can hold anything in its product list.
-  const rows = (await visitRows(db, from, to)).map((row) => ({ ...row, products_used: Array.isArray(row.products_used) ? row.products_used.filter((used) => used?.product_id) : [] }));
+  const rows = (await visitRows(db, from, to)).map((row) => ({ ...row, products_used: Array.isArray(row.products_used) ? row.products_used.filter((used) => UUID.test(used?.product_id)) : [] }));
   const buyerRate = await resolveConfiguredLaborRate(db, { preferPricingConfig: true });
   const context = {
     buyerRate,
