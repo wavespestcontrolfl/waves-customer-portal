@@ -27,7 +27,6 @@ const MIGRATED_ADMIN_FILES = [
   'components/schedule/InlineTechPicker.jsx',
   'components/schedule/SeriesMoveNotice.jsx',
   'components/schedule/SlotConflictNotice.jsx',
-  'components/tech/LawnFindingPicker.jsx',
   'components/tech/TechEmergencySosDrawer.jsx',
   'components/tech/EmergencyContactsView.jsx',
   'components/tech/ClockLine.jsx',

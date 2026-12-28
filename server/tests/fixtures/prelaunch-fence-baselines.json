@@ -218,9 +218,6 @@
     "client/src/components/tech/InspectionPdfPreviewButton.jsx": {
       "raw-hex-color": 6
     },
-    "client/src/components/tech/LawnFindingPicker.jsx": {
-      "raw-hex-color": 6
-    },
     "client/src/components/tech/LawnPreSprayPhotoCard.jsx": {
       "raw-hex-color": 8
     },

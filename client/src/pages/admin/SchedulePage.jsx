@@ -246,7 +246,6 @@ import {
 } from "../../lib/service-completion-presets";
 import { LAWN_DEFAULT_AREAS, LAWN_FIELD_ACTIONS, isLawnFindingSelection, lawnPlanSelections, reconcileLawnPlanSelections, lawnPlanActionOptions, knownLawnArea, withdrawLawnPlanSuggestions } from "../../lib/lawn-completion";
 import { lawnPhotosOptional } from "../../components/lawn/lawnPhotoRequirement";
-import LawnFindingPicker from "../../components/tech/LawnFindingPicker";
 import { useZeroChemPrompt } from "../../lib/closeout-zero-chem-prompt";
 import ZeroChemPromptBanner from "../../components/ZeroChemPromptBanner";
 import CancelVisitDialog from "../../components/schedule/CancelVisitDialog";
@@ -18775,12 +18774,6 @@ export function CompletionPanel({
       };
     }));
   }
-  function handleLawnFindingAdd(text) {
-    if (generating || photoAnalyzing || activeSelectedLabels(selectedObservationLabels).includes(text)) return;
-    const detached = invalidateGeneratedReportOnTypedEdit();
-    appendUniqueLabel(setSelectedObservationLabels, text);
-    if (!detached) addChipNote("Found", text);
-  }
   function handleSpecialtyFindingChange(group, value) {
     if (generating || photoAnalyzing) return;
     const groupValues = new Set((group?.options || []).map((item) => item.value));
@@ -20019,7 +20012,6 @@ export function CompletionPanel({
                 </Field>
               );
             })}
-            {completionImprovements && isLawn && <LawnFindingPicker disabled={generating || photoAnalyzing} onAdd={handleLawnFindingAdd} />}
             {!isTypedFindings && !hideProtocolActionsField && (
               <details open={!(completionImprovements && isLawn) || undefined}>
                 {completionImprovements && isLawn && <summary style={{ fontSize: 14, cursor: "pointer", padding: "12px 0" }}>Additional work{selectedProtocolActionCount ? ` · ${selectedProtocolActionCount} recorded` : ""}</summary>}
@@ -22417,7 +22409,6 @@ export function CompletionPanel({
                 </div>
               );
             })}
-            {completionImprovements && isLawn && <LawnFindingPicker disabled={generating || photoAnalyzing} onAdd={handleLawnFindingAdd} />}
             {!isTypedFindings && !hideProtocolActionsField && (
             <details open={!(completionImprovements && isLawn) || undefined}>
                 {completionImprovements && isLawn && <summary style={{ fontSize: 14, cursor: "pointer", padding: "12px 0" }}>Additional work{selectedProtocolActionCount ? ` · ${selectedProtocolActionCount} recorded` : ""}</summary>}
