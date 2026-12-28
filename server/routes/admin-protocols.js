@@ -2306,17 +2306,33 @@ router.get('/job-card/products', async (req, res, next) => {
   }
 });
 
+async function readOrders(ids, req) {
+  const ordersReadAt = new Date().toISOString();
+  const { orderStateFor } = require('../services/inventory-restock-queue');
+  const orders = await orderStateFor(ids, { isAdmin: req.techRole === 'admin', actorId: req.technicianId || null }).catch((err) => {
+    logger.warn(`[job-card] order list not read: ${err.message}`);
+    return new Map();
+  });
+  return { ordersReadAt, orders };
+}
+
+// Every product on the visit's card with its place on the order list (`order.cart`), low or not (owner 2026-12-26).
+async function withCart(products, req) {
+  const orderable = products.filter((product) => product.order);
+  if (!orderable.length) return products;
+  const { ordersReadAt, orders } = await readOrders([...new Set(orderable.map(({ id }) => String(id)))], req);
+  return products.map((product) => {
+    const order = product.order && orders.get(String(product.id));
+    return order ? { ...product, order: { ...product.order, cart: { productId: product.id, name: product.name, ordersReadAt, order } } } : product;
+  });
+}
+
 // Adds each low product's place on the order list. `ordersReadAt` lets the page keep a change it made after this read. A
 // failed read leaves the warnings without an Order button.
 async function withOrderState(visits, req) {
   const ids = [...new Set(visits.flatMap((visit) => (visit.stock || []).map((item) => item.productId)))];
   if (!ids.length) return visits;
-  const ordersReadAt = new Date().toISOString();
-  const { orderStateFor } = require('../services/inventory-restock-queue');
-  const orders = await orderStateFor(ids, { isAdmin: req.techRole === 'admin', actorId: req.technicianId || null }).catch((err) => {
-    logger.warn(`[job-card] order list not read for the schedule: ${err.message}`);
-    return new Map();
-  });
+  const { ordersReadAt, orders } = await readOrders(ids, req);
   return visits.map((visit) => ({ ...visit, ordersReadAt, stock: (visit.stock || []).map((item) => ({ ...item, order: orders.get(item.productId) || null })) }));
 }
 
@@ -2354,8 +2370,9 @@ router.get('/job-card/:serviceId', async (req, res, next) => {
     if (!(await techOwnsVisit(req, req.params.serviceId))) return res.status(404).json({ error: 'Service not found' });
     const card = await jobCard.buildJobCard(req.params.serviceId, { includePricing: viewerSeesPricing(req), selectedConditionalProductIds, stockOutlook: await currentStockOutlook() });
     if (!card) return res.status(404).json({ error: 'Service not found' });
+    const products = await withCart(card.products || [], req);
     if (!(await techOwnsVisit(req, req.params.serviceId))) return res.status(404).json({ error: 'Service not found' });
-    res.json(card);
+    res.json({ ...card, ...(card.products ? { products } : {}) });
   } catch (err) {
     // A safety-data outage (preferences, open requests, catalog) fails the
     // card instead of rendering it incomplete.

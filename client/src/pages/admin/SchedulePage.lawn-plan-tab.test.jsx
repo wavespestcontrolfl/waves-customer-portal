@@ -164,7 +164,7 @@ describe("a lawn stop's one screen", () => {
     await mount();
     const name = await screen.findByRole("button", { name: "Certainty" });
     // Out or low, the row itself has Order (owner 2026-12-26).
-    expect(within(screen.getByText("Out of stock")).getByRole("button", { name: "Order" })).toBeInTheDocument();
+    expect(within(screen.getByText("Out of stock").parentElement).getByRole("button", { name: "Order" })).toBeInTheDocument();
     expect(screen.queryByText("Wear gloves.")).toBeNull();
     fireEvent.click(name);
     const sheet = within(screen.getByRole("dialog", { name: "Certainty Turf Herbicide" }));
