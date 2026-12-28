@@ -49,12 +49,28 @@ it("keeps the pop-up open and says why when a charge cannot move", async () => {
   expect(screen.getByRole("button", { name: "Move" })).toBeEnabled();
 });
 
+it("keeps the month picked last when an earlier one answers late, and warns when card fees are behind", async () => {
+  const answers = {};
+  const api = vi.fn((path) => (path.endsWith("costs") ? Promise.resolve(costs) : new Promise((resolve) => { answers[path.slice(-7)] = resolve; })));
+  render(<MemoryRouter><BookCostsSection api={api} /></MemoryRouter>);
+  fireEvent.change(await screen.findByLabelText("Month"), { target: { value: "2026-11" } });
+  await waitFor(() => expect(answers["2026-11"]).toBeTruthy());
+  fireEvent.change(screen.getByLabelText("Month"), { target: { value: "2026-12" } });
+  await waitFor(() => expect(answers["2026-12"]).toBeTruthy());
+  answers["2026-12"]({ ...costs, warning: "Refunds and card fees are not up to date." });
+  expect(await screen.findByText("Refunds and card fees are not up to date.")).toBeInTheDocument();
+  answers["2026-11"]({ ...costs, month: "2026-11" });
+  await new Promise((resolve) => { setTimeout(resolve, 0); });
+  expect(screen.getByLabelText("Month")).toHaveValue("2026-12");
+});
+
 describe("headlines", () => {
   it("say the point from the chart's own numbers", () => {
     expect(costsHead(costs)).toEqual({ title: "Job supplies cost the most, $200 of $300 so far in December", sub: "Costs" });
     expect(costsHead({ ...costs, running: false, month: "2026-11" }).title).toBe("Job supplies cost the most, $200 of $300 in November");
     expect(softwareHead(costs.software).title).toBe("Software and AI cost 75% less in November than in October");
     expect(softwareHead([{ month: "2026-10", amount: 100 }, { month: "2026-11", amount: 400 }, { month: "2026-12", amount: 0 }]).title).toBe("Software and AI cost the most yet in November, $400");
+    expect(leftOutHead({ leftOut: [line("a", "A", 2126.64), line("b", "B", 366.56)] }).title).toMatch(/^\$2,494 of home/);
     expect(leftOutHead(costs).title).toBe("$2,000 of home costs and interest is not counted as a business cost");
   });
   it("name no winner on a tie or with nothing booked", () => {

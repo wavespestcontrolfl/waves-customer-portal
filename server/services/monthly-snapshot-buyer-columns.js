@@ -31,6 +31,8 @@ const { resolveOwnerTechnician, ownerStopRows, standardStopMinutes } = require('
 
 // Booked costs that are not the business's running costs. Home Office is the owner's home rent and home bills (owner 2026-12-28).
 const NOT_IN_EBITDA = ['Interest', 'Depreciation', 'Home Office'];
+// Phone and internet bills the owner also uses at home: only the business share is deductible, and only it is a business cost.
+const SHARED_WITH_HOME = 'Utilities';
 const MATURE_PLAN_MONTHS = 12;
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -90,12 +92,14 @@ async function ownerFieldTime(db, financials, startDate, endDate) {
   return { hours, allowance: owner.onPayroll ? 0 : timeAllowance(hours, rate), onPayroll: owner.onPayroll };
 }
 
-/** The P&L's EBITDA: net income with depreciation (the asset schedule) and the NOT_IN_EBITDA ledger categories added back. */
+/** The part of a P&L category that is the owner's own: all of Home Office is in NOT_IN_EBITDA, this is his part of a shared bill. */
+const homeShare = (category) => (category.name === SHARED_WITH_HOME ? num(category.nonDeductible) : 0);
+
+/** The P&L's EBITDA: net income with depreciation (the asset schedule) and the NOT_IN_EBITDA ledger categories and the home share of shared bills added back. */
 function ebitdaOf(pnl) {
   const categories = (pnl.operatingExpenses && pnl.operatingExpenses.categories) || [];
   const addedBack = categories
-    .filter((c) => NOT_IN_EBITDA.includes(c.name))
-    .reduce((sum, c) => sum + num(c.amount), 0);
+    .reduce((sum, c) => sum + (NOT_IN_EBITDA.includes(c.name) ? num(c.amount) : homeShare(c)), 0);
   return round2(num(pnl.netIncome) + num((pnl.deductions || {}).depreciation) + addedBack);
 }
 
@@ -366,4 +370,6 @@ module.exports = {
   planVisitJoins,
   buyerColumns,
   NOT_IN_EBITDA,
+  SHARED_WITH_HOME,
+  homeShare,
 };

@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 // What the business costs, from the books (GET /admin/revenue/costs, server/services/book-costs.js). A line opens to its
 // charges, and a charge moves to another category. The same lines add up to the Dashboard's EBITDA.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import SmoothLine from "../../components/dashboard/SmoothLine";
@@ -119,10 +119,16 @@ export default function BookCostsSection({ api }) {
   const [costs, setCosts] = useState(null);
   const [error, setError] = useState(null);
   const [charge, setCharge] = useState(null);
+  const latest = useRef(0); // picking another month drops the answer still on its way
   const load = useCallback(async () => {
+    const mine = ++latest.current;
     setError(null);
-    try { return setCosts(await api(`/admin/revenue/costs${month ? `?month=${month}` : ""}`)); }
-    catch (err) { return setError(err.message); }
+    try {
+      const books = await api(`/admin/revenue/costs${month ? `?month=${month}` : ""}`);
+      if (mine === latest.current) setCosts(books);
+    } catch (err) {
+      if (mine === latest.current) setError(err.message);
+    }
   }, [api, month]);
   useEffect(() => { load(); }, [load]);
   const pickMonth = (event) => {
@@ -143,6 +149,7 @@ export default function BookCostsSection({ api }) {
   return (
     <>
       <ChartCard {...costsHead(costs)} action={picker} animate>
+        {costs.warning && <div className="mb-2 text-14 text-alert-fg">{costs.warning}</div>}
         <Lines key={costs.month} lines={costs.lines} onPick={setCharge} />
         <RowLink href="/admin/tax?tab=expenses" className={buttonStyles({ density: "comfortable", className: "mt-3 w-full no-underline md:w-auto" })}>Add cost</RowLink>
       </ChartCard>

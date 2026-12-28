@@ -4,6 +4,7 @@
  */
 const { categoryDeductibleAmount } = require('./expense-categorizer');
 const { bookedSharePct, shareOf } = require('./tax-shared-bills');
+const { acquirePeriodLock } = require('./accounting/ledger');
 const { dateOnlyString } = require('../utils/date-only');
 
 const stop = (status, message) => Object.assign(new Error(message), { status });
@@ -19,6 +20,8 @@ async function assertOpenBooks(trx, expenseDate) {
   const day = dateOnlyString(expenseDate);
   const filed = await trx('tax_years').where({ tax_year: Number(day.slice(0, 4)), status: 'filed' }).first('tax_year');
   if (filed) throw stop(409, `${day.slice(0, 4)} taxes are filed, so its charges cannot move`);
+  // The lock closing a month takes: the month cannot close between this check and the move.
+  await acquirePeriodLock(trx, day.slice(0, 7));
   const closed = await trx('gl_periods').where({ period_month: day.slice(0, 7) }).whereIn('status', ['soft_closed', 'locked']).first('period_month');
   if (closed) throw stop(409, 'That month is closed, so its charges cannot move');
 }

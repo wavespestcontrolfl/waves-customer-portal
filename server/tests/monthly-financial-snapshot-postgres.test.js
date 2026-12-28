@@ -114,6 +114,8 @@ postgres('monthly financial snapshot (live Postgres)', () => {
       await expense('Office Expenses', '999.00', '2026-09-30'); // the day before: out
       await expense('Office Expenses', '999.00', '2026-11-01'); // the day after: out
       expect(await svc.officeLedgerCost(trx, '2026-10-01', '2026-10-31')).toBe(245.25);
+      await trx('expenses').where({ description: 'Sample Utilities', expense_date: '2026-10-31' }).update({ tax_deductible_amount: '45.00' }); // 30 of 75 is home use
+      expect(await svc.officeLedgerCost(trx, '2026-10-01', '2026-10-31')).toBe(215.25);
     });
 
     it('an empty month is 0', async () => {

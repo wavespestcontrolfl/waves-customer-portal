@@ -4,8 +4,8 @@
  * EBITDA the buyer view stores. Each expense category is in exactly one line, or is left out of EBITDA.
  */
 const { buildPnlReport, COGS_CATEGORIES } = require('./pnl-report');
-const { ebitdaOf, NOT_IN_EBITDA } = require('./monthly-snapshot-buyer-columns');
-const { etDateString, etMonthStart, etMonthEnd } = require('../utils/datetime-et');
+const { ebitdaOf, homeShare, NOT_IN_EBITDA, SHARED_WITH_HOME } = require('./monthly-snapshot-buyer-columns');
+const { addETDays, etDateString, etMonthStart, etMonthEnd } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
 
 const MONTHS = 12;
@@ -37,11 +37,16 @@ const lineOf = (key, amount, label = LABELS[key] || key) => ({ key, label, amoun
 /** { revenue, ebitda, marginPct, lines, leftOut } of one P&L. Lines are biggest first and add up to revenue less EBITDA. */
 function bookLines(pnl) {
   const totals = new Map();
-  const leftOut = [];
-  for (const { name, amount } of pnl.operatingExpenses.categories) {
-    if (NOT_IN_EBITDA.includes(name)) leftOut.push(lineOf(name, amount));
-    else totals.set(lineKey(name), (totals.get(lineKey(name)) || 0) + amount);
+  const left = new Map();
+  const add = (map, key, amount) => map.set(key, (map.get(key) || 0) + amount);
+  for (const category of pnl.operatingExpenses.categories) {
+    const { name, amount } = category;
+    const home = homeShare(category);
+    if (NOT_IN_EBITDA.includes(name)) add(left, name, amount);
+    else add(totals, lineKey(name), amount - home);
+    if (home > 0) add(left, 'Home Office', home);
   }
+  const leftOut = [...left].map(([key, amount]) => lineOf(key, amount)).sort((a, b) => b.amount - a.amount);
   const lines = [
     lineOf('supplies', pnl.cogs.materials, 'Job supplies'),
     lineOf('payroll', pnl.cogs.labor, 'Payroll'),
@@ -61,17 +66,25 @@ function monthRange(month, now = new Date()) {
   return { start, end: running ? etDateString(now) : etMonthEnd(new Date(`${start}T17:00:00Z`)), running };
 }
 
+/** What to say while the synced refunds and card fees lag, which makes EBITDA read high. A running month is fine with yesterday's sync. */
+function feesWarning({ complete, lastBalanceSyncAt }, running, now) {
+  if (!lastBalanceSyncAt) return 'Refunds and card fees are missing. Sync them in Banking.';
+  const fresh = running && etDateString(new Date(lastBalanceSyncAt)) >= etDateString(addETDays(now, -1));
+  return complete || fresh ? null : 'Refunds and card fees are not up to date. Sync them in Banking.';
+}
+
 /** The EBITDA card's month so far. */
 async function getBookEbitda(db, now = new Date()) {
   const { start, end } = monthRange(null, now);
-  return { ...bookLines(await buildPnlReport(db, start, end)), period: { from: start, to: end } };
+  const pnl = await buildPnlReport(db, start, end);
+  return { ...bookLines(pnl), warning: feesWarning(pnl.coverage, true, now), period: { from: start, to: end } };
 }
 
 const chargesQuery = (db, start, end) => db('expenses')
   .leftJoin('expense_categories', 'expenses.category_id', 'expense_categories.id')
   .whereBetween('expenses.expense_date', [start, end])
   .orderBy([{ column: 'expenses.amount', order: 'desc' }, { column: 'expenses.id' }])
-  .select('expenses.id', 'expenses.category_id', 'expenses.amount', 'expenses.expense_date', 'expenses.vendor_name', 'expenses.description', 'expense_categories.name as category');
+  .select('expenses.id', 'expenses.category_id', 'expenses.amount', 'expenses.tax_deductible_amount', 'expenses.expense_date', 'expenses.vendor_name', 'expenses.description', 'expense_categories.name as category');
 
 const softwareQuery = (db, start, end) => db('expenses')
   .join('expense_categories', 'expenses.category_id', 'expense_categories.id')
@@ -87,6 +100,24 @@ function jobsOf(key, health) {
     .map(([job, name]) => ({ name, failing: health.get(job) > 0 }));
 }
 
+/** The charges in each line, by line key. A bill shared with home is in two lines, each with its own part. */
+function chargesByLine(rows) {
+  const charges = new Map();
+  const add = (key, row, amount) => {
+    if (amount === 0) return;
+    if (!charges.has(key)) charges.set(key, []);
+    charges.get(key).push({ id: row.id, name: row.vendor_name || row.description, amount, date: dateOnlyString(row.expense_date), categoryId: row.category_id });
+  };
+  for (const row of rows) {
+    const category = row.category || 'Uncategorized';
+    const amount = Number(row.amount);
+    const business = category === SHARED_WITH_HOME ? Math.min(amount, Math.max(0, Number(row.tax_deductible_amount ?? amount))) : amount;
+    add(COGS_CATEGORIES.includes(category) ? 'supplies' : lineKey(category), row, business);
+    add('Home Office', row, round2(amount - business));
+  }
+  return charges;
+}
+
 /** The Costs screen: one month's lines with the charges in each, and twelve months of software spending. */
 async function getBookCosts(db, range, now = new Date()) {
   const jobNames = [...new Set(Object.values(JOBS).flat().map(([job]) => job))];
@@ -98,20 +129,13 @@ async function getBookCosts(db, range, now = new Date()) {
     db('job_health').whereIn('job_name', jobNames).select('job_name', 'consecutive_failures'),
   ]);
   const health = new Map(jobs.map((j) => [j.job_name, Number(j.consecutive_failures)]));
-  const charges = new Map();
-  for (const row of rows) {
-    const category = row.category || 'Uncategorized';
-    const key = COGS_CATEGORIES.includes(category) ? 'supplies' : lineKey(category);
-    if (!charges.has(key)) charges.set(key, []);
-    charges.get(key).push({
-      id: row.id, name: row.vendor_name || row.description, amount: Number(row.amount), date: dateOnlyString(row.expense_date), categoryId: row.category_id,
-    });
-  }
+  const charges = chargesByLine(rows);
   const withCharges = (line) => ({ ...line, charges: charges.get(line.key) || [], jobs: jobsOf(line.key, health) });
   const books = bookLines(pnl);
   const spent = new Map(spend.map((s) => [s.month, Number(s.amount)]));
   return {
     ...books,
+    warning: feesWarning(pnl.coverage, range.running, now),
     month: range.start.slice(0, 7),
     running: range.running,
     months,

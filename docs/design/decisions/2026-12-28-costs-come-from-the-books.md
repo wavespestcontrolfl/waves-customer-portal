@@ -7,7 +7,7 @@
 **Reasoning:**
 - Every expense category is in exactly one line (`server/services/book-costs.js`), so the lines add up to revenue less EBITDA and nothing counts twice. The van's cost cards feed job margins only.
 - Editing a number means moving the charge behind it to the right category. That fixes the books, both screens and the buyer view at once. Filed tax years, closed months and payroll cannot be moved.
-- The owner's home rent and home bills (Home Office) are his, not the business's, so they are left out of EBITDA and of the office cost per stop. Interest, the van loan payment and depreciation are left out as well. All of them stay visible in their own card. The tax reports are unchanged.
+- The owner's home rent and home bills (Home Office) are his, not the business's, so they are left out of EBITDA and of the office cost per stop. So is his home share of the phone and internet bills, the part the books mark as not deductible. Interest, the van loan payment and depreciation are left out as well. All of them stay visible in their own card. The tax reports are unchanged.
 - The twelve closed months the buyer view reads are refreshed each day, not three, so an older charge that moves still reaches it.
 - Each line names the jobs that feed it, once they have run, and turns red when one is failing.
 

@@ -6,7 +6,8 @@ import { formatETDateOnly } from "../../lib/timezone";
 
 export const dollars = (n) => `${n < 0 ? "−" : ""}$${Math.round(Math.abs(n)).toLocaleString("en-US")}`;
 const longMonth = (month) => formatETDateOnly(`${month}-01`, { month: "long" });
-const total = (lines) => lines.reduce((sum, line) => sum + line.amount, 0);
+// Whole dollars first, so the sentence adds up to the rows under it.
+const total = (lines) => lines.reduce((sum, line) => sum + Math.round(line.amount), 0);
 const headed = (name, say) => (say ? { title: say, sub: name } : { title: name });
 
 export function costsHead({ lines, month, running }) {

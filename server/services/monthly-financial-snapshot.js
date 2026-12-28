@@ -21,7 +21,7 @@ const { dateOnlyString } = require('../utils/date-only');
 const { pnlPayRunWagesLive } = require('../config/feature-gates');
 const { buildPnlReport } = require('./pnl-report');
 const { leaveOutPayRunCategory } = require('./pay-run-books');
-const { timeAllowance, buyerColumns, profitColumns } = require('./monthly-snapshot-buyer-columns');
+const { timeAllowance, buyerColumns, profitColumns, SHARED_WITH_HOME } = require('./monthly-snapshot-buyer-columns');
 const { crossSellColumns } = require('./cross-sell-rate');
 const logger = require('./logger');
 
@@ -82,14 +82,17 @@ function officeCostPerStop(officeCost, paidStops) {
   return round2(num(officeCost) / stops);
 }
 
-/** Ledger expenses in the office categories for [startDate, endDate]; the pay-run category stays out when its gate is on. */
+/** Ledger expenses in the office categories for [startDate, endDate], without the owner's home share of shared bills; the pay-run category stays out when its gate is on. */
 async function officeLedgerCost(db, startDate, endDate) {
   const query = db('expenses')
     .leftJoin('expense_categories', 'expenses.category_id', 'expense_categories.id')
     .whereBetween('expenses.expense_date', [startDate, endDate])
     .whereIn('expense_categories.name', OFFICE_CATEGORIES);
   const row = await (payRunWagesOn() ? leaveOutPayRunCategory(query) : query)
-    .select(db.raw("COALESCE(SUM(expenses.amount)::text, '0') as total"))
+    .select(db.raw(
+      "COALESCE(SUM(CASE WHEN expense_categories.name = ? THEN LEAST(expenses.amount, GREATEST(0, COALESCE(expenses.tax_deductible_amount, expenses.amount))) ELSE expenses.amount END)::text, '0') as total",
+      [SHARED_WITH_HOME],
+    ))
     .first();
   return round2(row && row.total);
 }

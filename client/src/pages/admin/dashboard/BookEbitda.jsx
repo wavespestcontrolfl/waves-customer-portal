@@ -20,6 +20,7 @@ export default function BookEbitda({ books }) {
   );
   return (
     <UiSurface>
+      {books.warning && <div className="mb-2 text-14 text-alert-fg">{books.warning}</div>}
       <ul className="m-0 list-none space-y-3 p-0">
         {bar("revenue", "Revenue", books.revenue, CHART_BAR, dollars(books.revenue))}
         {named.map((line) => bar(line.key, line.label, line.amount, CHART_BAR_SOFT, dollars(-line.amount)))}
