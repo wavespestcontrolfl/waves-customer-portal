@@ -2813,7 +2813,7 @@
       {
         "visit": 7,
         "month": "Any",
-        "primary": "Rodent Exclusion Re-inspection\nCheck each numbered seal: intact, chewed, pulled or moved; photograph each\nInspect top down for new entries, fresh droppings, rub marks or gnawing\nTraps still in, every entry closed (new ones too), 7 days in a row with no catches and no fresh signs: count out and remove every trap against the hatch count tag (record Traps removed)\nOtherwise leave the traps in and check again 7 days later: ask about peanut allergies in the home, then rebait (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nCheck for bats and live animals before closing any reopened entry\nFailed seal: repair only under an active exclusion guarantee that covers the cause; otherwise quote it. Quote a new entry separately",
+        "primary": "Rodent Exclusion Re-inspection\nCheck each numbered seal: intact, chewed, pulled or moved; photograph each\nInspect top down for new entries, fresh droppings, rub marks or gnawing\nTraps still in, every entry closed (new ones too), 7 days in a row with no catches and no fresh signs: count out and remove every trap against the hatch count tag (record Traps removed)\nOtherwise leave the traps in: ask about peanut allergies in the home, then rebait (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nCheck for bats and live animals before closing any reopened entry\nFailed seal: repair only under an active exclusion guarantee that covers the cause; otherwise quote it. Quote a new entry separately",
         "secondary": "Bats found: stop and call the office. Nothing is sealed Apr 15 to Aug 15; other times a one-way device runs 4 nights in a row above 50°F first\nFresh activity inside, every seal intact: look for a missed entry before quoting trapping",
         "material_cost": "materials",
         "labor_cost": "standard",
@@ -2833,7 +2833,7 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Otherwise leave the traps in and check again 7 days later: ask about peanut allergies in the home, then rebait (peanut allergy: Provoke Pro nut-free attractant or dried fruit)": {
+          "Otherwise leave the traps in: ask about peanut allergies in the home, then rebait (peanut allergy: Provoke Pro nut-free attractant or dried fruit)": {
             "scope": "interior",
             "treatmentApplied": false
           },

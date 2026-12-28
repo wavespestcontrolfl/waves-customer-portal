@@ -1,7 +1,8 @@
-// 20261228150000 against PostgreSQL, one rolled-back transaction per test (skips without DATABASE_URL; CI runs it).
+// 20261228150000 and 20261228160000 against PostgreSQL, one rolled-back transaction per test (skips without DATABASE_URL; CI runs it).
 const SKIP = !process.env.DATABASE_URL;
 const describeDb = SKIP ? describe.skip : describe;
 const migration = require('../models/migrations/20261228150000_rodent_exclusion_foam_rule_and_steel_wool');
+const startRule = require('../models/migrations/20261228160000_rodent_guarantee_starts_at_sealing');
 
 const SOP = 'protocols/rodent-guarantee-sop.md';
 const LIVE_SOP = 'Coverage activates when trapping and exclusion are complete and the final trap check shows no activity.\n'
@@ -24,10 +25,11 @@ describeDb('rodent exclusion foam rule and steel wool count (migration)', () => 
   const wool = async () => Object.fromEntries((await trx('products_catalog').whereRaw("name ILIKE '%steel wool%'"))
     .map((row) => [row.name, row.inventory_on_hand == null ? null : Number(row.inventory_on_hand)]));
 
-  test('foam leaves the guarantee guide, the guarantee waits for 7 clear days, and office lines stay', async () => {
+  test('foam leaves the guarantee guide, the guarantee starts when the sealing is finished, and office lines stay', async () => {
     await guide(LIVE_SOP);
     await migration.up(trx);
-    expect(await content()).toBe('Coverage activates when trapping and exclusion are complete and the final trap check shows 7 days in a row with no catches and no fresh signs.\n'
+    await startRule.up(trx);
+    expect(await content()).toBe('Coverage starts when the sealing is finished. The guarantee comes only with exclusion and trapping together.\n'
       + '- Re-sealing, including materials (copper mesh, steel wool, sealant, minor hardware cloth patches).\nOffice line.');
   });
 
