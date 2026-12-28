@@ -462,7 +462,8 @@ need more tanks but not in proportion. Add-ons remain stations × $75 and Bti
 dunks × $15. Urgency and WaveGuard tier discounts do not apply; active
 recurring customers receive the 15% one-time perk, with the $199 minimum
 (`ONE_TIME.mosquito.floor`, admin-editable as `onetime_mosquito.floor`, 0 = off)
-re-applied after it, as for one-time pest. The hand-scheduled no-lot fallback
+re-applied after it ($149 for a customer already on a plan, on a new estimate
+and on a visit booked straight on the schedule). The hand-scheduled no-lot fallback
 (`services.mosquito_one_time` base price) gets the same minimum for members but
 never above the catalog price. Live database pricing can override these
 defaults.

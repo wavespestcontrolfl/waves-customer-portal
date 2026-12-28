@@ -1529,7 +1529,7 @@ describe('create_appointment — the visit carries a price like a Schedule-scree
       services: [chain({ select: jest.fn().mockResolvedValue([MOSQUITO]) })],
     });
     const { priceOneTimeMosquito } = require('../services/pricing-engine');
-    const memberExpected = priceOneTimeMosquito({ lotSqFt: 12000 }, { isRecurringCustomer: true }).price;
+    const memberExpected = priceOneTimeMosquito({ lotSqFt: 12000 }, { isRecurringCustomer: true, planCustomerMinimum: true }).price;
     const nonMemberExpected = priceOneTimeMosquito({ lotSqFt: 12000 }, { isRecurringCustomer: false }).price;
     expect(memberExpected).toBeLessThan(nonMemberExpected);
 

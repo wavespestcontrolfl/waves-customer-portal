@@ -2,7 +2,8 @@
  * The least a customer already on a plan pays for a one-time pest or one-time mosquito visit, after their 15% off: $149 on NEW quotes
  * (owner 2026-12-28), so the 15% applies in full; $199 on every quote made before. A CODE constant, so an edit in Settings can never move
  * the price on a link already sent; another change of it is a new rule with its own stamp. Everyone else keeps the $199 minimum: a
- * customer with no plan, one buying a first plan on the same quote, and a visit booked straight on the schedule.
+ * customer with no plan, and one buying a first plan on the same quote. A mosquito visit booked straight on the schedule follows the
+ * same rule (mosquitoOneTimeDefaultPrice in routes/admin-schedule.js); a visit already booked keeps its stored price.
  *
  * Each service has its own stamp (true = made at the old minimum), so a visit added to an older quote takes $149 and the quote's other
  * visit keeps $199. `quoted` is the same answer as a symbol: no request can carry it (see QUOTED_ON_OLD_PRICES in mosquito-plan-prices.js).
