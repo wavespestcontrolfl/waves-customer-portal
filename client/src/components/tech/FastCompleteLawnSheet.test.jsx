@@ -959,6 +959,18 @@ describe('products', () => {
     expect(completeCalls()[0].body.products[0]).toMatchObject({ totalAmount: 0.5, amountUnit: 'fl_oz' });
   });
 
+  test('a granule shows its spreader dial for the pounds going down, and none for another rate', async () => {
+    const dial = [{ lbPer1000: 2.3, dial: '9½', walkFt: null }, { lbPer1000: 3, dial: '10½', walkFt: 8 }];
+    await openSheet({ request: makeRequest({ ctx: ONE_TIME() }), props: { catalog: RATED.map((product) => (product.name === 'Green Granules' ? { ...product, dial_rates: dial } : product)) } });
+    await addProductByName('Green Granules');
+    const granules = editorFor('Green Granules');
+    expect(granules.textContent).toContain('3 lb per 1,000 sq ft · Dial 10½, walk 8 ft apart');
+    fireEvent.change(amountIn(granules), { target: { value: '11.5' } });
+    expect(editorFor('Green Granules').textContent).toContain('2.3 lb per 1,000 sq ft · Dial 9½');
+    fireEvent.change(amountIn(editorFor('Green Granules')), { target: { value: '25' } });
+    expect(editorFor('Green Granules').textContent).not.toContain('Dial');
+  });
+
   test('a tiny liquid dose is rounded once, to the record\'s precision, and still recorded (never zeroed by a two-decimal pre-round)', async () => {
     // 0.0008 fl oz per 1,000 on 5,000 sq ft is 0.004 fl oz: no spoon reading
     // (not an eighth of a teaspoon), so it stays in fl oz at three decimals.

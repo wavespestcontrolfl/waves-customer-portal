@@ -2189,12 +2189,7 @@
     "risk": "low",
     "action": "fix_conditions",
     "season_basis": "observed",
-    "verification": [
-      {
-        "claim": "Botanical description (square stems, scalloped clasping leaves, purple-pink flowers)",
-        "note": "Not stated in the EP141 lawn weed guide; general botanical description from the owner brief. Confirm against a UF/IFAS plant page at review."
-      }
-    ],
+    "verification": [],
     "slug": "henbit",
     "common_name": "Henbit",
     "aliases": [
@@ -2247,8 +2242,9 @@
       "https://edis.ifas.ufl.edu/ep141"
     ],
     "review": {
-      "status": "draft",
-      "notes": "Draft for owner catalog review (2026-09-30 yard-rotation species set). EP141 groups henbit with the winter annual weeds and gives the fall pre-emergent window, but has no per-species description; the traits are general botanical facts and peak_months [1, 2, 3] come from the owner brief."
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-28, words and pictures. Plant description checked against the NC State plant page; peak months are the owner's. EP141 groups henbit with the winter annual weeds and gives the fall pre-emergent window, but has no per-species description; the traits are general botanical facts and peak_months [1, 2, 3] come from the owner brief.",
+      "approval_hash": "4d09c69f2b646e87970207d546ba3f7275787ab4ee57087609fbca02f7f35dcf"
     },
     "plant": {
       "type": "broadleaf",
@@ -2310,12 +2306,7 @@
     "risk": "low",
     "action": "fix_conditions",
     "season_basis": "observed",
-    "verification": [
-      {
-        "claim": "Botanical description and Florida winter timing",
-        "note": "Not stated in EP141; EP577 covers ornamental crop production. Confirm against a UF/IFAS lawn-weed page at review."
-      }
-    ],
+    "verification": [],
     "slug": "common-chickweed",
     "common_name": "Common Chickweed",
     "aliases": [
@@ -2370,8 +2361,9 @@
       "https://edis.ifas.ufl.edu/ep141"
     ],
     "review": {
-      "status": "draft",
-      "notes": "Draft for owner catalog review (2026-09-30 yard-rotation species set). EP577 is written for ornamental crop production and EP141 has no per-species description, so the plant description is general botany and peak_months [1, 2, 3] come from the owner brief."
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-28, words and pictures. Plant description, including rooting at the leaf nodes, checked against the NC State plant page; UF/IFAS calls it a Florida winter annual. Peak months are the owner's. EP577 is written for ornamental crop production and EP141 has no per-species description, so the plant description is general botany and peak_months [1, 2, 3] come from the owner brief.",
+      "approval_hash": "6fde2a0528a9a355f6f1b4f13407085ce6ecaa0b99adc4515573b9275f2dfefe"
     },
     "plant": {
       "type": "broadleaf",
@@ -2435,12 +2427,7 @@
     "risk": "low",
     "action": "fix_conditions",
     "season_basis": "observed",
-    "verification": [
-      {
-        "claim": "Flower color, capsule shape and Florida winter timing",
-        "note": "MREC page returned 200 but its description text was not read line by line; details are general botany plus the owner brief. Confirm at review."
-      }
-    ],
+    "verification": [],
     "slug": "carolina-geranium",
     "common_name": "Carolina Geranium",
     "aliases": [
@@ -2494,8 +2481,9 @@
       "https://mrec.ifas.ufl.edu/resources/weedsbyflowercolor/pinkorblue/geraniumcarolinianum/"
     ],
     "review": {
-      "status": "draft",
-      "notes": "Draft for owner catalog review (2026-09-30 yard-rotation species set). Source is the UF/IFAS MREC weed-by-flower-color page; peak_months [1, 2, 3] come from the owner brief."
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-28, words and pictures. Leaves, flowers and beaked capsule checked against the NC State plant page, which lists Florida. Peak months are the owner's; no Florida page gives a month. Source is the UF/IFAS MREC weed-by-flower-color page; peak_months [1, 2, 3] come from the owner brief.",
+      "approval_hash": "bcd571fc48ba3712527eadffd1b61e07062b9aa703a324b500817918576c60cc"
     },
     "plant": {
       "type": "broadleaf",

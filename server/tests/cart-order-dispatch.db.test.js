@@ -21,7 +21,7 @@ const { purchaseOrderMatches } = require('../services/purchase-receipts/siteone-
 jest.setTimeout(60000);
 const HOUR = 3600 * 1000;
 const FINAL = 'final claim check';
-const GATES = { AUTO_ORDER_MAX_PER_ORDER_CENTS: '35000', AUTO_ORDER_MAX_MONTHLY_CENTS: '40000', GATE_OFFICE_CART_ORDERS: 'true', GATE_AUTO_ORDER: 'true', GATE_AUTO_ORDER_SITEONE: 'true', SITEONE_ORDER_RUNNER: 'mac' };
+const GATES = { AUTO_ORDER_MAX_PER_ORDER_CENTS: '35000', AUTO_ORDER_MAX_WEEKLY_CENTS: '40000', GATE_OFFICE_CART_ORDERS: 'true', GATE_AUTO_ORDER: 'true', GATE_AUTO_ORDER_SITEONE: 'true', SITEONE_ORDER_RUNNER: 'mac' };
 const env = { ...GATES };
 
 test('the parts of a total always add up to it', () => {
@@ -163,10 +163,10 @@ const SKIP = !process.env.DATABASE_URL;
     await tap(big, 30000, 32000);
     expect(await run(store(32000))).toMatchObject([{ status: 'placed' }]); // three checks of $320 are still $320 of the $400
     const more = [await put('C-3', 40), await put('D-4', 40)];
-    process.env.AUTO_ORDER_MAX_MONTHLY_CENTS = '50000'; // the month filled up after the tap
+    process.env.AUTO_ORDER_MAX_WEEKLY_CENTS = '50000'; // the week filled up after the tap
     await tap(more, 8000, 8001);
-    process.env.AUTO_ORDER_MAX_MONTHLY_CENTS = '40000';
-    expect(await run(store(8001))).toMatchObject([{ reason: 'over_monthly_cap' }]);
+    process.env.AUTO_ORDER_MAX_WEEKLY_CENTS = '40000';
+    expect(await run(store(8001))).toMatchObject([{ reason: 'over_weekly_cap' }]);
     await tap(more, 8000);
     expect(await run(store(8000))).toMatchObject([{ status: 'placed' }]);
   });
@@ -337,7 +337,7 @@ const SKIP = !process.env.DATABASE_URL;
     expect(await run(place)).toEqual([]);
   });
 
-  test.each([['given in a test run', (cart) => cart], ['that does not say which it was', ({ testRun: _unknown, ...cart }) => cart]])('an approval %s, still waiting when ordering turns live, buys nothing', async (_what, stored) => {
+  test.each([['given in a test run', (cart) => cart], ['that does not say which it was', ({ test: _unknown, ...cart }) => cart]])('an approval %s, still waiting when ordering turns live, buys nothing', async (_what, stored) => {
     const ids = await three();
     await expect(run(jest.fn(async () => { throw failure('Chrome is not reachable', { runLevel: true, clicked: false }); }))).rejects.toThrow('Chrome is not reachable');
     for (const id of ids) { const { metadata } = await row(id); await mockTrx('product_restock_requests').where({ id }).update({ metadata: JSON.stringify({ ...metadata, cart: stored(metadata.cart) }) }); }

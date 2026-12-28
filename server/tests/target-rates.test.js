@@ -53,6 +53,7 @@ test('the 25 answers give the amounts on the owner\'s sheet, starting on medium'
   expect(inTank(usesOf('Talstar P')['Fire ants, lawn'])).toEqual([1.2, 1.6, 2]);
   expect(inTank(usesOf('Halo 75WDG Select')['Nutsedge, whole lawn'])).toEqual([0.87, 1.3, 1.73]);
   expect(inTank(usesOf('Halo 75WDG Select')['Nutsedge spots'])).toEqual([1.8]);
+  expect(usesOf('Empero Herbicide')).toEqual(usesOf('Halo 75WDG Select'));
   expect(inTank(usesOf('Dismiss NXT')['Yellow nutsedge'])).toEqual([0.46, 0.57, 0.68]);
   expect(inTank(usesOf('SpeedZone Southern')['Broadleaf weeds'])).toEqual([1.4, 2.2, 3]);
   expect(inTank(usesOf('LESCO Stonewall 4L Herbicide').Goosegrass)).toEqual([0.97, 1.1, 1.46]);
@@ -98,4 +99,16 @@ test('Gentrol Complete has the label\'s three rates; regular Gentrol is one fixe
   const regular = usesOf('Gentrol IGR')['German roaches'];
   expect(regular.steps).toBeUndefined();
   expect(regular).toMatchObject({ rateMin: 1, defaultRate: 1, rateMax: 1, unit: 'fl oz' });
+});
+
+test('a dry rate said in words is the rate the amount is worked out from', () => {
+  const said = /^([\d./]+) (oz|lb) (?:per ([\d,]+) sq ft|an acre)$/;
+  const uses = Object.values(require('../config/target-rates')).flat().filter(({ basis, unit, rateText }) => basis === 'per_1000' && unit === 'lb' && rateText);
+  expect(uses.length).toBeGreaterThan(3);
+  for (const { rateText, defaultRate } of uses) {
+    const [, amount, unit, area] = rateText.match(said);
+    const [top, bottom = 1] = amount.split('/').map(Number);
+    const pounds = top / bottom / (unit === 'oz' ? 16 : 1);
+    expect([rateText, ((pounds / (area ? Number(area.replace(',', '')) : 43560)) * 1000).toFixed(4)]).toEqual([rateText, defaultRate.toFixed(4)]);
+  }
 });

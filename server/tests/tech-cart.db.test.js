@@ -20,7 +20,7 @@ const { buildOrderCart } = require('../services/procurement/order-cart');
 const { dispatchCartOrders } = require('../services/procurement/cart-order-dispatch');
 const { priceAndBuy } = require('./helpers/cart-two-taps');
 
-const LIMITS = { GATE_TECH_CART_ORDERS: 'true', GATE_AUTO_ORDER: 'true', GATE_AUTO_ORDER_SITEONE: 'true', AUTO_ORDER_MAX_PER_ORDER_CENTS: '70000', AUTO_ORDER_MAX_MONTHLY_CENTS: '200000' };
+const LIMITS = { GATE_TECH_CART_ORDERS: 'true', GATE_AUTO_ORDER: 'true', GATE_AUTO_ORDER_SITEONE: 'true', AUTO_ORDER_MAX_PER_ORDER_CENTS: '70000', AUTO_ORDER_MAX_WEEKLY_CENTS: '50000' };
 
 jest.setTimeout(60000);
 const SKIP = !process.env.DATABASE_URL;
@@ -69,8 +69,8 @@ const SKIP = !process.env.DATABASE_URL;
     expect(await spentBy(tech)).toBe(21400);
   });
 
-  test('what was bought this week counts toward $500, at the store total; one more dollar says over the limit', async () => {
-    await bought(await put(300), 30000);
+  test('what the company bought this week counts toward the one limit, whoever it was for; one more dollar says over the limit', async () => {
+    await mockTrx('vendor_orders').insert({ restock_request_id: await put(300, { by: other }), vendor_id: auto, adapter: 'siteone', status: 'placed', amount_cents: 30000, placed_at: new Date() });
     expect((await order(await put(200))).why).toBeNull();
     const over = await put(201);
     expect((await techCart.readTechCart({ techId: tech })).lines.find((l) => l.requestId === over).why).toBe('over_limit');
@@ -90,7 +90,7 @@ const SKIP = !process.env.DATABASE_URL;
     expect((await order(await put(20, { store: byHand }))).why).toBe('store_by_hand');
   });
 
-  test('last week, a declined line and another technician do not use up the limit; a placed order counts what it cost', async () => {
+  test('spent this week leaves out last week and another technician, and counts a placed order at what it cost', async () => {
     const lastWeek = await put(400);
     await bought(lastWeek, 40000);
     await mockTrx.raw("update product_restock_requests set metadata = jsonb_set(metadata, '{cart,at}', to_jsonb((now() - interval '8 days')::text)) where id = ?", [lastWeek]);

@@ -61,7 +61,7 @@ let mockPg;
 jest.setTimeout(120000);
 
 postgres('complete_visit on real Postgres', () => {
-  const GATES = ['GATE_IB_PLATFORM', 'GATE_IB_COMPLETE_VISIT', 'GATE_RESERVICE_ASKS'];
+  const GATES = ['GATE_IB_PLATFORM', 'GATE_IB_COMPLETE_VISIT', 'GATE_IB_COMPLETE_TREE_LAWN', 'GATE_IB_COMPLETE_TRAP_MOSQUITO', 'GATE_IB_COMPLETE_TERMITE', 'GATE_RESERVICE_ASKS'];
   const saved = {}; const made = [];
   const product = { id: randomUUID(), name: `Fixture Barrier ${randomUUID().slice(0, 8)}` };
   let tool; let techId;
@@ -158,6 +158,60 @@ postgres('complete_visit on real Postgres', () => {
     expect(await printed(record.id)).toBe('Treated the outside of the home for ants.');
     const frozen = (typeof record.service_data === 'string' ? JSON.parse(record.service_data) : record.service_data).reserviceAsks;
     expect(frozen.answers).toEqual({ [asked.customer_reported[0].item_id]: { answer: 'treated', productIds: [product.id] } });
+  });
+
+  test.each([
+    ['tree_shrub_6week', { method: 'foliar_spray' }, {}, 'foliar_spray', null],
+    ['lawn_re_service', { method: 'broadcast_spray', sqft: 5000 }, { is_recurring: false, is_callback: true }, 'broadcast_spray', 5000],
+  ])('%s: completes with its own findings, prints the approved report and texts once', async (key, applied, visit, method, sqft) => {
+    const f = await seed(key, { visit });
+    const extra = { areas: undefined, products: [{ name: product.name, amount: 4, unit: 'oz', ...applied }], report: 'Treated the plants and grass at the front.' };
+    const card = await run(f, null, extra);
+    expect(card).toMatchObject({ preview: true });
+    expect(await statusOf(f)).toBe('confirmed');
+    expect(await run(f, card, extra)).toMatchObject({ success: true });
+    expect(await statusOf(f)).toBe('completed');
+    const record = await mockPg('service_records').where({ customer_id: f.customerId }).first();
+    const line = await mockPg('service_products').where({ service_record_id: record.id }).first();
+    expect(line).toMatchObject({ product_name: product.name, amount_unit: 'fl_oz', application_method: method });
+    expect([Number(line.total_amount), line.area_value == null ? null : Number(line.area_value)]).toEqual([4, sqft]);
+    expect(await printed(record.id)).toBe('Treated the plants and grass at the front.');
+    expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
+    expect(await mockPg('invoices').where({ customer_id: f.customerId })).toHaveLength(card.bill.invoice ? 1 : 0);
+  });
+
+  test.each([
+    ['rodent_trapping', { price: 195 }, { traps: { set: 6, rodent: 'Roof rat' } }, []],
+    ['rodent_trapping_followup', {}, { traps: { checked: 2, caught: 1, caught_in: [1], not_reached: [3], rodent: 'Roof rat' } }, []],
+    ['mosquito_monthly', { is_recurring: true }, { tank_gallons: 3 }, [['Suspend Polyzone', 3.3], ['Tekko Pro IGR', 3]]],
+    ['mosquito_monthly', { is_recurring: true }, { products: [{ name: 'dunk', amount: 2, unit: 'each' }] }, [['Summit Mosquito Dunk Tablets', 2]]],
+    ['mosquito_one_time', {}, { products: [{ name: 'Suspend Polyzone', amount: 3, unit: 'fl oz' }] }, [['Suspend Polyzone', 3]]],
+    ['termite_trenching', { price: 900 }, { products: [{ name: 'Termidor SC' }], termite: { feet: 120, depth_ft: 1, notice_posted: true } }, [['Termidor SC', 38.4]]],
+    ['foam_drill', {}, { products: [{ name: 'Termidor Foam', amount: 20, unit: 'oz' }], termite: { notice_posted: true, areas: ['Wall void'] } }, [['Termidor Foam', 20]]],
+  ])('%s: completes with its own findings, prints the approved report and texts once', async (key, { price = null, ...visit }, said, used) => {
+    const f = await seed(key, { price, visit: { is_recurring: false, ...visit } });
+    const mapped = Boolean(said.traps?.caught_in);
+    if (mapped) {
+      await mockPg('termite_stations').insert([1, 2, 3].map((n) => ({ customer_id: f.customerId, station_number: n, program: 'trapping', owned_by: 'waves', created_at: new Date(Date.now() - 5 * 86400000),
+        geometry_image: JSON.stringify({ type: 'circle', cx: 0.2 * n, cy: 0.5, r: 0.02 }) })));
+    }
+    const extra = { areas: undefined, products: undefined, report: 'Finished the work at the back of the home.', ...said };
+    const card = await run(f, null, extra);
+    expect(card).toMatchObject({ preview: true, bill: { invoice: price ? expect.any(Number) : null } });
+    expect(await run(f, card, extra)).toMatchObject({ success: true, invoice_id: price ? expect.any(String) : null });
+    if (price) expect(Number((await mockPg('invoices').where({ customer_id: f.customerId }).first('total')).total)).toBe(card.bill.invoice);
+    expect(await statusOf(f)).toBe('completed');
+    const record = await mockPg('service_records').where({ customer_id: f.customerId }).first();
+    const lines = await mockPg('service_products').where({ service_record_id: record.id });
+    expect(lines.map((line) => [line.product_name, Number(line.total_amount)]).sort()).toEqual(used);
+    if (said.traps) {
+      const data = typeof record.service_data === 'string' ? JSON.parse(record.service_data) : record.service_data;
+      expect(data.typedReportSnapshot.values).toMatchObject({ species: 'Roof rat', traps_checked: String(said.traps.set ?? said.traps.checked) });
+    }
+    const checks = await mockPg('termite_station_checks as c').join('termite_stations as s', 's.id', 'c.station_id').where({ 's.customer_id': f.customerId }).orderBy('s.station_number').pluck('c.status');
+    expect(checks).toEqual(mapped ? ['activity', 'ok', 'inaccessible'] : []);
+    expect(await printed(record.id)).toContain('Finished the work at the back of the home.');
+    expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
   });
 
   test.each(['pest_rodent_quarterly', 'pest_termite_bait_quarterly', 'pest_initial_german_knockdown', 'german_roach'])('%s is sent to its own sheet', async (key) => {

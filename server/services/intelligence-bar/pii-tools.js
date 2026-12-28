@@ -22,6 +22,10 @@ const REVIEWED_PII_TOOL_NAMES = new Set([
   'switch_appointment_property',
   'update_property_access',
   'add_house_note',
+  // A technician's own words to the office, which can name a customer.
+  'message_office',
+  'add_customer',
+  'book_visit',
   'remember_customer_decision',
   // cancel_plan previews/results echo the customer's name and free-text note.
   'cancel_plan',
@@ -96,6 +100,10 @@ const REVIEWED_PII_TOOL_NAMES = new Set([
   'set_customer_service_contact',
   // get_lawn_stop_context names the customer and property irrigation settings.
   'get_lawn_stop_context',
+  // A customer's visit prices, bills and texts (tech-account-reads.js).
+  'get_visit_prices',
+  'get_customer_billing',
+  'get_customer_texts',
   // update_customer_irrigation previews name the customer, property address, and irrigation settings.
   'update_customer_irrigation',
   // The Agent Review draft tools name the customer, a masked number and the message bodies.

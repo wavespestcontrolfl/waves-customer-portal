@@ -1944,13 +1944,23 @@ function germanRoachCleanoutCostModel(visits, price) {
   };
 }
 
+// One service for German and native roaches (owner 2026-12-27). Gel bait is optional, so it is not promised here.
+const COCKROACH_TREATMENT_DETAIL = 'Treatment for German roaches (the small kitchen and bathroom kind) and the larger native roaches, matched to the kind we find. The second visit is about 14 days after the first.';
+// The first-visit fee of a pest plan, and a stand-alone quote sold by home size.
+const NATIVE_ROACH_DETAIL = 'Heavier treatment for SWFL native roaches (American / palmetto, smoky brown, Australian, Florida woods) — interior spray, bait at hot spots, and perimeter granular.';
+const SIZED_ROACH_DETAIL = {
+  german: 'Heavier treatment for German roaches (the small indoor / kitchen kind) — interior spray, gel bait at hot spots, and a growth regulator to break the breeding cycle.',
+  regular: NATIVE_ROACH_DETAIL,
+  regular_standalone: NATIVE_ROACH_DETAIL,
+};
+
 // The list price of a cockroach line, with the size evidence behind it. A new stand-alone treatment is one price for a home, the
 // German cleanout's (owner 2026-12-27), so size neither prices it nor holds it, on the quote or on any replay of it. The first-visit
 // fee a pest plan adds reads its size scale, and so does a stand-alone quote sold by size (soldTerms.sized, from
 // estimate-german-roach-replay.js), which keeps its stored price when it has one.
 function roachListPrice(property, { scaleKey, soldTerms, buildingSizeMeasured }) {
   if (scaleKey === 'regular_standalone' && !soldTerms?.sized) {
-    return { price: soldTerms?.price || SPECIALTY.germanRoach.price, reviewReasons: [], warnings: [], fields: { pricingModel: 'cockroach_flat' } };
+    return { price: soldTerms?.price || SPECIALTY.germanRoach.price, detail: COCKROACH_TREATMENT_DETAIL, reviewReasons: [], warnings: [], fields: { pricingModel: 'cockroach_flat', catalogServiceKey: 'cockroach_control' } };
   }
   const scale = PEST.pestInitialRoach?.[scaleKey];
   if (!Array.isArray(scale) || scale.length === 0) return null;
@@ -1958,6 +1968,7 @@ function roachListPrice(property, { scaleKey, soldTerms, buildingSizeMeasured })
   const bracket = scale.find((b) => size.footprint < b.sqft) || scale[scale.length - 1];
   return {
     price: soldTerms?.price || bracket.price,
+    detail: SIZED_ROACH_DETAIL[scaleKey],
     reviewReasons: [...size.manualReviewReasons, ...(buildingSizeMeasured === false ? ['building_size_unmeasured_pest_footprint'] : [])],
     warnings: size.warnings,
     fields: {
@@ -2029,7 +2040,7 @@ function pricePestInitialRoach(property, options = {}) {
     ...roachMeta.roachWarnings,
     ...severityMeta.warnings,
     ...(severityMeta.severity === 'severe' && isGerman
-      ? ['Severe German roach activity should use German Roach Cleanout, not only the one-time German Cockroach Treatment.']
+      ? ['Severe German roach activity should use the two-visit Cockroach Treatment, not only the one-time German Cockroach Treatment.']
       : []),
     ...(overrideProvided && !overrideValid
       ? ['Ignoring invalid initial roach fee override — the bracket price applies. Enter a positive dollar amount to override.']
@@ -2050,14 +2061,11 @@ function pricePestInitialRoach(property, options = {}) {
       ? Math.round(Number(displayConfig.treatments))
       : 1);
   const treatmentsNote = `Includes ${treatments} treatment visit${treatments === 1 ? '' : 's'}.`;
-  const baseDetail = isGerman
-    ? 'Heavier treatment for German roaches (the small indoor / kitchen kind) — interior spray, gel bait at hot spots, and a growth regulator to break the breeding cycle.'
-    : 'Heavier treatment for SWFL native roaches (American / palmetto, smoky brown, Australian, Florida woods) — interior spray, bait at hot spots, and perimeter granular.';
   const roachCosting = roachInitialCostModel({ roachType, standalone, treatments, price });
   return {
     service: 'pest_initial_roach',
     label,
-    detail: `${baseDetail} ${treatmentsNote}`,
+    detail: `${list.detail} ${treatmentsNote}`,
     treatments,
     // Emitted under its OWN name: `serviceKey` is an engine-family field
     // other pricers already use (priceFlea → 'flea'), never a catalog key

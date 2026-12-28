@@ -33,6 +33,7 @@ router.use(adminAuthenticate, requireTechOrAdmin);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ASSET_TAG_MAX = 50;
 const LOCATION_MAX = 100;
+const PLATE_MAX = 20;
 
 // undefined = the body did not carry the key (leave the column alone);
 // null or blank = clear it.
@@ -101,13 +102,14 @@ async function custodyFields(body, { selfId = null } = {}) {
   const checks = [
     ['asset_tag', optionalText(body.asset_tag, ASSET_TAG_MAX)],
     ['location', optionalText(body.location, LOCATION_MAX)],
+    ['license_plate', optionalText(body.license_plate, PLATE_MAX)],
     ['condition_rating', conditionValue(body.condition_rating)],
     ['current_miles', milesValue(body.current_miles)],
     ['kit_key', kitKeyValue(body.kit_key)],
     ['assigned_vehicle_id', await vehicleTarget(body, selfId)],
   ];
   for (const [key, result] of checks) {
-    if (result.error) return { error: key === 'asset_tag' || key === 'location' ? `${key} ${result.error}` : result.error };
+    if (result.error) return { error: ['asset_tag', 'location', 'license_plate'].includes(key) ? `${key} ${result.error}` : result.error };
     if (!result.skip) values[key] = result.value;
   }
   // Recategorizing a row as a vehicle drops any truck it rode on.

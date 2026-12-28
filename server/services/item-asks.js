@@ -1,10 +1,11 @@
 /**
  * "Not listed? Ask for it" on the Order screen (owner 2026-12-23): a technician asks for a product or a piece of equipment
- * that is not in Inventory or Equipment, and the office buys it, adds it, or says no.
+ * that is not in Inventory or Equipment, and the office buys it, adds it, or says no. The office puts one on the list itself
+ * the same way, there or from a Diagnose answer (owner 2026-12-28).
  *
  * - An ask buys nothing and adds nothing. Only the office's own Save on the usual form adds an item.
  * - A technician reads and writes only their own asks, and is never told that a product exists but is hidden from them.
- * - The office gets one in-app alert per ask. No text, no email.
+ * - The office gets one in-app alert per technician's ask, and none for its own. No text, no email.
  */
 const db = require('../models/db');
 const logger = require('./logger');
@@ -71,9 +72,9 @@ async function findSent(clientId, technicianId) {
   return row || null;
 }
 
-// Saves one ask for the signed-in technician. A resend with the same clientId answers with the first copy and tells
+// Saves one ask for the signed-in login. A resend with the same clientId answers with the first copy and tells
 // nobody again. The answer never says whether the item exists.
-async function createAsk({ login, body, files = [] }) {
+async function createAsk({ login, isAdmin = false, body, files = [] }) {
   const ask = readAsk(body);
   assertPhotos(files);
   const sent = await findSent(ask.clientId, login.id);
@@ -86,7 +87,7 @@ async function createAsk({ login, body, files = [] }) {
       technician_id: login.id, technician_name: login.name || null, client_id: ask.clientId, kind: ask.kind,
       name: ask.name, quantity: ask.quantity, reason: ask.reason, photos: JSON.stringify(photos),
     }).onConflict('client_id').ignore().returning('*');
-    if (row) await tellOffice(trx, row);
+    if (row && !isAdmin) await tellOffice(trx, row);
     return row;
   }).catch(async (err) => {
     // Refused, so never saved. Any other failure may still have been saved, and its photos stay.
@@ -160,6 +161,14 @@ async function listAsks({ isAdmin, technicianId, status = 'active', askId }) {
   return Promise.all(rows.map((row) => shape(row, findOnFile)));
 }
 
+// Name -> how a screen says it is on the list already. A technician is told which are their own, never who else asked.
+async function openAskLabels({ kind, names, viewer }) {
+  if (!names.length) return new Map();
+  const rows = await db('item_asks').where({ kind, status: 'open' }).whereIn('name', names).select('name', 'technician_id');
+  const mine = (name) => !viewer.isAdmin && rows.some((row) => row.name === name && row.technician_id === viewer.actorId);
+  return new Map(rows.map(({ name }) => [name, mine(name) ? 'Asked' : 'On the list']));
+}
+
 async function countOpenAsks({ technicianId } = {}) {
   const query = db('item_asks').where({ status: 'open' });
   if (technicianId !== undefined) query.where({ technician_id: technicianId });
@@ -199,4 +208,4 @@ async function addForAsk(askId, kind, create) {
   });
 }
 
-module.exports = { createAsk, listAsks, countOpenAsks, closeAsk, addForAsk };
+module.exports = { createAsk, listAsks, openAskLabels, countOpenAsks, closeAsk, addForAsk };

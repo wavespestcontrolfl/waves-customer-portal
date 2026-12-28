@@ -1,7 +1,7 @@
 const { createHash } = require('node:crypto');
 const { MATCH_RULES, matchServiceProtocol, monthVisit, followupVisitMatch } = require('./protocol-matcher');
 const { addonProgramKey, procedureOnlySpec, noProtocolNote, isTankMixable, normalizeSprayerKey, BILLING_ONLY_KEYS: billing } = require('./job-card');
-const { gearForVisit } = require('./visit-gear');
+const { gearForVisit, withLawnRig } = require('./visit-gear');
 const { lawnProtocols, lawnV13AnyGrassTrack } = require('./lawn-program');
 const { treeShrubFieldGuide } = require('./tree-shrub-field-guide');
 const { matchFieldChecklist } = require('./protocol-field-checklists');
@@ -215,7 +215,7 @@ async function sopGear(db, service, sources, catalog) {
   });
   const gear = await gearForVisit({ conn: db, products, facts: { serviceId: service.id, serviceType: service.name, serviceKey: service.serviceKey,
     serviceCategory: service.category, isLawn: service.isLawn, protocolVisit: service.checklist ? null : `${service.programKey}/${service.visitNumber}` } });
-  return (gear || []).map(({ checklist, flow, ...item }) => item);
+  return withLawnRig(gear || []).map(({ checklist, flow, ...item }) => item);
 }
 
 async function fieldService(db, protocols, id, options) {
@@ -280,6 +280,7 @@ function renderServiceSopPdf(detail) {
     title: service.name, eyebrow: labels.eyebrow, reference: generatedDate, tagline: labels.tagline, footer: `Rev ${revision}  /  ${generatedDate}`,
     sections: [
       { lines: textLines([detail.effectiveDate && 'Effective ' + detail.effectiveDate, about || 'Service procedure', labels.notice].filter(Boolean)) },
+      { title: 'Price', lines: textLines((detail.priceList || []).flatMap(({ title, rows }) => rows.map(({ label, price }) => `${title}: ${label}, ${price}`))) },
       { title: safety, lines: textLines(detail.safetyRules) },
       { title: steps, lines: textLines(detail.primaryLines) },
       { title: ifNeeded, lines: textLines(detail.secondaryLines) },

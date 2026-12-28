@@ -6,6 +6,8 @@ import React, { createContext, useContext } from 'react';
 // { open, disabled }; no `open` (a page that mounts no details sheet, or a saved visit) = no button,
 // or `fallback` in its place.
 export const VisitDetailsContext = createContext(null);
+// Opens the customer's record over a Complete sheet, which waits behind it with everything kept. Null where nothing can wait.
+export const CustomerRecordContext = createContext(null);
 // Tells the sheet it holds work that Close would lose, for a change no input or button press shows it (useFastCompleteCloseGuard).
 export const SheetEditedContext = createContext(() => {});
 // A video or photos still being read (useVisitCapture), which the footer waits for: [{ hold, late }, set]. `hold` holds the button; `late` lines do not.

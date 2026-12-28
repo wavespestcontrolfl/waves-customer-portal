@@ -201,7 +201,7 @@ const TECH_360_SERVICE_FIELDS = [
   'customer_interaction_source', 'service_tier', 'service_tier_source',
   'visit_number', 'started_at', 'arrived_at', 'actual_start_time', 'check_in_time',
   'ended_at', 'completed_at', 'actual_end_time', 'check_out_time',
-  'created_at', 'updated_at',
+  'created_at', 'updated_at', 'diagnoses',
 ];
 
 // Customer 360 appointment consumers need identity, timing, assignment and
@@ -420,12 +420,11 @@ const SERVICE_KEY_ALIASES = {
   mosquito: ['mosquito_monthly'],
   termite_bait: ['termite_bait'],
   termite_bait_installation: ['termite_bait'],
-  rodent_bait: ['rodent_bait_quarterly', 'rodent_monitoring'],
-  rodent_bait_station: ['rodent_bait_quarterly', 'rodent_monitoring'],
-  rodent_bait_stations: ['rodent_bait_quarterly', 'rodent_monitoring'],
-  rodent_monitoring: ['rodent_monitoring'],
-  rodent_trapping: ['rodent_exclusion'],
-  rodent_exclusion: ['rodent_exclusion'],
+  rodent_bait: ['rodent_bait_quarterly'],
+  rodent_bait_station: ['rodent_bait_quarterly'],
+  rodent_bait_stations: ['rodent_bait_quarterly'],
+  rodent_sanitation: ['rodent_sanitation_standard'],
+  rodent_exclusion: ['rodent_exclusion_only'], // the key itself is the old two-in-one service, no longer sold
   trenching: ['termite_liquid'],
   termite_liquid: ['termite_liquid'],
   wdo: ['wdo_inspection'],
@@ -614,7 +613,7 @@ function lineServiceCatalogMatch(line, serviceIndex) {
     ...aliasCandidatesForKey(explicitKey, line),
     ...aliasCandidatesForKey(rawKey, line),
     ...aliasCandidatesForKey(labelKey, line),
-  ].filter(Boolean);
+  ].filter((key) => key && key !== 'rodent_exclusion');
 
   // Recurring palm (owner ruling 2026-08-11, codex #3349 r3 P1): the
   // estimator's two-application palm line carries service 'palm_injection',
@@ -776,9 +775,8 @@ function lineServiceCatalogMatch(line, serviceIndex) {
 
   const text = `${rawKey} ${labelKey}`.replace(/_/g, ' ');
   const pick = (...keys) => keys.map((key) => serviceIndex.byKey.get(key)).find(Boolean);
-  if (/rodent|rat|mouse/.test(text) && /monitor|monthly/.test(text)) return pick('rodent_monitoring');
-  if (/rodent|rat|mouse/.test(text) && /bait|station/.test(text)) return pick('rodent_bait_quarterly') || pick('rodent_monitoring');
-  if (/rodent|rat|mouse|exclusion|trapping/.test(text)) return pick('rodent_exclusion');
+  if (/rodent|rat|mouse/.test(text) && /bait|station|monitor|monthly/.test(text)) return pick('rodent_bait_quarterly');
+  if (/trapping|exclusion/.test(text)) return pick(/trapping/.test(text) ? 'rodent_trapping' : 'rodent_exclusion_only');
   if (/termite|wdo|subterranean|sentricon/.test(text) && /install|station|bait/.test(text)) return pick('termite_bait');
   if (/termite|wdo/.test(text) && /inspect|letter/.test(text)) return pick('wdo_inspection');
   if (/termite|trench|liquid/.test(text)) return pick('termite_liquid');
@@ -789,7 +787,7 @@ function lineServiceCatalogMatch(line, serviceIndex) {
   // tick-only lines go to the separate tick_control service. Flea is tested
   // first so a combined "flea and tick" line keeps resolving to flea_tick.
   if (/flea/.test(text)) return pick('flea_tick');
-  if (/tick/.test(text)) return pick('tick_control') || pick('flea_tick');
+  if (/tick/.test(text)) return pick('tick_control', 'flea_tick');
   if (/fire\s*ant/.test(text)) return pick('fire_ant');
   if (/bee|wasp|hornet|yellow/.test(text)) return pick('bee_wasp_removal');
   if (/pest|roach|ant|spider/.test(text)) {
@@ -2111,6 +2109,10 @@ function mapAnnualPrepayTerm(term) {
     updatedAt: term.updated_at,
   };
 }
+
+// The Billing tab as a technician reads it, for the customer screen and the Intelligence Bar.
+const billingForTechnician = (req, customerId) => require('../services/customers/tech-customer-billing')
+  .techCustomerBilling(req, customerId, { mapAnnualPrepayTerm, dateOnlyForApi });
 
 function adminNotificationPrefsDbUpdates(body = {}, existing = {}) {
   const dbUpdates = {};
@@ -4042,7 +4044,7 @@ router.get('/:id', async (req, res, next) => {
     });
     if (!isTechnician) return res.json(payload);
     const techPayload = techSafe360Payload(payload, { technicianId: req.technicianId });
-    const billing = await require('../services/customers/tech-customer-billing').techCustomerBilling(req, c.id, { mapAnnualPrepayTerm, dateOnlyForApi });
+    const billing = await billingForTechnician(req, c.id);
     const bookFor = await require('../services/tech-book-visit').newCustomerBooker(req, c.id);
     res.json({ ...techPayload, ...billing, bookFor });
   } catch (err) { next(err); }
@@ -7627,6 +7629,7 @@ function refundPaymentFromBar({ customerId, paymentId, amount, actor }) {
   });
 }
 module.exports.refundPaymentFromBar = refundPaymentFromBar;
+module.exports.billingForTechnician = billingForTechnician;
 module.exports.setCustomerBillToFromBar = setCustomerBillToFromBar;
 module.exports.setServiceContactsFromBar = setServiceContactsFromBar;
 module.exports.setCustomerAddressFromPick = setCustomerAddressFromPick;

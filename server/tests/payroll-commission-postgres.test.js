@@ -439,6 +439,21 @@ postgres('payroll commission ledger', () => {
         expect(proof.ownSoldPlanLines.some((l) => l.status === 'paid' && l.paidCents === 2092)).toBe(true);
         expect(JSON.stringify(proof.ownSoldPlanLines)).not.toMatch(/Morgan|Member/i);
 
+        // The technician's own lines name the customer, and add up to what payroll paid: the refund offset is already in them.
+        const { readCommissionLines } = require('../services/tech-scoreboard-pay-lines');
+        const { readCommission } = require('../services/tech-rewards-scoreboard');
+        const yearLines = await readCommissionLines(trx, tech, '2027-08-15');
+        expect(yearLines.map(({ cents, half, rateBps, date, status }) => [cents, half, rateBps, date, status])).toEqual([
+          [1882, 'Second visit', 1000, '2027-07-28', 'paid'],
+          [2093, 'Second visit', 750, '2027-07-13', 'paid'],
+          [2092, 'Day 180', 750, '2027-07-09', 'paid'],
+          [2093, 'Second visit', 750, '2027-02-15', 'paid'],
+        ]);
+        expect(yearLines.every((l) => l.customerName === 'Morgan Member' && l.planLabel === 'Pest plan')).toBe(true);
+        expect(yearLines.reduce((total, l) => total + l.cents, 0)).toBe((await readCommission(trx, tech, '2027-08-15')).paidCents);
+        // The latest paycheck holds only the line it paid.
+        expect(proof.latestCheck).toMatchObject({ commissionCents: 1882, payLines: [{ cents: 1882, customerName: 'Morgan Member' }] });
+
         // Automatic Stripe full-refund (status='refunded', NULL refund_amount -> showsFullRefund!) persisted with 12-month cutoff
         const invC = await mintedInvoice(cust, planCEst, { subtotal: '558.00', total: '558.00' });
         await payment(cust, invC, '2027-07-29', '558.00', { status: 'refunded', refund_amount: null });

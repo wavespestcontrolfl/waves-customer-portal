@@ -1,6 +1,7 @@
 // Pure unit tests for Scoreboard v2 helpers (tech-scorecard-v2-scoreboard.js).
 jest.mock('../models/db', () => jest.fn());
 
+const { MONTHLY_DEFAULT_WEIGHTS } = require('../services/tech-scorecard-v2-calc');
 const {
   __private: {
     resolveTargetMonth,
@@ -37,6 +38,7 @@ describe('resolveTargetMonth & buildAvailableMonths', () => {
 describe('formatParts & describePartDetail', () => {
   test('formats all six Scorecard v2 parts with owner_missing and low_volume wording and zero ownerRating', () => {
     const parts = formatParts({
+      weights: MONTHLY_DEFAULT_WEIGHTS,
       effectiveParts: {
         callbacks: { status: 'scored', score: 100 },
         arrival: { status: 'scored', score: 92 },
@@ -49,7 +51,7 @@ describe('formatParts & describePartDetail', () => {
         callbacks: { callbacks: 1, completedVisits: 60 },
         arrival: { workedDays: 20, firstStopOnTimeDays: 19, onTimeStops: 57, measuredStops: 60 },
         productUse: { deviationPct: 8, totals: { serviceCount: 40, buyCount: 6 } },
-        truck: { totalChecks: 0, passedChecks: 0, failedChecks: 0 },
+        truck: null,
         closeout: { onTime: 59, owed: 60 },
         reviews: { reviewCount: 3 },
       },
@@ -59,7 +61,7 @@ describe('formatParts & describePartDetail', () => {
     expect(parts.find((p) => p.key === 'productUse').detail).toBe('Full points for now. Product use is not scored yet.');
     expect(parts.find((p) => p.key === 'truck').detail).toMatch(/Re-weighted/i);
     expect(parts.find((p) => p.key === 'callbacks').detail).toContain('1 return visit across 60');
-    expect(describePartDetail('truck', 'scored', { totalChecks: 4, passedChecks: 3, failedChecks: 1 })).toContain('3/4');
+    expect(describePartDetail('truck', 'scored', { done: 3, due: 4 })).toBe('3 of 4 done on time.');
   });
 });
 
@@ -96,7 +98,9 @@ describe('summarizeMonthlyReviews', () => {
     });
     expect(capped.latestReview.overCap).toBe(true);
     expect(capped.latestReview.amountCents).toBe(0);
-    expect(capped.recent).toHaveLength(3);
+    // Every review of the month is listed, and the list adds up to what was earned.
+    expect(capped.lines).toHaveLength(16);
+    expect(capped.lines.reduce((total, line) => total + line.amountCents, 0)).toBe(capped.earnedCents);
   });
 
   test('includes paid reviews and step catch-ups (both owed and already paid) in monthly earnings total', () => {
@@ -129,7 +133,7 @@ describe('summarizeMonthlyReviews', () => {
     const lowered = summarizeMonthlyReviews(tenPaidPlusOneEarned, loweredPolicy);
     expect(lowered).toMatchObject({ count: 11, paidCount: 10, countedCount: 10, earnedCents: 15000 });
     expect(lowered.latestReview).toMatchObject({ earnedDate: '2027-03-11', amountCents: 0, overCap: true });
-    expect(lowered.recent[1]).toMatchObject({ earnedDate: '2027-03-10', amountCents: 1500, overCap: false });
+    expect(lowered.lines[1]).toMatchObject({ earnedDate: '2027-03-10', amountCents: 1500, overCap: false });
   });
 });
 

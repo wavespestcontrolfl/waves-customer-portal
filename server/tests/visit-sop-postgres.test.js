@@ -21,7 +21,7 @@ const knex = require('knex');
 const logger = require('../services/logger');
 const { checkReviewedRateSources } = require('../services/product-label-rates');
 const migration = require('../models/migrations/20261222050000_visit_sops');
-const { loadVisitSop, saveVisitSop } = require('../services/visit-sop');
+const { keepRevision, loadVisitSop, saveVisitSop } = require('../services/visit-sop');
 const { reportStep, openReports, closeReport } = require('../services/sop-step-reports');
 const { markComplete } = require('../services/track-transitions');
 
@@ -80,6 +80,32 @@ describeDb('SOP on the job (PostgreSQL)', () => {
     const { saved_at: first } = await savedFor(id);
     await saveVisitSop(id);
     expect((await savedFor(id)).saved_at).toEqual(first);
+  });
+
+  test('a tree & shrub visit still to do has its card: the plan, the next visit and the amounts for the home, none of it saved', async () => {
+    const id = await visit('tree_shrub_program', { recurring_pattern: 'bimonthly', scheduled_date: '2026-06-10' });
+    const { customer_id: customerId, service_id: serviceId } = await mockPg('scheduled_services').where({ id }).first();
+    const [{ id: propertyId }] = await mockPg('customer_properties').insert({ customer_id: customerId, address_line1: '1 Fixture Way', city: 'Bradenton',
+      zip: '34205', address_key: `fixture-${id}`, active: true, is_primary: true, bed_sqft: 2000 }).returning('id');
+    await mockPg('scheduled_services').where({ id }).update({ property_id: propertyId });
+    const booked = (day, status) => mockPg('scheduled_services').insert({ customer_id: customerId, property_id: propertyId, service_id: serviceId, service_type: 'Tree & Shrub', scheduled_date: day, status });
+    await booked('2026-07-01', 'cancelled');
+    await booked('2026-08-10', 'pending');
+    // Production's row was added by hand, so no migration has it.
+    if (!await mockPg('products_catalog').whereILike('name', 'Snapshot 2.5TG%').first()) await mockPg('products_catalog').insert({ name: 'Snapshot 2.5TG', category: 'herbicide', active: true });
+    const { treeShrub: card } = await loadVisitSop(id);
+    expect(card).toMatchObject({ month: 'Jun', perYear: 6, nextDay: '2026-08-10' });
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('[tree-shrub'));
+    expect(card.home.beds.sqft).toBe(2000);
+    expect(card.spread.find(({ key }) => key === 'snapshot')).toMatchObject({ lb: 6.8, scoops: 6.5, skip: null });
+    // The office is told about a step of the card; a written line the card took the place of is refused.
+    const { revision, primaryLines: [written] } = await loadVisitSop(id);
+    const report = (step) => reportStep({ visitId: id, technicianId: null, revision, step, note: 'Fixture note' });
+    expect(await report('Spread: Snapshot 2.5TG')).toMatchObject({ statusCode: 201 });
+    expect(await report(written)).toMatchObject({ statusCode: 400 });
+    await saveVisitSop(id);
+    expect((await savedFor(id)).revision).toBe(revision);
+    expect((await mockPg('sop_revisions').where({ revision }).first()).content.treeShrub).toBeUndefined();
   });
 
   test('a lawn visit gets the SOP of its own grass and month, and no grass on file is said, not guessed', async () => {
@@ -176,6 +202,18 @@ describeDb('SOP on the job (PostgreSQL)', () => {
     expect(await loadVisitSop(none)).toEqual({ available: false, unavailableReason: 'No grass type with a lawn program is on file.' });
   });
 
+  test('a pre-treat still to do has its card; the card is never saved with the words, so a finished one has none', async () => {
+    const id = await visit('termite_slab_pretreat');
+    const sop = await loadVisitSop(id);
+    expect(sop.pretreat.products.length).toBeGreaterThan(0);
+    await keepRevision(mockPg, sop);
+    const { content } = await mockPg('sop_revisions').where({ revision: sop.revision }).first('content');
+    expect(content.primaryLines).toEqual(sop.primaryLines);
+    expect(content.pretreat).toBeUndefined();
+    await saveVisitSop(id);
+    expect((await loadVisitSop(id)).pretreat).toBeUndefined();
+  });
+
   test('a visit with no SOP saves why; a failed save never stops the visit from finishing', async () => {
     const id = await visit('pest_general_quarterly', { service_id: null });
     expect(await markComplete(id)).toMatchObject({ ok: true });
@@ -253,6 +291,9 @@ describeDb('SOP on the job (PostgreSQL)', () => {
       const pdf = await fetch(`http://127.0.0.1:${server.address().port}${sop.body.service.pdfUrl}`, { headers: { Authorization: `Bearer ${token}` } });
       expect(pdf.headers.get('content-type')).toBe('application/pdf');
       expect(pdf.headers.get('content-disposition')).toContain(sop.body.revision);
+      const trapping = await visit('rodent_trapping', { technician_id: technicianId, scheduled_date: etDateString() });
+      const { rows } = (await call(`visit-sop/${trapping}`)).body.priceList[0];
+      expect(rows).toContainEqual({ label: 'Each extra check', price: '$95' });
       const report = { revision: sop.body.revision, step: sop.body.primaryLines[0], note: 'The order is wrong' };
       expect((await call(`visit-sop/${other}`)).status).toBe(404);
       expect((await call(`visit-sop/${other}/reports`, report)).status).toBe(404);

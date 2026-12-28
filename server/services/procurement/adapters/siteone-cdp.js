@@ -171,6 +171,9 @@ const SELECTORS = Object.freeze({
   // exactly one shown each → refuse review_fields_unreadable; the first dry run
   // shows the real DOM.
   reviewTender: '.order-rev-paymt-wrapper .marginBottom10, [data-test="payment-method"], .order-summary__payment-method',
+  // Walked live 12-28 with a saved card: the same box reads "Payment Method MasterCard XXXX-6646", with no inner
+  // .marginBottom10. A card is read from the whole box, so anything else named in it is seen too.
+  reviewCard: '.order-rev-paymt-wrapper',
   reviewPickup: '.pickup-location-wrapper, [data-test="pickup-location"], .order-summary__pickup',
   reviewItemCode: 'div.item__code',
   reviewItemBlock: 'xpath=ancestor::*[.//*[contains(@class,"item__qty") or contains(@class,"item__quantity")]][1]',
@@ -860,6 +863,8 @@ async function readReviewField(run, selector, what) {
 // "Payment Method Pay At branch, Lakewood Ranch 238": after the label, the
 // tender is the first comma segment and must be exactly "pay at branch".
 const tenderOf = (text) => text.replace(/^payment method\s*:?\s*/, '').split(',')[0].trim();
+// The two ways to pay are drawn differently on the review page.
+const tenderSelector = (run) => (run.card ? SELECTORS.reviewCard : SELECTORS.reviewTender);
 // The review page pays the way this run chose, and no other. A card's page may not ask for a code either.
 async function checkTender({ page, card, evidence }, tender) {
   if (!card && tenderOf(tender) !== 'pay at branch') throw new RefusedError('not_pay_at_branch', 'SiteOne review: the payment method is not exactly Pay at Branch', evidence);
@@ -880,7 +885,7 @@ async function readPlaceButton(run) {
 // Everything the click is bound to, read from the review page right now.
 async function readReview(run) {
   const { page, storeId, evidence } = run;
-  const tender = await readReviewField(run, SELECTORS.reviewTender, 'payment method');
+  const tender = await readReviewField(run, tenderSelector(run), 'payment method');
   const pickup = await readReviewField(run, SELECTORS.reviewPickup, 'pickup location');
   evidence.reviewTender = tender.slice(0, 80).replace(/\d{5,}/g, '#'); // never more of a card than its last four
   evidence.reviewPickup = pickup.slice(0, 120);
@@ -1021,7 +1026,8 @@ async function bindReviewFields(run, first, items) {
     fields.push({ selector, handle, raw, scope, ...(hidden ? { hidden: true } : {}) });
   };
   for (const [key, check] of BOUND_FIELDS) {
-    const nodes = await shownAll(page, SELECTORS[key]);
+    const selector = key === 'reviewTender' ? tenderSelector(run) : SELECTORS[key];
+    const nodes = await shownAll(page, selector);
     if (key === 'reviewAccount' && nodes.length === 0) {
       const hiddenAcct = (await matches(page, 'input#unitUid')).all;
       if (hiddenAcct.length !== 1) throw new RefusedError('review_fields_unreadable', `SiteOne review: ${hiddenAcct.length} unitUid account fields at the click (expected exactly one)`, evidence);
@@ -1029,7 +1035,7 @@ async function bindReviewFields(run, first, items) {
       continue;
     }
     if (nodes.length !== 1) throw new RefusedError('review_fields_unreadable', `SiteOne review: ${nodes.length} ${key} fields shown at the click (expected exactly one)`, evidence);
-    await bindOne(nodes[0], SELECTORS[key], (raw) => check(run, raw, first));
+    await bindOne(nodes[0], selector, (raw) => check(run, raw, first));
   }
   // Each item's code and quantity are matched inside its own block, not the whole page.
   for (const { code, qty, node, block, qtyNode } of items) {

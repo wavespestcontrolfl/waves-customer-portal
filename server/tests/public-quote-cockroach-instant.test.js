@@ -113,10 +113,11 @@ describe('cockroach_control as a public instant quote', () => {
     const bare = roachLine({ ...BASE_PROPERTY, services: quoteServicesForKey('cockroach_control') });
     const withFreeze = roachLine({ ...BASE_PROPERTY, services: frozen });
     expect(Number(withFreeze.price)).toBe(Number(bare.price));
-    expect(bare.catalogServiceKey).toBeUndefined();
+    // The one-price treatment is the catalog's package however it was quoted (owner 2026-12-27).
+    expect(bare.catalogServiceKey).toBe('cockroach_control');
     // Junk freezes are ignored, never trusted.
     expect(roachLine({ ...BASE_PROPERTY, services: { pestInitialRoach: { roachType: 'regular', packageTreatments: 0, catalogServiceKey: '  ' } } }).treatments).toBe(2);
-    expect(roachLine({ ...BASE_PROPERTY, services: { pestInitialRoach: { roachType: 'regular', packageTreatments: '3' } } }).catalogServiceKey).toBeUndefined();
+    expect(roachLine({ ...BASE_PROPERTY, services: { pestInitialRoach: { roachType: 'regular', packageTreatments: '3' } } }).treatments).toBe(2);
   });
   test("an unmeasured building gets the price too: the home's size never prices the package (owner 2026-12-27)", () => {
     for (const property of [{ homeSqFt: 1200 }, { homeSqFt: 3200 }, { homeSqFt: 2000, buildingSizeMeasured: false }]) {

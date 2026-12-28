@@ -119,6 +119,7 @@ import TreeShrubMixSheet from "../../components/admin/TreeShrubMixSheet";
 import MixSheet from "../../components/protocols/MixSheet";
 import VisitDiagnose, { OVER_VISIT } from "../../components/admin/VisitDiagnose";
 import ServiceMixSheet from "../../components/admin/ServiceMixSheet";
+import EquipmentSection from "../../components/schedule/EquipmentSection";
 import { OnSiteContactSection } from "../../components/schedule/OnSiteContactRow";
 import { ScheduleAccessSection } from "../../components/schedule/ScheduleAccess";
 import LawnMixSheet from "../../components/admin/LawnMixSheet";
@@ -1857,7 +1858,6 @@ const EDIT_FALLBACK_SERVICES = [
     items: [
       { name: "Pest Control Service", serviceKey: "one_time_pest_control" },
       { name: "Mosquito Control Service", serviceKey: "mosquito_one_time" },
-      { name: "Tick Control Service", serviceKey: "tick_control" },
       { name: "Wasp Control Service", serviceKey: "bee_wasp_removal" },
       { name: "Quarterly Pest Control Service", serviceKey: "pest_general_quarterly" },
       { name: "Bi-Monthly Pest Control Service", serviceKey: "pest_general_bimonthly" },
@@ -1867,7 +1867,7 @@ const EDIT_FALLBACK_SERVICES = [
   {
     category: "rodent",
     items: [
-      { name: "Rodent Control Service", serviceKey: "rodent_general_one_time" },
+      { name: "Rodent Inspection Service", serviceKey: "rodent_inspection" },
       { name: "Rodent Trapping Service", serviceKey: "rodent_trapping" },
       { name: "Rodent Exclusion Service", serviceKey: "rodent_exclusion_only" },
       { name: "Dead Rodent Removal", serviceKey: "rodent_dead_animal_removal" },
@@ -1887,10 +1887,9 @@ const EDIT_FALLBACK_SERVICES = [
   {
     category: "termite",
     items: [
-      { name: "Termite Monitoring Service", serviceKey: "termite_monitoring" },
       { name: "Quarterly Termite Active Bait Station Service", serviceKey: "termite_active_bait_quarterly" },
       { name: "Termite Spot Treatment Service", serviceKey: "termite_spot_treatment" },
-      { name: "Termite Trenching Service", serviceKey: "termite_trenching" },
+      { name: "Termite Liquid Treatment Service", serviceKey: "termite_liquid" },
     ],
   },
   {
@@ -7481,9 +7480,20 @@ function VisitSheetButtons({ card, onOpen, D }) {
   const sheets = [
     !card.hideTank && ["tank", "Tank"],
     ["mix", "Other products"],
-    ["lawn", "tree_shrub", "pest"].includes(mixLineOf(card)) && ["photo", "Diagnose"],
   ].filter(Boolean);
   return sheets.map(([sheet, label]) => <button key={sheet} type="button" onClick={() => onOpen(sheet)} style={{ ...D.action, flex: "1 0 auto", whiteSpace: "nowrap" }}>{label}</button>);
+}
+
+// Right under Ask, where the technician is when they spot something (owner 2026-12-28).
+function DiagnoseButton({ card, D }) {
+  const [open, setOpen] = useState(null);
+  if (!["lawn", "tree_shrub", "pest"].includes(mixLineOf(card))) return null;
+  return (
+    <>
+      <button type="button" onClick={() => setOpen("photo")} style={{ ...D.action, width: "100%", marginTop: 10, fontSize: 16 }}>Diagnose</button>
+      <VisitSheets open={open} onOpen={setOpen} card={card} D={D} />
+    </>
+  );
 }
 
 // What those buttons open, over the visit. The rates set in them are kept for its finish screen.
@@ -7557,6 +7567,7 @@ export function JobCardTab({ card, service, dayServices, loading, error, D, lawn
       </OrderProductContext.Provider>
       </OpenProductContext.Provider>
       </VisitRatesContext.Provider>
+      <div style={{ margin: "18px 0" }}><EquipmentSection gear={card.equipment} layer={OVER_VISIT} /></div>
       {lawn && !pending && <LawnNitrogen plan={lawn.plan} D={D} />}
       {card.protocol?.enabled && !pending ? <VisitProtocol key={card.serviceId} card={card} D={D} action={sheetButtons} reference={<StopLookFor card={card} request={adminFetch} D={D} />} /> : <div className="u-scroll-strip" style={{ display: "flex", gap: 8, marginBottom: 20 }}>{sheetButtons}</div>}
       {opened && <StopSheet title={jobCardProductTitle(opened)} onClose={closeSheet} D={D}>{productCard(opened, ProductSheetBody)}</StopSheet>}
@@ -8000,13 +8011,13 @@ export function ProtocolPanel({ service, onClose, dayServices, onOpenDetails, in
             context="dispatch"
             buildPageData={() => ({
               appointment_id: service.id, visit_protocol: visitProtocolForAsk(jobCard, cardPending, pestSize.picked, productWarnings),
-              customer_id: service.customerId,
-              serviceType: panelServiceType,
+              customer_id: service.customerId, serviceType: panelServiceType,
               date: service.scheduledDate || service.date || null,
             })}
             dictationContext={{ customerId: service.customerId }}
             placeholder="Ask about this stop"
           />
+          <DiagnoseButton card={jobCard} D={D} />
         </div>
       )}
       {!jobCardEnabled && !jobCardLoading && <div
@@ -10624,19 +10635,6 @@ export function TreeShrubCloseoutBlock({
           {blocks.length > 4 ? ` ${blocks.length - 4} more warning(s).` : ""} Warning only — you can still complete this visit.
         </div>
       )}
-      <div
-        style={{
-          background: colors.card,
-          border: `1px solid ${colors.border}`,
-          borderRadius: 10,
-          padding: 10,
-          color: colors.muted,
-          fontSize: 12,
-          lineHeight: 1.4,
-        }}
-      >
-        Recommended for Tree &amp; Shrub closeout: ordinance, plant inventory, pollinator status, pest/life stage, YTD Snapshot/fertilizer, product actuals, and photos. Missing items warn without blocking closeout.
-      </div>
       <select
         value={value.ordinanceZone || fertilizerContext?.ordinanceZone || "other_unknown"}
         onChange={(e) => setField("ordinanceZone", e.target.value)}
@@ -11869,6 +11867,11 @@ function completionOutcomeLine({ typedDeliveryMode, completionSmsStatus: sms, co
   return "SMS + Report sent";
 }
 
+// A full form under the customer's record or Details: out of sight, with everything typed in it kept.
+const waitingBehind = (suspended) => (suspended
+  ? { style: { display: "none" }, inert: "" }
+  : { style: { display: "contents" } });
+
 export function CompletionPanel({
   service,
   products,
@@ -11877,7 +11880,7 @@ export function CompletionPanel({
   // The stop sheet prepares every canonical form before one visit submit.
   onPrepared,
   preparedDraft,
-  onViewDetails,
+  onViewDetails, suspended,
   // Typed specialty completion (PR 4): parent-owned success-screen
   // follow-up CTA (the button only renders when provided).
   onScheduleFollowup,
@@ -12242,7 +12245,7 @@ export function CompletionPanel({
   const [success, setSuccess] = useState(false);
   // Keep nested trace/capture state mounted if the viewport rotates mid-form.
   const [isMobile] = useState(() => window.innerWidth < 640);
-  const panelRef = useModalFocus(true, () => onClose(success));
+  const panelRef = useModalFocus(!suspended, () => onClose(success));
   const successRef = useModalFocus(success, () => onClose(true));
   useLockBodyScroll();
   const [submitError, setSubmitError] = useState("");
@@ -19289,7 +19292,7 @@ export function CompletionPanel({
     const Chip = CPChip;
 
     return createPortal(
-      <>
+      <div {...waitingBehind(suspended)}>
         {dialog}
         <div
           role="presentation"
@@ -21707,7 +21710,7 @@ export function CompletionPanel({
             </button>{" "}
           </div>{" "}
         </div>{" "}
-      </>,
+      </div>,
       document.body,
     );
   }
@@ -21726,7 +21729,7 @@ export function CompletionPanel({
    
   const inputStyle = CP_DESKTOP_INPUT;
   return createPortal(
-    <>
+    <div {...waitingBehind(suspended)}>
       {dialog}
       <div
         onClick={(event) => { event.stopPropagation(); onClose(false); }}
@@ -23897,7 +23900,7 @@ export function CompletionPanel({
           </button>{" "}
         </div>{" "}
       </div>{" "}
-    </>,
+    </div>,
     document.body,
   );
   }

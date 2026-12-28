@@ -105,7 +105,7 @@
             "enhanced": true,
             "premium": true
           },
-          "notes": "BLACKOUT. K-Flow (soil-test gated). N rate: 0 lb. ★ Chinch IPM threshold defined. ★ Irrigation audit #2 w/ VWC documentation. Mole cricket nymph spots (UF/IFAS and Clemson: treat small nymphs from mid-June through July): Advion Insect Granule bait, 3 lb per 1,000 sq ft of treated area by hand shaker, on the tunnel areas, once per spot per year. Water the spot lightly first if the soil is dry, apply to dry grass, then no irrigation for 3 days. On this hose visit it goes on after the micronutrient pass has dried. Fall adults: Dylox.",
+          "notes": "BLACKOUT. K-Flow (soil-test gated). N rate: 0 lb. ★ Chinch IPM threshold defined. ★ Irrigation audit #2 w/ VWC documentation. Mole cricket nymph spots (UF/IFAS and Clemson: treat small nymphs from mid-June through July): Advion Insect Granule bait, 3 lb per 1,000 sq ft of treated area by hand spreader, on the tunnel areas, once per spot per year. Water the spot lightly first if the soil is dry, apply to dry grass, then no irrigation for 3 days. On this hose visit it goes on after the micronutrient pass has dried. Fall adults: Dylox.",
           "conditional_cost": "1.85"
         },
         {
@@ -121,7 +121,7 @@
             "enhanced": true,
             "premium": true
           },
-          "notes": "Celsius app 2/3. ★ Chinch MOA rotation: LESCO Crosscheck Plus (3A) → Arena (4A) if no knockdown 7d. Mole cricket nymph spots: Advion Insect Granule bait, 3 lb per 1,000 sq ft by hand shaker, on new tunnel areas not baited in June (once per spot per year). Water the spot lightly first if the soil is dry, apply to dry grass, then no irrigation for 3 days. Fall adults: Dylox.",
+          "notes": "Celsius app 2/3. ★ Chinch MOA rotation: LESCO Crosscheck Plus (3A) → Arena (4A) if no knockdown 7d. Mole cricket nymph spots: Advion Insect Granule bait, 3 lb per 1,000 sq ft by hand spreader, on new tunnel areas not baited in June (once per spot per year). Water the spot lightly first if the soil is dry, apply to dry grass, then no irrigation for 3 days. Fall adults: Dylox.",
           "conditional_cost": "1.75"
         },
         {
@@ -321,7 +321,7 @@
             "enhanced": true,
             "premium": true
           },
-          "notes": "BLACKOUT. K-Flow (soil-test gated). PGR cycle 4. ★ Armyworm IPM threshold defined. ★ Irrigation audit #2. Mole cricket nymph spots (UF/IFAS and Clemson: treat small nymphs from mid-June through July): Advion Insect Granule bait, 3 lb per 1,000 sq ft of treated area by hand shaker, on the tunnel areas, once per spot per year. Water the spot lightly first if the soil is dry, apply to dry grass, then no irrigation for 3 days. On this hose visit it goes on after the micronutrient pass has dried. Fall adults: Dylox.",
+          "notes": "BLACKOUT. K-Flow (soil-test gated). PGR cycle 4. ★ Armyworm IPM threshold defined. ★ Irrigation audit #2. Mole cricket nymph spots (UF/IFAS and Clemson: treat small nymphs from mid-June through July): Advion Insect Granule bait, 3 lb per 1,000 sq ft of treated area by hand spreader, on the tunnel areas, once per spot per year. Water the spot lightly first if the soil is dry, apply to dry grass, then no irrigation for 3 days. On this hose visit it goes on after the micronutrient pass has dried. Fall adults: Dylox.",
           "conditional_cost": "1.78"
         },
         {
@@ -337,7 +337,7 @@
             "enhanced": true,
             "premium": true
           },
-          "notes": "Celsius replaces SpeedZone (>85°F). PGR cycle 5. ★ Armyworm MOA rotation: Bifen (3A) → chlorantraniliprole (28). Mole cricket nymph spots: Advion Insect Granule bait, 3 lb per 1,000 sq ft by hand shaker, on new tunnel areas not baited in June (once per spot per year). Water the spot lightly first if the soil is dry, apply to dry grass, then no irrigation for 3 days. Fall adults: Dylox.",
+          "notes": "Celsius replaces SpeedZone (>85°F). PGR cycle 5. ★ Armyworm MOA rotation: Bifen (3A) → chlorantraniliprole (28). Mole cricket nymph spots: Advion Insect Granule bait, 3 lb per 1,000 sq ft by hand spreader, on new tunnel areas not baited in June (once per spot per year). Water the spot lightly first if the soil is dry, apply to dry grass, then no irrigation for 3 days. Fall adults: Dylox.",
           "conditional_cost": "1.57"
         },
         {
@@ -531,7 +531,7 @@
             "enhanced": true,
             "premium": true
           },
-          "notes": "BLACKOUT. K-Flow (soil-test gated). PGR lower frequency. ★ Irrigation audit #2. Overwatering on Zoysia = fall large patch setup. Mole cricket nymph spots (UF/IFAS and Clemson: treat small nymphs from mid-June through July): Advion Insect Granule bait, 3 lb per 1,000 sq ft of treated area by hand shaker, on the tunnel areas, once per spot per year. Water the spot lightly first if the soil is dry, apply to dry grass, then no irrigation for 3 days. On this hose visit it goes on after the micronutrient pass has dried. Fall adults: Dylox.",
+          "notes": "BLACKOUT. K-Flow (soil-test gated). PGR lower frequency. ★ Irrigation audit #2. Overwatering on Zoysia = fall large patch setup. Mole cricket nymph spots (UF/IFAS and Clemson: treat small nymphs from mid-June through July): Advion Insect Granule bait, 3 lb per 1,000 sq ft of treated area by hand spreader, on the tunnel areas, once per spot per year. Water the spot lightly first if the soil is dry, apply to dry grass, then no irrigation for 3 days. On this hose visit it goes on after the micronutrient pass has dried. Fall adults: Dylox.",
           "conditional_cost": "0.90"
         },
         {
@@ -547,7 +547,7 @@
             "enhanced": true,
             "premium": true
           },
-          "notes": "Celsius for summer. SpeedZone BANNED Jul-Sep. ★ PGR response doc — if turf thinning, reduce rate IMMEDIATELY. Mole cricket nymph spots: Advion Insect Granule bait, 3 lb per 1,000 sq ft by hand shaker, on new tunnel areas not baited in June (once per spot per year). Water the spot lightly first if the soil is dry, apply to dry grass, then no irrigation for 3 days. Fall adults: Dylox.",
+          "notes": "Celsius for summer. SpeedZone BANNED Jul-Sep. ★ PGR response doc — if turf thinning, reduce rate IMMEDIATELY. Mole cricket nymph spots: Advion Insect Granule bait, 3 lb per 1,000 sq ft by hand spreader, on new tunnel areas not baited in June (once per spot per year). Water the spot lightly first if the soil is dry, apply to dry grass, then no irrigation for 3 days. Fall adults: Dylox.",
           "conditional_cost": "0.45"
         },
         {
@@ -744,7 +744,7 @@
             "enhanced": true,
             "premium": true
           },
-          "notes": "BLACKOUT. K-Flow (irrigated only, soil-test gated). ★ Mole cricket soap flush #2 with defined threshold and Dylox curative. ★ Non-irrigated properties: reduced product load. Mole cricket nymph spots (UF/IFAS and Clemson: treat small nymphs from mid-June through July): Advion Insect Granule bait, 3 lb per 1,000 sq ft of treated area by hand shaker, on the tunnel areas, once per spot per year. Water the spot lightly first if the soil is dry, apply to dry grass, then no irrigation for 3 days. On this hose visit it goes on after the micronutrient pass has dried. Fall adults: Dylox.",
+          "notes": "BLACKOUT. K-Flow (irrigated only, soil-test gated). ★ Mole cricket soap flush #2 with defined threshold and Dylox curative. ★ Non-irrigated properties: reduced product load. Mole cricket nymph spots (UF/IFAS and Clemson: treat small nymphs from mid-June through July): Advion Insect Granule bait, 3 lb per 1,000 sq ft of treated area by hand spreader, on the tunnel areas, once per spot per year. Water the spot lightly first if the soil is dry, apply to dry grass, then no irrigation for 3 days. On this hose visit it goes on after the micronutrient pass has dried. Fall adults: Dylox.",
           "conditional_cost": "4.03"
         },
         {
@@ -760,7 +760,7 @@
             "enhanced": true,
             "premium": true
           },
-          "notes": "No Celsius (not labeled for bahia). ★ Seed head customer talk STRUCTURED — proactive, not reactive. Mowing upsell opportunity if mowing division/partner available. Mole cricket nymph spots: Advion Insect Granule bait, 3 lb per 1,000 sq ft by hand shaker, on new tunnel areas not baited in June (once per spot per year). Water the spot lightly first if the soil is dry, apply to dry grass, then no irrigation for 3 days. Fall adults: Dylox.",
+          "notes": "No Celsius (not labeled for bahia). ★ Seed head customer talk STRUCTURED — proactive, not reactive. Mowing upsell opportunity if mowing division/partner available. Mole cricket nymph spots: Advion Insect Granule bait, 3 lb per 1,000 sq ft by hand spreader, on new tunnel areas not baited in June (once per spot per year). Water the spot lightly first if the soil is dry, apply to dry grass, then no irrigation for 3 days. Fall adults: Dylox.",
           "conditional_cost": "0.45"
         },
         {
@@ -859,13 +859,13 @@
       "Waves palm fertilizer chart: width × width ÷ 105 lb, rounded down to one decimal (6 ft = 0.3 lb, 8 ft = 0.6 lb, 10 ft = 0.9 lb, 12 ft = 1.3 lb, 14 ft = 1.8 lb, 16 ft = 2.4 lb, 18 ft = 3.0 lb, 20 ft = 3.8 lb, 22 ft = 4.6 lb, 24 ft = 5.4 lb). Weigh each palm separately and spread evenly over the whole canopy circle, not a ring, never piled at the trunk, off hardscape and 10 ft from water. This is the company canopy chart, distinct from the bag directions. Keep feedings about 3 months apart, at most four per year; count both palm fertilizers together. ÷ 105 keeps one application under the 1 lb nitrogen per 1,000 sq ft limit in the Sarasota County fertilizer codes. Do not raise the rate.",
       "Palm scout every visit, and record only what you see (symptom + photo, never a disease name without a diagnosis): oldest fronds with translucent yellow-orange spots or dead tips (potassium) or a broad yellow band (magnesium); newest fronds small and frizzled (manganese, mainly queen, royal, pygmy date); a collapsed spear or bronzing from the oldest fronds up; a hard shelf/conk on the lower 4-5 ft of trunk; fronds dying down one side; royal palm bug, spiraling whitefly, scale, or sooty mold; over-pruning.",
       "Palm diagnosis-only issues: suspected lethal bronzing, Ganoderma butt rot, or Fusarium wilt gets a photo, a note, and a call to the owner that it needs a diagnosis; do not quote a treatment on symptoms, and never promise the fertilizer program prevents them. Lethal-bronzing injections are preventive only, for healthy palms, palms near an infected one, or palms that tested negative; a symptomatic, positive, or infected palm is handled outside the injection service. Do not cut off potassium-yellowed fronds (it speeds decline; old fronds never re-green, new growth recovers over 1-2+ years), and never prune above the 9-to-3 o'clock line.",
-      "Visits start on the customer's signup date (6x about every 60 days, 9x about every 40). Each visit uses the card for its calendar month; the palm 3-month rule, Snapshot 60-day/quarter rule and the June 1–Sept 30 N/P blackout decide what is due.",
+      "Visits start on the customer's signup date (6 a year about every 60 days, 4 a year about every 90). Each visit uses the card for its calendar month; the palm 3-month rule, Snapshot 60-day/quarter rule and the June 1–Sept 30 N/P blackout decide what is due.",
       "After a freeze: no extra palm feeding and no foliar micronutrient spray. Leave brown fronds until the cold season ends. Tug each spear leaf. Spear pulls out: photo, note and call the office; do not drench the bud, because no copper label for a palm bud drench is verified yet. Spear firm: no treatment. Tell the customer the result shows in 4 to 7 months.",
       "Account that also has mosquito service: check for scale, sooty mold and mites at every visit; photo any find.",
       "LESCO 13-0-13 bed fertilizer: On the Feb, Mar, Apr, May, Oct, Nov and Dec cards, only when a documented plant or site need supports feeding and the history rule says it is due. Timing alone is not a need. Spring and late fall only, at most twice in 12 months, at least 5 months apart, never June 1 to Sept. 30. Beds 0.75 lb per 100 sq ft; trees and large shrubs ½ lb per inch of trunk diameter, never more than 0.75 lb per 100 sq ft of the area under the canopy. The bag allows 1 to 1½ lb per 100 sq ft, but that is over the county 1 lb nitrogen per 1,000 sq ft limit, so do not raise the rate. Sequestar 6% Fe EDDHA is for iron chlorosis only. Label direction for shrubs and trees: apply annually in the spring before the flush of growth, or when deficiency symptoms appear.",
       "NutriRoot is a 2-2-3 liquid fertilizer, not a nutrient-free root stimulant; its nitrogen is all water-soluble. It is not a routine program recommendation. Sarasota/Venice and North Port require at least 50% slow-release nitrogen. In Manatee/Parrish it may be recorded outside June 1-Sept. 30 only when a filed soil test documents phosphorus-deficient soil. An already-applied exception stays on the application record and is routed to the office for review. When office-approved outside restrictions: soil drench 1.25-1.5 fl oz/gal (0.5-1 gal/in DBH or ft canopy); deep root injection 16 fl oz/gal alone or 8 fl oz/gal tank-mixed (6-8 in deep on an 18 in on-center grid).",
       "Soil drench & deep root equipment rules: use a calibrated bucket or FlowZone soil injector kit for DBH-dosed systemic insecticides (Merit 2F / Zylam Liquid — never the 110-gal tank). Tree & Shrub plan visits never use the 110-gal tank. Green Garde Heavy Duty Root Feeder (38919 + 4-hole tip 38901) needs Tank #2, so it is for separately quoted jobs only: nutrients and root biostimulants only (2-3 ft grid inside drip line, 4-8 in deep, low pressure). Never put Sequestar 6% Fe EDDHA in Tank #2 (stains concrete, pavers, and stucco red — dedicated bucket or watering can only, and irrigate in the same day).",
-      "Approved same-active generics on the truck (log under the catalog name): Acelepryn Insecticide (or Atticus Asenra SC), Distance IGR (or Atticus Defiance 0.86 EC), Merit 2F (or LESCO Bandit 2F — T&O only), Reliant Systemic Fungicide (or Verdesian Fungi-Phite), TriTek (or SuffOil-X), Avid (or Quali-Pro Abamectin 0.15 EC)."
+      "Cheaper generics first, the brand as the backup (log under the brand name): Acelepryn Insecticide (or Atticus Asenra SC), Atticus Defiance 0.86 EC (or Distance IGR), LESCO Bandit 2F — T&O only (or Merit 2F), Quali-Pro Abamectin 0.15 EC (or Avid)."
     ],
     "safety_rules": [
       "CRM ordinance zone required before fertilizer",
@@ -944,7 +944,7 @@
         "P07: Reliant Systemic Fungicide (phosphite) for root/oomycete/Phytophthora-type support where justified.",
         "M01/M1: Copper only for a diagnosed labeled bacterial or leaf disease, after the exact container label is verified; not a routine program line.",
         "3: Propizol only for labeled diagnosed tree diseases; not routine palm health.",
-        "Leaf-spot and mildew fungicides need 7 to 28 day intervals; the 40 to 60 day visit cannot protect foliage. No routine fungicide on the base program."
+        "Leaf-spot and mildew fungicides need 7 to 28 day intervals; the 60 to 90 day visit cannot protect foliage. No routine fungicide on the base program."
       ]
     },
     "injection_add_ons": {
@@ -987,7 +987,6 @@
     ],
     "tiers": {
       "six_x": "6 visits a year, about every 60 days. Palms fed 3 times: two 8-0-12 feedings outside the blackout and one 0-0-16 in summer, each about 3 months after the last.",
-      "nine_x": "9 visits a year, about every 40 days. Adds scout and recheck visits; palms fed up to 4 times, each about 3 months after the last.",
       "four_x": "4 visits a year, about every 90 days. Weed barrier and palm feeding at each visit when due; palms fed up to 4 times, each about 3 months after the last."
     },
     "final_operating_sentence": "Every tree/shrub treatment must be legal by ordinance zone, safe for pollinators and plant stress, and documented before application with the host, target and live stage or a label-supported preventive reason. Nutrition is need-based, not calendar-only. A scout-only visit with no treatment is valid. Record product, rate, IRAC/FRAC group, plant group and a customer-facing note for any application.",
@@ -1003,7 +1002,6 @@
         "labor_cost": "standard",
         "tier_4x": true,
         "tier_6x": true,
-        "tier_9x": true,
         "notes": "Spreader-first visit. Do not apply neonicotinoids to blooming plants or where bees are actively foraging. New accounts require plant inventory, bed sq ft, palm canopy sq ft, and photos. Palm dose: width × width ÷ 105 lb, rounded down to one decimal (6 ft = 0.3 lb, 8 ft = 0.6 lb, 10 ft = 0.9 lb, 12 ft = 1.3 lb, 14 ft = 1.8 lb, 16 ft = 2.4 lb, 18 ft = 3.0 lb, 20 ft = 3.8 lb); spread under the canopy, not at the trunk.",
         "conditional_cost": null,
         "fieldGuide": {
@@ -1064,7 +1062,6 @@
         "labor_cost": "standard",
         "tier_4x": true,
         "tier_6x": true,
-        "tier_9x": true,
         "notes": "Do not use turf disease language here. For T&S, document leaf spot, anthracnose, Phytophthora/root rot, palm disease diagnosis, mites, scale, or whitefly by plant group.",
         "conditional_cost": null,
         "fieldGuide": {
@@ -1144,7 +1141,6 @@
         "labor_cost": "standard",
         "tier_4x": true,
         "tier_6x": true,
-        "tier_9x": true,
         "notes": "March is intentionally the non-neonic systemic/IGR month unless severe pressure justifies rescue chemistry.",
         "conditional_cost": null,
         "fieldGuide": {
@@ -1226,7 +1222,6 @@
         "labor_cost": "standard",
         "tier_4x": true,
         "tier_6x": true,
-        "tier_9x": true,
         "notes": "Do not make oil plus pyrethroid a default combo. Broad-spectrum insecticide requires documented pest pressure and mite/beneficial risk review. Palm dose: width × width ÷ 105 lb, rounded down to one decimal (6 ft = 0.3 lb, 8 ft = 0.6 lb, 10 ft = 0.9 lb, 12 ft = 1.3 lb, 14 ft = 1.8 lb, 16 ft = 2.4 lb, 18 ft = 3.0 lb, 20 ft = 3.8 lb); spread under the canopy, not at the trunk.",
         "conditional_cost": null,
         "fieldGuide": {
@@ -1298,7 +1293,6 @@
         "labor_cost": "standard",
         "tier_4x": true,
         "tier_6x": true,
-        "tier_9x": true,
         "notes": "Last clean nutrition window before June 1 for Sarasota/Manatee landscape accounts. North Port landscape fertility must be route-tagged and not confused with turf. Palm dose: width × width ÷ 105 lb, rounded down to one decimal (6 ft = 0.3 lb, 8 ft = 0.6 lb, 10 ft = 0.9 lb, 12 ft = 1.3 lb, 14 ft = 1.8 lb, 16 ft = 2.4 lb, 18 ft = 3.0 lb, 20 ft = 3.8 lb); spread under the canopy, not at the trunk.",
         "conditional_cost": null,
         "fieldGuide": {
@@ -1371,7 +1365,6 @@
         "labor_cost": "standard",
         "tier_4x": true,
         "tier_6x": true,
-        "tier_9x": true,
         "notes": "No N/P landscape fertilizer in Sarasota/Manatee June 1-Sept. 30. Do not run Merit as a standard June drench.",
         "conditional_cost": null,
         "fieldGuide": {
@@ -1448,7 +1441,6 @@
         "labor_cost": "standard",
         "tier_4x": true,
         "tier_6x": true,
-        "tier_9x": true,
         "notes": "July palm/ornamental N/P fertilizer is blocked on Sarasota/Manatee landscape accounts. Snapshot is fine; LESCO 8-0-12 #511542 and 13-0-13 are not.",
         "conditional_cost": null,
         "fieldGuide": {
@@ -1517,7 +1509,6 @@
         "labor_cost": "scout",
         "tier_4x": true,
         "tier_6x": true,
-        "tier_9x": true,
         "notes": "August is low product, high observation. Customer value comes from catching decline early and explaining plant stress clearly.",
         "conditional_cost": null,
         "fieldGuide": {
@@ -1585,7 +1576,6 @@
         "labor_cost": "standard",
         "tier_4x": true,
         "tier_6x": true,
-        "tier_9x": true,
         "notes": "Final blackout month for Sarasota/Manatee. Do not make Merit automatic.",
         "conditional_cost": null,
         "fieldGuide": {
@@ -1646,7 +1636,6 @@
         "labor_cost": "standard",
         "tier_4x": true,
         "tier_6x": true,
-        "tier_9x": true,
         "notes": "Visible fall reset: Snapshot + legal fertility + fall inspection. Keep this as a granular-first production visit whenever possible. Palm dose: width × width ÷ 105 lb, rounded down to one decimal (6 ft = 0.3 lb, 8 ft = 0.6 lb, 10 ft = 0.9 lb, 12 ft = 1.3 lb, 14 ft = 1.8 lb, 16 ft = 2.4 lb, 18 ft = 3.0 lb, 20 ft = 3.8 lb); spread under the canopy, not at the trunk.",
         "conditional_cost": null,
         "fieldGuide": {
@@ -1710,7 +1699,6 @@
         "labor_cost": "standard",
         "tier_4x": true,
         "tier_6x": true,
-        "tier_9x": true,
         "notes": "Call this cool-season cleanup, not dormant spray. SWFL ornamentals are not truly dormant like northern landscapes.",
         "conditional_cost": null,
         "fieldGuide": {
@@ -1772,7 +1760,6 @@
         "labor_cost": "report",
         "tier_4x": true,
         "tier_6x": true,
-        "tier_9x": true,
         "notes": "Retention month. The annual report should read like an agronomic plant-health-care program, not random spraying. Palm dose: width × width ÷ 105 lb, rounded down to one decimal (6 ft = 0.3 lb, 8 ft = 0.6 lb, 10 ft = 0.9 lb, 12 ft = 1.3 lb, 14 ft = 1.8 lb, 16 ft = 2.4 lb, 18 ft = 3.0 lb, 20 ft = 3.8 lb); spread under the canopy, not at the trunk.",
         "conditional_cost": null,
         "fieldGuide": {
@@ -1838,7 +1825,7 @@
       "These cards are the service SOPs. Product quantities come from Inventory service-product usage.",
       "Callback with live activity after the control window: rotate the active ingredient class.",
       "Do not spray repellents on active ant or German roach trails when baiting.",
-      "Approved same-active generics on the truck (log under the catalog name): Taurus SC (or Navigator SC), LESCO 90/10 Nonionic Surfactant (or Surf-AC 910), Atticus Antapex WSG (formerly Alpine WSG).",
+      "Cheaper generics first, the brand as the backup (log under the brand name): Navigator SC (or Taurus SC), Surf-AC 910 (or LESCO 90/10 Nonionic Surfactant), Atticus Antapex WSG (formerly Alpine WSG).",
       "Equipment and stop order: knock, walk outside, deweb and sweep eaves/windows/doors/lanai (webs and inactive nests only — live nests follow the Bee & Wasp protocol), check the job-card Taurus SC yearly eligibility counter and apply Taurus SC 1 ft up x 1 ft out foundation band with FlowZone backpack when eligible (skip Taurus when ineligible), then LESCO Crosscheck Plus 6 ft band with FlowZone (two tanks or rinse between; NEVER spray Crosscheck over or around Trelona termite bait stations). On general pest stops, B&G 1-gal sprayer and Atticus Antapex WSG are for interior crack-and-crevice and exterior mud daubers only (never as an exterior perimeter spray; overhead yellowjacket voids follow the Bee & Wasp protocol), and skip broadcast granules on a normal recurring stop (landscape-bed WDG or granular bait is targeted non-routine baiting only).",
       "Access judgment: inside vs outside order follows the customer's preference. If nobody is home, complete the exterior and log it (no automatic return trip). On a locked gate or loose dog, treat accessible areas, note it on the stop, and move on.",
       "Taurus SC yearly limit (rate-dependent): 0.03% (1.6 fl oz per 4-gal FlowZone) is capped at 4 applications per calendar year with no prior 0.06% treatments, 2 at 0.03% after one 0.06% treatment, and 0 after two 0.06% treatments. Follow the job-card counter's eligibility decision — when ineligible, skip Taurus on the foundation band and apply Crosscheck perimeter band only (except at homes with Trelona termite bait stations: NEVER spray Crosscheck over or around bait stations).",
@@ -2451,7 +2438,7 @@
       "Inspection first: find and photograph the entry points. Traps and bait show where rats come from; exclusion ends it. Only a fully excluded home gets a guarantee.",
       "Trapping: attic only. The number of traps fits the attic and the signs, 8 at most; the most rats caught on one job is 6 (owner 2026-12-24). Spread them apart, never bunched. The catching traps point to the entry side (owner 2026-11-23).",
       "Trap checks only on the customer's report of a sound or a dead-rat smell (owner 2026-11-23). When sealing is sold, seal first and trap on the same visit. If trapping came first, the traps stay in after sealing. The final check, about a week after sealing, removes every trap once there are no catches or fresh signs (owner 2026-12-24).",
-      "Homes: Tomcat Bromethalin in a locked EVO station. Contrac Blox (or JT Eaton Bait Block 2G — second-generation; kills owls and pets that eat the rats): commercial sites only. No glue boards.",
+      "Homes: Tomcat Bromethalin in a locked EVO station. JT Eaton Bait Block 2G (or Contrac Blox — second-generation; kills owls and pets that eat the rats): commercial sites only. No glue boards.",
       "Refer wildlife out (raccoons, opossums, squirrels, bats). Waves does the seal-up after the animal is gone."
     ],
     "safety_rules": [
@@ -3804,7 +3791,7 @@
       "Species-specific. German roach: non-repellent, IGR, sanitation, follow-up; gel bait optional. Exterior palmetto bug: perimeter and exclusion.",
       "Do not contaminate bait placements with repellent sprays.",
       "Document sanitation, moisture, harborage and prep issues.",
-      "Approved same-active generics on the truck (log under the catalog name): Atticus Antapex WSG (formerly Alpine WSG), Advion Evolution Cockroach Gel Bait (or Atticus Savitri Cockroach Gel Bait)."
+      "Cheaper generics first, the brand as the backup (log under the brand name): Atticus Antapex WSG (formerly Alpine WSG), Atticus Savitri Cockroach Gel Bait (or Advion Evolution Cockroach Gel Bait)."
     ],
     "safety_rules": [
       "To mix and spray: gloves, eye protection, long sleeves and long pants. Inside, the respirator too.",
@@ -4255,7 +4242,8 @@
       "People and pets stay out of treated rooms until the spray is dry. Cover or remove fish tanks, pet bowls and pet toys before spraying.",
       "Do not spray pets. The customer gets a flea product from the vet in the same week.",
       "Spray surfaces to damp, not wet. Do not apply as a fog or a space spray.",
-      "Outdoors, keep spray off open blooms and at least 25 ft from ponds, lakes and canals."
+      "Outdoors, keep spray off open blooms and at least 25 ft from ponds, lakes and canals.",
+      "To mix and spray: gloves, eye protection, long sleeves, long pants, shoes and socks. Inside, the respirator too; the Onslaught FastCap label requires it."
     ],
     "visits": [
       {
@@ -4391,20 +4379,21 @@
   "bed_bug": {
     "name": "Bed Bug Control Protocol",
     "notes": [
-      "Inspection, 2 treatments 14 days apart, then a clearance check. Third treatment: heavy jobs only (owner ruling 2026-11-23).",
+      "Inspection, 2 treatments 14 days apart, then clearance checks. Third treatment: heavy jobs only (owner ruling 2026-11-23).",
       "Three cards: inspection, treatment 1, and one follow-up card for every later visit (treatment 2 at day 14, each clearance check, a heavy job's third treatment).",
       "Heavy job (book 3 treatments) if any: more than 20 live bugs; 2 or more rooms; bugs off the bed (sofa, baseboards, outlets, wall hangings); heavy clutter or prep not done; attached unit, neighbor not checked; bug bombs, a failed treatment, or older than 3 months.",
       "Add the third treatment if: day 14 has a live adult, large nymph or more than 10 bugs in the cups; or day 28 has any bug caught since day 14.",
-      "Clear: cups empty at 2 checks 14 days apart and no live bugs found.",
+      "Clear: 3 checks in a row, 14 days apart, with cups empty, no live bugs and no new customer reports (owner ruling 2026-12-28). Day 14 counts when nothing is found. Any bug starts the count again.",
       "No heat treatment, no fogging, no growth regulator on bed bugs.",
       "Last job of the day. Bag vacuum waste in the room; carry tools in a sealed tote."
     ],
     "safety_rules": [
       "Confirm the prep is done before treating: bedding and clothes bagged for a hot dryer cycle, clutter cleared from the bed area.",
-      "Only the mattress-labeled spray goes on a mattress or box spring. The crack-and-crevice spray and the dust never do.",
+      "Dust goes inside the box spring frame only, never on a mattress or where people sleep. Spray first; dust only dry cracks that were not sprayed.",
       "Crossfire: test a hidden spot of fabric for staining first (label).",
-      "People and pets stay out until the spray is dry. Cover fish tanks and turn off their air pumps.",
-      "Do not apply any product as a fog or space spray. Keep dust out of electrical boxes and off surfaces people touch."
+      "People, pets and birds stay out until the spray is dry. Cover fish tanks and turn off their air pumps.",
+      "Do not apply any product as a fog or space spray. Keep dust out of electrical boxes and off surfaces people touch.",
+      "Wear long sleeves, long pants, shoes and socks (Crossfire label). Gloves too; safety glasses and the respirator when dusting."
     ],
     "visits": [
       {
@@ -4425,8 +4414,8 @@
       {
         "visit": 2,
         "month": "Any",
-        "primary": "Bed Bug Treatment 1\nVacuum bugs and eggs from seams, frames and baseboards; bag the waste in the room\nCrossfire on mattress and box spring seams, bed frame, headboard and furniture seams: 13 fl oz in 115 fl oz of water makes 1 gallon for 1,000 sq ft, damp not wet\nAntapex 20 g per gallon as a crack-and-crevice and spot spray on baseboards, carpet edges and furniture frames, never on a mattress",
-        "secondary": "Silica dust (CimeXa): wall voids, bed frame joints, under the box spring cover; light film, about 2 oz per 100 sq ft; none in electrical boxes\nEncasements (if bought): fit after the spray is dry\nPlace or reset interceptor cups under each bed and sofa leg\nDocument rooms treated, products, re-entry time, unreached areas\nBook the follow-up visit for day 14",
+        "primary": "Bed Bug Treatment 1\nTake the bed apart: headboard off the wall, slats out, box spring cover pulled back. Check screw holes and under sofas and recliners\nScrape off egg clusters, then vacuum seams, frames and baseboards; bag the waste in the room\nCrossfire on mattress and box spring seams, bed frame, headboard and furniture seams: 13 fl oz in 115 fl oz of water makes 1 gallon for 1,000 sq ft, damp not wet\nCrossfire from the same tank, cracks and spots only: baseboards, carpet edges and furniture frames",
+        "secondary": "After the spray is dry, silica dust (CimeXa) in cracks that were not sprayed: wall voids, bed frame joints, inside the box spring frame; light film, about 2 oz per 100 sq ft; none in electrical boxes\nEncasements (if bought): fit after the spray is dry\nInterceptor cups: one under each bed and sofa leg, and 4 more in each treated room along walls and corners\nBed 6 in from the wall, bedding off the floor\nDocument rooms treated, products, re-entry time, unreached areas\nBook the follow-up visit for day 14",
         "material_cost": "inventory",
         "labor_cost": "room_count",
         "tiers": {
@@ -4435,7 +4424,7 @@
           "enhanced": false,
           "premium": true
         },
-        "notes": "Do not merge bed bug with general pest: own prep, price and follow-up. Tell the customer: stay out of treated rooms until sprays are completely dry; keep interceptor cups under bed and sofa legs and confirm the day-14 follow-up.",
+        "notes": "Do not merge bed bug with general pest: own prep, price and follow-up. Tell the customer: stay out of treated rooms until sprays are completely dry; keep sleeping in your bed; no store sprays or foggers; leave the interceptor cups in place; confirm the day-14 follow-up.",
         "lineMeta": {
           "Crossfire on mattress and box spring seams, bed frame, headboard and furniture seams: 13 fl oz in 115 fl oz of water makes 1 gallon for 1,000 sq ft, damp not wet": {
             "scope": "interior",
@@ -4445,27 +4434,22 @@
             ],
             "completionApplicationMethod": "spot_treatment"
           },
-          "Antapex 20 g per gallon as a crack-and-crevice and spot spray on baseboards, carpet edges and furniture frames, never on a mattress": {
+          "Crossfire from the same tank, cracks and spots only: baseboards, carpet edges and furniture frames": {
             "scope": "interior",
             "treatmentApplied": true,
             "catalogProductHints": [
-              "Atticus Antapex WSG"
+              "MGK Crossfire Bed Bug Concentrate"
             ],
-            "completionApplicationMethod": "spot_treatment",
-            "tankRatePerGallon": {
-              "amount": 20,
-              "unit": "g"
-            }
+            "completionApplicationMethod": "spot_treatment"
           }
         },
         "completionDefaultProducts": [
-          "MGK Crossfire Bed Bug Concentrate",
-          "Atticus Antapex WSG"
+          "MGK Crossfire Bed Bug Concentrate"
         ],
         "mixRates": [
           {
             "product": "MGK Crossfire Bed Bug Concentrate",
-            "where": "Mattress seams, bed frame, furniture",
+            "where": "Mattress seams, bed frame, furniture; cracks and spots on baseboards and carpet edges",
             "perGallon": {
               "amount": 13,
               "unit": "fl oz"
@@ -4473,28 +4457,13 @@
             "sprayers": [
               "bg_1_gal"
             ],
-            "sprayVolume": "13 fl oz plus 115 fl oz of water makes 1 gal",
-            "limit": "Mix only what the job needs",
+            "sprayVolume": "13 fl oz plus 115 fl oz of water makes 1 gal, for 1,000 sq ft",
+            "limit": "Shake before each use. Use the mix within 24 hours",
             "epa": "1021-2776"
           },
           {
-            "product": "Atticus Antapex WSG",
-            "generic": "formerly Alpine WSG",
-            "where": "Baseboards and off-bed cracks, never on a mattress",
-            "perGallon": {
-              "amount": 20,
-              "unit": "g"
-            },
-            "sprayers": [
-              "bg_1_gal"
-            ],
-            "sprayVolume": "1 gal per 1,000 sq ft",
-            "limit": "3 days between applications",
-            "epa": "91234-401"
-          },
-          {
             "product": "CimeXa Insecticide Dust",
-            "where": "Wall voids, bed frame joints, under the box spring cover; none inside electrical boxes",
+            "where": "Dry cracks that were not sprayed: wall voids, bed frame joints, inside the box spring frame; none in electrical boxes",
             "dose": "2 oz per 100 sq ft, a light film",
             "epa": "73079-12"
           }
@@ -4503,10 +4472,10 @@
       {
         "visit": 3,
         "month": "Any",
-        "primary": "Bed Bug Follow-Up Visit (every visit after treatment 1)\nCount and empty the interceptor cups, and note the count for each bed\nReinspect treated and next rooms: mattress seams, bed frame, furniture seams, baseboards, reported areas\nDocument live activity, new evidence, or no activity",
-        "secondary": "Live bugs or fresh eggs: check missed hiding places and untreated rooms, then Crossfire only where found\nBugs found off the bed: Antapex 20 g per gallon on those baseboards and furniture frames, never on a mattress\nTop up silica dust only where it was cleaned away\nDay 14, live adult or large nymph, or more than 10 bugs in cups: tell the office to add the third treatment\nDay 28 or later, any bug caught since last visit: tell the office to add the third treatment\nStandard: 2 treatments. Heavy: 3. Never more without the office\nCups empty at 2 checks 14 days apart, no live bugs: clear. No spray at a clear check\nNot clear: book 14 days out; repeat laundry, bagging, clutter and luggage advice",
+        "primary": "Bed Bug Follow-Up Visit (every visit after treatment 1)\nCount and empty the interceptor cups, and note the count for each bed\nReinspect treated and next rooms: mattress seams, bed frame, furniture seams, baseboards, reported areas\nDay 14 (treatment 2), always: Crossfire on the bed, frame and every spot that had bugs at treatment 1, plus anything new\nDocument live activity, new evidence, or no activity",
+        "secondary": "Later visits, live bugs or fresh eggs: check missed hiding places and untreated rooms, then Crossfire only where found\nTop up silica dust only where it was cleaned away\nBefore a third treatment, check: missed furniture, box spring, mix strength, customer sprays, neighbor units, new items\nDay 14, live adult or large nymph, or more than 10 bugs in cups: tell the office to add the third treatment\nDay 28 or later, any bug caught since last visit: tell the office to add the third treatment\nStandard: 2 treatments. Heavy: 3. Never more without the office\nClear: 3 checks in a row, 14 days apart, cups empty, no live bugs, no new customer reports. Any bug starts the count again\nThe third clear check may be the customer's photo of the empty cups. No spray at a clear check after day 14\nNot clear: book 14 days out; repeat laundry, bagging, clutter and luggage advice",
         "lineMeta": {
-          "Live bugs or fresh eggs: check missed hiding places and untreated rooms, then Crossfire only where found": {
+          "Day 14 (treatment 2), always: Crossfire on the bed, frame and every spot that had bugs at treatment 1, plus anything new": {
             "scope": "interior",
             "treatmentApplied": true,
             "catalogProductHints": [
@@ -4514,17 +4483,13 @@
             ],
             "completionApplicationMethod": "spot_treatment"
           },
-          "Bugs found off the bed: Antapex 20 g per gallon on those baseboards and furniture frames, never on a mattress": {
+          "Later visits, live bugs or fresh eggs: check missed hiding places and untreated rooms, then Crossfire only where found": {
             "scope": "interior",
             "treatmentApplied": true,
             "catalogProductHints": [
-              "Atticus Antapex WSG"
+              "MGK Crossfire Bed Bug Concentrate"
             ],
-            "completionApplicationMethod": "spot_treatment",
-            "tankRatePerGallon": {
-              "amount": 20,
-              "unit": "g"
-            }
+            "completionApplicationMethod": "spot_treatment"
           }
         },
         "material_cost": "inventory",
@@ -4535,11 +4500,11 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Every visit after treatment 1: treatment 2 at day 14, each clearance check, a heavy job's third treatment. Check first. Spray only where live bugs or fresh eggs are found.",
+        "notes": "Every visit after treatment 1: treatment 2 at day 14, each clearance check, a heavy job's third treatment. Check first. Day 14 is always sprayed; later visits only where live bugs or fresh eggs are found.",
         "mixRates": [
           {
             "product": "MGK Crossfire Bed Bug Concentrate",
-            "where": "Only where live bugs or fresh eggs are found",
+            "where": "Day 14: bed, frame and spots that had bugs. Later: only where live bugs or fresh eggs are found",
             "perGallon": {
               "amount": 13,
               "unit": "fl oz"
@@ -4547,24 +4512,9 @@
             "sprayers": [
               "bg_1_gal"
             ],
-            "sprayVolume": "13 fl oz plus 115 fl oz of water makes 1 gal",
-            "limit": "Mix only what the job needs",
+            "sprayVolume": "13 fl oz plus 115 fl oz of water makes 1 gal, for 1,000 sq ft",
+            "limit": "Shake before each use. Use the mix within 24 hours",
             "epa": "1021-2776"
-          },
-          {
-            "product": "Atticus Antapex WSG",
-            "generic": "formerly Alpine WSG",
-            "where": "Bugs found off the bed, never on a mattress",
-            "perGallon": {
-              "amount": 20,
-              "unit": "g"
-            },
-            "sprayers": [
-              "bg_1_gal"
-            ],
-            "sprayVolume": "1 gal per 1,000 sq ft",
-            "limit": "3 days between applications",
-            "epa": "91234-401"
           },
           {
             "product": "CimeXa Insecticide Dust",
@@ -4585,7 +4535,7 @@
       "Label limits: never apply Delta Dust to overhead nests; never apply Antapex WSG to honey bees (not on label); never use Taurus SC as a wasp or hornet nest knockdown; never seal an active entrance.",
       "Equipment: vented bee suit and veil, bee gloves, bellows or bulb duster with 12–24 in extension, B&G sprayer, FlowZone, pole scraper, contractor bags, 6 ft step ladder; comb-out adds pry bar, saw, insulation, sealant. PT Wasp-Freeze II (EPA 499-550) is on the buy list — confirm stocked before use.",
       "Tell the customer: stay inside with pets during treatment and clear of the nest area for 48 hours; returning wasps hover for 1–2 days; never seal the hole; call if steady traffic remains after 48 hours (1 free re-treat within 14 days for ground or void nests). For honey bee colonies, confirm the 48 h+ comb-removal return.",
-      "Approved same-active generics on the truck (log under the catalog name): Delta Dust (or D-Fense Dust), Taurus SC (or Navigator SC), Atticus Antapex WSG (formerly Alpine WSG)."
+      "Cheaper generics first, the brand as the backup (log under the brand name): Navigator SC (or Taurus SC), Atticus Antapex WSG (formerly Alpine WSG)."
     ],
     "safety_rules": [
       "No technician with a known sting allergy performs yellowjacket, bald-faced hornet, or honey bee work.",
@@ -4704,7 +4654,6 @@
         "mixRates": [
           {
             "product": "Delta Dust",
-            "generic": "D-Fense Dust",
             "where": "Ground yellowjacket nests, chest-height wall voids, carpenter bee galleries, or chest-height honey bee entries — never overhead nests",
             "dose": "4–6 puffs into entrance and surrounding soil (about 2–3 g per sq yd)",
             "limit": "Label prohibits overhead nests; no rain within 24 h outdoors; extremely toxic to fish",
@@ -4855,7 +4804,6 @@
           },
           {
             "product": "Delta Dust",
-            "generic": "D-Fense Dust",
             "where": "Ground nest or chest-height void re-treat if steady traffic persists after 48 h — never overhead",
             "dose": "4–6 puffs into entrance",
             "limit": "Label prohibits overhead nests; no rain within 24 h outdoors",
@@ -4886,7 +4834,7 @@
       "Compliance-sensitive. The card sets workflow and product; the application follows the label, the graph and state documentation rules.",
       "Keep bait, liquid, foam and wood scopes separate: cost, warranty and follow-up differ.",
       "Inventory service-product usage shows COGS; do not tie live estimate prices to inventory quantity.",
-      "Approved same-active generics on the truck (log under the catalog name): Taurus SC (or Navigator SC); Dominion 2L (or Imidacloprid 2F Select T/I — structural label; do not use T&O-only LESCO Bandit 2F on termite jobs).",
+      "Cheaper generics first, the brand as the backup (log under the brand name): Navigator SC (or Taurus SC); Dominion 2L (or Imidacloprid 2F Select T/I — structural label; do not use T&O-only LESCO Bandit 2F on termite jobs).",
       "Inspection boundary: a real-estate WDO inspection (FDACS-13645) is a paid inspection and is never free for WaveGuard members; members get a separate free annual termite inspection. Never promise a free attic or free WDO inspection.",
       "Guarantee boundary: never verbally promise a termite guarantee or damage warranty in the field. Only the written terms of a customer's signed agreement or purchased bond apply, and all termite quotes go through office review.",
       "Bait vs liquid: Waves-owned Trelona ATBS stations are primary for prevention (annual monitoring = 1 standalone full annual inspection plus 1 quick check on a bundled pest visit; active feeding gets 60-90 day rechecks (our rule)). Liquid trenching is for active subterranean infestations."
@@ -5206,8 +5154,8 @@
         },
         "labelFacts": {
           "soldAreaNoun": "of bed",
-          "rate": "3.45 lb per 1,000 sq ft of bed (label range 2.3 to 4.6). Granular; water in.",
-          "ratePer1000": 3.45,
+          "rate": "1 cup per 100 sq ft of bed, about 3.4 lb per 1,000 sq ft of bed (label range 2.3 to 4.6). Granular; water in.",
+          "ratePer1000": 3.4,
           "rateUnit": "lb",
           "area": "Bed square feet treated.",
           "limit": "Label limit 600 lb per acre (13.8 lb per 1,000 sq ft) in 12 months: 4 applications, counting any lawn or Tree & Shrub program application. At least 60 days between applications.",
@@ -5217,8 +5165,8 @@
           {
             "product": "Snapshot 2.5TG",
             "where": "Sold landscape bed square footage only",
-            "dose": "3.45 lb per 1,000 sq ft of bed (label range 2.3 to 4.6 by target weed; 1 lb = 3 cups). Weigh for bed area, apply in two crossing passes, and water in 1/2 in within 24 hours.",
-            "limit": "Max 600 lb/acre (13.8 lb/1,000 sq ft) in 12 months; wait at least 60 days between applications at 3.45 lb or higher.",
+            "dose": "1 cup per 100 sq ft of bed, about 3.4 lb per 1,000 sq ft of bed (label range 2.3 to 4.6 by target weed; 1 lb = 3 cups). Apply in two crossing passes, and water in 1/2 in within 24 hours.",
+            "limit": "Max 600 lb/acre (13.8 lb/1,000 sq ft) in 12 months; wait at least 60 days between applications.",
             "epa": "62719-175"
           }
         ]

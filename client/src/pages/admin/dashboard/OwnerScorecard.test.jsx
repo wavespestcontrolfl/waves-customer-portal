@@ -123,7 +123,7 @@ describe("OwnerScorecard", () => {
   it("shows the big number, the pair and eight rows as plain numbers, with nothing to open", () => {
     render(<OwnerScorecard feeds={feeds} />);
     expect(screen.getByText("$12,340")).toBeInTheDocument();
-    expect(screen.getByText("up 12% since Oct ’26")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Recurring revenue is up 12% since Oct ’26" })).toBeInTheDocument();
     const pair = screen.getByRole("region", { name: "LTV and cost to win one" });
     expect(within(pair).getByText("$1,417")).toBeInTheDocument();
     expect(within(pair).getByText("first year")).toBeInTheDocument();

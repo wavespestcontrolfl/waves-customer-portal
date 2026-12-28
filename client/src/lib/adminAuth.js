@@ -37,6 +37,8 @@ export const ADMIN_OFFLINE_QUOTE_NOTES_PREFIX = 'waves_admin_offline_quote_notes
 export const WALKUP_INTAKE_DRAFT_PREFIX = 'waves_walkup_intake_draft_v1:';
 export const WALKUP_INTAKE_DRAFT_LEGACY_KEY = 'waves_walkup_intake_draft_v1';
 export const ASK_RECENTS_KEY = 'admin_ib_recents';
+// Which photo tools this login has (IdentifySheet.jsx), so Diagnose still opens with no signal.
+export const PHOTO_TOOLS_KEY = 'waves_photo_tools';
 const STAFF_DEVICE_KEY_PREFIXES = [
   ASK_RECENTS_KEY,
   'ib.recents.',
@@ -64,6 +66,7 @@ export function clearStaffDeviceData() {
     ADMIN_OFFLINE_SCHEDULE_CACHE_KEY,
     WALKUP_INTAKE_DRAFT_LEGACY_KEY,
     VISIT_RATES_KEY,
+    PHOTO_TOOLS_KEY,
   ]) {
     try { localStorage.removeItem(key); } catch { /* storage unavailable */ }
   }

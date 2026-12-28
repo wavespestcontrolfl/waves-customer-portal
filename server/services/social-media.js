@@ -56,6 +56,7 @@ const SOCIAL_FLAGS = {
   get gbpEnabled() { return socialFlag('SOCIAL_GBP_ENABLED'); },
   get linkedinEnabled() { return socialFlag('SOCIAL_LINKEDIN_ENABLED'); },
   get twitterEnabled() { return socialFlag('SOCIAL_TWITTER_ENABLED'); },
+  get tiktokEnabled() { return socialFlag('SOCIAL_TIKTOK_ENABLED'); }, // visit videos only
   get dryRun() { return socialFlag('SOCIAL_DRY_RUN'); },
   // Daily engagement ingest for our own posts (social-engagement.js). Dark
   // until set; read-only against the platform APIs, never touches publishing.
@@ -455,6 +456,7 @@ const PLATFORM_FLAG_MAP = {
   gbp: 'gbpEnabled',
   linkedin: 'linkedinEnabled',
   twitter: 'twitterEnabled',
+  tiktok: 'tiktokEnabled',
 };
 
 const PLATFORM_ENV_REQS = {
@@ -467,6 +469,7 @@ const PLATFORM_ENV_REQS = {
   gbp: [],
   linkedin: [], // OAuth tokens live in system_settings (like GBP), not env
   twitter: ['ZERNIO_API_KEY'], // twitter.configured, which publishToAll skips X on
+  tiktok: ['ZERNIO_API_KEY'],
 };
 
 async function assertSocialPublishingReady(platform, locationId) {

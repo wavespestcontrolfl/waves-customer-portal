@@ -15,6 +15,7 @@ import ProductSheet, { productNote } from "./ProductSheet";
 import ServiceSopSheet from "./ServiceSopSheet";
 import { OpenRow, RowCard } from "./SheetRows";
 import { CATEGORY_WORDS, groupSops, lineIn, namedSop, searchSheets, searchSops, searchWords } from "./sopGroups";
+import { TreeShrubYear } from "./TreeShrubCard";
 import useLibraryData, { LIBRARY_API } from "./useLibraryData";
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
@@ -34,13 +35,15 @@ function Pick({ label, none, options, value, onPick }) {
 
 // Same request as the PDF without pdf=1, so the screen and the file carry one revision.
 function LibrarySop({ service, visit, linkedMonth, grass, grassPick, onMessage, ...sheet }) {
-  const [month, setMonth] = useState(() => monthOf(linkedMonth));
+  // Tree & Shrub opens on the year of each plan, where a month opens its card.
+  const hasYear = service.programKey === "tree_shrub";
+  const [month, setMonth] = useState(() => (hasYear && !linkedMonth ? "" : monthOf(linkedMonth)));
   // A lawn SOP belongs to one grass, so nothing shows until someone says which.
   const lawnPick = service.isLawn && grassPick;
-  const waiting = Boolean(lawnPick) && !grass;
+  const waiting = !month || (Boolean(lawnPick) && !grass);
   // Where each step is a month, it starts on this one.
-  const choice = service.isMonthly && (
-    <div className="flex gap-3">{lawnPick}<Pick label="Month" options={MONTHS} value={month} onPick={setMonth} /></div>
+  const choice = !month ? <TreeShrubYear onMonth={setMonth} /> : service.isMonthly && (
+    <div className="flex gap-3">{lawnPick}<Pick label="Month" none={hasYear && "Year"} options={MONTHS} value={month} onPick={setMonth} /></div>
   );
   const query = new URLSearchParams({ serviceId: service.id, month, grass, ...(visit && !service.isMonthly && { visit }) }).toString();
   const detail = useLibraryData(waiting ? "" : query);

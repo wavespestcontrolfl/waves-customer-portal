@@ -348,6 +348,64 @@ postgres('payroll pay runs', () => {
     });
   });
 
+  describe('drafting last week by itself', () => {
+    const TUESDAY_AFTER_W1 = '2026-09-22';
+    const runs = () => trx('payroll_runs').orderBy('created_at').select('status', trx.raw("to_char(week_start, 'YYYY-MM-DD') as week"));
+
+    it('drafts the week that ended once every timesheet is approved, one time, and finalizes nothing', async () => {
+      const id = await readyTech('Sample Alpha');
+      const late = await readyTech('Sample Bravo');
+      await approvedWeek(id, W1);
+      await workedDay(late, W1);
+      expect(await payrollRuns.draftLastWeek(TUESDAY_AFTER_W1)).toBeNull();
+      expect(await runs()).toEqual([]);
+
+      await approvedWeek(late, W1);
+      const run = await payrollRuns.draftLastWeek(TUESDAY_AFTER_W1);
+      expect(run).toMatchObject({ status: 'draft', weekStart: W1, payDate: '2026-09-25' });
+      expect(run.checks.map((check) => check.name)).toEqual(['Sample Alpha', 'Sample Bravo']);
+      expect(await payrollRuns.draftLastWeek(TUESDAY_AFTER_W1)).toBeNull();
+      expect(await runs()).toEqual([{ status: 'draft', week: W1 }]);
+
+      // The owner finalizes it like any other draft.
+      expect((await finalize(run.id)).status).toBe(200);
+    });
+
+    it('runs each night for the week before this one, and not with payroll off', async () => {
+      const { etDateString } = require('../utils/datetime-et');
+      const { staffWeekStartForWorkDate } = require('../utils/staff-time-work-date');
+      const lastWeek = addDays(staffWeekStartForWorkDate(etDateString()), -7);
+      await approvedWeek(await readyTech('Sample Alpha'), lastWeek);
+      process.env.GATE_PAYROLL = 'false';
+      await payrollRuns.runNightly();
+      expect(await runs()).toEqual([]);
+      process.env.GATE_PAYROLL = 'true';
+      await payrollRuns.runNightly();
+      expect(await runs()).toEqual([{ status: 'draft', week: lastWeek }]);
+    });
+
+    it('leaves a week alone after its run was voided', async () => {
+      await approvedWeek(await readyTech('Sample Alpha'), W1);
+      const run = await payrollRuns.draftLastWeek(TUESDAY_AFTER_W1);
+      expect((await api('POST', `/runs/${run.id}/void`, { body: { reason: 'Paid by hand' } })).status).toBe(200);
+      expect(await payrollRuns.draftLastWeek(TUESDAY_AFTER_W1)).toBeNull();
+      expect(await runs()).toEqual([{ status: 'voided', week: W1 }]);
+    });
+
+    it('makes no run when nobody has hours to pay', async () => {
+      await readyTech('Sample Alpha');
+      expect(await payrollRuns.draftLastWeek(TUESDAY_AFTER_W1)).toBeNull();
+      expect(await runs()).toEqual([]);
+    });
+
+    it('still drafts the week when a pay rate is missing, and lists who is blocked', async () => {
+      await approvedWeek(await readyTech('Sample Alpha'), W1);
+      await approvedWeek(await readyTech('Sample Bravo', { pay_rate: null }), W1);
+      const run = await payrollRuns.draftLastWeek(TUESDAY_AFTER_W1);
+      expect(run.blocked.map((row) => row.name)).toEqual(['Sample Bravo']);
+    });
+  });
+
   describe('recompute', () => {
     it('replaces the draft checks from current data, and shows a stale draft first', async () => {
       const id = await readyTech('Sample Alpha');

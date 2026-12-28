@@ -33,13 +33,14 @@ async function isFleaFollowup(visit) {
 }
 
 /** The stop's facts, or null when it is not one this login may read. A fact that cannot be read is left unknown, which reads Ask Adam;
- *  `unread` says one was. */
+ *  `unread` names each one that was. */
 async function diagnoseVisit(req, visitId) {
   const visit = await technicianCurrentVisitFilter(req, db('scheduled_services')).where('scheduled_services.id', visitId).first('scheduled_services.*');
   if (!visit) return null;
   const lost = () => null;
   const [grass, taurus, fleaFollowup] = await Promise.all([loadVisitGrassProfile(visit, db, { strict: true }).catch(lost), taurusYearlyCount(visit), isFleaFollowup(visit).catch(lost)]);
-  return { id: visit.id, row: visit, line: treatedLine(visit.service_type), grassType: grass?.grassType || null, otherGrasses: grass?.otherGrasses || [], cultivar: grass?.cultivar || null, taurusHigh: taurus?.eligibleHigh === true, fleaFollowup: fleaFollowup !== false, unread: [grass, taurus, fleaFollowup].includes(null) };
+  const unread = Object.entries({ grass, taurus, flea: fleaFollowup }).filter(([, fact]) => fact === null).map(([name]) => name);
+  return { id: visit.id, row: visit, line: treatedLine(visit.service_type), grassType: grass?.grassType || null, otherGrasses: grass?.otherGrasses || [], cultivar: grass?.cultivar || null, taurusHigh: taurus?.eligibleHigh === true, fleaFollowup: fleaFollowup !== false, unread };
 }
 
 module.exports = { diagnoseVisit };

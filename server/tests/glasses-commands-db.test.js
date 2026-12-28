@@ -6,6 +6,11 @@ const mockModel = jest.fn();
 const mockPush = jest.fn(async () => ({ ok: true }));
 jest.mock('@anthropic-ai/sdk', () => jest.fn().mockImplementation(() => ({ messages: { create: mockModel } })));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+const mockS3 = jest.fn(async () => ({}));
+jest.mock('@aws-sdk/client-s3', () => {
+  const actual = jest.requireActual('@aws-sdk/client-s3');
+  return { ...actual, S3Client: jest.fn(() => ({ send: (...args) => mockS3(...args) })) };
+});
 jest.mock('../services/apns', () => ({ ...jest.requireActual('../services/apns'), send: (...args) => mockPush(...args) }));
 
 const databaseUrl = process.env.IB_TEST_DATABASE_URL;
@@ -108,6 +113,7 @@ suite('commands from the glasses', () => {
       await db('llm_model_prices').whereIn('model_key', [MODELS.VOICE_COMMAND, MODELS.FLAGSHIP]).where({ source: 'test' }).del();
       await db('push_subscriptions').where({ admin_user_id: owner }).del();
       await db('glasses_passes').where({ technician_id: owner }).del();
+      await db('scheduled_service_photo_staging').whereIn('scheduled_service_id', made.visits).del();
       await db('reschedule_log').whereIn('scheduled_service_id', made.visits).del();
       await db('scheduled_services').whereIn('id', made.visits).del();
       await db('customers').whereIn('id', made.customers).update({ deleted_at: db.fn.now(), active: false });
@@ -415,6 +421,79 @@ suite('commands from the glasses', () => {
       sid = uuid();
       expect((await press(card, await turnOn(signIn()))).body).toEqual(notDone);
       expect(await visitDay(card.visitId)).toBe(addDays(3));
+    }, 30000);
+  });
+
+  // The photo of a locked iPhone. Only the file store is faked.
+  describe('a photo', () => {
+    const jpeg = (mark = crypto.randomBytes(8)) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), mark]);
+    const takenAt = '2026-12-28T15:04:05Z';
+    const bucket = () => require('../config').s3;
+    let was;
+    beforeAll(() => { was = bucket().bucket; bucket().bucket = 'test-photos'; });
+    afterAll(() => { bucket().bucket = was; delete process.env.GATE_GLASSES_PHOTOS; });
+    beforeEach(() => { process.env.GATE_GLASSES_PHOTOS = 'true'; mockS3.mockClear(); });
+
+    async function photo(visitId, body, { token = pass, at = takenAt } = {}) {
+      const response = await fetch(`${origin}/api/glasses/photo?${new URLSearchParams({ visitId, takenAt: at })}`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'image/jpeg' }, body });
+      return { status: response.status, body: await response.json() };
+    }
+    const saved = (visitId) => db('scheduled_service_photo_staging').where({ scheduled_service_id: visitId });
+    async function mine(first, over = {}) {
+      const { visitId } = await visitFor(first, 0);
+      await db('scheduled_services').where({ id: visitId }).update({ technician_id: owner, status: 'on_site', ...over });
+      return visitId;
+    }
+
+    test('goes on his open visit, larger than a command may be, and the same one twice is kept once', async () => {
+      const visitId = await mine('Wes');
+      const shot = jpeg(crypto.randomBytes(300 * 1024));
+      expect(await photo(visitId, shot)).toEqual({ status: 200, body: { saved: true } });
+      expect(await photo(visitId, shot)).toEqual({ status: 200, body: { saved: true } });
+      const kept = await saved(visitId);
+      expect(kept).toEqual([expect.objectContaining({ technician_id: owner, photo_type: 'progress', caption: null })]);
+      expect(new Date(kept[0].captured_at).toISOString()).toBe('2026-12-28T15:04:05.000Z');
+      expect(mockS3).toHaveBeenCalledTimes(1);
+      expect(mockS3.mock.calls[0][0].input.Body.equals(shot)).toBe(true);
+    }, 30000);
+
+    test.each([
+      ["another technician's visit", { technician_id: null }],
+      ['a finished visit', { status: 'completed' }],
+      ['a cancelled visit', { status: 'cancelled' }],
+    ])('stays on the phone for %s', async (_label, over) => {
+      const visitId = await mine('Xan', over);
+      expect((await photo(visitId, jpeg())).status).toBe(409);
+      expect(await saved(visitId)).toEqual([]);
+      expect(mockS3).not.toHaveBeenCalled();
+    }, 30000);
+
+    test('stays on the phone when the visit has ten', async () => {
+      const visitId = await mine('Yul');
+      const first = jpeg();
+      expect((await photo(visitId, first)).status).toBe(200);
+      for (let i = 0; i < 8; i += 1) expect((await photo(visitId, jpeg())).status).toBe(200);
+      const lastTwo = await Promise.all([photo(visitId, jpeg()), photo(visitId, jpeg())]);
+      expect(lastTwo.map(({ status }) => status).sort()).toEqual([200, 409]);
+      expect((await photo(visitId, first)).status).toBe(200); // one it already has
+      expect(await saved(visitId)).toHaveLength(10);
+    }, 30000);
+
+    test('is refused without its switch, without the pass, or when it is no photo', async () => {
+      const visitId = await mine('Zed');
+      expect((await photo(visitId, jpeg(), { token: staff })).status).toBe(401);
+      expect((await photo(visitId, Buffer.from('{}'))).status).toBe(400);
+      expect((await photo('visit', jpeg())).status).toBe(400);
+      expect((await photo(visitId, jpeg(), { at: 'today' })).status).toBe(400);
+      expect((await photo(visitId, Buffer.concat([jpeg(), Buffer.alloc(15 * 1024 * 1024)]))).status).toBe(413);
+      delete process.env.GATE_GLASSES_PHOTOS;
+      // Off, the door is not there: no pass is checked and nothing is counted.
+      for (const token of [staff, ...Array(25).fill(pass)]) expect((await photo(visitId, jpeg(), { token })).status).toBe(404);
+      for (const path of ['photo/', 'PHOTO']) expect((await send('POST', `/api/glasses/${path}`, staff, {})).status).toBe(404);
+      process.env.GATE_GLASSES_PHOTOS = 'true';
+      expect((await photo(visitId, jpeg())).status).toBe(200);
+      await saved(visitId).del();
+      expect(await saved(visitId)).toEqual([]);
     }, 30000);
   });
 

@@ -21,15 +21,18 @@ const saved = (severity, price, visits) => ({ engineInputs: inputs(severity), re
 const cleanout = (result) => result.lineItems.find((line) => line.service === 'german_roach');
 const mappedCleanout = (result) => [...(result.oneTime?.items || []), ...(result.oneTime?.specItems || [])].find((row) => row.service === 'german_roach');
 
+// A quote with no cleanout sold on it: the one cockroach treatment, never a cleanout row.
+const expectTreatment = (result) => {
+  expect(cleanout(result)).toBeUndefined();
+  expect(result.lineItems.find((line) => line.service === 'pest_initial_roach')).toMatchObject({ price: 350, treatments: 2, label: 'Cockroach Treatment Service', pricingModel: 'cockroach_flat' });
+};
+
 describe('a new home German roach quote', () => {
-  test.each([undefined, 'light', 'low', 'moderate', 'medium', 'heavy', 'high', 'severe', 'bogus'])('severity %s is $350 for two visits', (severity) => {
-    const line = cleanout(generateEstimate(inputs(severity)));
-    expect(line).toMatchObject({ price: 350, total: 350, visits: 2, label: 'German Roach Cleanout Service — 2 Visit Program' });
-    expect(line.quoteRequired).toBeUndefined();
+  test.each([undefined, 'light', 'low', 'moderate', 'medium', 'heavy', 'high', 'severe', 'bogus'])('severity %s is the $350 Cockroach Treatment', (severity) => {
+    expectTreatment(generateEstimate(inputs(severity)));
   });
   test('sold terms posted inside the service options never price', () => {
-    const line = cleanout(generateEstimate({ ...inputs(), services: { germanRoach: { soldTerms: { price: 1, visits: 9 } } } }));
-    expect(line).toMatchObject({ price: 350, visits: 2 });
+    expectTreatment(generateEstimate({ ...inputs(), services: { germanRoach: { soldTerms: { price: 1, visits: 9 } } } }));
   });
 });
 
@@ -56,7 +59,7 @@ describe('a saved German roach quote keeps what it was sold with', () => {
     expect(cleanout(generateEstimate(v1))).toMatchObject({ price: 450, visits: 3 });
     const fresh = { ...inputs(), germanRoachReplay: { price: 1, visits: 1 } };
     applyUnchangedRevisionPricingKnobs(fresh, null);
-    expect(cleanout(generateEstimate(fresh))).toMatchObject({ price: 350, visits: 2 });
+    expectTreatment(generateEstimate(fresh));
   });
 
   test('a technician walk-up preview over a saved quote reads the same terms, from a trusted row only', async () => {
@@ -66,10 +69,10 @@ describe('a saved German roach quote keeps what it was sold with', () => {
       db.mockImplementationOnce(() => ({ where: () => ({ first: async () => ({ ...row, estimate_data: saved('heavy', 550, 4) }) }) }));
       const v1 = inputs();
       await keepIntakePriceLists(v1, 'e1');
-      return cleanout(generateEstimate(v1));
+      return generateEstimate(v1);
     };
-    expect(await preview({ status: 'draft', pricing_authority: 'SERVER' })).toMatchObject({ price: 550, visits: 4 });
-    expect(await preview({ status: 'draft', pricing_authority: 'CLIENT_FALLBACK' })).toMatchObject({ price: 350, visits: 2 });
+    expect(cleanout(await preview({ status: 'draft', pricing_authority: 'SERVER' }))).toMatchObject({ price: 550, visits: 4 });
+    expectTreatment(await preview({ status: 'draft', pricing_authority: 'CLIENT_FALLBACK' }));
   });
 
   test('an unsent draft the browser priced sets no price on a revision', async () => {
@@ -77,11 +80,12 @@ describe('a saved German roach quote keeps what it was sold with', () => {
     const row = { status: 'draft', pricing_authority: 'CLIENT_FALLBACK' };
     const v1 = inputs();
     applyUnchangedRevisionPricingKnobs(v1, planted, row);
-    expect(cleanout(generateEstimate(v1))).toMatchObject({ price: 350, visits: 2 });
+    expectTreatment(generateEstimate(v1));
     const out = await serverRecomputeFromEstimateData(JSON.parse(JSON.stringify(planted)), {
       storedEstimateData: planted, storedEstimateRow: row, needsSync: () => false, syncConstantsFromDB: async () => {},
     });
-    expect(mappedCleanout(out.serverResult)).toMatchObject({ price: 350, visits: 2 });
+    expect(mappedCleanout(out.serverResult)).toBeUndefined();
+    expect(out.serverResult.oneTime.items).toContainEqual(expect.objectContaining({ service: 'pest_initial_roach', price: 350, treatments: 2 }));
   });
 
   test('a row with no severity (the program before the levels) keeps its own price and visits', () => {
@@ -125,7 +129,7 @@ describe('a saved German roach quote keeps what it was sold with', () => {
     expect(germanRoachSoldTerms({ engineInputs: inputs('heavy'), result: {}, pricingAuthorityAtLock: 'SERVER' })).toBeNull();
     const parked = { engineInputs: inputs(), result: { oneTime: { specItems: [{ service: 'german_roach', price: null, quoteRequired: true }] } } };
     expect(germanRoachSoldTerms(parked)).toBeNull();
-    expect(cleanout(generateEstimate(extractEngineInputs(parked)))).toMatchObject({ price: 350, visits: 2 });
+    expectTreatment(generateEstimate(extractEngineInputs(parked)));
   });
 
   test('a saved request that picked German roaches by type keeps its level, priced the way the request is read', async () => {
@@ -145,14 +149,20 @@ describe('a saved German roach quote keeps what it was sold with', () => {
   test('the key is always set, so a copy inside stored or posted inputs never prices', () => {
     const planted = { engineInputs: { ...inputs(), germanRoachReplay: { price: 1, visits: 1 } }, result: { oneTime: { items: [] } } };
     expect(germanRoachReplayOverrides(planted)).toHaveProperty('germanRoachReplay', undefined);
-    expect(cleanout(generateEstimate(extractEngineInputs(planted)))).toMatchObject({ price: 350, visits: 2 });
+    expectTreatment(generateEstimate(extractEngineInputs(planted)));
     const { sanitizeClientIdentityFields } = require('../services/estimate-client-identity-fields');
     expect(sanitizeClientIdentityFields({ homeSqFt: 1, germanRoachReplay: { price: 1 } })).toEqual({ homeSqFt: 1 });
   });
 
   test('a new quote survives its own save and replay unchanged', () => {
     const mapped = mapV1ToLegacyShape(generateEstimate(inputs()));
-    expect(cleanout(generateEstimate(extractEngineInputs({ engineInputs: inputs(), result: mapped })))).toMatchObject({ price: 350, visits: 2, pricingModel: 'german_roach_flat_cleanout' });
+    expectTreatment(generateEstimate(extractEngineInputs({ engineInputs: inputs(), result: mapped })));
+  });
+
+  test('a cleanout sold at the one price before it became Cockroach Treatment stays a cleanout', () => {
+    const row = { ...soldRow(undefined, 350, 2), pricingModel: 'german_roach_flat_cleanout' };
+    const line = cleanout(generateEstimate(extractEngineInputs({ engineInputs: inputs(), result: { oneTime: { items: [], specItems: [row] } } })));
+    expect(line).toMatchObject({ price: 350, visits: 2, label: 'German Roach Cleanout Service — 2 Visit Program' });
   });
 
   test('a restaurant row never pins a home price', () => {

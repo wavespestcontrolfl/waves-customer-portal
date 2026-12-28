@@ -41,7 +41,7 @@ afterEach(() => {
 describe('unit-address lookup — trenching perimeter (codex r5 P2 #4862)', () => {
   it('offers no "estimate from footprint" for one unit, and restores it when staff retype the property', async () => {
     render(<MemoryRouter><EstimateToolViewV2 initialAddress={ADDRESS} /></MemoryRouter>);
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Termite Trenching Service', exact: true }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Termite Liquid Treatment Service', exact: true }));
     fireEvent.click(screen.getByRole('button', { name: 'Property Lookup', exact: true }));
     await screen.findByRole('region', { name: 'Property lookup results' });
 

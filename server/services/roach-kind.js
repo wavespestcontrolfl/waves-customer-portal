@@ -3,7 +3,8 @@
  * 2026-12-27), so the booked name no longer says it; the technician picks it on the visit's screen. Asian and Surinam roaches live
  * outside, so they are native ones.
  *
- * The pick changes which card the visit gets (its products, gear, SOP steps and the close-out's starting products). The booked
+ * The pick changes which card the visit gets (its products, gear, SOP steps and the close-out's starting products) and the report
+ * tips the technician is offered. The booked
  * service, its price, its follow-up and the customer's messages stay as they are.
  */
 const NATIVE_CARD_KEY = 'picked_native_roach';
@@ -28,6 +29,13 @@ async function earlierPick(dbh, visit) {
 async function roachCardKey(dbh, visit, serviceKey) {
   if (!ROACH_KEYS.has(serviceKey)) return null;
   return ROACH_KINDS[visit.roach_kind || await earlierPick(dbh, visit)] || null;
+}
+
+/** The service whose tips a visit leads with: the picked roach's. An unpicked Cockroach Treatment opens on the German card, so its tips do too. */
+async function roachTipKey(dbh, visit, serviceKey) {
+  const card = await roachCardKey(dbh, visit, serviceKey) || (serviceKey === 'cockroach_control' ? GERMAN_CARD_KEY : null);
+  if (!card) return serviceKey;
+  return card === NATIVE_CARD_KEY ? 'cockroach_control' : GERMAN_CARD_KEY;
 }
 
 const isPickable = (visit) => ROACH_KEYS.has(visit.service_key) && !CLOSED.has(visit.status);
@@ -62,4 +70,4 @@ async function saveRoachKind(req, visitId, kind, conn = require('../models/db'))
   });
 }
 
-module.exports = { NATIVE_CARD_KEY, ROACH_KEYS, isPickable, pickableStep, roachCardKey, roachPick, saveRoachKind };
+module.exports = { NATIVE_CARD_KEY, ROACH_KEYS, isPickable, pickableStep, roachCardKey, roachPick, roachTipKey, saveRoachKind };

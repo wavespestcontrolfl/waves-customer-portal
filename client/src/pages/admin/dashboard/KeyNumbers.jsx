@@ -6,6 +6,7 @@ import SliderCard from "../../../components/dashboard/SliderCard";
 import { useFeatureFlag } from "../../../hooks/useFeatureFlag";
 import { buildToday } from "./key-numbers";
 import { buildMoneyCards } from "./money-cards";
+import { withWritten } from "./written-headlines";
 
 function stopsText(stops) {
   if (!stops) return "—";
@@ -46,7 +47,7 @@ export default function KeyNumbers({ values, errors, onRetry }) {
       {failed && <ActionFeedback error onRetry={onRetry}>Some numbers could not be refreshed.</ActionFeedback>}
       <TodayStrip {...buildToday(values)} />
       <div className="grid gap-4 md:grid-cols-2">
-        {buildMoneyCards(values, errors).map((card) => <SliderCard key={card.id} title={card.title} slides={card.slides} />)}
+        {withWritten(buildMoneyCards(values, errors), values).map((card) => <SliderCard key={card.id} title={card.title} slides={card.slides} />)}
       </div>
       {canPin && <PinnedCharts />}
     </div>

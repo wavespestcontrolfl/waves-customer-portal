@@ -2079,9 +2079,6 @@ function WaveGuardSetupWaiverControl({ checked, reason, applicable, onToggle, on
         />
         <span>
           <span className="font-medium">Waive $99 WaveGuard setup fee</span>
-          <span className="block text-14 text-ink-secondary">
-            Admin only — removes the $99 setup fee from this estimate and the first invoice.
-          </span>
         </span>
       </label>
       {checked && !applicable && (
@@ -2471,31 +2468,28 @@ function pluggingSpacingOptions(turfPricingV2Available, currentSpacing) {
   ];
 }
 
-function NewYardServicesFields({ form, estimatorNewServicesV1Available, turfPricingV2Available }) {
+// No longer sold (owner 2026-12-27): each shows only on an estimate that already has it.
+function NewYardServicesFields({ form }) {
   return (
     <>
-      {(estimatorNewServicesV1Available || turfPricingV2Available) && (
+      {form.svcFireAnt && (
         <>
           <CheckboxV2 k="svcFireAnt" label="Fire Ant Yard Treatment (Standalone)" />
-          {form.svcFireAnt && (
-            <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
-              <Field label="Treatable Yard Sq Ft" id="estimate-fireAntAreaSqFt" className="mb-0">
-                <InputV2 k="fireAntAreaSqFt" type="number" min={1} placeholder="Blank = property lawn sq ft" />
-              </Field>
-            </div>
-          )}
+          <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
+            <Field label="Treatable Yard Sq Ft" id="estimate-fireAntAreaSqFt" className="mb-0">
+              <InputV2 k="fireAntAreaSqFt" type="number" min={1} placeholder="Blank = property lawn sq ft" />
+            </Field>
+          </div>
         </>
       )}
-      {estimatorNewServicesV1Available && (
+      {form.svcTickControl && (
         <>
           <CheckboxV2 k="svcTickControl" label="Tick Control Yard Treatment" />
-          {form.svcTickControl && (
-            <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
-              <Field label="Treatable Yard Sq Ft" id="estimate-tickAreaSqFt" className="mb-0">
-                <InputV2 k="tickAreaSqFt" type="number" min={1} placeholder="Blank = property lawn sq ft" />
-              </Field>
-            </div>
-          )}
+          <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
+            <Field label="Treatable Yard Sq Ft" id="estimate-tickAreaSqFt" className="mb-0">
+              <InputV2 k="tickAreaSqFt" type="number" min={1} placeholder="Blank = property lawn sq ft" />
+            </Field>
+          </div>
         </>
       )}
     </>
@@ -6481,7 +6475,7 @@ function EstimateToolViewV2({
         onDiscardDraft={() => startNew("Discard this restored quote draft?")} onBack={async () => { if (!dirty || await confirmLeave()) onBack?.(); }}
         builder={{ form, set, toggle, ask, estimate, editMode, dirty, savedId, savedViewUrl, saveError, reopenNotice, lookupStatus, generating, saving, sending, isWalkup: isWalkupScope, quoteRequired: presentQuoteRequired,
           generate: doGenerate, save: () => doSave(), send: reviewAndSend, openProposalBuilder, lookup: doLookup, busy: generateBusy, loadError: editLoadError, retryLoad: () => setEditLoadAttempt((n) => n + 1),
-          profile: enrichedProfile, lawnSqFt: effectiveTurfSqFt, lawnSource: lawnSizeSource(form), commercial: commercialDetected, scopeQuestion, scopeStaleNotice: SCOPE_STALE_NOTICE, answerScope, discountPresets, discountsReady, applyDiscount: applyDiscountPreset, flags: { newServices: estimatorNewServicesV1Available, misting: mistingAvailability.available === true, deadAnimal: deadAnimalAvailable },
+          profile: enrichedProfile, lawnSqFt: effectiveTurfSqFt, lawnSource: lawnSizeSource(form), commercial: commercialDetected, scopeQuestion, scopeStaleNotice: SCOPE_STALE_NOTICE, answerScope, discountPresets, discountsReady, applyDiscount: applyDiscountPreset, flags: { misting: mistingAvailability.available === true, deadAnimal: deadAnimalAvailable },
           who: { search: customerSearch, setSearch: setCustomerSearch, customers, leads: leadMatches, status: customerSearchStatus, leadStatus: leadSearchStatus, canChange: canUnlink && !moveMode, canPickLead: canChangeLeadLink, pickCustomer: (row) => applyCustomerLink(row, { adoptAddress: true }), pickLead: applyLeadLink } }}>
       <OfficeOnly hide={isWalkupScope}>{form.customerPhone && <Button variant="primary" className="mb-3" onClick={(event) => { event.currentTarget.focus(); void openEstimateMessages(form, openMessages); }}>Message contact</Button>}</OfficeOnly>
       <EstimateSections />
@@ -7913,12 +7907,6 @@ function EstimateToolViewV2({
                       />
                     </>
                   )}</OfficeOnly>
-                  <div className="text-14 text-ink-secondary mt-2">
-                    Adds a one-time Cockroach Treatment line to recurring pest. This is not a recurring per-visit multiplier.
-                    {form.roachModifier && form.roachModifier !== "NONE"
-                      ? " Leave the override blank to use the engine's footprint-bracket price."
-                      : ""}
-                  </div>
                 </div>
               )}
               <CheckboxV2 k="svcTs" label="Tree & Shrub" />{" "}
@@ -8285,7 +8273,7 @@ function EstimateToolViewV2({
               />
               <SubGroupLabel className="mt-3">Termite</SubGroupLabel>{" "}
               <CheckboxV2 k="svcWdo" label="WDO Inspection Service" />{" "}
-              <CheckboxV2 k="svcTrenching" label="Termite Trenching Service" />{" "}
+              <CheckboxV2 k="svcTrenching" label="Termite Liquid Treatment Service" />{" "}
               <CheckboxV2 k="svcBoracare" label="Bora-Care Wood Treatment Service" />
               <CheckboxV2 k="svcPreslab" label="Slab Pre-Treat Termite Service" />
               {hasAnyTermiteSelection && (
@@ -8645,11 +8633,7 @@ function EstimateToolViewV2({
               </div>
               <SubGroupLabel className="mt-3">Pest</SubGroupLabel>{" "}
               <CheckboxV2 k="svcOnetimePest" label="One-Time Pest Control Service" />{" "}
-              <NewYardServicesFields
-                form={form}
-                estimatorNewServicesV1Available={estimatorNewServicesV1Available}
-                turfPricingV2Available={turfPricingV2Available}
-              />
+              <NewYardServicesFields form={form} />
               <CheckboxV2 k="svcOnetimeMosquito" label="One-Time Mosquito Control Service" />{" "}
               <CheckboxV2 k="svcFlea" label="Flea Control Service" />{" "}
               {form.svcFlea && (
@@ -8698,19 +8682,11 @@ function EstimateToolViewV2({
                     />
                     Add exterior flea treatment
                   </label>
-                  <div className="mb-3 text-14 text-ink-secondary leading-snug">
-                    Exterior treatment focuses on likely flea zones such as shaded pet areas, fence lines, under decks, foundation edges, and landscape beds.
-                  </div>
                   {form.svcFleaExterior && (
                     <>
                       <div className="flex items-center justify-between gap-3 mb-2">
-                        <div>
-                          <div className="text-14 font-medium text-zinc-900">
-                            Treatable Lawn Area
-                          </div>
-                          <div className="mt-0.5 text-14 text-ink-secondary leading-snug">
-                            Price exterior flea treatment based on treatable turf and yard area, not the full property lot.
-                          </div>
+                        <div className="text-14 font-medium text-zinc-900">
+                          Treatable lawn area
                         </div>
                         <Badge variant="neutral" className="text-14 u-nums">
                           Max {fleaExteriorMaxSqFt.toLocaleString()} sf
@@ -8844,25 +8820,20 @@ function EstimateToolViewV2({
               {form.svcRoach && (
                 <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
                   {" "}
-                  <div className="text-14 font-medium text-zinc-900 mb-2">
-                    Standalone / Specialty Services
-                  </div>
-                  <Field label="Service Type" className="mb-0" id="estimate-roachType">
-                    <SelectV2
-                      k="roachType"
-                      options={[
-                        {
-                          value: "REGULAR",
-                          label: "Standalone Native Cockroach Treatment",
-                        },
-                        { value: "GERMAN", label: "German Roach Cleanout" },
-                      ]}
-                    />
-                  </Field>{" "}
-                  {form.roachType === "GERMAN" && (
-                    <div className="text-14 text-ink-secondary mt-2">
-                      {isCommercialEstimateInput(form) || editMode ? "" : "Two visits, $350. "}
-                      German Roach Cleanout is a separate specialty program, not the German version of native cockroach treatment.
+                  {/* A home buys one treatment for any roach (owner 2026-12-27). A business kitchen still has its own cleanout. */}
+                  {isCommercialEstimateInput(form) ? (
+                    <Field label="Service Type" className="mb-0" id="estimate-roachType">
+                      <SelectV2
+                        k="roachType"
+                        options={[
+                          { value: "REGULAR", label: "Cockroach Treatment" },
+                          { value: "GERMAN", label: "German Roach Cleanout" },
+                        ]}
+                      />
+                    </Field>
+                  ) : (
+                    <div className="text-14 text-ink-secondary">
+                      {editMode ? "" : "Two visits, $350. "}For German roaches and native roaches.
                     </div>
                   )}
                   {form.roachType === "REGULAR" &&
@@ -8887,8 +8858,7 @@ function EstimateToolViewV2({
                           />
                         </Field>
                         <div className="text-14 text-ink-secondary mt-2">
-                          Leave blank to use the engine's footprint-bracket
-                          price.
+                          Leave blank to use the standard price.
                         </div>
                         <RoachOverrideAppliedNote
                           estimate={estimate}
@@ -8904,7 +8874,8 @@ function EstimateToolViewV2({
                   <SelectV2 k="stingSpecies" options={[
                   { value: "PAPER_WASP", label: "Paper wasps" }, { value: "YJ_AERIAL", label: "Yellow jackets — aerial" },
                   { value: "YJ_GROUND", label: "Yellow jackets — ground" }, { value: "MUD_DAUBER", label: "Mud daubers" },
-                  { value: "HONEYBEE_NEW", label: "Honeybees — new colony" }, { value: "HONEYBEE_EST", label: "Honeybees — established" },
+                  // Off the list since 2026-12-27: only an estimate already on one shows it.
+                  ...[{ value: "HONEYBEE_NEW", label: "Honeybees — new colony" }, { value: "HONEYBEE_EST", label: "Honeybees — established" }].filter((option) => option.value === form.stingSpecies),
                   { value: "CARPENTER", label: "Carpenter bees" }, { value: "BALDFACED", label: "Baldfaced hornets" },
                   { value: "AFRICANIZED", label: "Africanized bees" },
                 ]} />
@@ -9026,13 +8997,14 @@ function EstimateToolViewV2({
               {form.svcRodentTrap && (
                 <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
                   <div className="text-14 text-zinc-600 mb-3">
-                    Standard plan — $350 flat, covers the setup visit + 1 trap check. Visit 3+ is booked as Rodent Trap Check - Additional (catalog price).
+                    $350: setup and 1 trap check. More checks cost extra.
                   </div>
                   <CheckboxV2 k="rodentTrappingEmergency" label="Emergency surcharge" />
                 </div>
               )}
-              <CheckboxV2 k="svcTrapOnlyRetainer" label="Customer declined exclusion / trap-only monitoring" />
-              {form.svcTrapOnlyRetainer && (
+              {/* No longer sold (owner 2026-12-28): shows only on an estimate that already has it. */}
+              {form.svcTrapOnlyRetainer && (<>
+                <CheckboxV2 k="svcTrapOnlyRetainer" label="Customer declined exclusion / trap-only monitoring" />
                 <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <Field label="Retainer Plan" id="estimate-trapOnlyRetainerPlan" className="mb-4">
@@ -9068,7 +9040,7 @@ function EstimateToolViewV2({
                     Trap-only monitoring is not a rodent guarantee because exclusion was declined.
                   </div>
                 </div>
-              )}
+              </>)}
               {/* New quotes only: hidden while the gate is off, unless this estimate already carries it
                   (a reopened draft keeps the box so the rep sees it and the server's refusal, never a silent drop). */}
               {(deadAnimalAvailable || form.svcRodentDeadAnimal) && (
@@ -9239,22 +9211,15 @@ function EstimateToolViewV2({
                     </span>{" "}
                   </label>{" "}
                   {silverBundleCandidate && (
-                    <div className="mb-3 p-3 rounded-xs border-hairline border-zinc-300 bg-white">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="text-14 text-ink-secondary">
-                          Recalculates server pricing with WaveGuard Silver (10% off) and unlocks Good / Better / Best options before you send.
-                        </div>
-                        <Button
-                          type="button"
-                          variant="primary"
-                          disabled={generating}
-                          onClick={handleAddSilverBundleOption}
-                          className="shrink-0"
-                        >
-                          {silverBundleCandidate.buttonLabel}
-                        </Button>
-                      </div>
-                    </div>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      disabled={generating}
+                      onClick={handleAddSilverBundleOption}
+                      className="mb-3 w-full sm:w-auto"
+                    >
+                      {silverBundleCandidate.buttonLabel}
+                    </Button>
                   )}
                   {estimate?.offerTiersAvailable === true && (
                     <label className="ui-choice-label flex items-start gap-2 cursor-pointer text-14 text-zinc-900 select-none mb-2">
@@ -9622,9 +9587,6 @@ function EstimateToolViewV2({
                     <details className="border-hairline border-zinc-300 rounded-sm bg-white mb-2">
                       <summary className="cursor-pointer px-4 py-3 text-14 font-medium text-zinc-900 list-none border-b-hairline border-zinc-200">
                         Estimator engine details
-                        <span className="block text-14 font-normal text-ink-secondary mt-1">
-                          Property summary, pricing modifiers, production diagnostics, and raw program tiers.
-                        </span>
                       </summary>
                       <div className="p-4">
                     {/* Summary Card */}

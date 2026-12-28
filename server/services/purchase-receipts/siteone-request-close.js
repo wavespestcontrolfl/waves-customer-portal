@@ -175,6 +175,7 @@ async function closeRequestCoveredByLine(trx, args) {
   });
   if (!closed) return null;
   await require('../procurement/order-dispatch').settleRequestLedgerBells(trx, candidate.id);
+  await require('../inventory-operations').closeTechRestockAskBell(trx, candidate.id);
   return candidate.id;
 }
 

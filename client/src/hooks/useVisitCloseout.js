@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { adminFetch } from '../utils/admin-fetch';
 import {
-  clearTerminalDrafts, loadVisitCloseout, packetAfterSend, postVisitPacket, resolveSendFailure,
+  clearTerminalDrafts, loadVisitCloseout, packetAfterSend, paymentSettled, postVisitPacket, resolveSendFailure,
 } from '../lib/visit-closeout-packet';
 
 export function useCloseoutLoad(visitId, scope) {
@@ -31,8 +31,9 @@ export function useCloseoutLoad(visitId, scope) {
   return { visit, setVisit, services, setServices, draft, setDraft, error, setError, retry };
 }
 
-// `setEditing` closes a member's form when the member list refreshes.
-export function useCloseoutSend({ visitId, scope, load, setEditing, onSaved }) {
+// `setEditing` closes a member's form when the member list refreshes. `onClose` runs when a send leaves nothing to see or do;
+// the office's summary link can only be taken back on the sheet, so that keeps it open.
+export function useCloseoutSend({ visitId, scope, load, setEditing, onSaved, onClose }) {
   const { visit, services, draft, setVisit, setServices, setDraft, setError } = load;
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
@@ -46,6 +47,7 @@ export function useCloseoutSend({ visitId, scope, load, setEditing, onSaved }) {
     setVisit((current) => ({ ...current, canRevokeSummary: response.canRevokeSummary === true, packet: packetAfterSend(response) }));
     if (['done', 'office_required'].includes(response.state)) await clearTerminalDrafts(visitId, visit?.members || services, scope);
     onSaved();
+    if (response.state === 'done' && paymentSettled(response) && !response.canRevokeSummary) onClose();
   };
 
   // Applies what the shared rule decided. Returns the draft to send again (a confirmed prompt), or null.

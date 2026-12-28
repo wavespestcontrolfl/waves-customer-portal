@@ -149,6 +149,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/admin/drafts/stats` | admin-drafts (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/equipment-maintenance` | admin-equipment-maintenance |
 | GET | `/api/admin/equipment-maintenance/:id([0-9a-fA-F-]{36})` | admin-equipment-maintenance |
+| GET | `/api/admin/equipment-maintenance/:id([0-9a-fA-F-]{36})/photos` | admin-equipment-maintenance |
 | GET | `/api/admin/equipment-maintenance/:id([0-9a-fA-F-]{36})/records` | admin-equipment-maintenance |
 | GET | `/api/admin/equipment-maintenance/:id([0-9a-fA-F-]{36})/schedules` | admin-equipment-maintenance |
 | GET | `/api/admin/equipment-maintenance/alerts` | admin-equipment-maintenance |
@@ -470,6 +471,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/tech/snap-id/analyze` | tech-snap-id |
 | POST | `/api/tech/snap-id/read` | tech-snap-id |
 | PATCH | `/api/tech/snap-id/read/:id` | tech-snap-id |
+| GET | `/api/tech/snap-id/read/:id/photo/:index` | tech-snap-id |
 | GET | `/api/tech/snap-id/visit/:id/uses` | tech-snap-id |
 | POST | `/api/tech/social/generate` | tech-social |
 | GET | `/api/tech/social/locations` | tech-social |
@@ -502,6 +504,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/tech/timetracking/weekly` | tech-timetracking |
 | GET | `/api/tech/truck-check` | tech-truck-check |
 | POST | `/api/tech/truck-check` | tech-truck-check |
+| POST | `/api/tech/truck-check/photos` | tech-truck-check |
 | GET | `/api/tech/truck-day` | tech-truck-day |
 | POST | `/api/tech/truck-day/count` | tech-truck-day |
 | POST | `/api/tech/truck-day/gas` | tech-truck-day |
@@ -599,7 +602,6 @@ A Team tab switch for each technician, off by default (owner 2026-12-22). It als
 | GET | `/api/admin/email/stats` | admin-email |
 | GET | `/api/admin/email/thread/:threadId` | admin-email |
 | POST | `/api/admin/equipment-maintenance/:id([0-9a-fA-F-]{36})/downtime` | admin-equipment-maintenance |
-| POST | `/api/admin/equipment-maintenance/:id([0-9a-fA-F-]{36})/mileage` | admin-equipment-maintenance |
 | POST | `/api/admin/equipment-maintenance/:id([0-9a-fA-F-]{36})/records` | admin-equipment-maintenance |
 | POST | `/api/admin/equipment-maintenance/:id([0-9a-fA-F-]{36})/schedules` | admin-equipment-maintenance |
 | PUT | `/api/admin/equipment-maintenance/alerts/:id` | admin-equipment-maintenance |
@@ -642,7 +644,6 @@ A Team tab switch for each technician, off by default (owner 2026-12-22). It als
 | GET | `/api/admin/inventory/missed-stock` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/price-history/:productId` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | POST | `/api/admin/inventory/price-sync/auto-map` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
-| POST | `/api/admin/inventory/price-sync/hermes-login-discovery` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/price-sync/mappings/export` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | POST | `/api/admin/inventory/price-sync/mappings/import` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/price-sync/needs-mapping` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |

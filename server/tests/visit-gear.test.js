@@ -2,7 +2,8 @@
 // The equipment a visit calls for: its checklist, its products and the protocol's own steps. Synthetic products.
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
-const { gearFor, gearForCard, gearForVisit, gearPhotos, withGearPhotos, GEAR, VISIT_GEAR } = require('../services/visit-gear');
+const { gearFor, gearForCard, gearForVisit, gearPhotos, withGearPhotos, withLawnRig, GEAR, VISIT_GEAR } = require('../services/visit-gear');
+const { EQUIPMENT_STEPS } = require('../config/equipment-steps');
 const { withoutBaitGun } = require('../models/migrations/20261224200000_no_bait_gun');
 const { withSoilToolsOptional } = require('../models/migrations/20261226234000_lawn_sprinkler_gauges_not_soil_tools');
 const protocols = require('../config/protocols.json');
@@ -53,7 +54,8 @@ describe('visit gear', () => {
 
   test('a sprayer the mix names is added only when none brought fits it', () => {
     const spray = (sprayers) => ({ products: [use({ name: 'Sample' }, { sprayers })] });
-    expect(keys('Bed Bug Treatment', spray(['bg_1_gal', 'flowzone_4_gal']))).toEqual(['vacuum', 'flashlight', 'bg_sprayer']);
+    expect(keys('Bed Bug Treatment', spray(['bg_1_gal', 'flowzone_4_gal']))).toEqual(['vacuum', 'flashlight', 'bulb_duster', 'gloves', 'respirator', 'safety_glasses', 'bg_sprayer']);
+    expect(keys('Flea Control Service', spray(['bg_1_gal']))).toEqual(['antapex_cup', 'flashlight', 'gloves', 'respirator', 'safety_glasses', 'bg_sprayer']);
     expect(keys('Quarterly Pest Control', { ...spray(['bg_1_gal', 'flowzone_4_gal']), required: [tool('backpack_sprayer')] })).toEqual(['backpack_sprayer', 'flowzone_battery']);
   });
 
@@ -99,8 +101,10 @@ describe('visit gear', () => {
     const gloves = (...products) => gearFor({ services: [{ name: 'Quarterly Pest Control' }], required: [[]], products })
       .filter(({ key }) => /gloves/.test(key)).map(({ name, note }) => [name, note]);
     // A distributor's number is the same label, and one product listed twice is said once.
-    const taurus = labelled('Taurus SC', '53883-279-1234');
-    expect(gloves(taurus, taurus, labelled('Termidor SC', '7969-210'))).toEqual([['14 mil nitrile gloves', 'For Taurus SC, Termidor SC']]);
+    const trinity = labelled('Trinity', '7969-295-1234');
+    expect(gloves(trinity, trinity, labelled('Medallion SC', '100-1448'))).toEqual([['14 mil nitrile gloves', 'For Trinity, Medallion SC']]);
+    // The owner left these off the list.
+    expect(gloves(labelled('Taurus SC', '53883-279'), labelled('Termidor SC', '7969-210'), labelled('Navigator SC', '93182-23'))).toEqual([]);
     // Bora-Care's label gives no thickness; the owner chose the 14 mil pair for it.
     expect(gloves(labelled('Bora-Care', '64405-1'))).toEqual([['14 mil nitrile gloves', 'For Bora-Care']]);
     // Used only if the pest is found: the gloves still have to be on the truck.
@@ -140,13 +144,33 @@ describe('visit gear', () => {
     expect(await gearForVisit({ facts: { serviceId: 'v', serviceType: 'Quarterly Pest Control' }, products: [], conn })).toBeNull();
   });
 
-  test('a cockroach card gets its gear with pictures; another program gets none and reads nothing', async () => {
+  test('a cockroach card gets all its gear with pictures; another program gets only what has steps to open', async () => {
     const conn = () => { const q = { where: () => q, whereIn: () => q, whereNull: () => q, andWhere: () => q, orderBy: () => q, select: async () => [], first: async () => null, then: (ok) => Promise.resolve([]).then(ok) }; return q; };
     const facts = { serviceId: 'v', serviceType: 'Cockroach Treatment Service' };
     const gear = await gearForCard({ facts, procedure: { programKey: 'cockroach', visitNumber: 1 }, products: [], conn });
     expect(gear.map(({ name }) => name)).toEqual(['B&G sprayer', 'Pro-Trade 1 gal sprayer', 'Antapex cup (10, 20, 30 g)', 'Gloves', 'P100 respirator', 'Safety glasses', 'Hoover vacuum', 'AlorAir fan', 'Glue boards', 'Flashlight']);
     expect(gear.every(({ photo }) => /^data:image\/webp/.test(photo))).toBe(true);
-    const unread = () => { throw new Error('read'); };
-    expect(await gearForCard({ facts, procedure: { programKey: 'pest', visitNumber: 1 }, products: [], conn: unread })).toBeNull();
+    const pest = await gearForCard({ facts: { serviceId: 'v', serviceType: 'Quarterly Pest Control' }, procedure: { programKey: 'pest', visitNumber: 1 }, products: [use({ name: 'Sample' }, { sprayers: ['flowzone_4_gal'] })], conn });
+    expect(pest.map(({ key, steps }) => [key, steps[0].title])).toContainEqual(['backpack_sprayer', 'Safety']);
+    expect(pest.every(({ steps }) => steps?.length)).toBe(true);
+    const down = () => { throw new Error('read'); };
+    expect(await gearForCard({ facts, procedure: { programKey: 'pest', visitNumber: 1 }, products: [], conn: down })).toBeNull();
+  });
+
+  test('the pump leads the equipment of a lawn it sprays, and Truck never lists it', () => {
+    const tank = [use({ name: 'Sample liquid' }, { tank: true })];
+    const lawn = (products) => gearFor({ services: [{ name: 'Lawn Care' }], required: [[]], products, isLawn: true });
+    expect(lawn(tank).map(({ key }) => key)).not.toContain('lawn_rig');
+    expect(withLawnRig(lawn(tank))).toEqual([{ key: 'lawn_rig', name: 'Udor KAPPA-55/GR5 Pump + Honda GX160' }, ...lawn(tank)]);
+    expect(withLawnRig(lawn([]))).toEqual(lawn([]));
+  });
+
+  test('every page of steps belongs to a real piece of equipment, and says nothing that is not tested', () => {
+    expect(Object.keys(EQUIPMENT_STEPS).filter((key) => !GEAR[key])).toEqual(['tank_2_pump']);
+    for (const page of Object.values(EQUIPMENT_STEPS)) for (const { title, rows, lines } of page) expect([title, (rows || lines).length > 0]).toEqual([title, true]);
+    const settings = (key) => Object.fromEntries(EQUIPMENT_STEPS[key].find(({ title }) => title === 'Settings').rows);
+    expect(settings('lawn_rig')).toEqual({ Tip: 'Yellow, 2 gal/min' });
+    expect(settings('mist_blower')).toEqual({ Fuel: 'TruFuel 50:1, add no oil' });
+    expect(JSON.stringify(EQUIPMENT_STEPS.hand_spreader)).not.toMatch(/dial/i); // no setting is tested
   });
 });

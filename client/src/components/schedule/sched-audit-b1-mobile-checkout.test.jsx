@@ -59,7 +59,7 @@ vi.mock('../../hooks/useVisitCloseout', () => ({
   useCloseoutLoad: () => ({
     visit: { id: 'v-1', packet: null },
     services: [{ id: 's-1', serviceType: 'Quarterly Pest', customerName: 'Alex Sample' }],
-    draft: { forms: {} },
+    draft: { forms: { 's-1': { body: { visitOutcome: 'completed' } } } },
     error: '',
     setDraft: vi.fn(),
     setError: vi.fn(),

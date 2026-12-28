@@ -67,6 +67,16 @@ describe("the spreader number on a granular card", () => {
   });
 });
 
+describe("the equipment of a stop", () => {
+  it("is on every program's card and opens how to run it over the visit", () => {
+    const steps = [{ title: "Start", lines: ["Turn the fuel on."], ordered: true }];
+    const card = { serviceId: "visit-1", serviceLine: "lawn", strip: { name: "Synthetic Customer", program: "Lawn" }, tank: { calibrated: true, rigs: [] }, sprayCheck: { window: "today", forecast: null }, products: [], addons: [], equipment: [{ key: "lawn_rig", name: "Honda and Udor pump", photo: null, steps }] };
+    render(<JobCardTab card={card} D={{ ...D, card: "#fff", border: "#ddd" }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Honda and Udor pump" }));
+    expect(screen.getByRole("dialog", { name: "Honda and Udor pump" })).toHaveTextContent("Turn the fuel on.");
+  });
+});
+
 describe("two cards of one product (a host and a sold add-on)", () => {
   const theme = { ...D, card: "#fff", border: "#ddd", input: "#fff", inputBorder: "#ccc", white: "#fff" };
   const strip = { name: "Synthetic Customer", program: "Tree & Shrub" };

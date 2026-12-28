@@ -617,12 +617,14 @@ const seasonLastPayWeek = (year) => addStaffWorkDays(staffWeekStartForWorkDate(c
 
 // Commission pay lines earned from Jan 1 to today: 'paid' on a finalized check, 'open' on a run not finalized yet,
 // dated by LINE_EARNED_ON_SQL.
-async function readCommission(conn, technicianId, today) {
-  const rows = await conn('payroll_pay_lines as l')
+const yearCommissionLines = (conn, technicianId, today) => conn('payroll_pay_lines as l')
     .where({ 'l.technician_id': technicianId, 'l.kind': 'commission' })
     .whereIn('l.status', ['open', 'paid'])
     .whereRaw(`${LINE_EARNED_ON_SQL} >= ?::date AND ${LINE_EARNED_ON_SQL} <= ?::date`,
-      [...lineEarnedOnBindings(), `${today.slice(0, 4)}-01-01`, ...lineEarnedOnBindings(), today])
+      [...lineEarnedOnBindings(), `${today.slice(0, 4)}-01-01`, ...lineEarnedOnBindings(), today]);
+
+async function readCommission(conn, technicianId, today) {
+  const rows = await yearCommissionLines(conn, technicianId, today)
     .groupBy('l.status')
     .select('l.status', conn.raw('SUM(l.amount_cents) AS cents'));
   const by = Object.fromEntries(rows.map((row) => [row.status, toCents(row.cents)]));
@@ -739,5 +741,5 @@ async function listTechnicians(conn = db) {
 module.exports = {
   ScoreboardError, getScoreboard, listTechnicians, composeScoreboard, pickSeason, reviewRateBps, earnedGrossCents, checkComponents,
   ordinaryPremium, stayWindow, readBonusPay, closedSeason, seasonLastPayWeek, seasonBonusOf, readSeasonFigures, readSeasonScoreFigures,
-  readSeasonPay, readCommission, readCommissionRecordedThrough, LINE_DAY_SQL, lineEarnedOnBindings,
+  readSeasonPay, readCommission, yearCommissionLines, readCommissionRecordedThrough, LINE_DAY_SQL, lineEarnedOnBindings,
 };

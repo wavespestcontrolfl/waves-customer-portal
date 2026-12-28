@@ -215,7 +215,7 @@ function buildRows() {
 
   add('cockroach_treatment', () => rangeRow({
     key: 'cockroach_treatment',
-    name: 'Cockroach Treatment (native / palmetto / German knockdown)',
+    name: 'Cockroach Treatment (any roach, German included)',
     unit: 'per treatment',
     // Standalone and recurring-plan-attached knockdowns, regular and German
     // scales, on typical homes.
@@ -240,21 +240,9 @@ function buildRows() {
     notes: 'Single knockdown visit; larger or more complex homes price higher. A recurring plan prices lower per application.',
   }));
 
-  add('german_roach_cleanout', () => rangeRow({
-    key: 'german_roach_cleanout',
-    name: 'German Roach Cleanout Service',
-    unit: 'per program',
-    values: sweepValues(
-      TYPICAL_FOOTPRINTS,
-      (f) => sp.priceGermanRoach({ footprint: f }),
-      (r) => r.total ?? r.price),
-    notes: 'One price for homes; two visits included.',
-  }));
-
-  // No german_roach_initial row (owner 2026-10-25, "retire"): the legacy
-  // $100 three-visit initial series is no longer sold. German roach work is
-  // the cleanout above, or the first-visit cockroach line on a recurring plan.
-  // The engine still prices it so stored estimates replay as sent.
+  // No German roach row (owner 2026-12-27, one Cockroach Treatment): German
+  // work is the cockroach row above. The engine still prices the retired
+  // cleanout and initial series so stored estimates replay as sent.
 
   add('bed_bug_treatment', () => rangeRow({
     key: 'bed_bug_treatment',
@@ -691,33 +679,6 @@ function buildRows() {
   // route or client populates services.termiteFoam (DECISIONS.md records the
   // pricer as dead); the purchasable drill-and-foam path is the foam_drill row.
 
-  add('rodent_wire_mesh', () => rangeRow({
-    key: 'rodent_wire_mesh',
-    name: 'Rodent Wire Mesh Exclusion Service',
-    unit: 'per job',
-    values: sweepValues(
-      [30, 60, 120].flatMap((meshLinearFeet) =>
-        Object.keys(constants.RODENT.wireMesh.substrates).map((meshSubstrate) => ({ meshLinearFeet, meshSubstrate }))),
-      (opts) => sp.priceRodentWireMesh(opts),
-      (r) => (r ? r.price : NaN)),
-    notes: 'Priced per linear foot by substrate, with a job minimum; longer measured runs price higher at the same per-LF rates.',
-  }));
-
-  add('rodent_bird_boxes', () => rangeRow({
-    key: 'rodent_bird_boxes',
-    name: 'Roof-Entry Covers / Bird Boxes',
-    unit: 'per job',
-    values: sweepValues(
-      ['small_bird_box', 'standard_bird_box'].flatMap((birdBoxType) =>
-        [1, 2, 4].map((birdBoxQuantity) => ({ birdBoxType, birdBoxQuantity }))),
-      (opts) => sp.priceRodentBirdBoxes(opts),
-      (r) => (r ? r.price : NaN)),
-    // Quantity is unbounded and strictly additive per unit — disclose the
-    // live per-cover rates so any count or box type is quotable beyond the
-    // range.
-    notes: `Priced per cover: small $${Math.round(constants.RODENT.birdBoxes.small_bird_box)}, standard $${Math.round(constants.RODENT.birdBoxes.standard_bird_box)} (same-visit additional $${Math.round(constants.RODENT.birdBoxes.additional_standard_same_visit)}), large $${Math.round(constants.RODENT.birdBoxes.large_bird_box)}, oversized/custom $${Math.round(constants.RODENT.birdBoxes.oversized_complex_custom)}; larger boxes or quantities price higher at those rates.`,
-  }));
-
   add('rodent_inspection', () => rangeRow({
     key: 'rodent_inspection',
     name: 'Rodent Inspection',
@@ -741,21 +702,6 @@ function buildRows() {
       (opts) => sp.priceRodentGuarantee(opts),
       (r) => (r.quoteRequired || r.requiresManualReview ? NaN : r.price)),
     notes: 'Renewable 12-month rodent exclusion guarantee covering up to 4 callbacks and re-sealing of the original exclusion points; eligibility requires completed trapping and completed exclusion. Priced by property tier — larger, more complex properties price higher.',
-  }));
-
-  add('trap_only_retainer', () => rangeRow({
-    key: 'trap_only_retainer',
-    name: 'Trap-Only Rodent Monitoring Retainer',
-    unit: 'per month',
-    // Both billing modes, annual prepay normalized to per-month.
-    values: sweepValues(
-      Object.keys(constants.RODENT.trapOnlyRetainer.plans).flatMap((plan) =>
-        ['monthly', 'annual'].map((billing) => ({ plan, billing }))),
-      (opts) => sp.priceTrapOnlyRetainer(opts),
-      (r) => (r.trapOnlyRetainerBilling === 'annual'
-        ? r.trapOnlyRetainerAnnualPrice / 12
-        : r.trapOnlyRetainerMonthlyPrice)),
-    notes: `Monitoring with scheduled visits and included response callbacks; monthly billing, or discounted annual prepay (setup fee waived). A one-time $${Math.round(Number(constants.RODENT.trapOnlyRetainer.setupFee) || 0)} setup fee applies to monthly billing, and callbacks beyond the included allowance bill $${Math.round(Number(constants.RODENT.trapOnlyRetainer.extraCallbackRate) || 0)} each. No structural warranty without exclusion.`,
   }));
 
   add('recurring_foam', () => rangeRow({

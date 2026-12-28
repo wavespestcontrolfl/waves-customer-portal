@@ -3007,7 +3007,7 @@ async function buildFunnelAvailability(args) {
   // capture-intent revalidation and both pin readers offer (and re-check) one technician set.
   // Gate off or shadow: nothing named, no query.
   const catalogOk = await SERVICE_BOOKING_POLICY.isSelfBookingCatalogBookable(db, { serviceKey: args.serviceKey, catalogKeys: BOOKING_FUNNEL_SERVICE_CATALOG_KEYS });
-  if (!catalogOk) return { slots: [], days: [], nearby: false, total_feasible: 0 };
+  if (!catalogOk || !(await SERVICE_BOOKING_POLICY.removedServicesAreQuoted(db, args))) return { slots: [], days: [], nearby: false, total_feasible: 0 };
   const serviceLines = funnelServiceLines(args.serviceKey);
   const allowMakeRoom = !args.verifiedOnly && !args.noCustomerReads ? true : null;
   return buildBookingAvailability({ ...args, selfServeNotice: true, allowMakeRoom, capacityPlacement: bookInsertionOffersLive(), ...(serviceLines ? { serviceLines } : {}) });
@@ -3211,7 +3211,7 @@ router.get('/availability', requireSelfBookingEnabled, availabilityLimiter, vali
       // "expand=open" widens otherwise-empty days into full hourly windows — used
       // when the customer browses a specific date / "Find more dates".
       expandOpenDays: req.query.expand === 'open',
-      serviceKey,
+      serviceKey, estimateId: estimate_id,
       // Online-booking arrival grace (GATE_BOOK_ARRIVAL_GRACE; a no-op while
       // the gate is off): this offer's own commit is createSelfBooking, which
       // applies the matching waiver + grace bound.
@@ -3321,7 +3321,7 @@ router.post('/find-slots', findSlotsLimiter, findSlotsHourlyLimiter, async (req,
       rangeFrom: when.dateFrom, rangeTo: when.dateTo, config, today,
       timeOfDay: when.timeOfDay,
       expandOpenDays: true,
-      serviceKey,
+      serviceKey, estimateId: estimate_id,
       // Same online-booking arrival grace as /availability (see there).
       bookArrivalGrace: true,
     });
@@ -5493,7 +5493,7 @@ async function createSelfBooking(payload = {}) {
       const selfBookingPropertyAnchor = await selfBookingPropertyId(trx, {
         customerId: custId, sourceEstimateId, stamp: bookingLocationStamp,
       });
-      const selfBookingCatalogLink = await SERVICE_BOOKING_POLICY.resolveSelfBookingCatalogLink(trx, { callbackVisit, serviceKey, catalogKeys: BOOKING_FUNNEL_SERVICE_CATALOG_KEYS, customerId: custId, propertyId: selfBookingPropertyAnchor, sourceEstimateId, address: bookingLocationStamp?.service_address_line1 || new_customer?.address_line1 || '', addressStamp: bookingLocationStamp, phone: new_customer?.phone || '', date: slotDateStr });
+      const selfBookingCatalogLink = await SERVICE_BOOKING_POLICY.resolveSelfBookingCatalogLink(trx, { callbackVisit, serviceKey, catalogKeys: BOOKING_FUNNEL_SERVICE_CATALOG_KEYS, customerId: custId, propertyId: selfBookingPropertyAnchor, sourceEstimateId, quoteId: sourceEstimateId || estimate?.id, address: bookingLocationStamp?.service_address_line1 || new_customer?.address_line1 || '', addressStamp: bookingLocationStamp, phone: new_customer?.phone || '', date: slotDateStr });
       const [scheduledRow] = await trx('scheduled_services').insert({
         ...selfBookingCatalogLink,
         // A geocoded fallback has no customer pin to inherit. Persist the
@@ -8294,7 +8294,7 @@ router.post('/capture-intent', captureIntentLimiter, captureIntentHourlyLimiter,
         duration: cfg.slot_duration_minutes || 60,
         rangeFrom: row.slot_date, rangeTo: row.slot_date,
         config: cfg, today: new Date(), expandOpenDays: true,
-        serviceKey,
+        serviceKey, estimateId: handoffId,
         // Same online-booking arrival grace as /availability + /find-slots —
         // or a genuinely still-offered graced slot would revalidate as gone.
         bookArrivalGrace: true,

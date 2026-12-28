@@ -3292,6 +3292,38 @@ describe('a pinned quote owned by another customer is unlinked on a customer swi
     expect(screen.getByLabelText('Repeats for Tree & Shrub Care').value).toBe('quarterly');
   });
 
+  // Neither quote is accepted: the cleanout is honored as sold, the retired shrub plan is not.
+  it.each([
+    ['keeps a German roach cleanout', { name: 'German Roach Cleanout Service', serviceKey: 'german_roach', serviceId: null, price: 450, cadence: 'one_time', duration: 60 }, true],
+    ['keeps Tick Control, off the list since', { name: 'Tick Control', serviceKey: 'tick_control', serviceId: null, price: 149, cadence: 'one_time', duration: 45 }, true],
+    ['drops a retired shrub plan', { name: 'Tree & Shrub Care', serviceKey: null, serviceId: null, price: 150, cadence: 'quarterly', duration: 30 }, false],
+  ])('%s on a pinned lead quote that was only sent', async (_name, line, kept) => {
+    const leadQuote = { id: 'est-sent', customerId: null, status: 'sent', lines: [line] };
+    installModalFetch({
+      scheduleEstimatesByCustomer: { 'customer-a': [leadQuote] },
+      scheduleSourceById: { 'est-sent': { estimate: leadQuote, customerId: null, contact: {} } },
+      customerSearchResults: {
+        Grace: [{ id: 'customer-b', firstName: 'Grace', lastName: 'Hopper', address: '200 Test Ave', phone: '555-0002' }],
+      },
+    });
+    render(<CreateAppointmentModal
+      defaultCustomer={CUSTOMER}
+      defaultEstimateId="est-sent"
+      defaultDate={futureDate()}
+      defaultWindowStart="09:00"
+      onClose={vi.fn()}
+      onCreated={vi.fn()}
+      onChange={vi.fn()}
+    />);
+    await screen.findByLabelText(`Repeats for ${line.name}`);
+    fireEvent.click(screen.getByRole('button', { name: 'Clear selected customer' }));
+    fireEvent.change(screen.getByLabelText('Search customers by name or phone'), { target: { value: 'Grace' } });
+    fireEvent.click(await screen.findByText('Grace Hopper'));
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u).includes('/customers/customer-b/schedule-estimates'))).toBe(true));
+    await new Promise((resolve) => { setTimeout(resolve, 100); });
+    expect(!!screen.queryByLabelText(`Repeats for ${line.name}`)).toBe(kept);
+  });
+
   it('keeps an unowned lead quote pinned across the switch', async () => {
     await run(null);
     // Give the customer-change effect and the schedule-source re-read time to settle.

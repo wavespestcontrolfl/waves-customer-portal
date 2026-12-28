@@ -148,6 +148,7 @@
 
 const db = require('../models/db');
 const logger = require('./logger');
+const { loadOpenTextPromises, waitsOnPromise, loadCallsSettled } = require('./admin-alert-open-promises');
 const { contactSinceReopen } = require('./bell-inbox');
 const { adminAlertRelevanceLive } = require('../config/feature-gates');
 const { etDateString } = require('../utils/datetime-et');
@@ -277,7 +278,7 @@ function resolveRefs(row, data) {
   return { refs, visit, lead, estimate, customer, clarifyDraft, leadClosedStatuses, relayCustomer, resolvedLeadCustomer };
 }
 
-const emptyData = () => ({ visits: new Map(), leads: new Map(), leadClosedStatuses: new Map(), clarifyDrafts: new Map(), clarifyDraftsLoaded: false, estimates: new Map(), leadVisits: new Map(), leadQuotes: new Map(), leadPhoneQuotes: new Map(), quoteHandedOff: new Set(), heldWebDraft: new Set(), heldWebDraftReplaced: new Set(), bookingMovedOn: new Map(), callQuoteMovedOn: new Map(), callQuoteFailed: false, smsQuoteMovedOn: new Map(), smsQuoteFailed: false, promises: new Map(), consents: new Map(), customers: new Map(), contacts: new Map(), contact: new Map(), noteVisits: new Map(), bounceRecords: new Map(), contactFailed: false, acceptedVisitBooked: { loaded: false, byId: new Map(), unscheduledIds: new Set() }, overlapVisits: new Map(), overlapLoaded: false });
+const emptyData = () => ({ visits: new Map(), leads: new Map(), leadClosedStatuses: new Map(), clarifyDrafts: new Map(), clarifyDraftsLoaded: false, estimates: new Map(), leadVisits: new Map(), leadQuotes: new Map(), leadPhoneQuotes: new Map(), quoteHandedOff: new Set(), heldWebDraft: new Set(), heldWebDraftReplaced: new Set(), bookingMovedOn: new Map(), callQuoteMovedOn: new Map(), callQuoteFailed: false, calls: new Map(), openPromises: new Map(), smsQuoteMovedOn: new Map(), smsQuoteFailed: false, promises: new Map(), consents: new Map(), customers: new Map(), contacts: new Map(), contact: new Map(), noteVisits: new Map(), bounceRecords: new Map(), contactFailed: false, acceptedVisitBooked: { loaded: false, byId: new Map(), unscheduledIds: new Set() }, overlapVisits: new Map(), overlapLoaded: false });
 
 function canonicalPhoneKey(raw) {
   const { phoneMatchDigits, phoneIdentityKey } = require('../utils/phone');
@@ -341,7 +342,7 @@ function askedAtOf(row, meta = parseMeta(row.metadata)) {
 }
 
 const TEXT_NOTE_CLASS = 'text_note_checked';
-const BELL_EVENT_CLASSES = new Set(['lead_contacted', 'portal_chat_add_service', 'portal_chat_answered', 'portal_request_answered', 'customer_quote_form', 'attention_contacted']);
+const BELL_EVENT_CLASSES = new Set(['lead_contacted', 'lead_repeat_form', 'portal_chat_add_service', 'portal_chat_answered', 'portal_request_answered', 'customer_quote_form', 'attention_contacted']);
 // (portal_add_service_request has no contact witness; its estimate boundary is bellEventAt, in loadQuoteHandoffs.)
 
 // The classes that judge a text from a sender with no customer on file, and what each names (needs the text's sid).
@@ -427,8 +428,13 @@ async function loadContact(rows, data, conn) {
       conn,
       bookedVisits: (ids) => bookedVisitsByCustomer(conn, ids),
     });
+    const waiting = items.map((item) => ({ item, found: data.contact.get(String(item.id)) })).filter(({ found }) => found?.customerId && found.anchor)
+      .map(({ item, found }) => ({ id: item.id, customerId: String(found.customerId), anchor: found.anchor, thread: item.kind === 'sms' }));
+    data.openPromises = await loadOpenTextPromises(conn, waiting);
   } catch (err) {
     data.contactFailed = true;
+    // Contact without the promises behind it is half an answer: judge nothing.
+    data.contact = new Map();
     logger.warn(`[alert-relevance] customer-contact witnesses failed to load: ${errSummary(err)}`);
   }
 }
@@ -641,6 +647,7 @@ async function loadLeadHandoffs(rows, data, conn) {
 const CALL_QUOTE_CLASS = 'call_quote_sent';
 const LIVE_CALL_NEXT_STEP_PREFIX = 'live-call-next-step:';
 const LIVE_CALL_NEXT_STEP_CLASS = 'live_call_next_step';
+const LIVE_CALL_UPSET_PREFIX = 'live-call-upset:';
 const SMS_QUOTE_CLASS = 'sms_quote_sent';
 const SMS_THREAD_KEY_RE = /^sms:(\d{10,})$/;
 
@@ -651,7 +658,8 @@ function isCallQuoteBell(meta, row) {
 function callSidOfBell(meta) {
   if (typeof meta.callSid === 'string' && meta.callSid.trim() !== '') return meta.callSid.trim();
   const key = String(meta.dedupeKey || '');
-  return key.startsWith(LIVE_CALL_NEXT_STEP_PREFIX) ? key.slice(LIVE_CALL_NEXT_STEP_PREFIX.length).trim() || null : null;
+  const prefix = [LIVE_CALL_NEXT_STEP_PREFIX, LIVE_CALL_UPSET_PREFIX].find((p) => key.startsWith(p));
+  return prefix ? key.slice(prefix.length).trim() || null : null;
 }
 
 function isLiveCallNextStepBell(meta, row) {
@@ -839,6 +847,19 @@ async function resolveOutcomeMovedOn(conn, subjects, targetMap) {
         break;
       }
     }
+  }
+}
+
+// The calls behind the live-call bells: ended or not, and whether what we promised on them is done.
+async function loadLiveCalls(rows, data, conn) {
+  const sids = rows.filter((row) => ['live_call_next_step', 'live_call_upset'].includes(row.category))
+    .map((row) => callSidOfBell(parseMeta(row.metadata))).filter(Boolean);
+  if (!sids.length) return;
+  try {
+    data.calls = await loadCallsSettled(conn, [...new Set(sids)]);
+  } catch (err) {
+    data.callQuoteFailed = true;
+    logger.warn(`[alert-relevance] live-call witnesses failed to load: ${errSummary(err)}`);
   }
 }
 
@@ -1058,6 +1079,7 @@ async function loadSubjects(rows, conn = db) {
   await loadNoteVisits(rows, data, conn);
   await loadLeadHandoffs(rows, data, conn);
   await loadCallQuoteMovedOn(rows, data, conn);
+  await loadLiveCalls(rows, data, conn);
   await loadSmsQuoteMovedOn(rows, data, conn);
   // The stale-consent bells' customers: when did each last record a consent
   // at a CURRENT recurring-card text version — the base text or the
@@ -1154,6 +1176,8 @@ function subjectFor(row, data, todayET) {
     // Why an estimator call bell's quote is out or a visit is booked, after the call started (those bells only), else null.
     callQuoteReason: data.callQuoteMovedOn.get(String(row.id)) || null,
     callQuoteUnknown: data.callQuoteFailed,
+    call: data.calls.get(callSidOfBell(resolved.refs.meta)),
+    openPromise: data.openPromises.get(String(row.id)),
     smsQuoteReason: data.smsQuoteMovedOn.get(String(row.id)) || null,
     smsQuoteUnknown: data.smsQuoteFailed,
     // Why an unfinished-booking bell's booking is finished (loaded for those bells only), else null.
@@ -1260,11 +1284,16 @@ function isDuplicateQuoteWizardBell(meta, row) {
 function repeatFormSettled(s) {
   if (!s.bellAt) return null;
   const after = (at) => !!at && new Date(at).getTime() > s.bellAt.getTime();
-  if (after(s.leadContactedAt)) return 'Lead was contacted';
   if (s.quoteHandedOff) return 'Estimate was sent';
   if (after(s.leadBookedAt)) return 'A visit was booked';
   if (after(s.lead?.deleted_at)) return 'Lead was deleted';
   return null;
+}
+// Silent when the contact read failed; a text from before a person put the alert back never closes it again.
+function repeatFormContacted(s) {
+  if (!s.contact || !contactAfter(s.contact, s.leadContactedAt)) return null;
+  const keptAt = s.meta.keptOpenAt ? new Date(s.meta.keptOpenAt) : null;
+  return keptAt && new Date(s.leadContactedAt) <= keptAt ? null : 'Lead was contacted';
 }
 
 // The stale-consent bell (payment-method-consents.js
@@ -1643,13 +1672,11 @@ function resolveChatOf(bell, note) {
 // A lead_contacted Leads bell: the emitters promise "done when
 // the lead is contacted" and nothing closed it. Judged only by what came AFTER the bell
 // (its latest event, bellEventAt: created_at or the last ringing refresh's rungAt): a person reached the lead (the
-// lead contact kind's witnesses), a live top-level visit was booked for the lead's customer,
+// lead contact kind's witnesses, as the class's contact rule), a live top-level visit was booked for the lead's customer,
 // or an estimate was handed off (loadLeadHandoffs). A lead row that is gone is unknown.
 const LEAD_CONTACTED = 'lead_contacted';
 function leadContactedMovedOn(s) {
   if (!s.lead || !s.eventAt) return null;
-  const contacted = leadContacted(s);
-  if (contacted) return contacted;
   if (s.leadBookedAt && new Date(s.leadBookedAt).getTime() > s.eventAt.getTime()) return 'A visit was booked';
   return s.quoteHandedOff ? 'Estimate was sent' : null;
 }
@@ -1657,6 +1684,16 @@ function leadContactedMovedOn(s) {
 // An estimator call bell (CALL_QUOTE_CLASS): settled once a quote reached the call's customer or lead, or a live visit
 // was booked for them, after the call started (loadCallQuoteMovedOn). Nothing else: not read_at, not a call row, not a
 // lead's status.
+// A live call's next step is also done once every promise we made on that call is kept (owner 2026-12-27).
+// Another alert about the same call, or the same customer's next call, says the same thing: one per problem.
+const liveCallNextStepSettled = (s) => {
+  const settled = callQuoteSettled(s);
+  if (settled || s.callQuoteUnknown || !s.call) return settled;
+  if (s.call.promisesKept) return 'Everything promised on the call was done';
+  return s.call.covered ? 'Covered by a newer alert for this customer' : null;
+};
+// "Step in on an upset caller" is about the call while it is live.
+const liveCallOver = (s) => (s.call?.ended ? 'The call ended' : null);
 const callQuoteSettled = (s) => {
   if (s.callQuoteUnknown) return null;
   if (s.meta?.partialDeliveryPending === true) {
@@ -1920,14 +1957,17 @@ const CLASSES = [
       .whereRaw("COALESCE(metadata->>'smsThreadKey', '') LIKE 'sms:%'"),
   },
   { // live-call-early-summary.js alertOfficeCall — staff call next-step bell (owner 2026-12-02).
-    // Closes ONLY on booking or quote handoff after call start (never mere "answered").
+    // Closes on booking or quote handoff after call start, or once every promise of the call is kept (never mere "answered").
     key: LIVE_CALL_NEXT_STEP_CLASS, categories: ['live_call_next_step'], prefix: LIVE_CALL_NEXT_STEP_PREFIX,
-    match: isLiveCallNextStepBell, rule: callQuoteSettled,
+    match: isLiveCallNextStepBell, rule: liveCallNextStepSettled,
+  },
+  { // live-call-upset-alert.js raiseAlert — one bell per call, once.
+    key: 'live_call_upset', categories: ['live_call_upset'], prefix: LIVE_CALL_UPSET_PREFIX, rule: liveCallOver, rearm: false,
   },
   { // lead-webhook.js ringRepeatFormAlert — it dedupes on OPEN rows only, so a
     // retirement ends the episode and the lead's next form rings a fresh row.
     // Final, like the promise chaser's: a put-back would stand beside that row.
-    key: 'lead_repeat_form', categories: ['lead'], prefix: REPEAT_FORM_PREFIX, rule: repeatFormSettled, rearm: false,
+    key: 'lead_repeat_form', categories: ['lead'], prefix: REPEAT_FORM_PREFIX, rule: repeatFormSettled, contact: 'customer', contactRule: repeatFormContacted, rearm: false,
   },
   { // lead-webhook.js ringCustomerQuoteFormAlert (GATE_CURRENT_CUSTOMER_QUOTE_TEXT): a current or past customer sent
     // the quote form. Open-only dedupe like the repeat form's, so a retirement ends the episode and the next form rings
@@ -2000,7 +2040,7 @@ const CLASSES = [
   // and the link's ?lead=). The repeat-form alert (same doneWhen) is the lead_repeat_form class above,
   // matched first. A bid-invite Leads bell (doneWhen bid_decided) never matches.
   {
-    key: 'lead_contacted', categories: ['lead'], doneWhen: LEAD_CONTACTED, contact: 'lead', rule: leadContactedMovedOn,
+    key: 'lead_contacted', categories: ['lead'], doneWhen: LEAD_CONTACTED, contact: 'lead', rule: leadContactedMovedOn, contactRule: leadContacted,
     match: (meta, row) => meta.doneWhen === LEAD_CONTACTED && !!refsFromRow(row).leadId,
   },
   // attention-bells.js: an estimate viewed, declined or expiring, or a customer who may cancel. A person's call, text or
@@ -2013,10 +2053,14 @@ const CLASSES = [
 // One row's verdict: `reason` closes it now (null = nothing to close). A contact rule is silent when its witnesses
 // did not load.
 const NONE = Object.freeze({ reason: null });
-function judge(cls, s) {
+// A call-back ask is answered by any contact (owner 2026-12-26); every other contact close waits while our text only
+// promised a visit, a move, a cancellation or a quote that is not done (owner 2026-12-27, admin-alert-open-promises.js).
+const CALLBACK_ASKS = new Set(['voicemail_callback', 'relay_hot_lead', 'hold_voicemail', 'promise_chaser', 'estimate_call_request']);
+function judge(cls, s, retiredAt = null) {
   const base = cls.rule ? cls.rule(s) : null;
   if (base) return { reason: base };
   if (!cls.contactRule) return NONE;
+  if (!CALLBACK_ASKS.has(cls.key) && waitsOnPromise(s.openPromise, retiredAt)) return NONE;
   const reason = cls.contactRule(s);
   // `undo`: a person may put this one back (bell-inbox.js). Not where the close settles a request too.
   return reason ? { reason, undo: !cls.onRetired } : NONE;
@@ -2253,7 +2297,7 @@ async function rearmRelevantAgain(now, todayET) {
         if (cls.contact && subject.contactUnknown) continue;
         if ([CALL_QUOTE_CLASS, LIVE_CALL_NEXT_STEP_CLASS].includes(cls.key) && subject.callQuoteUnknown) continue;
         if (cls.key === SMS_QUOTE_CLASS && subject.smsQuoteUnknown) continue;
-        if (judge(cls, subject).reason) continue;
+        if (judge(cls, subject, new Date(parseMeta(row.metadata).retired.at)).reason) continue;
         rearmed += await putBack(row, cls);
       } catch (err) {
         logger.warn(`[alert-relevance] notification ${row.id} not re-armed: ${errSummary(err)}`);

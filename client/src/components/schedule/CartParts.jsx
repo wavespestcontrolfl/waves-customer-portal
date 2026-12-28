@@ -161,11 +161,12 @@ export function BranchPick({ pickup, branchId, disabled, onPick }) {
 // A cart that never loaded says so here, because there is no button to open it with. An open cart says it itself, and with
 // no signal the page does.
 // `sent` and `spent`: with nothing to buy, the same button still opens what is on order and what the technicians spent.
-export function CartBar({ cart, open, count, total, sent = 0, spent = 0, onOpen }) {
+// `always`: the cart is also where Amazon is opened from, so an empty one can be opened too.
+export function CartBar({ cart, open, count, total, sent = 0, spent = 0, always = false, onOpen }) {
   const offline = useOfflineStatus();
   if (!open && !cart.data && cart.error) return offline ? null : <ReadFailed error="The cart did not load." onRetry={cart.reload} />;
-  if (!count && !sent && !spent) return null;
-  const label = count ? titled(`Cart ${count}`, total) : sent ? `Orders ${sent}` : `Tech spending, ${usd(spent)}`;
+  const label = [count && titled(`Cart ${count}`, total), sent && `Orders ${sent}`, spent && `Tech spending, ${usd(spent)}`, always && 'Cart'].find(Boolean);
+  if (!label) return null;
   return (
     <div className="order-cart-bar">
       <Button variant="primary" className="w-full" onClick={onOpen}>{label}</Button>

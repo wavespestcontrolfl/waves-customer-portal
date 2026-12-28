@@ -113,7 +113,7 @@ const STAFF_CONTACT = {
 // `spoken`: the caller names the calls' extractions hold ({ id, name_full,
 // organization_name }), or a function (to throw). `onNumber`: the customers
 // on a caller's number, for the promise-chaser name lookup.
-function mockDb({ activity = {}, call = null, standingRow = null, settled = [], lockedStamp = {}, hints = {}, spoken = [], onNumber = [] } = {}) {
+function mockDb({ activity = {}, call = null, standingRow = null, settled = [], lockedStamp = {}, hints = {}, spoken = [], onNumber = [], expired = [] } = {}) {
   log = [];
   const updates = [];
   db.raw = (sql) => sql;
@@ -140,6 +140,7 @@ function mockDb({ activity = {}, call = null, standingRow = null, settled = [], 
       return activity[table] ? { id: 'x' } : null;
     };
     q.select = async (...cols) => {
+      if (table === 'call_commitments' && entry.calls.some(([m, sql]) => m === 'whereRaw' && /aged_out/.test(sql))) return expired.map((id) => ({ id }));
       if (table === 'call_log' && cols.includes('duration_seconds')) return Array.isArray(call) ? call : (call ? [call] : []);
       if (table === 'call_log' && cols.some((c) => /AS name_full/.test(String(c)))) return typeof spoken === 'function' ? spoken() : spoken;
       if (table === 'customers' && cols.join() === 'first_name,last_name') return onNumber;
@@ -502,9 +503,40 @@ test('an emptied list is retired and flagged, so a miss that returns later (e.g.
 // closed as "Every listed promise was followed up" while nobody had acted.
 const agedOff = (id) => row(id, { call_started_at: et('09:00', '2026-09-25').toISOString() });
 
-test('an emptied list whose promise aged off with no follow-up says it was not followed up', async () => {
+// Owner 2026-12-27: a missed callback stays until someone reaches the person.
+test('a listed callback past 24 hours with nobody reached stays listed: not closed, not rung again', async () => {
   const updates = mockDb({ standingRow: posted(['a']) });
   listOpenCommitments.mockResolvedValue([agedOff('a')]);
+  const result = await runFollowUpSlaWatcher({ now: NOW });
+  expect(result).toMatchObject({ missed: 1, alerted: 0 });
+  expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
+  expect(updates.filter(({ patch }) => patch.done_at || /"emptied":true/.test(String(patch.metadata)))).toEqual([]);
+});
+
+test('a callback the 30-day age-out ended is never called followed up', async () => {
+  const updates = mockDb({ standingRow: posted(['a']), expired: ['a'] });
+  listOpenCommitments.mockResolvedValue([]);
+  await runFollowUpSlaWatcher({ now: NOW });
+  expect(updates[0].patch.resolution).toBe('1 expired after 30 days, never followed up');
+});
+
+test('a list closed because one caller was spam keeps the other callbacks past 24 hours', async () => {
+  const row = posted(['a']);
+  const metadata = { ...(typeof row.metadata === 'string' ? JSON.parse(row.metadata) : row.metadata), emptied: true };
+  mockDb({ standingRow: { ...row, metadata, done_at: NOW, done_by: 'callback:spam' } });
+  listOpenCommitments.mockResolvedValue([agedOff('a')]);
+  expect(await runFollowUpSlaWatcher({ now: NOW })).toMatchObject({ missed: 1 });
+});
+
+test('a callback past 24 hours on a list a person marked done never comes back', async () => {
+  mockDb({ standingRow: { ...posted(['a']), done_at: NOW, done_by: 'claude' } });
+  listOpenCommitments.mockResolvedValue([agedOff('a')]);
+  expect(await runFollowUpSlaWatcher({ now: NOW })).toMatchObject({ missed: 0, alerted: 0 });
+});
+
+test('an emptied list whose quote promise aged off with no follow-up says it was not followed up', async () => {
+  const updates = mockDb({ standingRow: posted(['a']) });
+  listOpenCommitments.mockResolvedValue([{ ...agedOff('a'), kind: 'send_estimate' }]);
   await runFollowUpSlaWatcher({ now: NOW });
   expect(updates).toHaveLength(1);
   expect(updates[0].patch.resolution).toBe('1 not followed up; still open in Owed');
@@ -520,7 +552,7 @@ test('an emptied list whose open promise was followed up still closes as followe
 
 test('a failed emptied-list check leaves the list for the next tick and fails job health', async () => {
   const updates = mockDb({ standingRow: posted(['a']) });
-  listOpenCommitments.mockResolvedValue([agedOff('a')]);
+  listOpenCommitments.mockResolvedValue([{ ...agedOff('a'), kind: 'send_estimate' }]);
   stillOpenIds.mockImplementation(async (_conn, ids) => {
     if (ids.length) throw new Error('lookup down');
     return new Set();

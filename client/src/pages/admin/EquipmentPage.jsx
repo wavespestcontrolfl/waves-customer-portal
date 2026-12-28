@@ -216,7 +216,6 @@ const EMPTY_EQUIP = {
   location: "van",
   assigned_vehicle_id: "",
   kit_key: "",
-  condition_rating: 8,
   purchase_date: "",
   purchase_price: "",
   current_hours: "",
@@ -230,7 +229,7 @@ const EMPTY_EQUIP = {
 };
 // The row as the edit form holds it (blanks for nulls, the loaded truck,
 // status and version for the stale-form checks).
-const BLANK_FOR_NULL = ["purchase_price", "current_hours", "current_miles", "next_service_hours", "book_value", "asset_tag", "location", "assigned_vehicle_id", "assigned_to", "kit_key", "condition_rating"];
+const BLANK_FOR_NULL = ["purchase_price", "current_hours", "current_miles", "next_service_hours", "book_value", "asset_tag", "license_plate", "location", "assigned_vehicle_id", "assigned_to", "kit_key"];
 const editableRow = e => ({
   ...e,
   ...Object.fromEntries(BLANK_FOR_NULL.map(key => [key, e[key] ?? ""])),
@@ -240,7 +239,13 @@ const editableRow = e => ({
   expected_updated_at: e.updated_at ?? null
 });
 // The save field and id of what this page was opened for: a receipt line, or a technician's ask. Neither: an empty id.
-const linkedField = (params) => (params.get("receipt_line") ? ["receipt_line_id", params.get("receipt_line")] : ["item_ask_id", params.get("item_ask") || ""]);
+// The truck check's Add opens the form with that truck picked (truck=<id>).
+const linkedField = (params) => {
+  const [param, field] = [["receipt_line", "receipt_line_id"], ["truck", "assigned_vehicle_id"]].find(([key]) => params.get(key)) || ["item_ask", "item_ask_id"];
+  return [field, params.get(param) || ""];
+};
+// Where the form goes back to, saved or not, when something else opened it: an ask still has to be bought on the Order list.
+const LINK_BACK = { item_ask_id: "/admin/inventory?tab=restock", assigned_vehicle_id: "/admin/dispatch?tab=truck&check=1" };
 
 function EquipmentTab({
   showToast,
@@ -323,10 +328,9 @@ function EquipmentTab({
     setSearchParams(params, { replace: true });
   };
   const navigate = useNavigate();
-  // An ask goes back to the Order list either way: the item still has to be bought there.
   const closeEdit = (saved) => {
     setEditing(null);
-    if (editing.item_ask_id) navigate("/admin/inventory?tab=restock", { replace: true });
+    if (linkId && LINK_BACK[linkField]) navigate(LINK_BACK[linkField], { replace: true });
     else if (saved && linkId) clearLink();
   };
   const vehicles = items.filter(isLiveTruck);
@@ -340,7 +344,7 @@ function EquipmentTab({
       setSaving(true);
       try {
         const payload = { ...editing };
-        ["purchase_price", "current_hours", "current_miles", "next_service_hours", "book_value", "condition_rating"].forEach(k => {
+        ["purchase_price", "current_hours", "current_miles", "next_service_hours", "book_value"].forEach(k => {
           payload[k] = payload[k] === "" || payload[k] == null ? null : Number(payload[k]);
         });
         ["assigned_to", "assigned_vehicle_id", "asset_tag", "location", "kit_key"].forEach(k => {
@@ -443,9 +447,9 @@ function EquipmentForm({
               <Input list="equipment-kit-keys" {...input("kit_key")} />
             </Field>}
           {choice("location", "Kept", locationOptions)}
-          {field("condition_rating", "Condition (1 to 10)", "number")}
           {field("purchase_date", "Purchase Date", "date")}
           {field("purchase_price", "Purchase Price ($)", "number")}
+          {e.category === "vehicle" && field("license_plate", "Plate")}
           {e.category === "vehicle" && field("current_miles", "Miles", "number")}
           {field("current_hours", "Current Hours", "number")}
           {field("book_value", "Book Value ($)", "number")}

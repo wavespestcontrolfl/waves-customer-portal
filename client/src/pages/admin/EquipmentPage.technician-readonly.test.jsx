@@ -89,7 +89,7 @@ describe('equipment tank mixes', () => {
 });
 
 describe('equipment maintenance', () => {
-  it('shows a read-only fleet: no Dismiss, Record Maintenance or Log Mileage', async () => {
+  it('shows a read-only fleet: no Dismiss or Record Maintenance', async () => {
     render(<MemoryRouter><EquipmentMaintenancePage readOnly /></MemoryRouter>);
     await screen.findByText('1 needs work');
     expect(screen.getByText('Synthetic alert')).toBeInTheDocument();
@@ -98,17 +98,15 @@ describe('equipment maintenance', () => {
     // Wait for the expanded card's detail read so its action row would be on screen.
     await waitFor(() => expect(fetch.mock.calls.some(([url]) => /\/equipment-maintenance\/v1$/.test(String(url)))).toBe(true));
     await act(async () => {});
-    expect(screen.queryByRole('button', { name: 'Record Maintenance' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Log Mileage' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Record maintenance' })).not.toBeInTheDocument();
   });
 
-  it('keeps Dismiss, Record Maintenance and Log Mileage for an admin', async () => {
+  it('keeps Dismiss and Record Maintenance for an admin', async () => {
     render(<MemoryRouter><EquipmentMaintenancePage /></MemoryRouter>);
     await screen.findByText('1 needs work');
     expect(screen.getByRole('button', { name: 'Dismiss' })).toBeInTheDocument();
     fireEvent.click(await screen.findByText(VEHICLE.name));
-    expect(await screen.findByRole('button', { name: 'Record Maintenance' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Log Mileage' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Record maintenance' })).toBeInTheDocument();
   });
 
   it('passes readOnly down from the page for a technician', async () => {

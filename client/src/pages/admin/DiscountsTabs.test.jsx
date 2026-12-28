@@ -187,14 +187,14 @@ describe("DiscountsSection", () => {
         json: async () => ({ totalApplied: 2, totalGiven: 20, discounts: [] }),
       }),
     );
-    expect(await screen.findByText("$20 given")).toBeInTheDocument();
+    expect(await screen.findByText("Discounts by name, $20 given")).toBeInTheDocument();
     await act(async () =>
       pending[0]({
         ok: true,
         json: async () => ({ totalApplied: 1, totalGiven: 10, discounts: [] }),
       }),
     );
-    expect(screen.getByText("$20 given")).toBeInTheDocument();
+    expect(screen.getByText("Discounts by name, $20 given")).toBeInTheDocument();
   });
 
   it("says when the discounts did not load, and reads them again on Try again", async () => {

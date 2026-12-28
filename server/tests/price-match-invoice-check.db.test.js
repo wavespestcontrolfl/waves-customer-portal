@@ -5,7 +5,7 @@ const describeDb = SKIP ? describe.skip : describe;
 
 const { randomUUID } = require('crypto');
 const knexFactory = require('knex');
-const { runInvoiceCheck, invoiceSpendByProduct } = require('../services/price-scan/invoice-check');
+const { runInvoiceCheck, invoiceSpendByProduct, loadItems } = require('../services/price-scan/invoice-check');
 const migration = require('../models/migrations/20261224070000_approved_product_generics');
 const buyOk = require('../models/migrations/20261224090000_approved_generics_buy_ok');
 const ownProduct = require('../models/migrations/20261224093000_approved_generics_own_product');
@@ -132,6 +132,8 @@ describeDb('SiteOne invoice check through PostgreSQL', () => {
     const result = await runInvoiceCheck({ conn: knex, now });
     expect(result.saved).toBe(24); // 2 x (100 - 88)
     expect(item(result, 'Taurus SC')?.overpaidPerUnit ?? 0).toBe(0);
+    const { items } = await loadItems({ conn: knex, now, eachSize: false });
+    expect(items.find((i) => i.productId === ids.taurus)).toMatchObject({ latest: { price: 88 }, lastOfBrand: { price: 100, on: '2026-12-21' } });
   });
 
   describe('one product at a time', () => {

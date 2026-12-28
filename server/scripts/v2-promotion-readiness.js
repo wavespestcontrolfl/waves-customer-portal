@@ -70,7 +70,7 @@ if (ROUTE_PROVIDER !== RAW_ROUTE_PROVIDER) {
 const ROUTE_MODEL_FOR = {
   openai: process.env.CALL_EXTRACTION_MODEL || 'gpt-5.6-sol',
   anthropic: MODELS.CALL_EXTRACTION_ANTHROPIC,
-  gemini: process.env.GEMINI_EXTRACTION_MODEL || 'gemini-2.5-pro',
+  gemini: process.env.GEMINI_EXTRACTION_MODEL || 'gemini-3.8-flash',
 };
 const CURRENT_PRIMARY = ROUTE_MODEL_FOR[ROUTE_PROVIDER] || ROUTE_MODEL_FOR.openai;
 // The query covers the WHOLE route (fallback rows stamp the fallback

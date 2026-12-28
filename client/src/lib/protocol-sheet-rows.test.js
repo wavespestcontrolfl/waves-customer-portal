@@ -48,26 +48,25 @@ describe('a flea visit', () => {
 });
 
 describe('a bed bug visit', () => {
-  test('mixes Crossfire and Antapex in their own tanks at the card strengths', () => {
-    const rows = open('bed_bug', 'bed_bug_treatment', [CROSSFIRE, ANTAPEX], 2000);
-    expect(strengths(rows)).toEqual([['crossfire', { amount: 13, unit: 'fl_oz' }], ['antapex', { amount: 20, unit: 'g' }]]);
-    expect(rows.map((item) => sharesGallons(rows, item))).toEqual([false, false]);
+  test('mixes Crossfire at the card strength, with no gallons planned', () => {
+    const rows = open('bed_bug', 'bed_bug_treatment', [CROSSFIRE], 2000);
+    expect(strengths(rows)).toEqual([['crossfire', { amount: 13, unit: 'fl_oz' }]]);
     expect(rows.every((item) => !item.plannedGallons)).toBe(true);
   });
 
   test('leaves the strength blank when another booked card mixes the product differently', () => {
-    const [antapex] = open('bed_bug', 'bed_bug_treatment', [{ ...ANTAPEX, mixRate: '' }]);
-    expect([antapex.mixRate, eachGallon(antapex, antapex.methodInput)]).toEqual(['', null]);
+    const [crossfire] = open('bed_bug', 'bed_bug_treatment', [{ ...CROSSFIRE, mixRate: '' }]);
+    expect([crossfire.mixRate, eachGallon(crossfire, crossfire.methodInput)]).toEqual(['', null]);
   });
 
-  test('a follow-up offers both, off', () => {
-    expect(open('bed_bug', 'bed_bug_followup', []).map((item) => [item.productId, item.active])).toEqual([['crossfire', false], ['antapex', false]]);
+  test('a follow-up offers Crossfire, off', () => {
+    expect(open('bed_bug', 'bed_bug_followup', []).map((item) => [item.productId, item.active])).toEqual([['crossfire', false]]);
   });
 
-  test('a follow-up leaves a strength blank when the server withholds it, and keeps the others', () => {
-    const rows = open('bed_bug', 'bed_bug_followup', [], null, [{ id: 'antapex', cardStartRate: '' }]);
-    expect(strengths(rows)).toEqual([['crossfire', { amount: 13, unit: 'fl_oz' }], ['antapex', null]]);
-    expect(rows[1].rateInput).toBe('');
+  test('a follow-up leaves a strength blank when the server withholds it', () => {
+    const rows = open('bed_bug', 'bed_bug_followup', [], null, [{ id: 'crossfire', cardStartRate: '' }]);
+    expect(strengths(rows)).toEqual([['crossfire', null]]);
+    expect(rows[0].rateInput).toBe('');
   });
 
   test('an inspection lists no product', () => {

@@ -6,6 +6,7 @@ const {
   spreaderForMixRow,
   spreaderInfoForProduct,
   spreaderCatalog,
+  dialRatesFor,
   basisLabel,
   lineLbRate,
   lineLbPer1000,
@@ -43,7 +44,7 @@ describe('the spreader number for a rate', () => {
   });
   test('the liquid Stonewall and the liquid Dimension never match the granular rows', () => {
     expect(spreaderSetting({ names: ['LESCO Stonewall 4FL Prodiamine 40.7% Pre-Emergent Liquid Herbicide'], lbPer1000: 4.04 }).setting).toBeNull();
-    expect(spreaderSetting({ names: ['Dimension 2EW'], lbPer1000: 2.78 }).setting).toBeNull();
+    expect(spreaderSetting({ names: ['Dimension 2EW'], lbPer1000: 4.04 }).setting).toBeNull();
   });
   test('newly verified fertilizer and pesticide-granule rows resolve cleanly without leaking onto weigh-test products', () => {
     expect(spreaderSetting({ names: ['LESCO 24-0-10 75% PolyPlus OPTI45'], lbPer1000: 4.16 })).toMatchObject({ setting: 11, basis: 'label_minus_4' });
@@ -69,7 +70,7 @@ describe('the spreader number for a rate', () => {
     expect(spreaderSetting({ names: ['The Andersons 17-0-3 Fertilizer with Grubout Plus'], lbPer1000: 3.4 })).toMatchObject({ setting: 12, basis: 'label_number' });
     expect(spreaderInfoForProduct('The Andersons 17-0-3 Fertilizer with Grubout Plus').rows.every((r) => /7-ft swath/i.test(r.note))).toBe(true);
     // Products with no verified LESCO rotary setting stay weigh-test-only.
-    for (const prod of ['Snapshot 2.5TG', 'Headway G', 'Talstar XTRA Granular', 'LESCO T-Storm 2G', 'LESCO 8-0-12 Palm', 'LESCO 0-0-16 Palm', 'LESCO 8-2-12 Palm', 'Espoma Organic Soil Acidifier', 'LESCO 13-24-6 Landscape Starter', 'LESCO 8-0-10 100% PolyPlus Landscape', 'LESCO 15-0-15', 'LESCO 17-0-10', 'LESCO 20-2-10', 'LESCO 24-2-11', 'LESCO 7-1-7', 'LESCO 9-0-24', 'PGF Complete 16-4-8', 'LESCO Stonewall 0-0-7']) {
+    for (const prod of ['Snapshot 2.5TG', 'LESCO 8-0-12 Palm', 'LESCO 0-0-16 Palm', 'LESCO 8-2-12 Palm', 'Espoma Organic Soil Acidifier', 'LESCO 13-24-6 Landscape Starter', 'LESCO 8-0-10 100% PolyPlus Landscape', 'LESCO 15-0-15', 'LESCO 17-0-10', 'LESCO 20-2-10', 'LESCO 24-2-11', 'LESCO 7-1-7', 'LESCO 9-0-24', 'PGF Complete 16-4-8', 'LESCO Stonewall 0-0-7']) {
       expect(spreaderSetting({ names: [prod], lbPer1000: 3 })).toMatchObject({ setting: null, text: NO_PRODUCT_NUMBER });
       expect(spreaderInfoForProduct(prod)?.weighTestOnly?.reason?.length).toBeGreaterThan(15);
     }
@@ -78,14 +79,35 @@ describe('the spreader number for a rate', () => {
     expect(spreaderSetting({ names: ['LESCO 16-4-8 50% PolyPlus'], lbPer1000: 6.25 })).toMatchObject({ setting: 18, basis: 'label_number' });
     expect(spreaderSetting({ names: ['LESCO Elite 0-0-50 AM 18% S'], lbPer1000: 1 })).toMatchObject({ setting: 7, basis: 'label_number' });
     expect(spreaderSetting({ names: ['LESCO Elite 0-0-50 AM 18% S'], lbPer1000: 2 })).toMatchObject({ setting: 9, basis: 'label_number' });
-    // Inactive orphan Arena 0.25G removed from active config.
-    expect(spreaderInfoForProduct('Nufarm Arena 0.25G')).toBeNull();
     // Hand-only or non-spread products return null from spreaderForLine and a clear reason from spreaderInfoForProduct.
     for (const prod of ['Advion Insect Granule', 'Advion Fire Ant Bait', 'Southern Ag Manganese Sulfate', '46-0-0 Urea Professional Fertilizer', 'Espoma Organic Alfalfa Meal 2-0-2']) {
       expect(spreaderForLine({ productName: prod, raw: `${prod} — 2 lb per 1,000 sq ft`, rate: 2, rateUnit: 'lb' })).toBeNull();
       expect(spreaderInfoForProduct(prod).noNumber.reason.length).toBeGreaterThan(10);
     }
-    expect(config.handheldRule).toMatch(/1235445.*two crossing passes/i);
+    expect(config.handheldRule).toMatch(/1235445.*1-7 dial.*two crossing passes/i);
+  });
+  test('Headway G, Talstar XTRA, Arena 0.25G and T-Storm 2G at the rates their sheets print (owner 2026-12-28)', () => {
+    const at = (name, lbPer1000) => spreaderSetting({ names: [name], lbPer1000 });
+    expect([2, 3, 4].map((lb) => at('Headway G', lb).setting)).toEqual([8, 9.5, 11]);
+    expect([2.3, 4.6].map((lb) => at('Talstar XTRA Granular Insecticide (Verge)', lb).setting)).toEqual([10.5, 14.5]);
+    expect([1.84, 2.75].map((lb) => at('Nufarm Arena 0.25G Clothianidin 0.25 Systemic Granular Insecticide', lb).setting)).toEqual([10, 13]);
+    expect(at('LESCO T-Storm 2G Fungicide', 3)).toMatchObject({ setting: 9.5, basis: 'start' });
+    expect(at('Arena 50 WDG', 2.75).setting).toBeNull();
+  });
+  test('what a Complete sheet shows: the dial for each rate, and the walking width only when it is not the usual 10 ft', () => {
+    expect(dialRatesFor('LESCO T-Storm 2G Fungicide')).toEqual([{ lbPer1000: 3, dial: '9½', walkFt: null }]);
+    expect(dialRatesFor('Talstar XTRA Granular Insecticide (Verge)')[0]).toEqual({ lbPer1000: 2.3, dial: '10½', walkFt: 8 });
+    expect(dialRatesFor('Pillar G Intrinsic Fungicide')).toEqual([{ lbPer1000: 3, dial: '12', walkFt: 9 }]);
+    expect(dialRatesFor('LESCO 10-0-22')).toEqual([{ lbPer1000: 4.5, dial: '12', walkFt: null }]);
+    // Its numbers are for the LESCO 705698, not the truck's spreader.
+    expect(dialRatesFor('17-0-3 Fertilizer with Grubout Plus')).toEqual([]);
+    expect(dialRatesFor('Celsius WG')).toEqual([]);
+  });
+  test('a row whose source names a walking width carries that width', () => {
+    for (const row of config.rows) {
+      const named = /(\d+)[ -]ft swath/.exec(row.source);
+      if (named) expect([row.productMatch, row.swathFt ?? config.swathFt]).toEqual([row.productMatch, Number(named[1])]);
+    }
   });
   test('settingText and the line rate', () => {
     expect([settingText(9.5), settingText(11), settingText(16)]).toEqual(['9½', '11', '16']);
@@ -123,8 +145,8 @@ describe('the spreader field for one line', () => {
     expect(spreaderForLine({ productName: 'LESCO 24-0-11 with PolyPlus OPTI', raw, rate: 4.17, rateUnit: 'lb' }).setting).toBe(11);
     expect(spreaderForLine({ productName: 'LESCO 24-0-11 with PolyPlus OPTI', raw, rate: 0.75, rateUnit: 'lb_n' }).setting).toBe(9.5);
   });
-  test('a hand-shaker bait and a product on the no-number list get no spreader field', () => {
-    expect(spreaderForLine({ productName: 'Synthetic bait', raw: 'Synthetic bait — 3 lb per 1,000 sq ft by hand shaker', rate: 3, rateUnit: 'lb' })).toBeNull();
+  test('a hand-spreader bait and a product on the no-number list get no spreader field', () => {
+    expect(spreaderForLine({ productName: 'Synthetic bait', raw: 'Synthetic bait — 3 lb per 1,000 sq ft by hand spreader', rate: 3, rateUnit: 'lb' })).toBeNull();
     expect(spreaderForLine({ productName: 'Advion Insect Granule', raw: 'Advion Insect Granule — 3 lb per 1,000 sq ft', rate: 3, rateUnit: 'lb' })).toBeNull();
   });
 });
@@ -133,7 +155,7 @@ describe('the spreader field for one line', () => {
 // the rate it puts down, or its product is on the config's no-number list with a reason. A new granular line cannot ship
 // without one. A line that states no rate takes its catalog rate (the 20261005130000 catalog row) from CATALOG_LB below.
 const CATALOG_LB = { 'Dylox 6.2 G Granular Insecticide': 3 };
-const GRANULAR = /\bspreader\b|hand\s*shaker|\bgranul|\blbs?\s+per\s+1,?000/i;
+const GRANULAR = /\bspreader\b|hand\s*spreader|\bgranul|\blbs?\s+per\s+1,?000/i;
 function programLines(node, out = []) {
   if (Array.isArray(node)) node.forEach((child) => programLines(child, out));
   else if (node && typeof node === 'object') {
@@ -155,8 +177,8 @@ describe('every granular line in lawn-protocol-v13.json', () => {
   test.each(lines.map((line) => [line.slice(0, 70), line]))('%s', (_, line) => {
     const name = line.split(' — ')[0];
     const listed = config.noNumber.find((entry) => name.toLowerCase().includes(entry.productMatch.toLowerCase()));
-    if (listed || /hand\s*shaker/i.test(line)) {
-      expect((listed?.reason || 'hand shaker').length).toBeGreaterThan(5);
+    if (listed || /hand\s*spreader/i.test(line)) {
+      expect((listed?.reason || 'hand spreader').length).toBeGreaterThan(5);
       return;
     }
     const rate = lineLbPer1000(line) ?? CATALOG_LB[name];
@@ -186,7 +208,7 @@ describe('spreader catalog, product lookup, and mix-row enrichment', () => {
     expect(snapshot.rows).toEqual([]);
     expect(snapshot.weighTestOnly.reason).toMatch(/3 cups/);
     const advion = spreaderInfoForProduct('Advion Insect Granule');
-    expect(advion.noNumber.reason).toMatch(/hand shaker/i);
+    expect(advion.noNumber.reason).toMatch(/hand spreader/i);
   });
 
   test('spreaderForMixRow skips sprayed rows and enriches single-rate, multi-rate, and weigh-test granules', () => {
@@ -198,7 +220,7 @@ describe('spreader catalog, product lookup, and mix-row enrichment', () => {
     expect(spreaderForMixRow({ product: 'Snapshot 2.5TG', dose: '3.45 lb per 1,000 sq ft' }))
       .toMatchObject({ basis: 'weigh_test', text: expect.stringMatching(/3 cups/) });
     expect(spreaderForMixRow({ product: 'Advion Insect Granule', dose: '3 lb per 1,000 sq ft' }))
-      .toMatchObject({ basis: 'no_spreader', text: expect.stringMatching(/hand shaker/i) });
+      .toMatchObject({ basis: 'no_spreader', text: expect.stringMatching(/hand spreader/i) });
   });
 });
 

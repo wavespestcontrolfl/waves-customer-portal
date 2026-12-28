@@ -125,3 +125,8 @@ test('the products added for these answers carry the name and label each answer 
   expect(named.map(([name]) => name).sort()).toEqual(['Extinguish Plus', 'Kieserite', 'PT Wasp-Freeze II']);
   named.forEach(([name, label]) => expect([name, label?.epa]).toEqual([name, numbers.get(name)]));
 });
+test('8-0-12 under a palm is the visit card\'s amount for each palm size, inside the county nitrogen limit', () => {
+  const { use } = ANSWERS.find(({ slug }) => slug === 'magnesium-deficiency-palm');
+  const amounts = [...use.amount.matchAll(/(\d+|½) lb/g)].map(([, lb]) => (lb === '½' ? 0.5 : Number(lb)));
+  expect(amounts).toEqual(require('../../shared/palm-feed-sizes.json').map(({ lb }) => lb));
+});

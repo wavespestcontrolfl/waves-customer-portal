@@ -203,18 +203,33 @@ describe('flea and bed bug visits, on the same lines', () => {
     expect(sent.tekko).toMatchObject({ totalAmount: 0.66, amountUnit: 'fl_oz', rate: 0.66 });
   });
 
-  test('a bed bug visit records each product by its own gallons', async () => {
+  test('a bed bug visit records Crossfire alone, by the gallons tapped', async () => {
     const sheet = await openVisit('bedbug', { homeSqft: 2000 });
     tapGallons('MGK Crossfire Bed Bug Concentrate', '½');
-    tapGallons(ANTAPEX, '1');
     const sent = await sentProducts(sheet);
     expect(sent.crossfire).toMatchObject({ totalAmount: 6.5, amountUnit: 'fl_oz', rate: 13 });
-    expect(sent.antapex).toMatchObject({ totalAmount: 20, amountUnit: 'g', rate: 20 });
+    expect(Object.keys(sent)).toEqual(['crossfire']);
+  });
+
+  test('a flea visit is recorded at the strength picked on the mix sheet, its planned gallons kept', async () => {
+    const sheet = await openVisit('flea', { homeSqft: 2000, mixed: { antapex: { label: 'High', amount: 30, unit: 'g', per: 'gallon' } } });
+    shows(ANTAPEX, '30 g per gallon');
+    shows(ANTAPEX, '2 gal · 60 g');
+    const sent = await sentProducts(sheet);
+    expect(sent.antapex).toMatchObject({ totalAmount: 60, amountUnit: 'g', rate: 30 });
+    expect(sent.tekko).toMatchObject({ totalAmount: 1.32, amountUnit: 'fl_oz', rate: 0.66 });
+  });
+
+  test.each(['bedbug', 'bedbug2'])('a bed bug visit is recorded at the strength picked on the mix sheet (%s)', async (key) => {
+    const sheet = await openVisit(key, { mixed: { crossfire: { label: 'Low', amount: 12, unit: 'fl_oz', per: 'gallon' } } });
+    if (!isOnVisit('MGK Crossfire Bed Bug Concentrate')) tapProduct('MGK Crossfire Bed Bug Concentrate');
+    tapGallons('MGK Crossfire Bed Bug Concentrate', '1');
+    expect((await sentProducts(sheet)).crossfire).toMatchObject({ totalAmount: 12, amountUnit: 'fl_oz', rate: 12 });
   });
 
   test('a follow-up where nothing is found records no product', async () => {
     const sheet = await openVisit('bedbug2');
-    expect(isOnVisit(ANTAPEX)).toBe(false);
+    expect(isOnVisit('MGK Crossfire Bed Bug Concentrate')).toBe(false);
     expect(await sentProducts(sheet)).toEqual({});
   });
 });

@@ -176,12 +176,10 @@ export default function ScheduleBlockModal({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Could not save schedule block.");
-      setBlocks((prev) =>
-        [...prev, data.block].sort((a, b) => `${a.date} ${a.start_time}`.localeCompare(`${b.date} ${b.start_time}`)),
-      );
+      onChanged?.();
       setTitle("");
       setNotes("");
-      onChanged?.();
+      onClose?.();
     } catch (err) {
       setError(err.message);
     } finally {

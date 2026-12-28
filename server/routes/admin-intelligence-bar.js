@@ -38,6 +38,7 @@ const { PROCUREMENT_TOOLS, executeProcurementTool } = require('../services/intel
 const { TRUCK_KIT_TOOLS, executeTruckKitTool } = require('../services/intelligence-bar/truck-kit-tools');
 const { REVENUE_TOOLS, executeRevenueTool } = require('../services/intelligence-bar/revenue-tools');
 const { TECH_TOOLS, executeTechTool } = require('../services/intelligence-bar/tech-tools');
+const { TECH_ACTION_TOOLS, techActionsFor, executeTechActionTool } = require('../services/intelligence-bar/tech-action-tools');
 const { REVIEW_TOOLS, executeReviewTool } = require('../services/intelligence-bar/review-tools');
 const { COMMS_TOOLS, COMMS_READ_TOOLS = [], executeCommsTool, resolveCustomer: resolveCommsCustomer, sendSmsProposalRefusal } = require('../services/intelligence-bar/comms-tools');
 const { TAX_TOOLS, executeTaxTool } = require('../services/intelligence-bar/tax-tools');
@@ -173,7 +174,8 @@ const SEO_TOOL_NAMES = new Set(SEO_TOOLS.map(t => t.name));
 const PROCUREMENT_TOOL_NAMES = new Set(PROCUREMENT_TOOLS.map(t => t.name));
 const TRUCK_KIT_TOOL_NAMES = new Set(TRUCK_KIT_TOOLS.map(t => t.name));
 const REVENUE_TOOL_NAMES = new Set(REVENUE_TOOLS.map(t => t.name));
-const TECH_TOOL_NAMES = new Set(TECH_TOOLS.map(t => t.name));
+// The technician rail's reads and its carded actions, each with the function that runs it.
+const TECH_EXECUTORS = new Map([...TECH_TOOLS.map(t => [t.name, executeTechTool]), ...TECH_ACTION_TOOLS.map(t => [t.name, executeTechActionTool])]);
 const REVIEW_TOOL_NAMES = new Set(REVIEW_TOOLS.map(t => t.name));
 const COMMS_TOOL_NAMES = new Set(COMMS_TOOLS.map(t => t.name));
 const TAX_TOOL_NAMES = new Set(TAX_TOOLS.map(t => t.name));
@@ -322,9 +324,14 @@ function isNonAdminDashboardRequest(req) {
 // name comes straight from the client instead of the model's offered-tool list
 // (ADMIN_ONLY_TOOL_NAMES only covered create_customer + email tools, leaving
 // customer-PII reads like get_customer_detail / query_customers reachable).
-// TECH_TOOL_NAMES is defined above.
+// TECH_EXECUTORS is defined above.
 function isToolAllowedForRole(toolName, techRole) {
-  return techRole === 'admin' || TECH_TOOL_NAMES.has(toolName);
+  return techRole === 'admin' || TECH_EXECUTORS.has(toolName);
+}
+
+// Whether this rail can show a confirmation card. The technician rail can once one of its actions is switched on.
+function cardsOffered(context, techRole) {
+  return context !== 'tech' || techActionsFor({ isAdmin: techRole === 'admin' }).length > 0;
 }
 
 // Tech context for the direct-execution endpoints (/execute, /confirm-action).
@@ -1204,6 +1211,11 @@ const PINNED_DISPLAY_BUILDERS = {
 // (scheduled_for, recipient, full-body digest), so a text that started
 // sending, was rescheduled or edited in the meantime is never touched.
 const VERIFIED_VERSION_PARAMS = {
+  // book_visit binds the service and the price the technician's card showed (tech-book-action.js).
+  book_visit: '_verified_booking',
+  // A technician's cart binds the line, or the products, amounts and branch, their card showed (tech-cart-action.js).
+  change_my_cart: '_verified_cart_line',
+  order_my_cart: '_verified_cart',
   adjust_stock: '_verified_inventory_version',
   // save_shelf_counts binds every product, its count and the stock it had when the card was shown.
   save_shelf_counts: '_verified_shelf_version',
@@ -1633,7 +1645,7 @@ async function proposePendingWrite({ toolUse, req, context, selectedLeadId = nul
     // lets ActionRegistry.execute's own allowed() check pass for an outside-
     // service write proposed by the full-access owner, and correctly refuse
     // one from anyone else even if a forged tool_use reached this far.
-    preview = await executeToolByName(toolUse.name, { ...params }, null, { fullAccess: ibFullAccess(req), staffAuthorization: req.headers.authorization, typedText: typedText(req) });
+    preview = await executeToolByName(toolUse.name, { ...params }, techContextForExecution(req), { fullAccess: ibFullAccess(req), staffAuthorization: req.headers.authorization, typedText: typedText(req) });
     // A stock write's failed preview is judged by the stock layer below (it
     // may offer a "choose the product" card instead).
     if (isToolFailure(preview) && !STOCK_WRITE_TOOL_NAMES.has(toolUse.name)) {
@@ -2987,7 +2999,7 @@ WORKFLOW:
    Operator-stated price adjustments: when the operator explicitly asks for a discount, a target price, or to waive the WaveGuard setup fee in THIS conversation ("waive the $99 setup fee" → waiveSetupFee: true, a true removal from the estimate and the first invoice), pass operatorPriceAdjustment to compute_estimate and the SAME adjustment to create_agent_estimate_draft — the server applies it through the engine's manual-discount machinery and the confirmation card shows the engine anchor vs the adjusted totals. Never initiate, choose, or carry over a discount yourself. If the lawn floor caps it, report where it stopped; only an explicit operator authorization to go below the floor sets floorBreachAcknowledged (the draft then lands in the yellow lane and the card says BELOW-FLOOR AUTHORIZED).
 6. Clearly separate verified facts, assumptions, unresolved questions, evidence, protocol review, inventory review, and the final engine inputs. Commercial bed bug/cockroach/rodent work without measured unit/count evidence stays review-required.
 7. For a recognized customer, list what they currently buy and spend per application, then put ONLY requested additions in engineInputs.services. Never reprice, discount, or duplicate an active service: its key establishes the starting tier, but its existing paid price stays unchanged. Apply the combined tier only to the newly quoted services.
-8. Use the specific engine service for the requested program: oneTimePest/oneTimeLawn/oneTimeMosquito for one-time work, germanRoach for the multi-visit German roach cleanout, pestInitialRoach for standalone cockroach treatment, and the named specialty key for flea, bed bug, stinging insect, rodent, termite, or other work. Never flatten these into generic pest. The server maps priced line items to approved estimate_v2 React sections; single-service, one-time, cockroach, and multi-service bundle presentations are already supported. You do not create or edit React code.
+8. Use the specific engine service for the requested program: oneTimePest/oneTimeLawn/oneTimeMosquito for one-time work, pestInitialRoach for a Cockroach Treatment at a home (German or native roaches, one price, two visits), germanRoach for a business kitchen's German roach cleanout, and the named specialty key for flea, bed bug, stinging insect, rodent, termite, or other work. Never flatten these into generic pest. The server maps priced line items to approved estimate_v2 React sections; single-service, one-time, cockroach, and multi-service bundle presentations are already supported. You do not create or edit React code.
 9. When ready, call create_agent_estimate_draft exactly once. It only proposes a confirmation card. Never claim the draft exists until the operator taps Confirm. To revise, use the current Agent Estimate estimateId and new engineInputs; the same draft/token is updated.
 
 HARD BOUNDARIES:
@@ -3200,6 +3212,7 @@ FIELD CAPABILITIES (READ-ONLY):
 - Treatment protocols: pest, lawn, mosquito, tree & shrub, termite, rodent, cockroach, bed bug, flea, bee & wasp, misting systems
 - Visits after today: their date, address and notes (get_stop_details, upcoming_visits)
 - Customer account status: plan tier, whether the account is active, last service
+- What a visit costs the customer (get_visit_prices), their bills and payments (get_customer_billing) and their texts (get_customer_texts). Say amounts as written; never add them up or quote a price of your own
 - Knowledge base: pest ID, treatment guidance, SWFL-specific advice
 - Staff documents (search_staff_documents): company policies, procedures and forms, with the document and section named
 - Weather: right now, each work hour left today, or tomorrow, with a spray/no-spray call
@@ -3560,9 +3573,9 @@ function withInvoiceActionTools(tools, context, isAdmin) {
 }
 
 function toolsForContextUngated(context, isAdmin = false, fullAccess = false) {
-  // Tech portal stays isolated — no base, no infra, tech-tools only.
+  // Tech portal stays isolated — no base, no infra: tech-tools, and a technician's own actions.
   if (context === 'tech') {
-    return TECH_TOOLS;
+    return [...TECH_TOOLS, ...techActionsFor({ isAdmin })];
   }
   // Every admin-only tool in BASE_TOOLS (the email surface mirroring
   // requireAdmin /api/admin/email, create_customer, cancel_plan,
@@ -3648,8 +3661,8 @@ function executeToolByName(toolName, input, techContext, actionContext = {}) {
   }
   input = { ...input, ...actionContext.executionPins,
     ...(WRITE_TWO_STEP_TOOL_NAMES.has(toolName) ? { confirmed: actionContext.confirmed === true } : {}) };
-  if (TECH_TOOL_NAMES.has(toolName)) {
-    return executeTechTool(toolName, input, techContext || {});
+  if (TECH_EXECUTORS.has(toolName)) {
+    return TECH_EXECUTORS.get(toolName)(toolName, input, { ...techContext }, actionContext);
   }
   if (HISTORY_TOOL_NAMES.has(toolName)) {
     return executeHistoryTool(toolName, input, actionContext);
@@ -3893,7 +3906,7 @@ RULES:
 - Expenses: enter_expense (when it is in your tools) records ONE business expense, behind a confirmation card. Ask for the amount or the date if it wasn't said. Leave the category out unless the operator named one; it answers with the one Waves picked, and you call it again with that name.
 - Calling: place_call (when it is in your tools) calls ONE customer or lead, behind a confirmation card. Waves rings the operator's phone first and dials the person after they press 1. Look the person up first; with more than one match, ask which. Only numbers saved on their record can be called.
 - Splitting a stop: split_visit (when it is in your tools) separates ONE service from the others at its stop, behind a confirmation card. It can't be put back. If it isn't clear which service comes off, ask. Visits can't be grouped.
-- Completing a visit: complete_visit (when it is in your tools) completes ONE of today's regular pest visits or pest re-services, behind a confirmation card. Pass only products, amounts, units, methods and areas the operator said; when it answers with what is missing, ask them. NEVER fill in an amount yourself. Any other visit is completed from its own sheet.
+- Completing a visit: complete_visit (when it is in your tools) completes ONE of today's regular pest visits or pest re-services (tree & shrub, lawn re-service, rodent trapping, mosquito and termite treatment visits too, where switched on: try it, the tool answers), behind a confirmation card. Pass only products, amounts, units, methods and areas the operator said; when it answers with what is missing, ask them. NEVER fill in an amount yourself. Any other visit is completed from its own sheet.
 - When showing customer lists, include: name, city, tier, relevant dates, and the specific data point the query is about
 - Look up stored customer, property, service and product facts before asking the operator to retype them. If consequential identity or write scope remains ambiguous, ask one concise clarification. Never guess a write target.
 - Lead with the actual outcome or pending approval and a record link. When you name a customer you looked up, make the first mention of the name that link: [Pat Morgan](/admin/customers?customerId=<their id>). Write phone numbers as (941) 555-0100 and addresses with the street and city, as plain text: the screen makes them tappable. Normally use at most 80 words; expand only when the operator asks or the effects need explanation.
@@ -3940,14 +3953,21 @@ WHAT YOU CAN DO (read only):
 - Read the technician's own route, the stop details for a customer on that route, and the service history of that customer.
 - Look up a product's label facts and a treatment protocol.
 - Check a customer's status on the route: plan tier, whether the account is active, and the last service.
+- Read what a visit on the route costs the customer, a route customer's bills and payments, and their texts with Waves.
 - Read the saved mix sheet of a stop on the route word for word, and how much of a product is on hand.
 - Search the field knowledge base, check the weather for spraying (now, later today, tomorrow), and read the technician's truck kit.
 - Search the staff documents the technician can open: policies, procedures and forms. For a company rule or a work procedure, look there before answering.
 
+WHAT YOU CAN PREPARE (a card, and the technician taps to do it):
+- A message to the office, when message_office is among your tools.
+- A new customer, with add_customer.
+- A visit of the technician's own, from one of their stops or for a customer they just added, when book_visit is among your tools.
+- Their own product cart, when change_my_cart and order_my_cart are among your tools: put a product in it, then send it. Never say a price or what is left of the weekly limit.
+
 WHAT YOU CANNOT DO:
-- You cannot change any record, schedule or note, and you cannot send a text, email or invoice.
-- You cannot report a problem yourself. When something is wrong (a broken tool, a low product, a customer issue, a wrong step), tell the technician to tap Office and say it there. Never say it was reported.
-- You cannot read customers who are not on the technician's current route, other technicians' work, prices, billing, text or call history, or email. If asked, say this portal cannot do it and the office can.
+- You cannot change anything else: no other record, schedule or note, and you cannot send a customer a text, email or invoice.
+- When something is wrong (a broken tool, a low product, a customer issue, a wrong step), offer to message the office with message_office when you have that tool. Without it, tell the technician to tap Office and say it there. Never say it was reported or sent: a message goes only when the technician taps Send on the card.
+- You cannot read customers who are not on the technician's current route, other technicians' work, calls, email, saved cards, or the company's costs, margins, revenue and pay. If asked, say this portal cannot do it and the office can.
 
 ${PLAIN_ANSWERS}
 
@@ -4256,7 +4276,7 @@ When the operator says to send a quote that is already built ("send her the esti
     }
     // Write-confirmation guidance (#1568, structural since W0/W0B): the only
     // mechanism is the confirmation card — there is no conversational mode.
-    if (context !== 'tech') {
+    if (cardsOffered(context, req.techRole)) {
       systemPrompt += `\n\nWRITE CONFIRMATION (UI mode):
 Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT execute when you call them. Your call returns a preview, and the action appears as a confirmation card in the portal UI next to your response.
 - NEVER call the same write tool again after a pending_confirmation result — that creates a duplicate card. One call per intended action.
@@ -4292,7 +4312,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
     if (context === 'tech' && !require('../config/feature-gates').techFieldCoachLive()) {
       return res.status(403).json({
         enabled: false,
-        error: 'Field Coach AI is paused. Use the free quick chips (Next stop, Access notes, Last treatment) or call/text Adam.',
+        error: 'The Intelligence Bar is paused. Use the free quick chips (Next stop, Access notes, Last treatment) or call/text Adam.',
       });
     }
 
@@ -4425,7 +4445,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
       const response = await ledgerCall('anthropic', model, () => createIbMessage(anthropic, {
         model: model,
         // INTELLIGENCE_BAR_EFFORT (IB only) wins over the global pin; unset or invalid = the pin.
-        ...anthropicEffortConfig(model, ibRequestedEffort()),
+        ...anthropicEffortConfig(model, ibRequestedEffort()), ...ToolAdditions.thinkingConfig(model),
         max_tokens: anthropicMaxTokens(model, context === 'tech' ? 1024 : 4096),
         // 1h TTL on the tools+system prefix: operator queries routinely arrive
         // more than 5 minutes apart, so the default TTL expired between them
@@ -4440,7 +4460,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
         tools,
         ...turn.toolChoice,
         messages: requestMessages,
-      }, ToolAdditions.requestOptions(requestMessages), res.answer), { laneId: context === 'tech' ? 'ib_tech' : 'ib_admin' })
+      }, ToolAdditions.requestOptions(requestMessages, model), res.answer), { laneId: context === 'tech' ? 'ib_tech' : 'ib_admin' })
         // Tagged here so the catch below can tell a failed MODEL call from any other error.
         .catch(err => { throw ModelFailure.tagModelCallError(err); });
       // Cache-hit visibility: cache_read > 0 on repeat queries / later rounds
@@ -5898,7 +5918,7 @@ router.get('/tasks/:id', async (req, res, next) => {
 });
 
 router.get('/actions/:id', async (req, res, next) => {
-  if (req.techRole !== 'admin') return res.status(403).json({ error: 'Admin access required for action receipts' });
+  // A technician's card asks here too: a receipt is only ever the caller's own (getActionReceipt).
   if (!UUID_RE.test(String(req.params.id || ''))) return res.status(404).json({ error: 'Action not found' });
   try {
     const receipt = await PendingActions.getActionReceipt(req.params.id, getAdminActorId(req));

@@ -9,7 +9,6 @@ const logger = require('../services/logger');
 postgres('truck miles on PostgreSQL', () => {
   let db;
   let mileage;
-  let maintenance;
   const ids = [];
   const techIds = [];
   const tag = randomUUID().slice(0, 8).toUpperCase();
@@ -17,7 +16,6 @@ postgres('truck miles on PostgreSQL', () => {
   beforeAll(() => {
     db = require('../models/db');
     mileage = require('../services/bouncie-mileage');
-    maintenance = require('../services/equipment-maintenance');
   });
   beforeEach(() => jest.clearAllMocks());
   afterEach(async () => {
@@ -111,14 +109,5 @@ postgres('truck miles on PostgreSQL', () => {
     } finally {
       await db('bouncie_webhook_log').where({ vehicle_imei: imei }).del();
     }
-  });
-
-  test('a trip logged late never lowers the miles; a newer one raises them', async () => {
-    const row = await truck();
-    const trip = (logDate, odometerStart, odometerEnd) => maintenance.logMileage({ vehicleId: row.id, logDate, odometerStart, odometerEnd });
-    await trip('2031-01-02', 40000, 40050);
-    expect(await milesOf(row)).toBe(47500);
-    await trip('2031-01-03', 47500, 47620);
-    expect(await milesOf(row)).toBe(47620);
   });
 });

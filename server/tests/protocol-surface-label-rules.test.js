@@ -21,3 +21,16 @@ test('spider, termite and bed bug jobs carry their own label limit', () => {
   expect(rules(protocols.termite)).toMatch(/Termidor SC.*garage door/);
   expect(rules(protocols.bed_bug)).toMatch(/Crossfire: test a hidden spot/);
 });
+
+// Owner 2026-12-28: one spray on bed bug jobs, dust never where people sleep or on a spot that was sprayed, and three clear checks.
+test('bed bug cards mix Crossfire alone, always treat at day 14 and call a job clear after three checks', () => {
+  expect(JSON.stringify(protocols.bed_bug)).not.toMatch(/Antapex/);
+  expect(rules(protocols.bed_bug)).toMatch(/never on a mattress or where people sleep.*were not sprayed/);
+  const followup = protocols.bed_bug.visits.find((visit) => visit.visit === 3);
+  expect(followup.primary).toMatch(/Day 14 \(treatment 2\), always: Crossfire/);
+  expect(followup.secondary).toMatch(/Clear: 3 checks in a row, 14 days apart/);
+});
+
+test('a flea job names the respirator the Onslaught FastCap label asks for inside', () => {
+  expect(rules(protocols.flea)).toMatch(/Inside, the respirator too; the Onslaught FastCap label requires it/);
+});

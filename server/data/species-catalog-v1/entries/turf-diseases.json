@@ -1302,8 +1302,9 @@
       "https://ask.ifas.ufl.edu/pp313"
     ],
     "review": {
-      "status": "draft",
-      "notes": "Draft for owner catalog review (2026-09-30 yard-rotation species set). outcome no_cure: pesticides do not control the virus (PP313), so the entry routes to a specialist referral for lab confirmation rather than the lawn line. PP313 supports the fall/winter symptom cycle and Floratam susceptibility."
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-28, words and pictures. outcome no_cure: pesticides do not control the virus (PP313), so the entry routes to a specialist referral for lab confirmation rather than the lawn line. PP313 supports the fall/winter symptom cycle and Floratam susceptibility.",
+      "approval_hash": "a21201cbaac42ec28bbfb12d3df4e7861a4703351f6509465e007dced1a696df"
     },
     "verification": [],
     "condition": {

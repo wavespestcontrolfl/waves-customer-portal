@@ -4,6 +4,7 @@
  *
  * Read-only tools for field technicians. No bulk updates, no cancellations,
  * no pricing changes. Just the data a tech needs mid-route.
+ * Prices, bills and texts are in tech-account-reads.js.
  */
 
 const db = require('../../models/db');
@@ -26,6 +27,7 @@ const { searchApprovedSpecies } = require('../species-staff-search');
 const { productRateCard, closeProductNames } = require('./product-rate-card');
 const { PRODUCT_LABEL_COLUMNS, productLabelText } = require('../knowledge-index/connectors');
 const { isEnabled } = require('../../config/feature-gates');
+const { accountReads } = require('./tech-account-reads');
 const { hoursAhead, forecastDay, SPRAY_WIND_MPH, SPRAY_RAIN_PCT } = require('./field-forecast');
 
 const TECH_TOOLS = [
@@ -73,7 +75,7 @@ Use for: "what products did we use on the Henderson property last time?", "servi
     description: `Look up any product we carry: our rate for each use, how much to put in a tank, the water, the yearly limit, active ingredient, MOA group, safety notes, and how much is on hand.
 Use for: "how much Arena in half a gallon?", "what's the rate for Demand CS?", "how much Talak do we have left?", "what MOA group is Celsius?"
 Pass water_gal or area_sqft when one is named and read back amount as written; never work an amount out yourself. Give the rate marked start_here first, and yearly_limit, conditions and every warning with it.
-If it returns candidates or close_names, ask which product is meant and give no rate. If it returns rate_note or not_used, give no rate. water_note says when there is no tank amount.`,
+If it returns candidates or close_names, ask which product is meant and give no rate. If it returns rate_note or not_used, give no rate.`,
     input_schema: {
       type: 'object',
       properties: {
@@ -114,8 +116,8 @@ Use for: "what do I mix here?", "read me the mix sheet", "what goes down at the 
   },
   {
     name: 'check_customer_status',
-    description: `Quick status check on a customer: tier, balance owed, last service, next service, health score, any notes/flags.
-Use for: "is this customer current on payments?", "what tier is Henderson?", "any flags on this account?"`,
+    description: `Quick status check on a customer: plan tier, whether the account is active, last service, customer since. Bills and what is owed are in get_customer_billing.
+Use for: "what tier is Henderson?", "is this account active?"`,
     input_schema: {
       type: 'object',
       properties: {
@@ -123,6 +125,12 @@ Use for: "is this customer current on payments?", "what tier is Henderson?", "an
         customer_id: { type: 'string' },
       },
     },
+  },
+  {
+    name: 'get_my_cart',
+    description: `What is in the technician's own cart and where each product stands: not sent yet, asked, being ordered or ordered. No prices.
+Use for: "what's in my cart?", "did my order go in?"`,
+    input_schema: { type: 'object', properties: {} },
   },
   {
     name: 'search_knowledge_base',
@@ -218,6 +226,7 @@ Use for: "what's my morning tank mix plan?", "I have 35 gallons left in Tank 1, 
       required: ['calc'],
     },
   },
+  ...accountReads.tools,
 ];
 
 
@@ -311,6 +320,7 @@ const TECH_TOOL_HANDLERS = {
   get_protocol: (input, { technician }) => getProtocol(input, { technician }),
   get_mix_sheet: (input, { techId, technician }) => getMixSheet(input, { techId, technician }),
   check_customer_status: (input, { techId, technician }) => checkCustomerStatus(input, techId, { technician }),
+  get_my_cart: (_input, { techId }) => require('./tech-cart-action').readMyCart(techId),
   search_knowledge_base: (input, { forTech, technician }) => searchKnowledgeBase(input.query, { forTech, technician }),
   search_staff_documents: (input, { technician }) => require('./staff-document-search').searchStaffDocuments(input, { technician }),
   get_weather_conditions: async ({ when }, { techId }) => (when === 'today' || when === 'tomorrow'
@@ -319,6 +329,9 @@ const TECH_TOOL_HANDLERS = {
   get_lawn_stop_context: (input, { techId, technician, forTech }) => require('./lawn-field-tools').getLawnStopContext(input, {
     techId, technician, forTech, resolveAuthorizedCustomer, isMlUnit,
   }),
+  ...Object.fromEntries(Object.entries(accountReads.handlers).map(([name, run]) => [
+    name, (input, { techId, technician }) => run(input, { techId, technician, resolveAuthorizedCustomer }),
+  ])),
   get_mix_coach: (input, { techId, technician }) => require('./mix-coach-tools').getMixCoach(input, {
     techId, technician,
   }),
@@ -1303,4 +1316,5 @@ module.exports = {
   executeTechTool,
   extractProtocolSnippet,
   searchLiveProtocols,
+  customerByName,
 };

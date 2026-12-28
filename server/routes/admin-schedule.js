@@ -7215,11 +7215,11 @@ router.get('/held-visits', requireAdmin, async (req, res) => {
 });
 
 // GET /api/admin/schedule/unassigned — every upcoming visit nobody has yet, who may take each and the suggested one
-// (owner 2026-12-26). Reads only; PUT /:id/assign gives it to someone.
+// (owner 2026-12-26). `?today=true` is today's only, for the Board. Reads only; PUT /:id/assign gives it to someone.
 router.get('/unassigned', requireAdmin, async (req, res, next) => {
   try {
     res.set('Cache-Control', 'private, no-store');
-    return res.json({ visits: await require('../services/unassigned-visits').listUnassignedVisits() });
+    return res.json({ visits: await require('../services/unassigned-visits').listUnassignedVisits({ todayOnly: req.query.today === 'true' }) });
   } catch (err) { return next(err); }
 });
 
@@ -15319,7 +15319,8 @@ function retiredGateInputsForVisitEdit({
 // it: booking its visits is honoring that sale, not making a new one. An
 // open (sent/viewed) quote vouches for nothing, except an office 4x shrub sale
 // (four_x, owner 2026-12-22): that program is sold today, and its visits use
-// the same quarterly catalog row.
+// the same quarterly catalog row. A German roach cleanout quote vouches at any
+// status: one made before 2026-12-27, or a restaurant's, is honored as sold.
 const VOUCHED_ESTIMATE_FAMILY_PREFIX = {
   tree_shrub: 'tree & shrub',
   lawn_care: 'lawn care',
@@ -15334,18 +15335,22 @@ function retiredSaleKeysVouchedByAcceptedEstimate(linkedEstimate) {
   // accepted legacy 12x Premium T&S quote vouches for nothing while accepted
   // retired T&S or 4x/6x Lawn quotes vouch only for their exact retired key.
   const { acceptanceServiceLists, recurringServiceKey, soldOfficeFourVisits } = require('./estimate-public');
-  const { retiredSaleServiceKeys, retiredSaleKeyForLabel } = require('../services/pricing-engine/retired-sale-catalog');
+  const { REMOVED_SERVICES, retiredSaleServiceKeys, retiredSaleKeyForLabel } = require('../services/pricing-engine/retired-sale-catalog');
   const activeRetired = retiredSaleServiceKeys();
   const vouched = new Set();
-  const rows = acceptanceServiceLists(data).recurringSvcList || [];
+  const { recurringSvcList: rows, oneTimeList } = acceptanceServiceLists(data);
+  if (require('../services/estimate-german-roach-replay').soldGermanCleanout(data)) vouched.add('german_roach');
+  // One-time work off the list since 2026-12-27: whoever was quoted it can still be booked for it.
+  oneTimeList.flatMap((row) => [row.catalogServiceKey, `area_addon_${row.addOnKey}`, row.service, retiredSaleKeyForLabel(row.name), { one_time_lawn: 'lawn_care_one_time' }[row.treatmentType || row.service]])
+    .filter((key) => REMOVED_SERVICES[key]).forEach((key) => vouched.add(key));
   for (const svc of linkedEstimate.status === 'accepted' ? rows : rows.filter((row) => recurringServiceKey(row) === 'tree_shrub' && soldOfficeFourVisits(data))) {
     const prefix = VOUCHED_ESTIMATE_FAMILY_PREFIX[recurringServiceKey(svc)];
     if (!prefix) continue;
-    for (const key of [svc?.service, svc?.serviceKey, svc?.service_key]) {
+    for (const key of [svc.service, svc.serviceKey, svc.service_key]) {
       if (activeRetired.has(key)) vouched.add(key);
     }
-    const visits = [svc?.visitsPerYear, svc?.visits_per_year, svc?.visits].map(Number).find((n) => Number.isFinite(n) && n > 0);
-    const text = [svc?.name, svc?.label, svc?.displayName, svc?.serviceType, svc?.frequency, svc?.tier, visits ? `${visits}x` : '']
+    const visits = [svc.visitsPerYear, svc.visits_per_year, svc.visits].map(Number).find((n) => Number.isFinite(n) && n > 0);
+    const text = [svc.name, svc.label, svc.displayName, svc.serviceType, svc.frequency, svc.tier, visits ? `${visits}x` : '']
       .filter((v) => typeof v === 'string' || typeof v === 'number').join(' ');
     const key = retiredSaleKeyForLabel(`${prefix} ${text}`);
     if (key) vouched.add(key);
@@ -25881,9 +25886,19 @@ router.get(['/:id/visit-brief', '/:id/wdo-brief'], async (req, res, next) => {
       }
       return next;
     };
+    // What this visit costs the customer (services/visit-price.js), for the Brief's Price section (?price=1). A failed read only
+    // omits the key. finalRecheck covers it: the visit may have gone to another technician meanwhile.
+    const priceAsked = req.query.price === '1';
+    const withPrice = async (payload) => {
+      if (!priceAsked) return payload;
+      const price = await require('../services/visit-price').visitPrice(svc).catch((err) => {
+        logger.warn(`[admin-schedule] visit-brief price failed for ${svc.id}: ${err.message}`);
+      });
+      return price ? { ...payload, price } : payload;
+    };
     const finalRecheck = async (payload) => {
       const techHoldingCodes = isTechnicianRequest(req) && allowTechBriefAccessCodes;
-      if (!(techHoldingCodes || homeNoteLooked || PrevisitBrief.visitFactsGateEnabled() || require('../services/away-watch').awayWatchLive() || require('../config/feature-gates').visitAccessCardsLive())) return payload;
+      if (!(techHoldingCodes || priceAsked || homeNoteLooked || PrevisitBrief.visitFactsGateEnabled() || require('../services/away-watch').awayWatchLive() || require('../config/feature-gates').visitAccessCardsLive())) return payload;
       try {
         const recheckQ = db('scheduled_services')
           .where({ 'scheduled_services.id': svc.id, 'scheduled_services.customer_id': svc.customer_id })
@@ -25908,7 +25923,7 @@ router.get(['/:id/visit-brief', '/:id/wdo-brief'], async (req, res, next) => {
         return { brief: null };
       }
     };
-    const answer = async (payload) => res.json(await finalRecheck(withVisitTexts(await withHomeNote(await withAwayWatch(await withAccessFlags(await withFacts(payload)))))));
+    const answer = async (payload) => res.json(await finalRecheck(withVisitTexts(await withPrice(await withHomeNote(await withAwayWatch(await withAccessFlags(await withFacts(payload))))))));
     if (!svc.pre_service_brief) return answer({ brief: null });
     // The kill switch outranks persisted state: with GATE_PREVISIT_BRIEF
     // off, generic visit briefs cached while the gate was on are WITHDRAWN
@@ -30418,10 +30433,8 @@ router.get('/services-dropdown', async (req, res, next) => {
           S('Mold Remediation Service'),
           S('Mosquito Control Service'),
           S('Mud Dauber Nest Removal Service'),
-          S('Tick Control Service'),
           S('Yellow Jacket Control Service'),
           S('Wasp Control Service'),
-          S('Wildlife Trapping Service', 60, 'wildlife_trapping'),
           // Recurring
           S('Semiannual Pest Control Service', 60, 'pest_general_semiannual'),
           S('Quarterly Pest Control Service', 60, 'pest_general_quarterly'),
@@ -30430,13 +30443,9 @@ router.get('/services-dropdown', async (req, res, next) => {
         ]},
         { category: 'rodent', items: [
           // One-Time
-          S('Rodent Control Service'),
           S('Rodent Trapping Service', 60, 'rodent_trapping'),
           S('Rodent Exclusion Service', 60, 'rodent_exclusion_only'), S('Dead Rodent Removal', 45, 'rodent_dead_animal_removal'), S('Dead Rodent Removal & Sanitation', 165, 'rodent_dead_animal_sanitation'),
-          S('Rodent Trapping & Exclusion Service', 60, 'rodent_trapping_exclusion'),
-          S('Rodent Trapping & Sanitation Service', 60, 'rodent_trapping_sanitation'),
-          S('Rodent Trapping, Exclusion & Sanitation Service', 60, 'rodent_trapping_exclusion_sanitation'),
-          S('Rodent Pest Control', 60, 'rodent_general_one_time'),
+          S('Rodent Inspection Service', 60, 'rodent_inspection'),
           // Recurring
           S('Rodent Bait Station Service', 60, 'rodent_bait_quarterly'),
         ]},
@@ -30445,17 +30454,15 @@ router.get('/services-dropdown', async (req, res, next) => {
           { name: 'Termite Bond (Billed Quarterly | 10-Year Term)', duration: 60, priceMin: 45, priceMax: 45, serviceKey: 'termite_bond_10yr', excludedFromPercentDiscount: true },
           { name: 'Termite Bond (Billed Quarterly | 5-Year Term)', duration: 60, priceMin: 54, priceMax: 54, serviceKey: 'termite_bond_5yr', excludedFromPercentDiscount: true },
           { name: 'Termite Bond (Billed Quarterly | 1-Year Term)', duration: 60, priceMin: 60, priceMax: 60, serviceKey: 'termite_bond_1yr', excludedFromPercentDiscount: true },
-          // Recurring - Monitoring
-          { name: 'Termite Monitoring Service', duration: 60, priceMin: 99, priceMax: 99, serviceKey: 'termite_monitoring', excludedFromPercentDiscount: false },
+          // Recurring - Active bait
           { name: 'Annual Termite Active Bait Station Service', duration: 60, priceMin: 199, priceMax: 199, serviceKey: 'termite_active_annual', excludedFromPercentDiscount: false },
           S('Quarterly Termite Active Bait Station Service', 60, 'termite_active_bait_quarterly'),
           S('Termite Installation Setup', 60, 'termite_installation_setup'),
           // One-Time
           S('Termite Spot Treatment Service', 60, 'termite_spot_treatment'),
-          S('Termite Pretreatment Service', 60, 'termite_pretreatment'),
-          S('Termite Trenching Service', 60, 'termite_trenching'),
+          S('Termite Liquid Treatment Service', 60, 'termite_liquid'),
           { name: 'Termite Bait Station Cartridge Replacement', duration: 60, priceMin: 20, priceMax: 20, serviceKey: 'termite_cartridge_replacement', excludedFromPercentDiscount: false },
-          S('Slab Pre-Treat Termite'),
+          S('Slab Pre-Treat Termite Service', 60, 'termite_slab_pretreat'),
         ]},
         { category: 'lawn_care', items: [
           S('Lawn Care Service'),

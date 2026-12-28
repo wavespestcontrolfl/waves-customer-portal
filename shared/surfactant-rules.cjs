@@ -19,7 +19,7 @@ const RULES = [
   { use: 'avoid', name: 'Fludioxonil SC', match: /\bfludioxonil sc\b/i }, // EPA 42750-255: "oils or adjuvants may cause plant damage"
   { use: 'heat', name: 'Celsius', match: /\bcelsius\b/i },
   { use: 'needs', name: 'Certainty', match: /\bcertainty\b|\bsertay\b/i }, // EPA 59639-226
-  { use: 'needs', name: 'SedgeHammer', match: /\bsedge\s*hammer\b|\bhalo\s*75/i }, // EPA 81880-1, 89442-34
+  { use: 'needs', name: 'SedgeHammer', match: /\bsedge\s*hammer\b|\bhalo\s*75|\bempero\b(?!\s*q)/i }, // EPA 81880-1, 89442-34, 91234-31
   { use: 'needs', name: 'Recognition', match: /\brecognition\b/i }, // EPA 100-1658
 ];
 

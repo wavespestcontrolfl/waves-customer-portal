@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 
 const STATUS = { en_route: 'en route', driving: 'driving', on_site: 'on site', wrapping_up: 'wrapping up', break: 'on break' };
-const MOVING = ['en_route', 'driving'];
+export const MOVING = ['en_route', 'driving'];
 const OLD_GPS_MINUTES = 5;
 
 // A visit nobody has to go to any more.

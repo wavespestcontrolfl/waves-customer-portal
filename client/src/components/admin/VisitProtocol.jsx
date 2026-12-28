@@ -4,13 +4,16 @@ import { ChevronDown } from 'lucide-react';
 import ProtocolMixTable from './ProtocolMixTable';
 import TreeShrubFieldGuide from './TreeShrubFieldGuide';
 import { useProductWarnings } from '../ProductWarnings';
+import PretreatCard from '../protocols/PretreatCard';
+import { OVER_VISIT } from './VisitDiagnose';
+import { UiSurface } from '../ui';
 import { splitProtocolStepProduct } from '../../lib/approved-product-generics';
 import { isOnJobTab } from '../../lib/visit-product-rates';
 
 function StepText({ text, mutedColor }) {
   const split = splitProtocolStepProduct(text);
   if (!split) return text;
-  return <>{split.product}<span style={{ color: mutedColor }}>{split.genericTag}</span>{split.rest}</>;
+  return <>{split.name}<span style={{ color: mutedColor }}>{split.tag}</span>{split.rest}</>;
 }
 
 // "Treat the band (1 ft up + 1 ft out)": the action reads first, its measurement or condition on a quieter line below.
@@ -52,6 +55,7 @@ function Part({ title, count = null, open = false, first = false, D, children })
 // What to do on this stop, in place: the notes for the visit and the steps stand open; the "if needed" work and the protocol's notes
 // open with a tap. Amounts are above, with their product. Only a product with none there keeps its amount and warnings here (`mixRates`).
 function Steps({ procedure, products, onJobTab, D }) {
+  if (procedure.pretreat) return <UiSurface density="comfortable" className="space-y-5"><PretreatCard card={procedure.pretreat} layer={OVER_VISIT} /></UiSurface>;
   const guide = procedure.fieldGuide;
   const mixRates = guide ? [] : (procedure.mixRates || []).filter((row) => !onJobTab(row));
   return <div style={cardStyle(D)}>
@@ -74,8 +78,8 @@ function Steps({ procedure, products, onJobTab, D }) {
 const withoutRotation = (procedure) => (procedure?.rotationNote ? { ...procedure, safety: procedure.safety.filter((rule) => rule !== procedure.rotationNote) } : procedure);
 
 const FERTILIZER = 'Fertilizer safety: ';
-// Every service's safety lines, each once.
-const safetyLines = (procedures) => [...new Set(procedures.flatMap((procedure) => [
+// Every service's safety lines, each once. The pre-treat card has its own, for the job and product picked.
+const safetyLines = (procedures) => [...new Set(procedures.filter((procedure) => !procedure?.pretreat).flatMap((procedure) => [
   ...(procedure?.fieldGuide?.dont || []), ...(procedure?.safetyRules || []), ...(procedure?.safety || []),
   ...(procedure?.visitNotes || []).filter((note) => note.startsWith(FERTILIZER)).flatMap((note) => note.slice(FERTILIZER.length).split(/(?<=\.) (?=[A-Z])/)),
 ]))];

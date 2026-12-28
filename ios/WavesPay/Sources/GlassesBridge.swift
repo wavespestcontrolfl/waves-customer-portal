@@ -687,6 +687,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
             guard gen == generation else { return }
             _ = try offlineQueue.enqueue(data: jpg, kind: "service_photo", contentType: "image/jpeg", stopId: stopId)
             notifyQueueChanged()
+            commands.sendPhotos()
             reportPress(stopId: stopId, failure: nil)
         } catch {
             guard gen == generation else { return }

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { pickedFeetByStop, shownFeetByStop } from '../../lib/pest-tanks';
@@ -69,6 +69,22 @@ describe('About this home on the Brief', () => {
     fireEvent.click(within(screen.getByTestId('home-note-section')).getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('Saved.')).toBeInTheDocument();
     expect(screen.getByText('Merged note')).toBeInTheDocument();
+  });
+});
+
+describe('Diagnose on the Brief', () => {
+  it('is one button, above what to know and the steps, and opens over the visit', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      const path = new URL(String(url), 'http://localhost').pathname;
+      if (path.endsWith('/visit-brief')) return reply({ facts: {} });
+      if (path.endsWith('/admin/protocols/job-card/svc-42')) return reply({ ...CARD, serviceLine: 'pest', addons: [], planBlocks: [] });
+      return reply({ error: 'Not found' }, 404);
+    });
+    showBrief();
+    const diagnose = await screen.findByRole('button', { name: 'Diagnose' });
+    expect(diagnose.compareDocumentPosition(screen.getByTestId('stop-brief')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(diagnose);
+    await waitFor(() => expect(screen.getByRole('dialog', { name: 'Diagnose' })).toBeInTheDocument());
   });
 });
 

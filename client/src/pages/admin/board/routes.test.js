@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const { adminFetch } = vi.hoisted(() => ({ adminFetch: vi.fn() }));
 vi.mock('../../../utils/admin-fetch', () => ({ adminFetch }));
 
-import { arrivalWords, rainWords, timeOf, useArrivals, useRoutes } from './routes';
+import { arrivalWords, leaveWords, timeOf, useArrivals, useRoads, useRoutes, weatherWords } from './routes';
 
 const tech = (id, name, patch) => ({ id, name, status: 'idle', current_job_id: null, out_today: false, ...patch });
 const job = (id, technician, start, patch) => ({ id, technician_id: technician, status: 'confirmed', window_start: start, ...patch });
@@ -85,9 +85,74 @@ describe('asking for the arrivals', () => {
   });
 });
 
-it('says rain only when it is likely, and not for someone who is out', () => {
-  expect([null, undefined, 0, 49, 50, 60].map((rain) => rainWords({ rain }))).toEqual([null, null, null, null, 'Rain 50%', 'Rain 60%']);
+it('says the weather only where it matters, and not for someone who is out', () => {
+  expect([null, undefined, 0, 49, 50, 60].map((rain) => weatherWords({ rain }))).toEqual([[], [], [], [], ['Rain 50%'], ['Rain 60%']]);
+  expect(weatherWords({ rain: 80, storms: true, wind: 28, heat: 106 })).toEqual(['Storms 80%', 'Wind 28 mph', 'Feels like 106\u00b0']);
   const wet = { t1: [{ ...stop('a'), rain: 60 }] };
   const rainOf = (patch) => routes([tech('t1', 'Tech One', patch)], [job('a', 't1', '09:00')], wet)[0].stops[0].rain;
   expect([rainOf(), rainOf({ out_today: true })]).toEqual([60, null]);
+});
+
+describe('the roads', () => {
+  const place = (lat) => ({ lat, lng: -82 });
+  const route = (more, stops = [place(2)]) => ({ tech: tech('t1', 'Tech One', { ...place(1), ...more }), stops: stops.map((at) => ({ job: at })) });
+  const sent = () => adminFetch.mock.calls.map(([, { body }]) => JSON.parse(body).routes);
+
+  it('are asked from the truck through the stops, and again when it moves', async () => {
+    adminFetch.mockReset().mockResolvedValue({ roads: { t1: [place(1), place(2)] } });
+    const { result, rerender } = renderHook(({ routes: rows }) => useRoads(rows), { initialProps: { routes: [route()] } });
+    await act(async () => {});
+    expect(result.current).toEqual({ t1: [place(1), place(2)] });
+    rerender({ routes: [route()] });
+    expect(adminFetch).toHaveBeenCalledTimes(1);
+    rerender({ routes: [route(place(1.5))] });
+    await act(async () => {});
+    expect(sent()).toEqual([[{ id: 't1', from: place(1), stops: [place(2)] }], [{ id: 't1', from: place(1.5), stops: [place(2)] }]]);
+  });
+
+  it('do not start at the truck of someone who is out, and are not asked where there is no line', async () => {
+    adminFetch.mockReset().mockResolvedValue({ roads: {} });
+    renderHook(() => useRoads([route({ out_today: true }), route({}, [])]));
+    await act(async () => {});
+    expect(adminFetch).not.toHaveBeenCalled();
+    const rows = [route({ out_today: true }, [place(2), place(3)])];
+    renderHook(() => useRoads(rows));
+    await act(async () => {});
+    expect(sent()).toEqual([[{ id: 't1', from: null, stops: [place(2), place(3)] }]]);
+  });
+
+  it('are none when they do not load, so the lines are straight, and come a minute later', async () => {
+    vi.useFakeTimers();
+    adminFetch.mockReset().mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ roads: { t1: [place(1), place(2)] } });
+    const rows = [route()];
+    const { result } = renderHook(() => useRoads(rows));
+    await act(async () => {});
+    expect(result.current).toEqual({});
+    await act(async () => { vi.advanceTimersByTime(60000); });
+    expect(result.current).toEqual({ t1: [place(1), place(2)] });
+    vi.useRealTimers();
+  });
+});
+
+describe('a stop the truck left open', () => {
+  const known = { t1: [{ ...stop('a', null), left: true }, { ...stop('b'), leave_by: 763 }] };
+  const jobs = [job('a', 't1', '09:00', { lat: 1, lng: -82 }), job('b', 't1', '11:00', { lat: 2, lng: -82 })];
+  const shown = (patch) => routes([tech('t1', 'Tech One', { lat: 3, lng: -82, status: 'on_site', current_job_id: 'a', ...patch })], jobs, known)[0];
+
+  it('is not where they are nor where they go next, and the road does not go back to it', async () => {
+    const route = shown();
+    expect(route.stops.map(({ at, left }) => [at, left])).toEqual([[false, true], [false, false]]);
+    expect(route.next.job.id).toBe('b');
+    expect(arrivalWords(route.stops[0])).toBe('Report open');
+    adminFetch.mockReset().mockResolvedValue({ roads: {} });
+    renderHook(() => useRoads([route]));
+    await act(async () => {});
+    expect(JSON.parse(adminFetch.mock.calls[0][1].body).routes[0].stops).toEqual([{ lat: 2, lng: -82 }]);
+  });
+
+  it('the next one says when to leave, but not to someone who drives already or is late', () => {
+    expect(leaveWords(shown().stops[1])).toBe('Leave by 12:43');
+    expect(leaveWords(shown({ status: 'driving' }).stops[1])).toBeNull();
+    expect(leaveWords({ leave: 763, late: true })).toBeNull();
+  });
 });

@@ -400,15 +400,12 @@ describe('owner approval content binding', () => {
   // every section is nameable — and any later edit to an entry's content
   // fails here until it is approved again.
   test('every entry, pest, plant and condition, is owner-approved against its current content', () => {
-    // The 15 of 2026-12-22 were approved the same day. The 2026-09-30
-    // yard-rotation species set (17 of its 19 entries) is loaded as
-    // review.status "draft": it is not approved, so it never counts here and
-    // no engine can name it until the owner approves it.
+    // The 15 of 2026-12-22 were approved the same day, and the last 17 drafts
+    // (2026-09-30 yard-rotation species set) on 2026-12-28.
     const approved = allEntries.filter((entry) => catalog.isApproved(entry));
     const drafts = allEntries.filter((entry) => !catalog.isApproved(entry));
-    expect(approved).toHaveLength(375);
-    expect(drafts).toHaveLength(17);
-    expect(drafts.every((entry) => entry.review.status === 'draft')).toBe(true);
+    expect(approved).toHaveLength(392);
+    expect(drafts.map((entry) => entry.slug)).toEqual([]);
     expect(allEntries.filter((entry) => catalog.sectionOf(entry) === 'pest')).toHaveLength(253);
     expect(allEntries.filter((entry) => catalog.sectionOf(entry) !== 'pest')).toHaveLength(139);
   });

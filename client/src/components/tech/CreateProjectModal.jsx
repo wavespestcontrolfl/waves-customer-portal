@@ -492,7 +492,8 @@ export default function CreateProjectModal({
   // pill (owner ask 2026-07-13): opens the appointment detail sheet
   // (cancel / no-show / reschedule / rain-out / price edit) for the linked
   // visit. Caller-owned, rendered only when provided.
-  onViewDetails = null,
+  // `suspended`: the customer's record is open over the form, which waits here with everything kept.
+  onViewDetails = null, suspended,
 }) {
   const [confirm, confirmDialog] = useConfirmDialog();
   const isSheet = presentation === 'sheet';
@@ -2122,7 +2123,7 @@ export default function CreateProjectModal({
   const sendActions = { card: chargeCardAndFinish, hold: sendHeldInvoiceAndFinish, invoice: () => sendInvoiceAndFinish(), report: sendReportAndFinish };
 
   return (
-    <Sheet open onClose={leave} layer={200} width="lg" className="admin-shell-v2" ariaLabel={heading}>
+    <Sheet open={!suspended} keepMounted onClose={leave} layer={200} width="lg" className="admin-shell-v2" ariaLabel={heading}>
       <UiSurface density="touch" className="flex min-h-0 flex-1 flex-col text-14 text-zinc-900">
         <SheetHeader className="gap-2">
           <h2 className="m-0 min-w-0 text-18 font-semibold">{heading}</h2>

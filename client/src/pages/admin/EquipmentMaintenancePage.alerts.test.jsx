@@ -69,8 +69,8 @@ it('keeps loaded fleet data visible when a post-save refresh fails', async () =>
  }));
  render(<MemoryRouter><EquipmentMaintenancePage /></MemoryRouter>);
  fireEvent.click(await screen.findByText(eq.name));
- fireEvent.click(await screen.findByRole('button', { name: 'Record Maintenance' }));
- const input = screen.getByText('Task Name *').parentElement.querySelector('input');
+ fireEvent.click(await screen.findByRole('button', { name: 'Record maintenance' }));
+ const input = screen.getByLabelText('Task *');
  fireEvent.change(input, { target: { value: 'Blade sharpening' } });
  failReads = true;
  fireEvent.click(screen.getByRole('button', { name: 'Save' }));

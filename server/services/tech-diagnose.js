@@ -17,13 +17,15 @@ function textResult(json, line, grassType) {
   return result;
 }
 
+const lineError = (line) => (line && !LINES.has(line) ? 'Unsupported service.' : null);
+
 function checkRequest(images, line) {
   if (!Array.isArray(images) || !images.length) return { error: 'Add a photo.' };
   if (images.length > MAX_PHOTOS) return { error: `Only ${MAX_PHOTOS} photos at a time.` };
-  if (line && !LINES.has(line)) return { error: 'Unsupported service.' };
+  if (lineError(line)) return { error: lineError(line) };
   const checked = images.map(validateSnapImage);
   const bad = checked.find(({ ok }) => !ok);
   return bad ? { error: bad.error } : { photos: checked.map(({ image }, i) => ({ data: image.data, mimeType: image.mediaType, label: `Photo ${i + 1}` })) };
 }
 
-module.exports = { GRASSES, checkRequest, textOf, textResult };
+module.exports = { GRASSES, checkRequest, lineError, textOf, textResult };

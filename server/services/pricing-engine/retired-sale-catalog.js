@@ -63,8 +63,60 @@ function isRetiredLawnStandard() {
   return LAWN_TIERS?.standard?.hidden !== false;
 }
 
+// Taken off the list by the owner (2026-12-27): nobody new is sold one, and whoever has one on the books keeps it. Each goes by its
+// whole name, with or without "Service", so work that only mentions one is not taken for it.
+const REMOVED_SERVICES = {
+  lawn_care_one_time: 'One-Time Lawn Care',
+  area_addon_bed_pre_emergent: 'Bed Pre-Emergent Weed Control',
+  area_addon_lawn_insect_spot: 'Lawn Insect Spot Treatment',
+  area_addon_lawn_insect_preventive: 'Yearly Lawn Insect Preventive',
+  area_addon_hardscape_weed: 'Shell, Rock & Paver Weed Control',
+  area_addon_fire_ant_yard: 'Fire Ant Yard Treatment',
+  fire_ant: 'Fire Ant Treatment',
+  tick_control: 'Tick Control',
+  honey_bee_removal: 'Honey Bee Removal',
+  termite_monitoring: 'Termite Monitoring',
+  vehicle_roach_addon: 'Vehicle Roach Add-On',
+  new_customer_inspection: 'New Customer Property Inspection',
+  pest_inspection: 'Pest Inspection',
+  pest_initial_cleanout: 'Initial Pest Cleanout',
+  rodent_general_one_time: 'Rodent Pest Control',
+  area_addon_web_sweep: 'Web Sweep',
+  trap_only_retainer_standard: 'Standard Trap-Only Retainer',
+  trap_only_retainer_plus: 'Plus Trap-Only Retainer',
+  trap_only_retainer_monthly: 'Monthly Trap-Only Retainer',
+  rodent_monitoring: 'Monthly Rodent Bait Station',
+  rodent_exclusion: 'Rodent Exclusion & Trapping',
+  rodent_wire_mesh: 'Rodent Wire Mesh Exclusion',
+  rodent_bird_box: 'Roof-Entry Cover / Bird Box',
+  rodent_trapping_exclusion: 'Rodent Trapping & Exclusion',
+  rodent_trapping_sanitation: 'Rodent Trapping & Sanitation',
+  rodent_trapping_exclusion_sanitation: 'Rodent Trapping, Exclusion & Sanitation',
+  rodent_sanitation_light: 'Rodent Sanitation Service — Light',
+  rodent_sanitation_heavy: 'Rodent Sanitation Service — Heavy',
+  wildlife_trapping: 'Wildlife Trapping',
+  termite_trenching: 'Termite Trenching',
+  termite_pretreatment: 'Termite Pretreatment',
+};
+// The catalog's short names for them: a booking that types one still has its catalog row checked.
+const REMOVED_SHORT_NAMES = new Set(['lawn one-time', 'bed pre-emergent', 'lawn insect spot', 'lawn insect preventive', 'hardscape weed', 'fire ant yard', 'fire ants',
+  'honey bees', 'termite monitor', 'vehicle add-on', 'new cust insp', 'pest cleanout', 'rodent one-time', 'trap std', 'trap plus', 'trap monthly',
+  'rodent monitor', 'wire mesh', 'bird box', 'trap + excl', 'trap + sanitize', 'full rodent bundle', 'wildlife trap', 'trench', 'pre-treat', 'sanitize light', 'sanitize heavy']);
+const removedServiceKey = (text) => {
+  const name = text.trim().toLowerCase().replace(/\s+service$/, '').replace(/ (?:\+|and) /g, ' & ');
+  return Object.keys(REMOVED_SERVICES).find((key) => REMOVED_SERVICES[key].toLowerCase() === name) || null;
+};
+
+// The retired catalog key a text spells out ("rodent wire mesh"). Rodent Exclusion is sold, and its name reads like the key of the
+// combined service it replaced, so that one counts only as the key itself.
+function retiredKeySpelledOut(text) {
+  const typed = text.trim().toLowerCase();
+  const key = typed.replace(/\s+/g, '_');
+  return retiredSaleServiceKeys().has(key) && (key !== 'rodent_exclusion' || typed === key) ? key : null;
+}
+
 function retiredSaleServiceKeys() {
-  const keys = new Set(['tree_shrub_quarterly', 'tree_shrub_6week', 'lawn_care_quarterly', 'german_roach_initial', 'top_dressing', 'dethatching']);
+  const keys = new Set(['tree_shrub_quarterly', 'tree_shrub_6week', 'lawn_care_quarterly', 'german_roach_initial', 'german_roach', 'top_dressing', 'dethatching', ...Object.keys(REMOVED_SERVICES)]);
   if (isRetiredLawnStandard()) keys.add('lawn_care_recurring');
   return keys;
 }
@@ -150,15 +202,19 @@ const NINE_VISIT_CADENCE_RE = /\b(?:9|nine)[\s-]*(?:x|visits?|apps?|applications
 const LAWN_CARE_LABEL_RE = /\blawn(?:\s*(?:care|treatment|program|service|spray))?\b|\bturf\b/i;
 const BIMONTHLY_CADENCE_RE = /\bbi[-\s]?monthly\b|\b(?:6|six)[\s-]*(?:x|visits?|applications?)\b|\bevery\s+(?:2|two)\s+months?\b|\bevery\s+(?:5[5-9]|6[0-5])\s+days?\b/i;
 const GERMAN_ROACH_INITIAL_LABEL_RE = /\bgerman\s+(?:cock)?roach\s+initial(?:\s+service)?\b/i;
+// Sold as Cockroach Treatment since 2026-12-27.
+const GERMAN_ROACH_CLEANOUT_LABEL_RE = /\bgerman\s+(?:cock)?roach\s+clean[\s-]?out\b/i;
 // Lawn work Waves does not do (owner 2026-12-26). Asked for, it is a lawn question for the office.
 const TOP_DRESSING_RE = /\btop[\s_-]*dress/i;
 const DETHATCHING_RE = /\bde-?thatch|\bdehatch|\bthatch[\s-]+remov|\bpower[\s-]?rak/i;
 const namesRetiredLawnWork = (text) => TOP_DRESSING_RE.test(text || '') || DETHATCHING_RE.test(text || '');
 const RETIRED_SALE_LABEL_MATCHERS = {
+  ...Object.fromEntries(Object.keys(REMOVED_SERVICES).map((key) => [key, (text) => removedServiceKey(text) === key])),
   tree_shrub_quarterly: (text) => TREE_SHRUB_LABEL_RE.test(text) && (QUARTERLY_CADENCE_RE.test(text) || LIGHT_TIER_RE.test(text)),
   tree_shrub_6week: (text) => TREE_SHRUB_LABEL_RE.test(text) && NINE_VISIT_CADENCE_RE.test(text),
   lawn_care_quarterly: (text) => LAWN_CARE_LABEL_RE.test(text) && QUARTERLY_CADENCE_RE.test(text),
   german_roach_initial: (text) => GERMAN_ROACH_INITIAL_LABEL_RE.test(text),
+  german_roach: (text) => GERMAN_ROACH_CLEANOUT_LABEL_RE.test(text),
   top_dressing: (text) => TOP_DRESSING_RE.test(text),
   dethatching: (text) => DETHATCHING_RE.test(text),
   lawn_care_recurring: (text) => LAWN_CARE_LABEL_RE.test(text) && BIMONTHLY_CADENCE_RE.test(text),
@@ -181,8 +237,8 @@ function labelMayNameRetiredSale(text) {
   if (typeof text !== 'string' || !text.trim()) return false;
   const activeRetired = retiredSaleServiceKeys();
   if ([...activeRetired].some((key) => !RETIRED_SALE_LABEL_MATCHERS[key])) return true;
-  return !!retiredSaleKeyForLabel(text)
-    || activeRetired.has(text.trim().toLowerCase().replace(/\s+/g, '_'));
+  return !!retiredSaleKeyForLabel(text) || REMOVED_SHORT_NAMES.has(text.trim().toLowerCase())
+    || !!retiredKeySpelledOut(text);
 }
 
 // A saved quote that prices top dressing or dethatching cannot be reopened by the customer: accepting it would
@@ -196,11 +252,13 @@ function estimateSellsRetiredLawnWork(estimateData, { pricing_authority: pricing
 }
 
 module.exports = {
+  REMOVED_SERVICES,
   TOP_DRESSING_RE,
   DETHATCHING_RE,
   namesRetiredLawnWork,
   estimateSellsRetiredLawnWork,
   labelMayNameRetiredSale,
+  retiredKeySpelledOut,
   retiredSaleKeyForLabel,
   RETIRED_SALE_SERVICE_KEYS,
   retiredSaleServiceKeys,

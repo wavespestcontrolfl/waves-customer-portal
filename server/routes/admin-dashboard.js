@@ -4,7 +4,7 @@ const db = require('../models/db');
 const { paymentNetSql } = require('../services/customer-lifetime-revenue');
 const logger = require('../services/logger');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
-const { requireFullAccess } = require('../services/intelligence-bar/ib-access');
+const { requireFullAccess, ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const { etDateString, etMonthStart, etMonthEnd, etQuarterStart, etYearStart, etWeekStart, addETDays, formatETDateWithYear, parseETDateTime, validCalendarDate } = require('../utils/datetime-et');
 const { cacheRoute } = require('../utils/route-cache');
 const { sendCharts } = require('../services/chart-window');
@@ -2295,6 +2295,16 @@ router.get('/cash-runway', requireFullAccess, cacheRoute(600), async (_req, res,
       week_ends: (forecast.weeks || []).map((week) => ({ week_start: week.week_start, booked: week.end_booked, expected: week.end_expected })),
       months_of_cash: monthsOfCash(forecast, cardPartial),
     });
+  } catch (err) { next(err); }
+});
+
+// GET /api/admin/dashboard/chart-headlines
+// The first screen's chart headlines a model wrote this morning (services/dashboard-reader.js), each with the numbers it was written
+// from. The page uses one only while its chart still shows those numbers. Empty with GATE_DASHBOARD_READER off.
+router.get('/chart-headlines', async (req, res, next) => {
+  try {
+    const { writtenHeadlines } = require('../services/dashboard-reader');
+    res.json({ headlines: await writtenHeadlines({ owner: ibFullAccess(req) }) });
   } catch (err) { next(err); }
 });
 

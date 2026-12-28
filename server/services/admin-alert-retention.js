@@ -127,7 +127,8 @@ const KEEP_OPEN_CONTACT_CATEGORIES = [
 ];
 // Pre-deploy unpriced-series rows stored under 'alert' stay protected from both quiet-72h and age30
 // alongside new rows filed under 'billing' (owner ruling 2026-12-06).
-const KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES = ['unpriced-series:'];
+// So is "call <customer> to rebook" for a visit on hold (visit-hold.js): it stays until the hold ends (owner 2026-12-28).
+const KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES = ['unpriced-series:', 'visit-hold-day14:'];
 const isKeptMoneyDedupeKey = (meta) => KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES
   .some((prefix) => String(meta?.dedupeKey || '').startsWith(prefix));
 const KEPT_MONEY_DEDUPE_SQL = KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES
@@ -169,6 +170,8 @@ const KEEP_OPEN_CRITICAL_OPS_SQL = "COALESCE(COALESCE(category, '') IN ('missed_
   + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'accepted-schedule:')"
   + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'reservice-booked:')"
   + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'bid-desk:new:')"
+  // A missed callback stays until someone reaches the person (owner 2026-12-27); its watcher closes it.
+  + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'followup-sla-rolling:')"
   + ` OR ${CALL_REQUEST_BELL_SQL}, FALSE)`;
 const CRITICAL_OPS_CATEGORIES = new Set(['missed_call', 'review_low_rating', 'estimate_stuck']);
 const CRITICAL_OPS_PREFIXES = [
@@ -177,6 +180,7 @@ const CRITICAL_OPS_PREFIXES = [
   'accepted-schedule:',
   'reservice-booked:',
   'bid-desk:new:',
+  'followup-sla-rolling:',
 ];
 const isKeptCriticalOps = (row, meta) => {
   const dedupeKey = String(meta?.dedupeKey || '');
@@ -233,6 +237,8 @@ const RERING = [
     decision: 'expire: only a new held draft for the same lead (a new lead agent run) raises it again' },
   { emitter: 'autopay-hold-charge', files: ['services/invoice-followups.js'], prefixes: ['autopay_hold_charge:'], kind: 'event',
     decision: 'expire: only a new Auto Pay hold charge attempt raises it again; an attempt keeps its invoice out of the charge sweep, and a review (over the agreed price, no price, not performed, a payer, a refusal) re-rings only after the bill or visit price changes' },
+  { emitter: 'amazon-order', files: ['services/procurement/amazon-orders.js'], prefixes: ['amazon-order:'], kind: 'event',
+    decision: 'expire: only an answer from Amazon that comes after a person settled the order raises it again; until settled the cart itself asks' },
   { emitter: 'sms-account-match', files: ['services/sms-account-match.js'], prefixes: ['sms-account-match:'], kind: 'event',
     decision: 'expire: only a new text asking for service from the same number raises it again' },
   { emitter: 'dead-number', files: ['services/dead-number-alert.js'], prefixes: ['dead-number:'], kind: 'event',

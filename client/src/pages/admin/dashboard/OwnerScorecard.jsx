@@ -11,11 +11,6 @@ const TrendLine = lazyPanel(() =>
 );
 
 const FEEDS = ["recurringPlansBridge", "capAlloc", "opsMetrics", "buyerView"];
-const TONE_CLASS = {
-  good: "text-[var(--waves-ring-quality)]",
-  bad: "text-[var(--waves-ring-alert)]",
-  neutral: "text-[var(--text-secondary)]",
-};
 // A failure is said once, in the red line at the top.
 const subOf = (item) => (item.state === "unavailable" ? null : item.sub);
 const LINE = "border-0 border-t border-solid border-[var(--border-default)]";
@@ -24,12 +19,13 @@ function Hero({ item }) {
   const change = heroChange(item);
   return (
     <section aria-label={item.label}>
-      <p className="m-0 text-14 font-medium text-[var(--text-secondary)]">{item.label}</p>
+      {change
+        ? <h3 className={cn("m-0 text-22 font-semibold leading-tight", change.tone === "bad" ? "text-alert-fg" : "text-[var(--waves-navy)]")}>Recurring revenue is {change.text}</h3>
+        : <p className="m-0 text-14 font-medium text-[var(--text-secondary)]">{item.label}</p>}
       <p className="m-0 mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <span className="u-nums text-[40px] font-semibold leading-none text-[var(--waves-navy)]">{item.value}</span>
-        {change && <span className={cn("text-16 font-semibold", TONE_CLASS[change.tone])}>{change.text}</span>}
       </p>
-      <p className="m-0 mt-1 text-14 text-[var(--text-secondary)]">{subOf(item)}</p>
+      <p className="m-0 mt-1 text-14 text-[var(--text-secondary)]">{change && "a month, "}{subOf(item)}</p>
       {item.series && (
         <div className="mt-3">
           <Suspense fallback={<div className="py-6 text-center text-14 text-[var(--text-secondary)]">Loading chart</div>}>
