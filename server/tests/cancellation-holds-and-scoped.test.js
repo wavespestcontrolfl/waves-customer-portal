@@ -1424,6 +1424,23 @@ describe('per-application tier drop reprices the series price template', () => {
     expect(mockState.tables.customers[0].waveguard_tier).toBe('Silver');
   });
 
+  // #7303 A1: the flat tier reprice must never land on a series that just gained a discount.
+  test.each([
+    ['a discount', () => { rowOf('root-pest').discount_type = 'percentage'; rowOf('root-pest').discount_amount = 10; }, /discount field discount_type/],
+    ['a line discount', () => { rowOf('root-pest').line_discount_dollars = 5; }, /discount field line_discount_dollars/],
+    ['an add-on', () => { mockState.tables.scheduled_service_addons = [{ id: 'addon-1', scheduled_service_id: 'root-pest' }]; }, /add-on rows/],
+  ])('%s saved after the re-plan, price unchanged, stops the whole wind-down', async (_name, save, reason) => {
+    seed({ customers: [perAppCustomer()], visits: [lawn(), pestRoot({ estimated_price: 115.2 }), pestChild()] });
+    mockState.tables.service_requests = [{ id: 'req-1', metadata: null }];
+    const entry = await planScopedWindDown('c1', ['lawn_care']);
+    expect(entry.templateRows).toHaveLength(1);
+    mockState.tables.scheduled_services = mockState.tables.scheduled_services.filter((r) => r.id !== 'v-lawn');
+    save();
+    await expect(applyScopedWindDown('c1', entry, { requestId: 'req-1' })).rejects.toThrow(reason);
+    expect(rowOf('root-pest').recurring_template_overrides).toBeUndefined();
+    expect(mockState.tables.customers[0].waveguard_tier).toBe('Silver');
+  });
+
   test('a root with the right current value is re-read FOR UPDATE and written', async () => {
     seed({ customers: [perAppCustomer()], visits: [lawn(), pestRoot({ estimated_price: 115.2 }), pestChild()] });
     mockState.tables.service_requests = [{ id: 'req-1', metadata: null }];
