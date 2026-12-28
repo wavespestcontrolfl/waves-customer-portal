@@ -139,7 +139,7 @@ function Offer({ offer, busy, tap }) {
       <p style={S.muted}>{offer.usedOn ? `Used on the ${dayLabel(offer.usedOn)} visit` : source(offer)}</p>
       {offer.techSees && <p style={S.muted}>The tech sees this person.</p>}
       <div style={S.buttons}>
-        <Tap wide variant="primary" disabled={busy} onClick={() => tap(offer, 'put_on')} label={`Add to visit: ${person?.name || offer.label}`}>Add to visit</Tap>
+        {(!offer.techSees || person.phone) && <Tap wide variant="primary" disabled={busy} onClick={() => tap(offer, 'put_on')} label={`Add to visit: ${person?.name || offer.label}`}>Add to visit</Tap>}
         {offer.callId && <Tap wide disabled={busy} onClick={() => tap(offer, 'dismiss')} label={`Not needed: ${person?.name || offer.label}`}>Not needed</Tap>}
       </div>
     </div>

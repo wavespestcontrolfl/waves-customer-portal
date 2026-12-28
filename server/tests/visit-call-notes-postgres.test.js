@@ -268,7 +268,8 @@ describePg('visit call notes', () => {
       test('no number given: the technician and the office both see the name and role', async () => {
         const id = await visit({ source_call_log_id: await call(person({ phone_e164: null })) });
         expect(await seen(id)).toEqual({ name: 'Terry Sample', role: 'tenant', roleLabel: 'Tenant' });
-        expect(await seen(id, asOffice)).toMatchObject({ name: 'Terry Sample', roleLabel: 'Tenant' });
+        asOffice();
+        expect((await api(id)).body.offers).toMatchObject([{ techSees: true, person: { name: 'Terry Sample', roleLabel: 'Tenant', phone: null } }]);
         expect(await savedContact(id)).toBeUndefined();
       });
 
@@ -323,10 +324,14 @@ describePg('visit call notes', () => {
         await api(a, { callId, key: offer.key, action: 'put_on' });
         expect(await seen(a)).toMatchObject({ name: 'Terry Sample' });
         expect(await seen(b)).toBeNull();
+        // The office can take that back.
+        asOffice();
+        await api(a, { callId, key: offer.key, action: 'dismiss' });
+        expect(await seen(a)).toBeNull();
       });
 
-      test('Not needed takes them off the stop', async () => {
-        const callId = await call(person());
+      test.each([['with a number', {}, 1], ['with only a name', { phone_e164: null }, 1], ['from a call months ago', {}, 100]])('Not needed takes them off the stop, %s', async (_name, fields, days) => {
+        const callId = await call(person(fields), { created_at: ago(days) });
         const id = await visit({ source_call_log_id: callId });
         const [offer] = (asOffice(), (await api(id)).body.offers);
         expect(offer.techSees).toBe(true);
@@ -426,7 +431,7 @@ describePg('visit call notes', () => {
     test.each([
       ['a home buyer', { role: 'home_buyer' }], ['an agent', { role: 'real_estate_agent' }], ['a lender', { role: 'lender' }],
       ['an unclear role', { role: 'unknown' }], ['the person who pays', { is_billing_party: true }],
-      ["the caller's own number", { phone_e164: CUSTOMER }], ["a staff member's number", { phone_e164: TECH_PHONE }], ['no number', { phone_e164: null }],
+      ["the caller's own number", { phone_e164: CUSTOMER }], ["a staff member's number", { phone_e164: TECH_PHONE }],
       ['a gift', { notes: 'This is a surprise gift for them' }],
     ])('is never offered for %s', async (_name, fields) => {
       const callId = await call(person(fields));

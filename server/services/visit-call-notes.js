@@ -283,7 +283,7 @@ function shownPerson(visit, ctx) {
     for (const p of peopleOn(call, ctx).filter(willBeThere)) {
       const key = personKey(p);
       const put = !p.phoneKey && markOf(ctx, call, key, visit.id)?.state === 'on_visit';
-      if (put || (auto && !decided(ctx, call, key))) return { ...p, key, callId: call.id };
+      if (put || (auto && !decided(ctx, call, key))) return { ...p, key, from: origin(call), callId: call.id };
     }
   }
   return null;
@@ -298,8 +298,9 @@ function offerable(call, visit, ctx) {
   return !from.id || !to.id || same(from.id, to.id);
 }
 
+const personOffer = (p, key) => ({ key, label: p.phoneKey ? 'Call to get in' : 'At the house', person: p, text: clean(p.notes) });
 const personOffers = (call, ctx, target) => (ctx.contact ? [] : peopleOn(call, ctx)).filter((p) => p.phoneKey || (!target && willBeThere(p)))
-  .map((p) => ({ key: personKey(p), label: p.phoneKey ? 'Call to get in' : 'At the house', person: p, text: clean(p.notes) }));
+  .map((p) => personOffer(p, personKey(p)));
 
 function callOffers(call, visit, ctx) {
   const target = visitForCall(call, ctx);
@@ -309,7 +310,12 @@ function callOffers(call, visit, ctx) {
     .filter((offer) => !decided(ctx, call, offer.key))
     .map((offer) => ({ ...origin(call), address, ...offer }));
 }
-const offersFor = (visit, ctx) => ctx.calls.filter((call) => offerable(call, visit, ctx)).flatMap((call) => callOffers(call, visit, ctx));
+// Whoever the stop shows is always here for the office, however old the call: Not needed is how a name heard wrong comes off.
+function offersFor(visit, ctx) {
+  const seen = isEnded(visit.status) ? null : shownPerson(visit, ctx);
+  const rest = ctx.calls.filter((call) => offerable(call, visit, ctx)).flatMap((call) => callOffers(call, visit, ctx)).filter((offer) => offer.key !== seen?.key);
+  return seen ? [{ ...seen.from, address: null, ...personOffer(seen, seen.key), techSees: true }, ...rest] : rest;
+}
 
 // The last on-site contact used at this same house, with its date: one tap, never automatic.
 async function lastContactOffer(conn, visit, ctx) {
@@ -416,12 +422,9 @@ async function boxForVisit(conn, visit, req) {
     return { lines: shown.filter((line) => !line.isContact), contact: person, offers: [], onSiteContact };
   }
   const last = await lastContactOffer(conn, visit, ctx);
-  const seen = shownPerson(visit, ctx);
-  const found = [...offersFor(visit, ctx).map((offer) => (offer.key === seen?.key ? { ...offer, techSees: true } : offer)), ...(last ? [last] : [])].slice(0, MAX_OFFERS);
-  const [offers, saved] = await Promise.all([
+  const found = [...offersFor(visit, ctx), ...(last ? [last] : [])].slice(0, MAX_OFFERS);
+  const [offers, onSiteContact] = await Promise.all([
     markOtherCustomers(conn, visit, found), onsite.loadSingleOnSiteContactForRequest(conn, visit, req)]);
-  // With a number they are an offer, which saves them; without one there is nothing to save, so the card is all there is.
-  const onSiteContact = saved || (seen && !seen.phoneKey ? await personCard(conn, visit, seen, { includePhone: false }) : null);
   return { lines: lines.map((line) => ({ ...line, text: officeText(line.text) })), contact: contact && { ...contact, text: officeText(contact.text) }, offers: offers.map(officeOffer), onSiteContact };
 }
 

@@ -95,6 +95,18 @@ describe('OnSiteContactRow', () => {
     expect(posts[1]).toEqual(['/tech/line/sms', { scheduledServiceId: 'visit-1', target: 'onsite', body: 'On my way' }]);
   });
 
+  it("a technician who lost their line never calls from their own cell", async () => {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'technician' }));
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ line: null }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    const before = window.location.href;
+    render(<OnSiteContactRow contact={{ name: 'Riley Example', phone: '+19415550100' }} visitId="visit-1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Call' }));
+    expect(await screen.findByText(/You have no Waves number right now/)).toBeInTheDocument();
+    expect(window.location.href).toBe(before);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'OK' })); });
+  });
+
   it('renders tech-stripped contact with name and role only and zero phone digits or call/text buttons', () => {
     render(
       <OnSiteContactRow

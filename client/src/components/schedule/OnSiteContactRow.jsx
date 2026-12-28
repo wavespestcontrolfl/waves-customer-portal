@@ -4,6 +4,7 @@ import CallBridgeLink from '../admin/CallBridgeLink';
 import LineTextBox from '../tech/LineTextBox';
 import { useStaffRole } from '../../hooks/useStaffRole';
 import { adminFetch } from '../../utils/admin-fetch';
+import { showAdminDialog } from '../admin/showAdminDialog';
 import { callFromTechLine } from './techLineCall';
 import { PhoneMark } from '../admin/brandMarks';
 import CustomerSmsPanel from '../admin/customer360/CustomerSmsPanel';
@@ -26,6 +27,9 @@ export function buildOnSiteMessageTarget(isAdminRole, svc, contact) {
 
 const FIELD_BUTTON = 'flex-1 !min-h-12';
 
+// Their line was taken away since this loaded: never the technician's own cell.
+const noLine = () => { void showAdminDialog('You have no Waves number right now, so this call cannot go out. Ask the office.', { confirmLabel: 'OK', cancelLabel: null }); };
+
 // A technician's Call and Text go out from their own Waves line. The server sends the number only to one who holds a line.
 function LineButtons({ contact, visitId, optedOut }) {
   const [texting, setTexting] = useState(false);
@@ -33,7 +37,7 @@ function LineButtons({ contact, visitId, optedOut }) {
   return (
     <>
       <div className="flex items-center gap-2 mt-3">
-        <Button density="touch" className={FIELD_BUTTON} onClick={() => callFromTechLine({ id: visitId }, contact.phone, contact.name, undefined, 'onsite')}>Call</Button>
+        <Button density="touch" className={FIELD_BUTTON} onClick={() => callFromTechLine({ id: visitId }, contact.phone, contact.name, noLine, 'onsite')}>Call</Button>
         <Button density="touch" className={FIELD_BUTTON} disabled={optedOut} aria-expanded={texting} onClick={() => setTexting(true)}>Text</Button>
       </div>
       {texting && <LineTextBox heading={`Text ${contact.name} from your Waves line`} to={{ onSiteVisitId: visitId }} onSend={send} onClose={() => setTexting(false)} />}

@@ -10,7 +10,8 @@
 - A name with no number used to be dropped, for the office too.
 - The call reader writes its facts as "Unit B: take left walkway | Parking: Use driveway". The old word list dropped both. One fact with a code in it no longer takes the others with it.
 - Reading a stop saves nothing. The technician's Call or Text saves the contact first, with no automatic texts, so replies and call-backs find the visit.
-- The office keeps its offer, which now says "The tech sees this person." Not needed takes them off the stop.
+- The office keeps its offer, which now says "The tech sees this person." Not needed takes them off the stop, however old the call. A name with no number has only Not needed: there is nothing to save.
+- A technician whose line is taken away is told so. The call never falls back to their own cell.
 - The new job facts use the newest call only and are never offered one by one.
 
 **Unchanged:** no recordings, transcripts or quotes for technicians; no buyers, agents, lenders or the person who pays; no gifts; codes wait for the office.
