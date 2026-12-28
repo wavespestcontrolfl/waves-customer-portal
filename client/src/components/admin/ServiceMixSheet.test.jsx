@@ -3,6 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import EquipmentSection from "../schedule/EquipmentSection";
 import ServiceMixSheet from "./ServiceMixSheet";
 import { VisitRatesContext } from "./useVisitRate";
 import { visitGallonRate } from "../../lib/visit-rates";
@@ -212,7 +213,7 @@ it("a roach stop lists its equipment with pictures, and a closed 'only if needed
   const mixRates = protocols.cockroach.visits[0].mixRates.map((row) => ({ ...row, productId: idOf(row.product) }));
   const products = mixRates.map(({ product }) => ({ id: idOf(product), name: product, verdict: "ok" }));
   const equipment = [{ key: "bg_sprayer", name: "B&G sprayer", photo: "data:image/webp;base64,Ymc=" }, { key: "glue_boards", name: "Glue boards", photo: null, note: "Optional" }];
-  render(<ServiceMixSheet colors={{}} card={{ serviceLine: "pest", products, equipment, protocol: { procedure: { mixRates }, addons: [] } }} />);
+  render(<ServiceMixSheet colors={{}} card={{ serviceLine: "pest", products, protocol: { procedure: { mixRates }, addons: [] } }} equipment={<EquipmentSection gear={equipment} />} />);
   const section = within(screen.getByRole("list", { name: "Equipment" }));
   expect(section.getByRole("button", { name: "Enlarge picture of B&G sprayer" }).querySelector("img")).toHaveAttribute("src", "data:image/webp;base64,Ymc=");
   expect(section.getByText("Glue boards").closest("li")).toHaveTextContent("Optional");

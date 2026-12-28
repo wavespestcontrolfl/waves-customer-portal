@@ -1,7 +1,7 @@
 const { createHash } = require('node:crypto');
 const { MATCH_RULES, matchServiceProtocol, monthVisit, followupVisitMatch } = require('./protocol-matcher');
 const { addonProgramKey, procedureOnlySpec, noProtocolNote, isTankMixable, normalizeSprayerKey, BILLING_ONLY_KEYS: billing } = require('./job-card');
-const { gearForVisit } = require('./visit-gear');
+const { gearForVisit, withPumps } = require('./visit-gear');
 const { lawnProtocols, lawnV13AnyGrassTrack } = require('./lawn-program');
 const { treeShrubFieldGuide } = require('./tree-shrub-field-guide');
 const { matchFieldChecklist } = require('./protocol-field-checklists');
@@ -215,7 +215,7 @@ async function sopGear(db, service, sources, catalog) {
   });
   const gear = await gearForVisit({ conn: db, products, facts: { serviceId: service.id, serviceType: service.name, serviceKey: service.serviceKey,
     serviceCategory: service.category, isLawn: service.isLawn, protocolVisit: service.checklist ? null : `${service.programKey}/${service.visitNumber}` } });
-  return (gear || []).map(({ checklist, flow, ...item }) => item);
+  return withPumps(gear || [], products).map(({ checklist, flow, ...item }) => item);
 }
 
 async function fieldService(db, protocols, id, options) {

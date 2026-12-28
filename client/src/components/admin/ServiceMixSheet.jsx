@@ -7,9 +7,6 @@ import { Instructions, MUTED, RED, RateSlider, Row, Section, SoldRow, TankPicker
 import { fieldName } from "../../lib/field-names";
 import { taurusForSheet } from "../../lib/taurus-yearly-limit";
 import ProductName from "./ProductName";
-import ProductPhoto from "../ProductPhoto";
-import { Section as SlideSection, gearPicture } from "../schedule/SlideParts";
-import { Slide } from "../schedule/SlideRow";
 import { NotToday, SeenList, conditionOf, sentences } from "./SeenProducts";
 import { ProductWarning, useRateWarning, useStepNote, useWarned } from "../ProductWarnings";
 
@@ -120,7 +117,8 @@ const namedFirst = (mixes, notes) => [...mixes].sort((a, b) => isNamed(b, JSON.s
 // A section's heading: its product when it is one of several for the job, the place it is for, else its number.
 const titleOf = ({ product, rates: [{ side }] }, either, number) => (either ? fieldName(product.name) : side || (number ? `Mix ${number}` : "Mix"));
 
-export default function ServiceMixSheet({ card, colors, children }) {
+// `equipment`: the visit's equipment, between the mix and what is only if needed.
+export default function ServiceMixSheet({ card, colors, equipment = null, children }) {
   const { mix, sold, others } = sortProducts({ ...card, products: card.products || [] });
   if (OWN_SHEET.has(card.serviceLine) || !mix.length) return children;
   const mixes = namedFirst(mixesOf(mix), card.notes);
@@ -134,7 +132,7 @@ export default function ServiceMixSheet({ card, colors, children }) {
       {sides && <div style={{ marginBottom: 12 }}>They mentioned {forPest}. Treat only where there is activity.</div>}
       {mixes.map((rows, i) => <Mix key={rows[0].product.rowId || rows[0].product.id} title={titleOf(rows[0], either, mixes.length > 1 && i + 1)} mix={rows} card={card} />)}
       {sold.length > 0 && <Section title="Added services">{sold.map(({ product }) => <SoldRow key={product.rowId || product.id} product={product} />)}</Section>}
-      {card.equipment?.length > 0 && <div style={{ marginBottom: 18 }}><SlideSection title="Equipment">{card.equipment.map((item) => <Slide key={item.key} picture={item.photo ? <ProductPhoto url={item.photo} size={96} enlarge={item.name} /> : gearPicture(item)} name={item.name} note={item.note} />)}</SlideSection></div>}
+      {equipment}
       {others.length > 0 && <Section title="Only if needed"><SeenList rows={others} protocol={card.protocol} gallons={1} pictures /></Section>}
     </UiSurface>
   );
