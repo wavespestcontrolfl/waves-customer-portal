@@ -93,8 +93,10 @@ describeDb('approved generics against their brand', () => {
     await price(ids.generic, 80, { quantity: '2 lb' });
     await knex('vendor_pricing').where({ product_id: ids.brand }).update({ quantity: '1 qt' });
     expect((await check()).pairs).toMatchObject([{ verdict: 'no_price', cheaperOffers: [] }]);
-    await knex('vendor_pricing').where({ product_id: ids.generic }).update({ quantity: '32 fl oz' });
-    expect(await verdict()).toEqual(['cheaper']);
+    const second = randomUUID();
+    await knex('vendors').insert({ id: second, name: 'Second Store' });
+    await price(ids.generic, 90, { quantity: '32 floz', vendor_id: second }); // the one that can be compared decides, not the cheapest
+    expect((await check()).pairs).toMatchObject([{ verdict: 'cheaper', genericPrice: { delivered: 90 }, cheaperOffers: [{ delivered: 90 }] }]);
     await knex('vendor_pricing').where({ product_id: ids.brand }).update({ vendor_product_url: 'https://zorvex.example/item/12' });
     expect(await verdict()).toEqual(['no_price']);
   });

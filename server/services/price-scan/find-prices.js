@@ -16,6 +16,7 @@ const { SOURCE } = require('./keep-prices');
 const { newestByItem } = require('./price-watch');
 const { isUnavailable } = require('./compare');
 const { listEntry } = require('./my-list');
+const { packageMeasure } = require('../product-costing');
 const { dealsForProduct } = require('../procurement/siteone-deals-digest');
 
 const LISTED_FOR_DAYS = 730; // a price list row this old still names the listing a newer SiteOne reading is of
@@ -135,7 +136,7 @@ function offerOf(scored, { mode, advice, byId }) {
     id: row.id, name: generic || byId.get(row.product_id)?.name, generic: Boolean(generic), approvedOn: approvedOn ? etDay(approvedOn) : null, brand, action, store: row.vendor_name,
     branch: row.branch_name || null, seller: otherSeller(row), price: cents(price), delivered: deliveredTotal(scored, { shipping, rate }), deliveryKnown: isDeliveryKnown(scored, { shipping, rate }), pack: row.quantity || null,
     shipping: shipping ? { amount: cents(shipping.amount), estimated: shipping.basis === 'estimated' } : null,
-    rate, per: mode === 'oz' ? 'oz' : 'each', measure: measureOf(row.quantity), url: row.vendor_product_url || null, checkedOn: etDateString(new Date(row.price_read_at)), readAt: new Date(row.price_read_at).getTime(), found: Boolean(row.kept),
+    rate, per: mode === 'oz' ? 'oz' : 'each', measure: measureOf(row.quantity, byId.get(row.product_id)), title: row.kept?.name || null, url: row.vendor_product_url || null, checkedOn: etDateString(new Date(row.price_read_at)), readAt: new Date(row.price_read_at).getTime(), found: Boolean(row.kept),
     soldOut: isUnavailable(row),
   };
 }
@@ -152,16 +153,12 @@ function newestOfEach(offers) {
 
 // A price we can compare: a rate, with a delivery cost that is known, from the store itself.
 const isProven = (offer) => offer.rate != null && offer.deliveryKnown && !offer.shipping?.estimated && !offer.seller;
-const pageOf = (url) => String(url || '').replace(/^https?:\/\/[^/]+/i, ''); // a store's own name says nothing of the product
-const isBrandOffer = (offer, brand) => !offer.generic && offer.name === brand && namesBrand({ vendor_product_url: pageOf(offer.url) }, { name: brand });
+// The listing's own words: the name the weekly check verified, and the page's address without the store's name.
+const listingWords = ({ title, url }) => `${title || ''} ${String(url || '').replace(/^https?:\/\/[^/]+/i, '')}`;
+const isBrandOffer = (offer, brand) => !offer.generic && offer.name === brand && namesBrand({ vendor_product_url: listingWords(offer) }, { name: brand });
 
-// "1 lb" and "1 pt" are both 16 oz, but one is a weight. Null when a size does not say ("32 oz").
-const VOLUME_RE = /\b(?:fl|gal(?:lons?)?|quarts?|qt|pints?|pt|lit(?:er|re)s?|l|ml)\b/i;
-const WEIGHT_RE = /\b(?:lbs?|pounds?|kg|g|grams?)\b/i;
-function measureOf(size) {
-  const text = String(size || '').replace(/(\d)([a-z])/gi, '$1 $2');
-  return (VOLUME_RE.test(text) && 'volume') || (WEIGHT_RE.test(text) && 'weight') || null;
-}
+// "1 lb" and "1 pt" are both 16 oz, but one is a weight. A size that does not say ("32 oz") goes by its product.
+const measureOf = (size, product) => packageMeasure({ container_size: size }) || packageMeasure(product);
 const isComparable = (one, other) => one.per === other.per && !(one.measure && other.measure && one.measure !== other.measure);
 // Costs less per ounce (or piece), not by a rounding of delivery over ounces. Never when either side is unknown.
 const isCheaper = (one, other) => Boolean(other) && isComparable(one, other) && one.rate < other.rate * (1 - 1e-6);
@@ -171,7 +168,7 @@ function lastPaidForBrand(brand, items, now) {
   const [last] = items.filter((item) => item.productId === brand.id && item.lastOfBrand).map((item) => item.lastOfBrand)
     .filter((line) => namesBrand({ vendor_product_url: line.title }, brand) && line.ounces > 0 && isOneContainer(line) && line.on >= etDateString(addETDays(now, -PRICE_MAX_AGE_DAYS)))
     .sort((a, b) => b.on.localeCompare(a.on));
-  return last && { delivered: last.price, pack: `${last.ounces} oz`, store: 'SiteOne', url: null, checkedOn: last.on, rate: last.price / last.ounces, per: 'oz', measure: measureOf(last.title) };
+  return last && { delivered: last.price, pack: `${last.ounces} oz`, store: 'SiteOne', url: null, checkedOn: last.on, rate: last.price / last.ounces, per: 'oz', measure: packageMeasure(brand) };
 }
 const brandPriceOf = (brand, offers, { items, now }) => offers.find((offer) => isProven(offer) && isBrandOffer(offer, brand.name)) || lastPaidForBrand(brand, items, now);
 
@@ -274,4 +271,4 @@ async function findPrices({ q = '', id = null }, { conn = dbModule, now = new Da
   };
 }
 
-module.exports = { findPrices, loadAllPrices, rankOffers, brandPriceOf, isProven, isComparable, isCheaper, measureOf }; // generic-check.js asks the same of every pair
+module.exports = { findPrices, loadAllPrices, rankOffers, brandPriceOf, isProven, isComparable, isCheaper }; // generic-check.js asks the same of every pair

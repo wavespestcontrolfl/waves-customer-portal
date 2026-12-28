@@ -84,6 +84,13 @@ describeDb('finding a better price', () => {
     expect((await find({ q: 'Zorvex SC' })).result.best).toBe(offer(await find({ q: 'Zorvex SC' }), 99).id);
   });
 
+  test('the name the weekly check verified proves a brand price whose link says nothing', async () => {
+    await knex('approved_product_generics').update({ buy_ok: true });
+    expect(offer(await find({ q: 'Zorvex SC' }), 86).action).toBe('buy');
+    await keep(ids.brand, ids.store, 70, { name: 'Zorvex SC Insecticide' });
+    expect(offer(await find({ q: 'Zorvex SC' }), 86).action).toBe('not_cheaper');
+  });
+
   test('at the same price per ounce the brand is the best, in any size', async () => {
     await knex('vendor_pricing').where({ product_id: ids.generic }).update({ price: 49.5, price_amount: 49.5, landed_cost: 49.5, quantity: '39 oz' });
     expect(bestOf(await find({ q: 'Zorvex SC' }))).toMatchObject({ name: 'Zorvex SC', price: 99 });

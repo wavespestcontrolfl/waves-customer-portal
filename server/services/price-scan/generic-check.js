@@ -7,7 +7,7 @@
 const dbModule = require('../../models/db');
 const { loadMatchCatalog } = require('../purchase-receipts/product-matcher');
 const { isGenericProduct } = require('./invoice-check');
-const { loadAllPrices, rankOffers, brandPriceOf, isProven, isComparable, isCheaper, measureOf } = require('./find-prices');
+const { loadAllPrices, rankOffers, brandPriceOf, isProven, isComparable, isCheaper } = require('./find-prices');
 
 const SAME_STRENGTH = 0.02; // 40.7% and 40.8% are one strength
 
@@ -34,7 +34,7 @@ const shown = (offer) => offer && {
 };
 
 function verdictOf(brand, generic) {
-  if (!brand || !generic || !isComparable(brand, generic)) return 'no_price';
+  if (!brand || !generic || !isComparable(generic, brand)) return 'no_price';
   return isCheaper(generic, brand) ? 'cheaper' : 'not_cheaper';
 }
 
@@ -43,7 +43,7 @@ function checkPair(pair, product, context) {
   const { offers } = rankOffers(product, context);
   const brand = brandPriceOf(product, offers, context);
   const generics = offers.filter((offer) => isProven(offer) && offer.generic && offer.name === pair.generic_name);
-  const [generic] = generics;
+  const generic = generics.find((offer) => brand && isComparable(offer, brand)) || generics[0];
   const verdict = verdictOf(brand, generic);
   return {
     brandId: product.id, brand: product.name, generic: pair.generic_name, on: pair.isOn, verdict,
@@ -61,10 +61,7 @@ function strengthsOf(ingredient) {
 }
 const sameStrengths = (a, b) => a.length === b.length && a.every(({ name, pct }, i) => name === b[i].name && Math.abs(pct - b[i].pct) <= pct * SAME_STRENGTH);
 
-function ownBest(product, context) {
-  const offer = rankOffers(product, context).offers.find((one) => isProven(one) && one.name === product.name);
-  return offer && { ...offer, measure: offer.measure || measureOf(product.container_size) };
-}
+const ownBest = (product, context) => rankOffers(product, context).offers.find((offer) => isProven(offer) && offer.name === product.name);
 
 // For what we bought and has no generic: products already on our list with the same actives at the same strength that cost less.
 // Only names for the owner to say yes to, after its label is read.
