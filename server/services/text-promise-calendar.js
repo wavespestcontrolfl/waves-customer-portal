@@ -28,8 +28,10 @@ const NOON = /\b(?:(at|by|around|before|after)\s+)?noon\b/i;
 const CLOCK_24H = /\b(?:(at|by|around|before|after)\s+)?(1[3-9]|2[0-3]):([0-5]\d)\b/i;
 
 // The one day a text names, against the time it was sent; null for none, two different ones, or one that cannot be read.
+// "Sunday, Jan 3" is one day, said twice.
+const WEEKDAY_OF_DATE = /\b(?:sun|mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?)(?:day)?,?\s+(?:the\s+)?(?=(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? \d|\d{1,2}\/\d)/gi;
 function onlyDayIn(text, sentAt) {
-  const named = [...new Set((String(text || '').match(DAY_WORD) || []).map((word) => parseQuotedETDay(word, new Date(sentAt))))];
+  const named = [...new Set((String(text || '').replace(WEEKDAY_OF_DATE, '').match(DAY_WORD) || []).map((word) => parseQuotedETDay(word, new Date(sentAt))))];
   return named.length === 1 ? named[0] : undefined;
 }
 const namesADay = (text) => (String(text || '').match(DAY_WORD) || []).length > 0;
@@ -76,9 +78,11 @@ const typeOf = (words) => {
 // "Next week", "this weekend": the reader's date for these is only a last day, never the visit's.
 const BROAD = /\b(?:mid|end of|weeks?|weekend|months?|few days|couple(?: of)? days|soon|as possible)\b/i;
 
-// The day the promise itself names: the reader's own date, else the words. null for none, false for two, a broad one or one
+// The visit's day: the one the promise itself names ("on the schedule for Friday", "cancel your Friday appointment"), whatever
+// day we said we would do it ("today"); else the reader's own date, else the timing words. null for none, false for two, a broad one or one
 // that cannot be read.
 function statedDay(item, said, sentAt) {
+  if (namesADay(item.description)) return onlyDayIn(item.description, sentAt) || false;
   if (BROAD.test(said) && !namesADay(said)) return false;
   if (item.due_date) return item.due_date;
   if (namesADay(said) && !onlyDayIn(said, sentAt)) return false;
@@ -135,9 +139,7 @@ function calendarPromise(item, message, previous = null) {
   if (unsureWhen(item, `${said} ${item.quote || ''}`)) return null;
   const sentAt = new Date(message.created_at);
   if (type === 'move') return movePromise(item, sentAt);
-  // "Cancel your Friday appointment today": today is when we do it, Friday is the visit.
-  const ofVisit = type === 'remove' && namesADay(item.description);
-  const day = ofVisit ? onlyDayIn(item.description, sentAt) || false : statedDay(item, said, sentAt);
+  const day = statedDay(item, said, sentAt);
   if (day === false) return null;
   return type === 'remove' ? { type, day } : visitPromise(day, said, sentAt, previous);
 }
