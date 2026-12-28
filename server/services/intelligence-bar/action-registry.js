@@ -412,9 +412,7 @@ const EVERY_PAGE_TOOL_NAMES = Object.freeze([
   // "show blocked numbers" match neither static description). Still subject to
   // allowed(): GATE_IB_GENERAL_READ on AND an admin login (the owner, or the
   // office login limited to reviewed office rows), so technicians, the tech
-  // rail and a gate-off deploy never see them. With GATE_IB_TOOL_SEARCH the
-  // eager page list is built without full access, which still offers them to
-  // an admin, so they stay in the eager list there too.
+  // rail and a gate-off deploy never see them.
   'find_admin_reads', 'read_admin_data',
 ]);
 

@@ -87,9 +87,8 @@ had retired on 2026-08-10. The code said so in its first lines.
   and no Railway environment outside production holds Plaid credentials
   (checked 2026-10-31), so `GATE_ZELLE_BANK_RECONCILE` cannot settle an
   invoice outside production. (sweep #7246 A5, triaged 2026-10-31)
-- The four blog-automation switches read unset as ON
-  (`GATE_NAMED_COMPETITOR_AUTOPUBLISH`, `AUTONOMOUS_BLOG_AUTO_MERGE`,
-  `AUTONOMOUS_CODEX_REMEDIATION`, `AUTO_PUBLISH_NEW_SUPPORTING_BLOG`); `=false`
+- Two blog-automation switches read unset as ON for new supporting blogs
+  (`AUTONOMOUS_BLOG_AUTO_MERGE`, `AUTONOMOUS_CODEX_REMEDIATION`); `=false`
   kills each one. Owner directive 2026-09-05, rulings 2026-09-27 D2 and
   2026-09-28; #5146 limits named-competitor autopublish to the owner's approved
   list. (sweep #3960 A1, triaged 2026-10-31)
