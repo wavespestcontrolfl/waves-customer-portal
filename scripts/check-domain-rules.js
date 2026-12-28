@@ -130,6 +130,11 @@
  *      state ({open ? 'Close' : 'Edit'}). Use CloseButton or DialogHeader
  *      onClose (owner 2026-12-26). A word held in a variable is not seen.
  *
+ *  25. doc-references — a current doc names a file, GATE_*, /api route or linked
+ *      doc that is not in the code (`scripts/doc-references.js`, shrink-only
+ *      baseline `scripts/doc-references-baseline.json`). Correct the doc in the
+ *      PR that removes the thing. Not run on Railway.
+ *
  * Scope: runtime server/ + client/src (.js/.jsx/.ts/.tsx) for rules 1–4, 9–12,
  * 17–21, 23, 24; server/tests/ and client/src/ `*.test.*` for rules 13–16.
  *
@@ -926,6 +931,17 @@ function checkDeadBellCatalog(baseline) {
   }
 }
 
+function checkDocReferences(onRailway) {
+  if (onRailway) return 0; // the build has no git checkout to list files from, and stale prose must not stop a deploy
+  const { missingReferences, loadBaseline, newMisses } = require('./doc-references');
+  const missing = newMisses(missingReferences(), loadBaseline());
+  if (!missing.length) return 0;
+  console.error('Docs name something that is not in the code  [doc-references]');
+  for (const entry of missing) console.error(`    ${entry}`);
+  console.error('    Correct the doc in this PR, or say there that it is retired. Never add to the baseline. A doc correction keeps the words and date of an owner ruling.\n');
+  return missing.length;
+}
+
 function main() {
   const files = SCAN_DIRS.reduce((acc, d) => walk(d, acc), []).concat(
     SCAN_FILES.filter((f) => fs.existsSync(f)),
@@ -994,6 +1010,7 @@ function main() {
   violations += checkDesignLogClosed(onRailway);
   violations += checkGateIndex(onRailway);
   violations += checkGateCatalogue(onRailway);
+  violations += checkDocReferences(onRailway);
 
   if (violations) {
     console.error(`check:domain-rules — ${violations} violation(s) in ${files.length} runtime + ${testFiles.length} test files.`);

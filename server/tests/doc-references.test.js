@@ -1,0 +1,61 @@
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { missingReferences, newMisses } = require('../../scripts/doc-references');
+
+const CODE = {
+  'server/index.js': `
+    const petRoutes = require('./routes/pets');
+    app.use('/api/pets', express.json({ limit: '1mb' }), petRoutes);
+    app.use('/api/cats', require('./routes/cats'));
+    app.get('/api/health', (req, res) => res.json({ ok: true }));`,
+  'server/routes/pets.js': `router.get('/:id/photos', h); router.use('/toys', require('./toys'));`,
+  'server/routes/toys.js': `router.route('/squeaky').post(h);`,
+  'server/routes/cats.js': `router.get('/naps', h);`,
+  'server/config/gates.js': `// GATE_GONE was switched off\nconst on = process.env.GATE_LIVE; const b = gate('SHORT_NAME');`,
+};
+
+let root;
+beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'doc-refs-')); });
+afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+function missesFor(text, { doc = 'docs/guide.md', without = [] } = {}) {
+  const repo = { ...CODE, [doc]: text };
+  without.forEach((file) => delete repo[file]);
+  for (const [file, body] of Object.entries(repo)) {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), body);
+  }
+  return missingReferences(root, Object.keys(repo)).map((entry) => entry.replace(`${doc} :: `, ''));
+}
+
+test('a doc naming live files, routes and gates passes', () => {
+  expect(missesFor(`\`server/routes/pets.js:12\`, \`pets.js\`, \`routes/pets.js\`, [me](./guide.md#top),
+    \`GET /api/pets/:id/photos\`, \`/api/pets/{petId}/photos?size=1\`, \`/api/pets\`, \`POST /api/pets/toys/squeaky\`,
+    \`/api/health\`, \`/api/pets/*\`, GATE_LIVE, GATE_SHORT_NAME, \`GATE_LI*\``)).toEqual([]);
+});
+
+test('removing a file fails the docs that name it or link to it', () => {
+  expect(missesFor('See `server/routes/dogs.js` and `dogs.js`.')).toEqual(['dogs.js', 'server/routes/dogs.js']);
+  expect(missesFor('See [plan](old-plan.md).')).toEqual(['docs/old-plan.md']);
+});
+
+test('a route is looked for in its own router, not in any router with the same ending', () => {
+  expect(missesFor('`GET /api/cats/:id/photos`')).toEqual(['/api/cats/:id/photos']);
+  expect(missesFor('`GET /api/pets/naps`')).toEqual(['/api/pets/naps']);
+});
+
+test('a gate that only a comment still names is gone', () => {
+  expect(missesFor('Set `GATE_GONE=true`.')).toEqual(['GATE_GONE']);
+});
+
+test('a doc may name a removed thing where it says so, and history is not checked', () => {
+  expect(missesFor('`server/routes/dogs.js` was retired 2026-08-10.')).toEqual([]);
+  expect(missesFor('`server/routes/dogs.js`', { doc: 'docs/audits/dogs.md' })).toEqual([]);
+  expect(missesFor('`server/routes/dogs.js`', { doc: 'docs/archive/dogs.md' })).toEqual([]);
+  expect(missesFor(`Retired things live elsewhere.${' filler'.repeat(40)} \`server/routes/dogs.js\``)).toEqual(['server/routes/dogs.js']);
+});
+
+test('only misses outside the baseline fail', () => {
+  expect(newMisses(['a.md :: x.js', 'a.md :: y.js'], ['a.md :: x.js', 'b.md :: y.js'])).toEqual(['a.md :: y.js']);
+});
