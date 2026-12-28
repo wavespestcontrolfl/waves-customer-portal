@@ -20,7 +20,7 @@ import {
 import { TRAPPING_OUTCOME_CHOICES } from '../../lib/visit-outcome-choice';
 import useTrapMap from '../../hooks/useTrapMap';
 import { VisitOutcomeChoice } from './FastCompleteStationInspection';
-import TrapMapCard, { TrapCaptureCard } from './FastCompleteTrapMap';
+import TrapMapCard, { TrapCaptureCard, offersCapture } from './FastCompleteTrapMap';
 import useVisitCapture from '../../hooks/useVisitCapture';
 import { TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
 import { SheetEditedContext } from './FastCompleteHeaderParts';
@@ -100,6 +100,7 @@ function TrappingForm(props) {
       placeholder="What did you find?"
       slots={savesMap ? SIGNS_SLOT : PHOTO_SLOTS}
       slotRef={slotRef}
+      captureElsewhere={savesMap && offersCapture(traps)}
       saveFirst={savesMap ? { needed: traps.map.open, save: traps.map.save, version: traps.registry, loading: traps.state === 'loading', ready: traps.state === 'ready' } : undefined}
       state={state}
       heardNames={[...said.rodents, ...said.evidence, ...workFor(visit, said.work)]}

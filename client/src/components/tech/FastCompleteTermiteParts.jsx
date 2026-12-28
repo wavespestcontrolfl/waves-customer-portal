@@ -12,7 +12,8 @@ import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import { CustomerContact } from './FastCompleteLawnSheet';
-import VisitCapture from './VisitCapture';
+import { CaptureButtons } from './VisitCapture';
+import useVisitCapture from '../../hooks/useVisitCapture';
 import VisitPhotoReview from './VisitPhotoReview';
 import { customerMessagesFromContext } from './CustomerMessages';
 import {
@@ -22,7 +23,7 @@ import {
   SEND_LABEL,
 } from './FastCompleteParts';
 import VisitTipAndPost, { useTipAndPost } from './VisitTipAndPost';
-import { GuidedQueueClearer, PhotoSlot, VisitPhotoIdentityContext, buildVisitPhotoIdentity, usePhotoSlotState } from './FastCompletePhotoSlots';
+import { GuidedQueueClearer, PhotoSlot, VisitPhotoIdentityContext, buildVisitPhotoIdentity, slotsToShow, usePhotoSlotState } from './FastCompletePhotoSlots';
 import { CollectPayment, DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
 import { VisitCustomer } from './TalkVisitLines';
 import { WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
@@ -268,15 +269,17 @@ function useTermiteCompletion({ service, request, ctx, submission, locked, dicta
  * the photos and the customer. `state` is useTermiteForm's, `heardNames` the chips
  * read from the note, `reportLines` the sentences the report quotes from it, `missing` the sheet's own hold ('' when none), `reminder` a
  * line that never holds, `visitOutcome` how it ended (completed unless the sheet asks), `record()` its /complete fields and `picker` its product
- * search, if any. `capture` names what its Video and Photos read (visit-capture/work.js), for a sheet with no card of its own for them.
+ * search, if any. `capture` names what its Video and Photos read (visit-capture/work.js); a sheet with those buttons on a card of its own
+ * leaves it out and says when they show (`captureElsewhere`).
  */
-export function TermiteVisitForm({ placeholder, state, heardNames, reportLines, reminder, picker = null, capture, children, ...props }) {
+export function TermiteVisitForm({ placeholder, state, heardNames, reportLines, reminder, picker = null, capture, captureElsewhere = false, children, ...props }) {
   const { service, request, ctx, submission, locked, dictationPending, slots } = props;
   const phase1 = ctx.fastCompletePhase1 === true;
   const { form, setField, off, toggleHeard } = state;
   const dictating = useDictationSources(props.onDictationPending);
   const tipAndPost = useTipAndPost({ service, request, form, setForm: state.setForm });
   const { photos, takeSlot, previewGuard, addonCheck, wrapUp, missingReason, submit } = useTermiteCompletion({ ...props, form, tipAndPost });
+  const filmed = useVisitCapture({ serviceId: service?.id, request, work: capture, onNote: state.appendNote, onSlot: takeSlot });
 
   return (
     <div className="tech-visit-form-area">
@@ -289,8 +292,8 @@ export function TermiteVisitForm({ placeholder, state, heardNames, reportLines, 
           <HeardSection title="From your note" names={heardNames} off={off} locked={locked} onToggle={toggleHeard} />
           <HeardSection title="The report will say" columns={1} names={reportLines} off={off} locked={locked} onToggle={toggleHeard} />
           <VisitPhotoReview visit={service} locked={locked} />
-          <PhotosSection slots={slots} photos={photos} locked={locked || dictationPending}>
-            <VisitCapture service={service} request={request} work={capture} onNote={state.appendNote} onSlot={takeSlot} locked={locked} />
+          <PhotosSection slots={slotsToShow(slots, photos, filmed.enabled || captureElsewhere)} photos={photos} locked={locked || dictationPending}>
+            {filmed.enabled && <CaptureButtons capture={filmed} locked={locked} />}
           </PhotosSection>
           {children}
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
@@ -337,6 +340,7 @@ function HeardSection({ title, columns, names = [], off, locked, onToggle }) {
 }
 
 function PhotosSection({ slots, photos, locked, children }) {
+  if (!slots.length) return children ? <section className="tech-visit-choice-section">{children}</section> : null;
   return (
     <section className="tech-visit-choice-section">
       <div className="tech-visit-section-head">

@@ -109,7 +109,8 @@ import useTipBlogPairing from './useTipBlogPairing';
 import useLawnFastDraft, { applyLawnProductDraft, readLawnFastDraft, serializeLawnProductEdits, useClearLawnDraftOnSave } from './useLawnFastDraft';
 import { TreatmentZoneMapSection } from './LawnFastCloseoutParts';
 import { initialCustomerHomeOf } from './SameDrivewayParts';
-import VisitCapture from './VisitCapture';
+import { CaptureButtons } from './VisitCapture';
+import useVisitCapture from '../../hooks/useVisitCapture';
 import VisitPhotoReview from './VisitPhotoReview';
 import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsCheck } from './TreatmentAddonsCheck';
 import { VoiceFillReview, useLawnVoiceFill, useNoteClip } from './FastCompleteVoiceFill';
@@ -1900,6 +1901,17 @@ function useLawnOneBreath({ ctx, serviceId, request, catalog, sheetCtx, products
   };
 }
 
+// The lawn's photos: Video and Photos, then the photos the lawn read needs.
+function LawnPhotos({ block, captureFor: { serviceId, onNote, locked }, ...props }) {
+  const capture = useVisitCapture({ serviceId, request: props.request, work: 'lawn', onNote, onSlot: (zone, file) => block.current?.takePhoto(zone, file) });
+  return (
+    <>
+      <CaptureButtons capture={capture} locked={locked} />
+      <LawnAssessmentCompletionBlock ref={block} compact hasCapture={capture.enabled} {...props} />
+    </>
+  );
+}
+
 function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyAreas, submission, savedRef, locked, dictationPending, onDictationPending, onOverlay, onFullForm, isMobile, onWrapChecking }) {
   const serviceId = service?.id;
   const base = `/admin/dispatch/${serviceId}`;
@@ -2101,10 +2113,9 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
           {noteBlock}
           <section className="tech-visit-choice-section">
             <div className="tech-visit-section-head"><h3 className="tech-visit-section-title">Lawn photos</h3></div>
-            <VisitCapture service={service} request={request} work="lawn" onNote={appendNote} onSlot={(zone, file) => block.current?.takePhoto(zone, file)} locked={locked} />
-            <LawnAssessmentCompletionBlock
-              ref={block}
-              compact
+            <LawnPhotos
+              block={block}
+              captureFor={{ serviceId: service?.id, onNote: appendNote, locked }}
               photosOptional={typed}
               service={blockService}
               request={request}

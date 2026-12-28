@@ -29,12 +29,13 @@ const PRODUCTS = [
   { id: 'dunk', name: 'Summit Mosquito Dunk Tablets', category: 'mosquito' },
 ];
 
-async function open(context = {}, warnings = true) {
+async function open(context = {}, warnings = true, capture = {}) {
   const calls = [];
   const request = vi.fn(async (path, options) => {
     calls.push({ path, options });
     if (path.endsWith('/mosquito/fast-context')) return { enabled: true, eligible: true, reason: null, service: VISIT, wrapUp: false, products: PRODUCTS, typed: false, yardSqft: 6500, ...context };
     if (path.endsWith('/complete')) return { success: true };
+    if (path.includes('/visit-captures/')) return capture;
     return {};
   });
   render(<ProductWarningsProvider value={warnings}><FastCompleteMosquitoSheet service={SERVICE} request={request} operatorId="tech-1" onClose={vi.fn()} onCompleted={vi.fn()} onFullForm={vi.fn()} /></ProductWarningsProvider>);
@@ -227,4 +228,13 @@ describe('the tip and the blog post', () => {
     await finish();
     expect(body()).not.toHaveProperty('blogPostId');
   });
+});
+
+test('Video and Photos take the place of the empty named photos; without them the named photos stay', async () => {
+  await open({}, true, { enabled: true, video: false, pictures: {} });
+  await screen.findByRole('button', { name: 'Photos' });
+  expect(screen.queryByRole('button', { name: /^Add .* photo$/ })).toBeNull();
+  cleanup();
+  await open();
+  expect(screen.getAllByRole('button', { name: /^Add .* photo$/ })).toHaveLength(3);
 });

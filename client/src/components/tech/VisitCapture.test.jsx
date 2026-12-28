@@ -65,6 +65,9 @@ const footer = () => document.querySelector('.tech-visit-complete');
 describe('trapping', () => {
   test('photos fill the note, the pins and the pictures; Complete saves the map, then sends the visit', async () => {
     const server = openTraps({ maps: [mapWith(), mapWith(pin(1, 'Attic'), pin(2, 'Garage'))] });
+    await screen.findByLabelText('Photos file');
+    // Video and Photos take the place of an empty named photo; one that a picture fills shows.
+    expect(screen.queryByRole('button', { name: 'Add Signs or way in photo' })).toBeNull();
     await take('attic.jpg', 'garage.jpg');
     await screen.findByRole('button', { name: /^1\. Attic/ });
     expect(screen.getByDisplayValue('Droppings in the attic.')).toBeTruthy();
@@ -96,6 +99,8 @@ describe('trapping', () => {
     const attic = await screen.findByRole('button', { name: '1. Attic' });
     await waitFor(() => expect(button('1. Attic').querySelector('img').getAttribute('src')).toBe('attic.jpg'));
     expect(screen.queryByRole('button', { name: 'Video' })).toBeNull();
+    // With no Video or Photos on a check, its own photo stays.
+    expect(button('Add Signs or way in photo')).toBeTruthy();
     expect((await screen.findByTestId('hint')).textContent).toBe('Drag a pin to move it. Tap a trap below to mark it.');
     fireEvent.click(attic);
     expect(button(/^1\. Attic/).textContent).toContain('Capture');

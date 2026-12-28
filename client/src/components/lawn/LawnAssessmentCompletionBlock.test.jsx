@@ -120,6 +120,13 @@ describe('LawnAssessmentCompletionBlock', () => {
     expect(open).toHaveBeenCalledTimes(1);
   });
 
+  it.each([[false, ['front']], [true, []]])('beside Video and Photos only a required photo is asked for (one-time lawn: %s)', async (photosOptional, asked) => {
+    mount({ compact: true, hasCapture: true, photosOptional });
+    await waitFor(() => expect(screen.queryByTestId('lawn-photo-mode-pending')).toBeNull());
+    const shown = ['front', 'close_up', 'trouble'].filter((key) => screen.queryByTestId(`lawn-shot-${key}`));
+    expect(shown).toEqual(asked);
+  });
+
   it('says a found picture was not taken when photos still being read fill the last places', async () => {
     const pending = [];
     class HeldFileReader { readAsDataURL() { pending.push(() => { this.result = 'data:image/jpeg;base64,cGhvdG8='; this.onload({ target: { result: this.result } }); }); } }
