@@ -1003,6 +1003,15 @@ html.admin-app:has(.admin-shell-v2) .waves-fig-swipe > div:only-child { flex-bas
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+/* On touch the name and service are dialog buttons (44px floor) and the address is a link: one row height for all
+   three keeps their spacing even. The address keeps a 44px hit area that stops short of the buttons below it. */
+@media (pointer: coarse) {
+  .admin-shell-v2 .waves-cs-contact { gap: 0; }
+  .admin-shell-v2 .waves-cs-contact :is(a:not(.waves-cs-contact-btn), .tech-visit-header-link) {
+    position: relative; box-sizing: border-box; display: inline-flex; align-items: center; min-height: 32px; padding-block: 5px; vertical-align: top;
+  }
+  .admin-shell-v2 .waves-cs-contact > a:not(.waves-cs-contact-btn)::before { content: ""; position: absolute; inset: -2px 0 -10px; }
+}
 .admin-shell-v2 .waves-cs-contact-actions {
   display: flex;
   align-items: center;

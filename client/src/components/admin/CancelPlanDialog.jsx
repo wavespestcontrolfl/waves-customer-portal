@@ -49,7 +49,8 @@ const REASON_LABELS = {
   other: "Other",
 };
 
-const QUICK_REASON_CODES = [
+// The common reasons lead the one list; every other code follows in server order.
+const COMMON_REASON_CODES = [
   "price",
   "results_pest",
   "results_lawn",
@@ -71,40 +72,19 @@ function CancelReasonField({ reasonCode, onChange, reasonCodes, required, disabl
     );
   }
   const available = reasonCodes?.length ? reasonCodes : Object.keys(REASON_LABELS);
-  const quickCodes = QUICK_REASON_CODES.filter((code) => available.includes(code));
+  const common = COMMON_REASON_CODES.filter((code) => available.includes(code));
+  const ordered = [...common, ...available.filter((code) => !common.includes(code))];
   return (
     <div className="flex flex-col gap-2 sm:col-span-2">
       <label htmlFor="cancel-plan-reason" className="text-14 font-medium text-ink-secondary">
         Reason {required ? "(required)" : "(optional)"}
       </label>
-      {quickCodes.length > 0 && (
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Common cancellation reasons">
-          {quickCodes.map((code) => {
-            const selected = reasonCode === code;
-            return (
-              <Button
-                key={code}
-                type="button"
-                disabled={disabled}
-                aria-pressed={selected}
-                onClick={() => onChange(code)}
-                className="min-h-11 px-3 aria-pressed:!bg-[var(--waves-ice)]"
-              >
-                {REASON_LABELS[code] || code}
-              </Button>
-            );
-          })}
-        </div>
-      )}
       <Select id="cancel-plan-reason" value={reasonCode} onChange={(e) => onChange(e.target.value)} disabled={disabled} aria-label="Reason">
         <option value="">Select a reason…</option>
-        {available.map((code) => (
+        {ordered.map((code) => (
           <option key={code} value={code}>{REASON_LABELS[code] || code}</option>
         ))}
       </Select>
-      {required && !reasonCode && (
-        <div className="text-14 text-alert-fg">Pick a cancellation reason before cancelling.</div>
-      )}
     </div>
   );
 }
@@ -239,6 +219,9 @@ export default function CancelPlanDialog({ customer, onClose, onDone, layer }) {
   // "unclassified". Repair retries inherit the accepted original request, so
   // they stay unblocked even without re-picking a reason.
   const reasonRequired = preview?.repairRetry !== true;
+  // "Other" is described in the note: the server already reads the note as
+  // the reason's own words when the pick is "other".
+  const noteLabel = reasonRequired && reasonCode === "other" ? "Describe the reason" : "Note";
   // !loadErr: a FAILED refresh leaves the prior preview rendered (so the
   // scope checkboxes survive), but it must never back the red button — the
   // facts shown and the scope committed have to come from the same
@@ -446,8 +429,8 @@ export default function CancelPlanDialog({ customer, onClose, onDone, layer }) {
                 acceptedReasonCode={preview?.reasonCode || null}
               />
               <label className="flex flex-col gap-1 sm:col-span-2">
-                <span className="text-14 font-medium text-ink-secondary">Note (optional)</span>
-                <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} disabled={running} maxLength={2000} aria-label="Note" />
+                <span className="text-14 font-medium text-ink-secondary">{noteLabel} (optional)</span>
+                <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} disabled={running} maxLength={2000} aria-label={noteLabel} />
               </label>
             </div>
 
