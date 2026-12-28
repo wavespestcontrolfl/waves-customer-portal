@@ -1,0 +1,70 @@
+// The public address Amazon's cart comes back to (routes/amazon-cart-return.js): what it answers, and when it never reaches the cart code.
+const express = require('express');
+
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+jest.mock('../services/procurement/amazon-orders', () => ({ receiveCart: jest.fn() }));
+jest.mock('../routes/public-newsletter', () => ({ renderConfirmPage: (heading, body) => `<h1>${heading}</h1>${body}` }));
+const { receiveCart } = require('../services/procurement/amazon-orders');
+
+const TOKEN = 'ab'.repeat(32);
+const PATH = `/api/public/amazon-cart/${TOKEN}`;
+let server;
+// A fresh router each time: its own limiter. `{ status, text, headers }` of one request, as Amazon's page would send it.
+const listen = () => new Promise((resolve) => {
+  const app = express();
+  jest.isolateModules(() => app.use('/api/public/amazon-cart', require('../routes/amazon-cart-return')));
+  server = app.listen(0, '127.0.0.1', resolve);
+});
+const send = async (path, options) => {
+  const res = await fetch(`http://127.0.0.1:${server.address().port}${path}`, options);
+  return { status: res.status, text: await res.text(), headers: Object.fromEntries(res.headers) };
+};
+const post = (body = { 'cXML-urlencoded': '<cXML/>' }, path = PATH) => send(path, { method: 'POST', headers: { Origin: 'https://www.amazon.com', 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body).toString() });
+
+describe('the address Amazon sends a cart back to', () => {
+  beforeEach(async () => { process.env.GATE_AMAZON_PUNCHOUT = 'true'; receiveCart.mockReset().mockResolvedValue({ empty: false }); await listen(); });
+  afterEach(async () => { delete process.env.GATE_AMAZON_PUNCHOUT; await new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); }); });
+
+  test('saves the cart and says that nothing is ordered', async () => {
+    const res = await post();
+    expect(res.status).toBe(200);
+    expect(res.text).toContain('Nothing is ordered yet');
+    expect(res.headers).toMatchObject({ 'referrer-policy': 'no-referrer', 'cache-control': expect.stringContaining('no-store') });
+    expect(receiveCart).toHaveBeenCalledWith({ token: TOKEN, xml: '<cXML/>' });
+  });
+  test('reads the base64 form of the field too', async () => {
+    await post({ 'cxml-base64': Buffer.from('<cXML>é</cXML>').toString('base64') });
+    expect(receiveCart).toHaveBeenCalledWith({ token: TOKEN, xml: '<cXML>é</cXML>' });
+  });
+  test('switched off, or not one token: the plain 404 of any unknown address, with nothing read', async () => {
+    expect((await post(undefined, '/api/public/amazon-cart/short')).status).toBe(404);
+    expect((await send(PATH)).status).toBe(404);
+    process.env.GATE_AMAZON_PUNCHOUT = 'yes';
+    const dark = await post();
+    expect(dark.status).toBe(404);
+    expect(dark.text).not.toContain('cart was');
+    expect(dark.headers['ratelimit-limit']).toBeUndefined();
+    expect(receiveCart).not.toHaveBeenCalled();
+  });
+  test.each([['too large', { 'cXML-urlencoded': 'x'.repeat(300 * 1024) }], ['without a cart', { other: 'x' }], ['with the cart twice', 'cxml-urlencoded=a&cxml-urlencoded=b']])('a form %s is not read', async (_, body) => {
+    const res = await post(body);
+    expect(res.status).toBe(400);
+    expect(res.text).toContain('Nothing was ordered');
+    expect(receiveCart).not.toHaveBeenCalled();
+  });
+  test('used, refused and failed each say that nothing was ordered', async () => {
+    receiveCart.mockResolvedValueOnce(false);
+    expect((await post()).status).toBe(404);
+    receiveCart.mockRejectedValueOnce(Object.assign(new Error('not a cart'), { badMessage: true }));
+    expect((await post()).status).toBe(400);
+    receiveCart.mockRejectedValueOnce(new Error('database secret'));
+    const down = await post();
+    expect(down.status).toBe(503);
+    expect(down.text).not.toContain('secret');
+  });
+  test('the eleventh in a minute waits', async () => {
+    const codes = [];
+    for (let i = 0; i < 11; i += 1) codes.push((await post()).status);
+    expect(codes).toEqual([...Array(10).fill(200), 429]);
+  });
+});

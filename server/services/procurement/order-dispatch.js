@@ -2306,6 +2306,7 @@ async function runVendorOrderDispatch({ conn = db, notify = null, adapters = nul
   const firstBells = reconcile ? await reringPendingBells({ conn, notify, now }) : { rung: [], pending: [] };
   const dead = await require('./cart-order-dispatch').returnDeadOrders({ conn, staleBefore: new Date(now.getTime() - STALE_PLACING_MS) }); // any run: nothing went out, and the office waits to order again
   const recovered = reconcile ? await recoverStalePlacing({ conn, notify, now }) : { recovered: [], unrecovered: [], bellPending: [] };
+  if (reconcile) await require('./amazon-orders').markDeadOrders({ conn, now }); // no restock request, so not in the run above
   // A DB failure here stops the run before any new order.
   const settled = reconcile ? await settleHistoryHolds({ conn, now, registry: adapters || loadAdapters(env) }) : [];
   // A confirmed late charge or 35-day expiry may have written or rewritten a row's bell: re-ring delivers it.

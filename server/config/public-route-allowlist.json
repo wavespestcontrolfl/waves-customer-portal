@@ -103,6 +103,16 @@
       ]
     },
     {
+      "router": "server/routes/amazon-cart-return.js",
+      "mount": "/api/public/amazon-cart",
+      "reason": "Amazon Business Punchout cart return (owner 2026-12-27): Amazon posts the cart staff filled through their browser, so no staff session comes with it. Dark behind GATE_AMAZON_PUNCHOUT (generic 404 before limiter, parser and DB); one-use 2-hour 64-hex token stored as a hash plus BuyerCookie match; 10/min per IP; 256 KB form; stores a waiting cart only and never orders. See docs/public-route-contracts.md.",
+      "routes": [
+        "POST /api/public/amazon-cart/:token",
+        "USE /api/public/amazon-cart (inline function#bf25e38b)",
+        "USE /api/public/amazon-cart (inline function#f66cfe43)"
+      ]
+    },
+    {
       "router": "server/routes/public-visit-check.js",
       "mount": "/api/public/visit-check",
       "reason": "First-party paid Google Ads click logger for repeat-IP click-fraud evidence on wavespestcontrol.com (owner-approved 2026-12-17, \"build both, use fable and astra as advisors\"). Neutral path avoids ad blockers. Dark behind GATE_AD_PAID_CLICKS (generic unknown-route 404 before limiter/parser while off); no-store/noindex + Cross-Origin-Resource-Policy: cross-origin; 30/min per-IP limiter via unauthenticatedAuthLimitKey; 1 KB text parser with inflate disabled; strict serialized https hub Origin check; GCLID-only payload; uniform 204 before bounded async insert under pg_try_advisory_xact_lock enforcing ET-day caps (2,000 global / 25 per IP bucket); UNIQUE(gclid, ip) dedupe; terminal generic 404; ungated 60-day daily purge. Dashboard evidence only (never triggers automatic alerts or IP exclusions). See docs/public-route-contracts.md.",

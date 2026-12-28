@@ -1,0 +1,245 @@
+/**
+ * procurement/amazon-orders.js — ordering from Amazon Business by Punchout (owner 2026-12-27). A person fills the cart on
+ * Amazon's own site, Amazon sends it back to the portal, and Buy in the portal orders exactly that cart. Messages: amazon-cxml.js.
+ *
+ * What must hold:
+ *   - Amazon delivers every order it is sent, the same one twice included. So a cart is claimed in the database before the
+ *     one request goes out, and nothing here ever sends a second one: not after an error, a timeout or a restart.
+ *   - An answer that is not a clear yes or a clear no is "check Amazon": counted in full, the office is told, and no other
+ *     Amazon cart can be bought until a person says whether that one went through.
+ *   - The limits are the ones every portal order has, checked under their one lock (limitCheck).
+ *   - A yes from Amazon means it has the order. It can still refuse it by email, so the cart says sent, never bought.
+ *   - Stock never changes here. The delivery email does that, for what it can match (purchase-receipts/sweep.js).
+ */
+const { randomUUID, randomBytes, createHash } = require('crypto');
+const db = require('../../models/db');
+const logger = require('../logger');
+const { amazonPunchoutLive } = require('../../config/feature-gates');
+const { portalUrl } = require('../../utils/portal-url');
+const { auditVendorOrder } = require('../audit-log');
+const cxml = require('./amazon-cxml');
+const { caps, capInputError, monthlySpentCents, CAPS_LOCK_KEY, CART_APPROVAL_MS } = require('./order-dispatch');
+const { whyWords } = require('./cart-stop');
+
+const ADAPTER = 'amazon';
+const VENDOR_CODE = 2; // .claude/vendor-codes.md
+const SETUP_URL = 'https://abintegrations.amazon.com/punchout';
+const RETURN_PATH = '/api/public/amazon-cart';
+const SHOPPING_MS = 2 * 3600 * 1000; // how long the return address works
+const ANSWER_MS = 30000;
+const DEAD_MS = 10 * 60 * 1000; // far past ANSWER_MS: the process that sent it is gone
+const SHOWN_MS = 3 * 24 * 3600 * 1000; // how long a finished order stays in the cart
+const NOT_TAKEN = new Set([400, 401, 403, 406]); // cXML answers that say the order was refused as it stands
+const UNCLEAR = 'ambiguous_after_submit';
+const STATES = { placing: 'ordering', placed: 'sent', needs_review: 'check', failed: 'stopped' }; // the ledger's word, as the cart shows it
+
+const refuse = (message, code, statusCode = 409) => Object.assign(new Error(message), { statusCode, code });
+const hashOf = (token) => createHash('sha256').update(token).digest('hex');
+const alertKey = (cartId) => `amazon-order:${cartId}`;
+
+/** Amazon's settings, or null when one is missing. `live` only for an exact 'true': anything else is Amazon's test connection. */
+function settings(env = process.env) {
+  const found = { login: env.AMAZON_PUNCHOUT_LOGIN, secret: env.AMAZON_PUNCHOUT_SECRET, userEmail: env.AMAZON_PUNCHOUT_USER_EMAIL, orderUrl: env.AMAZON_PUNCHOUT_ORDER_URL };
+  if (!Object.values(found).every((value) => String(value || '').trim())) return null;
+  return { ...found, live: env.AMAZON_PUNCHOUT_LIVE === 'true' };
+}
+
+function mustBeOn(env) {
+  const config = amazonPunchoutLive(env) ? settings(env) : null;
+  if (!config) throw refuse('Amazon ordering is switched off.', 'switched_off');
+  return config;
+}
+
+const headerOf = ({ login, secret, live }) => ({ login, secret, live, payloadId: `${randomUUID()}@waves-portal`, at: new Date() });
+
+async function post(url, body, fetchImpl) {
+  const answer = await fetchImpl(url, { method: 'POST', headers: { 'Content-Type': 'text/xml; charset=UTF-8' }, body, redirect: 'error', signal: AbortSignal.timeout(ANSWER_MS) });
+  return answer.text();
+}
+
+/** Opens a shopping session for one staff member: `{ url }`, Amazon's own page. Buys nothing. */
+async function startShopping({ adminId, env = process.env, fetchImpl = fetch }) {
+  const config = mustBeOn(env);
+  const token = randomBytes(32).toString('hex');
+  const [cart] = await db('amazon_carts').insert({
+    started_by: adminId, test_mode: !config.live, buyer_cookie: randomUUID(), return_token_hash: hashOf(token), return_expires_at: new Date(Date.now() + SHOPPING_MS),
+  }).returning(['id', 'buyer_cookie']);
+  const body = cxml.setupRequest(headerOf(config), { buyerCookie: cart.buyer_cookie, userEmail: config.userEmail, returnUrl: portalUrl(`${RETURN_PATH}/${token}`) });
+  const url = await post(config.live ? SETUP_URL : `${SETUP_URL}/test`, body, fetchImpl).then(cxml.readSetup).catch((err) => {
+    logger.error(`[amazon-cart] ${cart.id} setup: ${err.name}`);
+    return null;
+  });
+  if (!url) throw refuse('Amazon did not open. Try again in a minute.', 'amazon_down', 503);
+  return { url };
+}
+
+/**
+ * The cart Amazon's page posts through the staff member's browser, so nobody is signed in here: the token is the only key,
+ * it works once, and all it can do is store a waiting cart. `false`: unknown, used or expired. Throws `badMessage`.
+ */
+async function receiveCart({ token, xml, now = new Date() }) {
+  const waiting = () => db('amazon_carts').where({ return_token_hash: hashOf(token), status: 'started' }).where('return_expires_at', '>', now);
+  const session = await waiting().first('id', 'buyer_cookie');
+  if (!session) return false;
+  const { buyerCookie, lines, itemCents, shippingCents, taxCents, totalCents } = cxml.readCart(xml);
+  if (buyerCookie !== session.buyer_cookie) return false;
+  if (!lines.length) return { empty: true }; // they left without a cart; the same page can still send one
+  const stored = await waiting().where({ id: session.id }).update({
+    status: 'returned', returned_at: now, updated_at: now, lines: JSON.stringify(lines), item_cents: itemCents, shipping_cents: shippingCents, tax_cents: taxCents, total_cents: totalCents,
+  });
+  return stored === 1 ? { empty: false } : false;
+}
+
+// Without Amazon's own tax the limits count 10% more than the items, so tax never takes an order past one.
+const countedCents = (cart) => cart.total_cents + (cart.tax_cents == null ? Math.ceil(cart.item_cents * 0.1) : 0);
+
+/** The one limit check for Amazon orders, or null. Buy calls it under CAPS_LOCK_KEY. */
+async function limitCheck(conn, { now, env }) {
+  const limits = caps(env);
+  const spent = await monthlySpentCents(conn, { now });
+  return (cents) => {
+    const bad = capInputError({ ...limits, cents });
+    if (bad) return bad.reason;
+    if (cents > limits.perOrder) return 'over_per_order_cap';
+    return spent + cents > limits.monthly ? 'over_monthly_cap' : null;
+  };
+}
+
+const amazonOrders = (conn) => conn('vendor_orders').whereNotNull('amazon_cart_id');
+// Sent, and nobody knows yet whether Amazon has it: being sent now, or waiting for a person to look.
+const unsettled = (conn) => amazonOrders(conn).whereIn('status', ['placing', 'needs_review']).whereRaw("NULLIF(evidence->>'revokedAt', '') IS NULL");
+const lockLimits = (trx) => trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [CAPS_LOCK_KEY]);
+
+/** Why this cart cannot be bought now, or null. */
+function cartRefusal(cart, { totalCents, config, now }) {
+  if (cart?.status !== 'returned') return refuse('This cart was already sent or removed.', 'cart_used');
+  if (cart.total_cents !== totalCents) return refuse('The cart changed. Reload and check it.', 'cart_changed');
+  if (cart.test_mode === config.live) return refuse('A setting changed. Fill a new cart on Amazon.', 'switch_changed');
+  if (now.getTime() - new Date(cart.returned_at).getTime() > CART_APPROVAL_MS) return refuse('This cart is more than two hours old. Fill a new one on Amazon.', 'cart_expired');
+  return null;
+}
+
+/** Claims the cart for one order, in one transaction: from its commit on, no other tap can send it. */
+async function claimCart(trx, { cartId, totalCents, adminId, config, env }) {
+  await lockLimits(trx);
+  const now = new Date(); // after the wait for the lock
+  const cart = await trx('amazon_carts').where({ id: cartId }).forUpdate().first();
+  const no = cartRefusal(cart, { totalCents, config, now });
+  if (no) throw no;
+  if (await unsettled(trx).first('id')) throw refuse('Check the last Amazon order first.', 'order_unclear');
+  const cents = countedCents(cart);
+  const over = (await limitCheck(trx, { now, env }))(cents);
+  if (over) throw refuse(`${whyWords(over)}. Nothing was ordered.`, over);
+  const vendor = await trx('vendors').where({ code: VENDOR_CODE }).first('id');
+  const poNumber = `WAVES-${cart.id.replace(/-/g, '').slice(0, 10).toUpperCase()}`;
+  await trx('amazon_carts').where({ id: cart.id }).update({ status: 'sent', updated_at: now });
+  const [order] = await trx('vendor_orders').insert({
+    amazon_cart_id: cart.id, vendor_id: vendor?.id || null, adapter: ADAPTER, status: 'placing', amount_cents: cents, created_at: now, updated_at: now,
+    request_payload: JSON.stringify({ poNumber, totalCents, testMode: cart.test_mode, boughtBy: adminId }), evidence: JSON.stringify({ armedAt: now.toISOString() }),
+  }).returning(['id', 'vendor_id', 'amount_cents', 'amazon_cart_id']);
+  return { cart, order, poNumber };
+}
+
+async function tellOffice(trx, order) {
+  const key = alertKey(order.amazon_cart_id);
+  await require('../admin-alert-compose').raiseAdminAlert('alert', {
+    area: 'Inventory', action: 'check if Amazon took the last order',
+    why: 'Amazon did not answer clearly, so look at the orders on Amazon before anything is bought there again.',
+    severity: 'needs-you', who: 'person', subject: { type: 'check', id: key }, link: '/admin/schedule?cart=1', doneWhen: 'order_reconciled',
+  }, { bell: true, dedupeKey: key, trx, metadata: { dedupeKey: key } });
+}
+
+/** Writes how the order went, once: only a row still `placing` can be settled. `status`: placed, failed or needs_review. */
+async function settle(conn, order, { status, error = null, answer = null }) {
+  return conn.transaction(async (trx) => {
+    const now = new Date();
+    const changed = await trx('vendor_orders').where({ id: order.id, status: 'placing' }).update({
+      status, error, updated_at: now, ...(status === 'failed' ? {} : { placed_at: now }), ...(answer == null ? {} : { response_payload: JSON.stringify({ cxmlStatus: answer }) }),
+    });
+    if (changed !== 1) return false;
+    if (status === 'needs_review') await tellOffice(trx, order);
+    await auditVendorOrder({ vendor_order_id: order.id, restock_request_id: null, vendor_id: order.vendor_id, adapter: ADAPTER, outcome: status, amount_cents: order.amount_cents, reason: error, trx });
+    return true;
+  });
+}
+
+const readOutcome = (code) => {
+  if (code === 200) return { status: 'placed', answer: code };
+  return NOT_TAKEN.has(code) ? { status: 'failed', error: `refused_by_store: ${code}`, answer: code } : { status: 'needs_review', error: `${UNCLEAR}: ${code || 'no answer'}`, answer: code };
+};
+
+/** Buy: `totalCents` is the total on the button. Sends the cart to Amazon once. */
+async function buyCart({ cartId, totalCents, adminId, env = process.env, fetchImpl = fetch }) {
+  const config = mustBeOn(env);
+  const { cart, order, poNumber } = await db.transaction((trx) => claimCart(trx, { cartId, totalCents, adminId, config, env }));
+  const body = cxml.orderRequest(headerOf(config), { poNumber, userEmail: config.userEmail, lines: cart.lines, totalCents: cart.total_cents, shippingCents: cart.shipping_cents, taxCents: cart.tax_cents });
+  const code = await post(config.orderUrl, body, fetchImpl).then(cxml.readStatus).catch((err) => {
+    logger.error(`[amazon-cart] ${cart.id} order sent, no answer: ${err.name}`);
+    return null;
+  });
+  const outcome = readOutcome(code);
+  await settle(db, order, outcome); // if this write fails, the row stays `placing` and markDeadOrders asks a person
+  return { state: STATES[outcome.status] };
+}
+
+/** Orders whose process died before it wrote Amazon's answer: a person looks. Never sent again. */
+async function markDeadOrders({ conn = db, now = new Date() } = {}) {
+  const dead = await amazonOrders(conn).where({ status: 'placing' }).where('updated_at', '<', new Date(now.getTime() - DEAD_MS)).select('id', 'vendor_id', 'amount_cents', 'amazon_cart_id');
+  for (const order of dead) await settle(conn, order, { status: 'needs_review', error: 'stale_placing: the portal stopped while it was sent' });
+  return dead.length;
+}
+
+/** What a person saw on Amazon for an unclear order. Not there: it stops counting toward the limits. */
+async function answerUnclear({ cartId, wentThrough, adminId }) {
+  return db.transaction(async (trx) => {
+    await lockLimits(trx);
+    const order = await unsettled(trx).where({ amazon_cart_id: cartId, status: 'needs_review' }).forUpdate().first();
+    if (!order) throw refuse('This order was already checked.', 'cart_used');
+    const now = new Date();
+    const seen = wentThrough ? { confirmedBy: adminId, confirmedAt: now.toISOString() } : { revokedBy: adminId, revokedAt: now.toISOString() };
+    await trx('vendor_orders').where({ id: order.id }).update({
+      ...(wentThrough ? { status: 'placed', error: null } : {}), evidence: trx.raw('evidence || ?::jsonb', [JSON.stringify(seen)]), updated_at: now,
+    });
+    await auditVendorOrder({ vendor_order_id: order.id, restock_request_id: null, vendor_id: order.vendor_id, adapter: ADAPTER, outcome: wentThrough ? 'placed' : 'revoked', amount_cents: order.amount_cents, reason: 'checked on Amazon', actor_type: 'admin', actor_id: adminId, trx });
+    const ids = await trx('notifications').where({ recipient_type: 'admin' }).whereRaw("metadata->>'dedupeKey' = ?", [alertKey(cartId)]).pluck('id');
+    await require('../admin-alert-episodes').closeAdminAlertIds(trx, ids, 'order_reconciled', { resolution: 'Checked on Amazon' });
+    return { state: wentThrough ? 'sent' : 'removed' };
+  });
+}
+
+/** Takes a waiting cart off. Nothing was ordered. */
+async function removeCart({ cartId }) {
+  if (await db('amazon_carts').where({ id: cartId, status: 'returned' }).update({ status: 'removed', updated_at: new Date() }) !== 1) throw refuse('This cart was already sent or removed.', 'cart_used');
+  return { state: 'removed' };
+}
+
+function cartView(row, { config, blocked, now }) {
+  const state = row.order_status ? STATES[row.order_status] : 'waiting';
+  const no = state === 'waiting' ? (config && cartRefusal(row, { totalCents: row.total_cents, config, now })?.message) || blocked(row) : null;
+  return {
+    id: row.id, state, why: state === 'stopped' ? 'Amazon did not take it. Nothing was ordered.' : no, testMode: row.test_mode, poNumber: row.po_number, at: row.returned_at,
+    lines: row.lines.map(({ itemId, name, quantity, unitCents }) => ({ itemId, name, quantity, unitCents })),
+    itemCents: row.item_cents, shippingCents: row.shipping_cents, taxCents: row.tax_cents, totalCents: row.total_cents,
+  };
+}
+
+/** Amazon in the office's cart: `on`, waiting carts, and what was sent (an unclear one until a person answers). */
+async function readAmazonCarts({ env = process.env, now = new Date() } = {}) {
+  await markDeadOrders({ now });
+  const config = amazonPunchoutLive(env) ? settings(env) : null;
+  const rows = await db('amazon_carts as c').leftJoin('vendor_orders as vo', 'vo.amazon_cart_id', 'c.id')
+    .whereRaw("NULLIF(vo.evidence->>'revokedAt', '') IS NULL")
+    .where((q) => q.where('c.status', 'returned').orWhere((sent) => sent.where('c.status', 'sent').where((s) => s.whereIn('vo.status', ['placing', 'needs_review']).orWhere('vo.updated_at', '>', new Date(now.getTime() - SHOWN_MS)))))
+    .orderBy('c.returned_at').select('c.*', 'vo.status as order_status', db.raw("vo.request_payload->>'poNumber' as po_number"));
+  if (!rows.length) return { on: Boolean(config), carts: [] };
+  const [unclear, limitOf] = await Promise.all([unsettled(db).first('id'), limitCheck(db, { now, env })]);
+  const blocked = (cart) => {
+    if (!config) return 'Amazon ordering is switched off.';
+    if (unclear) return 'Check the last Amazon order first.';
+    const over = limitOf(countedCents(cart));
+    return over && whyWords(over);
+  };
+  return { on: Boolean(config), carts: rows.map((row) => cartView(row, { config, blocked, now })) };
+}
+
+module.exports = { RETURN_PATH, startShopping, receiveCart, buyCart, removeCart, answerUnclear, markDeadOrders, readAmazonCarts };

@@ -345,6 +345,11 @@ app.use('/api/public/form-steps', require('./routes/public-form-steps'));
 // (generic 404 before limiter/parser while off); ends in a terminal 404.
 app.use('/api/public/visit-check', require('./routes/public-visit-check'));
 
+// Amazon Business sends a filled cart back here, as a form post from amazon.com in the staff member's browser
+// (GATE_AMAZON_PUNCHOUT, dark) — routes/amazon-cart-return.js. Whole router above cors() (which would answer for the
+// foreign origin), the global limiter and the body parsers; it answers every request itself.
+app.use('/api/public/amazon-cart', require('./routes/amazon-cart-return'));
+
 // /book "Can't find a time?" preferred-time request (GATE_BOOK_PREFERRED_TIME,
 // dark). The guard (no-store/noindex/no-referrer headers + the generic
 // unknown-route 404 while the gate is off) is mounted ABOVE the global cors()
