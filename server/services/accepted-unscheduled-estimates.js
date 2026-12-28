@@ -8,6 +8,7 @@
 const { excludeAssessmentBookings } = require('./assessment-booking');
 const { isReService } = require('./re-service');
 const { etDateString } = require('../utils/datetime-et');
+const { stampCustomerLeft } = require('./customer-stages');
 
 const TERMINAL_UNBOOKED_STATUSES = Object.freeze(['cancelled', 'rescheduled', 'skipped', 'no_show']);
 const ACCEPT_WINDOW_SLACK_MS = 60 * 60 * 1000;
@@ -95,7 +96,8 @@ async function loadCandidateVisits(conn, estimates, linkedSvcIds) {
 
 /**
  * Returns Set of accepted non-archived estimate IDs that currently have zero
- * live or completed non-assessment visits on the schedule.
+ * live or completed non-assessment visits on the schedule. A customer who left after accepting waits for no visit:
+ * cancelling the plan takes its visits off the calendar, which used to put the quote back on the list (owner 2026-12-28).
  */
 async function findAcceptedUnscheduledIds(conn, estimates = []) {
   const { isRodentGuaranteeOnlyEstimate } = require('../routes/estimate-public');
@@ -117,10 +119,12 @@ async function findAcceptedUnscheduledIds(conn, estimates = []) {
   }
 
   const visits = await loadCandidateVisits(conn, acceptedRows, linkedSvcIds);
+  const accepted = await stampCustomerLeft(conn, acceptedRows.map((e) => ({ id: String(e.id), customer_id: e.customer_id, created_at: e.accepted_at || e.created_at })));
+  const left = new Set(accepted.filter((e) => e.customer_left_at).map((e) => e.id));
   const unscheduled = new Set();
   for (const e of acceptedRows) {
     const linkedSvcId = linkedByEst.get(String(e.id)) || null;
-    if (!visitMatchesAcceptedEstimate(e, linkedSvcId, visits)) {
+    if (!left.has(String(e.id)) && !visitMatchesAcceptedEstimate(e, linkedSvcId, visits)) {
       unscheduled.add(String(e.id));
     }
   }

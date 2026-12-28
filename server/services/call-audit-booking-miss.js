@@ -9,6 +9,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { raiseAdminAlert, cutAtWord, MAX_HEADLINE_CHARS } = require('./admin-alert-compose');
 const { etDateString } = require('../utils/datetime-et');
+const { stampCustomerLeft } = require('./customer-stages');
 
 const BELL_DEDUPE_PREFIX = 'call-booking-miss';
 const AUDIT_BELL_DEDUPE_PREFIX = `${BELL_DEDUPE_PREFIX}:audit:`;
@@ -16,6 +17,7 @@ const AUDIT_VISIT_MAX_DAYS_OUT = 30;
 const PAST_AFTER_DAYS = 14;
 const REPLACED = 'Replaced by a newer alert for this call';
 const DISMISSED_ON_DISPATCH = 'Dismissed on Dispatch: not booking';
+const CUSTOMER_LEFT = 'The customer left after this call';
 const REPLACED_BY_OFFICE_TASK = 'Replaced by the one-time job notification for this call';
 const SUPERSEDED_INPUT = 'Call recording or transcript changed; superseded';
 const HELD_AUDIT_STEP = 'Review the call before booking it or contacting the caller.';
@@ -91,6 +93,7 @@ function classifyOpenAuditBookingMiss(call, bookedRows, openRows, opts) {
     return result('booked', cleared, { closes: closeAll(`Visit booked${on}${cancelled}`) });
   }
   if (call.held_visit_dismissed_at) return result('dismissed', null, { closes: closeAll(DISMISSED_ON_DISPATCH) });
+  if (call.customer_left_at) return result('customer_left', null, { closes: closeAll(CUSTOMER_LEFT) });
   if (officeTask) return result('office_task', null, { closes: closeAll(REPLACED_BY_OFFICE_TASK) });
   if (hasPrimaryBell) return result('replaced', null, { closes: closeAll(REPLACED) });
   if (auditBellMediaStale(ordered, call, newestFirst)) return result('superseded', null, { closes: closeAll(SUPERSEDED_INPUT) });
@@ -265,7 +268,8 @@ async function runAuditBookingMissPass({ now, windowStart, remainingBudget }, de
       'processing_started_at', 'metadata', 'duration_seconds', 'recording_duration_seconds', 'bridged_at',
       db.raw(deps.liveDecisionSelect),
       db.raw("metadata->'held_visit_dismissed'->>'at' AS held_visit_dismissed_at"));
-  const candidates = selectAuditMissCandidates(calls, findingsByCall, now, deps);
+  await stampCustomerLeft(db, calls);
+  const candidates = selectAuditMissCandidates(calls.filter((call) => !call.customer_left_at), findingsByCall, now, deps);
   if (!candidates.length) return { misses: 0, alerted: 0 };
   const { namesakes, accounts } = await deps.loadNamesakeAccounts(candidates);
   const bookedRows = await deps.loadBookingRows(candidates, new Map());

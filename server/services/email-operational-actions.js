@@ -623,7 +623,7 @@ function emailDirection(email, row) {
 }
 
 async function lockLiveEmailCommitment(trx, row, expectedCustomerId) {
-  const customer = expectedCustomerId && await trx('customers').where({ id: expectedCustomerId }).whereNull('deleted_at').forUpdate().first('id', 'active', 'churned_at');
+  const customer = expectedCustomerId && await trx('customers').where({ id: expectedCustomerId }).whereNull('deleted_at').forUpdate().first('id', 'active', 'churned_at', 'pipeline_stage', 'pipeline_stage_changed_at');
   const source = customer && await trx('emails').where({ id: row.email_id }).forUpdate().first('id', 'customer_id', 'gmail_thread_id', 'received_at', 'body_text', 'body_html', 'label_ids', 'classification');
   const live = source && await trx('call_commitments').where({ id: row.id }).forUpdate().first();
   const sameCustomer = !!live && (source.customer_id || live.email_customer_id) === expectedCustomerId;
@@ -681,7 +681,7 @@ async function refreshEmailCommitment(conn, row, now, verify) {
   // email_customer_id, stamped at intake and repointed by a customer merge.
   const customerId = email.customer_id || row.email_customer_id;
   if (!customerId) return { outcome: 'ineligible' };
-  const customer = await conn('customers').where({ id: customerId }).whereNull('deleted_at').first('id', 'phone', 'active', 'churned_at');
+  const customer = await conn('customers').where({ id: customerId }).whereNull('deleted_at').first('id', 'phone', 'active', 'churned_at', 'pipeline_stage', 'pipeline_stage_changed_at');
   if (!customer) return { outcome: 'ineligible' };
   const obsoleteOutcome = await dismissObsoleteEmailCommitment(conn, { row, email, customer, customerId, now });
   if (obsoleteOutcome) return obsoleteOutcome;
