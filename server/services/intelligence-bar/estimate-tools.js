@@ -118,7 +118,7 @@ Use for: every standard residential quote (pest, lawn, mosquito, tree & shrub, t
         operatorPriceAdjustment: OPERATOR_PRICE_ADJUSTMENT_SCHEMA,
         services: {
           type: 'object',
-              description: 'Only services requested in this quote. The server selects the approved React presentation from priced line items. Recurring keys: pest, lawn, mosquito, treeShrub, termiteBait, rodentBait. One-time/specialty keys: oneTimePest, oneTimeLawn, lawnPestControl, oneTimeMosquito, germanRoach (multi-visit cleanout), pestInitialRoach (standalone cockroach treatment), flea, bedBug, stinging, rodentTrapping, boraCare, preSlabTermiticide. Never substitute generic pest for a specifically requested one-time or cockroach program.',
+              description: 'Only services requested in this quote. The server selects the approved React presentation from priced line items. Recurring keys: pest, lawn, mosquito, treeShrub, termiteBait, rodentBait. One-time/specialty keys: oneTimePest, oneTimeLawn, lawnPestControl, oneTimeMosquito, germanRoach (multi-visit cleanout), pestInitialRoach (standalone cockroach treatment), vehicleRoach (cockroach treatment for a car, truck or van), flea, bedBug, stinging, rodentTrapping, boraCare, preSlabTermiticide. Never substitute generic pest for a specifically requested one-time or cockroach program.',
           properties: {
             pest: { type: 'object' },
             lawn: { type: 'object' },
@@ -136,6 +136,7 @@ Use for: every standard residential quote (pest, lawn, mosquito, tree & shrub, t
             oneTimeMosquito: { type: 'object' },
             germanRoach: { type: 'object' },
             pestInitialRoach: { type: 'object' },
+            vehicleRoach: { type: 'object' },
             flea: { type: 'object' },
             bedBug: { type: 'object' },
             stinging: { type: 'object' },
@@ -1259,6 +1260,8 @@ const APPROVED_REACT_SERVICE_TEMPLATES = Object.freeze({
   germanRoach: 'cockroach_control',
   german_roach: 'german_roach_cleanout',
   pestInitialRoach: 'cockroach_control',
+  vehicleRoach: 'vehicle_german_roach',
+  vehicle_german_roach: 'vehicle_german_roach',
   pest_initial_roach: 'cockroach_control',
   flea: 'flea_control',
   flea_package: 'flea_control',
@@ -1531,7 +1534,7 @@ const AGENT_ALLOWED_SERVICE_KEYS = new Set([
   'pest', 'lawn', 'mosquito', 'treeShrub', 'termite', 'termiteBait',
   'boraCare', 'preSlabTermiticide', 'preSlabTermidor', 'rodentBait', 'oneTimePest',
   'oneTimeLawn', 'lawnPestControl', 'oneTimeMosquito', 'germanRoach',
-  'pestInitialRoach', 'flea', 'bedBug', 'stinging',
+  'pestInitialRoach', 'vehicleRoach', 'flea', 'bedBug', 'stinging',
   'rodentTrapping', 'palm',
 ]);
 
@@ -1540,6 +1543,10 @@ function unknownServiceKeysError(services = {}) {
   // initial series. Name the live program so the model re-quotes.
   if (Object.keys(services).includes('germanRoachInitial')) {
     return 'germanRoachInitial is retired and cannot be quoted. Quote pestInitialRoach (Cockroach Treatment, one price for two visits) instead.';
+  }
+  // The quote form holds one place, so a reopened quote with both would lose one of the two prices.
+  if (services.vehicleRoach && (services.pestInitialRoach || services.germanRoach)) {
+    return 'A home and a vehicle cockroach treatment go on separate quotes. Make one quote for the home and one for the vehicle.';
   }
   const unknown = Object.keys(services).filter((key) => !AGENT_ALLOWED_SERVICE_KEYS.has(key));
   if (!unknown.length) return null;
@@ -1577,6 +1584,14 @@ function optionalBoundedNumber(value, { min = 0, max = Number.MAX_SAFE_INTEGER }
   return number;
 }
 
+// Every price reads the home or building except a vehicle's cockroach treatment, which is one flat price.
+function homeSizeMissing(homeSqFt, services) {
+  return !homeSqFt && Object.keys(services || {}).join() !== 'vehicleRoach';
+}
+
+// A lot nobody supplied is taken as 4 times the home; with no home size there is no lot either.
+const assumedLotSqFt = (homeSqFt) => (homeSqFt ? Math.min(10000000, homeSqFt * 4) : undefined);
+
 function validateAgentEngineInput(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return 'engineInputs must be an object';
   if (!input.services || typeof input.services !== 'object' || Array.isArray(input.services)
@@ -1589,7 +1604,7 @@ function validateAgentEngineInput(input) {
   if (treeShrubTierError) return treeShrubTierError;
   const home = optionalBoundedNumber(input.homeSqFt, { min: 500, max: 10000000 });
   const building = optionalBoundedNumber(input.buildingSqFt, { min: 500, max: 10000000 });
-  if (home === null || building === null || (home === undefined && building === undefined)) {
+  if (home === null || building === null || homeSizeMissing(home ?? building, input.services)) {
     return 'engineInputs requires homeSqFt or buildingSqFt between 500 and 10000000';
   }
   const lot = optionalBoundedNumber(input.lotSqFt, { min: 500, max: 10000000 });
@@ -1733,11 +1748,11 @@ async function computeEstimate(rawInput, { includeRawEngineResult = false } = {}
   const rawHomeSqFt = optionalBoundedNumber(input.homeSqFt, { min: 500, max: 10000000 });
   if (rawHomeSqFt === null) return { error: 'homeSqFt must be 500-10000000 when provided' };
   const homeSqFt = rawHomeSqFt ?? rawBuildingSqFt;
-  if (!homeSqFt) return { error: 'homeSqFt or buildingSqFt is required and must be at least 500' };
+  if (homeSizeMissing(homeSqFt, input.services)) return { error: 'homeSqFt or buildingSqFt is required and must be at least 500' };
 
   const suppliedLotSqFt = optionalBoundedNumber(input.lotSqFt, { min: 500, max: 10000000 });
   if (suppliedLotSqFt === null) return { error: 'lotSqFt must be 500-10000000 when provided' };
-  const lotSqFt = suppliedLotSqFt ?? Math.min(10000000, homeSqFt * 4);
+  const lotSqFt = suppliedLotSqFt ?? assumedLotSqFt(homeSqFt);
   // Assert lot provenance: true only when a REAL lot was supplied, false when we
   // synthesized homeSqFt*4. Commercial mosquito reads this and stays a manual
   // quote rather than auto-pricing off the synthetic default.

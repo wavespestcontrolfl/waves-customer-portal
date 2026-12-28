@@ -462,11 +462,6 @@ function routeActionLabel(value) {
   return String(value || "pending review").replace(/_/g, " ");
 }
 
-function routeFeedbackLabel(feedback) {
-  if (!feedback?.verdict) return "Not reviewed";
-  return feedback.verdict === "accept" ? "Accepted" : "Marked wrong";
-}
-
 // Notes and reminders staff spoke on a live call (server/services/live-call-spoken-notes.js, dark behind
 // GATE_CALL_SPOKEN_NOTES). Each block hides when empty; a reminder shows its due time in ET.
 export function SpokenNotesCard({ metadata }) {
@@ -674,32 +669,17 @@ function RowResult({ severity, className, children }) {
   return <div className={cn("text-14", PROCESS_RESULT_CLASS[severity], className)}>{children}</div>;
 }
 
-function CallRouteReview({ call, result, saving, onFeedback }) {
-  const decision = call.routeDecision;
+function CallRoute({ decision }) {
   const reasons = Array.isArray(decision.blockedReasons) ? decision.blockedReasons.slice(0, 3).map(routeActionLabel) : [];
   return (
     <div>
-      <div className="flex items-center justify-between gap-3 flex-wrap">
-        <div className="min-w-0">
-          <div className="text-14 text-ink-primary font-medium capitalize">AI route: {routeActionLabel(decision.finalAction)}</div>
-          <div className="text-14 text-ink-tertiary">
-            {routeFeedbackLabel(call.routeFeedback)}{reasons.length > 0 ? ` · ${reasons.join(", ")}` : ""}
-          </div>
-        </div>
-        <div className="grid w-full grid-cols-2 gap-2 md:w-auto">
-          <Button variant="primary" onClick={() => onFeedback(call, "accept")} disabled={saving}
-            title="Save this routing decision as correct training feedback">Right</Button>
-          <Button variant="primary" onClick={() => onFeedback(call, "deny")} disabled={saving}
-            title="Save this routing decision as incorrect training feedback">Wrong</Button>
-        </div>
-      </div>
-      {result?.callId === call.id && <RowResult severity={result.ok ? "ok" : "failed"} className="mt-2">{result.text}</RowResult>}
+      <div className="text-14 text-ink-primary font-medium capitalize">AI route: {routeActionLabel(decision.finalAction)}</div>
+      {reasons.length > 0 && <div className="text-14 text-ink-tertiary">{reasons.join(", ")}</div>}
     </div>
   );
 }
 
-function callDialogIdentity(call, action) {
-  if (action === "feedback") return JSON.stringify([call.id, call.routeDecision?.id, call.routeDecision?.revision]);
+function callDialogIdentity(call) {
   const to = getCallBackTarget(call);
   return JSON.stringify([call.id, call.customer_id, to, getCallBackFromNumber(call), getCallbackCustomerId(call, to), getCallDisplayName(call)]);
 }
@@ -709,24 +689,20 @@ function callDialogIdentity(call, action) {
 function useCallDialogs(active, view, { shownCalls, historyRows, voicemailCalls, calls }) {
   const shown = active === false ? null : view === "voicemail" ? "voicemail" : "calls";
   // Sorted history and recent voicemails refresh independently, even for the same call.
-  const agreesWith = (other) => (call, action) => other.every((row) =>
-    row.id !== call.id || callDialogIdentity(row, action) === callDialogIdentity(call, action));
+  const agreesWith = (other) => (call) => other.every((row) =>
+    row.id !== call.id || callDialogIdentity(row) === callDialogIdentity(call));
   const { ask, dialog } = useRowDialogs(shown === "calls" ? shownCalls : [], callDialogIdentity, agreesWith(calls));
   const voicemail = useRowDialogs(shown === "voicemail" ? voicemailCalls : [], callDialogIdentity, agreesWith(historyRows));
   const confirmCall = (call, to, fromVoicemail) => (fromVoicemail ? voicemail.ask : ask)(call,
     `Call ${getCallDisplayName(call)} at ${formatPhone(to)}?\n\nWaves will call your phone first — press 1 to connect.`,
     { confirmLabel: "Call" },
   );
-  const askFeedback = (call) => (shown === "voicemail" ? voicemail.ask : ask)(call,
-    "What was wrong with the call routing decision?",
-    { input: "Feedback", value: "routing", optional: true, confirmLabel: "Save feedback" }, "feedback",
-  );
-  return { confirmCall, askFeedback, dialog: <>{dialog}{voicemail.dialog}</> };
+  return { confirmCall, dialog: <>{dialog}{voicemail.dialog}</> };
 }
 
 // view "voicemail" is the Voicemail filter (its own list); anything else is the call list. `onView` changes it.
 // technician = a technician who may use office messages: the same calls, without the pipeline numbers. The server
-// leaves out the lead record, the routing review and the call id that Process needs (tech-messages.js).
+// leaves out the lead record, the AI route and the call id that Process needs (tech-messages.js).
 export default function CallLogTabV2({ active, mobileActionTarget, view, onView, technician }) {
   const navigate = useNavigate();
   const openMessages = useCustomerSms();
@@ -752,8 +728,6 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
   const [callLogSearch, setCallLogSearch] = useState("");
   const [processingCallSid, setProcessingCallSid] = useState(null);
   const [processResult, setProcessResult] = useState(null);
-  const [routeFeedbackSavingId, setRouteFeedbackSavingId] = useState(null);
-  const [routeFeedbackResult, setRouteFeedbackResult] = useState(null);
   const [selected360Id, setSelected360Id] = useState(null);
   const didMountSearchRef = useRef(false);
   const callToSearchSeqRef = useRef(0);
@@ -1064,63 +1038,6 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
     }
   };
 
-  const handleRouteFeedback = async (call, verdict) => {
-    if (!call?.id || routeFeedbackSavingId) return;
-    let note = "";
-    const wrongFields = [];
-    if (verdict === "deny") {
-      const response = await askFeedback(call);
-      if (response === null) return;
-      note = response.trim();
-      wrongFields.push("routing");
-    }
-
-    setRouteFeedbackSavingId(call.id);
-    setRouteFeedbackResult(null);
-    try {
-      await adminFetch(`/ai/admin/calls/${call.id}/route-feedback`, {
-        method: "POST",
-        body: JSON.stringify({
-          verdict,
-          routeDecisionId: call.routeDecision?.id || null,
-          // the revision displayed (the row's xmin): any in-place update of the decision
-          // (a reprocess refresh, the outcome update) keeps the id and changes this
-          routeDecisionRevision: call.routeDecision?.revision || null,
-          wrongFields,
-          note,
-        }),
-      });
-      setRouteFeedbackResult({
-        ok: true,
-        callId: call.id,
-        text: verdict === "accept" ? "Decision accepted." : "Decision marked wrong.",
-      });
-      await loadCalls();
-    } catch (err) {
-      // (this tab's own adminFetch carries the parsed body on error.body)
-      if (err?.status === 409 && err?.body?.code === "STALE_ROUTE_DECISION") {
-        // The decision under this card was refreshed or superseded since the list
-        // loaded (a reprocess): reload so the next Right/Wrong judges the CURRENT
-        // decision instead of resubmitting the stale one (codex #5446 r1 P2).
-        setRouteFeedbackResult({
-          ok: false,
-          callId: call.id,
-          text: "This call was reprocessed since it loaded — review the refreshed decision before answering.",
-        });
-        await loadCalls();
-      } else {
-        setRouteFeedbackResult({
-          ok: false,
-          callId: call.id,
-          text: `Review failed: ${err.message || "unknown error"}`,
-        });
-      }
-    } finally {
-      setRouteFeedbackSavingId(null);
-    }
-  };
-
-
   const deadAirVoicemails = voicemailList.rows.filter(isDeadAirVm);
   const voicemailCalls = voicemailList.rows.filter(
     (c) => isVoicemailCall(c) && (showDeadAir || !isDeadAirVm(c)),
@@ -1135,7 +1052,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
   const { callBack, others } = splitCalls({
     list: pinnedCall ? [pinnedCall, ...historyRows] : historyRows, recent: calls, waiting, searching: !!loadedSearch, isDone: callDone.doneAt,
   });
-  const { confirmCall, askFeedback, dialog } = useCallDialogs(active, view, { shownCalls: [...callBack, ...others], historyRows, voicemailCalls, calls });
+  const { confirmCall, dialog } = useCallDialogs(active, view, { shownCalls: [...callBack, ...others], historyRows, voicemailCalls, calls });
   if (loading || (view !== "voicemail" && !waiting.loaded))
     return (
       <div className="p-10 text-center text-ink-tertiary text-14">
@@ -1166,7 +1083,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
         onCallChanged={() => { waiting.retry(); return loadCalls(); }}
         refreshKey={[c.processing_status, c.processing_generation, c.updated_at].map((v) => v ?? "").join("|")}
       >
-        {c.routeDecision && <CallRouteReview call={c} result={routeFeedbackResult} saving={!!routeFeedbackSavingId} onFeedback={handleRouteFeedback} />}
+        {c.routeDecision && <CallRoute decision={c.routeDecision} />}
         {isFinishedCall(c) && <ActionSlider label="Processing" actions={[processButton(c, processingCallSid, handleProcessCall)]} />}
         {processNote && <RowResult severity={processNote.severity}>{processNote.text}</RowResult>}
       </CallIntelligencePanel>

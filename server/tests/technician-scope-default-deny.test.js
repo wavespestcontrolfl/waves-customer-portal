@@ -72,7 +72,7 @@ describe('matcher', () => {
     }
     for (const [method, path] of [
       ['POST', '/api/admin/communications/block-number'], ['GET', '/api/admin/email/inbox'], ['PUT', '/api/admin/sms-templates/welcome'],
-      ['GET', '/api/ai/admin/calls/route-calibration'], ['GET', '/api/admin/call-recordings/stats'], ['POST', '/api/admin/call-recordings/process/CA1'],
+      ['GET', '/api/admin/call-recordings/stats'], ['POST', '/api/admin/call-recordings/process/CA1'],
       ['POST', '/api/admin/portal-inbox/close-older'], ['GET', '/api/admin/leads'], ['GET', '/api/admin/requests'], ['GET', '/api/admin/triage'],
     ]) expect([path, scope.technicianMayReach(method, path, on)]).toEqual([path, false]);
   });

@@ -25,7 +25,7 @@ export const SERVICE_PARAM_ALIASES = Object.freeze({
 // Mirrors server/services/scheduling/service-booking-policy.js UNLOCKED_SHORT_FUNNEL_SPECS.
 export const UNLOCKED_SPECIALTY_SERVICES = Object.freeze([
   ['cockroach_control', 'Cockroach Treatment Service', 45, 'bug', 'Targeted 2-visit cockroach treatment package'], ['german_roach', 'German Roach Cleanout Service', 45, 'bug', 'Targeted German cockroach cleanout treatment'],
-  ['vehicle_german_roach', 'Vehicle German Roach Treatment', 30, 'bug', '2-visit vehicle German cockroach treatment'], ['flea_tick', 'Flea & Tick Treatment Service', 45, 'bug', '2-visit flea and tick treatment package'],
+  ['vehicle_german_roach', 'Cockroach Treatment Service (Vehicle)', 30, 'bug', '2-visit vehicle cockroach treatment'], ['flea_tick', 'Flea & Tick Treatment Service', 45, 'bug', '2-visit flea and tick treatment package'],
   ['tick_control', 'Tick Control Service', 45, 'bug', 'Targeted yard tick control treatment'], ['wdo_inspection', 'WDO Inspection Service', 90, 'shield', 'Wood-destroying organism inspection and report'],
   ['mud_dauber_removal', 'Mud Dauber Nest Removal', 30, 'bug', 'Targeted mud dauber nest removal'], ['rodent_dead_animal_removal', 'Dead Rodent Removal', 90, 'mouse', 'Carcass location, removal, and odor control'],
   ['area_addon_web_sweep', 'Web Sweep Service', 30, 'bug', 'Exterior eaves and spider web sweep'], ['area_addon_fire_ant_yard', 'Fire Ant Yard Treatment', 60, 'sprout', 'Targeted fire ant mound and yard treatment'],

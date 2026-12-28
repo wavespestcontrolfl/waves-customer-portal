@@ -239,6 +239,16 @@ describe('EstimateTalkPanel', () => {
     await waitFor(() => expect(calls.generate).toHaveBeenCalled());
   });
 
+  it('asks no size for a vehicle cockroach treatment, and still asks for a home', async () => {
+    const unknown = { lookupStatus: { type: 'err' }, hasProfile: false, lawnSqFt: 0 };
+    const { unmount } = render(<Screen form={{ homeSqFt: '', lotSqFt: '', svcRoach: true, roachPlace: 'VEHICLE' }} over={unknown} />);
+    await waitFor(() => expect(calls.generate).toHaveBeenCalledTimes(1));
+    unmount();
+    render(<Screen form={{ homeSqFt: '', lotSqFt: '', svcRoach: true, roachPlace: 'HOME' }} over={unknown} />);
+    expect(await screen.findByRole('textbox', { name: 'How many sq ft is the home?' })).toBeInTheDocument();
+    expect(calls.generate).toHaveBeenCalledTimes(1);
+  });
+
   it('shows the lawn size with the plugging question, and says where it came from', async () => {
     const plug = { svcPlugging: true };
     const { rerender } = render(<Screen form={plug} over={{ lawnSqFt: 4321, lawnSource: 'on file' }} />);

@@ -7365,7 +7365,7 @@ leaves `/api/public/services/menu` and stays accepted on `/api/public/quote/calc
 quote on request (cached pages). `/api/public/pricing-ranges` no longer carries
 `german_roach_cleanout`: German roach work publishes as `cockroach_treatment` (the paired astro PR drops
 the key from its snapshot first; no blog price card names it). On `/api/estimates/:token/data` a
-one-price cockroach row carries `pricingModel: "cockroach_flat"` and the `cockroach_treatment` page copy;
+one-price cockroach row carries `pricingModel: "cockroach_flat"` and the `cockroach_treatment` page copy; a vehicle row (`vehicle_german_roach`) carries `vehicle_cockroach_treatment`;
 rows of quotes sent before are unchanged. Online booking of `cockroach_control` still needs no advance notice.
 Rodent price rows retired (2026-12-28, owner): `/api/public/pricing-ranges` no longer carries `rodent_wire_mesh`,
 `rodent_bird_boxes` or `trap_only_retainer`: none is sold on its own. The paired astro PR drops the keys from its
@@ -12002,3 +12002,5 @@ Amazon Business cart return (`GATE_AMAZON_PUNCHOUT`, owner 2026-12-27, migration
 - It can only store a waiting cart. It orders nothing, charges nothing, returns no cart content, price or staff name, and logs no token or body. Ordering is `POST /api/admin/inventory/amazon-carts/:id/buy` (staff bearer, `requireAdmin`).
 
 **Staff turn off Auto Pay (owner 2026-12-28): no public route changes.** Adds `POST /api/admin/customers/:id/autopay-off` (admin only, no body). It runs the portal's own Auto Pay-off (`services/autopay-disable.js`) and answers `{ success, turned_off }`, with `turned_off: false` when Auto Pay was already off; an unknown or deleted customer is a 404. The saved card stays, and the customer gets the existing Auto Pay-off email when `GATE_PAYMENT_METHOD_CHANGE_EMAILS` is on.
+
+**Nobody grades routed calls (owner 2026-12-28): two admin-only routes removed, no public route changes.** `GET /api/ai/admin/calls/route-calibration` and `POST /api/ai/admin/calls/:id/route-feedback` are gone (`server/routes/ai-assistant.js`), with `GET /api/admin/triage/auto-routed` and `POST /api/admin/triage/auto-routed/:callLogId/verdict`. `GET /api/ai/admin/calls` no longer carries `routeFeedback` or `routeDecision.revision`.

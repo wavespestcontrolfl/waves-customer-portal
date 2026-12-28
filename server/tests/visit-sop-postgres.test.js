@@ -214,6 +214,22 @@ describeDb('SOP on the job (PostgreSQL)', () => {
     expect((await loadVisitSop(id)).pretreat).toBeUndefined();
   });
 
+  test('a flea visit still to do has its card with the day of its follow-up; the card is never saved with the words', async () => {
+    const id = await visit('flea_tick');
+    const { customer_id: customerId, service_id: serviceId } = await mockPg('scheduled_services').where({ id }).first();
+    const followUp = (day, link, status = 'pending') => mockPg('scheduled_services').insert({ customer_id: customerId, service_id: serviceId, service_type: 'Flea Follow-Up', scheduled_date: day, status, ...link });
+    await followUp('2026-06-20', { parent_service_id: id }, 'cancelled');
+    await followUp('2026-06-22', {});
+    await followUp('2026-06-24', { followup_source_service_id: id });
+    const sop = await loadVisitSop(id);
+    expect(sop.flea).toMatchObject({ visit: 1, nextDay: '2026-06-24' });
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('[flea-card'));
+    await keepRevision(mockPg, sop);
+    const { content } = await mockPg('sop_revisions').where({ revision: sop.revision }).first('content');
+    expect(content.primaryLines).toEqual(sop.primaryLines);
+    expect(content.flea).toBeUndefined();
+  });
+
   test('a visit with no SOP saves why; a failed save never stops the visit from finishing', async () => {
     const id = await visit('pest_general_quarterly', { service_id: null });
     expect(await markComplete(id)).toMatchObject({ ok: true });

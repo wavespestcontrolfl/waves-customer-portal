@@ -1107,7 +1107,7 @@ const BOOKING_SERVICE_RULES = Object.freeze([
 ]);
 const BOOKING_SERVICE_BY_CATALOG_KEY = Object.freeze({
   cockroach_control: { id: 'cockroach_control', label: 'Cockroach Treatment Service' }, german_roach: { id: 'german_roach', label: 'German Roach Cleanout Service' },
-  vehicle_german_roach: { id: 'vehicle_german_roach', label: 'Vehicle German Roach Treatment' }, flea_tick: { id: 'flea_tick', label: 'Flea & Tick Treatment Service' },
+  vehicle_german_roach: { id: 'vehicle_german_roach', label: 'Cockroach Treatment Service (Vehicle)' }, flea_tick: { id: 'flea_tick', label: 'Flea & Tick Treatment Service' },
   lawn_care_one_time: { id: 'lawn_care', label: 'Lawn Care' },
   ...Object.fromEntries(BOOKING_SERVICE_RULES.map(([, svc]) => [svc.id, svc])),
 });
@@ -25426,7 +25426,7 @@ function inferCategoriesFromEngineInputs(estData = {}) {
 // {selected:false} object blocks glass, which is the safe direction.
 const SCOPE_IN_SCOPE_ENGINE_FLAGS = [
   ['oneTimePest', 'pest_control'], ['pestInitialRoach', 'pest_control'],
-  ['germanRoach', 'pest_control'], ['germanRoachInitial', 'pest_control'],
+  ['germanRoach', 'pest_control'], ['germanRoachInitial', 'pest_control'], ['vehicleRoach', 'pest_control'],
   ['bedBug', 'pest_control'], ['flea', 'pest_control'], ['fleaExterior', 'pest_control'],
   // Quote-wizard flag; its priced rows key as lawn_pest_* which
   // recurringServiceKey resolves to pest_control (the 'pest' substring wins),

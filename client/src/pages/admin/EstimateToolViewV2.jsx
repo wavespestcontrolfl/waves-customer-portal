@@ -1138,6 +1138,13 @@ export function nextFormForTierExtension(form, estimate, customerId) {
 // The one-time pest choice beside a plan (new quotes, owner 2026-11-26): the engine's code-constant mirror (no setting).
 // Dead Rodent Removal access choices. The values are the engine's tiers
 // (reachable | attic | in_wall); the empty value is the placeholder, never a default tier.
+// The Vehicle choice inside Cockroach Treatment (owner 2026-12-28).
+const ROACH_PLACES = [
+  { value: "HOME", label: "Home" },
+  { value: "VEHICLE", label: "Vehicle" },
+];
+const isVehicleRoach = (form) => form.roachPlace === "VEHICLE" && !isCommercialEstimateInput(form);
+const roachSale = (form) => (form.svcRoach ? (isVehicleRoach(form) ? "VEHICLE_ROACH" : "ROACH") : "");
 const DEAD_ANIMAL_ACCESS_OPTIONS = [
   { value: "", label: "Choose access" },
   { value: "reachable", label: "Easy reach (garage, crawl-space opening, under a cabinet, attic floor near the hatch)" },
@@ -2206,6 +2213,7 @@ function FirstVisitDiscountControl({
 const DRAFT_ENUM_ALLOWLIST = {
   otLawnType: new Set(["FERT", "WEED", "PEST", "FUNGICIDE"]),
   roachType: new Set(["REGULAR", "GERMAN"]),
+  roachPlace: new Set(["HOME", "VEHICLE"]),
   roachModifier: new Set(["NONE", "REGULAR", "GERMAN"]),
   termitePlan: new Set(["quarterly", "annual_monitoring"]),
   deadAnimalSanitation: new Set([true]),
@@ -2904,7 +2912,7 @@ function EstimateToolViewV2({
     foamPoints: "5",
     foamRecurringPoints: "5",
     foamRecurringFreq: "quarterly",
-    roachType: "REGULAR",
+    roachType: "REGULAR", roachPlace: "HOME",
     svcLawn: false,
     svcPest: false,
     svcTs: false,
@@ -5393,7 +5401,7 @@ function EstimateToolViewV2({
       if (form.svcFireAnt) selectedServices.push("FIRE_ANT");
       if (form.svcTickControl) selectedServices.push("TICK_CONTROL");
       if (form.svcWasp) selectedServices.push("STING");
-      if (form.svcRoach) selectedServices.push("ROACH");
+      if (form.svcRoach) selectedServices.push(roachSale(form));
       if (form.svcBedbug) selectedServices.push("BEDBUG");
       if (form.svcExclusion) selectedServices.push("EXCLUSION");
       if (form.svcRodentGuarantee) selectedServices.push("RODENT_GUARANTEE");
@@ -5554,7 +5562,7 @@ function EstimateToolViewV2({
       const standaloneRoachDuplicate =
         calcForm.svcPest && calcForm.roachModifier === "REGULAR";
       const standaloneRoachFeeOverrideRelevant =
-        form.svcRoach && form.roachType === "REGULAR" && !standaloneRoachDuplicate;
+        roachSale(form) === "ROACH" && form.roachType === "REGULAR" && !standaloneRoachDuplicate;
       if (roachFeeOverrideRelevant && roachFeeOverrideRaw && !roachFeeOverride) {
         await tell("Roach one-time fee override must be a positive dollar amount — leave it blank to use the engine price.");
         return null;
@@ -5726,8 +5734,8 @@ function EstimateToolViewV2({
           ? deadAnimalOptions(form)
           : {}),
         roachType: form.roachType || "REGULAR",
-        standaloneRoachTreatment: !!form.svcRoach && form.roachType === "REGULAR",
-        germanRoachCleanoutSelected: !!form.svcRoach && form.roachType === "GERMAN",
+        standaloneRoachTreatment: roachSale(form) === "ROACH" && form.roachType === "REGULAR",
+        germanRoachCleanoutSelected: roachSale(form) === "ROACH" && form.roachType === "GERMAN",
         onetimeLawnType: form.otLawnType || "FERT",
         commercialPricingMode: form.commercialPricingMode || "manual_quote",
         commercialSubtype: formIsCommercial ? form.commercialSubtype || "" : "",
@@ -8881,11 +8889,11 @@ function EstimateToolViewV2({
                       />
                     </Field>
                   ) : (
-                    <div className="text-14 text-ink-secondary">
-                      {editMode ? "" : "Two visits, $350. "}For German roaches and native roaches.
-                    </div>
+                    <Field label="Where" className="mb-0" id="estimate-roachPlace">
+                      <SelectV2 k="roachPlace" options={ROACH_PLACES} />
+                    </Field>
                   )}
-                  {form.roachType === "REGULAR" &&
+                  {!isVehicleRoach(form) && form.roachType === "REGULAR" &&
                     (form.svcPest && form.roachModifier === "REGULAR" ? (
                       // Duplicate state: the engine skips this standalone line
                       // (recurring pest already auto-fires the same knockdown),

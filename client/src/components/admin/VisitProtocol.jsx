@@ -4,6 +4,7 @@ import { ChevronDown } from 'lucide-react';
 import ProtocolMixTable from './ProtocolMixTable';
 import TreeShrubFieldGuide from './TreeShrubFieldGuide';
 import { useProductWarnings } from '../ProductWarnings';
+import FleaCard from '../protocols/FleaCard';
 import PretreatCard from '../protocols/PretreatCard';
 import { OVER_VISIT } from './VisitDiagnose';
 import { UiSurface } from '../ui';
@@ -56,6 +57,7 @@ function Part({ title, count = null, open = false, first = false, D, children })
 // open with a tap. Amounts are above, with their product. Only a product with none there keeps its amount and warnings here (`mixRates`).
 function Steps({ procedure, products, onJobTab, D }) {
   if (procedure.pretreat) return <UiSurface density="comfortable" className="space-y-5"><PretreatCard card={procedure.pretreat} layer={OVER_VISIT} /></UiSurface>;
+  if (procedure.flea) return <UiSurface density="comfortable" className="space-y-5"><FleaCard card={procedure.flea} layer={OVER_VISIT} /></UiSurface>;
   const guide = procedure.fieldGuide;
   const mixRates = guide ? [] : (procedure.mixRates || []).filter((row) => !onJobTab(row));
   return <div style={cardStyle(D)}>
@@ -78,8 +80,8 @@ function Steps({ procedure, products, onJobTab, D }) {
 const withoutRotation = (procedure) => (procedure?.rotationNote ? { ...procedure, safety: procedure.safety.filter((rule) => rule !== procedure.rotationNote) } : procedure);
 
 const FERTILIZER = 'Fertilizer safety: ';
-// Every service's safety lines, each once. The pre-treat card has its own, for the job and product picked.
-const safetyLines = (procedures) => [...new Set(procedures.filter((procedure) => !procedure?.pretreat).flatMap((procedure) => [
+// Every service's safety lines, each once. The pre-treat and flea cards have their own, on the step they belong to.
+const safetyLines = (procedures) => [...new Set(procedures.filter((procedure) => !procedure?.pretreat && !procedure?.flea).flatMap((procedure) => [
   ...(procedure?.fieldGuide?.dont || []), ...(procedure?.safetyRules || []), ...(procedure?.safety || []),
   ...(procedure?.visitNotes || []).filter((note) => note.startsWith(FERTILIZER)).flatMap((note) => note.slice(FERTILIZER.length).split(/(?<=\.) (?=[A-Z])/)),
 ]))];

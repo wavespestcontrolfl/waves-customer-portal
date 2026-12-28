@@ -1919,6 +1919,22 @@ describe('Agent Estimate compute input boundary', () => {
     expect(writes).toEqual([]);
   });
 
+  test('prices a vehicle with no home size and invents no home or lot; anything else still needs the size', async () => {
+    const { database } = makeDatabase();
+    mockDb.mockImplementation(database);
+    mockTransactionDb = database;
+
+    await executeEstimateTool('compute_estimate', { services: { vehicleRoach: {} } });
+    expect(mockGenerateEstimate).toHaveBeenCalledTimes(1);
+    const [priced] = mockGenerateEstimate.mock.calls[0];
+    expect(priced).not.toHaveProperty('homeSqFt');
+    expect(priced).not.toHaveProperty('lotSqFt');
+
+    const refused = await executeEstimateTool('compute_estimate', { services: { vehicleRoach: {}, pest: {} } });
+    expect(refused.error).toMatch(/homeSqFt or buildingSqFt/);
+    expect(mockGenerateEstimate).toHaveBeenCalledTimes(1);
+  });
+
   test('rejects implausible direct draft measurements before pricing', async () => {
     const { database, writes } = makeDatabase();
     mockDb.mockImplementation(database);
