@@ -63,7 +63,7 @@ describe('equipment assets', () => {
     mountPage('tab=assets', 'technician');
     fireEvent.click(await screen.findByText(ASSET.name));
     expect(screen.getByRole('button', { name: new RegExp(`^${ASSET.name}`), expanded: true })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Add' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add equipment' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
   });
 
@@ -71,7 +71,7 @@ describe('equipment assets', () => {
     mountPage('tab=assets', 'admin');
     fireEvent.click(await screen.findByText(ASSET.name));
     expect(screen.getByRole('button', { name: new RegExp(`^${ASSET.name}`), expanded: true })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Add' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add equipment' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
   });
 });

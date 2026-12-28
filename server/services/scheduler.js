@@ -9539,8 +9539,8 @@ function initScheduledJobs() {
     logger.info('Running: Sunbiz annual-report reminder');
     try {
       await runExclusive('sunbiz-annual-report-reminder', async () => {
-        const { runSunbizAnnualReportReminder } = require('./sunbiz-annual-report-reminder');
-        await runSunbizAnnualReportReminder();
+        await require('./sunbiz-annual-report-reminder').runSunbizAnnualReportReminder();
+        await require('./yearly-tax-dates').addYearlyTaxDates(); // sales tax, estimated tax and the federal return
       });
     } catch (err) {
       logger.error(`Sunbiz annual-report reminder failed: ${err.message}`);

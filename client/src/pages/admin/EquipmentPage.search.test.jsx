@@ -156,7 +156,7 @@ describe('empty list', () => {
     expect(await screen.findByText('No equipment recorded.')).toBeInTheDocument();
     cleanup();
     mountAssets('admin');
-    expect(await screen.findByText('No equipment recorded. Use Add to record one.')).toBeInTheDocument();
+    expect(await screen.findByText('No equipment recorded.')).toBeInTheDocument();
   });
 });
 

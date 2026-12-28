@@ -395,10 +395,10 @@ function TechWeekCard({ t, selected, onToggle, expanded, onDetails, busy, bulkBu
         <div className="grid min-w-0 gap-1.5">
           <h3 className="m-0 text-ui-title font-semibold">{t.tech_name}</h3>
           <div className="flex flex-wrap gap-x-3 gap-y-1">
-            <Badge tone={STATUS_TONE[status]}>{sentenceCase(status)}</Badge>
+            <Badge tone={STATUS_TONE[status]}>{t.approval_notes === "Approved automatically" ? t.approval_notes : sentenceCase(status)}</Badge>
             {/* The tech's sign-off matters only until the week is approved. */}
             {!approved && (t.tech_signed_at
-              ? <Badge tone="strong" title={t.tech_signature && `Signed by ${t.tech_signature}`}>Tech signed</Badge>
+              ? <Badge tone="strong" title={`Signed by ${t.tech_signature}`}>Tech signed</Badge>
               : <Badge>Awaiting tech sign-off</Badge>)}
             {reviews > 0 && <Badge tone="warn">{reviews} automatic clock-out{reviews === 1 ? "" : "s"} to review</Badge>}
           </div>
