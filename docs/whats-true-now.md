@@ -7,6 +7,7 @@ Read this whole page before you plan, build, review or ask Adam anything. It lis
 - Something retired here is not a bug, not a gap and not a question for Adam. Code kept for old records is meant to stay.
 - **Gates:** the repo shows what a gate does, never whether it is on. Look in Settings > Features, or say "check production". Do not guess.
 - Not listed does not mean live. Search `docs/design/decisions/` (newest first), then the top comment of the file you are about to change.
+- `docs/archive/` holds old audits and finished plans. They say what was true then: never plan, build or report from them.
 - **Keep it true:** a PR that retires, replaces or brings something back changes its line here. A line needs a source and a date. Take a line out when nothing in the code or docs can mislead anyone about it any more. Keep the page under 12 KB.
 
 Every line was checked against `main` on 2026-12-28.
