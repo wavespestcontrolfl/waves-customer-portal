@@ -30460,10 +30460,9 @@ router.get('/services-dropdown', async (req, res, next) => {
           S('Termite Installation Setup', 60, 'termite_installation_setup'),
           // One-Time
           S('Termite Spot Treatment Service', 60, 'termite_spot_treatment'),
-          S('Termite Pretreatment Service', 60, 'termite_pretreatment'),
-          S('Termite Trenching Service', 60, 'termite_trenching'),
+          S('Termite Liquid Treatment Service', 60, 'termite_liquid'),
           { name: 'Termite Bait Station Cartridge Replacement', duration: 60, priceMin: 20, priceMax: 20, serviceKey: 'termite_cartridge_replacement', excludedFromPercentDiscount: false },
-          S('Slab Pre-Treat Termite'),
+          S('Slab Pre-Treat Termite Service', 60, 'termite_slab_pretreat'),
         ]},
         { category: 'lawn_care', items: [
           S('Lawn Care Service'),

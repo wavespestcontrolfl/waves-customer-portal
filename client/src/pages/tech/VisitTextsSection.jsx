@@ -3,6 +3,7 @@
 // (404), no texts and no hidden count render nothing; a failed read renders one muted line, never a banner.
 // Photos are short-lived signed links the server mints for this request; they open full size in a new tab.
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { formatETDateTime } from '../../lib/timezone';
 
 // The field tokens (resolved inside .tech-field).
@@ -104,14 +105,14 @@ function visitIdentity(service) {
   const customerId = String(service.customer_id || service.customerId || '');
   const scheduledDate = String(service.scheduledDate || service.scheduled_date || '').slice(0, 10);
   const query = customerId && scheduledDate ? `customerId=${encodeURIComponent(customerId)}&scheduledDate=${encodeURIComponent(scheduledDate)}` : '';
-  return { key: [service.id, customerId, scheduledDate].join('|'), query };
+  return { key: [service.id, customerId, scheduledDate].join('|'), query, customerId };
 }
 
 function wrapVisitTextsFrame(framed, styles, node) {
   return framed ? <div style={styles.framedBox}>{node}</div> : node;
 }
 
-function VisitTextsContent({ data, framed, c, styles }) {
+function VisitTextsContent({ data, customerId, framed, c, styles }) {
   const texts = data.texts || [];
   const hidden = Number(data.hidden) || 0;
   if (!texts.length && !hidden) return null;
@@ -126,7 +127,8 @@ function VisitTextsContent({ data, framed, c, styles }) {
           <PhotosNotShown missing={(t.photoCount || 0) - (t.photos?.length || 0)} mutedStyle={styles.muted} />
         </div>
       ))}
-      {hidden > 0 && <p style={styles.muted}>{hidden} {hidden === 1 ? 'text is' : 'texts are'} hidden. Ask the office.</p>}
+      {hidden > 0 && <p style={styles.muted}>{hidden} {hidden === 1 ? 'text is' : 'texts are'} not shown here.</p>}
+      <Link to={`/admin/communications?thread=${encodeURIComponent(customerId)}#tab=sms`} className="inline-flex min-h-12 items-center underline" style={{ fontSize: 14, color: c.text }}>Open messages</Link>
     </div>
   );
 }
@@ -135,7 +137,7 @@ export default function VisitTextsSection({ service, byService, request, framed 
   const c = resolveColors(colors);
   const styles = makeStyles(c);
   const serviceId = service.id;
-  const { key, query } = visitIdentity(service);
+  const { key, query, customerId } = visitIdentity(service);
   const enabled = byService?.[serviceId]?.brief?.visitTexts === true && Boolean(query);
   const state = useVisitTexts(serviceId, query, key, enabled, request);
 
@@ -148,5 +150,5 @@ export default function VisitTextsSection({ service, byService, request, framed 
   if (data.unavailable) {
     return wrapVisitTextsFrame(framed, styles, <p style={{ ...styles.muted, marginTop: framed ? 0 : 10 }}>Texts are not available right now. Ask the office.</p>);
   }
-  return <VisitTextsContent data={data} framed={framed} c={c} styles={styles} />;
+  return <VisitTextsContent data={data} customerId={customerId} framed={framed} c={c} styles={styles} />;
 }

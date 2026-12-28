@@ -8273,7 +8273,7 @@ function EstimateToolViewV2({
               />
               <SubGroupLabel className="mt-3">Termite</SubGroupLabel>{" "}
               <CheckboxV2 k="svcWdo" label="WDO Inspection Service" />{" "}
-              <CheckboxV2 k="svcTrenching" label="Termite Trenching Service" />{" "}
+              <CheckboxV2 k="svcTrenching" label="Termite Liquid Treatment Service" />{" "}
               <CheckboxV2 k="svcBoracare" label="Bora-Care Wood Treatment Service" />
               <CheckboxV2 k="svcPreslab" label="Slab Pre-Treat Termite Service" />
               {hasAnyTermiteSelection && (

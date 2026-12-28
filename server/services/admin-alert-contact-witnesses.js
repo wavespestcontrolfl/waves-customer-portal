@@ -589,6 +589,9 @@ async function attachPersonEmails(conn, idents, bundles) {
   }
 }
 
+// How far before the alert's newest text an unanswered question of theirs still counts.
+const EARLIER_ASK_MS = 48 * 3600000;
+
 /**
  * @param {Array<{id, kind: 'sms'|'voice'|'email'|'lead'|'customer', bellAt: Date|null, refs: object}>} items
  *   refs by kind: sms {sid, customerId}; voice {callLogId, customerId, phone};
@@ -634,8 +637,9 @@ async function loadContactBundles(items, { conn, bookedVisits }) {
   if (smsIdents.length) {
     const { loadPendingSmsConversations } = require('./sms-pending-conversations');
     const sinceSms = new Date(Math.min(...smsIdents.map((i) => (i.pendingAt || i.anchor).getTime())) - 1000);
-    const pending = await loadPendingSmsConversations({ includeLegacyOnly: true, since: sinceSms.toISOString() });
-    pendingPeers = new Set(pending.map((row) => row.peer));
+    const waiting = { includeLegacyOnly: true, since: sinceSms.toISOString() };
+    pendingPeers = await require('./sms-closed-thread').peersStillWaiting(await loadPendingSmsConversations(waiting),
+      (everyTextOf) => loadPendingSmsConversations({ ...waiting, since: new Date(sinceSms.getTime() - EARLIER_ASK_MS).toISOString(), everyTextOf }));
   }
 
   const withAi = idents.some((i) => i.item.kind === 'voice');
@@ -654,6 +658,7 @@ async function loadContactBundles(items, { conn, bookedVisits }) {
     const matches = own ? ownMatch : (ident.exclusive ? exclusiveMatch : namesItem);
     const bundle = {
       anchor: ident.anchor,
+      customerId,
       shared: item.kind === 'sms' ? own : null,
       pending: item.kind === 'sms' ? [...ident.peers].some((peer) => pendingPeers.has(peer)) : null,
       textAt: own ? latestFor(replyRows, ident, ownMatch) : latestFor(textRows, ident, matches),

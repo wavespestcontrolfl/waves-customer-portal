@@ -232,7 +232,7 @@ describe('catalog tools', () => {
   // public-services-menu.js's FORMERLY_PUBLIC_KEYS — a much broader "left
   // the public quote menu" set that also contains real, fully active,
   // customer_visible, bookable services (foam_drill,
-  // termite_pretreatment, the rodent one-time keys) that simply aren't on
+  // termite_spot_treatment, the rodent one-time keys) that simply aren't on
   // the cold-sale quote menu. Filtering THIS catalog with that set falsely
   // reported them as nonexistent. Use retired-sale-catalog.js's
   // RETIRED_SALE_SERVICE_KEYS instead — a tiny, MCP-appropriate set.
@@ -268,10 +268,10 @@ describe('catalog tools', () => {
     }
   });
 
-  test('list_services does NOT exclude foam_drill/termite_pretreatment/rodent one-time keys — they are FORMERLY_PUBLIC_KEYS (quote-menu-only), never RETIRED_SALE_SERVICE_KEYS (codex P1 round 2)', async () => {
+  test('list_services does NOT exclude foam_drill/termite_spot_treatment/rodent one-time keys — they are FORMERLY_PUBLIC_KEYS (quote-menu-only), never RETIRED_SALE_SERVICE_KEYS (codex P1 round 2)', async () => {
     const { FORMERLY_PUBLIC_KEYS } = require('../services/public-services-menu');
     const { RETIRED_SALE_SERVICE_KEYS } = require('../services/pricing-engine/retired-sale-catalog');
-    for (const key of ['foam_drill', 'termite_pretreatment', 'rodent_exclusion_only']) {
+    for (const key of ['foam_drill', 'termite_spot_treatment', 'rodent_exclusion_only']) {
       expect(FORMERLY_PUBLIC_KEYS.has(key)).toBe(true);
       expect(RETIRED_SALE_SERVICE_KEYS.has(key)).toBe(false);
     }

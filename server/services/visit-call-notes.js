@@ -167,8 +167,12 @@ const shortDate = (day) => new Date(`${day}T12:00:00Z`).toLocaleDateString('en-U
 const daysAhead = (days) => (Array.isArray(days) ? days : []).filter((day) => validCalendarDate(day) && day >= etDateString()).sort().map(shortDate).join(', ');
 // About the job, not the way in: the newest call's word stands, and the office is not asked about these one by one.
 const DETAIL_KEYS = new Set(['pest', 'contact_by', 'away']);
+// What each side said they would do, while it is open (owner 2026-12-28: only what is about this visit). The office's own
+// follow-ups (a quote, a confirmation, a call back, paperwork) are other kinds, and never come here.
+const SAID_KINDS = ['technician_follow_up', 'other'];
+const saidText = (rows, party) => rows.filter((row) => row.party === party).map((row) => clean(row.description, 200).replace(/([^.!?])$/, '$1.')).join(' ');
 
-function noteLines(x) {
+function noteLines(x, said = []) {
   const p = x.property || {};
   const pets = p.pets_on_property || {};
   return [
@@ -180,6 +184,8 @@ function noteLines(x) {
     { key: 'pest', label: 'What they saw', text: pestText(x.service_request?.pests_observed) },
     { key: 'contact_by', label: 'Reaching them', text: PREFERS[x.caller?.preferred_contact_method] || '' },
     { key: 'away', label: 'Days that do not work', text: daysAhead(x.scheduling?.blackout_dates) },
+    { key: 'we_said', label: 'We said we would', text: saidText(said, 'waves') },
+    { key: 'they_said', label: 'They said they would', text: saidText(said, 'customer') },
   ].filter((line) => line.text);
 }
 
@@ -229,7 +235,7 @@ async function staffPhoneKeys(conn) {
 async function loadContext(conn, visit) {
   const customerId = visit.customer_id;
   const since = addETDays(new Date(), -READ_DAYS);
-  const [calls, visits, homesMap, customer, contact, staffKeys] = await Promise.all([
+  const [calls, visits, homesMap, customer, contact, staffKeys, said] = await Promise.all([
     conn('call_log').where({ customer_id: customerId, v2_extraction_status: 'valid' }).whereNotNull('ai_extraction_enriched')
       .where((q) => { q.where('created_at', '>=', since); if (visit.source_call_log_id) q.orWhere({ id: visit.source_call_log_id }); })
       .orderBy('created_at', 'desc').limit(40)
@@ -240,11 +246,13 @@ async function loadContext(conn, visit) {
     conn('customers').where({ id: customerId }).first('phone', 'first_name', 'last_name', 'address_line1', 'address_line2', 'city', 'zip'),
     conn(onsite.TABLE).where({ scheduled_service_id: visit.id }).first('phone_key', 'name'),
     staffPhoneKeys(conn),
+    require('./call-commitments').listOpenCommitments(conn, { customerId, kinds: SAID_KINDS, limit: 200 }),
   ]);
   if (!homesMap) throw Object.assign(new Error('homes unreadable'), { code: 'HOMES_UNREADABLE' });
   const saved = homesMap.get(customerId) || [];
   const homes = saved.length || !clean(customer?.address_line1) ? saved : [{ id: 'on_file', ...customer }];
-  const usable = calls.filter((c) => c.x && typeof c.x === 'object' && c.x.meta?.is_spam !== true);
+  const usable = calls.filter((c) => c.x && typeof c.x === 'object' && c.x.meta?.is_spam !== true)
+    .map((c) => ({ ...c, said: said.filter((row) => same(row.call_log_id, c.id)) }));
   const marks = usable.length ? await conn(MARKS).whereIn('call_log_id', usable.map((c) => c.id)) : [];
   return { calls: usable, visits, homes, marks, contact, staffKeys, customerPhoneKey: onsite.phoneKeyOf(customer?.phone),
     customerName: nameKey([customer?.first_name, customer?.last_name].join(' ')) };
@@ -258,7 +266,7 @@ function linesFor(visit, ctx) {
   const told = new Set();
   for (const call of ctx.calls) {
     const auto = same(visitForCall(call, ctx), visit.id);
-    for (const line of noteLines(call.x)) {
+    for (const line of noteLines(call.x, call.said)) {
       if (told.has(line.key)) continue;
       const mark = markOf(ctx, call, line.key, visit.id);
       if (mark ? mark.state === 'dismissed' : !auto) continue;
