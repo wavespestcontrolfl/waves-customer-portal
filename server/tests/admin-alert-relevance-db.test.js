@@ -73,6 +73,30 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
     expect((await get(stillStale.id)).done_by).toBe(person);
   });
 
+  test('a customer who left: bells about selling to them close; money, messages and bells from after they left stay; coming back puts them back', async () => {
+    const now = new Date();
+    const at = (hours) => new Date(now.getTime() - hours * 60 * 60 * 1000);
+    const customer = await insert('customers', { first_name: 'Leaver', phone: '+15555557010', pipeline_stage: 'churned', active: false, churned_at: etDateString(at(2)), pipeline_stage_changed_at: at(2) });
+    const lead = await insert('leads', { first_name: 'Leaver', phone: '+15555557010', status: 'new', customer_id: customer.id });
+    const leadBell = (created_at) => bell({ category: 'new_lead', link: `/admin/leads?lead=${lead.id}`, created_at, metadata: { triggerKey: 'new_lead', payload: { leadId: lead.id } } });
+    const quoteAsk = await bell({ category: 'alert', created_at: at(5), metadata: { dedupeKey: `portal-chat-escalation:${customer.id}`, topic: 'add_service', customerId: customer.id } });
+    const [before, after] = [await leadBell(at(5)), await leadBell(at(1))];
+    const kept = [
+      await bell({ category: 'customer', created_at: at(5), metadata: { dedupeKey: `call-complaint:${customer.id}`, customerId: customer.id } }),
+      await bell({ category: 'billing', created_at: at(5), metadata: { dedupeKey: `invoice-overdue:${customer.id}`, customerId: customer.id } }),
+      await bell({ category: 'inbound_sms', created_at: at(5), metadata: { triggerKey: 'sms_reply', customerId: customer.id } }),
+      after,
+    ];
+    await relevance.runAdminAlertRelevanceSweep({ now });
+    expect(await get(before.id)).toMatchObject({ done_by: 'relevance', resolution: 'The customer left' });
+    expect(await get(quoteAsk.id)).toMatchObject({ resolution: 'The customer left' });
+    for (const row of kept) expect((await get(row.id)).done_at).toBeNull();
+
+    await db('customers').where({ id: customer.id }).update({ pipeline_stage: 'active_customer', active: true });
+    await relevance.runAdminAlertRelevanceSweep({ now: new Date() });
+    expect((await get(before.id)).done_at).toBeNull();
+  });
+
   test('puts back what it retired in the window once the subject is relevant again (keeping a person\'s read); older retirements, and a person\'s own reopen, are final', async () => {
     const now = new Date();
     // As the sweep writes it: millisecond-exact, and the stamp's `at` is that same done_at (and, on an unread row, read_at).

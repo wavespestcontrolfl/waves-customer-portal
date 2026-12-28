@@ -271,8 +271,8 @@ describe('subject references are parsed defensively', () => {
     ]);
     const counts = mockQueries.reduce((a, q) => ({ ...a, [q.table]: (a[q.table] || 0) + 1 }), {});
     // Visits, leads, the lead's estimate plus every quote sent to the lead's
-    // customer, and the lead customer's latest booked visit — per batch, never per row.
-    expect(counts).toEqual({ 'scheduled_services as ss': 1, leads: 1, estimates: 2, scheduled_services: 1 });
+    // customer, the lead customer's latest booked visit and whether they left — per batch, never per row.
+    expect(counts).toEqual({ 'scheduled_services as ss': 1, leads: 1, estimates: 2, scheduled_services: 1, customers: 1 });
     mockQueries = [];
     await loadSubjects([note({ metadata: { scheduledServiceId: 'nope', customerId: 'nope' } })]);
     expect(mockQueries).toEqual([]);
@@ -459,10 +459,10 @@ describe('class rules', () => {
     // Another category with a look-alike key, or another customer-category bell, is not this class.
     expect(classify(note({ category: 'alert', metadata: { dedupeKey: `call-last-name-suggestion:${CUST}`, customerId: CUST } }))).toBeNull();
     expect(classify(note({ category: 'customer', metadata: { dedupeKey: `missing-last-name:${CUST}`, customerId: CUST } }))).toBeNull();
-    // Other classes' bells that carry a customerId read no customer.
+    // Other classes' bells that carry a customerId read no customer's name.
     mockQueries = [];
     await loadSubjects([staleNote(uid(41)), note({ category: 'alert', metadata: { dedupeKey: 'portal-chat-escalation:e', customerId: CUST, topic: 'add_service' } })]);
-    expect(mockQueries.filter((q) => q.table === 'customers')).toEqual([]);
+    expect(mockQueries.filter((q) => q.table === 'customers' && !q.calls.some(([, where]) => where?.pipeline_stage === 'churned'))).toEqual([]);
   });
 
   // Owner 2026-11-03: a hand-fixed email left the "bounce needs a fix" alert open with a stale guess.
