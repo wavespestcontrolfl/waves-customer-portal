@@ -855,7 +855,7 @@
   "GATE_TECH_START_POINTS": ["Technician home start points", "Lets staff scheduling tools start and end a technician's day at their saved start address instead of the office."],
   "GATE_TECH_TIPS": ["Tips from your tech picker", "Replaces the completion note boxes with a searchable list of tips for the customer."],
   "GATE_TECH_TRUCK_PHOTO_CHECK": ["Payday truck photo check", "Has technicians photograph their truck on payday and scores the photos with paid AI."],
-  "GATE_TECH_ALERTS": ["Technician alerts", "Gives technicians their cards, phone alerts, spoken alerts and product warnings again. Off, admins are told instead."],
+  "GATE_TECH_ALERTS": ["Technician alerts", "Gives technicians their cards, phone alerts and spoken alerts again. Off, admins are told instead."],
   "GATE_TECH_VISIT_NOTIFICATIONS": ["Visit change alerts to technicians", "Alerts technicians when a visit is assigned, removed, moved or cancelled."],
   "GATE_TECH_VISIT_TEXTS": ["Customer texts in the visit brief", "Shows technicians recent texts with the customer for their own visit."],
   "GATE_TECH_VISIT_TEXT_PHOTOS": ["Customer text photos in visit brief", "Shows technicians the photos a customer texted in, alongside their messages."],
