@@ -33,7 +33,7 @@ beforeEach(() => filterTreeShrubDefaults.mockReset().mockResolvedValue({ entries
 
 test('works out the pounds and level scoops for the beds and palms, never rounding up', async () => {
   const plan = await planFor(measured(home({ bed_sqft: 1200 }), { palms: { small: 1, medium: 2, large: 1 } }));
-  expect(dose(plan, 'snap')).toEqual({ productId: 'snap', ifNeeded: false, basis: 'beds', lb: 4.1, scoops: 4, skip: null });
+  expect(dose(plan, 'snap')).toEqual({ productId: 'snap', ifNeeded: false, basis: 'beds', cups: '1 cup per 100 sq ft', lb: 4.1, scoops: 4, skip: null });
   expect(dose(plan, 'orn')).toMatchObject({ ifNeeded: true, lb: 9, scoops: 9 });
   expect(dose(plan, 'palm')).toMatchObject({ basis: 'palms', lb: 4.5, scoops: 4.5 });
   expect(plan.doses).toHaveLength(3);
@@ -52,13 +52,13 @@ test('a small or zero bed staff measured stands over an older, larger estimate',
   expect(dose(small, 'snap')).toMatchObject({ lb: 0.06, scoops: 0, skip: null });
   const none = await planFor(saved(0));
   expect(none.beds).toEqual({ sqft: 0, confirmed: true });
-  expect(dose(none, 'snap')).toEqual({ productId: 'snap', ifNeeded: false, basis: 'beds', skip: 'This property has no beds.' });
+  expect(dose(none, 'snap')).toEqual({ productId: 'snap', ifNeeded: false, basis: 'beds', cups: '1 cup per 100 sq ft', skip: 'This property has no beds.' });
   expect(dose(none, 'palm').skip).toBeNull();
 });
 
 test('gives no amount without a bed size or palm sizes, and passes the count on file', async () => {
   const plan = await planFor(measured(home(), { estimateSizing: { palmCount: 6 } }));
-  expect(dose(plan, 'snap')).toEqual({ productId: 'snap', ifNeeded: false, basis: 'beds', skip: null });
+  expect(dose(plan, 'snap')).toEqual({ productId: 'snap', ifNeeded: false, basis: 'beds', cups: '1 cup per 100 sq ft', skip: null });
   expect(dose(plan, 'palm')).toEqual({ productId: 'palm', ifNeeded: false, basis: 'palms', skip: null });
   expect(plan).toMatchObject({ palms: null, palmsOnFile: 6, beds: { sqft: null, confirmed: false } });
 });

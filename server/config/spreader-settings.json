@@ -390,7 +390,7 @@
   "weighTestOnly": [
     {
       "productMatch": "Snapshot 2.5TG",
-      "reason": "EPA 62719-175 prints no LESCO rotary dial number (1 lb = 0.75 qt = 3 cups). Weigh dose for bed area and spread in two crossing passes."
+      "reason": "EPA 62719-175 prints no LESCO rotary dial number (1 lb = 0.75 qt = 3 cups). Put down 1 cup per 100 sq ft of bed in two crossing passes."
     },
     {
       "productMatch": "LESCO Stonewall 0.43% 0-0-8",
