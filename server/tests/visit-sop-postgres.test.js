@@ -265,6 +265,9 @@ describeDb('SOP on the job (PostgreSQL)', () => {
       const pdf = await fetch(`http://127.0.0.1:${server.address().port}${sop.body.service.pdfUrl}`, { headers: { Authorization: `Bearer ${token}` } });
       expect(pdf.headers.get('content-type')).toBe('application/pdf');
       expect(pdf.headers.get('content-disposition')).toContain(sop.body.revision);
+      const trapping = await visit('rodent_trapping', { technician_id: technicianId, scheduled_date: etDateString() });
+      const { rows } = (await call(`visit-sop/${trapping}`)).body.priceList[0];
+      expect(rows).toContainEqual({ label: 'Each extra check', price: '$95' });
       const report = { revision: sop.body.revision, step: sop.body.primaryLines[0], note: 'The order is wrong' };
       expect((await call(`visit-sop/${other}`)).status).toBe(404);
       expect((await call(`visit-sop/${other}/reports`, report)).status).toBe(404);

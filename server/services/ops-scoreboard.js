@@ -229,25 +229,16 @@ async function computeAiCallShare({ from, to }, conn) {
 // and `self_booking_id: bookingRow.id` on the same insert) OR source =
 // 'reservice_link'.
 //
-// GAP (reported, not guessed): a customer accepting an estimate online goes
-// through slot-reservation.js's reserveSlot() -> commitReservation(). Neither
-// function stamps scheduled_services.source or booking_source — reserveSlot's
-// insert (slot-reservation.js, the hold write) and commitReservation's update
-// only set customer_id/reservation_service_mix, never `source` — so that row
-// keeps the column's own DB default, 'admin' (migration
-// 20260401000048_self_scheduling.js). Staff has no code path found that
-// inserts a NEW scheduled_services row with source_estimate_id set (staff
-// tooling in admin-schedule.js/admin-estimates.js only UPDATEs
-// source_estimate_id on an existing row, e.g. re-linking); the only writers
-// of a fresh row with source_estimate_id set are the customer-facing accept
-// flow (slot-reservation.js, estimate-converter.js standalone companion
-// rows) and the self-serve wizard (self_booking_id path, bucketed above).
-// So the prod combo "source='admin' AND source_estimate_id set" (37 rows /
-// 30d) is most likely customer self-serve, mislabeled by omission — but per
-// the brief's instruction, since it is NOT distinguishable from a staff
-// conversion by the data alone (source literally reads 'admin', the same
-// value a staff-created row defaults to), these are counted as STAFF here,
-// not guessed into customer_self_serve. Flagged in `notes`.
+// A customer accepting an estimate online books through slot-reservation.js,
+// which never stamps `source`, so the row keeps the column default 'admin'.
+// Two records on file name the customer (customerBookedIds):
+//   - the visit is the exact hold a customer's browser started on that
+//     estimate (audit_log estimate_hold_started, kept since 2026-11-05);
+//   - the accept itself added the visit (estimate-converter.js's
+//     "Auto-scheduled from estimate" rows) and the estimate was accepted by
+//     the customer (price_locked_by 'customer_accept').
+// source_estimate_id alone proves nothing: staff bookings are linked to
+// estimates too, so a row with neither record stays staff.
 // An AI request the office turned down (cancelled or skipped while still
 // unconfirmed: outbound-review-confirm.js treats exactly these as rejections)
 // never became a booking. It is left out of every bucket and counted as
@@ -259,9 +250,31 @@ function isRejectedAiRequest(row) {
     && !row.customer_confirmed;
 }
 
-function classifyBooking(row) {
+const AUTO_SCHEDULED_NOTE = 'Auto-scheduled from estimate #';
+
+async function customerBookedIds(rows, conn) {
+  const linked = rows.filter((row) => row.source_estimate_id != null);
+  if (!linked.length) return new Set();
+  const estimateIds = [...new Set(linked.map((row) => row.source_estimate_id))];
+  const [holds, accepted] = await Promise.all([
+    conn('audit_log')
+      .where('actor_type', 'customer')
+      .where('action', 'estimate_hold_started')
+      .where('resource_type', 'estimate')
+      .whereIn('resource_id', estimateIds)
+      .select('resource_id', 'metadata'),
+    conn('estimates').where('price_locked_by', 'customer_accept').whereIn('id', estimateIds).select('id'),
+  ]);
+  const picked = new Set(holds.map((hold) => `${hold.resource_id}:${metadataObject(hold.metadata).scheduled_service_id}`));
+  const acceptedIds = new Set(accepted.map((estimate) => estimate.id));
+  return new Set(linked.filter((row) => picked.has(`${row.source_estimate_id}:${row.id}`)
+    || (acceptedIds.has(row.source_estimate_id) && String(row.notes || '').startsWith(AUTO_SCHEDULED_NOTE)))
+    .map((row) => row.id));
+}
+
+function classifyBooking(row, customerBooked = new Set()) {
   if (AI_BOOKING_SOURCE_ACTIONS.has(row.source_action)) return 'ai';
-  if (row.self_booking_id != null || row.source === 'reservice_link') return 'customer_self_serve';
+  if (row.self_booking_id != null || row.source === 'reservice_link' || customerBooked.has(row.id)) return 'customer_self_serve';
   return 'staff';
 }
 
@@ -275,14 +288,15 @@ async function computeBookingsWithoutStaff({ from, to }, conn) {
     'created_at',
     from,
     to,
-  ).select('source_action', 'self_booking_id', 'source', 'status', 'customer_confirmed');
+  ).select('id', 'source_estimate_id', 'notes', 'source_action', 'self_booking_id', 'source', 'status', 'customer_confirmed');
+  const customerBooked = await customerBookedIds(rows, conn);
   const counts = { ai: 0, customer_self_serve: 0, staff: 0 };
   let aiPendingReview = 0;
   let aiRejected = 0;
   for (const row of rows) {
     if (isRejectedAiRequest(row)) aiRejected += 1;
     else if (isUnreviewedDispatchOwned(row)) aiPendingReview += 1;
-    else counts[classifyBooking(row)] += 1;
+    else counts[classifyBooking(row, customerBooked)] += 1;
   }
   const total = counts.ai + counts.customer_self_serve + counts.staff;
   const withoutStaff = counts.ai + counts.customer_self_serve;
@@ -485,11 +499,8 @@ async function computeAiRouteDays({ from, to }, conn) {
 async function computeOpsScoreboard(range = {}, conn = db) {
   const window = resolveWindow(range);
   const notes = [
-    'bookings_without_staff: rows with source=\'admin\' (including those with '
-      + 'source_estimate_id set — the customer-facing estimate-accept flow never '
-      + 'stamps a distinct source) are counted as staff, not customer '
-      + 'self-serve, because the data does not distinguish a staff conversion '
-      + 'from a customer accept in that case. See ops-scoreboard.js comments.',
+    'bookings_without_staff: a visit from an estimate counts as customer self-serve when the customer picked its time '
+      + 'online or their own online accept added it. Picks are on record since 2026-11-05; earlier ones count as staff.',
     'drive_minutes_per_stop: average en-route → arrived minutes from the '
       + 'technician\'s status taps; van GPS trips are reported only as total '
       + 'driving because they are not linked to stops. See ops-scoreboard.js.',

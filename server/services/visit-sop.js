@@ -96,10 +96,21 @@ async function savedSop(visitId, conn) {
  * `labelCheck` adds the quoted label directions, which wait on EPA: only for the screen and the PDF.
  */
 const loadVisitSop = async (visitId, conn = db, { labelCheck = false } = {}) => await savedSop(visitId, conn)
-  || require('./pretreat-card').withPretreatCard(await currentSop(visitId, conn, labelCheck), conn, visitId);
+  || withPriceList(await require('./pretreat-card').withPretreatCard(await currentSop(visitId, conn, labelCheck), conn, visitId), conn);
 
-// The wording once per revision. generatedDate is the day it was opened, and a pre-treat's card is one job's: neither is part of the SOP.
-async function keepRevision(conn, { generatedDate: _opened, pretreat: _card, ...content }) {
+// Today's customer prices for the service (owner 2026-12-28), beside the SOP: prices change without a new revision, so none is saved with it.
+async function withPriceList(sop, conn = db) {
+  if (!sop?.available) return sop;
+  const priceList = await require('./visit-price').priceListFor(sop.service.serviceKey, conn).catch((err) => {
+    logger.warn(`[visit-sop] price list not read for ${sop.service.serviceKey}: ${err.message}`);
+    return [];
+  });
+  return priceList.length ? { ...sop, priceList } : sop;
+}
+
+// The wording once per revision. generatedDate is the day it was opened, the price list that day's, and a pre-treat's card one job's:
+// none is part of the SOP.
+async function keepRevision(conn, { generatedDate: _opened, priceList: _prices, pretreat: _card, ...content }) {
   await conn('sop_revisions').insert({ revision: content.revision, service_name: content.service.name, content: JSON.stringify(content) })
     .onConflict('revision').ignore();
   return content.revision;
@@ -123,4 +134,4 @@ async function saveVisitSop(visitId, conn = db) {
   }
 }
 
-module.exports = { loadVisitSop, saveVisitSop, keepRevision };
+module.exports = { loadVisitSop, withPriceList, saveVisitSop, keepRevision };

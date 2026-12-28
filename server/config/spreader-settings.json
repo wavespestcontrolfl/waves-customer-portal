@@ -97,11 +97,11 @@
     },
     {
       "productMatch": "LESCO Dimension 0.21% 18-0-10",
-      "lbPer1000": 2.78,
-      "setting": 9,
-      "bagSetting": 13,
-      "basis": "label_minus_4",
-      "source": "SGN 240 herbicide+fertilizer bag table (#13=2.72 lb); Fable 5.2 models bracket 2.5-3.0 lb at #9.",
+      "lbPer1000": 4.04,
+      "setting": 11,
+      "bagSetting": 15,
+      "basis": "math_estimate",
+      "source": "Label rate 4.04 lb (EPA 10404-87, Coastal South, high-cut turf); the label's own setting table is blank. #11 is where our other SGN 230-240 bags start at 4.0-4.2 lb, and two notches of 0.6 lb above this bag's #9 at 2.78 lb.",
       "note": "Pre-emergent pesticide + fertilizer: water in 0.5 in within 14 days."
     },
     {

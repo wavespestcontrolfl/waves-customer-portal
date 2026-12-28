@@ -500,7 +500,7 @@ describe('8. Season 2027 note & pre-emergent/nitrogen budget (owner 2026-12-07 f
   });
 
   test('annual nitrogen stays at 2.98 lb N per 1,000 sq ft (well under 4 lb cap) with 0.0 lb N in Nov/Dec', () => {
-    // Feb 0.50 + Apr 0.75 + May 1.00 + Oct 0.73 = 2.98 lb N/1k/yr (9x: R2 0.50 + R3 0.75 + R4 1.00 + R8 0.73 = 2.98)
+    // Feb 0.50 + Apr 0.75 + May 1.00 + Oct 0.73 = 2.98 lb N/1k/yr (9x: R2 0.73 + R3 0.75 + R4 1.00 + R8 0.73 = 3.21)
     const annual = 0.5 + 0.75 + 1.0 + 0.73;
     expect(annual).toBeCloseTo(2.98, 2);
     expect(annual).toBeLessThan(4);

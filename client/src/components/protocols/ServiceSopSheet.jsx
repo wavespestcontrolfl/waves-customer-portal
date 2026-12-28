@@ -8,7 +8,7 @@ import PdfActions from "../PdfActions";
 import ProductDocumentLink from "../ProductDocumentLink";
 import { Button } from "../ui";
 import PretreatCard from "./PretreatCard";
-import SheetRows, { InfoSheet } from "./SheetRows";
+import SheetRows, { InfoSheet, OpenRow, RowCard } from "./SheetRows";
 
 /** A link's look. `document` is what ProductDocumentLink opens inside the portal; without one it is a link to `href`. */
 export function DocLink({ href, document = { product: {} }, children }) {
@@ -48,6 +48,7 @@ function SopContent({ sop, pdf, layer, onProduct }) {
     {sop.products.length > 0 && <Section title="Products">{sop.products.map((product, i) => <ProductSlide key={i} product={product} onOpen={onProduct && (() => onProduct(product))} />)}</Section>}
     {/* An SOP saved with a visit before 2026-12-25 names no equipment. */}
     <EquipmentSection gear={sop.gear} layer={layer} />
+    {(sop.priceList || []).map(({ title, rows }) => <RowCard key={title} title={title}>{rows.map(({ label, price }) => <OpenRow key={label} name={label} value={price} />)}</RowCard>)}
     <SheetRows title={safety} lines={[sop.labels.notice, ...sop.safetyRules]} />
     <SheetRows title={steps} lines={mainSteps(sop)} ordered />
     <SheetRows title={ifNeeded} lines={sop.secondaryLines} />
