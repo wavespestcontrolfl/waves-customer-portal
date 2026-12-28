@@ -18,6 +18,7 @@ describe('reading a cart', () => {
     ['an entity it never declared', cart(item({ name: '&e;' }))],
     ['another currency', cart(item({ currency: 'CAD' }))],
     ['a negative price', cart(item({ price: '-1.00' }))],
+    ['a part of a cent', cart(item({ price: '1.005' }))],
     ['a price in words', cart(item({ price: '1e3' }))],
     ['half a piece', cart(item({ quantity: 1.5 }))],
     ['no pieces', cart(item({ quantity: 0 }))],
@@ -33,7 +34,7 @@ describe('reading a cart', () => {
 });
 
 describe('reading an answer', () => {
-  test.each([[answer(200), 200], [answer(401), 401], ['<html>200</html>', null], ['', null], [answer('2OO'), null], ['<cXML><Response/></cXML>', null]])('%s', (xml, code) => expect(cxml.readStatus(xml)).toBe(code));
+  test.each([[answer(200), 200], [answer(401), 401], ['<html>200</html>', null], ['', null], [answer('2OO'), null], ['<cXML><Response><Status code="401"/><Status code="200"/></Response></cXML>', null], ['<cXML><Response><Status code="401"/></Response><Response><Status code="200"/></Response></cXML>', null], ['<cXML><Response/></cXML>', null]])('%s', (xml, code) => expect(cxml.readStatus(xml)).toBe(code));
   const page = (url, code = 200) => cxml.readSetup(answer(code, `<PunchOutSetupResponse><StartPage><URL>${url}</URL></StartPage></PunchOutSetupResponse>`));
   test('sends staff only to an https page on amazon.com', () => {
     expect(page('https://www.amazon.com/eprocurement/punchout?a=1&amp;b=2')).toBe('https://www.amazon.com/eprocurement/punchout?a=1&b=2');
@@ -45,7 +46,7 @@ describe('reading an answer', () => {
 describe('the order', () => {
   const header = { login: 'login-1', secret: 's<&1', live: false, payloadId: 'p-1@waves-portal', at: new Date('2026-12-28T04:00:00Z') };
   const { lines } = cxml.readCart(cart(item() + item({ quantity: 1, price: '3.99', aux: `${SESSION},2`, asin: 'B000EXMPL2' })));
-  const build = (live) => cxml.orderRequest({ ...header, live }, { poNumber: 'WAVES-1', userEmail: 'buyer@example.com', lines, totalCents: 2899, shippingCents: null, taxCents: null });
+  const build = (live, over) => cxml.orderRequest({ ...header, live }, { poNumber: 'WAVES-1', userEmail: 'buyer@example.com', lines, itemCents: 2899, shippingCents: null, taxCents: null, ...over });
   test('carries every line with the cart number Amazon gave it, and our address', () => {
     const xml = build(false);
     expect(xml).toContain('<ItemOut quantity="2" lineNumber="1"><ItemID><SupplierPartID>B000EXMPL1</SupplierPartID><SupplierPartAuxiliaryID>135-4871846-5290837,1</SupplierPartAuxiliaryID>');
@@ -55,6 +56,13 @@ describe('the order', () => {
     expect(xml).toContain('<SharedSecret>s&lt;&amp;1</SharedSecret>');
     expect(xml).not.toMatch(/<Tax>|<Shipping>/);
   });
+  test('the total is the items alone, with shipping and tax next to it', () => {
+    const xml = build(false, { shippingCents: 599, taxCents: 203 });
+    expect(xml).toContain('<Total><Money currency="USD">28.99</Money></Total>');
+    expect(xml).toContain('<Shipping><Money currency="USD">5.99</Money>');
+    expect(xml).toContain('<Tax><Money currency="USD">2.03</Money>');
+  });
+  test('reads a price with zeros after the cents', () => expect(cxml.readCart(cart(item({ price: '12.5000' }))).itemCents).toBe(2500));
   test('says test unless it is told live', () => {
     expect(build(false)).toContain('<Request deploymentMode="test">');
     expect(build(true)).toContain('<Request deploymentMode="production">');

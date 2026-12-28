@@ -15,7 +15,7 @@ const MAX_LINES = 50; // Amazon refuses an order over either
 const MAX_QUANTITY = 999;
 const AUXILIARY_ID = /^(\d{3}-\d{7}-\d{7}),(\d{1,3})$/;
 const ITEM_ID = /^[A-Z0-9]{10}$/;
-const MONEY = /^\d{1,7}(\.\d{1,4})?$/;
+const MONEY = /^\d{1,7}(\.\d{1,2}0{0,2})?$/; // whole cents: a part of a cent, times a quantity, would not add up to what Amazon charges
 
 const ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' };
 // Control characters are not allowed in XML at all, even escaped.
@@ -42,7 +42,8 @@ function shipTo() {
   return { street, city, state, zip };
 }
 
-function orderRequest(header, { poNumber, userEmail, lines, totalCents, shippingCents, taxCents }) {
+/** The order. cXML's Total is the items alone: shipping and tax are said next to it, never in it. */
+function orderRequest(header, { poNumber, userEmail, lines, itemCents, shippingCents, taxCents }) {
   const to = shipTo();
   const address = '<Address isoCountryCode="US" addressID="waves"><Name xml:lang="en">Waves Pest Control</Name><PostalAddress name="default"><DeliverTo>Waves Pest Control</DeliverTo>'
     + `<Street>${esc(to.street)}</Street><City>${esc(to.city)}</City><State>${esc(to.state)}</State><PostalCode>${esc(to.zip)}</PostalCode><Country isoCountryCode="US">United States</Country></PostalAddress>`
@@ -51,7 +52,7 @@ function orderRequest(header, { poNumber, userEmail, lines, totalCents, shipping
     + `<ItemDetail><UnitPrice>${money(line.unitCents)}</UnitPrice><Description xml:lang="en">${esc(line.name)}</Description><UnitOfMeasure>${esc(line.unit)}</UnitOfMeasure>`
     + `<Classification domain="UNSPSC">${esc(line.classification)}</Classification></ItemDetail></ItemOut>`).join('');
   const extra = (tag, cents) => (cents == null ? '' : `<${tag}>${money(cents)}<Description xml:lang="en">${tag}</Description></${tag}>`);
-  return message(header, `<OrderRequest><OrderRequestHeader orderID="${esc(poNumber)}" orderDate="${header.at.toISOString()}" type="new"><Total>${money(totalCents)}</Total>`
+  return message(header, `<OrderRequest><OrderRequestHeader orderID="${esc(poNumber)}" orderDate="${header.at.toISOString()}" type="new"><Total>${money(itemCents)}</Total>`
     + `<ShipTo>${address}</ShipTo><BillTo>${address}</BillTo>${extra('Shipping', shippingCents)}${extra('Tax', taxCents)}<Extrinsic name="UserEmail">${esc(userEmail)}</Extrinsic></OrderRequestHeader>${items}</OrderRequest>`);
 }
 
@@ -107,10 +108,11 @@ function readCart(xml) {
   return { buyerCookie: text(first(order, 'BuyerCookie')), lines, itemCents, shippingCents, taxCents, totalCents: itemCents + (shippingCents || 0) + (taxCents || 0) };
 }
 
-/** cXML status code of an answer, or null when it says none we can read. */
+/** cXML status code of an answer, or null when it does not say exactly one. */
 function readStatus(xml) {
   try {
-    const code = first(parse(xml), 'Response', 'Status')?.$?.code;
+    const answers = (parse(xml).Response || []).flatMap((response) => response.Status || []);
+    const code = answers.length === 1 ? answers[0].$?.code : null;
     return /^\d{3}$/.test(code) ? Number(code) : null;
   } catch { return null; }
 }

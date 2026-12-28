@@ -37,11 +37,27 @@ const refuse = (message, code, statusCode = 409) => Object.assign(new Error(mess
 const hashOf = (token) => createHash('sha256').update(token).digest('hex');
 const alertKey = (cartId) => `amazon-order:${cartId}`;
 
-/** Amazon's settings, or null when one is missing. `live` only for an exact 'true': anything else is Amazon's test connection. */
+const ORDER_HOST = /(^|\.)(amazon|amazonsedi)\.com$/; // the order carries the secret: it goes to Amazon only
+function isAmazonAddress(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && ORDER_HOST.test(url.hostname);
+  } catch { return false; }
+}
+
+/**
+ * Amazon's settings, or null when one is missing or wrong. `live` only for an exact 'true': anything else is Amazon's test
+ * connection. `extraCents`: the most Amazon's own order safeguards let an order cost over its cart (price and shipping). Real
+ * orders need it, because without a limit on Amazon's side ours would not hold.
+ */
 function settings(env = process.env) {
   const found = { login: env.AMAZON_PUNCHOUT_LOGIN, secret: env.AMAZON_PUNCHOUT_SECRET, userEmail: env.AMAZON_PUNCHOUT_USER_EMAIL, orderUrl: env.AMAZON_PUNCHOUT_ORDER_URL };
   if (!Object.values(found).every((value) => String(value || '').trim())) return null;
-  return { ...found, live: env.AMAZON_PUNCHOUT_LIVE === 'true' };
+  if (!isAmazonAddress(found.orderUrl)) return null;
+  const live = env.AMAZON_PUNCHOUT_LIVE === 'true';
+  const extra = String(env.AMAZON_PUNCHOUT_MAX_EXTRA_CENTS || '').trim();
+  if (live && !/^\d{1,5}$/.test(extra)) return null;
+  return { ...found, live, extraCents: Number(extra) || 0 };
 }
 
 function mustBeOn(env) {
@@ -90,8 +106,8 @@ async function receiveCart({ token, xml, now = new Date() }) {
   return stored === 1 ? { empty: false } : false;
 }
 
-// Without Amazon's own tax the limits count 10% more than the items, so tax never takes an order past one.
-const countedCents = (cart) => cart.total_cents + (cart.tax_cents == null ? Math.ceil(cart.item_cents * 0.1) : 0);
+// The most the order can cost: what Amazon lets it go over the cart, and 10% of the items when the cart does not say the tax.
+const countedCents = (cart, { extraCents }) => cart.total_cents + extraCents + (cart.tax_cents == null ? Math.ceil(cart.item_cents * 0.1) : 0);
 
 /** The one limit check for Amazon orders, or null. Buy calls it under CAPS_LOCK_KEY. */
 async function limitCheck(conn, { now, env }) {
@@ -127,7 +143,7 @@ async function claimCart(trx, { cartId, totalCents, adminId, config, env }) {
   const no = cartRefusal(cart, { totalCents, config, now });
   if (no) throw no;
   if (await unsettled(trx).first('id')) throw refuse('Check the last Amazon order first.', 'order_unclear');
-  const cents = countedCents(cart);
+  const cents = countedCents(cart, config);
   const over = (await limitCheck(trx, { now, env }))(cents);
   if (over) throw refuse(`${whyWords(over)}. Nothing was ordered.`, over);
   const vendor = await trx('vendors').where({ code: VENDOR_CODE }).first('id');
@@ -172,7 +188,7 @@ const readOutcome = (code) => {
 async function buyCart({ cartId, totalCents, adminId, env = process.env, fetchImpl = fetch }) {
   const config = mustBeOn(env);
   const { cart, order, poNumber } = await db.transaction((trx) => claimCart(trx, { cartId, totalCents, adminId, config, env }));
-  const body = cxml.orderRequest(headerOf(config), { poNumber, userEmail: config.userEmail, lines: cart.lines, totalCents: cart.total_cents, shippingCents: cart.shipping_cents, taxCents: cart.tax_cents });
+  const body = cxml.orderRequest(headerOf(config), { poNumber, userEmail: config.userEmail, lines: cart.lines, itemCents: cart.item_cents, shippingCents: cart.shipping_cents, taxCents: cart.tax_cents });
   const code = await post(config.orderUrl, body, fetchImpl).then(cxml.readStatus).catch((err) => {
     logger.error(`[amazon-cart] ${cart.id} order sent, no answer: ${err.name}`);
     return null;
@@ -189,11 +205,15 @@ async function markDeadOrders({ conn = db, now = new Date() } = {}) {
   return dead.length;
 }
 
-/** What a person saw on Amazon for an unclear order. Not there: it stops counting toward the limits. */
+/**
+ * What a person saw on Amazon. An unclear order: it is there or not. One that was sent: only that Amazon refused it later,
+ * by email. Not there or refused: it stops counting toward the limits, and the row keeps who said so.
+ */
 async function answerUnclear({ cartId, wentThrough, adminId }) {
   return db.transaction(async (trx) => {
     await lockLimits(trx);
-    const order = await unsettled(trx).where({ amazon_cart_id: cartId, status: 'needs_review' }).forUpdate().first();
+    const order = await amazonOrders(trx).where({ amazon_cart_id: cartId }).whereIn('status', wentThrough ? ['needs_review'] : ['needs_review', 'placed'])
+      .whereRaw("NULLIF(evidence->>'revokedAt', '') IS NULL").forUpdate().first();
     if (!order) throw refuse('This order was already checked.', 'cart_used');
     const now = new Date();
     const seen = wentThrough ? { confirmedBy: adminId, confirmedAt: now.toISOString() } : { revokedBy: adminId, revokedAt: now.toISOString() };
@@ -236,7 +256,7 @@ async function readAmazonCarts({ env = process.env, now = new Date() } = {}) {
   const blocked = (cart) => {
     if (!config) return 'Amazon ordering is switched off.';
     if (unclear) return 'Check the last Amazon order first.';
-    const over = limitOf(countedCents(cart));
+    const over = limitOf(countedCents(cart, config));
     return over && whyWords(over);
   };
   return { on: Boolean(config), carts: rows.map((row) => cartView(row, { config, blocked, now })) };

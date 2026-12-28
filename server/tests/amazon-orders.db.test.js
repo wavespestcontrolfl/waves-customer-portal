@@ -17,7 +17,7 @@ const { monthlySpentCents } = require('../services/procurement/order-dispatch');
 jest.setTimeout(60000);
 const env = {
   GATE_AMAZON_PUNCHOUT: 'true', AMAZON_PUNCHOUT_LOGIN: 'login-1', AMAZON_PUNCHOUT_SECRET: 'secret-1', AMAZON_PUNCHOUT_USER_EMAIL: 'buyer@example.com',
-  AMAZON_PUNCHOUT_ORDER_URL: 'https://orders.example.com/po', AUTO_ORDER_MAX_PER_ORDER_CENTS: '35000', AUTO_ORDER_MAX_MONTHLY_CENTS: '40000',
+  AMAZON_PUNCHOUT_ORDER_URL: 'https://orders.amazonsedi.com/po', AUTO_ORDER_MAX_PER_ORDER_CENTS: '35000', AUTO_ORDER_MAX_MONTHLY_CENTS: '40000',
 };
 const SESSION = '135-4871846-5290837';
 const cartXml = ({ cookie, price = '100.00', quantity = 1, header = '<Tax><Money currency="USD">7.00</Money></Tax>', items = null }) => `<cXML><Message><PunchOutOrderMessage><BuyerCookie>${cookie}</BuyerCookie><PunchOutOrderMessageHeader>${header}</PunchOutOrderMessageHeader>${items ?? `<ItemIn quantity="${quantity}"><ItemID><SupplierPartID>B000EXMPL1</SupplierPartID><SupplierPartAuxiliaryID>${SESSION},1</SupplierPartAuxiliaryID></ItemID><ItemDetail><UnitPrice><Money currency="USD">${price}</Money></UnitPrice><Description>Synthetic item</Description><UnitOfMeasure>EA</UnitOfMeasure><Classification>1</Classification></ItemDetail></ItemIn>`}</PunchOutOrderMessage></Message></cXML>`;
@@ -56,12 +56,14 @@ const SKIP = !process.env.DATABASE_URL;
     test('asks the test address unless live is exactly true, and keeps only a hash of the token', async () => {
       const { url, to, token } = await open({ AMAZON_PUNCHOUT_LIVE: 'TRUE' });
       expect([url, to]).toEqual(['https://www.amazon.com/start', 'https://abintegrations.amazon.com/punchout/test']);
-      expect((await open({ AMAZON_PUNCHOUT_LIVE: 'true' })).to).toBe('https://abintegrations.amazon.com/punchout');
+      expect((await open({ AMAZON_PUNCHOUT_LIVE: 'true', AMAZON_PUNCHOUT_MAX_EXTRA_CENTS: '1000' })).to).toBe('https://abintegrations.amazon.com/punchout');
       const rows = await mockTrx('amazon_carts').where({ return_token_hash: createHash('sha256').update(token).digest('hex') });
       expect(rows).toHaveLength(1);
       expect(JSON.stringify(rows)).not.toContain(token);
     });
-    test.each([['the switch off', { GATE_AMAZON_PUNCHOUT: '1' }], ['no login saved', { AMAZON_PUNCHOUT_SECRET: '' }]])('%s: Amazon is not asked', async (_, over) => {
+    test.each([['the switch off', { GATE_AMAZON_PUNCHOUT: '1' }], ['no login saved', { AMAZON_PUNCHOUT_SECRET: '' }],
+      ['an order address that is not Amazon', { AMAZON_PUNCHOUT_ORDER_URL: 'https://amazonsedi.com.example.com/po' }], ['an order address without https', { AMAZON_PUNCHOUT_ORDER_URL: 'http://orders.amazonsedi.com/po' }],
+      ['live, with no limit set on Amazon', { AMAZON_PUNCHOUT_LIVE: 'true' }]])('%s: Amazon is not asked', async (_, over) => {
       await expect(open(over)).rejects.toMatchObject({ code: 'switched_off' });
     });
     test('the address works once, and only for its own cart', async () => {
@@ -94,6 +96,7 @@ const SKIP = !process.env.DATABASE_URL;
       const [to, { body, redirect }] = fetchImpl.mock.calls[0];
       expect([to, redirect]).toEqual([env.AMAZON_PUNCHOUT_ORDER_URL, 'error']);
       expect(body).toContain(`${SESSION},1</SupplierPartAuxiliaryID>`);
+      expect(body).toContain('<Total><Money currency="USD">100.00</Money></Total>');
       expect(await order(cart)).toMatchObject({ status: 'placed', amount_cents: 10700, restock_request_id: null, request_payload: { boughtBy: admin, testMode: true } });
       expect(await monthlySpentCents(mockTrx)).toBe(before + 10700);
       await expect(buy(cart, fetchImpl)).rejects.toMatchObject({ code: 'cart_used' });
@@ -130,6 +133,16 @@ const SKIP = !process.env.DATABASE_URL;
       await buy(cart, status(503));
       await amazon.answerUnclear({ cartId: cart.id, wentThrough: true, adminId: admin });
       expect(await shown(cart)).toMatchObject({ state: 'sent' });
+      await expect(amazon.answerUnclear({ cartId: cart.id, wentThrough: true, adminId: admin })).rejects.toMatchObject({ code: 'cart_used' });
+    });
+    test('sent, then refused by email: it stops counting, once, and the row says who said so', async () => {
+      const before = await monthlySpentCents(mockTrx);
+      const cart = await waiting();
+      await buy(cart, status(200));
+      await expect(amazon.answerUnclear({ cartId: cart.id, wentThrough: true, adminId: admin })).rejects.toMatchObject({ code: 'cart_used' });
+      await amazon.answerUnclear({ cartId: cart.id, wentThrough: false, adminId: admin });
+      expect(await monthlySpentCents(mockTrx)).toBe(before);
+      expect((await order(cart)).evidence).toMatchObject({ revokedBy: admin });
       await expect(amazon.answerUnclear({ cartId: cart.id, wentThrough: false, adminId: admin })).rejects.toMatchObject({ code: 'cart_used' });
     });
     test('a clear no: not counted, and the cart is not offered again', async () => {
@@ -152,7 +165,8 @@ const SKIP = !process.env.DATABASE_URL;
       ['no tax given, and tax could take it over', { price: '330.00', header: '' }, {}, 'over_per_order_cap'],
       ['over the limit for the month', {}, { AUTO_ORDER_MAX_MONTHLY_CENTS: '10699' }, 'over_monthly_cap'],
       ['no limit set', {}, { AUTO_ORDER_MAX_MONTHLY_CENTS: '' }, 'caps_unconfigured'],
-      ['filled on the test connection, live now', {}, { AMAZON_PUNCHOUT_LIVE: 'true' }, 'switch_changed'],
+      ['filled on the test connection, live now', {}, { AMAZON_PUNCHOUT_LIVE: 'true', AMAZON_PUNCHOUT_MAX_EXTRA_CENTS: '0' }, 'switch_changed'],
+      ['what Amazon may add could take it over', { price: '320.00', header: '<Tax><Money currency="USD">22.40</Money></Tax>' }, { AMAZON_PUNCHOUT_MAX_EXTRA_CENTS: '1000' }, 'over_per_order_cap'],
       ['switched off', {}, { GATE_AMAZON_PUNCHOUT: '' }, 'switched_off'],
     ])('%s: nothing is sent', async (_, filled, over, code) => {
       await mockTrx('vendor_orders').whereNull('evidence').orWhereNotNull('evidence').update({ created_at: new Date(0) }); // an empty month
