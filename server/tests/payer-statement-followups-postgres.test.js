@@ -89,4 +89,33 @@ describeDb('statement reminders whose email fails', () => {
     expect(mockSendOne).toHaveBeenCalledTimes(4);
     expect(await sequence()).toMatchObject({ status: 'active', step_index: 1 });
   });
+
+  test('an outage, then a blocked address on the second try: "Send now" reaches the office once the block is cleared', async () => {
+    mockSendOne.mockRejectedValueOnce(rejected(503));
+    await step();
+    const { ap_email: email } = await db('payers').where({ id: payerId }).first();
+    await db('email_suppressions').insert({ email, suppression_type: 'bounce', status: 'active' });
+    try {
+      await step();
+    } finally {
+      await db('email_suppressions').where({ email }).del();
+    }
+    expect(mockSendOne).toHaveBeenCalledTimes(1);
+    expect((await sequence()).status).toBe('paused');
+
+    await Followups.resumeSequence(statementId);
+    expect(await Followups.fireStep(statementId, 0, { forceRetry: true })).toMatchObject({ fired: true });
+    expect(mockSendOne).toHaveBeenCalledTimes(2);
+    expect(await sequence()).toMatchObject({ status: 'active', step_index: 1 });
+  });
+
+  test('"Send now" during an outage does not use up the next "Send now"', async () => {
+    const sendNow = () => Followups.fireStep(statementId, 0, { forceRetry: true });
+    mockSendOne.mockRejectedValueOnce(rejected(503));
+    await sendNow();
+    expect((await sequence()).status).toBe('paused');
+    await Followups.resumeSequence(statementId);
+    expect(await sendNow()).toMatchObject({ fired: true });
+    expect(mockSendOne).toHaveBeenCalledTimes(2);
+  });
 });

@@ -162,9 +162,10 @@ async function sendFollowupEmail(stmt, step, { forceRetry = false, failedAttempt
     categories: ['payer_statement_followup', step.id],
     suppressionGroupKey: 'transactional_required',
   };
-  let result = await sendUnderKey(send, forceRetry ? await forcedRetryKey(baseKey, db) : baseKey);
+  const keyToUse = async (key) => (forceRetry ? forcedRetryKey(key, db) : key);
+  let result = await sendUnderKey(send, await keyToUse(baseKey));
   for (let n = 1; n <= failedAttempts && result.unconfirmed; n += 1) {
-    result = await sendUnderKey(send, `${baseKey}:t${n}`);
+    result = await sendUnderKey(send, await keyToUse(`${baseKey}:t${n}`));
   }
   return result;
 }
@@ -204,9 +205,9 @@ async function sendUnderKey(send, idempotencyKey) {
 // a pause or a settled statement that landed during the send stays as it is.
 async function recordFailedSend(stmt, seq, result, { forceRetry }) {
   const reason = result.reason || result.error || 'delivery_failed';
-  const failedRun = result.retryable && !forceRetry;
-  const failedAttempts = (seq.failed_attempts || 0) + (failedRun ? 1 : 0);
-  const tryAgain = failedRun && failedAttempts % config.maxFailedAttempts !== 0;
+  // An office send counts too: its own unconfirmed key must not hold up the next one.
+  const failedAttempts = (seq.failed_attempts || 0) + (result.retryable ? 1 : 0);
+  const tryAgain = result.retryable && !forceRetry && failedAttempts % config.maxFailedAttempts !== 0;
   await db('payer_statement_followups').where({ id: seq.id, status: 'active' }).update({
     failed_attempts: failedAttempts,
     updated_at: db.fn.now(),
