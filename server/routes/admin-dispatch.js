@@ -711,6 +711,32 @@ async function addonServiceKeys(scheduledServiceId) {
   }
 }
 
+// A lawn visit's tips are ranked by what the tech has CONFIRMED on this
+// visit's CURRENT assessment (nothing until they confirm; the sheet asks
+// again once it does). The newest row is read whatever its state: after a
+// retake the new row is unconfirmed, and an older confirmed row it
+// superseded must not keep lifting tips (lawnFindingsFromAssessment
+// answers nothing for an unconfirmed row). Ranking only; a failed read
+// just loses the lift.
+async function lawnFindingsForVisit(svc, serviceLine) {
+  if (registryLineFor(serviceLine) !== 'lawn' || !svc.customer_id) return [];
+  const lawnAssessment = await db('lawn_assessments')
+    .where({ service_id: svc.id, customer_id: svc.customer_id })
+    .orderBy('created_at', 'desc')
+    .first('id', 'confirmed_by_tech', 'fungus_control', 'thatch_level', 'weed_suppression', 'stress_flags')
+    .catch(() => null);
+  // The named findings the technician kept on that same confirmed
+  // assessment's run (one run per assessment row, so a superseded row's run
+  // is never read). A failed read loses only these keys.
+  const lawnRun = lawnAssessment?.confirmed_by_tech === true && lawnAssessment.id
+    ? await db('lawn_assessment_runs')
+      .where({ assessment_id: lawnAssessment.id, customer_id: svc.customer_id })
+      .first('reviewed_findings', 'added_details')
+      .catch(() => null)
+    : null;
+  return [...lawnFindingsFromAssessment(lawnAssessment), ...lawnFindingsFromRun(lawnRun)];
+}
+
 // Every tip and blog post this customer was ever sent, with no cut-off, and
 // the day each last went (tips by id, posts by url): neither repeats until all
 // were seen (owner 2026-12-24, 2026-12-29). A failed read is an empty history.
@@ -814,29 +840,6 @@ router.get('/:serviceId/tech-tips', async (req, res, next) => {
       addonServiceKeys(svc.id),
     ]);
     const serviceLine = detectServiceLine(svc.service_type);
-    // A lawn visit's tips are ranked by what the tech has CONFIRMED on this
-    // visit's CURRENT assessment (nothing until they confirm; the sheet asks
-    // again once it does). The newest row is read whatever its state: after a
-    // retake the new row is unconfirmed, and an older confirmed row it
-    // superseded must not keep lifting tips (lawnFindingsFromAssessment
-    // answers nothing for an unconfirmed row). Ranking only; a failed read
-    // just loses the lift.
-    const lawnAssessment = registryLineFor(serviceLine) === 'lawn' && svc.customer_id
-      ? await db('lawn_assessments')
-        .where({ service_id: svc.id, customer_id: svc.customer_id })
-        .orderBy('created_at', 'desc')
-        .first('id', 'confirmed_by_tech', 'fungus_control', 'thatch_level', 'weed_suppression', 'stress_flags')
-        .catch(() => null)
-      : null;
-    // The named findings the technician kept on that same confirmed
-    // assessment's run (one run per assessment row, so a superseded row's run
-    // is never read). A failed read loses only these keys.
-    const lawnRun = lawnAssessment?.confirmed_by_tech === true && lawnAssessment.id
-      ? await db('lawn_assessment_runs')
-        .where({ assessment_id: lawnAssessment.id, customer_id: svc.customer_id })
-        .first('reviewed_findings', 'added_details')
-        .catch(() => null)
-      : null;
     // Tips with facts: the picker shows the words the completion freezes and
     // only the tips that fit this yard (grass, irrigation, the visit
     // address's county and city).
@@ -852,7 +855,7 @@ router.get('/:serviceId/tech-tips', async (req, res, next) => {
       serviceLine,
       serviceKey,
       serviceKeys: addonKeys,
-      findings: [...lawnFindingsFromAssessment(lawnAssessment), ...lawnFindingsFromRun(lawnRun)],
+      findings: await lawnFindingsForVisit(svc, serviceLine),
       date: /^\d{4}-\d{2}-\d{2}$/.test(visitDay || '') ? visitDay : new Date(),
       yard,
     });

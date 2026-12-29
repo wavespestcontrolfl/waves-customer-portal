@@ -961,7 +961,8 @@ describe('route wiring contracts', () => {
   });
 
   test('the block is read-only: no writes, comms, or transitions', () => {
-    const start = source.indexOf("router.get('/:serviceId/tech-tips'");
+    // from the helpers the route reads its history and findings with
+    const start = source.indexOf('async function lawnFindingsForVisit(');
     expect(start).toBeGreaterThan(-1);
     const closer = '} catch (err) { next(err); }\n});';
     const end = source.indexOf(closer, start);
