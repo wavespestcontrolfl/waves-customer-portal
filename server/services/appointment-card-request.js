@@ -2376,13 +2376,13 @@ function captureIntentFields(intent) {
 // `consentTextVersion`: the consent text version the requesting tab attested
 // (codex #5434 r1 P1) — validated current by the route before this runs, so
 // the intent minted for the page is stamped with the version it renders.
-async function loadSecureCardPageData(token, { consentTextVersion = null } = {}) {
+async function loadSecureCardPageData(token, { consentTextVersion = null, saveOnlyConsentTextVersion } = {}) {
   const request = await db('appointment_card_requests').where({ token }).first();
   if (!request) return null;
   // Standalone Auto Pay setup rows (kind='customer') have no visit to key
   // liveness/fees/plans on — their payload comes from the standalone module.
   if (request.kind === 'customer') {
-    return require('./autopay-setup-link').loadAutopaySetupPageData(request, { consentTextVersion });
+    return require('./autopay-setup-link').loadAutopaySetupPageData(request, { consentTextVersion, saveOnlyConsentTextVersion });
   }
 
   const visit = await db('scheduled_services')
@@ -4190,6 +4190,7 @@ module.exports = {
   isWithinApptCancelWindow,
   sendDeferredInvitationEmailLeg,
   resolveExemption,
+  resolveVisitPayerOrHold,
   renderTemplate,
   dateLineFor,
   LIVE_VISIT_STATUSES,

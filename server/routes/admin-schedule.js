@@ -28280,6 +28280,9 @@ router.get('/:id/card-request', async (req, res, next) => {
           prepayInvoiceId: request.prepay_invoice_id || null,
         }
         : null,
+      // The card screen asks about the one link it shows.
+      ...(req.query.requestId
+        ? { saved: await require('../services/visit-card-link').cardLinkSaved(visit, req.query.requestId) } : {}),
     });
   } catch (err) { next(err); }
 });
@@ -28306,41 +28309,23 @@ router.post('/:id/card-request', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// POST /api/admin/schedule/:id/card-request/in-person — Book at the Table
-// (owner 2026-11-02, GATE_IN_PERSON_CARD): the customer is at the table and
-// saves the card on the owner's phone. Same funnel as the text route, with
-// inline delivery (no text, no one-text claim) and the first-time-customers-
-// only ask rule lifted for this trigger alone; every other card rule still
-// applies. Dark gate answers 404 {enabled:false} like the other dark routes.
-router.post('/:id/card-request/in-person', requireAdmin, async (req, res, next) => {
+// The card screen (owner 2026-12-29, GATE_IN_PERSON_CARD): the code staff show a customer so they save a card, after a
+// booking or from the red card on any visit. `link` answers the page behind the code, `text` texts it. The office, or a
+// technician on a visit of their own. Policy lives in services/visit-card-link.js. A dark gate answers 404
+// {enabled:false} like the other dark routes.
+const cardScreen = (act, name) => async (req, res, next) => {
   try {
     if (!require('../config/feature-gates').inPersonCardLive()) return res.status(404).json({ enabled: false });
-    const visit = await db('scheduled_services')
-      .where({ id: req.params.id })
-      .first('id');
+    const visit = await technicianOwnsScheduledService(req, req.params.id)
+      && await db('scheduled_services').where({ id: req.params.id }).first();
     if (!visit) return res.status(404).json({ error: 'Scheduled service not found' });
-    const { requestCardForAppointment } = require('../services/appointment-card-request');
-    const result = await requestCardForAppointment({
-      scheduledServiceId: visit.id,
-      trigger: 'admin',
-      delivery: 'inline',
-      inPerson: true,
-    });
-    const body = { requested: result.requested, action: result.action, reason: result.reason };
-    if (result.action === 'link_created' && result.secureUrl) {
-      // The customer is at the table: if the estimate staff just accepted still needs
-      // its acceptance terms, mark this visit's pending request so the secure page asks
-      // for them and the card save / prepay choice wait for them. A read error fails the
-      // call (the sheet offers Try again) rather than leave the gate off. A refused mark
-      // (the customer already saved a card or chose prepay on their own phone through an
-      // earlier link) hands out no page: the terms could not be held for it.
-      const mark = await require('../services/in-person-handoff').markTermsRequired(visit.id);
-      if (mark.refused) return res.json({ requested: false, action: 'skipped', reason: 'customer_already_chose' });
-      body.secureUrl = result.secureUrl;
-    }
-    res.json(body);
-  } catch (err) { next(err); }
-});
+    const result = await require('../services/visit-card-link')[act](visit, { technician: isTechnicianRequest(req) });
+    logger.info(`[schedule] card screen ${name} for ${visit.id}: ${result.action} (${String(result.reason || '').split(':')[0]})`);
+    return res.json(result);
+  } catch (err) { return next(err); }
+};
+router.post('/:id/card-request/in-person', cardScreen('cardLinkForVisit', 'code'));
+router.post('/:id/card-request/in-person/text', cardScreen('textCardLinkForVisit', 'text'));
 
 // POST /api/admin/schedule/:id/regenerate-brief
 // Routes by brief type: WDO visits replay the tagger hook (unchanged

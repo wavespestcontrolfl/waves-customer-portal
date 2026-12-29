@@ -102,6 +102,12 @@ async function noticeAppliesFor(estimate) {
   return estimate?.status === 'accepted' && consumerNoticeApplies(estimate);
 }
 
+// Does the visit's estimate still need its terms or the Florida notice on the card page?
+async function visitNeedsTerms(visitId) {
+  const { estimate } = await linkedEstimateFor(visitId);
+  return Boolean((await termsContextFor(estimate)) || (await noticeAppliesFor(estimate)));
+}
+
 // Mark the visit's pending card request as needing the estimate terms, when its
 // estimate still needs them (accepted by staff, no recorded terms version, the terms
 // apply) or the Florida notice. Throws on a read error, so the in-person route fails and
@@ -113,9 +119,7 @@ async function noticeAppliesFor(estimate) {
 // is saving one) or chose prepay on their own phone through an earlier link.
 async function markTermsRequired(visitId) {
   if (!featureGates.inPersonCardLive()) return { marked: false };
-  const { estimate } = await linkedEstimateFor(visitId);
-  const needed = (await termsContextFor(estimate)) || (await noticeAppliesFor(estimate));
-  if (!needed) return { marked: false };
+  if (!(await visitNeedsTerms(visitId))) return { marked: false };
   const updated = await db('appointment_card_requests')
     .where({ scheduled_service_id: visitId, kind: 'visit', status: 'pending' })
     .whereNull('prepay_invoice_id')
@@ -257,6 +261,7 @@ module.exports = {
   ACCEPTANCE_METHOD,
   TERMS_REQUIRED_MESSAGE,
   markTermsRequired,
+  visitNeedsTerms,
   buildTermsPayload,
   assertTermsRecorded,
   recordCardPageTerms,

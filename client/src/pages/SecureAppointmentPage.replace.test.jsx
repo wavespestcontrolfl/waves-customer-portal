@@ -53,7 +53,7 @@ function installFetch({ replace = jsonResponse({ success: true, replaced: true, 
     if (u.endsWith('/complete')) return jsonResponse({ success: true });
     // The page GET attests the consent text version the bundle renders
     // (?consentTextVersion=…, codex #5434 r1 P1).
-    if (/\/secure-card\/[A-Za-z]+\?consentTextVersion=v\d+_\d{4}-\d{2}-\d{2}$/.test(u)) return jsonResponse(READY_REPLAY);
+    if (/\/secure-card\/[A-Za-z]+\?consentTextVersion=v\d+_\d{4}-\d{2}-\d{2}&saveOnlyConsentTextVersion=/.test(u)) return jsonResponse(READY_REPLAY);
     throw new Error(`unexpected fetch ${u}`);
   });
   global.fetch = fetchMock;
