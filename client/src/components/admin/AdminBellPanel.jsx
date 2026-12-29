@@ -6,6 +6,7 @@ import AdminLink from './AdminLink';
 import '../../styles/admin-bell.css';
 import useBellInbox from '../../hooks/useBellInbox';
 import { Tab, TabList, Tabs } from '../ui';
+import { HoldUntilFresh } from '../../hooks/usePhoneListReturn';
 import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
 import { isBellTextOpen } from '../../lib/adminBellText';
 import { bellTime, cornerDateFor, openLabelFor, titleWithoutArea } from '../../lib/adminAlertRow';
@@ -184,7 +185,6 @@ function AdminBellBody({
   isMobile, loading, loadFailed, notifications, groups, hasMore, loadingMore, moreFailed,
   loadNotifications, loadMore, helpers, handlers, doneProps, onClose,
 }) {
-  if (loading) return <div className="admin-bell-empty">Loading{'\u2026'}</div>;
   if (loadFailed) {
     return (
       <div className="admin-bell-empty">
@@ -195,8 +195,10 @@ function AdminBellBody({
       </div>
     );
   }
-  return (
+  // Rows from the last time stay in place, locked, until the bell has read them again.
+  return loading && notifications.length === 0 ? <div className="admin-bell-empty">Loading{'\u2026'}</div> : (
     <>
+      <HoldUntilFresh held={loading} noted>
       {notifications.length === 0 ? (
         <div className="admin-bell-empty">No notifications yet</div>
       ) : groups.map(([group, items]) => (
@@ -217,6 +219,7 @@ function AdminBellBody({
           </button>
         </div>
       )}
+      </HoldUntilFresh>
       <RecentlyDoneSection {...doneProps} />
       {doneProps?.isAdminRole && (
         <div className="admin-bell-footer-block admin-bell-footer-links">
