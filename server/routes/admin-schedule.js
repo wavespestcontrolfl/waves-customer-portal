@@ -11895,7 +11895,9 @@ const APPROXIMATE_APPOINTMENT_LIMIT = 25;
 router.get('/list', async (req, res, next) => {
   try {
     const { techId, serviceType, prepaid, page: pageParam, limit: limitParam } = req.query;
-    const { from, to, status, search, order, answer } = visitListRequest(req.query);
+    const { from, to, status, search, order, answer } = visitListRequest({
+      typed: req.query.typed, from: req.query.from, to: req.query.to, status: req.query.status, search: req.query.search,
+    });
     const page = Math.max(1, parseInt(pageParam) || 1);
     const limit = Math.min(100, Math.max(1, parseInt(limitParam) || 25));
     const offset = (page - 1) * limit;
