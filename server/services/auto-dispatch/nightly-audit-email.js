@@ -49,6 +49,7 @@ const {
   splitRepackMoves,
 } = require('./nightly-audit-phase1');
 const { summarizeJoins, formatJoinLine, splitJoinNote, buildJoinFailureIssues } = require('./same-home-audit');
+const { loadSkipReasons, formatSkipLine, logSkipReasons } = require('./skip-reasons-audit');
 const {
   detectProtectedMoves,
   buildProtectedMoveIssues,
@@ -608,6 +609,7 @@ async function loadNightAuditData(conn, nowDate) {
   const runStartById = new Map(runs.map((r) => [String(r.id), r.started_at]));
 
   const { moves, repackMoves, failures, proofreaderHolds, rainBlocks, unexpectedSms, protectedMoves } = await loadRunAuditActivity(conn, runIds, applyRunIds, earliestStart, runStartById, dayEnd);
+  const skipReasons = await loadSkipReasons(conn, run);
   const overlapsRes = await queryScheduledOverlaps(conn, todayEt, horizonEnd);
   const splitVisitsRes = await querySplitSameHouseVisits(conn, todayEt, horizonEnd);
   const dayReplan = await loadDayReplanAuditData(conn, dayStart, dayEnd, todayEt);
@@ -626,6 +628,7 @@ async function loadNightAuditData(conn, nowDate) {
   return {
     todayEt,
     run,
+    skipReasons,
     moves,
     repackMoves,
     failures,
@@ -969,16 +972,14 @@ const retimedHtmlSection = (lines) => (lines.length
   : []);
 
 function renderAuditText({
-  summaryLine, dayReplanStatusLine, gpsRealityLine, projectedLateLine, dayReplan, issues, issueCount, manualOverlaps,
+  summaryLine, skipLine, dayReplanStatusLine, gpsRealityLine, projectedLateLine, dayReplan, issues, issueCount, manualOverlaps,
   unappliedOverlapLines, protectedHolds, rainSkippedNote, moveCount, moveLines, retimedLines,
   showDayReplanSection, dayReplanCustomerCount, dayReplanImpactLines, dayReplanLines, highWasteLines, morningOpsNote, lightDayLines,
 }) {
   const custWord = dayReplanCustomerCount === 1 ? 'customer' : 'customers';
   return [
     summaryLine,
-    ...(dayReplanStatusLine ? [dayReplanStatusLine] : []),
-    ...(gpsRealityLine ? [gpsRealityLine] : []),
-    ...(projectedLateLine ? [projectedLateLine] : []),
+    ...[skipLine, dayReplanStatusLine, gpsRealityLine, projectedLateLine].filter(Boolean),
     '',
     `Bugs & Issues (${issueCount}):`,
     ...(issues.length ? issues.map((i) => `- [${i.severity.toUpperCase()}] ${i.text}`) : ['- None found.']),
@@ -1003,7 +1004,7 @@ function renderAuditText({
 }
 
 function renderAuditHtml({
-  summaryLine, dayReplanStatusLine, gpsRealityLine, projectedLateLine, dayReplan, issues, issueCount, manualOverlaps,
+  summaryLine, skipLine, dayReplanStatusLine, gpsRealityLine, projectedLateLine, dayReplan, issues, issueCount, manualOverlaps,
   unappliedOverlapLines, protectedHolds, rainSkippedNote, moveCount, moveLines, retimedLines,
   showDayReplanSection, dayReplanCustomerCount, dayReplanImpactLines, dayReplanLines, highWasteLines, morningOpsNote, lightDayLines,
 }) {
@@ -1034,9 +1035,9 @@ function renderAuditHtml({
     : [];
   return [
     `<p><strong>${esc(summaryLine)}</strong></p>`,
+    ...[skipLine].filter(Boolean).map((line) => `<p>${esc(line)}</p>`),
     ...(dayReplanStatusLine ? [`<p><strong>${esc(dayReplanStatusLine)}</strong></p>`] : []),
-    ...(gpsRealityLine ? [`<p>${esc(gpsRealityLine)}</p>`] : []),
-    ...(projectedLateLine ? [`<p>${esc(projectedLateLine)}</p>`] : []),
+    ...[gpsRealityLine, projectedLateLine].filter(Boolean).map((line) => `<p>${esc(line)}</p>`),
     `<h3>Bugs &amp; Issues (${issueCount})</h3>`,
     issueList,
     ...overlapSection,
@@ -1082,7 +1083,7 @@ function composeNightlyAuditEmail(data) {
   const highWasteLines = formatHighWasteLines(dayReplan);
   const showDayReplanSection = Boolean(dayReplanLines.length > 0 || (dayReplan && dayReplan.status !== 'off'));
   const sections = {
-    summaryLine, dayReplanStatusLine, gpsRealityLine, projectedLateLine, dayReplan, issues, issueCount, manualOverlaps,
+    summaryLine, skipLine: formatSkipLine(data), dayReplanStatusLine, gpsRealityLine, projectedLateLine, dayReplan, issues, issueCount, manualOverlaps,
     unappliedOverlapLines, protectedHolds, rainSkippedNote, moveCount, moveLines, retimedLines,
     showDayReplanSection, dayReplanCustomerCount, dayReplanImpactLines, dayReplanLines, highWasteLines,
     morningOpsNote: data.morningOpsNote, lightDayLines: data.lightDayLines,
@@ -1234,6 +1235,7 @@ async function runAutoDispatchAuditEmail(opts = {}) {
 
   const composed = composeNightlyAuditEmail(data);
   logIssueTypes(composed, todayEt);
+  logSkipReasons(data, todayEt);
 
   if (auditDisabled()) {
     logger.info(`[auto-dispatch-audit] disabled — would send "${composed.subject}"`);
