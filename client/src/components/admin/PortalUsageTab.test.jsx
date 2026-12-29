@@ -9,6 +9,9 @@ vi.mock("../../hooks/useMobileTabTiming", () => ({ tabTimingSummary: vi.fn(() =>
 import { adminFetch } from "../../utils/admin-fetch";
 import { tabTimingSummary } from "../../hooks/useMobileTabTiming";
 import PortalUsageTab from "./PortalUsageTab";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
+
+afterEach(_resetAdminReadCacheForTests);
 
 const page = (pageKey, tabs, sources) => ({ pageKey, views: 12, activeDays: 3, tabs, sources, lastUsed: new Date().toISOString() });
 const usage = (pages) => ({ windowDays: 30, totals: { views: pages.length * 12, activeDays: 3 }, pages, users: [] });

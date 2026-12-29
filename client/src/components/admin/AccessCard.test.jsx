@@ -4,6 +4,9 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import AccessCard from './AccessCard';
+import { _resetAdminReadCacheForTests } from '../../lib/adminReadCache';
+
+afterEach(_resetAdminReadCacheForTests);
 
 let server;
 const reply = (status, body = {}) => ({ ok: status < 300, status, json: async () => body });

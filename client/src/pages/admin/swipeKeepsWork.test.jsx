@@ -11,6 +11,9 @@ import AdminPriceChangePage from "./AdminPriceChangePage";
 import BlogPage from "./BlogPage";
 import SettingsPage from "./SettingsPage";
 import SharedBillsPanel from "./tax/SharedBillsPanel";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
+
+afterEach(_resetAdminReadCacheForTests);
 
 vi.mock("@react-google-maps/api", () => ({ useJsApiLoader: () => ({ isLoaded: true }), GoogleMap: () => <div>Map</div>, Marker: () => null, InfoWindow: () => null }));
 
