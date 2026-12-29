@@ -4621,3 +4621,4 @@ router.quantityToOz = quantityToOz;
 router.readPriceLookupReply = readPriceLookupReply;
 
 module.exports = router;
+module.exports.technicianMayUse = STAFF_INVENTORY_REQUEST;
