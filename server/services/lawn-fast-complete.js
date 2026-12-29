@@ -987,12 +987,15 @@ async function sheetPlanned({ plan, items, addOns }, knex) {
 }
 
 // A recurring lawn with no WaveGuard tier has no program for its sheet to start with, and its month's own products still come first in the
-// tabs (owner 2026-12-29), less a take-all fungicide, which is for mapped areas only. `{ monthProductIds }`, or `{}`.
-function monthOrderOf({ plan, monthLines }) {
+// tabs (owner 2026-12-29), less what is never put first on any lawn: a take-all fungicide, which is for mapped areas only, and a Group 11 row
+// this lawn is held from (`takeAllMapped`: fungicideHolds). `{ monthProductIds }`, or `{}`.
+function monthOrderOf({ plan, monthLines }, { takeAllMapped }) {
   if (!monthLines.length) return {};
+  const guide = require('./lawn-treatment-guide');
+  const rows = require('./waveguard-plan-engine').v13ProtocolRows(plan?.protocol?.structured);
   const candidates = monthLines.map((raw) => ({ raw, item: { line: raw.raw } }));
-  const takeAll = require('./lawn-treatment-guide').takeAllAddOns(candidates, require('./waveguard-plan-engine').v13ProtocolRows(plan?.protocol?.structured));
-  return { monthProductIds: candidates.filter((candidate) => !takeAll.includes(candidate)).map(({ raw }) => raw.product.id) };
+  const notFirst = [...guide.takeAllAddOns(candidates, rows), ...guide.group11HeldAddOns(candidates, rows, { takeAllMapped })];
+  return { monthProductIds: candidates.filter((candidate) => !notFirst.includes(candidate)).map(({ raw }) => raw.product.id) };
 }
 
 /**
@@ -1036,7 +1039,7 @@ async function loadPlannedProducts(svc, knex, visitType, readFailures, tetrinoSc
       // substitute, the plan's mix and method), offered as one-tap add-ons, with
       // the protocol's own words for when they go down and the plan's gate notes.
       addOns: sheet.addOns,
-      ...monthOrderOf(loaded),
+      ...monthOrderOf(loaded, holds),
       ...(loaded.tetrinoScout ? { tetrinoScout: loaded.tetrinoScout } : {}),
       ...weed,
       ...chinch,
