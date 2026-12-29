@@ -48,6 +48,21 @@ export function productsForTab(tab, { catalog, monthIds, onIds }) {
     .sort((a, b) => place(a) - place(b) || String(a.name).localeCompare(String(b.name)));
 }
 
+/** A tab's products under the headings a technician looks for them by, in their order. One nobody has counted is there only while it is on the visit. */
+export function productSections(products, monthIds) {
+  const month = monthIds.map(idOf);
+  const placeOf = (product) => {
+    if (month.includes(idOf(product.id))) return 'month';
+    if (onHandOf(product) === null) return 'uncounted';
+    return stockState(product) === 'out' ? 'out' : 'in';
+  };
+  const under = (place) => products.filter((product) => placeOf(product) === place);
+  return { month: under('month'), inStock: under('in'), uncounted: under('uncounted'), out: under('out') };
+}
+
+/** A product whose label says to add a surfactant (owner 2026-12-29): its row has the box. Celsius only allows one, so it has none. */
+export const needsSurfactant = (product) => surfactantRule(product?.name)?.use === 'needs';
+
 /** A product whose label takes a surfactant that is not already in it. */
 export const takesSurfactant = (product) => ['needs', 'heat'].includes(surfactantRule(product?.name)?.use);
 

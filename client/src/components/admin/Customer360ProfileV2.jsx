@@ -1,4 +1,7 @@
 // admin-ui-standard: v1
+import { neighborhoodFinder } from "../../lib/neighborhoodFinder";
+import MoreMatches from "./MoreMatches";
+import usePagedSearch from "../../hooks/usePagedSearch";
 import { onStationPhoto, photoOf, stationsOnPhotos } from "../../lib/station-checks";
 import AdminLink from "./AdminLink";
 import VisitDiagnoses from "../VisitDiagnoses";
@@ -6399,43 +6402,17 @@ function AccessPrefsEditForm({ d, set, setDraft, fieldErrors, hasStructuredPets,
 // admin (403).
 const NEIGHBORHOOD_COUNTIES = ["Manatee", "Sarasota", "Charlotte"];
 const NEIGHBORHOOD_SOURCE_LABEL = { office: "Set by office", county: "County records", caller: "From the customer, confirm" };
+const findNeighborhoods = neighborhoodFinder();
 const NEIGHBORHOOD_SEARCH_DEBOUNCE_MS = 250;
 
 function NeighborhoodPicker({ property, onSaved, onCancel }) {
   const [search, setSearch] = useState("");
-  const [results, setResults] = useState([]);
-  const [searched, setSearched] = useState(false);
+  const { results, status, failed, paging } = usePagedSearch({ search, ask: findNeighborhoods, minLength: 1, wait: NEIGHBORHOOD_SEARCH_DEBOUNCE_MS });
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [county, setCounty] = useState(NEIGHBORHOOD_COUNTIES[0]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const searchSeq = useRef(0);
-
-  useEffect(() => {
-    const q = search.trim();
-    const seq = ++searchSeq.current;
-    // A new query never shows the previous query's choices: they could link
-    // the property to a neighborhood that does not match what was typed.
-    setResults([]);
-    setSearched(false);
-    if (!q) return undefined;
-    const timer = setTimeout(async () => {
-      try {
-        const data = await adminFetch(`/admin/neighborhood-access?q=${encodeURIComponent(q)}&limit=8&picker=1`);
-        if (seq !== searchSeq.current) return;
-        setResults(Array.isArray(data?.neighborhoods) ? data.neighborhoods : []);
-        setSearched(true);
-        setError("");
-      } catch (err) {
-        if (seq !== searchSeq.current) return;
-        setResults([]);
-        setSearched(false);
-        setError(apiErrorMessage(err, "Could not search neighborhoods"));
-      }
-    }, NEIGHBORHOOD_SEARCH_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [search]);
 
   const save = async (body) => {
     setBusy(true);
@@ -6461,7 +6438,7 @@ function NeighborhoodPicker({ property, onSaved, onCancel }) {
         disabled={busy}
       />
       {results.length > 0 && (
-        <div className="grid gap-1">
+        <div className="grid max-h-60 gap-1 overflow-y-auto">
           {results.map((n) => (
             <Button
               key={n.id}
@@ -6473,9 +6450,11 @@ function NeighborhoodPicker({ property, onSaved, onCancel }) {
               {[n.name, n.county].filter(Boolean).join(" · ")}
             </Button>
           ))}
+          <MoreMatches {...paging} />
         </div>
       )}
-      {searched && results.length === 0 && (
+      {failed && <ActionFeedback error>Could not search neighborhoods</ActionFeedback>}
+      {status === "done" && results.length === 0 && (
         <div className="text-14 text-ink-secondary">No neighborhood matches. You can create it below.</div>
       )}
       {creating ? (

@@ -7,6 +7,15 @@ import { buildSendValuesPayload, getSendFieldsForTemplate } from "./contractSend
 import { adminFetch } from "../../lib/adminFetch";
 
 vi.mock("../../lib/adminFetch", () => ({ adminFetch: vi.fn() }));
+// The customer search reads parsed answers through the shared helper.
+vi.mock("../../utils/admin-fetch", async (original) => ({
+  ...(await original()),
+  adminFetch: async (...args) => {
+    const reply = await adminFetch(...args);
+    if (!reply.ok) throw new Error("refused");
+    return reply.json();
+  },
+}));
 const ok = (data) => ({ ok: true, status: 200, json: async () => data });
 
 const BORA_TEMPLATE = {

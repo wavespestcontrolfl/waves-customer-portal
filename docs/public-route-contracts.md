@@ -4290,7 +4290,9 @@ the follow-up card and the assistant within the visit's plan week), `ruleSource`
 `reportV2.water.weekPlan` / `waterContext.weekPlan` gains `afterHold`
 `{ title, detail }`, the week's plan with a "not before" sentence naming the hold's
 end time (the `{holdUntil}` placeholder is always filled or the key dropped; it
-never reaches the payload). Provenance: `ruleSource` is `label`, `owner` or
+never reaches the payload). A plan published with a lawn visit's steps still due
+(`GATE_LAWN_WATERING_IN_EMAILS`, frozen as `plan.treatment` on the snapshot) opens its
+`title` / `detail` with those steps; no key is added. Provenance: `ruleSource` is `label`, `owner` or
 `default`, the weakest source among the rules that drive the instruction; state
 `none` is asserted only when every applied product resolved to a rule and at
 least one is label- or owner-sourced; any applied product with no rule makes
@@ -12107,3 +12109,5 @@ Amazon Business cart return (`GATE_AMAZON_PUNCHOUT`, owner 2026-12-27, migration
 **Nobody grades routed calls (owner 2026-12-28): two admin-only routes removed, no public route changes.** `GET /api/ai/admin/calls/route-calibration` and `POST /api/ai/admin/calls/:id/route-feedback` are gone (`server/routes/ai-assistant.js`), with `GET /api/admin/triage/auto-routed` and `POST /api/admin/triage/auto-routed/:callLogId/verdict`. `GET /api/ai/admin/calls` no longer carries `routeFeedback` or `routeDecision.revision`.
 
 **Field social post removed (owner 2026-12-25): four staff-only routes and one switch removed, no public route changes.** `POST /api/tech/social/generate`, `/validate` and `/publish` and `GET /api/tech/social/locations` are gone (`server/routes/tech-social.js`), with the photo privacy test switch, which read only their photos. No public or token route read that switch. `POST /api/admin/social-media/publish` keeps its guards, body, responses and status codes.
+
+Blog posts that wait their turn on the Complete sheet (owner 2026-12-29; `server/routes/admin-dispatch.js`, `client/src/lib/tech-tips.js`): staff route only, no public or `/:token` route, body or token changes, no migration, no gate. `GET /api/admin/dispatch/:serviceId/tech-tips` also answers `lastSentPosts`: the day each blog post last went to this customer, by its URL, read from the same delivered reports as `lastSent`.

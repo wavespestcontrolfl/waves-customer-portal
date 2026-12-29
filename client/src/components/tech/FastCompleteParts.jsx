@@ -796,7 +796,7 @@ export function MethodSection({ row, methods, locked, onChange, footnote = null,
 // sheet decides its own detail text, the states that dim or mark the tile and
 // its aria attributes (`ariaProps`: pressed for a toggle, expanded for a tile
 // that opens an editor). `planned`: its gallons are the plan's, not tapped yet.
-export function ProductTileButton({ tileRef, row, detail, off = false, added = false, editing = false, planned = false, ariaProps, disabled, onClick }) {
+export function ProductTileButton({ tileRef, row, detail, off = false, added = false, editing = false, planned = false, pictureSize = 40, ariaProps, disabled, onClick }) {
   return (
     <Button
       ref={tileRef}
@@ -815,7 +815,7 @@ export function ProductTileButton({ tileRef, row, detail, off = false, added = f
       {/* Two lines on the tile (the amount never wraps apart from its unit);
           one name for assistive tech: "Taurus SC — 4 fl oz". */}
       {/* `pictures`: the products behind a line that is not one itself, such as a mix. */}
-      <span className="flex gap-1 empty:hidden">{(row.pictures || [row.productId]).map((id) => <ProductPhotoById key={id} productId={id} size={40} />)}</span>
+      <span className="flex gap-1 empty:hidden">{(row.pictures || [row.productId]).map((id) => <ProductPhotoById key={id} productId={id} size={pictureSize} />)}</span>
       <span className="tech-visit-product-name">{row.name}</span>
       <span className="sr-only"> — </span>
       <span className="tech-visit-product-amount">{detail}</span>

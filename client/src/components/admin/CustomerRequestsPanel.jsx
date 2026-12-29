@@ -11,9 +11,12 @@
 //
 // Renders nothing unless the customer has open (non-resolved) requests, so it
 // stays out of the way on the common case.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useLayoutEffect, useState } from "react";
 import { ActionFeedback, Button } from "../ui";
 import { adminFetch } from "../../lib/adminFetch";
+import useKeptRead from "../../hooks/useKeptRead";
+import { HoldUntilFresh } from "../../hooks/usePhoneListReturn";
+import KeptRoom from "../KeptRoom";
 
 function fmtDate(d) {
   if (!d) return "";
@@ -63,55 +66,31 @@ function RequestPhotos({ request, detail, onLoad }) {
   );
 }
 
-export default function CustomerRequestsPanel({ customerId }) {
-  const [requests, setRequests] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [busyId, setBusyId] = useState("");
-  const [attempt, setAttempt] = useState(0);
-  const [photoDetails, setPhotoDetails] = useState({});
+const isOpen = (request) => !["resolved", "closed", "cancelled"].includes(request.status);
 
-  // Load is owned by this effect so a customer switch aborts the in-flight
-  // request and discards any late response. Without this guard, an operator who
-  // navigates Customer 360 from A to B while A's fetch is still in flight could
-  // see A's open requests under B's profile and resolve the wrong customer's
-  // request (releasing the wrong estimate add-on dedup lock). The `loading`
-  // render-guard below also hides the panel during the switch, so a stale row
-  // can never be clicked.
-  useEffect(() => {
-    const ac = new AbortController();
-    let cancelled = false;
-    setLoading(true);
-    setError("");
-    setPhotoDetails({});
-    (async () => {
-      try {
-        const res = await adminFetch(
-          `/admin/requests?customerId=${encodeURIComponent(customerId)}&openOnly=true&limit=50`,
-          { signal: ac.signal }
-        );
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-        if (cancelled) return;
-        // Server already excludes terminal statuses (resolved/closed/cancelled)
-        // via openOnly before paginating; this filter is a defensive backstop so
-        // a stale build can't surface an already-handled row here.
-        const rows = (data.requests || []).filter(
-          (r) => !["resolved", "closed", "cancelled"].includes(r.status)
-        );
-        setRequests(rows);
-      } catch (e) {
-        if (cancelled || e?.name === "AbortError") return;
-        setError(e?.message || "Could not load requests");
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-      ac.abort();
-    };
-  }, [customerId, attempt]);
+async function readRequests(customerId) {
+  const res = await adminFetch(`/admin/requests?customerId=${encodeURIComponent(customerId)}&openOnly=true&limit=50`);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { status: res.status });
+  // Server already excludes terminal statuses (resolved/closed/cancelled)
+  // via openOnly before paginating; this filter is a defensive backstop so
+  // a stale build can't surface an already-handled row here.
+  return (data.requests || []).filter(isOpen);
+}
+
+export default function CustomerRequestsPanel({ customerId }) {
+  // The read is keyed by customer, so A's open requests never show under B's
+  // profile: Done there would resolve the wrong customer's request and release
+  // the wrong estimate add-on dedup lock. Rows from an earlier visit are locked
+  // until the server answers.
+  const read = useKeptRead(`customer-requests|${customerId}`, () => readRequests(customerId), { anyWidth: true });
+  const { change } = read;
+  const requests = read.value || [];
+  const [actionError, setError] = useState("");
+  const error = actionError || read.error?.message || "";
+  const [busyId, setBusyId] = useState("");
+  const [photoDetails, setPhotoDetails] = useState({});
+  useLayoutEffect(() => { setError(""); setPhotoDetails({}); }, [customerId]);
 
   const loadPhotos = useCallback(async (requestId) => {
     setPhotoDetails((current) => ({
@@ -151,17 +130,15 @@ export default function CustomerRequestsPanel({ customerId }) {
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       const updated = data.request;
       const isTerminal =
-        updated && ["resolved", "closed", "cancelled"].includes(updated.status);
+        updated && !isOpen(updated);
       if (isTerminal) {
         // Confirmed handled (by us, or by a racing writer who resolved it first).
-        setRequests((prev) => prev.filter((r) => r.id !== id));
+        change((rows) => rows.filter((r) => r.id !== id));
       } else {
         // Our resolve lost a race: admin-requests returns statusChanged:false
         // with the still-open row. Reflect reality instead of optimistically
         // hiding it (which would falsely imply the dedup lock was released).
-        setRequests((prev) =>
-          prev.map((r) => (r.id === id ? { ...r, ...(updated || {}) } : r))
-        );
+        change((rows) => rows.map((r) => (r.id === id ? { ...r, ...(updated || {}) } : r)));
         setError("That request changed before you could resolve it — still open.");
       }
     } catch (e) {
@@ -169,18 +146,17 @@ export default function CustomerRequestsPanel({ customerId }) {
     } finally {
       setBusyId("");
     }
-  }, []);
+  }, [change]);
 
-  // Stay invisible while loading or when there's nothing to triage. No rows with an error means
-  // that the list itself did not load.
-  if (loading || (!requests.length && !error)) return null;
-
+  // Nothing to triage draws nothing. Until the server answers it keeps the room it had last time.
   return (
+    <KeptRoom id={`customer-requests|${customerId}`} waiting={!read.answered}>
+    {(requests.length > 0 || error) && <HoldUntilFresh held={!read.known && requests.length > 0} noted>
     <div className="mt-6">
       <div className="text-16 font-semibold text-ink-primary mb-2">
         Service Requests ({requests.length})
       </div>
-      {error && <ActionFeedback error onRetry={requests.length ? undefined : () => setAttempt((n) => n + 1)}>{error}</ActionFeedback>}
+      {error && <ActionFeedback error onRetry={requests.length ? undefined : () => void read.reread()}>{error}</ActionFeedback>}
       <div className="flex flex-col gap-2">
         {requests.map((r) => (
           <div key={r.id} className="border-hairline border-zinc-200 rounded-sm px-3 py-2 text-14">
@@ -210,5 +186,7 @@ export default function CustomerRequestsPanel({ customerId }) {
         ))}
       </div>
     </div>
+    </HoldUntilFresh>}
+    </KeptRoom>
   );
 }

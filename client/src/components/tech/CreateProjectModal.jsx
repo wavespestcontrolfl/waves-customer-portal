@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import { X } from 'lucide-react';
 import { renderWithDidYouMean } from '../admin/DidYouMean';
+import MoreMatches from '../admin/MoreMatches';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { wdoFeeIsExplicitZero } from '@waves/report-redaction';
 import { cleanSearchInput } from '@search-query';
@@ -429,7 +430,7 @@ function mergeSuggestionsIntoFindings(current, suggestions, overwrite = false) {
 }
 
 // The customer of a report that was not opened from a visit.
-function CustomerPicker({ customerId, customerLabel, typeLabel, customerQuery, setCustomerQuery, customerResults, customerSearchFailed, onPick, onChange }) {
+function CustomerPicker({ customerId, customerLabel, typeLabel, customerQuery, setCustomerQuery, customerSearch, onPick, onChange }) {
   if (customerId) {
     return (
       <div className="flex items-center justify-between gap-3">
@@ -446,10 +447,10 @@ function CustomerPicker({ customerId, customerLabel, typeLabel, customerQuery, s
       <Field id="create-project-customer" label="Customer" required>
         <SearchInput aria-label="Search customers" value={customerQuery} onChange={(e) => setCustomerQuery(e.target.value)} />
       </Field>
-      {customerSearchFailed && <ActionFeedback>Couldn't search customers. Try again.</ActionFeedback>}
-      {customerResults.length > 0 && (
+      {customerSearch.failed && <ActionFeedback>Couldn't search customers. Try again.</ActionFeedback>}
+      {customerSearch.results.length > 0 && (
         <div className={RESULTS}>
-          {renderWithDidYouMean(customerResults, (customer) => (
+          {renderWithDidYouMean(customerSearch.results, (customer) => (
             <ResultRow
               title={formatCustomerName(customer) || formatPhone(customer.phone) || 'Unnamed customer'}
               onPick={() => onPick(customer)}
@@ -457,6 +458,7 @@ function CustomerPicker({ customerId, customerLabel, typeLabel, customerQuery, s
               {[formatCustomerName(customer) && formatPhone(customer.phone), customer.city].filter(Boolean).join(' · ')}
             </ResultRow>
           ))}
+          <MoreMatches {...customerSearch.paging} />
         </div>
       )}
     </div>
@@ -522,7 +524,7 @@ export default function CreateProjectModal({
     ? `${cardOnFileTitle(savedCard).replace(/\s+\d{4}$/, '')} •••• ${savedCard.last_four}`
     : '';
   const [customerQuery, setCustomerQuery] = useState('');
-  const { results: customerResults, failed: customerSearchFailed } = useCustomerSuggestions(customerQuery);
+  const customerSearch = useCustomerSuggestions(customerQuery);
   const [customerLabel, setCustomerLabel] = useState(defaultCustomerLabel || '');
   const [selectedCustomer, setSelectedCustomer] = useState(null);
   // Tracks the most recently requested prefill client so a slow, stale
@@ -2165,7 +2167,7 @@ export default function CreateProjectModal({
           )}
           {!visitCustomer && (
             <CustomerPicker
-              {...{ customerId, customerLabel, customerQuery, setCustomerQuery, customerResults, customerSearchFailed }}
+              {...{ customerId, customerLabel, customerQuery, setCustomerQuery, customerSearch }}
               typeLabel={typeCfg?.label} onPick={pickCustomer} onChange={saving || createdProject ? null : changeCustomer}
             />
           )}

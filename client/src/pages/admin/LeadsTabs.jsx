@@ -1,5 +1,8 @@
 // admin-ui-standard: v1
+import MoreMatches from "../../components/admin/MoreMatches";
+import useCustomerSuggestions from "../../hooks/useCustomerSuggestions";
 import AdminLink from "../../components/admin/AdminLink";
+import KeptRoom from "../../components/KeptRoom";
 import { useRowDialogs } from "../../hooks/useRowDialogs";
 import { OpenRecordForAsk } from "../../hooks/useIntelligenceBarPageData";
 import { useTabReady } from "../../hooks/useMobileTabTiming";
@@ -135,21 +138,22 @@ function leadServiceName(lead) {
 // LEAD_OWED_LIMIT rows and says when more are owed (the Owed tab is the
 // full queue) instead of silently truncating.
 const LEAD_OWED_LIMIT = 10;
+const owedTime = (v) =>
+  v
+    ? new Date(v).toLocaleString("en-US", {
+        timeZone: "America/New_York",
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      })
+    : "";
 function LeadOwedPromises({ leadId }) {
-  const et = (v) =>
-    v
-      ? new Date(v).toLocaleString("en-US", {
-          timeZone: "America/New_York",
-          month: "short",
-          day: "numeric",
-          hour: "numeric",
-          minute: "2-digit",
-        })
-      : "";
   const [rows, setRows] = useState([]);
   const [enabled, setEnabled] = useState(true);
   const [busyId, setBusyId] = useState(null);
   const [error, setError] = useState(null);
+  const [readFor, setReadFor] = useState(null);
   const load = useCallback(async () => {
     if (!leadId) return;
     try {
@@ -160,6 +164,7 @@ function LeadOwedPromises({ leadId }) {
     } catch (err) {
       setError(err.message || "Could not load what is owed on this lead.");
     }
+    setReadFor(leadId);
   }, [leadId]);
   useEffect(() => {
     setRows([]);
@@ -178,8 +183,10 @@ function LeadOwedPromises({ leadId }) {
       setBusyId(null);
     }
   };
-  if (!rows.length && !error) return null;
+  const waiting = readFor !== leadId;
+  if (!rows.length && !error) return <KeptRoom id={`lead-owed|${leadId}`} waiting={waiting} />;
   return (
+    <KeptRoom id={`lead-owed|${leadId}`} waiting={waiting}>
     <div data-testid="lead-owed" className="mt-[12px]">
       <h4 className="m-0 mb-[8px] text-zinc-900 text-ui-body">Owed on this lead</h4>
       {error && (
@@ -202,10 +209,10 @@ function LeadOwedPromises({ leadId }) {
             {row.overdue
               ? "Overdue"
               : row.effective_due_at || row.due_at
-                ? `Due ${et(row.effective_due_at || row.due_at)} ET`
+                ? `Due ${owedTime(row.effective_due_at || row.due_at)} ET`
                 : "No due time"}
             {" · call "}
-            {et(row.call_started_at)} ET
+            {owedTime(row.call_started_at)} ET
           </div>
           {enabled && (
             <div className="grid grid-cols-2 gap-2 md:flex">
@@ -225,6 +232,7 @@ function LeadOwedPromises({ leadId }) {
         </div>
       )}
     </div>
+    </KeptRoom>
   );
 }
 function adminFetch(path, opts = {}) {
@@ -464,29 +472,12 @@ const CUSTOMER_MATCH_NOTE = {
 // usually one tap away.
 function LeadCustomerPicker({ lead, selectedId, onPick }) {
   const [query, setQuery] = useState(lead?.phone || (lead && leadName(lead)) || "");
-  const [customers, setCustomers] = useState([]);
-  const [note, setNote] = useState(null);
+  const { results: customers, status, paging } = useCustomerSuggestions(query);
   const linkedId = lead?.customer_id;
   useEffect(() => {
-    const term = query.trim();
-    let cancelled = false;
-    const timer = setTimeout(async () => {
-      const data = term.length < 2
-        ? { customers: [], short: true }
-        : await adminFetch(`/admin/customers?search=${encodeURIComponent(term)}&limit=8&suggest=1&view=compact`)
-          .catch(() => null);
-      if (cancelled) return;
-      const rows = data?.customers || [];
-      setCustomers(rows);
-      setNote(data?.short || rows.length ? null : data ? "none" : "error");
-      const linked = rows.find((row) => row.id === linkedId);
-      if (linked) onPick((current) => current || linked.id);
-    }, 250);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [query, linkedId, onPick]);
+    if (customers.some((row) => row.id === linkedId)) onPick((current) => current || linkedId);
+  }, [customers, linkedId, onPick]);
+  const note = status === "done" && !customers.length ? "none" : status;
   return (
     <div className="mb-3 grid gap-2">
       <Field label="Customer" required>
@@ -495,13 +486,12 @@ function LeadCustomerPicker({ lead, selectedId, onPick }) {
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
-            // Never convert to a customer that is not on screen: the pick goes, and so do the rows of the old search.
-            setCustomers([]);
+            // Never convert to a customer that is not on screen: the pick goes with the rows of the old search.
             onPick(null);
           }}
         />
       </Field>
-      <div role="group" aria-label="Matching customers" className="grid gap-2">
+      <div role="group" aria-label="Matching customers" className="grid max-h-60 gap-2 overflow-y-auto">
         {renderWithDidYouMean(customers, (customer) => {
           const picked = customer.id === selectedId;
           return (
@@ -523,8 +513,9 @@ function LeadCustomerPicker({ lead, selectedId, onPick }) {
             </button>
           );
         }, { style: { padding: 0, border: 0, background: "none", color: "var(--text-secondary)" } })}
+        <MoreMatches {...paging} className="px-0" />
       </div>
-      {note && <p role="status" className="m-0 text-ui-body text-ink-secondary">{CUSTOMER_MATCH_NOTE[note]}</p>}
+      {CUSTOMER_MATCH_NOTE[note] && <p role="status" className="m-0 text-ui-body text-ink-secondary">{CUSTOMER_MATCH_NOTE[note]}</p>}
     </div>
   );
 }
@@ -697,8 +688,7 @@ function LeadHistoryLine({ activity, evidence }) {
     </li>
   );
 }
-function LeadHistory({ activities, loading, error, evidence }) {
-  if (loading) return <div className="text-ui-body text-ink-secondary">Loading…</div>;
+function LeadHistoryLines({ activities, error, evidence }) {
   if (error) return <div className="text-ui-body text-alert-fg">History failed to load: {error.message || String(error)}</div>;
   return (
     <>
@@ -707,6 +697,18 @@ function LeadHistory({ activities, loading, error, evidence }) {
         {activities.map((activity) => <LeadHistoryLine key={activity.id} activity={activity} evidence={evidence} />)}
       </ul>
     </>
+  );
+}
+
+// The calls and the history of a lead are read when it opens, so each keeps the room it had last time on this device.
+function LeadCallsRoom({ leadId, waiting, calls }) {
+  return <KeptRoom id={`lead-calls|${leadId}`} waiting={waiting}><LeadCalls calls={calls} /></KeptRoom>;
+}
+function LeadHistory({ leadId, waiting, ...lines }) {
+  return (
+    <KeptRoom id={`lead-history|${leadId}`} waiting={waiting}>
+      {waiting ? <div role="status" className="text-ui-body text-ink-secondary">Loading…</div> : <div><LeadHistoryLines {...lines} /></div>}
+    </KeptRoom>
   );
 }
 
@@ -732,8 +734,8 @@ function OtherRequest({ lead, main, evidence }) {
       {address !== formatLeadAddress(main) && <div>{address}</div>}
       <LeadRequest lead={lead} />
       <LeadOwedPromises leadId={lead.id} />
-      <LeadCalls calls={read.calls || NONE} />
-      <LeadHistory activities={read.activities || NONE} loading={read.loading} error={read.error} evidence={evidence} />
+      <LeadCallsRoom leadId={lead.id} waiting={Boolean(read.loading)} calls={read.calls || NONE} />
+      <LeadHistory leadId={lead.id} waiting={Boolean(read.loading)} activities={read.activities || NONE} error={read.error} evidence={evidence} />
     </section>
   );
 }
@@ -839,7 +841,7 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
   const [leadActivities, setLeadActivities] = useState([]);
   const [linkedHistory, setLinkedHistory] = useState(null);
   const leadReviewEnabled = searchParams.get("leadReview") === "1";
-  const [leadActivitiesLoading, setLeadActivitiesLoading] = useState(false);
+  const [leadReadFor, setLeadReadFor] = useState(null); // the open lead these came for
   const [leadActivitiesError, setLeadActivitiesError] = useState(null);
   const [leadCalls, setLeadCalls] = useState([]);
   const [leadStatusReview, setLeadStatusReview] = useState(null);
@@ -1129,40 +1131,26 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
     async (leadId, { silent = false } = {}) => {
       if (!leadId) return;
       const requestedLeadId = String(leadId);
-      if (!silent) {
-        setLeadActivities([]);
-        setLinkedHistory(null);
-        setLeadCalls([]);
-        setLeadStatusReview(null);
-        setLeadActivitiesError(null);
-        setLeadActivitiesLoading(true);
-      }
-      try {
-        const data = await adminFetch(`/admin/leads/${leadId}${leadReviewEnabled ? "?leadReview=1" : ""}`);
-        if (String(expandedLeadRef.current || "") !== requestedLeadId) return;
+      const show = (data) => {
         setLeadActivities(data.activities || []);
         setLinkedHistory(data.linkedHistory || null);
         setLeadCalls(data.calls || []);
         setLeadStatusReview(data.reconciliation || null);
-        if (!silent) setLeadActivitiesError(null);
-      } catch (e) {
-        console.error("loadLeadActivities", e);
-        if (String(expandedLeadRef.current || "") !== requestedLeadId) return;
-        if (!silent) {
-          setLeadActivities([]);
-          setLinkedHistory(null);
-          setLeadCalls([]);
-          setLeadStatusReview(null);
-          setLeadActivitiesError(e);
-        }
-      } finally {
-        if (
-          !silent &&
-          String(expandedLeadRef.current || "") === requestedLeadId
-        ) {
-          setLeadActivitiesLoading(false);
-        }
+      };
+      if (!silent) {
+        show({});
+        setLeadActivitiesError(null);
+        setLeadReadFor(null);
       }
+      const { data, error } = await adminFetch(`/admin/leads/${leadId}${leadReviewEnabled ? "?leadReview=1" : ""}`)
+        .then((answer) => ({ data: answer }), (e) => ({ error: e }));
+      if (error) console.error("loadLeadActivities", error);
+      if (String(expandedLeadRef.current || "") !== requestedLeadId) return;
+      if (data) show(data);
+      if (silent) return;
+      // Only the read that opened the lead says it failed: a later one keeps what is shown.
+      setLeadActivitiesError(error || null);
+      setLeadReadFor(requestedLeadId);
     },
     [leadReviewEnabled],
   );
@@ -1446,17 +1434,16 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
     setSearchParams({ tab: "leads", leadReview: "1", lead: to });
   };
 
+  const unread = leadReadFor !== String(expandedLead);
   const renderOpenLead = (lead, person) => (
     <div>
       <OpenRecordForAsk lead_id={lead.id} />
       {renderConsultation(lead)}
-        {leadReviewEnabled && linkedHistory && !leadActivitiesLoading && (
+        {leadReviewEnabled && linkedHistory && !unread && (
           <LinkedLeadHistory linkedHistory={linkedHistory} onReview={(id) => reviewLinkedLead(lead.id, id)} />
         )}
         <div className="flex gap-[16px] flex-wrap mb-[16px]">
-          {" "}
           <div className="flex-[1_1_300px]">
-            {" "}
             <LeadDetails lead={lead} read={adminFetch}
               saveHeardAbout={(answer) => saveHeardAbout(lead.id, answer)}
               onWarranty={() => {
@@ -1468,17 +1455,17 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
                 setShowModal("builderWarranty");
               }} />
             <LeadOwedPromises leadId={lead.id} />
-            <LeadCalls calls={leadCalls} />
+            <LeadCallsRoom leadId={lead.id} waiting={unread} calls={leadCalls} />
           </div>{" "}
           <div className="flex-[1_1_300px]">
-            <LeadHistory activities={leadActivities} loading={leadActivitiesLoading} error={leadActivitiesError} evidence={leadReviewEnabled} />
+            <LeadHistory leadId={lead.id} waiting={unread} activities={leadActivities} error={leadActivitiesError} evidence={leadReviewEnabled} />
           </div>
         </div>
         {leadReviewEnabled && (
           <LeadStatusReviewPanel reconciliation={leadStatusReview}
             onRetry={() => loadLeadActivities(lead.id, { silent: true })} />
         )}
-        <SuggestedReply lead={lead} activities={leadActivities} onReview={messageLead} />
+        <KeptRoom id={`lead-reply|${lead.id}`} waiting={unread}><SuggestedReply lead={lead} activities={leadActivities} onReview={messageLead} /></KeptRoom>
         {person.leads.filter((each) => each !== lead).map((each) => <OtherRequest key={each.id} lead={each} main={lead} evidence={leadReviewEnabled} />)}
         {/* Last and quiet: no other screen removes a lead. It opens its own confirm step. */}
         <Button variant="ghost" className="-ml-4" onClick={() => deleteLead(person.leads)}>Delete lead</Button>

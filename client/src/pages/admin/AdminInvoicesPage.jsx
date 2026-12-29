@@ -140,6 +140,9 @@ import BoxWithTools from "../../components/admin/BoxWithTools";
 import useIsMobile from "../../hooks/useIsMobile";
 import { HoldUntilFresh, PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import useLastCopy from "../../hooks/useLastCopy";
+import usePagedSearch from "../../hooks/usePagedSearch";
+import { invoiceCustomerFinder } from "../../lib/invoiceCustomerFinder";
+import MoreMatches from "../../components/admin/MoreMatches";
 import PageSwipe from "../../components/admin/PageSwipe";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const INVOICE_PAGE_SIZE = 100;
@@ -200,6 +203,7 @@ async function adminFetch(path, options = {}) {
   }
   return r.json();
 }
+const findInvoiceCustomers = invoiceCustomerFinder(adminFetch);
 async function adminUpload(path, formData) {
   const r = await fetch(`${API_BASE}${path}`, {
     method: "POST",
@@ -4964,9 +4968,6 @@ function CreateInvoice({
   const [discountsLoading, setDiscountsLoading] = useState(true);
   const [discountsError, setDiscountsError] = useState("");
   const [discountsAttempt, setDiscountsAttempt] = useState(0);
-  const [customerSearchLoading, setCustomerSearchLoading] = useState(false);
-  const [customerSearchError, setCustomerSearchError] = useState("");
-  const [customerSearchAttempt, setCustomerSearchAttempt] = useState(0);
   const [serviceRecordsError, setServiceRecordsError] = useState("");
   const [serviceRecordsAttempt, setServiceRecordsAttempt] = useState(0);
   const [propertiesError, setPropertiesError] = useState("");
@@ -5077,7 +5078,6 @@ function CreateInvoice({
     unit_price: 0,
   });
   const [customerQuery, setCustomerQuery] = useState("");
-  const [customers, setCustomers] = useState([]);
   const [selectedCustomer, setSelectedCustomer] = useState(null);
   const [serviceRecords, setServiceRecords] = useState([]);
   const [selectedService, setSelectedService] = useState(null);
@@ -5281,41 +5281,12 @@ function CreateInvoice({
     // disable directive for it is itself an unknown-rule error).
   }, [editMode, editInvoice]);
 
-  // Customer search
-  useEffect(() => {
-    if (editMode) return;
-    let alive = true;
-    setCustomerSearchError("");
-    setCustomers([]);
-    const cleanedQuery = cleanSearchInput(customerQuery);
-    if (cleanedQuery.length < 2) {
-      setCustomerSearchLoading(false);
-      return;
-    }
-    setCustomerSearchLoading(true);
-    const timer = setTimeout(() => {
-      adminFetch(
-        "/admin/invoices/customers/search?q=" +
-          encodeURIComponent(cleanedQuery),
-      )
-        .then((data) => {
-          if (alive) setCustomers(data.customers || []);
-        })
-        .catch((error) => {
-          if (alive)
-            setCustomerSearchError(
-              error.message || "Customer search unavailable",
-            );
-        })
-        .finally(() => {
-          if (alive) setCustomerSearchLoading(false);
-        });
-    }, 300);
-    return () => {
-      alive = false;
-      clearTimeout(timer);
-    };
-  }, [customerQuery, customerSearchAttempt, editMode]);
+  const customerSearch = usePagedSearch({
+    search: cleanSearchInput(customerQuery),
+    ask: findInvoiceCustomers,
+    off: editMode,
+    wait: 300,
+  });
 
   // Load service records when customer selected (skip in edit mode — the
   // service-history linker is hidden and the update route can't relink it).
@@ -6772,7 +6743,7 @@ function CreateInvoice({
                 onChange={(e) => setCustomerQuery(e.target.value)}
                 disabled={builderBusy}
               />
-              {customers.length > 0 && (
+              {customerSearch.results.length > 0 && (
                 <div
                   style={{
                     position: "absolute",
@@ -6787,7 +6758,7 @@ function CreateInvoice({
                   }}
                   className="bg-white rounded-md"
                 >
-                  {customers.map((c) => (
+                  {customerSearch.results.map((c) => (
                     <Button
                       key={c.id}
                       onClick={() => {
@@ -6796,7 +6767,6 @@ function CreateInvoice({
                         // stale service record can't be linked across customers.
                         setSelectedService(null);
                         setServiceRecords([]);
-                        setCustomers([]);
                         setCustomerQuery("");
                       }}
                       style={{
@@ -6823,24 +6793,23 @@ function CreateInvoice({
                       <span className="ml-2 inline-flex"><TierMark tier={c.waveguard_tier} /></span>
                     </Button>
                   ))}
+                  <MoreMatches {...customerSearch.paging} />
                 </div>
               )}
-              {customerQuery.length >= 2 &&
-                (customerSearchLoading ? (
+              {customerSearch.status !== "idle" &&
+                (customerSearch.loading ? (
                   <ActionFeedback className="mt-2">
                     Searching customers…
                   </ActionFeedback>
-                ) : customerSearchError ? (
+                ) : customerSearch.failed ? (
                   <ActionFeedback
                     error
-                    onRetry={() =>
-                      setCustomerSearchAttempt((attempt) => attempt + 1)
-                    }
+                    onRetry={customerSearch.retry}
                     className="mt-2"
                   >
-                    {customerSearchError}
+                    Customer search unavailable
                   </ActionFeedback>
-                ) : customers.length === 0 ? (
+                ) : customerSearch.results.length === 0 ? (
                   <ActionFeedback className="mt-2">
                     No customers match this search.
                   </ActionFeedback>

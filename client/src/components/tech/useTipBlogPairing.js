@@ -81,8 +81,8 @@ export default function useTipBlogPairing({ service, form, tips, blog, setForm }
   useRestoredUndoBlogPost({ blog, tips, form, restoredBlogIdRef, manualTouchedRef, setForm, setPairedPostId });
   useEffect(() => {
     if (!blog.available || !form.tipId || form.blogPost || manualTouchedRef.current || restoredBlogIdRef.current) return;
-    // The tip the sheet starts with brings a post for the service when it has none of its own (owner 2026-12-24).
-    const linked = blogPosts?.[form.tipId] || (form.tipId === suggestedTipId(tips) ? suggestedPost(tips) : null);
+    // The tip the sheet starts with brings a post this customer has not had, its own first (owner 2026-12-24, 2026-12-29).
+    const linked = form.tipId === suggestedTipId(tips) ? suggestedPost(tips) : blogPosts?.[form.tipId];
     if (!linked) return;
     setForm((prev) => (prev.tipId === form.tipId && !prev.blogPost ? { ...prev, blogPost: linked } : prev));
     setPairedPostId(linked.id || linked.url || form.tipId);

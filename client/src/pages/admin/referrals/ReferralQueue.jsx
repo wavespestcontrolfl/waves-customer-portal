@@ -51,7 +51,7 @@ export function QueueSection({ queue, failed, isAdmin, rows, onRetry, onStatus, 
   </Section>;
 }
 
-function ReferrerPicker({ referrer, search, onSearch, results, onPick, disabled }) {
+function ReferrerPicker({ referrer, search, onSearch, found, onPick, disabled }) {
   return <div role="group" aria-label="Who referred them?" className="sm:col-span-2">
     <div className="mb-1 font-medium text-zinc-900">Who referred them? *</div>
     {referrer
@@ -61,12 +61,12 @@ function ReferrerPicker({ referrer, search, onSearch, results, onPick, disabled 
       </div>
       : <>
         <SearchInput aria-label="Search for the customer who referred them" autoFocus value={search} onChange={(e) => onSearch(e.target.value)} />
-        <CustomerResults customers={results} onPick={onPick} />
+        <CustomerResults found={found} onPick={onPick} />
       </>}
   </div>;
 }
 
-export function SubmitDialog({ draft, search, onSearch, results, onPick, submitting, error, onSubmit, onClose }) {
+export function SubmitDialog({ draft, search, onSearch, found, onPick, submitting, error, onSubmit, onClose }) {
   const { form, referrer } = draft;
   const input = (key, label, props) => (
     <Field label={label} required={props?.required}>
@@ -77,7 +77,7 @@ export function SubmitDialog({ draft, search, onSearch, results, onPick, submitt
   return <Dialog open onClose={onClose}>
     <DialogHeader><DialogTitle>Submit referral</DialogTitle></DialogHeader>
     <DialogBody className="grid grid-cols-1 content-start gap-4 sm:grid-cols-2">
-      <ReferrerPicker referrer={referrer} search={search} onSearch={onSearch} results={results} onPick={onPick} disabled={submitting} />
+      <ReferrerPicker referrer={referrer} search={search} onSearch={onSearch} found={found} onPick={onPick} disabled={submitting} />
       {input("name", "Friend's name", { required: true, ref: draft.nameRef })}
       {input("phone", "Phone", { required: true, type: "tel" })}
       {input("email", "Email", { type: "email" })}
