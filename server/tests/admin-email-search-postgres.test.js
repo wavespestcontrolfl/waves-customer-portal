@@ -275,11 +275,13 @@ jest.setTimeout(30000);
       sent('nr-link', { body_text: 'Your link: https://example.invalid/a?b=1' }),
       sent('nr-answered'), { gmail_id: 'nr-answer', gmail_thread_id: 't-nr-answered', from_address: 'other@example.invalid', received_at: days(3) },
       sent('nr-elsewhere'), { gmail_id: 'nr-new-mail', gmail_thread_id: 't-new', from_address: 'NR-elsewhere@example.invalid', received_at: days(1) },
+      // Ann is not Joann.
+      sent('nr-joann', { to_address: 'Joann <joann@example.invalid>, sam@example.invalid' }), { gmail_id: 'nr-ann-mail', gmail_thread_id: 't-ann', from_address: 'ann@example.invalid', received_at: days(1) },
       sent('nr-draft-only'), sent('nr-draft', { gmail_thread_id: 't-nr-draft-only', label_ids: JSON.stringify(['DRAFT']), received_at: days(1) }),
       sent('nr-self', { label_ids: JSON.stringify(['SENT', 'INBOX']) }), sent('nr-trashed', { label_ids: JSON.stringify(['SENT', 'TRASH']) }),
     ]).returning(['id', 'gmail_id']);
     const reminders = async (params = {}) => (await read({ limit: 200, ...params })).emails.filter((email) => email.no_reply).map((email) => email.gmail_id).sort();
-    expect(await reminders()).toEqual(['nr-dismiss', 'nr-draft-only', 'nr-waits']);
+    expect(await reminders()).toEqual(['nr-dismiss', 'nr-draft-only', 'nr-joann', 'nr-waits']);
     expect(await reminders({ search: 'friday' })).toEqual([]);
     expect(await list({ is_archived: 'false', search: 'unread' })).not.toContain('nr-waits');
     // It stands where its three days ended: after mail from today, before mail from three days ago.
@@ -288,7 +290,9 @@ jest.setTimeout(30000);
     expect(order.indexOf('nr-waits')).toBeGreaterThan(order.indexOf('body'));
     const { id } = rows.find((row) => row.gmail_id === 'nr-dismiss');
     expect((await fetch(`http://127.0.0.1:${server.address().port}/email/message/${id}/no-reply-done`, { method: 'POST' })).status).toBe(200);
-    expect(await reminders()).toEqual(['nr-draft-only', 'nr-waits']);
+    expect(await reminders()).toEqual(['nr-draft-only', 'nr-joann', 'nr-waits']);
+    const opened = async (gmailId) => (await (await fetch(`http://127.0.0.1:${server.address().port}/email/message/${rows.find((row) => row.gmail_id === gmailId).id}`)).json()).no_reply;
+    expect([await opened('nr-waits'), await opened('nr-dismiss'), await opened('nr-answered')]).toEqual([true, false, false]);
     await database('emails').whereIn('id', rows.map((row) => row.id)).del();
   });
 });

@@ -15,8 +15,9 @@ function asksSomething(row) {
 
 // Answered means anything later in the conversation, or a new email from someone we wrote to.
 // Our own later email in it starts the wait again. Mail to ourselves carries INBOX: it came in.
-async function unansweredIds(db) {
-  const rows = await db('emails')
+// `id` asks about one email.
+async function unansweredIds(db, id = null) {
+  const rows = await db('emails').where(id ? { id } : {})
     .whereRaw(`emails.received_at BETWEEN now() - interval '${GIVE_UP_DAYS} days' AND now() - interval '${WAIT_DAYS} days'`)
     .whereRaw(hasLabelSql('SENT')).whereRaw(`NOT ${hasLabelSql('INBOX', 'TRASH')}`)
     .whereNull('no_reply_dismissed_at')
@@ -24,7 +25,7 @@ async function unansweredIds(db) {
     .whereRaw(`NOT EXISTS (SELECT 1 FROM emails later WHERE later.gmail_thread_id = emails.gmail_thread_id
       AND later.received_at > emails.received_at AND ${NOT_A_DRAFT_SQL})`)
     .whereRaw(`NOT EXISTS (SELECT 1 FROM emails later WHERE later.received_at > emails.received_at
-      AND later.from_address <> '' AND strpos(lower(emails.to_address), lower(later.from_address)) > 0)`)
+      AND lower(later.from_address) = ANY (regexp_split_to_array(lower(emails.to_address), '[[:space:]<>,;"()]+')))`)
     .select('id', 'body_text', 'body_html', 'snippet');
   return rows.filter(asksSomething).map((row) => row.id);
 }

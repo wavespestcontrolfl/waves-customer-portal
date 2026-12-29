@@ -352,7 +352,9 @@ router.get('/message/:id', async (req, res) => {
       if (isRead) await db('emails').where('id', email.id).update({ is_read: true });
     }
 
-    res.json({ ...email, is_read: isRead, attachments });
+    // Reopened by its address, a reminder still offers Dismiss.
+    const noReply = email.is_archived && (await unansweredIds(db, email.id)).length > 0;
+    res.json({ ...email, is_read: isRead, attachments, no_reply: noReply });
   } catch (err) {
     logger.error(`[email] Message error: ${err.message}`);
     res.status(500).json({ error: err.message });
