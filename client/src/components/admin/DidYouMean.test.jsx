@@ -138,11 +138,8 @@ describe('ScheduleClientSearch', () => {
 
 describe('CreateAppointmentModal customer picker', () => {
   it('drops the last search as soon as the text changes', async () => {
-    const reply = (body) => ({ ok: true, status: 200, json: async () => body });
-    vi.stubGlobal('fetch', vi.fn((url) => {
-      if (String(url).includes('/admin/customers?search=Orlan&')) return Promise.resolve(reply({ customers: [exact] }));
-      return String(url).includes('/admin/customers?search=') ? new Promise(() => {}) : Promise.resolve(reply({}));
-    }));
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({}) })));
+    vi.mocked(adminFetch).mockImplementation((url) => (url.includes('search=Orlan&') ? Promise.resolve({ customers: [exact], total: 1 }) : new Promise(() => {})));
     render(<MemoryRouter><CreateAppointmentModal onClose={() => {}} onCreated={() => {}} onChange={() => {}} /></MemoryRouter>);
     const input = screen.getByLabelText('Search customers by name or phone');
     fireEvent.change(input, { target: { value: 'Orlan' } });
@@ -153,10 +150,8 @@ describe('CreateAppointmentModal customer picker', () => {
   });
 
   it('lists sound-alike customers under "Did you mean", after the exact ones', async () => {
-    const reply = (body) => ({ ok: true, status: 200, json: async () => body });
-    vi.stubGlobal('fetch', vi.fn(async (url) => (String(url).includes('/admin/customers?search=')
-      ? reply({ customers: [exact, sound], total: 1, approximateCount: 1 })
-      : reply({}))));
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({}) })));
+    vi.mocked(adminFetch).mockResolvedValue({ customers: [exact, sound], total: 1, approximateCount: 1 });
     render(<MemoryRouter><CreateAppointmentModal onClose={() => {}} onCreated={() => {}} onChange={() => {}} /></MemoryRouter>);
     fireEvent.change(screen.getByLabelText('Search customers by name or phone'), { target: { value: 'Orlan Stompf' } });
     await screen.findByText(/Stimpf/);

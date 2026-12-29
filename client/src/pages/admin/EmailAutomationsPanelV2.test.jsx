@@ -332,7 +332,7 @@ describe('Automations panel actions', () => {
   const CUSTOMER = { id: 'cust-1', firstName: 'Blake', lastName: 'Sample', email: 'blake@example.invalid' };
   const openSendBox = async (extra = {}) => {
     const stub = stubPanel({ writes: {
-      'GET /admin/customers?search=blake&limit=8&suggest=1': response({ customers: [CUSTOMER, { ...CUSTOMER, id: 'cust-2', lastName: 'Noaddress', email: null }] }),
+      'GET /admin/customers?search=blake&suggest=1&view=compact&limit=100&page=1': response({ customers: [CUSTOMER, { ...CUSTOMER, id: 'cust-2', lastName: 'Noaddress', email: null }] }),
       ...extra,
     } });
     render(<EmailAutomationsPanelV2 />);

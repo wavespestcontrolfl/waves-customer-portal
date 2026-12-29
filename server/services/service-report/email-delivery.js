@@ -23,6 +23,8 @@ const { legacyTemplateFallbackAllowed } = require('../email-fallback-gate');
 const { isFirstServiceVisit } = require('../customer-visit-history');
 const { stampedLine2Sql } = require('../stamped-address');
 const { personalizePetAdvisory, loadHomePetProfile } = require('../pet-keep-off');
+const { reportEmailWatering } = require('../irrigation-treatment-watering');
+const { frozenVisitInstruction } = require('./lawn-watering-sms');
 
 const SERVICE_REPORT_FROM_EMAIL = 'contact@wavespestcontrol.com';
 const SERVICE_REPORT_FROM_NAME = 'Waves Pest Control';
@@ -185,7 +187,7 @@ function visitDoneLine({ technicianName, serviceLabel, serviceDate, visitOutcome
   return `${who} ${verb} ${what}${when}.`;
 }
 
-function serviceReportTemplatePayload({ recipient, data, reportUrl, serviceLabel, pdf, inspectionCreditNote = '', firstReport = false, petProfile }) {
+function serviceReportTemplatePayload({ recipient, data, reportUrl, serviceLabel, pdf, inspectionCreditNote = '', firstReport = false, petProfile, wateringSteps }) {
   const findings = customerActionFindings(Array.isArray(data?.findings) ? data.findings : []);
   const applications = Array.isArray(data?.applications) ? data.applications : [];
   const dynamicContext = data?.dynamicContext || {};
@@ -220,6 +222,8 @@ function serviceReportTemplatePayload({ recipient, data, reportUrl, serviceLabel
       : '',
     application_summary: countLabel(applications.length, 'application'),
     reentry_summary: reentryParts.join(' '),
+    // The visit's frozen watering steps (GATE_LAWN_WATERING_IN_EMAILS); blank drops the box.
+    watering_steps: wateringSteps,
     // Saved email templates may still name this variable: blank drops its row.
     pressure_summary: '',
     // Empty string = the template block vanishes (renderBlocks drops
@@ -776,7 +780,7 @@ async function sendServiceReportV1Email(recordId, {
 
   // Optional education is evaluated after the delivery decision and before
   // the expensive PDF render. History errors/timeouts return false.
-  const firstReport = await isFirstServiceVisit(service.customer_id, service.service_date);
+  const [firstReport, wateringSteps] = await Promise.all([isFirstServiceVisit(service.customer_id, service.service_date), reportEmailWatering(recordId, frozenVisitInstruction(service.structured_notes))]);
 
   let pdf = null;
   let renderedLawnHistoryIdentity;
@@ -958,7 +962,7 @@ async function sendServiceReportV1Email(recordId, {
           serviceLabel,
           pdf,
           inspectionCreditNote,
-          firstReport, petProfile: recipientPetProfile(recipient, petProfile),
+          firstReport, petProfile: recipientPetProfile(recipient, petProfile), wateringSteps,
         }),
         bodyAppend: reportRecipientBodyAppend(recipient, { pendingAgreementAppend, offerLine }),
         recipientType: 'customer',

@@ -119,15 +119,16 @@ function firstRun(text, when) {
   return first;
 }
 
-const LEAD = /(?:^|\s)(since|after|before|until|from|on|in|during)[: ]*$/i;
-const THROUGH = /^\s*(?:to|through|thru|until|-|–)\s*$/i;
+const LEAD = /(?:^|\s)(since|after|before|until|from|between|on|in|during)[: ]*$/i;
+const THROUGH = /^\s*(?:to|through|thru|until|and|-|–)\s*$/i;
 
-function bounded(word, { from, to }) {
-  if (word === 'since') return { from, to: null };
-  if (word === 'after') return { from: shift(to, 1), to: null };
+// `last` is the typed end of a range: "since dec 1 until dec 5".
+function bounded(word, { from, to }, last = null) {
+  if (word === 'since') return { from, to: last };
+  if (word === 'after') return { from: shift(to, 1), to: last };
   if (word === 'before') return { from: null, to: shift(from, -1) };
   if (word === 'until') return { from: null, to };
-  return { from, to };
+  return { from, to: last || to };
 }
 
 // 'invoice since dec 1' -> { from: '2026-12-01', to: null, words: 'invoice' }. No day typed: both null, words as typed.
@@ -141,15 +142,12 @@ function readSearchPeriod(raw, today, { ahead = false } = {}) {
   if (!first) return { from: null, to: null, words: typed };
   const before = LEAD.exec(text.slice(0, first.at));
   const lead = before || START.exec(text.slice(first.at, first.end));
-  let { run, end } = first;
-  const second = firstRun(text.slice(end), when);
-  if (second && THROUGH.test(text.slice(end, end + second.at)) && second.run.to >= run.from) {
-    run = { from: run.from, to: second.run.to };
-    end += second.end;
-  }
+  const next = firstRun(text.slice(first.end), when);
+  const second = next && THROUGH.test(text.slice(first.end, first.end + next.at)) && next.run.to >= first.run.from ? next : null;
+  const end = first.end + (second?.end || 0);
   const start = before ? before.index : first.at;
   const words = `${typed.slice(0, start)} ${typed.slice(end)}`.trim().replace(/\s+/g, ' ');
-  return { ...bounded(lead?.[1].toLowerCase(), run), words };
+  return { ...bounded(lead?.[1].toLowerCase(), first.run, second?.run.to), words };
 }
 
 module.exports = { readSearchPeriod };

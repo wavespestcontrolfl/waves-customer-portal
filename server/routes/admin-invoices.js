@@ -627,17 +627,23 @@ router.get('/', async (req, res, next) => {
 router.get('/customers/search', async (req, res, next) => {
   try {
     const q = normalizedSearch(req.query.q);
-    if (!q) return res.json({ customers: [] });
+    if (!q) return res.json({ customers: [], total: 0 });
+    const limit = Math.min(Math.max(1, parseInt(req.query.limit, 10) || 10), 100);
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
     let query = db('customers')
       .where({ active: true })
       // Archived (soft-deleted) customers keep active=true — scope on deleted_at like whereLiveCustomer (services/customer-stages.js).
       .whereNull('deleted_at');
     query = applyCustomerSearchFilter(query, q, { homes: true, secondaryContacts: true });
-    query = applyCustomerNameOrder(query, q, 'asc', { secondaryContacts: true });
-    const customers = await query
-      .select('id', 'first_name', 'last_name', 'phone', 'email', 'waveguard_tier', 'address_line1', 'city', 'property_type')
-      .limit(10);
-    res.json({ customers });
+    const counted = query.clone().count('* as count').first();
+    const [customers, { count }] = await Promise.all([
+      applyCustomerNameOrder(query, q, 'asc', { secondaryContacts: true })
+        .select('id', 'first_name', 'last_name', 'phone', 'email', 'waveguard_tier', 'address_line1', 'city', 'property_type')
+        .limit(limit)
+        .offset((page - 1) * limit),
+      counted,
+    ]);
+    res.json({ customers, total: Number(count) });
   } catch (err) { next(err); }
 });
 

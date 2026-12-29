@@ -4290,7 +4290,9 @@ the follow-up card and the assistant within the visit's plan week), `ruleSource`
 `reportV2.water.weekPlan` / `waterContext.weekPlan` gains `afterHold`
 `{ title, detail }`, the week's plan with a "not before" sentence naming the hold's
 end time (the `{holdUntil}` placeholder is always filled or the key dropped; it
-never reaches the payload). Provenance: `ruleSource` is `label`, `owner` or
+never reaches the payload). A plan published with a lawn visit's steps still due
+(`GATE_LAWN_WATERING_IN_EMAILS`, frozen as `plan.treatment` on the snapshot) opens its
+`title` / `detail` with those steps; no key is added. Provenance: `ruleSource` is `label`, `owner` or
 `default`, the weakest source among the rules that drive the instruction; state
 `none` is asserted only when every applied product resolved to a rule and at
 least one is label- or owner-sourced; any applied product with no rule makes

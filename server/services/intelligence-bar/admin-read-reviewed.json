@@ -1469,7 +1469,7 @@
     },
     {
       "endpoint": "/admin/invoices/customers/search",
-      "reviewed": "Handler: customers select with an explicit column list (id, names, phone, email, tier, address) and limit 10; read end to end. Re-read 2026-11-04 (technician visibility H8/A10): only the router's staff exemption changed (a UUID-only single-invoice GET; the card-on-file POSTs behind GATE_TECH_CARD_ON_FILE); this route and its handler are unchanged for an admin, the bar's caller. Re-reviewed 2026-11-18 (#7957 checkout receipt): only the feature-gates import line in admin-invoices.js gained checkoutTenderReceiptLive; the handler chain, signals and unresolved are unchanged. Re-reviewed 2026-12-02 (Search Pack PR 2): replaced ad-hoc LIKE filter with shared applyCustomerSearchFilter + applyCustomerNameOrder (customer-list-search.js, which triggers credential_table:customers and services/customer-list-search.js#this.method); the query still selects only explicit non-credential columns (id, first_name, last_name, phone, email, waveguard_tier, address_line1, city, property_type) with limit 10, read-only. Re-reviewed 2026-12-22 (#10403 billing by a technician): only the router's staff exemption and the tech-billing import changed: a technician who handles billing may POST record-payment and void; no GET is exempted, so this read keeps the access it had; the handler, signals and unresolved are unchanged.",
+      "reviewed": "Handler: customers select with an explicit column list (id, names, phone, email, tier, address) and limit 10; read end to end. Re-read 2026-11-04 (technician visibility H8/A10): only the router's staff exemption changed (a UUID-only single-invoice GET; the card-on-file POSTs behind GATE_TECH_CARD_ON_FILE); this route and its handler are unchanged for an admin, the bar's caller. Re-reviewed 2026-11-18 (#7957 checkout receipt): only the feature-gates import line in admin-invoices.js gained checkoutTenderReceiptLive; the handler chain, signals and unresolved are unchanged. Re-reviewed 2026-12-02 (Search Pack PR 2): replaced ad-hoc LIKE filter with shared applyCustomerSearchFilter + applyCustomerNameOrder (customer-list-search.js, which triggers credential_table:customers and services/customer-list-search.js#this.method); the query still selects only explicit non-credential columns (id, first_name, last_name, phone, email, waveguard_tier, address_line1, city, property_type) with limit 10, read-only. Re-reviewed 2026-12-22 (#10403 billing by a technician): only the router's staff exemption and the tech-billing import changed: a technician who handles billing may POST record-payment and void; no GET is exempted, so this read keeps the access it had; the handler, signals and unresolved are unchanged. Re-reviewed 2026-12-29 (every picker shows every match): the handler takes page and limit (default 10, at most 100) and adds total, a count over the same filter; the columns are unchanged and it stays read-only.",
       "scope": "broad",
       "query": [
         "q"
@@ -1483,7 +1483,7 @@
       "unresolved": [
         "services/customer-list-search.js#this.method"
       ],
-      "hash": "6118d228c1ab4054502bde4655e5c2ee"
+      "hash": "cc20c642a6659512ba4a17fd2a8dc4aa"
     },
     {
       "endpoint": "/admin/invoices/service-records/:customerId",
@@ -2141,7 +2141,7 @@
         "shared/search-period.cjs#ms (depth limit)",
         "shared/search-period.cjs#startIn"
       ],
-      "hash": "17396d006557151260564160b7c5c8aa"
+      "hash": "8053d3ae4575fa274e66fecc24d2c228"
     },
     {
       "endpoint": "/admin/schedule/next-visit",

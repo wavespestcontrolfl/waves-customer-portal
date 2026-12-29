@@ -1,4 +1,6 @@
 // admin-ui-standard: v1
+import MoreMatches from "../../components/admin/MoreMatches";
+import useCustomerSuggestions from "../../hooks/useCustomerSuggestions";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useInRouterContext } from "react-router-dom";
 import {
@@ -85,43 +87,6 @@ function sendContextKey({ templateKey, customerId, propertyAddress, fieldValues,
   ]);
 }
 
-function useCustomerSearch(api, customerQuery, selectedCustomer, attempt) {
-  const [results, setResults] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    const term = customerQuery.trim();
-    setError("");
-    if ((selectedCustomer && term === customerDisplayName(selectedCustomer)) || term.length < 2) {
-      setResults([]);
-      setLoading(false);
-      return undefined;
-    }
-    let cancelled = false;
-    setLoading(true);
-    const timer = setTimeout(async () => {
-      try {
-        const data = await api(`/admin/customers?search=${encodeURIComponent(term)}&limit=8&sort=name&suggest=1`);
-        if (!cancelled) setResults(data.customers || []);
-      } catch {
-        if (!cancelled) {
-          setResults([]);
-          setError("Customer search failed.");
-        }
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    }, 220);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [api, customerQuery, selectedCustomer, attempt]);
-
-  return { results, setResults, loading, error };
-}
-
 function SendPanelHeader({ template, isInactiveTemplate, bulkEnabled, onBack, onEditTemplate, onOpenBulkSend }) {
   return (
     <div className="flex items-start justify-between gap-2 border-b-hairline border-zinc-200 pb-3">
@@ -164,9 +129,9 @@ function SendPanelHeader({ template, isInactiveTemplate, bulkEnabled, onBack, on
   );
 }
 
-function CustomerSearchResults({ results, loading, onSelect }) {
+function CustomerSearchResults({ results, loading, paging, onSelect }) {
   return (
-    <div className="divide-y divide-zinc-100 rounded-sm border-hairline border-zinc-200 bg-white">
+    <div className="max-h-60 divide-y divide-zinc-100 overflow-y-auto rounded-sm border-hairline border-zinc-200 bg-white">
       {renderWithDidYouMean(results, (customer) => (
         <Button
           key={customer.id}
@@ -189,6 +154,7 @@ function CustomerSearchResults({ results, loading, onSelect }) {
           </span>
         </Button>
       ))}
+      <MoreMatches {...paging} />
       {loading && <div className="px-3 py-2.5 text-ui-body text-ink-secondary">Searching customers…</div>}
     </div>
   );
@@ -200,14 +166,12 @@ function CustomerPickerSection({
   selectedCustomer,
   onSelect,
   onClear,
-  results,
-  loading,
-  error,
-  onRetry,
+  search,
 }) {
+  const { results, loading, status, failed, retry, paging } = search;
   const inactive = isInactiveCustomer(selectedCustomer);
   const showResults = !selectedCustomer && (results.length > 0 || loading);
-  const showEmpty = !selectedCustomer && query.trim().length >= 2 && !loading && !error && results.length === 0;
+  const showEmpty = status === "done" && results.length === 0;
   return (
     <div className="space-y-2">
       <Field label="Customer">
@@ -242,8 +206,8 @@ function CustomerPickerSection({
         </div>
       )}
 
-      {showResults && <CustomerSearchResults results={results} loading={loading} onSelect={onSelect} />}
-      {error && <ActionFeedback error onRetry={onRetry}>{error}</ActionFeedback>}
+      {showResults && <CustomerSearchResults results={results} loading={loading} paging={paging} onSelect={onSelect} />}
+      {failed && <ActionFeedback error onRetry={retry}>Customer search failed.</ActionFeedback>}
       {showEmpty && <div className="text-ui-body text-ink-secondary">No matching customers found.</div>}
     </div>
   );
@@ -579,15 +543,14 @@ function nextDeliveryChoiceForRecipient(nextType, defaultChannel, selectedCustom
 function ContractSendFormBody({
   template, thirdPartyEnabled, customerQuery, selectedCustomer, search, propertyAddress, showAddressOverride,
   activeRecipientType, thirdParty, fields, fieldValues, deliveryChoice, channelAvailable, feedbackRef, sendFlow, canSubmit,
-  onQueryChange, onSelectCustomer, onClearCustomer, onRetrySearch, onRecipientTypeChange, onThirdPartyChange,
+  onQueryChange, onSelectCustomer, onClearCustomer, onRecipientTypeChange, onThirdPartyChange,
   onFieldChange, onToggleAddress, onAddressChange, onChoiceChange,
 }) {
   return (
     <div className="space-y-4">
       <CustomerPickerSection
         query={customerQuery} onQueryChange={onQueryChange} selectedCustomer={selectedCustomer}
-        onSelect={onSelectCustomer} onClear={onClearCustomer} results={search.results}
-        loading={search.loading} error={search.error} onRetry={onRetrySearch}
+        onSelect={onSelectCustomer} onClear={onClearCustomer} search={search}
       />
       <ContractThirdPartySection
         enabled={Boolean(thirdPartyEnabled)}
@@ -627,7 +590,6 @@ export default function ContractSendPanel({
   template, activeVersion, detailLoading, detailError, onRetryDetail, onBack, onEditTemplate, onOpenBulkSend, bulkEnabled, thirdPartyEnabled, api,
 }) {
   const [customerQuery, setCustomerQuery] = useState("");
-  const [customerSearchAttempt, setCustomerSearchAttempt] = useState(0);
   const [selectedCustomer, setSelectedCustomer] = useState(null);
   const [fieldValues, setFieldValues] = useState({});
   const [showAddressOverride, setShowAddressOverride] = useState(false);
@@ -637,7 +599,7 @@ export default function ContractSendPanel({
   const [deliveryChoice, setDeliveryChoice] = useState("email");
   const feedbackRef = useRef(null);
 
-  const search = useCustomerSearch(api, customerQuery, selectedCustomer, customerSearchAttempt);
+  const search = useCustomerSuggestions(customerQuery, !selectedCustomer);
   const safeTemplate = template || {};
   const templateKey = safeTemplate.templateKey || "";
   const isWarranty = isWarrantyTemplate(templateKey);
@@ -682,9 +644,8 @@ export default function ContractSendPanel({
             thirdParty={thirdParty} fields={fields} fieldValues={fieldValues} deliveryChoice={deliveryChoice} channelAvailable={channelAvailable}
             feedbackRef={feedbackRef} sendFlow={sendFlow} canSubmit={sendReadyWithoutBusy && !sendFlow.sending}
             onQueryChange={(event) => { setCustomerQuery(event.target.value); setSelectedCustomer(null); }}
-            onSelectCustomer={(customer) => { setSelectedCustomer(customer); setCustomerQuery(customerDisplayName(customer)); search.setResults([]); }}
+            onSelectCustomer={(customer) => { setSelectedCustomer(customer); setCustomerQuery(customerDisplayName(customer)); }}
             onClearCustomer={() => { setSelectedCustomer(null); setCustomerQuery(""); }}
-            onRetrySearch={() => setCustomerSearchAttempt((n) => n + 1)}
             onRecipientTypeChange={(next) => { if (next === "customer") resetThirdParty(); else setRecipientType(next); setDeliveryChoice(nextDeliveryChoiceForRecipient(next, safeTemplate.defaultDeliveryChannel, selectedCustomer)); }}
             onThirdPartyChange={(key, value) => setThirdParty((prev) => nextThirdPartyState(prev, key, value))}
             onFieldChange={(key, value) => setFieldValues((prev) => ({ ...prev, [key]: value }))}

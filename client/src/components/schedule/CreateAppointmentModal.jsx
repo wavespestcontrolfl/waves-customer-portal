@@ -1,4 +1,6 @@
 // admin-ui-standard: v1
+import MoreMatches from '../admin/MoreMatches';
+import useCustomerSuggestions from '../../hooks/useCustomerSuggestions';
 import { BookingError, useBookingDialogs, useDiscountEntry } from './AppointmentDialogs';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 // client/src/components/schedule/CreateAppointmentModal.jsx
@@ -2211,10 +2213,6 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
 
   // Customer state
   const [customerSearch, setCustomerSearch] = useState('');
-  const [customerResults, setCustomerResults] = useState([]);
-  const [customerLoading, setCustomerLoading] = useState(false);
-  const [customerSearchError, setCustomerSearchError] = useState('');
-  const customerSearchSeqRef = useRef(0);
   const quickAddSubmittingRef = useRef(false);
   const newCallerSubmittingRef = useRef(false);
   // Only treat a default customer as "selected" when it actually resolves to a
@@ -2223,6 +2221,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   // the operator creates one (prefilled from the quote — see the estimate-load
   // effect) rather than booking against a null id.
   const [selectedCustomer, setSelectedCustomer] = useState(defaultCustomer?.id ? defaultCustomer : null);
+  const customerFound = useCustomerSuggestions(customerSearch, !selectedCustomer);
   const selectedCustomerIdRef = useRef('');
   const addressSubmitRecheckRef = useRef(null);
   const modalMountedRef = useRef(true);
@@ -3728,34 +3727,11 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     bookingPropertyState,
   });
 
-  const doSearch = async (val) => {
-    setCustomerSearch(val);
-    setCustomerSearchError('');
-    setCustomerResults([]);
-    const seq = ++customerSearchSeqRef.current;
-    if (val.trim().length >= 2) {
-      setCustomerLoading(true);
-      try {
-        const r = await adminFetch(`/admin/customers?search=${encodeURIComponent(val)}&limit=8&suggest=1&view=compact`);
-        if (seq !== customerSearchSeqRef.current) return;
-        setCustomerResults(r.customers || []);
-      } catch {
-        if (seq !== customerSearchSeqRef.current) return;
-        setCustomerSearchError('Could not search customers. Try again.');
-      } finally {
-        if (seq === customerSearchSeqRef.current) setCustomerLoading(false);
-      }
-    } else {
-      setCustomerLoading(false);
-    }
-  };
-
   const selectCustomer = (c) => {
     if (submittingRef.current || partialCommitLocked) return false;
     setSelectedCustomer(c); setOnSiteContact({ name: '', phone: '', role: '', autoText: false });
     const label = c.profileLabel && c.profileLabel !== 'Primary' ? ` - ${c.profileLabel}` : '';
     setCustomerSearch(`${c.firstName} ${c.lastName}${label}`);
-    setCustomerResults([]);
     return true;
   };
 
@@ -6165,13 +6141,13 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                   name="appt-customer-search"
                   aria-label="Search customers by name or phone"
                   value={customerSearch}
-                  onChange={(e) => doSearch(e.target.value)}
+                  onChange={(e) => setCustomerSearch(e.target.value)}
                 />
                 {customerSearch.trim().length >= 2 && (
                   <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, background: D.card, border: `1px solid ${D.border}`, borderRadius: '0 0 10px 10px', maxHeight: 240, overflowY: 'auto', overflowWrap: 'anywhere', WebkitOverflowScrolling: 'touch', zIndex: 20 }}>
-                    {customerResults.map((c, at) => (
+                    {customerFound.results.map((c, at) => (
                       <Fragment key={c.id}>
-                      {isApproximateRow(c) && !isApproximateRow(customerResults[at - 1]) && <DidYouMean />}
+                      {isApproximateRow(c) && !isApproximateRow(customerFound.results[at - 1]) && <DidYouMean />}
                       <button type="button" onClick={() => selectCustomer(c)} className="appointment-result-row u-focus-ring" style={{ width: '100%', textAlign: 'left', font: 'inherit', border: 'none', padding: '12px 14px', cursor: 'pointer', borderBottom: `1px solid ${D.border}`, fontSize: 14, color: D.text, minHeight: 58, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                         <div style={{ minWidth: 0 }}>
                           <div style={{ fontWeight: 500 }}>
@@ -6193,16 +6169,17 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                       </button>
                       </Fragment>
                     ))}
-                    {!customerLoading && (customerSearchError ? (
+                    <MoreMatches {...customerFound.paging} />
+                    {!customerFound.loading && (customerFound.failed ? (
                       <div role="alert" style={{ padding: '14px', textAlign: 'center', color: D.red, fontSize: 14 }}>
-                        {customerSearchError}
+                        Could not search customers. Try again.
                       </div>
-                    ) : customerResults.length === 0 && (
+                    ) : customerFound.results.length === 0 && (
                       <div style={{ padding: '14px', textAlign: 'center', color: D.muted, fontSize: 14 }}>
                         No customers match &ldquo;{customerSearch}&rdquo;
                       </div>
                     ))}
-                    {customerLoading && customerResults.length === 0 && (
+                    {customerFound.loading && customerFound.results.length === 0 && (
                       <div style={{ padding: '14px', textAlign: 'center', color: D.muted, fontSize: 14 }}>
                         Searching…
                       </div>

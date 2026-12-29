@@ -30,8 +30,11 @@ describeDb('the index behind the Email search', () => {
     const { rows: plan } = await knex.raw("EXPLAIN SELECT id FROM emails WHERE body_text ILIKE '%almett%'");
     expect(plan.map((row) => row['QUERY PLAN']).join('\n')).toContain('emails_body_text_trgm_idx');
     expect((await knex.raw("SELECT count(*)::int AS n FROM emails WHERE body_text ILIKE '%ALMETT%'")).rows[0].n).toBe(1);
-    await migration.down(knex);
-    await migration.down(knex);
+    // Sees this schema only, so the second run cannot reach the index of the database it runs in.
+    const here = knexFactory({ client: 'pg', connection: process.env.DATABASE_URL, searchPath: [schema], pool: { min: 0, max: 1 } });
+    await migration.down(here);
+    await migration.down(here);
+    await here.destroy();
     expect(await indexes()).toBe(0);
   });
 });

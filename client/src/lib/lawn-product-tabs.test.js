@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { PRODUCT_TABS, inSharedWater, keepTankGallons, productsForTab, stockState, surfactantOf, tabOf, takesSurfactant } from './lawn-product-tabs';
+import { PRODUCT_TABS, inSharedWater, keepTankGallons, needsSurfactant, productSections, productsForTab, stockState, surfactantOf, tabOf } from './lawn-product-tabs';
 
 const product = (id, category, extra = {}) => ({ id, name: id, category, service_lines: ['lawn'], ...extra });
 const stocked = (id, category, onHand, extra = {}) => product(id, category, { inventory_on_hand: onHand, ...extra });
@@ -38,12 +38,16 @@ test('a soil wetting agent and a dye have their own cards; a surfactant has none
   expect(names('Herbicide', [], ['LESCO 90/10 Nonionic Surfactant'])).toEqual(['LESCO 90/10 Nonionic Surfactant', 'LESCO Tracker Green Spray Indicator Dye']);
 });
 
+test('a tab\'s headings: the month\'s own whatever is left of it, in stock with low last, one nobody counted, and out', () => {
+  const products = [stocked('Month', 'fungicide', '0'), stocked('Ace', 'fungicide', '9'), stocked('Low', 'fungicide', '1', { low_stock_threshold: '2' }), stocked('Empty', 'fungicide', '0'), product('Never counted', 'fungicide')];
+  const named = Object.fromEntries(Object.entries(productSections(products, ['month'])).map(([place, list]) => [place, list.map(({ id }) => id)]));
+  expect(named).toEqual({ month: ['Month'], inStock: ['Ace', 'Low'], uncounted: ['Never counted'], out: ['Empty'] });
+});
+
 describe('the surfactant box', () => {
-  test('is on the products whose label takes one', () => {
-    const boxed = ['Celsius WG', 'Certainty Turf Herbicide', 'Blindside Herbicide', 'Dismiss NXT', 'Artavia 2 SC (Azoxy)'].filter((name) => takesSurfactant({ name }));
-    expect(boxed).toContain('Celsius WG');
-    expect(boxed).toContain('Certainty Turf Herbicide');
-    expect(boxed).not.toContain('Artavia 2 SC (Azoxy)');
+  test('is on the products whose label says to add one, not on one that only allows it', () => {
+    const boxed = ['Celsius WG', 'Certainty Turf Herbicide', 'Sedgehammer Halosulfuron-methyl 75%', 'SedgeHammer+', 'Recognition Post Emergent Herbicide', 'Blindside Herbicide', 'Dismiss NXT', 'Artavia 2 SC (Azoxy)'].filter((name) => needsSurfactant({ name }));
+    expect(boxed).toEqual(['Certainty Turf Herbicide', 'Sedgehammer Halosulfuron-methyl 75%', 'Recognition Post Emergent Herbicide']);
   });
 
   test('adds the month\'s own surfactant, else the one with the most in stock, never a dye or a soil wetting agent', () => {

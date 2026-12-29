@@ -9,7 +9,7 @@
  */
 jest.mock('../models/db', () => { const m = jest.fn(); m.raw = jest.fn((e) => e); m.fn = { now: () => 'now()' }; return m; });
 jest.mock('../config/feature-gates', () => ({
-  gateEnvValue: jest.fn(() => false), isEnabled: jest.fn(() => true),
+  gateEnvValue: jest.fn(() => false), lawnWateringInEmailsLive: () => false, isEnabled: jest.fn(() => true),
 }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/audit-log', () => ({ recordAuditEvent: jest.fn() }));

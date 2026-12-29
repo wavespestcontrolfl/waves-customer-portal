@@ -115,18 +115,3 @@ export function resolveRecipientSelection(customer, typedInput = '') {
     customerIdHint: !isPrimaryPhone && phone ? (customer?.id || null) : null,
   };
 }
-
-export async function fetchRecipientMatches({ apiBase, query, signal }) {
-  const r = await fetch(
-    `${apiBase}/admin/customers?search=${encodeURIComponent(query)}&limit=8&suggest=1`,
-    {
-      headers: {
-        Authorization: `Bearer ${localStorage.getItem('waves_admin_token')}`,
-      },
-      signal,
-    },
-  );
-  if (!r.ok) return null;
-  const d = await r.json();
-  return d?.customers || [];
-}
