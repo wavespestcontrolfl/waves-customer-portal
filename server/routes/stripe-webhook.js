@@ -2313,7 +2313,8 @@ async function handlePaymentIntentSucceeded(paymentIntent, eventCreated = null) 
         processor: 'stripe',
         stripe_payment_intent_id: piId,
         stripe_charge_id: paymentIntent.latest_charge || null,
-        payment_date: etDateString(),
+        // The day Stripe took the money: a retry days later must not move it to another month.
+        payment_date: etDateString(eventCreated ? new Date(eventCreated * 1000) : undefined),
         amount: chargedTotal ?? centsToDollars(paymentIntent.amount),
         base_amount_cents: Math.round(Number(paymentIntent.metadata?.base_amount || invoiceAmountDue(invoice)) * 100),
         surcharge_amount_cents: Math.round(Number(paymentIntent.metadata?.card_surcharge || 0) * 100),
@@ -2616,30 +2617,26 @@ async function resetAchFailureStateForSucceededIntent(paymentIntent) {
   // reset-after ordering left the debit cleared but the method
   // saved-only with no second enrollment attempt (Codex #2507 round-6).
   const pmType = paymentIntent.payment_method_types?.[0] || paymentIntent.last_payment_error?.payment_method?.type;
-  if (pmType === 'us_bank_account') {
-    try {
-      const payment = await db('payments').where({ stripe_payment_intent_id: piId }).first();
-      if (payment?.customer_id) {
-        // Third-party Bill-To: a payer/AP bank transfer clearing must not
-        // reactivate the homeowner's suspended/needs-verification ACH state —
-        // the payer's payment row sits under the service customer's id but is
-        // not the homeowner's bank account. (Symmetric to the handleAchFailure
-        // guard.)
-        const { skipHomeownerAchReason } = await resolveAchInvoice(paymentIntent, payment);
-        if (skipHomeownerAchReason) {
-          logger.info(`[stripe-webhook] ACH success (PI ${piId}, ${skipHomeownerAchReason}) — not resetting homeowner ACH state`);
-        } else {
-          await db('ach_failure_log')
-            .where({ customer_id: payment.customer_id, resolved: false })
-            .update({ resolved: true, resolution: 'retry_success' })
-            .catch(() => {});
-          await db('customers').where({ id: payment.customer_id })
-            .update({ ach_status: 'active', ach_failure_count: 0 })
-            .catch(() => {});
-          logger.info(`[stripe-webhook] ACH success — reset failure state for customer ${payment.customer_id}`);
-        }
-      }
-    } catch { /* non-critical */ }
+  if (pmType !== 'us_bank_account') return;
+  // Uncaught on purpose: a lost reset leaves the bank blocked and never enrolled, so Stripe must send the event again.
+  const payment = await db('payments').where({ stripe_payment_intent_id: piId }).first();
+  if (payment?.customer_id) {
+    // Third-party Bill-To: a payer/AP bank transfer clearing must not
+    // reactivate the homeowner's suspended/needs-verification ACH state —
+    // the payer's payment row sits under the service customer's id but is
+    // not the homeowner's bank account. (Symmetric to the handleAchFailure
+    // guard.)
+    const { skipHomeownerAchReason } = await resolveAchInvoice(paymentIntent, payment);
+    if (skipHomeownerAchReason) {
+      logger.info(`[stripe-webhook] ACH success (PI ${piId}, ${skipHomeownerAchReason}) — not resetting homeowner ACH state`);
+    } else {
+      await db('ach_failure_log')
+        .where({ customer_id: payment.customer_id, resolved: false })
+        .update({ resolved: true, resolution: 'retry_success' });
+      await db('customers').where({ id: payment.customer_id })
+        .update({ ach_status: 'active', ach_failure_count: 0 });
+      logger.info(`[stripe-webhook] ACH success — reset failure state for customer ${payment.customer_id}`);
+    }
   }
 }
 
@@ -7941,6 +7938,26 @@ async function reinstateCardSurchargeOnWonInvoice(trx, { invoice, payment }) {
   return false;
 }
 
+// A dispute has an evidence deadline, so its alert may not be lost. notifyAdmin returns null when it could not save the
+// alert: throw, and Stripe sends the event again. One alert per dispute, so a repeat of an event that did alert is quiet.
+async function raiseDisputeOpenedAlert(dispute, { detail, link }, { trx } = {}) {
+  const dueBy = dispute.evidence_details?.due_by;
+  const deadline = dueBy ? `by ${new Date(dueBy * 1000).toLocaleDateString('en-US', { timeZone: 'America/New_York' })}` : 'soon';
+  const { raiseAdminAlert } = require('../services/admin-alert-compose');
+  const alert = await raiseAdminAlert('dispute', {
+    area: 'Billing',
+    action: `Answer a $${(dispute.amount / 100).toFixed(2)} payment dispute`,
+    why: `Reason: ${String(dispute.reason || 'unknown').replace(/_/g, ' ')}; send evidence in the Stripe dashboard ${deadline}.`,
+    severity: 'needs-you',
+    link,
+    subject: { type: 'check', id: dispute.id },
+    // Nothing closes this automatically: a person answers it in Stripe, then marks it done.
+    doneWhen: 'dispute_answered_and_marked_done',
+    who: 'person',
+  }, { bannerKind: 'dispute_opened', dedupeKey: `dispute-opened:${dispute.id}`, detail, trx });
+  if (!alert) throw new Error(`dispute alert failed to save (${dispute.id})`);
+}
+
 /**
  * charge.dispute.created — ACH return or chargeback. ~60 days to respond.
  * Flip invoice back to overdue, log dispute, alert admin.
@@ -8160,14 +8177,10 @@ async function handleDisputeCreated(dispute) {
       // The standard dispute notification still fires (Codex #3153 r19
       // P1): the early return must not reduce a live dispute to a log
       // line — the office needs to submit evidence in time.
-      try {
-        await NotificationService.notifyAdmin(
-          'dispute',
-          `Dispute created: $${amount}`,
-          `Dispute ${dispute.id} on charge ${chargeId} (${reason}) — a ${feeOutcome === 'pre_settlement' ? 'no-show fee was disputed before settlement' : 'settled no-show fee was disputed'}. Respond with evidence in the Stripe dashboard.`,
-          { icon: '⚠️', link: '/admin/invoices', bannerKind: 'dispute_opened' },
-        );
-      } catch { /* non-critical */ }
+      await raiseDisputeOpenedAlert(dispute, {
+        detail: `Dispute ${dispute.id} on charge ${chargeId} (${reason}): a ${feeOutcome === 'pre_settlement' ? 'no-show fee was disputed before settlement' : 'settled no-show fee was disputed'}.`,
+        link: '/admin/invoices',
+      });
       return;
     }
   }
@@ -8219,14 +8232,10 @@ async function handleDisputeCreated(dispute) {
           });
         }
       });
-      try {
-        await NotificationService.notifyAdmin(
-          'dispute',
-          `Statement dispute opened: $${amount}`,
-          `Statement S-${disputedStmt.id} chargeback (${reason}). PI ${dispute.payment_intent}. Charge ${chargeId}.`,
-          { icon: '⚠️', link: '/admin/payers', bannerKind: 'dispute_opened' },
-        );
-      } catch (err) { logger.error(`[stripe-webhook] Statement dispute notification failed: ${err.message}`); }
+      await raiseDisputeOpenedAlert(dispute, {
+        detail: `Statement S-${disputedStmt.id} chargeback (${reason}). PI ${dispute.payment_intent}. Charge ${chargeId}.`,
+        link: '/admin/payers',
+      });
       return;
     }
   }
@@ -8291,14 +8300,10 @@ async function handleDisputeCreated(dispute) {
           })
           .onConflict('stripe_payment_intent_id')
           .ignore();
-        try {
-          await NotificationService.notifyAdmin(
-            'dispute',
-            `PARTIAL dispute on combined payment: $${amount}`,
-            `Dispute ${dispute.id} withdrew $${amount} of a $${(combinedFullCents / 100).toFixed(2)} combined charge ${chargeId} (${reason}). Shares can't be auto-attributed — reconcile manually AND respond with evidence in the Stripe dashboard.`,
-            { icon: '⚠️', link: '/admin/revenue', bannerKind: 'dispute_opened' },
-          );
-        } catch (err) { logger.error(`[stripe-webhook] Combined partial-dispute notification failed: ${err.message}`); }
+        await raiseDisputeOpenedAlert(dispute, {
+          detail: `Dispute ${dispute.id} withdrew $${amount} of a $${(combinedFullCents / 100).toFixed(2)} combined charge ${chargeId} (${reason}). Shares can't be auto-attributed, so reconcile it by hand as well.`,
+          link: '/admin/revenue',
+        });
         return;
       }
       // Row stamps run under the shared per-PI serialization lock with a
@@ -8401,14 +8406,10 @@ async function handleDisputeCreated(dispute) {
         });
       }
       await reconcileSetupFeeAlertsForInvoices(reopenedCombinedInvoiceIds);
-      try {
-        await NotificationService.notifyAdmin(
-          'dispute',
-          `Combined payment dispute: $${amount}`,
-          `Dispute ${dispute.id} on a combined balance charge (${reason}) — ${combinedRows.length} invoices reopened. Respond with evidence in the Stripe dashboard.`,
-          { icon: '⚠️', link: '/admin/invoices', bannerKind: 'dispute_opened' },
-        );
-      } catch (err) { logger.error(`[stripe-webhook] Combined dispute notification failed: ${err.message}`); }
+      await raiseDisputeOpenedAlert(dispute, {
+        detail: `Dispute ${dispute.id} on a combined balance charge (${reason}): ${combinedRows.length} invoices reopened.`,
+        link: '/admin/invoices',
+      });
       return;
     }
   }
@@ -8462,14 +8463,10 @@ async function handleDisputeCreated(dispute) {
             })
             .onConflict('stripe_payment_intent_id')
             .ignore();
-          try {
-            await NotificationService.notifyAdmin(
-              'dispute',
-              `PARTIAL dispute on unsettled combined payment: $${amount}`,
-              `Dispute ${dispute.id} withdrew $${amount} of unsettled combined PI ${dispute.payment_intent} (${reason}). Reconcile manually AND respond with evidence in the Stripe dashboard.`,
-              { icon: '⚠️', link: '/admin/revenue', bannerKind: 'dispute_opened' },
-            );
-          } catch (err) { logger.error(`[stripe-webhook] pre-settlement partial-dispute notification failed: ${err.message}`); }
+          await raiseDisputeOpenedAlert(dispute, {
+            detail: `Dispute ${dispute.id} withdrew $${amount} of unsettled combined PI ${dispute.payment_intent} (${reason}). Reconcile it by hand as well.`,
+            link: '/admin/revenue',
+          });
           return;
         }
         // Marker insert serialized on the SETTLEMENT lock (codex r10 P1):
@@ -8503,15 +8500,12 @@ async function handleDisputeCreated(dispute) {
               waves_customer_id: disputedPi.metadata?.waves_customer_id || null,
             }),
           });
+          // On this transaction: with the marker committed alone, the retry would take the settled-rows path.
+          await raiseDisputeOpenedAlert(dispute, {
+            detail: `Dispute ${dispute.id} on combined PI ${dispute.payment_intent} arrived before settlement (${reason}). Settlement is fenced.`,
+            link: '/admin/invoices',
+          }, { trx });
         });
-        try {
-          await NotificationService.notifyAdmin(
-            'dispute',
-            `Combined payment disputed pre-settlement: $${amount}`,
-            `Dispute ${dispute.id} on combined PI ${dispute.payment_intent} arrived before settlement (${reason}) — settlement is fenced. Respond with evidence in the Stripe dashboard.`,
-            { icon: '⚠️', link: '/admin/invoices', bannerKind: 'dispute_opened' },
-          );
-        } catch (err) { logger.error(`[stripe-webhook] Combined pre-settlement dispute notification failed: ${err.message}`); }
         return;
       }
     }
@@ -8631,22 +8625,12 @@ async function handleDisputeCreated(dispute) {
     }
   }
 
-  // Admin notification
-  try {
-    await NotificationService.notifyAdmin(
-      'dispute',
-      `Dispute opened: $${amount}`,
-      `Reason: ${reason}. Respond by ${dispute.evidence_details?.due_by ? new Date(dispute.evidence_details.due_by * 1000).toLocaleDateString('en-US', { timeZone: 'America/New_York' }) : 'soon'}. Charge: ${chargeId}`,
-      {
-        icon: '\u26A0\uFE0F', bannerKind: 'dispute_opened',
-        link: disputedInvoiceId
-          ? `/admin/invoices?invoice=${disputedInvoiceId}`
-          : payment?.customer_id ? `/admin/invoices?customer=${payment.customer_id}` : '/admin/invoices',
-      },
-    );
-  } catch (err) {
-    logger.error(`[stripe-webhook] Dispute notification failed: ${err.message}`);
-  }
+  await raiseDisputeOpenedAlert(dispute, {
+    detail: `Dispute ${dispute.id} (${reason}). Charge: ${chargeId}`,
+    link: disputedInvoiceId
+      ? `/admin/invoices?invoice=${disputedInvoiceId}`
+      : payment?.customer_id ? `/admin/invoices?customer=${payment.customer_id}` : '/admin/invoices',
+  });
 }
 
 // How a dispute ended, with nothing left to do: kept in the Feed, never rings (owner 2026-12-24).

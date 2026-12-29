@@ -114,7 +114,7 @@ const sourceOf = (value) => (value === 'guide_card' ? 'guide_card' : 'tech_tap')
 function troubleTypeFor({ category, hint = null, takeAll = false, chinch = false, chinchOnly = false }) {
   const byCategory = CATEGORY_TYPE[String(category || '').trim().toLowerCase()] || null;
   // The server's own staged sets decide the special products, whatever the sheet said: a take-all row is always take_all, and the chinch
-  // ladder's chinch-only first rung is always chinch. The shared later rung (Talak is also the caterpillar product) is chinch only when
+  // ladder's chinch-only first rung is always chinch. The shared later rung (Tetrino is also the grub product) is chinch only when
   // the sheet says so AND the server confirms it is a rung of the ladder. The hint is never trusted to CREATE take_all or chinch.
   if (takeAll) return 'take_all';
   if (chinchOnly) return 'chinch';

@@ -194,6 +194,14 @@ describe('POST / - re-service fold (GATE_RESERVICE_FOLD)', () => {
     expect(fold.moveFoldTarget.mock.calls[1][0].internalNotes).toBeNull();
   });
 
+  test.each([[{ payerId: 7 }], [{ selfPayOverride: true }]])('a chosen payer (%j) books the re-service: a moved plan visit would keep its own bill-to', async (choice) => {
+    tables.payers = [{ id: 7, active: true }];
+    const r = await post({ ...base, ...choice });
+    expect(r.status).toBe(201);
+    expect(fold.findFoldTarget).not.toHaveBeenCalled();
+    expect(inserts).toHaveLength(1);
+  });
+
   test("the office's customerAskedTime reaches the move, whatever it is, for the move to judge", async () => {
     await post({ ...base, customerAskedTime: true });
     expect(fold.moveFoldTarget).toHaveBeenCalledWith(expect.objectContaining({ customerAskedTime: true }));

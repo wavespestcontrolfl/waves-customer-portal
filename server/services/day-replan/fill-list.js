@@ -444,7 +444,7 @@ function pickLines(lines) {
 
 // Each check is synchronous (252 on 2026-11-20's production data: 8 s of CPU in all, up to 0.15 s each; plan visits
 // make 174 of them): the list yields between them so the server keeps answering requests while it is built.
-const yieldToLoop = () => new Promise((resolve) => { setImmediate(resolve); });
+const { yieldToLoop } = require('../../utils/yield-to-loop');
 
 /**
  * Every listed block's day as booked (the gap tool's statuses and columns) and its schedule blocks: every

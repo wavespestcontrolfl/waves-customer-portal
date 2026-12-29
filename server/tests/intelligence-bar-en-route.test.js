@@ -26,6 +26,7 @@ const registry = require('../services/intelligence-bar/action-registry');
 const gates = require('../services/intelligence-bar/write-gates');
 const OwnerDirect = require('../services/intelligence-bar/owner-direct');
 const { buildContract } = require('../services/intelligence-bar/authorization-contract');
+const { plainCard } = require('../services/intelligence-bar/plain-card');
 
 const ID = '00000000-0000-4000-8000-00000000e001';
 const INPUT = { appointment_id: ID };
@@ -92,6 +93,43 @@ test('the card says the customer is told, and names the visit and technician', a
   expect(cardText(card)).toMatch(/today’s Pest Control for Pat Tester En route \(starts 09:00\)/);
   expect(contract(card)).toMatchObject({ notifies_customer: true, irreversible: true });
   expect(mockRun).not.toHaveBeenCalled();
+});
+
+describe('the card for the ear', () => {
+  const plainOf = (card) => plainCard({ toolName: 'mark_en_route', params: INPUT, preview: card, contract: contract(card) });
+  const aloud = async (over = {}) => { Object.assign(visit, over); return plainOf(await preview()); };
+  test('the card on the phone keeps the common words', async () => {
+    const card = await preview();
+    const { aloud: _ear, ...shown } = plainOf(card);
+    expect(shown).toEqual(plainCard({ toolName: 'a_tool_without_words', params: INPUT, preview: card, contract: contract(card) }));
+  });
+  test('names the customer, the street of this visit and who is told, and asks for two presses', async () => {
+    expect((await aloud({ address_line1: '12 Palm Street' })).aloud).toBe('On the way to Pat Tester, 12 Palm Street, Pest Control. Pat Tester is told now that Sam Sample is on the way. Press twice to confirm.');
+    expect((await aloud({ service_address_line1: '9 Rental Road' })).aloud).toMatch(/^On the way to Pat Tester, 9 Rental Road,/);
+  });
+  test('says when nobody is told, no technician is on it, and another customer is still on site', async () => {
+    mockPrefs.mockResolvedValue({ tech_en_route: false });
+    onSite = [{ id: 'x', customer_id: 'c9', property_id: 'p9', first_name: 'Ola', last_name: 'Other' }];
+    siblings = [mate(), mate({ id: 's3', service_type: 'Rodent', technician_id: 't2' })];
+    const words = (await aloud({ visit_id: 'v1' })).aloud;
+    for (const part of ['Pat Tester has these messages turned off and is not told.', 'Also for Lawn Care.', 'Not for Rodent.', 'Ola Other is still marked on site.']) expect(words).toContain(part);
+    onSite = []; siblings = [];
+    expect((await aloud({ track_sms_sent_at: new Date(), technician_id: null, tech_name: null })).aloud).toMatch(/told today already and is not told again\. No technician is on this visit\./);
+  });
+  test('a street that changed after he heard it stops the message', async () => {
+    const card = await preview();
+    visit.service_address_line1 = '1 New Road';
+    expect(await confirm(card)).toMatchObject({ code: 'preview_changed' });
+    expect(mockRun).not.toHaveBeenCalled();
+  });
+  test('after the presses he hears whether the customer was told', async () => {
+    expect(await confirm(await preview())).toMatchObject({ success: true, said: 'Done. Pat Tester was told.' });
+    visit = { ...visit, status: 'confirmed', track_state: 'scheduled', track_sms_sent_at: null };
+    marked({}, 'suppressed');
+    const stopped = await confirm(await preview());
+    expect(stopped.aloud).toMatch(/Pat Tester was not told/);
+    expect(stopped).not.toHaveProperty('said');
+  });
 });
 
 test('the card is honest when messages are off, already sent, or no technician is assigned', async () => {

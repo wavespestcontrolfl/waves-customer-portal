@@ -82,6 +82,7 @@ const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-
 const { dateOnlyStamp } = require('../services/service-report/time-format');
 const { calendarIcsAvailable, arrivalWindowEndsAt, UPCOMING_STATUSES, groupedIcsVerdict } = require('../services/appointment-ics-eligibility');
 const { dayOnlyIds, dayOnlyFields, shownSlotFor } = require('../services/time-display');
+const { toldStarts } = require('../services/scheduling/told-window');
 
 // Add-to-calendar link for a visit row, or null. The eligibility verdict is
 // NOT re-derived here — services/appointment-ics-eligibility.js owns it and
@@ -212,9 +213,11 @@ function calendarExpiryFor(hidden, row, expiresAt) {
 }
 
 /** The hour fields and day-only fields of one visit entry, spread into the entry (nothing is added for a shown hour). */
-function timeFieldsFor(hidden, row) {
+/** `told` = toldStarts() of the payload's rows: a visit moved later after its customer was told keeps the told start. */
+function timeFieldsFor(hidden, row, told) {
+  const known = told.has(String(row.id)) ? { ...row, window_start: `${told.get(String(row.id))}:00` } : row;
   return {
-    windowStart: hourOf(hidden, row, 'window_start'),
+    windowStart: hourOf(hidden, known, 'window_start'),
     windowEnd: hourOf(hidden, row, 'window_end'),
   };
 }
@@ -287,7 +290,7 @@ router.get('/', async (req, res, next) => {
     // says nothing about billing.
     const cancellable = await hasCancellableWork(req.customerId);
     // GATE_DAY_ONLY_PROMISE (part C1): ONE bulk read for this payload (both branches below).
-    const hidden = await dayOnlyIds(db, upcoming);
+    const [hidden, told] = await Promise.all([dayOnlyIds(db, upcoming), toldStarts(db, upcoming)]);
 
     if (allProperties) {
       // Coverage projection only (see listQuerySchema): nothing actionable —
@@ -308,7 +311,7 @@ router.get('/', async (req, res, next) => {
           date: s.scheduled_date,
           // Arrival windows stay: the Year-at-a-glance calendar prints them
           // (a time of day is not a cross-house action). Day-only visits show the day alone.
-          ...timeFieldsFor(hidden, s),
+          ...timeFieldsFor(hidden, s, told),
           serviceType: normalizeServiceType(s.service_type),
           status: s.status,
           isRecurring: s.is_recurring === true,
@@ -409,7 +412,7 @@ router.get('/', async (req, res, next) => {
       upcoming: upcoming.map(s => ({
         id: s.id,
         date: s.scheduled_date,
-        ...timeFieldsFor(hidden, s),
+        ...timeFieldsFor(hidden, s, told),
         // Set only while the visit waits for the customer's pick (see above).
         customerPickBy: customerPickByIso(s),
         serviceType: normalizeServiceType(s.service_type),
@@ -918,7 +921,7 @@ router.get('/account-next', async (req, res, next) => {
       if (!nextByCustomer.has(key)) nextByCustomer.set(key, row);
     }
     // GATE_DAY_ONLY_PROMISE (part C1): ONE bulk read, for the visits this payload shows.
-    const hidden = await dayOnlyIds(db, [...nextByCustomer.values()]);
+    const [hidden, told] = await Promise.all([dayOnlyIds(db, [...nextByCustomer.values()]), toldStarts(db, [...nextByCustomer.values()])]);
     res.json({
       properties: properties.map((p) => {
         const n = nextByCustomer.get(String(p.id)) || null;
@@ -930,7 +933,7 @@ router.get('/account-next', async (req, res, next) => {
           next: n ? {
             id: n.id,
             date: n.scheduled_date,
-            ...timeFieldsFor(hidden, n),
+            ...timeFieldsFor(hidden, n, told),
             customerPickBy: customerPickByIso(n),
             serviceType: normalizeServiceType(n.service_type),
             status: n.status,
@@ -976,7 +979,7 @@ router.get('/properties-next', async (req, res, next) => {
       .orderBy('scheduled_services.window_start', 'asc') : [];
     const nextByKey = assignVisitsToEntries(entries, rows);
     // GATE_DAY_ONLY_PROMISE (part C1): ONE bulk read, for the visits this payload shows.
-    const hidden = await dayOnlyIds(db, [...nextByKey.values()].filter(Boolean));
+    const [hidden, told] = await Promise.all([dayOnlyIds(db, [...nextByKey.values()].filter(Boolean)), toldStarts(db, [...nextByKey.values()])]);
     res.json({
       properties: entries.map((e) => {
         const n = nextByKey.get(e.key) || null;
@@ -987,7 +990,7 @@ router.get('/properties-next', async (req, res, next) => {
           next: n ? {
             id: n.id,
             date: n.scheduled_date,
-            ...timeFieldsFor(hidden, n),
+            ...timeFieldsFor(hidden, n, told),
             customerPickBy: customerPickByIso(n),
             serviceType: normalizeServiceType(n.service_type),
             status: n.status,
@@ -1062,7 +1065,7 @@ router.get('/next', async (req, res, next) => {
       return res.json(projectNextPayload(req, empty));
     }
     // GATE_DAY_ONLY_PROMISE (part C1): ONE read for this payload (both branches below).
-    const hidden = await dayOnlyIds(db, [nextService]);
+    const [hidden, told] = await Promise.all([dayOnlyIds(db, [nextService]), toldStarts(db, [nextService])]);
     if (allProperties) {
       // Coverage projection only — no reschedule/calendar bearer links.
       return res.json({
@@ -1070,7 +1073,7 @@ router.get('/next', async (req, res, next) => {
         next: {
           id: nextService.id,
           date: nextService.scheduled_date,
-          ...timeFieldsFor(hidden, nextService),
+          ...timeFieldsFor(hidden, nextService, told),
           serviceType: normalizeServiceType(nextService.service_type),
           status: nextService.status,
           isRecurring: nextService.is_recurring === true,
@@ -1087,7 +1090,7 @@ router.get('/next', async (req, res, next) => {
       next: {
         id: nextService.id,
         date: nextService.scheduled_date,
-        ...timeFieldsFor(hidden, nextService),
+        ...timeFieldsFor(hidden, nextService, told),
         customerPickBy: customerPickByIso(nextService),
         serviceType: normalizeServiceType(nextService.service_type),
         status: nextService.status,

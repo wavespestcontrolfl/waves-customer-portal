@@ -11,7 +11,7 @@ const area = (id, label, on = true) => ({ id, label, on });
 const KEY = { endsAt: '2027-01-27T17:00:00Z', lastUsedAt: null };
 
 beforeEach(() => {
-  server = { status: 200, phones: [], access: { on: true, changes: true, key: null, areas: [area('money', 'Money'), area('staff', 'Staff', false)] }, sent: [] };
+  server = { status: 200, phones: [], access: { on: true, changes: true, asksFirst: true, key: null, areas: [area('money', 'Money'), area('staff', 'Staff', false)] }, sent: [] };
   vi.stubGlobal('fetch', vi.fn(async (url, { method = 'GET', body } = {}) => {
     const path = String(url).replace('/api/admin', '');
     if (method !== 'GET') server.sent.push([method, path, body ? JSON.parse(body) : null]);
@@ -22,7 +22,7 @@ beforeEach(() => {
     if (path === '/claude-access/key') { server.access = { ...server.access, key: null }; return reply(200, server.access); }
     if (method === 'PUT') {
       const change = JSON.parse(body);
-      server.access = { ...server.access, ...(change.on === undefined ? {} : { on: change.on }), ...(change.changes === undefined ? {} : { changes: change.changes }),
+      server.access = { ...server.access, ...(change.on === undefined ? {} : { on: change.on }), ...(change.changes === undefined ? {} : { changes: change.changes }), ...(change.asksFirst === undefined ? {} : { asksFirst: change.asksFirst }),
         areas: server.access.areas.map((row) => (change.areasOff ? { ...row, on: !change.areasOff.includes(row.id) } : row)) };
     }
     return reply(server.status, server.access);
@@ -93,4 +93,20 @@ it('stays away for a login that is not the owner', async () => {
   await waitFor(() => expect(fetch).toHaveBeenCalled());
   await new Promise((resolve) => { setTimeout(resolve, 20); });
   expect(screen.queryByText('Access')).toBeNull();
+});
+
+it('stops asking only after the owner allows it, and asks again with one tap', async () => {
+  render(<AccessCard />);
+  const asking = () => screen.getByRole('switch', { name: 'Ask me first' });
+  fireEvent.click(await screen.findByRole('switch', { name: 'Ask me first' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+  expect(server.sent).toEqual([]);
+  fireEvent.click(asking());
+  expect(await screen.findByText(/charges, refunds, deletes and messages to customers/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
+  await waitFor(() => expect(asking()).toHaveAttribute('aria-checked', 'false'));
+  await waitFor(() => expect(asking()).toBeEnabled());
+  fireEvent.click(asking());
+  await waitFor(() => expect(asking()).toHaveAttribute('aria-checked', 'true'));
+  expect(server.sent).toEqual([['PUT', '/claude-access', { asksFirst: false }], ['PUT', '/claude-access', { asksFirst: true }]]);
 });

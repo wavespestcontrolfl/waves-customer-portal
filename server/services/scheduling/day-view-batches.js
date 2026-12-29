@@ -11,6 +11,8 @@ const { loadBatchHasCompletedVisit } = require('../../utils/service-normalizer')
 const { resolveBillingLane, loadBatchMonthlyDuesEvidence } = require('../billing-lane');
 const {
   customerOnAutopayFromMethods,
+  isBankMethodType,
+  isExpiredCardMethod,
   loadBatchStripePaymentMethods,
 } = require('../autopay-eligibility');
 const {
@@ -30,6 +32,27 @@ async function loadWalletMethodsForGap(db, customerId, preloadedPaymentMethodsPr
     .where({ customer_id: customerId, processor: 'stripe' })
     .whereNotNull('stripe_payment_method_id')
     .select('method_type', 'ach_status', 'exp_month', 'exp_year');
+}
+
+// Can we charge anything this customer saved: a card that has not expired, or a bank account while ACH is not blocked.
+function walletCanBeCharged(methods, achStatus) {
+  return methods.some((method) => {
+    if (!isBankMethodType(method.method_type)) return !isExpiredCardMethod(method);
+    if (achStatus && achStatus !== 'active') return false;
+    return !['pending_verification', 'verification_failed'].includes(method.ach_status);
+  });
+}
+
+// The schedule's red card icon (owner 2026-12-29, "all customers"): this customer has nothing saved we can charge,
+// whether or not this visit is already paid (annual prepay, paid in full). Never when someone else pays the bill.
+// A wallet that cannot be read shows no icon.
+async function noCardOnFile(db, visit, preloadedPaymentMethodsPromise) {
+  if (!visit.customer_id || visit.billed_to_payer_id) return false;
+  try {
+    return !walletCanBeCharged(await loadWalletMethodsForGap(db, visit.customer_id, preloadedPaymentMethodsPromise), visit.ach_status);
+  } catch {
+    return false;
+  }
 }
 
 async function loadBatchPrepaidApplied(db, services, checkoutInvoicesPromise) {
@@ -156,6 +179,8 @@ async function resolveBatchStopOpenInvoices(customerId, openInvoiceCandidatesPro
 
 module.exports = {
   loadWalletMethodsForGap,
+  walletCanBeCharged,
+  noCardOnFile,
   loadBatchPrepaidApplied,
   monthlyMembershipCustomerIds,
   duesMonthKeysForDates,

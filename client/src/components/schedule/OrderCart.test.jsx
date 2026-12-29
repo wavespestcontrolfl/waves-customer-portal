@@ -298,9 +298,12 @@ describe('the order cart', () => {
     expect(await byHand({ mac: 'offline' })).toBe(true);
     expect(await byHand({ mac: 'failing' })).toBe(true);
     expect(await byHand(quote('stopped', { why: 'Not in stock', byHand: true }))).toBe(true);
+    expect(screen.getByText('Not in stock')).toBeTruthy();
     // Nothing wrong with the product or the store: Order alone, with why it stopped.
     expect(await byHand(quote('stopped', { why: 'A setting changed', byHand: false }))).toBe(false);
-    expect(screen.getByText('A setting changed')).toBeTruthy();
+    expect(screen.getByText('Not ordered: a setting changed. Tap Order to try again.')).toBeTruthy();
+    await byHand(quote('stopped', { why: 'Not ordered in time', byHand: false }));
+    expect(screen.getByText('Not ordered in time. Tap Order to try again.')).toBeTruthy();
     expect(screen.getByRole('button', { name: /^Order from North Supply/ })).toBeTruthy();
     expect(await byHand({ mac: 'failing', ...quote('stopped', { why: 'A setting changed', byHand: false }) })).toBe(true);
     expect(await byHand(quote('blocked', { totalCents: 40000, why: 'Over the limit for one order', byHand: true }))).toBe(true);

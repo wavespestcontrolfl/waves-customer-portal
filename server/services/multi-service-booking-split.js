@@ -292,6 +292,9 @@ function stampSiblingOptionalFields(target, { primaryRow, addon, estimatedPriceC
     ['internal_notes', baseInsert.internal_notes],
     ['customer_asked_time', baseInsert.customer_asked_time === true ? true : null],
     ['create_invoice_on_complete', baseInsert.create_invoice_on_complete, true],
+    // Who pays is one answer for the whole booking.
+    ['payer_id', baseInsert.payer_id],
+    ['self_pay_override', baseInsert.self_pay_override],
   ];
   for (const [col, val, allowFalsy] of entries) {
     if (!cols[col]) continue;

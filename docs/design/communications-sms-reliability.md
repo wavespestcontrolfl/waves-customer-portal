@@ -27,3 +27,7 @@ No backend or migrations were changed. No live customer records or provider deli
 The inbox still derives conversation/filter counts from loaded history. An actionable inbound outside the loaded global page can therefore be missed; complete per-conversation history and control-event metadata need API work (PR #4645, deferred P2s). Its unanswered helper does not claim full parity with watcher-only metadata such as courtesy classification, spam verdicts, or proactive marketing attribution. Complete conversation loading/counts, the inline reply workspace, navigation grouping, and the broader accessibility/readability pass remain separate follow-up work.
 
 If session storage rejects accepted-send cleanup, the composer warns the operator to check history before resending after reload. Removing the shared recovery container would delete unrelated saved drafts, so per-draft durable invalidation remains a separate storage change (draft-store PR #4643, deferred P2).
+
+## Added since
+
+The Unanswered list now comes from the server (`needsResponse=true` on the message log, 2026-09-24; `server/services/sms-pending-conversations.js`), so it no longer depends on loaded history.

@@ -263,7 +263,7 @@ function PickerButtons({ picked, busy, status, onChoose, onCancel }) {
   );
 }
 
-export default function PendingActionsCard({ actions, onResolved, inTask = false, waiting = false }) {
+export default function PendingActionsCard({ actions, onResolved, inTask = false, waiting = false, cancelLabel }) {
   // status per action id: undefined | 'confirming' | 'confirmed' | 'cancelling' | 'cancelled' | 'failed'
   const [statusById, setStatusById] = useState({});
   const [errorById, setErrorById] = useState({});
@@ -508,7 +508,7 @@ export default function PendingActionsCard({ actions, onResolved, inTask = false
           return (
             <PlainCard key={action.id} plain={action.contract.plain} status={status} detail={detail} receipt={savedReceipt} titleId={titleId}
               remaining={remaining} number={cardIndex + 1} total={shown.length}
-              details={<ContractView contract={action.contract} showApproval={!settled} />}
+              cancelLabel={cancelLabel} details={<ContractView contract={action.contract} showApproval={!settled} />}
               onConfirm={() => decide(action, "confirm")} onCancel={() => decide(action, "cancel")} onCheck={() => checkStatus(action)} />
           );
         }

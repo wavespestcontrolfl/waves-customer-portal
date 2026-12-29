@@ -1,5 +1,7 @@
 # Sandy — the Waves Pest Control voice agent
 
+> **Retired 2026-11-29.** This page describes the old Sandy. Production AI calls now go to GPT-Live, behind `GATE_VOICE_GPT_LIVE_PRODUCTION` (`docs/gates-and-env.md`). Kept because the shared code in `server/services/voice-agent/` is still used.
+
 Canonical reference for Sandy: what she can do today, what she is and is not
 allowed to do, the env/config switches that change her behavior, and what is
 proposed but not built. Engineering detail (architecture, latency-field

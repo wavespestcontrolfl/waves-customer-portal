@@ -155,7 +155,6 @@ export function FastCompleteFrame({
   hiddenProps,
   overlay,
   dialogClassName,
-  darkSurface = false,
   suspended = false,
   details = null,
   onInputCapture,
@@ -167,13 +166,12 @@ export function FastCompleteFrame({
   markDirty,
   children,
 }) {
-  const { portalClasses, inspectionAttr } = useTechSurfacePortal(darkSurface);
+  const portalClasses = useTechSurfacePortal();
   const reading = useState(NOT_READING);
   return createPortal(
     <>
     <UiSurface
       density="touch"
-      data-inspection-mode={inspectionAttr}
       {...(suspended ? { style: { display: 'none' }, 'aria-hidden': true, inert: '' } : {})}
       className={cn('tech-visit-surface tech-visit-overlay', isMobile && 'tech-visit-overlay--fullscreen', ...portalClasses)}
       onClick={(event) => { event.stopPropagation(); if (event.target === event.currentTarget) onDismiss(); }}

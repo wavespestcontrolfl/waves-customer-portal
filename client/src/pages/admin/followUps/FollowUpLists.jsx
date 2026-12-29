@@ -3,6 +3,7 @@
 import { Link } from 'react-router-dom';
 import { dayLabel } from '../../../components/admin/customer360/activity';
 import { OpenRow, RowCard } from '../../../components/protocols/SheetRows';
+import { finishVisitUrl } from '../../../components/schedule/visitActions';
 import { ActionFeedback, Button, buttonStyles, cn } from '../../../components/ui';
 import { etDateString, formatETTime } from '../../../lib/timezone';
 
@@ -46,7 +47,8 @@ function WorkRow({ row, name = row.name, to = row.href, note, act, buttons, link
 
 const STARTED = { en_route: 'set out', on_site: 'arrived' };
 const billed = (status) => status && status !== 'none' && `invoice ${status}`;
-const closeLink = ({ id, day }) => `/admin/dispatch?${new URLSearchParams({ tab: 'schedule', date: day, completeService: id })}`;
+// Close opens what the Complete button opens.
+const closeLink = ({ id, day }) => finishVisitUrl(id, day);
 
 // The closeout is filled in already: it opens in the sheet it was made in. Over today, the day a phone still has with no signal; the
 // visit's own day may not load then.

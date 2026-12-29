@@ -35,6 +35,9 @@
 //   tied to the week boundary (not just a per-render call).
 // - Lead-quality breakdown: at scale, /lead-quality?days=30 may
 //   return many records. Confirm reasonable bounded response size.
+import useKeptRead from "../../hooks/useKeptRead";
+import { HoldUntilFresh } from "../../hooks/usePhoneListReturn";
+import KeptRoom from "../../components/KeptRoom";
 import { useRowDialogs } from "../../hooks/useRowDialogs";
 import { useState, useEffect, useRef } from "react";
 import { SmsTemplateEditor } from "./SmsTemplateEditor";
@@ -72,7 +75,7 @@ function adminFetch(path, options = {}) {
       const unknown = data?.unknown_placeholders?.length
         ? `: ${data.unknown_placeholders.map((key) => `{${key}}`).join(", ")}`
         : "";
-      throw new Error(`${data?.error || `HTTP ${r.status}`}${unknown}`);
+      throw Object.assign(new Error(`${data?.error || `HTTP ${r.status}`}${unknown}`), { status: r.status });
     }
     return data;
   });
@@ -96,9 +99,30 @@ function useRowScroll() {
   };
 }
 
+// The texts and their problems, opened on the last answer (contract rule 28).
+const NO_ROWS = [];
+const ANY_WIDTH = { anyWidth: true };
+const readTemplates = () => adminFetch("/admin/sms-templates").then((d) => d.templates || []);
+const readIssues = () => adminFetch("/admin/sms-templates/issues?limit=10").then((d) => d.issues || []);
+
+function TemplateProblems({ read, held, onOpen }) {
+  return (
+    <KeptRoom id="sms-template-issues" waiting={!read.answered}>
+      {read.value?.length ? (
+        <HoldUntilFresh noted held={held || !read.known}><div className="pb-4">
+          <SmsTemplateIssues issues={read.value} onOpen={onOpen} />
+        </div></HoldUntilFresh>
+      ) : null}
+    </KeptRoom>
+  );
+}
+
 export function SmsTemplatesTabV2({ onUnsaved }) {
-  const [templates, setTemplates] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const read = useKeptRead("sms-templates", readTemplates, ANY_WIDTH);
+  const issues = useKeptRead("sms-template-issues", readIssues, ANY_WIDTH);
+  const { change: setTemplates, known } = read;
+  const templates = read.value || NO_ROWS;
+  const [retrying, setRetrying] = useState(false);
   // Unsaved text by template id, so opening another template keeps it.
   const [drafts, setDrafts] = useState({});
   const setDraft = (id, body) => setDrafts((prev) => ({ ...prev, [id]: body }));
@@ -113,13 +137,8 @@ export function SmsTemplatesTabV2({ onUnsaved }) {
   const [variantEditing, setVariantEditing] = useState({});
   const [variantErrors, setVariantErrors] = useState({});
   const [variantSaving, setVariantSaving] = useState(null);
-  const [templateIssues, setTemplateIssues] = useState([]);
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState(null);
-  const [loadError, setLoadError] = useState(false);
-  const [loadAttempt, setLoadAttempt] = useState(0);
-  const [issuesError, setIssuesError] = useState(false);
-  const [issuesAttempt, setIssuesAttempt] = useState(0);
   const [togglingIds, setTogglingIds] = useState({});
   const [toggleError, setToggleError] = useState("");
   const [variantLoadErrors, setVariantLoadErrors] = useState({});
@@ -128,29 +147,8 @@ export function SmsTemplatesTabV2({ onUnsaved }) {
   useReportUnsavedSms({ templates, drafts, variantsByKey, variantDrafts, variantEditing }, onUnsaved);
 
   useEffect(() => {
-    adminFetch("/admin/sms-templates")
-      .then((d) => {
-        setTemplates(d.templates || []);
-        setLoadError(false);
-        setLoading(false);
-      })
-      .catch(() => {
-        setLoadError(true);
-        setLoading(false);
-      });
-  }, [loadAttempt]);
-
-  useEffect(() => {
-    adminFetch("/admin/sms-templates/issues?limit=10")
-      .then((d) => {
-        setTemplateIssues(d.issues || []);
-        setIssuesError(false);
-      })
-      .catch(() => setIssuesError(true));
-  }, [issuesAttempt]);
-
-  useEffect(() => {
-    if (hashApplied.current || !templates.length) return;
+    // A last copy opens no text: its words may have changed.
+    if (hashApplied.current || !known) return;
     const params = new URLSearchParams(window.location.hash.replace(/^#/, ""));
     if (params.get("tab") !== "templates") return;
     const key = params.get("key");
@@ -159,7 +157,7 @@ export function SmsTemplatesTabV2({ onUnsaved }) {
     if (!match) return;
     hashApplied.current = true;
     jumpToTemplate(key);
-  }, [templates]);
+  }, [templates, known]);
 
   const handleSave = async (id) => {
     const body = drafts[id];
@@ -171,7 +169,7 @@ export function SmsTemplatesTabV2({ onUnsaved }) {
         body: JSON.stringify({ body }),
       });
       setTemplates((prev) => prev.map((t) => (t.id === id ? { ...t, body } : t)));
-      setIssuesAttempt((n) => n + 1);
+      issues.reread();
       // Text typed while the save ran stays open.
       setDrafts((prev) => (prev[id] === body ? { ...prev, [id]: undefined } : prev));
     } catch (err) {
@@ -348,7 +346,7 @@ export function SmsTemplatesTabV2({ onUnsaved }) {
         body: JSON.stringify({ is_active: !t.is_active }),
       });
       setTemplates((prev) => prev.map((x) => (x.id === t.id ? { ...x, is_active: !t.is_active } : x)));
-      setIssuesAttempt((n) => n + 1);
+      issues.reread();
     } catch (err) {
       setToggleError(`Could not update ${t.name}: ${err.message || "Request failed"}`);
     } finally {
@@ -357,8 +355,8 @@ export function SmsTemplatesTabV2({ onUnsaved }) {
   };
 
   const retryTemplates = () => {
-    setLoading(!templates.length);
-    setLoadAttempt((n) => n + 1);
+    setRetrying(true);
+    void read.reread().then(() => setRetrying(false));
   };
 
   const openTemplate = (template) => {
@@ -378,14 +376,8 @@ export function SmsTemplatesTabV2({ onUnsaved }) {
     showRow(selected.template_key);
   };
 
-  if (loading)
-    return (
-      <div className="p-10 text-center text-ink-tertiary text-14">
-        Loading templates…
-      </div>
-    );
-
-  if (loadError && !templates.length)
+  const loading = !read.value && (retrying || !read.error);
+  if (read.error && !templates.length && !loading)
     return (
       <ActionFeedback error onRetry={retryTemplates}>
         SMS templates could not load.
@@ -395,25 +387,25 @@ export function SmsTemplatesTabV2({ onUnsaved }) {
   return (
     <div className="flex flex-col gap-4">
       {dialog}
-      {loadError ? (
+      {read.error && !retrying ? (
         <ActionFeedback error onRetry={retryTemplates}>
           SMS templates could not refresh. Showing the last loaded list.
         </ActionFeedback>
       ) : null}
       {toggleError ? <ActionFeedback error>{toggleError}</ActionFeedback> : null}
-      {issuesError ? (
-        <ActionFeedback error onRetry={() => setIssuesAttempt((n) => n + 1)}>
+      {issues.error ? (
+        <ActionFeedback error onRetry={() => issues.reread()}>
           Text template problems could not load.
         </ActionFeedback>
       ) : null}
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(280px,2fr)_minmax(0,3fr)]">
         {/* A phone or tablet shows the list or the open template; a desktop shows both. */}
-        <div className={cn("flex min-w-0 flex-col gap-4", selected && "max-lg:hidden")}>
-          {templateIssues.length ? (
-            <SmsTemplateIssues issues={templateIssues} onOpen={jumpToTemplate} />
-          ) : null}
+        <div className={cn("min-w-0", selected && "max-lg:hidden")}>
+          <TemplateProblems read={issues} held={!known} onOpen={jumpToTemplate} />
           <SmsTemplateList
             templates={templates}
+            loading={loading}
+            held={!known}
             search={search}
             onSearch={setSearch}
             selectedId={selectedId}

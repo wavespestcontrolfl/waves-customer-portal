@@ -58,7 +58,7 @@ const PLACES = [
     get_top_revenue_customers match_existing_customer get_customer_estimate_context get_estimate_detail get_customer_detail find_overdue_customers
     get_kpi_snapshot compare_periods get_closeout_bill_preview get_visit_prices get_customer_billing`],
   ['customers schedule equipment', 'get_mix_sheet'],
-  ['schedule money equipment', 'search_knowledge_base search_field_intelligence analyze_margins'],
+  ['schedule money equipment', 'search_knowledge_base search_field_intelligence analyze_margins quote_margin'],
   ['customers schedule marketing', 'get_outreach_candidates'],
   ['customers messages money', 'query_leads get_stale_leads'],
   ['customers messages staff', 'get_csr_overview'],
@@ -146,6 +146,14 @@ function areasFor(action, input = null) {
   return TOOL_AREAS.get(action.id) || EVERY;
 }
 
+// The areas a screen change needs (claude-screen-changes.js), by the start of its endpoint after `/admin/`. Every other
+// screen needs all of them.
+const SCREEN_CHANGE_AREAS = [
+  [/^(equipment\/(equipment|tank-mixes)|equipment-maintenance|equipment-systems|vehicles)(\/|$)/, ['equipment']],
+  [/^inventory(\/|$)/, ['money', 'equipment']],
+];
+const areasForScreenChange = (endpoint) => SCREEN_CHANGE_AREAS.find(([starts]) => starts.test(String(endpoint).replace(/^\/admin\//, '')))?.[1] || EVERY;
+
 const labelOf = (id) => AREAS.find((area) => area.id === id).label;
 
-module.exports = { AREAS, NOT_FOR_CLAUDE, PLACES, CHANGE_PLACES, SCREEN_PLACES, areasFor, labelOf };
+module.exports = { AREAS, NOT_FOR_CLAUDE, PLACES, CHANGE_PLACES, SCREEN_PLACES, areasFor, areasForScreenChange, labelOf };

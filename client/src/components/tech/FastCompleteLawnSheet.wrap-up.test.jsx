@@ -7,6 +7,10 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import FastCompleteLawnSheet from './FastCompleteLawnSheet';
 import { keepExtrasOpen } from './openExtrasInTests';
+import { etDateString } from '../../lib/timezone';
+
+// The visit is today's: an earlier day offers an admin the backdated closeout (FastCompleteSheet.backdated.test.jsx).
+const TODAY = etDateString();
 
 keepExtrasOpen();
 
@@ -17,13 +21,13 @@ const P_TALAK = 'aaaaaaaa-0000-4000-8000-000000000001';
 const CATALOG = [{ id: P_TALAK, name: 'Talak 7.9%', category: 'insecticide', formulation: 'SC', service_lines: ['lawn', 'pest'] }];
 const VISIT = {
   id: 'svc-lawn', customerId: 'cust-1', customerName: 'Pat Jones', serviceType: 'Lawn Care', status: 'confirmed',
-  scheduledDate: '2026-10-04T13:00:00.000Z', propertyId: 'prop-1', catalogServiceId: null,
+  scheduledDate: TODAY, propertyId: 'prop-1', catalogServiceId: null,
   address: { line1: '123 Main St', line2: null, city: 'Bradenton', state: 'FL', zip: '34205' },
   hasPhone: true, category: 'lawn_care', serviceKey: 'lawn_care_recurring', isCallback: false, technicianId: null,
 };
 const SERVICE = {
   id: 'svc-lawn', customerId: 'cust-1', customerName: 'Pat Jones', serviceType: 'Lawn Care', address: '123 Main St', timeLabel: '2:00 PM',
-  findingsType: null, routedCustomerId: 'cust-1', routedScheduledDate: '2026-10-04', routedPropertyId: 'prop-1', routedAddress: '123 Main St',
+  findingsType: null, routedCustomerId: 'cust-1', routedScheduledDate: TODAY, routedPropertyId: 'prop-1', routedAddress: '123 Main St',
   estimatedPrice: 90, createInvoiceOnComplete: true,
 };
 const PLANNED = [{ productId: P_TALAK, name: 'Talak 7.9%', applicationMethod: 'spot_treatment', amount: 2, amountUnit: 'fl_oz', approvedForReport: true, wateringRule: null, wateringSummary: 'No rule', mowHoldDays: null }];

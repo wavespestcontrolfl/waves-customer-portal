@@ -1300,12 +1300,12 @@ async function runPending(options) {
   return { sent, skipped };
 }
 
-// One batch row through fireStep, counted the way runPending always has (1 =
-// sent), except a row fireStep refused because its customer is on an open
-// customer-level schedule (0): nothing was claimed or sent.
+// One batch row through fireStep, for runPending's log counts: 1 when a text,
+// app notice or email newly went out, else 0 (refused, held, paused, queued for
+// the send window, delivered earlier, or an outcome the provider never confirmed).
 async function fireCounted(row) {
-  const out = await fireStep(row, { ownedMicrodeposit: row.owned_microdeposit === true });
-  return out && out.ownedBy ? 0 : 1;
+  const out = await fireStep(row, { ownedMicrodeposit: row.owned_microdeposit === true, report: {} });
+  return Object.values(out?.legs || {}).some((leg) => leg.state === 'sent') ? 1 : 0;
 }
 
 // ── micro-deposit verification nudges on a combined schedule ─────────────

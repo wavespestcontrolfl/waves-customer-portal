@@ -80,6 +80,7 @@ function handler(table) {
         if (where?.id != null) row = findById(where.id);
         else if (where?.statement_id != null) row = followups[where.statement_id];
         if (!row) return 0;
+        if (where.status && row.status !== where.status) return 0;
         if (whereInClause && !whereInClause.vals.includes(row.status)) return 0;
         Object.assign(row, patch);
         return 1;
@@ -218,6 +219,129 @@ describe('fireStep guards', () => {
     expect(r.fired).toBe(false);
     expect(followups[10]).toMatchObject({ status: 'paused', paused_reason: 'no_ap_email' });
     expect(sentEmails).toHaveLength(0);
+  });
+});
+
+describe('a change made while the reminder email is going out', () => {
+  const due = { id: 10, payer_id: 5, status: 'sent', total: 100, due_date: '2026-06-01', token: 't', terms_snapshot: 'net30' };
+  // The change lands after fireStep read the sequence and before the send returns.
+  const during = (change, result = { sent: true }) => { mockSendTemplate = async () => { await change(); return result; }; };
+
+  test.each([
+    ['an office stop', () => Followups.stopSequence(10, { reason: 'office' }), { status: 'stopped', stopped_reason: 'office' }],
+    ['an office pause', () => Followups.pauseSequence(10, { reason: 'office' }), { status: 'paused', paused_reason: 'office' }],
+    ['a payment', () => Followups.stopOnStatementSettled(10), { status: 'completed' }],
+  ])('%s stays, and the email that went out still counts', async (_name, change, expected) => {
+    statements[10] = { ...due };
+    during(change);
+    await Followups.fireStep(10, 0);
+    expect(followups[10]).toMatchObject({ ...expected, next_touch_at: null, step_index: 1, touches_sent: 1 });
+  });
+
+  test('a stop is not turned into a pause when the email then fails', async () => {
+    statements[10] = { ...due };
+    during(() => Followups.stopSequence(10, { reason: 'office' }), { sent: false, reason: 'suppressed' });
+    await Followups.fireStep(10, 0);
+    expect(followups[10]).toMatchObject({ status: 'stopped', stopped_reason: 'office', step_index: 0 });
+    expect(followups[10].paused_reason).toBeUndefined();
+  });
+
+  test('"send now" on a paused sequence does not restart one that was just stopped', async () => {
+    statements[10] = { ...due };
+    followups[10] = { id: 1, statement_id: 10, status: 'paused', step_index: 0, touches_sent: 0 };
+    let reads = 0;
+    mockDbHandler = (table) => {
+      const q = handler(table);
+      if (table !== 'payer_statement_followups') return q;
+      const first = q.first.bind(q);
+      // The stop lands right after "send now" reads the paused row.
+      q.first = async () => { const row = await first(); reads += 1; if (reads === 1) followups[10].status = 'stopped'; return row; };
+      return q;
+    };
+    expect(await Followups.sendNextStepNow(10)).toEqual({ ok: false, error: 'stopped' });
+    expect(sentEmails).toHaveLength(0);
+    expect(followups[10].status).toBe('stopped');
+  });
+});
+
+describe('a reminder email that fails to send', () => {
+  const KEY = 'payer_statement_followup:10:due0_reminder';
+  const outage = () => { throw Object.assign(new Error('SendGrid 503'), { status: 503 }); };
+  const heldAs = (reason) => { throw Object.assign(new Error('held'), { code: 'EMAIL_PROVIDER_RETRY_HELD', reason }); };
+  let keys;
+  // What the email library answers under each key; anything not listed is sent.
+  const library = (answers) => { mockSendTemplate = async ({ idempotencyKey }) => { keys.push(idempotencyKey); return answers[idempotencyKey]?.() ?? { sent: true }; }; };
+  const run = async () => {
+    const f = followups[10];
+    joinRows = [{ id: 10, due_date: '2026-06-01', f_status: f?.status ?? null, f_step_index: f?.step_index ?? null, f_paused_until: null }];
+    keys = [];
+    // Between the first reminder (June 1) and the second (June 16), so one step is due.
+    await Followups.runPending({ now: new Date('2026-06-10T16:00:00Z') });
+  };
+  beforeEach(() => {
+    statements[10] = { id: 10, payer_id: 5, status: 'sent', total: 100, due_date: '2026-06-01', token: 'tok', terms_snapshot: 'net30' };
+  });
+
+  test('stays active and goes out on the next run under one new key', async () => {
+    library({ [KEY]: outage });
+    await run();
+    expect(followups[10]).toMatchObject({ status: 'active', step_index: 0, failed_attempts: 1, touches_sent: 0 });
+    library({ [KEY]: () => heldAs('provider_retry_ambiguous') });
+    await run();
+    expect(keys).toEqual([KEY, `${KEY}:t1`]);
+    expect(followups[10]).toMatchObject({ status: 'active', step_index: 1, failed_attempts: 0, touches_sent: 1 });
+  });
+
+  test('is not sent again when the first email turns out to have been delivered', async () => {
+    library({ [KEY]: outage });
+    await run();
+    library({ [KEY]: () => ({ deduped: true, sent: true }) });
+    await run();
+    expect(keys).toEqual([KEY]);
+    expect(followups[10]).toMatchObject({ step_index: 1, touches_sent: 0 });
+  });
+
+  test('pauses after the third failed run, and a resumed chain can still send', async () => {
+    const failing = { [KEY]: () => heldAs('provider_retry_ambiguous'), [`${KEY}:t1`]: () => heldAs('provider_retry_exhausted'), [`${KEY}:t2`]: outage };
+    library({ [KEY]: outage });
+    await run();
+    library({ ...failing, [`${KEY}:t1`]: outage });
+    await run();
+    expect(followups[10].status).toBe('active');
+    library(failing);
+    await run();
+    expect(followups[10]).toMatchObject({ status: 'paused', paused_reason: 'SendGrid 503', step_index: 0 });
+    await run();
+    expect(keys).toEqual([]);
+
+    await Followups.resumeSequence(10);
+    library({ ...failing, [`${KEY}:t2`]: () => heldAs('provider_retry_ambiguous') });
+    await run();
+    expect(keys.at(-1)).toBe(`${KEY}:t3`);
+    expect(followups[10]).toMatchObject({ status: 'active', step_index: 1, failed_attempts: 0 });
+  });
+
+  test('waits without counting a failure while the email library is retrying it itself', async () => {
+    library({ [KEY]: () => heldAs('provider_retry_scheduled') });
+    await run();
+    expect(followups[10]).toMatchObject({ status: 'active', step_index: 0 });
+    expect(followups[10].failed_attempts || 0).toBe(0);
+  });
+
+  test('an office stop during the failed send stays, and is not retried', async () => {
+    mockSendTemplate = async () => { await Followups.stopSequence(10, { reason: 'office' }); return outage(); };
+    await run();
+    expect(followups[10]).toMatchObject({ status: 'stopped', stopped_reason: 'office' });
+    library({});
+    await run();
+    expect(keys).toEqual([]);
+  });
+
+  test('"send now" that fails pauses at once with the reason, as before', async () => {
+    library({ [KEY]: outage });
+    keys = [];
+    expect(await Followups.sendNextStepNow(10)).toEqual({ ok: false, error: 'SendGrid 503' });
+    expect(followups[10]).toMatchObject({ status: 'paused', paused_reason: 'SendGrid 503' });
   });
 });
 

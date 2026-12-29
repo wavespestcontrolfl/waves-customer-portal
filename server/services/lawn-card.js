@@ -8,7 +8,7 @@ const { productThumb } = require('./product-thumbs');
 const { LAWN_CARD_GEAR, GEAR, withGearPhotos } = require('./visit-gear');
 const { excludeHeld } = require('./visit-hold');
 const { spreaderForLine } = require('./spreader-settings');
-const { rateSteps } = require('../config/label-rate-steps');
+const { rateSteps, calculatorUses } = require('../config/label-rate-steps');
 const { SPOTS, MEALYBUG } = require('../config/lawn-card-spots');
 const { lawnV13Live } = require('../config/feature-gates');
 const { etCalendarDayOf } = require('../utils/datetime-et');
@@ -38,15 +38,23 @@ function rateOf(raw, words, product) {
   return { low, high, unit, gal: unit === 'lb' ? null : Number(raw.match(WATER)?.[1]) || step?.galPer1000 || SPOT_WATER };
 }
 
+// Where the line names no rate: the mix sheet's own for that pest, by its `site` there (owner 2026-12-29).
+function sheetRate(product, site) {
+  const found = site && calculatorUses(product, []).find((use) => use.site === site);
+  if (!found) return null;
+  const { rateMin: low, rateMax: high, unit, carrierGalPer1000 } = found;
+  return { low, high: high > low ? high : null, unit, gal: unit === 'lb' ? null : carrierGalPer1000 || SPOT_WATER };
+}
+
 // A use on this month's lines, or null. A line's use on another grass is not this lawn's.
-function useOnLines({ line, product, when, how = [], stop = [], tell = [] }, { lines, month, grass }) {
+function useOnLines({ line, product, site, when, how = [], stop = [], tell = [] }, { lines, month, grass }) {
   const mine = (words) => line.test(words) && (!ANY_GRASS.test(words) || GRASS[grass].test(words));
   const raw = lines.find((each) => nameOf(each) === product && usesOf(each).some(mine));
   if (!raw) return null;
   const words = usesOf(raw).find(mine);
   // Large patch has an amount only in the months whose line says its water.
   const held = /large patch/.test(words) && !lines.some((each) => /large patch/.test(each) && WATER.test(each));
-  return { product, picture: productThumb(product), when: wordsFor(when, month), rate: held ? null : rateOf(raw, words, product), held, how, stop, tell };
+  return { product, picture: productThumb(product), when: wordsFor(when, month), rate: held ? null : rateOf(raw, words, product) || sheetRate(product, site), held, how, stop, tell };
 }
 
 const has = (lines, name) => lines.some((each) => nameOf(each).startsWith(name));

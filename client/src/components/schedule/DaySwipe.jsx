@@ -10,6 +10,7 @@ import { dayWeatherOf } from './dayFacts';
 import { mergeScheduleFeedReminders } from './inlineReminders';
 import { plannedMinutes, rangeTotals } from './rangeTotals';
 import { stopScopeOf } from './StopScope';
+import { withLastReadiness } from './useDispatchReadiness';
 
 const SETTLE_MS = 180;
 const WARM_AFTER_MS = 600;
@@ -21,7 +22,7 @@ export const dayBeside = (date, step) => etDateString(addETDays(new Date(`${date
 // The list as that day will open, from its last copy. It is a picture: no part of it can be tapped or read aloud.
 function previewOf(list, day, { date, stopScope, verifiedRole, staffId }) {
   const isAdminRole = verifiedRole === 'admin';
-  const services = day.services || [];
+  const services = withLastReadiness(day.services || [], date);
   const scoped = stopScopeOf({ scope: stopScope, compactDay: true, isAdminRole, services, staffId });
   const range = rangeTotals({ services: scoped.services, minutesOf: plannedMinutes });
   return cloneElement(list, {

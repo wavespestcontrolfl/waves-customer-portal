@@ -30,7 +30,7 @@ const SERVICE = Object.freeze({
   is_taxable: false,
   tax_service_key: 'pest_control',
   requires_license: true,
-  license_category: 'GHP',
+  license_category: 'Termite/WDO',
   min_tech_skill_level: 2,
   customer_visible: true,
   booking_enabled: false,

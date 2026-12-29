@@ -2,7 +2,10 @@
 import '@testing-library/jest-dom/vitest';
 import { act, render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { _resetAdminReadCacheForTests } from '../../lib/adminReadCache';
 import FieldAiScoreboardTab from './FieldAiScoreboardTab';
+
+beforeEach(_resetAdminReadCacheForTests);
 
 describe('FieldAiScoreboardTab', () => {
   beforeEach(() => {
@@ -79,7 +82,9 @@ describe('FieldAiScoreboardTab', () => {
       if (url.endsWith('/unconfirmed-grass-lawns')) {
         reads += 1;
         if (reads === 2) await new Promise((resolve) => { hold = resolve; });
-        return { ok: true, json: async () => lists };
+        // The read under way when the lawn was confirmed still lists it; a newer one does not.
+        const answer = reads > 2 ? { ...lists, unconfirmedCount: 1, lawns: [other] } : lists;
+        return { ok: true, json: async () => answer };
       }
       if (url.endsWith('/scoreboard')) return { ok: true, json: async () => ({ asOfDate: '2027-01-15', closeUp: {} }) };
       return { ok: true, json: async () => ({ ok: true }) };

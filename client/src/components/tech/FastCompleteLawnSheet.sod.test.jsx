@@ -7,7 +7,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { amountBox, amountIn, isOnVisit, openLine, tapProduct } from './productLinesTestKit';
+import { amountBox, amountIn, onLawnVisit, openLine, productCard, tapCard } from './productLinesTestKit';
 import FastCompleteLawnSheet from './FastCompleteLawnSheet';
 
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => <div role="dialog" aria-label="Tracer" /> }));
@@ -196,8 +196,8 @@ describe('with no newSod (older server, no hold today)', () => {
     expect(heldGroup()).toBeNull();
     expect(screen.getByRole('group', { name: 'Test 24-0-11 Bag' })).toBeTruthy();
     expect(screen.getByRole('group', { name: 'Test Nutra Mix' })).toBeTruthy();
-    const addons = screen.getByRole('group', { name: 'Spot treatments' });
-    expect(within(addons).getByRole('button', { name: 'Add Test Celsius' })).toBeTruthy();
+    tapCard('Test Celsius');
+    expect(screen.getByRole('group', { name: 'Test Celsius' }).textContent).not.toMatch(/new sod/i);
   });
 });
 
@@ -219,10 +219,9 @@ describe('whole lawn, day 5', () => {
     const held = heldGroup();
     expect(within(held).getByText('Test 24-0-11 Bag')).toBeTruthy();
     expect(within(held).getByText(HELD_FERT)).toBeTruthy();
-    // Held add-ons say so on their own line.
-    const addons = screen.getByRole('group', { name: 'Spot treatments' });
-    expect(within(addons).getByText(HELD_WEED)).toBeTruthy();
-    expect(within(addons).getByRole('button', { name: 'Add Test Celsius anyway' })).toBeTruthy();
+    // Any other held product still takes a tap, and its line says so.
+    tapCard('Test Celsius');
+    expect(screen.getByRole('group', { name: 'Test Celsius' }).textContent).toContain(HELD_WEED);
   });
 
   test('the technician can still add a held line by hand: it becomes a row with a warning, never a block', async () => {
@@ -251,16 +250,14 @@ describe('part of the lawn', () => {
     lines: { [P_CELSIUS]: { held: false, kinds: [], note: 'Skip the new sod: Back left corner' }, [P_NUTRA]: { held: false, kinds: [], note: 'Skip the new sod: Back left corner' } },
   };
 
-  test('lines stay on; the skip note rides the weed add-on and a pre-selected line', async () => {
+  test('lines stay on; the skip note rides a tapped product and a pre-selected line', async () => {
     await openSheet(context(PART));
     expect(banner().textContent).toContain('Part of the lawn: Back left corner.');
     expect(heldGroup()).toBeNull();
     expect(screen.getByRole('group', { name: 'Test 24-0-11 Bag' })).toBeTruthy();
     expect(screen.getByRole('group', { name: 'Test Nutra Mix' }).textContent).toContain('Skip the new sod: Back left corner');
-    const addons = screen.getByRole('group', { name: 'Spot treatments' });
-    expect(within(addons).getByText(/Skip the new sod: Back left corner/)).toBeTruthy();
-    // A skip note is not a hold: the plain Add button.
-    expect(within(addons).getByRole('button', { name: 'Add Test Celsius' })).toBeTruthy();
+    tapCard('Test Celsius');
+    expect(screen.getByRole('group', { name: 'Test Celsius' }).textContent).toContain('Skip the new sod: Back left corner');
   });
 });
 
@@ -274,16 +271,16 @@ describe('the rooted tick', () => {
 
   test('day 31: the banner offers the tick; ticking sends the sod date, reads the holds again and un-holds the weed lines', async () => {
     await openSheet(context(DAY31), context(AFTER));
-    const addons = () => screen.getByRole('group', { name: 'Spot treatments' });
-    expect(within(addons()).getByText(/Weed killer waits until the sod has been mowed twice/)).toBeTruthy();
+    const celsius = () => screen.getByRole('group', { name: 'Test Celsius' }).textContent;
+    tapCard('Test Celsius');
+    expect(celsius()).toMatch(/Weed killer waits until the sod has been mowed twice/);
     fireEvent.click(within(banner()).getByRole('checkbox', { name: 'Sod mowed twice and does not lift' }));
     await waitFor(() => expect(within(banner()).queryByRole('checkbox')).toBeNull());
     const post = requests.find((r) => r.path.split('?')[0].endsWith('/lawn-fast/sod-rooted'));
     expect(post.options.method).toBe('POST');
     expect(post.body).toEqual({ sodLaidOn: '2026-09-05' });
-    // The server's re-read decides: the weed add-on is a plain Add again.
-    expect(within(addons()).queryByText(/Weed killer waits/)).toBeNull();
-    expect(within(addons()).getByRole('button', { name: 'Add Test Celsius' })).toBeTruthy();
+    // The server's re-read decides: the line has no hold any more.
+    expect(celsius()).not.toMatch(/Weed killer waits/);
     expect(banner().textContent).toContain('Held: pre-emergent.');
   });
 
@@ -350,14 +347,6 @@ describe('the rooted tick', () => {
       expect(completeCalls()[0].body.products.map((p) => p.productId)).toEqual([P_NUTRA, P_BAG24]);
     });
 
-    test('an add-on released by the tick is a plain Add again', async () => {
-      await openSheet(context(BAG_DAY31), context(AFTER));
-      const addons = () => screen.getByRole('group', { name: 'Spot treatments' });
-      expect(within(addons()).getByRole('button', { name: 'Add Test Celsius anyway' })).toBeTruthy();
-      await tickIt();
-      expect(within(addons()).getByRole('button', { name: 'Add Test Celsius' })).toBeTruthy();
-    });
-
     test('a line the technician added with "Add anyway" before the tick stays exactly one row', async () => {
       await openSheet(context(BAG_DAY31), context(AFTER));
       fireEvent.click(within(heldGroup()).getByRole('button', { name: 'Add Test 24-0-11 Bag anyway' }));
@@ -370,10 +359,10 @@ describe('the rooted tick', () => {
     test('a line the technician added and then removed stays removed (and is not offered again)', async () => {
       await openSheet(context(BAG_DAY31), context(AFTER));
       fireEvent.click(within(heldGroup()).getByRole('button', { name: 'Add Test 24-0-11 Bag anyway' }));
-      tapProduct('Test 24-0-11 Bag');
-      expect(isOnVisit('Test 24-0-11 Bag')).toBe(false);
+      tapCard('Test 24-0-11 Bag');
+      expect(onLawnVisit('Test 24-0-11 Bag')).toBe(false);
       await tickIt();
-      expect(isOnVisit('Test 24-0-11 Bag')).toBe(false);
+      expect(onLawnVisit('Test 24-0-11 Bag')).toBe(false);
     });
 
     test('a re-read that could not check the sod record releases nothing: the line stays in the held group', async () => {
@@ -443,11 +432,11 @@ describe('the rooted tick', () => {
     // Codex round 4 on #6240.
     test('the add-ons follow the re-read too: one the refreshed plan dropped is gone, a new one is offered', async () => {
       await openSheet(context(DAY31), context(AFTER, { addOns: [addOn(P_DYLOX, 'Test Dylox'), addOn(P_DIM, 'Test Dimension Bag')] }));
-      const addons = () => screen.getByRole('group', { name: 'Spot treatments' });
-      expect(within(addons()).queryByText('Test Celsius')).toBeTruthy();
+      expect(productCard('Test Celsius')).toBeTruthy();
+      expect(productCard('Test Dimension Bag')).toBeNull();
       await tickIt();
-      expect(within(addons()).queryByText('Test Celsius')).toBeNull();
-      expect(within(addons()).getByRole('button', { name: 'Add Test Dimension Bag' })).toBeTruthy();
+      expect(productCard('Test Celsius')).toBeNull();
+      expect(productCard('Test Dimension Bag')).toBeTruthy();
     });
 
     test('a re-read that could not read the plan changes nothing and keeps Complete off', async () => {

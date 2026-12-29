@@ -605,12 +605,12 @@ maybeDescribe('portal messages: after-hours Waves AI (live Postgres)', () => {
     const sent = await post(pat, 'When is my next visit?', { clientRequestId: randomUUID() });
     const message = await db('messages').where({ id: sent.id }).first();
     const row = await thread(pat.id);
+    for (let i = 0; i < 100 && !release; i += 1) await pause(50);
     mockHour = NIGHT;
     // A second start for the same saved message does nothing, while the first is still waiting on the model.
     const again = await NightAi.answerAfterHours({ customer: pat, threadId: row.id, message });
     mockHour = null;
     expect(again).toBeNull();
-    for (let i = 0; i < 100 && !release; i += 1) await pause(50);
     release();
     expect(await settled(sent.id)).toBe('answered');
 

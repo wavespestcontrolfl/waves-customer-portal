@@ -7,10 +7,12 @@ import ActionSlider from "../../components/admin/ActionSlider";
 import { BrandLogo } from "../../components/admin/BrandLogo";
 import { PasswordBox } from "../../components/admin/PasswordBox";
 import {
-  ActionFeedback, Badge, Button, CloseButton, Card, Field, Input, SearchInput, Table, TBody, TD, TH, THead, TR, Textarea, cn, useConfirmDialog,
+  Badge, Button, CloseButton, Card, Field, Input, SearchInput, Table, TBody, TD, TH, THead, TR, Textarea, cn, useConfirmDialog,
 } from "../../components/ui";
+import { PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import { matchesEquipmentSearch } from "./EquipmentListFilters";
-import { LoadRetry, adminFetch, safeExternalHref } from "./inventoryCompactHelpers";
+import useKeptRead from "../../hooks/useKeptRead";
+import { KeptRows, LoadRetry, adminFetch, formatUnitPriceList, packText, safeExternalHref } from "./inventoryCompactHelpers";
 import { VendorPassword } from "./VendorPassword";
 import { BesideProductPhoto } from "../../components/ProductPhoto";
 
@@ -75,7 +77,6 @@ export function VendorsTab({ showToast }) {
     }
   };
   if (loadError) return <LoadRetry what="vendors" error={loadError} onRetry={() => { setLoadError(null); setLoading(true); load(); }} />;
-  if (loading) return <ActionFeedback>Loading vendors...</ActionFeedback>;
   // A login being typed stays on screen through a search. A vendor we stopped using shows only in a search.
   const rows = vendors
     .filter((v) => v.id === editing || ((v.active || search.trim()) && matchesEquipmentSearch({ ...v, type: typeText(v.type) }, search, ["name", "type", "website"])))
@@ -86,7 +87,7 @@ export function VendorsTab({ showToast }) {
       <div className="inv-search-sticky">
         <SearchInput aria-label="Search vendors" value={search} onChange={(e) => setSearch(e.target.value)} />
       </div>
-      {rows.length === 0 ? <Card className="p-6 text-center text-ink-secondary">No vendors found</Card> : (
+      {loading ? <PhoneListLoading>Loading vendors…</PhoneListLoading> : rows.length === 0 ? <Card className="p-6 text-center text-ink-secondary">No vendors found</Card> : (
         <Card className="overflow-hidden">
           <ul className="m-0 list-none p-0">
             {rows.map((v) => (
@@ -219,21 +220,13 @@ function VendorEditForm({ vendor, onSave, onCancel }) {
 }
 
 // Products with no verified vendor listing, and the CSV files that link them.
+const readNeedsMapping = () => adminFetch("/admin/inventory/price-sync/needs-mapping");
+
 export function MappingTab({ showToast }) {
-  const [products, setProducts] = useState(null);
-  const [loadError, setLoadError] = useState(null);
+  const read = useKeptRead("inventory:mapping", readNeedsMapping, { anyWidth: true });
+  const { products = [] } = read.value || {};
   const [importOpen, setImportOpen] = useState(false);
   const [exported, setExported] = useState(null);
-  const load = useCallback(async () => {
-    try {
-      const data = await adminFetch("/admin/inventory/price-sync/needs-mapping");
-      setProducts(data.products || []);
-      setLoadError(null);
-    } catch (e) {
-      setLoadError(e.message);
-    }
-  }, []);
-  useEffect(() => { load(); }, [load]);
   const exportCsv = async (mode) => {
     try {
       const data = await adminFetch(`/admin/inventory/price-sync/mappings/export?mode=${mode}`);
@@ -242,8 +235,6 @@ export function MappingTab({ showToast }) {
       showToast(`CSV failed: ${e.message}`);
     }
   };
-  if (loadError) return <LoadRetry what="products to map" error={loadError} onRetry={() => { setLoadError(null); load(); }} />;
-  if (!products) return <ActionFeedback>Loading products to map...</ActionFeedback>;
   return (
     <div className="grid gap-3">
       <ActionSlider
@@ -254,14 +245,16 @@ export function MappingTab({ showToast }) {
           { key: "existing", label: "Export mappings", onClick: () => exportCsv("existing") },
         ]}
       />
-      {importOpen && <MappingImport showToast={showToast} onImported={load} onClose={() => setImportOpen(false)} />}
+      {importOpen && <MappingImport showToast={showToast} onImported={read.reread} onClose={() => setImportOpen(false)} />}
       {exported && <MappingExport file={exported} showToast={showToast} onClose={() => setExported(null)} />}
-      {products.length > 0 && <h2 className="inv-detail-title u-nums">{products.length} products</h2>}
+      <KeptRows read={read} what="products to map">
+      {products.length > 0 && <h2 className="inv-detail-title u-nums mb-3">{products.length} products</h2>}
       <Card>
         {products.length === 0
           ? <div className="p-4 text-ui-body text-ink-secondary">All active products have verified mappings.</div>
           : <NeedsMappingTable products={products} />}
       </Card>
+      </KeptRows>
     </div>
   );
 }
@@ -353,7 +346,7 @@ function NeedsMappingTable({ products }) {
   );
 }
 
-const priceAndPack = (price, pack) => [`$${Number(price).toFixed(2)}`, pack].filter(Boolean).join(" · ");
+const withPack = (unitPrices, price, pack) => [formatUnitPriceList(unitPrices), packText(price, pack)].filter(Boolean).join(" · ");
 function unitChangeText({ percent, unit }) {
   if (!percent) return `Same per ${unit} as the saved price`;
   return `${Math.abs(percent)}% ${percent > 0 ? "more" : "less"} per ${unit} than the saved price`;
@@ -378,8 +371,9 @@ export function PriceChangeCard({ change, select, disabled, onDecide }) {
         {change.notes && <div className="text-ink-secondary">{change.notes}</div>}
       </BesideProductPhoto>
       <div className="u-nums">
-        {change.savedPrice != null && <div className="text-ink-secondary line-through">{priceAndPack(change.savedPrice, change.savedPack)}</div>}
-        <div className="text-18 font-semibold">{priceAndPack(change.newPrice, change.pack)}</div>
+        {change.savedPrice != null && <div className="text-ink-secondary line-through">{withPack(change.savedUnitPrices, change.savedPrice, change.savedPack)}</div>}
+        <div className="text-18 font-semibold">{formatUnitPriceList(change.unitPrices) || packText(change.newPrice, change.pack)}</div>
+        {change.unitPrices && <div>{packText(change.newPrice, change.pack)}</div>}
         {unitChange && <Badge tone={unitChange.percent > 0 ? "warn" : "neutral"}>{unitChangeText(unitChange)}</Badge>}
       </div>
       {source && (

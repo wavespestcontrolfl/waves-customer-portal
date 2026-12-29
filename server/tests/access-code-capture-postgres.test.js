@@ -1800,17 +1800,18 @@ postgres('access codes section', () => {
     };
     const unlinked = (extra = {}) => trx('customer_access_codes').whereNull('customer_id').where(extra).orderBy('created_at');
 
-    test('a pass link texted from a number with no customer auto-links and auto-saves when one home matches', async () => {
+    test('a pass link texted from a number with no customer waits for the office, with the one matching home suggested', async () => {
       const home = await customer();
       await customer({ house: '9001' });
       const messageId = await text(null, PASS_TEXT, { from: SENDER });
       const read = stub([passItem()]);
       expect(await sweep(read)).toMatchObject({ scanned: 1, read: 1, found: 1, failed: 0 });
-      const [row, ...rest] = await rows(home.id);
+      expect(await rows(home.id)).toEqual([]);
+      const [row, ...rest] = await unlinked();
       expect(rest).toEqual([]);
       expect(row).toMatchObject({
-        customer_id: home.id, sender_phone: null, suggested_customer_id: null, kind: 'pass', code: null,
-        instructions: `View your pass: ${LINK}`, status: 'active', source_type: 'sms', source_id: messageId,
+        customer_id: null, sender_phone: SENDER, suggested_customer_id: home.id, kind: 'pass', code: null,
+        instructions: `View your pass: ${LINK}`, status: 'found', source_type: 'sms', source_id: messageId,
         property_id: home.propertyIds[0],
       });
       expect((await receipts(messageId))[0]).toMatchObject({ status: 'ok', proposal_count: 1 });
@@ -1818,7 +1819,21 @@ postgres('access codes section', () => {
       // Receipt gone: the same text files nothing twice.
       await trx('data_hygiene_source_extractions').where({ source_id: messageId }).del();
       expect(await sweep(read)).toMatchObject({ scanned: 1, found: 0, failed: 0 });
-      expect(await rows(home.id)).toHaveLength(1);
+      expect(await rows(home.id)).toEqual([]);
+      expect(await unlinked()).toHaveLength(1);
+    });
+
+    test('a gate code from a number with no customer never replaces the code on file', async () => {
+      const home = await customer({ prefs: { neighborhood_gate_code: '#1357' } });
+      await sweep(stub([]));
+      const before = await rows(home.id);
+      expect(before).toEqual([expect.objectContaining({ code: '#1357', status: 'active' })]);
+      const body = 'The gate code for 4455 Example Lane, Lakewood Ranch, FL 34202 is #2468';
+      await text(null, body, { from: SENDER });
+      expect(await sweep(stub([{ kind: 'neighborhood_gate', code: '#2468', instructions: null, life: 'standing', quote: body }]))).toMatchObject({ found: 1 });
+      expect(await rows(home.id)).toEqual(before);
+      expect((await trx('property_preferences').where({ customer_id: home.id }).first()).neighborhood_gate_code).toBe('#1357');
+      expect(await unlinked()).toEqual([expect.objectContaining({ code: '#2468', status: 'found', suggested_customer_id: home.id })]);
     });
 
     test('two homes at the named address suggest nobody; the office picks', async () => {
@@ -2043,6 +2058,20 @@ postgres('access codes section', () => {
       // Retired by its owner: gone for the neighbor at once.
       await call('POST', `/${passId}/retire`);
       expect((await readVisit(atNeighbor)).codes).toEqual([]);
+    });
+
+    test('a pass from a number with no customer shows at no visit while it waits for the office', async () => {
+      const home = await customer();
+      const neighbor = await customer({ house: '4460' });
+      const hoodId = await hood();
+      await inHood(home, hoodId);
+      await inHood(neighbor, hoodId);
+      await text(null, PASS_TEXT, { from: SENDER });
+      expect(await sweep(stub([passItem()]))).toMatchObject({ found: 1 });
+      expect((await readVisit(await visitAtHome(neighbor))).codes).toEqual([]);
+      expect((await readVisit(await visitAtHome(home))).codes).toEqual([]);
+      const { items } = (await call('GET', '/found')).body;
+      expect(items).toEqual([expect.objectContaining({ customerId: null, suggestedCustomer: expect.objectContaining({ id: home.id }) })]);
     });
 
     test('a shared pass follows the home\'s current neighborhood', async () => {
@@ -2458,6 +2487,16 @@ postgres('access codes section', () => {
         expect((await callRows({ source_id: stranger }))[0]).toMatchObject({ customer_id: null, sender_phone: '+19415550166', status: 'found' });
         // never one of our numbers as the sender
         expect((await callRows()).map((r) => r.sender_phone)).not.toContain(OUR_NUMBER);
+      });
+
+      test('a stranger\'s call that names one home waits for the office, with that home suggested', async () => {
+        const c = await customer({ house: '4455', zip: '34202' });
+        const said = 'The gate code is pound four four one seven.';
+        const callId = await phoneCall(`Caller: This is for 4455 Example Lane, Lakewood Ranch, FL 34202. ${said}`, { direction: 'inbound', far: '+19415550166' });
+        await sweepCalls(stub([callItem({ quote: said })]));
+        expect(await callRows({ source_id: callId })).toEqual([expect.objectContaining({
+          customer_id: null, sender_phone: '+19415550166', suggested_customer_id: c.id, status: 'found',
+        })]);
       });
 
       test('an unlinked call row is linked by the office, then accepted like any other', async () => {
@@ -2992,12 +3031,12 @@ postgres('access codes section', () => {
         expect(await emailRows({ source_id: id })).toHaveLength(1);
       });
 
-      test('an unlinked email names its home: auto-links and auto-saves to the one live home the address matches', async () => {
+      test('an unlinked email names its home: it waits for the office with that home suggested', async () => {
         const c = await customer({ house: '4455', zip: '34202' });
         const id = await mail('I live at 4455 Example Lane, Lakewood Ranch, FL 34202. Hi, the gate code is #4821. Thanks', { from: 'stranger@example.invalid' });
         await sweepEmails(stub([emailItem()]));
         const [row] = await emailRows({ source_id: id });
-        expect(row).toMatchObject({ customer_id: c.id, property_id: c.propertyIds[0], status: 'active' });
+        expect(row).toMatchObject({ customer_id: null, suggested_customer_id: c.id, property_id: c.propertyIds[0], status: 'found' });
       });
 
       test('an unlinked email row is linked by the office, then accepted; the link clears the sender address', async () => {

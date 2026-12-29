@@ -226,7 +226,7 @@ describe('Phase 1B-A — Inline photo captions, lightbox, 10-photo cap, auto AI 
 
     vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
     render(
-      <TechServicePhotosModal serviceId="svc-101" customerName="Customer #101" darkSurface defaultPhotoType="issue" onClose={() => {}} />,
+      <TechServicePhotosModal serviceId="svc-101" customerName="Customer #101" defaultPhotoType="issue" onClose={() => {}} />,
     );
     await waitFor(() => expect(document.querySelector('input[type="file"]')).toBeTruthy());
     const input = document.querySelector('input[type="file"]');
@@ -291,7 +291,7 @@ describe('Phase 1B-A — Inline photo captions, lightbox, 10-photo cap, auto AI 
 
     vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
     render(
-      <TechServicePhotosModal serviceId="svc-102" customerName="Customer #101" darkSurface defaultPhotoType="issue" onClose={() => {}} />,
+      <TechServicePhotosModal serviceId="svc-102" customerName="Customer #101" defaultPhotoType="issue" onClose={() => {}} />,
     );
     await waitFor(() => expect(document.querySelector('input[type="file"]')).toBeTruthy());
     const input = document.querySelector('input[type="file"]');

@@ -18,7 +18,7 @@ jest.mock('../services/messaging/send-customer-message', () => ({ sendCustomerMe
 
 const { randomUUID } = require('node:crypto');
 const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
-const { etDateString } = require('../utils/datetime-et');
+const { etDateString, parseETDateTime } = require('../utils/datetime-et');
 const Review = require('../services/review-request');
 const { reviewAskEveryoneApplies } = require('../config/feature-gates');
 
@@ -43,7 +43,6 @@ postgres('automatic review asks', () => {
     return add('review_sequences', {
       customer_id: who, scheduled_service_id: visit, status: 'active', current_step: 0, touches_sent: 0,
       plan: JSON.stringify([{ channel: 'sms', templateKey: 'day0_ask', dayOffset: 0 }]),
-      // The first text after today's report: the only automatic one the 5 PM stop lets through, so this holds at any hour.
       started_by: 'post_service', decision: JSON.stringify({ reason: 'after_report' }), started_at: startedAt, next_run_at: ago(0.01),
     });
   };
@@ -64,13 +63,15 @@ postgres('automatic review asks', () => {
     database = require('knex')({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 2 } });
   });
   beforeEach(async () => {
+    // Noon today: from 5 PM the evening stop answers before the complaint does. Only the clock is fixed; timers stay real for the database.
+    jest.useFakeTimers({ now: parseETDateTime(`${etDateString(new Date())}T12:00`), doNotFake: ['nextTick', 'setImmediate', 'clearImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'queueMicrotask', 'performance', 'hrtime'] });
     process.env.GATE_REVIEW_ASK_EVERYONE_SINCE = ago(1).toISOString();
     trx = await database.transaction();
     mockHandle.trx = trx;
     sendCustomerMessage.mockReset().mockImplementation(async () => ({ sent: true, deliveryOutcome: 'accepted', providerMessageId: `SM${randomUUID().replace(/-/g, '')}` }));
     who = await add('customers', { first_name: 'Sample', last_name: 'Customer', phone: '+19415550142', address_line1: '12 Heron Way', city: 'Parrish', zip: '34219' });
   });
-  afterEach(async () => { delete process.env.GATE_REVIEW_ASK_EVERYONE_SINCE; await trx.rollback(); });
+  afterEach(async () => { jest.useRealTimers(); delete process.env.GATE_REVIEW_ASK_EVERYONE_SINCE; await trx.rollback(); });
   afterAll(() => database?.destroy());
 
   test('an open complaint makes the ask wait, day by day; once the office resolves it, the ask goes', async () => {

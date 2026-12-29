@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ActionFeedback, Badge } from "../../../components/ui";
 import { formatETDateOnly } from "../../../lib/timezone";
+import useKeptRead from "../../../hooks/useKeptRead";
 
 export const API = "/api/admin/compliance-v2";
 export const fmtDay = (value) => formatETDateOnly(value) || value || "";
@@ -35,6 +36,21 @@ export function useFetch(url, token, deps = []) {
   }, [url, token]);
   useEffect(() => { reload(); }, [reload, ...deps]);
   return { data, loading, error, reload };
+}
+
+// As useFetch, for a tab: it opens on its last answer (contract rule 28). Until `known` the newest read has not answered: call
+// nothing current. `fresh`: and no newer read is under way, so its rows may be edited. A failed read gives `error` and no data.
+export function useKeptFetch(url, token) {
+  const [retrying, setRetrying] = useState(false);
+  const read = useKeptRead(`compliance:${url}`, async () => {
+    const response = await fetch(url, { headers: headers(token) });
+    if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status });
+    return response.json();
+  }, { anyWidth: true });
+  const { reread } = read;
+  const reload = useCallback(() => { setRetrying(true); void reread().then(() => setRetrying(false)); }, [reread]);
+  const error = !retrying && read.error ? read.error.message || "Request failed" : null;
+  return { data: error ? null : read.value ?? null, known: read.known && !read.error, fresh: read.fresh, error, reload };
 }
 
 // A failed load: the shared message with its "Retry" button.

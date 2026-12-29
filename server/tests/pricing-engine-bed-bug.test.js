@@ -19,7 +19,7 @@ jest.mock('../services/logger', () => ({
 const express = require('express');
 const {
   generateEstimate,
-  priceBedBugTreatment,
+  priceBedBugTreatment: priceBedBug,
 } = require('../services/pricing-engine');
 const { GLOBAL } = require('../services/pricing-engine/constants');
 const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
@@ -29,6 +29,10 @@ const {
   normalizeOneTimeBreakdown,
   resolveEstimateQuoteRequirement,
 } = require('../routes/estimate-public');
+
+// This file holds the prices of quotes made before 2026-12-28, which keep them; the prices of new quotes: bed-bug-prices-20261228.test.js.
+const MADE_BEFORE = { legacyBedBugPrices1228: true };
+const priceBedBugTreatment = (property, options) => priceBedBug(property, options && { ...MADE_BEFORE, ...options });
 
 const validChemical = {
   rooms: 1,
@@ -62,6 +66,7 @@ function estimateInput(bedBug, overrides = {}) {
     zone: 'A',
     features: {},
     services: { bedBug },
+    ...MADE_BEFORE,
     ...overrides,
   };
 }
@@ -535,7 +540,7 @@ describe('bed bug specialty pricing', () => {
         const res = await fetch(`${baseUrl}/admin/pricing-config/estimate`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(estimateInput(bedBug)),
+          body: JSON.stringify(estimateInput({ ...bedBug, heatAreaSqFt: 150 })), // a posted stamp is dropped, so this is a new quote
         });
         const body = await res.json();
         expect(res.status).toBe(200);

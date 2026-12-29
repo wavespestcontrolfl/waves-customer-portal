@@ -1,6 +1,8 @@
 // Messages > Calls, the "Call back" section (owner 2026-12-23): voicemails and missed calls nobody has returned
 // (?waiting=1, voicemail-inbox.js waitingCalls), and calls where staff promised a callback that is still open.
 import { useEffect, useState } from "react";
+import { useKeepLastList } from "../../../hooks/usePhoneListReturn";
+import { readLastList } from "../../../lib/adminReadCache";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { isReallyMissed } from "../callClassification";
 
@@ -26,7 +28,7 @@ const stillWaiting = (call) => !isReallyMissed(call) || Date.now() - Date.parse(
 
 export function useWaitingCalls(enabled) {
   const [waiting, setWaiting] = useState({ rows: [], loaded: false, error: false });
-  const [promises, setPromises] = useState({ byCall: new Map(), rows: [], error: false });
+  const [promises, setPromises] = useState({ byCall: new Map(), rows: [], error: false, settled: false });
   const [tick, setTick] = useState(0);
   const [promiseTick, setPromiseTick] = useState(0);
   useEffect(() => {
@@ -45,14 +47,14 @@ export function useWaitingCalls(enabled) {
     let live = true;
     Promise.all([readPromises(), adminFetch(PROMISED_CALLS_PATH)])
       .then(([open, calls]) => {
-        if (live) setPromises({ byCall: new Map(open.map((p) => [p.call_log_id, p.description || ""])), rows: calls?.calls || [], error: false });
+        if (live) setPromises({ byCall: new Map(open.map((p) => [p.call_log_id, p.description || ""])), rows: calls?.calls || [], error: false, settled: true });
       })
       // 403: a technician without the promises screen has none to show here.
-      .catch((err) => { if (live) setPromises((prev) => ({ ...prev, error: err?.status !== 403 })); });
+      .catch((err) => { if (live) setPromises((prev) => ({ ...prev, error: err?.status !== 403, settled: true })); });
     return () => { live = false; };
   }, [enabled, promiseTick]);
   return {
-    rows: waiting.rows, promised: promises.byCall, promisedRows: promises.rows, loaded: waiting.loaded || !enabled, error: waiting.error || promises.error,
+    rows: waiting.rows, promised: promises.byCall, promisedRows: promises.rows, loaded: waiting.loaded || !enabled, settled: promises.settled, error: waiting.error || promises.error,
     reload: () => setTick((n) => n + 1),
     retry: () => { setTick((n) => n + 1); setPromiseTick((n) => n + 1); },
   };
@@ -70,4 +72,20 @@ export function splitCalls({ list, recent, waiting, searching, isDone }) {
   const callBack = [...new Map(pool.filter(toReturn).map((c) => [c.id, c])).values()].sort(newestFirst);
   const shown = new Set(callBack.map((c) => c.id));
   return { callBack, others: list.filter((c) => !shown.has(c.id)) };
+}
+
+const LAST_CALLS = "calls:list";
+const ANY_WIDTH = { anyWidth: true };
+
+// What the screen draws (contract rule 28): until the server has answered, the last list, locked (`held`), or `blank` when
+// there is none. The last list is only drawn: no call, reload or question reads it. With one on screen the promised calls
+// are waited for too, so no row changes section after the list opens. `not`: a search, a sort, a
+// failed read or a linked call, any of which makes this not the plain list to keep.
+export function useShownCalls({ split, waiting, loading, not }) {
+  const [last] = useState(() => readLastList(LAST_CALLS, ANY_WIDTH));
+  const now = { ...split, promised: waiting.promised, toReturn: waiting.rows };
+  const ready = !loading && waiting.loaded && (!last || waiting.settled);
+  useKeepLastList(LAST_CALLS, now, ready && waiting.settled && ![...not, waiting.error].some(Boolean), ANY_WIDTH);
+  if (ready) return { ...now, held: false, blank: false };
+  return { ...now, ...last, held: true, blank: !last };
 }

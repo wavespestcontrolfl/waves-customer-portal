@@ -309,6 +309,16 @@ describe('close pass', () => {
     expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
   });
 
+  test('a customer who cancelled since the call: its bells close and nothing rings', async () => {
+    mockState.calls = [call()];
+    mockState.open = [open('n1', '10')];
+    mockState.customers = [{ id: 'cust-1', first_name: 'Sam', last_name: 'Sample', pipeline_stage: 'churned', churned_at: '2026-10-22', pipeline_stage_changed_at: '2026-10-22T15:00:00Z' }];
+    const result = await tick();
+    expect(result).toMatchObject({ closed: 1, raised: 0, alerted: 0 });
+    expect(mockState.updates).toEqual([{ table: 'notifications', ids: ['n1'], payload: { done_by: 'call-booking-miss', resolution: 'The customer left after this call' } }]);
+    expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
+  });
+
   // A call that rang as a miss before a reprocess raised its one-time job notification: the miss bell retires as
   // replaced, and no date check or "book it" bell rings beside the office's task.
   test('a call with the one-time job notification: its miss bells close as replaced and nothing rings', async () => {

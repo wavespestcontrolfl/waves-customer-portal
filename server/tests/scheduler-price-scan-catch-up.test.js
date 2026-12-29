@@ -1,5 +1,5 @@
 /**
- * Weekly price scan crons (server/services/scheduler.js): the Monday tick and the hourly
+ * Price scan crons (server/services/scheduler.js): the daily tick and the hourly
  * catch-up rerun. A failed scan (interrupted / degraded) throws inside the lock so job_health
  * records 'failed'; a clean skip does not. The catch-up reads the job_health row and reruns
  * only when the pure decision says so, behind the same gate.
@@ -50,13 +50,13 @@ const { initScheduledJobs } = require('../services/scheduler');
 function registerCrons(gates = ['cronJobs', 'priceScanWeekly']) {
   isEnabled.mockImplementation((name) => gates.includes(name));
   initScheduledJobs();
-  const weekly = cron.schedule.mock.calls.filter(([expression]) => expression === '0 6 * * 1');
+  const daily = cron.schedule.mock.calls.filter(([expression, fn]) => expression === '0 6 * * *' && String(fn).includes('runPriceScanBody'));
   const catchUp = cron.schedule.mock.calls.filter(([expression, fn]) => expression === '20 * * * *' && String(fn).includes('decidePriceScanCatchUp'));
-  expect(weekly).toHaveLength(1);
+  expect(daily).toHaveLength(1);
   expect(catchUp).toHaveLength(1);
-  expect(weekly[0][2]).toEqual({ timezone: 'America/New_York' });
+  expect(daily[0][2]).toEqual({ timezone: 'America/New_York' });
   expect(catchUp[0][2]).toEqual({ timezone: 'America/New_York' });
-  return { weekly: weekly[0][1], catchUp: catchUp[0][1] };
+  return { daily: daily[0][1], catchUp: catchUp[0][1] };
 }
 
 const ago = (ms) => new Date(Date.now() - ms);
@@ -69,11 +69,11 @@ beforeEach(() => {
   runExclusive.mockImplementation(async (_key, task) => task());
 });
 
-describe('the Monday tick', () => {
+describe('the daily tick', () => {
   test('a healthy scan records no failure', async () => {
     runWeeklyScan.mockResolvedValue({ ok: true, evaluated: 25, scanned: 25, draftId: 12 });
-    const { weekly } = registerCrons();
-    await weekly();
+    const { daily } = registerCrons();
+    await daily();
     expect(runExclusive).toHaveBeenCalledWith('price-scan-weekly', expect.any(Function));
     expect(logger.error).not.toHaveBeenCalled();
   });
@@ -84,10 +84,10 @@ describe('the Monday tick', () => {
     ['scan_error', { evaluated: 25, error: 'boom' }],
   ])('a %s scan throws inside the lock so job_health records failed', async (reason, extra) => {
     runWeeklyScan.mockResolvedValue({ ok: false, reason, ...extra });
-    const { weekly } = registerCrons();
+    const { daily } = registerCrons();
     let thrown = null;
     runExclusive.mockImplementationOnce(async (_key, task) => { try { return await task(); } catch (e) { thrown = e; throw e; } });
-    await expect(weekly()).resolves.toBeUndefined(); // the tick itself logs, never throws
+    await expect(daily()).resolves.toBeUndefined(); // the tick itself logs, never throws
     expect(thrown).toBeInstanceOf(Error);
     expect(thrown.message).toMatch(new RegExp(`^price scan ${reason}: `));
     expect(thrown.message).toMatch(/25 products evaluated/);
@@ -96,14 +96,14 @@ describe('the Monday tick', () => {
 
   test.each(['browser_unavailable', 'vendors_missing', 'no_scrapable_vendors'])('%s stays a clean skip (no throw)', async (reason) => {
     runWeeklyScan.mockResolvedValue({ ok: false, reason, evaluated: 0 });
-    const { weekly } = registerCrons();
-    await weekly();
+    const { daily } = registerCrons();
+    await daily();
     expect(logger.error).not.toHaveBeenCalled();
   });
 
   test('gate off: the tick returns before the lock', async () => {
-    const { weekly } = registerCrons(['cronJobs']);
-    await weekly();
+    const { daily } = registerCrons(['cronJobs']);
+    await daily();
     expect(runExclusive).not.toHaveBeenCalled();
     expect(runWeeklyScan).not.toHaveBeenCalled();
   });

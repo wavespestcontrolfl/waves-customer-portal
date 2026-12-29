@@ -3,10 +3,11 @@ import { Fragment, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import EquipmentPicture from "../../components/EquipmentPicture";
 import ProductPhoto from "../../components/ProductPhoto";
-import { Button, Card, Field, Select, cn } from "../../components/ui";
+import { Button, Card, Select, cn } from "../../components/ui";
 import EquipmentListFilters, { matchesEquipmentSearch, vehicleLabel } from "./EquipmentListFilters";
 import { CountTab } from "./inventoryCompactHelpers";
 import LastTruckPhotos from "./truck/LastTruckPhotos";
+import { HoldUntilFresh, PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import "./inventoryCompact.css";
 
 const fmt = n => "$" + Number(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -135,7 +136,8 @@ function EquipmentRow({ item: e, canEdit, saving, expanded, onToggle, onEdit }) 
 }
 
 // The Assets list, laid out like Inventory's products. The row being edited holds its form.
-export default function EquipmentList({ items, vehicles, canEdit, saving, editingId, form, onEdit }) {
+// `waiting`: nothing to show yet, so the search and the tabs hold the top. `held`: last rows, locked until the server answers.
+export default function EquipmentList({ items, waiting = false, held = false, vehicles, canEdit, saving, editingId, form, onEdit }) {
   const [search, setSearch] = useState("");
   const [place, setPlace] = useState("all");
   const [vehicleFilter, setVehicleFilter] = useState("");
@@ -144,33 +146,31 @@ export default function EquipmentList({ items, vehicles, canEdit, saving, editin
   const pickTruck = vehicles.length > 1;
   const truck = pickTruck && (vehicleFilter === "none" || vehicles.some(v => v.id === vehicleFilter)) ? vehicleFilter : "";
   const kept = items.filter(e => !isGone(e));
-  const tabs = PLACE_TABS.filter(({ key, holds }) => key === "all" || kept.some(holds));
+  const tabs = PLACE_TABS.filter(({ key, holds }) => waiting || key === "all" || kept.some(holds));
   const tab = tabs.find(({ key }) => key === place) || tabs[0];
   // Retired and sold rows show only to a search.
   const shown = e => (search.trim() || !isGone(e)) && tab.holds(e) && onTruck(e, truck) && matchesEquipmentSearch(e, search, ASSET_SEARCH_FIELDS);
   const rows = items.filter(e => e.id === editingId || shown(e)).sort((a, b) => listRank(a) - listRank(b));
-  if (items.length === 0) return null;
+  if (items.length === 0 && !waiting) return null;
   return <>
       <div className="inv-search-sticky">
         <EquipmentListFilters search={search} onSearch={setSearch} activeCount={Number(Boolean(truck))} onClear={() => setVehicleFilter("")} className="mb-0">
-          {pickTruck && <Field label="Truck" className="max-w-xs">
-              <Select value={truck} onChange={ev => setVehicleFilter(ev.target.value)}>
-                <option value="">All equipment</option>
-                {vehicles.map(v => <option key={v.id} value={v.id}>{vehicleLabel(v)}</option>)}
-                <option value="none">Not on a truck</option>
-              </Select>
-            </Field>}
+          {pickTruck && <Select aria-label="Truck" value={truck} onChange={ev => setVehicleFilter(ev.target.value)} className="sm:!w-auto sm:min-w-[140px]">
+              <option value="">All equipment</option>
+              {vehicles.map(v => <option key={v.id} value={v.id}>{vehicleLabel(v)}</option>)}
+              <option value="none">Not on a truck</option>
+            </Select>}
         </EquipmentListFilters>
         {tabs.length > 1 && <div role="group" aria-label="Show" className="inv-tabs-row u-scroll-strip">
             {tabs.map(({ key, label, holds }) => <CountTab key={key} label={label} value={kept.filter(holds).length} showCount={key === "attention"} alert active={tab.key === key} onClick={() => setPlace(key)} />)}
           </div>}
       </div>
-      {rows.length === 0 ? <Card className="p-6 text-zinc-500">Nothing matches.</Card> : <Card className="overflow-hidden">
+      {waiting ? <PhoneListLoading>Loading equipment…</PhoneListLoading> : <HoldUntilFresh held={held}>{rows.length === 0 ? <Card className="p-6 text-zinc-500">Nothing matches.</Card> : <Card className="overflow-hidden">
           <ul className="m-0 list-none p-0">
             {rows.map(e => e.id === editingId
               ? <li key={e.id} className="border-t border-zinc-200 first:border-t-0">{form}</li>
               : <EquipmentRow key={e.id} item={e} canEdit={canEdit} saving={saving} expanded={expanded === e.id} onToggle={() => setExpanded(expanded === e.id ? null : e.id)} onEdit={() => onEdit(e)} />)}
           </ul>
-        </Card>}
+        </Card>}</HoldUntilFresh>}
     </>;
 }

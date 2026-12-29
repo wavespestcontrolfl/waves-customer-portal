@@ -42,7 +42,7 @@ async function main() {
       report.requests.push({ path: api, method: route.request().method(), fieldView: route.request().headers()['x-waves-field-view'] || null });
       const fixtures = {
         '/health': { status: 'ok', gates: {} },
-        '/admin/auth/me': { id: `fixture-${role}`, name: 'Fixture operator', role },
+        '/admin/auth/me': { id: `fixture-${role}`, name: 'Fixture operator', role, ownerLogin: role === 'admin' },
         '/admin/feature-flags': { flags: {} },
         '/admin/notifications/unread-count': { count: 0 },
         '/admin/communications/unread-count': { conversations: role === 'admin' ? 5 : 0 },
@@ -111,8 +111,8 @@ async function main() {
 
     const daily = nav.getByRole('group', { name: 'Daily', exact: true });
     const manage = nav.getByRole('group', { name: 'Manage', exact: true });
-    check('Desktop Daily lists 5 one-click links with Customers active',
-      (await hrefs(daily.getByRole('link'))).join(',') === '/admin/schedule,/admin/communications,/admin/pipeline?tab=leads,/admin/customers,/admin/dashboard'
+    check('Desktop Daily lists 6 one-click links with Customers active',
+      (await hrefs(daily.getByRole('link'))).join(',') === '/admin/schedule,/admin/communications,/admin/pipeline?tab=leads,/admin/customers,/admin/approvals,/admin/dashboard'
       && await daily.getByRole('link', { name: 'Customers', exact: true }).getAttribute('aria-current') === 'page');
     check('Desktop Manage lists 4 collapsed groups',
       (await manage.getByRole('button').allTextContents()).join('|') === 'Money|Field|Growth|Company'
@@ -145,7 +145,7 @@ async function main() {
     check('All collapsed sidebar controls fit at 1366 by 768', await nav.evaluate(el => {
       const bounds = el.getBoundingClientRect();
       const rows = [...el.querySelectorAll('a, button')].filter(row => !row.closest('[hidden]'));
-      return rows.length === 9 && rows.every(row => {
+      return rows.length === 10 && rows.every(row => {
         const rect = row.getBoundingClientRect();
         return rect.height > 0 && rect.top >= bounds.top && rect.bottom <= bounds.bottom;
       });
@@ -288,7 +288,7 @@ async function main() {
       && await mobileTabs.getByRole('link', { name: 'Menu', exact: true }).getAttribute('aria-current') === 'page');
     check('Phone Menu renders 4 business sections and System links without repeating bottom tabs',
       (await workspaces.getByRole('button').allTextContents()).join('|') === 'Money|Field|Growth|Company'
-      && (await hrefs(system.getByRole('link'))).join(',') === '/admin/agents,/admin/settings'
+      && (await hrefs(system.getByRole('link'))).join(',') === '/admin/approvals,/admin/agents,/admin/settings'
       && await mobileMain.getByRole('link', { name: /^(Schedule|Messages|Quotes|Customers)$/ }).count() === 0);
     await workspaces.getByRole('button', { name: 'Field', exact: true }).click();
     await workspaces.getByRole('link', { name: 'Documents', exact: true }).waitFor();

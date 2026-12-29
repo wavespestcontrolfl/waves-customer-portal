@@ -1,5 +1,5 @@
 import { Button, Field, Input, Select, Textarea, Card, UiSurface, ActionFeedback, Table, THead, TBody, TR, TH, TD } from "../../components/ui";
-import { Suspense, useState, useEffect, useCallback, useRef } from "react";
+import { Suspense, useState, useEffect, useRef } from "react";
 import useIsMobile from "../../hooks/useIsMobile";
 import { useOutletContext, useSearchParams, useNavigate } from "react-router-dom";
 import { Plus, Wrench } from "lucide-react";
@@ -15,6 +15,8 @@ import { confirmLeaveIfGuarded } from "../../lib/navigation-guard";
 import { vehicleLabel } from "./EquipmentListFilters";
 import { showForm } from "./inventoryCompactHelpers";
 import ItemFinds from "./InventoryItemFinds";
+import useKeptRead from "../../hooks/useKeptRead";
+import { HoldUntilFresh, PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import "./inventoryCompact.css";
 // admin-ui-standard: v1
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -31,7 +33,7 @@ function adminFetch(path, options = {}) {
     if (!r.ok) {
       // The server's refusal says what to do (resolve the alert, reload, move riders): show it.
       const body = await r.json().catch(() => ({}));
-      throw new Error(body?.error || `HTTP ${r.status}`);
+      throw Object.assign(new Error(body?.error || `HTTP ${r.status}`), { status: r.status });
     }
     return r.json();
   });
@@ -271,6 +273,19 @@ const linkedField = (params) => {
 // Where the form goes back to, saved or not, when something else opened it: an ask still has to be bought on the Buy list.
 const LINK_BACK = { item_ask_id: "/admin/inventory?tab=restock", assigned_vehicle_id: "/admin/dispatch?tab=truck&check=1" };
 
+// The rows of each tab stay while they are read again, and open on their last copy (contract rule 28).
+const ANY_WIDTH = { anyWidth: true };
+const NO_ROWS = [];
+const readEquipment = () => adminFetch("/admin/equipment/equipment").then(d => d.equipment || NO_ROWS);
+const readTankMixes = () => adminFetch("/admin/equipment/tank-mixes").then(d => d.tank_mixes || d.mixes || NO_ROWS);
+const readJobCostSummary = () => adminFetch("/admin/equipment/job-costs/summary").then(normalizeJobCostSummary);
+const readJobCosts = () => adminFetch("/admin/equipment/job-costs?limit=30").then(d => d.job_costs || d.costs || NO_ROWS);
+
+function useEquipmentRead(key, read) {
+  const kept = useKeptRead(key, read, ANY_WIDTH);
+  return { ...kept, rows: kept.value || NO_ROWS, loading: !kept.fresh && !kept.error, failed: kept.error?.message };
+}
+
 function EquipmentTab({
   showToast,
   editing,
@@ -279,10 +294,8 @@ function EquipmentTab({
 }) {
   const actionRef = useRef(false);
   const [actionError, setActionError] = useState("");
-  const [items, setItems] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const { rows: items, loading, known, answered, failed: loadError, reread: reload } = useEquipmentRead("equipment:assets", readEquipment);
   const [saving, setSaving] = useState(false);
-  const [loadError, setLoadError] = useState("");
   // Holder picker options (admin only: the form is admin only). A failed
   // read leaves the picker with the current holder alone.
   const [technicians, setTechnicians] = useState([]);
@@ -291,27 +304,6 @@ function EquipmentTab({
   // The Kit key field shows once the vocabulary read answers; a failed read
   // leaves the field away (fail closed).
   const [kitKeys, setKitKeys] = useState({ enabled: false, keys: [] });
-  const loadSeq = useRef(0);
-  const reload = useCallback(async () => {
-    const seq = ++loadSeq.current;
-    setLoading(true);
-    setLoadError("");
-    try {
-      const d = await adminFetch("/admin/equipment/equipment");
-      if (seq !== loadSeq.current) return;
-      setItems(d.equipment || []);
-    } catch (error) {
-      if (seq === loadSeq.current) setLoadError(error.message);
-    } finally {
-      if (seq === loadSeq.current) setLoading(false);
-    }
-  }, []);
-  useEffect(() => {
-    reload();
-    return () => {
-      loadSeq.current += 1;
-    };
-  }, [reload]);
   useEffect(() => {
     if (!canEdit) return undefined;
     let cancelled = false;
@@ -397,7 +389,6 @@ function EquipmentTab({
     }
   };
   const form = editing && <EquipmentForm key={editing.id || "new"} equipment={editing} categories={categories} vehicles={vehicles} technicians={technicians} kitKeys={kitKeys} onChange={setEditing} onClose={() => closeEdit(false)} onSave={save} saving={saving} error={actionError} />;
-  if (loading && !items.length) return <div className="p-10 text-center text-ink-tertiary">Loading equipment...</div>;
   return <div className="inv-compact">
       {loadError && <ActionFeedback error onRetry={reload} className="mb-4">
           Could not load equipment: {loadError}
@@ -407,7 +398,7 @@ function EquipmentTab({
       {!loading && !loadError && items.length === 0 && <Card className="mb-3 p-6 text-zinc-500">
           No equipment recorded.
         </Card>}
-      <EquipmentList items={items} vehicles={vehicles} canEdit={canEdit} saving={saving} editingId={editing?.id} form={form} onEdit={e => setEditing(editableRow(e))} />
+      <EquipmentList items={items} waiting={!answered} held={!known} vehicles={vehicles} canEdit={canEdit} saving={saving} editingId={editing?.id} form={form} onEdit={e => setEditing(editableRow(e))} />
     </div>;
 }
 // Add and Edit, open in the list where Inventory opens its product form.
@@ -504,32 +495,12 @@ function TankMixTab({
   const [actionError, setActionError] = useState("");
   const [pendingAction, setPendingAction] = useState("");
   const isMobile = useIsMobile(640);
-  const [mixes, setMixes] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(false);
-  const loadRequest = useRef(0);
+  const { rows: mixes, loading, known, answered, failed: loadError, reread: loadMixes } = useEquipmentRead("equipment:mixes", readTankMixes);
   const mounted = useRef(false);
-  const loadMixes = useCallback(async () => {
-    const request = ++loadRequest.current;
-    setLoading(true);
-    setLoadError(false);
-    try {
-      const d = await adminFetch("/admin/equipment/tank-mixes");
-      if (mounted.current && request === loadRequest.current) setMixes(d.tank_mixes || d.mixes || []);
-    } catch {
-      if (mounted.current && request === loadRequest.current) setLoadError(true);
-    } finally {
-      if (mounted.current && request === loadRequest.current) setLoading(false);
-    }
-  }, []);
   useEffect(() => {
     mounted.current = true;
-    void loadMixes();
-    return () => {
-      mounted.current = false;
-      loadRequest.current += 1;
-    };
-  }, [loadMixes]);
+    return () => { mounted.current = false; };
+  }, []);
   const recalculate = async id => {
     if (actionRef.current) return;
     actionRef.current = true;
@@ -551,13 +522,7 @@ function TankMixTab({
       setPendingAction("");
     }
   };
-  if (loading && mixes.length === 0) return <div style={{
-    color: EQ.muted,
-    padding: 40,
-    textAlign: "center"
-  }}>
-        Loading tank mixes...
-      </div>;
+  if (!answered) return <PhoneListLoading>Loading tank mixes…</PhoneListLoading>;
   return <div>
       {actionError && <ActionFeedback error className="mb-4">
           {actionError}
@@ -574,11 +539,7 @@ function TankMixTab({
             Retry
           </Button>
         </Card>}
-      {loading && <div role="status" style={{
-      color: EQ.muted
-    }}>
-          Refreshing tank mixes...
-        </div>}
+      <HoldUntilFresh held={!known || loading}>
       {mixes.length === 0 ? !loadError && <Card style={{
       textAlign: "center",
       padding: 40,
@@ -689,59 +650,14 @@ function TankMixTab({
                 </div>{" "}
               </Card>;
     })}
+      </HoldUntilFresh>
     </div>;
 }
 
 // ── Job Cost Tab ──
-// ── Job Cost Tab ──
-function JobCostTab() {
+function JobCostTotals({ summary }) {
   const isMobile = useIsMobile(640);
-  const [summary, setSummary] = useState(null);
-  const [costs, setCosts] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [readError, setReadError] = useState("");
-  const [listError, setListError] = useState("");
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-    setReadError("");
-    setListError("");
-    Promise.allSettled([adminFetch("/admin/equipment/job-costs/summary"), adminFetch("/admin/equipment/job-costs?limit=30")]).then(([s, c]) => {
-      if (!active) return;
-      if (s.status === "fulfilled") {
-        setSummary(normalizeJobCostSummary(s.value));
-      } else {
-        setReadError(s.reason?.message || "Request failed");
-      }
-      if (c.status === "fulfilled") {
-        setCosts(c.value.job_costs || c.value.costs || []);
-      } else {
-        setListError(c.reason?.message || "Request failed");
-      }
-    }).finally(() => {
-      if (active) setLoading(false);
-    });
-    return () => {
-      active = false;
-    };
-  }, [attempt]);
-  const retry = () => setAttempt(v => v + 1);
-  if (readError && !summary) return <ActionFeedback error onRetry={retry}>
-        Could not load job costs: {readError}
-      </ActionFeedback>;
-  if (loading) return <div style={{
-    color: EQ.muted,
-    padding: 40,
-    textAlign: "center"
-  }}>
-        Loading job costs...
-      </div>;
-  return <div>
-      {readError && <ActionFeedback error onRetry={retry} className="mb-3">
-          Could not refresh job cost summary: {readError}. Showing previously loaded figures.
-        </ActionFeedback>}
-      {summary && <div style={{
+  return <div style={{
       display: "flex",
       gap: 10,
       marginBottom: 20,
@@ -785,10 +701,11 @@ function JobCostTab() {
                 {s.label}
               </div>{" "}
             </Card>)}
-        </div>}
+        </div>;
+}
 
-      {/* By service type */}
-      {summary?.byServiceType && <Card className="p-4 mb-3">
+function ServiceMargins({ services }) {
+  return <Card className="p-4 mb-3">
           {" "}
           <div style={{
         fontSize: 16,
@@ -798,7 +715,7 @@ function JobCostTab() {
       }}>
             Margins by Service Type
           </div>
-          {Object.entries(summary.byServiceType).map(([svc, stats]) => <div key={svc} style={{
+          {Object.entries(services).map(([svc, stats]) => <div key={svc} style={{
         display: "flex",
         justifyContent: "space-between",
         padding: "8px 0",
@@ -840,12 +757,33 @@ function JobCostTab() {
                 </span>{" "}
               </div>{" "}
             </div>)}
-        </Card>}
+        </Card>;
+}
+
+function JobCostTab() {
+  const summaryRead = useEquipmentRead("equipment:job-costs", readJobCostSummary);
+  const listRead = useEquipmentRead("equipment:job-cost-rows", readJobCosts);
+  const summary = summaryRead.value;
+  const readError = summaryRead.failed;
+  const listError = listRead.failed;
+  const retry = () => { summaryRead.reread(); listRead.reread(); };
+  if (readError && !summary) return <ActionFeedback error onRetry={retry}>
+        Could not load job costs: {readError}
+      </ActionFeedback>;
+  if (!summaryRead.answered || !listRead.answered) return <PhoneListLoading>Loading job costs…</PhoneListLoading>;
+  return <div>
+      {readError && <ActionFeedback error onRetry={retry} className="mb-3">
+          Could not refresh job cost summary: {readError}. Showing previously loaded figures.
+        </ActionFeedback>}
+      <HoldUntilFresh held={summaryRead.loading}>
+      {summary && <JobCostTotals summary={summary} />}
+      {summary?.byServiceType && <ServiceMargins services={summary.byServiceType} />}
+      </HoldUntilFresh>
 
       {listError && <ActionFeedback error onRetry={retry} className="mb-3">
           Could not load recent job costs: {listError}
         </ActionFeedback>}
-      {!listError && costs.length === 0 && <Card style={{
+      {!listError && listRead.value?.length === 0 && <Card style={{
       textAlign: "center",
       padding: 40,
       color: EQ.muted

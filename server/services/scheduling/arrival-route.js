@@ -335,7 +335,7 @@ async function loadArrivalRouteContext({
       && (!includeClaimedReservations || row.customer_id == null))), planningMinutes);
   const resolvedRamp = await resolveTechRampMinutes(conn, techId, rampExtraMinutes);
   const activeStop = fromActiveStop && date === etDateString(now) ? await loadActiveStop(conn, dayRows, techId) : null;
-  return { target: movedTarget || target, rows: dayRows,
+  return { target: movedTarget || target, rows: await require('./told-window').withToldRanges(conn, dayRows, now),
   date, now, grouped, activeTarget, activeStop, prospective: !!prospective,
   insertTarget: isInsertTarget(stored, changes, date, techId, forceInsert),
   // Where the visit is saved now (staffPlacement).
@@ -424,7 +424,7 @@ function groupRouteStops(rows) {
     let endMin = Infinity;
     const sharedArrival = members.every(member => String(member.window_start) === String(first.window_start));
     for (const member of members) {
-      const range = effectiveWindowRange(member);
+      const range = member.arrivalRange || effectiveWindowRange(member);
       if (range) {
         const offset = sharedArrival ? 0 : duration;
         startMin = Math.max(startMin, range.startMin - offset);
@@ -634,6 +634,21 @@ function laterStopTooTight(simulation, order, targetId, rangeForStop, margin, sk
   });
 }
 
+/** Booking route offers (`everyStopMargin`): true when the placed visit, or another stop the visit makes later, arrives
+ *  less than `margin` minutes before its window closes. A stop that arrives no later than in the same order without the
+ *  visit was that tight before: it does not count. A stop with no promise has no window to keep. */
+function visitLeavesAStopTight(simulation, order, { rangeForStop, everyStopMargin, endsWithout }) {
+  const tight = simulation.arrivals.filter((arrival, index) => rangeForStop(order[index])?.endMin - arrival.arrivalMin < everyStopMargin);
+  if (!tight.length) return false;
+  const before = new Map((endsWithout(order, [])?.arrivals || []).map(arrival => [arrival.id, arrival.arrivalMin]));
+  return tight.some(arrival => !(before.get(arrival.id) >= arrival.arrivalMin));
+}
+
+function leavesStopTooTight(simulation, order, { target, marginMinutes, marginSkipIds, ...rules }) {
+  if (rules.everyStopMargin > 0) return visitLeavesAStopTight(simulation, order, rules);
+  return marginMinutes > 0 && laterStopTooTight(simulation, order, target.id, rules.rangeForStop, marginMinutes, marginSkipIds);
+}
+
 /** True when a simulated order has the technician on a stop after the shift end because of the
  *  placed visit: some service ends after `shiftEndMin`, and later than in the same order without
  *  the visit (`endsWithout`). The visit's own row has no end without it, so it must end by the
@@ -713,7 +728,7 @@ function insertsInClockOrder(order, targetId, rangeForStop) {
 }
 
 function selectWinningOrder(orders, { simulate, collectLegs, returnByMin, rows, capacity, target, startMin,
-  marginMinutes = 0, rangeForStop, marginSkipIds = null, shiftEndMin, endsWithout }) {
+  marginMinutes = 0, everyStopMargin, rangeForStop, marginSkipIds = null, shiftEndMin, endsWithout }) {
   let winner = null;
   let returnTooLate = false;
   let tooTight = false;
@@ -743,7 +758,7 @@ function selectWinningOrder(orders, { simulate, collectLegs, returnByMin, rows, 
       return start == null || (simulation.serviceFinishMin < end && simulation.returnFinishMin > start);
     }));
     if (hitsFixed) continue;
-    if (marginMinutes > 0 && laterStopTooTight(simulation, order, target.id, rangeForStop, marginMinutes, marginSkipIds)) {
+    if (leavesStopTooTight(simulation, order, { target, marginMinutes, marginSkipIds, everyStopMargin, rangeForStop, endsWithout })) {
       tooTight = true;
       continue;
     }
@@ -1114,7 +1129,9 @@ function evaluateArrivalPlacement(context, { windowStart, windowEnd, durationMin
   // The night arrival search's standalone mid-route insertion (find-time.js
   // opts.arrivalInsert): enforce the same INSERTION_MARGIN_MINUTES (15) as
   // placeMovedVisit so search and commit agree on every inserted stop.
-  insertionMargin,
+  // `everyStopMargin` (booking route offers only) replaces it: the minutes the placed visit, and every
+  // stop it makes later, must have to spare before its window closes (visitLeavesAStopTight).
+  insertionMargin, everyStopMargin,
   // Restrict candidate orders to insertions into the day's currentOrder so
   // auto-dispatch only certifies orders that preserve all existing stops'
   // relative order (keeping road-check's 3-leg detour exact).
@@ -1228,7 +1245,7 @@ function evaluateArrivalPlacement(context, { windowStart, windowEnd, durationMin
   const endsWithout = (order, usedLegs) => simulate(order.filter(row => row.id !== target.id), usedLegs, { reportLate: true, dayEndMin: Infinity });
   const { winner, returnTooLate, tooTight, pastShiftEnd } = selectWinningOrder(orders,
     { simulate, collectLegs, returnByMin, rows, capacity, target, startMin,
-      marginMinutes: insertionMarginFor(staffInsert, insertionMargin), rangeForStop, shiftEndMin, endsWithout });
+      marginMinutes: insertionMarginFor(staffInsert, insertionMargin), everyStopMargin, rangeForStop, shiftEndMin, endsWithout });
   const fail = {
     feasible: false, target, reason: 'arrival_window',
     warning: `The route on ${date} cannot keep every promised arrival window with the planned service and driving times. Review the stop order or choose another window.`,
@@ -1919,7 +1936,7 @@ module.exports = {
   arrivalWindowRoutingEnabled, pickerRoadCheckLive, saveRoadBuyLive, buySaveRoads, loadArrivalRouteContext, loadSavedRouteContext, evaluateArrivalPlacement, checkArrivalPlacement,
   enumerateArrivalPlacements,
   groupRouteStops, workDuration,
-  prepareArrivalCapacity, verifyArrivalCapacity, persistArrivalOrder, persistCapacityAllocation, capacityError,
+  prepareArrivalCapacity, verifyArrivalCapacity, persistArrivalOrder, writeRouteOrder, persistCapacityAllocation, capacityError,
   placeMovedVisit, INSERTION_MARGIN_MINUTES, hasInsertionIncompatibleRow,
   blockedIntervalsFor, loadDayScheduleBlocks, loadActiveStop, activeStopFreeAt,
   // The Truck page's added stops (truck-stop-plan.js) read a day's rows the same way.

@@ -77,6 +77,12 @@
  * same time budget. The hold's proof never read the day rule, so the hold and the accept are unchanged. Gate off:
  * byte-identical days, checks and report.
  *
+ * The told window (owner 2026-12-28, GATE_BOOKING_ROUTE_OFFERS, read at call time): rule 2's 24-hour lock and 24-hour text
+ * no longer fix a stop on a later day. A stop told an hour may start up to 2 hours after the first told hour, never
+ * earlier, and the route must reach it inside the window it was told; a stop not told an hour may also move EARLIER
+ * (buildEarlierChain). A text already sent stays sent (booking-make-room-accept.js); one still due carries the new hour.
+ * Gate off: byte-identical candidates, checks and report.
+ *
  * Technician shift hours (GATE_TECH_SHIFT_HOURS, D4, read at call time): the new visit starts and ends inside its
  * technician's shift that day (outside_shift), and every moved stop, at the longer of its window and its service
  * length, still ends by the shift end (past_shift_end). The
@@ -221,6 +227,26 @@ function buildChain(own, { startMin, durationMin, closeMin, shiftMin = shiftMinu
   return moves.length ? { moves } : { reason: 'hour_free' };
 }
 
+/**
+ * The mirror of buildChain (GATE_BOOKING_ROUTE_OFFERS): the stop that holds the new visit's hour, and each earlier stop it
+ * then overlaps, moves EARLIER by the same whole hours. Only a stop not yet told an hour may (fixedReason decides that).
+ */
+function buildEarlierChain(own, { startMin, durationMin, openMin, shiftMin }) {
+  const moves = [];
+  let busyFrom = startMin;
+  for (const row of [...own].reverse()) {
+    const range = bookedRange(row);
+    if (range.startMin >= startMin + durationMin) continue;
+    if (range.endMin <= busyFrom) break;
+    const toMin = range.startMin - shiftMin;
+    if (toMin < openMin) return { reason: 'before_day_open' };
+    if (toMin + range.endMin - range.startMin > busyFrom) return { reason: 'moved_stops_overlap' };
+    moves.push({ row, fromMin: range.startMin, toMin, widthMin: range.endMin - range.startMin });
+    busyFrom = toMin;
+  }
+  return moves.length ? { moves } : { reason: 'hour_free' };
+}
+
 // Drive minutes a new visit adds between `prev` and `next` (stops or the start point).
 function addedDrive(legMin, prev, point, next) {
   return legMin(prev, point) + legMin(point, next) - legMin(prev, next);
@@ -259,8 +285,8 @@ function countBy(rows, key) {
 }
 
 // The re-plan's day facts that need no extra read, for a first pass. The full facts are read later (fullCheck).
-function quickDayContext(dateStr, rows, now) {
-  return { dateStr, now, allRows: rows, visitCounts: countBy(rows, 'visit_id'), customerCounts: countBy(rows, 'customer_id'), sent24: new Set(), toldLock: false };
+function quickDayContext(dateStr, rows, now, toldWindow) {
+  return { dateStr, now, allRows: rows, visitCounts: countBy(rows, 'visit_id'), customerCounts: countBy(rows, 'customer_id'), sent24: new Set(), toldLock: false, ...(toldWindow ? { makeRoomToldWindow: true, textsUnread: true } : {}) };
 }
 
 // Minutes the new visit and the moved stops may not use: unassigned visits, and other technicians' visits while the
@@ -275,18 +301,32 @@ function chainRanges(candidate) {
     ...candidate.moves.map((m) => ({ startMin: m.toMin, endMin: m.toMin + m.widthMin }))];
 }
 
+// The stops one shift moves. A negative shift moves the stop that holds the hour earlier. An empty hour's chain starts at
+// the stop after it: the walk treats the hour after the new visit as taken too.
+function chainFor({ day, startMin, durationMin, env, shiftMin, emptyHour }) {
+  if (shiftMin < 0) return buildEarlierChain(day.own, { startMin, durationMin, openMin: Math.max(env.openMin, day.shift?.startMin ?? 0), shiftMin: -shiftMin });
+  return buildChain(day.own, { startMin, durationMin: emptyHour ? durationMin + EMPTY_HOUR_REACH_MIN : durationMin, closeMin: env.closeMin, shiftMin, shiftEndMin: day.shift ? day.shift.endMin : null });
+}
+
+// The drive the new visit adds. After an earlier move it follows the moved stop; after a later one it comes before it.
+function chainDetour(day, { startMin, durationMin, shiftMin, moves }, env, point) {
+  if (shiftMin < 0) {
+    const { prev, next } = neighbours(day.own, startMin + durationMin, day.home);
+    return addedDrive(env.legMin, prev, point, next);
+  }
+  return addedDrive(env.legMin, neighbours(day.own, startMin, day.home).prev, point, pointOf(moves[0].row));
+}
+
 // One shift of one hour, with the checks that need no read. Returns { candidate } or { reason }.
 function chainCandidate({ day, startMin, env, request, slot, shiftMin, emptyHour = false }) {
   const { durationMin } = request;
-  // An empty hour's chain starts at the stop after it: the walk treats the hour after the new visit as taken too.
-  const chain = buildChain(day.own, { startMin, durationMin: emptyHour ? durationMin + EMPTY_HOUR_REACH_MIN : durationMin, closeMin: env.closeMin, shiftMin, shiftEndMin: day.shift ? day.shift.endMin : null });
+  const chain = chainFor({ day, startMin, durationMin, env, shiftMin, emptyHour });
   if (chain.reason) return { reason: chain.reason };
   const fixed = chain.moves.map((m) => env.fixedReason(m.row, day.quick)).find(Boolean);
   if (fixed) return { reason: `fixed_${fixed}` };
   const candidate = { dateStr: day.dateStr, techId: day.techId, startMin, durationMin, shiftMin, moves: chain.moves, slot, ...(emptyHour ? { emptyHour: true } : {}), ...(day.shift ? { shiftEndMin: day.shift.endMin } : {}) };
   if (hitsAny(chainRanges(candidate), day.taken)) return { reason: 'taken_by_other' };
-  const { prev } = neighbours(day.own, startMin, day.home);
-  candidate.detourMin = addedDrive(env.legMin, prev, request.point, pointOf(chain.moves[0].row));
+  candidate.detourMin = chainDetour(day, candidate, env, request.point);
   candidate.savingMin = request.bestFree ? request.bestFree.detourMin - candidate.detourMin : null;
   // The sooner pass (request.soonerCap) swaps the saving bar for the self-serve drive cap; the saving-pass offer
   // enforces both so any offered swap also passes verifyMakeRoomHour's soonerCap proof.
@@ -300,8 +340,8 @@ function chainCandidate({ day, startMin, env, request, slot, shiftMin, emptyHour
 }
 
 // One hour on one technician-day, with the checks that need no read. Returns { candidate } or { reason }. The
-// candidate is the first shift that passes them; `later` is the 2-hour shift that also passed, for the full check to
-// try when the 1-hour one fails there. When no shift passes, the reason is the first shift's.
+// candidate is the first shift that passes them; `later` is the next shift that also passed (the 2-hour one, then the
+// earlier ones), for the full check to try when it fails there. When no shift passes, the reason is the first shift's.
 // With the empty-hour move on, an hour no stop holds is tried once more with the chain that starts at the stop after it.
 // `emptyOnly` (the finder's extra starts): only that second kind counts; an hour a stop holds is left to its own start.
 function tryHour({ day, startMin, env, request, emptyOnly = false }) {
@@ -317,10 +357,14 @@ function tryHour({ day, startMin, env, request, emptyOnly = false }) {
   const hourFree = tries[0].reason === 'hour_free';
   if (emptyOnly && !hourFree) return { reason: tries[0].reason || 'hour_taken' };
   if (hourFree && emptyHourAllowed(env, request)) tries = shifts(true);
-  const [candidate, later] = tries.map((t) => t.candidate).filter(Boolean);
-  if (!candidate) return { reason: tries[0].reason };
-  return { candidate: later ? { ...candidate, later } : candidate };
+  else if (!hourFree && toldWindowOn(env)) tries.push(...shiftsFor(durationMin).map((shiftMin) => chainCandidate({ day, startMin, env, request, slot, shiftMin: -shiftMin })));
+  const candidate = tries.map((t) => t.candidate).filter(Boolean).reduceRight((later, one) => (later ? { ...one, later } : one), null);
+  return candidate ? { candidate } : { reason: tries[0].reason };
 }
+
+// GATE_BOOKING_ROUTE_OFFERS (owner 2026-12-28): a told customer keeps a 2-hour window and may slide later inside it even
+// when the 24-hour text is due or sent; a customer not told an hour may also move earlier. This path only.
+const toldWindowOn = (env) => typeof env.toldWindowOn === 'function' && env.toldWindowOn() === true;
 
 // The empty-hour move applies to the sooner rule only (request.soonerCap: the sooner pass, the page's offer and the
 // hold's proof), to a visit of up to EMPTY_HOUR_MAX_VISIT_MIN, and only while GATE_MAKE_ROOM_EMPTY_HOUR is on.
@@ -348,7 +392,7 @@ function dayFacts({ dateStr, rows, techId, env, request }) {
   const own = ownStops(rows, techId);
   // GATE_TECH_SHIFT_HOURS: the technician's shift that day (loadCheckFacts), or null (gate off, or no set hours).
   const shift = typeof env.shiftOf === 'function' ? env.shiftOf(techId, dateStr) || null : null;
-  return { day: { dateStr, techId, own, home: env.homeOf(techId), quick: quickDayContext(dateStr, rows, request.now), taken: takenByOthers(rows, techId, env.techBlind), shift } };
+  return { day: { dateStr, techId, own, home: env.homeOf(techId), quick: quickDayContext(dateStr, rows, request.now, toldWindowOn(env)), taken: takenByOthers(rows, techId, env.techBlind), shift } };
 }
 
 // Every hour a stop starts on one technician-day.
@@ -434,10 +478,10 @@ function screenShift(candidate, rows, { env, request }) {
   return first.stop.endMin <= entity.startMin ? 'gap_before' : 'gap_after';
 }
 
-// The hour passes when either of its shifts is expected to; otherwise the 1-hour shift's first conflict.
+// The hour passes when any of its shifts is expected to; otherwise the first shift's first conflict.
 function screenCandidate(candidate, rows, ctx) {
   let firstReason;
-  for (const shift of [candidate, candidate.later].filter(Boolean)) {
+  for (let shift = candidate; shift; shift = shift.later) {
     const reason = screenShift(shift, rows, ctx);
     if (reason === null) return null;
     if (firstReason === undefined) firstReason = reason;
@@ -469,11 +513,15 @@ async function routeKeepsWindows(candidate, { conn, env, request, caches }) {
   }));
   if (!context) return 'route_unverified';
   const moved = new Map(candidate.moves.map((m) => [String(m.row.id), m]));
-  const result = env.evaluateArrivalPlacement({ ...context, rows: context.rows.map((row) => shiftRow(row, moved.get(String(row.id)))) }, {
+  const shifted = { ...context, rows: context.rows.map((row) => shiftRow(row, moved.get(String(row.id)))) };
+  // A stop told an earlier hour is driven to inside the window its customer was told, not the moved one.
+  const result = env.evaluateArrivalPlacement(toldWindowOn(env) ? await env.withToldWindows(conn, shifted, request.now) : shifted, {
     windowStart: hhmm(candidate.startMin), windowEnd: hhmm(candidate.startMin + candidate.durationMin), durationMinutes: candidate.durationMin,
     // GATE_TECH_SHIFT_HOURS: the route with the new visit keeps the technician's shift end too (route_shift_end): the
     // visit ends by it when the route reaches it late, and it moves no stop to end after it.
     ...(candidate.shiftEndMin != null ? { shiftEndMin: candidate.shiftEndMin } : {}),
+    // The slack every route-proven hour keeps (booking-route-offers.js).
+    ...(toldWindowOn(env) ? { everyStopMargin: require('./shared-arrival-windows').ARRIVAL_MARGIN_MIN } : {}),
   });
   if (result?.feasible !== true) return `route_${result?.reason || 'unknown'}`;
   // The engine compares the route with and without the new visit, and both have the moved stops at their new hours.
@@ -699,9 +747,13 @@ function defaultDeps({ writeProof = false } = {}) {
   const eligibility = require('../technician-eligibility');
   const reminders = require('../appointment-reminders');
   const policy = require('./policy');
+  const routeOffers = require('./booking-route-offers');
   return {
     loadDayStops: (conn, dateStr) => replan.loadDayStops(conn, dateStr, writeProof),
-    loadDayContext: (conn, dateStr, now) => replan.loadDayContext(conn, dateStr, now, writeProof),
+    loadDayContext: async (conn, dateStr, now) => {
+      const day = await replan.loadDayContext(conn, dateStr, now, writeProof);
+      return day && routeOffers.bookingRouteOffersOn() ? { ...day, makeRoomToldWindow: true } : day;
+    },
     fixedReason: replan.fixedReason,
     skipReason: replan.skipReason,
     loadBlocks: replan.loadBlocks,
@@ -726,6 +778,9 @@ function defaultDeps({ writeProof = false } = {}) {
     inactiveCapabilities: require('../technician-capabilities').inactiveCapabilitiesForServices,
     techBlind: () => !occupancy.techScopedConfirmActive(),
     closeMin: require('../auto-dispatch/candidate-slots').DAY_CLOSE,
+    openMin: require('../auto-dispatch/candidate-slots').DAY_OPEN,
+    toldWindowOn: routeOffers.bookingRouteOffersOn,
+    withToldWindows: require('./told-window').withToldWindows,
     ownHoldIds: (conn, estimateId) => ownHoldIds(conn, estimateId, writeProof),
     // Stops make-room already moved: a stop moves at most once.
     // The page's offer: another live make-room hold's chain takes this chain's stop or destination (see otherHoldTakesChain).
@@ -784,9 +839,11 @@ async function checkOne(candidate, ctx) {
 async function checkHour(candidate, ctx, report) {
   let checkedMove = candidate;
   let why = await checkOne(candidate, ctx);
-  if (why && why !== TIMED_OUT && candidate.later && !SAME_FOR_ANY_SHIFT.test(why)) {
+  for (let next = candidate.later; next && why && why !== TIMED_OUT; next = next.later) {
+    // An earlier move is another chain, so a later chain's fixed stop does not rule it out.
+    if (SAME_FOR_ANY_SHIFT.test(why) && Math.sign(next.shiftMin) === Math.sign(checkedMove.shiftMin)) continue;
     report.twoHourTried += 1;
-    checkedMove = candidate.later;
+    checkedMove = next;
     why = await checkOne(checkedMove, ctx);
   }
   return { why, checkedMove };
@@ -1190,5 +1247,6 @@ module.exports = {
   recordMakeRoomCheck,
   findMakeRoomOffers,
   verifyMakeRoomHour,
+  loadOpenTechDays,
   _internals: { buildChain, shiftsFor, MAX_SHIFT_MIN, EMPTY_HOUR_MAX_VISIT_MIN, EMPTY_HOUR_REACH_MIN, emptyHourStarts, bestFreeTime, addedDrive, neighbours, tryHour, remindersOn, remindersByText, moveBlockedReason, datesFor, bySaving, bySooner, daysBetween, defaultDeps, resetBackgroundChecks, makeBudget, TIMED_OUT, MIN_SAVING_MIN, MAX_FULL_CHECKS, MAX_SOONER_CHECKS, MAX_LATER_DAY_CHECKS, MAX_IN_FLIGHT, MAX_OFFERS_IN_FLIGHT, OFFER_BUDGET_MS, DEDUPE_MS, LINGER_MS, MOVED_BY },
 };

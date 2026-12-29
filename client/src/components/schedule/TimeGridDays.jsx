@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 import VisitDetailsButton from './VisitDetailsButton';
+import NoCardMark from '../admin/NoCardMark';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 // Multi-day time grid (5-day or 7-day Week views).
 // Each column is a calendar day; appointments stack inside their column at
@@ -245,6 +246,7 @@ function VisitNameRow({ service, onViewCustomer, owesCompletion, showPrepaid = t
         {service.customerName || 'Unassigned'}
       </button>
       <VisitDetailsButton service={service} />
+      <NoCardMark show={service.noCardOnFile} size={18} onFill />
       {owesCompletion?.(service) && <CloseoutOwedChip />}
       {showPrepaid && service.prepaidAmount != null && Number(service.prepaidAmount) > 0 && (
         <span

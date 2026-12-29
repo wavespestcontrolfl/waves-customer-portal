@@ -110,7 +110,7 @@ export default function ProfitSection({
   return (
     <DashboardSection id="profit" title="Profit">
       <div className="mb-4 md:mb-5">
-        <KpiStrip loading={kpisLoading} error={kpisError} ready={!!kpis}>
+        <KpiStrip section="profit" loading={kpisLoading} error={kpisError} ready={!!kpis}>
           <ProfitKpiTiles kpis={kpis} kpiTargets={kpiTargets} kpiHistory={kpiHistory} opsMetrics={opsMetrics} />
         </KpiStrip>
       </div>

@@ -42,6 +42,23 @@ describe('HeldVisitsStrip', () => {
     expect(screen.queryByText(/Caller can meet/)).not.toBeInTheDocument();
   });
 
+  it('says what the caller did since the call, and nothing when they did nothing (owner 2026-12-28)', () => {
+    const at = '2026-10-13T14:30:00.000Z';
+    render(<HeldVisitsStrip onBook={() => {}} heldVisits={[
+      { ...timed, since_call: { kind: 'canceled', at } }, { ...dayOnly, since_call: { kind: 'texted', at } }, { ...dayOnly, call_log_id: 'call-3', since_call: null },
+    ]} />);
+    expect(screen.getByText('Canceled on a call, Tue, Oct 13, 10:30 AM')).toBeInTheDocument();
+    expect(screen.getAllByText(/since/)).toHaveLength(1);
+  });
+
+  it('shows a cancel in red, and any other contact in plain text (owner 2026-12-28)', () => {
+    const at = '2026-10-13T14:30:00.000Z';
+    render(<HeldVisitsStrip onBook={() => {}} heldVisits={['canceled', 'asked_to_cancel', 'texted'].map((kind) => ({ ...timed, call_log_id: kind, since_call: { kind, at } }))} />);
+    expect(screen.getByText(/^Canceled on a call/)).toHaveClass('text-alert-fg');
+    expect(screen.getByText(/^Asked to cancel/)).toHaveClass('text-alert-fg');
+    expect(screen.getByText(/^Texted since/)).not.toHaveClass('text-alert-fg');
+  });
+
   it('never calls a day-only row a promise', () => {
     render(<HeldVisitsStrip heldVisits={[dayOnly]} onBook={() => {}} />);
     expect(screen.getByText('No time set')).toBeInTheDocument();
@@ -204,6 +221,12 @@ describe('a day-only move row', () => {
 });
 
 describe('heldVisitFormDefaults (what Book it opens the form on)', () => {
+  it('carries the payer the caller named, and nothing when nobody was', () => {
+    const payer = { name: 'Morgan Homes', email: null, phone: '9415550188' };
+    expect(heldVisitFormDefaults({ ...timed, payer }).payer).toEqual(payer);
+    expect(heldVisitFormDefaults({ ...timed, payer: null })).not.toHaveProperty('payer');
+  });
+
   it('a whole-hour confirmed slot: the time, the call marker and the stated address', () => {
     expect(heldVisitFormDefaults(timed)).toEqual({
       date: '2026-10-14', windowStart: '11:00', requireTimeChoice: false,

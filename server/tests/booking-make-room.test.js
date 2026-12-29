@@ -593,9 +593,10 @@ describe('the default reads', () => {
   // moved stop failed closed ('prefs_unreadable') on live data while the fake-dep tests above passed.
   test('every default reader is a real function of its module', () => {
     const deps = _internals.defaultDeps();
-    const notFunctions = Object.entries(deps).filter(([name, value]) => name !== 'closeMin' && typeof value !== 'function').map(([name]) => name);
+    const notFunctions = Object.entries(deps).filter(([name, value]) => !['closeMin', 'openMin'].includes(name) && typeof value !== 'function').map(([name]) => name);
     expect(notFunctions).toEqual([]);
     expect(Number.isFinite(deps.closeMin)).toBe(true);
+    expect(deps.openMin).toBe(8 * 60);
     const reminders = require('../services/appointment-reminders');
     expect(deps.getReminderPrefs).toBe(reminders._test.getReminderPrefs);
     expect(deps.resolve72hChannel).toBe(reminders._test.resolve72hChannel);

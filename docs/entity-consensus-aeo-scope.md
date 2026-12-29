@@ -71,13 +71,11 @@ Gaps found:
 - Spokes emit a bare `{Person, name: 'Adam Benetti'}` founder with no `@id`,
   by brand-isolation design.
 
-### Internal graph (astro + portal engine) — automated for money pages, manual for blog
+### Internal graph (astro + portal engine) — built in for money pages, by hand for blog
 
 Built: `internal-context-links.ts` gives every service page up to 12
 category-aware related links and every city hub up to 16; breadcrumbs build a
-topical trail; the portal `internal-link-planner.js` scans the corpus for
-unlinked keyword mentions and opens astro PRs (1 link per source page, 5 per
-run); `hub_link_present` (`content-quality-gate.js`) is a hard gate on new
+topical trail; `hub_link_present` (`content-quality-gate.js`) is a hard gate on new
 posts. `P2_TOO_FEW_INTERNAL_LINKS` (`seo-completion-gate.js`) is a P2 finding
 that is surfaced for review but never blocks a PR.
 
@@ -144,9 +142,8 @@ Effort: small, one astro PR, brand-isolation CI must stay green.
 
 ### Lane B — internal graph (astro + portal engine)
 
-- **B1** Run the existing `internal-link-planner.js` with the ten guides as
-  targets so owning blog posts link to the guide that owns the entity. No new
-  mechanism; the 5-per-run cap and anchor policy apply as-is.
+- **B1** Not available: the internal-link planner it would have run was removed
+  2026-12-03 (#9187).
 - **B2** Render the existing contextual-links block on guide pages
   (guide → related guides in the same cluster, guide → the service page and
   quote link). Reuses `internal-context-links.ts` with a guide category map.
@@ -155,7 +152,7 @@ Effort: small, one astro PR, brand-isolation CI must stay green.
   recommend deferring until C2 shows where recognition is weakest
   (decision 7).
 
-Effort: B1 small (portal config plus the runs it opens), B2 medium (astro),
+Effort: B2 medium (astro),
 B3 medium and gated on a decision.
 
 ### Not a lane: external corroboration
@@ -229,6 +226,6 @@ items precisely without blocking verified improvements.
 
 ## Success measure
 
-Thirty days after lane A and B1 ship: entity cohort "facts right" rate per
+Thirty days after lane A ships: entity cohort "facts right" rate per
 engine, the v1 benchmark owned-link follow-up against the 40 percent baseline,
 and Waves' brand `rank_position` share on the provider questions Q1 to Q10.

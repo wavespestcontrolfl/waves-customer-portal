@@ -2390,14 +2390,16 @@ function stampBedBugSubcontractFloorOnClientFallbackSave(estimateData, { storedE
   const replay = require('./estimate-floor-signal-replay');
   const legacy = !!storedEstimateData
     && replay.savedLegacyBedBugSubcontractFloorSignal(storedEstimateData).legacyBedBugSubcontractFloor === true;
+  const oldPrices = !!storedEstimateData && replay.savedLegacyBedBugPricesSignal(storedEstimateData).legacyBedBugPrices1228 === true;
   const containers = [estimateData.result, estimateData.engineResult].filter(isPlainRecord);
   for (const container of containers.length ? containers : [estimateData]) {
     container.pricingMetadata = {
       ...(isPlainRecord(container.pricingMetadata) ? container.pricingMetadata : {}),
       legacyBedBugSubcontractFloor: legacy,
+      legacyBedBugPrices1228: oldPrices,
     };
     if (isPlainRecord(container.routingMetadata)) {
-      const { legacyBedBugSubcontractFloor: _flag, ...rest } = container.routingMetadata;
+      const { legacyBedBugSubcontractFloor: _flag, legacyBedBugPrices1228: _prices, ...rest } = container.routingMetadata;
       container.routingMetadata = rest;
     }
   }

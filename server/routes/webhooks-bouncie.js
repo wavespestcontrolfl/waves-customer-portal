@@ -211,7 +211,7 @@ async function findMatchingRecentTripEnd({ imei, tripId, pointMs, maxGapMs }) {
       .whereIn('event_type', ['trip-end', 'tripEnd'])
       .orderBy('id', 'desc')
       .limit(10)
-      .select('id', 'payload');
+      .select('id', 'payload', 'webhook_verified');
   } catch (err) {
     logger.warn(`[webhooks-bouncie] delayed trip-end lookup failed: ${err.message}`);
     return null;
@@ -225,7 +225,7 @@ async function findMatchingRecentTripEnd({ imei, tripId, pointMs, maxGapMs }) {
     const endedMs = extractTripEndMs(logged);
     if (!Number.isFinite(endedMs)) continue;
     const gapMs = endedMs - pointMs;
-    if (gapMs >= 0 && gapMs <= maxGapMs) return { logId: row.id, endedMs };
+    if (gapMs >= 0 && gapMs <= maxGapMs) return { logId: row.id, endedMs, verified: row.webhook_verified === true };
   }
   return null;
 }
@@ -233,7 +233,8 @@ async function findMatchingRecentTripEnd({ imei, tripId, pointMs, maxGapMs }) {
 // Bouncie frequently delivers trip-end milliseconds before the trip's final
 // trip-data batch. When that final trip-data lands inside the arrival radius
 // without already triggering immediate arrival, reconcile it against the
-// already-logged trip-end for the same trip.
+// already-logged trip-end for the same trip. Returns the arrival with the
+// engine-off point that marked it and whether that trip-end was verified.
 async function maybeReconcileDelayedEngineOff({ tech, eventType, payload, point, techStatus, arrival }) {
   if (!canReconcileDelayedEngineOff({ eventType, arrival, point, techStatus })) return null;
   const tripId = tripIdentity(payload);
@@ -257,10 +258,11 @@ async function maybeReconcileDelayedEngineOff({ tech, eventType, payload, point,
     last_location_gap_s: Math.round((match.endedMs - pointMs) / 1000),
   };
   try {
-    return await gpsArrivalDetector.maybeMarkArrivedFromGps({
+    const marked = await gpsArrivalDetector.maybeMarkArrivedFromGps({
       techStatus,
       point: delayedEngineOffPoint,
     });
+    return marked?.arrivalMarked ? { arrival: marked, point: delayedEngineOffPoint, verified: match.verified } : null;
   } catch (err) {
     logger.error(`[webhooks-bouncie] delayed engine-off arrival check failed: ${err.message}`);
     return null;
@@ -367,11 +369,14 @@ async function handleTrackedPoint({ tech, eventType, payload, point, logId, veri
     logger.error(`[webhooks-bouncie] gps arrival detector failed: ${err.message}`);
   }
 
+  // Paid time starts when the truck parks (owner 2026-12-29): an arrival the late sample confirms is
+  // clocked at the engine-off time, never at the sample's, and only on a verified engine-off.
+  let clockIn = { point, arrival, verified };
   if (!arrival?.arrivalMarked) {
-    const delayedArrival = await maybeReconcileDelayedEngineOff({
+    const delayed = await maybeReconcileDelayedEngineOff({
       tech, eventType, payload, point, techStatus, arrival,
     });
-    if (delayedArrival?.arrivalMarked) arrival = delayedArrival;
+    if (delayed) clockIn = { ...delayed, verified: verified && delayed.verified };
   }
 
   // Truck clock-in (GATE_TRUCK_CLOCK_IN; off = returns at once). After the
@@ -379,7 +384,7 @@ async function handleTrackedPoint({ tech, eventType, payload, point, logId, veri
   // try/catch: a failure here never changes the detector's work or the 200.
   try {
     await truckClockIn.maybeClockInFromTruck({
-      tech, eventType, point, arrival, logId, payload, verified,
+      tech, eventType, logId, payload, ...clockIn,
     });
   } catch (err) {
     logger.error(`[webhooks-bouncie] truck clock-in failed: ${err.message}`);

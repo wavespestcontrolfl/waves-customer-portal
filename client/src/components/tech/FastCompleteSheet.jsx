@@ -524,10 +524,10 @@ function useShortFormWrapUp({ ctx, service, submission, request, rows, form, onC
   });
   const customerText = () => {
     const today = recapEnabled ? CUSTOMER_RECAP_FLAGS : NO_CUSTOMER_RECAP_FLAGS;
-    return wrapUp.enabled ? { ...wrapUp.fields(today), customerRecapMode: today.customerRecapMode } : today;
+    return wrapUp.enabled ? { ...wrapUp.fields(today), customerRecapMode: today.customerRecapMode } : { ...today, ...wrapUp.backdate.field() };
   };
   const passesCheck = async () => !wrapUp.needsCheck() || wrapUp.check();
-  return { wrapUp, customerText, passesCheck };
+  return { wrapUp, backdateAlone: wrapUp.enabled ? null : wrapUp.backdate, customerText, passesCheck };
 }
 
 // The report flow takes visits the house mix is not for (an initial
@@ -798,10 +798,7 @@ function fullFormOfferedFor({ reportFlow, fullFormNeeded, ctx, typedType = null 
   return offersFullForm(ctx);
 }
 
-const inspectionPhotoModalProps = (service) => {
-  const dark = isDiagnosticInspectionVisit(routedTypedOf(service));
-  return { darkSurface: dark, defaultPhotoType: dark ? 'issue' : 'after' };
-};
+const photoTypeFor = (service) => (isDiagnosticInspectionVisit(routedTypedOf(service)) ? 'issue' : 'after');
 
 // The context a sheet opens on, for the visit the schedule routed it with (nothing is read for no visit).
 function useSheetContext(service, request) {
@@ -895,14 +892,13 @@ export default function FastCompleteSheet({ service, request, operatorId, onClos
       suspended={sheetSuspended}
       details={{ open: detailsHandler(ctx, onViewDetails, done), disabled: [locked, dictationPending, photoBusy, voiceBusy, tracing].some(Boolean) }}
       isMobile={isMobile}
-      darkSurface={isDiagnosticInspectionVisit(routedTypedOf(service))}
       dialogRef={dialogRef}
       titleId={titleId}
       onDismiss={close}
       hiddenProps={sheetOverlay ? INERT : photoManager.hiddenProps}
       {...frameProps}
       overlay={(photoManager.isOpen && (
-        <TechServicePhotosModal serviceId={service?.id} customerName={customerNameOf(ctx.visit, service)} {...inspectionPhotoModalProps(service)} onClose={photoManager.close} />
+        <TechServicePhotosModal serviceId={service?.id} customerName={customerNameOf(ctx.visit, service)} defaultPhotoType={photoTypeFor(service)} onClose={photoManager.close} />
       )) || sheetOverlay}
     >
       <SheetHeader bodyContact titleId={titleId} service={service} visit={ctx.visit} contact={ctx.contact} done={!!done} locked={locked} dictationPending={dictationPending || photoBusy || voiceBusy || tracing} submitting={[submitting, voiceBusy, wrapChecking, tracing].some(Boolean)} onFullForm={onFullForm} onClose={close} fullFormOffered={fullFormOffered} />
@@ -1152,7 +1148,7 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
     }
     setCheckingStock(false);
   };
-  const { wrapUp, customerText, passesCheck } = useShortFormWrapUp({ ctx, service, submission, request, rows, form, onChecking: onWrapChecking });
+  const { wrapUp, backdateAlone, customerText, passesCheck } = useShortFormWrapUp({ ctx, service, submission, request, rows, form, onChecking: onWrapChecking });
   const submit = async () => {
     if (missingReason && !submission.hasPendingBody()) return;
     if (!(await passesCheck())) return;
@@ -1224,7 +1220,7 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
           <div className="tech-visit-tile-grid">
             <SweepChip on={form.sweptEaves} locked={formLocked} onToggle={() => setField('sweptEaves', !form.sweptEaves)} />
           </div>
-          <CloseoutExtras wrapUp={wrapUp} optional={[tipsAvailable]} clip={{ service, request, locked: formLocked }}>
+          <CloseoutExtras wrapUp={wrapUp} optional={[tipsAvailable]} backdateAlone={backdateAlone} clip={{ service, request, locked: formLocked }}>
             {tipsAvailable && (
               <TipSection
                 library={tips} tipId={form.tipId} customTip={form.customTip} locked={formLocked} quiet

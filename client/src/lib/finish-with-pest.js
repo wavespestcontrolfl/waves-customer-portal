@@ -90,7 +90,7 @@ export function stationObservations(checks, total, installed = false, program = 
 }
 
 // The customer's text and pay link choices are made once, for every visit.
-const SHARED_FIELDS = ['sendCompletionSms', 'includePayLink', 'customerInteraction', 'visitOutcome'];
+const SHARED_FIELDS = ['backfill', 'sendCompletionSms', 'includePayLink', 'customerInteraction', 'visitOutcome'];
 
 /**
  * The one body the sheet builds, as those the server takes: `own` the pest visit's, `baits` one for each bait station

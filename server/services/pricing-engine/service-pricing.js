@@ -9,7 +9,7 @@ const {
   LAWN_ENHANCED_MONTHLY_CAP_RATIO, LAWN_PREMIUM_MONTHLY_CAP_RATIO,
   TREE_SHRUB, COMMERCIAL_LAWN, COMMERCIAL_TREE_SHRUB, COMMERCIAL_PEST,
   COMMERCIAL_MOSQUITO, COMMERCIAL_TERMITE_BAIT, COMMERCIAL_RODENT_BAIT,
-  BED_DENSITY, BED_AREA_REVIEW_SQFT, TREE_SHRUB_FALLBACK_BED_SQFT, PALM, MOSQUITO, MOSQUITO_MISTING, TERMITE, RODENT, ONE_TIME, AREA_ADDONS, SPECIALTY, BED_BUG, URGENCY,
+  BED_DENSITY, BED_AREA_REVIEW_SQFT, TREE_SHRUB_FALLBACK_BED_SQFT, PALM, MOSQUITO, MOSQUITO_MISTING, TERMITE, RODENT, ONE_TIME, AREA_ADDONS, SPECIALTY, BED_BUG, POWDERPOST_BEETLE, URGENCY,
   WAVEGUARD,
 } = require('./constants');
 const { newRuleListPrice } = require('./one-time-pest-price');
@@ -470,7 +470,8 @@ function resolveTermiteBaitPerimeter(property = {}, options = {}) {
 
   const propertyPerimeterWarnings = [];
   const propertyPerimeterReasons = [];
-  const propertyPerimeterSources = [
+  // A lookup's own estimate is not a measurement, so the footprint and layout on the quote decide.
+  const propertyPerimeterSources = options.measurements?.propertyPerimeterEstimated === true ? [] : [
     ['property_perimeter', property.perimeterLF],
     ['property_perimeter', property.perimeterLf],
     [property.perimeterSource || 'property_perimeter', property.perimeter],
@@ -5927,6 +5928,10 @@ function resolveTermiteStationRule(sys, snap) {
 
 const countTermiteStations = (wallFt, { minStations, spacingFt, lineAllowanceFt }) => (
   Math.max(minStations, Math.ceil((wallFt + lineAllowanceFt) / spacingFt)));
+// The count a new quote gives this length (new quotes are Trelona).
+const countNewQuoteStations = (wallFt) => countTermiteStations(wallFt, {
+  minStations: TERMITE.minStations, ...resolveTermiteStationRule(TERMITE.systems.trelona, null),
+});
 
 function resolveTermiteInstallBasis(sys, selectedSystem, knobs) {
   const snap = knobs && typeof knobs === 'object' && (!knobs.system || knobs.system === selectedSystem) ? knobs : null;
@@ -8493,8 +8498,9 @@ function computeBoraCareV2Metrics({ atticSqFt, surfaceSqFt, totalSqFt, surfaceOn
 function finalizeBoraCarePrice(options, { atticSqFt, surfaceSqFt, surfaceOnly, basis, rawPrice }) {
   const k = allowedPricerKnobs(options);
   const pinned = k ? Number(k.pinnedPrice) : NaN;
-  const hasScope = k && (k.pinnedAtticSqFt !== undefined || k.pinnedSurfaceSqFt !== undefined);
-  if (Number.isFinite(pinned) && pinned > 0 && hasScope) {
+  // A pin is the price of a Bora-Care job sold before the price stamp, so it never held beetle work.
+  const hasScope = k && !options.beetleWork && (k.pinnedAtticSqFt !== undefined || k.pinnedSurfaceSqFt !== undefined);
+  if (pinned > 0 && hasScope) {
     const atticMatch = (k.pinnedAtticSqFt ?? 0) === (atticSqFt ?? 0);
     const surfaceMatch = (k.pinnedSurfaceSqFt ?? 0) === (surfaceSqFt ?? 0);
     if (atticMatch && surfaceMatch) {
@@ -8506,7 +8512,7 @@ function finalizeBoraCarePrice(options, { atticSqFt, surfaceSqFt, surfaceOnly, b
     }
   }
   return {
-    price: surfaceOnly ? Math.max(basis.minJobPrice, rawPrice) : rawPrice,
+    price: (surfaceOnly ? Math.max(basis.minJobPrice, rawPrice) : rawPrice) + (options.beetleWork === true ? POWDERPOST_BEETLE.bareWoodAddOn : 0),
     pricingKnobs: basis,
   };
 }
@@ -9420,11 +9426,9 @@ function normalizeBedBugOptions(property = {}, options) {
     assertEnum(equipment, BED_BUG.heat.allowedEquipment, 'equipment');
     if (!heatScope) throw buildPricingError('heatScope is required for HEAT and HYBRID bed bug pricing', { field: 'heatScope' });
     assertEnum(heatScope, BED_BUG.heat.heatScope.allowed, 'heatScope');
-    if (heatScope === 'WHOLE_HOME') {
-      heatAreaSqFt = readBedBugPropertyNumber(
-        options.heatAreaSqFt ?? options.heatSqFt ?? options.homeSqFt ?? wholeHomeHeatAreaSqFt ?? property.squareFootage,
-      );
-    }
+    heatAreaSqFt = readBedBugPropertyNumber(heatScope === 'WHOLE_HOME'
+      ? options.heatAreaSqFt ?? options.heatSqFt ?? options.homeSqFt ?? wholeHomeHeatAreaSqFt ?? property.squareFootage
+      : options.heatAreaSqFt);
   }
 
   const subcontractCostValue = allowedBedBugSubcontractCost(options);
@@ -9776,14 +9780,14 @@ function bedBugChemicalCost(normalized, rooms) {
 // prep, occupancy, story and urgency), and each room after the first adds the flat BED_BUG.chemical.addedRoomPrice ($349) to that
 // FINAL price. The added rooms take no factor. options.legacySpecialty1126 (estimate stamp legacySpecialty1126, estimate-engine.js)
 // keeps the old per-room cost curve for a quote priced before the rule.
-function resolveChemicalPrice(normalized, { legacyRoomRate = false } = {}) {
+function resolveChemicalPrice(normalized, { legacyRoomRate = false, firstRoomMinimum = 0 } = {}) {
   const chemical = BED_BUG.chemical;
   const rooms = normalized.rooms;
   const extraRooms = rooms - 1;
   const { directCost, includedVisits, basePrice: curvePrice } = bedBugChemicalCost(normalized, rooms);
   const useFlatRooms = !legacyRoomRate && extraRooms > 0;
   // The first-room base: the one-room cost curve under the new rule, the whole curve (all rooms) under the old one.
-  const baseChemicalPrice = useFlatRooms ? bedBugChemicalCost(normalized, 1).basePrice : curvePrice;
+  const baseChemicalPrice = Math.max(firstRoomMinimum, useFlatRooms ? bedBugChemicalCost(normalized, 1).basePrice : curvePrice);
   const multipliers = getBedBugMultipliers(normalized, chemical.sizeModifiers);
   const addedRoomsTotal = useFlatRooms ? chemical.addedRoomPrice * extraRooms : 0;
   const price = roundPrice(applyBedBugMultipliers(baseChemicalPrice, multipliers)) + addedRoomsTotal;
@@ -9832,7 +9836,7 @@ function getHeatRoomRate(rooms) {
 }
 
 function resolveHeatPrice(property, normalized, options = {}) {
-  const { applyCommonModifiers = true, legacySubcontractFloor = false } = options;
+  const { applyCommonModifiers = true, legacySubcontractFloor = false, tablePrice } = options;
   const heat = BED_BUG.heat;
   const rooms = normalized.rooms;
   const extraRooms = rooms - 1;
@@ -9860,8 +9864,10 @@ function resolveHeatPrice(property, normalized, options = {}) {
     sqftBasedPrice = heatAreaSqFt * sqftRate;
     baseHeatPrice = Math.max(roomBasedPrice, sqftBasedPrice);
   }
+  baseHeatPrice = tablePrice ?? baseHeatPrice;
 
-  const multipliers = getBedBugMultipliers(normalized, heat.sizeModifiers);
+  // The table already prices the size, so the home-size step does not apply to it.
+  const multipliers = getBedBugMultipliers(normalized, tablePrice ? [] : heat.sizeModifiers);
   const price = applyCommonModifiers
     ? applySubcontractHeatFloor(
       roundPrice(applyBedBugMultipliers(baseHeatPrice, multipliers)),
@@ -9912,13 +9918,13 @@ function resolveHeatPrice(property, normalized, options = {}) {
 }
 
 function resolveHybridPrice(property, normalized, options = {}) {
-  const { legacySubcontractFloor = false } = options;
-  const heatBase = resolveHeatPrice(property, normalized, { applyCommonModifiers: false });
-  const residualAddOnBase =
-    BED_BUG.hybrid.residualAddOn.base
-    + BED_BUG.hybrid.residualAddOn.perRoom * normalized.rooms;
+  const { legacySubcontractFloor = false, tablePrice } = options;
+  const heatBase = resolveHeatPrice(property, normalized, { applyCommonModifiers: false, tablePrice });
+  const residualAddOnBase = tablePrice
+    ? BED_BUG.newPrices.sprayWithHeat
+    : BED_BUG.hybrid.residualAddOn.base + BED_BUG.hybrid.residualAddOn.perRoom * normalized.rooms;
   const combinedBase = heatBase.basePrice + residualAddOnBase;
-  const multipliers = getBedBugMultipliers(normalized, BED_BUG.heat.sizeModifiers);
+  const multipliers = getBedBugMultipliers(normalized, tablePrice ? [] : BED_BUG.heat.sizeModifiers);
   const residualAddonScaled = roundPrice(applyBedBugMultipliers(residualAddOnBase, multipliers));
   const price = applySubcontractHeatFloor(
     roundPrice(applyBedBugMultipliers(combinedBase, multipliers)),
@@ -9973,15 +9979,15 @@ function priceBedBugTreatment(property, options) {
   const normalized = normalizeBedBugOptions(property, options);
   // The size the modifier used. Whole-home basis (sized): the total living area, the resolver's source, and the review mark when a
   // building measurement on a multi-story home may be the ground floor only. Ground-floor basis: the footprint as given.
-  const sized = normalized.homeSizeResolution;
+  const sized = normalized.homeSizeResolution || { source: 'footprint', sizeReviewReasons: [], sizeWarnings: [] };
   const footprintResolution = normalized.footprint
     ? {
         footprint: normalized.footprint,
-        source: sized ? sized.source : 'footprint',
+        source: sized.source,
         wasDefaulted: false,
-        requiresManualReview: sized ? sized.sizeReviewReasons.length > 0 : false,
-        manualReviewReasons: sized ? sized.sizeReviewReasons : [],
-        warnings: sized ? sized.sizeWarnings : [],
+        requiresManualReview: sized.sizeReviewReasons.length > 0,
+        manualReviewReasons: sized.sizeReviewReasons,
+        warnings: sized.sizeWarnings,
       }
     : resolvePestFootprint(property);
   const severityConfig = BED_BUG.severity[normalized.severity];
@@ -9994,7 +10000,7 @@ function priceBedBugTreatment(property, options) {
     footprintSource: footprintResolution.source,
     footprintWasDefaulted: footprintResolution.wasDefaulted,
     homeSizeBasis: normalized.homeSizeBasis,
-    ...sized?.postedSizeFields,
+    ...sized.postedSizeFields,
   };
 
   if (severityConfig.quoteRequired) {
@@ -10022,11 +10028,26 @@ function priceBedBugTreatment(property, options) {
     };
   }
 
+  const legacyPrices = options.legacyBedBugPrices1228 === true;
+  const newHeat = require('./bed-bug-prices').newHeatPrice(normalized, legacyPrices);
+  if (newHeat.reason) {
+    return {
+      ...buildBedBugQuoteRequired(normalized, newHeat.reason, [newHeat.message]),
+      ...sizeEvidence,
+      requiresManualReview: true,
+      manualReviewReasons: [newHeat.reason],
+    };
+  }
+
   let result;
-  const legacySubcontractFloor = allowedPricerFlag(options, 'legacyBedBugSubcontractFloor');
-  if (normalized.method === 'CHEMICAL') result = resolveChemicalPrice(normalized, { legacyRoomRate: options.legacySpecialty1126 === true });
-  else if (normalized.method === 'HEAT') result = resolveHeatPrice(property, normalized, { legacySubcontractFloor });
-  else result = resolveHybridPrice(property, normalized, { legacySubcontractFloor });
+  const heatPricing = { legacySubcontractFloor: allowedPricerFlag(options, 'legacyBedBugSubcontractFloor'), tablePrice: newHeat.price };
+  if (normalized.method === 'CHEMICAL') {
+    result = resolveChemicalPrice(normalized, {
+      legacyRoomRate: options.legacySpecialty1126 === true,
+      firstRoomMinimum: legacyPrices ? 0 : BED_BUG.newPrices.chemicalFirstRoomMinimum,
+    });
+  } else if (normalized.method === 'HEAT') result = resolveHeatPrice(property, normalized, heatPricing);
+  else result = resolveHybridPrice(property, normalized, heatPricing);
 
   if (normalized.includeInternalCostBasis && normalized.isInternal) {
     result.internalCostBasis = BED_BUG.internalCostBasis;
@@ -10039,7 +10060,8 @@ function priceBedBugTreatment(property, options) {
   result.requiresManualReview = footprintResolution.requiresManualReview;
   result.manualReviewReasons = footprintResolution.manualReviewReasons;
   result.warnings = uniqueWarnings(result.warnings, footprintResolution.warnings);
-  applyBedBugHeatUnitCapacityReview(normalized, result, footprintResolution.footprint);
+  // The new sizes stop at what one heater covers.
+  if (!newHeat.price) applyBedBugHeatUnitCapacityReview(normalized, result, footprintResolution.footprint);
   return result;
 }
 
@@ -12462,6 +12484,7 @@ module.exports = {
   parsePositiveMeasurement,
   resolveTermiteFootprint,
   resolveTermiteBaitPerimeter,
+  countNewQuoteStations,
   resolveTrenchingMeasurements,
   resolvePalmCount,
   normalizeTrenchingTermiticideProduct,

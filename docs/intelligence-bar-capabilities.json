@@ -94,7 +94,7 @@
     {"id":"44dc0ba73b790618ad1a3c12","module":"shared admin","ui":{"file":"client/src/components/schedule/JobCardLawnGrass.jsx","line":121,"handler":"save"},"operation":{"method":"PUT","endpoint":"/admin/customers/:param/turf-profile","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"zirPrLahqzoN-rrSFHfUxUa8bGB4VY00LH63UN_cBKg","evidence":["client/src/components/schedule/JobCardLawnGrass.test.jsx","client/src/pages/admin/SchedulePage.job-card-lawn-grass.test.jsx"],"exception":{"review":"Job card grass type and lawn size (owner 2026-12-21): traced against the existing save in server/routes/admin-customer-turf-profile.js (lawn_sqft is dropped for a technician; confirmed_as_of refuses a grass check of a yard that changed) and run on a local database as office and as technician. The St. Augustine variety picked there (owner 2026-12-26) saves through the same route.","reason":"Saves the grass type, variety or lawn size of the lawn visit on screen. No Intelligence Bar tool writes a turf profile, so it stays unsupported/unverified; it is not claimed as covered."}},
     {"id":"b899a55253095a82e73cdca3","module":"shared admin","ui":{"file":"client/src/components/tech/CustomerMessages.jsx","line":26,"handler":"useCustomerMessages"},"operation":{"method":"GET","endpoint":"/admin/dispatch/:param/customer-messages","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"ioaEwNzgSHcHWP3hfQHG2wQVpLDejqR50zGLLXTSW9c","evidence":["server/tests/admin-dispatch-pest-recap-context-wrap-up.test.js","client/src/components/tech/CustomerMessages.test.jsx"],"exception":{"review":"Complete sheet field clarity (owner 2026-12-21, PR #10222): source review plus route ownership and reassignment tests and client RTL tests.","reason":"Read-only lookup of the customer's already screened recent reports and messages for the visit being completed; zero mutations. Intelligence Bar parity remains unsupported and unverified."}},
     {"id":"fe708fc7a634f38bc1b6d1ad","module":"FieldNotices.jsx","ui":{"file":"client/src/pages/admin/FieldNotices.jsx","line":21,"handler":"useTechLine"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"vvGrXGGTSjdbR3_M_V0uYf9rj0bGsEdbUBk1ypzq8RA","evidence":["client/src/pages/admin/FieldNotices.test.jsx"],"exception":{"review":"Technician notices above Schedule (owner 2026-12-21, PR #10270): the same GET /tech/line read the Today page makes, traced to the tech line route, which answers for the signed-in technician only.","reason":"Read-only: asks whether this technician has their own Waves line, so a text card can offer Reply. Sends nothing, writes nothing and claims no Intelligence Bar capability."}},
-    {"id":"065d937b50472fe2f2731b29","module":"shared admin","ui":{"file":"client/src/components/tech/UnfinishedVisits.jsx","line":58,"handler":"useUnfinishedVisits"},"operation":{"method":"GET","endpoint":"/admin/schedule","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"TDHyrOYdyftW7scT9EuhDxZllsNHoQsaLxiB6MyKUhk","evidence":["client/src/pages/admin/FieldNotices.test.jsx","client/src/pages/tech/TechFieldHome.unfinished.test.jsx"],"exception":{"review":"Technician layout (owner 2026-12-21): the same GET /admin/schedule read the Today page makes, traced to admin-schedule.js loadUnfinishedPriorVisits, which scopes a technician to their own assigned visits.","reason":"Read-only: lists the technician's visits from earlier days that are still open, each linking to its completion sheet. Writes nothing and claims no Intelligence Bar capability."}},
+    {"id":"065d937b50472fe2f2731b29","module":"shared admin","ui":{"file":"client/src/components/tech/UnfinishedVisits.jsx","line":22,"handler":"useUnfinishedVisits"},"operation":{"method":"GET","endpoint":"/admin/schedule","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"QzDcI-8AaH3lg0iFqodoNPJvpvNh2jGI-h0z6GRKpjI","evidence":["client/src/pages/admin/FieldNotices.test.jsx","client/src/pages/tech/TechFieldHome.unfinished.test.jsx"],"exception":{"review":"client/src/pages/admin/FieldNotices.test.jsx","reason":"Read-only: a technician's unfinished visits. The first read may join the same read already on its way. Changes nothing."}},
     {"id":"e7d77e001d0615f0ec2d42af","module":"AuthenticatedCallAudio.jsx","ui":{"file":"client/src/components/admin/AuthenticatedCallAudio.jsx","line":153,"handler":"fetchRecording"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"uO7EZpg19LQklMn881rflDb_WCzIGdwDvHpUXkZN2TU","evidence":["client/src/pages/admin/OwnLineMissedCalls.test.jsx","server/tests/tech-line-calls-postgres.test.js"],"exception":{"review":"Technician's own Waves number (owner 2026-12-21): the office path is unchanged (admin-only call audio); a technician's path is GET /tech/line/missed-calls/:id/voicemail, limited to their own number.","reason":"Read-only audio playback. Writes nothing and claims no Intelligence Bar capability."}},
     {"id":"10668b5a5df987d064228013","module":"DispatchPageV2.jsx","ui":{"file":"client/src/pages/admin/DispatchPageV2.jsx","line":568,"handler":"useTechnicianSender"},"operation":{"method":"GET","endpoint":"/admin/communications/sender","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"3CjNRL0Yetse9jCfqsD199Tbze3Qo5mDA_ugs3fNxA8","evidence":["client/src/pages/admin/DispatchPageV2.message-in-place.test.jsx"],"exception":{"review":"Technician's own Waves number (owner 2026-12-21): the same GET /admin/communications/sender read the Messages composer makes, with the server's technician limits.","reason":"Read-only: names the number a technician's text will leave from. Sends nothing and claims no Intelligence Bar capability."}},
     {"id":"d8a0e9883789fd6396eddf34","module":"OwnLineMissedCalls.jsx","ui":{"file":"client/src/pages/admin/OwnLineMissedCalls.jsx","line":13,"handler":"OwnLineMissedCalls"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"3oNSHuMUNqQk2_QdDAJJ5btY3Mczxcln66xbzKD3FSg","evidence":["client/src/pages/admin/OwnLineMissedCalls.test.jsx","server/tests/tech-line-calls-postgres.test.js"],"exception":{"review":"Technician's own Waves number (owner 2026-12-21): traced to GET /tech/line/missed-calls, which returns calls to the signed-in technician's own number only.","reason":"Read-only list of the technician's own missed calls and voicemails. Writes nothing and claims no Intelligence Bar capability."}},
@@ -2066,7 +2066,7 @@
     {"id":"61a9392cfdc7ee8cf0f286f2","module":"compliance","ui":{"file":"client/src/pages/admin/compliance/CertificateRecords.jsx","line":152,"handler":"RecordsDialog"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_exception","reviewedFingerprint":"tIx717bUDnKeJbQiML4aQc0DcwV2cdZLWHS-RiOFkkw","exception":{"review":"Training records (owner 2026-12-21 \"yes build\"): certificates and course hours on Compliance > Licenses. The routes are admin-only.","reason":"Read-only list of one staff member's certificates and course hours. It sends nothing to a technician or a customer, charges nothing and calls no AI. No Intelligence Bar tool is granted and this surface remains unsupported/unverified in the capability denominator."}},
     {"id":"ae94d909a2d56b51317671c3","module":"compliance","ui":{"file":"client/src/pages/admin/compliance/complianceShared.jsx","line":17,"handler":"useFetch"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_exception","reviewedFingerprint":"u1IsMwiGCSVpp-KAUVj5w3mdyFbN3O5zGZnr3uOZzmc","exception":{"review":"Training records (owner 2026-12-21 \"yes build\"): certificates and course hours on Compliance > Licenses. The routes are admin-only.","reason":"The Compliance page's shared read hook, moved here from CompliancePage.jsx unchanged. It sends nothing to a technician or a customer, charges nothing and calls no AI. No Intelligence Bar tool is granted and this surface remains unsupported/unverified in the capability denominator."}},
     {"id":"b825025b890b70bc75428b59","module":"compliance","ui":{"file":"client/src/pages/admin/compliance/CertificateRecords.jsx","line":61,"handler":"open"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_exception","reviewedFingerprint":"tCYMfxmv7AzT1OEoAIOd1qsSKIRZR4TlZ7gu2NRm7b8","exception":{"review":"Training records (owner 2026-12-21 \"yes build\"): certificates and course hours on Compliance > Licenses. The routes are admin-only.","reason":"Downloads a proof file through the existing audited Staff > Documents link. It sends nothing to a technician or a customer, charges nothing and calls no AI. No Intelligence Bar tool is granted and this surface remains unsupported/unverified in the capability denominator."}},
-    {"id":"33a7bdab83cb5254662b2405","module":"compliance","ui":{"file":"client/src/pages/admin/compliance/SoloClearanceTab.jsx","line":52,"handler":"SoloClearanceTab"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_exception","reviewedFingerprint":"QWtVncCipD7P5c7LYrWfV3nBV5KbMRGYL8EMhGtuhVc","exception":{"review":"Cleared to work alone (owner 2026-12-21 \"yes build\"), Compliance > Work alone. The write is owner-account only on the server.","reason":"Read-only list of field days, certificates and clearance decisions. No Intelligence Bar tool is granted and this surface remains unsupported/unverified in the capability denominator."}},
+    {"id":"33a7bdab83cb5254662b2405","module":"compliance","ui":{"file":"client/src/pages/admin/compliance/SoloClearanceTab.jsx","line":54,"handler":"SoloClearanceTab"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_exception","reviewedFingerprint":"2Ci6Fr2b23fCNMkkjHHliuvEjEXtODqjt-vi0kk9Zns","exception":{"review":"Cleared to work alone (owner 2026-12-21 \"yes build\"), Compliance > Work alone. The write is owner-account only on the server. 2026-12-29: the same read now keeps its last answer.","reason":"Read-only list of field days, certificates and clearance decisions. No Intelligence Bar tool is granted and this surface remains unsupported/unverified in the capability denominator."}},
     {
       "id": "07938555b18a4325dd5dfb6a",
       "module": "shared admin",
@@ -2335,7 +2335,7 @@
       "module": "CompliancePage.jsx",
       "ui": {
         "file": "client/src/pages/admin/CompliancePage.jsx",
-        "line": 702,
+        "line": 394,
         "handler": "LicensesTab"
       },
       "operation": {
@@ -2343,8 +2343,16 @@
         "endpoint": null,
         "resolution": "unresolved"
       },
-      "baselineFingerprint": "9BkKB2GMy91PGzRAtfEahCOAsJSPzInkFi7h3qgmAyg",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "0vHSsbryAvK8Wg1KY9CG4w7_IyDoBCkyBR4KWgiaiew",
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/PpcCompliance.last-copy.test.jsx"
+      ],
+      "exception": {
+        "review": "2026-12-29: the same read, which now keeps the last answer of the view. Endpoint and method are unchanged.",
+        "reason": "Read-only load of one Compliance view. No Intelligence Bar capability is claimed for it."
+      }
     },
     {
       "id": "0c9d47d14a3ecadc9d7900c9",
@@ -3391,7 +3399,7 @@
       "module": "DispatchPageV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/DispatchPageV2.jsx",
-        "line": 941,
+        "line": 1183,
         "handler": "DispatchPageV2"
       },
       "operation": {
@@ -3401,14 +3409,14 @@
       },
       "baselineFingerprint": "YDhrA4l2YYlBBv8do6BNVZqpl9C-HsbUfnvnCWm9S7M",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "mkPV_LUF-2GQvPDS5phOeI2gLgPpHPnGU81OUyPsU2k",
+      "reviewedFingerprint": "RiCiL8oUrcemj5xo2ok7TNuiNceWy2otFn_Y97VkfTQ",
       "tools": [],
       "evidence": [
         "client/src/pages/admin/DispatchPageV2.navigation.test.jsx"
       ],
       "exception": {
-        "review": "The day view reads the selected date from GET /admin/schedule and forwards the offline fallback's abort signal. Visit forms fetch products separately.",
-        "reason": "This changes when the schedule loads. Intelligence Bar access to the same daily schedule remains unverified."
+        "review": "client/src/pages/admin/DispatchPageV2.navigation.test.jsx; client/src/pages/admin/DispatchPageV2.phone-day.test.jsx",
+        "reason": "Read-only: the day's visits. Opening the day may join the same read already on its way; a refresh always asks the server. Changes nothing. Intelligence Bar access to the same daily schedule remains unverified."
       }
     },
     {
@@ -3457,7 +3465,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "T8kKUTkp_ymN6ctHPbhLek35mF6CB2a3DQCDlcszUCw",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "mSbQaxMJDpN_sY1enEjSp51InkBjzQRO_-FDUe2-1bU",
+      "exception": {
+        "review": "client/src/components/schedule/CreateAppointmentModal.in-person-card.test.jsx; server/tests/new-customer-card-ask.db.test.js",
+        "reason": "Reads whether the card ask shows, and whether it is locked on for the customer picked in New Appointment. It only sets up that window and changes nothing."
+      }
     },
     {
       "id": "14561253a756c09c2ce293bc",
@@ -4281,7 +4294,7 @@
       "module": "TaxPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/TaxPage.jsx",
-        "line": 331,
+        "line": 324,
         "handler": "TaxRatesTab"
       },
       "operation": {
@@ -4289,13 +4302,16 @@
         "endpoint": "/admin/tax/rates",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "OL0dQhWt-OPmeYHaRguUNuXs1jokqiKt0Vp4oVmP6rM",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "SsrXSmA4KG9-obchj74EABxGEqt1dgLtj06maYJ41IQ",
+      "reviewedFingerprint": "MWMlQw7SFEzJdjwOjmttSqEus7eQKyfyX2_TWua3DLc",
       "exception": {
-        "review": "docs/design/admin-financial-ui-request-census-2026-09-09.md#finance; PR #4324 focused tests and synthetic browser workflow evidence",
-        "reason": "Existing /admin/tax/rates GET is routed through useTaxRead with the same URL/query and response projection. The helper invokes adminFetch(path) without options and exposes loading/error/retry state; handler extraction changes the census location but introduces no write or endpoint. Intelligence Bar parity remains unverified."
-      }
+        "review": "2026-12-29: the same read through useTaxRows, which keeps the last rows of the tab. Endpoint and method are unchanged.",
+        "reason": "Read-only load of one Tax tab. No Intelligence Bar capability is claimed for it."
+      },
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/TaxPage.last-copy.test.jsx"
+      ]
     },
     {
       "id": "19094a88f944ce317d36097c",
@@ -4338,7 +4354,7 @@
       "module": "CompliancePage.jsx",
       "ui": {
         "file": "client/src/pages/admin/CompliancePage.jsx",
-        "line": 135,
+        "line": 39,
         "handler": "DashboardTab"
       },
       "operation": {
@@ -4346,8 +4362,16 @@
         "endpoint": null,
         "resolution": "unresolved"
       },
-      "baselineFingerprint": "3oQMILvfWWEIx7p3E-WEU-ifgOxYWYGwnUFcfqBfPmA",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "WQZilihCap0br-SQJIn632eW3HekKur5W_yLijVybHY",
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/PpcCompliance.last-copy.test.jsx"
+      ],
+      "exception": {
+        "review": "2026-12-29: the same read, which now keeps the last answer of the view. Endpoint and method are unchanged.",
+        "reason": "Read-only load of one Compliance view. No Intelligence Bar capability is claimed for it."
+      }
     },
     {
       "id": "192a75435b431fac623ee0f9",
@@ -6152,7 +6176,7 @@
       "module": "CompliancePage.jsx",
       "ui": {
         "file": "client/src/pages/admin/CompliancePage.jsx",
-        "line": 492,
+        "line": 155,
         "handler": "ProductLimitsTab"
       },
       "operation": {
@@ -6160,8 +6184,16 @@
         "endpoint": null,
         "resolution": "unresolved"
       },
-      "baselineFingerprint": "3oQMILvfWWEIx7p3E-WEU-ifgOxYWYGwnUFcfqBfPmA",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "WQZilihCap0br-SQJIn632eW3HekKur5W_yLijVybHY",
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/PpcCompliance.last-copy.test.jsx"
+      ],
+      "exception": {
+        "review": "2026-12-29: the same read, which now keeps the last answer of the view. Endpoint and method are unchanged.",
+        "reason": "Read-only load of one Compliance view. No Intelligence Bar capability is claimed for it."
+      }
     },
     {
       "id": "2489278a3524150b27c73791",
@@ -16596,7 +16628,7 @@
       "module": "CompliancePage.jsx",
       "ui": {
         "file": "client/src/pages/admin/CompliancePage.jsx",
-        "line": 134,
+        "line": 38,
         "handler": "DashboardTab"
       },
       "operation": {
@@ -16604,8 +16636,16 @@
         "endpoint": null,
         "resolution": "unresolved"
       },
-      "baselineFingerprint": "zwxH-lXOfaxuDBzEFPlnui5nC5tAL_mKM_1oMfXX_aM",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "ZKgU2XWKKmIT-mqrSrQPHEK-OaHmBYW2fWDkZZ1EPCU",
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/PpcCompliance.last-copy.test.jsx"
+      ],
+      "exception": {
+        "review": "2026-12-29: the same read, which now keeps the last answer of the view. Endpoint and method are unchanged.",
+        "reason": "Read-only load of one Compliance view. No Intelligence Bar capability is claimed for it."
+      }
     },
     {
       "id": "6443fa1ae2e93603127880f0",
@@ -16657,7 +16697,7 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "0Q3TybUFaiv5lApBkr_d1mGj9qw9TiljQv5qDpF7HL0",
+      "reviewedFingerprint": "brODPlNjY8cu8ygkyWswl_WH-XJWyGL-4BewrZGSeLE",
       "tools": [],
       "evidence": [
         "server/tests/admin-inventory-list-search.test.js",
@@ -16665,7 +16705,7 @@
         "client/src/pages/admin/InventoryPage.product-search.test.jsx"
       ],
       "exception": {
-        "review": "Admin audit 2026-12-19 (Inventory lane): request and route traced in-session against server/routes/admin-inventory.js GET / (requireTechOrAdmin; a technician gets tech_selectable products with prices, SKU and vendor removed, and the search reads neither SKU nor vendor for them). The request dropped the category parameter and may name a linked product. 2026-12-23: it also asks for product pictures (photos=1), which adds photoUrl to each row and changes nothing else.",
+        "review": "Admin audit 2026-12-19 (Inventory lane): request and route traced in-session against server/routes/admin-inventory.js GET / (requireTechOrAdmin; a technician gets tech_selectable products with prices, SKU and vendor removed, and the search reads neither SKU nor vendor for them). The request dropped the category parameter and may name a linked product. 2026-12-23: it also asks for product pictures (photos=1), which adds photoUrl to each row and changes nothing else. 2026-12-28: the same request, its parameters now built in one place.",
         "reason": "Read-only product list behind the page's own search and tabs. No Intelligence Bar capability is claimed for it."
       }
     },
@@ -27698,7 +27738,7 @@
       "module": "TaxPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/TaxPage.jsx",
-        "line": 1690,
+        "line": 1325,
         "handler": "FilingCalendarTab"
       },
       "operation": {
@@ -27706,13 +27746,16 @@
         "endpoint": "/admin/tax/filings",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "FuE5Zd1ULJkUzFMuPnuPDg6K8V-MCACJHLQWlRrmYYc",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "xUClW2ANURKibydNkNvWNOb4eT44B_EvBYOVPBfdb1g",
+      "reviewedFingerprint": "i5MXoGyPEn28rpvazeT8JlAKY1oXGCGCK1FAE2olBps",
       "exception": {
-        "review": "docs/design/admin-financial-ui-request-census-2026-09-09.md#finance; PR #4324 focused tests and synthetic browser workflow evidence",
-        "reason": "Existing /admin/tax/filings GET is routed through useTaxRead with the same URL/query and response projection. The helper invokes adminFetch(path) without options and exposes loading/error/retry state; handler extraction changes the census location but introduces no write or endpoint. Intelligence Bar parity remains unverified."
-      }
+        "review": "2026-12-29: the same read through useTaxRows, which keeps the last rows of the tab. Endpoint and method are unchanged.",
+        "reason": "Read-only load of one Tax tab. No Intelligence Bar capability is claimed for it."
+      },
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/TaxPage.last-copy.test.jsx"
+      ]
     },
     {
       "id": "a776fc1b00ef8b0defce36cf",
@@ -28742,7 +28785,7 @@
       "module": "TaxPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/TaxPage.jsx",
-        "line": 2672,
+        "line": 2056,
         "handler": "ExemptionsTab"
       },
       "operation": {
@@ -28750,13 +28793,16 @@
         "endpoint": "/admin/tax/exemptions",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "9cNQX4pDIr8WFMILcck9W7iTLGLcE2lX-bzU9QnrT04",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "UPUOkFiR-Kxe-s_vcJYSpCFmyz89mlj1WvdU4lX0JeQ",
+      "reviewedFingerprint": "T7WjrrRQbAAu99O6BUgrJJ3hXasjjzoISDBQZ4AsYbY",
       "exception": {
-        "review": "docs/design/admin-financial-ui-request-census-2026-09-09.md#finance; PR #4324 focused tests and synthetic browser workflow evidence",
-        "reason": "Existing /admin/tax/exemptions GET is routed through useTaxRead with the same URL/query and response projection. The helper invokes adminFetch(path) without options and exposes loading/error/retry state; handler extraction changes the census location but introduces no write or endpoint. Intelligence Bar parity remains unverified."
-      }
+        "review": "2026-12-29: the same read through useTaxRows, which keeps the last rows of the tab. Endpoint and method are unchanged.",
+        "reason": "Read-only load of one Tax tab. No Intelligence Bar capability is claimed for it."
+      },
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/TaxPage.last-copy.test.jsx"
+      ]
     },
     {
       "id": "ae16814079664a28c7b32529",
@@ -31317,7 +31363,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/lib/adminUsage.js",
-        "line": 223,
+        "line": 227,
         "handler": "flushPendingBeacon"
       },
       "operation": {
@@ -31325,16 +31371,16 @@
         "endpoint": "/admin/usage/track",
         "resolution": "literal_or_template"
       },
-      "fingerprint": "tKr5bgqnfpZHUKhmpcCXzAKdVs-_QEUqB3LOy2yMhVE",
+      "fingerprint": "kUv4PG4V-1JB1MRd0qqexVEbbdDXoh02zp4eQuOrhOk",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "tKr5bgqnfpZHUKhmpcCXzAKdVs-_QEUqB3LOy2yMhVE",
+      "reviewedFingerprint": "kUv4PG4V-1JB1MRd0qqexVEbbdDXoh02zp4eQuOrhOk",
       "tools": [],
       "evidence": [
         "client/src/lib/adminUsage.test.js",
         "server/tests/admin-usage-routes.test.js"
       ],
       "exception": {
-        "review": "Staff usage beacon (Settings, Portal Usage; tab reload logging, owner 2026-11-19 option A). Any signed-in staff account (adminAuthenticate + requireTechOrAdmin at router level, server/routes/admin-usage.js). POST /admin/usage/track. The body holds the page key, the ID-stripped path, a tab slug and the navigation source, plus what the tab runs: its build tag, the start time and build of the newest server it has heard from, and the code name of what kept its last page move from reloading it. From those four tab fields the route stores only whether the tab's build is out of date (stale_build) and, for such a tab, the code name when it is on a fixed list (reload_hold). No customer data.",
+        "review": "Staff usage beacon (Settings, Portal Usage; tab reload logging, owner 2026-11-19 option A). Any signed-in staff account (adminAuthenticate + requireTechOrAdmin at router level, server/routes/admin-usage.js). POST /admin/usage/track. The body holds the page key, the ID-stripped path, a tab slug and the navigation source, plus what the tab runs: its build tag, the start time and build of the newest server it has heard from, and the code name of what kept its last page move from reloading it. From those four tab fields the route stores only whether the tab's build is out of date (stale_build) and, for such a tab, the code name when it is on a fixed list (reload_hold). It also carries how long the phone's bottom-tab screens took to open (a known screen id and milliseconds), which go to the server log only. No customer data.",
         "reason": "A background page-view record that the staff layout sends by itself after a page move. No person triggers it and it changes nothing on screen. Not an Intelligence Bar capability."
       }
     },
@@ -34087,7 +34133,7 @@
       "module": "TaxPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/TaxPage.jsx",
-        "line": 658,
+        "line": 495,
         "handler": "EquipmentTab"
       },
       "operation": {
@@ -34096,11 +34142,15 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "ZTmdXXE0b3MqOxuKANJVe1rbIlK3wmDTvEA7Pw7ciO8",
+      "reviewedFingerprint": "G0a4qNGOPuVOoHVNsSXAqziqkRLSHlV1T9MrB_NSpLM",
       "exception": {
-        "review": "docs/design/admin-financial-ui-request-census-2026-09-09.md#finance; PR #4324 focused tests and synthetic browser workflow evidence",
-        "reason": "Existing /admin/tax/equipment GET is routed through useTaxRead with the same URL/query and response projection. The helper invokes adminFetch(path) without options and exposes loading/error/retry state; handler extraction changes the census location but introduces no write or endpoint. Intelligence Bar parity remains unverified."
-      }
+        "review": "2026-12-29: the same read through useTaxRows, which keeps the last rows of the tab. Endpoint and method are unchanged.",
+        "reason": "Read-only load of one Tax tab. No Intelligence Bar capability is claimed for it."
+      },
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/TaxPage.last-copy.test.jsx"
+      ]
     },
     {
       "id": "cd44adf3817bbbc26bffcd57",
@@ -41556,7 +41606,7 @@
       "module": "TaxPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/TaxPage.jsx",
-        "line": 496,
+        "line": 358,
         "handler": "ServiceTaxabilityTab"
       },
       "operation": {
@@ -41565,11 +41615,15 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "9PLNsCi82e5YUx56k4txXKO_eDibBD9RqH3qnt7gAgI",
+      "reviewedFingerprint": "1zrrvPlfuiIoE3kztc9tcVUfPeXkJ83ii0i3eBJKhO0",
       "exception": {
-        "review": "docs/design/admin-financial-ui-request-census-2026-09-09.md#finance; PR #4324 focused tests and synthetic browser workflow evidence",
-        "reason": "Existing /admin/tax/service-taxability GET is routed through useTaxRead with the same URL/query and response projection. The helper invokes adminFetch(path) without options and exposes loading/error/retry state; handler extraction changes the census location but introduces no write or endpoint. Intelligence Bar parity remains unverified."
-      }
+        "review": "2026-12-29: the same read through useTaxRows, which keeps the last rows of the tab. Endpoint and method are unchanged.",
+        "reason": "Read-only load of one Tax tab. No Intelligence Bar capability is claimed for it."
+      },
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/TaxPage.last-copy.test.jsx"
+      ]
     },
     {
       "id": "f98bbdcafd4599357eee314e",

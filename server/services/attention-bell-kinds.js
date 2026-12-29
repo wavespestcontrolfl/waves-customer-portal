@@ -22,8 +22,11 @@ const { callButtons } = require('./alert-call-button');
 const { CHECK_KINDS } = require('./attention-bell-checks');
 const { DISPATCH_ALERT_KINDS } = require('./dispatch-alert-bell-kinds');
 const { DUPLICATE_KINDS } = require('./duplicate-bell-kinds');
+const { STUCK_MESSAGE_KINDS } = require('./stuck-message-bell-kinds');
+const { PAYER_UNCONFIRMED_KIND } = require('./booking-payer');
 const { FAILING_CODE_KIND } = require('./gate-code-results');
 const { INTERNAL_TEST_CUSTOMERS } = require('./internal-test-customers');
+const { quoteCustomerLeftSql } = require('./customer-stages');
 const { etDateString, addETDays, dateOnlyString } = require('../utils/datetime-et');
 
 const OVERDUE_DAYS = 30;
@@ -99,10 +102,10 @@ function declinedDone(row) {
 
 const estimatesSettledBy = (reasonOf) => async (conn, ids) => {
   const rows = await conn('estimates').whereRaw('id::text = ANY(?::text[])', [ids])
-    .select('id', 'status', 'sent_at', 'accepted_at', 'archived_at', 'expires_at');
+    .select('id', 'status', 'sent_at', 'accepted_at', 'archived_at', 'expires_at', conn.raw(`${quoteCustomerLeftSql('estimates')} AS customer_left`));
   const byId = new Map(rows.map((row) => [String(row.id), row]));
   const now = new Date();
-  return new Map(ids.map((id) => [id, reasonOf(byId.get(id), now)]).filter(([, reason]) => reason));
+  return new Map(ids.map((id) => [id, reasonOf(byId.get(id), now) || (byId.get(id).customer_left ? 'The customer left' : null)]).filter(([, reason]) => reason));
 };
 
 /* The records each kind is true for now. */
@@ -113,6 +116,7 @@ async function loadExpiring() {
     .whereNull('e.archived_at').whereNull('e.accepted_at').whereIn('e.status', ['sent', 'viewed'])
     .where('e.expires_at', '>', now)
     .whereRaw("(e.expires_at AT TIME ZONE 'America/New_York')::date <= ?::date", [etDateString(addETDays(now, 1))])
+    .whereRaw(`NOT ${quoteCustomerLeftSql('e')}`)
     // A self-serve quote nobody delivered carries a no-follow-up contract (dashboard-alerts.js, C4).
     .where(require('./self-serve-estimates').whereNotUndeliveredSelfServe('e'))
     .select('e.id', 'e.customer_id', 'e.customer_name', 'e.customer_phone', 'e.monthly_total', 'e.onetime_total', 'e.expires_at', 'e.viewed_at', 'c.first_name', 'c.last_name');
@@ -236,12 +240,12 @@ const productItem = (row, { templates, why, link, doneWhen }) => item({
   subject: { type: 'check', id: `product:${row.id}` }, refs: { productId: String(row.id) },
 });
 
-// At or under its own low mark, or short for the booked visits in the forecast that still holds against today's count.
+// In use and at or under its own low mark, or short for the booked visits in the forecast that still holds against today's count.
 async function loadLowStock() {
   const forecast = await db('admin_alerts').where({ dedupe_key: 'waveguard_inventory_forecast', status: 'open' }).first('metadata');
   const needed = new Map((forecast?.metadata?.shortProducts || []).map((row) => [String(row.productId), row]));
   const rows = await db('products_catalog').whereNotNull('inventory_on_hand')
-    .where((q) => q.whereRaw('inventory_on_hand <= low_stock_threshold').orWhereRaw('id::text = ANY(?::text[])', [[...needed.keys()]]))
+    .where((q) => q.whereRaw('active IS NOT FALSE AND inventory_on_hand <= low_stock_threshold').orWhereRaw('id::text = ANY(?::text[])', [[...needed.keys()]]))
     .select('id', 'name', 'inventory_on_hand', 'inventory_unit', 'low_stock_threshold');
   const stillLow = (row) => {
     if (row.low_stock_threshold != null && Number(row.inventory_on_hand) <= Number(row.low_stock_threshold)) return true;
@@ -320,6 +324,24 @@ async function cardsDone(_conn, ids) {
   return new Map(ids.filter((id) => !waiting.has(id)).map((id) => [id, 'Card was updated or is no longer used']));
 }
 
+// The bank withdrew its approval, which turned Auto Pay off (stripe-webhook.js handleMandateUpdated), and it is still off.
+// Judged by the newest on/off record, so a customer whom staff or their own choice turned off later is not listed.
+async function loadEndedBankApprovals() {
+  const lastSwitch = db('autopay_log').distinctOn('customer_id').select('customer_id', 'event_type', 'details')
+    .whereIn('event_type', ['autopay_enabled', 'autopay_disabled'])
+    .orderBy([{ column: 'customer_id' }, { column: 'created_at', order: 'desc' }]).as('s');
+  const rows = await db(lastSwitch).join('customers as c', 'c.id', 's.customer_id')
+    .where({ 's.event_type': 'autopay_disabled', 'c.active': true, 'c.autopay_enabled': false }).whereNull('c.deleted_at')
+    .whereRaw("s.details->>'source' = 'ach_mandate_revoked'")
+    .select('c.id', 'c.first_name', 'c.last_name');
+  return rows.filter((row) => !isTest(nameOf(row))).map((row) => item({
+    id: row.id, area: 'Billing', name: nameOf(row) || 'A customer', templates: [(who) => `${possessive(who)} Auto Pay stopped`],
+    why: 'Their bank approval ended, so Auto Pay stays off until they add a way to pay.',
+    link: `/admin/customers?customerId=${row.id}`, subject: { type: 'customer', id: String(row.id) },
+    doneWhen: 'autopay_back_on', customerId: row.id,
+  }));
+}
+
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
 const WORK_THE_LIST = 'Open the list to work through them.';
 
@@ -347,9 +369,13 @@ const KINDS = [
     group: { area: 'Customers', action: (n) => `${plural(n, 'more customer', 'more customers')} may cancel`, link: '/admin/customers?healthRisk=at_risk' } },
   { prefix: 'card-expiring:', category: 'billing', load: loadExpiringCards, backlog: true, settled: cardsDone,
     group: { area: 'Billing', action: (n) => `${plural(n, 'more card is', 'more cards are')} expiring`, link: '/admin/customers' } },
+  // Rare, and each one is money not being collected: always by name, so no backlog.
+  { prefix: 'bank-approval-ended:', category: 'billing', load: loadEndedBankApprovals, done: 'Auto Pay was switched on or off since, or they are no longer a customer' },
   FAILING_CODE_KIND,
+  PAYER_UNCONFIRMED_KIND,
   ...DISPATCH_ALERT_KINDS,
   ...DUPLICATE_KINDS,
+  ...STUCK_MESSAGE_KINDS,
   ...CHECK_KINDS,
 ];
 

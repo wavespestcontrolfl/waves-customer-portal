@@ -26,8 +26,10 @@ import AutoDispatchPage from "./AutoDispatchPage";
 import { getAdminUser } from "../../lib/adminAuth";
 import { adminFetch } from "../../utils/admin-fetch";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
+import { readLastList, startLastList } from "../../lib/adminReadCache";
 
 const TAB_KEY = "tab";
+const AREAS_KEY = "agents:areas";
 const TABS = {
   OVERVIEW: "overview",
   ACTIVITY: "activity",
@@ -57,22 +59,16 @@ const OVERVIEW_VIEWS = [
   { key: TABS.MODELS, label: "Models" },
 ];
 
-// Overview is the Control center. It waits for the hub probe, because it
-// checks a deep link's ?area= against the product areas before its first read.
+// Overview is the Control center. It makes its own reads beside the hub probe, and draws once the product areas are
+// known, because a deep link's ?area= is checked against them.
 function OverviewTab({ hub, view, onRetry }) {
-  if (hub.areas) return <AgentControlCenterTab areas={hub.areas} view={view} />;
+  if (!hub.failed) return <AgentControlCenterTab areas={hub.areas} view={view} />;
   return (
     <UiSurface density="comfortable" className="flex flex-col gap-4 pb-6">
-      {hub.failed ? (
-        <div className="flex items-center justify-between gap-3 text-14 text-alert-fg" role="alert">
-          <span>Failed to load Agents</span>
-          <Button onClick={onRetry}>Retry</Button>
-        </div>
-      ) : (
-        <div className="py-6 text-14 text-ink-secondary" role="status">
-          Loading…
-        </div>
-      )}
+      <div className="flex items-center justify-between gap-3 text-14 text-alert-fg" role="alert">
+        <span>Failed to load Agents</span>
+        <Button onClick={onRetry}>Retry</Button>
+      </div>
     </UiSurface>
   );
 }
@@ -80,14 +76,19 @@ function OverviewTab({ hub, view, onRetry }) {
 export default function AgentsHubPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   // One probe: the product areas (GET /admin/agents/control/hub). `areas` is
-  // null until it answers; a failed probe leaves Overview on Retry.
-  const [hub, setHub] = useState({ areas: null, failed: false });
+  // the last ones seen, or null, until it answers; a failed probe with none leaves Overview on Retry.
+  const [hub, setHub] = useState(() => ({ areas: readLastList(AREAS_KEY, { anyWidth: true }), failed: false }));
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let disposed = false;
+    const keep = startLastList(AREAS_KEY, { anyWidth: true });
     adminFetch("/admin/agents/control/hub")
-      .then((d) => { if (!disposed) setHub({ areas: Array.isArray(d?.areas) ? d.areas : [], failed: false }); })
-      .catch(() => { if (!disposed) setHub({ areas: null, failed: true }); });
+      .then((d) => {
+        const areas = Array.isArray(d?.areas) ? d.areas : [];
+        keep(areas);
+        if (!disposed) setHub({ areas, failed: false });
+      })
+      .catch(() => { if (!disposed) setHub((now) => ({ ...now, failed: !now.areas })); });
     return () => { disposed = true; };
   }, [attempt]);
   const retryHub = () => {

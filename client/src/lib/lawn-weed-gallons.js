@@ -36,14 +36,6 @@ export const weedSpotAsk = (row, amountAsk) => (gallonsOf(row) ? amountAsk : 'Pi
 /** The mix a set of products makes: the rows added together carry it (`weedGroup`) and share one card. */
 export const mixKeyOf = (items) => items.map((item) => String(item.productId).toLowerCase()).sort().join('|');
 
-/** The rows with one more product of a mix: it takes the gallons of the mix already on its card. */
-export function joinMix(rows, added) {
-  const mate = added.weedGroup && rows.find((row) => row.weedGroup === added.weedGroup);
-  if (!mate) return [...rows, added];
-  const shared = { sprayedGallons: mate.sprayedGallons, gallonsOther: mate.gallonsOther };
-  return [...rows, added].map((row) => (row.weedGroup === added.weedGroup ? { ...row, ...shared } : row));
-}
-
 /** The rows of each mix, in the order the mixes were added. */
 export function mixesOf(rows) {
   const mixes = new Map();

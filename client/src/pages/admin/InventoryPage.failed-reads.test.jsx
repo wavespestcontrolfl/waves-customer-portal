@@ -45,20 +45,20 @@ afterEach(() => {
 });
 
 it.each([
-  ['tab=vendors', '/inventory/vendors', 'vendors', 'Loading vendors...'],
-  ['tab=protocols', '/inventory/service-usage', 'product usage', 'Loading product usage...'],
+  ['tab=vendors', '/inventory/vendors', 'vendors', 'Loading vendors…'],
+  ['tab=protocols', '/inventory/service-usage', 'product usage', 'Loading product usage…'],
   // Same class, follow-up: these three showed a failed read as an empty list.
-  ['tab=registry', '/inventory?limit=500', 'the registry', 'Loading...'],
-  ['tab=approvals', '/inventory/approvals', 'approvals', 'Loading approvals...'],
+  ['tab=registry', '/inventory?limit=500', 'the registry', 'Loading the registry…'],
+  ['tab=approvals', '/inventory/approvals', 'approvals', 'Loading approvals…'],
   // Admin audit 12-19: the last six said "nothing here" after a failed read.
   ['tab=forecast', '/inventory/waveguard-forecast', 'the forecast', 'Building forecast...'],
   ['tab=unit-review', '/inventory/unit-review', 'the unit review', 'Loading unit review...'],
   ['tab=restock', '/inventory/restock-requests?', 'restock requests', 'Loading restock requests...'],
-  ['tab=lawnFacts', '/inventory/lawn-outline-facts', 'lawn product facts', 'Loading lawn product facts...'],
-  ['tab=lawnContent', '/service-outlines/content-modules', 'lawn content', 'Loading lawn content modules...'],
-  ['tab=vendors', '/price-sync/vendors', 'vendors', 'Loading vendors...'],
-  ['tab=mapping', '/price-sync/needs-mapping', 'products to map', 'Loading products to map...'],
-  ['tab=approvals', '/price-sync/review-queue', 'vendor price updates', 'Loading approvals...'],
+  ['tab=lawnFacts', '/inventory/lawn-outline-facts', 'lawn product facts', 'Loading lawn product facts…'],
+  ['tab=lawnContent', '/service-outlines/content-modules', 'lawn content', 'Loading lawn content…'],
+  ['tab=vendors', '/price-sync/vendors', 'vendors', 'Loading vendors…'],
+  ['tab=mapping', '/price-sync/needs-mapping', 'products to map', 'Loading products to map…'],
+  ['tab=approvals', '/price-sync/review-queue', 'vendor price updates', 'Loading approvals…'],
 ])('%s: a failed read shows the error and Retry, not an endless spinner', async (query, endpoint, what, spinner) => {
   failing = [endpoint];
   mount(query);

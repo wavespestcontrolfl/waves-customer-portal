@@ -1,3 +1,6 @@
+import KeptRoom from "../../components/KeptRoom";
+import useKeptRead from "../../hooks/useKeptRead";
+import { HoldUntilFresh, PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import { Button, Field, Select, Badge, Card, ActionFeedback, Table, THead, TBody, TR, TH, TD, Input, Checkbox, cn, useConfirmDialog } from "../../components/ui";
 import { Fragment, useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { ChevronRight, Truck, Wrench, Droplets, Cog, RotateCw, Syringe, Leaf, ShieldCheck } from "lucide-react";
@@ -31,7 +34,7 @@ function af(path, opts = {}) {
     if (!r.ok) {
       // A refusal says what happened (the alert already closed, reload): show it.
       const body = await r.json().catch(() => ({}));
-      throw new Error(body?.error || `HTTP ${r.status}`);
+      throw Object.assign(new Error(body?.error || `HTTP ${r.status}`), { status: r.status });
     }
     return r.json();
   });
@@ -103,9 +106,6 @@ const DISMISS_ONLY = [{
   label: "Dismiss",
   outcome: null
 }];
-function hasFleetData(overview, equipment, alerts) {
-  return overview != null || equipment.length > 0 || alerts.length > 0;
-}
 function FleetLoadError({
   loaded,
   error,
@@ -117,6 +117,17 @@ function FleetLoadError({
       {loaded && ". Showing previously loaded data."}
     </ActionFeedback>;
 }
+const ANY_WIDTH = { anyWidth: true };
+const NO_FLEET = { equipment: [], overview: null, alerts: [] };
+async function readFleet() {
+  const [eqRes, ovRes, alRes] = await Promise.all([af("/admin/equipment-maintenance"), af("/admin/equipment-maintenance/analytics/overview"), af("/admin/equipment-maintenance/alerts?status=new")]);
+  return { equipment: eqRes.equipment || [], overview: ovRes, alerts: alRes.alerts || [] };
+}
+function useFleet() {
+  const read = useKeptRead("equipment:fleet", readFleet, ANY_WIDTH);
+  return { ...read, ...(read.value || NO_FLEET), loaded: Boolean(read.value), error: read.error?.message };
+}
+
 export default function EquipmentMaintenancePage({
   initialTab: tab = "fleet",
   // A technician reads the fleet; resolving alerts, recording maintenance and
@@ -139,10 +150,7 @@ export default function EquipmentMaintenancePage({
   };
 
   // Fleet state
-  const [equipment, setEquipment] = useState([]);
-  const [overview, setOverview] = useState(null);
-  const [alerts, setAlerts] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const { equipment, overview, alerts, known: fleetKnown, loaded: fleetLoaded, error: fleetError, change: changeFleet, reread: loadFleet } = useFleet();
   const [filterCat, setFilterCat] = useState("");
   const [filterStatus, setFilterStatus] = useState("");
   const [sortBy, setSortBy] = useState("name");
@@ -153,26 +161,13 @@ export default function EquipmentMaintenancePage({
   const [costs, setCosts] = useState([]);
   const [mileageSummary, setMileageSummary] = useState(null);
   const [dueSchedules, setDueSchedules] = useState([]);
-  const [fleetError, setFleetError] = useState("");
   const [analyticsError, setAnalyticsError] = useState("");
   const [analyticsLoading, setAnalyticsLoading] = useState(true);
-  const loadFleet = useCallback(async () => {
-    setFleetError("");
-    setLoading(true);
-    try {
-      const [eqRes, ovRes, alRes] = await Promise.all([af("/admin/equipment-maintenance"), af("/admin/equipment-maintenance/analytics/overview"), af("/admin/equipment-maintenance/alerts?status=new")]);
-      const rows = eqRes.equipment || [];
-      setEquipment(rows);
-      // A filter whose value left the list would hide every card behind "All ...": drop it.
-      setFilterCat(f => rows.some(e => e.category === f) ? f : "");
-      setFilterStatus(f => rows.some(e => e.status === f) ? f : "");
-      setOverview(ovRes);
-      setAlerts(alRes.alerts || []);
-    } catch (e) {
-      setFleetError(e.message);
-    }
-    setLoading(false);
-  }, []);
+  // A filter whose value left the list would hide every card behind "All ...": drop it.
+  useEffect(() => {
+    setFilterCat(f => equipment.some(e => e.category === f) ? f : "");
+    setFilterStatus(f => equipment.some(e => e.status === f) ? f : "");
+  }, [equipment]);
   const loadAnalytics = useCallback(async () => {
     setAnalyticsLoading(true);
     setAnalyticsError("");
@@ -186,9 +181,6 @@ export default function EquipmentMaintenancePage({
     }
     setAnalyticsLoading(false);
   }, []);
-  useEffect(() => {
-    loadFleet();
-  }, [loadFleet]);
   useEffect(() => {
     if (tab === "analytics") loadAnalytics();
   }, [tab, loadAnalytics]);
@@ -223,7 +215,7 @@ export default function EquipmentMaintenancePage({
             } : {})
           })
         });
-        setAlerts(prev => prev.filter(a => a.id !== id));
+        changeFleet(now => ({ ...now, alerts: now.alerts.filter(a => a.id !== id) }));
         showToast("Alert resolved");
         // Lost and Retired changed the item's status on the server: the
         // fleet list and counts must say so without a reload.
@@ -238,7 +230,6 @@ export default function EquipmentMaintenancePage({
   };
 
   // ─── RENDER ─────────────────────────────────────────────────────
-  const fleetLoaded = hasFleetData(overview, equipment, alerts);
   return <div>
       {actionError && <ActionFeedback error className="mb-4">{actionError}</ActionFeedback>}
       {toast && <Card role="status" className="pointer-events-none fixed z-[300] right-4 bottom-[calc(80px+env(safe-area-inset-bottom))] sm:bottom-5 max-w-[calc(100vw-32px)] px-4 py-3">
@@ -252,7 +243,8 @@ export default function EquipmentMaintenancePage({
         </ActionFeedback>}
         </>}
       {tab === "fleet" && (!fleetError || fleetLoaded) && <FleetTab {...{
-      loading,
+      loading: !fleetLoaded,
+      held: !fleetKnown,
       overview,
       alerts,
       dismissAlert,
@@ -345,6 +337,7 @@ function FleetAlerts({ alerts, onResolve, resolving, readOnly }) {
 }
 function FleetTab({
   loading,
+  held,
   overview,
   alerts,
   dismissAlert,
@@ -366,15 +359,10 @@ function FleetTab({
   showToast,
   loadFleet
 }) {
-  if (loading) return <div style={{
-    color: "var(--text-tertiary)",
-    textAlign: "center",
-    padding: 40
-  }}>
-        Loading fleet data...
-      </div>;
   return <>
-      <FleetAlerts alerts={alerts} onResolve={dismissAlert} resolving={resolvingAlert} readOnly={readOnly} />
+      <KeptRoom id="equipment|alerts" waiting={loading}>
+        <HoldUntilFresh noted held={held}><FleetAlerts alerts={alerts} onResolve={dismissAlert} resolving={resolvingAlert} readOnly={readOnly} /></HoldUntilFresh>
+      </KeptRoom>
 
       <EquipmentListFilters search={search} onSearch={setSearch} activeCount={[filterCat, filterStatus].filter(Boolean).length} onClear={() => { setFilterCat(""); setFilterStatus(""); }}>
         <Select aria-label="Category" value={filterCat} onChange={e => setFilterCat(e.target.value)} className="sm:!w-auto sm:min-w-[140px]">
@@ -390,6 +378,7 @@ function FleetTab({
           {!readOnly && <option value="cost">Sort: Cost</option>}
         </Select>
       </EquipmentListFilters>
+      {loading ? <PhoneListLoading>Loading fleet…</PhoneListLoading> : <HoldUntilFresh held={held}>
       {filtered.length === 0 ? <Card className="p-6 text-ink-secondary">No equipment found</Card> : <Card className="overflow-hidden">
           <ul className="m-0 list-none p-0">
             {filtered.map(eq => <EquipmentRow key={eq.id} eq={eq} isExpanded={expandedId === eq.id} onToggle={() => setExpandedId(expandedId === eq.id ? null : eq.id)} showToast={showToast} loadFleet={loadFleet} readOnly={readOnly} />)}
@@ -401,6 +390,7 @@ function FleetTab({
         !readOnly && { label: "Fuel this year", value: money(overview.ytd_fuel_cost) },
         !readOnly && { label: "IRS deduction this year", value: money(overview.ytd_irs_deduction) },
       ].filter(item => item && item.value)} />}
+      </HoldUntilFresh>}
     </>;
 }
 

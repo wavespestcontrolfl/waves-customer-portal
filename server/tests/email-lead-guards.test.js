@@ -74,6 +74,7 @@ function setupDb(firstResults = {}, updateResults = {}) {
     }
     // The draft claim's subquery chains after select(); nothing in these tests awaits a select.
     builder.select = jest.fn(() => builder);
+    builder.limit = jest.fn(async () => []);
     builder.first = jest.fn(async () => {
       state.firstTables.push(table);
       const queue = queues[table];
@@ -722,6 +723,26 @@ describe('handleLeadInquiry — lead-creation guards', () => {
       }),
     ]);
     expect(state.updates.filter((u) => u.table === 'leads')).toHaveLength(0);
+  });
+
+  test.each([
+    ['a person', 'jane.prospect@example.com', 1],
+    ['a relay', 'forms-noreply@example.com', 0],
+  ])('an open lead who emails again gets a Gmail draft when the sender is %s', async (_label, from_address, drafts) => {
+    process.env.GATE_EMAIL_AUTO_DRAFTS = 'true';
+    const gmailClient = require('../services/email/gmail-client');
+    const { dispatchWithFallback } = require('../services/llm/call');
+    gmailClient.createDraft.mockClear();
+    setupDb({ leads: [{ id: 'lead-77' }, { id: 'lead-77' }] });
+
+    const result = await handleLeadInquiry(
+      makeEmail({ from_address, subject: 'Re: Your estimate', body_text: 'What does the first service include?' }),
+      makeClassification(),
+    );
+
+    expect(result).toEqual({ action: 'linked_to_existing_lead', leadId: 'lead-77' });
+    expect(gmailClient.createDraft).toHaveBeenCalledTimes(drafts);
+    if (drafts) expect(dispatchWithFallback.mock.calls.at(-1)[1].system).toContain('WRITING BACK');
   });
 
   test('retrying an existing-lead email reuses its evidence activity', async () => {

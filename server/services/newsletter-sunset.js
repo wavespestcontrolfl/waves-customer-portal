@@ -5,9 +5,9 @@
  *
  * Weekly (Mon 7:30am ET, scheduler.js), dark behind GATE_NEWSLETTER_SUNSET
  * (default off; unset the var to kill). The job never sends email itself.
- * With GATE_NEWSLETTER_AUTO_SEND on (owner 2026-10-30, option A) the
- * win-back it stages is queued for the next scheduler tick, which sends it;
- * off, it is parked as a draft, which cannot go out by hand since the manual
+ * With GATE_NEWSLETTER_AUTO_SEND and GATE_NEWSLETTER_PROOF_APPROVAL both on
+ * (owner 2026-10-30, option A) the win-back it stages is queued for the next
+ * scheduler tick, which sends it; otherwise it is parked as a draft, which cannot go out by hand since the manual
  * newsletter tools were removed. Four phases, in order:
  *
  *   A. RECOVER — flagged subscribers who CONFIRMED (stay-subscribed quiz
@@ -427,7 +427,7 @@ async function applySunset(ids, now) {
 function winbackNextStep(autoSend) {
   return autoSend
     ? 'An older re-engagement draft is parked in Newsletter → History. Delete it there, and the next Monday run stages one that sends itself.'
-    : 'A re-engagement draft is parked in Newsletter → History. It cannot go out while GATE_NEWSLETTER_AUTO_SEND is off. With the switch on, delete it there, and the next Monday run stages one that sends itself.';
+    : 'A re-engagement draft is parked in Newsletter → History. It cannot go out while GATE_NEWSLETTER_AUTO_SEND or GATE_NEWSLETTER_PROOF_APPROVAL is off. With both on, delete it there, and the next Monday run stages one that sends itself.';
 }
 
 async function syncAlert(summary, now) {
@@ -516,7 +516,9 @@ async function runNewsletterSunset(now = new Date()) {
   let cohortAwaiting = 0;
   let draft = { created: false, openSendId: null };
   let sunset = 0;
-  const autoSend = newsletterAutoSendLive();
+  // The scheduler holds a self-queued row while either switch is off, and a held
+  // win-back would block every later one, so it queues only when both are on.
+  const autoSend = newsletterAutoSendLive() && require('./newsletter-proof').isProofApprovalEnabled();
   if (!valveTripped) {
     flagged = await applyFlags(candidateIds, now);
     // Sunset BEFORE staging: this week's non-responders leave the cohort

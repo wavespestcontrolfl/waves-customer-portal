@@ -865,7 +865,7 @@
       "LESCO 13-0-13 bed fertilizer: On the Feb, Mar, Apr, May, Oct, Nov and Dec cards, only when a documented plant or site need supports feeding and the history rule says it is due. Timing alone is not a need. Spring and late fall only, at most twice in 12 months, at least 5 months apart, never June 1 to Sept. 30. Beds 0.75 lb per 100 sq ft; trees and large shrubs ½ lb per inch of trunk diameter, never more than 0.75 lb per 100 sq ft of the area under the canopy. The bag allows 1 to 1½ lb per 100 sq ft, but that is over the county 1 lb nitrogen per 1,000 sq ft limit, so do not raise the rate. Sequestar 6% Fe EDDHA is for iron chlorosis only. Label direction for shrubs and trees: apply annually in the spring before the flush of growth, or when deficiency symptoms appear.",
       "NutriRoot is a 2-2-3 liquid fertilizer, not a nutrient-free root stimulant; its nitrogen is all water-soluble. It is not a routine program recommendation. Sarasota/Venice and North Port require at least 50% slow-release nitrogen. In Manatee/Parrish it may be recorded outside June 1-Sept. 30 only when a filed soil test documents phosphorus-deficient soil. An already-applied exception stays on the application record and is routed to the office for review. When office-approved outside restrictions: soil drench 1.25-1.5 fl oz/gal (0.5-1 gal/in DBH or ft canopy); deep root injection 16 fl oz/gal alone or 8 fl oz/gal tank-mixed (6-8 in deep on an 18 in on-center grid).",
       "Soil drench & deep root equipment rules: use a calibrated bucket or FlowZone soil injector kit for DBH-dosed systemic insecticides (Merit 2F / Zylam Liquid / Safari 20 SG — never the 110-gal tank). Tree & Shrub plan visits never use the 110-gal tank. Green Garde Heavy Duty Root Feeder (38919 + 4-hole tip 38901) needs Tank #2, so it is for separately quoted jobs only: nutrients and root biostimulants only (2-3 ft grid inside drip line, 4-8 in deep, low pressure). Never put Sequestar 6% Fe EDDHA in Tank #2 (stains concrete, pavers, and stucco red — dedicated bucket or watering can only, and irrigate in the same day).",
-      "Cheaper generics first, the brand as the backup (log under the brand name): Atticus Asenra SC (or Acelepryn Insecticide), Atticus Defiance 0.86 EC (or Distance IGR), LESCO Bandit 2F — T&O only (or Merit 2F), Quali-Pro Abamectin 0.15 EC (or Avid)."
+      "Cheaper generics first, the brand as the backup (log under the brand name): Atticus Asenra SC (or Acelepryn Insecticide), Atticus Defiance 0.86 EC (or Distance IGR), LESCO Bandit 2F — T&O only (or Merit 2F), Quali-Pro Abamectin 0.15 EC (or Avid). Bifenamite 2SC (or Floramite SC): log the one you sprayed."
     ],
     "safety_rules": [
       "CRM ordinance zone required before fertilizer",
@@ -938,7 +938,7 @@
         "4A/neonic: TriStar 8.5 SL (acetamiprid) counts toward the annual 4A log; whitefly, mealybug, aphid or soft scale (Florida wax, cottony maple), live finds only; foliar only; not for armored scale.",
         "Oil/contact: TriTek spray oil for crawlers, mites, and soft-bodied pests when plant/weather safe.",
         "Spinosyn: Conserve for caterpillar/thrips-type work where labeled.",
-        "Miticide: Floramite for confirmed mites only."
+        "Miticide: Bifenamite 2SC (or Floramite) for confirmed mites only."
       ],
       "fungicide_disease": [
         "P07: Reliant Systemic Fungicide (phosphite) for root/oomycete/Phytophthora-type support where justified.",
@@ -3497,7 +3497,7 @@
     "safety_rules": [
       "Long sleeves, long pants, shoes and socks, chemical-resistant gloves and eyewear for every injection (IMA-jet label).",
       "Never inject a palm whose fruit or nuts anyone eats, sells or gives away: Arbor-OTC is for non-food palms, IMA-jet and TREE-äge bar food use, and PHOSPHO-jet is our own rule.",
-      "Disinfect the bit and the needle between palms; flame the bit between palms when taking test samples.",
+      "Wipe the bit and the needle with rubbing alcohol between palms; flame the bit between palms when taking test samples. Keep the alcohol away from the torch.",
       "Stay with the palm while it takes up the dose; keep people back from the palm only while you inject."
     ],
     "visits": [
@@ -3557,7 +3557,7 @@
       {
         "visit": 2,
         "month": "Any",
-        "primary": "Palm Injection Application\nBefore drilling: confirm the tag, the test or diagnosis, and the screen-out list\nDrill one hole with a 3/8 in bit, 4 in deep, 2 to 3 ft up the trunk; fit a #4 plug; inject with the air injector\nRepeat visit, same hole: pull the plug, drill 1/2 in deeper, fit a new plug; new hole only every 3 to 4 treatments\nStay with the palm; log uptake time; disinfect the bit and needle before the next palm\nLeak or no uptake: stop, re-seat the plug or needle, log the amount taken and why",
+        "primary": "Palm Injection Application\nBefore drilling: confirm the tag, the test or diagnosis, and the screen-out list\nDrill one hole 2 to 3 ft up, 4 in deep or a third of the trunk, whichever is less: 3/8 in bit and #4 plug, or 9/32 in bit and #3 plug on a thin palm; inject with the air injector\nRepeat visit, same hole: pull the plug, drill 1/2 in deeper, fit a new plug; new hole only every 3 to 4 treatments\nStay with the palm; log uptake time; wipe the bit and needle with rubbing alcohol before the next palm\nLeak or no uptake: stop, re-seat the plug or needle, log the amount taken and why",
         "secondary": "Lethal bronzing prevention: Arbor-OTC, 2.8 g in 5 tsp purified water. Clear trunk under 6 ft: 3¼ tsp; 6 to 15 ft: about 5¼ tsp; over 15 ft: 7 tsp, so mix a second batch. An unusually thin or thick trunk moves the dose one size down or up (label)\nInsects after a diagnosis (royal palm bug, whitefly, mealybug, soft scale): IMA-jet 10, undiluted. Dose from the label's table for that pest, its pressure (light or severe) and the trunk width. Not in flower; no palm that will bear food within 365 days; no repeat inside a year\nPalmetto weevil or leaf skeletonizer on a valuable palm, before crown damage: TREE-äge G4. Dose from the LOW column of the label's table for the trunk width; may be diluted 1 to 9 with water. Carry the Florida 2(ee) bulletin. No food palms\nCoconut bud rot, lab-confirmed Phytophthora only: PHOSPHO-jet, 2 tsp to 1 fl oz diluted to 1 to 2 fl oz. No other palm and never for Fusarium wilt\nNutrients, last resort after soil fertilizer fails: PALM-jet Mg. Dose from the label's table for the palm's size. Alone, max 3 a year, not within 2 weeks of any other injection, not above 90°F\nDiagnosed manganese or iron pattern: Mn-Jet Fe. Dose from the label's palm table by canopy width; one hole; late summer or fall",
         "lineMeta": {
           "Palm Injection Application": {
@@ -3572,7 +3572,7 @@
             "scope": "plant",
             "treatmentApplied": false
           },
-          "Stay with the palm; log uptake time; disinfect the bit and needle before the next palm": {
+          "Stay with the palm; log uptake time; wipe the bit and needle with rubbing alcohol before the next palm": {
             "scope": "plant",
             "treatmentApplied": false
           },
@@ -3580,7 +3580,7 @@
             "scope": "plant",
             "treatmentApplied": false
           },
-          "Drill one hole with a 3/8 in bit, 4 in deep, 2 to 3 ft up the trunk; fit a #4 plug; inject with the air injector": {
+          "Drill one hole 2 to 3 ft up, 4 in deep or a third of the trunk, whichever is less: 3/8 in bit and #4 plug, or 9/32 in bit and #3 plug on a thin palm; inject with the air injector": {
             "scope": "plant",
             "treatmentApplied": false
           },
@@ -3740,7 +3740,7 @@
       {
         "visit": 4,
         "month": "Any",
-        "primary": "Lethal Bronzing Prevention\nConfirm a negative test (first visit) or the 3-month plan\nScreen out: symptoms, dead spear leaf, fruit or nuts anyone eats, sells or gives away\nLethal bronzing prevention: Arbor-OTC, 2.8 g in 5 tsp purified water. Clear trunk under 6 ft: 3¼ tsp; 6 to 15 ft: about 5¼ tsp; over 15 ft: 7 tsp, so mix a second batch. An unusually thin or thick trunk moves the dose one size down or up (label)\nDrill one hole with a 3/8 in bit, 4 in deep, 2 to 3 ft up the trunk; fit a #4 plug; inject with the air injector\nRepeat visit, same hole: pull the plug, drill 1/2 in deeper, fit a new plug; new hole only every 3 to 4 treatments\nStay with the palm; log uptake time; disinfect the bit and needle before the next palm\nLeak or no uptake: stop, re-seat the plug or needle, log the amount taken and why",
+        "primary": "Lethal Bronzing Prevention\nConfirm a negative test (first visit) or the 3-month plan\nScreen out: symptoms, dead spear leaf, fruit or nuts anyone eats, sells or gives away\nLethal bronzing prevention: Arbor-OTC, 2.8 g in 5 tsp purified water. Clear trunk under 6 ft: 3¼ tsp; 6 to 15 ft: about 5¼ tsp; over 15 ft: 7 tsp, so mix a second batch. An unusually thin or thick trunk moves the dose one size down or up (label)\nDrill one hole 2 to 3 ft up, 4 in deep or a third of the trunk, whichever is less: 3/8 in bit and #4 plug, or 9/32 in bit and #3 plug on a thin palm; inject with the air injector\nRepeat visit, same hole: pull the plug, drill 1/2 in deeper, fit a new plug; new hole only every 3 to 4 treatments\nStay with the palm; log uptake time; wipe the bit and needle with rubbing alcohol before the next palm\nLeak or no uptake: stop, re-seat the plug or needle, log the amount taken and why",
         "secondary": "Palm with symptoms: no dose; test it alone; recommend removal only on its own positive result\nTell the customer: keep the palm base clear; plugs stay; we return every 3 months. Keep people and pets off a leak until cleaned up",
         "lineMeta": {
           "Lethal Bronzing Prevention": {
@@ -3755,7 +3755,7 @@
             "scope": "plant",
             "treatmentApplied": false
           },
-          "Stay with the palm; log uptake time; disinfect the bit and needle before the next palm": {
+          "Stay with the palm; log uptake time; wipe the bit and needle with rubbing alcohol before the next palm": {
             "scope": "plant",
             "treatmentApplied": false
           },
@@ -3763,7 +3763,7 @@
             "scope": "plant",
             "treatmentApplied": false
           },
-          "Drill one hole with a 3/8 in bit, 4 in deep, 2 to 3 ft up the trunk; fit a #4 plug; inject with the air injector": {
+          "Drill one hole 2 to 3 ft up, 4 in deep or a third of the trunk, whichever is less: 3/8 in bit and #4 plug, or 9/32 in bit and #3 plug on a thin palm; inject with the air injector": {
             "scope": "plant",
             "treatmentApplied": false
           },
@@ -4904,7 +4904,7 @@
       {
         "visit": 2,
         "month": "Any",
-        "primary": "Termite Bait Installation / Monitoring\nHome with stations: open every one, look at both cartridges, and move them as little as you can\nInstall Trelona stations per label and site plan, unless the quote says Advance. HexPro is the backup\nNew home: put in Trelona stations 18 to 19 ft apart, never over 20 ft, and 1 to 2 ft from the wall\nLock every cap and mark each station on the map\nLog each new cartridge and station, and any place you could not put one",
+        "primary": "Termite Bait Installation / Monitoring\nHome with stations: open every one, look at both cartridges, and move them as little as you can\nInstall Trelona stations per label and site plan, unless the quote says Advance\nNew home: put in Trelona stations 18 to 19 ft apart, never over 20 ft, and 1 to 2 ft from the wall\nLock every cap and mark each station on the map\nLog each new cartridge and station, and any place you could not put one",
         "secondary": "Cartridge more than 1/3 eaten, or soft and slimy: put in a new one. Mold or a few crumbs: leave it in\nWater in the station: throw out soaked bait, dig the hole 2 to 4 in deeper so it drains or move the station, and put in new bait\nLive termites: take a photo, lock the cap gently and mark Activity. With a bond, treat again where the termites are at no charge. With no bond, estimate a treatment. Check again in 60 to 90 days\nAnother brand of station: never put Trelona bait in it. Take a photo and call the office\nTrelona label bans repellent sprays over stations: skip CrossCheck around stations during general pest visits at bait homes",
         "material_cost": "inventory",
         "labor_cost": "station_count",
@@ -5463,6 +5463,559 @@
         "material_cost": "inventory",
         "labor_cost": "standard",
         "notes": "The tier sets price and product; the label sets use. A refill is a billing line on its service-plan visit."
+      }
+    ]
+  },
+  "specialty_pest": {
+    "name": "Specialty Pest Protocols",
+    "notes": [
+      "Look-up only. We have no service or price for these yet, so call the office before you promise a treatment or a price.",
+      "Not sure what it is? Save one on clear tape or in a small jar, take a photo, and send it to the office. Do not spray until it has a name."
+    ],
+    "safety_rules": [
+      "Keep people and pets out until the spray is dry. Cover food, dishes and fish tanks first.",
+      "Never spray people, pets, bedding, clothes, food, drains or anything electrical."
+    ],
+    "visits": [
+      {
+        "visit": 1,
+        "month": "Any",
+        "visit_type": "Bites with no pest found",
+        "stepsOnly": true,
+        "primary": "Bites with no pest found\nAsk who is bitten, in which room, at what time, and since when\nCheck the beds, sofas and pet areas. Look for bird nests and rodent signs at windows, vents and the attic\nPlace glue boards by the beds, sofas and windows. Number and date each one\nAsk the customer to catch anything they see on clear tape\nRead the boards after 7 to 14 days. If a pest is found, open its own protocol\nTell the customer: \"We take this seriously. We have to find the cause before we treat.\"",
+        "safety": [
+          "No product on this visit. Never spray to reassure someone."
+        ],
+        "secondary": "Call the office before you leave, every time\nNothing on two sets of boards: tell the customer we found no pest, and suggest they see a doctor\nThings that feel like bites: insulation fibers, dry skin, and hairs from beetle larvae",
+        "material_cost": "reference",
+        "labor_cost": "reference",
+        "notes": "No pest, no spray. Do not say what the bites are, and do not name an illness."
+      },
+      {
+        "visit": 2,
+        "month": "Any",
+        "visit_type": "Bird and rodent mites",
+        "primary": "Bird and rodent mites\nConfirm it: specks the size of pepper, moving, near a window, ceiling, vent or bed. Catch some on clear tape\nFind the nest or the rodents: soffits, dryer and bath vents, attic edge, lanai beams, AC stand\nRemove the source first. Rodents go to the rodent protocol. An empty nest goes in a sealed bag\nVacuum the mites and wipe the area with soapy water\nWhere they come in: Onslaught FastCap, 0.5 fl oz per gallon, in cracks and spots of 2 sq ft or less\nDry gaps and wall voids you did not spray: CimeXa dust, 2 oz per 100 sq ft, a light film\nSet glue boards. Check them in 7 to 10 days, and again at 3 weeks\nTell the customer: \"They cannot live on people. The bites stop after the nest or the rodents are gone.\"",
+        "safety": [
+          "Onslaught inside: wear a respirator, long sleeves, long pants, shoes and socks (label).",
+          "Keep people and pets out until the spray is dry. Cover food, dishes and fish tanks first.",
+          "Never spray people, pets, bedding, clothes, food, drains or anything electrical.",
+          "CimeXa: wear the respirator and safety glasses. Keep dust out of electrical boxes, air vents and rooms where it can blow around.",
+          "Nest with eggs or young: leave it alone."
+        ],
+        "secondary": "Call the office: a nest with eggs or young, any bats, or no source found\nMore mites just after the birds or rodents are gone is normal",
+        "material_cost": "reference",
+        "labor_cost": "reference",
+        "notes": "Done when the boards stay empty. Both labels say \"mites\"; neither one names bird or rodent mites.",
+        "mixRates": [
+          {
+            "product": "Onslaught FastCap",
+            "where": "Inside: cracks and small spots where the mites come in",
+            "perGallon": {
+              "amount": 0.5,
+              "unit": "fl oz"
+            },
+            "sprayers": [
+              "bg_1_gal"
+            ],
+            "sprayVolume": "1 gal per 1,000 sq ft",
+            "limit": "Dilute only with water. 7 days between applications",
+            "epa": "1021-2574"
+          },
+          {
+            "product": "CimeXa Insecticide Dust",
+            "where": "Dry gaps and wall voids that were not sprayed; none in electrical boxes",
+            "dose": "2 oz per 100 sq ft, a light film",
+            "epa": "73079-12"
+          }
+        ]
+      },
+      {
+        "visit": 3,
+        "month": "Any",
+        "visit_type": "Powderpost and other wood-boring beetles",
+        "primary": "Powderpost and other wood-boring beetles\nLook for small round holes with powder. Powder like flour is a powderpost beetle. Gritty powder is another wood beetle\nHard six-sided pellets are not beetles. Open the termite protocol\nProve it is active: vacuum the powder, mark each hole, and look again in 30 days. Old holes alone are not active\nCheck the wood with the moisture meter, and look for a leak\nNote which wood it is, and whether it is bare or finished. Take photos\nCall the office before any treatment. Florida counts these beetles with termites: the job needs our termite license, and a signed contract that names the beetle before any work or payment\nBare wood, after the office says go: Bora-Care, 1 part to 1 part water. Wet the whole surface\nWhere you can reach only 1 or 2 sides of the wood: 2 coats, at least 20 minutes apart\nTell the customer: \"Beetles already in the wood can still come out after we treat. The treatment helps keep new ones from starting in that wood.\"",
+        "safety": [
+          "The contract and the Florida consumer notice (FDACS-13692) are signed before work begins; post the treatment notice on site.",
+          "Wear 14 mil nitrile gloves, goggles, long sleeves, long pants, socks and shoes. In an attic or crawlspace, wear the respirator too.",
+          "Keep people and pets out while you spray and until the wood is completely dry.",
+          "Never spray soil, carpet, food surfaces, or painted, stained or sealed wood.",
+          "Use the mix within 24 hours. Never leave any in the sprayer overnight."
+        ],
+        "secondary": "Painted, stained or sealed wood: Bora-Care cannot get in. Replace the piece, or call the office about stripping it\nNew floor, cabinet or furniture: the customer should ask the seller first\nAll through the house, or in wood nobody can reach: the office refers it for fumigation\nHouse being sold: that is a WDO inspection",
+        "material_cost": "reference",
+        "labor_cost": "reference",
+        "notes": "Check the marked holes at 30 to 90 days, then after a year. Done when a full year brings no new holes or powder.",
+        "mixRates": [
+          {
+            "product": "Bora-Care",
+            "where": "Bare wood with active beetles, after the office says go",
+            "perGallon": {
+              "amount": 64,
+              "unit": "fl oz"
+            },
+            "sprayers": [
+              "bg_1_gal"
+            ],
+            "sprayVolume": "1 part Bora-Care to 1 part water; up to 400 sq ft per gal",
+            "limit": "2 coats, 20 minutes apart, where only 1 or 2 sides can be reached",
+            "epa": "64405-1"
+          }
+        ]
+      },
+      {
+        "visit": 4,
+        "month": "Any",
+        "visit_type": "Drain flies, fruit flies and fungus gnats",
+        "primary": "Drain flies, fruit flies and fungus gnats\nTell them apart. Fuzzy, with wings like a moth: drain fly. Tan, near fruit or bins: fruit fly. Thin and dark, near plants: fungus gnat\nHumpbacked, and runs instead of flying: open the phorid protocol\nTape over each drain overnight, sticky side down, with a gap for air. Flies on the tape mark the drain\nDrain fly: scrub the slime out of the drain, the overflow and the disposal\nFruit fly: throw out old fruit. Clean the bins, mop bucket, spills and fridge drip pan\nFungus gnat: let the potting soil dry out, and set yellow sticky cards. No spray\nAfter you scrub: Gentrol IGR, 1 fl oz per gallon, on the inside of the drain and around it\nTell the customer: \"The flies come back until the slime or the old food is gone.\"\nTape the drains again after 7 to 14 days",
+        "safety": [
+          "Remove or cover food and dishes. Do not spray where food touches.",
+          "Keep people and pets away until it is dry."
+        ],
+        "secondary": "Still flies: Gentrol again, 2 to 4 weeks after the first\nCall the office: flies after two cleanings, or a sewage smell",
+        "material_cost": "reference",
+        "labor_cost": "reference",
+        "notes": "Done when the tape comes up clean. No other spray goes in a drain, and no bleach.",
+        "mixRates": [
+          {
+            "product": "Gentrol IGR",
+            "where": "Drains with flies, after the slime is scrubbed out",
+            "perGallon": {
+              "amount": 1,
+              "unit": "fl oz"
+            },
+            "sprayers": [
+              "bg_1_gal"
+            ],
+            "sprayVolume": "1 gal per 1,500 sq ft",
+            "limit": "Repeat every 2 to 4 weeks if needed. Use the mix within 48 hours",
+            "epa": "2724-351"
+          }
+        ]
+      },
+      {
+        "visit": 5,
+        "month": "Any",
+        "visit_type": "Phorid flies",
+        "stepsOnly": true,
+        "primary": "Phorid flies\nConfirm it: a small humpbacked fly that runs instead of flying off\nTape the drains, and set glue boards at the toilet bases, tub, slab cracks and AC drain. Write down where most are caught\nLook for what is rotting: a broken drain, a bad toilet seal, a dead animal, old food under an appliance\nClean or remove what you can reach\nCall the office: the customer may need a plumber to run a camera or smoke test under the slab\nTell the customer: \"These flies can mean a broken pipe. Spray will not fix that.\"",
+        "safety": [
+          "No product on this visit.",
+          "Wear gloves around sewage or a dead animal."
+        ],
+        "secondary": "Check the boards each week until the repair is done and no new flies show up\nDo not drill the slab or put product under it",
+        "material_cost": "reference",
+        "labor_cost": "reference",
+        "notes": "Done when the boards stay empty after the repair."
+      },
+      {
+        "visit": 6,
+        "month": "Any",
+        "visit_type": "Pantry moths and beetles",
+        "primary": "Pantry moths and beetles\nFind the package they came from: flour, rice, cereal, spices, pet food, birdseed, dried flowers. Check old rodent bait too\nPests we see: Indianmeal moth, cigarette beetle, drugstore beetle, red flour beetle, sawtoothed grain beetle and rice weevil\nThe customer throws out every package that has them. One missed package starts it again\nEmpty the shelves. Vacuum the seams, corners and peg holes\nEmpty shelves and cracks: Gentrol IGR, 1 fl oz per gallon. Put food back only after it dries\nHang a pantry moth trap if it is moths\nTell the customer: \"The cleanout is the treatment. Keep dry food in sealed containers.\"\nCheck again in 2 to 3 weeks",
+        "safety": [
+          "Take out all food and dishes before you spray. Never spray food, or a surface food touches.",
+          "Onslaught inside: wear a respirator, long sleeves, long pants, shoes and socks (label).",
+          "Keep people and pets out until the spray is dry."
+        ],
+        "secondary": "Beetles still crawling out: Onslaught FastCap, 0.5 fl oz per gallon, in cracks away from food shelves. 14 days between applications\nSafe but open food can go in the freezer for a week\nCall the office: no source after two visits, or beetles coming out of a wall",
+        "material_cost": "reference",
+        "labor_cost": "reference",
+        "notes": "Done after 4 weeks with no moths or beetles.",
+        "mixRates": [
+          {
+            "product": "Gentrol IGR",
+            "where": "Empty pantry shelves and cracks",
+            "perGallon": {
+              "amount": 1,
+              "unit": "fl oz"
+            },
+            "sprayers": [
+              "bg_1_gal"
+            ],
+            "sprayVolume": "1 gal per 1,500 sq ft",
+            "limit": "Food goes back only after it dries, in closed containers. Use the mix within 48 hours",
+            "epa": "2724-351"
+          },
+          {
+            "product": "Onslaught FastCap",
+            "where": "Only if beetles are still there: cracks away from food shelves",
+            "perGallon": {
+              "amount": 0.5,
+              "unit": "fl oz"
+            },
+            "sprayers": [
+              "bg_1_gal"
+            ],
+            "sprayVolume": "1 gal per 1,000 sq ft",
+            "limit": "Dilute only with water. 14 days between applications",
+            "epa": "1021-2574"
+          }
+        ]
+      },
+      {
+        "visit": 7,
+        "month": "Any",
+        "visit_type": "Carpet beetles and clothes moths",
+        "primary": "Carpet beetles and clothes moths\nLook for hairy larvae, shed skins, or holes in wool, silk, fur, feathers or felt. The webbing clothes moth leaves silk webbing or small cases\nFind the source: closets, under rugs and furniture, pet hair, dead bugs in lights, an old nest or dead animal in the attic\nThe customer washes hot or dry-cleans what they can, and seals it in bags\nVacuum the carpet edges, closet floors and under the furniture. Take the vacuum waste outside\nThen Onslaught FastCap, 0.5 fl oz per gallon, in cracks, along carpet edges and in spots of 2 sq ft or less\nTell the customer: \"The larvae do the damage. Their hairs can itch, but they do not bite.\"\nCheck again in 3 to 4 weeks, and at 8 weeks",
+        "safety": [
+          "Onslaught inside: wear a respirator, long sleeves, long pants, shoes and socks (label).",
+          "Keep people and pets out until the spray is dry. Cover food, dishes and fish tanks first.",
+          "Never spray people, pets, bedding, clothes, food, drains or anything electrical."
+        ],
+        "secondary": "Something small that cannot be washed: a week in the freezer, in a sealed bag\nCall the office: costly rugs, antiques or furs, or a source you cannot reach",
+        "material_cost": "reference",
+        "labor_cost": "reference",
+        "notes": "Done when there are no live larvae and no new holes. Do not spray clothes, furniture fabric or a whole carpet.",
+        "mixRates": [
+          {
+            "product": "Onslaught FastCap",
+            "where": "Inside: cracks, carpet edges and closet floors, after vacuuming",
+            "perGallon": {
+              "amount": 0.5,
+              "unit": "fl oz"
+            },
+            "sprayers": [
+              "bg_1_gal"
+            ],
+            "sprayVolume": "1 gal per 1,000 sq ft",
+            "limit": "Dilute only with water. 7 days between applications",
+            "epa": "1021-2574"
+          }
+        ]
+      },
+      {
+        "visit": 8,
+        "month": "Any",
+        "visit_type": "Springtails",
+        "primary": "Springtails\nConfirm it: tiny, gray or white, jumps, and does not bite. Found at tubs, slab cracks, windows and pool decks\nFind the water: a leak, wet mulch at the wall, sprinklers hitting the house, the AC drain\nVacuum them up, and dry the area\nOutside: Crosscheck Plus, 0.625 fl oz per gallon, in the 6 ft band around the house\nTell the customer: \"They need moisture. Dry the area and they die.\"\nCheck again in 2 weeks. Compare the moisture reading",
+        "safety": [
+          "Crosscheck: stay 25 ft from water, and never over or around Trelona bait stations.",
+          "Crosscheck on driveways, sidewalks and patios: spots and cracks only. No spray on blooming plants.",
+          "Keep people and pets off until it is dry.",
+          "Onslaught inside: wear a respirator, long sleeves, long pants, shoes and socks (label)."
+        ],
+        "secondary": "Still inside after it is dry: Onslaught FastCap, 0.5 fl oz per gallon, in cracks only\nCall the office: they come out of a wall or the slab, or there may be a hidden leak",
+        "material_cost": "reference",
+        "labor_cost": "reference",
+        "notes": "Done when the area is dry and none are seen. Do not keep spraying a wet spot.",
+        "mixRates": [
+          {
+            "product": "LESCO Crosscheck Plus",
+            "where": "Outside: 6 ft band. Never over or around Trelona bait stations",
+            "perGallon": {
+              "amount": 0.625,
+              "unit": "fl oz"
+            },
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "about 1.5 gal per 1,000 sq ft",
+            "limit": "1 fl oz per 1,000 sq ft at most; 7 days between applications",
+            "epa": "10404-120"
+          },
+          {
+            "product": "Onslaught FastCap",
+            "where": "Inside, only after the area is dry: cracks where they are seen",
+            "perGallon": {
+              "amount": 0.5,
+              "unit": "fl oz"
+            },
+            "sprayers": [
+              "bg_1_gal"
+            ],
+            "sprayVolume": "1 gal per 1,000 sq ft",
+            "limit": "Dilute only with water. 7 days between applications",
+            "epa": "1021-2574"
+          }
+        ]
+      },
+      {
+        "visit": 9,
+        "month": "Any",
+        "visit_type": "Booklice, mold mites and damp-house beetles",
+        "primary": "Booklice, mold mites and damp-house beetles\nConfirm it. Pale, soft and slow, on paper or damp drywall: booklice. Dust that moves: mold mites. Tiny brown beetles in a new or wet house: plaster or foreign grain beetles\nFind the damp: a leak, the AC off in an empty house, new drywall, wet cardboard\nVacuum them up. The customer throws out damp cardboard and moldy food\nTell the customer to dry the house: AC on, or a dehumidifier\nTell the customer: \"They eat mold too small to see. When it is dry, they die.\"\nCheck again in 2 to 4 weeks. Compare the moisture reading",
+        "safety": [
+          "Onslaught inside: wear a respirator, long sleeves, long pants, shoes and socks (label).",
+          "Keep people and pets out until the spray is dry. Cover food, dishes and fish tanks first.",
+          "Never spray people, pets, bedding, clothes, food, drains or anything electrical."
+        ],
+        "secondary": "Booklice still there after it is dry: Onslaught FastCap, 0.5 fl oz per gallon, in cracks only\nCall the office: a hidden leak, or more than a small patch of mold. We do not remove mold",
+        "material_cost": "reference",
+        "labor_cost": "reference",
+        "notes": "Done when the house is dry and none are seen. Drying is the treatment.",
+        "mixRates": [
+          {
+            "product": "Onslaught FastCap",
+            "where": "Booklice only, after the area is dry: cracks",
+            "perGallon": {
+              "amount": 0.5,
+              "unit": "fl oz"
+            },
+            "sprayers": [
+              "bg_1_gal"
+            ],
+            "sprayVolume": "1 gal per 1,000 sq ft",
+            "limit": "Dilute only with water. 14 days between applications",
+            "epa": "1021-2574"
+          }
+        ]
+      },
+      {
+        "visit": 10,
+        "month": "Any",
+        "visit_type": "Silverfish and firebrats",
+        "primary": "Silverfish and firebrats\nConfirm it: flat, tapered, three tails. Silverfish like damp places. Firebrats like heat, near a water heater or oven\nCheck the attic, closets, boxes of paper, and under sinks. Set glue boards\nThe customer swaps cardboard boxes for sealed plastic ones. Look for damp or a roof leak\nWall voids, pipe gaps and dry cracks: CimeXa dust, 2 oz per 100 sq ft, a light film\nTell the customer: \"Most of them hide in the walls and attic. Expect a few weeks.\"\nCheck the boards at 4 weeks, and at 8 weeks",
+        "safety": [
+          "Onslaught inside: wear a respirator, long sleeves, long pants, shoes and socks (label).",
+          "Keep people and pets out until the spray is dry. Cover food, dishes and fish tanks first.",
+          "Never spray people, pets, bedding, clothes, food, drains or anything electrical.",
+          "CimeXa: wear the respirator and safety glasses. Keep dust out of electrical boxes, air vents and rooms where it can blow around."
+        ],
+        "secondary": "Attic edges and pipe openings: CimeXa, 1 lb per 1,000 sq ft. Never near the air handler or stored things\nMany in the living space: Onslaught FastCap, 0.5 fl oz per gallon, in cracks you will not dust\nCall the office: damage to valuable papers, books or art",
+        "material_cost": "reference",
+        "labor_cost": "reference",
+        "notes": "Done when the boards stay empty.",
+        "mixRates": [
+          {
+            "product": "CimeXa Insecticide Dust",
+            "where": "Wall voids, pipe gaps and dry cracks; none in electrical boxes",
+            "dose": "2 oz per 100 sq ft, a light film",
+            "epa": "73079-12"
+          },
+          {
+            "product": "Onslaught FastCap",
+            "where": "Only if there are many inside: cracks that will not be dusted",
+            "perGallon": {
+              "amount": 0.5,
+              "unit": "fl oz"
+            },
+            "sprayers": [
+              "bg_1_gal"
+            ],
+            "sprayVolume": "1 gal per 1,000 sq ft",
+            "limit": "Dilute only with water. 7 days between applications",
+            "epa": "1021-2574"
+          }
+        ]
+      },
+      {
+        "visit": 11,
+        "month": "Any",
+        "visit_type": "House, blow and flesh flies",
+        "primary": "House, blow and flesh flies\nTell them apart. Shiny green or blue (blow flies), or large and striped (flesh flies): look for a dead animal. Dull gray house flies: look for trash or pet waste\nDead animal: check the attic, walls, garage and chimney. Remove it if you can reach it\nTrash: the customer cleans the bins and picks up pet waste. Check the screens and door sweeps\nVacuum up the flies inside\nTell the customer: \"A few more can hatch after the source is gone. It ends in about 2 weeks.\"\nCheck again in 1 week",
+        "safety": [
+          "Wear gloves to handle a dead animal or trash.",
+          "Never spray food, bins people touch, pets or blooming plants.",
+          "Keep people and pets away until the spray is dry."
+        ],
+        "secondary": "Outside walls where they rest: Onslaught FastCap, 0.5 fl oz per gallon, in spots of 2 sq ft or less\nHang any fly trap away from the doors\nCall the office: a dead animal you cannot reach",
+        "material_cost": "reference",
+        "labor_cost": "reference",
+        "notes": "Done when no new flies show up. The source is the treatment.",
+        "mixRates": [
+          {
+            "product": "Onslaught FastCap",
+            "where": "Outside: spots on walls where flies rest",
+            "perGallon": {
+              "amount": 0.5,
+              "unit": "fl oz"
+            },
+            "sprayers": [
+              "bg_1_gal"
+            ],
+            "sprayVolume": "1 gal per 1,000 sq ft",
+            "limit": "Dilute only with water. No runoff, and stay 25 ft from water",
+            "epa": "1021-2574"
+          }
+        ]
+      },
+      {
+        "visit": 12,
+        "month": "Any",
+        "visit_type": "Millipedes, pillbugs, earwigs, crickets and centipedes",
+        "primary": "Millipedes, pillbugs, earwigs, crickets and centipedes\nName the pest: Florida ivory millipede, greenhouse millipede, Florida blue centipede, field cricket or camel cricket. Rain sends them inside\nA roly poly that jumps and dies pink is a lawn shrimp: sweep it up, no spray\nOutside: pull mulch and leaves back from the wall. Look for sprinklers on the house, gaps at doors, and lights left on at night\nOutside: Crosscheck Plus, 0.625 fl oz per gallon, in the 6 ft band around the house\nInside: vacuum or sweep. Set glue boards in the garage\nTell the customer: \"They come in from wet ground, and die inside in a few days. Rain can bring more.\"\nCheck again in 10 to 14 days",
+        "safety": [
+          "Crosscheck: stay 25 ft from water, and never over or around Trelona bait stations.",
+          "Crosscheck on driveways, sidewalks and patios: spots and cracks only. No spray on blooming plants.",
+          "Keep people and pets off until it is dry."
+        ],
+        "secondary": "Centipedes can bite: use a tool, not your hand\nDo not crush millipedes. They stain floors and can irritate skin\nCall the office: heavy numbers after two treatments, or a drainage problem",
+        "material_cost": "reference",
+        "labor_cost": "reference",
+        "notes": "Done when only a few dead ones show up. Do not spray inside baseboards for a pest that lives outside.",
+        "mixRates": [
+          {
+            "product": "LESCO Crosscheck Plus",
+            "where": "Outside: 6 ft band. Never over or around Trelona bait stations",
+            "perGallon": {
+              "amount": 0.625,
+              "unit": "fl oz"
+            },
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "about 1.5 gal per 1,000 sq ft",
+            "limit": "1 fl oz per 1,000 sq ft at most; 7 days between applications",
+            "epa": "10404-120"
+          }
+        ]
+      },
+      {
+        "visit": 13,
+        "month": "Any",
+        "visit_type": "Scorpions",
+        "primary": "Scorpions\nConfirm it. Most here are the Florida bark scorpion or the Hentz striped scorpion. At night, a UV light makes them glow\nCheck block walls, woodpiles, stored things, the garage and the attic opening\nThe customer moves wood and debris away from the house. Note gaps at doors, pipes and vents\nWhere they hide and come in: Onslaught FastCap, 1 fl oz per gallon, in cracks and spots of 2 sq ft or less\nOutside: Crosscheck Plus, 0.625 fl oz per gallon, in the 6 ft band around the house\nSet glue boards along the garage walls\nTell the customer: \"Shake out shoes and towels. For a bad reaction to a sting, call 911.\"\nCheck the boards in 2 to 3 weeks",
+        "safety": [
+          "Onslaught inside: wear a respirator, long sleeves, long pants, shoes and socks (label).",
+          "Keep people and pets out until the spray is dry. Cover food, dishes and fish tanks first.",
+          "Crosscheck: stay 25 ft from water, and never over or around Trelona bait stations.",
+          "Crosscheck on driveways, sidewalks and patios: spots and cracks only. No spray on blooming plants."
+        ],
+        "secondary": "Someone was stung: Poison Control is 1-800-222-1222. Then call the office\nCall the office: scorpions inside after two treatments",
+        "material_cost": "reference",
+        "labor_cost": "reference",
+        "notes": "Done when none are seen and the boards stay empty. Never pick one up by hand, and never promise no stings.",
+        "mixRates": [
+          {
+            "product": "Onslaught FastCap",
+            "where": "Cracks and small spots where scorpions hide or come in",
+            "perGallon": {
+              "amount": 1,
+              "unit": "fl oz"
+            },
+            "sprayers": [
+              "bg_1_gal"
+            ],
+            "sprayVolume": "1 gal per 1,000 sq ft",
+            "limit": "Dilute only with water. 7 days between applications",
+            "epa": "1021-2574"
+          },
+          {
+            "product": "LESCO Crosscheck Plus",
+            "where": "Outside: 6 ft band. Never over or around Trelona bait stations",
+            "perGallon": {
+              "amount": 0.625,
+              "unit": "fl oz"
+            },
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "about 1.5 gal per 1,000 sq ft",
+            "limit": "1 fl oz per 1,000 sq ft at most; 7 days between applications",
+            "epa": "10404-120"
+          }
+        ]
+      },
+      {
+        "visit": 14,
+        "month": "Any",
+        "visit_type": "No-see-ums, chiggers and stable flies",
+        "primary": "No-see-ums, chiggers and stable flies\nNo-see-ums: tiny, bite at dawn and dusk, near marsh or mangroves. They fit through a normal screen\nChiggers: itchy bumps at the sock or waist line after tall grass\nStable flies: look like a house fly, but bite ankles. Look for rotting grass or seaweed\nNo-see-ums: suggest a fine-mesh screen and a fan on the lanai. No spray holds them for long\nChiggers: the customer mows and clears brush. Then Crosscheck Plus, 0.5 fl oz per gallon, on the shady edges where they live\nTell the customer: \"We can lower the bites. We cannot promise none.\"\nAsk how it is going in 2 weeks",
+        "safety": [
+          "Crosscheck: stay 25 ft from water, and never over or around Trelona bait stations.",
+          "Crosscheck on driveways, sidewalks and patios: spots and cracks only. No spray on blooming plants.",
+          "Keep people and pets off until it is dry."
+        ],
+        "secondary": "Ticks have their own protocol\nCall the office: any question about illness, or a request to treat a marsh or the water",
+        "material_cost": "reference",
+        "labor_cost": "reference",
+        "notes": "Never treat marsh, mangroves or water.",
+        "mixRates": [
+          {
+            "product": "LESCO Crosscheck Plus",
+            "where": "Chiggers only: shady, overgrown edges of the yard (keep 25 ft from water)",
+            "perGallon": {
+              "amount": 0.5,
+              "unit": "fl oz"
+            },
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "1 gal per 1,000 sq ft",
+            "limit": "7 days between applications. On lawn, 1 fl oz per 1,000 sq ft a year, all bifenthrin together",
+            "epa": "10404-120"
+          }
+        ]
+      },
+      {
+        "visit": 15,
+        "month": "Any",
+        "visit_type": "Plaster bagworms (household casebearers)",
+        "stepsOnly": true,
+        "primary": "Plaster bagworms (household casebearers)\nConfirm it: flat gray cases, like a seed, on walls, ceilings and in garages. A small worm pokes out of an end\nVacuum the cases, the webs, and the lint and hair they eat\nLook for damp. Suggest running the AC or a dehumidifier\nTell the customer: \"They do not harm the house. Without webs and lint, they have no food.\"\nCheck again in 3 to 4 weeks",
+        "safety": [
+          "No product on this visit."
+        ],
+        "secondary": "Call the office: many cases on wool rugs or clothes",
+        "material_cost": "reference",
+        "labor_cost": "reference",
+        "notes": "No spray needed. Done when no new cases show up."
+      },
+      {
+        "visit": 16,
+        "month": "Any",
+        "visit_type": "Bat bugs, swallow bugs and kissing bugs",
+        "stepsOnly": true,
+        "primary": "Bat bugs, swallow bugs and kissing bugs\nBat bugs and swallow bugs look just like a bed bug. Save a few in a small jar\nLook for the roost or nest: attic, chimney, soffits and eaves\nKissing bug: about an inch long, with a cone-shaped head. Save it in a jar. Do not touch it\nTake photos, and call the office before any treatment\nTell the customer: \"We need to know which bug it is before we treat.\"",
+        "safety": [
+          "No product on this visit.",
+          "Wear gloves. Do not touch bats, droppings or a kissing bug."
+        ],
+        "secondary": "Never seal a bat roost. Bats: nobody seals them out from Apr 15 to Aug 15\nSwallow nest with eggs or young: leave it alone\nKissing bug outside: the customer moves wood, and keeps pets inside at night\nAny question about illness goes to a doctor",
+        "material_cost": "reference",
+        "labor_cost": "reference",
+        "notes": "The office decides the treatment after the bug is identified."
+      },
+      {
+        "visit": 17,
+        "month": "Any",
+        "visit_type": "Lovebugs, midges, stink bugs and clover mites",
+        "primary": "Lovebugs, midges, stink bugs and clover mites\nLovebugs, midges and mayflies: a swarm that ends by itself. No spray works\nSwarm: suggest lights off or yellow bulbs, a hose for the wall, and tight screens\nStink bugs and Asian lady beetles: vacuum them, and seal the gaps they use\nClover mites: red specks at a sunny window. Vacuum them; crushed ones leave a red stain\nTell the customer: \"These do not harm the house, and they do not breed inside.\"",
+        "safety": [
+          "Crosscheck: stay 25 ft from water, and never over or around Trelona bait stations.",
+          "Crosscheck on driveways, sidewalks and patios: spots and cracks only. No spray on blooming plants.",
+          "Keep people and pets off until it is dry."
+        ],
+        "secondary": "Stink bugs, lady beetles or clover mites still coming in: Crosscheck Plus, 0.625 fl oz per gallon, in the 6 ft band around the house\nCall the office: a swarm that lasts more than a month",
+        "material_cost": "reference",
+        "labor_cost": "reference",
+        "notes": "Do not sell a spray for a swarm.",
+        "mixRates": [
+          {
+            "product": "LESCO Crosscheck Plus",
+            "where": "Outside: 6 ft band. Never over or around Trelona bait stations",
+            "perGallon": {
+              "amount": 0.625,
+              "unit": "fl oz"
+            },
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "about 1.5 gal per 1,000 sq ft",
+            "limit": "1 fl oz per 1,000 sq ft at most; 7 days between applications",
+            "epa": "10404-120"
+          }
+        ]
+      },
+      {
+        "visit": 18,
+        "month": "Any",
+        "visit_type": "Lice, scabies and dust mites",
+        "stepsOnly": true,
+        "primary": "Lice, scabies and dust mites\nLice and scabies live on people. We do not treat them. Tell the customer to see a doctor\nDust mites are too small to see, and they do not bite. Suggest mattress covers, hot washing and a drier house\nTell the customer: \"Spraying the house does not help with these.\"\nCall the office before you leave",
+        "safety": [
+          "No product on this visit."
+        ],
+        "secondary": "Bites, but nobody has named a cause: open the protocol for bites with no pest found",
+        "material_cost": "reference",
+        "labor_cost": "reference",
+        "notes": "Do not say what someone has. Never treat a person, bedding or clothes."
       }
     ]
   }

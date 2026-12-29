@@ -28,7 +28,7 @@ test('January in the library: what goes down, what treats each find, and no amou
   ]);
   expect(card.finds.map(({ see, name }) => [see, name])).toEqual([
     ['Whitefly', 'TriStar 8.5 SL'], ['Mealybugs', 'TriStar 8.5 SL'], ['Aphids', 'TriStar 8.5 SL'], ['Soft scale', 'TriStar 8.5 SL'],
-    ['Scale crawlers', 'TriTek 1%'], ['Mites', 'TriTek 1%'], ['Borers', 'Merit 2F'], ['Yellow new leaves, green veins', 'Sequestar 6% Fe EDDHA'],
+    ['Scale crawlers', 'TriTek 1%'], ['Mites', 'TriTek 1%'], ['Borers', 'LESCO Bandit 2F (or Merit 2F)'], ['Yellow new leaves, green veins', 'Sequestar 6% Fe EDDHA'],
   ]);
   const [whitefly, mealybugs, aphids] = card.finds;
   expect(whitefly).toMatchObject({ gloves: 'nitrile14', labelUrl: 'https://portal.wavespestcontrol.com/labels/tristar.pdf', rates: [{ perGallon: { amount: 0.085, amountMax: 0.165 } }] });
@@ -80,6 +80,24 @@ test('every limit per area in the field guide is on the card, with the same numb
     const shown = (MOST[key] || []).map(([, value]) => value);
     expect([key, caps.filter((cap) => !shown.includes(cap))]).toEqual([key, []]);
   }
+});
+
+test('a find names the cheaper generic first, and says whose label opens', async () => {
+  CATALOG.push({ id: 'flora', name: 'Floramite Miticide 1 qt', epa_reg_number: '70506-537', label_url: '/labels/floramite.pdf' });
+  const cards = await Promise.all(program.visits.map(({ month }) => cardOf(month)));
+  CATALOG.pop();
+  const finds = cards.flatMap((card) => card.finds);
+  const mites = finds.find(({ key }) => key === 'floramite');
+  expect(mites).toMatchObject({ see: 'Mites', name: 'Bifenamite 2SC (or Floramite SC)', labelName: 'Floramite SC label', labelUrl: expect.stringMatching(/floramite\.pdf$/) });
+  expect(finds.find(({ key }) => key === 'acelepryn').name).toBe('Atticus Asenra SC (or Acelepryn Insecticide)');
+  expect(finds.find(({ key }) => key === 'tristar')).toMatchObject({ name: 'TriStar 8.5 SL', labelName: 'Label' });
+});
+
+test('Floramite and Bifenamite warn at the same wind speed', () => {
+  const { labelRainRuleFor } = require('../config/label-rain-rules');
+  const [brand, generic] = ['70506-537', '42750-320'].map((epa) => labelRainRuleFor({ epa_reg_number: epa })?.wind);
+  expect(brand).toMatchObject({ mph: 10 });
+  expect(generic).toMatchObject({ mph: brand.mph, quote: brand.quote });
 });
 
 test('another service keeps its SOP as it is', async () => {

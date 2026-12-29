@@ -154,6 +154,8 @@ for (const [moduleName, exportName, executeName] of MODULES) {
       || !(p.say_aloud === undefined || (p.say_aloud === true && p.kind === 'read'))
       // asks_aloud: a change that asks for what is missing; the glasses may read that question aloud, never a claim.
       || !(p.asks_aloud === undefined || (p.asks_aloud === true && p.kind !== 'read'))
+      // press_with_own_gate: its card takes the double press on the glasses without GATE_GLASSES_PRESS_FINISH.
+      || !(p.press_with_own_gate === undefined || (p.press_with_own_gate === true && p.approval === 'ui_confirm'))
       || typeof mod[executeName] !== 'function' || actions.has(tool.name)) {
       policyErrors.push(tool.name);
       continue;
@@ -410,9 +412,7 @@ const EVERY_PAGE_TOOL_NAMES = Object.freeze([
   // "show blocked numbers" match neither static description). Still subject to
   // allowed(): GATE_IB_GENERAL_READ on AND an admin login (the owner, or the
   // office login limited to reviewed office rows), so technicians, the tech
-  // rail and a gate-off deploy never see them. With GATE_IB_TOOL_SEARCH the
-  // eager page list is built without full access, which still offers them to
-  // an admin, so they stay in the eager list there too.
+  // rail and a gate-off deploy never see them.
   'find_admin_reads', 'read_admin_data',
 ]);
 

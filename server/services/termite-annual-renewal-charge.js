@@ -2459,6 +2459,8 @@ function chargeFailedNoticeMustRetry(outcome) {
   if (!outcome) return true;
   const deliveryOutcome = outcome.deliveryOutcome || (outcome.sent === true ? 'accepted' : undefined);
   if (deliveryOutcome === 'accepted') return false;
+  // An earlier run was cut off mid-send, so the text may have gone out: never sent again.
+  if (outcome.code === 'BILLING_TEXT_LEG_CLAIM_STALE') return false;
   if (outcome.retryable === true) return true;
   if (outcome.deferred === true) return true;
   if (outcome.reason === 'deferred') return true;
@@ -3068,7 +3070,12 @@ async function sendChargeFailedText(successor, customer, invoice) {
       source: 'customer_service_notifications',
       capturedAt: customer.updated_at || customer.created_at || new Date().toISOString(),
     },
-    metadata: { original_message_type: RENEWAL_CHARGE_FAILED_SMS_KEY, annual_prepay_term_id: successor.id },
+    // One text per term: a run killed after the text went out but before the sent stamp must not text again.
+    metadata: {
+      original_message_type: RENEWAL_CHARGE_FAILED_SMS_KEY,
+      annual_prepay_term_id: successor.id,
+      notificationEventKey: `${RENEWAL_CHARGE_FAILED_SMS_KEY}:${successor.id}`,
+    },
   });
 }
 

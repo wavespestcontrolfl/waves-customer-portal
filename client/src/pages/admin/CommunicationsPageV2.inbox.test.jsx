@@ -1635,6 +1635,7 @@ function withRecordReads(read) {
   fetch.mockImplementation(async (url, options) => {
     if (url.includes("/communications/agent-draft?")) return response({ threadContext: recordContext });
     if (url.includes("/dispatch/jobs/") || url.includes("/estimates?")) return read(url, options);
+    if (url.includes("/schedule/list?ids=visit-1")) return response({ services: [{ id: "visit-1", told: { level: "hour", date: "2099-12-19", window: "12:00 PM - 2:00 PM" } }] });
     return previous(url, options);
   });
 }
@@ -1645,7 +1646,7 @@ it("keeps a reply in place across both read-only details and closes on a recipie
     { ...inbound("b", "Other home", "+19415550101"), customerId: "acct-3", customerName: "Other Account" },
   ];
   const read = vi.fn((url) => url.includes("/dispatch/jobs/")
-    ? response({ id: "visit-1", customer_id: "acct-2", status: "confirmed", scheduled_date: "2099-12-19", tech_full_name: "Sample Tech" })
+    ? response({ id: "visit-1", customer_id: "acct-2", status: "confirmed", scheduled_date: "2099-12-19", window_start: "13:00:00", tech_full_name: "Sample Tech" })
     : response({ estimates: [{ id: "quote-1", customerId: "acct-2", status: "viewed", serviceInterest: "Sample service", token: "secret" }] }));
   withRecordReads(read);
   const { container } = setupWithOwner("records-owner");
@@ -1661,6 +1662,7 @@ it("keeps a reply in place across both read-only details and closes on a recipie
   fireEvent.click(visit);
   await tick();
   expect(screen.getByText("Sample Tech")).toBeVisible();
+  expect(screen.getByText(/1:00.* · Told: 12:00 PM - 2:00 PM/)).toBeVisible();
   const otherDay = screen.getByLabelText("Check another day");
   const beforeDate = fetch.mock.calls.length;
   fireEvent.change(otherDay, { target: { value: "2099-03-08" } });

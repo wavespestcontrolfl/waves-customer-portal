@@ -8,6 +8,9 @@ import CallLogTabV2, { SUMMARY_POLL_MS } from "./CallLogTabV2";
 import { SmsTemplatesTabV2 } from "./CommunicationsTabsV2";
 import HouseholdLinkStrip from "../../components/admin/HouseholdLinkStrip";
 import CallRoutingSettingsV2 from "../../components/admin/CallRoutingSettingsV2";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
+
+beforeEach(_resetAdminReadCacheForTests);
 
 vi.mock("../../components/admin/StaffCallRingCard", () => ({ default: () => null }));
 const reply = (value) => ({ ok: true, json: async () => value });
@@ -25,7 +28,11 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 // The dial form has a Call of its own; these are the ones on a row.
 const onRow = (buttons) => buttons.filter((button) => button.closest("[role=group]"));
-const rowCalls = async () => onRow(await screen.findAllByRole("button", { name: "Call" }));
+const rowCalls = () => waitFor(() => {
+  const rows = onRow(screen.getAllByRole("button", { name: "Call" }));
+  expect(rows).not.toHaveLength(0);
+  return rows;
+});
 it("keeps a template until deletion is explicitly approved", async () => {
   fetch.mockResolvedValue(reply({ issues: [], variants: [], templates: [
     { id: "fixture", template_key: "fixture", category: "custom", body: "Sample", name: "Fixture", can_delete: true, is_active: true },

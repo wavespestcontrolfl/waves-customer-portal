@@ -18,7 +18,8 @@ export default function useUnfinishedVisits(onDay) {
   useEffect(() => {
     let live = true;
     const readAt = Date.now();
-    adminFetch(`/admin/schedule?date=${etDateString()}`)
+    // The first read joins the page's own read of the day.
+    adminFetch(`/admin/schedule?date=${etDateString()}`, checks || round ? undefined : { dedup: true })
       .then((d) => {
         if (!live) return;
         setVisits(Array.isArray(d?.unfinishedPriorVisits) ? d.unfinishedPriorVisits : []);

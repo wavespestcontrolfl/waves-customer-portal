@@ -22,6 +22,8 @@ test.each([
   [{ name: 'Ninja Patches', website: 'https://ninjapatches.com' }, '/brands/ninja-patches.png'],
   [{ name: 'Ninja Transfers', website: 'https://ninjatransfers.com' }, '/brands/ninja-transfers.png'],
   [{ name: 'Jiffy', website: 'https://www.jiffy.com' }, '/brands/jiffy.jpg'],
+  [{ name: 'Foremost Hat', website: 'https://shop.foremosthat.com' }, '/brands/foremost-hat.png'],
+  [{ name: 'WebstaurantStore', website: 'https://www.webstaurantstore.com' }, '/brands/webstaurantstore.png'],
 ])('finds the logo for %o', (vendor, file) => expect(brandLogo(vendor)).toBe(file));
 
 test.each([

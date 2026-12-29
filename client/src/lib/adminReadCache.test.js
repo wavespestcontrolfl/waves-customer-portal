@@ -170,10 +170,10 @@ describe('last lists for the phone tabs', () => {
     expect(readLastList('day')).toBeNull();
   });
 
-  it('drops the oldest list past twenty', () => {
-    for (let i = 0; i <= 20; i++) keepLastList(`day-${i}`, [i]);
+  it('drops the oldest list past sixty', () => {
+    for (let i = 0; i <= 60; i++) keepLastList(`day-${i}`, [i]);
     expect(readLastList('day-0')).toBeNull();
-    expect(readLastList('day-20')).toEqual([20]);
+    expect(readLastList('day-60')).toEqual([60]);
   });
 
   it('loads ahead once, and never over a newer list or into another login', async () => {

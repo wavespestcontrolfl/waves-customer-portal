@@ -87,7 +87,7 @@ describe('job-card routes', () => {
     const response = await run('/job-card/readiness', { serviceIds: `${SERVICE_ID},${SERVICE_ID}` });
     expect(response.body).toEqual({ enabled: true, visits: [summary] });
     expect(jobCard.buildJobCard).toHaveBeenCalledTimes(1);
-    expect(jobCard.buildJobCard).toHaveBeenCalledWith(SERVICE_ID, { readinessOnly: true, stockOutlook: mockOutlook });
+    expect(jobCard.buildJobCard).toHaveBeenCalledWith(SERVICE_ID, { readinessOnly: true, stockOutlook: mockOutlook, deps: { once: expect.any(Function) } });
     expect(response.set).toHaveBeenCalledWith('Cache-Control', 'private, no-store');
   });
 

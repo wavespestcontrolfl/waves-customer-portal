@@ -66,7 +66,7 @@ function call(router, method, path, req) {
   const versionsOf = async (key) => trx('document_template_versions').where({ template_id: (await document(key)).id }).orderBy('version_number');
   const issue = (key, values) => call(documentTemplates, 'post', '/:key/contracts', { params: { key }, body: { customerId: customer.id, values } });
   const contracts = () => trx('customer_contracts').where({ customer_id: customer.id });
-  const heatValues = { service: { date: '2027-01-10' }, treatment: { areas: 'Den floor, 180 sq ft', price: '$1,250' } };
+  const heatValues = { service: { date: '2027-01-10' }, treatment: { areas: 'Den floor, 180 sq ft', price: '$1,295' } };
 
   describe('prep guide', () => {
     test('the library refuses to email it to a customer', async () => {
@@ -139,7 +139,7 @@ function call(router, method, path, req) {
     test('accepting a beetle estimate starts no termite agreement', async () => {
       const estimate = {
         id: visit.id, customer_id: customer.id, customer_name: 'Test Beetle',
-        estimate_data: { result: { oneTime: { items: [{ service: 'powderpost_beetle', name: SERVICE_NAME, price: 1250, catalogServiceKey: 'powderpost_beetle' }] } } },
+        estimate_data: { result: { oneTime: { items: [{ service: 'powderpost_beetle', name: SERVICE_NAME, price: 1295, catalogServiceKey: 'powderpost_beetle' }] } } },
       };
       await expect(maybeCreateTermiteProgramAgreement({ estimate, customerId: customer.id })).resolves.toEqual({ ok: true, skipped: 'no_termite_program' });
       expect(await contracts()).toEqual([]);

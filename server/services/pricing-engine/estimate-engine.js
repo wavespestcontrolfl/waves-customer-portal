@@ -2065,7 +2065,7 @@ function generateEstimate(rawInput, opts) {
     // Mosquito flat +10% water rule stamp (owner 2026-12-01): true = priced before flat-10 (graduated water + irrigation).
     legacyMosquitoWaterFlat: legacyMosquitoWaterFlat(input), legacyMosquitoPlanPrices: legacyMosquitoPlanPrices(input), legacySealSpotPrice: require('./seal-spot-price').legacySealSpotPrice(input), ...oneTimeMinimumStamps(input),
     // Bed bug subcontract 1.25x vendor floor stamp (2026-12-02): true = priced before floor after size modifiers.
-    legacyBedBugSubcontractFloor: legacyBedBugSubcontractFloor(input),
+    legacyBedBugSubcontractFloor: legacyBedBugSubcontractFloor(input), legacyBedBugPrices1228: require('./bed-bug-prices').legacyBedBugPrices(input),
     palmPricingV2: resolvePalmPricingV2(input), ...require('./exclusion-pricing-v2').exclusionPricingV2MetadataFields(input),
     ...year1PrepayStamp(input),
     // On an estimate priced before the specialty prices: the services of the three priced under them (added by this or an earlier
@@ -3061,8 +3061,10 @@ function generateEstimate(rawInput, opts) {
       // A quote priced before the specialty prices keeps the per-room cost curve it was sold with.
       legacySpecialty1126: legacySpecialty1126(input, 'bed_bug'),
       legacyBedBugSubcontractFloor: legacyBedBugSubcontractFloor(input, 'bed_bug'),
+      legacyBedBugPrices1228: require('./bed-bug-prices').legacyBedBugPrices(input),
     });
     result.legacyBedBugSubcontractFloor = legacyBedBugSubcontractFloor(input, 'bed_bug');
+    result.legacyBedBugPrices1228 = require('./bed-bug-prices').legacyBedBugPrices(input);
     lineItems.push(includeInternalPricing ? result : stripBedBugInternalPricing(result));
   }
   // WDO stays commercial-manual: priceWDO brackets off resolvePestFootprint

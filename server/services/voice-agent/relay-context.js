@@ -795,6 +795,7 @@ async function loadNextAppointment(customerId) {
   // GATE_DAY_ONLY_PROMISE (part D): a visit whose customer was told only the day is stated as the date alone, never an
   // hour (day-only-ai-context.js). A failed read also says only the day.
   const dayOnly = (await require('../day-only-ai-context').loadDayOnlyCheck(db, [row]))(row);
+  const [known] = await require('../scheduling/told-window').atToldStart(db, [row]);
   return {
     date: speakDate(row.scheduled_date),
     service: promptSafeUntrusted(normalizeServiceType(row.service_type) || row.service_type, 60) || null,
@@ -806,7 +807,7 @@ async function loadNextAppointment(customerId) {
     ...(dayOnly ? { windowDayOnly: true } : {}),
     window: dayOnly ? null : (() => {
       const { arrivalWindowRange } = require('../../utils/sms-time-format');
-      const range = arrivalWindowRange(row.window_start);
+      const range = arrivalWindowRange(known.window_start);
       if (!range) return null;
       const [start, end] = range.split('-');
       const spokenStart = speakClock(clockMinutes(start));

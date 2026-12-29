@@ -21,6 +21,7 @@ const { mapAvailability } = require('./extract');
 const { isUnavailable } = require('./compare');
 const { convertInventoryQuantity } = require('../inventory-units');
 const { addETDays, etDateString, startOfETDay } = require('../../utils/datetime-et');
+const { yieldToLoop } = require('../../utils/yield-to-loop');
 
 const HISTORY_DAYS = 365; // counting today, like the booked job cost (weekly-scan.js)
 const DEFAULT_WINDOW_DAYS = 30;
@@ -334,11 +335,11 @@ function summarizeItem(key, lines, { best, product, fromDay, history }) {
 
 // Switching to an approved generic is a saving on the brand, so for savings the two are one item: `familyOf` says which
 // one an item's savings are kept under, `boughtLast` the last day either was bought in a container.
-function savedPerItem(lines, lookup, generics) {
+function savedPerItem(groups, generics) {
   const brandOf = (product) => generics.find((g) => g.active && !g.former_name && g.product_id && g.product_id !== product.id
     && isGenericProduct(product, g))?.product_id || product.id;
   const [families, familyOf, lastDay] = [new Map(), new Map(), new Map()];
-  for (const [key, group] of groupLines(lines, lookup)) {
+  for (const [key, group] of groups) {
     const family = group.product ? String(brandOf(group.product)) : key;
     familyOf.set(key, family);
     families.set(family, [...(families.get(family) || []), ...group.lines]);
@@ -352,15 +353,30 @@ function savedPerItem(lines, lookup, generics) {
   return { familyOf, boughtLast, savedByItem: new Map([...families].map(([key, group]) => [key, savedOn(inOrder(group))])) };
 }
 
-function groupLines(lines, lookup) {
+// What one name on an invoice says: our product, the generic it names, its size and the key its lines are grouped by.
+function readTitle(title, lookup) {
+  const product = productOf(title, lookup);
+  const item = itemKey(title);
+  return {
+    product, key: product ? String(product.id) : `title:${item}`, ounces: ouncesIn(title),
+    generic: lookup.generics.find((g) => item.includes(compact(g.generic_name)))?.generic_name || null,
+  };
+}
+
+// The same names come back on hundreds of invoices and each is held against the whole catalog, so a name is read once,
+// with a pause after it for the requests that wait.
+async function groupLines(lines, lookup) {
   const groups = new Map();
+  const read = new Map();
   for (const line of lines) {
-    const product = productOf(line.title, lookup);
-    const key = product ? String(product.id) : `title:${itemKey(line.title)}`;
+    if (!read.has(line.title)) {
+      read.set(line.title, readTitle(line.title, lookup));
+      await yieldToLoop();
+    }
+    const { key, product, generic, ounces } = read.get(line.title);
     if (!groups.has(key)) groups.set(key, { product, lines: [] });
     // One product can hold the brand's listing and its generic's: each keeps its own price history.
-    const generic = lookup.generics.find((g) => itemKey(line.title).includes(compact(g.generic_name)))?.generic_name || null;
-    groups.get(key).lines.push({ ...line, generic, ounces: ouncesIn(line.title) });
+    groups.get(key).lines.push({ ...line, generic, ounces });
   }
   return groups;
 }
@@ -394,10 +410,11 @@ async function loadItems({ conn = dbModule, now = new Date(), days = DEFAULT_WIN
   const byId = new Map(catalog.products.map((p) => [p.id, p]));
   const fromDay = etDateString(addETDays(now, 1 - days));
   const lookup = { catalog, listingKeys, byId, generics };
-  const { savedByItem, familyOf, boughtLast } = savedPerItem(allLines, lookup, generics);
+  const groups = await groupLines(allLines, lookup);
+  const { savedByItem, familyOf, boughtLast } = savedPerItem(groups, generics);
   const yearStart = etDateString(yearBefore(now));
   const lines = allLines.filter((l) => l.paidOn >= yearStart);
-  const found = [...groupLines(allLines, lookup)].flatMap(([key, group]) => {
+  const found = [...groups].flatMap(([key, group]) => {
     const bought = group.lines.filter((l) => l.paidOn >= yearStart);
     if (!bought.length) return [];
     const best = group.product ? bestFor(group.product, pricesOf(group.product, prices, generics, catalog), generics, score) : null;
@@ -441,7 +458,7 @@ async function invoiceSpendByProduct(conn = dbModule, { now = new Date() } = {})
     ]);
     const byId = new Map(catalog.products.map((p) => [p.id, p]));
     const spend = new Map();
-    for (const { product, lines: bought } of groupLines(lines, { catalog, listingKeys, byId, generics: [] }).values()) {
+    for (const { product, lines: bought } of (await groupLines(lines, { catalog, listingKeys, byId, generics: [] })).values()) {
       if (product) spend.set(product.id, cents(sumOf(bought, (l) => l.amount)));
     }
     return spend;

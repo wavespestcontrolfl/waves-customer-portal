@@ -51,6 +51,8 @@ const TestKit = ({ title, pictures }) => <RowCard title={title}>
   <Item name="UF palm form" href="https://plantpath.ifas.ufl.edu/misc/media/PDC/UFPDC-Form-Sample-Submission-Palm.pdf" />
 </RowCard>;
 
+const THIN = "Christmas, areca and other thin palms";
+
 function InjectBring({ visit, finds, pictures, steps, layer }) {
   const [opens, page] = useEquipmentSteps(steps, layer);
   const thick = finds.filter(({ gloves14 }) => gloves14).map(({ name }) => name);
@@ -65,15 +67,15 @@ function InjectBring({ visit, finds, pictures, steps, layer }) {
     </RowCard>
     <RowCard title="Drill">
       <Item url={pictures.drill} name="Milwaukee drill" />
-      <Item name="3/8 in bit" />
+      <Item name="3/8 in bit and #4 plugs" />
+      <Item name="9/32 in bit and #3 plugs" note={THIN} />
       <Item name="3/16 in bit" note="Palms we injected before" />
-      <Item name="#4 plugs" />
       <Item name="Plug setter" />
       <Item url={pictures.hammer} name="Hammer" />
     </RowCard>
     <Safety pictures={pictures}>
       {thick.length > 0 && <Item url={pictures.gloves14} name="14 mil nitrile gloves" note={`For ${thick.join(", ")}`} />}
-      <Item name="Disinfectant" note="Bit and needle, between palms" />
+      <Item name="Rubbing alcohol" note="Bit and needle, between palms. Keep it away from a torch" />
     </Safety>
     <Site pictures={pictures} />
     {page}
@@ -167,12 +169,13 @@ const Mix = ({ visit, finds, find, onFind, ...card }) => {
 };
 
 const Inject = () => <>
-  <SheetRows title="New hole" ordered lines={["Drill one hole: 3/8 in bit, 4 in deep, 2 to 3 ft up", "Tap in a #4 plug"]} />
+  <SheetRows title="New hole" ordered lines={["Drill one hole, 2 to 3 ft up: 3/8 in bit", "4 in deep, or a third of the trunk if that is less", "Tap in a #4 plug"]} />
+  <RowCard><OpenRow name="Thin palm" note="Christmas, areca" value="9/32 in bit, #3 plug" /></RowCard>
   <SheetRows title="Same hole as last time" ordered lines={["Pull the old plug", "3/16 in bit: ½ in deeper", "3/8 in bit: ½ in deeper", "Tap in a new #4 plug"]} />
   <RowCard><OpenRow name="Move to a new hole" value="Every 3 to 4 treatments" /></RowCard>
   <SheetRows title="Inject" ordered lines={["Needle in the plug", "Give the whole dose. A full push is 1 tsp", "Stay with the palm until it is all in", "Needle out. The plug stays"]} />
   <RowCard title="Leaks, or will not go in"><OpenRow name="Stop. Set the plug or needle again" note="Write down how much went in, and why" /></RowCard>
-  <SheetRows title="Next palm" lines={["Disinfect the bit and the needle first"]} />
+  <SheetRows title="Next palm" ordered lines={["Wipe the bit and the needle with rubbing alcohol", "Let them dry"]} />
 </>;
 
 const InjectFinish = ({ visit, finds, find }) => {

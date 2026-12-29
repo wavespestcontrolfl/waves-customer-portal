@@ -2,12 +2,13 @@
 
 /**
  * Powderpost beetle treatment (one-time). What is infested picks the treatment:
- *   bare floor, open wall framing    Bora-Care, sold as the existing `bora_care` line (borate needs bare wood)
- *   finished trim, raised wood floor heat, priced here and held for the owner's review
- *   furniture                        an outside chamber: its cost x 1.25
+ *   bare floor, open wall framing    Bora-Care + $100, sold as the existing `bora_care` line (borate needs bare wood)
+ *   finished trim, raised wood floor heat, on the bed bug heat sizes, held for the owner's review
+ *   furniture                        an outside chamber: its cost x 1.25, unless it is cheaper to replace
  *   floor on a slab, behind drywall  a quote after an inspection (a slab pulls the heat out of the wood)
  */
 const { POWDERPOST_BEETLE } = require('./constants');
+const { heatPriceForSqFt } = require('./bed-bug-prices');
 
 const LINE = { service: 'powderpost_beetle', catalogServiceKey: 'powderpost_beetle', warnings: [] };
 // Its own library row, so a booked visit says whether it is heat at the home or furniture sent out.
@@ -30,6 +31,7 @@ function beetleServicesFromOptions(o = {}) {
         floorBase: o.beetleFloorBase,
         areaSqFt: o.beetleAreaSqFt,
         subcontractCost: o.beetleSubcontractCost,
+        replacementCost: o.beetleReplacementCost,
         priceReviewed: o.beetlePriceReviewed === true,
       },
     };
@@ -40,6 +42,7 @@ function beetleServicesFromOptions(o = {}) {
       surfaceLinearFt: walls ? o.beetleWallLinearFt : o.beetleAreaSqFt,
       surfaceHeightFt: walls ? (o.beetleWallHeightFt || 8) : 1,
       treatmentType: 'curative',
+      beetleWork: true,
     },
   };
 }
@@ -50,27 +53,47 @@ function quoteLine(reason, extra = {}) {
   };
 }
 
-function priceFurniture(options) {
+const chamberPrice = (options) => {
   const cost = options.operatorAdjustmentsAllowed === false ? null : positive(options.subcontractCost);
-  if (!cost) return quoteLine('Furniture is treated at an outside chamber. Enter their cost to price it.', FURNITURE);
+  return cost && Math.ceil(cost * POWDERPOST_BEETLE.subcontractMarkup);
+};
+
+function priceFurniture(options) {
+  const price = chamberPrice(options);
+  if (!price) return quoteLine('Furniture is treated at an outside chamber. Enter their cost to price it.', FURNITURE);
   return {
-    ...LINE, ...FURNITURE, treatment: 'CHAMBER',
-    price: Math.ceil(cost * POWDERPOST_BEETLE.subcontractMarkup),
+    ...LINE, ...FURNITURE, treatment: 'CHAMBER', price,
     onSiteMinutes: POWDERPOST_BEETLE.furnitureOnSiteMinutes,
     detail: 'Furniture treated at an outside chamber', quoteRequired: false,
   };
 }
 
+// Staff advice, shown beside the estimate and never on its line, which the customer's page can read: furniture that costs less than
+// twice our price to replace is not worth treating (owner 2026-12-28). With no chamber cost yet, it names the most that is worth paying.
+function furnitureReplaceAdvice(services = {}) {
+  const options = services.powderpostBeetle;
+  const replacement = options?.item === 'furniture' ? positive(options.replacementCost) : null;
+  if (!replacement) return null;
+  const { subcontractMarkup, worthTreatingMultiple } = POWDERPOST_BEETLE;
+  const price = chamberPrice(options);
+  const inspect = 'Offer an inspection of the other wood.';
+  if (!price) {
+    const most = Math.floor(replacement / worthTreatingMultiple / subcontractMarkup);
+    return `Recommend replacing it unless the chamber charges $${most.toLocaleString('en-US')} or less. ${inspect}`;
+  }
+  return replacement < price * worthTreatingMultiple ? `Recommend replacing it. ${inspect}` : null;
+}
+
 function priceHeat(options) {
-  const { heat } = POWDERPOST_BEETLE;
   const area = positive(options.areaSqFt);
   if (!area) return quoteLine('Enter the room size to price the heat treatment.', { requiresMeasurement: true });
-  if (area > heat.maxSqFt) return quoteLine(`Rooms over ${heat.maxSqFt} sq ft are quoted after an inspection.`, { areaSqFt: area });
+  const price = heatPriceForSqFt(area);
+  if (price === null) return quoteLine('Rooms over 600 sq ft are quoted after an inspection.', { areaSqFt: area });
   const reviewed = options.operatorAdjustmentsAllowed !== false && options.priceReviewed === true;
   return {
     ...LINE, treatment: 'HEAT', areaSqFt: area,
-    price: heat.basePrice + Math.ceil(Math.max(0, area - heat.includedSqFt)) * heat.perExtraSqFt,
-    onSiteMinutes: heat.onSiteMinutes,
+    price,
+    onSiteMinutes: POWDERPOST_BEETLE.heat.onSiteMinutes,
     detail: `Heat treatment of ${HEAT_SCOPE[options.item]}, ${area.toLocaleString('en-US')} sq ft`,
     quoteRequired: false,
     // The hold: an estimate with an unresolved approval cannot be sent or accepted (estimate-delivery-options.js).
@@ -105,4 +128,4 @@ function addBeetleServices(services, o) {
   Object.assign(services, added);
 }
 
-module.exports = { addBeetleServices, pricePowderpostBeetle };
+module.exports = { addBeetleServices, pricePowderpostBeetle, furnitureReplaceAdvice };

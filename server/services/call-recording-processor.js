@@ -57,7 +57,7 @@ const {
 } = require('./call-realtor-buyer');
 const {
   resolveCallerEmailsForPayerCheck,
-  persistUnresolvedBillingHoldInTrx,
+  persistUnresolvedBillingHoldInTrx, payerWithoutEmail,
   holdCardRequestIfBillingPartyUnresolved,
   stampCallSmsClearanceAndRequestCard,
   runSuppressedDeliveryCardAutoSecure,
@@ -4670,8 +4670,8 @@ function withoutAnsweringStaffName(contacts = [], call = {}) {
 // stamped on the booking — the existing PayerService.resolveForInvoice()
 // precedence (scheduled_service.payer_id ?? customer.payer_id) then routes the
 // completion invoice to the payer's AP inbox with zero further changes. An AP
-// email is REQUIRED: a payer with no inbox can't be invoiced, so we skip (book
-// without a payer) rather than mint an unroutable Bill-To. Gated behind BOTH the
+// email links the payer; one named with only a phone is linked too, and stays
+// "not confirmed" until the office adds the email (owner 2026-12-29). Gated behind BOTH the
 // payer-linking gate AND secondary-contact capture (the payer IS a secondary
 // party). Never throws — a payer-lookup blip must not block the booking.
 async function resolveCallBillingPayer(secondaryContacts, v2Extraction = null, caller = null, call = null) {
@@ -4721,7 +4721,7 @@ async function resolveCallBillingPayer(secondaryContacts, v2Extraction = null, c
     if (distinctEmails.length > 1) {
       logger.warn(`[call-proc] payer linkage: ${distinctEmails.length} distinct billing parties flagged — leaving booking unlinked for review`);
     }
-    return null;
+    return payerWithoutEmail({ emails: distinctEmails, secondaryContacts, v2Extraction, call, withoutAnsweringStaffName, caller }, logger);
   }
   const party = flagged.find((c) => norm(c.email) === distinctEmails[0]);
   if (!party) return null;
@@ -21955,7 +21955,7 @@ const CallRecordingProcessor = {
                   emails: resolveCallerEmailsForPayerCheck({
                     callerEmailPreScrub, extracted, v2CanonicalExtraction, contactPhone, callerPhones: callerPhonesForPayer, secondaryContacts: callSecondaryContacts, call, withoutAnsweringStaffName,
                   }),
-                  phones: callerPhonesForPayer,
+                  phones: callerPhonesForPayer, customer, firstName: extracted.first_name || v2CallerForPayer.first_name, lastName: extracted.last_name || v2CallerForPayer.last_name,
                 },
                 call,
               ));

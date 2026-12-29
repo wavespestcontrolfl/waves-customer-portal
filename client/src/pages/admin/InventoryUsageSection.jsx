@@ -2,7 +2,7 @@
 import { Fragment, useState } from "react";
 import { Badge, Button, Card, Checkbox, Field, Input, Select, cn } from "../../components/ui";
 import { BesideProductPhoto } from "../../components/ProductPhoto";
-import { unitText } from "./inventoryCompactHelpers";
+import { unitCostText, unitText } from "./inventoryCompactHelpers";
 
 const HEALTH_BADGE = { healthy: ["neutral", "Ready"], warning: ["warn", "Needs prices"] };
 const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
@@ -87,7 +87,7 @@ function UsageDetails({ product, onEdit, onRemove }) {
       <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1">
         {Number(product.usagePer1000sf) > 0 && <Fact label="Per 1,000 sq ft">{amountText(product.usagePer1000sf, product.usageUnit)}</Fact>}
         <Fact label="Cost">{product.costPerApp ? `$${product.costPerApp.toFixed(2)}` : "—"}</Fact>
-        <Fact label="Best price">{product.bestPrice ? `$${Number(product.bestPrice).toFixed(2)}` : "—"}</Fact>
+        <Fact label="Best unit cost">{product.bestPrice ? unitCostText({ ...product, price: product.bestPrice }) : "—"}</Fact>
       </dl>
       <div className="grid grid-cols-2 gap-2 md:w-80">
         <Button variant="ghost" className="w-full" aria-label={`Remove ${product.productName}`} onClick={onRemove}>Remove</Button>

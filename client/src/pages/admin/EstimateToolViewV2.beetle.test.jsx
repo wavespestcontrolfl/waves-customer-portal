@@ -6,7 +6,8 @@ import { MemoryRouter } from "react-router-dom";
 import { cleanup, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import EstimateToolViewV2 from "./EstimateToolViewV2";
-import { openQuestion, serviceByKey } from "../../lib/estimateServiceCatalog";
+import { openQuestion, selectedServices, serviceByKey } from "../../lib/estimateServiceCatalog";
+import { priceRows } from "../../lib/estimatePriceRows";
 
 configure({ asyncUtilTimeout: 15000 });
 vi.setConfig({ testTimeout: 30000 });
@@ -23,6 +24,7 @@ beforeEach(() => {
       return Promise.resolve(reply({
         recurring: { tier: "Bronze", grandTotal: 0, annualAfterDiscount: 0, services: [] },
         oneTime: { total: 449, items: [] }, results: {}, totals: { year2mo: 0, year1: 449 },
+        beetleFurnitureAdvice: "Recommend replacing it. Offer an inspection of the other wood.",
         bedBugMethodPrices: { CHEMICAL: 449, HEAT: 1150, HYBRID: null },
       }));
     }
@@ -45,12 +47,12 @@ describe("the beetle fields", () => {
     ["open_walls", ["beetleWallLinearFt", "beetleWallHeightFt"]],
     ["finished_trim", ["beetleAreaSqFt"]],
     ["finished_floor", ["beetleFloorBase"]],
-    ["furniture", ["beetleSubcontractCost"]],
+    ["furniture", ["beetleReplacementCost", "beetleSubcontractCost"]],
     ["concealed", []],
   ])("%s asks only what its price needs", (item, shown) => {
     open();
     type("beetleItem", item);
-    const all = ["beetleFloorBase", "beetleAreaSqFt", "beetleWallLinearFt", "beetleWallHeightFt", "beetleSubcontractCost"];
+    const all = ["beetleFloorBase", "beetleAreaSqFt", "beetleWallLinearFt", "beetleWallHeightFt", "beetleReplacementCost", "beetleSubcontractCost"];
     expect(all.filter((name) => field(name))).toEqual(all.filter((name) => shown.includes(name)));
   });
 
@@ -77,8 +79,21 @@ describe("the beetle fields", () => {
     expect(field("beetleAreaSqFt")).toBeInTheDocument();
     expect(review()).toBeNull();
     type("beetleItem", "furniture");
+    expect(field("beetleReplacementCost")).toBeInTheDocument();
     expect(field("beetleSubcontractCost")).toBeNull();
   });
+});
+
+it("shows the replace advice on furniture only, and sends the replacement cost", async () => {
+  open();
+  type("beetleItem", "furniture");
+  type("beetleReplacementCost", "500");
+  fireEvent.change(field("homeSqFt") || screen.getAllByLabelText("Home Sq Ft")[0], { target: { value: "1400" } });
+  fireEvent.click(screen.getAllByRole("button", { name: "Generate Estimate" })[0]);
+  expect(await screen.findByText(/^Recommend replacing it/)).toBeInTheDocument();
+  expect(calculated[0].options).toMatchObject({ beetleReplacementCost: "500" });
+  type("beetleItem", "finished_trim");
+  expect(screen.queryByText(/^Recommend replacing it/)).toBeNull();
 });
 
 it("shows the three bed bug prices side by side after pricing", async () => {
@@ -87,6 +102,15 @@ it("shows the three bed bug prices side by side after pricing", async () => {
   fireEvent.change(field("homeSqFt") || screen.getAllByLabelText("Home Sq Ft")[0], { target: { value: "1400" } });
   fireEvent.click(screen.getAllByRole("button", { name: "Generate Estimate" })[0]);
   expect(await screen.findByText("Chemical $449 · Heat $1,150 · Hybrid by quote")).toBeInTheDocument();
+});
+
+it("the quick estimate keeps a beetle job and a separate Bora-Care job apart", () => {
+  const rows = (form, items) => Object.fromEntries(priceRows({ oneTime: { items }, recurring: {}, results: {} }, selectedServices({ svcBeetle: true, ...form })).rows
+    .map((row) => [row.service.key, row.price]));
+  const boraCare = { service: "bora_care", price: 255 };
+  expect(rows({ beetleItem: "finished_trim", svcBoracare: true }, [{ service: "powderpost_beetle", price: 1295 }, boraCare]))
+    .toEqual({ svcBeetle: 1295, svcBoracare: 255 });
+  expect(rows({ beetleItem: "bare_floor" }, [{ service: "bora_care", price: 355 }])).toEqual({ svcBeetle: 355 });
 });
 
 it("the quick estimate asks the same questions in order", () => {

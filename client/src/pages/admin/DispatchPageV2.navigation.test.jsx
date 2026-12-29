@@ -149,7 +149,7 @@ it.each([
   fireEvent.click(screen.getByRole('button', {name:'Next', exact:true}));
   await screen.findByText('Grid date: '+nextDate);
   expect(screen.getByText(nextHeading)).toBeInTheDocument();
-  expect(adminFetch).toHaveBeenCalledWith('/admin/schedule?date='+nextDate, { signal: expect.any(AbortSignal) });
+  expect(adminFetch).toHaveBeenCalledWith('/admin/schedule?date='+nextDate, { dedup: true });
   fireEvent.click(screen.getByRole('button', {name:'Prev', exact:true}));
   await screen.findByText('Grid date: '+date);
   expect(screen.getByText(heading)).toBeInTheDocument();
@@ -163,7 +163,7 @@ it.each([
   fireEvent.click((await screen.findAllByRole('button', {name:mode, exact:true}))[0]);
   fireEvent.click(screen.getByRole('button', {name:'Next', exact:true}));
   (await screen.findAllByRole('button', {name:mode, exact:true}))[0];
-  expect(adminFetch).toHaveBeenCalledWith('/admin/schedule?date='+nextDate, { signal: expect.any(AbortSignal) });
+  expect(adminFetch).toHaveBeenCalledWith('/admin/schedule?date='+nextDate, { dedup: true });
 });
 
 it.each([
@@ -440,7 +440,7 @@ it.each(['success', 'failure', 'new-failure'])('keeps the latest same-day outcom
       if (nextDayLoads === 1) return older.promise;
       if (outcome === 'new-failure') return Promise.reject(new Error('Latest error'));
     }
-    return Promise.resolve(schedulePayload('2026-10-01', 'Current schedule'));
+    return Promise.resolve(schedulePayload(url === '/admin/schedule?date=2026-09-30' ? '2026-09-30' : '2026-10-01', 'Current schedule'));
   });
   const setOpenCreateHandler = vi.fn();
   render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-30']}>

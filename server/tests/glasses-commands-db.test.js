@@ -725,6 +725,49 @@ suite('commands from the glasses', () => {
   });
 
   // The photo of a locked iPhone. Only the file store is faked.
+  describe('the visit he is at', () => {
+    const here = (body = {}, token = pass) => send('POST', '/api/glasses/here', token, body);
+    const at = async (first, over = {}) => {
+      const made = await visitFor(first, 0);
+      await db('scheduled_services').where({ id: made.visitId }).update({ technician_id: owner, status: 'on_site', ...over });
+      return made;
+    };
+    afterEach(() => db('scheduled_services').where({ technician_id: owner }).update({ status: 'completed' }));
+
+    test('is his own visit on site today, with the home and its place; finished, en route or another technician\'s is none', async () => {
+      expect((await here()).body).toEqual({ at: 'none' });
+      const { id, visitId } = await at('Hana', { lat: 27.4, lng: -82.4 });
+      expect((await here()).body).toEqual({ at: 'visit', visit: { id: visitId, customerId: id, customerName: `Hana ${name}`, staffId: owner, lat: 27.4, lng: -82.4 } });
+      for (const change of [{ status: 'completed' }, { status: 'en_route' }, { status: 'on_site', technician_id: null }, { technician_id: owner, scheduled_date: addDays(-1) }]) {
+        await db('scheduled_services').where({ id: visitId }).update(change);
+        expect((await here()).body).toEqual({ at: 'none' });
+      }
+    });
+    test('two homes on site at once: it does not pick one', async () => {
+      await at('Ivo'); await at('Jori');
+      expect((await here()).body).toEqual({ at: 'unsure' });
+    });
+    test('two services at one home: the one the app has stays, else the first', async () => {
+      const { id, visitId } = await at('Kaya');
+      const second = uuid(); made.visits.push(second);
+      await db('scheduled_services').insert({ id: second, customer_id: id, technician_id: owner, scheduled_date: addDays(0), window_start: '11:00', window_end: '12:00', service_type: 'Lawn Care', status: 'on_site' });
+      expect((await here({ visitId: second })).body.visit.id).toBe(second);
+      for (const body of [{}, { visitId: uuid() }, { visitId: 'x' }]) expect((await here(body)).body.visit.id).toBe(visitId);
+    });
+    test('a home of a second address gives no place of the first one', async () => {
+      await db('customers').where({ id: (await at('Lio', { service_address_line1: '9 Other Road', service_address_city: 'Venice', service_address_zip: '34285' })).id }).update({ latitude: 27.4, longitude: -82.4 });
+      expect((await here()).body.visit).not.toHaveProperty('lat');
+    });
+    test('needs the pass and the switch, and never uses up his commands', async () => {
+      expect((await here({}, staff)).status).toBe(401);
+      for (let i = 0; i < 21; i += 1) await here();
+      expect((await here()).status).toBe(429);
+      expect((await say('hello')).status).not.toBe(429);
+      process.env.GATE_GLASSES_COMMANDS = 'false';
+      expect((await here()).status).toBe(404);
+    });
+  });
+
   describe('a photo', () => {
     const jpeg = (mark = crypto.randomBytes(8)) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), mark]);
     const takenAt = '2026-12-28T15:04:05Z';
@@ -882,6 +925,43 @@ suite('commands from the glasses', () => {
   });
 
   // Only the completion itself is faked: it texts, bills and renders. Its card, its bill and its checks are the real ones.
+  describe('on my way', () => {
+    let going;
+    beforeAll(() => { process.env.GATE_IB_EN_ROUTE = 'true'; });
+    afterAll(() => { delete process.env.GATE_IB_EN_ROUTE; });
+    beforeEach(() => {
+      delete process.env.GATE_GLASSES_PRESS_FINISH;
+      going = jest.spyOn(require('../routes/admin-schedule'), 'markEnRouteFromBar').mockImplementation(async ({ visitId }) => {
+        await db('scheduled_services').where({ id: visitId }).update({ status: 'en_route', track_state: 'en_route' });
+        return { status: 200, json: { success: true }, messageOutcome: 'sent' };
+      });
+    });
+    afterEach(() => going.mockRestore());
+    async function onMyWay(first) {
+      const { visitId } = await visitFor(first, 0);
+      await db('scheduled_services').where({ id: visitId }).update({ technician_id: owner });
+      mockModel.mockResolvedValueOnce(unknown()).mockResolvedValueOnce(uses('mark_en_route', { appointment_id: visitId })).mockResolvedValue(words('Check the card.'));
+      return { visitId, ...(await say(`I'm on my way to ${first} ${name}`)).body };
+    }
+
+    test('he hears who and which street, nobody is told before two presses, and then once', async () => {
+      const card = await onMyWay('Nia');
+      expect(card).toMatchObject({ ends: 'press', say: expect.stringMatching(new RegExp(`^On the way to Nia ${name}, \\d+ Example Street, .*Press twice to confirm\\.$`)) });
+      expect(going).not.toHaveBeenCalled();
+      const twice = await Promise.all([press(card), press(card)]);
+      expect(twice.map(({ body }) => body.done).sort()).toEqual([false, true]);
+      expect(twice.find(({ body }) => body.done).body.say).toBe(`Done. Nia ${name} was told.`);
+      expect(going).toHaveBeenCalledTimes(1);
+      expect(going.mock.calls[0][0]).toMatchObject({ visitId: card.visitId });
+    }, 30000);
+    test('its own switch turned off after he heard it: nobody is told', async () => {
+      const card = await onMyWay('Oto');
+      process.env.GATE_IB_EN_ROUTE = 'false';
+      try { expect((await press(card)).body.done).toBe(false); } finally { process.env.GATE_IB_EN_ROUTE = 'true'; }
+      expect(going).not.toHaveBeenCalled();
+    }, 30000);
+  });
+
   describe('finishing a visit', () => {
     let complete, product;
     const done = { status: 200, body: { success: true, completionSmsStatus: 'sent' } };

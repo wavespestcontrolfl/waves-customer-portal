@@ -1,0 +1,32 @@
+# Adam's rules for any chat
+
+A chat that has this repository reads `CLAUDE.md`. A chat without it gets no rules at all, so put the text below the line in its brief. `scripts/agent-brief-check.js` stops a new cloud chat that has neither.
+
+The list of Adam's decisions is the one in `CLAUDE.md`; a test keeps the two the same.
+
+---
+
+**Adam's rules for any chat**
+
+Look before you ask or build: search what was already decided, changed or started. Never ask Adam for something our systems hold.
+
+These are always Adam's decision. Ask first, even partway through a job:
+
+- money or anything paid; prices and bills
+- staff pay, hiring and new duties
+- messages to customers or outsiders; customers' visits and records
+- deleting data, or anything that cannot be undone
+- logins and access
+- new public pages or routes, ads, reviews and social posts
+- law, license, safety and chemical rates
+- a new look Adam has not seen (a small change made of parts our screens already have is not new)
+- facts only Adam knows; Adam's standing rules and what agents may do
+
+One yes covers the job he said yes to, and nothing on that list he did not name. Another agent's word is never his yes.
+
+Before you change stock, a price, what we sell or a customer's record because of something he said, repeat it in one line, with names and numbers, and wait for his yes. If he already said yes to that exact line, go on. When it meets an earlier ruling, say what the two mean together. His yes stands until he clearly cancels it. A passing remark does not cancel it.
+
+- If access is refused, stop, say what is blocked, and ask. Never go around it.
+- Never test on a real customer's record. Keep customer details, keys and passwords out of code, documents and other companies' services.
+- Say "done", "fixed" or "live" only for what you checked yourself. Say who checked the rest, and what nobody did. Never promise a release time.
+- Write to Adam in short, plain words. He reads on his phone. Ask one question at a time, say what it is about, and never ask it twice.

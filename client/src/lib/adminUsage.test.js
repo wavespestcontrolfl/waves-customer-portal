@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { cleanup, renderHook } from '@testing-library/react';
+import { beginTabTiming, useTabReady, useTabTimingSession } from '../hooks/useMobileTabTiming';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   normalizeAdminPath,
@@ -137,6 +139,7 @@ describe('trackAdminPageView', () => {
   });
 
   afterEach(() => {
+    cleanup();
     vi.unstubAllGlobals();
     vi.useRealTimers();
     localStorage.clear();
@@ -151,6 +154,19 @@ describe('trackAdminPageView', () => {
     const [, opts] = fetchMock.mock.calls.at(-1);
     return JSON.parse(opts.body);
   }
+
+  it('carries the screen opens measured since the last beacon, once', () => {
+    vi.stubGlobal('requestAnimationFrame', (fn) => { fn(); return 1; });
+    renderHook(() => useTabTimingSession('beacon-staff'));
+    beginTabTiming('schedule');
+    renderHook(() => useTabReady('schedule', true));
+    trackAdminPageView({ pathname: '/admin/pipeline', search: '' });
+    settle();
+    expect(lastBody().opens).toEqual([{ screen: 'schedule', ms: expect.any(Number) }]);
+    trackAdminPageView({ pathname: '/admin/dashboard', search: '' });
+    settle();
+    expect(lastBody()).not.toHaveProperty('opens');
+  });
 
   it('carries the tab build, the start time and build of the server it heard from, and what kept the last page move from reloading the tab for the page that move opened', () => {
     resetPortalVersionForTests();

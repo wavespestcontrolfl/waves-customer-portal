@@ -222,6 +222,21 @@ describe('payment settlement takes ownership from the LOCKED invoice row', () =>
   });
 });
 
+describe('a payment recorded late is dated the day Stripe took the money', () => {
+  const paid = () => mockState.inserts.find((i) => i.table === 'payments').payload;
+
+  test('a success event delivered days later keeps its own day (11:30 PM Eastern on January 31 is still January 31)', async () => {
+    await handlePaymentIntentSucceeded(succeededPI(), Date.parse('2026-02-01T04:30:00Z') / 1000);
+    expect(paid().payment_date).toBe('2026-01-31');
+    expect(JSON.parse(paid().metadata).settled_event_at).toBe('2026-02-01T04:30:00.000Z');
+  });
+
+  test('without an event time it is dated today', async () => {
+    await handlePaymentIntentSucceeded(succeededPI());
+    expect(paid().payment_date).toBe(etDateString());
+  });
+});
+
 // Partial payments (owner 2026-10-29): money received by hand earlier on the same invoice stays in the bill when a card/ACH payment
 // completes it. total = cash + credit + the earlier parts, and the column that holds money received on a still-open invoice resets.
 describe('a part payment already on the invoice survives the settlement rewrite', () => {

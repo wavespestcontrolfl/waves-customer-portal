@@ -15,11 +15,13 @@
  * whether its build is not the one this server serves, and the code name of
  * what kept its last page move from reloading it (client/src/lib/portalReload.js),
  * kept only for a stale tab. A nightly read-only check reads them (owner
- * 2026-11-19, option A).
+ * 2026-11-19, option A). opens is never stored: a known screen id and its
+ * milliseconds go to the log, with no staff member on the line.
  */
 const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
+const logger = require('../services/logger');
 const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
 const { getTimingSummary } = require('../middleware/admin-timing');
 const { parseETDateTime, etDateString, addETDays } = require('../utils/datetime-et');
@@ -98,7 +100,7 @@ const ROUTE_WORD_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 // route table by the drift test in admin-usage-routes.test.js, which parses
 // App.jsx — when you add an admin route, that test tells you to add it here.
 const KNOWN_PAGE_KEYS = new Set([
-  'accounting', 'ads', 'agent-decisions', 'agent-estimate', 'agents', 'alerts', 'auto-dispatch',
+  'accounting', 'ads', 'agent-decisions', 'agent-estimate', 'agents', 'alerts', 'approvals', 'auto-dispatch',
   'banking', 'bid-desk', 'bid-kit', 'bids', 'billing-recovery', 'blog', 'call-recordings', 'communications',
   'compliance', 'content-engine', 'content-registry', 'contracts',
   'credentials', 'customers', 'dashboard', 'data-hygiene', 'design-system',
@@ -176,9 +178,21 @@ function tabReloadFields(build, reloadHold, boot, liveBuild) {
   return { stale_build: stale, reload_hold: stale && RELOAD_BLOCKERS.has(reloadHold) ? reloadHold : null };
 }
 
+// How long the phone's bottom-tab screens took to open (client/src/hooks/useMobileTabTiming.js): a screen id and
+// milliseconds, written to the log beside the slow requests. Like the fields above, a wrong shape is dropped.
+const TIMED_SCREENS = new Set(['schedule', 'communications', 'pipeline', 'customers']);
+const MAX_OPENS = 10;
+function logScreenOpens(opens) {
+  if (!Array.isArray(opens)) return;
+  for (const open of opens.slice(0, MAX_OPENS)) {
+    if (!TIMED_SCREENS.has(open?.screen) || !Number.isInteger(open.ms) || open.ms < 0 || open.ms > 30000) continue;
+    logger.info('[admin-timing] screen open', { screen: open.screen, ms: open.ms });
+  }
+}
+
 router.post('/track', async (req, res, next) => {
   try {
-    const { pageKey, path, tab, source, eventType, build, boot, liveBuild, reloadHold } = req.body || {};
+    const { pageKey, path, tab, source, eventType, build, boot, liveBuild, reloadHold, opens } = req.body || {};
 
     if (typeof pageKey !== 'string' || !PAGE_KEY_RE.test(pageKey) || isIdSegment(pageKey)) {
       return res.status(400).json({ error: 'Invalid pageKey' });
@@ -228,6 +242,7 @@ router.post('/track', async (req, res, next) => {
       source: source || null,
       ...tabReloadFields(build, reloadHold, boot, liveBuild),
     });
+    logScreenOpens(opens);
     res.status(204).end();
   } catch (err) { next(err); }
 });

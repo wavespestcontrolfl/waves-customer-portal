@@ -250,8 +250,8 @@ function useMarksSupported(serviceId) {
 }
 
 // `onPhotoSaved({ id, staged, photoType, caption })` runs after each upload; `children` lead the window.
-export default function TechServicePhotosModal({ serviceId, customerName, onClose, darkSurface, defaultPhotoType, onPhotoSaved, children }) {
-  const { portalClasses, inspectionAttr } = useTechSurfacePortal(darkSurface);
+export default function TechServicePhotosModal({ serviceId, customerName, onClose, defaultPhotoType, onPhotoSaved, children }) {
+  const portalClasses = useTechSurfacePortal();
   const isMobile = useIsMobile();
   const [photos, setPhotos] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -375,7 +375,7 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
   // inline layout object.
   return createPortal(
     <UiSurface
-      density="touch" data-inspection-mode={inspectionAttr}
+      density="touch"
       className={cn('tech-visit-surface tech-visit-overlay tech-service-photos', isMobile && 'tech-visit-overlay--fullscreen', ...portalClasses)}
       style={{ '--tech-vh': `1${DVH}` }}
       onClick={(event) => {
@@ -433,7 +433,7 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
           <PhotosOnPhone serviceId={serviceId} staffId={deviceIdentity.staffId} completed={completedVisit} locked={locked} addBlocked={glassesBlocked} onAdd={(file) => uploadSelectedPhoto(file, { photoType, caption })} />
         </div>
       </section>
-      {markTarget && <TechPhotoMarksModal serviceId={serviceId} photo={markTarget} darkSurface={darkSurface} onClose={() => setMarkTarget(null)} />}
+      {markTarget && <TechPhotoMarksModal serviceId={serviceId} photo={markTarget} onClose={() => setMarkTarget(null)} />}
       {confirmDialog}
     </UiSurface>, document.body,
   );

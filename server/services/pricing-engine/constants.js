@@ -2535,7 +2535,9 @@ const SPECIALTY = {
 // is priced as Bora-Care (powderpost-beetle.js).
 // ============================================================
 const POWDERPOST_BEETLE = {
-  heat: { basePrice: 1250, includedSqFt: 200, perExtraSqFt: 1, maxSqFt: 650, onSiteMinutes: 600 },
+  heat: { onSiteMinutes: 600 }, // priced by BED_BUG.newPrices.heatBySqFt (owner 2026-12-28)
+  bareWoodAddOn: 100, // on top of the Bora-Care price
+  worthTreatingMultiple: 2, // furniture that costs less than this many times our price to replace is not worth treating
   subcontractMarkup: 1.25,
   furnitureOnSiteMinutes: 60,
 };
@@ -2553,6 +2555,19 @@ const BED_BUG = {
   maxRecurringDiscountPct: 0,
 
   allowedMethods: ['CHEMICAL', 'HEAT', 'HYBRID'],
+
+  // Owner 2026-12-28, new quotes only (bed-bug-prices.js). Code constants: a Settings edit never moves them.
+  newPrices: {
+    heatBySqFt: [
+      { maxSqFt: 200, price: 1295 },
+      { maxSqFt: 300, price: 1395 },
+      { maxSqFt: 400, price: 1495 },
+      { maxSqFt: 500, price: 1595 },
+      { maxSqFt: 600, price: 1695 },
+    ],
+    sprayWithHeat: 250,
+    chemicalFirstRoomMinimum: 549,
+  },
 
   severity: {
     light: { label: 'Light', visits: 2, multiplier: 1.00, quoteRequired: false },
