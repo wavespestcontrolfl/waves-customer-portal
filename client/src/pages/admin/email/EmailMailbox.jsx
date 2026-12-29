@@ -2,7 +2,7 @@
 import { PayeeName } from "../../../components/admin/BrandLogo";
 import { HoldUntilFresh, PhoneListLoading } from "../../../hooks/usePhoneListReturn";
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, Check, Paperclip, Star } from "lucide-react";
+import { AlertTriangle, Check, Flag, Paperclip, Star } from "lucide-react";
 import { Button, buttonStyles } from "../../../components/ui/Button";
 import { CloseButton } from "../../../components/ui/CloseButton";
 import { SearchInput } from "../../../components/ui/SearchInput";
@@ -111,6 +111,13 @@ function FileChips({ names }) {
   </span>;
 }
 
+const isImportant = (email) => Boolean(email.label_ids?.includes?.("IMPORTANT"));
+
+// Gmail's Important mark, in front of the sender.
+function ImportantFlag({ email }) {
+  return isImportant(email) && <Flag size={14} fill="currentColor" className="mr-1.5 inline-block align-[-1px] text-[var(--waves-gold)]" role="img" aria-label="Important" />;
+}
+
 function StarButton({ email, mailbox, className }) {
   const { handleStar, pendingAction } = mailbox;
   return <Button variant="ghost" onClick={(event) => handleStar(event, email)} disabled={Boolean(pendingAction)} loading={pendingAction === `star:${email.id}`} aria-label={`${email.is_starred ? "Unstar" : "Star"} ${email.subject || "email"}`} aria-pressed={Boolean(email.is_starred)} className={cn("min-w-11 shrink-0 px-2", className)}>
@@ -134,7 +141,7 @@ function EmailMessageRow({ email, mailbox, editor, onOpen, conversationOpen }) {
         <span className="sr-only">Open email:</span>
         <span className="min-w-0 flex-1">
           <span className="flex items-baseline gap-2">
-            <span className={cn("min-w-0 flex-1 truncate text-16", !email.is_read && "font-bold")}>{sender}</span>
+            <span className={cn("min-w-0 flex-1 truncate text-16", !email.is_read && "font-bold")}><ImportantFlag email={email} />{sender}</span>
             <span className={cn("u-nums shrink-0 text-ui-caption", email.is_read ? "text-ink-secondary" : "font-bold text-ink-primary")}>{formatETListTime(email.received_at)}</span>
             {!email.is_read && <span className="h-2 w-2 shrink-0 self-center rounded-full bg-[var(--waves-ocean)]" aria-label="Unread" />}
           </span>
@@ -204,10 +211,11 @@ function LabelSheet({ email, labels, onClose, onPick }) {
 }
 
 function EmailActions({ active, email, mailbox }) {
-  const { removeEmail, handleReclassify, reclassifyLabels, pendingAction } = mailbox;
+  const { removeEmail, handleReclassify, handleImportant, reclassifyLabels, pendingAction } = mailbox;
   const [labelsFor, setLabelsFor] = useState(null);
   return <div className="u-scroll-strip -m-1 flex items-center gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
     {!email.is_archived && <Button onClick={() => removeEmail(email.id, "archive")} disabled={Boolean(pendingAction)} loading={pendingAction === `archive:${email.id}`}>Archive</Button>}
+    <Button aria-pressed={isImportant(email)} onClick={() => handleImportant(email, !isImportant(email))} disabled={Boolean(pendingAction)} loading={pendingAction === `important:${email.id}`}>Important</Button>
     {active && <AskFirstEmailActions key={email.id} email={email} mailbox={mailbox} />}
     <Button aria-haspopup="dialog" onClick={() => setLabelsFor(email.id)} disabled={Boolean(pendingAction)} loading={pendingAction === `reclassify:${email.id}`}>Label</Button>
     {active && labelsFor === email.id && <LabelSheet email={email} labels={reclassifyLabels || []} onClose={() => setLabelsFor(null)}
