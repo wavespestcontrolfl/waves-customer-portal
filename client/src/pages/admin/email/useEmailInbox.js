@@ -84,7 +84,7 @@ function useListQuery() {
 }
 
 // The marks on an email: our star, Gmail's Important, and our snooze.
-function emailMarks({ beginAction, finishAction, setActionFeedback, patchEmail, afterSnooze }) {
+function emailMarks({ beginAction, finishAction, setActionFeedback, patchEmail, isSelected, closeEmail, loadEmails, loadStats }) {
   const handleStar = async (event, email) => {
     event.stopPropagation();
     if (!beginAction(`star:${email.id}`)) return;
@@ -120,7 +120,9 @@ function emailMarks({ beginAction, finishAction, setActionFeedback, patchEmail, 
       const response = await adminFetch(`/api/admin/email/message/${email.id}/snooze`, { method: "POST", body: JSON.stringify({ until }) });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       patchEmail(email.id, await response.json());
-      afterSnooze(email.id, until);
+      if (until && isSelected(email.id)) closeEmail(email.id);
+      loadEmails();
+      loadStats();
       setActionFeedback({ message: until ? `Snoozed until ${formatSendAt(until)}.` : "Back in the inbox." });
     } catch {
       setActionFeedback({ error: true, message: "Could not snooze the email. Try again." });
@@ -382,12 +384,7 @@ export default function useEmailInbox(active, clearDraftResult) {
     showList(next);
   };
 
-  const afterSnooze = (emailId, until) => {
-    if (until && isSelected(emailId)) closeEmail(emailId);
-    loadEmails();
-    loadStats();
-  };
-  const { handleStar, handleImportant, handleSnooze } = emailMarks({ beginAction, finishAction, setActionFeedback, patchEmail, afterSnooze });
+  const marks = emailMarks({ beginAction, finishAction, setActionFeedback, patchEmail, isSelected, closeEmail, loadEmails, loadStats });
 
   const removeEmail = async (emailId, action) => {
     if (!beginAction(`${action}:${emailId}`)) return;
@@ -600,9 +597,7 @@ export default function useEmailInbox(active, clearDraftResult) {
     // selection effect returns before it would switch the tab.
     showEmailById: (id) => { showList("inbox"); selectMessageId(id); },
     closeEmail,
-    handleStar,
-    handleImportant,
-    handleSnooze,
+    ...marks,
     removeEmail,
     handleReclassify,
     reclassifyLabels,
