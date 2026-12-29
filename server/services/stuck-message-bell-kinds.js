@@ -28,10 +28,11 @@ const isTest = (name) => INTERNAL_TEST_CUSTOMERS.includes(name.toLowerCase());
 const customerLink = (row) => `/admin/customers?customerId=${row.customer_id}&tab=comms`;
 const customerSubject = (row) => ({ type: 'customer', id: String(row.customer_id) });
 
-// A text the provider took for this customer from this sender since the mark was made.
-const noTextSince = (query, sender, mark) => query.whereNotExists(function accepted() {
+// A text the provider took from this sender since the mark was made. `record` ties it to this very record: a customer can
+// have two visits or two documents, and a text about one says nothing about the other.
+const noTextSince = (query, sender, mark, record) => query.whereNotExists(function accepted() {
   this.select(1).from('messaging_audit_log as a').where('a.entry_point', sender).whereNotNull('a.sent_at')
-    .whereRaw('a.customer_id = c.id').whereRaw('a.created_at >= ??', [mark]);
+    .whereRaw('a.customer_id = c.id').whereRaw(record).whereRaw('a.created_at >= ??', [mark]);
 });
 
 // An email the provider took: `match` ties the row to the record. With a mark, only one sent since then counts.
@@ -72,7 +73,8 @@ const SENDERS = [
   },
   {
     prefix: 'stuck-balance-reminder:', category: 'billing', area: 'Billing', what: 'balance reminder', id: 'v.id', mark: 'v.balance_reminder_sent_at',
-    rows: (conn) => noEmail(noTextSince(withCustomer(conn('scheduled_services as v'), 'v.customer_id'), 'previsit_balance_reminder', 'v.balance_reminder_sent_at'),
+    rows: (conn) => noEmail(noTextSince(withCustomer(conn('scheduled_services as v'), 'v.customer_id'), 'previsit_balance_reminder', 'v.balance_reminder_sent_at',
+      "a.metadata->>'scheduled_service_id' = v.id::text"),
       "m.idempotency_key = 'billing.previsit_balance:' || v.id::text")
       .whereIn('v.status', LIVE_VISITS).where('v.scheduled_date', '>=', etDateString())
       // An earlier try can have delivered it: the ledger keeps that on its own row.
@@ -84,19 +86,23 @@ const SENDERS = [
   },
   {
     prefix: 'stuck-review-reminder:', category: 'customer', area: 'Customers', what: 'review reminder', id: 'r.id', mark: 'r.followup_reserved_at',
-    rows: (conn) => noTextSince(withCustomer(conn('review_requests as r'), 'r.customer_id'), 'review_request_followup', 'r.followup_reserved_at')
+    rows: (conn) => noTextSince(withCustomer(conn('review_requests as r'), 'r.customer_id'), 'review_request_followup', 'r.followup_reserved_at',
+      "a.metadata->>'review_request_id' = r.id::text")
       .whereNull('r.followup_delivered_at').whereNull('r.rated_at').whereRaw('c.has_left_google_review IS NOT TRUE'),
   },
   {
     prefix: 'stuck-moving-text:', category: 'customer', area: 'Customers', what: 'moving text', id: 'm.id', mark: 'm.pause_reminder_at',
-    rows: (conn) => noTextSince(withCustomer(conn('customer_moves as m'), 'm.customer_id'), 'moving_address_reminder', 'm.pause_reminder_at')
-      .whereNull('m.pause_reminder_sent').whereNull('m.closed_at').whereNull('m.paused_at').where('m.move_out_date', '>=', etDateString()),
+    rows: (conn) => noTextSince(withCustomer(conn('customer_moves as m'), 'm.customer_id'), 'moving_address_reminder', 'm.pause_reminder_at',
+      "a.metadata->>'move_id' = m.id::text")
+      // The text asks for the new address: once it is in, or the move is over, nobody has to ask again.
+      .where('m.status', 'submitted').whereNull('m.normalized_address').whereNull('m.pause_reminder_sent').whereNull('m.closed_at').whereNull('m.paused_at').where('m.move_out_date', '>=', etDateString()),
   },
   {
     prefix: 'stuck-estimate-email:', category: 'estimate', area: 'Estimates', what: 'follow-up email', id: 'k.id', mark: 'k.updated_at',
     rows: (conn) => noEmail(conn('estimate_second_look_sends as k').join('estimates as e', 'e.id', 'k.estimate_id').where('k.status', 'claimed'),
       "m.idempotency_key = 'estimate_second_look:' || k.batch_key || ':' || e.id::text")
-      .whereNull('e.accepted_at').whereNull('e.archived_at').whereNotIn('e.status', ['accepted', 'declined'])
+      .whereNull('e.accepted_at').whereNull('e.archived_at').whereIn('e.status', ['sent', 'viewed'])
+      .whereRaw('(e.expires_at IS NULL OR e.expires_at > now())')
       .select('e.id as estimate_id', 'e.customer_name as first_name'),
     link: (row) => `/admin/estimates?estimateId=${row.estimate_id}`, subject: (row) => ({ type: 'estimate', id: String(row.estimate_id) }),
   },
@@ -116,7 +122,8 @@ const SENDERS = [
     prefix: 'stuck-lead-email:', category: 'lead', area: 'Leads', what: 'follow-up email', id: 'k.id', mark: 'k.updated_at',
     rows: (conn) => noEmail(conn('lead_followup_winback_sends as k').join('leads as l', 'l.id', 'k.lead_id').where('k.status', 'claimed'),
       "m.idempotency_key = 'lead_followup_winback:' || k.batch_key || ':' || l.id::text")
-      .whereNull('l.deleted_at').whereNull('l.converted_at').select('l.id as lead_id', 'l.first_name', 'l.last_name'),
+      .whereNull('l.deleted_at').whereNull('l.converted_at').whereIn('l.status', ['unresponsive', 'new', 'contacted'])
+      .whereRaw("COALESCE(l.lost_reason, 'no_response') = 'no_response'").select('l.id as lead_id', 'l.first_name', 'l.last_name'),
     link: (row) => `/admin/leads?lead=${row.lead_id}`, subject: (row) => ({ type: 'lead', id: String(row.lead_id) }),
   },
   {
@@ -132,7 +139,7 @@ const SENDERS = [
     // The link is made right before the send, so a claim with a link and no "sent" event is the one never taken again.
     prefix: 'stuck-document-reminder:', category: 'customer', area: 'Customers', what: 'document reminder', id: 'k.id', mark: 'k.created_at',
     rows: (conn) => noEmail(noTextSince(withCustomer(conn('customer_contract_events as k').join('customer_contracts as d', 'd.id', 'k.contract_id'), 'd.customer_id'),
-      'document_request_manual_reminder', 'k.created_at'), "m.trigger_event_id = 'customer_contract:' || d.id::text", 'k.created_at')
+      'document_request_manual_reminder', 'k.created_at', "a.metadata->>'contractId' = d.id::text"), "m.trigger_event_id = 'customer_contract:' || d.id::text", 'k.created_at')
       .where('k.event_type', 'reminder_claimed').whereIn('d.status', ['sent', 'viewed'])
       .whereRaw('(d.share_token_expires_at IS NULL OR d.share_token_expires_at > now())')
       .whereExists(function linked() {
@@ -150,7 +157,14 @@ const SENDERS = [
     rows: (conn) => withCustomer(conn('sms_log as k'), 'k.customer_id').where('k.status', 'sending')
       .whereRaw("k.metadata->>'billing_text_leg_claim' = 'true'").whereRaw("k.metadata->>'release_pending' IS DISTINCT FROM 'true'")
       .whereRaw("k.metadata->>'acceptedProviderMessageId' IS NULL")
-      .whereRaw("starts_with(k.metadata->>'notificationEventKey', 'termite_annual_renewal_charge_failed:')"),
+      .whereRaw("starts_with(k.metadata->>'notificationEventKey', 'termite_annual_renewal_charge_failed:')")
+      // Paid, or the renewal is no longer waiting for a payment: the text about it is moot.
+      .whereNotExists(function settledTerm() {
+        this.select(1).from('annual_prepay_terms as t').leftJoin('invoices as i', 'i.id', 't.prepay_invoice_id')
+          .whereRaw("k.metadata->>'notificationEventKey' = 'termite_annual_renewal_charge_failed:' || t.id::text")
+          .where((q) => q.where('t.status', '<>', 'payment_pending').orWhereIn('i.status', CLOSED_INVOICES));
+      }).select(conn.raw("k.metadata->>'notificationEventKey' as event_key")),
+    needed: async (conn, row) => !(await require('./messaging/billing-text-leg-dedupe').findAcceptedBillingTextLeg(conn, row.customer_id, row.event_key)),
   },
 ];
 

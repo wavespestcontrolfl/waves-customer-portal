@@ -76,15 +76,15 @@ maybeDescribe('bells for messages that were cut off (live Postgres)', () => {
       const row = await visit({ balance_reminder_sent_at: at, is_recurring: true });
       // Paying clears it: the visit keeps its mark.
       const settle = () => db('invoices').where({ id: bill.id }).update({ status: 'paid' });
-      return { row, settle, wentOut: () => textWentOut('previsit_balance_reminder'), emailed: () => emailWentOut({ idempotency_key: `billing.previsit_balance:${row.id}` }) };
+      return { row, settle, wentOut: (id = row.id) => textWentOut('previsit_balance_reminder', { metadata: { scheduled_service_id: id } }), emailed: () => emailWentOut({ idempotency_key: `billing.previsit_balance:${row.id}` }) };
     }],
     ['stuck-review-reminder:', "Pat Fixture's review reminder may not have sent", async (at) => {
       const row = await insert('review_requests', { token: randomUUID(), customer_id: customer.id, followup_sent: true, followup_reserved_at: at });
-      return { row, settle: () => db('review_requests').where({ id: row.id }).update({ followup_reserved_at: null, followup_delivered_at: new Date() }), wentOut: () => textWentOut('review_request_followup') };
+      return { row, settle: () => db('review_requests').where({ id: row.id }).update({ followup_reserved_at: null, followup_delivered_at: new Date() }), wentOut: (id = row.id) => textWentOut('review_request_followup', { metadata: { review_request_id: id } }) };
     }],
     ['stuck-moving-text:', "Pat Fixture's moving text may not have sent", async (at) => {
       const row = await insert('customer_moves', { customer_id: customer.id, token: randomUUID(), status: 'submitted', move_out_date: nextWeek(), pause_reminder_at: at });
-      return { row, settle: () => db('customer_moves').where({ id: row.id }).update({ pause_reminder_sent: false }), wentOut: () => textWentOut('moving_address_reminder') };
+      return { row, settle: () => db('customer_moves').where({ id: row.id }).update({ pause_reminder_sent: false }), wentOut: (id = row.id) => textWentOut('moving_address_reminder', { metadata: { move_id: id } }) };
     }],
     ['stuck-estimate-email:', "Pat Fixture's follow-up email may not have sent", async (at) => {
       const estimate = await insert('estimates', { customer_id: customer.id, customer_name: 'Pat Fixture', address: '1 Test Way', status: 'sent' });
@@ -110,15 +110,21 @@ maybeDescribe('bells for messages that were cut off (live Postgres)', () => {
       const event = (type, metadata, when) => insert('customer_contract_events', { contract_id: contract.id, customer_id: customer.id, event_type: type, metadata: JSON.stringify(metadata), created_at: when });
       const row = await event('reminder_claimed', { reminderOffsetDays: 3 }, at);
       await event('share_link_created', { action: 'reminder' }, new Date(at.getTime() + 1000));
-      return { row, settle: () => db('customer_contracts').where({ id: contract.id }).update({ status: 'signed' }), wentOut: () => event('reminder_sent', { reminderOffsetDays: 3 }, new Date()), emailed: () => emailWentOut({ trigger_event_id: `customer_contract:${contract.id}` }) };
+      return { row, settle: () => db('customer_contracts').where({ id: contract.id }).update({ status: 'signed' }), wentOut: (id = contract.id) => textWentOut('document_request_manual_reminder', { metadata: { contractId: id } }), emailed: () => emailWentOut({ trigger_event_id: `customer_contract:${contract.id}` }) };
     }],
     ['stuck-renewal-text:', "Pat Fixture's renewal card text may not have sent", async (at) => {
+      const term = await insert('annual_prepay_terms', { customer_id: customer.id, status: 'payment_pending', term_start: nextWeek(), term_end: etDateString(addETDays(new Date(), 370)) });
+      const key = `termite_annual_renewal_charge_failed:${term.id}`;
       const row = await insert('sms_log', {
         customer_id: customer.id, direction: 'outbound', from_phone: 'billing-text-claim', to_phone: '+15555557301', message_body: '',
         message_type: 'billing_text_leg_claim', status: 'sending', created_at: at,
-        metadata: JSON.stringify({ billing_text_leg_claim: true, notificationEventKey: `termite_annual_renewal_charge_failed:${randomUUID()}` }),
+        metadata: JSON.stringify({ billing_text_leg_claim: true, notificationEventKey: key }),
       });
-      return { row, settle: () => db('sms_log').where({ id: row.id }).update({ metadata: db.raw("metadata || '{\"release_pending\": true}'::jsonb") }) };
+      const wentOut = () => insert('sms_log', {
+        customer_id: customer.id, direction: 'outbound', from_phone: '+15555557300', to_phone: '+15555557301', message_body: 'x', status: 'delivered',
+        twilio_sid: `SM${randomUUID()}`, metadata: JSON.stringify({ billingDeliveryLeg: 'sms', notificationEventKey: key }),
+      });
+      return { row, term, wentOut, settle: () => db('sms_log').where({ id: row.id }).update({ metadata: db.raw("metadata || '{\"release_pending\": true}'::jsonb") }) };
     }],
   ];
 
@@ -160,7 +166,7 @@ maybeDescribe('bells for messages that were cut off (live Postgres)', () => {
     expect(await bell(`${prefix}${row.id}`)).toBeUndefined();
   });
 
-  test.each(SENDERS.filter(([prefix]) => !/estimate-email|accepted-copy|lead-email|payment-call|renewal-text/.test(prefix)))('%s stays quiet when the message did go out', async (prefix, _words, make) => {
+  test.each(SENDERS.filter(([prefix]) => !/estimate-email|accepted-copy|lead-email|payment-call/.test(prefix)))('%s stays quiet when the message did go out', async (prefix, _words, make) => {
     const { row, wentOut } = await make(ago(HOURS_AGO));
     await wentOut();
     await run(prefix);
@@ -206,6 +212,29 @@ maybeDescribe('bells for messages that were cut off (live Postgres)', () => {
     const { row } = await cutOffCopy(ago(HOURS_AGO), patch, acceptancePatch);
     await run('stuck-accepted-copy:');
     expect(await bell(`stuck-accepted-copy:${row.id}`)).toBeUndefined();
+  });
+
+  // A customer with two visits, documents, moves or asks: a text about the other one proves nothing about this one.
+  test.each(SENDERS.filter(([prefix]) => /balance-reminder|review-reminder|moving-text|document-reminder/.test(prefix)))('%s still rings when the text that went out was about another record', async (prefix, _words, make) => {
+    const { row, wentOut } = await make(ago(HOURS_AGO));
+    await wentOut(randomUUID());
+    await run(prefix);
+    expect((await bell(`${prefix}${row.id}`)).done_at).toBeNull();
+  });
+
+  test.each([
+    ['stuck-moving-text:', 'the new address is in', ({ row }) => db('customer_moves').where({ id: row.id }).update({ normalized_address: JSON.stringify({ line1: '2 Test Way' }) })],
+    ['stuck-document-reminder:', 'the document records it as sent', ({ row }) => insert('customer_contract_events', { contract_id: row.contract_id, customer_id: customer.id, event_type: 'reminder_sent', metadata: '{}' })],
+    ['stuck-renewal-text:', 'the renewal is paid or dropped', ({ term }) => db('annual_prepay_terms').where({ id: term.id }).update({ status: 'active' })],
+    ['stuck-estimate-email:', 'the estimate has expired', ({ row }) => db('estimates').where({ id: row.estimate_id }).update({ expires_at: ago(5) })],
+    ['stuck-lead-email:', 'staff closed the lead', ({ row }) => db('leads').where({ id: row.lead_id }).update({ status: 'lost', lost_reason: 'price' })],
+  ])('%s clears once %s', async (prefix, _what, change) => {
+    const made = await SENDERS.find(([key]) => key === prefix)[2](ago(HOURS_AGO));
+    await run(prefix);
+    expect((await bell(`${prefix}${made.row.id}`)).done_at).toBeNull();
+    await change(made);
+    await run(prefix);
+    expect((await bell(`${prefix}${made.row.id}`)).done_at).not.toBeNull();
   });
 
   test('a bell still standing after the look-back closes only when its record is settled', async () => {
