@@ -212,6 +212,37 @@ describe("Email workspace feedback and request ownership", () => {
     expect(await screen.findByText("Back from snooze", {}, { timeout: 3000 })).toBeInTheDocument();
   });
 
+  it("keeps the time a snoozed email is back when the search changes", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], shouldAdvanceTime: true });
+    try {
+      const minutes = (count) => act(() => vi.advanceTimersByTimeAsync(count * 60000));
+      overrides.set("/api/admin/email/stats", () => response({ unread: 0, total: 2, snooze_back_in_ms: 60 * 60000 }));
+      mount();
+      await screen.findByText(b.subject);
+      await minutes(59);
+      const counts = calls("/stats").length;
+      fireEvent.change(screen.getByLabelText("Search emails"), { target: { value: "unread" } });
+      await minutes(0.5);
+      expect(calls("/stats")).toHaveLength(counts);
+      await minutes(1);
+      expect(calls("/stats").length).toBeGreaterThan(counts);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("goes back a page when the last email of the last page leaves it", async () => {
+    let onSecond = [b];
+    overrides.set("/api/admin/email/inbox", (url) => response(String(url).includes("page=2") ? { total: 50 + onSecond.length, emails: onSecond } : { total: 50 + onSecond.length, emails: [a] }));
+    overrides.set(`/api/admin/email/message/${b.id}/snooze`, () => { onSecond = []; return response({ snoozed_until: "2099-01-05T13:00:00.000Z" }); });
+    mount();
+    await screen.findByText(a.subject);
+    fireEvent.click(screen.getByText("Next"));
+    await open(b);
+    fireEvent.click(screen.getByText("Snooze"));
+    fireEvent.click(await screen.findByText("Tomorrow morning"));
+    expect(await screen.findByText(a.subject)).toBeInTheDocument();
+    expect(screen.queryByText("No emails found")).not.toBeInTheDocument();
+  });
+
   it("says when a snoozed email comes back, and that one is back", async () => {
     overrides.set("/api/admin/email/inbox", () => response({ total: 2, emails: [{ ...a, snoozed_until: "2099-01-05T13:00:00.000Z" }, { ...b, snoozed_until: "2020-01-06T13:00:00.000Z" }] }));
     overrides.set(`/api/admin/email/message/${a.id}/snooze`, () => response({ snoozed_until: null }));

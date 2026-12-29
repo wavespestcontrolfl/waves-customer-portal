@@ -141,12 +141,23 @@ function emailMarks({ beginAction, finishAction, setActionFeedback, patchEmail, 
 // An inbox left open gets a snoozed email back at its time. The new counts name the next one.
 const LONGEST_TIMER_MS = 2 ** 31 - 1;
 function useSnoozeReturn(active, stats, loadEmails, loadStats) {
+  // Set once per answer: a new search changes loadEmails, and must not start the wait again.
+  const due = useMemo(() => (typeof stats?.snooze_back_in_ms === "number" ? Date.now() + stats.snooze_back_in_ms : null), [stats]);
+  const reload = useRef(null);
+  reload.current = () => { loadEmails(); loadStats(); };
   useEffect(() => {
-    const wait = stats?.snooze_back_in_ms;
-    if (!active || typeof wait !== "number") return undefined;
-    const timer = setTimeout(() => { loadEmails(); loadStats(); }, Math.min(Math.max(wait, 0) + 1000, LONGEST_TIMER_MS));
+    if (!active || due === null) return undefined;
+    const timer = setTimeout(() => reload.current(), Math.min(Math.max(due - Date.now(), 0) + 1000, LONGEST_TIMER_MS));
     return () => clearTimeout(timer);
-  }, [active, stats, loadEmails, loadStats]);
+  }, [active, due]);
+}
+
+// The last email of the last page can leave it: then the list goes back to the last page that has any.
+function useFilledPage(inbox, held, page, setPage) {
+  const emptied = !held && page > 1 && inbox.total > 0 && inbox.emails?.length === 0;
+  useEffect(() => {
+    if (emptied) setPage(Math.ceil(inbox.total / 50));
+  }, [emptied, inbox.total, setPage]);
 }
 
 export default function useEmailInbox(active, clearDraftResult) {
@@ -220,6 +231,7 @@ export default function useEmailInbox(active, clearDraftResult) {
   const [digest, loadDigest, , digestState] = useEmailResource("/api/admin/email/daily-digest", null, KEEP);
   const [inbox, loadEmails, setInbox, inboxState] = useEmailResource(inboxPath, EMPTY_INBOX, KEEP);
   useSnoozeReturn(active, stats, loadEmails, loadStats);
+  useFilledPage(inbox, inboxState.held, page, setPage);
   const [blockedData, loadBlocked, setBlockedData, blockedState] = useEmailResource("/api/admin/email/blocked", EMPTY_BLOCKED, KEEP);
   const emails = inbox.emails || [];
   const total = inbox.total || 0;
@@ -228,11 +240,6 @@ export default function useEmailInbox(active, clearDraftResult) {
     setInbox((current) => ({
       ...current,
       emails: update(current.emails || []),
-    }));
-  const setBlocked = (update) =>
-    setBlockedData((current) => ({
-      ...current,
-      blocked: update(current.blocked || []),
     }));
   const patchEmail = (id, patch) => {
     setEmails((current) =>
@@ -547,7 +554,7 @@ export default function useEmailInbox(active, clearDraftResult) {
     try {
       const response = await adminFetch(`/api/admin/email/blocked/${id}`, { method: "DELETE" });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      setBlocked((current) => current.filter((entry) => entry.id !== id));
+      setBlockedData((current) => ({ ...current, blocked: (current.blocked || []).filter((entry) => entry.id !== id) }));
       setActionFeedback({ message: "Sender unblocked." });
     } catch {
       setActionFeedback({ error: true, message: "Could not unblock the sender. Try again." });
