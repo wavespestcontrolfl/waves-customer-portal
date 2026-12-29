@@ -7,7 +7,7 @@
  *
  * Every POST, PUT, PATCH and DELETE under /api/admin is on it but the ones ScreenChanges.closed() refuses (sign-in,
  * credentials, gates, Claude's own access) and the ones that take a file. `fields` are the body names the handler
- * reads: a hint for the caller, never a check. The screen checks the body itself.
+ * reads, `query` the ones it takes from the address: a hint for the caller, never a check. The screen checks the body itself.
  *
  * Run `npm run claude:open-writes` to add new screens. claude-screen-changes.test.js fails only when a listed change no
  * longer exists, never because a new route is missing here.
@@ -38,8 +38,16 @@ function namesRead(node, names) {
   return FIELD_LIST_RE.test(node.id.name) ? listOf(node.init) : [];
 }
 
-function bodyFields(route) {
+// Names read from the address: req.query.x, or `const { x } = req.query`.
+const isQuery = (node) => node?.type === 'MemberExpression' && !node.computed && node.property.name === 'query' && node.object.name === 'req';
+function queryRead(node) {
+  if (node.type === 'MemberExpression') return !node.computed && isQuery(node.object) ? [node.property.name] : [];
+  return node.type === 'VariableDeclarator' && isQuery(stripDefault(node.init)) ? keysOf(node.id) : [];
+}
+
+function namesTaken(route) {
   const found = new Set();
+  const query = new Set();
   const seen = new Set();
   const follow = ({ fn, info }, names) => {
     if (seen.has(fn)) return;
@@ -47,6 +55,7 @@ function bodyFields(route) {
     scan.walk(fn, (node) => {
       if (node.type === 'VariableDeclarator' && node.id.type === 'Identifier' && isBody(stripDefault(node.init), names)) names.add(node.id.name);
       for (const name of namesRead(node, names)) found.add(name);
+      for (const name of queryRead(node)) query.add(name);
       if (node.type !== 'CallExpression') return;
       const at = node.arguments.findIndex((arg) => isBody(stripDefault(arg), names));
       const local = node.callee.type === 'Identifier' && info.functions.has(node.callee.name);
@@ -58,7 +67,7 @@ function bodyFields(route) {
     });
   };
   for (const start of scan.routeFunctions(route).functions) follow(start, new Set(['body']));
-  return [...found].filter((name) => name && !NOT_A_FIELD.has(name)).sort();
+  return { fields: [...found].filter((name) => name && !NOT_A_FIELD.has(name)), query: [...query].filter(Boolean) };
 }
 
 const takesFile = (route) => route.args.some((arg) => /upload|multer/i.test(arg.callee?.object?.name || arg.callee?.name || arg.name || ''));
@@ -71,7 +80,10 @@ function buildOpenWrites() {
     const key = `${endpoint} ${method}`;
     if (closed(endpoint) || takesFile(route)) continue;
     // One endpoint can have a checking route before its saving one.
-    listed.set(key, { method, endpoint, fields: [...new Set([...(listed.get(key)?.fields || []), ...bodyFields(route)])].sort() });
+    const taken = namesTaken(route);
+    const both = (kind) => [...new Set([...(listed.get(key)?.[kind] || []), ...taken[kind]])].sort();
+    const query = both('query');
+    listed.set(key, { method, endpoint, fields: both('fields'), ...(query.length ? { query } : {}) });
   }
   return [...listed.keys()].sort().map((key) => listed.get(key));
 }

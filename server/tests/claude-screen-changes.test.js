@@ -52,6 +52,21 @@ test('a save the server answered, a refusal and an answer that never came are th
   expect(recordAuditEvent.mock.calls.at(-1)[0].metadata).toMatchObject({ status: null, outcome: 'unknown' });
 });
 
+test.each([[{ success: false, error: 'Voice gate is disabled' }], [{ ok: false }], [{ applied: false }], [{ saved: true, sent: false }], [{ error: 'Not now' }]])('a 200 that says no (%j) is never called done', async (body) => {
+  answers(200, body);
+  expect(await add()).toMatchObject({ changed: 'unknown', answer: body, next: expect.stringContaining('did not happen') });
+  expect(recordAuditEvent.mock.calls.at(-1)[0].metadata.outcome).toBe('unknown');
+});
+
+test('what a screen takes from its address is listed and sent', async () => {
+  const [rule] = find(actor, { words: 'product mix rules' }).changes.filter((row) => row.method === 'DELETE');
+  expect(rule).toMatchObject({ endpoint: '/admin/product-mix-rules/:id', query: ['version'] });
+  expect(listed.find((row) => row.method === 'DELETE' && row.endpoint === '/admin/tech-out/:technicianId').query).toContain('date');
+  await make(actor, { method: 'DELETE', endpoint: rule.endpoint, params: { id: '7' }, query: { version: '3' }, why: 'x' });
+  expect(global.fetch.mock.calls[0][0]).toMatch(/\/api\/admin\/product-mix-rules\/7\?version=3$/);
+  expect(await make(actor, { method: 'DELETE', endpoint: rule.endpoint, params: { id: '7' }, query: { version: {} }, why: 'x' })).toMatchObject({ code: 'invalid_input' });
+});
+
 test('a change that cannot be written down first is never sent, and one refused before that leaves no row', async () => {
   recordAuditEvent.mockRejectedValue(new Error('down'));
   expect((await add()).code).toBe('not_recorded');

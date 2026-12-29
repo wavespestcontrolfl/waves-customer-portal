@@ -47,13 +47,13 @@ function findScreenChanges(actor, { words }) {
   const found = listed.filter((row) => !areaOff(actor, row.endpoint)).map((row) => ({ row, points: score(row) }))
     .filter(({ points }) => points > 0).sort((a, b) => b.points - a.points || a.row.endpoint.length - b.row.endpoint.length);
   return {
-    changes: found.slice(0, MAX_FOUND).map(({ row }) => ({ method: row.method, endpoint: row.endpoint, params: rules.patternParams(row.endpoint), fields: row.fields })),
+    changes: found.slice(0, MAX_FOUND).map(({ row }) => ({ method: row.method, endpoint: row.endpoint, params: rules.patternParams(row.endpoint), fields: row.fields, ...(row.query ? { query: row.query } : {}) })),
     more: found.length > MAX_FOUND,
     note: 'POST adds or runs something, PUT and PATCH edit, DELETE removes. "fields" are the names the screen reads and can be incomplete; with none listed, use the names the record itself shows. Read the record first.',
   };
 }
 
-function plan(actor, { method, endpoint, params }) {
+function plan(actor, { method, endpoint, params, query }) {
   if (process.env.IB_WRITES_DISABLED === 'true') return { error: 'Changes are paused in the portal right now.', code: 'writes_disabled' };
   const row = BY_KEY.get(`${method} ${endpoint}`);
   if (!row || closed(row.endpoint)) return { error: 'There is no such screen change. Use find_screen_changes for the exact method and endpoint.', code: 'unknown_change' };
@@ -61,11 +61,20 @@ function plan(actor, { method, endpoint, params }) {
   if (off) return { error: `${labelOf(off)} is off for Claude in Settings > Access.`, code: 'area_off' };
   const filled = rules.fillPattern(row.endpoint, params || {});
   if (filled.error) return { error: filled.error, code: 'invalid_input' };
-  return closed(filled.path) ? { error: 'That value points at a screen Claude cannot change.', code: 'invalid_input' } : { row, path: filled.path };
+  if (closed(filled.path)) return { error: 'That value points at a screen Claude cannot change.', code: 'invalid_input' };
+  const search = rules.buildSearch(query);
+  return search.error ? { error: search.error, code: 'invalid_input' } : { row, path: `${filled.path}${search.search}` };
 }
 
 const parsed = (text) => { try { return JSON.parse(text); } catch { return null; } };
 const UNKNOWN = Object.freeze({ changed: 'unknown', next: 'It may or may not have happened. Do not send it again. Look the record up and tell the owner what you found.' });
+
+// Some screens answer 200 and say no in the answer ("success": false), sometimes after doing a part of it.
+const SAYS_NO = ['success', 'ok', 'applied', 'saved', 'sent', 'started', 'requested', 'uploaded'];
+const saidNo = (answer) => Boolean(answer?.error) || SAYS_NO.some((key) => answer?.[key] === false);
+const answered = (answer) => (saidNo(answer)
+  ? { changed: 'unknown', answer, next: 'The screen says some or all of this did not happen. Do not send it again. Look the record up and tell the owner what the answer says.' }
+  : { changed: true, answer });
 
 async function send(actor, { row, path }, body) {
   const authorization = actor.authorization();
@@ -77,7 +86,7 @@ async function send(actor, { row, path }, body) {
     });
     const { status, ok } = response;
     const answer = parsed(await response.text());
-    if (ok) return { status, says: { changed: true, answer } };
+    if (ok) return { status, says: answered(answer) };
     if (status >= 400 && status < 500 && status !== 408) return { status, says: { error: errorText(answer, status, authorization), code: 'screen_refused' } };
     return { status, says: UNKNOWN };
   } catch (err) {
@@ -88,14 +97,14 @@ async function send(actor, { row, path }, body) {
 }
 
 /** Sends one screen's save. A change that cannot be written down first is not made. */
-async function makeScreenChange(actor, { method, endpoint, params, body, why }) {
+async function makeScreenChange(actor, { method, endpoint, params, query, body, why }) {
   if (typeof why !== 'string' || !why.trim()) return { error: 'Say in "why" what the owner asked for.', code: 'invalid_input' };
   if (body !== undefined && (!body || typeof body !== 'object' || Array.isArray(body))) return { error: 'body must be an object.', code: 'invalid_input' };
-  const planned = plan(actor, { method, endpoint, params });
+  const planned = plan(actor, { method, endpoint, params, query });
   if (planned.error) return planned;
   const changeId = crypto.randomUUID();
   const row = { actor_type: 'technician', actor_id: actor.id, resource_type: 'claude_screen_change', resource_id: changeId };
-  const facts = { method, endpoint, params: params || {}, fields: Object.keys(body || {}).sort() };
+  const facts = { method, endpoint, params: params || {}, query: query || {}, fields: Object.keys(body || {}).sort() };
   try {
     await recordAuditEvent({ ...row, action: 'claude.screen_change.sent', metadata: { ...facts, why: why.slice(0, 200) }, critical: true });
   } catch {
@@ -122,6 +131,7 @@ const TOOLS = [
         method: { type: 'string', enum: ['POST', 'PUT', 'PATCH', 'DELETE'], description: 'As find_screen_changes gave it.' },
         endpoint: { type: 'string', maxLength: 200, description: 'Exactly as find_screen_changes gave it, with its :names.' },
         params: { type: 'object', additionalProperties: { type: 'string', maxLength: 120 }, description: 'A value for each :name.' },
+        query: { type: 'object', additionalProperties: { type: 'string', maxLength: 200 }, description: 'Only when find_screen_changes lists "query": a value for each name the screen takes from its address.' },
         body: { type: 'object', description: 'The fields to save.' },
         why: { type: 'string', minLength: 1, maxLength: 200, description: 'What the owner asked for, in their words. It is kept with the change.' },
       },
