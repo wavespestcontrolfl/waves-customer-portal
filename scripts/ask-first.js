@@ -84,13 +84,21 @@ const hits = (text, words) => words.filter((word) => wordRx(word).test(text)).le
 
 const newestDate = (text, today) => (text.match(DATE) || []).filter((date) => date <= today).sort().at(-1);
 
-/** Paragraphs, list items and table rows of a doc, each with the heading above it. */
+/**
+ * Paragraphs, list items and table rows of a doc, each with the heading above it. `under` is what it stands
+ * under, the headings and the list item it is indented below: "(owner 2026-12-28)" there covers it too.
+ */
 function docPassages(text) {
-  let heading = '';
-  return text.split(/\n\s*\n|\n(?=\s*(?:[-*]|\d+\.|\||#+)\s)/).flatMap((part) => {
-    if (/^\s*#/.test(part)) heading = oneLine(part.split('\n')[0].replace(/^\s*#+/, ''));
-    return part.trim() ? [{ heading, text: oneLine(part) }] : [];
-  });
+  const headings = [];
+  let item = '';
+  return text.split(/\n\s*\n|\n(?=\s*(?:[-*]|\d+\.|\||#+)\s)/).filter((part) => part.trim()).map((part) => {
+    const level = part.match(/^\s*(#+)\s/)?.[1].length;
+    if (level) headings.splice(level - 1, Infinity, oneLine(part.split('\n')[0].replace(/^\s*#+/, '')));
+    const indented = !level && /^[ \t]+\S/.test(part.replace(/^\n+/, ''));
+    if (!indented) item = level ? '' : oneLine(part);
+    const above = headings.filter(Boolean);
+    return { heading: above.at(-1) || '', under: [...above, indented ? item : ''].join(' '), text: oneLine(part) };
+  }).filter((passage) => !/^(#+ [^#]*$|\|[\s|:-]+$)/.test(passage.text)); // a heading or a table's rule says nothing by itself
 }
 
 const COMMENT_LINE = /^\s*(\/\/|\/?\*|#|--)/;
@@ -150,7 +158,8 @@ function rulingsIn(file, text, today) {
     }));
   }
   const passages = CODE.test(file) ? commentPassages(text) : docPassages(text);
-  return passages.filter((passage) => SETTLES.test(passage.text)).map((passage) => ({ file, title: passage.heading, text: passage.text, today }));
+  return passages.filter((passage) => SETTLES.test(`${passage.under || ''} ${passage.text}`))
+    .map((passage) => ({ file, title: passage.heading, text: passage.text, under: passage.under || '', today }));
 }
 
 /** How well one ruling fits the words, and the part of it to show. A long paragraph is dated, and judged, by that part. */
@@ -158,7 +167,7 @@ function fit(ruling, words) {
   const name = `${ruling.title} ${path.basename(ruling.file)}`;
   const text = excerpt(ruling.text, words);
   const whole = ruling.date !== undefined; // a decision note or section is about one thing, so its words may be far apart
-  const date = whole ? ruling.date : newestDate(text, ruling.today);
+  const date = whole ? ruling.date : newestDate(text, ruling.today) || newestDate(ruling.under, ruling.today);
   return { file: ruling.file, title: ruling.title, text, date, hits: date === undefined ? 0 : hits(`${name} ${whole ? ruling.text : text}`, words), about: hits(name, words) };
 }
 
@@ -224,10 +233,20 @@ function ghJson(args) {
   });
 }
 
+/** Every page of a list. `gh --paginate` can stop after the first page without a word, so it is not used. */
+async function everyPage(gh, route) {
+  const all = [];
+  for (let page = 1; ; page += 1) {
+    const found = await gh([`${route}per_page=100&page=${page}`]);
+    all.push(...found);
+    if (found.length < 100) return all;
+  }
+}
+
 async function openPrs(gh, repo, words, files) {
-  const prs = await gh([`repos/${repo}/pulls?state=open&per_page=100`]);
+  const prs = await everyPage(gh, `repos/${repo}/pulls?state=open&`);
   const checked = await Promise.all(prs.map(async (pr) => {
-    const changed = (await gh([`repos/${repo}/pulls/${pr.number}/files?per_page=100`])).map((entry) => entry.filename);
+    const changed = (await everyPage(gh, `repos/${repo}/pulls/${pr.number}/files?`)).map((entry) => entry.filename);
     const same = changed.filter((file) => files.includes(file));
     const titled = words.length > 0 && hits(`${pr.title} ${pr.head.ref}`, words) === words.length;
     return titled || same.length ? { number: pr.number, title: pr.title, same } : null;
@@ -254,10 +273,20 @@ function askedFile(tracked, query) {
   return { file: matches.length === 1 ? matches[0] : query, live: matches.length === 1, matches };
 }
 
+/** At most two lines of one section, so a long one does not push out the others. The rest is counted. */
+function bySection(rulings) {
+  const sections = new Map();
+  for (const ruling of rulings) {
+    const key = `${ruling.file} ${ruling.title || ruling.text}`;
+    sections.set(key, [...(sections.get(key) || []), ruling]);
+  }
+  return [...sections.values()].flatMap(([first, second, ...rest]) => (second ? [first, { ...second, rest: rest.length }] : [first]));
+}
+
 function rulingLines(found) {
-  const show = (ruling) => `- ${ruling.date || 'no date'}  ${ruling.title ? `${short(ruling.title, 120)}: ` : ''}${ruling.text}\n  ${ruling.file}`;
+  const show = (ruling) => `- ${ruling.date || 'no date'}  ${ruling.title ? `${short(ruling.title, 120)}: ` : ''}${ruling.text}\n  ${ruling.file}${ruling.rest ? ` (${ruling.rest} more lines there)` : ''}`;
   const part = (title, rulings, most = SHOWN) => (rulings.length
-    ? [`${title} (${rulings.length}${rulings.length > most ? `, newest ${most} shown` : ''}):`, ...rulings.slice(0, most).map(show)] : []);
+    ? [`${title} (${rulings.length}${rulings.length > most ? `, the newest shown` : ''}):`, ...bySection(rulings).slice(0, most).map(show)] : []);
   const out = [];
   if (!found.all) out.push('No ruling holds all your words. The closest ones:');
   const parts = [...part('About it', found.about), ...part('Say something was retired or replaced', found.gone), ...part('Mention it', found.mention, 4)];

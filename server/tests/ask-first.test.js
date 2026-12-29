@@ -14,6 +14,8 @@ const FILES = {
   'docs/design/decisions/2026-12-27-trenching-off.md': '# 2026-12-27 — Trenching is off the list\n\nIt is no longer sold.\n',
   'docs/design/decisions/2026-12-28-trenching-back.md': '# 2026-12-28 — Trenching is sold again\n\nThis replaces the note of the day before.\n',
   'docs/trucks.md': `# Trucks\n\nOwner 2026-12-20: a ladder rack stays on. ${FAR} The hitch is red.\n\nOwner 2099-01-01: a ladder is not a hitch.\n`,
+  'docs/advice.md': '# Advice\n\n## Advisors (owner 2026-12-21)\n\nNever send a kumquat outside.\n\n### Which\n\n- One papaya each.\n\n## Rest\n\n- **Fruit (owner 2026-12-22).** Ask.\n  - Peel the mango.\n- Loose lychee.\n',
+  'docs/long.md': `# Long\n\n## Zucchini (owner 2026-12-20)\n\n${[1, 2, 3, 4, 5].map((n) => `- zucchini ${n}`).join('\n')}\n`,
   'server/config/feature-gates.js': 'const a = process.env.GATE_TRENCHING_CARD;\n',
   'server/services/estimate-deposits.js': '/**\n * New deposits are permanently\n * retired (owner ruling 2026-08-10).\n */\nmodule.exports = {};\n',
   'server/routes/pay.js': "const d = require('../services/estimate-deposits');\n",
@@ -38,8 +40,13 @@ afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
 
 const PRS = [{ number: 7, title: 'Tidy payments', head: { ref: 'tidy' } }, { number: 8, title: 'Trenching card', head: { ref: 'x' } }];
 async function gh([route]) {
-  if (route.includes('/files')) return route.includes('/7/') ? [{ filename: 'server/services/estimate-deposits.js' }] : [];
-  if (route.includes('/pulls?')) return PRS;
+  // Each list has a full first page of other things, and what matters on the second.
+  const second = route.endsWith('&page=2');
+  if (route.includes('/files')) {
+    if (!route.includes('/7/')) return [];
+    return second ? [{ filename: 'server/services/estimate-deposits.js' }] : Array(100).fill({ filename: 'other.js' });
+  }
+  if (route.includes('/pulls?')) return second ? PRS : Array.from({ length: 100 }, (_, at) => ({ number: 1000 + at, title: 'Other', head: { ref: 'other' } }));
   if (route.includes('/commits')) return [{ commit: { committer: { date: '2026-08-10T00:00:00Z' }, message: 'Retire deposits (#5)\n\nmore' } }];
   return { items: [{ number: 4, title: 'Trenching merge', closed_at: '2026-12-01T00:00:00Z' }] };
 }
@@ -67,6 +74,19 @@ test('the newest ruling comes first, and several rulings ask for one combined re
   expect(out).toContain('#8 Trenching card');
   expect(out).not.toContain('#7');
   expect(out).toContain('2026-12-01 Trenching merge (#4)');
+});
+
+test('a dated heading or list item covers what stands under it', async () => {
+  expect(await ask('kumquat')).toContain('- 2026-12-21  Advisors (owner 2026-12-21): Never send a kumquat outside.');
+  expect(await ask('papaya')).toContain('- 2026-12-21  Which: - One papaya each.');
+  expect(await ask('mango')).toContain('- 2026-12-22');
+  expect(await ask('lychee')).toContain('None found');
+});
+
+test('one long section takes two lines and says how much more it holds', async () => {
+  const out = await ask('zucchini');
+  expect(out.match(/zucchini \d/g)).toEqual(['zucchini 1', 'zucchini 2']);
+  expect(out).toContain('docs/long.md (3 more lines there)');
 });
 
 test('words far apart in one long paragraph, or dated in the future, are not a ruling on the topic', async () => {
