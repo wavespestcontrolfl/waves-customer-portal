@@ -5,7 +5,7 @@ Context for Claude Code sessions working on the waves-customer-portal monorepo.
 ## Dev Workflow
 
 - **Read [What's true now](docs/whats-true-now.md) first, whole.** It lists what is retired, what replaced it and the newest rulings, with sources. Before you act on an old doc, issue or code comment, or ask Adam about one, check it there and in current code.
-- Work directly in the main session for routine lookups; follow global model-routing rules for any delegated subagents (no retired Claude build workers or `xhigh`/`max` defaults).
+- Work directly in the main session for routine lookups; follow global model-routing rules for any delegated subagents (no retired Claude build workers or `xhigh`/`max` defaults). For advice, see [Advisors and Adam's Mac](#advisors-and-adams-mac-owner-2026-12-28).
 - Start the app only when the authorized task needs runtime verification.
   Read-only audits and explanations do not require startup.
 - Before startup, verify the selected checkout, command hooks, database
@@ -90,6 +90,29 @@ Cloud sessions cannot read the rules on Adam's Mac, so the shared ones are writt
   - facts only Adam knows; Adam's standing rules and what agents may do
 - If one of these waits on Adam, say so and finish the rest.
 - **Full tests before every merge.** The `tests` workflow must finish green on the PR's final commit, and Codex must have passed it (`waves-ship` §4). After a conflict-free merge of `main`, both carry over: comment `/ready`, start no new run. A green `related tests` check (`push-tests`) is not enough. A push does not start `tests`: once Codex passes, add the `run-ci` label, or remove it if it is already there (either one starts a run), and wait for the result. If you cannot start or read that run, do not merge; say so on the PR. GitHub shows the result as the `ready to merge` check, whose text says what is missing; comment `/ready` to check again. The `owner-exception` label skips the Codex half: add it only when Adam says so for that PR, and quote him there. See [the merge lock](docs/merge-lock.md).
+
+## Advisors and Adam's Mac (owner 2026-12-28)
+
+**You have three advisors. Use them on hard calls:** a plan with more than one good answer, a risk to money, records or the schedule, math that must be right, evidence that conflicts, or a problem you failed at twice. Skip them for routine work.
+
+| Advisor | What it is | How to reach it |
+| --- | --- | --- |
+| **Fable** | Claude Fable 5.2 | Every session, cloud included: the Agent tool with `model: "fable"`. This is Adam's standing yes to use that model for advice. |
+| **Astra** | OpenAI's GPT-6.3 Astra | Adam's login on his Mac, through the Codex command line: `codex exec --sandbox read-only`. |
+| **Neon** | Google's Gemini 4 Neon | Adam's login on his Mac. The command is not written down yet: the first session that uses it adds it here. |
+
+- **Fable first.** In a cloud session, connect to the Mac for Astra or Neon when Adam asks for them, or when the call is big enough that a second company's view could change it. A helper agent never connects by itself.
+- **Ask well.** Send the question, the evidence and the files to read, not your own answer. Advice is read-only: an advisor edits, pushes and sends nothing.
+- **Astra and Neon are outside companies.** Never send them customer details, staff details, keys or passwords.
+- **You still decide.** Check what they say in current code. Their yes is never Adam's yes, and never the Codex review. Name who advised in the PR body.
+- **No paid keys.** Never call Astra or Neon through a paid API key without Adam's yes (rule 23).
+- **Cannot reach one?** Ask Fable, say which one you could not reach, and carry on. Never say one advised when it did not.
+
+**The Mac holds only so many cloud sessions at once, so take a place only when you need it.**
+
+- Work in the cloud by default. Connect (`list_computer_folders`, then `request_computer_folder`) only for something that exists only there, such as the Astra and Neon logins, and do the other work first.
+- If it is full or does not answer, say so once, finish everything else and do not keep asking.
+- When you are done with it, tell Adam he can disconnect this session from the Mac. Only he can.
 
 ## Admin UI & Design Systems
 
