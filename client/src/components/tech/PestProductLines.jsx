@@ -21,7 +21,7 @@ import ValueRow from './ValueRow';
 
 const ON = { active: true, waiting: false };
 
-/** The feet the planned gallons come from. A home with none on file is asked for them instead (HomeFeetChoice). */
+/** The feet the planned gallons come from. A home with none on file has no box and is asked nothing. */
 function HomeFeetField({ rows, dosageCtx, locked, onScale }) {
   const { visitId, dosageHints } = dosageCtx;
   const [text, setText] = useState(() => String(visitFeet(dosageCtx) || ''));

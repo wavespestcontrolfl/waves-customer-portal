@@ -1,0 +1,50 @@
+[
+  {
+    "id": "b96a6523424aabc4b88368af",
+    "module": "CustomerDocumentsSection.jsx",
+    "ui": {
+      "file": "client/src/components/admin/CustomerDocumentsSection.jsx",
+      "line": 258,
+      "handler": "readDocuments"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/customers/:param/documents",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "-dmE7467CWqkztkIUyvUUgAsdfocOuCT9GvGosKNJmQ",
+    "tools": [],
+    "evidence": [
+      "client/src/components/admin/customerRecordRoom.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same reads and buttons, moved into named functions.",
+      "reason": "The customer record's own request list and document list. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "4ea8cd720b235edd3a7c2546",
+    "module": "CustomerRequestsPanel.jsx",
+    "ui": {
+      "file": "client/src/components/admin/CustomerRequestsPanel.jsx",
+      "line": 72,
+      "handler": "readRequests"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/requests",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "7USv8HkvRqi37xN5XLXbWXw_ZYe_kPC06DRB3jpnSZM",
+    "tools": [],
+    "evidence": [
+      "client/src/components/admin/customerRecordRoom.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same reads and buttons, moved into named functions.",
+      "reason": "The customer record's own request list and document list. No Intelligence Bar capability is claimed for it."
+    }
+  }
+]

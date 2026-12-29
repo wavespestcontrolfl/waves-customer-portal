@@ -280,8 +280,10 @@ describe('GET /:serviceId/tech-tips', () => {
       sentRows: [
         // pg returns DATE columns as a Date at UTC midnight — the payload
         // carries the calendar day, not that instant
-        { service_date: new Date('2026-08-03T00:00:00.000Z'), tech_tips: [{ id: 'water_bromeliads', copy: 'x', source: 'library' }] },
-        { service_date: '2026-07-01', tech_tips: [{ id: 'water_bromeliads' }, { id: 'light_warm_bulbs' }] },
+        { service_date: new Date('2026-08-03T00:00:00.000Z'), tech_tips: [{ id: 'water_bromeliads', copy: 'x', source: 'library' }], blog_post_url: 'https://x/a/' },
+        // a visit that sent a post and no tip still counts for the post
+        { service_date: '2026-07-20', tech_tips: null, blog_post_url: 'https://x/b/' },
+        { service_date: '2026-07-01', tech_tips: [{ id: 'water_bromeliads' }, { id: 'light_warm_bulbs' }], blog_post_url: 'https://x/a/' },
       ],
       prefs: { irrigation_system: true, watering_days: ['mon', 'thu'], irrigation_run_minutes: null },
       calls,
@@ -296,6 +298,7 @@ describe('GET /:serviceId/tech-tips', () => {
     expect(res.body.groups[0].primary).toBe(true);
     // newest send wins per id
     expect(res.body.lastSent).toEqual({ water_bromeliads: '2026-08-03', light_warm_bulbs: '2026-07-01' });
+    expect(res.body.lastSentPosts).toEqual({ 'https://x/a/': '2026-08-03', 'https://x/b/': '2026-07-20' });
     expect(res.body.conditions).toEqual({ irrigation_on_file: true });
     expect(res.body).not.toHaveProperty('previousRecommendations');
     // read-only: three reads, no writes
@@ -354,7 +357,7 @@ describe('GET /:serviceId/tech-tips', () => {
     const retake = await invoke({ serviceId: 'svc-1' });
     expect(lawnIds(retake)).toEqual(lawnIds(plain));
     const routeSource = require('fs').readFileSync(require('path').join(__dirname, '../routes/admin-dispatch.js'), 'utf8');
-    const read = routeSource.slice(routeSource.indexOf("? await db('lawn_assessments')"), routeSource.indexOf('const lawnRun ='));
+    const read = routeSource.slice(routeSource.indexOf("await db('lawn_assessments')"), routeSource.indexOf('const lawnRun ='));
     expect(read).toContain(".orderBy('created_at', 'desc')");
     expect(read).not.toMatch(/where\([^)]*confirmed_by_tech/);
 
@@ -958,7 +961,8 @@ describe('route wiring contracts', () => {
   });
 
   test('the block is read-only: no writes, comms, or transitions', () => {
-    const start = source.indexOf("router.get('/:serviceId/tech-tips'");
+    // from the helpers the route reads its history and findings with
+    const start = source.indexOf('async function lawnFindingsForVisit(');
     expect(start).toBeGreaterThan(-1);
     const closer = '} catch (err) { next(err); }\n});';
     const end = source.indexOf(closer, start);

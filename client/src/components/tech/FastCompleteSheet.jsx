@@ -779,9 +779,7 @@ function useFastCompleteContext({
     setCtx((prev) => ({ ...prev, products: prev.products.map((product) => withFreshStock(product, fresh)) }));
     return fresh;
   }, [base, request]);
-  // The feet a technician tapped, kept for this home.
-  const saveHomeFeet = useCallback((feet) => request(`${base}/home-feet`, { method: 'POST', body: JSON.stringify({ feet }) }), [base, request]);
-  return { ...ctx, refreshStock, saveHomeFeet };
+  return { ...ctx, refreshStock };
 }
 
 const INERT = { 'aria-hidden': true, inert: '' };
@@ -3044,7 +3042,7 @@ function ProductsSection({
         )}
       </ProductsHead>
       <PickerProductPills pickerProducts={dosageCtx?.pickerProducts} rows={rows} locked={locked} onPick={(item) => addProtocolPickerProduct(item, method)} />
-      <ProductSizingControls rows={rows} dosageCtx={dosageCtx} locked={locked} onScale={scaleRows} />
+      <ProductSizingControls rows={rows} dosageCtx={dosageCtx} />
       {classic ? <div className="tech-visit-tile-grid">
         {rows.map((row) => (
           <ProductTile

@@ -40,6 +40,14 @@ describe('what a sheet starts with', () => {
     expect(suggestedPost(library())).toEqual({ id: 'post-prune' });
     expect(suggestedPost(library({ blogPosts: {} }))).toBeNull();
   });
+  test('a post this customer had waits until every other was sent, even when it is the tip’s own', () => {
+    const blogPosts = { mulch: { url: '/a' }, prune: { url: '/b' }, roof: { url: '/a' } };
+    const next = (lastSentPosts, extra) => suggestedPost(library({ blogPosts, lastSentPosts, ...extra })).url;
+    expect(next({})).toBe('/a');
+    expect(next({ '/a': '2026-11-01' })).toBe('/b');
+    expect(next({ '/a': '2026-11-01', '/b': '2026-12-15' })).toBe('/a');
+    expect(next({ '/a': '2026-12-15', '/b': '2026-11-01' })).toBe('/b');
+  });
   test('no library, nothing', () => {
     expect([suggestedTipId(null), suggestedPost(null)]).toEqual(['', null]);
   });

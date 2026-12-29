@@ -134,7 +134,7 @@ function readNote(note) {
   });
   return { enabled: true, available: true, status: 'read', products, unclear: /pink stuff/i.test(note) ? [{ heard: 'the pink stuff', reason: 'unknown_product' }] : [] };
 }
-// ?feet=215 gives the home its linear feet; without it the sheet says they are missing. ?taurus=limit: at its yearly limit.
+// ?feet=215 gives the home its linear feet; without it the sheet asks nothing. ?taurus=limit: at its yearly limit.
 const previewQuery = new URLSearchParams(window.location.search);
 const previewFeet = Number(previewQuery.get('feet')) || null;
 const TAURUS_YEARLY = previewQuery.get('taurus') === 'limit' ? { count: 4, high: 4, low: 0, eligible: false, year: 2026 } : { count: 1, high: 1, low: 0, eligible: true, year: 2026 };

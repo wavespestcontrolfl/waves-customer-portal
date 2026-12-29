@@ -1,0 +1,26 @@
+[
+  {
+    "id": "a6abcca228aee93f44797e06",
+    "module": "shared admin",
+    "ui": {
+      "file": "client/src/components/schedule/TimeGridDays.jsx",
+      "line": 739,
+      "handler": "readWeek"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/schedule/week",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "xLKBajbHrHUJcsFraXsxFZDIQT-crjg3wLfXXmFbDB8",
+    "tools": [],
+    "evidence": [
+      "client/src/components/schedule/calendarWaiting.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the week grid's existing read, moved into a named function.",
+      "reason": "The Schedule week grid's own read. No Intelligence Bar capability is claimed for it."
+    }
+  }
+]

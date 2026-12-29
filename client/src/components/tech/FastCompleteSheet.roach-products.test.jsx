@@ -182,9 +182,10 @@ describe('the other cockroach visits', () => {
     shows(CROSSCHECK, '0.25 fl oz per gallon');
   });
 
-  test('palmetto bugs at a home with no size on file: the feet are asked', async () => {
+  test('palmetto bugs at a home with no size on file: nothing is asked', async () => {
     await openVisit('palmetto', { feet: null });
-    expect(screen.getByText('Linear feet missing')).toBeTruthy();
+    expect(screen.queryByText('Linear feet missing')).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Feet around the home' })).toBeNull();
   });
 
   test('a follow-up offers Antapex and the gel, both off, and no growth regulator', async () => {
