@@ -140,8 +140,10 @@ const CALL_PAGE = 200;
 const recordingLength = (s) => (s ? ` ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "");
 const CALL_GONE = "The linked call is not in the call log.";
 
-function callListQuery(search, limit = CALL_PAGE) {
-  return search ? `?search=${encodeURIComponent(search)}&limit=1000` : `?days=365&limit=${limit}`;
+// A search reads five times as many at once; Load adds as many again.
+const callsRead = (search, limit) => (search ? limit * 5 : limit);
+function callListQuery(search, limit) {
+  return `?${search ? `search=${encodeURIComponent(search)}` : "days=365"}&limit=${callsRead(search, limit)}`;
 }
 
 function CallSortHeading({ field, label, sort, onChange }) {
@@ -1284,7 +1286,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
           <CallSections
             shown={shown} waiting={waiting} pending={historyPending} failed={historyError} onRetry={loadCalls}
             callBackOnly={callBackOnly} focusCallId={focusCallId} callDone={callDone} parts={parts}
-            onLoadMore={!loadedSearch && historyRows.length >= callLimit ? () => setCallLimit((n) => n + CALL_PAGE) : null}
+            onLoadMore={historyRows.length >= callsRead(loadedSearch, callLimit) ? () => setCallLimit((n) => n + CALL_PAGE) : null}
             sorting={<>
               <CallSortHeading field="received" label="Received" sort={historySort} onChange={setHistorySort} />
               <CallSortHeading field="source" label="Source" sort={historySort} onChange={setHistorySort} />

@@ -10,7 +10,7 @@ const { authenticate } = require('../middleware/auth');
 const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
 const WavesAssistant = require('../services/ai-assistant/assistant');
 const { portalConversationIdentifier, runPortalTurn } = require('../services/ai-assistant/portal-turn');
-const { applyListSearch } = require('../services/list-search-sql');
+const { applyCallSearch } = require('../services/call-search');
 const { cleanSearchInput } = require('../../shared/search-query.cjs');
 const logger = require('../services/logger');
 const { resolveSessionScope, isSecondarySelection } = require('../services/account-properties');
@@ -474,24 +474,7 @@ router.get('/admin/calls', adminAuthenticate, officeMessagesAccess, async (req, 
       const since = new Date(Date.now() - parseInt(days) * 86400000);
       q = q.where('cl.created_at', '>', since);
     } else {
-      q = applyListSearch(q, searchTerm, {
-        nameExprs: [
-          'c.first_name',
-          'c.last_name',
-          'c.company_name',
-        ],
-        textExprs: [
-          'c.first_name',
-          'c.last_name',
-          'c.company_name',
-          "CONCAT_WS(' ', c.first_name, c.last_name)",
-          'cl.from_phone',
-          'cl.to_phone',
-          'c.phone',
-          'cl.transcription',
-        ],
-        phoneExprs: ['cl.from_phone', 'cl.to_phone', 'c.phone'],
-      });
+      q = applyCallSearch(q, searchTerm);
     }
 
     const effectiveLimit = exactId ? 1 : searchTerm ? Math.max(parseInt(limit), 1000) : parseInt(limit);

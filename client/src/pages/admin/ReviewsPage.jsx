@@ -5,7 +5,6 @@ import { useSearchParams } from "react-router-dom";
 import { CompactStatSummary } from "../../components/admin/CompactStatSummary";
 import { BarRows, Exhibit } from "../../components/dashboard/exhibits";
 import { payoutHeadline } from "../../lib/teamHeadlines";
-import { cleanSearchInput, matchesRecordQuery, tokenizeSearch } from "@search-query";
 import {
   CheckCircle2,
   Download,
@@ -1933,7 +1932,7 @@ function applyReplyToReviewsData(prev, reviewId, replyText) {
 
 function matchesReviewFilters(
   r,
-  { filterLocation, filterRating, filterResponded, trimmedSearch },
+  { filterLocation, filterRating, filterResponded },
 ) {
   if (filterLocation !== "all" && r.locationId !== filterLocation) return false;
   if (filterRating !== "all" && r.starRating !== Number(filterRating))
@@ -1944,14 +1943,6 @@ function matchesReviewFilters(
   if (filterResponded === "needs-reply" && (r.reply || r.missingSince))
     return false;
   if (filterResponded === "removed" && !r.missingSince) return false;
-  if (trimmedSearch) {
-    const cleaned = cleanSearchInput(trimmedSearch).toLowerCase();
-    const fields = [r.reviewerName, r.reviewText, r.matchedCustomer?.name];
-    const matches = tokenizeSearch(cleaned).length
-      ? matchesRecordQuery(fields, cleaned)
-      : fields.some((value) => String(value || "").toLowerCase().includes(cleaned));
-    if (!matches) return false;
-  }
   return true;
 }
 
@@ -2198,13 +2189,11 @@ export default function ReviewsPage() {
   } = stats;
 
   // --- Filtering ---
-  const trimmedSearch = search.trim().toLowerCase();
   const filtered = reviews.filter((r) =>
     matchesReviewFilters(r, {
       filterLocation,
       filterRating,
       filterResponded,
-      trimmedSearch,
     }),
   );
 

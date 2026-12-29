@@ -13,6 +13,7 @@ const { withLikes, likeEmail } = require('../services/email/email-like');
 const { copyRecipients } = require('../services/email/copy-recipients');
 const { receiveFile, storeFile, chosenFiles } = require('../services/email/email-files');
 const { applyListSearch } = require('../services/list-search-sql');
+const { wherePeriod } = require('../services/typed-search');
 const { cleanSearchInput } = require('../../shared/search-query.cjs');
 const { emailSearchWords } = require('../services/email/email-search-words');
 const { hasLabelSql, NOT_A_DRAFT_SQL } = require('../services/email/label-sql');
@@ -20,7 +21,7 @@ const { unansweredIds, WAIT_DAYS } = require('../services/email/no-reply');
 const { DRAFT_READY_SQL, readyDraft } = require('../services/email/agent-drafts');
 const logger = require('../services/logger');
 const { publicPortalUrl } = require('../utils/portal-url');
-const { parseETDateTime, etParts, etDateString, etWallClockOccurrences, startOfETDay, addETDays } = require('../utils/datetime-et');
+const { parseETDateTime, etParts, etDateString, etWallClockOccurrences } = require('../utils/datetime-et');
 const { countProcessedInvoices } = require('../services/email/invoice-outcome');
 const {
   createStaffOAuthState,
@@ -84,9 +85,7 @@ const FIELD_COLUMNS = {
 function applyTypedFields(query, { fields, hasFile, since, until }) {
   for (const [field, words] of Object.entries(fields)) query = applyListSearch(query, words, { textExprs: FIELD_COLUMNS[field] });
   if (hasFile) query.where('emails.has_attachments', true);
-  if (since) query.where('emails.received_at', '>=', startOfETDay(since));
-  if (until) query.where('emails.received_at', '<', startOfETDay(addETDays(startOfETDay(until), 1)));
-  return query;
+  return wherePeriod(query, 'emails.received_at', { from: since, to: until });
 }
 // Which mail a request reads: Spam Hold, all mail, the archive or the inbox. A search reads all mail, as Gmail does: archived
 // and sent too, but no spam, trash or held mail. "Unread" and "snoozed" stay in the inbox: put-away newsletters are unread

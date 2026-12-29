@@ -210,4 +210,4 @@ async function setDone(callId, done, { technicianId, only = everyCall }) {
   return row || null;
 }
 
-module.exports = { summary, returned, setDone, whereVoicemail, whereVoicemailList, whereNotReturned, WINDOW_DAYS, RETURNED_IDS_MAX };
+module.exports = { summary, returned, setDone, whereMissed, whereVoicemail, whereVoicemailList, whereNotReturned, WINDOW_DAYS, RETURNED_IDS_MAX };
