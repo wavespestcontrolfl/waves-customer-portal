@@ -59,9 +59,10 @@ function weekdayRun(which, name, today) {
 
 const DAYS_IN = { day: 1, week: 7, month: 30, year: 365 };
 
+const START = /^(in|since|before|after|during) /i;
 const PLAIN_MONTHS = MONTHS.filter((month) => !NAME_MONTHS.has(month)).join('|');
 
-// Each way to write a day or a run of days. The first that reads wins, so the longer ways stand first.
+// Each way to write a day or a run of days. Of two that start at one place the first wins, so the longer ways stand first.
 const WAYS = [
   ['iso', '(\\d{4})-(\\d{1,2})-(\\d{1,2})'],
   ['slashed', '(\\d{1,2})/(\\d{1,2})(?:/(\\d{4}|\\d{2}))?'],
@@ -74,7 +75,7 @@ const WAYS = [
   ['month', `(?:in|since|before|after|during) ${MONTH}`],
   ['last month named', `(?:(?:in|since|before|after|during) )?last ${MONTH}`],
   ['month', `(${PLAIN_MONTHS})`],
-].map(([kind, way]) => [kind, new RegExp(`(?<![\\p{L}\\p{N}/#$-])${way}(?![\\p{L}\\p{N}/-])`, 'iu')]);
+].map(([kind, way]) => [kind, new RegExp(`(?<![\\p{L}\\p{N}/#$-])${way}(?![\\p{L}\\p{N}/@-])`, 'iu')]);
 
 // What the typed parts of one way mean: a day, a run of days, or null when it is not on the calendar.
 function meaning(kind, [a, b, c], today) {
@@ -92,18 +93,21 @@ function meaning(kind, [a, b, c], today) {
   }
 }
 
-// The first way that reads: where it stands in the text and what it means.
+// The first day in the text: where it stands and what it means.
 function firstRun(text, today) {
+  let first = null;
   for (const [kind, pattern] of WAYS) {
     const found = pattern.exec(text);
     const run = found && meaning(kind, found.slice(1).map((part) => part?.toLowerCase()), today);
-    if (run) return { at: found.index, end: found.index + found[0].length, run: typeof run === 'string' ? oneDay(run) : run };
+    if (!run) continue;
+    // "in december 2025" starts at "december", as a way without the "in" does.
+    const starts = found.index + (START.exec(found[0])?.[0].length || 0);
+    if (!first || starts < first.starts) first = { starts, at: found.index, end: found.index + found[0].length, run: typeof run === 'string' ? oneDay(run) : run };
   }
-  return null;
+  return first;
 }
 
 const LEAD = /(?:^|\s)(since|after|before|until|from|on|in|during)[: ]*$/i;
-const START = /^(in|since|before|after|during) /i;
 const THROUGH = /^\s*(?:to|through|thru|until|-|–)\s*$/i;
 
 function bounded(word, { from, to }) {
@@ -116,9 +120,11 @@ function bounded(word, { from, to }) {
 
 // 'invoice since dec 1' -> { from: '2026-12-01', to: null, words: 'invoice' }. No day typed: both null, words as typed.
 function readSearchPeriod(raw, today) {
-  const text = cleanSearchInput(raw);
+  const typed = cleanSearchInput(raw);
+  // Words in quotes are looked for as they stand: "last week" there is no day.
+  const text = typed.replace(/"[^"]*"/g, (quoted) => '\u0000'.repeat(quoted.length));
   const first = firstRun(text, today);
-  if (!first) return { from: null, to: null, words: text };
+  if (!first) return { from: null, to: null, words: typed };
   const lead = LEAD.exec(text.slice(0, first.at)) || START.exec(text.slice(first.at, first.end));
   let { run, end } = first;
   const second = firstRun(text.slice(end), today);
@@ -127,7 +133,7 @@ function readSearchPeriod(raw, today) {
     end += second.end;
   }
   const start = lead?.input.length === first.at ? lead.index : first.at;
-  const words = `${text.slice(0, start)} ${text.slice(end)}`.trim().replace(/\s+/g, ' ');
+  const words = `${typed.slice(0, start)} ${typed.slice(end)}`.trim().replace(/\s+/g, ' ');
   return { ...bounded(lead?.[1].toLowerCase(), run), words };
 }
 

@@ -186,11 +186,14 @@ jest.setTimeout(30000);
     const rows = await database('emails').insert([
       mail('a-inbox', 10), mail('a-put-away', 12, { is_archived: true }), mail('a-sent', 14, labels('SENT')),
       mail('a-spam', 15, labels('SPAM')), mail('a-trash', 16, labels('TRASH')), mail('a-held', 17, { is_archived: true, auto_action: 'spam_quarantined' }),
+      // Trashed here, and Gmail's TRASH label is not read back yet.
+      ...['blocked_sender_trashed', 'spam_trashed_block_pending', 'spam_trashed_after_quarantine'].map((action, at) => mail(`a-swept-${at}`, 18, { is_archived: true, auto_action: action })),
     ]).returning('id');
     const order = async (search) => (await read({ search })).emails.map((email) => email.gmail_id);
     expect(await order('zebraall')).toEqual(['a-sent', 'a-put-away', 'a-inbox']);
     expect(await order('zebraall unread')).toEqual(['a-inbox']);
     expect(await order('zebraall sent')).toEqual(['a-sent']);
+    expect(await order('archived subject:zebraall 11/14/2026')).toEqual(['a-sent']);
     await database('emails').whereIn('id', rows.map((row) => row.id)).del();
   });
 

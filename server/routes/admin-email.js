@@ -91,18 +91,20 @@ function applyTypedFields(query, { fields, hasFile, since, until }) {
 // Which mail a request reads: Spam Hold, all mail, the archive or the inbox. A search reads all mail, as Gmail does: archived
 // and sent too, but no spam, trash or held mail. "Unread" and "snoozed" stay in the inbox: put-away newsletters are unread
 // by the hundred.
-const ALL_MAIL_SQL = `NOT ${hasLabelSql('SPAM', 'TRASH')} AND NOT (COALESCE(emails.auto_action, '') = ANY (?))`;
+// Mail the portal itself trashed keeps its old labels until the next sync.
+const ALL_MAIL_SQL = `NOT ${hasLabelSql('SPAM', 'TRASH')} AND NOT (COALESCE(emails.auto_action, '') = ANY (?))
+  AND NOT (emails.is_archived AND COALESCE(emails.auto_action, '') ~ 'trash(ed|ing)')`;
 function listScope({ category, is_archived: isArchived, is_read: isRead, search }, typed) {
   if (category === 'quarantine') return 'held';
   if (typed.archived || isArchived === 'true') return 'archive';
   const asksForInbox = [category, isArchived, isRead, typed.unread, typed.snoozed].some(Boolean);
   return !asksForInbox && cleanSearchInput(search) ? 'all' : 'inbox';
 }
-function applyScope(query, scope, { search, waiting }) {
+function applyScope(query, scope, { narrowed, waiting }) {
   if (scope === 'held') return query.whereIn('auto_action', SPAM_HOLD_ACTIONS);
   if (scope === 'all') return query.whereRaw(ALL_MAIL_SQL, [SPAM_HOLD_ACTIONS]);
   query.where((mail) => mail.where('is_archived', scope === 'archive').orWhereIn('emails.id', waiting));
-  return scope === 'archive' && !search ? query.whereRaw(PUT_AWAY_SQL) : query;
+  return scope === 'archive' && !narrowed ? query.whereRaw(PUT_AWAY_SQL) : query;
 }
 // A word that stands for several labels: "customer" is scheduling mail too, and "billing" is the Business & Billing view.
 const inClasses = (classes) => `emails.classification IN (${classes.map((name) => `'${name}'`).join(', ')})`;
@@ -297,7 +299,7 @@ router.get('/inbox', async (req, res) => {
     // The plain inbox also holds sent mail nobody has answered.
     const plain = ![category, is_read, is_archived, req.query.search].some(Boolean);
     const waiting = plain ? await unansweredIds(db) : [];
-    let query = applyScope(db('emails').whereRaw(NOT_A_DRAFT_SQL), scope, { search, waiting });
+    let query = applyScope(db('emails').whereRaw(NOT_A_DRAFT_SQL), scope, { narrowed: typed.narrowed, waiting });
     query = applyView(query, { category, is_read });
     query = applyTypedFields(applyTypedStates(query, typed), typed);
     const snooze = snoozeView({ inInbox: scope === 'inbox', search, snoozed: typed.snoozed });
