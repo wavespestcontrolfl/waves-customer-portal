@@ -2,7 +2,7 @@
 
 const { buildWeeklyEmailDecision, weeklyInputsForCustomer, replayWeekPlanForCustomer } = require('../services/irrigation-weekly-email');
 const { renderWeekPlanReport } = require('../services/irrigation-week-plan');
-const { reportEmailWatering } = require('../services/irrigation-treatment-watering');
+const { reportEmailWatering, treatmentStillDue } = require('../services/irrigation-treatment-watering');
 
 const GATE = 'GATE_LAWN_WATERING_IN_EMAILS';
 const JUNE = { now: new Date('2026-06-15T11:00:00Z'), weekEnding: '2026-06-14', planWeekEnd: '2026-06-21' };
@@ -97,6 +97,32 @@ describe('Monday plan: steps still due', () => {
     expect(decide([visit('2026-06-13T21:00:00Z', both)], { recent: true }).payload.week_plan).not.toContain('hold off');
   });
 
+  test('"until dry" outlives the clock half of the hold', () => {
+    const timedAndDry = { state: 'hold', holdUntil: at('2026-06-14T21:00:00Z'), holdUntilLabel: 'Sun 5 PM', holdUntilPlanLabel: 'Sun 5 PM and the spray has dried', minutes: NO_MINUTES };
+    const dryOnly = { state: 'hold', holdUntil: null, holdUntilLabel: 'today’s treatment has dried', holdUntilPlanLabel: 'the spray has dried', minutes: NO_MINUTES };
+    for (const hold of [timedAndDry, dryOnly]) {
+      expect(decide([visit('2026-06-13T18:00:00Z', hold)], { recent: true }).payload.week_plan).toMatch(/^From your lawn visit on Sat, Jun 13: let the treatment dry before you water\. This week: run/);
+      expect(decide([visit('2026-06-10T18:00:00Z', hold)]).payload.week_plan).toMatch(/^This week: run/);
+    }
+  });
+
+  test('a push stops once the first of the steps has passed', () => {
+    const later = { waterInInches: 0.5, waterInBy: at('2026-06-20T18:00:00Z') };
+    const { weekPlan } = decide([visit('2026-06-14T18:00:00Z', water(0.25, '2026-06-16T18:00:00Z', { later }))], { recent: true });
+    expect(weekPlan.treatment.steps).toMatch(/by Tue, Jun 16 at 2 PM.*by Sat, Jun 20 at 2 PM/);
+    expect(treatmentStillDue(weekPlan, new Date('2026-06-16T12:00:00Z'))).toBe(true);
+    expect(treatmentStillDue(weekPlan, new Date('2026-06-17T12:00:00Z'))).toBe(false);
+  });
+
+  test('the same visit\'s report does not take a second run out of the plan', () => {
+    const { buildReportWeekPlan } = require('../services/service-report/report-data');
+    const { weekPlan, decisionInputs, restriction } = decide([visit('2026-06-15T10:00:00Z', water(0.25, '2026-06-16T10:00:00Z'))], { recent: true });
+    const snapshot = { plan: weekPlan, decisionInputs, restriction, weekEnding: JUNE.weekEnding };
+    expect(weekPlan.events).toBe(1);
+    expect(buildReportWeekPlan(snapshot, '2026-06-15').afterTreatment).toMatchObject({ title: 'This week: 30 minutes per turf zone', detail: expect.stringContaining('That is on top of the treatment watering.') });
+    expect(buildReportWeekPlan(snapshot, '2026-06-17').afterTreatment.detail).toContain('No further turf runs this week.');
+  });
+
   test('a zero-day watering ban shows the steps on the rain report, with no line against them', () => {
     setPolicy(0);
     const { templateKey, payload } = decide([due], { recent: true });
@@ -146,6 +172,7 @@ describe('Monday email: when the visit cannot be used', () => {
     ['the visit was at another home', [visit('2026-06-13T18:00:00Z', steps, { same_home: false })], {}],
     ['the customer has moved since', [visit('2026-06-13T18:00:00Z', steps)], { irrigation_home_changed_at: '2026-06-14T18:00:00Z' }],
     ['the steps are unknown', [visit('2026-06-13T18:00:00Z', { state: null })], {}],
+    ['a run was due since the week ended', [visit('2026-06-14T10:00:00Z', water(0.25, '2026-06-15T10:00:00Z'))], {}],
     ['two visits both have steps due', [visit('2026-06-13T18:00:00Z', steps), visit('2026-06-12T18:00:00Z', steps)], {}],
   ])('keeps today\'s note when %s', (_name, visits, customer) => {
     const { templateKey, payload } = decide(visits, { recent: true, customer });

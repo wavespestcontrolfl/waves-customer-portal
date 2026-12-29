@@ -23,12 +23,14 @@
 const { buildWeekPlan, WEEK_PLAN_CONSTANTS } = require('@waves/irrigation-runtime');
 const { formatInches, _private: { formatWhen } } = require('./service-report/lawn-watering-instruction');
 const { parseETDateTime, etDateString, addETDays } = require('../utils/datetime-et');
+const { dateOnlyString } = require('../utils/date-only');
 const { stampedDivergesSql } = require('./stamped-address');
 const { lawnWateringInEmailsLive } = require('../config/feature-gates');
 
 const DAY_MS = 86400000;
-const DRY_HOLD_MS = 6 * 3600000; // an until-dry hold has no clock end; the instruction's own drying floor
 const RECENT_DAYS = 3; // RECENT_WATER_IN_VISIT_SQL's window
+// "Until dry" has no clock end (the instruction never expires it), so it is said for as long as that guard would hold.
+const DRY_MS = RECENT_DAYS * DAY_MS;
 const COUNTS = 'Rain and regular watering count.';
 const COVERED = 'That covers this week, so no other watering is needed.';
 // The lawn could use more, but the treatment takes the only run the week allows (the lawn report's rule).
@@ -76,19 +78,14 @@ function waterParts(instruction) {
   ].filter((part) => part.inches && Number.isFinite(part.by));
 }
 
-// { sentence, label } while the hold is on; null once it is over.
+// { sentence, until } while the hold is on; null once it is over. A timed hold that also waits for drying keeps that half.
 function openHold(instruction, nowMs) {
   if (!HOLD_STATES.includes(instruction?.state)) return null;
   const until = time(instruction.holdUntil);
-  if (!Number.isFinite(until)) {
-    return time(instruction.completedAt) + DRY_HOLD_MS > nowMs
-      ? { sentence: 'let the treatment dry before you water.', label: 'the treatment has dried' }
-      : null;
-  }
-  if (until <= nowMs) return null;
-  const dry = instruction.holdUntilPlanLabel && instruction.holdUntilPlanLabel !== instruction.holdUntilLabel;
-  const label = `${whenLabel(until)}${dry ? ' and the treatment is dry' : ''}`;
-  return { sentence: `hold off until ${label}.`, label };
+  const waitsForDry = !Number.isFinite(until) || (instruction.holdUntilPlanLabel || instruction.holdUntilLabel) !== instruction.holdUntilLabel;
+  if (until > nowMs) return { sentence: `hold off until ${whenLabel(until)}${waitsForDry ? ' and the treatment is dry' : ''}.`, until };
+  const dryUntil = time(instruction.completedAt) + DRY_MS;
+  return waitsForDry && dryUntil > nowMs ? { sentence: 'let the treatment dry before you water.', until: dryUntil } : null;
 }
 
 function minutesNote(minutes) {
@@ -110,7 +107,8 @@ const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /**
  * The steps still to do at `now`, or null when nothing is left (or the visit asked for no change).
- * @returns {{ steps: string, holdLabel: string|null, inches: number|null, soak: boolean, by: string|null }|null}
+ * `until` is when the first of them passes: `steps` is stale from then on.
+ * @returns {{ steps: string, inches: number|null, soak: boolean, until: string }|null}
  */
 function openSteps(instruction, now) {
   const nowMs = now.getTime();
@@ -125,10 +123,9 @@ function openSteps(instruction, now) {
   const first = parts[0] || null;
   return {
     steps,
-    holdLabel: hold ? hold.label : null,
     inches: first ? first.inches : null,
     soak: first ? first.soak : false,
-    by: parts.length ? new Date(parts[parts.length - 1].by).toISOString() : null,
+    until: new Date(Math.min(...(hold ? [hold.until] : []), ...parts.map((part) => part.by))).toISOString(),
   };
 }
 
@@ -154,9 +151,9 @@ function toldInstruction(visit, movedAt) {
   return KNOWN_STATES.includes(instruction?.state) ? instruction : null;
 }
 
-function pastWater(told, { weekStartMs, nowMs }) {
+function pastWater(told, { weekStartMs, weekEndMs }) {
   const due = told.flatMap(({ instruction, at }) => waterParts(instruction).map((part) => ({ ...part, at })))
-    .filter((part) => part.by >= weekStartMs && part.by <= nowMs);
+    .filter((part) => part.by >= weekStartMs && part.by < weekEndMs);
   if (!due.length) return null;
   const runs = due.filter((part) => !part.soak);
   return {
@@ -192,15 +189,19 @@ function treatmentInputs(customer, { weekEnding, now, frozen }) {
   const told = read.filter((visit) => visit.instruction);
   if (!told.length) return {};
   if (read.some((visit) => !visit.instruction && visit.at >= nowMs - RECENT_DAYS * DAY_MS)) return UNKNOWN;
-  const open = told.map((visit) => ({ ...openSteps(visit.instruction, now), visitLabel: dayLabel(visit.at) })).filter((step) => step.steps);
+  const midnight = (days) => parseETDateTime(`${etDateString(addETDays(parseETDateTime(`${weekEnding}T12:00`), days))}T00:00`).getTime();
+  const [weekStartMs, weekEndMs] = [midnight(-6), midnight(1)];
+  // A one-off run due since the week ended is this week's water, already done: neither last week's nor still to do.
+  const doneThisWeek = (part) => !part.soak && part.by >= weekEndMs && part.by <= nowMs;
+  if (told.some((visit) => waterParts(visit.instruction).some(doneThisWeek))) return UNKNOWN;
+  const open = told.map((visit) => ({ ...openSteps(visit.instruction, now), visitLabel: dayLabel(visit.at), visitDate: etDateString(new Date(visit.at)) })).filter((step) => step.steps);
   // Two visits asking for different things at once: no sum of ours is safe.
   if (open.length > 1) return UNKNOWN;
-  const weekStart = etDateString(addETDays(parseETDateTime(`${weekEnding}T12:00`), -6));
   return {
     recentWaterInVisit: false,
     treatmentWatering: {
       visitsThrough: new Date(Math.max(...told.map((visit) => visit.at))).toISOString(),
-      past: pastWater(told, { weekStartMs: parseETDateTime(`${weekStart}T00:00`).getTime(), nowMs }),
+      past: pastWater(told, { weekStartMs, weekEndMs }),
       open: open[0] || null,
     },
   };
@@ -329,8 +330,11 @@ function unscheduledTreatment(treatment, { rain, target, wet, restriction, hasNe
   return { callout: `${fromVisit(open)}${closing}`, covered: covered || banned, credit };
 }
 
-// A push must not repeat steps whose time has passed.
-const treatmentStillDue = (plan, now) => !plan?.treatment?.by || time(plan.treatment.by) > now.getTime();
+// A push must not repeat a step whose time has passed.
+const treatmentStillDue = (plan, now) => !plan?.treatment || time(plan.treatment.until) > now.getTime();
+
+// This visit's one-off run is already out of the plan's runs, so the report must not take out another for it.
+const planCountsVisit = (plan, serviceDate) => Boolean(plan?.treatment?.inches) && !plan.treatment.soak && plan.treatment.visitDate === dateOnlyString(serviceDate);
 
 module.exports = {
   LAWN_WATERING_VISITS_SQL,
@@ -346,4 +350,5 @@ module.exports = {
   treatmentCard,
   unscheduledTreatment,
   treatmentStillDue,
+  planCountsVisit,
 };

@@ -89,6 +89,7 @@ const { buildReserviceReport, reserviceReportCopyGateOn } = require('./reservice
 const { buildReserviceReportCard } = require('./reservice-report-card');
 const { buildReserviceAsksReport } = require('./reservice-asks-report');
 const { renderWeekPlanReport, renderWeekPlanAfterTreatment, renderWeekPlanNotBefore, HOLD_UNTIL_TOKEN, loadCurrentWeekPlan, planBindsToService, visitInPlanWeek, PinnedWeekPlanUnavailable } = require('../irrigation-week-plan');
+const { planCountsVisit } = require('../irrigation-treatment-watering');
 const { stampedDivergesSql, stampedLine2Sql } = require('../stamped-address');
 const { applyReportIdentitySnapshot, readReportIdentitySnapshot, canonicalProductId } = require('./report-identity-snapshot');
 const { scheduleUnconfirmedAfterMove } = require('../irrigation-schedule-confirmation');
@@ -683,7 +684,8 @@ function buildReportWeekPlan(snapshot, assessmentServiceDate) {
   // treatment watering-in to cover — the card keeps treatment-first but
   // must not claim a nonexistent run was covered (codex gh-r16).
   // afterTreatment: the plan reduced by a credited watering-in (the card
-  // shows it INSTEAD of the unreduced plan under the credit note).
+  // shows it INSTEAD of the unreduced plan under the credit note); the plan
+  // itself when Monday's decision already took this visit's run out.
   // afterHold (GATE_LAWN_WATERING_RULE): the same plan with a "not before
   // {holdUntil}" sentence, used while a product watering hold is in
   // force. The literal token is filled (or the key dropped) by
@@ -691,7 +693,7 @@ function buildReportWeekPlan(snapshot, assessmentServiceDate) {
   const afterHold = featureGates.lawnWateringRuleLive()
     ? renderWeekPlanNotBefore(snapshot.plan, { runMinutes: snapshot.decisionInputs?.runMinutes ?? null, restriction: snapshot.restriction || null, rateTable })
     : null;
-  return rendered ? { ...rendered, visitInPlanWeek: visitInPlanWeek(snapshot, assessmentServiceDate), prescribesRun: snapshot.plan.action !== 'hold' && (snapshot.plan.events ?? 1) >= 1, afterTreatment: renderWeekPlanAfterTreatment(snapshot.plan, { restriction: snapshot.restriction || null }), ...(afterHold ? { afterHold } : {}), ...(featureGates.lawnWateringRuleLive() ? { depthInches: snapshot.plan.depthInches ?? null } : {}) } : null;
+  return rendered ? { ...rendered, visitInPlanWeek: visitInPlanWeek(snapshot, assessmentServiceDate), prescribesRun: snapshot.plan.action !== 'hold' && (snapshot.plan.events ?? 1) >= 1, afterTreatment: planCountsVisit(snapshot.plan, assessmentServiceDate) ? rendered : renderWeekPlanAfterTreatment(snapshot.plan, { restriction: snapshot.restriction }), ...(afterHold ? { afterHold } : {}), ...(featureGates.lawnWateringRuleLive() ? { depthInches: snapshot.plan.depthInches ?? null } : {}) } : null;
 }
 
 function buildLawnWaterContext({ assessment = {}, turfProfile = null, propertyPrefs = null, fawnSnapshot = {}, serviceDate = null, completionRainfallInchesToday = null, completionRainfall7dInches = null, completionEt0Inches = null, completionDailyRain = null, completionRainConfidence = null, completionRainSource = null, scheduleUnconfirmed = false } = {}) {
