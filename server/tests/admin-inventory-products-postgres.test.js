@@ -144,6 +144,85 @@ postgres('Inventory products (live Postgres)', () => {
     expect(await count()).toBe(before - 1);
   });
 
+  describe('archive and restore', () => {
+    const post = async (action, product) => {
+      const layer = router.stack.find((l) => l.route?.path === `/:id/${action}`);
+      const res = { statusCode: 200, status: (code) => { res.statusCode = code; return res; }, json: (body) => { res.body = body; return res; } };
+      await layer.route.stack.at(-1).handle({ params: { id: product.id }, techRole: 'admin', technicianId: null }, res, (err) => { throw err; });
+      return res;
+    };
+    const listed = async (query = {}, techRole = 'admin') => (
+      (await call('get', '/', { techRole, query: { search: 'Zqarchive', ...query } })).body.products.map((p) => p.name)
+    );
+    const row = (product) => trx('products_catalog').where({ id: product.id }).first();
+    const empty = { name: 'Zqarchive Herbicide', inventory_on_hand: 0, tech_selectable: true };
+
+    test('a product that cannot be deleted leaves the list and its counts with its history, and comes back', async () => {
+      const product = await addProduct(empty);
+      await addMovement(product);
+      const counts = async () => { const { total, archived } = (await call('get', '/stats')).body.products; return [total, archived]; };
+      const [total, archived] = await counts();
+
+      expect((await post('archive', product)).body).toEqual({ success: true });
+      expect(await listed()).toEqual([]);
+      expect(await listed({}, 'technician')).toEqual([]);
+      expect(await listed({ stock: 'archived' }, 'technician')).toEqual([]);
+      expect(await listed({ stock: 'archived' })).toEqual([product.name]);
+      expect((await call('get', '/', { query: { search: 'Zqarchive', stock: 'archived' } })).body.products[0].archivedAt).toEqual(expect.any(Date));
+      expect(await counts()).toEqual([total - 1, archived + 1]);
+      expect((await row(product)).active).toBe(false);
+      expect(await countOf('product_inventory_movements', product.id)).toBe(1);
+
+      expect((await post('restore', product)).body).toEqual({ success: true });
+      expect(await listed()).toEqual([product.name]);
+      expect(await counts()).toEqual([total, archived]);
+      expect(await row(product)).toMatchObject({ active: true, archived_at: null, active_before_archive: null });
+      expect(await trx('audit_log').where({ resource_id: product.id }).orderBy('action').pluck('action'))
+        .toEqual(['products_catalog.archived', 'products_catalog.restored']);
+    });
+
+    test('a product retired before it was archived, even twice, is still retired when it comes back', async () => {
+      const product = await addProduct({ ...empty, active: false });
+      await post('archive', product);
+      await post('archive', product);
+      await post('restore', product);
+      expect(await row(product)).toMatchObject({ active: false, archived_at: null });
+    });
+
+    test.each([
+      ['stock on hand', { inventory_on_hand: 2 }, null],
+      ['an open order', {}, ['product_restock_requests', { status: 'ordered' }]],
+      ['a service that uses it', {}, ['service_product_usage', { service_type: 'Synthetic Service', usage_amount: 1, usage_unit: 'oz' }]],
+    ])('a product with %s is not archived', async (reason, fields, record) => {
+      const product = await addProduct({ ...empty, ...fields });
+      if (record) await trx(record[0]).insert({ product_id: product.id, ...record[1] });
+      const res = await post('archive', product);
+      expect(res.statusCode).toBe(409);
+      expect(res.body.error).toBe(`Zqarchive Herbicide still has ${reason}, so it was not archived.`);
+      expect(await row(product)).toMatchObject({ active: true, archived_at: null });
+    });
+
+    test('a finished order does not hold a product back', async () => {
+      const product = await addProduct(empty);
+      await trx('product_restock_requests').insert({ product_id: product.id, status: 'received' });
+      expect((await post('archive', product)).statusCode).toBe(200);
+    });
+
+    test('a name taken since is not doubled by a restore', async () => {
+      const product = await addProduct(empty);
+      await post('archive', product);
+      await addProduct({ ...empty, name: 'zqarchive herbicide ' });
+      const res = await post('restore', product);
+      expect(res.statusCode).toBe(409);
+      expect(res.body.error).toBe('Another product is now named Zqarchive Herbicide, so it was not restored.');
+      expect((await row(product)).archived_at).not.toBeNull();
+    });
+
+    test('an unknown product is a 404', async () => {
+      expect((await post('archive', { id: '00000000-0000-4000-8000-000000000000' })).statusCode).toBe(404);
+    });
+  });
+
   test.each([[0, 0], [7, 7], [14.25, 14.25]])('a counted total of %p leaves exactly that on hand', async (setTotal, expected) => {
     const product = await addProduct();
     const res = await call('post', '/:productId/adjust', { params: { productId: product.id }, body: { movementType: 'correction', setTotal, unit: 'oz', reason: 'Count' } });

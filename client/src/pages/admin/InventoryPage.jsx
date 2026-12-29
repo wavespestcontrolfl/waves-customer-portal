@@ -42,6 +42,7 @@ import {
   InventorySectionHeader,
   KeptRows,
   LoadRetry,
+  ProductRowActions,
   ProductsSearchToolbar,
   ProductForm,
   ProductNameButton,
@@ -1500,7 +1501,7 @@ function LoadedRows({ what, error, onRetry, loading, held, children }) {
 // ══════════════════════════════════════════════════════════════
 // PRODUCTS TAB
 // ══════════════════════════════════════════════════════════════
-const LIST_FILTERS = { needs_price: "&needsPricing=true", priced: "&needsPricing=false", in_stock: "&stock=in", low_stock: "&stock=low", missing_documents: "&stock=missing_documents" };
+const LIST_FILTERS = { needs_price: "&needsPricing=true", priced: "&needsPricing=false", in_stock: "&stock=in", low_stock: "&stock=low", missing_documents: "&stock=missing_documents", archived: "&stock=archived" };
 const EDIT_FIELDS = ["name", "displayName", "category", "activeIngredient", "moaGroup", "containerSize", "formulation", "sku",
   "inventoryOnHand", "inventoryUnit", "lowStockThreshold", "labelUrl", "sdsUrl"];
 const STOCK_AMOUNTS = ["inventoryOnHand", "lowStockThreshold"];
@@ -1581,7 +1582,6 @@ export function ProductsTab({
       setSaving(false);
     }
   };
-  const [deleting, setDeleting] = useState(null);
   const [page, setPage] = useState(1);
   const params = productsQuery({ query, page, filter, linkedId: initialProductId });
   const { list: { rows: products, total: totalProducts, held }, read } = useLastCopy(`products:${params}`); // held: last time's counts
@@ -1646,12 +1646,6 @@ export function ProductsTab({
       showToast(`Failed: ${e.message}`);
       return false;
     }
-  };
-  const deleteProduct = async (product) => {
-    await adminFetch(`/admin/inventory/${product.id}`, { method: "DELETE" });
-    showToast(`Deleted ${product.name}`);
-    setDeleting(null);
-    reload();
   };
   const startEdit = (p, e) => {
     e && e.stopPropagation();
@@ -1795,10 +1789,7 @@ export function ProductsTab({
                   )}
                   {canAuthor && (
                     <TD className="inv-cell-actions min-w-[128px]">
-                      <div onClick={(e) => e.stopPropagation()} className="grid grid-cols-2 gap-2 xl:flex xl:justify-end xl:gap-1">
-                        {isExpanded && <Button variant="ghost" onClick={() => setDeleting(p)}>Delete</Button>}
-                        <Button variant="row" onClick={(e) => startEdit(p, e)}>Edit</Button>
-                      </div>
+                      <ProductRowActions product={p} expanded={isExpanded} onEdit={(e) => startEdit(p, e)} onChanged={reload} showToast={showToast} />
                     </TD>
                   )}
                 </TR>,
@@ -1825,16 +1816,6 @@ export function ProductsTab({
           </TBody>
         </Table>{" "}
       </div>
-      {deleting && (
-        <ConfirmDeleteDialog
-          title={`Delete ${deleting.name}?`}
-          action="Delete product"
-          onCancel={() => setDeleting(null)}
-          onConfirm={() => deleteProduct(deleting)}
-        >
-          This also deletes its vendor prices and price history. It cannot be undone.
-        </ConfirmDeleteDialog>
-      )}
       {products.length === 0 && (
         <Card className="p-5 mb-3 text-center p-[40px] text-ink-secondary">
           No products found
@@ -2642,7 +2623,7 @@ function ExpandedProduct({
     <div className="p-3">
       <ProductFacts product={product} />
       <ProductPhoto url={product.photoUrl} size={72} enlarge={product.name} />
-      {canAuthor && (
+      {canAuthor && !product.archivedAt && (
         <div className="xl:columns-2 xl:gap-8 [&>*]:break-inside-avoid">
           <ProductStockPanel {...shared} />
           <DetailSection title="Vendor prices">
