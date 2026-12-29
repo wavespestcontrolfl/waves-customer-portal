@@ -1711,7 +1711,7 @@ function round(n, decimals) {
 }
 
 function formatServiceName(key) {
-  if (!key) return 'Unknown';
+  if (!key || key === 'unknown') return 'No service named';
   return key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 }
 
