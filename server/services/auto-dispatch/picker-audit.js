@@ -102,9 +102,26 @@ async function openTimes(ctx, visit, { dateFrom, dateTo, without = [] }) {
   return (found.slots || []).filter((slot) => Number.isFinite(slot.detour_minutes) && !ctx.closed.has(slot.date));
 }
 
-// The times a customer could still take: from tomorrow, at the hours the pickers list (customer-windows.js); staff have more.
+// Whether the page a pick came from takes a date: each page's own rule, on tonight's booking settings.
+function pageTakes(from, config, nowDate) {
+  if (from === 'booking page') {
+    const { validateBookingSlotDate } = require('../../routes/booking')._internals;
+    return (date) => validateBookingSlotDate(date, config, nowDate) === null;
+  }
+  if (from === 'estimate') {
+    const { MAX_SLOT_HORIZON_DAYS } = require('../estimate-slot-availability');
+    const last = shiftDateStr(etDateString(nowDate), MAX_SLOT_HORIZON_DAYS);
+    return (date) => date <= last;
+  }
+  const page = from === 'reschedule' ? require('../../routes/reschedule-public') : require('../../routes/reservice-public');
+  const { rangeFrom, rangeTo } = page._internals.bookingRange(config, nowDate);
+  return (date) => date >= rangeFrom && date <= rangeTo;
+}
+
+// The times a customer could still take: from tomorrow, on the dates their page takes and at the hours the pickers list
+// (customer-windows.js); staff have more.
 const offered = (ctx, slots, pick) => slots.filter((slot) => {
-  if (slot.date <= ctx.today) return false;
+  if (slot.date <= ctx.today || !ctx.takes(pick.from)(slot.date)) return false;
   const [hour, minute] = startOf(slot.start_time).split(':').map(Number);
   const startMin = hour * 60 + minute;
   return customerWindowAdmits({ startMin, endMin: startMin + minutesOf(pick) });
@@ -191,9 +208,11 @@ async function loadContext(conn, nowDate, picks, { find, loadSnapshot, loadClose
   const snapshot = await (loadSnapshot || require('./multiday-shadow-runner').loadShadowSnapshot)(conn, nowDate).catch(() => null);
   // In capacity mode the route check keeps every saved visit, so a day without one of them cannot be tested.
   const movesChecked = Boolean(snapshot && !snapshot.degraded) && !capacityEnabled();
+  const config = (await conn('booking_config').first()) || {};
+  const pages = new Map([...new Set(picks.map((p) => p.from))].map((from) => [from, pageTakes(from, config, nowDate)]));
   const { stops, days, rawRows } = movesChecked ? snapshot : { stops: [], days: [], rawRows: [] };
   return {
-    today, closed, now, deadline, stops, movesChecked, find: find || require('../scheduling/find-time').findAvailableSlots,
+    today, closed, now, deadline, stops, movesChecked, takes: (from) => pages.get(from), find: find || require('../scheduling/find-time').findAvailableSlots,
     dayOf: new Map(days.map((d) => [`${d.date}|${d.technicianId}`, d])), rowById: new Map(rawRows.map((r) => [String(r.id), r])),
   };
 }

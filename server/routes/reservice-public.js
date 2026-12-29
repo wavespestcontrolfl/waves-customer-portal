@@ -1117,7 +1117,7 @@ async function reserviceOpeningsFor(customerId, { lanes: wanted = null, database
   return availability ? { days: availability.days || [] } : null;
 }
 
-router._internals = { TOKEN_RE, pageLaneState, reserviceLocationReviewRequired, ringReserviceBooked, ringReserviceVisit, reserviceOpeningsFor };
+router._internals = { TOKEN_RE, bookingRange, pageLaneState, reserviceLocationReviewRequired, ringReserviceBooked, ringReserviceVisit, reserviceOpeningsFor };
 
 router._test = {
   TOKEN_RE,

@@ -90,6 +90,21 @@ describe('nightly picker check', () => {
     expect(find.find.mock.calls[0][0]).toMatchObject({ dateFrom: TODAY, providerTravel: false, slotStepMinutes: 60, everyStepStart: true });
   });
 
+  test.each([
+    ['reschedule', '2027-01-19', '2027-01-20'], ['re-service', '2027-01-12', '2027-01-13'],
+    ['booking page', '2027-03-29', '2027-03-30'], ['estimate', '2027-03-29', '2027-03-30'],
+  ])('a %s pick is never compared with a date its page would refuse', async (from, last, past) => {
+    const pick = pickOf({ scheduled_date: last, self_booking_id: 's1', booked_source: 'direct' });
+    const rows = {
+      reschedule: { moved: [{ ...pick, new_date: last, new_window: '10:00:00-11:00:00' }] },
+      're-service': { booked: [{ ...pick, booked_source: 'reservice_link' }] }, 'booking page': { booked: [pick] },
+      estimate: { booked: [{ ...pick, self_booking_id: null }] },
+    }[from];
+    const run = async (...slots) => (await runPickerCheck(connFor(rows), NOW, deps([slot(last, '10:00', 24), ...slots]))).picks[0];
+    expect(await run(slot(past, '09:00', 0))).toMatchObject({ pick: { from }, picked: { detour_minutes: 24 }, best: null });
+    expect((await run(slot(past, '09:00', 0), slot(last, '14:00', 5))).best).toMatchObject({ date: last, start_time: '14:00' });
+  });
+
   test('capacity mode says other visits were not checked', async () => {
     const before = process.env.GATE_SCHEDULING_CAPACITY;
     process.env.GATE_SCHEDULING_CAPACITY = 'true';
