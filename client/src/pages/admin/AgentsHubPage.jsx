@@ -26,7 +26,7 @@ import AutoDispatchPage from "./AutoDispatchPage";
 import { getAdminUser } from "../../lib/adminAuth";
 import { adminFetch } from "../../utils/admin-fetch";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
-import { keepLastList, readLastList } from "../../lib/adminReadCache";
+import { readLastList, startLastList } from "../../lib/adminReadCache";
 
 const TAB_KEY = "tab";
 const AREAS_KEY = "agents:areas";
@@ -81,10 +81,11 @@ export default function AgentsHubPage() {
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let disposed = false;
+    const keep = startLastList(AREAS_KEY, { anyWidth: true });
     adminFetch("/admin/agents/control/hub")
       .then((d) => {
         const areas = Array.isArray(d?.areas) ? d.areas : [];
-        keepLastList(AREAS_KEY, areas, { anyWidth: true });
+        keep(areas);
         if (!disposed) setHub({ areas, failed: false });
       })
       .catch(() => { if (!disposed) setHub((now) => ({ ...now, failed: !now.areas })); });

@@ -1766,7 +1766,7 @@ function InvoiceList({
   // The "card on file" info badge stays visible to all staff.
   const isAdminUser = getAdminUser()?.role === "admin";
   // `held`: these are last time's rows, and their buttons charge, refund and send, so they wait for the server's answer.
-  const { list: { rows: invoices, total, held }, open: openList, show: showList, add: addToList, clear: clearList } =
+  const { list: { rows: invoices, total, held }, open: openList, read: readList, add: addToList, clear: clearList } =
     useLastCopy(invoiceListKey(buildInvoiceListParams({ section, customerFilterId })));
   const [page, setPage] = useState(1);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -1831,6 +1831,7 @@ function InvoiceList({
     setListLoading(true);
     setListError(false);
     openList(key);
+    const show = readList(key);
     const data = await adminFetch(`/admin/invoices?${params}`).catch(() => null);
     // A newer request has been issued since — let it paint instead.
     if (reqId !== listReqIdRef.current) return;
@@ -1838,11 +1839,11 @@ function InvoiceList({
     setListError(!data);
     if (!data) { clearList(key); return; }
     const rows = data.invoices || [];
-    showList(key, rows, invoiceCount(data, rows));
+    show(rows, invoiceCount(data, rows));
     setPage(Number(data.page || 1));
     setUndoPaymentEnabled(data.undoPaymentEnabled === true);
     setPartialPaymentsEnabled(data.partialPaymentsEnabled === true);
-  }, [customerFilterId, debouncedQuery, section, openList, showList, clearList]);
+  }, [customerFilterId, debouncedQuery, section, openList, readList, clearList]);
   // The next page rides on the current request id, so it can never
   // invalidate a section or search reload and is itself discarded if such a
   // reload started meanwhile. add() drops a row already shown: a deep-linked

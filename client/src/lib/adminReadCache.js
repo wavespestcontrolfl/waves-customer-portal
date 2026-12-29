@@ -197,6 +197,13 @@ export function keepLastList(key, value, { anyWidth = false } = {}) {
   if (lastLists.size > MAX_LAST_LISTS) lastLists.delete(lastLists.keys().next().value);
 }
 
+// Call when a read starts; it returns the function that keeps the answer. An answer that lands after another person signed
+// in is not kept: it belongs to the login that asked.
+export function startLastList(key, options) {
+  const asked = lastListScope();
+  return (value) => { if (asked && asked === lastListScope()) keepLastList(key, value, options); };
+}
+
 // Loads a list before its tab is opened. A list the screen itself kept is newer, so it stays.
 export async function warmLastList(key, load) {
   const scope = lastListScope();

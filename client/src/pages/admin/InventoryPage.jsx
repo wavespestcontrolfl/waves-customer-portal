@@ -1612,15 +1612,16 @@ export function ProductsTab({
   const [deleting, setDeleting] = useState(null);
   const [page, setPage] = useState(1);
   const params = productsQuery({ query, page, filter, linkedId: initialProductId });
-  const { list: { rows: products, total: totalProducts, held }, show } = useLastCopy(`products:${params}`); // held: last time's counts
+  const { list: { rows: products, total: totalProducts, held }, read } = useLastCopy(`products:${params}`); // held: last time's counts
   const [loading, setLoading] = useState(!held);
   const load = useCallback(async () => {
     const sequence = ++loadSequence.current;
+    const show = read(`products:${params}`);
     try {
       const pData = await adminFetch(`/admin/inventory?${params}`);
       if (sequence !== loadSequence.current) return;
       const rows = pData.products || [];
-      show(`products:${params}`, rows, pData.total || 0);
+      show(rows, pData.total || 0);
       setLoadError(null);
       // The last row of the last page is gone: step back instead of showing an empty page.
       if (!rows.length && page > 1) setPage(page - 1);
@@ -1632,7 +1633,7 @@ export function ProductsTab({
     } finally {
       if (sequence === loadSequence.current) setLoading(false);
     }
-  }, [params, page, show]);
+  }, [params, page, read]);
   useEffect(() => {
     let current = true;
     void load().catch(() => { if (current) setLoading(false); });

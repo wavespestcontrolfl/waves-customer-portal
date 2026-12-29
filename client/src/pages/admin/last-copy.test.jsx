@@ -83,6 +83,26 @@ describe('Invoices', () => {
   });
 });
 
+describe('another person signs in while a read is on its way', () => {
+  const signInAsSomeoneElse = () => {
+    localStorage.setItem('waves_admin_token', 'second-token');
+    localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'second-user', role: 'admin' }));
+  };
+  it.each([
+    ['/admin/invoices', '/api/admin/invoices', <AdminInvoicesPage />, { invoices: [invoice(100)], total: 1, page: 1 }, /Sample Client/],
+    ['/admin/inventory?tab=products', '/api/admin/inventory', <InventoryPage />, { products: [product()], total: 1 }, 'Synthetic Mix'],
+  ])('%s never shows them the first person\'s rows', async (entry, path, page, body, text) => {
+    wait(path);
+    open(entry, page);
+    await waitFor(() => expect(waiting[path].length).toBeGreaterThan(0));
+    cleanup();
+    signInAsSomeoneElse();
+    await letGo(path, json(body));
+    open(entry, page);
+    expect(screen.queryByText(text)).toBeNull();
+  });
+});
+
 describe('Inventory products', () => {
   const LIST = '/api/admin/inventory';
   const openInventory = (query = '') => open(`/admin/inventory?tab=products${query}`, <InventoryPage />);

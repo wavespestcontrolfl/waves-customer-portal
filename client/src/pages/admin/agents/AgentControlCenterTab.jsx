@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { adminFetch } from "../../../utils/admin-fetch";
 import { PhoneListLoading } from "../../../hooks/usePhoneListReturn";
 import useVisiblePageRefresh from "../../../hooks/useVisiblePageRefresh";
-import { keepLastList, readLastList } from "../../../lib/adminReadCache";
+import { readLastList, startLastList } from "../../../lib/adminReadCache";
 import { Badge, Button, Card, SearchInput, UiSurface } from "../../../components/ui";
 import useModelChanges from "../AgentModelsTab";
 import { AreaFigures, MeasureFigures, ModelFigures, ModelName } from "./AgentFigures";
@@ -31,6 +31,7 @@ function useOverviewRead(wantsToday) {
   const requestSeq = useRef(0);
   const load = useCallback(async () => {
     const seq = (requestSeq.current += 1);
+    const keep = startLastList(OVERVIEW_KEY, { anyWidth: true });
     setLoading(true);
     setError(null);
     try {
@@ -42,7 +43,7 @@ function useOverviewRead(wantsToday) {
       if (seq !== requestSeq.current) return;
       const next = { lanes: lanes.lanes, month, today };
       setRead(next);
-      keepLastList(OVERVIEW_KEY, next, { anyWidth: true });
+      keep(next);
     } catch (e) {
       if (seq === requestSeq.current) setError(e?.message || "Failed to load Agents");
     } finally {
