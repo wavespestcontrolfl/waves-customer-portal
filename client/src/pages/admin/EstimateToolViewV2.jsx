@@ -5764,7 +5764,7 @@ function EstimateToolViewV2({
         // 6x in the Program picker, so it submits 6x too instead of a tier
         // the builder now rejects.
         treeShrubTier: form.svcTs ? sellableTreeShrubTier({ ...form, ...overrides }.tsTier) : undefined,
-        treeShrubOfferFourAndSix: bothShrubPrograms || undefined, treeShrubAccess: form.svcTs ? form.tsAccess || "easy" : undefined,
+        treeShrubOfferFourAndSix: bothShrubPrograms, treeShrubAccess: form.svcTs ? form.tsAccess || "easy" : undefined,
         mosquitoPressure: formIsCommercial ? form.mosquitoPressure || "" : "",
         fleaOfferKey: "flea_elimination_two_visit",
         fleaComplexity: form.fleaComplexity || "light",
@@ -7606,12 +7606,10 @@ function EstimateToolViewV2({
                       <InputV2 k="treeCount" type="number" placeholder="Auto" />
                     </Field>
                   )}{" "}
-                  {form.svcTs && !commercialDetected && (
+                  {form.svcTs && !commercialDetected && (<>
                     <Field label="Shrub / hedge line (linear ft)" id="estimate-hedgeLinearFt" className="mb-4">
                       <InputV2 k="hedgeLinearFt" type="number" placeholder="Aerial estimate" />
                     </Field>
-                  )}{" "}
-                  {form.svcTs && !commercialDetected && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       {/* Residential only: the commercial ornamental pricer
                           has a fixed cadence and no access term, so these
@@ -7639,7 +7637,7 @@ function EstimateToolViewV2({
                         />
                       </Field>
                     </div>
-                  )}{" "}
+                  </>)}{" "}
                 </>
               )}
             </div>
