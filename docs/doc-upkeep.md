@@ -1,0 +1,54 @@
+# Keeping the docs true
+
+Three scheduled jobs keep the .md files matching the code. A script finds what to look at, so the agent reads little. Each job follows its section here.
+
+## Rules for every job
+
+1. Work in a fresh worktree of `origin/main`. Follow `CLAUDE.md`, `AGENTS.md` and the `waves-ship` skill.
+2. **Facts may be corrected**: a moved file, a retired feature, a changed route, a wrong number that the code settles.
+3. **Adam's rules, rulings and decisions may not be changed, softened or dropped.** Moving one keeps its words and its date. When a ruling and the code disagree, change neither: list it for Adam in the PR. If what a ruling describes is gone, leave its text and add a separate paragraph after it with the date and the merge, nothing more.
+4. Prove each correction from live code: open the file, and name `file:line` or the merge in the PR. If you cannot prove it, leave the text alone and list it as not settled.
+5. A gate's real state is only in production. Write what the code does, never "on" or "off" from a doc.
+6. Change docs only (`.md` files and `scripts/doc-references-baseline.json`). No code, prices, customer messages, live records, gates or Railway changes. No secrets or customer details.
+7. If an open PR already changes the same lines, leave them and note the PR.
+8. Say a thing is retired, with its date and merge, where a reader could still act on it. Otherwise shorten: remove the dead sentence. Never add a second copy of a fact; point to the one place that holds it.
+9. Name the branch `docs/upkeep-<date>` and run `node scripts/doc-audit.js check` before each push. It fails when the branch changed a file that is not a doc, or a passage that cites a ruling and is no longer there word for word. Put that text back; never word around the check. CI runs it too on these branches.
+10. One draft PR for each run. If the last run's PR is still open, add to it instead of opening another. It needs Codex, the full tests and Adam's yes, like any PR. Never merge it yourself.
+11. Nothing to fix is a good result. Say so in one line and open no PR.
+
+## Daily: did yesterday's merges make a doc untrue?
+
+Run `node scripts/doc-audit.js daily` (add the hours, such as `daily 50`, when a day was missed). It prints three lists:
+
+1. **Something named is gone.** Correct each line, or say there that it is retired. Take the newest ones first, up to 15 a day.
+2. **Names these merges removed.** Correct all of them.
+3. **Merges that may have changed a rule.** Read the titles. Open only a merge that retires, replaces or changes how something works, and check the docs listed after it. Skip plain repairs.
+
+Then:
+
+- Read `docs/whats-true-now.md`. Correct any line these merges changed, and add a line only for a retirement or a ruling an agent would get wrong without it. Keep it under 12 KB.
+- Run `node scripts/doc-references.js --trim`, then `npm run check:domain-rules`.
+
+Work alone, without helper agents. The PR body lists each correction with its proof.
+
+## Weekly: one area, every claim
+
+Run `node scripts/doc-audit.js area`. It names this week's area and lists its docs. The calendar picks the area, and all ten come round in ten weeks.
+
+- Read those docs and check each claim about how the system works against live code.
+- In `docs/gates-and-env.md` and `docs/public-route-contracts.md`, search for this area's words. Do not read them whole.
+- A finished plan, or an audit nobody uses now, is a candidate for `docs/archive/`. List it. Move it only after checking every script, test, check and skill that reads it, and never when it cites a ruling: that one waits for Adam.
+- Use at most three helper agents, then check each correction yourself.
+- The PR body says which docs were checked, which were not, and what waits on Adam.
+
+## Monday: the score
+
+1. Run `node scripts/doc-audit.js score`.
+2. Count the comments of the last 7 days on issue #11888 that start with `Outdated:`.
+3. Tell Adam in at most four short sentences: both numbers with last week's, what caused any new case, and whether he needs to do anything. The target for both is zero.
+
+It changes nothing and opens no PR.
+
+## When an agent brings something outdated
+
+Any session, any day: if Adam or a check shows that what you brought no longer applies, add one comment to issue #11888 (its text shows the shape) and correct the doc that misled you in the same job. No customer details.

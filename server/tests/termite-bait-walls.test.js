@@ -332,7 +332,7 @@ describe('a Sarasota home (owner 2026-12-28)', () => {
   const ask = (result = sarasota()) => withTermiteBaitWalls(TYPED, result, { termiteBaitWalls: true });
 
   test('is measured from the county picture, checked against the county roof outline, and kept', async () => {
-    expect((await ask()).enriched.termiteBaitWalls).toEqual({ ...STAMP, cageSeen: false });
+    expect((await ask()).enriched.termiteBaitWalls).toEqual({ ...STAMP, cageSeen: false, roofConfirmed: true });
     expect(global.fetch.mock.calls.map(([url]) => String(url))).toEqual([
       `https://www.sarasotapropertyappraiser.gov/propertysearch/Building/Show?strap=${LOT_ID}&num=1`,
       `https://www.sarasotapropertyappraiser.gov/sketches/9999/99/0001/_BLD/${LOT_ID}_001-1.GIF`,
@@ -349,6 +349,18 @@ describe('a Sarasota home (owner 2026-12-28)', () => {
     expect(await ask(result)).toBe(result);
     expect(global.fetch).not.toHaveBeenCalled();
   });
+
+  // 180 ft of wall is 10 stations; the roof counts 12 ft less than its outline.
+  test.each([['none', null, false], ['3 stations more', 252, false], ['1 station more', 212, true], ['2 fewer', 158, false]])(
+    'never waits for the office: with a roof outline that shows %s', async (_name, perimeterFt, measured) => {
+      const { points } = await fetchStarterFootprint();
+      fetchStarterFootprint.mockResolvedValue(perimeterFt && { points, perimeterFt });
+      const result = sarasota();
+      const answer = await ask(result);
+      if (measured) expect(answer.enriched.termiteBaitWalls).toMatchObject({ wallsFt: 180, roofConfirmed: true });
+      else expect(answer).toBe(result);
+    },
+  );
 
   test('keeps the formula, with no request, when its gate is false', async () => {
     process.env.GATE_TERMITE_SARASOTA_WALLS = 'false';

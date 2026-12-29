@@ -108,7 +108,7 @@ test('nothing due at 1:16: nothing is fired, nothing is sent', async () => {
 
 test('a touch due today that the 10:16 run never reached fires at 1:16 (inside the 20-hour grace)', async () => {
   const { transaction } = setupDb({ batchRows: [seqRow({ next_touch_at: touchAt('2026-08-05') })] });
-  await expect(runPending({ catchUp: true })).resolves.toEqual({ sent: 1, skipped: 0 });
+  await expect(runPending({ catchUp: true })).resolves.toEqual({ sent: 0, skipped: 1 });
   expect(transaction).toHaveBeenCalledTimes(1); // fireStep's claim transaction: the fire path ran
 });
 

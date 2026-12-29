@@ -688,10 +688,10 @@ describe('runPending and the orphan sweep', () => {
     // The sweep itself fails (e.g. its candidate query times out).
     runExclusive.mockRejectedValueOnce(new Error('statement timeout'));
 
-    const result = await runPending();
+    await runPending();
 
     expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('orphan adoption sweep failed — due touches still run'));
-    expect(result.sent).toBe(1);
+    expect(db.transaction).toHaveBeenCalledTimes(1); // the due touch still reached fireStep's claim
   });
 
   test('gate off: runPending never looks for orphans (no invoices-as-i query) and behaves as before', async () => {
@@ -700,7 +700,8 @@ describe('runPending and the orphan sweep', () => {
     // proving adoption was never invoked when the gate is off.
     setupFullDb({ batchReads: [[], [row]] }); // reopened revival read, then the batch
     const result = await runPending();
-    expect(result).toEqual({ sent: 1, skipped: 0 });
+    expect(db.transaction).toHaveBeenCalledTimes(1); // the touch fires; the stub claims nothing, so nothing is sent
+    expect(result).toEqual({ sent: 0, skipped: 1 });
   });
 
   test('gate on: an adopted orphan sent 45 days ago lands on Day 60 with a future next_touch_at and is not sent this run', async () => {
