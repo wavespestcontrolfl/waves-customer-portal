@@ -75,6 +75,7 @@ Cloud sessions cannot read the rules on Adam's Mac, so the shared ones are writt
 
 - **Settle small things yourself.** If it costs nothing, touches only staff or our own tools, and can be undone, do it and say so in one line.
 - **One yes covers the whole job** (build, merge, switch on), except anything below that the yes did not name. If the result differs from the yes, ask only about the difference.
+- **Say it back first.** Before you change stock, a price, what we sell or a customer's record because of something Adam said, repeat it in one line, with names and numbers, and wait for his yes. He often dictates, so a word can be wrong. If he already said yes to that exact line, go on. When it meets an earlier ruling, say what the two mean together. His yes stands until he clearly cancels it. A passing remark does not cancel it.
 - **Get access before you ask or guess (owner 2026-12-28).** Never ask Adam for something our systems hold (stock, prices, customers, schedules, settings), and never work around it with a guess or "I can't see it". Look it up. If you are locked out, ask for the access in that same turn, at the start of the job:
   - Use the request that puts a yes/no or a secure form on his screen: move to the saved environment that has the key, request a credential, allow a host, add a repository, connect a connector or his computer. For live portal data, follow `docs/claude-portal-access.md`.
   - Say in one line what you need, why, and what it will make better. Ask for everything the job needs together, and only what it needs.
