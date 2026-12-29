@@ -46,7 +46,7 @@ it("pauses only after a yes, then offers Start on the same row", async () => {
   fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Pause" }));
   expect(await screen.findByRole("button", { name: "Start Search A" })).toBeInTheDocument();
   expect(posts).toEqual([["/api/admin/ads/campaigns/c-1/pause", {}]]);
-  expect(screen.getByText("1 active · 1 paused")).toBeInTheDocument();
+  expect(screen.getByText("1 active · 1 inactive")).toBeInTheDocument();
 });
 
 it("leaves the campaign running and says so when Google does not confirm the pause", async () => {

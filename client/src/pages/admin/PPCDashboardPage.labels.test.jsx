@@ -28,12 +28,15 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-it("keeps a paused campaign behind Show paused", async () => {
+it("says Active on a running campaign, and keeps an Inactive one behind Show inactive", async () => {
   mount([campaign(), campaign({ id: 5, campaign_name: "Paused Search", status: "paused" })]);
-  expect(await screen.findByText("1 active · 1 paused")).toBeInTheDocument();
+  expect(await screen.findByText("1 active · 1 inactive")).toBeInTheDocument();
   expect(screen.queryByText("Paused Search")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Show paused" }));
+  expect(screen.getByText("Active")).toHaveStyle({ color: "var(--waves-ring-quality)" });
+  expect(screen.getByText("Active").querySelector(".ui-tag-dot--active")).not.toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Show inactive" }));
   expect(screen.getByText("Paused Search")).toBeInTheDocument();
+  expect(screen.getByText("Inactive").querySelector(".ui-tag-dot--active")).toBeNull();
 });
 
 it("shows no cost per action for Local Services when Performance Max ran beside it", async () => {
@@ -50,7 +53,7 @@ it("shows a badge only for the Spent and Stop budget modes, and the channel in p
   expect(await screen.findByText("Stop")).toBeInTheDocument();
   expect(screen.getByText("Spent")).toBeInTheDocument();
   expect(screen.queryByText("Base")).not.toBeInTheDocument();
-  expect(screen.getByText("Search")).toBeInTheDocument();
+  expect(screen.queryByText("Search")).not.toBeInTheDocument();
   expect(screen.getByText("Venice · Leads")).toBeInTheDocument();
   expect(screen.getByText("Bradenton · Local Services")).toBeInTheDocument();
 });
