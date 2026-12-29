@@ -15,6 +15,7 @@ import SheetRows, { OpenRow, RowCard } from "./SheetRows";
 
 const DRY = "Stay out until the spray is dry, pets too";
 const NO_BAIT_ON_SPRAY = "On anything sprayed or just cleaned";
+const NO_SPRAY_ON_BAIT = "Anywhere with gel bait";
 
 const Picture = ({ url, name }) => (url ? <ProductPhoto url={url} size={56} enlarge={name} />
   : <span className="flex h-14 w-14 shrink-0 items-center justify-center text-ink-secondary"><Package size={28} aria-hidden /></span>);
@@ -112,7 +113,7 @@ const Gel = ({ gel, note }) => <RowCard title="Gel bait, optional"><Product of={
 const GermanTreat = ({ gel, sprayVolume }) => <>
   <Amount sprayVolume={sprayVolume} name="Cracks, crevices and spots" />
   <SheetRows title="Where" lines={["Cabinet seams and around hinges", "Around pipes, inside the walls", "Cracks where you found them"]} />
-  <SheetRows title="Do not spray" lines={HOME_NEVER} />
+  <SheetRows title="Do not spray" lines={[...HOME_NEVER, NO_SPRAY_ON_BAIT]} />
   <Gel gel={gel} note={gel.spots} />
   <SheetRows title="Where bait goes" lines={["Hinges", "Appliance motors", "Cabinet corners"]} />
   <SheetRows title="No bait" lines={[NO_BAIT_ON_SPRAY]} />
@@ -121,7 +122,7 @@ const GermanTreat = ({ gel, sprayVolume }) => <>
 const VehicleTreat = ({ gel, sprayVolume }) => <>
   <Amount sprayVolume={sprayVolume} name="Light, cracks and spots" />
   <SheetRows title="Where" lines={["Seat tracks and under-seat frames", "Carpet edges", "Trunk and its seams"]} />
-  <SheetRows title="Do not spray" lines={VEHICLE_NEVER} />
+  <SheetRows title="Do not spray" lines={[...VEHICLE_NEVER, NO_SPRAY_ON_BAIT]} />
   <Gel gel={gel} note="Small spots in cracks" />
   <SheetRows title="Where bait goes" lines={["Seat tracks and under-seat frames", "Console seams and glove box hinge", "Trunk seams"]} />
   <SheetRows title="No bait" lines={[...VEHICLE_NO_BAIT, NO_BAIT_ON_SPRAY]} />
@@ -130,7 +131,7 @@ const VehicleTreat = ({ gel, sprayVolume }) => <>
 
 const FollowUpTreat = ({ gel, sprayVolume }) => <>
   <Amount sprayVolume={sprayVolume} name="Only where you found live roaches" />
-  <SheetRows title="Do not spray" lines={HOME_NEVER} />
+  <SheetRows title="Do not spray" lines={[...HOME_NEVER, NO_SPRAY_ON_BAIT]} />
   <Gel gel={gel} note="Only where it was eaten or got dirty" />
   <SheetRows title="No bait" lines={[NO_BAIT_ON_SPRAY]} />
   <SheetRows title="In a vehicle, do not spray" lines={VEHICLE_NEVER} />

@@ -82,3 +82,9 @@ it("on the second visit sprays nothing without live roaches: what the technician
   expect(card("Before you spray").getByText("People and pets out")).toBeInTheDocument();
   expect(card("Do not").getByText("Add a growth regulator")).toBeInTheDocument();
 });
+
+it.each([["German", GERMAN], ["vehicle", VEHICLE], ["second visit", SECOND]])("%s: no spray where there is gel bait", (_name, visit) => {
+  show(visit);
+  tab("Treat");
+  expect(card("Do not spray").getByText("Anywhere with gel bait")).toBeInTheDocument();
+});
