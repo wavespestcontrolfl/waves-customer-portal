@@ -14,6 +14,8 @@ const logger = require('../logger');
 const { etDateString } = require('../../utils/datetime-et');
 const { toDateStr, shiftDateStr } = require('./dates');
 const { driveMin, resolveGeo } = require('./geo');
+const { customerWindowAdmits, refreshCustomerBookingWindowConfig } = require('../scheduling/customer-windows');
+const { capacityEnabled } = require('../scheduling/policy');
 
 const DAY_MS = 24 * 3600 * 1000;
 const LOOK_DAYS = 7;
@@ -30,6 +32,7 @@ const VISIT_COLUMNS = [
   'c.address_line1 as customer_address_line1', 'c.city as customer_city', 'c.zip as customer_zip',
 ];
 const startOf = (value) => String(value || '').slice(0, 5);
+const minutesOf = (visit) => Number(visit.estimated_duration_minutes) || 60;
 
 function bookedFrom(row) {
   if (!row.self_booking_id) return 'estimate';
@@ -82,11 +85,18 @@ async function openTimes(ctx, visit, { dateFrom, dateTo, without = [] }) {
   const geo = resolveGeo(visit);
   if (!geo) return [];
   const found = await ctx.find({
-    lat: geo.lat, lng: geo.lng, dateFrom, dateTo, technicianId: visit.technician_id, durationMinutes: Number(visit.estimated_duration_minutes) || 60,
+    lat: geo.lat, lng: geo.lng, dateFrom, dateTo, technicianId: visit.technician_id, durationMinutes: minutesOf(visit),
     arrivalWindow: { serviceId: visit.id }, excludeServiceIds: [visit.id, ...without], includeWeekends: true, topN: ALL_SLOTS,
   });
   return (found.slots || []).filter((slot) => Number.isFinite(slot.detour_minutes) && !ctx.closed.has(slot.date));
 }
+
+// The hours a customer is ever offered; staff may book earlier and later ones (customer-windows.js).
+const offered = (slots, pick) => slots.filter((slot) => {
+  const [hour, minute] = startOf(slot.start_time).split(':').map(Number);
+  const startMin = hour * 60 + minute;
+  return customerWindowAdmits({ startMin, endMin: startMin + minutesOf(pick) });
+});
 
 function allowedDay(stop, day) {
   if (!day || day.isBlackout || day.weekday === 0) return false;
@@ -124,7 +134,7 @@ function movableStops(ctx, pick, { dateFrom, dateTo }) {
 async function savingOf(ctx, pick, stop, picked) {
   const row = ctx.rowById.get(stop.id);
   const other = { ...row, scheduled_date: stop.serviceDate };
-  const spot = cheapest(await openTimes(ctx, pick, { dateFrom: stop.serviceDate, dateTo: stop.serviceDate, without: [stop.id] }));
+  const spot = cheapest(offered(await openTimes(ctx, pick, { dateFrom: stop.serviceDate, dateTo: stop.serviceDate, without: [stop.id] }), pick));
   if (!spot || picked.detour_minutes - spot.detour_minutes < WORTH_MIN) return null;
   const from = laterOf(stop.minDate, shiftDateStr(ctx.today, 1));
   const times = await openTimes(ctx, other, { dateFrom: stop.serviceDate < from ? stop.serviceDate : from, dateTo: laterOf(stop.maxDate, stop.serviceDate), without: [pick.id] });
@@ -143,7 +153,7 @@ async function checkPick(ctx, pick) {
     const times = await openTimes(ctx, pick, range);
     result.picked = addedAt(times, pick) || null;
     if (!result.picked) return result;
-    const best = cheapest(times);
+    const best = cheapest([result.picked, ...offered(times, pick)]);
     const freeSaving = result.picked.detour_minutes - best.detour_minutes;
     if (freeSaving >= WORTH_MIN) result.best = best;
     for (const stop of movableStops(ctx, pick, range)) {
@@ -163,10 +173,12 @@ async function checkPick(ctx, pick) {
 async function loadContext(conn, nowDate, picks, { find, loadSnapshot, loadClosed, budgetMs, now }) {
   const today = etDateString(nowDate);
   const deadline = now() + budgetMs;
+  await refreshCustomerBookingWindowConfig(conn);
   const lastDay = shiftDateStr(picks.map((p) => p.scheduled_date).sort().at(-1), LOOK_DAYS);
   const closed = await (loadClosed || require('../scheduling/blackout-dates').getBlackoutDates)(today, lastDay, conn, { strict: true });
   const snapshot = await (loadSnapshot || require('./multiday-shadow-runner').loadShadowSnapshot)(conn, nowDate).catch(() => null);
-  const movesChecked = Boolean(snapshot && !snapshot.degraded);
+  // In capacity mode the route check keeps every saved visit, so a day without one of them cannot be tested.
+  const movesChecked = Boolean(snapshot && !snapshot.degraded) && !capacityEnabled();
   const { stops, days, rawRows } = movesChecked ? snapshot : { stops: [], days: [], rawRows: [] };
   return {
     today, closed, now, deadline, stops, movesChecked, find: find || require('../scheduling/find-time').findAvailableSlots,
@@ -241,7 +253,7 @@ function formatPickerLines(check, words) {
     `${HEAD}: ${picks.length}. ${parts.join('; ')}.`,
     ...picks.flatMap((r) => pickLines(r, words)),
     tried > 0 && `Tried moving another visit ${plural(tried, 'time')}; it would have opened a better spot for ${count((r) => r.move)} of the picks.`,
-    partial && 'The check for other visits worth moving did not finish tonight.',
+    partial && 'The check for other visits worth moving was not completed tonight.',
     makeRoomLine(check.makeRoom),
   ].filter(Boolean);
 }

@@ -56,7 +56,7 @@ describe('nightly picker check', () => {
   test('no picks, a failed check and an unfinished check each say so', () => {
     expect(compose({ picks: [], makeRoom: ROOM, movesChecked: true }).text).toContain('Online date picks (last 24 hours): none.');
     expect(compose({ failed: true }).text).toContain('Online date picks (last 24 hours): the check did not finish tonight.');
-    expect(compose({ picks: [result()], makeRoom: null, movesChecked: false }).text).toContain('The check for other visits worth moving did not finish tonight.');
+    expect(compose({ picks: [result()], makeRoom: null, movesChecked: false }).text).toContain('The check for other visits worth moving was not completed tonight.');
     expect(compose({ picks: [result()], makeRoom: null, movesChecked: true }).text).toContain('the record could not be read');
     expect(compose(undefined).text).not.toContain('Online date picks');
   });
@@ -74,6 +74,24 @@ describe('nightly picker check', () => {
     const check = await runPickerCheck(connFor({ booked, moved }), NOW, deps([]));
     expect(check.picks.map((r) => [r.pick.id, r.pick.from])).toEqual([['m1', 'reschedule'], ['e1', 'estimate'], ['b1', 'booking page'], ['b2', 're-service']]);
     expect(check.makeRoom).toEqual({ checked: 15, found: 1, timedOut: 3, moved: 2 });
+  });
+
+  test('an hour only staff can book is never the better time', async () => {
+    const check = await runPickerCheck(connFor({ booked: [pickOf()] }), NOW, deps([
+      slot('2027-01-04', '10:00', 24), slot('2027-01-06', '08:00', 0), slot('2027-01-06', '09:30', 1), slot('2027-01-06', '18:00', 2), slot('2027-01-07', '09:00', 6),
+    ]));
+    expect(check.picks[0].best).toMatchObject({ date: '2027-01-07', start_time: '09:00' });
+  });
+
+  test('capacity mode says other visits were not checked', async () => {
+    const before = process.env.GATE_SCHEDULING_CAPACITY;
+    process.env.GATE_SCHEDULING_CAPACITY = 'true';
+    try {
+      const check = await runPickerCheck(connFor({ booked: [pickOf()] }), NOW, deps([slot('2027-01-04', '10:00', 24)]));
+      expect(check).toMatchObject({ movesChecked: false, picks: [{ tried: 0, picked: { detour_minutes: 24 } }] });
+    } finally {
+      if (before === undefined) delete process.env.GATE_SCHEDULING_CAPACITY; else process.env.GATE_SCHEDULING_CAPACITY = before;
+    }
   });
 
   test('a closed day is never the better time, and a difference under 10 minutes is not reported', async () => {
