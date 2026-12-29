@@ -12,8 +12,8 @@ const { isMistingDesignConsultation, isMistingSystemServiceUnconfigured } = requ
 const MATCH_RULES = [
   // Bed bug cards (2026-11-25): 1 inspection, 2 treatment 1, 3 the follow-up card for every later visit (treatment 2
   // at day 14, each clearance check, the third treatment on a heavy job). The stage of a later visit is never read
-  // from its name: one card covers them all. Waves does not sell heat, so a booking that says heat or hybrid anywhere
-  // gets the inspection / scope card (no product prefilled) and the office reviews the scope first.
+  // from its name: one card covers them all. There is no heat card yet, so a booking that says heat or hybrid anywhere
+  // gets the inspection / scope card (no product prefilled), which says to call the office before any treatment.
   // `explicitStage`: the name states the stage, so the rule outranks the booking's catalog service key.
   {
     programKey: 'bed_bug',

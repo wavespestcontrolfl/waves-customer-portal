@@ -4406,7 +4406,7 @@
       "Heavy job (book 3 treatments) if any: more than 20 live bugs; 2 or more rooms; bugs off the bed (sofa, baseboards, outlets, wall hangings); heavy clutter or prep not done; attached unit, neighbor not checked; bug bombs, a failed treatment, or older than 3 months.",
       "Add the third treatment if: day 14 has a live adult, large nymph or more than 10 bugs in the cups; or day 28 has any bug caught since day 14.",
       "Clear: 3 checks in a row, 14 days apart, with cups empty, no live bugs and no new customer reports (owner ruling 2026-12-28). Day 14 counts when nothing is found. Any bug starts the count again.",
-      "No heat treatment, no fogging, no growth regulator on bed bugs.",
+      "Heat only after the office says go. No fogging, no growth regulator on bed bugs.",
       "Last job of the day. Bag vacuum waste in the room; carry tools in a lidded bin."
     ],
     "safety_rules": [
@@ -4422,7 +4422,7 @@
         "visit": 1,
         "month": "Any",
         "primary": "Bed Bug Inspection / Scope\nInspect beds (seams, box spring, frame, headboard), resting areas, baseboards, furniture seams, luggage, outlets, next rooms\nDocument live bugs, cast skins, eggs, fecal spots, customer-reported bites, rooms, prep status, occupancy type\nGrade: standard (2 treatments) or heavy (3 treatments), by the heavy rule",
-        "secondary": "Photograph evidence before quoting or treating\nSend prep instructions and confirm customer can comply\nPlace interceptor cups under each bed and sofa leg and note the count\nEscalate severe, multi-unit, or cluttered jobs for office review\nBooked as heat or hybrid: Waves does not sell heat. Call the office before any treatment",
+        "secondary": "Photograph evidence before quoting or treating\nSend prep instructions and confirm customer can comply\nPlace interceptor cups under each bed and sofa leg and note the count\nEscalate severe, multi-unit, or cluttered jobs for office review\nBooked as heat or hybrid: call the office before any treatment",
         "material_cost": "inspection",
         "labor_cost": "inspection",
         "tiers": {
