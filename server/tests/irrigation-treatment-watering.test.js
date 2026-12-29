@@ -150,6 +150,13 @@ describe('Monday plan: steps due last week', () => {
     expect(payload.summary_line).toContain('stood in for one of last week\'s runs');
   });
 
+  test('a run the rain had already cancelled is not taken off again', () => {
+    const half = visit('2026-06-08T18:00:00Z', water(0.5, '2026-06-09T18:00:00Z'));
+    const applied = (priorWeek) => decide([half], { rain: 0.6, priorWeek }).decisionInputs.appliedInches;
+    expect(applied({ events: 1, prescribedInches: 0.75 })).toBeCloseTo(1.1, 2);
+    expect(applied({ events: 2, prescribedInches: 1.5 })).toBeCloseTo(1.35, 2); // one run left, and the treatment stood in for it
+  });
+
   test('a run last week\'s plan had already taken out is counted beside that plan\'s runs', () => {
     const monday = visit('2026-06-08T10:00:00Z', water(0.25, '2026-06-09T10:00:00Z'));
     const prior = { events: 1, prescribedInches: 0.75 };

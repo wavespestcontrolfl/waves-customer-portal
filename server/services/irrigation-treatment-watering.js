@@ -250,8 +250,10 @@ function treatmentCredit(treatment, { counted, runDepth = 0 }) {
 }
 
 // Last week's applied water with the treatment's share: `applied` is `counted` untouched when there is none.
-function countTreatment(treatment, { counted, priorInches, priorEvents }) {
-  const credit = treatmentCredit(treatment, { counted, runDepth: Number(priorInches) / (priorEvents || 1) });
+// Only a run still in `counted` can be replaced: ½ inch of rain already took one out (`creditedInches` is what is left).
+function countTreatment(treatment, { counted, priorInches, priorEvents, creditedInches }) {
+  const runDepth = Math.min(Number(priorInches) / (priorEvents || 1), Number(creditedInches));
+  const credit = treatmentCredit(treatment, { counted, runDepth });
   return { credit, applied: credit > 0 ? round2(counted + credit) : counted };
 }
 

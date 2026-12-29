@@ -184,7 +184,7 @@ function decideWeekPlan({
   const countedInches = priorWeekCreditedInches != null
     ? Math.round((priorWeekCreditedInches + (rainKnown && lastWeekRain != null ? lastWeekRain : 0)) * 100) / 100
     : (advice?.appliedInchesPerWeek ?? null);
-  const { credit: treatmentCreditInches, applied: lastWeekAppliedInches } = countTreatment(treatmentWatering, { counted: countedInches, priorInches: priorWeekPrescribedInches, priorEvents });
+  const { credit: treatmentCreditInches, applied: lastWeekAppliedInches } = countTreatment(treatmentWatering, { counted: countedInches, priorInches: priorWeekPrescribedInches, priorEvents, creditedInches: priorWeekCreditedInches });
   const plan = buildPlanWithTreatment({
     targetInchesPerWeek,
     lastWeekAppliedInches,
