@@ -6,7 +6,7 @@
 - **A gallon of a powder:** a dry product's total is in oz, g or lb only. If gallons of one are still sent, nothing comes off and Inventory's Missed tab lists it. Before, 1 gallon took off 128 oz.
 - **Full form materials:** the short sheet's lines, with the Victor traps used or put back on a trap check first in the list.
 - **More visits have lines:** glue boards on regular pest visits and pest re-services; screws and washers on trapping with no sealing.
-- **Zip ties are gone, screws and washers are two lines:** owner, "We don't use zip ties" and "Screws, washers need to be on separate sections." The zip ties had been listed to tie a trap down by its screw hole. ASI 502 is now called "Silicone, on metal" (it was "Metal sealant").
+- **Zip ties are gone, screws and washers are two lines:** owner, "We don't use zip ties" and "Screws, washers need to be on separate sections." The zip ties had been listed to tie a trap down by its screw hole. They are off the gear line, the rodent kit checklist and the two trapping steps too, which now say to screw every trap down. ASI 502 is now called "Silicone, on metal" (it was "Metal sealant").
 - **Yard sign, stake and sticker:** they come off every visit they are set for. They had shared `GATE_AUTO_REORDER` with the restock requests, and that is off. The gate now covers the requests only.
 - **Slab pre-treat:** closing the certificate takes off the concentrate in its gallons, from the ounces per gallon in `shared/termite-pretreat-rates.json`. Another strength is in proportion.
 

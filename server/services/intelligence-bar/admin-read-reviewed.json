@@ -785,7 +785,7 @@
     },
     {
       "endpoint": "/admin/dispatch/products/catalog",
-      "reviewed": "Handler + stripCatalogOwnerPricing: select from products_catalog where active (product, label and price columns; no credential column); read end to end. Re-reviewed 2026-12-04 (catalog quarantine): query filters products_catalog by tech_selectable: true (no new columns, tables, writes, outside calls, signals, or unresolved callees). Re-reviewed 2026-12-28: each product also carries dial_rates, the spreader dial numbers dialRatesFor reads from config/spreader-settings.json by product name (no new query, table, write or outside call).",
+      "reviewed": "Handler + stripCatalogOwnerPricing: select from products_catalog where active (product, label and price columns; no credential column); read end to end. Re-reviewed 2026-12-04 (catalog quarantine): query filters products_catalog by tech_selectable: true (no new columns, tables, writes, outside calls, signals, or unresolved callees). Re-reviewed 2026-12-28: each product also carries dial_rates, the spreader dial numbers dialRatesFor reads from config/spreader-settings.json by product name (no new query, table, write or outside call). Re-reviewed 2026-12-29: each product also carries spot_water, the gallons per 1,000 sq ft spotWater reads from the TARGET_USES table in config/label-rate-steps.js by product name (no new query, table, write or outside call).",
       "scope": "broad",
       "freeText": {
         "compatibility_notes": "content",
@@ -807,7 +807,7 @@
       },
       "signals": [],
       "unresolved": [],
-      "hash": "79bfb2b60710210d8563e5a07b3ebcaa"
+      "hash": "2e2fa0a785a1f8f45d3cc54402e8143f"
     },
     {
       "endpoint": "/admin/dispatch/technicians",
