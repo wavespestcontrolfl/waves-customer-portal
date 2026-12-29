@@ -64,7 +64,7 @@ export function productSections(products, monthIds) {
 export const needsSurfactant = (product) => surfactantRule(product?.name)?.use === 'needs';
 
 /** A product whose label takes a surfactant that is not already in it. */
-const takesSurfactant = (product) => ['needs', 'heat'].includes(surfactantRule(product?.name)?.use);
+export const takesSurfactant = (product) => ['needs', 'heat'].includes(surfactantRule(product?.name)?.use);
 
 /** The surfactant the boxes add: the month's own, else the one with the most in stock. */
 export function surfactantOf(catalog, monthIds) {

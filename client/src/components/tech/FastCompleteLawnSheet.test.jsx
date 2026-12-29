@@ -2496,6 +2496,14 @@ describe('weed spots and the spot area', () => {
     expect(surfactant()).toBe(true);
     tapCard('Certainty Turf Herbicide');
     expect(surfactant()).toBe(false);
+    // With Celsius still on, which may take it, the surfactant stays, now on a row of its own to take it off by.
+    tapCard('Celsius WG');
+    tapCard('Certainty Turf Herbicide');
+    fireEvent.click(surfactantBox('Certainty Turf Herbicide'));
+    tapCard('Certainty Turf Herbicide');
+    expect(onLawnVisit('LESCO 90/10 Nonionic Surfactant')).toBe(true);
+    tapCard('LESCO 90/10 Nonionic Surfactant');
+    tapCard('Celsius WG');
     // The box off again leaves the product on.
     tapCard('Recognition Post Emergent Herbicide');
     fireEvent.click(surfactantBox('Recognition Post Emergent Herbicide'));
