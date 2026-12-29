@@ -93,6 +93,13 @@ test('a find names the cheaper generic first, and says whose label opens', async
   expect(finds.find(({ key }) => key === 'tristar')).toMatchObject({ name: 'TriStar 8.5 SL', labelName: 'Label' });
 });
 
+test('Floramite and Bifenamite warn at the same wind speed', () => {
+  const { labelRainRuleFor } = require('../config/label-rain-rules');
+  const [brand, generic] = ['70506-537', '42750-320'].map((epa) => labelRainRuleFor({ epa_reg_number: epa })?.wind);
+  expect(brand).toMatchObject({ mph: 10 });
+  expect(generic).toMatchObject({ mph: brand.mph, quote: brand.quote });
+});
+
 test('another service keeps its SOP as it is', async () => {
   const other = sop('Jan', 'pest');
   expect(await withTreeShrubCard(other, conn)).toBe(other);
