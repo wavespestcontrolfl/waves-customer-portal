@@ -80,6 +80,7 @@ export default function useEmailInbox(active, clearDraftResult) {
   const selectedIdRef = useRef(null);
   const messageSequenceRef = useRef(0);
   const threadSequenceRef = useRef(0);
+  // `held`: the messages are a last copy, and the server has not answered for this conversation yet.
   const [threadState, setThreadState] = useState({ loading: false, error: false });
   const [messageState, setMessageState] = useState({ loading: false, error: false });
   const [selectionRetry, setSelectionRetry] = useState(0);
@@ -256,7 +257,7 @@ export default function useEmailInbox(active, clearDraftResult) {
     // current conversation's request or leave its loading state unresolved.
     if (!isSelected(email.id)) return;
     const request = ++threadSequenceRef.current;
-    setThreadState({ loading: true, error: false });
+    setThreadState(({ held }) => ({ loading: true, error: false, held }));
     const keepThread = startLastList(lastThreadKey(email), { anyWidth: true });
     try {
       const response = await adminFetch(
@@ -271,7 +272,7 @@ export default function useEmailInbox(active, clearDraftResult) {
       }
     } catch {
       if (isSelected(email.id) && request === threadSequenceRef.current)
-        setThreadState({ loading: false, error: true });
+        setThreadState(({ held }) => ({ loading: false, error: true, held }));
     }
   };
 
@@ -281,8 +282,9 @@ export default function useEmailInbox(active, clearDraftResult) {
     clearFeedback("read");
     selectedIdRef.current = email.id;
     setSelectedEmail(email);
-    setThread(readLastList(lastThreadKey(email), { anyWidth: true }) || []);
-    setThreadState({ loading: true, error: false });
+    const last = readLastList(lastThreadKey(email), { anyWidth: true });
+    setThread(last || []);
+    setThreadState({ loading: true, error: false, held: Boolean(last) });
     clearDraftResult();
     if (searchParams.get("id") !== email.id) selectMessageId(email.id);
     if (!email.is_read) {

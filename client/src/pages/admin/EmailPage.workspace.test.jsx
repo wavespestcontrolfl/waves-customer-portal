@@ -141,6 +141,25 @@ describe("Email workspace feedback and request ownership", () => {
     expect(calls("/thread/thread-a")).toHaveLength(2);
   });
 
+  it.each(["waits", "fails"])("locks a reopened conversation while its new read %s", async (outcome) => {
+    overrides.set("/api/admin/email/thread/thread-a", () => response({ thread: [{ ...a, likeable: true }] }));
+    mount(); await open();
+    const like = () => screen.findByRole("button", { name: `Email a thumbs-up to ${a.from_address}` });
+    expect(await like()).toBeEnabled();
+    await open(b); await screen.findByText(b.body_text);
+    overrides.set("/api/admin/email/thread/thread-a", () => (outcome === "waits" ? new Promise(() => {}) : response({}, 503)));
+    await open();
+    if (outcome === "fails") await screen.findByText("The email conversation is unavailable.");
+    expect(await like()).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Forward" })).toBeDisabled();
+    fireEvent.click(await like());
+    expect(calls("/like")).toHaveLength(0);
+    if (outcome === "waits") return;
+    overrides.set("/api/admin/email/thread/thread-a", () => response({ thread: [{ ...a, likeable: true }] }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(async () => expect(await like()).toBeEnabled());
+  });
+
   it("retries a retained message after its channel reactivation refresh fails", async () => {
     const view = mount();
     fireEvent.change(await open(), { target: { value: "Keep the selected reply" } });

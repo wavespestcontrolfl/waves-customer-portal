@@ -250,13 +250,13 @@ function EmailHistory({ email, mailbox, onForward }) {
   return <>
     {threadState.loading && thread.length === 0 && <p className="m-0 min-h-32 text-ink-secondary" role="status">Loading conversation…</p>}
     {threadState.error && <ActionFeedback error onRetry={() => loadThread(email)}>The email conversation is unavailable.</ActionFeedback>}
-    <div role="region" aria-label="Email history" aria-busy={threadState.loading}>
+    <div role="region" aria-label="Email history" aria-busy={threadState.loading}><HoldUntilFresh held={Boolean(threadState.held)}>
       {!threadState.loading && !threadState.error && thread.length === 0 && <p className="m-0 p-4 text-ink-secondary">No messages in this conversation.</p>}
       {earlier > 0 && <Button variant="ghost" aria-expanded={showEarlier} onClick={() => setShowEarlier((shown) => !shown)} className="mb-2 w-full">
         {showEarlier ? "Hide earlier messages" : `${earlier} earlier ${earlier === 1 ? "message" : "messages"}`}
       </Button>}
       {(showEarlier ? thread : thread.slice(earlier)).map((message) => <ThreadMessage key={message.id} message={message} onDownload={handleDownloadAttachment} onForward={onForward} />)}
-    </div>
+    </HoldUntilFresh></div>
   </>;
 }
 
