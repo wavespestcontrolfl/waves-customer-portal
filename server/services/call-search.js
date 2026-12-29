@@ -4,6 +4,7 @@ const db = require('../models/db');
 const { applyListSearch } = require('./list-search-sql');
 const { readTypedSearch, wherePeriod } = require('./typed-search');
 const { whereMissed, whereVoicemail } = require('./voicemail-inbox');
+const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 
 const CALLS = '(?:\\s+(?:phone\\s+)?calls?)?';
 const word = (words) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${words})${CALLS}(?![\\p{L}\\p{N}])`, 'iu');
@@ -19,7 +20,8 @@ const PHRASES = [
 const TEXT = ['c.first_name', 'c.last_name', 'c.company_name', "CONCAT_WS(' ', c.first_name, c.last_name)",
   'cl.from_phone', 'cl.to_phone', 'c.phone', 'cl.transcription', 'cl.call_summary', 'cl.notes'];
 
-const missedCalls = () => db('call_log').select('id').where('direction', 'inbound').modify(whereMissed);
+// A test call to the voice agent is never a customer's call.
+const missedCalls = () => db('call_log').select('id').where('direction', 'inbound').modify(whereNotSandboxCall).modify(whereMissed);
 
 function applyStates(query, found) {
   if (found.missed) query.whereIn('cl.id', missedCalls());
