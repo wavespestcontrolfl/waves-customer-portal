@@ -9,11 +9,13 @@
 // useWrapUp holds the state and yields the body fragment (`fields()`) and the submit-time guard
 // (`check()`); the sheet spreads the fragment into its /complete body in place of the fixed
 // customer-text flags, so the shared submit hook (stored attempts, retry under the same key) sees
-// one body. Untouched, the fragment is exactly those four flags (a typed next-visit note adds two keys). "Backdated closeout" and "One-time
-// recap + review only" change charging and invoicing: they stay on the full form.
+// one body. Untouched, the fragment is exactly those four flags (a typed next-visit note adds two keys). "One-time
+// recap + review only" changes invoicing: it stays on the full form. "Backdated closeout" (hooks/useBackdate.js) leads the section.
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { getAdminUser } from '../../lib/adminAuth';
 import {
+  backfillCheckboxHint,
+  backfillCheckboxLabel,
   REVIEW_TIMING_DEFAULT,
   REVIEW_TIMING_OPTIONS,
   MAX_REVIEW_DELAY_MS,
@@ -50,6 +52,7 @@ import VisitFollowUpComposer, { useVisitFollowUpComposerState } from './VisitFol
 import { TimeOnSite } from './FastCompleteParts';
 import { onSiteMinutesOf } from '../../lib/on-site-time';
 import { Button, Checkbox, Input, Select, buttonStyles, useUiDensity } from '../ui';
+import useBackdate from '../../hooks/useBackdate';
 import useLockedConfirm from '../../hooks/useLockedConfirm';
 import '../../styles/tech-workflow.css';
 
@@ -165,6 +168,37 @@ function spotFlagConfig({ spotFlagEnabled, reviewMarker, fieldFindingContext, se
   };
 }
 
+// What a submit check shares with its sheet: why it stopped (`notice`), that it is running, and whether the sheet is still open.
+function useSubmitCheck(onChecking) {
+  const [notice, setNotice] = useState('');
+  const [checking, setChecking] = useState(false);
+  const aliveRef = useRef(true);
+  const checkingRef = useRef(false);
+  const onCheckingRef = useRef(onChecking);
+  onCheckingRef.current = onChecking;
+  useEffect(() => { aliveRef.current = true; return () => { aliveRef.current = false; onCheckingRef.current?.(false); }; }, []);
+  // Resolves true to go on; false after saying why in `notice`, or when the sheet is gone by the
+  // time the answer lands. While it runs the sheet is locked like a submit (`checking`).
+  const runChecked = async (findProblem) => {
+    if (checkingRef.current) return false;
+    checkingRef.current = true;
+    setNotice('');
+    setChecking(true);
+    onCheckingRef.current?.(true);
+    try {
+      const problem = await findProblem();
+      if (!aliveRef.current) return false;
+      setNotice(problem || '');
+      return !problem;
+    } finally {
+      checkingRef.current = false;
+      if (aliveRef.current) setChecking(false);
+      onCheckingRef.current?.(false);
+    }
+  };
+  return { notice, setNotice, checking, aliveRef, runChecked };
+}
+
 export function useWrapUp({ gate, submission, service, request, base, applicationsRecorded, reentryProducts, customerConcern, omitAutoTiming, noPayLink, notBilled, visitOutcome, reviewMarker, spotFlagEnabled, fieldFindingContext, onChecking }) {
   const enabled = gate === true;
   const requestRef = useRef(request);
@@ -173,22 +207,23 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
   const { spotFlagOn, viewFields: spotFlagView } = spotFlagConfig({ spotFlagEnabled, reviewMarker, fieldFindingContext, service, requestRef, isAdmin });
   const [choice, setChoice] = useState(() => initialWrapUpChoice(service)); useClearOwnedSpotFlag(choice, fieldFindingContext, setChoice);
   const composer = useVisitFollowUpComposerState(); useRestoreComposerDraft(composer, service);
-  const [notice, setNotice] = useState('');
-  const [checking, setChecking] = useState(false);
-  const aliveRef = useRef(true); const checkingRef = useRef(false);
+  const { notice, setNotice, checking, aliveRef, runChecked } = useSubmitCheck(onChecking);
   const [, confirmDialog, confirm, runLocked] = useLockedConfirm();
-  const onCheckingRef = useRef(onChecking); onCheckingRef.current = onChecking;
-  useEffect(() => { aliveRef.current = true; return () => { aliveRef.current = false; onCheckingRef.current?.(false); }; }, []);
 
-  const billing = wrapUpBilling(service, notBilled, visitOutcome);
+  const backdate = useBackdate(service);
+  const backdated = backdate.on;
+  const billing = wrapUpBilling(service, notBilled, visitOutcome, backdated);
+  const sendSms = choice.sendSms && !backdated;
   const concern = completionReviewSuppressionReason({ visitOutcome, customerConcernInteraction: customerConcern });
   const stepper = useReentrySteppers({ enabled, serviceId: service?.id, base, requestRef, applicationsRecorded, products: reentryProducts, ...initialReentryOverrides(service, reentryProducts) });
   const nextVisit = useNextVisit({ enabled, customerId: service?.customerId || service?.routedCustomerId, requestRef });
   // The preview follows the tech's choice; once it says the customer is marked as already reviewed
   // (GATE_REVIEW_ALREADY_REVIEWED), the box shows that mark and no review goes out.
   const askable = completionWillReview({ requestReview: choice.requestReview, reviewSuppressionReason: concern });
-  const review = useReviewPreview({ enabled, isAdmin, willReview: askable, firstAskOpen: !concern, serviceId: service?.id, serviceType: service?.serviceType, requestRef });
-  const suppression = completionReviewSuppressionReason({ visitOutcome, customerConcernInteraction: customerConcern, alreadyReviewed: !!review.alreadyReviewed });
+  const review = useReviewPreview({ enabled, isAdmin, backdated, willReview: askable, firstAskOpen: !concern, serviceId: service?.id, serviceType: service?.serviceType, requestRef });
+  // GATE_REVIEW_LATE_CLOSE_ASK: a backdated closeout soon after the visit keeps its review ask, only when the server says so.
+  const lateCloseAskKept = review.lateClose === true;
+  const suppression = completionReviewSuppressionReason({ visitOutcome, customerConcernInteraction: customerConcern, alreadyReviewed: !!review.alreadyReviewed, backfillQuietCloseout: backdated, lateCloseAskKept });
   const willReview = completionWillReview({ requestReview: choice.requestReview, reviewSuppressionReason: suppression });
   // A first ask stays on: a late verdict turns the box back on unless the one reason was confirmed.
   const firstAsk = review.firstAsk;
@@ -201,12 +236,12 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
       const reason = await pickFirstAskOptOutReasonAsync(review.optOutReasons, (text) => confirm(text, { title: 'Turn off first review ask?', confirmLabel: 'OK', cancelLabel: 'Cancel' }));
       if (aliveRef.current) setChoice((prev) => ({ ...prev, requestReview: !reason, reviewOptOutReason: reason || null }));
     }));
-  const hint = completionReviewHint({ willReview, effectiveSendSms: choice.sendSms, reviewTiming: choice.reviewTiming, reviewCustomAt: choice.reviewCustomAt, preview: review.preview, previewStatus: review.previewStatus, reviewAwaitsPayment: billing.reviewAwaitsPayment }).text;
+  const hint = completionReviewHint({ willReview, effectiveSendSms: sendSms, reviewTiming: choice.reviewTiming, reviewCustomAt: choice.reviewCustomAt, preview: review.preview, previewStatus: review.previewStatus, reviewAwaitsPayment: billing.reviewAwaitsPayment }).text;
 
-  const state = { ...choice, spotFlag: spotFlagOn ? choice.spotFlag : null, firstAsk, omitAutoTiming, noPayLink, reviewMarker, adjusted: isAdmin ? choice.adjusted : '', nextVisitNote: choice.nextVisitNote, nextVisit, isAdmin, willReview, willInvoice: billing.willInvoice, canSkipCardCharge: billing.canSkipCardCharge, ext: stepper.ext, int: stepper.int, seeds: stepper.seeds, composerMeta: review.composerMeta, reviewCustomNote: composer.reviewCustomNote, reviewDelayDays: composer.reviewDelayDays, reviewFollowupCount: composer.reviewFollowupCount, aiSkipReason: composer.aiSkipReason, aiBusy: composer.aiBusy, followups: composer.followups };
+  const state = { ...choice, sendSms, backdated, allowFollowups: !backdated, lateCloseShown: review.lateClose, spotFlag: spotFlagOn ? choice.spotFlag : null, firstAsk, omitAutoTiming, noPayLink, reviewMarker, adjusted: isAdmin ? choice.adjusted : '', nextVisitNote: choice.nextVisitNote, nextVisit, isAdmin, willReview, willInvoice: billing.willInvoice, canSkipCardCharge: billing.canSkipCardCharge, ext: stepper.ext, int: stepper.int, seeds: stepper.seeds, composerMeta: review.composerMeta, reviewCustomNote: composer.reviewCustomNote, reviewDelayDays: composer.reviewDelayDays, reviewFollowupCount: composer.reviewFollowupCount, aiSkipReason: composer.aiSkipReason, aiBusy: composer.aiBusy, followups: composer.followups };
   const latest = useRef(state);
   latest.current = state;
-  useEffect(() => { setNotice(''); }, [choice.reviewTiming, choice.reviewCustomAt, choice.adjusted, choice.requestReview, composer.reviewCustomNote, composer.reviewDelayDays, composer.aiSkipReason, composer.aiBusy, composer.followups]);
+  useEffect(() => { setNotice(''); }, [backdated, choice.reviewTiming, choice.reviewCustomAt, choice.adjusted, choice.requestReview, composer.reviewCustomNote, composer.reviewDelayDays, composer.aiSkipReason, composer.aiBusy, composer.followups]);
 
   const runCheck = async () => {
     // The review and follow-up bars have their own mics: what was just said has to land before it is sent.
@@ -214,35 +249,18 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
     if (early) return early;
     const schedulerStateKnown = typeof review.previewRef.current?.schedulerEnabled === 'boolean';
     if (previewRecheckWanted({ ...latest.current, schedulerStateKnown })) {
-      const verdict = await review.recheck(latest.current.reviewTiming, { reportTextExpected: completionReportTextExpected({ effectiveSendSms: latest.current.sendSms, customerPhone: service?.customerPhone }) });
+      const verdict = await review.recheck(latest.current.reviewTiming, { reportTextExpected: completionReportTextExpected({ effectiveSendSms: latest.current.sendSms, customerPhone: service?.customerPhone }), lateCloseShown: latest.current.lateCloseShown });
       if (verdict) return verdict.message;
     }
     return customTimeProblem(latest.current);
   };
-  // Resolves true to go on; false after saying why in `notice`, or when the sheet is gone by the
-  // time the answer lands. While it runs the sheet is locked like a submit (`checking`).
-  const check = async () => {
-    if (checkingRef.current) return false;
-    checkingRef.current = true;
-    setNotice('');
-    setChecking(true);
-    onCheckingRef.current?.(true);
-    try {
-      const problem = await runCheck();
-      if (!aliveRef.current) return false;
-      setNotice(problem || '');
-      return !problem;
-    } finally {
-      checkingRef.current = false;
-      if (aliveRef.current) setChecking(false);
-      onCheckingRef.current?.(false);
-    }
-  };
+  const check = () => runChecked(runCheck);
 
   return {
     enabled,
     isAdmin,
     checking,
+    backdate,
     // The body's customer-text part: the section's choices, or `fallback` while it is off.
     fields: (fallback) => (enabled ? wrapUpFields(latest.current) : fallback),
     // A stored attempt replays its body unchanged, so only a fresh submit is checked.
@@ -255,7 +273,7 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
       choice,
       set: (key) => (value) => setChoice((prev) => ({ ...prev, [key]: value })),
       setReview,
-      reviewLabel: reviewBoxLabel({ reviewSuppressionReason: suppression, firstAsk, reviewedOn: review.alreadyReviewed?.reviewedOn }),
+      reviewLabel: reviewBoxLabel({ reviewSuppressionReason: suppression, firstAsk, lateCloseAskKept, willReview, reviewedOn: review.alreadyReviewed?.reviewedOn }),
       stepper,
       nextVisit,
       willReview,
@@ -263,7 +281,7 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
       hint, preview: review.preview,
       notice,
       // No pay-link row where the text carries no pay link.
-      willInvoice: billing.willInvoice && !noPayLink, canSkipCardCharge: billing.canSkipCardCharge, activeCardHold: billing.activeCardHold, showPayLink: wrapUpShowPayLink({ billing, noPayLink, choice, isAdmin }),
+      willInvoice: billing.willInvoice && !noPayLink, canSkipCardCharge: billing.canSkipCardCharge, activeCardHold: billing.activeCardHold, showPayLink: wrapUpShowPayLink({ billing, noPayLink, choice: { ...choice, sendSms }, isAdmin }),
       ...spotFlagView,
       composerMeta: review.composerMeta, composer, previewStatus: review.previewStatus, onRetryPreview: review.retryPreview, request: (...a) => requestRef.current(...a),
       payerBanner: billing.payerBanner, confirmDialog,
@@ -303,12 +321,12 @@ function ReentryRow({ label, step, value, onStep }) {
   );
 }
 
-function AdjustTimeRow({ value, onChange }) {
+function AdjustTimeRow({ value, onChange, backdated }) {
   const id = useId();
   return (
     <div className="tech-wrapup-block">
-      <label htmlFor={id} className="tech-product-editor-label">Adjust time on site (minutes)</label>
-      <Input id={id} className="tech-visit-control" type="number" inputMode="numeric" min="1" max="720" step="1" value={value} placeholder="Use timer" onChange={(e) => onChange(e.target.value)} />
+      <label htmlFor={id} className="tech-product-editor-label">{backdated ? 'Time on site (minutes)' : 'Adjust time on site (minutes)'}</label>
+      <Input id={id} className="tech-visit-control" type="number" inputMode="numeric" min="1" max="720" step="1" value={value} placeholder={backdated ? 'Unknown' : 'Use timer'} onChange={(e) => onChange(e.target.value)} />
     </div>
   );
 }
@@ -469,15 +487,30 @@ export function SkipCardChargeSlot({
   );
 }
 
+// `reviewAskGoes`: a closeout soon after the visit may keep its review request.
+export function BackdatedCloseout({ backdate, reviewAskGoes = false }) {
+  if (!backdate.offered) return null;
+  return (
+    <div className="tech-wrapup tech-wrapup-block">
+      <Toggle checked={backdate.on} onChange={backdate.set}>
+        {backfillCheckboxLabel(backdate.daysPast)}
+        <span className="tech-visit-muted tech-wrapup-hint">{backfillCheckboxHint({ backfillCloseout: backdate.on, reviewAskGoes })}</span>
+      </Toggle>
+    </div>
+  );
+}
+
 export default function FastCompleteWrapUp({ wrapUp, hideComposer = false }) {
   if (!wrapUp?.enabled) return null;
+  const { backdate } = wrapUp;
   const { choice, set, setReview, reviewLabel, stepper, nextVisit, willReview, suppression, hint, preview, notice, showPayLink, canSkipCardCharge, activeCardHold, payerBanner, visit1TrappingPrompt, composerMeta, composer, previewStatus, onRetryPreview, request, confirmDialog } = wrapUp.view;
   return (
     <section className="tech-visit-choice-section tech-wrapup" aria-label="Wrap-up">
       <h3 className="sr-only">Wrap-up</h3>
       {payerBanner && <p className="tech-visit-status--warn" role="status">{payerBanner}</p>}
       <Visit1TrappingPrompt prompt={visit1TrappingPrompt} />
-      {wrapUp.isAdmin && <AdjustTimeRow value={choice.adjusted} onChange={set('adjusted')} />}
+      <BackdatedCloseout backdate={backdate} reviewAskGoes={willReview} />
+      {wrapUp.isAdmin && <AdjustTimeRow value={choice.adjusted} onChange={set('adjusted')} backdated={backdate.on} />}
       <ReentryBlock stepper={stepper} />
       <SkipCardChargeSlot
         activeCardHold={activeCardHold}
@@ -488,15 +521,18 @@ export default function FastCompleteWrapUp({ wrapUp, hideComposer = false }) {
         onChange={set('skipCardCharge')}
       />
       {showPayLink && <PayLinkRow checked={choice.includePayLink} onChange={set('includePayLink')} />}
-      <Toggle checked={willReview} disabled={!!suppression} onChange={setReview}>
-        {reviewLabel}
-      </Toggle>
+      {suppression !== 'backfill' && (
+        <Toggle checked={willReview} disabled={!!suppression} onChange={setReview}>
+          {reviewLabel}
+        </Toggle>
+      )}
       {willReview && !composerReplacesReviewTiming(composerMeta) && <ReviewTiming choice={choice} set={set} hint={hint} preview={preview} />}
       {!hideComposer && (
         <VisitFollowUpComposer
           meta={composerMeta}
           state={composer}
           willReview={willReview}
+          allowFollowups={!backdate.on}
           reviewHint={hint}
           isAdmin={wrapUp.isAdmin}
           previewStatus={previewStatus}
@@ -518,6 +554,7 @@ export default function FastCompleteWrapUp({ wrapUp, hideComposer = false }) {
 export function WrapUpFooterStrip({ wrapUp, undoSend = null, waiting = false }) {
   const { warnings, notes } = wrapUpFooterStatus(wrapUp);
   const held = !waiting && undoSend?.enabled === true && undoSend.acceptNew !== false;
+  if (wrapUp?.backdate?.on) return <BackdatedNote view={wrapUp.view} held={held} />;
   if (!warnings.length && !notes.length) return held ? <SendHeldNote wrapUp={wrapUp} /> : null;
   return (
     <>
@@ -528,6 +565,15 @@ export function WrapUpFooterStrip({ wrapUp, undoSend = null, waiting = false }) 
     {held && <SendHeldNote wrapUp={wrapUp} />}
     </>
   );
+}
+
+function BackdatedNote({ view, held }) {
+  const line = [
+    view.willReview ? 'Only a review request may go.' : 'Nothing will be sent.',
+    view.willInvoice && 'Bill stays open.',
+    held && 'You have 60 seconds to undo.',
+  ].filter(Boolean).join(' ');
+  return <p className="tech-visit-muted">{line}</p>;
 }
 
 function SendHeldNote({ wrapUp }) {

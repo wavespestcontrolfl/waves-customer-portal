@@ -76,6 +76,19 @@ it("puts what the program and a 10-minute drive would cost beside what the visit
   expect(within(month).queryByText("Not in the plan")).not.toBeInTheDocument();
 });
 
+it("says how much of the cost is measured, and what is missing", async () => {
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: /^Pest/ }));
+  const basis = screen.getAllByText("Where the costs come from")[0].closest("div").parentElement;
+  expect(basis).toHaveTextContent("MeasuredTracked drives, logged products, bills62%62%EstimatedStandard minutes, untracked drives38%38%Missing products6 of 40 visitsMissing time2 of 40 visits");
+});
+
+it("names nothing missing where every visit has its products and time", async () => {
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: /^Lawn/ }));
+  expect(screen.getAllByText("Where the costs come from")[0].closest("div").parentElement).not.toHaveTextContent("Missing");
+});
+
 it("holds pest to its list of amounts from the day the list began, with no lawn lines", async () => {
   show();
   fireEvent.click(await screen.findByRole("button", { name: /^Pest/ }));

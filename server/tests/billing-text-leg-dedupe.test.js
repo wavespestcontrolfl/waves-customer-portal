@@ -388,3 +388,31 @@ describe('billing-text-leg-dedupe', () => {
     });
   });
 });
+
+describe('the termite renewal decline text (no explicit billing leg)', () => {
+  const input = () => baseInput({ purpose: 'payment_failure', metadata: {
+    original_message_type: 'termite_annual_renewal_charge_failed', notificationEventKey: 'termite_annual_renewal_charge_failed:term-1',
+  } });
+
+  test('already accepted by an earlier run that was cut off → not texted again', async () => {
+    db.transaction = jest.fn(async (fn) => fn(makeTrx({ acceptedRow: { twilio_sid: `SM${'a'.repeat(32)}`, created_at: new Date() } })));
+    const send = jest.fn();
+    expect(await withBillingTextLegLock(input(), send)).toMatchObject({ sent: true, deduped: true });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  test('cut off mid-send, outcome unknown → held, not texted again', async () => {
+    db.transaction = jest.fn(async (fn) => fn(makeTrx({ liveClaimRow: { id: 'c1', created_at: new Date(Date.now() - CLAIM_STALE_MS - 1000), metadata: {} } })));
+    const send = jest.fn();
+    expect(await withBillingTextLegLock(input(), send)).toMatchObject({ sent: false, code: 'BILLING_TEXT_LEG_CLAIM_STALE' });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  test('another payment failure text is untouched', async () => {
+    db.transaction = jest.fn();
+    const send = jest.fn(async () => ({ sent: true }));
+    await withBillingTextLegLock(baseInput({ purpose: 'payment_failure', metadata: { original_message_type: 'autopay_failed', notificationEventKey: 'k' } }), send);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(db.transaction).not.toHaveBeenCalled();
+  });
+});

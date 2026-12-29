@@ -707,6 +707,7 @@ async function loadActionableUnsentDrafts({ now = new Date(), conn = db, lookbac
     .whereNull('declined_at')
     .where('created_at', '<=', cutoff24h)
     .where('created_at', '>=', lookback)
+    .whereRaw(`NOT ${require('./customer-stages').quoteCustomerLeftSql('estimates')}`)
     .where(function () { this.whereNull('expires_at').orWhere('expires_at', '>', now); })
     .where(function () { this.whereNull('source').orWhereNotIn('source', UNSENT_DRAFT_EXCLUDED_SOURCES); })
     .whereRaw(`NOT EXISTS (

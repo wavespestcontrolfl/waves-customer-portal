@@ -8,8 +8,7 @@
  */
 
 const { findDisallowedWalkthroughReason } = require('../estimate-walkthrough-sanitizer');
-const { SUMMARY_CAUSE_RE, scrubCustomerText } = require('../lawn-diagnostic-report');
-const { PRODUCT_CLASS } = require('../../config/lawn-expectations');
+const { SUMMARY_CAUSE_RE, scrubCustomerText, PRODUCT_NAMES } = require('../lawn-diagnostic-report');
 const { lawnResultTimingViolation } = require('../service-report/report-writer-rules');
 
 const LIMITS = Object.freeze({ headline: 80, intro: 260, title: 70, see: 320, could_be: 320 });
@@ -31,13 +30,7 @@ const RULES = Object.freeze([
   ['blame', /\b(?:your fault|neglect\w*|poorly|badly (?:installed|laid|mowed)|careless\w*|installer)\b/i],
 ]);
 
-// Every product the lawn program logs, by the word people say: "blindside", "velista". A name that is also an everyday word is
-// left to OTHER_NAMES, which refuses any capitalized name inside a sentence.
-const MAKERS = new Set(['lesco', 'atticus', 'quali-pro']);
-const EVERYDAY = new Set(['three-way', 'dismiss', 'dimension', 'high', 'black', 'green', 'elite', 'chelated', 'arena', 'torque', 'barricade', 'headway', 'medallion', 'recognition', 'dispatch', 'drive', 'certainty', 'tenacity', 'moisture']);
-const PRODUCT_WORDS = [...new Set([...PRODUCT_CLASS.keys()].map((name) => name.split(' ').find((word) => !MAKERS.has(word))))]
-  .filter((word) => /^[a-z][a-z-]{3,}$/.test(word) && !EVERYDAY.has(word));
-const PRODUCT_NAMES = new RegExp(`\\b(?:${[...MAKERS, ...PRODUCT_WORDS].join('|')})\\b`, 'i');
+// PRODUCT_NAMES skips a product name that is also an everyday word; this refuses any capitalized name inside a sentence.
 const OTHER_NAMES = /(?<=[a-z,;:’'"”)]\s+["“(]?)(?!(?:St|Augustine|Bermuda|Bahia|Zoysia|Florida|January|February|March|April|May|June|July|August|September|October|November|December)\b|(?:Bermuda|Bahia|Zoysia)grass)[A-Z][a-z]{2,}/;
 
 const CAUSES = /\b(?:chinch|sod webworms?|armyworms?|webworms?|caterpillars?|grubs?|mole crickets?|mealybugs?|nematodes?|insects?|pests?|fung(?:us|al|i)|disease[sd]?|large patch|brown patch|gr[ae]y leaf spot|take-?all|root rot|pythium|rhizoctonia|dollar spot|fairy ring|rust|virus|mosaic|chlorosis|deficien\w*|drought|dormant|dormancy)\b/i;

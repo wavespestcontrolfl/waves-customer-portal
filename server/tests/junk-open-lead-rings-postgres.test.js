@@ -9,7 +9,8 @@ const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
 const { randomUUID } = require('node:crypto');
 
-const PHONE = '+19415550199';
+// This suite's own number, used by no other test: a customer another suite left on it would ring as a known customer.
+const PHONE = '+19415557316';
 const GATE = 'GATE_JUNK_OPEN_LEAD_RINGS';
 
 postgres('a call from a number marked junk', () => {
@@ -53,7 +54,7 @@ postgres('a call from a number marked junk', () => {
 
   test.each([
     ['new', {}], ['contacted', { status: 'contacted' }], ['estimate sent', { status: 'estimate_sent' }],
-    ['saved with a formatted phone', { phone: '(941) 555-0199' }],
+    ['saved with a formatted phone', { phone: '(941) 555-7316' }],
   ])('rings for an open lead (%s), leaves no junk attempt, and the missed-call text treats it as any caller', async (_name, fields) => {
     await lead(fields);
     const result = await call();
@@ -65,7 +66,7 @@ postgres('a call from a number marked junk', () => {
   test.each([
     ['no lead', null], ['a lost lead', { status: 'lost' }], ['a spam lead', { status: 'spam' }],
     ['a converted lead', { converted_at: new Date() }], ['a deleted lead', { deleted_at: new Date() }],
-    ['another number\'s lead', { phone: '+19415550198' }],
+    ['another number\'s lead', { phone: '+19415557317' }],
   ])('stays on voicemail, with no missed-call text, for %s', async (_name, fields) => {
     if (fields) await lead(fields);
     const result = await call();

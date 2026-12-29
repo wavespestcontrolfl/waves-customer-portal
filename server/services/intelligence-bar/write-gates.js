@@ -1,7 +1,7 @@
 /**
  * Operational write-gate sets for the Intelligence Bar (issue #1568).
  *
- * These sets drive route behavior: when GATE_IB_UI_CONFIRM is on, every tool
+ * These sets drive route behavior, with no env switch: every tool
  * named here is intercepted in the /query loop — proposed as a pending
  * action instead of executed — and committable only via /confirm-action.
  *

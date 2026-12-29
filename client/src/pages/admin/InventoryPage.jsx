@@ -82,6 +82,8 @@ import {
   useConfirmDialog,
 } from "../../components/ui";
 import useIsMobile from "../../hooks/useIsMobile";
+import { HoldUntilFresh, PhoneListLoading } from "../../hooks/usePhoneListReturn";
+import useLastCopy from "../../hooks/useLastCopy";
 import { formatETDate, formatETDateOnly } from "../../lib/timezone";
 import { moaText } from "../../lib/moa-text";
 function formatMoney(value, decimals = 2) {
@@ -1511,6 +1513,18 @@ function UnitReviewTab({ showToast }) {
   );
 }
 
+const PER_PAGE = 50;
+function productsQuery({ query, page, filter, linkedId }) {
+  const linked = linkedId && !query ? `&productId=${encodeURIComponent(linkedId)}` : "";
+  return `search=${encodeURIComponent(query)}&limit=${PER_PAGE}&page=${page}&photos=1${LIST_FILTERS[filter] || ""}${linked}`;
+}
+
+// A list's place on the page: why it failed, a placeholder of its size, or its rows, locked while they are last time's.
+function LoadedRows({ what, error, onRetry, loading, held, children }) {
+  if (error) return <LoadRetry what={what} error={error} onRetry={onRetry} />;
+  return loading ? <PhoneListLoading>Loading {what}…</PhoneListLoading> : <HoldUntilFresh held={held}>{children}</HoldUntilFresh>;
+}
+
 // ══════════════════════════════════════════════════════════════
 // PRODUCTS TAB
 // ══════════════════════════════════════════════════════════════
@@ -1557,7 +1571,6 @@ export function ProductsTab({
       cancelled = true;
     };
   }, [canAuthor]);
-  const [products, setProducts] = useState([]);
   const [search, setSearch] = useState(initialSearch);
   // The list waits for a pause in typing: one request per search, not per letter.
   const [query, setQuery] = useState(initialSearch);
@@ -1566,7 +1579,6 @@ export function ProductsTab({
     const timer = setTimeout(() => setQuery(search), 250);
     return () => clearTimeout(timer);
   }, [search]);
-  const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [expanded, setExpanded] = useState(initialProductId);
   const loadSequence = useRef(0);
@@ -1599,19 +1611,17 @@ export function ProductsTab({
   };
   const [deleting, setDeleting] = useState(null);
   const [page, setPage] = useState(1);
-  const [totalProducts, setTotalProducts] = useState(0);
-  const PER_PAGE = 50;
+  const params = productsQuery({ query, page, filter, linkedId: initialProductId });
+  const { list: { rows: products, total: totalProducts, held }, read } = useLastCopy(`products:${params}`); // held: last time's counts
+  const [loading, setLoading] = useState(!held);
   const load = useCallback(async () => {
     const sequence = ++loadSequence.current;
+    const show = read(`products:${params}`);
     try {
-      const linked = initialProductId && !query ? `&productId=${encodeURIComponent(initialProductId)}` : "";
-      const pData = await adminFetch(
-        `/admin/inventory?search=${encodeURIComponent(query)}&limit=${PER_PAGE}&page=${page}&photos=1${LIST_FILTERS[filter] || ""}${linked}`,
-      );
+      const pData = await adminFetch(`/admin/inventory?${params}`);
       if (sequence !== loadSequence.current) return;
       const rows = pData.products || [];
-      setProducts(rows);
-      setTotalProducts(pData.total || 0);
+      show(rows, pData.total || 0);
       setLoadError(null);
       // The last row of the last page is gone: step back instead of showing an empty page.
       if (!rows.length && page > 1) setPage(page - 1);
@@ -1623,7 +1633,7 @@ export function ProductsTab({
     } finally {
       if (sequence === loadSequence.current) setLoading(false);
     }
-  }, [query, page, filter, initialProductId]);
+  }, [params, page, read]);
   useEffect(() => {
     let current = true;
     void load().catch(() => { if (current) setLoading(false); });
@@ -1720,25 +1730,17 @@ export function ProductsTab({
       setSaving(false);
     }
   };
-  if (loadError)
-    return (
-      <LoadRetry
-        what="products"
-        error={loadError}
-        onRetry={() => {
-          // Clear the error first so the loading branch renders during the
-          // retry; leaving it up allowed repeated clicks and overlapping loads.
-          setLoadError(null);
-          setLoading(true);
-          load();
-        }}
-      />
-    );
+  const retry = () => {
+    // Clear the error first so the loading branch renders during the
+    // retry; leaving it up allowed repeated clicks and overlapping loads.
+    setLoadError(null);
+    setLoading(true);
+    load();
+  };
   const changeCriteria = (update) => (value) => {
     update?.(value);
     setPage(1);
   };
-  if (loading) return <ActionFeedback>Loading products...</ActionFeedback>;
   return (
     <div>
       <ProductsSearchToolbar
@@ -1756,6 +1758,7 @@ export function ProductsTab({
             onCancel={() => { setShowAddForm(false); ask.backToList(); }} onSave={addProduct}><ItemLookup form={newProduct} setForm={setNewProduct} /></ProductForm>
         </Card>
       )}
+      <LoadedRows what="products" error={loadError} onRetry={retry} loading={loading} held={held}>
       <div className="inv-products-table-wrap">
         {" "}
         <Table overflow={stacked ? "visible" : "auto"} className="w-full inv-products-table">
@@ -1785,7 +1788,7 @@ export function ProductsTab({
                   </TD>
                 </TR>
               );
-              const isExpanded = expanded === p.id;
+              const isExpanded = !held && expanded === p.id; // its form keeps the values it opens with, so it opens on fresh ones
               return [
                 <TR
                   key={p.id}
@@ -1869,6 +1872,7 @@ export function ProductsTab({
         <TablePagination label="Products" page={page} totalPages={Math.ceil(totalProducts / PER_PAGE)} total={totalProducts}
           pageSize={PER_PAGE} itemLabel="products" onPageChange={setPage} />
       )}
+      </LoadedRows>
     </div>
   );
 }

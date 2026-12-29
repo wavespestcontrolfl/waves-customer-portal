@@ -114,7 +114,8 @@ describe('protocol-field-checklists', () => {
     expect([...FIELD_CHECKLIST_KEYS].sort()).toEqual(CHECKLIST_ROWS.map((r) => r.service_key).sort());
     const { catalogQuery } = stubDb(CHECKLIST_ROWS);
 
-    const listed = await listFieldServices(db, protocols, { month: 'Dec' });
+    // The specialty pests have no service, and are always listed.
+    const listed = (await listFieldServices(db, protocols, { month: 'Dec' })).filter((s) => s.programKey !== 'specialty_pest');
     expect(listed).toHaveLength(7);
 
     for (const row of CHECKLIST_ROWS) {

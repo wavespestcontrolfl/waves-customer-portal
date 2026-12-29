@@ -9,12 +9,6 @@ jest.mock('../models/db', () => new Proxy(function db() {}, {
   apply: (_target, _this, args) => mockTrx(...args),
   get: (_target, key) => mockTrx[key],
 }));
-// Reading every protocol takes about 5 s of processor time a call, on a slow runner twice that,
-// even for no products. Here no products gets the same empty answer at once.
-jest.mock('../services/product-services', () => {
-  const real = jest.requireActual('../services/product-services');
-  return { ...real, servicesForProducts: jest.fn(async (ids, options) => (ids.length ? real.servicesForProducts(ids, options) : new Map())) };
-});
 const { buildOrderCart, currentCartSuggestions, counterStoresFor } = require('../services/procurement/order-cart');
 
 const { etDateString } = require('../utils/datetime-et');
@@ -112,8 +106,6 @@ const SKIP = !process.env.DATABASE_URL;
   });
 
   test('a second read is served at once from the last list, a moved visit refreshes it, and orders stay live', async () => {
-    // Three rebuilds, and none of them is about which services use a product (the test above reads those for real).
-    require('../services/product-services').servicesForProducts.mockResolvedValue(new Map());
     const visit = { id: randomUUID(), service_type: 'Synthetic', scheduled_date: etDateString(), status: 'confirmed' };
     expect((await currentCartSuggestions()).refreshing).toBe(false);
     await mockTrx('scheduled_services').insert(visit);

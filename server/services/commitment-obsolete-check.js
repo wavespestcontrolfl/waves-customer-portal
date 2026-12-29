@@ -2,16 +2,17 @@
 
 // Detects provably obsolete SMS/email call_commitments so the refresh loops
 // auto-dismiss them cleanly (closing their open bell) instead of re-ringing
-// indefinitely on pre-churn inbound scheduling asks for a currently inactive
-// customer (`active === false` with a strict post-commitment churn DATE and
+// indefinitely on pre-churn inbound scheduling and quote asks for a currently inactive
+// customer (`active === false`, churned after the commitment, and
 // zero upcoming active or pending-rescheduled visits).
 const { etDateString } = require('../utils/datetime-et');
-const { dateOnlyString, validDateOnly } = require('../utils/date-only');
+const { churnedAfter } = require('./customer-stages');
 
-// Pure visit-scheduling asks only (never quotes/estimates, billing/complaints,
+// Visit-scheduling and quote asks only (owner 2026-12-28 added quotes; never billing/complaints,
 // technician_follow_up issues, or staff promises).
 const INACTIVE_OBSOLETE_KINDS = new Set([
   'schedule_visit',
+  'send_estimate',
   'send_appointment_confirmation',
   'send_reschedule_link',
 ]);
@@ -92,9 +93,7 @@ async function hasActiveSchedulingWork(conn, customerId, today) {
 }
 
 function hasPostCommitmentChurn(customer, sourceDate) {
-  if (!sourceDate) return false;
-  const churnDay = dateOnlyString(customer?.churned_at);
-  return validDateOnly(churnDay) && churnDay > etDateString(sourceDate);
+  return !!churnedAfter(customer, sourceDate);
 }
 
 async function loadCustomerActivity(conn, customer, customerId) {
@@ -103,7 +102,7 @@ async function loadCustomerActivity(conn, customer, customerId) {
   return conn('customers')
     .where({ id: customerId })
     .whereNull('deleted_at')
-    .first('id', 'active', 'churned_at');
+    .first('id', 'active', 'churned_at', 'pipeline_stage', 'pipeline_stage_changed_at');
 }
 
 function isOpenUnreviewedWaves(row) {

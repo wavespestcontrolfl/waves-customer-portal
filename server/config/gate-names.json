@@ -648,7 +648,7 @@
   "GATE_PREVISIT_BALANCE_5DAY": ["Earlier balance reminder before visits", "Starts the pre-visit balance reminder to customers 5 days before the visit instead of 3."],
   "GATE_PREVISIT_BRIEF": ["Pre-visit notes for technicians", "Builds a short pocket reference for every scheduled visit."],
   "GATE_PREVISIT_CARD_SWEEP": ["Catch-up card request before visits", "Texts, and sometimes emails, one-time customers never asked before to save a card or set up autopay before a visit."],
-  "GATE_PRICE_SCAN": ["Weekly vendor price check", "Checks vendor websites for prices each week and drafts a price match request for review, without sending it."],
+  "GATE_PRICE_SCAN": ["Daily vendor price check", "Checks vendor websites for prices each day and drafts a price match request for review, without sending it."],
   "GATE_PROACTIVE_LINETYPE_LOOKUP": ["Landline check before first text", "Pays to check whether a new number is a landline before the first text, and stops texting landlines."],
   "GATE_PROMISE_CHASER_BELL": ["Caller chasing a promise alert", "Alerts the office when someone calls back about something promised on an earlier call that was not booked."],
   "GATE_PROMISE_RECORD_EVIDENCE": ["Fewer false overdue promise alerts", "Counts records such as sent invoices and accepted estimates as proof a staff promise was already handled."],

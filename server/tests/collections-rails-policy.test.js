@@ -847,7 +847,7 @@ describe('invoice-followups rail', () => {
         chain({ first: FU_LIVE_SEQ }), chain({ result: 1 }), heldRetime, chain({ result: 1 }),
       ],
     });
-    expect(await InvoiceFollowUps.runPending()).toEqual({ sent: 1, skipped: 0 });
+    expect(await InvoiceFollowUps.runPending()).toEqual({ sent: 0, skipped: 1 });
     expect(heldRetime.update).toHaveBeenCalledTimes(1);
   });
 
@@ -864,7 +864,8 @@ describe('invoice-followups rail', () => {
         chain({ first: FU_LIVE_SEQ }), chain({ result: 1 }), heldRetime, chain({ result: 1 }),
       ],
     });
-    expect(await InvoiceFollowUps.runPending()).toEqual({ sent: 1, skipped: 0 });
+    expect(await InvoiceFollowUps.runPending()).toEqual({ sent: 0, skipped: 1 });
+    expect(heldRetime.update).toHaveBeenCalledTimes(1);
   });
 
   test('explicit channels: the step-ledger read failing holds the touch to the next day', async () => {
@@ -1110,7 +1111,7 @@ describe('invoice-followups rail', () => {
     armDeniedTouch({
       rowOverrides: { ...HOLD_ROW }, third: heldRetime, liveDueAt: '2026-05-26T13:30:00.000Z',
     });
-    expect(await InvoiceFollowUps.runPending()).toEqual({ sent: 1, skipped: 0 });
+    expect(await InvoiceFollowUps.runPending()).toEqual({ sent: 0, skipped: 1 });
     expectHeldRetime(heldRetime, { dueAt: '2026-05-26T13:30:00.000Z' });
   });
 

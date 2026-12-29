@@ -2313,7 +2313,8 @@ async function handlePaymentIntentSucceeded(paymentIntent, eventCreated = null) 
         processor: 'stripe',
         stripe_payment_intent_id: piId,
         stripe_charge_id: paymentIntent.latest_charge || null,
-        payment_date: etDateString(),
+        // The day Stripe took the money: a retry days later must not move it to another month.
+        payment_date: etDateString(eventCreated ? new Date(eventCreated * 1000) : undefined),
         amount: chargedTotal ?? centsToDollars(paymentIntent.amount),
         base_amount_cents: Math.round(Number(paymentIntent.metadata?.base_amount || invoiceAmountDue(invoice)) * 100),
         surcharge_amount_cents: Math.round(Number(paymentIntent.metadata?.card_surcharge || 0) * 100),

@@ -1312,6 +1312,8 @@ describe('unverified chemical add-on billing hold (P0-1)', () => {
 
     expect(handoffSource).toContain('dedupeKey: `unrecorded_chemical_addon_billing:${svc.id}`');
     expect(source).toContain("code: 'chemical_addon_billing_alert_failed'");
+    // The hold also covers a treatment add-on not done or not confirmed, so its 503 text never blames a chemical one.
+    expect(source).not.toMatch(/chemical add-on billing (?:hold|review alert) could not be saved/);
     expect(source).toContain('if (unpaidPreMintedOnChemicalHold) {');
     const preMintAt = source.indexOf('} else if (preMintedInvoice) {');
     const holdAt = source.indexOf('if (unpaidPreMintedOnChemicalHold) {', preMintAt);

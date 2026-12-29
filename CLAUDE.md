@@ -4,6 +4,7 @@ Context for Claude Code sessions working on the waves-customer-portal monorepo.
 
 ## Dev Workflow
 
+- **Read [What's true now](docs/whats-true-now.md) first, whole.** It lists what is retired, what replaced it and the newest rulings, with sources. Before you act on an old doc, issue or code comment, or ask Adam about one, check it there and in current code.
 - Work directly in the main session for routine lookups; follow global model-routing rules for any delegated subagents (no retired Claude build workers or `xhigh`/`max` defaults).
 - Start the app only when the authorized task needs runtime verification.
   Read-only audits and explanations do not require startup.
@@ -50,7 +51,7 @@ Three interfaces:
 8. **Stripe only — Square is retired.** Never reference Square in new code (`check:domain-rules`).
 9. **Native infra only.** Never reference Zapier, Make, Elementor, NitroPack, or RankMath in new code (`check:domain-rules`).
 10. **Plan first for non-trivial work.** Present a plan and get sign-off before coding; an approved plan needs no re-approval unless scope/risk/effect shifts. For authorized shipping tasks, own review follow-through, clean merges (`waves-ship` §§4–5), and explicit stop conditions.
-11. **When a mistake is caught, diagnose the cause.** Follow `.claude/commands/lesson.md` to strengthen a rule, skill, or regression check plus a scheduled read-only live check (or state `no check yet: <reason>`).
+11. **When a mistake is caught, diagnose the cause.** Follow `.claude/commands/lesson.md` to strengthen a rule, skill, or regression check plus a scheduled read-only live check (or state `no check yet: <reason>`). If what you brought was out of date, also log it and correct the doc (`docs/doc-upkeep.md`).
 12. **No unasked customer comms** (SMS, email, calls) — see "Always ask Adam" below. Before any prod DB action, check `scheduled_services` triggers so edits/completions do not fire texts.
 13. **Never test on real customers' live records** (slot holds block real bookings). Use `adminDraftPreview` or owner-created test records; read-only inspection is fine.
 14. **Hands-off + exception-based by default.** Deterministic green checks auto-apply with an audit trail; exceptions park and keep an env kill switch. Warn instead of hard-blocking field/tech workflows unless safety, compliance, or billing integrity requires a hard stop (owner 2026-11-27). Human approvals use the at-most-once tokenized email-reply pattern (`newsletter-proof.js`, `content/email-approvals.js`), never for customer comms, money, or gate flips.
@@ -64,6 +65,7 @@ Three interfaces:
 22. **Money code calls the module that computes it.** Call `billing-lane.js` (`completionInvoiceAmount`, `membershipDuesCoverVisit`, `siblingInvoiceCoverageVerdict`), `open-balance.js` (`applyOpenSelfPayPredicates`), `payer.js` (`resolveForInvoice`), and `date-only.js` (`dateOnlyString`) (`billing-rule-home-ratchet.test.js`). Stop and ask if copies disagree.
 23. **Spending money needs the owner's yes, every time** (see "Always ask Adam" below — unit price, $/day, $/mo, free option; never propose or enable Twilio RCS).
 24. **AI code fences (owner 2026-12-06 "fence now"):** Keep new/rewritten functions under complexity `15`, nesting `3`, and `80` lines (`check-changed-complexity.js`), do not grow `>=1,000`-LOC prod files by `>75` net lines (`check-ai-fences.js`), and do not add new polling crons or `_internals` exports (`check:domain-rules` shrink-only `server/tests/fixtures/ai-fence-baselines.json`).
+25. **Findings expire after 14 days.** Check an older finding again in current code, docs and gates before you build it or ask Adam about it, and say in the question how you checked ([the rule](docs/sweep-notes.md#findings-expire-after-14-days)).
 
 ## Always ask Adam (every session, including phone and cloud)
 
@@ -71,6 +73,11 @@ Cloud sessions cannot read the rules on Adam's Mac, so the shared ones are writt
 
 - **Settle small things yourself.** If it costs nothing, touches only staff or our own tools, and can be undone, do it and say so in one line.
 - **One yes covers the whole job** (build, merge, switch on), except anything below that the yes did not name. If the result differs from the yes, ask only about the difference.
+- **Get access before you ask or guess (owner 2026-12-28).** Never ask Adam for something our systems hold (stock, prices, customers, schedules, settings), and never work around it with a guess or "I can't see it". Look it up. If you are locked out, ask for the access in that same turn, at the start of the job:
+  - Use the request that puts a yes/no or a secure form on his screen: move to the saved environment that has the key, request a credential, allow a host, add a repository, connect a connector or his computer. For live portal data, follow `docs/claude-portal-access.md`.
+  - Say in one line what you need, why, and what it will make better. Ask for everything the job needs together, and only what it needs.
+  - Keep working on the rest while you wait. If he says no, do not ask again for that job; say what you could not check.
+  - Asking is your job; granting is his. Never go around a block, take a key in chat, or widen access without his yes.
 - **Always Adam's decision, even partway through a job:**
   - money or anything paid; prices and bills
   - staff pay, hiring and new duties

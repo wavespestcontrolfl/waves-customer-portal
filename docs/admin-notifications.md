@@ -542,6 +542,7 @@ customer's message by this rule.
 | `visit-alert:` | a customer's concern, a product over its limit, a visit status that did not save, or a dispatch alert of a kind added later | the alert is resolved: Done here or in Follow-ups, or by itself |
 | `visit-check:` (list, never rings) | visit photos to check, or a product to rotate next time | the same |
 | `billing-alert:` | a setup fee to bill, a held invoice that will not send, or a closeout to check | the same |
+| `stuck-…:` eleven kinds (`stuck-message-bell-kinds.js`): a bill, balance, review or document reminder, a card request, a moving text, a follow-up email to an estimate or a lead, the emailed copy of accepted terms, a renewal card text, a late payment call | the message was marked as taken more than 30 minutes ago (and within 7 days) and never finished: a restart cut it off, so the customer may or may not have it. Nothing sends it again | it turns out sent, is sent again, or is no longer needed (paid, cancelled, signed, declined) |
 | `closeout-gap` (counted only) | a visit completed today is not closed out | it is closed out, or the day ends |
 | `plan-at-risk` (counted only) | a recurring account's next bill cannot be counted on | none are left |
 | `builder-warranty` (counted only) | a lead's builder warranty is ending | the window passes or the lead closes |
@@ -728,8 +729,8 @@ plus the office alerts a technician can receive.
 Bell-only kinds that also push (owner 2026-11-03, "ok add", choices A and B): three
 kinds of alert reached only the portal bell and then also sent a phone banner when a write rings. A: `sms_operational_followup`
 (a text follow-up due) and `call_commitment_overdue` (a promise to a caller overdue) push only from 7:00 AM up to 9:00 PM
-Eastern, judged when the banner is sent; outside those hours the bell row stays and no banner goes (the 8 AM summary banner
-covers them). B, the Facebook message bell, was removed with the Messenger inbox on 2026-12-22. `NotificationService.notifyAdmin` calls `bannerAfterWrite` in `server/services/bell-banners.js` once per write; a banner
+Eastern, judged when the banner is sent; outside those hours the bell row stays and no banner goes (each gets its own
+banner at 8 AM). B, the Facebook message bell, was removed with the Messenger inbox on 2026-12-22. `NotificationService.notifyAdmin` calls `bannerAfterWrite` in `server/services/bell-banners.js` once per write; a banner
 goes only for a fresh unread row or a refresh that rang again, never for a repeat, a withheld bell, an Activity-only row (the
 call-commitment backlog summary) or a row routed to Claude's queue, and only after the row commits (a rollback sends
 nothing; a write inside a nested transaction waits for the outermost commit). It goes out through `triggerNotification` with
@@ -1045,7 +1046,7 @@ whose numbers decide which unlinked calls are theirs, their estimates, their cal
 the booking call and the call the yes came from (the check reads both by id, also when a resend moved the window past them), the
 service catalog with the tap's own SHARE lock taken before the visits, the call's visits); a row changing right now skips the card this run
 (NOWAIT). A call or a visit inserted meanwhile has no row to hold; the next run reads it. Each ring sends a phone banner with the New lead sound
-(`bell-banners.js` kind `call_phone_yes`, 7:00 AM to 9:00 PM Eastern; the 8 AM banner counts a ring at night). The same pass closes
+(`bell-banners.js` kind `call_phone_yes`, 7:00 AM to 9:00 PM Eastern; a ring at night gets its own banner at 8 AM). The same pass closes
 the rows of every card that is no longer open, listed again after the rings: accepted by the tap, resolved or dismissed by a
 person, or closed as moot. With the
 gate off the sweep does not run, so open rows stay as they are until it runs again. A failed ring is logged with ids only and is

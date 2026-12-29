@@ -11751,10 +11751,10 @@ async function completeScheduledService(completionInput, packetContext = null, l
             else invoiceCreated = true;
           }
           if (holdExistingUnpaid && !recapReviewOnly) {
-            // Unverified chemical add-on hold: keep existingCompletionInvoice for
+            // Unconfirmed add-on hold: keep existingCompletionInvoice for
             // dedupe and office alert context, but do NOT expose it to account credit,
             // autopay, card-hold capture, or pay-link delivery until office review.
-            logger.warn(`[dispatch] visit ${svc.id}: held collection/delivery on existing unpaid invoice ${existingCompletionInvoice.id} pending chemical add-on billing review`);
+            logger.warn(`[dispatch] visit ${svc.id}: held collection/delivery on existing unpaid invoice ${existingCompletionInvoice.id} pending add-on billing review`);
             invoice = null;
             payUrl = null;
             invoiceCreated = false;
@@ -12200,7 +12200,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
     };
     const shouldInvoice = !run.noBill && shouldAutoInvoiceCompletion(completionInvoiceGateInput);
     // Shared counterfactual gate input with all three hold suppressors cleared
-    // together so competing holds (e.g., chemical add-on hold + unminted setup
+    // together so competing holds (e.g., add-on hold + unminted setup
     // fee hold or refunded-invoice hold) cannot mutually silence office alerts.
     const completionGateWithoutHoldSuppressors = {
       ...completionInvoiceGateInput,
@@ -12256,8 +12256,8 @@ async function completeScheduledService(completionInput, packetContext = null, l
         const released = await CompletionAttempts.releaseCompletionAttemptForResume(completionAttempt, holdPersistErr);
         return ({ status: 503, body: {
           error: released
-            ? 'This visit\'s chemical add-on billing hold could not be saved — the closeout is saved but NOT finalized. Retry the closeout in a moment.'
-            : `This visit's chemical add-on billing hold could not be saved — the closeout is saved but NOT finalized. Retry in about ${Math.ceil(CompletionAttempts.STALE_SIDE_EFFECTS_MS / 60000)} minutes.`,
+            ? 'This visit\'s add-on billing hold could not be saved — the closeout is saved but NOT finalized. Retry the closeout in a moment.'
+            : `This visit's add-on billing hold could not be saved — the closeout is saved but NOT finalized. Retry in about ${Math.ceil(CompletionAttempts.STALE_SIDE_EFFECTS_MS / 60000)} minutes.`,
           code: 'chemical_addon_billing_alert_failed',
           ...(released ? {} : { retryAfterMs: CompletionAttempts.STALE_SIDE_EFFECTS_MS }),
           serviceRecordId: record.id,
@@ -12275,7 +12275,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
       && ((anyUnpaidHeldOnVisit && !annualPrepayCovered)
         || (!shouldInvoice && shouldAutoInvoiceCompletion(completionGateWithoutHoldSuppressors)));
     if (chemicalAddOnBillingHoldApplies) {
-      logger.warn(`[dispatch] visit ${svc.id}: chemical add-on had no recorded product application — ${anyUnpaidHeldOnVisit ? 'collection on existing unpaid invoice' : 'automatic invoicing'} held for office billing review`);
+      logger.warn(`[dispatch] visit ${svc.id}: add-on not done or not confirmed — ${anyUnpaidHeldOnVisit ? 'collection on existing unpaid invoice' : 'automatic invoicing'} held for office billing review`);
       // This billing alert is the ONLY durable office work item for a held bill,
       // so fail closed (release for resume + 503) if persistence returns null or throws.
       // The service_record is already committed and the alert is deduplicated by visit id.
@@ -12301,8 +12301,8 @@ async function completeScheduledService(completionInput, packetContext = null, l
         const released = await CompletionAttempts.releaseCompletionAttemptForResume(completionAttempt, err);
         return ({ status: 503, body: {
           error: released
-            ? 'This visit\'s chemical add-on billing review alert could not be saved — the closeout is saved but NOT finalized. Retry the closeout in a moment.'
-            : `This visit's chemical add-on billing review alert could not be saved — the closeout is saved but NOT finalized. Retry in about ${Math.ceil(CompletionAttempts.STALE_SIDE_EFFECTS_MS / 60000)} minutes.`,
+            ? 'This visit\'s add-on billing review alert could not be saved — the closeout is saved but NOT finalized. Retry the closeout in a moment.'
+            : `This visit's add-on billing review alert could not be saved — the closeout is saved but NOT finalized. Retry in about ${Math.ceil(CompletionAttempts.STALE_SIDE_EFFECTS_MS / 60000)} minutes.`,
           code: 'chemical_addon_billing_alert_failed',
           ...(released ? {} : { retryAfterMs: CompletionAttempts.STALE_SIDE_EFFECTS_MS }),
           serviceRecordId: record.id,
@@ -14442,13 +14442,13 @@ async function completeScheduledService(completionInput, packetContext = null, l
         });
       } catch (e) { logger.warn(`[dispatch] Could not back-link invoice to service_record: ${e.message}`); }
       if (unpaidPreMintedOnChemicalHold) {
-        // Unverified chemical add-on hold: keep the pre-minted unpaid invoice
+        // Unconfirmed add-on hold: keep the pre-minted unpaid invoice
         // linked to the service_record, but withhold credit application,
         // autopay collection, and pay-link delivery until office review.
         invoice = null;
         payUrl = null;
         invoiceCreated = false;
-        logger.warn(`[dispatch] visit ${svc.id}: held collection/delivery on pre-minted invoice ${preMintedInvoice.id} pending chemical add-on billing review`);
+        logger.warn(`[dispatch] visit ${svc.id}: held collection/delivery on pre-minted invoice ${preMintedInvoice.id} pending add-on billing review`);
       } else {
         preMintedInvoice = await applyPrepaidCreditToInvoice(preMintedInvoice);
         const prepaidOutcome = await resolvePrepaidInvoiceOutcome(preMintedInvoice, { checkSettled: true });

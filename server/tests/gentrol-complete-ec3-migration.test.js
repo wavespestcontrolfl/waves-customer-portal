@@ -219,5 +219,5 @@ test('the home cockroach card names regular Gentrol, never Complete EC3 (owner 2
   const text = fs.readFileSync(path.join(__dirname, '../config/protocols.json'), 'utf8');
   expect(text).not.toContain('"Gentrol Complete EC3"');
   // Its line, the line of its backup, the close-out list and the mix row.
-  expect((text.match(/"Gentrol IGR"/g) || []).length).toBe(4);
+  expect((JSON.stringify(JSON.parse(text).cockroach).match(/"Gentrol IGR"/g) || []).length).toBe(4);
 });

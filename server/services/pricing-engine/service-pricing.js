@@ -471,7 +471,8 @@ function resolveTermiteBaitPerimeter(property = {}, options = {}) {
 
   const propertyPerimeterWarnings = [];
   const propertyPerimeterReasons = [];
-  const propertyPerimeterSources = [
+  // A lookup's own estimate is not a measurement, so the footprint and layout on the quote decide.
+  const propertyPerimeterSources = options.measurements?.propertyPerimeterEstimated === true ? [] : [
     ['property_perimeter', property.perimeterLF],
     ['property_perimeter', property.perimeterLf],
     [property.perimeterSource || 'property_perimeter', property.perimeter],
@@ -5928,6 +5929,10 @@ function resolveTermiteStationRule(sys, snap) {
 
 const countTermiteStations = (wallFt, { minStations, spacingFt, lineAllowanceFt }) => (
   Math.max(minStations, Math.ceil((wallFt + lineAllowanceFt) / spacingFt)));
+// The count a new quote gives this length (new quotes are Trelona).
+const countNewQuoteStations = (wallFt) => countTermiteStations(wallFt, {
+  minStations: TERMITE.minStations, ...resolveTermiteStationRule(TERMITE.systems.trelona, null),
+});
 
 function resolveTermiteInstallBasis(sys, selectedSystem, knobs) {
   const snap = knobs && typeof knobs === 'object' && (!knobs.system || knobs.system === selectedSystem) ? knobs : null;
@@ -12468,6 +12473,7 @@ module.exports = {
   parsePositiveMeasurement,
   resolveTermiteFootprint,
   resolveTermiteBaitPerimeter,
+  countNewQuoteStations,
   resolveTrenchingMeasurements,
   resolvePalmCount,
   normalizeTrenchingTermiticideProduct,

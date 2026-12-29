@@ -1264,6 +1264,7 @@ router.get('/me', adminAuthenticate, (req, res) => {
     ...staffUser(t),
     hasPassword: Boolean(t.password_hash),
     googleOnly: staffMfa.isGoogleOnlyStaff(t),
+    ...(ibFullAccess(req) ? { ownerLogin: true } : {}), // the menus show Approvals to this login only
     ...(screenPopEnabled ? { callScreenPopEnabled: true } : {}),
     ...(saveTimePromiseGuardEnabled ? { saveTimePromiseGuardEnabled: true } : {}),
   });

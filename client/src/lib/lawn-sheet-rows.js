@@ -49,9 +49,6 @@ export function inUsageUnit(row) {
   return { ...row, amountUnit: unit, totalAmount: hasAmount(row) ? rounded(row.totalAmount * each, unit) : row.totalAmount };
 }
 
-/** A product whose amount is worked out for it, by the plan or from the lawn's size. */
-export const isWorkedOut = (row) => Boolean(row.fromPlan || (row.derivedNote && !row.added));
-
 /** The rate an entered amount comes to over its area; null when either is missing. */
 export const rateWorkedOut = (row, area) => (hasAmount(row) && area ? { rate: Number(((row.totalAmount * 1000) / area).toFixed(3)), unit: `${row.amountUnit}/1000` } : null);
 

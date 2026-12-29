@@ -46,7 +46,7 @@ const FEATURE_GATES_FILE = 'server/config/feature-gates.js';
 const NAME = 'GATE_[A-Z0-9_]*[A-Z0-9]';
 const WHOLE_NAME = new RegExp(`^${NAME}$`);
 
-function walk(dir, out) {
+function walk(root, dir, out) {
   let entries;
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -55,9 +55,9 @@ function walk(dir, out) {
   }
   for (const entry of entries) {
     const full = path.join(dir, entry.name);
-    const rel = path.relative(ROOT, full).split(path.sep).join('/');
+    const rel = path.relative(root, full).split(path.sep).join('/');
     if (EXCLUDE_PATTERNS.some((re) => re.test(rel + (entry.isDirectory() ? '/' : '')))) continue;
-    if (entry.isDirectory()) walk(full, out);
+    if (entry.isDirectory()) walk(root, full, out);
     else if (EXTENSIONS.has(path.extname(entry.name))) out.push(rel);
   }
 }
@@ -158,12 +158,12 @@ function gatesInSource(src, filename = 'source.js') {
 /**
  * @returns {Map<string, string[]>} gate name -> sorted repo-relative files that read it
  */
-function scanGates() {
+function scanGates(root = ROOT) {
   const files = [];
-  for (const dir of SCAN_DIRS) walk(path.join(ROOT, dir), files);
+  for (const dir of SCAN_DIRS) walk(root, path.join(root, dir), files);
   const gates = new Map();
   for (const rel of files.sort()) {
-    const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    const src = fs.readFileSync(path.join(root, rel), 'utf8');
     if (!src.includes('GATE_')) continue;
     for (const name of gatesInSource(src, rel)) {
       if (!gates.has(name)) gates.set(name, new Set());

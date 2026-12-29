@@ -543,6 +543,11 @@ describe('lawn diagnostic auto-release ladder', () => {
     expect(scrubCustomerText(text)).toBe(expected);
   });
 
+  test('safeCustomerSummary falls back to the general wording when its only sentence names an unlisted product', () => {
+    expect(safeCustomerSummary('Atrazine was applied to the front lawn.', 'high')).toMatch(/^Your lawn shows an area worth keeping an eye on/);
+    expect(safeCustomerSummary('', 'high')).toBeNull();
+  });
+
   test('safeCustomerSummary never publishes a residual definitive cause claim at any confidence', () => {
     for (const confidence of ['moderate', 'high']) {
       const out = safeCustomerSummary('Chinch bug colonies are confirmed along the edge.', confidence);

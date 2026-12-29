@@ -136,6 +136,15 @@ maybeDescribe('self-clearing admin bells (live Postgres)', () => {
     await opensThenClears('estimate-expiring:', row.id, () => change('estimates', row, patch), reason);
   });
 
+  test('an expiring estimate: clears once the customer left, and does not ring again', async () => {
+    const leaver = await insert('customers', { first_name: 'Lee', last_name: 'Fixture', phone: '+15555557309', active: true, pipeline_stage: 'active_customer' });
+    const row = await estimate({ customer_id: leaver.id, customer_name: 'Lee Fixture', sent_at: new Date(Date.now() - 72 * HOUR), created_at: new Date(Date.now() - 72 * HOUR), expires_at: endOfETDay(addETDays(new Date(), 1)) });
+    const left = { pipeline_stage: 'churned', active: false, churned_at: etDateString(), pipeline_stage_changed_at: new Date() };
+    const opened = await opensThenClears('estimate-expiring:', row.id, () => change('customers', leaver, left), 'The customer left');
+    await run('estimate-expiring:');
+    expect(await bell(`estimate-expiring:${row.id}`)).toMatchObject({ id: opened.id });
+  });
+
   test('an estimate with days left does not ring as expiring', async () => {
     const row = await estimate({ expires_at: addETDays(new Date(), 5) });
     await run('estimate-expiring:');

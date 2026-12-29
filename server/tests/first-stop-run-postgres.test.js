@@ -337,11 +337,11 @@ postgres('one text for a run of homes', () => {
       return rows.map((r) => found.find((f) => f.id === r.id).track_state);
     };
     // The truck stops (or, engineOff false, rolls by) at a point, as the Bouncie receiver reports it.
-    const truck = (point, current, { engineOff = true } = {}) => {
+    const truck = (point, current, { engineOff = true, speed = 10 } = {}) => {
       const now = new Date().toISOString();
       return detector.maybeMarkArrivedFromGps({
         techStatus: { tech_id: tech, current_job_id: current?.id ?? null, ...point, location_updated_at: now },
-        point: { ...point, reported_at: now, speed_mph: engineOff ? 0 : 10, ...(engineOff ? { engine_off: true, ignition: false } : { ignition: true }) },
+        point: { ...point, reported_at: now, speed_mph: engineOff ? 0 : speed, ...(engineOff ? { engine_off: true, ignition: false } : { ignition: true }) },
       });
     };
     beforeEach(() => { process.env[LINKED] = 'true'; });
@@ -427,12 +427,14 @@ postgres('one text for a run of homes', () => {
       expect(sent()).toHaveLength(1);
     });
 
-    test('next door: the truck still at a reached home marks no neighbor, and a slow drive past marks nothing', async () => {
+    test('next door: the truck still at a reached home marks no neighbor, and driving or stopping short of it marks nothing', async () => {
       const c = await perVisit(['own_home', 'family_home']);
       const near = { lat: 27.4389, lng: -82.3719 }; // about 33 m up the street
       const rows = [await job(c, 0, '08:00'), await job(c, 1, '09:00', near)];
       await enRoute(rows[0]);
-      expect(await truck({ lat: 27.43885, lng: -82.3719 }, rows[0], { engineOff: false })).toMatchObject({ ok: false, reason: 'nearer_linked_home' });
+      const nearer = { lat: 27.43885, lng: -82.3719 };
+      expect(await truck(nearer, rows[0], { engineOff: false })).toMatchObject({ ok: false, reason: 'awaiting_engine_off' });
+      expect(await truck(nearer, rows[0], { engineOff: false, speed: 0 })).toMatchObject({ ok: false, reason: 'nearer_linked_home' });
       expect(await truck(at(0), rows[0])).toMatchObject({ ok: true });
       expect(await truck(at(0), rows[0])).toMatchObject({ ok: false });
       expect(await truck(at(0), null)).toMatchObject({ ok: false, reason: 'linked_home_already_reached' });

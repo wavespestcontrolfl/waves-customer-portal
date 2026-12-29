@@ -72,7 +72,7 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const { raiseAdminAlert, cutAtWord, MAX_HEADLINE_CHARS } = require('./admin-alert-compose');
-const { CUSTOMER_STAGES } = require('./customer-stages');
+const { CUSTOMER_STAGES, loadCustomerLeft } = require('./customer-stages');
 const { QUIET_AGED_RULE, ADDRESS_CONFIRMED_RULE, cardIsNewer } = require('./triage-auto-resolve');
 const { etParts, parseETDateTime, etDateString, formatETTime } = require('../utils/datetime-et');
 const { callEndedAt } = require('../utils/call-timeline');
@@ -201,6 +201,8 @@ const REPLACED_BY_DATE_CHECK = 'Replaced by a date check';
 const REPLACED_VISIT_GONE = 'The booked visit is gone; replaced by a new alert to book it';
 // Dismiss on the Dispatch held-visit strip (owner 2026-11-01): the office will not book it.
 const DISMISSED_ON_DISPATCH = 'Dismissed on Dispatch: not booking';
+// The call's customer cancelled after the call (loadCustomerLeft): nothing agreed on it is still to be booked.
+const CUSTOMER_LEFT = 'The customer left after this call';
 // The resolution line of a miss bell an agreed one-time job's office notification replaced.
 const REPLACED_BY_OFFICE_TASK = 'Replaced by the one-time job notification for this call';
 
@@ -527,11 +529,15 @@ function classifyOpenBookingMiss(call, slot, bookedRows, openRows, { now, namesa
     const cancelled = cleared.status === 'cancelled' ? ', later cancelled' : '';
     return result('booked', cleared, { closes: closeAll(`Visit booked${on}${cancelled}`) });
   }
-  // The office dismissed the call's held row on Dispatch: it will not book it, so no bell stands.
-  if (call.held_visit_dismissed_at) return result('dismissed', null, { closes: closeAll(DISMISSED_ON_DISPATCH) });
-  // GATE_CALL_AGREED_ONE_TIME_JOB: the call now has the office's one-time job task (its
-  // own admin notification), so an older miss bell is replaced by it and nothing rings.
-  if (officeTask) return result('office_task', null, { closes: closeAll(REPLACED_BY_OFFICE_TASK) });
+  // Nothing is left to book, first reason first: the office dismissed the call's held row on Dispatch, the customer
+  // left since the call, or (GATE_CALL_AGREED_ONE_TIME_JOB) the call now has the office's one-time job task, its own
+  // admin notification, which replaces an older miss bell.
+  const setAside = [
+    [call.held_visit_dismissed_at, 'dismissed', DISMISSED_ON_DISPATCH],
+    [call.customer_left_at, 'customer_left', CUSTOMER_LEFT],
+    [officeTask, 'office_task', REPLACED_BY_OFFICE_TASK],
+  ].find(([applies]) => applies);
+  if (setAside) return result(setAside[1], null, { closes: closeAll(setAside[2]) });
 
   // A later visit answers the call only when it is for the service the call agreed (a
   // routine lawn visit must never close or relabel a pest booking miss), on the call's
@@ -872,6 +878,7 @@ async function planOpenBookingMissBells({ now = new Date() } = {}) {
       // callHoldReason's inputs and callStartedAt / valid-slot / auditMediaKey inputs.
       'v2_extraction_status', 'processing_status', 'processing_started_at', 'metadata', 'duration_seconds', 'recording_duration_seconds', db.raw(LIVE_DECISION_SELECT),
       db.raw("metadata->'held_visit_dismissed'->>'at' AS held_visit_dismissed_at"));
+  await loadCustomerLeft(db, calls);
   const entries = calls.flatMap((call) => splitOpenCallEntries(call, byCall.get(call.id), { buildOpenSlotEntry, callHoldReason, newestFirst }));
   if (!entries.length) return [];
 
@@ -1010,8 +1017,9 @@ async function runInner({ now }) {
       'processing_status', 'processing_started_at', db.raw(LIVE_DECISION_SELECT),
       'metadata', 'duration_seconds', 'recording_duration_seconds', 'bridged_at',
       db.raw("metadata->'held_visit_dismissed'->>'at' AS held_visit_dismissed_at"));
-  // A call whose held row the office dismissed on Dispatch never rings (owner 2026-11-01).
-  const calls = scanned.filter((c) => !c.held_visit_dismissed_at
+  await loadCustomerLeft(db, scanned);
+  // A call whose held row the office dismissed on Dispatch never rings (owner 2026-11-01), nor one whose customer has left since.
+  const calls = scanned.filter((c) => !c.held_visit_dismissed_at && !c.customer_left_at
     && (new Date(c.created_at) >= windowStart || slotInScanRange(extractConfirmedSlot(c.ai_extraction_enriched), now)));
 
   // One pass to find the confirmed slots, then one bulk booking lookup.

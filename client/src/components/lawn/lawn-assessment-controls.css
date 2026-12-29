@@ -5,8 +5,7 @@
   letter-spacing: 0.3px;
 }
 .ui-control.lawn-assessment-outline { border: 1px solid currentColor; }
-/* The photo slots, side by side in one row that slides (owner 2026-12-27): label over its button, wider once it holds a photo. */
-.lawn-shot-slides { display: flex; gap: 10px; margin: 0; padding: 0; list-style: none; }
-.lawn-shot-slide { box-sizing: border-box; flex: 0 0 144px; }
-.lawn-shot-slide:has(img) { flex-basis: 252px; }
-@media (min-width: 768px) { .lawn-shot-slides { flex-wrap: wrap; } }
+/* The photo slots, one to a screen with the next one peeking in, in a row that slides (owner 2026-12-28). */
+.lawn-shot-slides { display: flex; gap: 10px; margin: 0; padding: 0; list-style: none; scroll-snap-type: x mandatory; }
+.lawn-shot-slide { box-sizing: border-box; flex: 0 0 90%; scroll-snap-align: start; }
+@media (min-width: 768px) { .lawn-shot-slide { flex: 1 1 0; } }

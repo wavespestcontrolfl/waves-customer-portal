@@ -2088,6 +2088,7 @@ module.exports = {
   parseJsonObject,
   backfillServiceRecordFinancials,
   deriveRevenueFromOwnSources,
+  loadOwnRevenueSources,
   computeServiceRecordFinancials,
   JOB_COST_STANDARD,
   standardLaborMinutesFor,

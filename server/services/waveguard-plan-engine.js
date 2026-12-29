@@ -1,5 +1,6 @@
 const db = require('../models/db');
 const { savepointRead } = require('../utils/savepoint-read');
+const { onceFor } = require('../utils/read-once');
 const { lawnProtocols, LAWN_V13_VERSION, lawnV13AnyGrassTrack, lawnV13NoBahiaProgram, visitForCadence, unknownCadenceWarning, roundStepForPlan, visitForRound, visitWithSpotLines } = require('./lawn-program');
 const { lawnProhibitedProductBlock, treatedPropertyType } = require('./lawn-prohibited-products');
 const featureGates = require('../config/feature-gates');
@@ -152,10 +153,9 @@ function parseProtocolLines(text, role, { exactName = false } = {}) {
 // full name it spells: a missing product leaves the line unmatched, never a partial-name stand-in (Acelepryn for
 // Tetrino because both say "Insecticide"). A product whose configured alias IS the spelled name also matches (a row
 // the catalog holds under another name), but only when no row has the exact name (matchCatalogProduct ranks it last).
-function nameRelation(product, name, normalizedLine, spelledName) {
-  const nameMatch = normalizedLine.includes(name);
-  const aliasMatch = !nameMatch && Boolean(spelledName) && (product.aliases || []).map(normalizeText).includes(spelledName);
-  return { nameMatch, aliasMatch };
+function nameRelation({ name, configured }, { text, spelledName }) {
+  const nameMatch = text.includes(name);
+  return { nameMatch, aliasMatch: !nameMatch && Boolean(spelledName) && configured.includes(spelledName) };
 }
 
 // Words that say what KIND of product a name is, or who sells it, not WHICH product it is. A fuzzy match that rests
@@ -180,40 +180,56 @@ function distinctiveWords(name) {
   return name.split(' ').filter((token) => token.length > 2 && /[a-z]/.test(token) && !GENERIC_NAME_WORDS.has(token) && !SELLER_NAME_WORDS.has(token));
 }
 
+const isNumberToken = (token) => /^\d+$/.test(token);
+
+// What the match reads off a product's name and aliases, worked out once a catalog row: one catalog is matched against
+// thousands of protocol lines, and doing this for each pair held the whole server for seconds. A row whose name or
+// aliases changed is worked out again. `telling` and `firstTwo` start with a space: a name counts from the start of a word.
+const nameFactsHeld = new WeakMap();
+function nameFacts(product) {
+  const held = nameFactsHeld.get(product);
+  if (held && held.from === product.name && held.aliasesFrom === product.aliases && held.configured.length === (product.aliases || []).length) return held;
+  const name = normalizeText(product.name);
+  const tokens = name.split(' ');
+  const firstTwo = tokens.slice(0, 2).join(' ');
+  const aliases = productAliases(product);
+  const facts = {
+    from: product.name, aliasesFrom: product.aliases, name, aliases, configured: (product.aliases || []).map(normalizeText),
+    telling: aliases.filter(hasDistinctiveWord).map((alias) => ` ${alias}`),
+    firstTwo: firstTwo.length > 5 && hasDistinctiveWord(firstTwo) ? ` ${firstTwo}` : null,
+    words: distinctiveWords(name), tokens: new Set(tokens), numbers: tokens.filter(isNumberToken),
+    npk: parseNpkFromText(product.name),
+  };
+  nameFactsHeld.set(product, facts);
+  return facts;
+}
+
 // The legacy fuzzy match: any alias of the product inside the line (direct), the line inside an alias (reverse), or
 // the product's first two words inside the line. Each needs a distinctive word. The fourth route, allWords, is a
 // fallback: every distinctive word of the product inside the line, in any order. It is not a direct hit, it ranks
 // below every other route (see matchCatalogProduct), and it refuses a number the name lacks or the line contradicts.
 // A name counts only from the start of a word: "T-Zone" is not in "pour at the root zone".
-function fuzzyNameMatch(product, name, normalizedLine) {
-  const aliases = productAliases(product);
-  const spells = (text) => ` ${normalizedLine}`.includes(` ${text}`);
-  const direct = aliases.some((alias) => spells(alias) && hasDistinctiveWord(alias));
-  const reverse = hasDistinctiveWord(normalizedLine) && aliases.some((alias) => alias.includes(normalizedLine));
-  const firstTwo = name.split(' ').slice(0, 2).join(' ');
-  const tokenMatch = firstTwo.length > 5 && spells(firstTwo) && hasDistinctiveWord(firstTwo);
-  const allWords = allWordsMatch(name, normalizedLine);
+function fuzzyNameMatch(facts, line) {
+  const direct = facts.telling.some((alias) => line.padded.includes(alias));
+  const reverse = line.distinctive && facts.aliases.some((alias) => alias.includes(line.text));
+  const tokenMatch = facts.firstTwo != null && line.padded.includes(facts.firstTwo);
+  const allWords = allWordsMatch(facts, line.tokens);
   return { direct, tokenMatch, allWords, matched: direct || reverse || tokenMatch || allWords, allWordsOnly: allWords && !direct && !reverse && !tokenMatch };
 }
 
 // Every distinctive word of the name is in the line, at least two of them, and the numbers agree: each number in the
 // name is in the line, and a number right after a matched word in the line ("Ima-Jet 10") is in the name. So
 // "Arborjet Ima-Jet 10" never reaches "Arborjet Ima-Jet Systemic Insecticide", a different product and rate.
-function allWordsMatch(name, normalizedLine) {
-  const words = distinctiveWords(name);
+function allWordsMatch({ words, tokens, numbers }, lineTokens) {
   if (words.length < 2) return false;
-  const lineTokens = normalizedLine.split(' ');
-  const nameTokens = new Set(name.split(' '));
   if (!words.every((word) => lineTokens.includes(word))) return false;
-  const isNumber = (token) => /^\d+$/.test(token);
-  if (name.split(' ').filter(isNumber).some((token) => !lineTokens.includes(token))) return false;
-  return !lineTokens.some((token, i) => i > 0 && isNumber(token) && words.includes(lineTokens[i - 1]) && !nameTokens.has(token));
+  if (numbers.some((token) => !lineTokens.includes(token))) return false;
+  return !lineTokens.some((token, i) => i > 0 && isNumberToken(token) && words.includes(lineTokens[i - 1]) && !tokens.has(token));
 }
 
 // Ranking: a longer name, a direct alias hit, a priced product and a matching NPK analysis rank higher; a product
 // still needing pricing, or a different NPK analysis, ranks lower.
-function candidateScore(product, name, { direct, tokenMatch }, lineNpk) {
-  const productNpk = parseNpkFromText(product.name);
+function candidateScore(product, { name, npk: productNpk }, { direct, tokenMatch }, lineNpk) {
   const hasInventoryPrice = Number(product.cost_per_unit || 0) > 0 || Number(product.best_price || 0) > 0;
   const needsPricingPenalty = product.needs_pricing === true ? -75 : 0;
   const npkScore = lineNpk && productNpk
@@ -223,14 +239,14 @@ function candidateScore(product, name, { direct, tokenMatch }, lineNpk) {
 }
 
 // One product against one line: { product, aliasOnly, score }, or null when it is not a candidate.
-function scoreCatalogCandidate(product, { line, normalizedLine, lineNpk, spelledName }) {
-  const name = normalizeText(product.name);
-  if (!name) return null;
-  const { nameMatch, aliasMatch } = nameRelation(product, name, normalizedLine, spelledName);
+function scoreCatalogCandidate(product, { line, spelled, lineNpk }) {
+  const facts = nameFacts(product);
+  if (!facts.name) return null;
+  const { nameMatch, aliasMatch } = nameRelation(facts, spelled);
   if (line.exactName && !nameMatch && !aliasMatch) return null;
-  const fuzzy = fuzzyNameMatch(product, name, normalizedLine);
+  const fuzzy = fuzzyNameMatch(facts, spelled);
   if (!fuzzy.matched) return null;
-  return { product, aliasOnly: aliasMatch, allWordsOnly: fuzzy.allWordsOnly, score: candidateScore(product, name, fuzzy, lineNpk) };
+  return { product, aliasOnly: aliasMatch, allWordsOnly: fuzzy.allWordsOnly, score: candidateScore(product, facts, fuzzy, lineNpk) };
 }
 
 function matchCatalogProduct(line, products) {
@@ -247,8 +263,10 @@ function matchCatalogProduct(line, products) {
   // way: the exact catalog name, else an exact alias).
   const spelledName = normalizeProtocolProductText(String(matchText || '').split(' \u2014 ')[0]);
 
+  const spelled = { text: normalizedLine, padded: ` ${normalizedLine}`, tokens: normalizedLine.split(' '), distinctive: hasDistinctiveWord(normalizedLine), spelledName };
+
   const candidates = products
-    .map((product) => scoreCatalogCandidate(product, { line, normalizedLine, lineNpk, spelledName }))
+    .map((product) => scoreCatalogCandidate(product, { line, spelled, lineNpk }))
     .filter(Boolean)
     .sort((a, b) => b.score - a.score);
 
@@ -2560,6 +2578,9 @@ async function planLawnArea(knex, { service, profile, options, completionContext
   return { lawnSqft: unproven ? 0 : propertyLawnSqft, propertyLawnSqft };
 }
 
+// Visits that ask for the same protocol window share its read.
+const protocolWindowOnce = (options, knex, asked) => onceFor(options)(`window:${JSON.stringify(asked)}`, () => getProtocolWindowContext(knex, asked));
+
 async function buildPlanForService(serviceId, options = {}) {
   const knex = options.db || db;
   const now = options.now || new Date();
@@ -2567,7 +2588,7 @@ async function buildPlanForService(serviceId, options = {}) {
   const lawnV13On = featureGates.lawnV13Live?.() === true;
   const billingModeColumnExists = typeof options.billingModeColumnExists === 'boolean'
     ? options.billingModeColumnExists
-    : await customerBillingModeColumnExists(knex);
+    : await onceFor(options)('billing-mode', () => customerBillingModeColumnExists(knex));
 
   const service = await knex('scheduled_services as ss')
     .leftJoin('customers as c', 'ss.customer_id', 'c.id')
@@ -2600,7 +2621,7 @@ async function buildPlanForService(serviceId, options = {}) {
     .where({ customer_id: service.customer_id, active: true })
     .first();
   const profileCompleteness = summarizeTurfProfileCompleteness(profile);
-  const products = await getProducts(knex, { strict });
+  const products = await onceFor(options)(`products:${strict}`, () => getProducts(knex, { strict }));
   const substitutions = await getAppointmentSubstitutions(knex, service.id, products, { strict });
   const latestAssessment = completionContext ? completionContext.latestAssessment : await getLatestAssessment(knex, service.customer_id, { strict });
   const stressFlags = latestAssessment?.stress_flags || {};
@@ -2630,7 +2651,7 @@ async function buildPlanForService(serviceId, options = {}) {
   // unpinned (which would resolve the staged v13 version for it).
   // GATE_LAWN_V13: a bahia lawn has no program, so no protocol window (a pinned assignment included)
   // is read for it; the plan blocks on lawn_v13_bahia_no_program instead.
-  const structuredProtocolContext = !calendarProtocol.v13NoProgram && (calendarProtocol.trackKey || !completionDefaultsEnabled) ? await getProtocolWindowContext(knex, {
+  const structuredProtocolContext = !calendarProtocol.v13NoProgram && (calendarProtocol.trackKey || !completionDefaultsEnabled) ? await protocolWindowOnce(options, knex, {
     serviceDate,
     grassTrack: calendarProtocol.trackKey || TRACK_BY_GRASS[profile?.grass_type] || 'st_augustine',
     region: 'swfl',

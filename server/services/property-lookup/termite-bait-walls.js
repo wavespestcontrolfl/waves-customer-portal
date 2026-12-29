@@ -91,11 +91,13 @@ async function measureSarasota(home) {
   return measureSarasotaDrawing(await readPicture(Buffer.from(await image.arrayBuffer())), rows);
 }
 
-// Sarasota draws no pool cages, so a home with one keeps the formula: its walls alone would send every such quote to the office.
+// No Sarasota home goes to the office (owner 2026-12-28). The county draws no pool cages, so a home with one keeps the
+// formula, and so does a home whose roof outline is missing or gives another station count (`needsRoof`).
 const COUNTIES = {
   Manatee: { measure: measureManatee, canQuote: () => require('../../config/feature-gates').termiteCountyWallsLive() },
   Sarasota: {
     measure: measureSarasota,
+    needsRoof: true,
     canQuote: (result) => require('../../config/feature-gates').termiteSarasotaWallsLive()
       && !cageSeenInPhoto(result) && result.propertyRecord._parcel.openPoolPermit !== true,
   },
@@ -186,6 +188,28 @@ function cageSeenInPhoto({ aiAnalysis, enriched }) {
     && !lookupDisputedPhotoFields(aiAnalysis).has('poolCage');
 }
 
+// Why this home keeps the formula, or null when its walls set the count.
+function formulaReason(walls, { needsRoof }) {
+  if (!walls.ok) return walls.reason;
+  const { roofConfirmsWalls } = require('../pricing-engine/termite-bait-length');
+  const { countNewQuoteStations } = require('../pricing-engine/service-pricing');
+  return needsRoof && !roofConfirmsWalls(walls, countNewQuoteStations) ? 'roof_not_confirmed' : null;
+}
+
+// What the profile carries for the pricer.
+function stampFor(home, walls, result) {
+  return {
+    wallsFt: walls.wallsFt,
+    aroundCageFt: walls.aroundCageFt ?? null,
+    photoFt: walls.photoFt ?? null,
+    // A cage the photo saw, or one an open county permit says the drawing may not have yet. A permit never confirms a
+    // cage the drawing already has: only the photo does.
+    cageSeen: cageSeenInPhoto(result) || (!walls.aroundCageFt && result.propertyRecord._parcel.openPoolPermit === true),
+    livingSqFt: home.livingSqFt,
+    ...(COUNTIES[home.county].needsRoof ? { roofConfirmed: true } : {}),
+  };
+}
+
 /** The lookup result with the stamp on its profile, or the result untouched. Never throws. `deadline`: epoch ms, or null for no limit. */
 async function withTermiteBaitWalls(address, result, options = {}, deadline = null) {
   if (options.termiteBaitWalls !== true) return result;
@@ -193,19 +217,11 @@ async function withTermiteBaitWalls(address, result, options = {}, deadline = nu
     const home = eligibleHome(address, result || {});
     if (!home || !COUNTIES[home.county].canQuote(result)) return result;
     const walls = await readOrMeasure(address, result, home, options, deadline);
-    if (!walls?.ok) {
-      if (walls) logger.info(`[termite-bait-walls] formula kept: ${walls.reason}`);
-      return result;
-    }
-    const termiteBaitWalls = {
-      wallsFt: walls.wallsFt,
-      aroundCageFt: walls.aroundCageFt ?? null,
-      photoFt: walls.photoFt ?? null,
-      // A cage the photo saw, or one an open county permit says the drawing may not have yet. A permit never confirms a
-      // cage the drawing already has: only the photo does.
-      cageSeen: cageSeenInPhoto(result) || (!walls.aroundCageFt && result.propertyRecord._parcel.openPoolPermit === true),
-      livingSqFt: home.livingSqFt,
-    };
+    if (!walls) return result;
+    const reason = formulaReason(walls, COUNTIES[home.county]);
+    logger.info(`[termite-bait-walls] ${home.county} ${reason ? `formula kept: ${reason}` : 'walls measured'}`);
+    if (reason) return result;
+    const termiteBaitWalls = stampFor(home, walls, result);
     return { ...result, enriched: { ...result.enriched, termiteBaitWalls } };
   } catch (err) {
     logger.warn(`[termite-bait-walls] formula kept: ${err.message}`);

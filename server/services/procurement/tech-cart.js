@@ -12,6 +12,7 @@
  *   state 'approved'      `maxCents` is its share of the approved total; `by` who gave it, or with `bySetting` who turned the setting on
  * Approved from a store the portal cannot order from: the line joins the office's own cart, to be bought there.
  * `office: true` is the office's own order: never part of what a technician spent.
+ * An office line with metadata.quick is on its way with no second tap (quick-order.js), and out of the cart until it is bought or stopped.
  */
 const db = require('../../models/db');
 const { techCartOrdersLive, officeCartOrdersLive } = require('../../config/feature-gates');
@@ -23,7 +24,7 @@ const { readCartLines, siteLink, officeOpen } = require('./order-cart');
 const { siteoneBranches, branchName, usualBranch } = require('./siteone-branches');
 const { newOrder, shareOut, isTestRun, limitRefusal } = require('./cart-order-dispatch');
 const { whyWords, closeStoppedAlerts } = require('./cart-stop');
-const { buyingAllowedBy, aloneStop, onTheirOwn } = require('./tech-auto-buy');
+const { buyingAllowedBy, aloneStop, cameInStop, onTheirOwn } = require('./tech-auto-buy');
 const { askedQuote, liveQuote, quoteView } = require('./cart-quote');
 const { MAX_LINES } = require('./adapters/siteone-cdp-args');
 
@@ -69,7 +70,7 @@ const overWeek = async (conn, lines, now) => (await weeklyCapRefusal(conn, { cen
 
 // `order` ties the lines of one tap together; `before` is where a line goes back to if the store order is stopped.
 function decided(line, row, { cart, source, branchStoreId, order }) {
-  const { stop: _answered, quote: _bought, ...was } = restockMeta(row.metadata);
+  const { stop: _answered, quote: _bought, quick: _tapped, ...was } = restockMeta(row.metadata);
   const { auto: _once, ...from } = was.cart || {}; // back from a stopped order, it is the office's to decide
   const sent = source === SOURCE_CART_ORDER ? { order, before: { source: row.source, cart: was.cart ? from : null } } : {};
   const metadata = { ...was, ...(branchStoreId ? { branchStoreId } : {}), cart: { cents: line.costCents, ...cart, ...sent } };
@@ -141,8 +142,8 @@ async function save(trx, { lines, rowOf }, cartFor, source, branchStoreId = null
 const tellMac = (trx) => trx.raw('SELECT pg_notify(?, ?)', [ORDER_CHANNEL, '']); // sent when the tap commits
 
 // The first tap: the store is asked for its total for exactly these lines, and nothing else about them changes. `onOwn`: the
-// technician's own tap buys it (tech-auto-buy.js); asked by the office, it never does.
-async function askStore(trx, { lines }, branchStoreId, onOwn = null) {
+// technician's own tap buys it (tech-auto-buy.js); asked by the office, it never does, but for a `quick` order (quick-order.js).
+async function askStore(trx, { lines }, branchStoreId, { onOwn = null, quick = null } = {}) {
   fitsOneOrder(lines);
   const ids = lines.map((line) => line.requestId);
   const rows = await trx('product_restock_requests').whereIn('id', ids).orderBy('id').select('id', 'requested_quantity', 'metadata');
@@ -150,7 +151,7 @@ async function askStore(trx, { lines }, branchStoreId, onOwn = null) {
   for (const row of rows) {
     const { stop: _answered, ...metadata } = restockMeta(row.metadata);
     if (metadata.cart) { delete metadata.cart.auto; if (onOwn) metadata.cart.auto = { test: isTestRun(process.env), ...onOwn }; }
-    await trx('product_restock_requests').where({ id: row.id }).update({ metadata: JSON.stringify({ ...metadata, quote: quote(row) }), updated_at: new Date() });
+    await trx('product_restock_requests').where({ id: row.id }).update({ metadata: JSON.stringify({ ...metadata, quote: quote(row), ...(quick ? { quick: { ...quick, test: isTestRun(process.env) } } : {}) }), updated_at: new Date() });
   }
   await closeStoppedAlerts(trx, ids);
   await tellMac(trx);
@@ -213,14 +214,14 @@ async function orderCart({ requestIds, techId, techName, branchId = null, buy = 
     const why = whyAsk({ lines: shown.lines, overWeek: await overWeek(trx, lines, now), storeOrders, coming: await comingFrom(trx, shown.lines) });
     const onOwn = why ? null : buys;
     await save(trx, shown, () => ({ state: 'asked', at: now.toISOString(), why }), SOURCE_TECH_CART, branch);
-    if (storeOrders && lines.every(isBuyable)) await askStore(trx, shown, branch, onOwn);
+    if (storeOrders && lines.every(isBuyable)) await askStore(trx, shown, branch, { onOwn });
     if (!onOwn) await tellOffice(trx, { lines: shown.lines, techName, why });
     return { state: 'asked', why };
   });
 }
 
-/** The office's Order for one store's lines: asks the store. `shownCents` is the total on the button, so a price that moved since is seen first. */
-async function orderOfficeCart({ requestIds, shownCents, branchId = null, now = new Date() }) {
+/** The office's Order for one store's lines: asks the store. `shownCents` is the total on the button, so a price that moved since is seen first. `quick`: nobody taps Buy (quick-order.js). */
+async function orderOfficeCart({ requestIds, shownCents, branchId = null, quick = null, now = new Date() }) {
   const lines = await priceShown({ ids: [...new Set(requestIds)], scope: officeOpen, now });
   if (!lines.every(isBuyable)) throw refuse('A product has no price. Buy it at the store.', 'no_price');
   if (total(lines) !== shownCents) throw refuse('The price changed. Check it and try again.', 'cart_changed');
@@ -230,7 +231,7 @@ async function orderOfficeCart({ requestIds, shownCents, branchId = null, now = 
     const shown = await lockShown(trx, { lines, scope: officeOpen });
     await lockProducts(trx, lines);
     if ((await comingFrom(trx, shown.lines, { decidedOnly: true })).size) throw refuse('One of these is already on order.', 'on_order');
-    await askStore(trx, shown, branch);
+    await askStore(trx, shown, branch, { quick });
     return { state: 'checking' };
   });
 }
@@ -239,8 +240,8 @@ async function orderOfficeCart({ requestIds, shownCents, branchId = null, now = 
 async function portalOrderIds(listed, { now = new Date() } = {}) {
   const ids = listed.filter((request) => request.status === 'open' && !request.cameIn?.enough).map((request) => request.id);
   if (!ids.length) return [];
-  // A technician is buying it alone, approved by the setting or about to be: nobody should buy it by hand meanwhile.
-  const underWay = await requests(db).whereIn('prr.id', ids).whereRaw("(prr.metadata->'cart'->'auto' IS NOT NULL OR prr.metadata->'cart'->'bySetting' IS NOT NULL)").pluck('prr.id');
+  // A technician is buying it alone, approved by the setting or about to be, or it is a quick order: nobody should buy it by hand meanwhile.
+  const underWay = await requests(db).whereIn('prr.id', ids).whereRaw("(prr.metadata->'cart'->'auto' IS NOT NULL OR prr.metadata->'cart'->'bySetting' IS NOT NULL OR prr.metadata->'quick' IS NOT NULL)").pluck('prr.id');
   if (!officeCartOrdersLive()) return underWay;
   const lines = (await readCartLines(officeOpen(requests(db)).whereIn('prr.id', ids), { now })).filter(isBuyable);
   const storeIds = [...new Set(lines.map((line) => line.store.id))];
@@ -251,6 +252,7 @@ async function portalOrderIds(listed, { now = new Date() } = {}) {
 // The lines one quote covers, still in the office's cart or still asked for by a technician.
 const quotedLines = (quoteId) => (query) => query.whereRaw("prr.metadata->'quote'->>'id' = ?", [quoteId])
   .where((q) => q.where((own) => officeOpen(own)).orWhere((theirs) => asked(inCart(theirs))));
+const quickLines = (quoteId) => (query) => query.where('prr.status', 'open').whereRaw("prr.metadata->'quick' IS NOT NULL AND prr.metadata->'quote'->>'id' = ?", [quoteId]);
 // Another product of this store came into the office's cart since the price: the screen shows no Buy, and an old tab gets none.
 async function joinedSince(lines, now) {
   const ids = new Set(lines.map((line) => line.requestId));
@@ -269,10 +271,11 @@ async function approver(trx, rows, { adminId, bySetting }) {
 
 /**
  * Buy, the second tap: approves the store's own total and `payCard`, the way to pay, exactly as they were shown. The office's,
- * or with `bySetting` (tech-auto-buy.js) the tap of a technician who buys on their own, on the same checks.
+ * or with `bySetting` (tech-auto-buy.js) the tap of a technician who buys on their own, or with `quick` a quick order's (quick-order.js),
+ * on the same checks.
  */
-async function buyQuote({ quoteId, totalCents, payCard = null, adminId, bySetting = false, now = new Date() }) {
-  const quoted = quotedLines(quoteId);
+async function buyQuote({ quoteId, totalCents, payCard = null, adminId, bySetting = false, quick = false, now = new Date() }) {
+  const quoted = quick ? quickLines(quoteId) : quotedLines(quoteId);
   const scope = bySetting ? (query) => onTheirOwn(quoted(query)) : quoted;
   const lines = await priceShown({ ids: await scope(requests(db)).pluck('prr.id'), scope, now });
   if (!lines.every(isBuyable) || !(await portalOrders(lines))) throw refuse('The portal cannot order this now. Buy it at the store.', 'store_by_hand');
@@ -287,6 +290,7 @@ async function buyQuote({ quoteId, totalCents, payCard = null, adminId, bySettin
     const theirs = rows.some((row) => row.source === SOURCE_TECH_CART);
     if (!(theirs ? techCartOrdersLive() : officeCartOrdersLive())) throw refuse('Ordering is switched off.', 'switched_off');
     const given = await approver(trx, rows, { adminId, bySetting });
+    if (quick && await cameInStop(trx, rows.map((row) => row.id))) throw refuse('An invoice already brought this in.', 'came_in');
     const over = await limitRefusal(trx, { cents: totalCents, now });
     if (over) throw refuse(`${whyWords(over.reason)}. Buy it at the store.`, over.reason);
     await lockProducts(trx, lines);
@@ -294,7 +298,7 @@ async function buyQuote({ quoteId, totalCents, payCard = null, adminId, bySettin
     const shares = new Map(shareOut(totalCents, lines.map((line) => line.costCents)).map((cents, i) => [lines[i].requestId, cents]));
     // A line approved for a technician stays theirs.
     const ofTech = (line) => theirs || restockMeta(shown.rowOf.get(line.requestId).metadata).cart?.state === 'approved';
-    await save(trx, shown, (line) => ({ ...approvedCart(given.by, shares.get(line.requestId)), ...given, item: restockMeta(shown.rowOf.get(line.requestId).metadata).quote.item, payCard: quote.payCard || null, ...(ofTech(line) ? {} : { office: true }) }), SOURCE_CART_ORDER, quote.branchStoreId);
+    await save(trx, shown, (line) => ({ ...approvedCart(given.by, shares.get(line.requestId)), ...given, ...(quick ? { quick: true } : {}), item: restockMeta(shown.rowOf.get(line.requestId).metadata).quote.item, payCard: quote.payCard || null, ...(ofTech(line) ? {} : { office: true }) }), SOURCE_CART_ORDER, quote.branchStoreId);
     const ids = lines.map((line) => line.requestId);
     await closeDecidedAlerts(trx, ids, 'Approved');
     await tellMac(trx);
@@ -306,6 +310,7 @@ async function buyQuote({ quoteId, totalCents, payCard = null, adminId, bySettin
 const mayHaveIt = (row) => row.vo_status === 'needs_review' && isMaybePlaced({ placed_at: row.placed_at, error: row.vo_error });
 // Where a line the office sent stands.
 function sentState(row, now) {
+  if (restockMeta(row.metadata).quick) return { state: 'ordering' };
   const reason = String(row.vo_error || '').split(':')[0];
   if (mayHaveIt(row)) return { state: 'check' };
   if (row.status === 'ordered') return { state: 'ordered' };
@@ -340,7 +345,7 @@ const groupedBy = (lines, keyOf) => [...new Set(lines.map(keyOf))].map((key) => 
 
 /** What the office bought from the carts, a technician's too (`forName`), and has not received (shown even when switched off), and the stores Order works for. */
 async function readOfficeOrders({ lines, now = new Date() }) {
-  const sent = () => requests(db).whereIn('prr.status', LIVE_RESTOCK_STATUSES).where('prr.source', SOURCE_CART_ORDER);
+  const sent = () => requests(db).whereIn('prr.status', LIVE_RESTOCK_STATUSES).whereRaw("(prr.source = ? OR prr.metadata->'quick' IS NOT NULL)", [SOURCE_CART_ORDER]);
   const storeIds = officeCartOrdersLive() ? [...new Set(lines.map((line) => line.store?.id).filter(Boolean))] : [];
   const [sentLines, rows, able, mac] = await Promise.all([
     readCartLines(sent(), { now }),
@@ -360,7 +365,7 @@ async function readOfficeOrders({ lines, now = new Date() }) {
     pickup: await readPickup(orderStores),
     sent: sentLines.filter((line) => byId.has(line.requestId)).map((line) => {
       const row = byId.get(line.requestId);
-      return { ...line, ...sentStore(line, row), ...sentState(row, now), branch: branchOf(row), forName: restockMeta(row.metadata).cart.office ? null : row.created_by_name, orderNumber: row.external_order_number || null, paidCents: row.placed_at ? row.amount_cents : null };
+      return { ...line, ...sentStore(line, row), ...sentState(row, now), branch: branchOf(row), forName: (restockMeta(row.metadata).cart || { office: true }).office ? null : row.created_by_name, orderNumber: row.external_order_number || null, paidCents: row.placed_at ? row.amount_cents : null };
     }),
   };
 }
@@ -483,4 +488,4 @@ async function changeTechLine({ requestId, techId, count, sizeKey, expectedQuant
 
 const anyCartOrdersLive = () => officeCartOrdersLive() || techCartOrdersLive();
 
-module.exports = { anyCartOrdersLive, SOURCE_TECH_CART, techCartOrdersLive, officeCartOrdersLive, orderCart, orderOfficeCart, buyQuote, portalOrderIds, readOfficeOrders, waitingCartOrders, ORDER_CHANNEL, LISTENER_JOB, decideCart, readTechCart, readOfficeApprovals, changeTechLine, tellOffice, macTrouble };
+module.exports = { anyCartOrdersLive, SOURCE_TECH_CART, techCartOrdersLive, officeCartOrdersLive, orderCart, orderOfficeCart, isBuyable, buysOnOwn, portalOrders, readPickup, buyQuote, portalOrderIds, readOfficeOrders, waitingCartOrders, ORDER_CHANNEL, LISTENER_JOB, decideCart, readTechCart, readOfficeApprovals, changeTechLine, tellOffice, macTrouble };

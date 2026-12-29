@@ -192,6 +192,48 @@ describe('win-back under GATE_NEWSLETTER_AUTO_SEND (owner 2026-10-30, option A)'
     expect(sends.insert.mock.calls[0][0].status).toBe('draft');
   });
 
+  // The scheduler holds a self-queued row while GATE_NEWSLETTER_PROOF_APPROVAL is off, and a held row
+  // blocks every later win-back (#7765 B14), so the weekly run queues one only with both switches on.
+  test.each([
+    ['both on', 'true', 'true', 'scheduled', 'resolved'],
+    ['proof approval off', 'true', undefined, 'draft', 'open'],
+    ['auto-send off', undefined, 'true', 'draft', 'open'],
+  ])('the weekly run with %s', async (_name, auto, proof, status, alert) => {
+    const writes = [];
+    db.mockImplementation((table) => {
+      let result = [];
+      let inGraceRead = false;
+      const q = new Proxy({}, {
+        get: (_t, prop) => {
+          if (prop === 'then') return (resolve) => resolve(result);
+          return (arg) => {
+            // Three readers on the list, all still owed a win-back; none in a grace window.
+            if (prop === 'whereExists') inGraceRead = true;
+            if (prop === 'count') result = [{ c: inGraceRead ? 0 : 3 }];
+            if (prop === 'first') result = result[0];
+            if (prop === 'insert' || prop === 'update') { writes.push({ table, row: arg }); result = [{ id: 'row-1' }]; }
+            return q;
+          };
+        },
+      });
+      return q;
+    });
+    db.schema = { hasTable: jest.fn(async () => true) };
+    db.raw = jest.fn((sql) => sql);
+    Object.assign(process.env, { GATE_NEWSLETTER_SUNSET: 'true' }, auto && { GATE_NEWSLETTER_AUTO_SEND: auto }, proof && { GATE_NEWSLETTER_PROOF_APPROVAL: proof });
+    try {
+      const summary = await runNewsletterSunset();
+      expect(summary).toMatchObject({ cohortAwaiting: 3, winbackQueued: status === 'scheduled' });
+      expect(writes.filter((w) => w.table === 'newsletter_sends').map((w) => w.row.status)).toEqual([status]);
+      expect(writes.filter((w) => w.table === 'admin_alerts').map((w) => w.row.status)).toEqual([alert]);
+    } finally {
+      delete process.env.GATE_NEWSLETTER_AUTO_SEND;
+      delete process.env.GATE_NEWSLETTER_PROOF_APPROVAL;
+      delete db.schema;
+      delete db.raw;
+    }
+  });
+
   test('the "win-back waiting" alert resolves itself; the safety valve still alerts', async () => {
     const q = chain({ update: 1 });
     db.mockImplementation(() => q);

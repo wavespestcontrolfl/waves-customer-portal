@@ -96,7 +96,7 @@ async function checkGenerics({ conn = dbModule, now = new Date(), items = [], sc
   return { pairs: checked, possible: possibleGenerics(spend, pairs, context) };
 }
 
-/** The generics' own products to look up at the stores this week: those of the brands we bought, the most bought first. */
+/** The generics' own products to look up at the stores each run: those of the brands we bought, the most bought first. */
 async function genericsToScan(conn, spend) {
   const pairs = (await loadPairs(conn)).filter((pair) => pair.active && !pair.former_name && spend.get(pair.product_id) > 0)
     .sort((a, b) => spend.get(b.product_id) - spend.get(a.product_id));
