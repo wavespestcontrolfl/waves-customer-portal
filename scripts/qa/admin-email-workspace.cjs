@@ -332,11 +332,11 @@ async function main() {
       await page.close();
     });
     if (!baseline) {
-      await scenario('Older email dates stay Eastern in a UTC browser', async () => {
+      await scenario('An email from another year shows its Eastern date in a UTC browser', async () => {
         const { page, state } = await openPage(1440, { timezone: 'UTC' });
         state.emails[0].received_at = '2020-07-02T02:30:00.000Z';
         await inbox(page);
-        await row(page).getByText('Jul 1', { exact: true }).waitFor();
+        await row(page).getByText('7/1/20', { exact: true }).waitFor();
         await page.close();
       });
       await scenario('Desktop draft browsing, refresh, channels and browser history', async () => {
