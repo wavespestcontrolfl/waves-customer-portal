@@ -46,6 +46,12 @@ async function savePromise(promise, done) {
   return { id: promise.id, updated_at: commitment.updated_at };
 }
 
+// Writes Done, or takes it back, on the call itself and on each promise, and reports each one as it saves.
+async function saveDone(id, done, { itself = true, promises = [] } = {}, { onCall, onPromise }) {
+  if (itself) onCall(await adminFetch(`/admin/voicemail/${encodeURIComponent(id)}/done`, { method: done ? "POST" : "DELETE" }));
+  for (const promise of promises) onPromise(await savePromise(promise, done));
+}
+
 // Done, Reopen and Undo for a waiting call: a voicemail on either tab, or a missed call or a promised callback on Calls.
 // `owed`: the promises Done closes, and whether the call itself waits too.
 export function useCallDone(returned, reload) {
@@ -60,21 +66,27 @@ export function useCallDone(returned, reload) {
     const back = returned[c.id]?.at;
     return c.voicemail_done_at || (Date.parse(back) > writtenAt(c) ? back : null);
   };
-  const setDone = async (c, done, name, { itself = true, promises = [] } = {}) => {
+  const setDone = async (c, done, name, waits) => {
+    // What Undo can still take back on this call. It follows each write, so a half-saved Done or Undo keeps it.
+    let owed = notice?.call?.id === c.id ? notice.owed : { itself: false, promises: [] };
     setSavingId(c.id);
     setNotice(null);
     try {
-      if (itself) {
-        const row = await adminFetch(`/admin/voicemail/${encodeURIComponent(c.id)}/done`, { method: done ? "POST" : "DELETE" });
-        setOverrides((prev) => ({ ...prev, [c.id]: { doneAt: row?.voicemail_done_at || null, at: writtenAt(row) } }));
-      }
-      const saved = [];
-      for (const promise of promises) saved.push(await savePromise(promise, done));
-      setNotice(done ? { call: c, name, owed: { itself, promises: saved }, text: `${name} is done.` } : null);
+      await saveDone(c.id, done, waits, {
+        onCall: (row) => {
+          setOverrides((prev) => ({ ...prev, [c.id]: { doneAt: row?.voicemail_done_at || null, at: writtenAt(row) } }));
+          owed = { ...owed, itself: done };
+        },
+        onPromise: (saved) => {
+          const others = owed.promises.filter((p) => p.id !== saved.id);
+          owed = { ...owed, promises: done ? [...others, saved] : others };
+        },
+      });
+      setNotice(done ? { call: c, name, owed, text: `${name} is done.` } : null);
       reload(done ? c.id : null);
     } catch (err) {
       reload(); // part of it may have saved, or someone else closed it first
-      setNotice({ error: true, text: err?.message || "Could not save. Try again." });
+      setNotice({ error: true, call: (owed.itself || owed.promises.length > 0) && c, name, owed, text: err?.message || "Could not save. Try again." });
     } finally {
       setSavingId(null);
     }

@@ -694,6 +694,23 @@ describe("CallLogTabV2 calls by time", () => {
     expect(writes).toEqual(["POST /api/admin/voicemail/1/done", "DELETE /api/admin/voicemail/1/done"]);
   });
 
+  it("keeps Undo for the half of Done that saved, and undoes both halves after a retry", async () => {
+    promises = [{ id: "p1", updated_at: "v1", call_log_id: "1", description: "Call Marcus" }];
+    down = (u) => (u.includes("/commitments/p1") ? 409 : 0);
+    await show();
+    await waitFor(() => expect(toReturn()).toEqual(["1"]));
+    const done = () => fireEvent.click(within(screen.getByRole("group", { name: "Actions for Marcus" })).getByRole("button", { name: "Done" }));
+    done();
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    expect(screen.queryByText("Marcus is done.")).not.toBeInTheDocument();
+    await waitFor(() => expect(undo).toBeEnabled());
+    down = () => false;
+    done();
+    expect(await screen.findByText("Marcus is done.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(writes).toEqual(["POST /api/admin/voicemail/1/done", "PATCH p1 fulfill v1", "DELETE /api/admin/voicemail/1/done", "PATCH p1 reopen v2"]));
+  });
+
   it("shows only what a search found", async () => {
     await show();
     fireEvent.change(screen.getByLabelText("Search calls by name or phone"), { target: { value: "a" } });
