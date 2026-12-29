@@ -101,7 +101,7 @@ describe("nextStepFor", () => {
   });
 });
 
-const openAll = () => screen.getAllByRole("button", { name: "(941) 555-0123" }).forEach((row) => fireEvent.click(row));
+const openAll = () => screen.getAllByRole("button", { name: /^\(941\) 555-0123/ }).forEach((row) => fireEvent.click(row));
 
 describe("CallLogTabV2 summary block", () => {
   afterEach(() => {

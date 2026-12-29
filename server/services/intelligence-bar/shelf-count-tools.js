@@ -176,7 +176,6 @@ async function readCount(count, catalog) {
     const preview = await inventory.previewStockAdjustment(product.id, fieldsFor(line));
     return { product, line: { ...line, before: preview.was_untracked ? null : preview.stock_before, after: preview.stock_after, counted_in: preview.unit, warning: preview.warning || null, version: preview._version } };
   } catch (err) {
-    if (/unchanged/i.test(err.message)) return { product, same: product.name };
     if (!err.isOperational) throw err;
     return { product, problem: question(count, `${err.message}. How much is there?`) };
   }
@@ -214,12 +213,10 @@ async function previewCounts(input) {
   const checked = withoutRepeats(read, asked);
   const lines = checked.map((row) => row.line).filter(Boolean);
   const needsAnswer = checked.map((row) => row.problem).filter(Boolean);
-  const same = checked.map((row) => row.same).filter(Boolean);
   if (!lines.length) {
-    return { error: needsAnswer.length ? 'No count was saved: each one needs an answer first.' : 'Every count already matches what is on file, so there is nothing to save.',
-      code: needsAnswer.length ? 'needs_answer' : 'nothing_to_save', needs_answer: needsAnswer, already_right: same };
+    return { error: 'No count was saved: each one needs an answer first.', code: 'needs_answer', needs_answer: needsAnswer };
   }
-  return { preview: true, tool: 'save_shelf_counts', lines: lines.map(({ version, ...line }) => line), needs_answer: needsAnswer, already_right: same, quotes: asked.map((count) => count.said),
+  return { preview: true, tool: 'save_shelf_counts', lines: lines.map(({ version, ...line }) => line), needs_answer: needsAnswer, quotes: asked.map((count) => count.said),
     _version: lines.map(({ product_id, setTotal, unit, entered, version }) => ({ product_id, setTotal, unit, entered, version })),
     note: 'PREVIEW ONLY: nothing is saved yet. Ask every needs_answer question; those counts are not on the card.' };
 }
@@ -265,7 +262,6 @@ function cardLines(preview) {
     ...preview.lines.filter((line) => line.warning).map((line) => push(`${line.product}: ${line.warning}`)),
     ...preview.lines.filter((line) => line.before == null).map((line) => push(`First count for ${line.product}: from now on, jobs take what they use off this number.`)),
     ...preview.needs_answer.map((row) => push(`Not saved yet: "${row.said}". ${row.ask}`)),
-    ...(preview.already_right.length ? [push(`Already right: ${preview.already_right.join(', ')}`)] : []),
   ];
 }
 

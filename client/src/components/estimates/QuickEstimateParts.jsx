@@ -125,6 +125,19 @@ export function ServiceList({ text, services, onList, discounts, onService, onDi
   );
 }
 
+// A customer or lead in the search: name and phone on one line, the address on the next.
+export function PersonPick({ name, phone, facts, onPick }) {
+  return (
+    <button type="button" className="block min-h-12 w-full px-4 py-1.5 text-left hover:bg-[var(--surface-hover)] u-focus-ring" onClick={onPick}>
+      <span className="flex items-baseline justify-between gap-3">
+        <span className="min-w-0 truncate text-16 font-medium text-ink-primary">{name}</span>
+        {phone && <span className="u-nums shrink-0 whitespace-nowrap text-14 text-ink-secondary">{phone}</span>}
+      </span>
+      {facts && <span className="block truncate text-14 text-ink-secondary">{facts}</span>}
+    </button>
+  );
+}
+
 export const DiscountPick = ({ row, onDiscount }) => <PickRow name={row.name} facts={discountSize(row)} onPick={() => onDiscount(row.discount_key)} />;
 
 // Swipe left to show Remove, then tap it. The swipe is only a shortcut: `children` must be a row that opens with a

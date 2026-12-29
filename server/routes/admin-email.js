@@ -15,6 +15,7 @@ const { receiveFile, storeFile, chosenFiles } = require('../services/email/email
 const { applyListSearch } = require('../services/list-search-sql');
 const { emailSearchWords } = require('../services/email/email-search-words');
 const { hasLabelSql, NOT_A_DRAFT_SQL } = require('../services/email/label-sql');
+const { unansweredIds, WAIT_DAYS } = require('../services/email/no-reply');
 const { DRAFT_READY_SQL, readyDraft } = require('../services/email/agent-drafts');
 const logger = require('../services/logger');
 const { publicPortalUrl } = require('../utils/portal-url');
@@ -55,6 +56,17 @@ function applyView(query, { category, is_read: isRead }) {
   if (category !== 'quarantine' && ['true', 'false'].includes(isRead)) return query.where('is_read', isRead === 'true');
   return query;
 }
+// A snoozed email is out of the inbox until its time, then on top of it. No job runs: the list reads the time.
+// Archived mail in it is sent mail with no answer: it stands where its wait ended.
+const SNOOZED_SQL = 'COALESCE(emails.snoozed_until > now(), false)';
+const INBOX_ORDER_SQL = `${SNOOZED_SQL}, GREATEST(emails.received_at, emails.snoozed_until, CASE WHEN emails.is_archived THEN emails.received_at + interval '${WAIT_DAYS} days' END) DESC`;
+function snoozeView({ inInbox, search, snoozed }) {
+  // What waits, the next to come back first.
+  if (snoozed) return { where: SNOOZED_SQL, order: 'emails.snoozed_until, emails.received_at DESC' };
+  if (!inInbox) return { order: 'emails.received_at DESC' };
+  // Words find a snoozed email too, as in Gmail.
+  return { where: search ? null : `NOT ${SNOOZED_SQL}`, order: INBOX_ORDER_SQL };
+}
 // The states typed in the search. Important is Gmail's own mark, kept in step by the mail sync.
 function applyTypedStates(query, { unread, starred, important }) {
   if (unread) query.where('is_read', false);
@@ -85,11 +97,11 @@ const HTML_WORDS_SQL = `(COALESCE(emails.body_text, '') = '' AND (NOT emails.is_
   AND emails.body_html ~* ('(^|>)[^<]*' || ${SEARCH_WORD_REGEX_SQL} || '[^<]*($|<(\\?!/style))'))`;
 const LIST_COLUMNS = ['id', 'gmail_id', 'gmail_thread_id', 'from_address', 'from_name', 'to_address', 'cc_address',
   'reply_to', 'subject', 'snippet', 'has_attachments', 'received_at', 'is_read', 'is_starred',
-  'is_archived', 'classification', 'extracted_data', 'customer_id', 'auto_action', 'expense_id', 'label_ids', 'draft_office_note'];
+  'is_archived', 'classification', 'extracted_data', 'customer_id', 'auto_action', 'expense_id', 'label_ids', 'draft_office_note', 'snoozed_until'];
 // One read gives the page and the count: a search reads every message, so it must not run twice.
-async function readListPage(query, { offset, limit }) {
+async function readListPage(query, { offset, limit, order, waiting }) {
   const rows = await query.clone()
-    .orderBy('received_at', 'desc')
+    .orderByRaw(order)
     .offset(offset)
     .limit(limit)
     .select([...LIST_COLUMNS, db.raw(`${DRAFT_READY_SQL} AS draft_ready`), db.raw('count(*) OVER ()::int AS total')]);
@@ -100,7 +112,7 @@ async function readListPage(query, { offset, limit }) {
   }
   const files = await attachmentNames(rows);
   return {
-    emails: rows.map(({ total, ...email }) => ({ ...email, attachment_names: files.get(email.id) || [] })),
+    emails: rows.map(({ total, ...email }) => ({ ...email, attachment_names: files.get(email.id) || [], ...(waiting.includes(email.id) && { no_reply: true }) })),
     total: rows[0]?.total || 0,
   };
 }
@@ -249,14 +261,19 @@ router.get('/inbox', async (req, res) => {
     const offset = (parsedPage - 1) * parsedLimit;
 
     const held = category === 'quarantine';
+    // The plain inbox also holds sent mail nobody has answered.
+    const plain = ![category, is_read, is_archived, req.query.search].some(Boolean);
+    const waiting = plain ? await unansweredIds(db) : [];
     let query = held
       ? db('emails').whereIn('auto_action', SPAM_HOLD_ACTIONS)
-      : db('emails').where('is_archived', inArchive);
+      : db('emails').where((mail) => mail.where('is_archived', inArchive).orWhereIn('emails.id', waiting));
     query = query.whereRaw(NOT_A_DRAFT_SQL);
     if (!held && inArchive && !search) query = query.whereRaw(PUT_AWAY_SQL);
 
     query = applyView(query, { category, is_read });
     query = applyTypedStates(query, typed);
+    const snooze = snoozeView({ inInbox: !held && !inArchive, search, snoozed: typed.snoozed });
+    if (snooze.where) query = query.whereRaw(snooze.where);
     if (search) {
       query = applyListSearch(query, search, {
         textExprs: ['emails.subject', 'emails.from_name', 'emails.from_address', 'emails.to_address', 'emails.reply_to', 'emails.snippet'],
@@ -264,7 +281,7 @@ router.get('/inbox', async (req, res) => {
       });
     }
 
-    const { emails, total } = await readListPage(query, { offset, limit: parsedLimit });
+    const { emails, total } = await readListPage(query, { offset, limit: parsedLimit, order: snooze.order, waiting });
 
     res.json({ emails, total, page: parsedPage, limit: parsedLimit });
   } catch (err) {
@@ -335,7 +352,9 @@ router.get('/message/:id', async (req, res) => {
       if (isRead) await db('emails').where('id', email.id).update({ is_read: true });
     }
 
-    res.json({ ...email, is_read: isRead, attachments });
+    // Reopened by its address, a reminder still offers Dismiss.
+    const noReply = email.is_archived && (await unansweredIds(db, email.id)).length > 0;
+    res.json({ ...email, is_read: isRead, attachments, no_reply: noReply });
   } catch (err) {
     logger.error(`[email] Message error: ${err.message}`);
     res.status(500).json({ error: err.message });
@@ -466,6 +485,34 @@ router.post('/message/:id/important', async (req, res) => {
   } catch (err) {
     logger.error(`[email] Important failed (${err.code || 'error'})`);
     res.status(500).json({ error: 'The email could not be updated.' });
+  }
+});
+
+// POST /message/:id/snooze { until } — Eastern wall clock (YYYY-MM-DDTHH:MM), or null to take the snooze back.
+// Only the portal's list knows it: Google gives other apps no way to snooze in Gmail.
+router.post('/message/:id/snooze', async (req, res) => {
+  try {
+    const { until } = req.body || {};
+    const { when = null, error } = until === null ? {} : scheduleTimeError(until);
+    if (error) return res.status(400).json({ error });
+    const [row] = await db('emails').where({ id: req.params.id, is_archived: false }).update({ snoozed_until: when }, ['snoozed_until']);
+    if (!row) return res.status(404).json({ error: 'This email is not in the inbox.' });
+    res.json(row);
+  } catch (err) {
+    logger.error(`[email] Snooze failed (${err.code || 'error'})`);
+    res.status(500).json({ error: 'The email could not be snoozed.' });
+  }
+});
+
+// POST /message/:id/no-reply-done — staff put away "No reply yet" on a sent email.
+router.post('/message/:id/no-reply-done', async (req, res) => {
+  try {
+    const changed = await db('emails').where('id', req.params.id).update({ no_reply_dismissed_at: db.fn.now() });
+    if (!changed) return res.status(404).json({ error: 'Not found' });
+    res.json({ dismissed: true });
+  } catch (err) {
+    logger.error(`[email] No-reply dismiss failed (${err.code || 'error'})`);
+    res.status(500).json({ error: 'The reminder could not be dismissed.' });
   }
 });
 
@@ -760,7 +807,7 @@ router.post('/scheduled/:id/cancel', async (req, res) => {
 
 router.get('/stats', async (req, res) => {
   try {
-    const [unread] = await db('emails').where({ is_read: false, is_archived: false }).count('* as count');
+    const [unread] = await db('emails').where({ is_read: false, is_archived: false }).whereRaw(`NOT ${SNOOZED_SQL}`).count('* as count');
     const [total] = await db('emails').where({ is_archived: false }).count('* as count');
     const [vendor] = await db('emails')
       .where({ is_archived: false })
@@ -773,7 +820,12 @@ router.get('/stats', async (req, res) => {
     const [todayCount] = await db('emails').where('received_at', '>=', etMidnight()).count('* as count');
     const [quarantined] = await db('emails').whereIn('auto_action', SPAM_HOLD_ACTIONS).count('* as count');
 
+    // How long until the next snoozed email is back, by the database's clock: an open page reloads its list then.
+    const [nextBack] = await db('emails').where({ is_archived: false }).whereRaw(SNOOZED_SQL)
+      .select(db.raw('(EXTRACT(EPOCH FROM min(emails.snoozed_until) - now()) * 1000)::float8 AS ms'));
+
     res.json({
+      snooze_back_in_ms: nextBack?.ms ?? null,
       unread: parseInt(unread.count),
       total: parseInt(total.count),
       vendor: parseInt(vendor.count),

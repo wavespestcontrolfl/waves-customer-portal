@@ -109,6 +109,31 @@ describe('MobileDispatchList technician workflow', () => {
   });
 });
 
+describe('MobileDispatchList skipped visits', () => {
+  const next = { ...SERVICE, technicianId: 'tech-1', technicianName: 'Alex Tech' };
+  const skip = { ...next, id: 'svc-skip', customerName: 'Sky Skipped', status: 'skipped' };
+  const places = (container) => [...container.querySelectorAll('[data-place-id]')].map((el) => el.dataset.placeId);
+
+  it('leaves a skipped visit off the route, under one line that opens it', () => {
+    const onEdit = vi.fn();
+    const { container } = render(<MobileDispatchList date="2026-07-15" compactDay services={[skip, next]} onEdit={onEdit} />);
+    expect(places(container)).toEqual([next.id]);
+    fireEvent.click(screen.getByRole('button', { name: '1 skipped' }));
+    expect(places(container)).toEqual([next.id, skip.id]);
+    expect(screen.getByText('Skipped')).toBeVisible();
+    fireEvent.click(screen.getByText('Sky Skipped'));
+    expect(onEdit).toHaveBeenCalledWith(skip);
+  });
+
+  it("counts only the shown person's skips, and shows no line on a day without one", () => {
+    const theirs = { ...skip, id: 'svc-theirs', technicianId: 'tech-2' };
+    const { rerender } = render(<MobileDispatchList date="2026-07-15" compactDay onlyTechId="tech-1" services={[next, skip, theirs]} />);
+    expect(screen.getByRole('button', { name: '1 skipped' })).toBeVisible();
+    rerender(<MobileDispatchList date="2026-07-15" compactDay onlyTechId="tech-1" services={[next, theirs]} />);
+    expect(screen.queryByText(/skipped/)).toBeNull();
+  });
+});
+
 describe('MobileDispatchList day card tags', () => {
   const visit = { ...SERVICE, technicianId: 'tech-1', technicianName: 'Alex Tech', rainAtStop: 9, prepaidAmount: 100 };
   const renderCard = (service, props) => render(<MobileDispatchList date="2026-07-15" compactDay services={[service]} {...props} />);

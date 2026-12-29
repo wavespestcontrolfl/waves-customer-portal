@@ -10,6 +10,7 @@ let mockConn;
 jest.mock('../models/db', () => {
   const proxy = (...args) => mockConn(...args);
   proxy.raw = (...args) => mockConn.raw(...args);
+  Object.defineProperty(proxy, 'fn', { get: () => mockConn.fn });
   return proxy;
 });
 jest.mock('../middleware/admin-auth', () => ({
@@ -26,6 +27,7 @@ jest.mock('../services/staff-oauth-state', () => ({}));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
 const express = require('express');
+const { etDateString, parseETDateTime } = require('../utils/datetime-et');
 
 jest.setTimeout(30000);
 (SKIP ? describe.skip : describe)('Email list on PostgreSQL', () => {
@@ -56,6 +58,8 @@ jest.setTimeout(30000);
       t.timestamp('received_at', { useTz: true }).defaultTo(database.fn.now());
       t.timestamp('draft_claimed_at', { useTz: true }).defaultTo(database.fn.now());
     });
+    await require('../models/migrations/20261229200000_emails_snoozed_until').up(database);
+    await require('../models/migrations/20261229210000_emails_no_reply_dismissed').up(database);
     await database.schema.createTable('email_attachments', (t) => { t.uuid('email_id'); t.text('filename'); t.timestamp('created_at', { useTz: true }).defaultTo(database.fn.now()); });
     await database.schema.createTable('scheduled_emails', (t) => { t.uuid('reply_email_id'); t.string('status'); });
     mockConn = database;
@@ -227,5 +231,68 @@ jest.setTimeout(30000);
     expect(await mark({ important: false })).toEqual([200, ['INBOX', 'Label_7']]);
     expect(mockModifyLabels).toHaveBeenLastCalledWith('flagged', [], ['IMPORTANT']);
     expect(await list({ search: 'important zebraflag' })).toEqual([]);
+  });
+
+  test('a snoozed email leaves the inbox until its time, then stands on top', async () => {
+    const [{ id }] = await database('emails').insert({ gmail_id: 'later', subject: 'zebranap', received_at: '2020-01-01T12:00:00Z' }).returning('id');
+    const snooze = async (until, emailId = id) => {
+      const res = await fetch(`http://127.0.0.1:${server.address().port}/email/message/${emailId}/snooze`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ until }) });
+      return [res.status, (await res.json()).snoozed_until];
+    };
+    const unread = async () => (await stats()).unread;
+    const morning = `${etDateString(new Date(Date.now() + 30 * 86400000))}T08:00`;
+    const morningIso = parseETDateTime(morning).toISOString();
+    const stats = async () => (await fetch(`http://127.0.0.1:${server.address().port}/email/stats`)).json();
+    expect((await stats()).snooze_back_in_ms).toBeNull();
+    const before = await unread();
+    for (const bad of [undefined, 'tomorrow', '2020-01-01T08:00', '2099-13-01T08:00']) expect((await snooze(bad))[0]).toBe(400);
+    expect(await snooze(morning)).toEqual([200, morningIso]);
+    expect(await list({ limit: 200 })).not.toContain('later');
+    expect(await unread()).toBe(before - 1);
+    // An open page sets its timer by this.
+    expect(Math.abs((await stats()).snooze_back_in_ms - (new Date(morningIso) - Date.now()))).toBeLessThan(60000);
+    expect(await list({ search: 'zebranap' })).toEqual(['later']);
+    expect(await list({ search: 'snoozed' })).toEqual(['later']);
+    // Its time has come: first in the list, though it is years old.
+    await database('emails').where({ id }).update({ snoozed_until: database.raw("now() + interval '0 seconds'") });
+    expect((await read({})).emails[0].gmail_id).toBe('later');
+    expect(await list({ search: 'snoozed' })).toEqual([]);
+    expect(await snooze(null)).toEqual([200, null]);
+    expect((await read({ limit: 200 })).emails.at(-1).gmail_id).toBe('later');
+    const [{ id: put }] = await database('emails').insert({ gmail_id: 'later-put-away', is_archived: true }).returning('id');
+    expect((await snooze(morning, put))[0]).toBe(404);
+    await database('emails').whereIn('id', [id, put]).del();
+  });
+
+  test('a sent question nobody answered in 3 days is in the inbox until it is answered or dismissed', async () => {
+    const days = (count) => new Date(Date.now() - count * 86400000).toISOString();
+    const sent = (gmailId, over = {}) => ({ gmail_id: gmailId, gmail_thread_id: `t-${gmailId}`, from_address: 'office@example.invalid', to_address: `Riley <${gmailId}@example.invalid>`,
+      is_archived: true, is_read: true, label_ids: JSON.stringify(['SENT']), received_at: days(4), body_text: 'Does Friday work for you?\n\nOn Mon, Pat wrote:\n> Hello', ...over });
+    const rows = await database('emails').insert([
+      sent('nr-waits'), sent('nr-dismiss'),
+      sent('nr-new', { received_at: days(2) }), sent('nr-old', { received_at: days(20) }),
+      sent('nr-thanks', { body_text: 'Thank you.\nQuestions? Call us.\n\nOn Mon, Pat wrote:\n> Can you come?' }),
+      sent('nr-link', { body_text: 'Your link: https://example.invalid/a?b=1' }),
+      sent('nr-answered'), { gmail_id: 'nr-answer', gmail_thread_id: 't-nr-answered', from_address: 'other@example.invalid', received_at: days(3) },
+      sent('nr-elsewhere'), { gmail_id: 'nr-new-mail', gmail_thread_id: 't-new', from_address: 'NR-elsewhere@example.invalid', received_at: days(1) },
+      // Ann is not Joann.
+      sent('nr-joann', { to_address: 'Joann <joann@example.invalid>, sam@example.invalid' }), { gmail_id: 'nr-ann-mail', gmail_thread_id: 't-ann', from_address: 'ann@example.invalid', received_at: days(1) },
+      sent('nr-draft-only'), sent('nr-draft', { gmail_thread_id: 't-nr-draft-only', label_ids: JSON.stringify(['DRAFT']), received_at: days(1) }),
+      sent('nr-self', { label_ids: JSON.stringify(['SENT', 'INBOX']) }), sent('nr-trashed', { label_ids: JSON.stringify(['SENT', 'TRASH']) }),
+    ]).returning(['id', 'gmail_id']);
+    const reminders = async (params = {}) => (await read({ limit: 200, ...params })).emails.filter((email) => email.no_reply).map((email) => email.gmail_id).sort();
+    expect(await reminders()).toEqual(['nr-dismiss', 'nr-draft-only', 'nr-joann', 'nr-waits']);
+    expect(await reminders({ search: 'friday' })).toEqual([]);
+    expect(await list({ is_archived: 'false', search: 'unread' })).not.toContain('nr-waits');
+    // It stands where its three days ended: after mail from today, before mail from three days ago.
+    const order = (await read({ limit: 200 })).emails.map((email) => email.gmail_id);
+    expect(order.indexOf('nr-waits')).toBeLessThan(order.indexOf('nr-answer'));
+    expect(order.indexOf('nr-waits')).toBeGreaterThan(order.indexOf('body'));
+    const { id } = rows.find((row) => row.gmail_id === 'nr-dismiss');
+    expect((await fetch(`http://127.0.0.1:${server.address().port}/email/message/${id}/no-reply-done`, { method: 'POST' })).status).toBe(200);
+    expect(await reminders()).toEqual(['nr-draft-only', 'nr-joann', 'nr-waits']);
+    const opened = async (gmailId) => (await (await fetch(`http://127.0.0.1:${server.address().port}/email/message/${rows.find((row) => row.gmail_id === gmailId).id}`)).json()).no_reply;
+    expect([await opened('nr-waits'), await opened('nr-dismiss'), await opened('nr-answered')]).toEqual([true, false, false]);
+    await database('emails').whereIn('id', rows.map((row) => row.id)).del();
   });
 });

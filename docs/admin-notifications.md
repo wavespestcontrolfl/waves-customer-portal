@@ -330,6 +330,9 @@ customer's message by this rule.
    stop is left); `truck-off-hours:<technician>:<first trip of the outing>`, a finished drive on a day off or outside work hours; and
    `truck-extra-stop:<technician>:<trip that ended there>`, a stop of 15 minutes or more in the work day that was not home, a customer,
    a supplier or one of our places, told when the truck drives off again.
+   Bids with no decision are one row (`server/services/bid-desk/undecided-alert.js`, `dedupeKey` `bid-desk:undecided`, done-when
+   `bid_decided`): from a day after a bid is filed it names every bid still new, rings with one phone banner (`bids_undecided`) once a
+   day, Monday to Saturday, 8 AM to 6 PM Eastern, and closes by itself when none waits. Done hides it until the next day's ring.
    A standing backlog (overdue promises past five) is a count on its page, never a bell:
    its aggregate row is Activity-only (`metadata.feed = 'activity'`). Engineering work a
    Claude window picks up by itself (an Intelligence Bar gap) goes to the Activity feed

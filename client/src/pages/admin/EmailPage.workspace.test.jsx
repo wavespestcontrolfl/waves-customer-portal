@@ -180,6 +180,95 @@ describe("Email workspace feedback and request ownership", () => {
     expect(button).toHaveAttribute("aria-pressed", "false");
   });
 
+  it("snoozes an open email until the time picked", async () => {
+    const path = `/api/admin/email/message/${a.id}/snooze`;
+    overrides.set(path, () => response({ snoozed_until: "2099-01-05T13:00:00.000Z" }));
+    mount();
+    await open(a);
+    fireEvent.click(screen.getByRole("button", { name: "Snooze" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Snooze until" })).getByRole("button", { name: /Tomorrow morning/ }));
+    expect(await screen.findByText(/^Snoozed until .*8:00 AM\.$/)).toBeInTheDocument();
+    expect(JSON.parse(calls("/snooze").at(-1)[1].body).until).toMatch(/^\d{4}-\d{2}-\d{2}T08:00$/);
+    expect(screen.queryByRole("region", { name: "Selected email" })).not.toBeInTheDocument();
+  });
+
+  it("keeps an email open that could not be snoozed", async () => {
+    overrides.set(`/api/admin/email/message/${a.id}/snooze`, () => response({}, 500));
+    mount();
+    await open(a);
+    fireEvent.click(screen.getByText("Snooze"));
+    fireEvent.click(await screen.findByText("Tomorrow morning"));
+    expect(await screen.findByText("Could not snooze the email. Try again.")).toBeInTheDocument();
+  });
+
+  it("brings a snoozed email back to an inbox left open", async () => {
+    let back = false;
+    overrides.set("/api/admin/email/stats", () => response({ unread: 0, total: 2, snooze_back_in_ms: back ? null : 20 }));
+    overrides.set("/api/admin/email/inbox", () => response(back ? { total: 2, emails: [{ ...a, snoozed_until: "2020-01-06T13:00:00.000Z" }, b] } : { total: 1, emails: [b] }));
+    mount();
+    await screen.findByText(b.subject);
+    expect(screen.queryByText("Back from snooze")).not.toBeInTheDocument();
+    back = true;
+    expect(await screen.findByText("Back from snooze", {}, { timeout: 3000 })).toBeInTheDocument();
+  });
+
+  it("keeps the time a snoozed email is back when the search changes", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], shouldAdvanceTime: true });
+    try {
+      const minutes = (count) => act(() => vi.advanceTimersByTimeAsync(count * 60000));
+      overrides.set("/api/admin/email/stats", () => response({ unread: 0, total: 2, snooze_back_in_ms: 60 * 60000 }));
+      mount();
+      await screen.findByText(b.subject);
+      await minutes(59);
+      const counts = calls("/stats").length;
+      fireEvent.change(screen.getByLabelText("Search emails"), { target: { value: "unread" } });
+      await minutes(0.5);
+      expect(calls("/stats")).toHaveLength(counts);
+      await minutes(1);
+      expect(calls("/stats").length).toBeGreaterThan(counts);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("goes back a page when the last email of the last page leaves it", async () => {
+    let onSecond = [b];
+    overrides.set("/api/admin/email/inbox", (url) => response(String(url).includes("page=2") ? { total: 50 + onSecond.length, emails: onSecond } : { total: 50 + onSecond.length, emails: [a] }));
+    overrides.set(`/api/admin/email/message/${b.id}/snooze`, () => { onSecond = []; return response({ snoozed_until: "2099-01-05T13:00:00.000Z" }); });
+    mount();
+    await screen.findByText(a.subject);
+    fireEvent.click(screen.getByText("Next"));
+    await open(b);
+    fireEvent.click(screen.getByText("Snooze"));
+    fireEvent.click(await screen.findByText("Tomorrow morning"));
+    expect(await screen.findByText(a.subject)).toBeInTheDocument();
+    expect(screen.queryByText("No emails found")).not.toBeInTheDocument();
+  });
+
+  it("says when a snoozed email comes back, and that one is back", async () => {
+    overrides.set("/api/admin/email/inbox", () => response({ total: 2, emails: [{ ...a, snoozed_until: "2099-01-05T13:00:00.000Z" }, { ...b, snoozed_until: "2020-01-06T13:00:00.000Z" }] }));
+    overrides.set(`/api/admin/email/message/${a.id}/snooze`, () => response({ snoozed_until: null }));
+    mount();
+    expect(await screen.findByText("Snoozed until Mon, Jan 5, 8:00 AM")).toBeInTheDocument();
+    expect(screen.getByText("Back from snooze")).toBeInTheDocument();
+    await open(a);
+    fireEvent.click(screen.getByRole("button", { name: "Unsnooze" }));
+    expect(await screen.findByText("Back in the inbox.")).toBeInTheDocument();
+    expect(JSON.parse(calls("/snooze").at(-1)[1].body)).toEqual({ until: null });
+  });
+
+  it("shows a sent email nobody answered by who it went to, and dismisses it", async () => {
+    const sent = { ...a, is_archived: true, no_reply: true, to_address: "riley@example.invalid", received_at: new Date(Date.now() - 4 * 86400000).toISOString() };
+    overrides.set("/api/admin/email/inbox", () => response({ total: 2, emails: [sent, b] }));
+    overrides.set(`/api/admin/email/message/${a.id}/no-reply-done`, () => response({ dismissed: true }));
+    mount();
+    expect(await screen.findByText("Sent 4d ago. No reply yet")).toBeInTheDocument();
+    expect(screen.getByText("To: riley@example.invalid")).toBeInTheDocument();
+    await open(a);
+    expect(screen.queryByRole("button", { name: "Snooze" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(await screen.findByText("Reminder dismissed.")).toBeInTheDocument();
+    expect(screen.queryByText("To: riley@example.invalid")).not.toBeInTheDocument();
+  });
+
   it("shows the time an email came, and its first two files by name", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-29T18:10:00Z") });
     const mail = (id, received_at, attachment_names) => ({ ...a, id, subject: id, received_at, attachment_names });

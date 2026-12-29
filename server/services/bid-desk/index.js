@@ -21,6 +21,7 @@ const { etDateString } = require('../../utils/datetime-et');
 const { attachPatch, reminderDue, datesDue, lapsedBid, OPEN_STATUSES, AUTO_CLOSE_NOTE, LAPSED_AFTER_MS, LAPSED_FLAGGED_AFTER_MS, notOurWork, NOT_OUR_WORK_NOTE } = require('./rules');
 const alerts = require('./alerts');
 const { closeDoneAlerts } = require('./close-alerts');
+const { remindUndecidedBids } = require('./undecided-alert');
 const { shortDateET } = require('../admin-alert-names');
 const { hasAlignedAuth, hasStrictDmarcPass } = require('../email/inbox-hygiene');
 const { domainFromAddress } = require('../email/spam-blocker');
@@ -483,6 +484,7 @@ async function runBidDeskTick({ now = new Date(), limit = BATCH_LIMIT } = {}) {
   result.owedAlerts = await deliverOwedAlerts();
   result.reminders = await sendDueReminders({ now });
   result.autoClosed = await closeLapsedBids({ now });
+  result.undecided = await remindUndecidedBids({ now });
   return result;
 }
 

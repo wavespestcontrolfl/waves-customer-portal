@@ -52,6 +52,7 @@ const OFFICE = [
       alert('call_phone_yes', 'Booked on a call'),
       alert('bundle_quote_requested', 'Bundle quote asked'),
       alert('estimate_stuck', 'Customer stuck on an estimate', { claims: ['estimate_stuck'] }),
+      alert('bids_undecided', 'Bids need a decision'),
       alert('payment_failed', 'Payment failed'),
       alert('bill_payment_error', 'Checkout failed'),
       alert('dispute_opened', 'Chargeback', { claims: ['dispute'] }),

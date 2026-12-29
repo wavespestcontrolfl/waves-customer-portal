@@ -3,12 +3,15 @@ import { useState } from 'react';
 import { directionsHref } from '../../lib/directionsHref';
 import { discountLines, priceRows } from '../../lib/estimatePriceRows';
 import { serviceByKey } from '../../lib/estimateServiceCatalog';
+import { formatPhone } from '../../lib/formatPhone';
 import { MapsMark } from '../admin/brandMarks';
+import { renderWithDidYouMean, splitApproximate } from '../admin/DidYouMean';
+import MoreMatches from '../admin/MoreMatches';
 import PricingRow from '../admin/PricingRow';
 import ScopeQuestionPrompt from '../admin/ScopeQuestionPrompt';
-import { ActionFeedback, Button, Card, CloseButton } from '../ui';
+import { ActionFeedback, Button, Card, CloseButton, cn } from '../ui';
 import PropertyFacts from './PropertyFacts';
-import { Ask, DiscountPick, Figure, LawnSize, NoteBox, NumberAnswer, PickRow, RULES, ServiceList, SwipeRow, TalkBox } from './QuickEstimateParts';
+import { Ask, DiscountPick, Figure, LawnSize, NoteBox, NumberAnswer, PersonPick, RULES, ServiceList, SwipeRow, TalkBox } from './QuickEstimateParts';
 import useQuickEstimate from './useQuickEstimate';
 
 /**
@@ -22,16 +25,14 @@ const NOTE_MAX = 1000;
 const HEADING = 'm-0 text-18 font-medium text-ink-primary';
 const personName = (row) => [row.firstName ?? row.first_name, row.lastName ?? row.last_name].filter(Boolean).join(' ').trim() || 'No name';
 
-// A phone number never breaks at the end of a line.
-const wholePhone = (phone) => String(phone || '').replace(/-/g, '\u2011').replace(/ /g, '\u00a0');
-
 function FindCustomer({ tool, onDone, onCancel }) {
   const { who } = tool;
   const text = who.search;
-  const people = [
-    ...who.customers.slice(0, 8).map((row) => ({ key: row.id, name: personName(row), facts: [row.address, wholePhone(row.phone)].filter(Boolean).join(', '), pick: () => who.pickCustomer(row) })),
-    ...who.leads.slice(0, 8).map((row) => ({ key: row.id, name: personName(row), facts: ['Lead', row.address, wholePhone(row.phone)].filter(Boolean).join(', '), pick: () => who.pickLead(row) })),
-  ];
+  // Sound-alike customers go last, after every exact match.
+  const people = splitApproximate([
+    ...who.customers.map((row) => ({ ...row, facts: row.address, pick: () => who.pickCustomer(row) })),
+    ...who.leads.map((row) => ({ ...row, facts: ['Lead', row.address].filter(Boolean).join(', '), pick: () => who.pickLead(row) })),
+  ]).rows;
   const searching = who.status === 'loading' || who.leadStatus === 'loading';
   const failed = who.status === 'error';
   return (
@@ -41,14 +42,19 @@ function FindCustomer({ tool, onDone, onCancel }) {
         onChange={who.setSearch} onSay={(said) => who.setSearch(said.trim().replace(/[.!?]+$/, ''))} onEnter={() => {}}>
         {() => null}
       </TalkBox>
-      {searching && <p role="status" className="m-0 text-14 text-ink-secondary">Searching…</p>}
-      {failed && <ActionFeedback error onRetry={() => who.setSearch(`${text} `)}>Search failed.</ActionFeedback>}
-      {people.length > 0 && <Card className={RULES}>{people.map((row) => <PickRow key={row.key} name={row.name} facts={row.facts} onPick={() => { row.pick(); onDone(); }} />)}</Card>}
-      {who.status === 'done' && !searching && !people.length && <p role="status" className="m-0 text-16 text-ink-secondary">No match</p>}
-      <div className="grid grid-cols-1 gap-2 sm:max-w-[320px]">
+      <div className={cn('grid gap-2 sm:max-w-[420px]', onCancel && 'grid-cols-2')}>
         <Button variant="primary" className="min-h-[48px]" onClick={() => tool.openDetails('customer')}>New customer</Button>
         {onCancel && <Button variant="ghost" className="min-h-[48px]" onClick={onCancel}>Cancel</Button>}
       </div>
+      {searching && <p role="status" className="m-0 text-14 text-ink-secondary">Searching…</p>}
+      {failed && <ActionFeedback error onRetry={() => who.setSearch(`${text} `)}>Search failed.</ActionFeedback>}
+      {people.length > 0 && (
+        <Card className={RULES}>
+          {renderWithDidYouMean(people, (row) => <PersonPick name={personName(row)} phone={formatPhone(row.phone)} facts={row.facts} onPick={() => { row.pick(); onDone(); }} />)}
+          <MoreMatches {...who.paging} className="!px-4" />
+        </Card>
+      )}
+      {who.status === 'done' && !searching && !people.length && <p role="status" className="m-0 text-16 text-ink-secondary">No match</p>}
     </section>
   );
 }

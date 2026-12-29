@@ -56,6 +56,7 @@ function chainFor(table, preds = []) {
     count() { op = 'count'; return chain; },
     clone() { return chainFor(table, [...preds]); },
     orderBy() { return chain; },
+    orderByRaw() { return chain; },
     offset() { return chain; },
     limit() { return chain; },
     // The inbox list asks for its columns and the whole count on each row.

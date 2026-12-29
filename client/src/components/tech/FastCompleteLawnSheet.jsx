@@ -2085,7 +2085,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
           <CustomerRequestStrip enabled={phase1} request={ctx.customerRequest} />
           {noteBlock}
           <section className="tech-visit-choice-section">
-            <div className="tech-visit-section-head"><h3 className="tech-visit-section-title">Lawn photos</h3></div>
+            <h3 className="sr-only">Lawn photos</h3>
             <LawnPhotos
               block={block}
               captureFor={{ serviceId, onNote: appendNote, locked }}

@@ -43,7 +43,7 @@ const { executeAutoAction } = require('../services/email/email-actions');
 
 const CHAIN_METHODS = [
   'where', 'orWhere', 'whereRaw', 'orWhereRaw', 'whereNot', 'whereNotIn',
-  'whereIn', 'whereNull', 'whereNotNull', 'orderBy', 'limit', 'offset',
+  'whereIn', 'whereNull', 'whereNotNull', 'orderBy', 'orderByRaw', 'limit', 'offset',
   'select', 'count', 'whereILike', 'orWhereILike',
 ];
 
@@ -285,6 +285,7 @@ describe('Option A — Spam Hold inbox route, stats, and vendor matching', () =>
           [{ count: '2' }], // starred
           [{ count: '6' }], // today
           [{ count: '3' }], // quarantined
+          [{ ms: 60000 }], // next snoozed email back
         ],
       },
     });
@@ -292,7 +293,7 @@ describe('Option A — Spam Hold inbox route, stats, and vendor matching', () =>
     try {
       const res = await getJson(port, '/api/admin/email/stats');
       expect(res.status).toBe(200);
-      expect(res.body).toEqual({ unread: 4, total: 20, vendor: 5, business: 6, starred: 2, today: 6, quarantined: 3 });
+      expect(res.body).toEqual({ unread: 4, total: 20, vendor: 5, business: 6, starred: 2, today: 6, quarantined: 3, snooze_back_in_ms: 60000 });
     } finally {
       server.close();
     }

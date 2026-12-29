@@ -43,7 +43,10 @@ import {
 } from "../../lib/estimateEngine";
 import { useNavigate } from "react-router-dom";
 import { useIntelligenceBarActions, usePublishIntelligenceBarPageData } from "../../hooks/useIntelligenceBarPageData";
+import useQuotePeople from "../../hooks/useQuotePeople";
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
+import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
+import MoreMatches from "../../components/admin/MoreMatches";
 import { ActionFeedback, Button, Badge, Card, Checkbox, Field, Input, SearchInput, Select, Textarea, UiSurface, cn } from "../../components/ui";
 import { hasIncludedReentryGuarantee } from "@estimate-purchased-warranty";
 import { buildLinePriceOverridesPayload } from "../../lib/linePriceOverrides";
@@ -3289,15 +3292,6 @@ function EstimateToolViewV2({
   const [confirmAddress, setConfirmAddress] = useState(false);
   const [lookupStatus, setLookupStatus] = useState({ type: "", msg: "" });
   const [customerSearch, setCustomerSearch] = useState("");
-  const [customerSearchStatus, setCustomerSearchStatus] = useState("idle");
-  const [customers, setCustomers] = useState([]);
-  // Open leads with no customer record that match the same search. A lead
-  // (a call, an email inquiry, a held or hand-entered request) is not in the
-  // customers list, so without this the operator could not find the person.
-  const [leadMatches, setLeadMatches] = useState([]);
-  // The lead request has its own status: a failed lead search must not read
-  // as "no leads match".
-  const [leadSearchStatus, setLeadSearchStatus] = useState("idle");
   // The lead picked from that list, for the "Linked to lead" line.
   const [linkedLead, setLinkedLead] = useState(null);
   // The three contact boxes stay closed until asked for (owner 2026-10-04).
@@ -3949,80 +3943,10 @@ function EstimateToolViewV2({
     }
   }, [form.homeSqFt, form.stories, form._storiesEdited, form.svcTermiteBait, form._suiteSizedLookup, form.isCommercial, form.propertyType, form._suiteStoriesVerified]);
 
-  // Read through a ref so a flag change does not refire a search. Same rule
-  // as canChangeLeadLink below.
-  const canChangeLeadLinkRef = useRef(true);
-  canChangeLeadLinkRef.current = !editMode?.id && !groupAnchorId && !savedId;
-
-  useEffect(() => {
-    if (isWalkupScope) {
-      setCustomers([]);
-      setLeadMatches([]);
-      setCustomerSearchStatus("idle");
-      setLeadSearchStatus("idle");
-      return;
-    }
-    const q = customerSearch.trim();
-    setCustomers([]);
-    setLeadMatches([]);
-    if (q.length < 2) {
-      setCustomerSearchStatus("idle");
-      setLeadSearchStatus("idle");
-      return;
-    }
-    let active = true;
-    const controller = new AbortController();
-    setCustomerSearchStatus("loading");
-    // Leads are asked for only where a pick can be saved (a new, unsaved draft).
-    const askLeads = canChangeLeadLinkRef.current;
-    setLeadSearchStatus(askLeads ? "loading" : "idle");
-    const timer = setTimeout(() => {
-      // Two independent requests: the customer results never wait for the
-      // lead request, and each reports its own failure.
-      (async () => {
-        try {
-          const response = await fetch(
-            `/api/admin/customers?search=${encodeURIComponent(q)}`,
-            { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal },
-          );
-          if (!response.ok) throw new Error("Customer search failed");
-          const data = await response.json();
-          if (active) {
-            setCustomers(data.customers || data || []);
-            setCustomerSearchStatus("done");
-          }
-        } catch {
-          if (active) setCustomerSearchStatus("error");
-        }
-      })();
-      if (!askLeads) return;
-      (async () => {
-        try {
-          // Only leads a new estimate can attach to: no customer record (that
-          // person is found through the customer), no estimate yet, and a
-          // phone or an email (estimate_attachable=1, applied server-side
-          // before the limit).
-          const response = await fetch(
-            `/api/admin/leads?status=open&estimate_attachable=1&limit=8&search=${encodeURIComponent(q)}`,
-            { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal },
-          );
-          if (!response.ok) throw new Error("Lead search failed");
-          const data = await response.json();
-          if (active) {
-            setLeadMatches((data.leads || []).filter((lead) => lead && lead.id && !lead.customer_id));
-            setLeadSearchStatus("done");
-          }
-        } catch {
-          if (active) setLeadSearchStatus("error");
-        }
-      })();
-    }, 300);
-    return () => {
-      active = false;
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [customerSearch, token]);
+  const people = useQuotePeople({
+    search: customerSearch, token, off: isWalkupScope, askLeads: !editMode?.id && !groupAnchorId && !savedId,
+  });
+  const { customers, leads: leadMatches, status: customerSearchStatus, leadStatus: leadSearchStatus } = people;
 
   const [enrichedProfile, setEnrichedProfile] = useState(null);
   const mosquitoRecommendations = useMemo(
@@ -4118,8 +4042,6 @@ function EstimateToolViewV2({
     setExistingCustomerMatch(c);
     setAddressMatches([]);
     setCustomerSearch("");
-    setCustomers([]);
-    setLeadMatches([]);
     // isRecurringCustomer is a pricing input — a preview or saved row priced
     // before the link is stale.
     setEstimate(null);
@@ -4163,8 +4085,6 @@ function EstimateToolViewV2({
     setLinkedLead({ id: lead.id, name: name || "(no name)" });
     setAddressMatches([]);
     setCustomerSearch("");
-    setCustomers([]);
-    setLeadMatches([]);
     // isRecurringCustomer is a pricing input — a preview priced before the
     // link is stale.
     setEstimate(null);
@@ -6594,7 +6514,7 @@ function EstimateToolViewV2({
         builder={{ form, set, toggle, ask, estimate, editMode, addressUnverified, dirty, savedId, savedViewUrl, saveError, reopenNotice, lookupStatus, generating, saving, sending, isWalkup: isWalkupScope, quoteRequired: presentQuoteRequired,
           generate: doGenerate, save: () => doSave(), send: reviewAndSend, openProposalBuilder, lookup: doLookup, busy: generateBusy, loadError: editLoadError, retryLoad: () => setEditLoadAttempt((n) => n + 1),
           profile: enrichedProfile, satellite: satelliteData, lawnSqFt: effectiveTurfSqFt, lawnSource: lawnSizeSource(form), cageSizes: poolCageSizeOptions(cageTwoSizes, loadedCageSize).map((size) => [size.value, size.label]), commercial: commercialDetected, scopeQuestion, scopeStaleNotice: SCOPE_STALE_NOTICE, answerScope, discountPresets, discountsReady, applyDiscount: applyDiscountPreset, flags: { misting: mistingAvailability.available === true, deadAnimal: deadAnimalAvailable },
-          who: { search: customerSearch, setSearch: setCustomerSearch, customers, leads: leadMatches, status: customerSearchStatus, leadStatus: leadSearchStatus, canChange: canUnlink && !moveMode, canPickLead: canChangeLeadLink, pickCustomer: (row) => applyCustomerLink(row, { adoptAddress: true }), pickLead: applyLeadLink } }}>
+          who: { search: customerSearch, setSearch: setCustomerSearch, customers, leads: leadMatches, status: customerSearchStatus, leadStatus: leadSearchStatus, paging: people.paging, canChange: canUnlink && !moveMode, canPickLead: canChangeLeadLink, pickCustomer: (row) => applyCustomerLink(row, { adoptAddress: true }), pickLead: applyLeadLink } }}>
       <OfficeOnly hide={isWalkupScope}>{form.customerPhone && <Button variant="primary" className="mb-3" onClick={(event) => { event.currentTarget.focus(); void openEstimateMessages(form, openMessages); }}>Message contact</Button>}</OfficeOnly>
       <EstimateSections />
       {" "}
@@ -6851,7 +6771,7 @@ function EstimateToolViewV2({
               {customerSearchStatus === "done" && customers.length === 0 && !(canChangeLeadLink && (leadSearchStatus === "loading" || leadSearchStatus === "error" || leadMatches.length > 0)) && <p role="status" className="text-14 text-ink-secondary mb-3">{canChangeLeadLink ? "No customers or leads found." : "No customers found."} Try a first name, last name, or full name.</p>}
               {customers.length > 0 && !customerSwitchLocked && (
                 <div className="mb-3 border-hairline border-zinc-300 rounded-xs bg-white max-h-72 overflow-y-auto">
-                  {customers.slice(0, 8).map((c) => {
+                  {renderWithDidYouMean(customers, (c) => {
                     const name =
                       `${c.firstName || ""} ${c.lastName || ""}`.trim() ||
                       "(no name)";
@@ -6879,7 +6799,7 @@ function EstimateToolViewV2({
                 <div className="mb-3">
                   <p className="text-14 text-ink-secondary mb-1">Leads with no customer record</p>
                   <div className="border-hairline border-zinc-300 rounded-xs bg-white max-h-72 overflow-y-auto">
-                    {leadMatches.slice(0, 8).map((lead) => {
+                    {leadMatches.map((lead) => {
                       const name = [lead.first_name, lead.last_name].filter(Boolean).join(" ").trim() || "(no name)";
                       return (
                         <button data-ui-text-action
@@ -6902,6 +6822,7 @@ function EstimateToolViewV2({
                   </div>
                 </div>
               )}
+              <div hidden={customerSwitchLocked}><MoreMatches {...people.paging} className="!px-0" /></div>
             </div></OfficeOnly>
             {/* Contact on the estimate. Owner 2026-10-04: nobody types these to start
                 an estimate, the search fills them. They stay closed behind one line

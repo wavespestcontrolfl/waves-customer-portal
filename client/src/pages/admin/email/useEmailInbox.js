@@ -4,6 +4,7 @@ import { savePdfBlob as downloadBlob } from "../../../lib/savePdfBlob";
 import { readLastList, startLastList } from "../../../lib/adminReadCache";
 import { adminFetch } from "./emailApi";
 import useEmailResource from "./useEmailResource";
+import { formatSendAt } from "./scheduleSend";
 
 const EMPTY_INBOX = { emails: [], total: 0 };
 const EMPTY_BLOCKED = { blocked: [] };
@@ -82,8 +83,15 @@ function useListQuery() {
   return { search, setSearch, searchQuery, page, setPage, tab, setTab, list, showList, inboxPath: `/api/admin/email/inbox?${params}` };
 }
 
-// The two marks on an email: our star, and Gmail's Important.
-function emailMarks({ beginAction, finishAction, setActionFeedback, patchEmail }) {
+// What takes an email off the list, and what staff read then.
+const REMOVED = {
+  archive: { done: "Email archived.", failed: "Could not archive the email. Try again." },
+  trash: { done: "Email removed from the portal inbox.", failed: "Could not move the email to trash. Try again." },
+  "no-reply-done": { done: "Reminder dismissed.", failed: "Could not dismiss the reminder. Try again." },
+};
+
+// The marks on an email: our star, Gmail's Important, and our snooze.
+function emailMarks({ beginAction, finishAction, setActionFeedback, patchEmail, isSelected, closeEmail, loadEmails, loadStats }) {
   const handleStar = async (event, email) => {
     event.stopPropagation();
     if (!beginAction(`star:${email.id}`)) return;
@@ -112,7 +120,44 @@ function emailMarks({ beginAction, finishAction, setActionFeedback, patchEmail }
       setActionFeedback({ error: true, message: "Could not change Important. Try again." });
     } finally { finishAction(); }
   };
-  return { handleStar, handleImportant };
+  // `until` is Eastern wall clock; null takes the snooze back.
+  const handleSnooze = async (email, until) => {
+    if (!beginAction(`snooze:${email.id}`)) return;
+    try {
+      const response = await adminFetch(`/api/admin/email/message/${email.id}/snooze`, { method: "POST", body: JSON.stringify({ until }) });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      patchEmail(email.id, await response.json());
+      if (until && isSelected(email.id)) closeEmail(email.id);
+      loadEmails();
+      loadStats();
+      setActionFeedback({ message: until ? `Snoozed until ${formatSendAt(until)}.` : "Back in the inbox." });
+    } catch {
+      setActionFeedback({ error: true, message: "Could not snooze the email. Try again." });
+    } finally { finishAction(); }
+  };
+  return { handleStar, handleImportant, handleSnooze };
+}
+
+// An inbox left open gets a snoozed email back at its time. The new counts name the next one.
+const LONGEST_TIMER_MS = 2 ** 31 - 1;
+function useSnoozeReturn(active, stats, loadEmails, loadStats) {
+  // Set once per answer: a new search changes loadEmails, and must not start the wait again.
+  const due = useMemo(() => (typeof stats?.snooze_back_in_ms === "number" ? Date.now() + stats.snooze_back_in_ms : null), [stats]);
+  const reload = useRef(null);
+  reload.current = () => { loadEmails(); loadStats(); };
+  useEffect(() => {
+    if (!active || due === null) return undefined;
+    const timer = setTimeout(() => reload.current(), Math.min(Math.max(due - Date.now(), 0) + 1000, LONGEST_TIMER_MS));
+    return () => clearTimeout(timer);
+  }, [active, due]);
+}
+
+// The last email of the last page can leave it: then the list goes back to the last page that has any.
+function useFilledPage(inbox, held, page, setPage) {
+  const emptied = !held && page > 1 && inbox.total > 0 && inbox.emails?.length === 0;
+  useEffect(() => {
+    if (emptied) setPage(Math.ceil(inbox.total / 50));
+  }, [emptied, inbox.total, setPage]);
 }
 
 export default function useEmailInbox(active, clearDraftResult) {
@@ -185,6 +230,8 @@ export default function useEmailInbox(active, clearDraftResult) {
   const [stats, loadStats, , statsState] = useEmailResource("/api/admin/email/stats", null, KEEP);
   const [digest, loadDigest, , digestState] = useEmailResource("/api/admin/email/daily-digest", null, KEEP);
   const [inbox, loadEmails, setInbox, inboxState] = useEmailResource(inboxPath, EMPTY_INBOX, KEEP);
+  useSnoozeReturn(active, stats, loadEmails, loadStats);
+  useFilledPage(inbox, inboxState.held, page, setPage);
   const [blockedData, loadBlocked, setBlockedData, blockedState] = useEmailResource("/api/admin/email/blocked", EMPTY_BLOCKED, KEEP);
   const emails = inbox.emails || [];
   const total = inbox.total || 0;
@@ -193,11 +240,6 @@ export default function useEmailInbox(active, clearDraftResult) {
     setInbox((current) => ({
       ...current,
       emails: update(current.emails || []),
-    }));
-  const setBlocked = (update) =>
-    setBlockedData((current) => ({
-      ...current,
-      blocked: update(current.blocked || []),
     }));
   const patchEmail = (id, patch) => {
     setEmails((current) =>
@@ -368,7 +410,7 @@ export default function useEmailInbox(active, clearDraftResult) {
     showList(next);
   };
 
-  const { handleStar, handleImportant } = emailMarks({ beginAction, finishAction, setActionFeedback, patchEmail });
+  const marks = emailMarks({ beginAction, finishAction, setActionFeedback, patchEmail, isSelected, closeEmail, loadEmails, loadStats });
 
   const removeEmail = async (emailId, action) => {
     if (!beginAction(`${action}:${emailId}`)) return;
@@ -380,9 +422,9 @@ export default function useEmailInbox(active, clearDraftResult) {
       setEmails((current) => current.filter((email) => email.id !== emailId));
       if (isSelected(emailId)) closeEmail(emailId);
       loadStats();
-      setActionFeedback({ message: action === "archive" ? "Email archived." : "Email removed from the portal inbox." });
+      setActionFeedback({ message: REMOVED[action].done });
     } catch {
-      setActionFeedback({ error: true, message: action === "archive" ? "Could not archive the email. Try again." : "Could not move the email to trash. Try again." });
+      setActionFeedback({ error: true, message: REMOVED[action].failed });
     } finally { finishAction(); }
   };
 
@@ -512,7 +554,7 @@ export default function useEmailInbox(active, clearDraftResult) {
     try {
       const response = await adminFetch(`/api/admin/email/blocked/${id}`, { method: "DELETE" });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      setBlocked((current) => current.filter((entry) => entry.id !== id));
+      setBlockedData((current) => ({ ...current, blocked: (current.blocked || []).filter((entry) => entry.id !== id) }));
       setActionFeedback({ message: "Sender unblocked." });
     } catch {
       setActionFeedback({ error: true, message: "Could not unblock the sender. Try again." });
@@ -581,8 +623,7 @@ export default function useEmailInbox(active, clearDraftResult) {
     // selection effect returns before it would switch the tab.
     showEmailById: (id) => { showList("inbox"); selectMessageId(id); },
     closeEmail,
-    handleStar,
-    handleImportant,
+    ...marks,
     removeEmail,
     handleReclassify,
     reclassifyLabels,

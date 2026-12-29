@@ -302,7 +302,7 @@ describe('moveFoldTargetForCustomer', () => {
     const [id, date, window, reason, initiator, options] = SmartRebooker.reschedule.mock.calls[0];
     expect([id, date, window, reason, initiator]).toEqual(['plan-1', '2099-11-17', { start: '09:00', end: '11:00' }, 'reservice_fold', 'customer']);
     expect(options).toEqual({
-      technicianId: 'tech-1', seriesPolicy: 'single', travelGap: true, capacityPlacement: true, placeInRoute: true,
+      technicianId: 'tech-1', seriesPolicy: 'single', travelGap: true, routeOffers: true, capacityPlacement: true, placeInRoute: true,
       customerAskedTime: true,
       expect: {
         customer_id: 'cust-1', property_id: null, service_id: 'svc-1', service_type: FULL.service_type, is_recurring: true, is_callback: false,

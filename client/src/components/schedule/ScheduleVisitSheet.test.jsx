@@ -3,9 +3,11 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { adminFetch } from '../../utils/admin-fetch';
+import { callViaBridge } from '../admin/CallBridgeLink';
 import ScheduleVisitSheet from './ScheduleVisitSheet';
 
 vi.mock('../../utils/admin-fetch', () => ({ adminFetch: vi.fn() }));
+vi.mock('../admin/CallBridgeLink', () => ({ callViaBridge: vi.fn() }));
 vi.mock('./MobileAppointmentDetailSheet', async () => {
   const { default: Header } = await vi.importActual('./ArrivalAlertHeader');
   return { default: ({ service, arrivalAlert, onSheetMove, onMessage, beforeLeaving }) => <div>Details {service.id}{beforeLeaving && <i>Finishing waits</i>}{onMessage && <i>Sheet Message</i>}<Header arrivalAlert={arrivalAlert} canMoveHere onMoveHere={onSheetMove} /></div> };
@@ -50,4 +52,34 @@ it.each([
   expect(screen.getByText(/Details v1/)).toBeInTheDocument();
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Dismiss alert' })).toBeNull());
   expect(screen.queryByText('Finishing waits')).toBeNull(); expect(screen.getByText('Sheet Message')).toBeInTheDocument();
+});
+
+it('calls the way the schedule row does: the office through its own phone, a technician through their Waves line', async () => {
+  show({ adminActions: true });
+  fireEvent.click(screen.getByRole('button', { name: 'Call' }));
+  expect(callViaBridge).toHaveBeenCalledWith(visit.customerPhone, visit.customerName, undefined, visit.customerId);
+  expect(adminFetch).not.toHaveBeenCalledWith('/tech/line');
+  cleanup();
+  callViaBridge.mockClear();
+  show();
+  fireEvent.click(screen.getByRole('button', { name: 'Call' }));
+  await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/tech/line'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+  expect(callViaBridge).not.toHaveBeenCalled();
+});
+
+it('has no Call without a phone', () => {
+  const noPhone = { ...visit, customerPhone: null };
+  show({ service: noPhone, dayServices: [noPhone] });
+  expect(screen.getByRole('button', { name: 'Map' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Call' })).toBeNull();
+});
+
+it('shows the drive when it is known', () => {
+  const drive = (driveMinutes) => ({ ...arrival(), visits: [{ id: 'v1', driveMinutes }] });
+  show({ arrival: drive(12) });
+  expect(screen.getByText('Arrive by 1:00 PM · 12 min drive')).toBeInTheDocument();
+  cleanup();
+  show({ arrival: drive(undefined) });
+  expect(screen.getByText('Arrive by 1:00 PM')).toBeInTheDocument();
 });

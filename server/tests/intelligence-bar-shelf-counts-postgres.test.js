@@ -86,18 +86,23 @@ jest.setTimeout(60000);
     expect(lines).toMatch(/Not saved yet: "quillrite"/);
   });
 
-  test('a wrong unit, a product counted twice and a count already on file are not saved', async () => {
+  test('a count that matches the file goes on the card, so the shelf reads as counted', async () => {
+    const card = await preview({ said: 'fernbrook 20 lb' });
+    expect(card).toMatchObject({ preview: true, needs_answer: [], lines: [{ product: 'Fernbrook 91-0-13 PolyMix', before: 20, after: 20 }] });
+  });
+
+  test('a wrong unit and a product counted twice are not saved', async () => {
     const card = await preview(
-      { said: 'zorvex 2 pounds' }, { said: 'fernbrook 20 lb' },
+      { said: 'zorvex 2 pounds' },
       { said: 'quillrite wdg on the shelf, 1 lb' }, { said: 'quillrite wdg in the shop, 2 lb' },
     );
-    expect(card).toMatchObject({ code: 'needs_answer', already_right: ['Fernbrook 91-0-13 PolyMix'] });
+    expect(card).toMatchObject({ code: 'needs_answer' });
     expect(card.needs_answer.map((row) => row.ask)).toEqual([expect.stringMatching(/lb doesn't fit/), expect.stringMatching(/more than once/), expect.stringMatching(/more than once/)]);
   });
 
   test('one count that matches the file does not hide a second count of that product', async () => {
     const card = await preview({ said: 'fernbrook on the shelf, 20 lb' }, { said: 'fernbrook in the shop, 2 lb' });
-    expect(card).toMatchObject({ code: 'needs_answer', already_right: [] });
+    expect(card).toMatchObject({ code: 'needs_answer' });
     expect(card.needs_answer.map((row) => row.ask)).toEqual([expect.stringMatching(/more than once/), expect.stringMatching(/more than once/)]);
   });
 
@@ -172,7 +177,7 @@ jest.setTimeout(60000);
     expect(await preview({ said: 'zorvex one jug' }, { said: 'and a half' })).toMatchObject({ code: 'invalid_input', error: expect.stringMatching(/names no product/) });
     expect(await preview({ said: 'zorvex one jug' }, { said: ' ' })).toMatchObject({ code: 'invalid_input' });
     expect(await preview({ said: 'zorvex is not zero' })).toMatchObject({ code: 'invalid_input' });
-    expect((await preview({ said: 'zorvex is zero' }, { said: 'fernbrook zero bags' })).lines).toEqual([expect.objectContaining({ product: 'Fernbrook 91-0-13 PolyMix', after: 0 })]);
+    expect((await preview({ said: 'zorvex is zero' }, { said: 'fernbrook zero bags' })).lines).toEqual([expect.objectContaining({ product: 'Zorvex 7.9 F', before: 0, after: 0 }), expect.objectContaining({ product: 'Fernbrook 91-0-13 PolyMix', after: 0 })]);
     expect(tools.groundedInWords({ preview: { lines: [], quotes: [''] }, prompt: 'we bought zorvex' })).toMatchObject({ failed: true });
   });
   test('a minus is asked about, a half dozen is worked out whole, and metric amounts beside a name number stay', () => {

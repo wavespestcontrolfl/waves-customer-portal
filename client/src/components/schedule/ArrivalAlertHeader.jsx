@@ -1,42 +1,17 @@
-// Actionable arrival-alert header & Waves press-1 Call button inside MobileAppointmentDetailSheet (owner 2026-12-19).
-import { Phone } from 'lucide-react';
+// Actionable arrival-alert header inside MobileAppointmentDetailSheet (owner 2026-12-19).
 import ActionSlider from '../admin/ActionSlider';
-import { buttonStyles, CloseButton } from '../ui';
-
-function CallStatusLines({ callAction }) {
-  if (!callAction) return null;
-  return (
-    <>
-      {callAction.note && <div role="status" className="text-ink-secondary mt-2" style={{ fontSize: 14 }}>{callAction.note}</div>}
-      {callAction.error && <div role="alert" className="text-alert-fg mt-2" style={{ fontSize: 14 }}>{callAction.error}</div>}
-    </>
-  );
-}
-
-export function CustomerCallAction({ callAction, hidden = false }) {
-  if (hidden || !callAction?.canCall) return null;
-  return (
-    <div className="mt-2">
-      <button type="button" data-testid="detail-waves-call-btn" onClick={callAction.onCall} disabled={callAction.busy}
-        className={buttonStyles({ density: 'comfortable', className: 'w-full gap-2' })} style={{ padding: '12px 16px', fontSize: 15, minHeight: 44 }}>
-        <Phone size={16} aria-hidden="true" />
-        {callAction.busy ? 'Calling…' : `Call${callAction.lineLabel ? ` (${callAction.lineLabel})` : ''}`}
-      </button>
-      <CallStatusLines callAction={callAction} />
-    </div>
-  );
-}
+import { CloseButton } from '../ui';
 
 // Red words on the sheet's own white card, then every action in one row, Map first (owner 2026-12-29).
 export default function ArrivalAlertHeader({ arrivalAlert, wrapAction = null, savingNote = false, canMoveHere = false, onMoveHere = null }) {
   if (!arrivalAlert) return null;
-  const { title, customerName, address, when, mapHref, callAction, onQuickMove, onMessage, onEnRoute, onDismissAlert } = arrivalAlert;
+  const { title, customerName, address, when, mapHref, onCall, onQuickMove, onMessage, onEnRoute, onDismissAlert } = arrivalAlert;
   const action = (key, label, fn) => fn && { key, label, density: 'touch', disabled: savingNote, onClick: () => (wrapAction ? wrapAction(fn) : fn()) };
   const actions = [
     mapHref && { key: 'map', label: 'Map', density: 'touch', onClick: () => { window.open(mapHref, '_blank', 'noopener,noreferrer'); } },
     action('enroute', 'En route', onEnRoute),
     action('message', 'Message', onMessage),
-    callAction?.canCall && { key: 'call', label: callAction.busy ? 'Calling…' : 'Call', density: 'touch', disabled: savingNote || callAction.busy, onClick: callAction.onCall },
+    onCall && { key: 'call', label: 'Call', density: 'touch', disabled: savingNote, onClick: onCall },
     action('move', 'Move', onQuickMove || (canMoveHere ? onMoveHere : null)),
   ];
   return (
@@ -51,7 +26,6 @@ export default function ArrivalAlertHeader({ arrivalAlert, wrapAction = null, sa
         <div className="u-nums">{when}</div>
       </div>
       <ActionSlider label="Leave now actions" actions={actions} />
-      <CallStatusLines callAction={callAction} />
     </section>
   );
 }

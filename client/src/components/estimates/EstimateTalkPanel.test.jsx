@@ -41,6 +41,24 @@ const say = (text) => { globalThis.spoken = text; fireEvent.click(screen.getByRo
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe('EstimateTalkPanel', () => {
+  it('finding a customer: shows every match, exact leads before sound-alikes, and New customer above the list', () => {
+    const customers = Array.from({ length: 12 }, (_, n) => ({ id: `c-${n}`, firstName: 'Richard', lastName: `Sample${n}`, address: '1 Example Way', phone: '+19415550100' }));
+    const who = {
+      search: 'Richard', setSearch: vi.fn(), status: 'done', leadStatus: 'done', pickCustomer: vi.fn(), pickLead: vi.fn(),
+      customers: [...customers, { id: 'near', firstName: 'Ricardo', lastName: 'Alike', approximate: true }],
+      leads: [{ id: 'l-1', first_name: 'Richard', last_name: 'Lead' }], paging: { shown: 13, total: 40, more: 'idle', onMore: vi.fn() },
+    };
+    render(<Screen form={{ address: '', customerName: '' }} over={{ who }} />);
+    const names = screen.getAllByRole('button').map((button) => button.textContent);
+    expect(names.filter((name) => name.startsWith('Richard Sample'))).toHaveLength(12);
+    expect(names.findIndex((name) => name.startsWith('Richard Lead'))).toBeLessThan(names.findIndex((name) => name.startsWith('Ricardo')));
+    expect(names.indexOf('New customer')).toBeLessThan(names.findIndex((name) => name.startsWith('Richard')));
+    fireEvent.click(screen.getByRole('button', { name: 'Load' }));
+    expect(who.paging.onMore).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: /Richard Sample11.*\(941\) 555-0100/ }));
+    expect(who.pickCustomer).toHaveBeenCalledWith(customers[11]);
+  });
+
   it('prices what was said, with the discount, and saves before it sends', async () => {
     render(<Screen />);
     say('Pest control, add the senior discount.');
