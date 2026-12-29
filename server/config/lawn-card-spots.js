@@ -2,7 +2,7 @@
 
 // What a technician finds on a lawn and what treats it, for the lawn card (services/lawn-card.js, owner 2026-12-28). Each entry is one
 // use named in the lawn program (lawn-protocol-v13.json): it shows only in the months, and on the grass, whose lines have it, with the
-// rate and the water of that line. `line`: the words of its use in that line. The rest says those lines, or the label, in a few words.
+// rate and the water of that line. A product is named as the program names it; the card shows its cheaper generic first, and so do the words here. `line`: the words of its use in that line. The rest says those lines, or the label, in a few words.
 const NO_WATER = 'No watering for 24 hours';
 const PATCH = 'Only the patches on file or found today';
 const EDGE = 'Count first, at the edge of the damage';
@@ -13,9 +13,9 @@ const DISPATCH = 'Mix in Dispatch, the wetting agent';
 const SPOTS = [
   { see: 'Large patch', look: 'Brown patches: check the blades and the edge', uses: [
     { product: 'Artavia 2 SC (Azoxy)', line: /large patch/, stop: ['Wind over 15 mph'], how: [PATCH],
-      when: { Jan: 'First', Oct: 'With Velista. Take-all on file too: no Artavia', Dec: 'No take-all on file, or Velista here in both October and November' } },
+      when: { Jan: 'First', Oct: 'With Velista. Take-all on file too: no Azoxy', Dec: 'No take-all on file, or Velista here in both October and November' } },
     { ...VELISTA, line: /large patch/, how: [PATCH],
-      when: { Jan: 'The next visit, after Artavia', Feb: 'Once, and only if the last large patch spray was Artavia', Dec: 'Take-all on file, and Velista here in only one of October and November' } },
+      when: { Jan: 'The next visit, after Azoxy', Feb: 'Once, and only if the last large patch spray was Azoxy', Dec: 'Take-all on file, and Velista here in only one of October and November' } },
   ] },
   { see: 'Take-all', look: 'Take-all areas on file', uses: [
     { product: 'Artavia 2 SC (Azoxy)', line: /mapped take-all areas/, stop: ['Wind over 15 mph'], how: ['Only the areas on file'], when: { Mar: 'First of 2 this spring', Sep: 'First of 2 this fall' } },
@@ -33,7 +33,7 @@ const SPOTS = [
   ] },
   { see: 'Caterpillars', look: 'Chewed grass', uses: [
     { product: 'Acelepryn Insecticide', line: /caterpillars/, how: ['Recheck in 7 days'], tell: ['No watering or mowing for 24 hours'] },
-    { product: 'LESCO Crosscheck Plus', line: /caterpillars/, when: 'Acelepryn did not hold at 7 days', tell: [NO_WATER] },
+    { product: 'LESCO Crosscheck Plus', line: /caterpillars/, when: 'Asenra did not hold at 7 days', tell: [NO_WATER] },
   ] },
   { see: 'Mole crickets', look: 'Tunnels in the soil', uses: [
     { product: 'Advion Insect Granule', line: /mole cricket/, how: ['Dry soil: water the spot lightly first', 'Late in the day, on dry grass', 'Sweep it off hard surfaces'],
@@ -48,7 +48,7 @@ const SPOTS = [
   { see: 'Fairy ring', look: 'Rings', uses: [{ ...VELISTA, line: /fairy ring/, how: [DISPATCH, 'Can repeat every 14 to 21 days'] }] },
   { see: 'Gray leaf spot', look: 'Gray spots on the blades', uses: [
     { product: 'Artavia 2 SC (Azoxy)', line: /gray leaf spot/, stop: ['Wind over 15 mph'], when: { May: 'Once, only where it was last summer' } },
-    { product: 'Gravex 20 EW', line: /gray leaf spot/, when: { Jul: 'After Artavia' } },
+    { product: 'Gravex 20 EW', line: /gray leaf spot/, when: { Jul: 'After Azoxy' } },
   ] },
   { see: 'Root rot', look: 'Soaked areas', uses: [
     { product: 'Artavia 2 SC (Azoxy)', line: /root rot/, how: ['Can repeat every 10 to 14 days'], stop: ['Wind over 15 mph', 'A third time in a row'] },
