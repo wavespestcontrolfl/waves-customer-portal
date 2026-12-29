@@ -4,9 +4,11 @@ import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { addStaffCalendarDays as addDays, staffMondayET as getMonday } from "../../../lib/staffTimeDate";
 import { Badge, Button, Card, Checkbox, UiSurface } from "../../../components/ui";
+import { HoldUntilFresh, PhoneListLoading } from "../../../hooks/usePhoneListReturn";
+import { readLastList, startLastList } from "../../../lib/adminReadCache";
 import { TimesheetTab } from "./TimesheetTab";
 import { ApprovalsWeekDetail } from "./ApprovalsWeekDetail";
-import { API_BASE, STATUS_TONE, StatList, adminFetch, errMessage, fmt, fmtPct, sentenceCase, weekWords } from "./staffShared";
+import { ANY_WIDTH, API_BASE, STATUS_TONE, StatList, adminFetch, errMessage, fmt, fmtPct, sentenceCase, weekWords } from "./staffShared";
 
 // Minutes from the server as hours; a missing value counts as none.
 const hours = (minutes) => (parseFloat(minutes) || 0) / 60;
@@ -14,12 +16,66 @@ const hours = (minutes) => (parseFloat(minutes) || 0) / 60;
 // ===========================================================================
 // ApprovalsTab — Staff > Timesheets: approve each tech's week, then the week by day
 // ===========================================================================
+const lastWeekKey = (weekStart) => `staff:approvals:${weekStart}`;
 // The weekStart a bell link carries: used only when it is a real YYYY-MM-DD Monday.
 function mondayFromParam(value) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
   const [year, month, day] = value.split("-").map(Number);
   const date = new Date(Date.UTC(year, month - 1, day));
   return date.getUTCDay() === 1 && addDays(value, 0) === value ? value : null;
+}
+
+// The approval cards of a week: until it has answered, its last cards show, and `current` says when they can be used.
+function useWeekCards(weekStart, setSelected) {
+  const [techs, setTechs] = useState([]);
+  // The week the cards in `techs` were read for. Cards and their actions show
+  // only while it is the week on screen and the last read did not fail, so a
+  // failed week switch never leaves the previous week's cards under the new
+  // heading.
+  const [loadedWeek, setLoadedWeek] = useState(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const loadRequestRef = useRef(0);
+  const [loading, setLoading] = useState(true);
+
+  const load = useCallback(async () => {
+    const request = ++loadRequestRef.current;
+    setLoading(true);
+    setLoadFailed(false);
+    const keep = startLastList(lastWeekKey(weekStart), ANY_WIDTH);
+    try {
+      const data = await adminFetch(
+        `/admin/timesheets/pending?weekStart=${weekStart}`,
+      );
+      if (request !== loadRequestRef.current) return;
+      setTechs(data.techs || []);
+      setLoadedWeek(weekStart);
+      keep(data.techs || []);
+      setSelected(new Set());
+    } catch {
+      if (request !== loadRequestRef.current) return;
+      setLoadFailed(true);
+    } finally {
+      if (request === loadRequestRef.current) setLoading(false);
+    }
+  }, [weekStart, setSelected]);
+
+  // The week by day under the cards is read after them, and again with them.
+  const weekRead = useRef(null);
+  const [rereads, setRereads] = useState(0);
+  const reload = () => {
+    weekRead.current = load();
+    setRereads((n) => n + 1);
+  };
+  const afterWeekRead = useCallback(() => weekRead.current, []);
+  useEffect(() => {
+    weekRead.current = load();
+  }, [load]);
+
+  const current = loadedWeek === weekStart && !loadFailed;
+  const lastCards = useMemo(() => readLastList(lastWeekKey(weekStart), ANY_WIDTH), [weekStart]);
+  const cards = !current && loading ? lastCards || [] : (current && techs) || [];
+
+  return { techs, cards, current, loading, loadFailed, loadRequestRef, reload, rereads, afterWeekRead };
 }
 
 function ApprovalsTab({ confirm, showToast, weekStartParam = null }) {
@@ -32,22 +88,14 @@ function ApprovalsTab({ confirm, showToast, weekStartParam = null }) {
   useEffect(() => {
     if (linkedWeek) setWeekStart(linkedWeek);
   }, [linkedWeek]);
-  const [techs, setTechs] = useState([]);
-  // The week the cards in `techs` were read for. Cards and their actions show
-  // only while it is the week on screen and the last read did not fail, so a
-  // failed week switch never leaves the previous week's cards under the new
-  // heading.
-  const [loadedWeek, setLoadedWeek] = useState(null);
-  const [loadFailed, setLoadFailed] = useState(false);
-  const loadRequestRef = useRef(0);
   const detailRequestRef = useRef(0);
-  const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState(new Set());
   const [expanded, setExpanded] = useState(null);
   const expandedRef = useRef(expanded);
   expandedRef.current = expanded;
   const weekStartRef = useRef(weekStart);
   weekStartRef.current = weekStart;
+  const { techs, cards, current, loading, loadFailed, loadRequestRef, reload, rereads, afterWeekRead } = useWeekCards(weekStart, setSelected);
   // A week link or refresh can replace the reviewed rows while the dialog is open.
   const askForWeek = async (message, options) => {
     const request = loadRequestRef.current;
@@ -59,30 +107,6 @@ function ApprovalsTab({ confirm, showToast, weekStartParam = null }) {
   const [detailError, setDetailError] = useState("");
   const [busyTechId, setBusyTechId] = useState(null);
   const [bulkBusy, setBulkBusy] = useState(false);
-
-  const load = useCallback(async () => {
-    const request = ++loadRequestRef.current;
-    setLoading(true);
-    setLoadFailed(false);
-    try {
-      const data = await adminFetch(
-        `/admin/timesheets/pending?weekStart=${weekStart}`,
-      );
-      if (request !== loadRequestRef.current) return;
-      setTechs(data.techs || []);
-      setLoadedWeek(weekStart);
-      setSelected(new Set());
-    } catch {
-      if (request !== loadRequestRef.current) return;
-      setLoadFailed(true);
-    } finally {
-      if (request === loadRequestRef.current) setLoading(false);
-    }
-  }, [weekStart]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
 
   // Another week drops the old week's selection and open detail at once,
   // including a detail read still on its way.
@@ -138,13 +162,10 @@ function ApprovalsTab({ confirm, showToast, weekStartParam = null }) {
     setSelected(next);
   };
 
-  const current = loadedWeek === weekStart && !loadFailed;
-  const rows = current ? techs : [];
-
   const selectAllPending = () => {
     setSelected(
       new Set(
-        rows
+        cards
           .filter((t) => t.status !== "approved")
           .map((t) => t.technician_id),
       ),
@@ -153,7 +174,7 @@ function ApprovalsTab({ confirm, showToast, weekStartParam = null }) {
 
   const refreshAfterMutation = (actionWeek, techId = null) => {
     if (weekStartRef.current !== actionWeek) return undefined;
-    load();
+    reload();
     if (techId && expandedRef.current === techId) {
       return refreshDetail(techId);
     }
@@ -283,8 +304,6 @@ function ApprovalsTab({ confirm, showToast, weekStartParam = null }) {
     }
   };
 
-  const totalOT = rows.reduce((s, t) => s + hours(t.overtime_minutes), 0);
-  const pendingCount = rows.filter((t) => t.status !== "approved").length;
   const week = weekWords(weekStart);
 
   return (
@@ -306,30 +325,24 @@ function ApprovalsTab({ confirm, showToast, weekStartParam = null }) {
           <Button onClick={exportCsv}>Export</Button>
         </div>
       </div>
-      {totalOT > 0 && (
-        <p className="m-0 text-ink-secondary">
-          <strong className="font-semibold text-warn-fg">{totalOT.toFixed(1)}h overtime</strong> across the team this
-          week. Review before approving.
-        </p>
-      )}
-      <div className="flex items-center justify-between gap-3">
-        <p className="m-0 shrink-0 text-ink-secondary">
-          {loading ? "Loading…" : current ? `${rows.length} tech${rows.length === 1 ? "" : "s"} · ${pendingCount} pending` : ""}
-        </p>
-        <div className="u-scroll-strip -m-1 flex min-w-0 gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
-          {pendingCount > 0 && <Button variant="ghost" onClick={selectAllPending}>Select all pending</Button>}
-          {current && selected.size > 0 && (
-            <Button onClick={bulkApprove} disabled={bulkBusy}>{bulkBusy ? "Approving…" : `Approve ${selected.size} selected`}</Button>
-          )}
-        </div>
-      </div>
+      <WeekSummary
+        cards={cards}
+        words={loading && !cards.length ? "Loading…" : loadFailed ? "" : null}
+        canSelect={current}
+        onSelectAll={selectAllPending}
+      >
+        {current && selected.size > 0 && (
+          <Button onClick={bulkApprove} disabled={bulkBusy}>{bulkBusy ? "Approving…" : `Approve ${selected.size} selected`}</Button>
+        )}
+      </WeekSummary>
       {loadFailed && (
         <p role="alert" className="m-0 flex flex-wrap items-center gap-3 text-alert-fg">
           Could not load timesheets for {week}.
-          <Button variant="ghost" onClick={load}>Retry</Button>
+          <Button variant="ghost" onClick={reload}>Retry</Button>
         </p>
       )}
-      {rows.map((t) => (
+      {loading && !current && !cards.length && <PhoneListLoading>Loading timesheets…</PhoneListLoading>}
+      <HoldUntilFresh held={!current} noted={!cards.length}><div className="grid grid-cols-[minmax(0,1fr)] gap-4 empty:hidden">{cards.map((t) => (
         <TechWeekCard
           key={t.technician_id}
           t={t}
@@ -352,15 +365,36 @@ function ApprovalsTab({ confirm, showToast, weekStartParam = null }) {
             onDispute={disputeEntry}
           />
         </TechWeekCard>
-      ))}
-      {/* After the read above, which refreshes the daily totals; every change reads both again. */}
-      {current && !loading && (
-        <>
-          {rows.length === 0 && <p className="m-0 py-10 text-center text-ink-secondary">No timesheets for {week}.</p>}
-          <TimesheetTab weekStart={weekStart} showToast={showToast} />
-        </>
-      )}
+      ))}</div></HoldUntilFresh>
+      {current && cards.length === 0 && <p className="m-0 py-10 text-center text-ink-secondary">No timesheets for {week}.</p>}
+      {/* Read after the cards, which refresh the daily totals; every change reads both again. */}
+      {!loadFailed && <TimesheetTab weekStart={weekStart} showToast={showToast} after={afterWeekRead} again={rereads} />}
     </UiSurface>
+  );
+}
+
+// The team's overtime, how many weeks wait, and the buttons that approve them together. words: in place of the counts.
+function WeekSummary({ cards, words, canSelect, onSelectAll, children }) {
+  const totalOT = cards.reduce((s, t) => s + hours(t.overtime_minutes), 0);
+  const pendingCount = cards.filter((t) => t.status !== "approved").length;
+  return (
+    <>
+      {totalOT > 0 && (
+        <p className="m-0 text-ink-secondary">
+          <strong className="font-semibold text-warn-fg">{totalOT.toFixed(1)}h overtime</strong> across the team this
+          week. Review before approving.
+        </p>
+      )}
+      <div className="flex min-h-11 items-center justify-between gap-3">
+        <p className="m-0 shrink-0 text-ink-secondary">
+          {words ?? `${cards.length} tech${cards.length === 1 ? "" : "s"} · ${pendingCount} pending`}
+        </p>
+        <div className="u-scroll-strip -m-1 flex min-w-0 gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
+          {pendingCount > 0 && <Button variant="ghost" disabled={!canSelect} onClick={onSelectAll}>Select all pending</Button>}
+          {children}
+        </div>
+      </div>
+    </>
   );
 }
 

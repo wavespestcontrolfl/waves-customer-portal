@@ -2,10 +2,10 @@
 //
 // One product on a lawn visit or a lawn re-service (owner 2026-12-26): a tap takes it off or puts it back, and what goes with it stands
 // under it with nothing to open.
-import React, { useId } from 'react';
-import { Input } from '../ui';
+import React from 'react';
 import AmountTile, { useAmountTap } from './AmountTile';
 import { ProductNote } from './ProductList';
+import ValueRow from './ValueRow';
 import { ProductWarning } from '../ProductWarnings';
 
 /**
@@ -32,11 +32,5 @@ export default function LawnProductLine({ row, state, detail, locked, onTap, onA
 
 /** The square feet every whole-lawn amount comes from: the property's (`wholeLawn`, `estimated` when no one measured it) until one is typed. A change is for this visit only. */
 export function LawnSizeField({ value, wholeLawn, estimated, locked, onChange }) {
-  const id = useId();
-  return (
-    <div className="tech-home-feet">
-      <label htmlFor={id} className="tech-product-editor-label">{estimated && !value ? 'Lawn sq ft (estimate)' : 'Lawn (sq ft)'}</label>
-      <Input id={id} className="tech-visit-control" type="number" inputMode="numeric" min="100" disabled={locked} value={value || String(wholeLawn || '')} onChange={(e) => onChange(e.target.value)} />
-    </div>
-  );
+  return <ValueRow label={estimated && !value ? 'Lawn sq ft (estimate)' : 'Lawn (sq ft)'} min="100" disabled={locked} value={value || String(wholeLawn || '')} onChange={(e) => onChange(e.target.value)} />;
 }

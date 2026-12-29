@@ -25,7 +25,7 @@ describe('ConsumerNoticeSign', () => {
   it('state none: the heading, the reason and the button', () => {
     render(<ConsumerNoticeSign token="t1" consumerNotice={{ state: 'none', canSign: true }} />);
     expect(screen.getByText('Florida consumer notice')).toBeInTheDocument();
-    expect(screen.getByText('Florida law asks you to read and sign the state’s Consumer Notice Form (FDACS-13692) before you accept a termite treatment. It takes about a minute.')).toBeInTheDocument();
+    expect(screen.getByText('Florida law asks you to read and sign the state’s Consumer Notice Form (FDACS-13692) before you accept a wood-destroying organism agreement. It takes about a minute.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Read and sign the notice' })).toBeEnabled();
   });
 

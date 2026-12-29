@@ -146,6 +146,11 @@ environment that carries the row (prod does), **editing
   mosquito keeps its own ladder. (3) Wasp / hornet / yellow jacket level 2 is $275 (`SPECIALTY.wasp.tiers`, was
   $250; `legacyTiers` keeps it): level 2 plus the $75 small removal = $350. Yellow jackets price through the
   same `priceStingingInsect` levels as every species. A change of these numbers is a new code rule with its own stamp.
+- **Bed bug and beetle prices of 2026-12-28** (new quotes only; no gate, ships live; CODE constants `BED_BUG.newPrices` and
+  `POWDERPOST_BEETLE`, not Settings; stamp `pricingMetadata.legacyBedBugPrices1228`): our own heat by sq ft heated: up to 200 $1,295,
+  300 $1,395, 400 $1,495, 500 $1,595, 600 $1,695, over 600 a custom quote; heat with spray + $250; first chemical room at least $549,
+  added rooms still $349. Beetle heat uses the same sizes; beetle work on bare wood is the Bora-Care price + $100 (Bora-Care by itself
+  is unchanged). Furniture that costs less than twice our price to replace: staff are told to recommend replacing it.
 - **One-time mosquito ladder** (owner 2026-10-25): starts at $199 and each
   extra 5,000 sq ft adds a little less than the one before. Keep the
   per-segment slope non-increasing, over-acre step included, when repricing.

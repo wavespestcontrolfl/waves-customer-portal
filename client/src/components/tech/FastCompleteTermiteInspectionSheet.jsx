@@ -11,10 +11,11 @@
 // Both are read from the note (owner 2026-12-28) and
 // never assumed: Complete waits until the note says them. The notice is a tap that opens on Yes.
 // No product section: an inspection applies nothing.
-import React, { useState } from 'react';
+import React from 'react';
 import { TERMITE_INSPECTION_TYPE, inspectionFindings, readInspectionNote } from '../../lib/termite-short-form';
 import { ChoiceChips, TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
 import { InspectionCreditToggle } from './FastCompleteReport';
+import { useDraftState } from '../../hooks/useSheetDraft';
 
 const PHOTO_SLOTS = [
   { key: 'inspection_outside', label: 'Outside', caption: 'The slab edge or an outside wall', photoType: 'progress', reportCaption: 'Outside' },
@@ -49,7 +50,7 @@ function InspectionForm(props) {
   const { form, setField, heard } = state;
   // Shown where the full form shows it (offersInspectionCredit), and on until the tech turns it off.
   const creditShown = service?.inspectionCredit === true;
-  const [offerCredit, setOfferCredit] = useState(true);
+  const [offerCredit, setOfferCredit] = useDraftState('credit', true);
   const record = () => ({
     products: [],
     // `quoted`: the app copied these from the note, so the server screens them as customer copy.

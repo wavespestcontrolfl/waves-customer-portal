@@ -506,7 +506,7 @@ describe('deprecated client estimator pricing drift guards', () => {
     expect(saveAt).toBeGreaterThan(generateAt);
     const generate = adminToolViewSource.slice(generateAt, saveAt);
 
-    expect(generate).toContain('selectedServices.push("BEDBUG")');
+    expect(generate).toContain('["svcBedbug", "BEDBUG"]');
     expect(generate).toContain('bedbugMethod: form.bedbugMethod');
     expect(generate).toContain('bedbugSeverity: form.bedbugSeverity');
     expect(generate).toContain('bedbugPrepStatus: form.bedbugPrepStatus');

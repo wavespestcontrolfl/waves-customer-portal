@@ -22,7 +22,6 @@ import {
   filterLabelTargetsForLine,
   labelTargetLines,
   MAX_LABEL_TARGET_PREFILL,
-  productControlsTargets,
   productTargetsNutrition,
 } from "./SchedulePage.jsx";
 
@@ -153,27 +152,6 @@ describe("derivedTotalAmount", () => {
     expect(derivedTotalAmount(3, "")).toBe("");
     expect(derivedTotalAmount(0, 4000)).toBe("");
     expect(derivedTotalAmount("abc", 4000)).toBe("");
-  });
-});
-
-describe("productControlsTargets", () => {
-  it("hides targets for adjuvants, soil products, and growth regulators", () => {
-    expect(productControlsTargets({ category: "Adjuvant" })).toBe(false);
-    expect(productControlsTargets({ category: "soil_surfactant" })).toBe(false);
-    expect(productControlsTargets({ category: "Plant Growth Regulator" })).toBe(false);
-  });
-
-  it("keeps targets for fertilizers — they collect nutrition goals", () => {
-    expect(productControlsTargets({ category: "fertilizer" })).toBe(true);
-    expect(productControlsTargets({ category: "Micronutrient Fertilizer" })).toBe(true);
-  });
-
-  it("keeps targets for pest/weed/disease control products and unknown rows", () => {
-    expect(productControlsTargets({ category: "insecticide" })).toBe(true);
-    expect(productControlsTargets({ category: "herbicide" })).toBe(true);
-    expect(productControlsTargets({ category: "termiticide" })).toBe(true);
-    expect(productControlsTargets({ category: "" })).toBe(true);
-    expect(productControlsTargets(undefined)).toBe(true);
   });
 });
 

@@ -38,6 +38,7 @@ import '../../styles/tech-workflow.css';
 import VisitReviewCode from './VisitReviewCode';
 import { usePaidByTap } from '../../lib/tap-paid-visits';
 import { finishedVisitNeeds } from '../../lib/finished-visit-needs';
+import { SheetDraftContext, useSheetDraft, useSheetDraftStatus } from '../../hooks/useSheetDraft';
 
 // Tips shown before the tech searches or opens the whole list.
 // Mirrors MAX_CUSTOM_TIP_CHARS (server tip-library.js): the server rejects a
@@ -164,8 +165,13 @@ export function FastCompleteFrame({
   onKeepEditing,
   onDiscardAndClose,
   markDirty,
+  draft: draftOptions,
   children,
 }) {
+  const draft = useSheetDraft(draftOptions);
+  // The draft notes the sheet as it stood before the first tap or keystroke.
+  const touched = (handler) => (event) => { draft?.touch(); handler?.(event); };
+  const discard = () => { draft?.drop(); onDiscardAndClose(); };
   const portalClasses = useTechSurfacePortal();
   const reading = useState(NOT_READING);
   return createPortal(
@@ -182,9 +188,9 @@ export function FastCompleteFrame({
         aria-modal="true"
         aria-labelledby={titleId}
         className={cn('tech-visit-dialog', isMobile && 'tech-visit-dialog--fullscreen', dialogClassName)}
-        onInputCapture={onInputCapture}
-        onChangeCapture={onChangeCapture}
-        onClickCapture={onClickCapture}
+        onInputCapture={touched(onInputCapture)}
+        onChangeCapture={touched(onChangeCapture)}
+        onClickCapture={touched(onClickCapture)}
         {...hiddenProps}
       >
         {confirmingDiscard && (
@@ -197,14 +203,16 @@ export function FastCompleteFrame({
             <p className="tech-visit-muted" style={{ marginBottom: 8 }}>Your entered notes, photos, or product amounts will be lost if you close now.</p>
             <div className="tech-visit-tile-grid tech-visit-tile-grid--2">
               <Button type="button" variant="ghost" className="tech-visit-action" onClick={onKeepEditing}>Keep editing</Button>
-              <Button type="button" variant="primary" className="tech-visit-action tech-visit-primary" onClick={onDiscardAndClose}>Discard &amp; close</Button>
+              <Button type="button" variant="primary" className="tech-visit-action tech-visit-primary" onClick={discard}>Discard &amp; close</Button>
             </div>
           </div>
         )}
         <div style={{ display: 'contents' }} {...(confirmingDiscard ? { 'aria-hidden': true, inert: '' } : {})}>
           <SheetEditedContext.Provider value={markDirty}>
             <CaptureReadingContext.Provider value={reading}>
-              <VisitDetailsContext.Provider value={details}>{children}</VisitDetailsContext.Provider>
+              <VisitDetailsContext.Provider value={details}>
+                <SheetDraftContext.Provider value={draft}>{children}</SheetDraftContext.Provider>
+              </VisitDetailsContext.Provider>
             </CaptureReadingContext.Provider>
           </SheetEditedContext.Provider>
         </div>
@@ -356,9 +364,25 @@ export function VisitBody({ service, ctx, children, contact, showFieldContact = 
           <SheetAccessCodes service={service} />
         </>
       )}
+      <SheetDraftLine />
       {children}
     </div>
   );
+}
+
+/** One line saying the sheet's draft is kept, or came back. `testId`: the lawn sheet's own. */
+export function DraftStatusNote({ restored, saved, testId = 'sheet-draft-status' }) {
+  if (!restored && !saved) return null;
+  return (
+    <div role="status" data-testid={testId} className="tech-visit-muted" style={{ fontSize: 14, marginTop: 4 }}>
+      {saved ? 'Draft saved on this device' : 'Draft restored'}
+    </div>
+  );
+}
+
+function SheetDraftLine() {
+  const status = useSheetDraftStatus();
+  return <DraftStatusNote restored={status === 'restored'} saved={status === 'saved'} />;
 }
 
 /** Every service's sheet has the one title (owner 2026-12-27); `title` is for a sheet that is not a service visit. No `service`: the
@@ -551,7 +575,7 @@ function SuggestedDoseChip({ suggestedDose, value, amountUnit, disabled, onPick 
 // `oneUnit`: the product's one unit is named, with no other to pick.
 export function AmountEntry({ id, row, locked, inputRef, onChange, quickAmounts = false, suggestedDose = null, oneUnit = false }) {
   return (
-    <div>
+    <div className={oneUnit ? 'tech-one-amount' : undefined}>
       <label htmlFor={id} className="tech-product-editor-label">How much?</label>
       <div className="tech-product-editor-amount">
         <Input
@@ -715,14 +739,14 @@ export function methodChoicesOf(data) {
 // under "How" and the rest in a "More methods" select; `layout="select"` (the
 // lawn sheet, owner 2026-10-05) is one dropdown with every method, the common
 // ones first. `footnote` is the sheet's own line under the control, if any.
-export function MethodSection({ row, methods, locked, onChange, footnote = null, layout = 'chips' }) {
+export function MethodSection({ row, methods, locked, onChange, footnote = null, layout = 'chips', label = 'How' }) {
   const methodId = useId();
   if (layout === 'select') {
     const ordered = [...methods.filter((choice) => choice.common), ...methods.filter((choice) => !choice.common)];
     const known = ordered.some((choice) => choice.value === row.method);
     return (
       <div className="tech-visit-amount-row tech-visit-method-row">
-        <label htmlFor={methodId} className="tech-visit-amount-label">How</label>
+        <label htmlFor={methodId} className="tech-visit-amount-label">{label}</label>
         <Select
           id={methodId}
           aria-label={`Method for ${row.name}`}

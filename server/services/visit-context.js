@@ -14,6 +14,7 @@
  * source fails on its own and logs an error code, never the customer's words.
  */
 const logger = require('./logger');
+const { noteMiss } = require('./read-misses');
 const { etDateString } = require('../utils/datetime-et');
 
 const MAX_WHY_CHARS = 280;
@@ -28,6 +29,7 @@ async function safely(name, fallback, read) {
   try {
     return await read();
   } catch (err) {
+    noteMiss();
     logger.warn(`[visit-context] ${name} unreadable: ${err?.code || err?.name || 'Error'}`);
     return fallback;
   }
@@ -129,7 +131,7 @@ async function visitContextFacts(svc, dbh) {
   if (!svc?.customer_id) return null;
   // Codes that cannot be read cannot be screened for: nothing shows.
   const codes = await require('./tech-visit-texts').readStoredCodes(dbh, svc.customer_id);
-  if (codes === false) return null;
+  if (codes === false) { noteMiss(); return null; }
   const [why, waiting, single] = await Promise.all([
     safely('why', null, () => whyHere(svc, dbh, codes)),
     safely('waiting', [], () => waitingItems(svc, dbh, codes)),
@@ -145,8 +147,8 @@ async function visitContextFacts(svc, dbh) {
 // Both blocks of customer words the Visit Brief route shows; a failed or empty one leaves its key out.
 async function customerWordsFacts(svc, dbh) {
   const [asked, context] = await Promise.all([
-    require('./visit-customer-asked').customerAskedFacts(svc, dbh).catch(() => null),
-    visitContextFacts(svc, dbh).catch(() => null),
+    require('./visit-customer-asked').customerAskedFacts(svc, dbh).catch(noteMiss),
+    visitContextFacts(svc, dbh).catch(noteMiss),
   ]);
   return { ...(asked && { customer_asked: asked }), ...(context && { visit_context: context }) };
 }

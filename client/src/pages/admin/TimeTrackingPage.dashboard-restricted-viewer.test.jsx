@@ -13,8 +13,10 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { DashboardTab } from "./staff/DashboardTab";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
 
 afterEach(() => {
+  _resetAdminReadCacheForTests();
   cleanup();
   vi.unstubAllGlobals();
 });

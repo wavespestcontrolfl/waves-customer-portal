@@ -61,6 +61,7 @@ import { ExternalLink } from "lucide-react";
 import { AcceptedReplacementHomes, ReplacedStationPrices, termiteTermsFormValues } from "../../components/admin/TermiteStationSetup";
 import { useEstimateSend } from "../../components/admin/EstimateSendDialog";
 import { OfficeOnly, createEstimateTransport } from "../tech/walkupEstimateHelpers";
+import { BEETLE_DEFAULTS, BEETLE_FLOOR_OPTIONS, BEETLE_ITEM_OPTIONS, beetleFieldsFor, beetleRequestOptions } from "../../lib/beetleEstimate";
 import {
   buildManualDiscountPayload,
   buildServiceSpecificDiscountPayloads,
@@ -199,8 +200,10 @@ const LABEL_CHECKS = [
   // The trenching box confirms the label rate and treatment depth too ("Label rate and treatment depth confirmed").
   { productField: "trenchingProductKey", checkField: "trenchingLabelConfirmed", serviceField: "svcTrenching", name: "trenching", resolve: normalizeTrenchingProductKey, alsoConfirms: ["trenchingApplicationRate", "trenchingDepthFt"] },
 ];
-const LABEL_CHECK_FOR_FIELD = Object.fromEntries(LABEL_CHECKS.flatMap(({ productField, checkField, alsoConfirms = [] }) =>
-  [productField, ...alsoConfirms].map((field) => [field, checkField])));
+// The owner's review of a beetle heat price is for the job it was checked with, so a new size or place clears it too.
+const LABEL_CHECK_FOR_FIELD = Object.fromEntries([...LABEL_CHECKS.flatMap(({ productField, checkField, alsoConfirms = [] }) =>
+  [productField, ...alsoConfirms].map((field) => [field, checkField])),
+...["beetleItem", "beetleFloorBase", "beetleAreaSqFt"].map((field) => [field, "beetlePriceReviewed"])]);
 
 // The saved fields a reopen canonicalizes: each product field, and the trenching rate (pre-push audit 31).
 const CANONICAL_FIELDS = [
@@ -1059,6 +1062,7 @@ const PROPERTY_FORM_FIELDS = [
   "palmNonstandardProduct", "_termiteFootprintAuto", "_suiteSizedLookup", "_suiteStoriesVerified", "_trenchingPerimeterAuto",
   "_boracareSqftAuto", "_preslabSqftAuto", "_palmCountAuto",
   "stingSpecies", "stingTier", "stingRemoval", "stingAggressive", "stingHeight", "stingConfined",
+  "bedbugHeatAreaSqFt", ...Object.keys(BEETLE_DEFAULTS),
 ];
 const SEND_FIELDS = new Set(["scheduleSend", "scheduledAt"]);
 const DELIVERY_OPTION_FIELDS = new Set(["showOneTimeOption", "billByInvoice", "notes", "clientNoteShown"]);
@@ -2546,6 +2550,43 @@ function pluggingSpacingOptions(turfPricingV2Available, currentSpacing) {
   ];
 }
 
+// The same bed bug job priced each way, for staff to offer side by side.
+// The size heat is priced on, and the same job priced each way.
+function BedBugHeatArea({ estimate }) {
+  const prices = estimate?.bedBugMethodPrices;
+  const labels = [["CHEMICAL", "Chemical"], ["HEAT", "Heat"], ["HYBRID", "Hybrid"]];
+  return (
+    <>
+      <Field label="Heated area (sq ft)" id="estimate-bedbugHeatAreaSqFt" className="mb-4"><InputV2 k="bedbugHeatAreaSqFt" type="number" min="1" /></Field>
+      {prices && <p className="m-0 text-14 text-ink-secondary">{labels.map(([key, label]) => `${label} ${prices[key] ? fmtInt(prices[key]) : "by quote"}`).join(" · ")}</p>}
+    </>
+  );
+}
+
+function BeetleFields({ form, isWalkupScope, estimate }) {
+  const need = beetleFieldsFor(form);
+  return (
+    <>
+      <CheckboxV2 k="svcBeetle" label="Powderpost Beetle Treatment Service" />
+      {form.svcBeetle && (
+        <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200 grid grid-cols-1 sm:grid-cols-2 gap-x-3">
+          <Field label="What are the beetles in?" id="estimate-beetleItem" className="mb-4"><SelectV2 k="beetleItem" options={BEETLE_ITEM_OPTIONS} /></Field>
+          {need.floorBase && <Field label="What is under the floor?" id="estimate-beetleFloorBase" className="mb-4"><SelectV2 k="beetleFloorBase" options={BEETLE_FLOOR_OPTIONS} /></Field>}
+          {need.area && <Field label="Room size (sq ft)" id="estimate-beetleAreaSqFt" className="mb-4"><InputV2 k="beetleAreaSqFt" type="number" min="1" /></Field>}
+          {need.walls && <Field label="Wall length (ft)" id="estimate-beetleWallLinearFt" className="mb-4"><InputV2 k="beetleWallLinearFt" type="number" min="1" /></Field>}
+          {need.walls && <Field label="Wall height (ft)" id="estimate-beetleWallHeightFt" className="mb-4"><InputV2 k="beetleWallHeightFt" type="number" min="1" /></Field>}
+          {need.vendorCost && <Field label="Cost to replace it" id="estimate-beetleReplacementCost" className="mb-4"><InputV2 k="beetleReplacementCost" type="number" min="1" /></Field>}
+          <OfficeOnly hide={isWalkupScope}>
+            {need.vendorCost && <Field label="Vendor Cost" id="estimate-beetleSubcontractCost" className="mb-4"><InputV2 k="beetleSubcontractCost" type="number" min="1" /></Field>}
+            {need.review && <div className="sm:col-span-2"><CheckboxV2 k="beetlePriceReviewed" label="Owner reviewed this heat price. The estimate cannot be sent until this is checked." /></div>}
+          </OfficeOnly>
+          {need.vendorCost && estimate?.beetleFurnitureAdvice && <p className="m-0 text-14 font-medium text-ink-primary sm:col-span-2">{estimate.beetleFurnitureAdvice}</p>}
+        </div>
+      )}
+    </>
+  );
+}
+
 // No longer sold (owner 2026-12-27): each shows only on an estimate that already has it.
 function NewYardServicesFields({ form }) {
   return (
@@ -2644,6 +2685,9 @@ export default function EstimateBuilder({ onBack, onStartNew, onDraftSaved, walk
   );
 }
 
+// A link to one section of the full form, as on the draft preview page.
+const FORM_SECTION_HASH = /^#estimate-(customer|services|pricing|review)$/;
+
 function EstimateToolViewV2({
   initialLeadId = "",
   initialCustomerId = "",
@@ -2662,7 +2706,7 @@ function EstimateToolViewV2({
   // What "Next estimate", "Add another property" or an offline note starts this quote with (NO_SEED).
   seed,
   walkupScope,
-  // Start on the quick view (EstimateViews). An estimate the office reopens, a move and a grouped property start on the full form.
+  // Start on the quick view (EstimateViews). A move, a grouped property and a link to one section of the form start on the full form.
   sayIt,
   onDraftSaved,
   onBack,
@@ -2884,7 +2928,7 @@ function EstimateToolViewV2({
     bedbugPrepStatus: "ready",
     bedbugOccupancyType: "singleFamily",
     bedbugEquipment: "INHOUSE",
-    bedbugHeatScope: "ROOMS_ONLY",
+    bedbugHeatScope: "ROOMS_ONLY", bedbugHeatAreaSqFt: "",
     bedbugSubcontractCost: "",
     boracareSqft: "",
     boracareSurfaceLinearFt: "",
@@ -2961,7 +3005,7 @@ function EstimateToolViewV2({
     svcFlea: false,
     svcFireAnt: false,
     fireAntAreaSqFt: "",
-    svcTickControl: false,
+    svcTickControl: false, svcBeetle: false, ...BEETLE_DEFAULTS,
     tickAreaSqFt: "",
     fleaOfferKey: "flea_elimination_two_visit",
     fleaComplexity: "light",
@@ -3163,8 +3207,7 @@ function EstimateToolViewV2({
       "svcWasp",
       "svcRoach",
       "svcFireAnt",
-      "svcTickControl",
-      "svcBedbug",
+      "svcTickControl", "svcBedbug", "svcBeetle",
       "svcExclusion",
       "svcRodentGuarantee",
     ];
@@ -3382,7 +3425,7 @@ function EstimateToolViewV2({
   // Keyed by estimate id so it never applies to another estimate on screen.
   const [moveEstimate, setMoveEstimate] = useState(null);
   useEffect(() => {
-    if (!editMode || !/^#estimate-(customer|services|pricing|review)$/.test(window.location.hash)) return;
+    if (!editMode || !FORM_SECTION_HASH.test(window.location.hash)) return;
     requestAnimationFrame(() => document.querySelector(window.location.hash)?.scrollIntoView({ block: "start" }));
   }, [editMode?.id]);
   const [saveError, setSaveError] = useState("");
@@ -5411,13 +5454,10 @@ function EstimateToolViewV2({
       if (form.svcRodentSanitation) selectedServices.push("RODENT_SANITATION");
       if (form.svcRodentDeadAnimal) selectedServices.push("RODENT_DEAD_ANIMAL");
       if (form.svcFlea || form.svcFleaExterior) selectedServices.push("FLEA");
-      if (form.svcFireAnt) selectedServices.push("FIRE_ANT");
-      if (form.svcTickControl) selectedServices.push("TICK_CONTROL");
-      if (form.svcWasp) selectedServices.push("STING");
-      if (form.svcRoach) selectedServices.push(roachSale(form));
-      if (form.svcBedbug) selectedServices.push("BEDBUG");
-      if (form.svcExclusion) selectedServices.push("EXCLUSION");
-      if (form.svcRodentGuarantee) selectedServices.push("RODENT_GUARANTEE");
+      selectedServices.push(...[
+        ["svcFireAnt", "FIRE_ANT"], ["svcTickControl", "TICK_CONTROL"], ["svcWasp", "STING"], ["svcRoach", roachSale(form)],
+        ["svcBedbug", "BEDBUG"], ["svcBeetle", "POWDERPOST_BEETLE"], ["svcExclusion", "EXCLUSION"], ["svcRodentGuarantee", "RODENT_GUARANTEE"],
+      ].filter(([key]) => form[key]).map(([, service]) => service));
 
       const manualDiscountType =
         overrides.manualDiscountType ?? form.manualDiscountType;
@@ -5683,6 +5723,7 @@ function EstimateToolViewV2({
         } : {}),
         ...(form.svcFireAnt ? { fireAntAreaSqFt: parsePositiveNumber(form.fireAntAreaSqFt) || undefined } : {}),
         ...(form.svcTickControl ? { tickAreaSqFt: parsePositiveNumber(form.tickAreaSqFt) || undefined } : {}),
+        ...beetleRequestOptions(form),
         preslabSqft, preslabFooters: preslabFootersFromForm(form),
         preslabProductKey: form.preslabProductKey || "termidor_sc",
         preslabLabelConfirmed: !!form.preslabLabelConfirmed,
@@ -5702,7 +5743,7 @@ function EstimateToolViewV2({
         bedbugPrepStatus: form.bedbugPrepStatus || "ready",
         bedbugOccupancyType: form.bedbugOccupancyType || "singleFamily",
         bedbugEquipment: form.bedbugEquipment || "INHOUSE",
-        bedbugHeatScope: form.bedbugHeatScope || "ROOMS_ONLY",
+        bedbugHeatScope: form.bedbugHeatScope || "ROOMS_ONLY", bedbugHeatAreaSqFt: form.bedbugHeatAreaSqFt,
         bedbugSubcontractCost: form.bedbugSubcontractCost,
         exclStandardWireMesh: parseInt(form.exclStandardWireMesh, 10) || 0,
         exclAdvancedWireMesh: parseInt(form.exclAdvancedWireMesh, 10) || 0,
@@ -5867,9 +5908,11 @@ function EstimateToolViewV2({
         delete profile.measuredTurfSf;
       }
       if (trenchingPerimeterLF) profile.perimeterLF = trenchingPerimeterLF;
-      if (boracareSqft) {
+      // Beetle work on bare wood is Bora-Care priced from its own floor or wall size, never from the attic.
+      const beetleWithoutBoracare = !!form.svcBeetle && !form.svcBoracare;
+      if (boracareSqft && !beetleWithoutBoracare) {
         profile.atticSqFt = boracareSqft;
-      } else if (form.svcBoracare) {
+      } else if (form.svcBoracare || beetleWithoutBoracare) {
         // Surface-treatment (or attic-cleared) Bora-Care quote: don't inherit a
         // stale lookup attic value, or a surface-only job would be priced as
         // attic+surface. An invalid attic entry is still sent raw via options so
@@ -6547,11 +6590,11 @@ function EstimateToolViewV2({
     <FormCtx.Provider value={formCtx}>
       <UiSurface density="comfortable" className="estimate-builder">
       {dialog}
-      <EstimateViews sayIt={sayIt} startOnDetails={moveId || seed.groupAnchorId || (editEstimateId && !walkupScope)} restoredAt={restoredAt}
+      <EstimateViews sayIt={sayIt} startOnDetails={moveId || seed.groupAnchorId || (editEstimateId && FORM_SECTION_HASH.test(window.location.hash))} opensSaved={Boolean(editEstimateId)} restoredAt={restoredAt}
         onDiscardDraft={() => startNew("Discard this restored quote draft?")} onBack={async () => { if (!dirty || await confirmLeave()) onBack?.(); }}
-        builder={{ form, set, toggle, ask, estimate, editMode, dirty, savedId, savedViewUrl, saveError, reopenNotice, lookupStatus, generating, saving, sending, isWalkup: isWalkupScope, quoteRequired: presentQuoteRequired,
+        builder={{ form, set, toggle, ask, estimate, editMode, addressUnverified, dirty, savedId, savedViewUrl, saveError, reopenNotice, lookupStatus, generating, saving, sending, isWalkup: isWalkupScope, quoteRequired: presentQuoteRequired,
           generate: doGenerate, save: () => doSave(), send: reviewAndSend, openProposalBuilder, lookup: doLookup, busy: generateBusy, loadError: editLoadError, retryLoad: () => setEditLoadAttempt((n) => n + 1),
-          profile: enrichedProfile, lawnSqFt: effectiveTurfSqFt, lawnSource: lawnSizeSource(form), commercial: commercialDetected, scopeQuestion, scopeStaleNotice: SCOPE_STALE_NOTICE, answerScope, discountPresets, discountsReady, applyDiscount: applyDiscountPreset, flags: { misting: mistingAvailability.available === true, deadAnimal: deadAnimalAvailable },
+          profile: enrichedProfile, satellite: satelliteData, lawnSqFt: effectiveTurfSqFt, lawnSource: lawnSizeSource(form), cageSizes: poolCageSizeOptions(cageTwoSizes, loadedCageSize).map((size) => [size.value, size.label]), commercial: commercialDetected, scopeQuestion, scopeStaleNotice: SCOPE_STALE_NOTICE, answerScope, discountPresets, discountsReady, applyDiscount: applyDiscountPreset, flags: { misting: mistingAvailability.available === true, deadAnimal: deadAnimalAvailable },
           who: { search: customerSearch, setSearch: setCustomerSearch, customers, leads: leadMatches, status: customerSearchStatus, leadStatus: leadSearchStatus, canChange: canUnlink && !moveMode, canPickLead: canChangeLeadLink, pickCustomer: (row) => applyCustomerLink(row, { adoptAddress: true }), pickLead: applyLeadLink } }}>
       <OfficeOnly hide={isWalkupScope}>{form.customerPhone && <Button variant="primary" className="mb-3" onClick={(event) => { event.currentTarget.focus(); void openEstimateMessages(form, openMessages); }}>Message contact</Button>}</OfficeOnly>
       <EstimateSections />
@@ -6996,7 +7039,7 @@ function EstimateToolViewV2({
                       // lead linkage intentionally survives Clear All; product
                       // choices keep their defaults.)
                       termiteFootprintSqFt: "",
-                      termitePerimeterLF: "",
+                      termitePerimeterLF: "", ...BEETLE_DEFAULTS,
                       boracareSqft: "",
                       boracareSurfaceLinearFt: "",
                       boracareSurfaceHeightFt: "",
@@ -9048,8 +9091,10 @@ function EstimateToolViewV2({
                       )}</OfficeOnly>
                     </div>
                   )}
+                  <BedBugHeatArea estimate={estimate} />
                 </div>
               )}
+              <BeetleFields form={form} isWalkupScope={isWalkupScope} estimate={estimate} />
               <SubGroupLabel className="mt-3">Rodent</SubGroupLabel>{" "}
               <div className="space-y-2">
               <div className="rounded-xs border-hairline border-zinc-200 bg-zinc-50/50 px-3 py-2">

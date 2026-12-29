@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
 import { render, screen, fireEvent, waitFor, within, cleanup } from "@testing-library/react";
 import { BrowserRouter } from "react-router-dom";
 import AccountingPage from "./AccountingPage";
@@ -18,7 +17,6 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
   const originalFetch = global.fetch;
 
   beforeEach(() => {
-  _resetAdminReadCacheForTests();
     localStorage.setItem("waves_admin_token", "test-token");
   });
 

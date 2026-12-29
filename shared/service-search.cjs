@@ -63,6 +63,8 @@ const SERVICE_SEARCH_ALIASES = Object.freeze({
   mosquito_misting_service: ['mist', 'misting', 'nozzle', 'tank'],
   mosquito_misting_refill: ['mist', 'misting', 'nozzle', 'tank'],
   bora_care: ['boracare', 'borate', 'wood', 'beetle', 'termite'],
+  powderpost_beetle: ['powder post', 'beetles', 'wood', 'heat'],
+  powderpost_beetle_furniture: ['powder post', 'beetles', 'wood', 'chamber'],
   foam_drill: ['drywood', 'spot foam', 'drill'],
   foam_recurring: ['drywood', 'spot foam', 'drill'],
   termite_slab_pretreat: ['preslab', 'pre-slab', 'new construction', 'slab'],

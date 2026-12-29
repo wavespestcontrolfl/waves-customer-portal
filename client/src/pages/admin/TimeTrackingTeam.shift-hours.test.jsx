@@ -3,6 +3,7 @@ import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { _resetAdminReadCacheForTests } from '../../lib/adminReadCache';
 
 vi.mock('../../components/AddressAutocomplete', () => ({ default: () => null }));
 
@@ -49,6 +50,7 @@ const end = () => screen.getByLabelText('Shift end');
 
 describe('TeamTab shift hours', () => {
   beforeEach(() => {
+    _resetAdminReadCacheForTests();
     localStorage.clear();
     localStorage.setItem('waves_admin_token', 'admin-token');
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));

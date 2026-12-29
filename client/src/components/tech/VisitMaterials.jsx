@@ -4,11 +4,12 @@
 // What a visit used that is not a product on its report, so it comes off stock (owner 2026-12-28, "everything to come off stock").
 // Tapped, never typed (same day): −1 and +1 for what is counted, the size of a piece of wire mesh, and a slide for how much sealant went. The server lists the items
 // (services/visit-stock-usage.js). All optional: none is on the report or holds Complete.
-import React, { useId, useState } from 'react';
+import React, { useId } from 'react';
 import { Button } from '../ui';
 import { RateSlider } from '../admin/MixParts';
 import { BesideProductPhoto } from '../ProductPhoto';
 import { Chip } from './FastCompleteParts';
+import { useDraftState } from '../../hooks/useSheetDraft';
 
 const MOST = 999;
 const SEALANT_STEPS = [[0, '0'], [0.25, '¼'], [0.5, '½'], [0.75, '¾'], [1, '1'], [2, '2'], [3, '3'], [4, '4']].map(([amount, label]) => ({ amount, label }));
@@ -17,24 +18,32 @@ const restoredAmounts = (saved) => Object.fromEntries((Array.isArray(saved) ? sa
 
 /** `items`: [{ label, productIds, step, slide, choices }]. `card(locked)` draws them, `field()` is what the completion sends (nothing when none was used). */
 export function useVisitMaterials({ items = [], restored }) {
-  const [amounts, setAmounts] = useState(() => restoredAmounts(restored?.materialsUsed));
-  const field = () => {
-    const materialsUsed = items.flatMap(({ productIds }) => productIds).map((productId) => ({ productId, amount: amounts[productId] })).filter(({ amount }) => amount > 0);
-    return materialsUsed.length ? { materialsUsed } : {};
-  };
-  const pick = (item, amount) => setAmounts((prev) => ({ ...prev, ...Object.fromEntries(item.productIds.map((id) => [id, amount])) }));
-  const card = (locked) => (items.length > 0 ? <Materials items={items} amounts={amounts} locked={locked} onPick={pick} /> : null);
+  const [amounts, setAmounts] = useDraftState('materials', () => restoredAmounts(restored?.materialsUsed));
+  const field = () => materialsField(items, amounts);
+  const card = (locked) => <VisitMaterialsCard items={items} amounts={amounts} locked={locked} onChange={setAmounts} />;
   return { field, card };
+}
+
+/** What the completion sends for `amounts`, a map of product id to amount: nothing when none was used. */
+export function materialsField(items, amounts) {
+  const materialsUsed = items.flatMap(({ productIds }) => productIds).map((productId) => ({ productId, amount: amounts[productId] })).filter(({ amount }) => amount > 0);
+  return materialsUsed.length ? { materialsUsed } : {};
+}
+
+/** The lines, for a form that keeps `amounts` itself. `onChange` gets an updater. */
+export function VisitMaterialsCard({ title = 'Materials used', items, amounts, locked, onChange }) {
+  const pick = (item, amount) => onChange((prev) => ({ ...prev, ...Object.fromEntries(item.productIds.map((id) => [id, amount])) }));
+  return items.length > 0 ? <Materials title={title} items={items} amounts={amounts} locked={locked} onPick={pick} /> : null;
 }
 
 const lineFor = (item) => (item.slide && SlideLine) || (item.choices && SizeLine) || CountLine;
 
-function Materials({ items, amounts, locked, onPick }) {
+function Materials({ title, items, amounts, locked, onPick }) {
   const id = useId();
   return (
     <section aria-labelledby={id}>
-      <h3 id={id} className="tech-visit-section-title">Materials used</h3>
-      <div className="mb-4 grid gap-3">
+      <h3 id={id} className="tech-visit-section-title">{title}</h3>
+      <div className="tech-material-lines mb-4 grid gap-3">
         {items.map((item) => {
           const Line = lineFor(item);
           return <Line key={item.label} item={item} amount={amounts[item.productIds[0]] || 0} locked={locked} onPick={(amount) => onPick(item, amount)} />;
@@ -44,19 +53,20 @@ function Materials({ items, amounts, locked, onPick }) {
   );
 }
 
-const Name = ({ item, children }) => (
+const Name = ({ item }) => (
   <BesideProductPhoto productId={item.productIds[0]}>
-    <div className="tech-wrapup-stepper-text"><span>{item.label}</span>{children}</div>
+    <span className="tech-wrapup-stepper-text">{item.label}</span>
   </BesideProductPhoto>
 );
 
 function CountLine({ item, amount, locked, onPick }) {
-  const { label, step } = item;
+  const { label, step, least = 0, most = MOST } = item;
   return (
     <div className="tech-wrapup-stepper">
-      <Name item={item}><span className="tech-wrapup-stepper-value" role="status">{amount}</span></Name>
-      <Button type="button" variant="row" className="tech-visit-action" aria-label={`${step} less: ${label}`} disabled={locked || amount <= 0} onClick={() => onPick(Math.max(0, amount - step))}>{`−${step}`}</Button>
-      <Button type="button" variant="row" className="tech-visit-action" aria-label={`${step} more: ${label}`} disabled={locked || amount >= MOST} onClick={() => onPick(Math.min(MOST, amount + step))}>{`+${step}`}</Button>
+      <Name item={item} />
+      <Button type="button" variant="row" className="tech-visit-action" aria-label={`${step} less: ${label}`} disabled={locked || amount <= least} onClick={() => onPick(Math.max(least, amount - step))}>{`−${step}`}</Button>
+      <span className="tech-material-count" role="status">{String(amount).replace('-', '−')}</span>
+      <Button type="button" variant="row" className="tech-visit-action" aria-label={`${step} more: ${label}`} disabled={locked || amount >= most} onClick={() => onPick(Math.min(most, amount + step))}>{`+${step}`}</Button>
     </div>
   );
 }

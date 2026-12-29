@@ -16,7 +16,6 @@
   "client/src/components/schedule/SeriesMoveNotice.jsx": 1,
   "client/src/components/schedule/TimeGridDays.jsx": 1,
   "client/src/components/tech/CreateProjectModal.jsx": 1,
-  "client/src/components/tech/FastCompleteAssessmentSheet.jsx": 1,
   "client/src/components/tech/FastCompleteLawnReserviceSheet.jsx": 1,
   "client/src/components/tech/FastCompleteReserviceAsks.jsx": 1,
   "client/src/components/tech/FastCompleteSheet.jsx": 1,
@@ -37,10 +36,8 @@
   "client/src/pages/admin/ProtocolReferenceTabV2.jsx": 1,
   "client/src/pages/admin/SchedulePage.jsx": 1,
   "client/src/pages/admin/SettingsPage.jsx": 1,
+  "client/src/pages/admin/accounting/ChartOfAccountsTab.jsx": 1,
   "client/src/pages/admin/email/EmailMailbox.jsx": 1,
   "client/src/pages/admin/seo/seoRequests.jsx": 1,
-  "client/src/pages/admin/staff/DashboardTab.jsx": 1,
-  "client/src/pages/admin/staff/TeamRoster.jsx": 1,
-  "client/src/pages/admin/staff/TimesheetTab.jsx": 1,
   "client/src/pages/admin/truck/TruckSheet.jsx": 1
 }

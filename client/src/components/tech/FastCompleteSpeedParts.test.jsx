@@ -32,12 +32,12 @@ describe('StopClockBadge', () => {
 
     const { rerender } = render(<StopClockBadge since="2026-12-01T10:12:00Z" standardMinutes={25} />);
     const under = screen.getByLabelText('Stop clock 18 of 25 minute standard');
-    expect(under.textContent).toBe('18m / 25m');
+    expect(under.textContent).toBe('of 25 min');
     expect(under.className).not.toContain('tech-clock-badge--over');
 
     rerender(<StopClockBadge since="2026-12-01T10:00:00Z" standardMinutes={25} />);
     const over = screen.getByLabelText('Stop clock 30 of 25 minute standard');
-    expect(over.textContent).toBe('30m / 25m');
+    expect(over.textContent).toBe('of 25 min');
     expect(over.className).toContain('tech-clock-badge--over');
   });
 

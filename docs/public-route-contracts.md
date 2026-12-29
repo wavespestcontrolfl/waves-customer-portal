@@ -10569,6 +10569,22 @@ request's own capture family, and a broken/canceled chain walks the
 generation salt as before. Treat the token, the verification
 gates, the selection/mint transaction, the replacement lock, and the
 claim mechanics as security-critical.
+**Save-only links (the card screen, `GATE_IN_PERSON_CARD`, owner 2026-12-29):** a
+`kind='customer'` row with `save_only = true` (additive boolean, default false) is the
+page for a customer on annual prepay, monthly dues or a one-time job. Same token, routes,
+headers, limiter and 30-day expiry. The GET payload is `{ kind: 'customer', saveOnly: true,
+state, firstName }` plus the card form fields when `ready`, always
+`paymentMethodTypes: ['card']`. The page also sends `?saveOnlyConsentTextVersion=` (the
+save-only text it renders); for these rows only, another version or none gets the same 409
+`CONSENT_VERSION_STALE` before any mint. `/complete` saves the card with Auto Pay off,
+records what the customer saw in the audit log and writes no payment-method consent;
+`/replace-intent` is refused with `request_closed`. `secured` renders while the saved
+method still exists. A row closes when the customer is archived or someone else pays for
+the visit it was opened from (`opened_visit_id`). **Terms on a customer's link (same gate):** when staff open the card screen for
+a visit whose own card page is over (on site, past or unpriced) and whose estimate still
+needs its terms, the customer's link (save-only or Auto Pay) is marked
+`in_person_terms_required` with `opened_visit_id`, and `terms`, `consumerNotice`,
+`/accept-terms` and the `/complete` refusal below apply to it for that visit. Rows without the flag are byte-identical to before.
 **Estimate terms at the table (Book at the Table, `GATE_IN_PERSON_CARD`, owner
 2026-11-02):** when staff open the in-person card step for a visit whose estimate
 they accepted but that records no acceptance terms, the visit's pending request is
@@ -10578,7 +10594,7 @@ false; texted requests are never marked). For a marked request that is `ready` o
 the owner's in hand-off mode; no query param, no sign-in), `terms: { estimateRef,
 version, scope, lines }` (`scope` = `'plan' | 'base'`; `lines` = the current terms for
 the estimate's scope, verbatim) until they are recorded, and `consumerNotice: { text }`
-when the accepted estimate needs the Florida consumer notice (a termite/WDO line, no signed notice on file; informational, the form is signed
+when the accepted estimate needs the Florida consumer notice (a termite/WDO line, powderpost beetles included, no signed notice on file; informational, the form is signed
 separately, no tick; independent of `terms`, which exclude termite/WDO estimates).
 While `terms` rides a `prepay_selected` payload, its `payUrl` is `null` (the customer may
 have chosen prepay before the request was marked; the pay link returns once the terms are

@@ -30,11 +30,12 @@ describe('the order in a tab', () => {
   });
 });
 
-test('a soil wetting agent and a dye have their own cards; the surfactant the boxes add has none', () => {
+test('a soil wetting agent and a dye have their own cards; a surfactant has none until it is on a visit where no box shows it', () => {
   const catalog = [stocked('Dispatch Sprayable Wetting Agent', 'adjuvant', '9'), stocked('LESCO-Wet Plus Nonionic Wetting Agent', 'adjuvant', '9'), stocked('LESCO Tracker Green Spray Indicator Dye', 'adjuvant', '9'), stocked('LESCO 90/10 Nonionic Surfactant', 'adjuvant', '9')];
-  const names = (tab, monthIds = []) => productsForTab(tab, { catalog, monthIds, onIds: [] }).map(({ id }) => id);
+  const names = (tab, monthIds = [], onIds = []) => productsForTab(tab, { catalog, monthIds, onIds }).map(({ id }) => id);
   expect(names('Fertilizer')).toEqual(['Dispatch Sprayable Wetting Agent', 'LESCO-Wet Plus Nonionic Wetting Agent']);
   expect(names('Herbicide', ['LESCO 90/10 Nonionic Surfactant'])).toEqual(['LESCO Tracker Green Spray Indicator Dye']);
+  expect(names('Herbicide', [], ['LESCO 90/10 Nonionic Surfactant'])).toEqual(['LESCO 90/10 Nonionic Surfactant', 'LESCO Tracker Green Spray Indicator Dye']);
 });
 
 describe('the surfactant box', () => {

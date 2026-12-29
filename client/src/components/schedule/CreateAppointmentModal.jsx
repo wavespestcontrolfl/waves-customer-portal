@@ -5419,15 +5419,14 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
       // the operator so they can record the win from the Estimates page.
       showBookingWarnings(apptWarnings, 'Appointment saved.\n\n');
       notePhotos.save(submitCustomerId);
-      // "Show the code": keep the modal open on the Booked sheet. The callers close on a non-background
-      // report, so report the save as background (their lists still refresh) and let the sheet's Done close.
+      // "Show the code": keep the modal open on the card screen. The callers close on a non-background
+      // report, so report the save as background (their lists still refresh) and let the screen's X close.
       // The card request belongs to the booking's FIRST group (the parent visit
       // the confirmation text and card link also ride on). Its id and lines come
       // from the same group, held across retries in createdGroupKeysRef.
       const firstGroup = groups[0];
       const firstCommitted = firstGroup ? createdGroupKeysRef.current.get(groupKey(firstGroup)) : null;
       if (inPersonAvailable && cardHere && firstCommitted?.id && submitIsCurrent()) {
-        const bookedEstimateAccepted = Array.from(createdGroupKeysRef.current.values()).some((r) => r?.estimateAccepted);
         createdGroupKeysRef.current = new Map();
         committedGroupPricesRef.current = new Map();
         committedLineIdsRef.current = new Set();
@@ -5437,12 +5436,6 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
         onChange?.(bookedAppointment, { background: true });
         setBookedSheet({
           visitId: firstCommitted.id,
-          date: apptDate,
-          time: (HOURLY_TIME_OPTIONS.find((o) => o.value === windowStart) || {}).label || windowStart,
-          serviceName: firstGroup.lines.map((line) => line.name).filter(Boolean).join(' + '),
-          estimateAccepted: bookedEstimateAccepted,
-          estimateRef: linkedEstimate?.estimateSlug || null,
-          confirmationText: !!sendSms,
           firstName: selectedCustomer?.firstName || selectedCustomer?.first_name || '',
         });
         return true;

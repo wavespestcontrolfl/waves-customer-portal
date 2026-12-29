@@ -302,9 +302,12 @@ function qualifyingJobs(database, { includeExpanded = false } = {}) {
     .whereRaw('s.is_callback IS DISTINCT FROM true')
     .whereRaw('s.followup_included IS DISTINCT FROM true');
   if (expanded) {
-    // Exclude inspections/assessments already marked won in consultation_outcomes
-    // (e.g. customer accepted a one-time estimate before another visit was booked).
-    query.whereRaw("NOT EXISTS (SELECT 1 FROM consultation_outcomes co WHERE co.scheduled_service_id = s.id AND co.outcome = 'won')");
+    // An assessment whose customer accepted an estimate on or after its day has sold: the estimate says so
+    // (owner 2026-12-29), also a one-time one with no visit booked yet. Ownership is the shared estimate rule.
+    const { estimateOwnershipSql } = require('./call-commitments');
+    query.whereRaw(`NOT (COALESCE(s.service_key_snapshot, sv.service_key) = ANY(?) AND EXISTS (
+      SELECT 1 FROM estimates WHERE ${estimateOwnershipSql('s.customer_id')} AND estimates.status = 'accepted'
+        AND (COALESCE(estimates.accepted_at, estimates.updated_at) AT TIME ZONE 'America/New_York')::date >= s.scheduled_date))`, [[...FREE_ASSESSMENT_SERVICE_KEYS]]);
   }
   return query;
 }
@@ -1833,6 +1836,6 @@ module.exports = {
   TEMPLATE_VARIABLES,
   _test: {
     defaultDeps, offerPayload, sampleKey, offerKey, reminderKey, officeItemKey, PRICE_SETTINGS_ALERT_KEY, REMINDER_WINDOW,
-    isTermiteEstimateRow, recentOrAcceptedTermiteEstimate,
+    isTermiteEstimateRow, recentOrAcceptedTermiteEstimate, dueJobsPage,
   },
 };

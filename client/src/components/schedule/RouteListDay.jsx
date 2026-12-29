@@ -207,7 +207,7 @@ function StopLine({ service, onEdit, onViewCustomer, owesCompletion }) {
       >
         <StopTime plan={plan} bookedStart={bookedStart} />
         <span className="font-medium truncate min-w-0 flex-1 basis-40">{name}</span>
-        <NoCardMark show={service.noCardOnFile} size={18} />
+        <NoCardMark service={service} size={18} />
         <span className="opacity-80 truncate min-w-0 basis-32 shrink">{serviceDisplayName(service)}</span>
         {plan && <span className="u-nums shrink-0 opacity-80" data-testid="stop-minutes">{plan.minutes} min</span>}
         {drive && <span className="u-nums shrink-0 opacity-70">{drive}</span>}

@@ -1,7 +1,7 @@
 // client/src/components/tech/FastCompleteSpeedParts.jsx
 //
 // Shared Phase 1A speed primitives for tech closeout sheets:
-// - StopClockBadge: live elapsed minutes vs. service standard (25m / 20m)
+// - StopClockBadge: the service's standard minutes after the time on-site (of 20 min), marked once the visit runs over
 // - CollapsibleWrapUp: Send an estimate + consolidated Wrap-up
 // - UndoSendCountdownBar & StagedSheetBody: 60s server-held Undo Send + Tech #2 preview guard
 import React, { useEffect, useRef, useState } from 'react';
@@ -37,7 +37,7 @@ export function StopClockBadge({ since, service, standardMinutes, enabled = true
       className={cn('tech-clock-badge', over && 'tech-clock-badge--over')}
       aria-label={`Stop clock ${minutes} of ${standardMinutes} minute standard`}
     >
-      {`${minutes}m / ${standardMinutes}m`}
+      {`of ${standardMinutes} min`}
     </span>
   );
 }
@@ -98,7 +98,7 @@ export function OvernightTimerChips({ since, service, value = null, locked = fal
 export function ClockHeader({ enabled = true, since, service, standardMinutes, children }) {
   if (!enabled) return children;
   return (
-    <div className="tech-visit-section-head">
+    <div className="tech-clock-head">
       {children}
       <StopClockBadge since={since} service={service} standardMinutes={standardMinutes} />
     </div>

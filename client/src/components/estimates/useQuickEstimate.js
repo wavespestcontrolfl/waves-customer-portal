@@ -12,14 +12,16 @@ const hasLawnSize = (tool) => Number(tool.form.lotSqFt) > 0 || tool.lawnSqFt > 0
 
 // Priced from their own inputs when they are the only service (lib/estimate-footprint.js). Everything else needs the
 // home or the lot: Generate refuses without one of them, also when the lawn was measured.
-const PRICED_ALONE = new Set(['svcBedbug', 'svcPreslab', 'svcBoracare', 'svcFoamRecurring', 'svcMisting', 'svcFireAnt', 'svcTickControl', 'svcPlugging']);
+const PRICED_ALONE = new Set(['svcBedbug', 'svcBeetle', 'svcPreslab', 'svcBoracare', 'svcFoamRecurring', 'svcMisting', 'svcFireAnt', 'svcTickControl', 'svcPlugging']);
 // A vehicle's cockroach treatment is one flat price; a home's reads the home.
 const isVehicle = (tool, service) => service.key === 'svcRoach' && tool.form.roachPlace === 'VEHICLE' && !tool.commercial;
 const pricedAlone = (tool, service) => PRICED_ALONE.has(service.key) || isVehicle(tool, service);
 const needsFootprint = (tool, services) => services.length > 1 || (services.length === 1 && !pricedAlone(tool, services[0]));
 
-function sizeQuestion(tool, services) {
-  if (tool.lookupStatus.type === 'loading' || tool.lookupStatus.type === '') return null;
+// Asked once the lookup is over. A saved estimate has none (`onFile`), so it asks once its price is gone.
+function sizeQuestion(tool, services, onFile) {
+  const { type } = tool.lookupStatus;
+  if (type === 'loading' || (type === '' && !(onFile && !tool.estimate))) return null;
   if (services.some((service) => service.size === 'home' && !isVehicle(tool, service)) && !hasHomeSize(tool.form)) return { field: 'homeSqFt', label: `How many sq ft is the ${tool.commercial ? 'building' : 'home'}?`, number: true };
   if (needsFootprint(tool, services) && !hasHomeSize(tool.form) && !(Number(tool.form.lotSqFt) > 0)) return { field: 'lotSqFt', label: 'How many sq ft is the lot?', number: true };
   if (services.some((service) => service.size === 'lawn') && !hasLawnSize(tool)) return { field: 'measuredTurfSf', label: 'How many sq ft is the lawn?', number: true };
@@ -27,19 +29,27 @@ function sizeQuestion(tool, services) {
 }
 
 // The first thing that must be answered before there is a price.
-function firstQuestion(tool, services, fresh, answered) {
+function firstQuestion(tool, services, { fresh, answered }, onFile) {
   // A question the form already fills with a guess is asked only for a service added on this screen.
   const settled = { has: (id) => !fresh.has(id.split('.')[0]) || answered.has(id) };
   for (const service of services) {
     const question = openQuestion(service, tool.form, settled);
     if (question) return { service, ...question };
   }
-  return sizeQuestion(tool, services);
+  return sizeQuestion(tool, services, onFile);
+}
+
+// A saved estimate keeps the sizes it was saved with. It looks the property up only at a new address, or when a service
+// is added and it has no size at all.
+function useSizesOnFile(tool, fresh) {
+  const [openedAt] = useState(() => (tool.editMode ? tool.form.address : null));
+  const sized = hasHomeSize(tool.form) || Number(tool.form.lotSqFt) > 0;
+  return openedAt !== null && openedAt === tool.form.address && (sized || !fresh.size);
 }
 
 // Look up the property once somebody picked a service: the lookup costs money, so opening the screen does not start one.
-function usePropertyLookup(tool, services) {
-  const wanted = services.length > 0 && !tool.busy && Boolean(tool.form.address?.trim()) && !tool.hasProfile && tool.lookupStatus.type === '';
+function usePropertyLookup(tool, services, onFile) {
+  const wanted = !onFile && services.length > 0 && !tool.busy && Boolean(tool.form.address?.trim()) && !tool.hasProfile && tool.lookupStatus.type === '';
   const lookup = useRef(tool.lookup);
   lookup.current = tool.lookup;
   useEffect(() => { if (wanted) void lookup.current(); }, [wanted, tool.form.address]);
@@ -178,11 +188,12 @@ export default function useQuickEstimate(tool) {
     return read;
   };
 
-  usePropertyLookup(tool, services);
-  const question = firstQuestion(tool, services, edits.fresh, edits.answered);
+  const onFile = useSizesOnFile(tool, edits.fresh);
+  usePropertyLookup(tool, services, onFile);
+  const question = firstQuestion(tool, services, edits, onFile);
   const held = Boolean(question || issues.length || tool.scopeOpen || foreignDiscount);
   const looking = tool.lookupStatus.type === 'loading';
-  const settled = tool.hasProfile || tool.lookupStatus.type === 'ok' || tool.lookupStatus.type === 'err' || !tool.form.address?.trim();
+  const settled = onFile || tool.hasProfile || tool.lookupStatus.type === 'ok' || tool.lookupStatus.type === 'err' || !tool.form.address?.trim();
   const price = useAutoPrice(tool, services.length > 0 && !held && settled);
   const finish = useFinish(tool);
 

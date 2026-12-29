@@ -65,7 +65,7 @@ do not fabricate sequential actual service times from a costing allocation.
 
 - `services/visit-groups.js`: stop identity, membership locks, frozen membership,
   movement, reminder fanout, and refusal of legacy completion when a packet exists.
-- `services/visit-combine.js`: office grouping and sequential service placement.
+- `services/visit-combine.js` (removed 2026-10-22, #6479): office grouping. New grouped visits are retired.
 - `services/appointment-reminders.js` and its existing database sync/promotion
   functions: one shared arrival promise, reminder ownership, and cancellation
   handoff, including customers outside the Phase 1 visit-grouping cohort.

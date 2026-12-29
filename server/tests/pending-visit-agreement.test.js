@@ -222,6 +222,45 @@ describe('pending-visit-agreement (pre-visit status + admin resend)', () => {
     expect(mismatched.status).toBe('missing');
   });
 
+  test('a beetle heat visit is covered by the beetle heat agreement, never by a termite or Bora-Care one', async () => {
+    const visit = { id: 'v', customer_id: 'cust-1', service_type: 'Powderpost Beetle Treatment Service', service_key_snapshot: 'powderpost_beetle' };
+    const completionProfile = { category: 'termite' };
+    expect(visitAgreementScope({ serviceType: visit.service_type, serviceKey: 'powderpost_beetle', completionProfile })).toEqual({ family: 'beetle_heat', requiresWrittenAgreement: true });
+    const signed = (document_template_key, title) => ({
+      id: 'ctr', customer_id: 'cust-1', contract_type: 'document_template', document_template_key, title, document_template_category: 'service_agreement',
+      status: 'signed', requires_signature_snapshot: true, created_at: '2026-12-10T12:00:00Z',
+    });
+    const statusWith = async (contract, of = visit) => (await loadVisitAgreementStatus(of, { db: createMockDb({ contracts: [contract] }), completionProfile, now: NOW })).status;
+    const beetle = signed('service_agreement.powderpost_beetle_heat', 'Powderpost Beetle Heat Treatment Agreement');
+    expect(await statusWith(beetle)).toBe('ok');
+    expect(await statusWith({ ...beetle, status: 'sent' })).toBe('unsigned');
+    expect(await statusWith(signed('service_agreement.termite_bait', 'Termite Bait Station Agreement'))).toBe('missing');
+    expect(await statusWith(signed('service_agreement.bora_care', 'Bora-Care Wood Treatment Agreement'))).toBe('missing');
+    const termiteVisit = { ...visit, service_type: 'Termite Bait Station System', service_key_snapshot: 'termite_bait' };
+    expect(await statusWith(beetle, termiteVisit)).toBe('missing');
+  });
+
+  test('beetle furniture sent out asks for no agreement, and still shows one linked to the visit', async () => {
+    const visit = { id: 'v', customer_id: 'cust-1', service_type: 'Powderpost Beetle Furniture Treatment Service', service_key_snapshot: 'powderpost_beetle_furniture' };
+    const contract = {
+      id: 'ctr', customer_id: 'cust-1', contract_type: 'document_template', title: 'Termite Bait Station Agreement', status: 'sent', requires_signature_snapshot: true, created_at: '2026-12-10T12:00:00Z',
+    };
+    const statusWith = (row) => loadVisitAgreementStatus(visit, { db: createMockDb({ contracts: [row] }), completionProfile: { category: 'termite' }, now: NOW });
+    expect(await statusWith(contract)).toMatchObject({ status: 'ok', requiresAgreement: false, contracts: [] });
+    expect(await statusWith({ ...contract, document_variables_snapshot: { visit_id: 'v' } })).toMatchObject({ status: 'unsigned', contracts: [{ id: 'ctr' }] });
+  });
+
+  test.each([
+    ['Termite Bait Station System', 'termite_bait', 'termite', 'termite_program', true],
+    ['Termite and Powderpost Beetle Treatment', '', 'termite', 'termite_program', true],
+    ['Annual Bond Renewal', '', 'termite', 'termite_program', true],
+    ['Bora-Care for Powderpost Beetles', 'bora_care', 'termite', 'wood_treatment', true],
+    ['WDO Inspection', 'wdo_inspection', 'termite', 'wdo_inspection', false],
+    ['Bed Bug Treatment Service', 'bed_bug_treatment', 'specialty', 'bed_bug', false],
+  ])('%s is sorted as it was before beetle work had its own agreement', (serviceType, serviceKey, category, family, requiresWrittenAgreement) => {
+    expect(visitAgreementScope({ serviceType, serviceKey, completionProfile: { category } })).toEqual({ family, requiresWrittenAgreement });
+  });
+
   test('resendVisitAgreementEmail enforces customer ownership, rejects signed contracts, and masks recipient email', async () => {
     const deliver = jest.fn(async () => ({ ok: true, delivery: { recipient: 'maija@example.com' } }));
     const db = createMockDb({

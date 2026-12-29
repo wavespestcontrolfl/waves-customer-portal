@@ -9,7 +9,7 @@
  *   pest        the month's insecticides, each "if needed": what is found on site picks one
  *   fungicide   the month's fungicides, the same way
  *
- * A visit nobody picked a treatment for lists no products: the plan's own feeding is not what was sold.
+ * A visit nobody picked a treatment for lists no products and no steps: the plan's own feeding is not what was sold.
  */
 const { weedMixGroup, SURFACTANT_CHECK_NOTE } = require('./lawn-weed-mix');
 
@@ -50,10 +50,14 @@ function ownBlocks(blocks, lines, treatment) {
   return blocks.filter((block) => (block.productId ? listed.has(idOf(block.productId)) : treatment === 'fertilizer' || !FEEDING_BANS.includes(block.code)));
 }
 
+// The month's step as this visit's own: the plan's title, steps and notes are about its feeding and its spots, so only a feeding keeps the
+// notes of the month (its nitrogen, its fertilizer safety). The lawn card is built from the visit's lines (lawn-card.js).
+const ownProcedure = (procedure, treatment) => procedure && { ...procedure, notes: [], ...(treatment !== 'fertilizer' && { title: null, objective: null, visitNotes: [], steps: [], conditional: [] }) };
+
 /** The visit's product lines for what it sold. `resolved` is resolveVisitProducts' answer; any other visit gets it back unchanged. */
 function treatmentLines(oneTimeLawn, resolved) {
   if (!oneTimeLawn) return resolved;
-  if (!oneTimeLawn.treatment) return { ...resolved, lines: [], blocks: ownBlocks(resolved.blocks, [], null), note: NO_TREATMENT_NOTE };
+  if (!oneTimeLawn.treatment) return { ...resolved, lines: [], procedure: null, blocks: ownBlocks(resolved.blocks, [], null), note: NO_TREATMENT_NOTE };
   const rows = programRows(resolved.structured);
   if (!rows.length) return resolved;
   const kept = new Set(rows.filter((row) => ROLES[oneTimeLawn.treatment].includes(row.role)).map((row) => idOf(row.productId)));
@@ -65,7 +69,7 @@ function treatmentLines(oneTimeLawn, resolved) {
     // The weed mix is what this visit does, not an option to tick.
     .map((line) => (!held && spray.has(lineId(line)) ? { ...line, role: 'base', selected: true, planOption: false, visitMix: true } : line))
     .map((line) => (!held && !line.visitMix && addOns.has(lineId(line)) ? { ...line, visitAddOn: true } : line));
-  return { ...resolved, lines, blocks: ownBlocks(resolved.blocks, lines, oneTimeLawn.treatment), bermudaMixingOrder: [], bermudaRequired: [], ...(lines.length ? {} : { note: 'No product for this treatment this month' }) };
+  return { ...resolved, lines, procedure: ownProcedure(resolved.procedure, oneTimeLawn.treatment), blocks: ownBlocks(resolved.blocks, lines, oneTimeLawn.treatment), bermudaMixingOrder: [], bermudaRequired: [], ...(lines.length ? {} : { note: 'No product for this treatment this month' }) };
 }
 
 /**

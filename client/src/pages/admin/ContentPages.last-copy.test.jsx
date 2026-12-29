@@ -1,12 +1,11 @@
 // @vitest-environment jsdom
-// Contract rule 28: the Blog list, Social charts, Knowledge health, Company facts and Chart of accounts open again on their
+// Contract rule 28: the Blog list, Social charts, Knowledge health and Company facts open again on their
 // last rows, locked until the server answers.
 import '@testing-library/jest-dom/vitest';
 import { useRef, useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import ChartOfAccountsTab from './accounting/ChartOfAccountsTab';
 import PostList from './blog/PostList';
 import { HealthCheck } from './knowledge/KnowledgeReader';
 import CompanyFactsTab from './knowledge-base/company-facts/CompanyFactsTab';
@@ -21,7 +20,6 @@ const ANSWERS = {
   '/admin/knowledge/health': { healthScore: 90, issues: [], gaps: [{ question: 'Synthetic question', count: 2 }] },
   '/admin/company-facts': { facts: [{ id: 'f1', topic: 'Synthetic fact', text_sha256: 'x' }], viewer: { ownerActions: true } },
   '/admin/company-facts/preview': { lines: 'Synthetic line', leftOut: [] },
-  '/admin/accounting/accounts': { accounts: [{ id: 'c1', name: 'Synthetic account', code: '1000', account_type: 'asset', line_count: 1, debit_cents: 100, credit_cents: 0 }] },
 };
 let waiting; // reads held back, or null to answer at once
 let failing;
@@ -56,7 +54,6 @@ const PAGES = {
   social: [<SocialAnalytics />, '5 posted'],
   health: [<HealthCheck />, 'Synthetic question'],
   facts: [<Facts />, 'Synthetic fact'],
-  accounts: [<ChartOfAccountsTab />, 'Synthetic account'],
 };
 const mount = (name) => render(<MemoryRouter>{PAGES[name][0]}</MemoryRouter>);
 
@@ -87,15 +84,15 @@ it('the preview of the facts is read once, with the list and not after it', asyn
   expect(asked).toHaveLength(2);
 });
 
-it('accounts from last time go when the read fails, and Retry brings the answer', async () => {
-  mount('accounts');
-  await screen.findByText('Synthetic account');
+it('charts from last time go when the read fails, and Retry brings the answer', async () => {
+  mount('social');
+  await screen.findByText('5 posted');
   cleanup();
   failing = true;
-  mount('accounts');
+  mount('social');
   const retry = await screen.findByRole('button', { name: 'Retry' });
-  expect(screen.queryByText('Synthetic account')).toBeNull();
+  expect(screen.queryByText('5 posted')).toBeNull();
   failing = false;
   fireEvent.click(retry);
-  expect((await screen.findByText('Synthetic account')).closest('[data-held]')).toBeNull();
+  expect((await screen.findByText('5 posted')).closest('[data-held]')).toBeNull();
 });

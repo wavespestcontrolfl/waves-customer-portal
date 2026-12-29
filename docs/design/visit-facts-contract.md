@@ -190,8 +190,9 @@ remain internal-only bookkeeping.)
 Each measurement names its unit fact (`qualifiedBy`): a value without its
 unit is not interpretable, and the test fails if a measurement is registered
 without one. The dark pest "what to expect" section needs method, area and target on
-each product. All three are here. **Targets on the full form are prefilled
-from the product label. They describe the product mix, not pests found.**
+each product. All three are here. **Targets on the full form come from the
+product label, and it has no box to change them (#11978). They describe the
+product mix, not pests found.**
 
 The four identity/regulatory facts are resolved server-side from the catalog
 row the tech picked (`completionCatalogRowsById`), never typed by the tech —
@@ -396,7 +397,7 @@ product facts and photos, plus:
 ### One-time pest (`one_time_pest`)
 Catalog: `one_time_pest_control`, `fire_ant`, `tick_control`,
 `bee_wasp_removal`, `mud_dauber_removal`, `pest_initial_cleanout`,
-`bed_bug_treatment`. These use the basic form: the typed one-time pest form
+`bed_bug_treatment`, `bed_bug_heat_treatment`. These use the basic form: the typed one-time pest form
 was retired on 2026-07-30 and bed bug on 2026-07-31. Facts are the same as
 recurring pest, without the `pests_found_where` gap entry.
 

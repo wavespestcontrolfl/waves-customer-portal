@@ -2,6 +2,7 @@
 
 exports[`catalog identity beats the words in a name exactly these catalog keys are rain-OK 1`] = `
 [
+  "bed_bug_heat_treatment",
   "bed_bug_treatment",
   "bora_care",
   "cockroach_control",
@@ -18,6 +19,8 @@ exports[`catalog identity beats the words in a name exactly these catalog keys a
   "palm_injection",
   "palm_injection_semiannual",
   "pest_inspection",
+  "powderpost_beetle",
+  "powderpost_beetle_furniture",
   "rodent_bait_quarterly",
   "rodent_bait_setup",
   "rodent_dead_animal_removal",

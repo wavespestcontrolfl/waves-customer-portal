@@ -50,11 +50,13 @@ import { composerReplacesReviewTiming } from '../../lib/visit-followup-composer'
 import { isDictationPending } from '../../hooks/dictationPending';
 import VisitFollowUpComposer, { useVisitFollowUpComposerState } from './VisitFollowUpComposer';
 import { TimeOnSite } from './FastCompleteParts';
+import ValueRow from './ValueRow';
 import { onSiteMinutesOf } from '../../lib/on-site-time';
 import { Button, Checkbox, Input, Select, buttonStyles, useUiDensity } from '../ui';
 import useBackdate from '../../hooks/useBackdate';
 import useLockedConfirm from '../../hooks/useLockedConfirm';
 import '../../styles/tech-workflow.css';
+import { useDraftState } from '../../hooks/useSheetDraft';
 
 // The steppers' step, the full form's.
 const REENTRY_STEPS = { exterior: 5, interior: 15 };
@@ -205,7 +207,7 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
   requestRef.current = request;
   const isAdmin = enabled && getAdminUser()?.role === 'admin';
   const { spotFlagOn, viewFields: spotFlagView } = spotFlagConfig({ spotFlagEnabled, reviewMarker, fieldFindingContext, service, requestRef, isAdmin });
-  const [choice, setChoice] = useState(() => initialWrapUpChoice(service)); useClearOwnedSpotFlag(choice, fieldFindingContext, setChoice);
+  const [choice, setChoice] = useDraftState('wrapUp', () => initialWrapUpChoice(service)); useClearOwnedSpotFlag(choice, fieldFindingContext, setChoice);
   const composer = useVisitFollowUpComposerState(); useRestoreComposerDraft(composer, service);
   const { notice, setNotice, checking, aliveRef, runChecked } = useSubmitCheck(onChecking);
   const [, confirmDialog, confirm, runLocked] = useLockedConfirm();
@@ -322,13 +324,7 @@ function ReentryRow({ label, step, value, onStep }) {
 }
 
 function AdjustTimeRow({ value, onChange, backdated }) {
-  const id = useId();
-  return (
-    <div className="tech-wrapup-block">
-      <label htmlFor={id} className="tech-product-editor-label">{backdated ? 'Time on site (minutes)' : 'Adjust time on site (minutes)'}</label>
-      <Input id={id} className="tech-visit-control" type="number" inputMode="numeric" min="1" max="720" step="1" value={value} placeholder={backdated ? 'Unknown' : 'Use timer'} onChange={(e) => onChange(e.target.value)} />
-    </div>
-  );
+  return <ValueRow label={backdated ? 'Time on site (minutes)' : 'Adjust time on site (minutes)'} min="1" max="720" step="1" value={value} placeholder={backdated ? 'Unknown' : 'Use timer'} onChange={(e) => onChange(e.target.value)} />;
 }
 
 // Lawn: the time comes from the labels of the picked products, with nothing to set.

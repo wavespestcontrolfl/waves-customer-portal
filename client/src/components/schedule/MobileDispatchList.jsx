@@ -449,7 +449,7 @@ function VisitFactTags({ service, done, owesCompletion }) {
   return (
     <>
       <TierMark tier={service.tier} />
-      <NoCardMark show={service.noCardOnFile} />
+      <NoCardMark service={service} />
       {service.linkedJobs && <Badge tone="accent">Linked</Badge>}
       {owesCompletion?.(service) && <Badge tone="alert" active>Closeout owed</Badge>}
       {paidReportNotSent(service) && <Badge tone="warn" active>Paid, report not sent</Badge>}

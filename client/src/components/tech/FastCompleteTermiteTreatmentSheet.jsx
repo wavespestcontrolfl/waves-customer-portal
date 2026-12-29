@@ -19,7 +19,7 @@
 // Context, visit identity and the catalog come from GET
 // /admin/dispatch/:id/termite-treatment/fast-context. The sheet itself is shared
 // with the termite inspection (FastCompleteTermiteParts.jsx).
-import React, { useCallback, useId, useMemo, useState } from 'react';
+import React, { useCallback, useId, useMemo } from 'react';
 import { amountText, productUnits } from '../../lib/fast-complete-products';
 import {
   PROTOCOL_PRODUCTS, SOIL_MIXES, TERMITE_FINDINGS_TYPE, USUAL_DEPTH_FT, WORK_CHOICES, epaOf, hasSoilMixes, isSoilRun, labelGallons, readTermiteNote,
@@ -33,6 +33,7 @@ import ProductsHead from './ProductsHead';
 import SlideRow from './SlideRow';
 import { ChoiceChips, TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
 import { Input } from '../ui';
+import { useDraftRows } from '../../hooks/useSheetDraft';
 
 // `photoType` is the record's own before / after; the notice is told apart by its caption.
 const PHOTO_SLOTS = [
@@ -75,7 +76,7 @@ function treatmentContext(data) {
 const madeWay = (row, added) => (row.active === null && row.info.kind === 'mix' && added.info.kind === 'mix' ? { ...row, active: false } : row);
 
 function useProductRows(ctx, form) {
-  const [typed, setRows] = useState(ctx.rows);
+  const [typed, setRows] = useDraftRows('rows', ctx.rows, { products: ctx.products, build: (product) => productRow(product, { added: true }) });
   const rows = useMemo(() => withLabelGallons(typed.map((row) => turnedOn(row, form.work)), form).map((row) => withSoilMix(row, form.work)), [typed, form]);
   const updateRow = useCallback((productId, patch) => setRows((prev) => prev.map((row) => (row.productId === productId ? { ...row, ...patch } : row))), []);
   const addProduct = useCallback((product) => setRows((prev) => (prev.some((row) => row.productId === product.id)

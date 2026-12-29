@@ -113,23 +113,25 @@ function wholeRows(whole, products, visitId) {
 }
 const Whole = ({ rows }) => rows.map(({ name, picture, note, value }) => <Product key={name} url={picture} name={name} note={note} value={value} />);
 
-function Bring({ ways, rows, gear, pictures, chinch, layer }) {
+const SPOT_GEAR = ["weed_backpack", "bg_sprayer", "hand_spreader"];
+function Bring({ ways, rows, weeds, gear, pictures, chinch, layer }) {
   const [opens, page] = useEquipmentSteps(Object.fromEntries(Object.entries(gear).map(([key, { steps }]) => [key, steps])), layer);
   const piece = (key, more) => gear[key] && <Item url={gear[key].photo} name={gear[key].name} onOpen={opens(key, gear[key].name)} {...more} />;
   return <>
     {ways.length > 0 && <RowCard title="Whole lawn">
       <Whole rows={rows} />
+      {weeds?.onLawn && weeds.mix.map(({ name, picture, addOn }) => <Product key={name} url={picture} name={name} note={addOn && "Add-on"} />)}
       {piece("lawn_rig")}
       {ways.includes("Spray") && <Item url={pictures.gun} name="LESCO lawn spray gun" />}
       {piece("lawn_gun_tip", { name: "Yellow tip", note: "2 gal/min" })}
       {piece("push_spreader", { note: "Deflector on" })}
     </RowCard>}
-    <RowCard title="Spots">
+    {SPOT_GEAR.some((key) => gear[key]) && <RowCard title="Spots">
       {piece("weed_backpack", { name: "FlowZone #1", note: "Weeds only" })}
       {piece("bg_sprayer", { note: "Every other spot" })}
       {piece("hand_spreader", { note: "Mole cricket bait" })}
       {piece("flowzone_battery", { note: "Charged" })}
-    </RowCard>
+    </RowCard>}
     <RowCard title="Safety">
       {piece("gloves", { name: "Nitrile gloves" })}
       {piece("safety_glasses")}
@@ -203,6 +205,32 @@ const Spread = ({ rows, gear, onStop }) => <>
   <SheetRows title="After" lines={["Sweep granules back onto the lawn, off every hard surface"]} />
 </>;
 
+// The weed mix in one tank, and what a one-time visit may add to it.
+const mixTanks = ({ mix }, title) => [[title, mix.filter(({ addOn }) => !addOn)], ["Add-on, same tank", mix.filter(({ addOn }) => addOn)]].filter(([, products]) => products.length);
+const WeedRules = ({ how }) => <>
+  <SheetRows title="How" lines={how} />
+  <SheetRows title="Do not spray" lines={["Rain in the next 24 hours", "Mowed in the last 2 days", "Used twice already this year", "Grass type not known"]} />
+</>;
+
+// A one-time weed visit's mix over the whole lawn from the truck. Its backpack amounts are under Spots.
+function SprayWeeds({ weeds, rateFor, lawnSqft }) {
+  const { gal } = rateFor(weeds.mix[0].name, weeds.mix[0].rate, "Weeds");
+  const water = lawnSqft && (gal * lawnSqft) / 1000;
+  const tank = (title, gallons) => mixTanks(weeds, title).map(([heading, products]) => <RowCard key={heading} title={heading}>
+    {products.map(({ name, picture, rate }) => {
+      const own = rateFor(name, rate, "Weeds");
+      return <Product key={name} url={picture} name={name} note={own.note} value={inTank(own, gallons, { cup: name === "Celsius WG" })} />;
+    })}
+    {heading === title && <OpenRow name="Water" value={`${Number(gallons.toFixed(1))} gal`} />}
+  </RowCard>);
+  return <>
+    {water ? tank("This lawn", water) : <SheetRows title="This lawn" lines={["No lawn size on file"]} />}
+    {tank("Full tank", TANK_GAL)}
+    <WeedRules how={weeds.how} />
+    <KeepOff />
+  </>;
+}
+
 function Weeds({ weeds, rateFor }) {
   const row = ({ name, picture, rate }, note) => {
     const own = rateFor(name, rate, "Weeds");
@@ -211,9 +239,8 @@ function Weeds({ weeds, rateFor }) {
   };
   const { gal } = rateFor(weeds.mix[0].name, weeds.mix[0].rate, "Weeds");
   return <>
-    <RowCard title={`FlowZone #1, ${PACK_GAL} gal, ${sqftText((PACK_GAL / gal) * 1000)}`}>{weeds.mix.map((each) => row(each))}</RowCard>
-    <SheetRows title="How" lines={weeds.how} />
-    <SheetRows title="Do not spray" lines={["Rain in the next 24 hours", "Mowed in the last 2 days", "Used twice already this year", "Grass type not known"]} />
+    {mixTanks(weeds, `FlowZone #1, ${PACK_GAL} gal, ${sqftText((PACK_GAL / gal) * 1000)}`).map(([title, products]) => <RowCard key={title} title={title}>{products.map((each) => row(each))}</RowCard>)}
+    <WeedRules how={weeds.how} />
     {weeds.blindside && <RowCard title="Celsius used up this year">{row(weeds.blindside, "4 gal, by itself. Once a year.")}</RowCard>}
   </>;
 }
@@ -281,9 +308,10 @@ export default function LawnCard({ card, products = null, grass, lawnSqft, layer
   const [, redraw] = useReducer((count) => count + 1, 0);
   useEffect(() => watchVisitRates(redraw), []);
   const rateFor = (name, program, see) => spotRate({ name, program, see, oneRate: hasOneRate(name, card) }, { products, visitId });
-  const steps = ["Bring", "Check", ...card.ways, "Spots", "Finish"];
+  // A one-time feeding has no spots to treat.
+  const steps = ["Bring", "Check", ...card.ways, ...(card.weeds || card.spots.length ? ["Spots"] : []), "Finish"];
   const go = (to) => { setOpen(null); setStep(to); };
-  const Body = BODY[step];
+  const Body = step === "Spray" && card.weeds?.onLawn ? SprayWeeds : BODY[step];
   const rows = wholeRows(card.whole, products, visitId);
   const next = !open && steps[steps.indexOf(step) + 1];
   const chinch = card.spots.some(({ see }) => see === "Chinch bugs");

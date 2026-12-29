@@ -1345,7 +1345,7 @@ const VISIT_FACTS_CONTRACT = {
 
   one_time_pest: {
     label: 'One-time pest (basic form: one-time pest, fire ant, tick, bee/wasp, mud dauber, cleanout, bed bug)',
-    catalogKeys: ['one_time_pest_control', 'fire_ant', 'tick_control', 'bee_wasp_removal', 'mud_dauber_removal', 'pest_initial_cleanout', 'bed_bug_treatment'],
+    catalogKeys: ['one_time_pest_control', 'fire_ant', 'tick_control', 'bee_wasp_removal', 'mud_dauber_removal', 'pest_initial_cleanout', 'bed_bug_treatment', 'bed_bug_heat_treatment'],
     voiceFill: true,
     facts: [
       // The lane visits' findings also come from the tech's Fast Complete
@@ -1799,7 +1799,7 @@ const VISIT_FACTS_CONTRACT = {
   // (codex follow-up on #5190).
   bora_care: {
     label: 'Bora-Care wood treatment (basic form: one-time termite-adjacent wood treatment)',
-    catalogKeys: ['bora_care'],
+    catalogKeys: ['bora_care', 'powderpost_beetle', 'powderpost_beetle_furniture'],
     voiceFill: true,
     // No pestActivityRatingFact: detectServiceLine reads "bora" as termite
     // (service-line-configs.js), and the technician's activity rating is enabled

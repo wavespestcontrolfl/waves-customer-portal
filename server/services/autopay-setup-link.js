@@ -97,7 +97,7 @@ function consentMethodTypeFor(stripeType) {
 // only after COMMIT (visit-lane pattern). Returns enrollConsentedMethod's
 // result, or { enrolled:false, reason } with one of customer_deleted /
 // lane_changed / autopay_paused.
-async function enrollUnderCustomerLock({ customerId, paymentMethodId, details, authorizedAt = null }) {
+async function enrollUnderCustomerLock({ customerId, paymentMethodId, details, authorizedAt = null, visitId = null }) {
   const { enrollConsentedMethod } = require('./autopay-enrollment');
   let deferredEnrollmentEmail = null;
   const enrollment = await db.transaction(async (trx) => {
@@ -128,6 +128,7 @@ async function enrollUnderCustomerLock({ customerId, paymentMethodId, details, a
       paymentMethodId,
       source: 'save_card_consent',
       details,
+      scheduledServiceId: visitId,
       ...(authorizedAt instanceof Date && !Number.isNaN(authorizedAt.getTime()) ? { authorizedAt } : {}),
       dbh: trx,
     });
@@ -170,17 +171,24 @@ async function resolveTender(customerId, { throwOnError = false, database = db }
   }
 }
 
+// Someone else pays: the reason, or null. An unreadable payer throws.
+async function payerReason(customerId, { database = db, visitId = null } = {}) {
+  const resolved = visitId
+    ? await require('./appointment-card-request').resolveVisitPayerOrHold({ database, customerId, scheduledServiceId: visitId })
+    : await require('./payer').resolveForInvoice({ database, customerId: String(customerId), throwOnError: true });
+  return resolved?.payerId ? 'payer_billed' : resolved?.billingHold || null;
+}
+
 // Payer-billed accounts never set up homeowner Auto Pay (the invoices go
 // to the payer's AP inbox). Fail toward EXEMPT on a lookup error — same
 // direction as the visit lane's resolveExemption.
 // `database`: the caller's transaction handle when this runs under a row
 // lock — a read through the global pool from inside a held transaction is
 // a second connection per request (GH Codex #4163 r3 P1).
-async function payerExemption(customerId, { database = db } = {}) {
+// `visitId`: the visit a card-screen link was opened from, asked about instead of the account.
+async function payerExemption(customerId, { database = db, visitId = null } = {}) {
   try {
-    const resolved = await require('./payer').resolveForInvoice({ database, customerId: String(customerId), throwOnError: true });
-    if (resolved?.payerId) return 'payer_billed';
-    return null;
+    return await payerReason(customerId, { database, visitId });
   } catch (err) {
     logger.warn(`[autopay-setup-link] payer check failed — exempting: ${err.message}`);
     return 'payer_check_uncertain';
@@ -191,18 +199,19 @@ async function payerExemption(customerId, { database = db } = {}) {
  * Side-effect-free eligibility — the front half of requestAutopaySetupLink,
  * shared with the composer's delivery seam so a draft that sat open while
  * the customer was archived / moved to a payer / enrolled / paused / changed
- * lane cannot text a stale setup credential (pre-push Codex P1). Resolves
+ * lane cannot text a stale setup credential (pre-push Codex P1). `inPerson`:
+ * the card screen (visit-card-link.js), which has its own gate. Resolves
  * { reason: null, customer } when a link may go out, else { reason }.
  */
-async function setupLinkIneligibility(customerId) {
-  if (!isAutopaySetupLinkEnabled()) return { reason: 'gate_off' };
+async function setupLinkIneligibility(customerId, { inPerson = false, visitId = null } = {}) {
+  if (!inPerson && !isAutopaySetupLinkEnabled()) return { reason: 'gate_off' };
   if (!customerId) return { reason: 'no_customer' };
   const customer = await db('customers').where({ id: customerId }).first();
   // Deletion is SOFT (deleted_at) — an archived customer never gets a
   // link (GH Codex P0).
   if (!customer || customer.deleted_at) return { reason: 'customer_not_found' };
 
-  const exempt = await payerExemption(customerId);
+  const exempt = await payerExemption(customerId, { visitId });
   if (exempt) return { reason: exempt };
 
   const { customerOnAutopay, isPaused } = require('./autopay-eligibility');
@@ -594,7 +603,7 @@ const findLiveSetupRequest = (customerId) => db('appointment_card_requests')
 // (expiresAt only for 'reuse').
 async function setupLinkReuse(customerId) {
   const existing = await findLiveSetupRequest(customerId);
-  if (!existing) return { state: 'new', expiresAt: null };
+  if (!existing || (existing.save_only && existing.status === 'pending')) return { state: 'new', expiresAt: null };
   if (existing.status === 'completing') {
     // A live claim holds the row even past its expiry; only a stale one retires.
     const claimAge = existing.updated_at ? Date.now() - new Date(existing.updated_at).getTime() : Infinity;
@@ -691,7 +700,7 @@ function enrollmentResult(enrollment) {
 // account (a billing change) — a caller that must never make it gets a skip, before
 // anything is enrolled, minted or sent. Returns a final result, or null (no card, or
 // carry on to a link).
-async function savedCardStep({ customerId, trigger, allowAutoSecure }) {
+async function savedCardStep({ customerId, trigger, allowAutoSecure, visitId }) {
   const saved = await findSavedMethodForAutoSecure(customerId);
   if (!saved) return null;
   if (allowAutoSecure === false) return skip('saved_method_available');
@@ -700,7 +709,7 @@ async function savedCardStep({ customerId, trigger, allowAutoSecure }) {
   // move / pause that commits after the unlocked checks is judged under the
   // customer lock before anything enrolls.
   const enrollment = authorizedAt
-    ? await enrollUnderCustomerLock({ customerId, paymentMethodId: saved.id, details: { via: PURPOSE, trigger }, authorizedAt })
+    ? await enrollUnderCustomerLock({ customerId, paymentMethodId: saved.id, details: { via: PURPOSE, trigger }, authorizedAt, visitId })
     : { enrolled: false, reason: 'no_consent_moment' };
   return enrollmentResult(enrollment);
 }
@@ -723,12 +732,12 @@ async function retireExpiredRow(existing) {
   return null;
 }
 
-async function insertSetupRequest(customerId, trigger) {
+async function insertSetupRequest(customerId, trigger, saveOnly) {
   const token = crypto.randomBytes(16).toString('base64url');
   try {
     const rows = await db('appointment_card_requests')
-      .insert({ kind: KIND, customer_id: customerId, status: 'pending', trigger, token, expires_at: new Date(Date.now() + LINK_TTL_MS) })
-      .returning(['id', 'token', 'expires_at']);
+      .insert({ kind: KIND, customer_id: customerId, status: 'pending', trigger, token, save_only: saveOnly, expires_at: new Date(Date.now() + LINK_TTL_MS) })
+      .returning(['id', 'token', 'expires_at', 'save_only']);
     return rows && rows[0];
   } catch (insertErr) {
     // Lost a race to the partial unique — adopt the winner's row.
@@ -742,15 +751,24 @@ async function insertSetupRequest(customerId, trigger) {
 // (partial unique index: one live standalone row per customer; a completing row is a
 // claim that can revert to pending, so it is live too). A completing row is never
 // retired here unless its claim is stale (the completion tail owns it).
+// A live link of the other kind (`save_only`, save-only-card-link.js) is retired like an expired one: the customer's
+// billing moved, and that page would say the wrong thing.
 // Returns { request, existing } or { final } (a skip to return).
-async function mintOrReuseRequest({ customerId, trigger }) {
+async function mintOrReuseRequest({ customerId, trigger, saveOnly = false, visitId = null }) {
   const existing = await findLiveSetupRequest(customerId);
-  let request = existing && !isExpired(existing) ? existing : null;
+  let request = existing && !isExpired(existing) && Boolean(existing.save_only) === saveOnly ? existing : null;
   if (existing && !request) {
     const held = await retireExpiredRow(existing);
     if (held) return { final: held };
   }
-  if (!request) request = await insertSetupRequest(customerId, trigger);
+  if (!request) request = await insertSetupRequest(customerId, trigger, saveOnly);
+  // The link asks who pays for the visit it was last opened from, or for the account when it was opened from none. One
+  // that holds for a visit's estimate terms keeps that visit.
+  if ((request.opened_visit_id || null) !== visitId) {
+    await db('appointment_card_requests')
+      .where({ id: request.id, status: 'pending', in_person_terms_required: false })
+      .update({ opened_visit_id: visitId });
+  }
   return { request, existing };
 }
 
@@ -806,21 +824,21 @@ async function deliverSms({ customer, customerId, request, secureUrl, trigger, e
 
 const DELIVER = { inline: deliverInline, email: deliverEmail, sms: deliverSms };
 
-async function requestAutopaySetupLink({ customerId, delivery = 'inline', trigger = 'admin', requireDeliverable, allowAutoSecure = true, expectedRecipient = null }) {
+async function requestAutopaySetupLink({ customerId, delivery = 'inline', trigger = 'admin', requireDeliverable, allowAutoSecure = true, expectedRecipient = null, inPerson = false, visitId = null }) {
   try {
     if (!Object.hasOwn(DELIVER, delivery)) delivery = 'inline';
     // 1. Eligibility.
-    const eligibility = await setupLinkIneligibility(customerId);
+    const eligibility = await setupLinkIneligibility(customerId, { inPerson, visitId });
     if (eligibility.reason) return skip(eligibility.reason);
     const { customer } = eligibility;
     // 2. The saved card (auto-secure, or the allowAutoSecure:false skip).
-    const savedCard = await savedCardStep({ customerId, trigger, allowAutoSecure });
+    const savedCard = await savedCardStep({ customerId, trigger, allowAutoSecure, visitId });
     if (savedCard) return savedCard;
     // 3. Deliverability gate (requireDeliverable, and expectedRecipient before the mint).
     const undeliverable = await undeliverableSkip({ requireDeliverable, expectedRecipient, customerId, customer, delivery, trigger });
     if (undeliverable) return undeliverable;
     // 4. Mint or reuse the row.
-    const minted = await mintOrReuseRequest({ customerId, trigger });
+    const minted = await mintOrReuseRequest({ customerId, trigger, visitId });
     if (minted.final) return minted.final;
     const { request, existing } = minted;
     // The bearer link goes out UNSHORTENED (same ruling as the visit lane:
@@ -1016,7 +1034,7 @@ async function standaloneLinkStillOpen(request, { database = db } = {}) {
   if (isExpired(request)) return { ok: false, code: 'request_closed' };
   const customer = await database('customers').where({ id: request.customer_id }).first();
   if (!customer || customer.deleted_at) return { ok: false, code: 'not_found' };
-  if (await payerExemption(request.customer_id, { database })) return { ok: false, code: 'no_longer_needed' };
+  if (await payerExemption(request.customer_id, { database, visitId: request.opened_visit_id })) return { ok: false, code: 'no_longer_needed' };
   if (!billingLaneSupported(customer)) return { ok: false, code: 'no_longer_needed' };
   const { customerOnAutopay, isPaused } = require('./autopay-eligibility');
   // A PAUSED enrollment is still configured — customerOnAutopay says false,
@@ -1040,6 +1058,7 @@ async function standaloneLinkStillOpen(request, { database = db } = {}) {
 async function replaceAutopaySetupIntent({ request, setupIntentId, consentTextVersion = null }) {
   const stampedVersion = String(consentTextVersion || require('./payment-method-consent-text').CONSENT_VERSION);
   if (!request || request.kind !== KIND) return { ok: false, code: 'not_found' };
+  if (request.save_only) return { ok: false, code: 'request_closed' };
   if (!setupIntentId) return { ok: false, code: 'intent_mismatch' };
   const StripeService = require('./stripe');
   const readLive = (id) => StripeService.retrieveSetupIntent(id, { expand: ['payment_method'] });
@@ -1146,7 +1165,7 @@ async function loadAutopaySetupPageData(request, { reloaded = false, consentText
   // Payer-billed accounts close too — before terminal success (GH Codex P0):
   // a customer moved to third-party billing after completing must not keep
   // seeing "Auto Pay is set up" for invoices that now route to the payer.
-  if (await payerExemption(request.customer_id)) return { state: 'closed', ...base };
+  if (await payerExemption(request.customer_id, { visitId: request.opened_visit_id })) return { state: 'closed', ...base };
   // Only a capture COMPLETED through this link earns the secured copy — and
   // only while the enrollment is still LIVE and chargeable (GH Codex P1: a
   // customer who later disabled/paused Auto Pay or removed the method must
@@ -1236,6 +1255,43 @@ async function alertNeedsReview({ customerId, requestId, reason }) {
   } catch (e) { logger.warn(`[autopay-setup-link] review alert failed: ${e.message}`); }
 }
 
+// Take the row for one completion. { final } = someone else has it or it is done: return that. Otherwise { claimStamp,
+// release(fields) }: release writes only while this worker still holds the row and answers how many rows it wrote.
+async function claimCompletion(request, setupIntentId) {
+  // The claim carries the terms hold: staff marking the link after this request was read lose no terms, the claim does.
+  // The claim stamp is this worker's LEASE TOKEN (pre-push Codex P1): every
+  // later write by this worker (revert, completed) is guarded on
+  // updated_at = claimStamp, so a stale-lease adopter (which stamps its own
+  // token) and the original worker can never both own the row — the
+  // loser's writes affect 0 rows and report completion_in_progress.
+  const claimStamp = new Date();
+  let claimed = await db('appointment_card_requests')
+    .where({ id: request.id, status: 'pending', in_person_terms_required: !!request.in_person_terms_required })
+    .update({ status: 'completing', updated_at: claimStamp });
+  if (claimed !== 1) {
+    const fresh = await db('appointment_card_requests').where({ id: request.id }).first('id', 'status', 'updated_at', 'stripe_setup_intent_id');
+    // The claim was lost to a completion — ack ONLY if it completed with
+    // THIS intent (a losing tab's generation is intent_mismatch; GH Codex P1).
+    const terminal = fresh ? terminalOutcome(fresh, setupIntentId) : null;
+    if (terminal) return { final: terminal };
+    if (fresh?.status === 'completing' && fresh.updated_at
+      && (Date.now() - new Date(fresh.updated_at).getTime()) > STALE_CLAIM_MS) {
+      claimed = await db('appointment_card_requests')
+        .where({ id: request.id, status: 'completing' })
+        .where('updated_at', '<', new Date(Date.now() - STALE_CLAIM_MS))
+        .update({ updated_at: claimStamp });
+      if (claimed !== 1) return { final: { ok: false, code: 'completion_in_progress' } };
+      logger.warn(`[autopay-setup-link] reclaimed stale completion claim for request ${request.id}`);
+    } else {
+      return { final: { ok: false, code: 'completion_in_progress' } };
+    }
+  }
+  const release = (fields) => db('appointment_card_requests')
+    .where({ id: request.id, status: 'completing', updated_at: claimStamp })
+    .update({ ...fields, updated_at: new Date() });
+  return { claimStamp, release };
+}
+
 // Shared completion tail: claim → save → consent → enroll → completed.
 // Same claim mechanics as the visit lane (pending → completing mutex with a
 // stale-claim lease; any failure reverts and stays retryable).
@@ -1252,8 +1308,7 @@ async function finishVerifiedCapture({ request, stripePaymentMethod, setupIntent
   // → the webhook retries) — the request-time helper's fail-toward-exempt
   // would otherwise consume the only durable retry (pre-push Codex P1).
   try {
-    const resolved = await require('./payer').resolveForInvoice({ customerId: String(request.customer_id), throwOnError: true });
-    if (resolved?.payerId) return { ok: false, code: 'no_longer_needed' };
+    if (await payerReason(request.customer_id, { visitId: request.opened_visit_id })) return { ok: false, code: 'no_longer_needed' };
   } catch (err) {
     logger.warn(`[autopay-setup-link] payer re-check failed at completion for request ${request.id}: ${err.message}`);
     return { ok: false, code: 'verification_failed' };
@@ -1324,42 +1379,12 @@ async function finishVerifiedCapture({ request, stripePaymentMethod, setupIntent
     }
   }
 
-  // The claim stamp is this worker's LEASE TOKEN (pre-push Codex P1): every
-  // later write by this worker (revert, completed) is guarded on
-  // updated_at = claimStamp, so a stale-lease adopter (which stamps its own
-  // token) and the original worker can never both own the row — the
-  // loser's writes affect 0 rows and report completion_in_progress.
-  const claimStamp = new Date();
-  let claimed = await db('appointment_card_requests')
-    .where({ id: request.id, status: 'pending' })
-    .update({ status: 'completing', updated_at: claimStamp });
-  if (claimed !== 1) {
-    const fresh = await db('appointment_card_requests').where({ id: request.id }).first('id', 'status', 'updated_at', 'stripe_setup_intent_id');
-    // The claim was lost to a completion — ack ONLY if it completed with
-    // THIS intent (a losing tab's generation is intent_mismatch; GH Codex P1).
-    const terminal = fresh ? terminalOutcome(fresh, setupIntentId) : null;
-    if (terminal) return terminal;
-    if (fresh?.status === 'completing' && fresh.updated_at
-      && (Date.now() - new Date(fresh.updated_at).getTime()) > STALE_CLAIM_MS) {
-      claimed = await db('appointment_card_requests')
-        .where({ id: request.id, status: 'completing' })
-        .where('updated_at', '<', new Date(Date.now() - STALE_CLAIM_MS))
-        .update({ updated_at: claimStamp });
-      if (claimed !== 1) return { ok: false, code: 'completion_in_progress' };
-      logger.warn(`[autopay-setup-link] reclaimed stale completion claim for request ${request.id}`);
-    } else {
-      return { ok: false, code: 'completion_in_progress' };
-    }
-  }
-  const revertClaim = async () => {
-    try {
-      await db('appointment_card_requests')
-        .where({ id: request.id, status: 'completing', updated_at: claimStamp })
-        .update({ status: 'pending', updated_at: new Date() });
-    } catch (revertErr) {
-      logger.warn(`[autopay-setup-link] claim revert failed for request ${request.id}: ${revertErr.message}`);
-    }
-  };
+  const claim = await claimCompletion(request, setupIntentId);
+  if (claim.final) return claim.final;
+  const { claimStamp } = claim;
+  const revertClaim = () => claim.release({ status: 'pending' }).catch((revertErr) => {
+    logger.warn(`[autopay-setup-link] claim revert failed for request ${request.id}: ${revertErr.message}`);
+  });
 
   // Re-read the intent LIVE under the claim: replaceAutopaySetupIntent runs
   // under this row's lock and stamps the old intent retired in Stripe; the
@@ -1488,6 +1513,7 @@ async function finishVerifiedCapture({ request, stripePaymentMethod, setupIntent
       customerId: request.customer_id,
       paymentMethodId: saved?.id,
       details: { via: PURPOSE, setup_intent_id: setupIntentId },
+      visitId: request.opened_visit_id,
       // The authorization moment (GH Codex #3726 r3 P1): a retry (stale
       // lease / webhook) after the customer turned Auto Pay OFF must not
       // re-enable it — enrollConsentedMethod refuses
@@ -1576,6 +1602,22 @@ function terminalOutcome(request, setupIntentId) {
   return null;
 }
 
+// A link that holds for estimate terms saves nothing until they are recorded. A save-only link saves the card and stops.
+async function finishCapture(args) {
+  const held = await require('./in-person-handoff').assertTermsRecorded(args.request);
+  if (held) return { ok: false, code: held.code };
+  return args.request.save_only
+    ? require('./save-only-card-link').finishSaveOnlyCapture(args)
+    : finishVerifiedCapture(args);
+}
+
+// Can the customer still use this link? { ok } or { ok: false, code }.
+async function customerLinkStillOpen(request, options) {
+  if (!request.save_only) return standaloneLinkStillOpen(request, options);
+  const code = await require('./save-only-card-link').refusalBefore(request, options);
+  return { ok: !code, code };
+}
+
 async function completeAutopaySetupCapture({ request, setupIntentId, ip = null, userAgent = null }) {
   const terminal = terminalOutcome(request, setupIntentId);
   if (terminal) return terminal;
@@ -1589,7 +1631,7 @@ async function completeAutopaySetupCapture({ request, setupIntentId, ip = null, 
     return { ok: false, code: 'verification_failed' };
   }
   if (!intentMatchesRequest(setupIntent, request.id)) return { ok: false, code: 'intent_mismatch' };
-  return finishVerifiedCapture({
+  return finishCapture({
     request,
     stripePaymentMethod: setupIntent.payment_method,
     setupIntentId: setupIntent.id,
@@ -1622,7 +1664,7 @@ async function completeAutopaySetupCaptureFromWebhook(setupIntent, { eventCreate
     return terminalOutcome(request, setupIntent?.id) || { ok: false, code: 'intent_mismatch' };
   }
   if (!intentMatchesRequest(setupIntent, request.id)) return { ok: false, code: 'intent_mismatch' };
-  return finishVerifiedCapture({
+  return finishCapture({
     request,
     stripePaymentMethod: setupIntent.payment_method,
     setupIntentId: setupIntent.id,
@@ -1643,7 +1685,12 @@ module.exports = {
   autopayDeliveryPreflight,
   findSavedMethodForAutoSecure,
   setupLinkReuse,
-  loadAutopaySetupPageData,
+  mintOrReuseRequest,
+  claimCompletion,
+  customerLinkStillOpen,
+  loadAutopaySetupPageData: (request, options = {}) => (request.save_only
+    ? require('./save-only-card-link').loadPageData(request, options)
+    : loadAutopaySetupPageData(request, options)),
   completeAutopaySetupCapture,
   completeAutopaySetupCaptureFromWebhook,
   replaceAutopaySetupIntent,

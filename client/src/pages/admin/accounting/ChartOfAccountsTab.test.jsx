@@ -2,7 +2,6 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { _resetAdminReadCacheForTests } from "../../../lib/adminReadCache";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import AccountRegisterSheet from "./AccountRegisterSheet";
 import ChartOfAccountsTab from "./ChartOfAccountsTab";
@@ -19,7 +18,6 @@ const accounts = [
 let respond;
 
 beforeEach(() => {
-  _resetAdminReadCacheForTests();
   vi.stubGlobal("innerWidth", 1280);
   vi.stubGlobal("fetch", vi.fn(async (url, options) => {
     const { status = 200, body } = await respond(String(url), options);

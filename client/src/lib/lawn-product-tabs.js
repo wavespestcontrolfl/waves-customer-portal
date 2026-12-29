@@ -3,7 +3,7 @@
 // The lawn sheet's products in four tabs (owner 2026-12-28), and the tank each tab's sprays share.
 import { surfactantRule } from '@surfactant-rules';
 import { normalizeApplicationMethod } from '@application-method';
-import { lawnProductGroup, productServiceLines } from './fast-complete-products';
+import { hasAmount, lawnProductGroup, productServiceLines } from './fast-complete-products';
 import { MOST_LAWN_GALLONS } from './lawn-sheet-rows';
 import { gallonsOf } from './lawn-weed-gallons';
 
@@ -33,7 +33,8 @@ export function stockState(product) {
 
 /**
  * The products of one tab: this month's own first, in the program's order, then in stock, low and out. A lawn product nobody has ever counted
- * is not one we keep, so it is in the search only, until it is on the visit (`onIds`). `monthIds`: the plan's and the program's, in order.
+ * is not one we keep, so it is in the search only, until it is on the visit (`onIds`), and so is a surfactant. `monthIds`: the plan's and the
+ * program's, in order.
  */
 export function productsForTab(tab, { catalog, monthIds, onIds }) {
   const month = monthIds.map(idOf);
@@ -43,7 +44,7 @@ export function productsForTab(tab, { catalog, monthIds, onIds }) {
     const at = month.indexOf(idOf(product.id));
     return at < 0 ? month.length + ['', 'low', 'out'].indexOf(stockState(product)) : at;
   };
-  return catalog.filter((product) => tabOf(product) === tab && !isSurfactant(product) && shown(product))
+  return catalog.filter((product) => tabOf(product) === tab && (isSurfactant(product) ? on.has(idOf(product.id)) : shown(product)))
     .sort((a, b) => place(a) - place(b) || String(a.name).localeCompare(String(b.name)));
 }
 
@@ -94,6 +95,13 @@ export function inSharedWater(rows) {
 }
 
 const isSpot = (row) => normalizeApplicationMethod(row.method) === 'spot_treatment';
+
+/** An exact amount entered for a spray. Gallons picked for a whole lawn fill its amount in too, and are not one. */
+export const isExact = (row) => !!row.amountEntered && (isSpot(row) || !gallonsOf(row, MOST_LAWN_GALLONS));
+
+/** Whether a spray's own amount box is open: Other was tapped, an exact amount was entered, or it was cleared to enter another. */
+export const isByHand = (row) => !!row.gallonsOther || isExact(row) || (!!row.amountPicked && !hasAmount(row));
+
 const pickedIn = (rows, key) => rows.find((row) => tankKeyOf(row) === key && gallonsOf(row, MOST_LAWN_GALLONS));
 const sameRow = (rows, row) => rows.find((other) => other.productId === row.productId);
 

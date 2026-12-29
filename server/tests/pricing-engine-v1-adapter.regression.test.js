@@ -140,6 +140,7 @@ const REGRESSION_CASES = [
       bedbugOccupancyType: 'singleFamily',
       bedbugEquipment: 'INHOUSE',
       bedbugHeatScope: 'ROOMS_ONLY',
+      bedbugHeatAreaSqFt: 450,
     },
   },
   {

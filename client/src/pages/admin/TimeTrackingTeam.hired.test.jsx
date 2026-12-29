@@ -3,6 +3,7 @@ import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { _resetAdminReadCacheForTests } from '../../lib/adminReadCache';
 
 import { TeamTab } from './staff/TeamTab';
 import { openPerson, personButton } from './staff/rosterTestKit';
@@ -50,6 +51,7 @@ const posts = (fetchMock) => fetchMock.mock.calls.filter(([, options = {}]) => o
 
 describe('TeamTab Hired button (Google press)', () => {
   beforeEach(() => {
+    _resetAdminReadCacheForTests();
     localStorage.clear();
     localStorage.setItem('waves_admin_token', 'admin-token');
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));

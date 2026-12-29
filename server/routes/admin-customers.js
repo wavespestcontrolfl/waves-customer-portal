@@ -549,20 +549,29 @@ function indexServicesForSchedule(rows = []) {
 // one engine key serves six rows, and "Fire Ant Yard Treatment" reads as the
 // generic fire ant or lawn service to a name matcher. No row for the key
 // means unmatched, not a guess (the visit then carries no add-on identity
-// and the job card withholds its governed rate). Every other line goes to the
-// name and key matcher below.
+// and the job card withholds its governed rate). A beetle line is the same:
+// heat and furniture sent out share one engine key and one name. Every other
+// line goes to the name and key matcher below.
+const FROZEN_CATALOG_KEY_SERVICES = new Set(['area_addon', 'powderpost_beetle']);
 const {
   reconcileLawnMosquitoMatch,
   soldLawnTreatmentRow,
   fallbackCadenceFields: computeFallbackCadenceFields,
   resolveScheduleCatalogMatch: resolveCatalogMatchForSchedule,
 } = require('../services/estimate-lawn-mosquito-match');
+const { soldBedBugHeatKey } = require('../utils/bed-bug-heat-service');
+
+// Heat and hybrid bed bug work has its own row; a key staff picked on the line wins, and with no live heat row the matcher below decides.
+function soldBedBugHeatRow(line, serviceIndex) {
+  if (line?.serviceKey || line?.service_key) return null;
+  return serviceIndex.byKey.get(normalizeServiceKey(soldBedBugHeatKey(line))) || null;
+}
 
 function serviceCatalogMatch(line, serviceIndex, opts = {}) {
-  if (normalizeServiceKey(line?.service || '') === 'area_addon') {
+  if (FROZEN_CATALOG_KEY_SERVICES.has(normalizeServiceKey(line?.service || ''))) {
     return serviceIndex.byKey.get(normalizeServiceKey(line?.catalogServiceKey || '')) || null;
   }
-  return soldLawnTreatmentRow(line, serviceIndex) || reconcileLawnMosquitoMatch(line, lineServiceCatalogMatch(line, serviceIndex), serviceIndex, opts, {
+  return soldLawnTreatmentRow(line, serviceIndex) || soldBedBugHeatRow(line, serviceIndex) || reconcileLawnMosquitoMatch(line, lineServiceCatalogMatch(line, serviceIndex), serviceIndex, opts, {
     cadenceFromEstimateLine, orderedLawnKeysForLine,
   });
 }

@@ -50,7 +50,6 @@ import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import { grassWarningsForProduct } from '../../lib/lawn-product-grass-warnings';
-import FertilizerBanNote from './FertilizerBanNote';
 import { rowsShowSpray } from '../../lib/spray-evidence';
 import { reentryProductsOf } from '../../lib/fast-complete-wrap-up';
 import { WrapUpClock, WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
@@ -65,6 +64,7 @@ import { recordedDimension } from '../../lib/fast-complete-products';
 import { inUsageUnit, lawnAmountText, spotAmountText } from '../../lib/lawn-sheet-rows';
 import { areaRateOf, atSprayedGallons, sprayAsk, tankRateOf } from '../../lib/spray-gallons';
 import SprayGallons from './SprayGallons';
+import ValueRow from './ValueRow';
 import { gallonsDose, gallonsOf, mixKeyOf, weedSpotAsk } from '../../lib/lawn-weed-gallons';
 import WeedMixCard from './WeedMixCard';
 import {
@@ -85,8 +85,9 @@ import { useDictationOutcome } from '../../lib/dictationOutcome';
 import {
   HandoffAndMessages, StagedSheetBody, handoffFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck,
 } from './FastCompleteSpeedParts';
-import { Button, ActionFeedback, Input } from '../ui';
+import { Button, ActionFeedback } from '../ui';
 import '../../styles/tech-workflow.css';
+import { useDraftRows, useDraftState } from '../../hooks/useSheetDraft';
 
 // The completion text the full typed form posts by default for this visit
 // (SchedulePage: sendSms starts true; includePayLink is true whenever there is
@@ -256,7 +257,7 @@ const RETRYABLE_REASONS = new Set(['catalog_unavailable', 'profile_unavailable']
 
 const EMPTY_CONTEXT = {
   loading: true, loadError: '', blockedReason: '', rows: [], products: [], methods: [], weedMixes: [], sprays: [], lawnSqft: null, stockAdvisory: false, oneTap: false, lastVisit: null, customerRequest: null,
-  visitIdentity: null, visit: null, wrapUp: false, fastCompletePhase1: false, lastTechHandoff: null, undoSend: null, grassProductWarnings: null, nitrogenBan: null,
+  visitIdentity: null, visit: null, wrapUp: false, fastCompletePhase1: false, lastTechHandoff: null, undoSend: null, grassProductWarnings: null,
 };
 
 const grassProductWarningsOf = (data) => (data?.grassProductWarnings && Array.isArray(data.grassProductWarnings.rules) ? data.grassProductWarnings : null);
@@ -273,8 +274,6 @@ function methodContext(data) {
     stockAdvisory: data?.stockAdvisory === true,
     // GATE_ONE_TAP_REPORT: no note read for products (the server says so with `oneTap: true`).
     oneTap: data?.oneTap === true,
-    // The summer fertilizer ban on this lawn today, when there is one.
-    nitrogenBan: data?.nitrogenBan,
   };
 }
 
@@ -344,7 +343,6 @@ function useLawnContext({ base, request, service }) {
 
 // The tech's own taps on the sheet's products. One product, one row.
 function useProductRows(ctx) {
-  const [rows, setRows] = useState(ctx.rows);
   const lastAmounts = useMemo(() => {
     const amounts = {};
     for (const p of Array.isArray(ctx.lastVisit?.products) ? ctx.lastVisit.products : []) {
@@ -352,6 +350,9 @@ function useProductRows(ctx) {
     }
     return amounts;
   }, [ctx.lastVisit]);
+  const [rows, setRows] = useDraftRows('rows', ctx.rows, {
+    products: ctx.products, build: (product) => productRow(product, { last: lastAmounts[String(product.id)] || null, added: true, ctx }),
+  });
   const updateRow = useCallback((productId, patch) => {
     setRows((prev) => prev.map((row) => {
       if (row.productId !== productId) return row;
@@ -520,7 +521,7 @@ export default function FastCompleteLawnReserviceSheet({ service, request, opera
   const locked = submissionHolds(submission) || wrapChecking;
 
   return (
-    <FastCompleteFrame isMobile={isMobile} details={{ open: detailsHandler(ctx, onViewDetails, done), disabled: locked || dictationPending }} dialogRef={dialogRef} titleId={titleId} onDismiss={close} suspended={suspended} {...frameProps}>
+    <FastCompleteFrame isMobile={isMobile} details={{ open: detailsHandler(ctx, onViewDetails, done), disabled: locked || dictationPending }} dialogRef={dialogRef} titleId={titleId} onDismiss={close} suspended={suspended} {...frameProps} draft={{ service, operatorId, submission }}>
       <SheetHeader bodyContact titleId={titleId} service={service} visit={ctx.visit} done={!!done} locked={locked} dictationPending={dictationPending} submitting={submitting || wrapChecking} onFullForm={onFullForm} fullFormOffered={offersFullForm(ctx)} onClose={close} />
       <SheetBody service={service} request={request} ctx={ctx} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={setDictationPending} onCompleted={onCompleted} onFullForm={onFullForm} isMobile={isMobile} voiceFillEnabled={voiceFillEnabled === true} onWrapChecking={setWrapChecking} />
     </FastCompleteFrame>
@@ -558,7 +559,7 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
   const { rows } = products;
   // GATE_RESERVICE_ASKS (the schedule row's reserviceAsksEnabled): "They told us" at the top of the sheet. Off, it reads and sends nothing.
   const asks = useReserviceAsks({ service, request, rows });
-  const [form, setForm] = useState({ note: '', customerHome: initialCustomerHomeOf(service, DEFAULT_CUSTOMER_HOME) });
+  const [form, setForm] = useDraftState('form', { note: '', customerHome: initialCustomerHomeOf(service, DEFAULT_CUSTOMER_HOME) });
   const setField = useCallback((key, value) => setForm((prev) => ({ ...prev, [key]: value })), []);
   // Each dictated chunk joins what is already in the box.
   const appendNote = useCallback((text) => setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text })), []);
@@ -700,7 +701,6 @@ function ProductsSection({ ctx, products, locked, fullForm, other, popover, sear
         {ctx.weedMixes.map((mix) => <WeedMixLine key={mixKeyOf(mix.items)} mix={mix} ctx={ctx} products={products} locked={locked} warningsOf={warningsOf} />)}
         {rows.filter((row) => !isMixRow(row)).map(plainLine)}
       </ProductSlides>
-      <FertilizerBanNote ban={ctx.nitrogenBan} rows={rows.filter((row) => row.active)} />
       {!search && <OtherProductButton {...other} popover={popover} />}
     </section>
   );
@@ -754,21 +754,9 @@ function RateLine({ rate }) {
 }
 
 function SqftSection({ row, locked, onChange }) {
-  const areaId = useId();
   return (
     <div>
-      <label htmlFor={areaId} className="tech-product-editor-label">Area treated (sq ft)</label>
-      <Input
-        id={areaId}
-        className="tech-visit-control tech-product-amount-input"
-        type="number"
-        inputMode="decimal"
-        min="0"
-        step="any"
-        disabled={locked}
-        value={row.area}
-        onChange={(e) => onChange({ area: e.target.value })}
-      />
+      <ValueRow label="Area treated (sq ft)" className="tech-visit-control tech-product-amount-input" inputMode="decimal" min="0" step="any" disabled={locked} value={row.area} onChange={(e) => onChange({ area: e.target.value })} />
       {row.areaFrom && <p className="tech-visit-muted">{row.areaFrom}</p>}
     </div>
   );

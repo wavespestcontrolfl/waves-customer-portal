@@ -10,15 +10,16 @@
 // server rule still runs. The mosquito level is not asked, and what is read from
 // the note (lib/mosquito-short-form.js) is not shown (both owner 2026-12-23). Standing
 // water is not asked either: the note says it (owner 2026-12-24).
-import React, { useCallback, useId, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { productUnits } from '../../lib/fast-complete-products';
 import { MOSQUITO_SHORT_FORM, isCounted, mosquitoRecord, protocolRows, readMosquitoNote, rowAmount, yardPatches } from '../../lib/mosquito-short-form';
 import { OtherProductButton, useProductPicker } from './FastCompleteParts';
 import { ProductWarning } from '../ProductWarnings';
 import PestProductLines from './PestProductLines';
 import ProductsHead from './ProductsHead';
+import ValueRow from './ValueRow';
 import { TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
-import { Input } from '../ui';
+import { useDraftRows, useDraftState } from '../../hooks/useSheetDraft';
 
 // The barrier tank is sized from the yard, never from the feet around the home.
 const NO_HOUSE_MIX = {};
@@ -43,8 +44,8 @@ function addedRow(product) {
 }
 
 function useProductRows(ctx) {
-  const [rows, setRows] = useState(() => protocolRows(ctx.products, ctx.mix, ctx.yardSqft));
-  const [yard, setYard] = useState(() => String(ctx.yardSqft || ''));
+  const [rows, setRows] = useDraftRows('rows', () => protocolRows(ctx.products, ctx.mix, ctx.yardSqft), { products: ctx.products, build: addedRow });
+  const [yard, setYard] = useDraftState('yard', () => String(ctx.yardSqft || ''));
   const [editingId, setEditingId] = useState(null);
   const scaleRows = useCallback((patches) => setRows((prev) => prev.map((row) => ({ ...row, ...patches[row.productId] }))), []);
   // A typed amount still leaves the tank's gallons there to tap.
@@ -105,13 +106,7 @@ function MosquitoForm(props) {
 
 // The size the planned gallons come from.
 function YardField({ estimated, value, locked, onChange }) {
-  const id = useId();
-  return (
-    <div className="tech-home-feet">
-      <label htmlFor={id} className="tech-product-editor-label">{estimated ? 'Square feet to spray (estimate)' : 'Square feet to spray'}</label>
-      <Input id={id} className="tech-visit-control" type="number" inputMode="numeric" min="0" disabled={locked} value={value} onChange={(e) => onChange(e.target.value)} />
-    </div>
-  );
+  return <ValueRow label={estimated ? 'Square feet to spray (estimate)' : 'Square feet to spray'} min="0" disabled={locked} value={value} onChange={(e) => onChange(e.target.value)} />;
 }
 
 function ProductsSection({ products, ctx, locked, picker }) {

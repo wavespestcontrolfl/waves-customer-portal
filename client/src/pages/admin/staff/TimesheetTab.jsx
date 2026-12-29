@@ -3,7 +3,9 @@ import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { formatETTime } from "../../../lib/timezone";
 import { addStaffCalendarDays as addDays } from "../../../lib/staffTimeDate";
 import { Badge, Button, Card, Table, TBody, TD, TH, THead, TR, UiSurface } from "../../../components/ui";
-import { DAYS, PHONE_HIDDEN, STATUS_TONE, adminFetch, dayWords, fmtHrs, paidMinutesOf, sentenceCase, unpaidMinutesOf, weekWords } from "./staffShared";
+import useKeptRead from "../../../hooks/useKeptRead";
+import { HoldUntilFresh, PhoneListLoading } from "../../../hooks/usePhoneListReturn";
+import { ANY_WIDTH, DAYS, KeptReadFailed, PHONE_HIDDEN, STATUS_TONE, adminFetch, dayWords, fmtHrs, paidMinutesOf, sentenceCase, unpaidMinutesOf, weekWords } from "./staffShared";
 
 // =============================================================================
 // THE WEEK BY DAY, on Staff > Timesheets under the approval cards. It lists every
@@ -13,9 +15,22 @@ const AUTO_CLOCK_IN_SOURCES = new Set(["truck_gps", "geofence_auto"]);
 // Hours of a day: dark once approved or exported, amber while they wait, red when refused or disputed.
 const HOURS_CLASS = { approved: "text-zinc-900", exported: "text-zinc-900", pending: "text-warn-fg", edited: "text-warn-fg" };
 
-export function TimesheetTab({ weekStart, showToast }) {
-  const [dailies, setDailies] = useState([]);
-  const [techs, setTechs] = useState([]);
+async function readWeek(weekStart, after) {
+  // The approval cards refresh the daily totals, so theirs is read first. It starts in the same pass as this one.
+  await null;
+  if (after) await after();
+  const [dailies, dashboard] = await Promise.all([
+    adminFetch(`/admin/timetracking/daily?startDate=${weekStart}&endDate=${addDays(weekStart, 6)}`),
+    adminFetch("/admin/timetracking"),
+  ]);
+  return { dailies, techs: dashboard.allTechs || [] };
+}
+const NOTHING = { dailies: [], techs: [] };
+
+// after: the cards above, which say "Updating…" for both; resolves when the read this one must follow is in. again: changed when that read is made again.
+export function TimesheetTab({ weekStart, showToast, after, again = 0 }) {
+  const read = useKeptRead(`staff:timesheet:${weekStart}`, () => readWeek(weekStart, after), { ...ANY_WIDTH, again });
+  const { dailies, techs } = read.value || NOTHING;
   const [expanded, setExpanded] = useState(null); // { techId, date }
   // null while the open day's entries load or after a failed read; only the
   // latest request may fill it, so a slow answer for another day never shows
@@ -23,44 +38,11 @@ export function TimesheetTab({ weekStart, showToast }) {
   const [cellEntries, setCellEntries] = useState(null);
   const [cellLoadFailed, setCellLoadFailed] = useState(false);
   const cellRequestRef = useRef(0);
-  const [loading, setLoading] = useState(true);
-  // A failed week read shows a notice instead of a grid of "--" days.
-  const [loadFailed, setLoadFailed] = useState(false);
-  const loadRequestRef = useRef(0);
-
-  const weekEnd = useMemo(() => addDays(weekStart, 6), [weekStart]);
-
-  const load = useCallback(async () => {
-    const request = ++loadRequestRef.current;
-    setLoading(true);
-    setLoadFailed(false);
-    try {
-      const [dailyRes, dashRes] = await Promise.all([
-        adminFetch(
-          `/admin/timetracking/daily?startDate=${weekStart}&endDate=${weekEnd}`,
-        ),
-        adminFetch("/admin/timetracking"),
-      ]);
-      if (request !== loadRequestRef.current) return;
-      setDailies(dailyRes);
-      setTechs(dashRes.allTechs || []);
-    } catch (e) {
-      if (request !== loadRequestRef.current) return;
-      // The rows on hand may belong to another week; drop them, and the
-      // open day with them, so nothing shows under this week but the notice.
-      setDailies([]);
-      setTechs([]);
-      cellRequestRef.current += 1;
-      setExpanded(null);
-      setLoadFailed(true);
-      showToast("Failed to load timesheet");
-    }
-    setLoading(false);
-  }, [weekStart, weekEnd]);
-
+  const failed = Boolean(read.error);
+  // A failed week read shows a notice, never a grid of "--" days.
   useEffect(() => {
-    load();
-  }, [load]);
+    if (failed) showToast("Failed to load timesheet");
+  }, [failed]);
 
   // Another week closes the open day, including a read still on its way.
   useEffect(() => {
@@ -81,6 +63,13 @@ export function TimesheetTab({ weekStart, showToast }) {
       if (request === cellRequestRef.current) setCellLoadFailed(true);
     }
   }, []);
+
+  // A change to the week may have changed the day that is open.
+  const openDayRef = useRef(null);
+  openDayRef.current = expanded;
+  useEffect(() => {
+    if (again && openDayRef.current) loadCellEntries(openDayRef.current.techId, openDayRef.current.date);
+  }, [again, loadCellEntries]);
 
   const expandCell = useCallback(
     (techId, date) => {
@@ -117,20 +106,14 @@ export function TimesheetTab({ weekStart, showToast }) {
     return Object.values(map);
   }, [dailies, techs]);
 
-  if (loading) return <p role="status" className="m-0 py-10 text-center text-ink-secondary">Loading…</p>;
-
   const week = weekWords(weekStart);
   return (
     <UiSurface density="comfortable" className="grid grid-cols-[minmax(0,1fr)] gap-4">
       <h2 className="m-0 text-ui-title font-semibold">By day</h2>
-      {loadFailed && (
-        <p role="alert" className="m-0 flex flex-wrap items-center gap-3 text-alert-fg">
-          Could not load the timesheet for {week}.
-          <Button variant="ghost" onClick={load}>Retry</Button>
-        </p>
-      )}
+      <KeptReadFailed read={read}>Could not load the timesheet for {week}.</KeptReadFailed>
+      {!read.answered && <PhoneListLoading>Loading the week…</PhoneListLoading>}
       {/* A card for each tech up to 1100px, the week grid on wider screens. */}
-      <Card className="overflow-hidden">
+      {read.value && <HoldUntilFresh held={!read.known || failed} noted={Boolean(after)}><Card className="overflow-hidden">
         <Table aria-label={`Timesheet, ${week}`} layout="records">
           <THead>
             <TR>
@@ -191,7 +174,7 @@ export function TimesheetTab({ weekStart, showToast }) {
             })}
           </TBody>
         </Table>
-      </Card>
+      </Card></HoldUntilFresh>}
       {expanded && (
         <Card className="grid gap-3 p-4">
           <h3 className="m-0 text-ui-body font-medium">Entries for {dayWords(expanded.date)}</h3>

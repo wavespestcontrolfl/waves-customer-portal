@@ -522,7 +522,8 @@ const ADDON_PROGRAMS = Object.freeze({
   // The converted misting system (misting PR 2a): matchServiceProtocol routes its catalog keys (and the keyless plan phrase) to the
   // mosquito_misting program, which must be allowed here or the barrier fallback would hand the visit the barrier spray steps.
   mosquito: { any: ['mosquito', 'mosquito_misting'], fallback: 'mosquito' },
-  termite: { any: ['termite'], fallback: 'termite' },
+  // Beetle heat and vendor work applies no product.
+  termite: { any: ['termite'], fallback: 'termite', nonChemical: ['powderpost_beetle', 'powderpost_beetle_furniture'] },
   rodent: {
     any: ['rodent'],
     fallback: 'rodent',
@@ -543,7 +544,7 @@ const ADDON_PROGRAMS = Object.freeze({
     any: ['bed_bug', 'flea', 'bee_wasp'],
     fallback: null,
     nonChemical: ['mud_dauber_removal', 'wildlife_trapping', 'waveguard_membership'],
-    keys: { fire_ant: 'pest', flea_tick: 'flea', tick_control: 'pest', bed_bug_treatment: 'bed_bug', bee_wasp_removal: 'bee_wasp', honey_bee_removal: 'bee_wasp' },
+    keys: { fire_ant: 'pest', flea_tick: 'flea', tick_control: 'pest', bed_bug_treatment: 'bed_bug', bed_bug_heat_treatment: 'bed_bug', bee_wasp_removal: 'bee_wasp', honey_bee_removal: 'bee_wasp' },
   },
 });
 // Rodent trap, check, exclusion, sanitation, dead-animal, and bird-box work stays nonChemical above (no rodenticide lines or tank
@@ -2689,7 +2690,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
   const { visit, lines, blocks, addons, note, procedure, carrierGalPer1000, mixingOrder, bermudaMixingOrder, mixRequired, bermudaRequired, lawnGrass, structured } = await resolveVisitLines({ facts, protocols, catalog, dbh, deps, now, selectedConditionalProductIds });
   const tank = procedureCalibrationTank(calibrations, facts.rig, facts.technicianId, carrierGalPer1000, facts.serviceLine);
   const procedureEntries = [
-    { name: facts.serviceType, serviceKey: facts.serviceKey, isAddon: false, procedure, lines: lines.filter((l) => !l.source) },
+    { name: facts.serviceType, serviceKey: facts.serviceKey, isAddon: false, procedure, oneTimeLawn: facts.oneTimeLawn, lines: lines.filter((l) => !l.source) },
     ...addons.map((addon) => ({ name: addon.name, serviceKey: addon.serviceKey, isAddon: true, procedure: addon.procedure, lines: lines.filter((l) => l.source === addon.name) })),
   ];
   attachMixCalibrationWarnings(procedureEntries, tank, facts.rig, systems);

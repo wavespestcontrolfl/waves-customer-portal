@@ -29,9 +29,11 @@ const SNAPSHOT_SOURCE = 'estimate_consumer_notice';
 const MANUAL_ACCEPT_SOURCE = 'manual_accept_consumer_notice';
 const OPEN_STATUSES = ['draft', 'sent', 'viewed'];
 // Every termite treatment family the estimate classifiers return (recurringServiceKey, classifyServiceFamilyText and the
-// seeder's serviceKeyFor), commercial bait monitoring included. Rodent bait and inspections are not termite treatments.
-const TERMITE_FAMILY_KEYS = new Set([
+// seeder's serviceKeyFor), commercial bait monitoring included, and powderpost beetles, which the form itself names.
+// Rodent bait and inspections are not treatments for a wood-destroying organism.
+const WOOD_DESTROYING_FAMILY_KEYS = new Set([
   'termite_bait', 'commercial_termite_bait', 'termite_trenching', 'pre_slab_termiticide', 'termite_foam', 'foam_recurring', 'bora_care',
+  'powderpost_beetle',
 ]);
 const SERVICE_NAME = 'Florida consumer notice (FDACS-13692)';
 const CALL_US = 'We couldn’t prepare the notice online. Please call us and we will finish it with you.';
@@ -71,8 +73,8 @@ function estimateNeedsConsumerNotice(estimate, estData = estimateRoute().parseEs
   } catch { /* raw data stands, as in estimateFamilyKeysForAdoption */ }
   const { recurringSvcList, oneTimeList } = route.acceptanceServiceLists(effective);
   const oneTimeItems = [...oneTimeList, ...replayedOneTimeItems(estData, route)];
-  return recurringSvcList.some((svc) => TERMITE_FAMILY_KEYS.has(route.serviceFamilyKeyForAdoption(svc)))
-    || oneTimeItems.some((item) => route.oneTimeItemFamilyKeys(item).some((key) => TERMITE_FAMILY_KEYS.has(key)));
+  return recurringSvcList.some((svc) => WOOD_DESTROYING_FAMILY_KEYS.has(route.serviceFamilyKeyForAdoption(svc)))
+    || oneTimeItems.some((item) => route.oneTimeItemFamilyKeys(item).some((key) => WOOD_DESTROYING_FAMILY_KEYS.has(key)));
 }
 
 // signed: a notice dated on or before today (e-signed or an office-filed scan). awaiting: an open

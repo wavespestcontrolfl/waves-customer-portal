@@ -38,10 +38,10 @@ it("measures one full tank and what it covers", () => {
   expect(card("One full tank, 3.7 gal").getByText("3,700 sq ft")).toBeInTheDocument();
 });
 
-it("keeps the 10 mph, water and drain limits, and what went down too recently", () => {
+it("keeps the 15 mph, water and drain limits, and what went down too recently", () => {
   show(FIRST, "PolyZone went down here on Dec 15, so none before Jan 5.");
   tab("Check");
-  expect(card("No spray today").getByText("Over 10 mph")).toBeInTheDocument();
+  expect(card("No spray today").getByText("Over 15 mph")).toBeInTheDocument();
   expect(card("Keep off").getByText("25 ft")).toBeInTheDocument();
   expect(card("Sprayed here lately").getByText(/PolyZone went down here on Dec 15/)).toBeInTheDocument();
 });

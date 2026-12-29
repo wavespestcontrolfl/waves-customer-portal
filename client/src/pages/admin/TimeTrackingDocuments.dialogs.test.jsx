@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { EditDocumentDialog, UploadDocumentDialog } from './staff/DocumentForms';
 import { API_BASE, adminFetch } from './staff/staffShared';
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
 
 vi.mock('./staff/staffShared', async (importOriginal) => ({ ...(await importOriginal()), adminFetch: vi.fn() }));
 
@@ -22,6 +23,7 @@ function renderUpload() {
 describe('Upload document dialog', () => {
   beforeEach(() => localStorage.setItem('waves_admin_token', 'synthetic-token'));
   afterEach(() => {
+  _resetAdminReadCacheForTests();
     cleanup();
     vi.unstubAllGlobals();
     localStorage.clear();

@@ -23,7 +23,7 @@
 // needs the Full form only when the sheet can't load what it needs.
 // Scope: termite_bait_station and rodent_bait_station only; a rodent trapping visit
 // has its own form and trap map (FastCompleteTrapMap.jsx).
-import React, { useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { ActionFeedback, Button } from '../ui';
 import { Chip } from './FastCompleteParts';
 import useStationRegistry, { registryHold } from '../../hooks/useStationRegistry';
@@ -33,10 +33,11 @@ import useStationMapEdits, { planEntries } from '../../hooks/useStationMapEdits'
 import StationMapEditor from './FastCompleteStationMap';
 import { InspectedStations, inspectionSummary, VisitOutcomeChoice } from './FastCompleteStationInspection';
 import { reviewFieldsFor } from '../../lib/visit-outcome-choice';
-import { READ_FAILED_MESSAGES, READ_VIEW, stationSummary } from '../../lib/station-read-state';
+import { INITIAL_READ_STATE, READ_FAILED_MESSAGES, READ_VIEW, stationSummary } from '../../lib/station-read-state';
 import {
   checkedStatuses, rodentConsumptionHold, stationCheckEntry, stationSheetProgram, stationStatusLabel,
 } from '../../lib/station-checks';
+import { useDraftPart, useDraftSaved, useDraftState } from '../../hooks/useSheetDraft';
 
 // How a report write reads the stations when it is not to (a visit with no
 // stations, or the stations checked by hand): nothing to ask, nothing to settle.
@@ -99,6 +100,28 @@ const plannedView = ({ registry, outcomeId, program, active }) => (active && reg
   entries: planEntries(registry.stations, registry.image).map((entry) => ({ ...entry, status: 'ok' })),
 } : null);
 
+// The note's read, kept with the sheet's draft for the stations it was read against. Stations added or taken off since the draft
+// was kept drop it, as a change under an open sheet does (`dropped` marks it for the report).
+function useKeptStationRead({ note, program, registry }) {
+  const name = program && `stationRead:${program}`;
+  const kept = useDraftSaved(name);
+  const read = useStationReadState(note, kept?.state);
+  const [dropped, setDropped] = useState(0);
+  const settled = useRef(!kept);
+  const ready = registry.state === 'ready';
+  const roster = ready ? registry.stations.map((station) => station.id).join() : kept?.roster;
+  const { send } = read;
+  useEffect(() => {
+    if (settled.current || !ready) return;
+    settled.current = true;
+    if (roster === kept.roster) return;
+    send({ type: 'rosterChanged' });
+    setDropped(1);
+  }, [ready, roster, kept, send]);
+  useDraftPart(name, read.state === INITIAL_READ_STATE ? undefined : { state: read.state, roster });
+  return { read, dropped };
+}
+
 // The station state for one visit, composed from the registry (the property's
 // stations), the note's read (a state machine) and the tech's marks. `enabled` is
 // the schedule's routing (service.stationsFlow); off, every part answers as absent.
@@ -107,10 +130,10 @@ export function useStationChecks({ service, request, enabled = false, note = '' 
   const program = enabled ? stationSheetProgram(service?.typedType) : null;
   const active = enabled && program != null;
   const { registry, registryRef, reload } = useStationRegistry({ serviceId, request, program, active });
-  const read = useStationReadState(note);
+  const { read, dropped } = useKeptStationRead({ note, program, registry });
   // How the visit ended: completed (every station checked) unless the tech says it was
   // an inspection only, which is not billed and claims only the stations tapped.
-  const [outcomeId, setOutcomeId] = useState('completed');
+  const [outcomeId, setOutcomeId] = useDraftState(`stationOutcome:${program}`, 'completed');
   const outcome = OUTCOMES[outcomeId];
   const { inspectionOnly, declined } = outcome;
   const marks = useStationMarks({ program, registry, registryRef, visitOutcome: outcomeId });
@@ -206,7 +229,7 @@ export function useStationChecks({ service, request, enabled = false, note = '' 
     readFromNote: () => read.send({ type: 'handCleared' }),
     reloadRegistry: reload,
     rosterChanged,
-    rosterEpoch,
+    rosterEpoch: rosterEpoch + dropped,
   };
 }
 

@@ -67,7 +67,7 @@ Three interfaces:
 22. **Money code calls the module that computes it.** Call `billing-lane.js` (`completionInvoiceAmount`, `membershipDuesCoverVisit`, `siblingInvoiceCoverageVerdict`), `open-balance.js` (`applyOpenSelfPayPredicates`), `payer.js` (`resolveForInvoice`), and `date-only.js` (`dateOnlyString`) (`billing-rule-home-ratchet.test.js`). Stop and ask if copies disagree.
 23. **Spending money needs the owner's yes, every time** (see "Always ask Adam" below — unit price, $/day, $/mo, free option; never propose or enable Twilio RCS).
 24. **AI code fences (owner 2026-12-06 "fence now"):** Keep new/rewritten functions under complexity `15`, nesting `3`, and `80` lines (`check-changed-complexity.js`), do not grow `>=1,000`-LOC prod files by `>75` net lines (`check-ai-fences.js`), and do not add new polling crons or `_internals` exports (`check:domain-rules` shrink-only `server/tests/fixtures/ai-fence-baselines.json`).
-25. **Findings expire after 14 days.** Check an older finding again in current code, docs and gates before you build it or ask Adam about it, and say in the question how you checked ([the rule](docs/sweep-notes.md#findings-expire-after-14-days)).
+25. **Findings expire after 14 days.** Check an older finding again in current code, docs and gates before you build it or ask Adam about it. Old or new, count who it affects now and say in the question how you checked ([the rule](docs/sweep-notes.md#findings-expire-after-14-days)).
 
 ## Always ask Adam (every session, including phone and cloud)
 
@@ -137,7 +137,7 @@ One Express route (`server/routes/admin-intelligence-bar.js`) + per-context modu
 
 # Other Systems & Env Vars
 
-- **Reading live portal data from a Claude session:** `docs/claude-portal-access.md` (look-ups, and changes the owner taps; his switches in Settings > Account > Access).
+- **Reading live portal data from a Claude session:** `docs/claude-portal-access.md` (look-ups, and changes, which wait for the owner's tap unless he turned "Ask me first" off; his switches in Settings > Account > Access).
 - **Managed Agents:** `server/services/*-agent-config.js` (Content, Backlink, Customer Assistant, Lead Response, Weekly BI). No automated churn outreach; retention drafts stay owner-approved in `/admin`.
 - **Pricing Engine:** Read live `pricing_config.global_labor_rate` before price claims. **Ops scripts:** check `ops/agents/README.md` (dry-run by default; `--execute` writes).
 - **Error monitoring:** Query Sentry (`waves-pest-control` / `node-express`), not Railway's short HTTP buffer; put `Fixes NODE-EXPRESS-<id>` in the commit to auto-close.

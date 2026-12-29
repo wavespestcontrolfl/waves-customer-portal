@@ -49,7 +49,8 @@ describe('arrival-route preserveClockOrder and arrivalMarginMinutes', () => {
 
     const context = {
       date: DATE,
-      now: new Date(),
+      // The morning before DATE: on the real clock the 09:00 stop is already late once DATE arrives.
+      now: new Date('2026-12-28T13:00:00Z'),
       grouped: false,
       preserveCapacity: true,
       insertTarget: true,

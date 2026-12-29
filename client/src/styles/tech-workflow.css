@@ -244,9 +244,18 @@
 .tech-wrapup-indent { margin-left: 30px; }
 .tech-wrapup-block { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; padding: 12px; border: 1px solid var(--tech-border); border-radius: var(--tech-card-radius); background: var(--tech-card); box-shadow: var(--tech-card-shadow); }
 .tech-wrapup-block .tech-visit-muted { margin: 0; }
+/* A number's name and its box, on one line (ValueRow.jsx). */
+.tech-value-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; box-sizing: border-box; min-height: 64px; margin-top: 12px; padding: 7px 12px; border: 1px solid var(--tech-border); border-radius: var(--tech-card-radius); background: var(--tech-card); color: var(--tech-text); font-size: 14px; }
+.tech-value-row > .ui-control.tech-visit-control { flex: none; width: 112px; margin: 0; text-align: right; }
+/* In a product's own box it needs no second one. */
+.tech-product-editor .tech-value-row { min-height: 48px; margin: 0; padding: 0; border: 0; background: none; }
 .tech-wrapup-stepper { display: flex; align-items: center; gap: 8px; }
 .tech-wrapup-stepper-text { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 14px; }
 .tech-wrapup-stepper-value { color: var(--tech-text); font-size: 16px; }
+/* A material's count stands between its two buttons, on one width so the rows line up. */
+.tech-material-count { width: 36px; flex: none; text-align: center; color: var(--tech-text); font-size: 16px; font-weight: 500; font-variant-numeric: tabular-nums; }
+/* The same buttons on the full form, where the admin theme sets its own padding. */
+.tech-material-lines .tech-wrapup-stepper button.tech-visit-action { width: 64px; min-width: 64px; flex: none; padding-left: 0; padding-right: 0; white-space: nowrap; }
 /* One width for every step button, so the two rows' buttons line up ("−5" is narrower than "−15"). */
 .tech-wrapup-stepper .ui-action.tech-visit-action { width: 60px; min-width: 60px; padding-left: 0; padding-right: 0; }
 /* The pay-link row's hint sits under its label, not after it on the same line. */
@@ -294,10 +303,11 @@
 .tech-wrapup select.ui-control.tech-visit-control { padding: 0 32px 0 16px; }
 .tech-wrapup .ui-action.tech-visit-action { min-height: 48px; border: 1px solid var(--tech-wrapup-btn-border); border-radius: var(--tech-wrapup-btn-radius); background: var(--tech-wrapup-btn-bg); color: var(--tech-text); font-weight: var(--tech-wrapup-btn-weight); letter-spacing: var(--tech-wrapup-btn-tracking); text-transform: var(--tech-wrapup-btn-transform); }
 .tech-wrapup .ui-action.tech-visit-action:hover:where(:not(:disabled)) { background: var(--tech-subtle); }
-.tech-wrapup .ui-action.tech-visit-action[aria-pressed='true'],
-.tech-wrapup .ui-action.tech-visit-action[aria-pressed='true']:hover:where(:not(:disabled)) { background: var(--tech-selected-bg); border-color: var(--tech-selected-border); color: var(--tech-selected-fg); }
+.tech-wrapup .ui-action.tech-visit-action[aria-pressed='true'] { background: var(--tech-selected-bg); border-color: var(--tech-selected-border); color: var(--tech-selected-fg); }
 /* The Time on-site clock outside the lawn sheet (the Tree & Shrub Wrap-up); the lawn sheet's own, more specific rule wins there. */
-.tech-visit-on-site-time { margin: 0; font-variant-numeric: tabular-nums; font-size: 28px; font-weight: 500; }
+.tech-visit-on-site { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.tech-visit-on-site > .tech-visit-section-title { margin: 0; }
+.tech-visit-on-site-time { margin: 0; font-variant-numeric: tabular-nums; font-size: 20px; font-weight: 600; }
 .tech-visit-feedback[role='alert'] { color: var(--tech-error-text); }
 
 /* Post-visit Follow-Up & Review composer (GATE_VISIT_FOLLOWUP_COMPOSER). */
@@ -399,11 +409,17 @@
 .tech-product-editor-name { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
 .tech-product-editor-label { display: block; margin-bottom: 8px; font-size: 14px; font-weight: 500; }
 .tech-product-editor-amount { display: flex; gap: 8px; }
+/* An amount in its one unit is on one line, as every other number is (ValueRow.jsx): its name on the left, its box and unit on the right. */
+.tech-one-amount { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; }
+.tech-one-amount > .tech-product-editor-label { margin: 0; }
+.tech-one-amount > .tech-product-editor-amount { align-items: center; }
+.tech-one-amount > .tech-product-editor-amount > .tech-visit-amount-label { min-width: 32px; }
+.tech-one-amount > :nth-child(n + 3) { grid-column: 1 / -1; }
 .ui-control.tech-visit-control.tech-product-amount-input { flex-shrink: 0; width: 120px; min-height: 56px; background: var(--tech-bg); font-size: 22px; font-weight: 500; text-align: right; }
 /* No stepper arrows: they cover the right-aligned amount at desktop width. */
-.tech-product-amount-input { -moz-appearance: textfield; appearance: textfield; }
-.tech-product-amount-input::-webkit-inner-spin-button,
-.tech-product-amount-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+:is(.tech-product-amount-input, .tech-value-row > input) { -moz-appearance: textfield; appearance: textfield; }
+:is(.tech-product-amount-input, .tech-value-row > input)::-webkit-inner-spin-button,
+:is(.tech-product-amount-input, .tech-value-row > input)::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .tech-product-units { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .ui-action.tech-visit-action.tech-product-unit { min-height: 56px; padding: 0 4px; border-radius: var(--tech-btn-radius); background: var(--tech-bg); }
 .ui-action.tech-visit-action.tech-product-unit[aria-pressed='true'] { background: var(--tech-selected-bg); border-color: var(--tech-selected-border); color: var(--tech-selected-fg); }
@@ -485,6 +501,7 @@
 /* Named photo slots (tree & shrub, termite), side by side in one row that slides (owner 2026-12-27): the label, its button, then the
    photos it holds. Under them, the photo read's finding tiles. */
 .tech-ts-slots { display: flex; gap: 10px; margin-bottom: 10px; }
+.tech-ts-slots:empty { display: none; }
 .tech-ts-slot { box-sizing: border-box; flex: 0 0 144px; padding: 12px; border: 0.5px solid var(--tech-border); border-radius: var(--tech-card-radius); background: var(--tech-card); }
 .tech-ts-slot:has(.tech-ts-slot-figure + .tech-ts-slot-figure) { flex-basis: 252px; }
 .tech-ts-slot-label { font-size: 14px; font-weight: 500; }
@@ -511,14 +528,9 @@
 .tech-report-photo { min-width: 0; border: 0.5px solid var(--tech-border); border-radius: 6px; overflow: hidden; background: var(--tech-card); }
 .tech-report-photo img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; }
 .tech-report-photo-caption { display: block; padding: 4px 6px; color: var(--tech-muted); font-size: 14px; line-height: 1.3; overflow-wrap: anywhere; }
-/* Send assessment on the Complete assessment sheet's saved view: the visit's photos as pick tiles. A picked tile
-   carries a ring drawn over its photo; one left out is dimmed. */
+/* The lawn assessment and the estimate on the Complete assessment sheet. */
 .tech-assess-send { margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--tech-border); }
-.tech-assess-photos { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 8px 0; padding: 0; list-style: none; }
-.ui-action.tech-visit-action.tech-assess-photo { position: relative; display: block; width: 100%; height: auto; min-height: 0; aspect-ratio: 1; padding: 0; overflow: hidden; text-transform: none; letter-spacing: 0; }
-.ui-action.tech-visit-action.tech-assess-photo[aria-pressed='false'] { opacity: 0.5; }
-.tech-assess-photo[aria-pressed='true']::after { content: ''; position: absolute; inset: 0; border: 3px solid var(--tech-accent); border-radius: inherit; pointer-events: none; }
-.tech-assess-photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.tech-assess-estimate { margin-top: 12px; }
 .tech-visit-promise { border-top: 0.5px solid var(--tech-border); padding-top: 10px; margin-top: 4px; }
 .tech-visit-promise-text { margin: 0; font-size: 16px; line-height: 1.35; overflow-wrap: anywhere; }
 .tech-report-sources { margin: 4px 0 0; padding-left: 20px; color: var(--tech-text); font-size: 14px; }
@@ -592,11 +604,6 @@
 .tech-lawn-sheet .tech-visit-section-title { margin: 0 0 8px; color: var(--tech-section-color); font-size: 14px; font-weight: 500; }
 .tech-lawn-sheet .tech-visit-section-title label { color: inherit; }
 .tech-lawn-sheet .tech-visit-muted { color: var(--tech-muted); }
-/* Time on-site: the page's card (white, hairline, rounded, 16px padding,
-   20px below), the small label, and big tabular digits (28px / 500 / 1.15). */
-.tech-lawn-sheet .tech-visit-on-site { margin-bottom: 20px; padding: 16px; border: 1px solid var(--tech-border); border-radius: var(--tech-lawn-card-radius); background: var(--tech-card); box-shadow: var(--tech-card-shadow); }
-.tech-lawn-sheet .tech-visit-on-site .tech-visit-section-title { margin: 0 0 8px; }
-.tech-lawn-sheet .tech-visit-on-site-time { margin: 0; color: var(--tech-title-color); font-family: 'JetBrains Mono', ui-monospace, Menlo, monospace; font-size: 28px; font-weight: 500; line-height: 1.15; font-variant-numeric: tabular-nums; }
 /* Cards. */
 .tech-lawn-sheet .tech-product-editor { padding: 16px; border: 1px solid var(--tech-border); border-radius: var(--tech-lawn-card-radius); background: var(--tech-card); box-shadow: var(--tech-card-shadow); }
 .tech-lawn-sheet .tech-product-editor-name { font-size: 16px; }
@@ -655,8 +662,7 @@
 .tech-lawn-sheet .ui-action.tech-visit-action.tech-visit-tip { border: 1px solid var(--tech-border-strong); border-radius: var(--tech-lawn-control-radius); background: var(--tech-card); letter-spacing: 0; text-transform: none; }
 .tech-lawn-sheet .ui-action.tech-visit-action.tech-visit-tip .tech-visit-tip-copy { text-transform: none; letter-spacing: 0; }
 /* Selected options keep a visible check mark in all themes. */
-.tech-lawn-sheet .ui-action.tech-visit-action[aria-pressed='true'],
-.tech-lawn-sheet .ui-action.tech-visit-action[aria-pressed='true']:hover:where(:not(:disabled)) { background: var(--tech-lawn-selected-bg); border: 1px solid var(--tech-lawn-selected-border); color: var(--tech-lawn-selected-fg); }
+.tech-lawn-sheet .ui-action.tech-visit-action[aria-pressed='true'] { background: var(--tech-lawn-selected-bg); border: 1px solid var(--tech-lawn-selected-border); color: var(--tech-lawn-selected-fg); }
 .tech-lawn-sheet .ui-action.tech-visit-action[aria-pressed='true']::before { content: "\2713"; flex-shrink: 0; }
 .tech-lawn-sheet .ui-action.tech-visit-tip[aria-pressed='true'] .tech-visit-tip-copy { color: var(--tech-lawn-selected-subfg); }
 .tech-lawn-sheet .tech-picked > .ui-action.tech-visit-action.tech-picked-remove { color: var(--tech-lawn-selected-fg); }
@@ -759,24 +765,10 @@
 }
 
 /* Phase 1A Fast vs. Modified closeout speed primitives */
-.tech-clock-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 4px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--tech-border-strong);
-  background: var(--tech-subtle);
-  color: var(--tech-text);
-  font-size: 14px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.tech-clock-badge--over {
-  border-color: var(--tech-warn-line);
-  background: var(--tech-warn-bg);
-  color: var(--tech-warn-text);
-}
+.tech-clock-head { display: flex; align-items: baseline; gap: 6px; }
+.tech-clock-head > .tech-visit-on-site { flex: 1; }
+.tech-clock-badge { color: var(--tech-muted); font-size: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tech-clock-badge--over { padding: 2px 8px; border-radius: 6px; background: var(--tech-warn-bg); color: var(--tech-warn-text); font-weight: 600; }
 .tech-speed-chips {
   display: flex;
   flex-wrap: wrap;
@@ -920,6 +912,7 @@
 .tech-addon-count strong { min-width: 24px; text-align: center; font-size: 18px; }
 .tech-addon-count .tech-addon-pill { min-width: 48px; font-size: 18px; }
 .tech-addon-warn { margin-top: 8px; font-size: 14px; font-weight: 600; color: var(--tech-warn-text); }
+.tech-visit-light-card + .tech-preview-guard--check { margin-top: 12px; }
 .tech-preview-guard--check input {
   margin-top: 3px;
   min-width: 18px;
@@ -957,6 +950,11 @@
   cursor: pointer;
 }
 .tech-estimate-arrow:disabled { opacity: .45; cursor: default; }
+/* A finger swipes the row, from the page's own left edge: the arrows are for a mouse. */
+@media (pointer: coarse) {
+  .tech-estimate-arrow { display: none; }
+  .tech-estimate-controls .tech-estimate-options { margin-inline: -4px; }
+}
 
 /* The top of a complete sheet and its product list (owner 2026-12-21): one fact per line, read at arm's length. Pest or
    product on the left, place or amount on the right. */
@@ -993,7 +991,7 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 .tech-product-search--inline + :is(.tech-brief-list, .tech-visit-wide) { margin-top: 8px; }
 .tech-product-lines { margin-top: 8px; }
 /* The talk-first pest sheet's customer, tip and blog post: the name on the left, the answer beside it (TalkVisitLines.jsx). */
-.ui-action.tech-visit-action.tech-visit-product-tile:has(> .tech-talk-line-label) { flex-flow: row nowrap; align-items: center; justify-content: space-between; min-height: 52px; padding: 10px 14px; gap: 12px; font-size: 16px; }
+.ui-action.tech-visit-action.tech-visit-product-tile:has(> .tech-talk-line-label) { flex-flow: row nowrap; align-items: center; justify-content: space-between; min-height: 52px; padding: 10px 12px; gap: 12px; font-size: 16px; }
 .tech-product-line:has(> .ui-action > .tech-talk-line-label) { margin-top: 8px; }
 .tech-product-line:has(> .ui-action > .tech-talk-line-label):not(:has(+ .tech-product-line)) { margin-bottom: 20px; }
 .tech-failed-read { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
@@ -1021,8 +1019,6 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 .tech-pest-lines .tech-product-line, .tech-pest-lines .tech-product-line-editor { grid-template-columns: minmax(0, 1fr); }
 .tech-pest-lines .tech-product-line-editor { justify-items: stretch; padding: 0; }
 .tech-pest-lines .tech-product-line-editor > p { margin: 0; }
-.tech-pest-lines .tech-product-editor-amount { align-items: center; }
-.tech-home-feet { margin-top: 12px; }
 .tech-notice-row { margin-top: 16px; }
 /* What the gallons along a foundation come from (FastCompleteTermiteTreatmentSheet.jsx). */
 .tech-soil-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
@@ -1102,8 +1098,10 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 .tech-product-card > .ui-action.tech-visit-action.tech-visit-product-tile::before { position: absolute; right: 12px; bottom: 10px; }
 .tech-product-card-box { position: absolute; top: 0; right: 0; display: flex; box-sizing: border-box; flex-direction: column; align-items: flex-end; gap: 2px; min-width: 88px; height: 50px; padding: 8px 10px 0 0; color: var(--tech-text); font-size: 14px; cursor: pointer; }
 .tech-product-card-box input { width: 22px; height: 22px; margin: 0; }
+.tech-product-card-box input:checked::after { top: 4px; left: 7px; }
 .tech-product-card--on .tech-visit-product-name { padding-right: 16px; }
-.tech-product-card-stock { color: var(--tech-error-text); }
+.tech-product-card-amount { font-size: 16px; font-weight: 600; }
+.tech-product-card-stock { display: block; color: var(--tech-error-text); }
 .tech-product-card--on .tech-product-card-box { --waves-ocean: #04395e; --surface-primary: #fff; color: #04395e; }
 .tech-product-card--on .tech-product-card-box input { border-color: #04395e; }
 .tech-product-card--on .tech-product-card-stock { color: inherit; }
@@ -1112,12 +1110,7 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 .tech-product-card > .ui-action.tech-order-button:disabled { opacity: 1; color: var(--tech-text); }
 .tech-product-tabs .tech-spot-area, .tech-hand-amount { margin-top: 16px; }
 .tech-hand-amount > p { margin: 0; }
-.tech-on-visit { margin-top: 20px; }
-.tech-on-visit-line { border-bottom: 1px solid var(--tech-border); }
-.tech-on-visit-line > p { margin: 0 0 8px; }
-.tech-on-visit-line > .ui-action.tech-on-visit-button { justify-content: space-between; gap: 12px; width: 100%; min-height: 48px; padding: 0; font-size: 16px; font-weight: 400; text-align: left; text-transform: none; }
-.tech-on-visit-amount { flex: none; font-weight: 600; }
-.tech-on-visit-details { display: grid; gap: 8px; padding-bottom: 12px; }
-.tech-on-visit-details > p { margin: 0; }
+.tech-hand-amount > .tech-one-amount { margin-top: 4px; }
+.tech-product-tabs .tech-tank-surfactant { margin: 12px 0 0; font-size: 16px; }
 .tech-order-notice { position: fixed; inset: auto 16px calc(152px + env(safe-area-inset-bottom, 0px)); z-index: 1002; display: flex; align-items: center; justify-content: space-between; gap: 12px; max-width: 420px; min-height: 56px; margin: 0 auto; padding: 4px 4px 4px 16px; border: 1px solid var(--tech-border-strong); border-radius: 14px; background: var(--tech-card); box-shadow: 0 8px 28px rgba(0, 0, 0, .24); color: var(--tech-text); font-size: 16px; font-weight: 600; }
 .tech-order-notice-error { color: var(--tech-error-text); font-weight: 400; }

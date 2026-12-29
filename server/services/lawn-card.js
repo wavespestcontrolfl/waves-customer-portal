@@ -58,11 +58,13 @@ function useOnLines({ line, product, site, when, how = [], stop = [], tell = [] 
 }
 
 const has = (lines, name) => lines.some((each) => nameOf(each).startsWith(name));
-// The weed mix is one tank, so it is laid out on the client from these.
-function weedsOf(lines) {
+// While the lawn greens up its weeds are light spots, never the whole lawn, on a one-time visit too.
+const LIGHT_SPOTS = /light weed spots/;
+// The weed mix is one tank, so it is laid out on the client from these. `addOns`: what a one-time weed visit may add to its mix.
+function weedsOf(lines, addOns) {
   const raw = lines.find((each) => nameOf(each) === 'Celsius WG');
   if (!raw) return null;
-  const row = (name, rate) => ({ name, picture: productThumb(name), rate });
+  const row = (name, rate) => ({ name, picture: productThumb(name), rate, addOn: addOns.includes(name) || undefined });
   const alone = !has(lines, 'Certainty');
   const blindside = lines.find((each) => nameOf(each) === 'Blindside Herbicide');
   const celsius = rateOf(raw, raw, 'Celsius WG');
@@ -72,18 +74,18 @@ function weedsOf(lines) {
       row('Certainty Turf Herbicide', rateOf(lines.find((each) => nameOf(each).startsWith('Certainty')), '0.028 oz per 1,000 sq ft', 'Certainty Turf Herbicide')),
       row('LESCO 90/10 Nonionic Surfactant', { percent: 0.25 }),
     ])],
-    how: [/light weed spots/.test(raw) && 'Light spots only, the lawn is greening up', 'In the morning', /watered turf only/.test(raw) && 'Watered lawns only', !alone && 'No surfactant at 90°F or hotter'].filter(Boolean),
+    how: [LIGHT_SPOTS.test(raw) && 'Light spots only, the lawn is greening up', 'In the morning', /watered turf only/.test(raw) && 'Watered lawns only', !alone && 'No surfactant at 90°F or hotter'].filter(Boolean),
     blindside: blindside ? row('Blindside Herbicide', rateOf(blindside, blindside, 'Blindside Herbicide')) : null,
   };
 }
 
-function spotsOf(facts) {
+function spotsOf(facts, oneTime) {
   const found = SPOTS.flatMap(({ see, look, uses }) => {
     const mine = uses.map((use) => useOnLines(use, facts)).filter(Boolean);
     return mine.length ? [{ see, look, uses: mine }] : [];
   });
   const mealybug = { ...MEALYBUG, uses: MEALYBUG.uses.map((use) => ({ stop: [], when: null, ...use, picture: productThumb('Zylam Liquid') })) };
-  return [...found, mealybug];
+  return oneTime && oneTime !== 'pest' ? found : [...found, mealybug];
 }
 
 // The whole-lawn products of a month and how they go down. A line with no rate ("Scout visit") is not one.
@@ -97,23 +99,28 @@ function wholeOf(primary) {
 // A plan can add a bag to a hose month, or a hose product to a spreader month: then both steps are there.
 const waysOf = (whole) => ['Spray', 'Spread'].filter((way) => whole.some((row) => row.way === way));
 
-function gearOf(ways, spots) {
-  const keys = LAWN_CARD_GEAR.filter((key) => (key !== 'push_spreader' || ways.includes('Spread')) && (!['lawn_rig', 'lawn_gun_tip'].includes(key) || ways.includes('Spray'))
+// Spot sprayers come on every visit of the program (owner 2026-12-28). A one-time visit brings what its treatment uses.
+const leftHome = (oneTime, weeds, spots) => (oneTime ? [!weeds && 'weed_backpack', !spots.length && 'bg_sprayer', !weeds && !spots.length && 'flowzone_battery'] : []);
+function gearOf(ways, weeds, spots, oneTime) {
+  const left = leftHome(oneTime, weeds, spots);
+  const keys = LAWN_CARD_GEAR.filter((key) => !left.includes(key) && (key !== 'push_spreader' || ways.includes('Spread')) && (!['lawn_rig', 'lawn_gun_tip'].includes(key) || ways.includes('Spray'))
     && (key !== 'hand_spreader' || spots.some(({ uses }) => uses.some(({ product }) => product === 'Advion Insect Granule'))));
   return Object.fromEntries(withGearPhotos(keys.map((key) => ({ key, name: GEAR[key].name }))).map(({ key, name, photo, steps }) => [key, { name, photo, steps }]));
 }
 
-/** The card with no job behind it. `known` is what a visit adds: { seen, nextDay }. */
-function lawnCard({ grass, month, primary, secondary }, { seen = {}, nextDay = null } = {}) {
+/** The card with no job behind it. `known` is what a visit adds: { seen, nextDay }, and on a one-time visit { oneTime, addOns, weedMixOnLawn }: its
+ *  treatment, what it may add to its weed mix, and that the mix goes over the whole lawn from the truck, or on spots (LawnMixSheet.jsx). */
+function lawnCard({ grass, month, primary, secondary }, { seen = {}, nextDay = null, oneTime = null, addOns = [], weedMixOnLawn = false } = {}) {
   const whole = wholeOf(primary);
-  const ways = waysOf(whole);
-  const spots = spotsOf({ lines: secondary, month, grass });
-  const weeds = weedsOf(secondary);
+  const spots = spotsOf({ lines: secondary, month, grass }, oneTime);
+  const weeds = weedsOf(secondary, addOns);
+  if (weeds && weedMixOnLawn) weeds.onLawn = true;
+  const ways = weeds?.onLawn ? ['Spray'] : waysOf(whole);
   return {
     // What "This step is wrong" can name (sop-step-reports.js).
     parts: ['Bring', 'Check', ...ways, weeds && 'Spots: Weeds', ...spots.map(({ see }) => `Spots: ${see}`), 'Finish'].filter(Boolean),
     month, ways, whole, weeds, spots, seen, nextDay,
-    gear: gearOf(ways, spots),
+    gear: gearOf(ways, weeds, spots, oneTime),
     pictures: Object.fromEntries(Object.entries(PICTURES).map(([key, name]) => [key, productThumb(name)])),
   };
 }
@@ -168,9 +175,12 @@ async function attachLawnCard(entries, visitId, conn) {
   if (!entry) return;
   // The product going down leads its line: an approved swap is not the one the program names.
   const words = ({ raw, product }) => [product.name, ...raw.split(' — ').slice(1)].join(' — ');
-  // Bermuda removal is its own job, in Products.
-  const linesOf = (base) => entry.lines.filter(({ role, raw, bermudaStep }) => raw && !bermudaStep && (role === 'base') === base).map((line) => (base ? words(line) : line.raw));
-  entry.procedure.lawn = lawnCard({ grass: entry.procedure.programKey, month: entry.procedure.visitMonth, primary: linesOf(true), secondary: linesOf(false) }, await visitFacts(conn, visitId));
+  // Bermuda removal is its own job, in Products. A one-time visit's weed mix has a Spray step of its own, with all of its products.
+  const isWhole = ({ role, visitMix }) => role === 'base' && !visitMix;
+  const linesOf = (base) => entry.lines.filter((line) => line.raw && !line.bermudaStep && isWhole(line) === base).map((line) => (base ? words(line) : line.raw));
+  entry.procedure.lawn = lawnCard({ grass: entry.procedure.programKey, month: entry.procedure.visitMonth, primary: linesOf(true), secondary: linesOf(false) },
+    { ...await visitFacts(conn, visitId), oneTime: entry.oneTimeLawn?.treatment, addOns: entry.lines.filter(({ visitAddOn }) => visitAddOn).map(({ raw }) => nameOf(raw)),
+      weedMixOnLawn: entry.lines.some(({ visitMix, raw }) => visitMix && !LIGHT_SPOTS.test(raw)) });
 }
 
 /** An SOP with the card in place of its steps: the visit's own, or the month's in the library. */

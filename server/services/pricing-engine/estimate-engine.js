@@ -1785,6 +1785,19 @@ const waivesExclusionInspectFee = ({ rodentTrapping, sanitation, deadAnimalRemov
   rodentTrapping || sanitation || deadAnimalRemoval?.sanitation === 'light',
 );
 
+// An unmeasured yard whose turf size is low confidence gets a quote, not a price. Returns whether it did.
+function quoteUntilTurfVerified(result, property) {
+  const flagged = Array.isArray(property.turfFlags) && property.turfFlags.includes('FIELD_VERIFY_TURF_SQFT');
+  if (property.turfConfidence !== 'LOW' && !flagged) return false;
+  const reason = 'low_confidence_turf_requires_field_verification';
+  Object.assign(result, {
+    price: null, quoteRequired: true, requiresManualReview: true, requiresCustomQuote: true,
+    manualReviewReasons: uniqueStrings([...(result.manualReviewReasons || []), reason]),
+    customQuoteReason: result.customQuoteReason || reason,
+  });
+  return true;
+}
+
 function generateEstimate(rawInput, opts) {
   const { input, services, operatorAdjustmentsAllowed } = prepareEngineInputForAdjustments(rawInput, opts);
   // Lawn cost-floor ENFORCEMENT arm state (owner ruling 2026-07-17: floors
@@ -2052,7 +2065,7 @@ function generateEstimate(rawInput, opts) {
     // Mosquito flat +10% water rule stamp (owner 2026-12-01): true = priced before flat-10 (graduated water + irrigation).
     legacyMosquitoWaterFlat: legacyMosquitoWaterFlat(input), legacyMosquitoPlanPrices: legacyMosquitoPlanPrices(input), legacySealSpotPrice: require('./seal-spot-price').legacySealSpotPrice(input), ...oneTimeMinimumStamps(input),
     // Bed bug subcontract 1.25x vendor floor stamp (2026-12-02): true = priced before floor after size modifiers.
-    legacyBedBugSubcontractFloor: legacyBedBugSubcontractFloor(input),
+    legacyBedBugSubcontractFloor: legacyBedBugSubcontractFloor(input), legacyBedBugPrices1228: require('./bed-bug-prices').legacyBedBugPrices(input),
     palmPricingV2: resolvePalmPricingV2(input), ...require('./exclusion-pricing-v2').exclusionPricingV2MetadataFields(input),
     ...year1PrepayStamp(input),
     // On an estimate priced before the specialty prices: the services of the three priced under them (added by this or an earlier
@@ -2990,16 +3003,7 @@ function generateEstimate(rawInput, opts) {
       pricingKnobs: input.areaAddOnPricingKnobs,
       legacyPriceReplay: newServicesV1Replay.legacyFireAntPriceReplay,
     });
-    if (explicitArea <= 0 && (property.turfConfidence === 'LOW' || (Array.isArray(property.turfFlags) && property.turfFlags.includes('FIELD_VERIFY_TURF_SQFT')))) {
-      result.price = null;
-      result.quoteRequired = true;
-      result.requiresManualReview = true;
-      result.manualReviewReasons = uniqueStrings([...(result.manualReviewReasons || []), 'low_confidence_turf_requires_field_verification']);
-      result.requiresCustomQuote = true;
-      result.carriesVisitDrive = false;
-      result.carriesJobAdmin = false;
-      if (!result.customQuoteReason) result.customQuoteReason = 'low_confidence_turf_requires_field_verification';
-    }
+    if (explicitArea <= 0 && quoteUntilTurfVerified(result, property)) Object.assign(result, { carriesVisitDrive: false, carriesJobAdmin: false });
     fireAntVisitCarry = fireAntCarriedCharges(input, result);
     lineItems.push(result);
   }
@@ -3007,14 +3011,7 @@ function generateEstimate(rawInput, opts) {
     const tkOpts = serviceOptions(services.tickControl);
     const explicitArea = Math.max(0, Number(tkOpts.areaSqFt) || 0);
     const result = priceTickControl(property, tkOpts);
-    if (explicitArea <= 0 && (property.turfConfidence === 'LOW' || (Array.isArray(property.turfFlags) && property.turfFlags.includes('FIELD_VERIFY_TURF_SQFT')))) {
-      result.price = null;
-      result.quoteRequired = true;
-      result.requiresManualReview = true;
-      result.manualReviewReasons = uniqueStrings([...(result.manualReviewReasons || []), 'low_confidence_turf_requires_field_verification']);
-      result.requiresCustomQuote = true;
-      if (!result.customQuoteReason) result.customQuoteReason = 'low_confidence_turf_requires_field_verification';
-    }
+    if (explicitArea <= 0) quoteUntilTurfVerified(result, property);
     lineItems.push(result);
   }
   const boraCareService = services.boraCare || services.bora_care;
@@ -3022,6 +3019,9 @@ function generateEstimate(rawInput, opts) {
     const boraCareOptions = withBoraCareReplayOptions(serviceOptions(boraCareService), input);
     const result = priceBoraCare(property, boraCareOptions);
     lineItems.push(result);
+  }
+  if (services.powderpostBeetle && !useCommercialManualQuote(services.powderpostBeetle, 'pest_control')) {
+    lineItems.push(require('./powderpost-beetle').pricePowderpostBeetle(serviceOptions(services.powderpostBeetle)));
   }
   const canonicalPreSlabService = services.preSlabTermiticide || services.pre_slab_termiticide || services.preSlab;
   const legacyPreSlabService = services.preSlabTermidor || services.pre_slab_termidor;
@@ -3061,8 +3061,10 @@ function generateEstimate(rawInput, opts) {
       // A quote priced before the specialty prices keeps the per-room cost curve it was sold with.
       legacySpecialty1126: legacySpecialty1126(input, 'bed_bug'),
       legacyBedBugSubcontractFloor: legacyBedBugSubcontractFloor(input, 'bed_bug'),
+      legacyBedBugPrices1228: require('./bed-bug-prices').legacyBedBugPrices(input),
     });
     result.legacyBedBugSubcontractFloor = legacyBedBugSubcontractFloor(input, 'bed_bug');
+    result.legacyBedBugPrices1228 = require('./bed-bug-prices').legacyBedBugPrices(input);
     lineItems.push(includeInternalPricing ? result : stripBedBugInternalPricing(result));
   }
   // WDO stays commercial-manual: priceWDO brackets off resolvePestFootprint

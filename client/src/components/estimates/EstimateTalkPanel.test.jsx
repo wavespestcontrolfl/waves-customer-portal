@@ -80,12 +80,14 @@ describe('EstimateTalkPanel', () => {
     open.mockRestore();
   });
 
-  it('lists every service as soon as it opens, and picking one adds it', async () => {
+  it('lists the services as soon as it opens, and a tap on one adds it, then takes it off', async () => {
     render(<Screen />);
-    expect(screen.getByText('Rodent exclusion')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Pest control' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Recurring pest control' }));
     expect(await screen.findByText('$100.00')).toBeInTheDocument();
-    expect(screen.queryByText('Rodent exclusion')).toBeNull();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    fireEvent.focus(screen.getByLabelText('Search services'));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Recurring pest control', checked: true }));
+    expect(screen.getByText('Recurring pest control removed')).toBeInTheDocument();
   });
 
   it('puts each microphone inside its box, and does not repeat what was said', async () => {
@@ -108,16 +110,59 @@ describe('EstimateTalkPanel', () => {
   });
 
   it.each([
-    ['pest control', 'svcPest', {}, false],
-    ['lawn care', 'svcLawn', {}, false],
+    ['recurring pest control', 'svcPest', {}, false],
+    ['recurring lawn care', 'svcLawn', {}, false],
     ['tree and shrub care', 'svcTs', {}, false],
-    ['pest control', 'svcPest', { form: { commercialRiskType: 'office_low' }, over: { commercial: true } }, true],
+    ['recurring pest control', 'svcPest', { form: { commercialRiskType: 'office_low' }, over: { commercial: true } }, true],
   ])('an opened %s row asks how many a year only when the customer does not pick it (%s, %o)', async (words, key, props, asks) => {
     render(<Screen {...props} form={{ ...props.form, [key]: true }} />);
     const row = (await screen.findAllByRole('button', { expanded: false })).find((button) => button.textContent.toLowerCase().startsWith(words));
     fireEvent.click(row);
     expect(row).toHaveAttribute('aria-expanded', 'true');
     expect(screen.queryAllByText('How many a year?')).toHaveLength(asks ? 1 : 0);
+  });
+
+  it('shows the property above the services, and prices a changed size once it is entered', async () => {
+    render(<Screen form={{ svcPest: true, bedArea: '1500', hasPool: 'YES', hasPoolCage: 'YES', poolCageSize: 'MEDIUM', shrubDensity: 'MODERATE', nearWater: 'NO' }} />);
+    await screen.findByText('$100.00');
+    const row = (name) => screen.getByRole('button', { name: new RegExp(`^${name}`) });
+    expect(row('Size')).toHaveTextContent('2,000 home, 9,000 lot sq ft');
+    expect(row('Yard')).toHaveTextContent('4,000 lawn, 1,500 beds sq ft');
+    expect(row('Pool')).toHaveTextContent('Yes, medium cage');
+    expect(row('Landscape')).toHaveTextContent('Moderate shrubs, no water');
+    fireEvent.click(row('Size'));
+    const home = screen.getByLabelText('Home sq ft');
+    fireEvent.change(home, { target: { value: '2,600' } });
+    expect(calls.generate).toHaveBeenCalledTimes(1);
+    fireEvent.blur(home);
+    await waitFor(() => expect(calls.generate).toHaveBeenCalledTimes(2));
+    expect(calls.generate.mock.calls[1][0].homeSqFt).toBe('2600');
+  });
+
+  it('shows the satellite pictures and how the home is built, and nothing for what the lookup did not find', async () => {
+    const { rerender } = render(<Screen over={{ satellite: { closeUrl: 'https://maps.example/a', superCloseUrl: 'https://maps.example/b' }, profile: { constructionMaterial: 'WOOD_FRAME', foundationType: 'SLAB' } }} />);
+    expect(screen.getAllByRole('img', { name: /^The home from above/ })).toHaveLength(2);
+    expect(screen.getByText('Wood frame, slab foundation')).toBeInTheDocument();
+    expect(screen.getByText('Higher termite risk')).toBeInTheDocument();
+    rerender(<Screen over={{ satellite: null, profile: { constructionMaterial: 'UNKNOWN', foundationType: 'UNKNOWN' } }} />);
+    expect(screen.queryByRole('img', { name: /^The home from above/ })).toBeNull();
+    expect(screen.queryByText('Built')).toBeNull();
+  });
+
+  it('shows no property fact before the lookup, which starts on a tap', () => {
+    render(<Screen over={{ hasProfile: false, lookupStatus: { type: '' } }} />);
+    expect(screen.queryByText('Landscape')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Look up' }));
+    expect(calls.lookup).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives a discount from its own section, and shows a visit count only when it is not the usual one', async () => {
+    render(<Screen form={{ svcPest: true }} />);
+    await screen.findByText('$100.00');
+    expect(screen.queryByText('4 a year')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Senior Discount/ }));
+    expect(await screen.findByText('5% off for the year')).toBeInTheDocument();
   });
 
   it('asks about words it did not understand instead of dropping them', () => {
@@ -131,9 +176,9 @@ describe('EstimateTalkPanel', () => {
 
   it('removes a service and puts it back with Undo', async () => {
     render(<Screen form={{ svcPest: true }} />);
-    fireEvent.click(await screen.findByRole('button', { name: /^Pest control/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Recurring pest control/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
-    expect(screen.getByText('Pest control removed')).toBeInTheDocument();
+    expect(screen.getByText('Recurring pest control removed')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
     expect(await screen.findByText('$100.00')).toBeInTheDocument();
   });

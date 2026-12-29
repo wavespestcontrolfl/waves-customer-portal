@@ -54,7 +54,8 @@ const JOBS = Object.freeze({
   termite: [
     ['bait_stations', 'Bait stations', /bait|station|monitor|cartridge|installation setup|termite active/],
     ['foam_spot', 'Foam & spot treatment', /foam|spot|liquid|trench/],
-    ['bora_care', 'Bora-Care', /bora/],
+    // Powderpost beetle work is the other wood treatment.
+    ['bora_care', 'Bora-Care', /bora|powder ?post/],
     ['slab', 'Slab pre-treat', /slab|pre ?treat|pre ?construction|soil/],
     // A bond or warranty visit is the yearly inspection.
     ['inspection', 'Termite inspection', /inspect|\bbond\b|warranty|renewal/],

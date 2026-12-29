@@ -3,6 +3,7 @@ import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { _resetAdminReadCacheForTests } from '../../lib/adminReadCache';
 
 vi.mock('../../components/AddressAutocomplete', () => ({ default: () => <div /> }));
 
@@ -30,6 +31,7 @@ function setup(tech) {
 // The estimate tool's per-technician switch (GATE_TECH_ESTIMATES, 2026-11-09), shown and saved like Can move visits.
 describe('TeamTab Can create estimates', () => {
   beforeEach(() => {
+    _resetAdminReadCacheForTests();
     localStorage.clear();
     localStorage.setItem('waves_admin_token', 'admin-token');
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));

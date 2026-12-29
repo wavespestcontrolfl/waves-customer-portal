@@ -2515,7 +2515,7 @@
       {
         "visit": 2,
         "month": "Any",
-        "primary": "Rodent Trapping Setup\nAttic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched\nSet each on a top plate, joist, rafter, pipe or beam with rub marks or droppings; screw or zip-tie every trap\nOn a floor or ledge: the trap at a right angle to the wall, trigger end against it\nAsk about peanut allergies in the home before baiting\nBait each trap pea-size: rotate peanut butter, nut meat, raisin, prune; peanut allergy: Provoke Pro rat attractant (nut-free) or dried fruit\nMap each numbered trap, hang a dated hatch count tag with the number set at the attic hatch, and photograph traps in place",
+        "primary": "Rodent Trapping Setup\nAttic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched\nSet each on a top plate, joist, rafter, pipe or beam with rub marks or droppings; screw every trap down\nOn a floor or ledge: the trap at a right angle to the wall, trigger end against it\nAsk about peanut allergies in the home before baiting\nBait each trap pea-size: rotate peanut butter, nut meat, raisin, prune; peanut allergy: Provoke Pro rat attractant (nut-free) or dried fruit\nMap each numbered trap, hang a dated hatch count tag with the number set at the attic hatch, and photograph traps in place",
         "secondary": "Outdoor activity: quote the bait-station service (its own card); no rodenticide bait on a trapping visit\nNo open snap trap outdoors\nTell the customer: nobody in the attic, no children or pets near traps; call us on a snap or a dead-rat smell",
         "lineMeta": {
           "Attic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched": {
@@ -2526,7 +2526,7 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Set each on a top plate, joist, rafter, pipe or beam with rub marks or droppings; screw or zip-tie every trap": {
+          "Set each on a top plate, joist, rafter, pipe or beam with rub marks or droppings; screw every trap down": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2755,7 +2755,7 @@
       {
         "visit": 6,
         "month": "Any",
-        "primary": "Rodent Exclusion & Trapping\nInspect top down and number every entry point (photo each)\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: steel wool with sealant over it in dry indoor spots. Outside, or a big opening: 1/4 in wire mesh (hardware cloth) or sheet metal, with sealant. Tile eaves: mortar\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nFasten mesh with hex-head self-tapping screws and rubber-backed washers; on block or stucco, pre-drill for concrete screws. Fold cut edges under, leave no loose edge\nAttic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched\nAsk about peanut allergies in the home before baiting\nScrew or zip-tie every trap; bait pea-size (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nMap each numbered trap and hang a dated hatch count tag with the number set",
+        "primary": "Rodent Exclusion & Trapping\nInspect top down and number every entry point (photo each)\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: steel wool with sealant over it in dry indoor spots. Outside, or a big opening: 1/4 in wire mesh (hardware cloth) or sheet metal, with sealant. Tile eaves: mortar\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nFasten mesh with hex-head self-tapping screws and rubber-backed washers; on block or stucco, pre-drill for concrete screws. Fold cut edges under, leave no loose edge\nAttic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched\nAsk about peanut allergies in the home before baiting\nScrew every trap down; bait pea-size (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nMap each numbered trap and hang a dated hatch count tag with the number set",
         "secondary": "Bats found: stop and call the office. Nothing is sealed Apr 15 to Aug 15; other times a one-way device runs 4 nights in a row above 50°F first\nPest block foam only behind mesh or flashing, never alone. No chicken wire. Never put mesh on a dryer vent\nTell the customer: call us on a snap, a dead-rat smell, or to have the traps picked up. No return trip is booked",
         "lineMeta": {
           "Bats found: stop and call the office. Nothing is sealed Apr 15 to Aug 15; other times a one-way device runs 4 nights in a row above 50°F first": {
@@ -2766,7 +2766,7 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Screw or zip-tie every trap; bait pea-size (peanut allergy: Provoke Pro nut-free attractant or dried fruit)": {
+          "Screw every trap down; bait pea-size (peanut allergy: Provoke Pro nut-free attractant or dried fruit)": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2957,7 +2957,7 @@
       "Keep 25 ft from open water and 10 ft from storm drains. No spray on open blooms, vegetables or open sunny turf.",
       "No fogger and no space spray. The Invatech mist blower does all of it.",
       "Invatech mist blower: a full tank is 3.7 gal. Mix standard per-gallon label dilution only (never concentrate stronger unless the label allows reduced water) and cap output at 1 gal per 1,000 sq ft, or 1 gal per 1,500 sq ft with Tekko Pro in the tank.",
-      "Mist blower operation: keep wind at or below 10 mph, run the liquid dial at a mid setting (never the lowest setting at full throttle), and close the liquid valve before releasing throttle. Match 2-cycle fuel mix strictly to the engine plate.",
+      "Mist blower operation: keep wind at or below 15 mph, run the liquid dial at a mid setting (never the lowest setting at full throttle), and close the liquid valve before releasing throttle. Match 2-cycle fuel mix strictly to the engine plate.",
       "Wear protective eyewear and hearing protection with the mist blower in addition to product label PPE; keep mist off water, storm drains, pool cages, open windows, and gardens.",
       "Dunks and In2Mix (labels): wear waterproof gloves, protective eyewear and an N95 or P100 mask. No mask: no dunks and no station refills.",
       "Document standing water sources that cannot be corrected.",
@@ -3038,7 +3038,7 @@
               "mist_blower_3_7_gal"
             ],
             "sprayVolume": "1 gal per 1,500 sq ft",
-            "limit": "21 days between applications; no spray in wind over 10 mph",
+            "limit": "21 days between applications; no spray in wind over 15 mph",
             "epa": "101563-143"
           },
           {
@@ -3183,7 +3183,7 @@
               "mist_blower_3_7_gal"
             ],
             "sprayVolume": "1 gal per 1,500 sq ft",
-            "limit": "21 days between applications; no spray in wind over 10 mph",
+            "limit": "21 days between applications; no spray in wind over 15 mph",
             "epa": "101563-143"
           },
           {
@@ -3259,7 +3259,7 @@
               "mist_blower_3_7_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
-            "limit": "Not within 28 days of a bifenthrin plan visit; 7 days between applications at this rate (10 mph max on mist blower)",
+            "limit": "Not within 28 days of a bifenthrin plan visit; 7 days between applications at this rate; no spray in wind over 15 mph",
             "epa": "10404-120"
           }
         ]
@@ -3353,7 +3353,7 @@
               "mist_blower_3_7_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
-            "limit": "28 days after any bifenthrin at the home. On lawn, 1 fl oz per 1,000 sq ft a year, all bifenthrin together; no spray in wind over 10 mph",
+            "limit": "28 days after any bifenthrin at the home. On lawn, 1 fl oz per 1,000 sq ft a year, all bifenthrin together; no spray in wind over 15 mph",
             "epa": "10404-120"
           },
           {
@@ -3426,7 +3426,7 @@
               "mist_blower_3_7_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
-            "limit": "21 days between applications; no spray in wind over 10 mph",
+            "limit": "21 days between applications; no spray in wind over 15 mph",
             "epa": "101563-143"
           },
           {
@@ -4406,7 +4406,7 @@
       "Heavy job (book 3 treatments) if any: more than 20 live bugs; 2 or more rooms; bugs off the bed (sofa, baseboards, outlets, wall hangings); heavy clutter or prep not done; attached unit, neighbor not checked; bug bombs, a failed treatment, or older than 3 months.",
       "Add the third treatment if: day 14 has a live adult, large nymph or more than 10 bugs in the cups; or day 28 has any bug caught since day 14.",
       "Clear: 3 checks in a row, 14 days apart, with cups empty, no live bugs and no new customer reports (owner ruling 2026-12-28). Day 14 counts when nothing is found. Any bug starts the count again.",
-      "No heat treatment, no fogging, no growth regulator on bed bugs.",
+      "Heat only after the office says go. No fogging, no growth regulator on bed bugs.",
       "Last job of the day. Bag vacuum waste in the room; carry tools in a lidded bin."
     ],
     "safety_rules": [
@@ -4422,7 +4422,7 @@
         "visit": 1,
         "month": "Any",
         "primary": "Bed Bug Inspection / Scope\nInspect beds (seams, box spring, frame, headboard), resting areas, baseboards, furniture seams, luggage, outlets, next rooms\nDocument live bugs, cast skins, eggs, fecal spots, customer-reported bites, rooms, prep status, occupancy type\nGrade: standard (2 treatments) or heavy (3 treatments), by the heavy rule",
-        "secondary": "Photograph evidence before quoting or treating\nSend prep instructions and confirm customer can comply\nPlace interceptor cups under each bed and sofa leg and note the count\nEscalate severe, multi-unit, or cluttered jobs for office review\nBooked as heat or hybrid: Waves does not sell heat. Call the office before any treatment",
+        "secondary": "Photograph evidence before quoting or treating\nSend prep instructions and confirm customer can comply\nPlace interceptor cups under each bed and sofa leg and note the count\nEscalate severe, multi-unit, or cluttered jobs for office review\nBooked as heat or hybrid: call the office before any treatment",
         "material_cost": "inspection",
         "labor_cost": "inspection",
         "tiers": {

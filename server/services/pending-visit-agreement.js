@@ -10,11 +10,15 @@ const MATCH_LOOKBACK_DAYS = 180;
 const PURE_INSPECTION_RE = /\b(wdo\s*inspection|termite\s*inspection|wood[-\s]?destroying\s*organism\s*inspection|real\s*estate\s*inspection|13645)\b/i;
 const WOOD_TREATMENT_RE = /\b(bora[-\s]?care|boracare|borate|wood\s*treatment)\b/i;
 const TERMITE_PROGRAM_RE = /\b(termite|wdo|drywood|subterranean|pre[-\s]?slab|termiticide|bait\s*station)\b/i;
+// Matches the library and document keys too (powderpost_beetle, service_agreement.powderpost_beetle_heat).
+const BEETLE_RE = /powder[-\s]?post/i;
 const BED_BUG_RE = /\b(bed\s*bug|bedbug)\b/i;
 const COMMERCIAL_RE = /\bcommercial\b/i;
 const LAWN_RE = /\b(lawn|turf|fertiliz|ornamental|tree\s*&?\s*shrub|weed\s*control)\b/i;
 const MOSQUITO_RE = /\b(mosquito|misting)\b/i;
 const RODENT_RE = /\b(rodent|exclusion|trapping|rat|mice|mouse)\b/i;
+// Read in this order, after the inspection, wood, beetle and termite tests.
+const TEXT_FAMILIES = [[COMMERCIAL_RE, 'commercial'], [BED_BUG_RE, 'bed_bug'], [RODENT_RE, 'rodent'], [MOSQUITO_RE, 'mosquito']];
 const PEST_RE = /\b(pest|roach|cockroach|ant|spider|flea|tick|wasp|bee|waveguard)\b/i;
 
 function clean(value) {
@@ -44,11 +48,12 @@ function classifyServiceFamily(text, category = '') {
   if (!combined) return 'other';
   if (PURE_INSPECTION_RE.test(combined)) return 'wdo_inspection';
   if (WOOD_TREATMENT_RE.test(combined)) return 'wood_treatment';
+  // Beetle work is in the termite category, but a termite agreement does not cover it: only the text is read here. Heat at the
+  // home has its own agreement. Furniture sent out has none, so it asks for none.
+  if (BEETLE_RE.test(text) && !TERMITE_PROGRAM_RE.test(text)) return /furniture/i.test(text) ? 'other' : 'beetle_heat';
   if (TERMITE_PROGRAM_RE.test(combined) || clean(category).toLowerCase() === 'termite') return 'termite_program';
-  if (COMMERCIAL_RE.test(combined)) return 'commercial';
-  if (BED_BUG_RE.test(combined)) return 'bed_bug';
-  if (RODENT_RE.test(combined)) return 'rodent';
-  if (MOSQUITO_RE.test(combined)) return 'mosquito';
+  const named = TEXT_FAMILIES.find(([re]) => re.test(combined));
+  if (named) return named[1];
   if (LAWN_RE.test(combined) || clean(category).toLowerCase() === 'lawn') return 'lawn';
   if (PEST_RE.test(combined) || clean(category).toLowerCase() === 'pest') return 'pest';
   return 'other';
@@ -59,7 +64,7 @@ function visitAgreementScope({ serviceType = '', serviceKey = '', completionProf
   const text = `${clean(serviceType)} ${clean(serviceKey)}`.trim();
   const isPureInspection = PURE_INSPECTION_RE.test(text);
   const family = classifyServiceFamily(text, isPureInspection ? '' : category);
-  const requiresWrittenAgreement = (family === 'wood_treatment' || family === 'termite_program') && !isPureInspection;
+  const requiresWrittenAgreement = ['wood_treatment', 'termite_program', 'beetle_heat'].includes(family) && !isPureInspection;
   return { family, requiresWrittenAgreement };
 }
 

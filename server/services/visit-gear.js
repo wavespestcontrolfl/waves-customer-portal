@@ -56,7 +56,7 @@ const GEAR = {
   glue_boards: { name: 'Glue boards', machine: 'JT Eaton Double Jeopardy Glue Board (72-pack)' },
   rat_traps: { name: 'Victor rat snap traps', machine: 'Victor Expanded Trigger Rat Snap Trap' },
   peanut_butter: { name: 'Peanut butter', machine: 'Peanut butter' },
-  driver: { name: 'Driver, screws, washers and zip ties', machine: 'Milwaukee M18 impact driver' },
+  driver: { name: 'Driver, screws and washers', machine: 'Milwaukee M18 impact driver' },
   marker: { name: 'Marker and hatch tag', machine: 'permanent-marker' },
   // The go-to materials for sealing (owner 2026-12-28), each with its own picture. ASI's sheet keeps it off concrete, mortar and brick.
   hardware_cloth: { name: 'Wire mesh (hardware cloth), 1/4 in', machine: 'Salmut hardware cloth, 1/4 in mesh' },
@@ -122,6 +122,8 @@ const ROACH_MIXING = ['antapex_cup', 'gloves', 'respirator', 'safety_glasses'];
 const OPTIONAL = 'Optional';
 const ROACH_NOTES = { handheld_sprayer: 'Instead of the B&G', vacuum: OPTIONAL, fan: OPTIONAL, glue_boards: OPTIONAL, flashlight: OPTIONAL };
 const INDOOR_ROACH = [...new Set(['bg_sprayer', 'handheld_sprayer', ...ROACH_MIXING, ...Object.keys(ROACH_NOTES)])];
+// What the cockroach card's Bring step lists (roach-card.js). A native roach visit, step 2, has no card.
+const ROACH_CARD_GEAR = { 1: INDOOR_ROACH, 3: INDOOR_ROACH, 4: INDOOR_ROACH, 5: INDOOR_ROACH };
 
 // Bed bug treatments spray and dust, flea treatments spray inside; what to wear is each program's own safety rule (owner 2026-12-28).
 // A follow-up card seeds no product, so it names its sprayer: day 14 always sprays a bed bug job, and a flea job where fleas are found.
@@ -299,10 +301,11 @@ const CARD_GEAR = {
   mosquito: MOSQUITO_CARD_GEAR,
   palm_injection: PALM_CARD_GEAR,
   bed_bug: BED_BUG_CARD_GEAR,
+  cockroach: ROACH_CARD_GEAR,
   termite: { 4: ['foam_drill_kit'], 5: ['bg_sprayer', 'nitrile_gloves_14'] },
 };
 
-/** A visit's gear for its Brief: all of it on a cockroach visit (owner 2026-12-27), and on every other what has steps to open, ON_BRIEF and the gloves its products need (owner 2026-12-28); the rest is on Truck. What a step card lists is left out (CARD_GEAR, and a lawn or tree & shrub card's own by its month). */
+/** A visit's gear for its Brief: all of it on a cockroach visit with no card (owner 2026-12-27), and on every other what has steps to open, ON_BRIEF and the gloves its products need (owner 2026-12-28); the rest is on Truck. What a step card lists is left out (CARD_GEAR, and a lawn or tree & shrub card's own by its month). */
 async function gearForCard({ facts, procedure, products, conn = db }) {
   const roach = procedure?.programKey === 'cockroach';
   const gear = await gearForVisit({ facts: roach ? { ...facts, protocolVisit: `cockroach/${procedure.visitNumber}` } : facts, products, conn });
@@ -310,7 +313,7 @@ async function gearForCard({ facts, procedure, products, conn = db }) {
   const shown = withGearPhotos(withLawnRig(gear));
   const pictured = new Set([...ON_BRIEF, ...products.map(({ product }) => labelGloves(product))]);
   const onCard = (procedure?.lawn && Object.keys(procedure.lawn.gear)) || procedure?.treeShrub?.gear || CARD_GEAR[procedure?.programKey]?.[procedure.visitNumber] || [];
-  return roach ? shown : shown.filter(({ key, steps }) => (steps || pictured.has(key)) && !onCard.includes(key));
+  return shown.filter(({ key, steps }) => ((roach && !onCard.length) || steps || pictured.has(key)) && !onCard.includes(key));
 }
 
-module.exports = { gearFor, gearForCard, gearForVisit, gearPhotos, withGearPhotos, withLawnRig, GEAR, VISIT_GEAR, FLEA_CARD_GEAR, BEE_WASP_CARD_GEAR, MOSQUITO_CARD_GEAR, BED_BUG_CARD_GEAR, LAWN_CARD_GEAR, BAIT_CARD_GEAR };
+module.exports = { gearFor, gearForCard, gearForVisit, gearPhotos, withGearPhotos, withLawnRig, GEAR, VISIT_GEAR, FLEA_CARD_GEAR, BEE_WASP_CARD_GEAR, MOSQUITO_CARD_GEAR, BED_BUG_CARD_GEAR, ROACH_CARD_GEAR, LAWN_CARD_GEAR, BAIT_CARD_GEAR };

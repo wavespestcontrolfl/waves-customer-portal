@@ -68,7 +68,7 @@ const {
 const {
   loadWalletMethodsForGap,
   walletCanBeCharged,
-  noCardOnFile,
+  cardMark,
   startDayViewBatches,
   resolveBatchStopAutopay,
   resolveBatchStopOpenInvoices,
@@ -7885,7 +7885,7 @@ router.get('/', async (req, res, next) => {
         billingLane,
         payerId: s.payer_id || null, poNumber: s.po_number || null,
         selfPayOverride: s.self_pay_override === true, payerUnconfirmed: s.payer_unconfirmed,
-        noCardOnFile: await noCardOnFile(db, s, paymentMethodsBatchPromise),
+        ...(await cardMark(db, s, paymentMethodsBatchPromise)),
         // Resolved ACTIVE Bill-To (or null = self-pay) — see the join above.
         billedToPayer: s.billed_to_payer_id
           ? {
@@ -8531,7 +8531,7 @@ router.get('/week', async (req, res, next) => {
           billingLane,
         payerId: s.payer_id || null, poNumber: s.po_number || null,
         selfPayOverride: s.self_pay_override === true, payerUnconfirmed: s.payer_unconfirmed,
-          noCardOnFile: await noCardOnFile(db, s, paymentMethodsLoaderForGap),
+          ...(await cardMark(db, s, paymentMethodsLoaderForGap)),
           // Resolved ACTIVE Bill-To (or null = self-pay) — same shape as the
           // day payload so the sheets' payer guards work from either view.
           billedToPayer: s.billed_to_payer_id
@@ -25808,6 +25808,7 @@ router.get(['/:id/visit-brief', '/:id/wdo-brief'], async (req, res, next) => {
           : facts;
         return { ...payload, facts: safeFacts };
       } catch (err) {
+        noteMiss();
         logger.warn(`[admin-schedule] visit-brief facts failed for ${svc.id}: ${err.message}`);
         return payload;
       }
@@ -25828,6 +25829,7 @@ router.get(['/:id/visit-brief', '/:id/wdo-brief'], async (req, res, next) => {
       try {
         awayWatch = await AwayWatch.awayWatchCardLines(db, svc.id);
       } catch (err) {
+        noteMiss();
         logger.warn(`[admin-schedule] visit-brief Away Watch lines failed for ${svc.id}: ${err.message}`);
       }
       return awayWatch ? { ...payload, awayWatch } : payload;
@@ -25837,6 +25839,7 @@ router.get(['/:id/visit-brief', '/:id/wdo-brief'], async (req, res, next) => {
     const withAccessFlags = async (payload) => {
       if (!require('../config/feature-gates').visitAccessCardsLive()) return payload;
       const accessFlags = await require('../services/visit-access-flags').accessFlagsFor(db, svc);
+      if (!accessFlags) noteMiss();
       return accessFlags && accessFlags.length ? { ...payload, accessFlags } : payload;
     };
     // GATE_TECH_VISIT_TEXTS: tells the Visit Brief to ask GET /:id/visit-texts. A flag only (no read), so gate off adds nothing.
@@ -25851,6 +25854,7 @@ router.get(['/:id/visit-brief', '/:id/wdo-brief'], async (req, res, next) => {
       try {
         out = await require('../services/home-note-photos').withPhotos(await require('../services/home-note').readHomeNote(svc));
       } catch (err) {
+        noteMiss();
         logger.warn(`[admin-schedule] visit-brief home note failed for ${svc.id}: ${err.message}`);
       }
       // No customer: no note and nothing more to check, the answer as before. Otherwise finalRecheck below runs, even with
@@ -25896,10 +25900,15 @@ router.get(['/:id/visit-brief', '/:id/wdo-brief'], async (req, res, next) => {
     const withPrice = async (payload) => {
       if (!priceAsked) return payload;
       const price = await require('../services/visit-price').visitPrice(svc).catch((err) => {
+        noteMiss();
         logger.warn(`[admin-schedule] visit-brief price failed for ${svc.id}: ${err.message}`);
       });
       return price ? { ...payload, price } : payload;
     };
+    // `incomplete`: a read above failed, so what it would have told is not on the answer and the Brief says so. Never on an answer
+    // withheld because the visit is another technician's now.
+    const { collectMisses, noteMiss, anyMissed } = require('../services/read-misses');
+    const saysMissing = (payload) => (anyMissed() ? { ...payload, incomplete: true } : payload);
     const finalRecheck = async (payload) => {
       const techHoldingCodes = isTechnicianRequest(req) && allowTechBriefAccessCodes;
       if (!(techHoldingCodes || priceAsked || homeNoteLooked || PrevisitBrief.visitFactsGateEnabled() || require('../services/away-watch').awayWatchLive() || require('../config/feature-gates').visitAccessCardsLive())) return payload;
@@ -25919,15 +25928,15 @@ router.get(['/:id/visit-brief', '/:id/wdo-brief'], async (req, res, next) => {
           : await recheckQ.first('scheduled_services.id');
         if (!stillOwned) return { brief: null };
         if (techHoldingCodes && !(await checkTechBriefCodeEligibility(stillOwned))) {
-          return stripCodesFromBriefPayload(payload);
+          return saysMissing(stripCodesFromBriefPayload(payload));
         }
-        return payload;
+        return saysMissing(payload);
       } catch (err) {
         logger.warn(`[admin-schedule] visit-brief final recheck failed for ${svc.id}: ${err.message}`);
-        return { brief: null };
+        return { brief: null, incomplete: true };
       }
     };
-    const answer = async (payload) => res.json(await finalRecheck(withVisitTexts(await withPrice(await withHomeNote(await withAwayWatch(await withAccessFlags(await withFacts(payload))))))));
+    const answer = async (payload) => res.json(await collectMisses(async () => finalRecheck(withVisitTexts(await withPrice(await withHomeNote(await withAwayWatch(await withAccessFlags(await withFacts(payload)))))))));
     if (!svc.pre_service_brief) return answer({ brief: null });
     // The kill switch outranks persisted state: with GATE_PREVISIT_BRIEF
     // off, generic visit briefs cached while the gate was on are WITHDRAWN
@@ -28280,6 +28289,9 @@ router.get('/:id/card-request', async (req, res, next) => {
           prepayInvoiceId: request.prepay_invoice_id || null,
         }
         : null,
+      // The card screen asks about the one link it shows.
+      ...(req.query.requestId
+        ? { saved: await require('../services/visit-card-link').cardLinkSaved(visit, req.query.requestId) } : {}),
     });
   } catch (err) { next(err); }
 });
@@ -28306,41 +28318,23 @@ router.post('/:id/card-request', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// POST /api/admin/schedule/:id/card-request/in-person — Book at the Table
-// (owner 2026-11-02, GATE_IN_PERSON_CARD): the customer is at the table and
-// saves the card on the owner's phone. Same funnel as the text route, with
-// inline delivery (no text, no one-text claim) and the first-time-customers-
-// only ask rule lifted for this trigger alone; every other card rule still
-// applies. Dark gate answers 404 {enabled:false} like the other dark routes.
-router.post('/:id/card-request/in-person', requireAdmin, async (req, res, next) => {
+// The card screen (owner 2026-12-29, GATE_IN_PERSON_CARD): the code staff show a customer so they save a card, after a
+// booking or from the red card on any visit. `link` answers the page behind the code, `text` texts it. The office, or a
+// technician on a visit of their own. Policy lives in services/visit-card-link.js. A dark gate answers 404
+// {enabled:false} like the other dark routes.
+const cardScreen = (act, name) => async (req, res, next) => {
   try {
     if (!require('../config/feature-gates').inPersonCardLive()) return res.status(404).json({ enabled: false });
-    const visit = await db('scheduled_services')
-      .where({ id: req.params.id })
-      .first('id');
+    const visit = await technicianOwnsScheduledService(req, req.params.id)
+      && await db('scheduled_services').where({ id: req.params.id }).first();
     if (!visit) return res.status(404).json({ error: 'Scheduled service not found' });
-    const { requestCardForAppointment } = require('../services/appointment-card-request');
-    const result = await requestCardForAppointment({
-      scheduledServiceId: visit.id,
-      trigger: 'admin',
-      delivery: 'inline',
-      inPerson: true,
-    });
-    const body = { requested: result.requested, action: result.action, reason: result.reason };
-    if (result.action === 'link_created' && result.secureUrl) {
-      // The customer is at the table: if the estimate staff just accepted still needs
-      // its acceptance terms, mark this visit's pending request so the secure page asks
-      // for them and the card save / prepay choice wait for them. A read error fails the
-      // call (the sheet offers Try again) rather than leave the gate off. A refused mark
-      // (the customer already saved a card or chose prepay on their own phone through an
-      // earlier link) hands out no page: the terms could not be held for it.
-      const mark = await require('../services/in-person-handoff').markTermsRequired(visit.id);
-      if (mark.refused) return res.json({ requested: false, action: 'skipped', reason: 'customer_already_chose' });
-      body.secureUrl = result.secureUrl;
-    }
-    res.json(body);
-  } catch (err) { next(err); }
-});
+    const result = await require('../services/visit-card-link')[act](visit, { technician: isTechnicianRequest(req) });
+    logger.info(`[schedule] card screen ${name} for ${visit.id}: ${result.action} (${String(result.reason || '').split(':')[0]})`);
+    return res.json(result);
+  } catch (err) { return next(err); }
+};
+router.post('/:id/card-request/in-person', cardScreen('cardLinkForVisit', 'code'));
+router.post('/:id/card-request/in-person/text', cardScreen('textCardLinkForVisit', 'text'));
 
 // POST /api/admin/schedule/:id/regenerate-brief
 // Routes by brief type: WDO visits replay the tagger hook (unchanged

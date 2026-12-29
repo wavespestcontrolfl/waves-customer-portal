@@ -191,9 +191,11 @@ const {
 } = require('../services/track-transition-alerts');
 const { finiteDate, positiveMinutesBetween, buildCompletionLifecycleUpdates } = require('../utils/service-duration-capture');
 const { minutesFromElapsed } = require('../utils/duration-minutes');
+const { isBedBugServiceKey } = require('../utils/bed-bug-heat-service');
 const {
   baseQuantityUnit,
   convertInventoryQuantity,
+  productUseInStock,
 } = require('../services/inventory-units');
 // Shared with job-costing's application-history fallback, so both price a
 // recorded amount the same way.
@@ -2069,7 +2071,7 @@ async function deductProductInventory(trx, {
   if (notDeductibleWarning) return { ...snapshot, warning: notDeductibleWarning };
 
   const inventoryUnit = inventoryProduct.inventory_unit || amountUnit;
-  const deductedAmount = convertInventoryQuantity(amount, amountUnit, inventoryUnit, { unitWeightOz: inventoryProduct.unit_weight_oz });
+  const deductedAmount = productUseInStock(inventoryProduct, amount, amountUnit, inventoryUnit);
   if (deductedAmount == null) {
     return {
       ...snapshot,
@@ -9044,7 +9046,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
             // dry-down timer on an interior visit (codex P2 r6). The stable
             // profile key is authoritative; the label regex is the fallback
             // for unresolved profiles (codex P2 r8).
-            const interiorOnlyVisit = completionProfile?.serviceKey === 'bed_bug_treatment'
+            const interiorOnlyVisit = isBedBugServiceKey(completionProfile?.serviceKey)
               || /\bbed\s*bugs?\b/i.test(String(svc.service_type || ''));
             try {
               // A report-flow completion counts only the trace it judged

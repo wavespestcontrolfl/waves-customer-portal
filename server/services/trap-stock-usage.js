@@ -40,6 +40,14 @@ async function putBack(trx, { product, quantity, serviceRecord, scheduledService
     .update({ service_record_id: serviceRecord.id, scheduled_service_id: scheduledService.id, customer_id: scheduledService.customer_id });
 }
 
+const trapProduct = (conn) => conn('products_catalog').where({ name: TRAP_PRODUCT, active: true }).first();
+
+/** The full form's line for the traps a check used or put back; none when Inventory has no such trap. */
+async function trapLine(conn) {
+  const product = await trapProduct(conn);
+  return product ? [{ label: 'Victor traps', traps: true, step: 1, productIds: [product.id] }] : [];
+}
+
 /**
  * Moves a finished visit's traps in the completion's transaction and returns the deductions made: one, or none.
  * `deduct` is deductProductInventory; `loggedProducts` are the catalog rows of the visit's product lines.
@@ -47,7 +55,7 @@ async function putBack(trx, { product, quantity, serviceRecord, scheduledService
 async function moveVisitTraps(trx, { isIncompleteVisit, visitPerformed, sections, trapsUsed, loggedProducts, deduct, serviceRecord, scheduledService }) {
   const count = isIncompleteVisit || !visitPerformed ? 0 : trapsTaken(sections, trapsUsed);
   if (!count || (count > 0 && loggedProducts.some((product) => product.category === TRAP_CATEGORY))) return [];
-  const product = await trx('products_catalog').where({ name: TRAP_PRODUCT, active: true }).first();
+  const product = await trapProduct(trx);
   if (!product) return [];
   if (count < 0) {
     await putBack(trx, { product, quantity: -count, serviceRecord, scheduledService });
@@ -58,4 +66,4 @@ async function moveVisitTraps(trx, { isIncompleteVisit, visitPerformed, sections
   })];
 }
 
-module.exports = { moveVisitTraps, TRAPS_RETURNED_SOURCE };
+module.exports = { moveVisitTraps, trapLine, TRAPS_RETURNED_SOURCE };

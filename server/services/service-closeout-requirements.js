@@ -13,6 +13,7 @@ const INSPECTION_RE = /inspection|assessment|wdo|letter/i;
 const APPLICATION_RE = /pest|roach|ant|flea|bed|mosquito|termite|lawn|weed|fertili|tree|shrub|palm|fire ant|treatment|application/i;
 const NO_PESTICIDE_ELIGIBLE_SERVICE_KEYS = new Set([
   'bed_bug_treatment',
+  'bed_bug_heat_treatment',
   'bee_wasp_removal',
   'honey_bee_removal',
   'rodent_bait_quarterly',
@@ -31,6 +32,8 @@ const EXPLICIT_KEY_APPLICATION_LOG = Object.freeze({
   rodent_guarantee: false,
   plugging: false,
   tick_control: true,
+  powderpost_beetle: false,
+  powderpost_beetle_furniture: false,
   wildlife_trapping: false,
 });
 

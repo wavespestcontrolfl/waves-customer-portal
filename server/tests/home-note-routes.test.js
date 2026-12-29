@@ -217,7 +217,7 @@ describe('visit brief read', () => {
     });
   });
 
-  test('a visit with no customer, or a failed note read, leaves the answer exactly as before', async () => {
+  test('a visit with no customer leaves the answer exactly as before, and a failed note read says something is missing', async () => {
     stubDb();
     await withServer(async (base) => {
       mockRead.mockResolvedValueOnce({ status: 200, note: null, editable: false });
@@ -225,7 +225,7 @@ describe('visit brief read', () => {
       mockRead.mockRejectedValueOnce(new Error('db down'));
       const res = await call(base, `/admin/schedule/${VISIT}/visit-brief`);
       expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ brief: null });
+      expect(await res.json()).toEqual({ brief: null, incomplete: true });
     });
   });
 });
@@ -271,7 +271,7 @@ describe('the ownership check cannot run', () => {
     await withServer(async (base) => {
       const res = await call(base, `/admin/schedule/${VISIT}/visit-brief`, { role: 'technician' });
       expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ brief: null });
+      expect(await res.json()).toEqual({ brief: null, incomplete: true });
     });
   });
 

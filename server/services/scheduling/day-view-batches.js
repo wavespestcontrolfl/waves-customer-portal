@@ -31,27 +31,38 @@ async function loadWalletMethodsForGap(db, customerId, preloadedPaymentMethodsPr
   return db('payment_methods')
     .where({ customer_id: customerId, processor: 'stripe' })
     .whereNotNull('stripe_payment_method_id')
-    .select('method_type', 'ach_status', 'exp_month', 'exp_year');
+    .orderBy([{ column: 'updated_at', order: 'desc' }, { column: 'id', order: 'asc' }])
+    .select('id', 'method_type', 'ach_status', 'exp_month', 'exp_year', 'is_default', 'card_brand');
 }
 
 // Can we charge anything this customer saved: a card that has not expired, or a bank account while ACH is not blocked.
-function walletCanBeCharged(methods, achStatus) {
-  return methods.some((method) => {
-    if (!isBankMethodType(method.method_type)) return !isExpiredCardMethod(method);
-    if (achStatus && achStatus !== 'active') return false;
-    return !['pending_verification', 'verification_failed'].includes(method.ach_status);
-  });
+function methodCanBeCharged(method, achStatus) {
+  if (!isBankMethodType(method.method_type)) return !isExpiredCardMethod(method);
+  if (achStatus && achStatus !== 'active') return false;
+  return !['pending_verification', 'verification_failed'].includes(method.ach_status);
 }
 
-// The schedule's red card icon (owner 2026-12-29, "all customers"): this customer has nothing saved we can charge,
-// whether or not this visit is already paid (annual prepay, paid in full). Never when someone else pays the bill.
-// A wallet that cannot be read shows no icon.
-async function noCardOnFile(db, visit, preloadedPaymentMethodsPromise) {
-  if (!visit.customer_id || visit.billed_to_payer_id) return false;
+function walletCanBeCharged(methods, achStatus) {
+  return methods.some((method) => methodCanBeCharged(method, achStatus));
+}
+
+// The schedule's card mark (owner 2026-12-29, "all customers"), whether or not this visit is already paid (annual
+// prepay, paid in full). noCardOnFile, the red icon: nothing saved we can charge. savedMethod, the logo: the card's
+// brand, 'card' when the brand is not known, or 'bank'; the Auto Pay method first, then the default, then the newest.
+// Neither when someone else pays the bill or the wallet cannot be read.
+async function cardMark(db, visit, preloadedPaymentMethodsPromise) {
+  const unknown = { noCardOnFile: false, savedMethod: null };
+  if (!visit.customer_id || visit.billed_to_payer_id) return unknown;
   try {
-    return !walletCanBeCharged(await loadWalletMethodsForGap(db, visit.customer_id, preloadedPaymentMethodsPromise), visit.ach_status);
+    const usable = (await loadWalletMethodsForGap(db, visit.customer_id, preloadedPaymentMethodsPromise))
+      .filter((method) => methodCanBeCharged(method, visit.ach_status));
+    if (!usable.length) return { noCardOnFile: true, savedMethod: null };
+    const method = usable.find((m) => String(m.id) === String(visit.autopay_payment_method_id))
+      || usable.find((m) => m.is_default) || usable[0];
+    const savedMethod = isBankMethodType(method.method_type) ? 'bank' : String(method.card_brand || 'card').toLowerCase();
+    return { noCardOnFile: false, savedMethod };
   } catch {
-    return false;
+    return unknown;
   }
 }
 
@@ -180,7 +191,7 @@ async function resolveBatchStopOpenInvoices(customerId, openInvoiceCandidatesPro
 module.exports = {
   loadWalletMethodsForGap,
   walletCanBeCharged,
-  noCardOnFile,
+  cardMark,
   loadBatchPrepaidApplied,
   monthlyMembershipCustomerIds,
   duesMonthKeysForDates,

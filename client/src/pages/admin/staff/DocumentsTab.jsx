@@ -1,13 +1,15 @@
 // admin-ui-standard: v1
 import { withStaffConfirmation } from "./withStaffConfirmation";
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect } from "react";
 import { Button, Field, Select, Table, TBody, TD, TH, THead, TR, UiSurface, cn } from "../../../components/ui";
 import ActionSlider from "../../../components/admin/ActionSlider";
 import { AdminMobileAction } from "../../../components/admin/AdminMobileActionSlot";
 import MobileListFilters from "../../../components/admin/MobileListFilters";
 import useIsMobile from "../../../hooks/useIsMobile";
 import { etDateString, formatETDate, formatETDateOnly } from "../../../lib/timezone";
-import { adminFetch, errMessage } from "./staffShared";
+import useKeptRead from "../../../hooks/useKeptRead";
+import KeptRows from "../../../components/admin/KeptRows";
+import { ANY_WIDTH, LoadFailed, adminFetch, errMessage } from "./staffShared";
 import { DOC_CATEGORIES, EditDocumentDialog, UploadDocumentDialog, fmtSize } from "./DocumentForms";
 
 // =============================================================================
@@ -67,25 +69,25 @@ function DocumentRow({ doc, archived, onDownload, onEdit, onArchive, onRestore }
   );
 }
 
+const NO_DOCUMENTS = [];
+function documentsQuery(category, technicianId, archived) {
+  const params = new URLSearchParams({ category });
+  if (technicianId !== "all") params.set("technicianId", technicianId);
+  if (archived) params.set("archived", "only");
+  return params.toString();
+}
+
 function DocumentsTab({
   confirm,
   showToast,
   mobileActionTarget,
 }) {
   const isMobile = useIsMobile();
-  const [docs, setDocs] = useState([]);
   const [techs, setTechs] = useState([]);
-  const [loading, setLoading] = useState(true);
-  // A failed list read is not an empty library: "No documents yet" shows only after a read that succeeded.
-  const [loadFailed, setLoadFailed] = useState(false);
-  const loadRequestRef = useRef(0);
   const [catFilter, setCatFilter] = useState("all");
   const [techFilter, setTechFilter] = useState("all"); // 'all' | 'company' | <techId>
   // Archived view: the documents an admin archived, each with Restore.
-  // docsArchived is the view the rows on screen were read for, so a row never
-  // shows the other view's action while the next read is on its way.
   const [showArchived, setShowArchived] = useState(false);
-  const [docsArchived, setDocsArchived] = useState(false);
   const [showUpload, setShowUpload] = useState(false);
   const [editingDoc, setEditingDoc] = useState(null);
 
@@ -95,48 +97,20 @@ function DocumentsTab({
     adminFetch("/admin/timetracking/technicians")
       .then((r) => setTechs((r.technicians || []).filter((t) => t.active)))
       .catch(() => {
-        /* the Assigned to filter just won't show */
+        /* the lists offer everyone and company-wide only */
       });
   }, []);
 
-  const load = useCallback(async () => {
-    // Only the latest read (filter change, view change, upload, edit,
-    // archive, restore, Retry) may set the list or the failure notice.
-    const request = ++loadRequestRef.current;
-    try {
-      const params = new URLSearchParams();
-      params.set("category", catFilter);
-      if (techFilter && techFilter !== "all")
-        params.set("technicianId", techFilter);
-      if (showArchived) params.set("archived", "only");
-      const res = await adminFetch(
-        `/admin/timetracking/documents?${params.toString()}`,
-      );
-      if (request !== loadRequestRef.current) return;
-      setDocs(res.documents || []);
-      setDocsArchived(showArchived);
-      setLoadFailed(false);
-    } catch {
-      if (request !== loadRequestRef.current) return;
-      // The list on screen may belong to another filter, so it is cleared;
-      // the notice below says the read failed.
-      setDocs([]);
-      setDocsArchived(showArchived);
-      setLoadFailed(true);
-    }
-    setLoading(false);
-  }, [catFilter, techFilter, showArchived]);
-
   // An upload, edit, archive or restore bumps reloadKey when its write lands.
-  // The effect then reads with the filters and view on screen at that moment,
+  // The read then follows the filters and view on screen at that moment,
   // not the ones captured at the click: the admin may switch views while the
   // write is in flight.
   const [reloadKey, setReloadKey] = useState(0);
   const reload = () => setReloadKey((key) => key + 1);
-
-  useEffect(() => {
-    load();
-  }, [load, reloadKey]);
+  // Each filter and view has its own rows, so a row never shows the other view's action.
+  const query = documentsQuery(catFilter, techFilter, showArchived);
+  const read = useKeptRead(`staff:documents:${query}`, () => adminFetch(`/admin/timetracking/documents?${query}`), { ...ANY_WIDTH, again: reloadKey });
+  const docs = read.value?.documents || NO_DOCUMENTS;
 
   const handleDownload = async (doc) => {
     try {
@@ -180,15 +154,13 @@ function DocumentsTab({
   const openUpload = () => setShowUpload(true);
   const filterFields = (
     <>
-      {techs.length > 0 && (
-        <Field label="Assigned to">
-          <Select value={techFilter} onChange={(e) => setTechFilter(e.target.value)}>
-            <option value="all">Anyone</option>
-            <option value="company">Company-wide</option>
-            {techs.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-          </Select>
-        </Field>
-      )}
+      <Field label="Assigned to">
+        <Select value={techFilter} onChange={(e) => setTechFilter(e.target.value)}>
+          <option value="all">Anyone</option>
+          <option value="company">Company-wide</option>
+          {techs.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+        </Select>
+      </Field>
       <Field label="Category">
         <Select value={catFilter} onChange={(e) => setCatFilter(e.target.value)}>
           {CATEGORY_FILTERS.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
@@ -230,18 +202,10 @@ function DocumentsTab({
         )}
         {uploadAction}
       </div>
-      {loading && <p role="status" className="m-0 text-ui-body text-ink-secondary">Loading documents…</p>}
-      {loadFailed && (
-        <p role="alert" className="m-0 flex flex-wrap items-center gap-3 text-alert-fg">
-          Could not load documents.
-          <Button variant="ghost" onClick={load}>Retry</Button>
-        </p>
-      )}
-      {!loading && !loadFailed && docs.length === 0 && (
-        <p className="m-0 text-ui-body text-ink-secondary">{docsArchived ? "No archived documents" : "No documents yet"}</p>
-      )}
-      {docs.length > 0 && (
-        <Table aria-label={docsArchived ? "Archived documents" : "Documents"} layout="records" className="[&_td]:align-middle">
+      {/* A failed list read is not an empty library: "No documents yet" shows only after a read that succeeded. */}
+      <KeptRows read={read} what="documents" failed={(_why, retry) => <LoadFailed onRetry={retry}>Could not load documents.</LoadFailed>}>
+      {docs.length === 0 ? <p className="m-0 text-ui-body text-ink-secondary">{showArchived ? "No archived documents" : "No documents yet"}</p> : (
+        <Table aria-label={showArchived ? "Archived documents" : "Documents"} layout="records" className="[&_td]:align-middle">
           <THead>
             <TR>
               <TH>Document</TH>
@@ -254,11 +218,12 @@ function DocumentsTab({
           </THead>
           <TBody>
             {docs.map((doc) => (
-              <DocumentRow key={doc.id} doc={doc} archived={docsArchived} onDownload={handleDownload} onEdit={setEditingDoc} onArchive={handleDelete} onRestore={handleRestore} />
+              <DocumentRow key={doc.id} doc={doc} archived={showArchived} onDownload={handleDownload} onEdit={setEditingDoc} onArchive={handleDelete} onRestore={handleRestore} />
             ))}
           </TBody>
         </Table>
       )}
+      </KeptRows>
       {showUpload && (
         <UploadDocumentDialog techs={techs} onClose={() => setShowUpload(false)} onUploaded={reload} showToast={showToast} />
       )}

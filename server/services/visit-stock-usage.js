@@ -10,7 +10,8 @@
  * None of it is a pesticide, so none of it is a product line on the customer's report. Everything goes through the completion's own
  * deductProductInventory (`deduct`), the one writer of a visit's stock, so an item never counted lands on Inventory's Missed list.
  */
-const { moveVisitTraps } = require('./trap-stock-usage');
+const logger = require('./logger');
+const { moveVisitTraps, trapLine } = require('./trap-stock-usage');
 
 // A Trelona arrives with its cartridges in it. A station logged as a product (a HexPro) is that line's to take off.
 const STATION_NAME = /\bstations?\b|\bhexpro\b/i;
@@ -25,29 +26,35 @@ const INSTALLS = { termite_bait: TERMITE, termite_installation_setup: TERMITE, r
 // 12 pads to a bag of steel wool (owner 2026-12-28). Inventory counts wire mesh in 6 × 9 pieces.
 const count = (label, names, step = 1) => ({ label, names, step });
 const slide = (label, name) => ({ label, names: [name], slide: true });
+// Two lines (owner 2026-12-29): a screw does not always take a washer.
+const FASTENERS = [count('Screws', [/^self-tapping screw/i], 10), count('Washers', [/sealing washers/i], 10)];
 // Owner 2026-12-28: steel wool, no copper mesh, and nothing typed.
 const SEALING = [
   { ...count('Steel wool pads', [/steel wool, grade #2$/i]), perUnit: 12 }, // the go-to grade
   { label: 'Wire mesh', names: [/hardware cloth/i], choices: [{ label: '6 × 9', amount: 1 }, { label: '12 × 9', amount: 2 }] },
   slide('Concrete sealant', /^dap concrete sealant/i),
-  slide('Metal sealant', /^asi 502/i),
-  count('Screws and washers', [/^self-tapping screw/i, /sealing washers/i], 10),
+  slide('Silicone, on metal', /^asi 502/i),
+  ...FASTENERS, // no zip ties: we do not use them (owner 2026-12-29)
 ];
-const SEALING_AND_TRAPS = [...SEALING, count('Zip ties', [/zip ties with screw hole/i])];
 const GLUE_BOARDS = [count('Glue boards', [/glue board/i])];
+const BED_BUG_COVERS = [
+  count('Interceptor cups', [/bed bug interceptor/i]),
+  count('King encasements', [/encasement, king/i]),
+  count('Queen encasements', [/encasement, queen/i]),
+];
+const REGULAR_PEST = ['pest_general_monthly', 'pest_general_bimonthly', 'pest_general_quarterly', 'pest_general_semiannual', 'one_time_pest_control', 'pest_initial_cleanout', 'pest_re_service'];
 // By the visit's service key, else its form (project-types.js). No glue boards on rodent work (owner 2026-12-28).
 const MATERIALS = {
   rodent_exclusion: SEALING,
-  rodent_trapping_exclusion: SEALING_AND_TRAPS,
-  rodent_trapping_exclusion_sanitation: SEALING_AND_TRAPS,
+  rodent_trapping: FASTENERS, // they hold a trap in place, on a visit with no sealing (owner 2026-12-29)
+  rodent_trapping_exclusion: SEALING,
+  rodent_trapping_exclusion_sanitation: SEALING,
   german_roach_knockdown: GLUE_BOARDS,
   palmetto_roach_knockdown: GLUE_BOARDS,
   cockroach: GLUE_BOARDS,
-  bed_bug_treatment: [
-    count('Interceptor cups', [/bed bug interceptor/i]),
-    count('King encasements', [/encasement, king/i]),
-    count('Queen encasements', [/encasement, queen/i]),
-  ],
+  ...Object.fromEntries(REGULAR_PEST.map((key) => [key, GLUE_BOARDS])), // boards in a garage (owner 2026-12-29)
+  bed_bug_treatment: BED_BUG_COVERS,
+  bed_bug_heat_treatment: BED_BUG_COVERS,
 };
 const MOST_USED = 999;
 
@@ -78,6 +85,20 @@ async function visitMaterials(conn, { serviceKey, findingsType }) {
 /** The same list as the sheet draws it. */
 const sheetMaterials = async (conn, profile) => (await visitMaterials(conn, profile))
   .map(({ products, perUnit, ...line }) => ({ ...line, productIds: products.map(({ id }) => id) }));
+
+/** The same list for the full form, which opens from the visit alone. The lines are optional, so a failed read leaves them out.
+ *  The trap line is on every visit's list: the form shows it only on a trap check. */
+async function materialsForVisit(conn, visitId) {
+  try {
+    const visit = await conn('scheduled_services').where({ id: visitId }).first();
+    if (!visit) return [];
+    const profile = await require('./service-completion-profiles').resolveCompletionProfileForScheduledService(visit, conn);
+    return [...await trapLine(conn), ...await sheetMaterials(conn, profile)];
+  } catch (err) {
+    logger.warn(`[visit-stock] materials not read for visit ${visitId}: ${err.message}`);
+    return [];
+  }
+}
 
 async function materialLines(trx, { sections, completionProfile, materialsUsed, loggedProducts }) {
   const amounts = materialAmounts(materialsUsed);
@@ -141,4 +162,4 @@ async function moveUnlistedStock(trx, visit) {
   return moved;
 }
 
-module.exports = { moveUnlistedStock, sheetMaterials };
+module.exports = { moveUnlistedStock, sheetMaterials, materialsForVisit };

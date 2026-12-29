@@ -6,6 +6,7 @@
  */
 
 const { LAWN_PEST_CONTROL, isLawnPestName, lawnTreatmentName, mentionsLawnPest } = require('../../config/one-time-lawn-names');
+const { soldBedBugHeatKey } = require('../../utils/bed-bug-heat-service');
 
 const RECURRING_ENGINE_KEYS = new Set([
   'pest_control',
@@ -173,7 +174,7 @@ function bookedLawnName(serviceProfile, name) {
 }
 
 function breakdownIdentityFields(item, service, estData, result, list) {
-  const catalogServiceKey = item.catalogServiceKey || null;
+  const catalogServiceKey = item.catalogServiceKey || soldBedBugHeatKey(item);
   const directTreatment = service === 'one_time_lawn' && typeof item.treatmentType === 'string' && item.treatmentType.trim()
     ? item.treatmentType.trim().toLowerCase()
     : null;
