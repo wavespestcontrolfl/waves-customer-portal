@@ -62,7 +62,7 @@ import WebsiteCallbackButton from '../components/estimate/WebsiteCallbackButton'
 import WebsiteEstimateFlow, { WebsiteEstimateFrame } from '../components/estimate/WebsiteEstimateFlow';
 import WhatYouPayBox, { whatYouPayForSelection } from '../components/estimate/WhatYouPayBox';
 import PaymentPreferenceButtons, { CARD_SURCHARGE_DISCLOSURE, confirmStepFirstVisitAmount, firstVisitTotalPreview, setupFeeBilledWithFirstVisit, standardInvoiceShape } from '../components/estimate/PaymentPreferenceButtons';
-import ConfirmNeedsNote, { confirmNeeds } from '../components/estimate/ConfirmNeedsNote';
+import ConfirmBookingButton, { confirmNeeds } from '../components/estimate/ConfirmBookingButton';
 import InlineAutoPayCapture from '../components/estimate/InlineAutoPayCapture';
 import { EXPRESS_WALLET_OPTIONS, runDepositExpressConfirm } from '../lib/expressCheckout';
 import { FUNNEL_EVENTS, track } from '../lib/analytics/events';
@@ -3842,7 +3842,7 @@ function ConfirmFirstVisitAmount({ amount }) {
   );
 }
 
-export function ReviewPhase({ website = false, firstVisitAmount, slotId, slotMeta = null, existingAppointment, paymentPreference, secondsRemaining, onConfirm, onCancel, invoiceMode, invoiceOnly = false, siteConfirmationHold = false, manualScheduling = false, serviceMode, depositNote, submitting = false, autoPaySlot = null, acceptanceTermsSlot = null, contactSlot = null, confirmLabelOverride = null, confirmDisabled = false, submittingLabel = null, prefSwitch = null, prepayInLane = false, prepayAfterVisit = false, prepayCardCapture = false, captureMethodType = 'card', paymentTiming = null, holdExpiresAt = null, holdChecking = false, holdLimitReached = false, extendingHold = false, onExtendHold = null, onPickNewTime = null, confirmNeedsText }) {
+export function ReviewPhase({ website = false, firstVisitAmount, slotId, slotMeta = null, existingAppointment, paymentPreference, secondsRemaining, onConfirm, onCancel, invoiceMode, invoiceOnly = false, siteConfirmationHold = false, manualScheduling = false, serviceMode, depositNote, submitting = false, autoPaySlot = null, acceptanceTermsSlot = null, contactSlot = null, confirmLabelOverride = null, confirmDisabled = false, submittingLabel = null, prefSwitch = null, prepayInLane = false, prepayAfterVisit = false, prepayCardCapture = false, captureMethodType = 'card', paymentTiming = null, holdExpiresAt = null, holdChecking = false, holdLimitReached = false, extendingHold = false, onExtendHold = null, onPickNewTime = null, needs }) {
   const usingExistingAppointment = !!existingAppointment;
   const recurringPayPerApplication = serviceMode !== 'one_time' && paymentPreference === 'pay_at_visit';
   // A held (site-confirmation) recurring accept mints NO invoice whatever the
@@ -3958,14 +3958,9 @@ export function ReviewPhase({ website = false, firstVisitAmount, slotId, slotMet
       {acceptanceTermsSlot}
       {contactSlot}
       <div style={{ display: 'grid', gap: 12, marginTop: 16 }}>
-        <ConfirmNeedsNote needs={confirmNeedsText} />
-        <button
-          type="button"
-          data-website-confirm=""
-          onClick={onConfirm}
-          disabled={submitting || confirmDisabled}
-          style={(submitting || confirmDisabled) ? { ...estimateCtaStyle, opacity: 0.65, cursor: submitting ? 'wait' : 'default' } : estimateCtaStyle}
-        >{submitting && submittingLabel ? submittingLabel : confirmLabel}</button>
+        <ConfirmBookingButton needs={needs} onConfirm={onConfirm} submitting={submitting} disabled={confirmDisabled} style={estimateCtaStyle}>
+          {submitting && submittingLabel ? submittingLabel : confirmLabel}
+        </ConfirmBookingButton>
         {prefSwitch}
         {confirmSub ? (
           <div style={{ fontSize: 14, color: ESTIMATE_BODY, lineHeight: 1.5, textAlign: 'center' }}>
@@ -6146,7 +6141,6 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // 9:00 AM") — SlotPicker reports it alongside the id; cleared with it.
   const [selectedSlotMeta, setSelectedSlotMeta] = useState(null);
   const [pickTimePrompt, setPickTimePrompt] = useState(0);
-  const [confirmAskedFor, setConfirmAskedFor] = useState(null);
   useEffect(() => { if (selectedSlotId) setPickTimePrompt(0); }, [selectedSlotId]);
   const promptPickTime = useCallback(() => { if (!selectedSlotId) setPickTimePrompt((n) => n + 1); scrollToBookingSection(); }, [selectedSlotId]);
   // serviceMode: 'recurring' | 'one_time'. Most estimates default to
@@ -10336,25 +10330,6 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     />
   );
 
-  // A tap with something missing books nothing and says what is missing, for
-  // this hold only (a new pick starts clean).
-  const reviewHoldKey = reservation?.scheduledServiceId || 'no-hold';
-  const reviewNeeds = confirmNeeds({
-    capture: inlineAutoPayActive && inlineCardIntent
-      ? { agreed: inlineCardState.agreed, bank: inlineCardState.methodType === 'us_bank_account', saved: !!inlineCardIntent.capturedMethodType }
-      : null,
-    phoneMissing: contactPhoneGap,
-    firstNameMissing: contactFirstNameMissing,
-    lastNameMissing: contactLastNameMissing,
-    emailInvalid: contactEmailInvalid,
-  });
-  const handleReviewConfirm = () => {
-    if (!reviewNeeds) { handleConfirm(); return; }
-    setConfirmAskedFor(reviewHoldKey);
-    setContactFirstNameTouched(true);
-    setContactLastNameTouched(true);
-    setContactEmailTouched(true);
-  };
   const reviewContent = (
     <>
           {/* The booking step (with the notice card) is hidden during review: a notice asked for after the customer
@@ -10533,7 +10508,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
             extendingHold={extendingHold}
             onExtendHold={extendHoldAndSettle}
             onPickNewTime={() => recoverFromDeadHold('reservation_expired')}
-            onConfirm={handleReviewConfirm}
+            onConfirm={handleConfirm}
             onCancel={handleReviewCancel}
             submitting={ctaPhase === 'submitting' || inlineConfirmBusy || replacingPaymentMethod}
             invoiceMode={!!estimate.billByInvoice}
@@ -10650,11 +10625,12 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
               // only confirm — the underlying review CTA stays disabled so
               // a plain confirm can't race the payment authorization
               // (pre-push Codex P0 r2).
-              // Only while the card form loads: a missing card, tick or
-              // contact field keeps the button live and handleReviewConfirm
-              // says which.
               || (inlineAutoPayActive && inlineCardIntent ? !inlineCardState.ready : false)}
-            confirmNeedsText={confirmAskedFor === reviewHoldKey ? reviewNeeds : null}
+            needs={confirmNeeds({
+              capture: inlineAutoPayActive && inlineCardIntent ? { ...inlineCardState, saved: !!inlineCardIntent.capturedMethodType } : null,
+              phoneMissing: contactPhoneGap, firstNameMissing: contactFirstNameMissing,
+              lastNameMissing: contactLastNameMissing, emailInvalid: contactEmailInvalid,
+            })}
             submittingLabel={seamlessAutoPay && !invoiceOnlyAccept ? 'Booking your visit…' : null}
             prefSwitch={seamlessAutoPay && !existingAppointment && serviceMode !== 'one_time'
               && !estimate.billByInvoice && !estimate.siteConfirmationHold
