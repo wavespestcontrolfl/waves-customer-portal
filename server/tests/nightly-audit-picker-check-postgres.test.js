@@ -260,4 +260,36 @@ maybeDescribe('nightly picker check on real PostgreSQL', () => {
       build.mockRestore();
     }
   });
+
+  test('a visit moved since the customer picked it is not their pick', async () => {
+    const book = async (name, date, start_time) => {
+      const v = await visit(name, PICKED_DAY, 13, EAST);
+      const [row] = await mockConn('self_booked_appointments').insert({ customer_id: v.customerId, technician_id: techId, date, start_time, end_time: '14:00', created_at: hoursAgo(4) }).returning('id');
+      await mockConn('scheduled_services').where({ id: v.id }).update({ self_booking_id: row.id });
+    };
+    await book('Stayed', PICKED_DAY, '13:00');
+    await book('MovedDay', NEAR_DAY, '13:00');
+    await book('MovedHour', PICKED_DAY, '10:00');
+    const moved = await estimatePick('MovedEstimate', PICKED_DAY, 15, EAST, hoursAgo(5));
+    await mockConn('reschedule_log').insert({
+      scheduled_service_id: moved.id, customer_id: moved.customerId, original_date: NEAR_DAY, new_date: PICKED_DAY, reason_code: 'route_optimization',
+      initiated_by: 'admin', original_window: '10:00-11:00', new_window: '15:00-16:00', created_at: hoursAgo(1),
+    });
+    const { picks } = await runPickerCheck(mockConn, NOW);
+    expect(picks.map((r) => r.pick.first_name)).toEqual(['Stayed']);
+  });
+
+  test('an estimate with a first allowed date is not compared with an earlier one', async () => {
+    const EARLY = '2097-06-07';
+    await visit('North', PICKED_DAY, 9, NORTH);
+    await visit('East', EARLY, 9, EAST);
+    const pat = await estimatePick('Pat', PICKED_DAY, 13, EAST, hoursAgo(5));
+    expect((await runPickerCheck(mockConn, NOW)).picks[0].best).toMatchObject({ date: EARLY });
+    const { source_estimate_id: id } = await mockConn('scheduled_services').where({ id: pat.id }).first('source_estimate_id');
+    const offer = { jobId: randomUUID(), endsAt: '2097-07-01T04:00:00.000Z', firstVisitFrom: PICKED_DAY };
+    await mockConn('estimates').where({ id }).update({ estimate_data: JSON.stringify({ planStart: { offer } }) });
+    const later = (await runPickerCheck(mockConn, NOW)).picks[0];
+    expect(later.compared).toBe(true);
+    expect(later.best?.date).not.toBe(EARLY);
+  });
 });

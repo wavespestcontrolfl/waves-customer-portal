@@ -41,7 +41,10 @@ function bookedFrom(row) {
   return row.booked_source === 'reservice_link' ? 're-service' : 'booking page';
 }
 
-// Visits booked from a picker, and visits a customer moved with one and that are still where they put them.
+// Still at the date and start the customer picked; a visit moved since is not their pick.
+const stillAt = (row, date, start) => toDateStr(date) === toDateStr(row.scheduled_date) && startOf(start) === startOf(row.window_start);
+
+// Visits booked from a picker, and visits a customer moved with one, that are still where they put them.
 async function loadPicks(conn, nowDate) {
   const since = new Date(nowDate.getTime() - DAY_MS);
   const visits = () => conn('scheduled_services as s').join('customers as c', 'c.id', 's.customer_id').whereNull('c.deleted_at')
@@ -52,15 +55,18 @@ async function loadPicks(conn, nowDate) {
     .whereNull('s.recurring_parent_id').whereNull('s.reservation_expires_at')
     // A hold the estimate page made carries no source_action; a visit staff or a call booked always does.
     .where((q) => q.where('b.created_at', '>=', since)
-      .orWhere((own) => own.where('e.accepted_at', '>=', since).whereNull('s.source_action')))
-    .select(...VISIT_COLUMNS, 's.self_booking_id', 'b.source as booked_source');
+      .orWhere((own) => own.where('e.accepted_at', '>=', since).whereNull('s.source_action')
+        // An estimate keeps no copy of the picked time, so a logged move is what tells.
+        .whereNotExists((log) => log.select(conn.raw('1')).from('reschedule_log as m').whereRaw('m.scheduled_service_id = s.id'))))
+    .select(...VISIT_COLUMNS, 's.self_booking_id', 'b.source as booked_source', 'b.date as booked_date', 'b.start_time as booked_start', 'e.id as estimate_id', 'e.estimate_data');
   const moved = await visits().join('reschedule_log as r', 'r.scheduled_service_id', 's.id')
     .where({ 'r.initiated_by': 'customer_self_serve' }).where('r.created_at', '>=', since)
     .select(...VISIT_COLUMNS, 'r.new_date', 'r.new_window');
-  const stillThere = moved.filter((r) => toDateStr(r.new_date) === toDateStr(r.scheduled_date) && startOf(r.new_window) === startOf(r.window_start));
+  const stillThere = moved.filter((r) => stillAt(r, r.new_date, r.new_window));
+  const stillBooked = booked.filter((r) => !r.booked_date || stillAt(r, r.booked_date, r.booked_start));
   // One pick per customer and time: services booked together are one stop.
   const picks = new Map();
-  for (const pick of [...stillThere.map((r) => ({ ...r, from: 'reschedule' })), ...booked.map((r) => ({ ...r, from: bookedFrom(r) }))]) {
+  for (const pick of [...stillThere.map((r) => ({ ...r, from: 'reschedule' })), ...stillBooked.map((r) => ({ ...r, from: bookedFrom(r) }))]) {
     const key = `${pick.customer_id}|${toDateStr(pick.scheduled_date)}|${startOf(pick.window_start)}`;
     if (!picks.has(key)) picks.set(key, { ...pick, scheduled_date: toDateStr(pick.scheduled_date) });
   }
@@ -170,11 +176,18 @@ async function reschedulePageDays(ctx, pick, without = []) {
   return page.applyDriveLimit(visit, { missed: false }, page.applyMoveLimit(limit, list, list, range)).availability.days;
 }
 
+// An estimate's first allowed visit date (a new home's move-in, or a plan offer's own start), or null.
+async function firstDateOf(pick) {
+  if (pick.from !== 'estimate' || !pick.estimate_id) return null;
+  return toDateStr(await require('../estimate-slot-availability').estimateMoveInDate({ id: pick.estimate_id, estimate_data: pick.estimate_data })) || null;
+}
+
 // The times a customer could still take that add no more than `most` minutes: from tomorrow, on dates their page and their
 // plan allow, and listed by the online pages; staff have more.
 async function offered(ctx, times, pick, range, most) {
   const inPlan = planTakes(pick);
-  const taken = times.filter((slot) => slot.date > ctx.today && slot.detour_minutes <= most && ctx.takes(pick.from)(slot.date) && inPlan(slot.date));
+  const first = laterOf(await firstDateOf(pick) || '', shiftDateStr(ctx.today, 1));
+  const taken = times.filter((slot) => slot.date >= first && slot.detour_minutes <= most && ctx.takes(pick.from)(slot.date) && inPlan(slot.date));
   if (!taken.length) return taken;
   const days = pick.from === 'reschedule' ? await reschedulePageDays(ctx, pick, range.without) : await pageDays(ctx, pick, range);
   const listed = new Set(days.flatMap((day) => day.slots.map((slot) => `${day.date}|${startOf(slot.start_time)}`)));

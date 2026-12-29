@@ -27,7 +27,7 @@ const connFor = ({ booked = [], moved = [] }) => {
   const conn = (table) => {
     const rows = table === 'scheduled_services as s' ? [booked, moved][visitReads++] : [];
     const q = { select: async () => rows, first: async () => (table === 'reschedule_log' ? { n: '2' } : { checked: 15, found: 1, timed_out: 3 }) };
-    for (const m of ['join', 'leftJoin', 'whereNull', 'whereNotNull', 'whereIn', 'where', 'countDistinct']) q[m] = () => q;
+    for (const m of ['join', 'leftJoin', 'whereNotExists', 'whereNull', 'whereNotNull', 'whereIn', 'where', 'countDistinct']) q[m] = () => q;
     return q;
   };
   conn.raw = (sql) => sql;
