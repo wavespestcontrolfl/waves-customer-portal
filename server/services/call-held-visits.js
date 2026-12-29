@@ -320,6 +320,12 @@ function billingChoiceField(extraction) {
 const categoryName = (category) => require('../utils/lead-service-interest').v2PrimaryLabelForCategory(category)
   || require('../utils/extraction-compat').mapServiceCategoryToLegacy(category);
 
+// The third party the caller said will pay, for Book to fill in under Who pays (owner 2026-12-29). Staff check it.
+function namedPayer(extraction) {
+  const { first_name: firstName, last_name: lastName, email, phone_e164: phone } = extraction.caller || {};
+  return require('./call-billing-payer-guard').soleBillingParty({ v2Extraction: extraction, caller: { firstName, lastName, phone, emails: [email] } });
+}
+
 // The display row for one held candidate.
 function heldRow({ call, extraction, kind, minutes, movedFrom, dateET, overdue }, { customerNames, customerPins, bookedRows }) {
   const svc = extraction.property?.service_address || {};
@@ -346,6 +352,7 @@ function heldRow({ call, extraction, kind, minutes, movedFrom, dateET, overdue }
     // The part of the day the caller asked for, when there is no agreed time.
     daypart: DAYPARTS.has(sched.preferred_time_of_day) ? sched.preferred_time_of_day : null,
     notes: orNull(notes),
+    payer: namedPayer(extraction),
     // GATE_CALL_PREPAY_CHOICE: the plan the caller chose on the call ('annual_prepay' | 'per_application'). Absent with the gate off.
     ...billingChoiceField(extraction),
     // A day-only move: the old day and the visit that would move (display and link only).

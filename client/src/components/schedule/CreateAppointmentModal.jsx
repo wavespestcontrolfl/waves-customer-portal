@@ -2141,7 +2141,7 @@ function useServiceNamedOnCall(serviceName, {
   }, [ready, serviceCount, linkedEstimate, selectedCustomer?.id]);
 }
 
-export default function CreateAppointmentModal({ defaultDate, defaultWindowStart, defaultDurationMinutes, defaultTechId, defaultCustomer = null, defaultPropertyId = null, defaultEstimateId = null, defaultInternalNotes = '', defaultServiceName, defaultAnnualPrepay = false, newCallerBooking = false, requireTimeChoice = false, reminderConfig = null, onClose, onCreated, onChange }) {
+export default function CreateAppointmentModal({ defaultDate, defaultWindowStart, defaultDurationMinutes, defaultTechId, defaultCustomer = null, defaultPropertyId = null, defaultEstimateId = null, defaultInternalNotes = '', defaultServiceName, defaultPayer, defaultAnnualPrepay = false, newCallerBooking = false, requireTimeChoice = false, reminderConfig = null, onClose, onCreated, onChange }) {
   const [modalMode, setModalMode] = useState('appointment');
   const [reminderSubmitting, setReminderSubmitting] = useState(false);
   const closeBlockedRef = useRef(false);
@@ -2808,7 +2808,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   const cardCustomerId = selectedCustomer?.id;
   const cardAnswered = cardAnswer.customerId === cardCustomerId;
   const cardRequired = cardAnswer.required;
-  const bookingPayer = useBookingPayer(cardCustomerId, cardAnswer); usePrepayOff(bookingPayer, [collectPrepay, billAsAnnualPrepay, billAsManualPrepay], [setCollectPrepay, setBillAsAnnualPrepay, setBillAsManualPrepay]); const [cardLinkLive, setCardLinkAvailable] = useState(false); const cardLinkAvailable = bookingPayer.asks(cardLinkLive);
+  const bookingPayer = useBookingPayer(cardCustomerId, cardAnswer, defaultPayer); usePrepayOff(bookingPayer, [collectPrepay, billAsAnnualPrepay, billAsManualPrepay], [setCollectPrepay, setBillAsAnnualPrepay, setBillAsManualPrepay]); const [cardLinkLive, setCardLinkAvailable] = useState(false); const cardLinkAvailable = bookingPayer.asks(cardLinkLive);
   // Book at the Table (GATE_IN_PERSON_CARD, owner 2026-11-02): the availability
   // read also says `inPerson` while that gate is on. Then the checkbox below
   // becomes a three-way "Card for Auto Pay" choice; `cardHere` is the

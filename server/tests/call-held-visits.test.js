@@ -45,6 +45,23 @@ const visit = (over = {}) => ({
 });
 const run = (calls, booked = [], triage = [], opts = {}) => computeHeldVisits(calls, booked, triage, { dateET: DAY, now: NOW, ...opts });
 
+describe('who the caller said will pay (owner 2026-12-29)', () => {
+  const manager = { first_name: 'Morgan', last_name: 'Homes', phone_e164: '+19415550188', email: 'ap@example.invalid', is_billing_party: true };
+  const payerOf = (over) => run([call({ ai_extraction_enriched: extraction(over) })])[0].payer;
+
+  it('names the one third party, whatever of the name, email and phone was said', () => {
+    expect(payerOf({ secondary_contacts: [manager] })).toEqual({ name: 'Morgan Homes', email: 'ap@example.invalid', phone: '9415550188' });
+    expect(payerOf({ secondary_contact: { ...manager, email: null, phone_e164: null } })).toEqual({ name: 'Morgan Homes', email: null, phone: null });
+  });
+
+  it('names nobody when it would be a guess', () => {
+    expect(payerOf({})).toBeNull();
+    expect(payerOf({ secondary_contacts: [{ ...manager, is_billing_party: false }] })).toBeNull();
+    expect(payerOf({ secondary_contacts: [manager, { ...manager, first_name: 'Casey', email: null, phone_e164: null }] })).toBeNull();
+    expect(payerOf({ secondary_contacts: [{ ...manager, first_name: 'Pat', last_name: 'Sample' }] })).toBeNull(); // the caller
+  });
+});
+
 describe('which calls are held', () => {
   describe('a reschedule with no visit on file', () => {
     const moved = (sched = {}) => extraction({

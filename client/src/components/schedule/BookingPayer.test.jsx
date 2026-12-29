@@ -12,8 +12,8 @@ import BookingPayer, { useBookingPayer } from './BookingPayer';
 
 const OAK = { id: 7, display_name: 'Oak Management', ap_email: 'ap@oak.example' };
 let payer;
-function Form({ customerId, answer }) {
-  payer = useBookingPayer(customerId, answer);
+function Form({ customerId, answer, said }) {
+  payer = useBookingPayer(customerId, answer, said);
   return <BookingPayer value={payer} />;
 }
 const settle = (ms = 20) => act(() => new Promise((done) => { setTimeout(done, ms); }));
@@ -47,6 +47,28 @@ it('a new payer needs only a name, and shows as not confirmed without an email',
   expect(payer.bodyFields).toEqual({ payerId: 9 });
   expect(screen.getByLabelText('Who pays?')).toHaveValue('9');
   expect(screen.getByText('Payer not confirmed')).toBeVisible();
+});
+
+it('a payer the caller named is filled in, and nothing is saved until + Payer', async () => {
+  await show({ customerId: 'a', said: { name: 'Oak Homes', email: 'ap@oak.example', phone: '+19415550188' } });
+  expect(screen.getByLabelText('Who pays?')).toHaveValue('new');
+  expect(screen.getByLabelText('Name')).toHaveValue('Oak Homes');
+  expect(screen.getByLabelText('Invoice email')).toHaveValue('ap@oak.example');
+  expect(screen.getByLabelText('Phone')).toHaveValue('+19415550188');
+  expect(payer).toMatchObject({ unfinished: true, bodyFields: {} });
+  expect(adminFetch.mock.calls.every(([, options]) => !options)).toBe(true);
+  pick('customer');
+  expect(payer).toMatchObject({ unfinished: false, bodyFields: { selfPayOverride: true } });
+});
+
+it('the account\'s own payer wins over the one named on the call, and a technician is never held up', async () => {
+  const said = { name: 'Oak Homes' };
+  await show({ customerId: 'a', said, answer: { customerId: 'a', payer: OAK } });
+  expect(screen.getByLabelText('Who pays?')).toHaveValue('7');
+  cleanup();
+  isAdminLogin.mockReturnValue(false);
+  await show({ customerId: 'a', said });
+  expect(payer).toMatchObject({ unfinished: false, bodyFields: {} });
 });
 
 it('a payer still saving when somebody else is picked never takes the pick back', async () => {
