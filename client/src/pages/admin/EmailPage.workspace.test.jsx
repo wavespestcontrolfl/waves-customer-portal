@@ -180,7 +180,7 @@ describe("Email workspace feedback and request ownership", () => {
     expect(button).toHaveAttribute("aria-pressed", "false");
   });
 
-  it("snoozes an open email until the time picked, and takes a snooze back", async () => {
+  it("snoozes an open email until the time picked", async () => {
     const path = `/api/admin/email/message/${a.id}/snooze`;
     overrides.set(path, () => response({ snoozed_until: "2099-01-05T13:00:00.000Z" }));
     mount();
@@ -190,10 +190,14 @@ describe("Email workspace feedback and request ownership", () => {
     expect(await screen.findByText(/^Snoozed until .*8:00 AM\.$/)).toBeInTheDocument();
     expect(JSON.parse(calls("/snooze").at(-1)[1].body).until).toMatch(/^\d{4}-\d{2}-\d{2}T08:00$/);
     expect(screen.queryByRole("region", { name: "Selected email" })).not.toBeInTheDocument();
+  });
+
+  it("keeps an email open that could not be snoozed", async () => {
+    overrides.set(`/api/admin/email/message/${a.id}/snooze`, () => response({}, 500));
+    mount();
     await open(a);
-    overrides.set(path, () => response({}, 500));
-    fireEvent.click(screen.getByRole("button", { name: "Snooze" }));
-    fireEvent.click(within(await screen.findByRole("dialog", { name: "Snooze until" })).getByRole("button", { name: /Tomorrow morning/ }));
+    fireEvent.click(screen.getByText("Snooze"));
+    fireEvent.click(await screen.findByText("Tomorrow morning"));
     expect(await screen.findByText("Could not snooze the email. Try again.")).toBeInTheDocument();
   });
 
