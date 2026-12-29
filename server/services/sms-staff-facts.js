@@ -145,10 +145,9 @@ async function loadEstimateTerms(estimate, { perApplication, db }) {
  * { perApplication: [], terms: nothing } when there is no estimate, it is not on the customer's own page, the customer has more than one open
  * estimate, or it lists none (a successful read of nothing); null when the read failed. Never throws.
  */
-async function loadEstimateFacts(estimate, { db } = {}) {
+async function loadEstimateFacts(estimate, { db, soleOpen } = {}) {
   const none = { perApplication: [], terms: { setupFee: null, prepayTotal: null } };
   if (!estimate?.id) return none;
-  if (!db) return null;
   try {
     const onPage = await estimateOnCustomerSurface(estimate, db);
     if (onPage == null) throw new Error('the call or move behind the estimate could not be read');
@@ -156,7 +155,8 @@ async function loadEstimateFacts(estimate, { db } = {}) {
     // Which estimate does the customer mean? The context names the newest open one; with two or more open (two properties, two quotes for one
     // service) a price could be the wrong quote's, so a person answers.
     const open = await db('estimates').where({ customer_id: estimate.customer_id }).whereIn('status', ['sent', 'viewed']).whereNull('archived_at').limit(2).select('id');
-    if (open.length > 1) return none;
+    // (`soleOpen`: the caller already knows it is the only one, as for a lead, whose estimates carry no customer.)
+    if (open.length > 1 && !soleOpen) return none;
     const average = await require('./estimate-monthly-average').perApplicationAverageFor(estimate, { rethrow: true });
     const perApplication = [];
     for (const service of average?.model?.services || []) {

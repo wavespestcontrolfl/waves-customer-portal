@@ -96,12 +96,20 @@ suite('email reply context PostgreSQL contract', () => {
     expect(aggregator.getContextForCustomer).not.toHaveBeenCalled();
   });
 
-  test('withholds customer-wide facts when multiple active properties make the target ambiguous', async () => {
-    await mockDb('customer_properties').insert([100, 200].map((number) => ({
-      customer_id: customer.id, active: true, address_line1: `${number} Synthetic Street`,
-    })));
-    expect(await assemble(inbound)).toMatchObject({ ok: false });
-    expect(aggregator.getContextForCustomer).not.toHaveBeenCalled();
+  test('with two homes on the account, each coming visit names its own home', async () => {
+    const homes = await mockDb('customer_properties').insert([100, 200].map((number) => ({
+      customer_id: customer.id, active: true, address_line1: `${number} Synthetic Street`, city: 'Venice',
+    }))).returning('*');
+    const visits = await mockDb('scheduled_services').insert([homes[1].id, null].map((property_id) => ({
+      customer_id: customer.id, property_id, scheduled_date: '2035-01-20', service_type: 'Pest Control', status: 'confirmed',
+    }))).returning('*');
+    aggregator.getContextForCustomer.mockResolvedValue({ known: true, upcomingServices: visits.map((visit) => ({
+      scheduledServiceId: visit.id, type: 'Pest Control', date: '2035-01-20', status: 'confirmed' })) });
+    const result = await assemble(inbound);
+    expect(result.facts.filter((item) => item.key === 'upcoming_visit').map((item) => item.value.home))
+      .toEqual(['200 Synthetic Street, Venice', expect.stringContaining('not recorded')]);
+    expect(result.facts.find((item) => item.key === 'homes_on_account').value.homes.sort())
+      .toEqual(['100 Synthetic Street, Venice', '200 Synthetic Street, Venice']);
   });
 
   test('thread selection excludes other participants, drafts, and future replies before limiting', async () => {

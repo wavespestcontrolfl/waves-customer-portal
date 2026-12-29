@@ -635,6 +635,19 @@ describe("Email draft and navigation preservation", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Only in the Gmail draft, not in this reply: Quote.pdf.");
   });
 
+  it("shows what the email agent could not answer, before and after its draft is loaded", async () => {
+    Object.assign(a, { draft_ready: true, draft_office_note: "refund date" });
+    draftResponse = async () => response({ reply_draft: "We still need to confirm the refund.", office_note: "refund date" });
+    try {
+      mount(); const reply = await open(a);
+      expect(screen.getByText(/^Draft ready/)).toHaveTextContent("Not answered: refund date");
+      tapBox();
+      fireEvent.click(screen.getByRole("button", { name: "AI draft" }));
+      await waitFor(() => expect(reply).toHaveValue("We still need to confirm the refund."));
+      expect(screen.getByText("Not answered: refund date")).toBeInTheDocument();
+    } finally { delete a.draft_ready; delete a.draft_office_note; }
+  });
+
   it("an email with a waiting draft says so, and AI draft brings that one until there are words in the box", async () => {
     const asked = () => JSON.parse(fetch.mock.calls.filter(([url]) => String(url).endsWith("/ai-draft")).at(-1)[1].body);
     a.draft_ready = true;

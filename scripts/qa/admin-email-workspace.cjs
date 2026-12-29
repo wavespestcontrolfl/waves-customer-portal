@@ -88,7 +88,7 @@ async function main() {
         else if (api.endsWith('/star')) { if (mail && !state.fail.has(api)) mail.is_starred = !mail.is_starred; body = { is_starred: mail?.is_starred }; }
         else if (/\/(archive|trash)$/.test(api)) { if (!state.fail.has(api)) state.emails = state.emails.filter((message) => message.id !== id); body = { success: true }; }
         else if (api.endsWith('/reclassify')) body = { classification: { category: 'customer_request', person_name: 'Avery Sample', urgency: 'normal' } };
-        else if (api.endsWith('/ai-draft')) { await state.draftHold; body = { reply_draft: 'Thanks for checking. We will review the access notes before your appointment.', check: ['$39', 'Jan 2'], files_in_gmail: ['Access notes.pdf'] }; }
+        else if (api.endsWith('/ai-draft')) { await state.draftHold; body = { reply_draft: 'Thanks for checking. We will review the access notes before your appointment.', check: ['$39', 'Jan 2'], files_in_gmail: ['Access notes.pdf'], office_note: 'whether the back gate can stay locked' }; }
         else if (api.includes('/attachment/')) return route.fulfill({ contentType: 'application/pdf', body: 'Synthetic attachment' });
         else { if (mail) mail.is_read = true; body = mail || { error: 'Message not found' }; status = mail ? 200 : 404; }
       }
@@ -723,12 +723,12 @@ async function main() {
           await scenario(`Email screens at ${width} in ${theme}`, async () => {
             const { page, state } = await openPage(width, { theme });
             state.history = [{ ...a, id: 'earlier-1', body_text: 'An earlier note.' }, a];
-            state.emails.find((mail) => mail.id === a.id).draft_ready = true;
+            Object.assign(state.emails.find((mail) => mail.id === a.id), { draft_ready: true, draft_office_note: 'whether the back gate can stay locked' });
             await inbox(page);
             await page.getByText('Draft ready', { exact: true }).waitFor();
             await shot(page, `theme-inbox-${width}-${theme}`);
             await openMail(page);
-            await page.getByText(/^Draft ready\. Tap the box, then AI draft/).waitFor();
+            await page.getByText(/^Draft ready\. Tap the box, then AI draft.* Not answered: whether the back gate can stay locked$/).waitFor();
             await shot(page, `theme-email-${width}-${theme}`);
             const reply = await openReply(page);
             await page.getByText(/^Draft ready\. Tap the box, then AI draft/).scrollIntoViewIfNeeded();
