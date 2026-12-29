@@ -1,8 +1,11 @@
 // admin-ui-standard: v1
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect } from "react";
 import { Download, FileText, Mail, Trash2, Upload } from "lucide-react";
 import { adminFetch } from "../../lib/adminFetch";
 import { etDateString } from "../../lib/timezone";
+import useKeptRead from "../../hooks/useKeptRead";
+import { HoldUntilFresh } from "../../hooks/usePhoneListReturn";
+import KeptRoom from "../KeptRoom";
 import {
   Badge, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, Select, Textarea,
 } from "../ui";
@@ -19,7 +22,7 @@ const UPLOAD_CATEGORIES = [
 
 async function readJsonOrThrow(res, fallback) {
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || fallback);
+  if (!res.ok) throw Object.assign(new Error(data.error || fallback), { status: res.status });
   return data;
 }
 function formatBytes(bytes) {
@@ -250,62 +253,40 @@ function DocumentRow({ doc, customerEmail, emailEnabled, busyId, onView, onEmail
   );
 }
 
-function useCustomerDocuments(customerId, adminOnly) {
-  const [documents, setDocuments] = useState([]);
-  const [emailEnabled, setEmailEnabled] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [loadError, setLoadError] = useState("");
-  const seqRef = useRef(0);
-
-  const loadDocuments = useCallback(async (targetId) => {
-    if (!targetId) return;
-    const seq = ++seqRef.current;
-    setLoading(true); setLoadError("");
-    try {
-      const res = await adminFetch(`/admin/customers/${targetId}/documents`);
-      const data = await readJsonOrThrow(res, "Could not load customer documents.");
-      if (seqRef.current !== seq) return;
-      setDocuments(Array.isArray(data.documents) ? data.documents : []);
-      setEmailEnabled(data.emailEnabled === true);
-    } catch (err) {
-      if (seqRef.current === seq) setLoadError(err.message || "Could not load customer documents.");
-    } finally {
-      if (seqRef.current === seq) setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    seqRef.current += 1;
-    setDocuments([]); setEmailEnabled(false); setLoadError("");
-    if (adminOnly && customerId) loadDocuments(customerId);
-    return () => { seqRef.current += 1; };
-  }, [adminOnly, customerId, loadDocuments]);
-
-  return { documents, emailEnabled, loading, loadError, loadDocuments };
+const NO_DOCUMENTS = { documents: [], emailEnabled: false };
+async function readDocuments(customerId) {
+  const res = await adminFetch(`/admin/customers/${customerId}/documents`);
+  const data = await readJsonOrThrow(res, "Could not load customer documents.");
+  return { documents: Array.isArray(data.documents) ? data.documents : [], emailEnabled: data.emailEnabled === true };
 }
 
-function DocumentsListBody({
-  documents, loading, loadError, customerEmail, emailEnabled, busyId, onRetry, onView, onEmailClick, onDeleteClick,
-}) {
-  if (loadError) {
-    return (
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border-hairline border-alert-fg/30 bg-alert-bg px-3 py-2 text-14 text-alert-fg" role="alert">
-        <span>{loadError}</span>
-        <Button variant="primary" className="w-full sm:w-auto" onClick={onRetry}>Retry</Button>
-      </div>
-    );
-  }
-  if (loading && documents.length === 0) return <div className="text-14 text-ink-secondary">Loading uploaded documents…</div>;
-  if (documents.length === 0) return null;
+function DocumentsListBody({ customerId, read, customerEmail, busyId, onView, onEmailClick, onDeleteClick }) {
+  const { documents, emailEnabled } = read.value || NO_DOCUMENTS;
+  const [retrying, setRetrying] = useState(false);
+  const retry = () => { setRetrying(true); void read.reread().then(() => setRetrying(false)); };
+  const waiting = !read.answered || retrying;
   return (
-    <div className="space-y-3">
-      {documents.map((doc) => (
-        <DocumentRow
-          key={doc.id} doc={doc} customerEmail={customerEmail} emailEnabled={emailEnabled}
-          busyId={busyId} onView={onView} onEmailClick={onEmailClick} onDeleteClick={onDeleteClick}
-        />
-      ))}
-    </div>
+    <KeptRoom id={`customer-documents|${customerId}`} waiting={waiting}>
+      {waiting && <div role="status" className="text-14 text-ink-secondary">Loading uploaded documents…</div>}
+      {!waiting && read.error && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border-hairline border-alert-fg/30 bg-alert-bg px-3 py-2 text-14 text-alert-fg" role="alert">
+          <span>{read.error.message}</span>
+          <Button variant="primary" className="w-full sm:w-auto" onClick={retry}>Retry</Button>
+        </div>
+      )}
+      {!waiting && !read.error && (
+        <HoldUntilFresh held={!read.known} noted>
+          <div className="space-y-3">
+            {documents.map((doc) => (
+              <DocumentRow
+                key={doc.id} doc={doc} customerEmail={customerEmail} emailEnabled={emailEnabled}
+                busyId={busyId} onView={onView} onEmailClick={onEmailClick} onDeleteClick={onDeleteClick}
+              />
+            ))}
+          </div>
+        </HoldUntilFresh>
+      )}
+    </KeptRoom>
   );
 }
 
@@ -313,7 +294,7 @@ export default function CustomerDocumentsSection({ customer, adminOnly = false }
   const customerId = customer?.id || "";
   const customerIdRef = useRef(customerId);
   customerIdRef.current = customerId;
-  const { documents, emailEnabled, loading, loadError, loadDocuments } = useCustomerDocuments(customerId, adminOnly);
+  const read = useKeptRead(`customer-documents|${customerId}`, () => readDocuments(customerId), { enabled: Boolean(adminOnly && customerId), anyWidth: true });
   const [uploadOpen, setUploadOpen] = useState(false);
   const [emailTarget, setEmailTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
@@ -352,7 +333,7 @@ export default function CustomerDocumentsSection({ customer, adminOnly = false }
       await readJsonOrThrow(res, "Could not remove document.");
       if (customerIdRef.current !== activeId) return;
       setDeleteTarget(null); setDeleteError(""); setNotice(`Removed "${doc.title}".`);
-      await loadDocuments(activeId);
+      await read.reread();
     } catch (err) { if (customerIdRef.current === activeId) setDeleteError(err.message || "Could not remove document."); }
     finally { if (customerIdRef.current === activeId) setBusyId(""); }
   };
@@ -360,7 +341,7 @@ export default function CustomerDocumentsSection({ customer, adminOnly = false }
   const closeDeleteDialog = () => { setDeleteError(""); setDeleteTarget(null); };
   const finishMutation = async (targetId, msg) => {
     if (customerIdRef.current !== targetId) return;
-    setError(""); setNotice(msg); await loadDocuments(targetId);
+    setError(""); setNotice(msg); await read.reread();
   };
   return (
     <section aria-label="Customer Documents" className="mb-6 rounded-sm border-hairline border-zinc-200 bg-white p-4">
@@ -375,9 +356,7 @@ export default function CustomerDocumentsSection({ customer, adminOnly = false }
       {notice && <div className="mb-3 rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-2 text-14 text-ink-primary">{notice}</div>}
       <AlertBanner message={error} className="mb-3" />
       <DocumentsListBody
-        documents={documents} loading={loading} loadError={loadError}
-        customerEmail={String(customer.email || "").trim()} emailEnabled={emailEnabled}
-        busyId={busyId} onRetry={() => loadDocuments(customerId)}
+        customerId={customerId} read={read} customerEmail={String(customer.email || "").trim()} busyId={busyId}
         onView={handleView} onEmailClick={setEmailTarget} onDeleteClick={openDeleteDialog}
       />
       <UploadDocumentDialog open={uploadOpen} onClose={() => setUploadOpen(false)} customerId={customerId} onUploaded={(id, d) => finishMutation(id, d?.title ? `Uploaded "${d.title}" silently.` : "Document uploaded silently.")} />

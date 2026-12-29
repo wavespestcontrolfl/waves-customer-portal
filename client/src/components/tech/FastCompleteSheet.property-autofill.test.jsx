@@ -220,7 +220,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     });
   });
 
-  test('General Pest with unknown home size says so once and respects Taurus 4x/yr cap', async () => {
+  test('General Pest with unknown home size asks no feet, opens on the usual amounts and respects Taurus 4x/yr cap', async () => {
     const svc = {
       id: 'svc-gp-unk', customerName: 'Pat Jones', serviceType: 'Quarterly Pest Control', serviceKey: 'quarterly_pest',
       reportFlow: true, laneFlow: false, typedFlow: false, status: 'confirmed',
@@ -233,8 +233,9 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
 
     render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
 
-    expect(await screen.findByText('Linear feet missing')).toBeTruthy();
-    expect(screen.getByText(/Skip Taurus: yearly label limit reached/)).toBeTruthy();
+    expect(await screen.findByText(/Skip Taurus: yearly label limit reached/)).toBeTruthy();
+    expect(screen.queryByText('Linear feet missing')).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Feet around the home' })).toBeNull();
 
     // Its Crosscheck and surfactant stay; the capped Taurus is not on the sheet.
     expect(screen.queryByRole('group', { name: 'Taurus SC' })).toBeNull();

@@ -8,6 +8,7 @@ import MobileDispatchList from './MobileDispatchList';
 import RouteListDay from './RouteListDay';
 import TimeGridDay from './TimeGridDay';
 import TimeGridDays from './TimeGridDays';
+import { etStartOfWeek } from '../../lib/timezone';
 
 vi.mock('qrcode', () => ({ default: { toDataURL: vi.fn(async () => 'data:image/png;base64,QR') } }));
 
@@ -33,7 +34,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async (url) => ({
     ok: true, status: 200,
     json: async () => {
-      if (String(url).includes('/schedule/week')) return { days: [{ date: DATE, services: VISITS }], technicians: TECHS };
+      if (String(url).includes('/schedule/week')) return { startDate: etStartOfWeek(DATE), days: [{ date: DATE, services: VISITS }], technicians: TECHS };
       if (String(url).includes('card-request-availability')) return cardScreenOn ? { enabled: true, inPerson: true } : { enabled: true };
       if (String(url).endsWith('/a/card-request/in-person')) return { action: 'link_created', secureUrl: 'https://portal.example.test/secure/tok', requestId: 'req-1', canText: true };
       if (String(url).includes('requestId=req-1')) return { saved };

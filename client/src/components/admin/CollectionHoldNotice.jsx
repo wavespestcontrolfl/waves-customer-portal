@@ -24,14 +24,6 @@ export function CollectionHoldStatus({ hold, variant = "banner", className = "" 
   const { status, dispute, releasing, releaseErr, releaseNote, release, reload } = hold;
   const charge = variant === "charge";
 
-  if (status === "loading" && charge) {
-    return (
-      <div role="status" className={`text-14 text-ink-secondary ${className}`}>
-        Checking for a billing hold…
-      </div>
-    );
-  }
-
   if (status === "error") {
     return (
       <div
@@ -48,8 +40,16 @@ export function CollectionHoldStatus({ hold, variant = "banner", className = "" 
     );
   }
 
+  if (charge && !dispute) {
+    // The line keeps its room when there is no hold, so the charge controls do not move.
+    return (
+      <div role="status" hidden={status === "idle"} className={`min-h-5 text-14 text-ink-secondary ${className}`}>
+        {status === "loading" && "Checking for a billing hold…"}
+      </div>
+    );
+  }
+
   if (charge) {
-    if (!dispute) return null;
     return (
       <div role="alert" className={`${ALERT_BOX} ${className}`}>
         <div className="text-14 font-medium text-alert-fg">

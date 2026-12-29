@@ -5,6 +5,7 @@ import { adminFetch } from '../../utils/admin-fetch';
 import { formatETDateOnly } from '../../lib/timezone';
 import { lazyPanel } from '../LazyPanel';
 import { Button } from '../ui';
+import KeptRoom from '../KeptRoom';
 
 const TechTreatmentZoneModal = lazyPanel(() => import('../tech/TechTreatmentZoneModal'), { dialog: 'Property outline' });
 
@@ -51,8 +52,7 @@ function OutlineRow({ item, onOpenTracer }) {
   );
 }
 
-function OutlinesPanelBody({ loading, err, data, onRetry, onOpenTracer }) {
-  if (loading) return <div className="text-14 text-ink-secondary">Loading saved outlines…</div>;
+function OutlinesPanelBody({ err, data, onRetry, onOpenTracer }) {
   if (err) {
     return (
       <div className="flex flex-col sm:flex-row sm:items-center gap-3">
@@ -129,7 +129,10 @@ export default function Customer360OutlinesSection({ customerId, SectionTitle })
       </div>
       {open && (
         <div className="mt-3">
-          <OutlinesPanelBody loading={loading} err={err} data={data} onRetry={loadOutlines} onOpenTracer={setActiveItem} />
+          <KeptRoom id={`customer-outlines|${customerId}`} waiting={!data && !err}>
+            {!data && !err && <div className="text-14 text-ink-secondary">Loading saved outlines…</div>}
+            <OutlinesPanelBody err={err} data={data} onRetry={loadOutlines} onOpenTracer={setActiveItem} />
+          </KeptRoom>
         </div>
       )}
       {/* On body: on Customers the record is the page, and iOS paints a fixed overlay there under the phone's bars. */}
