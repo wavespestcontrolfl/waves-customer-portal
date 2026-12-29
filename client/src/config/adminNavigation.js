@@ -521,6 +521,7 @@ const MOBILE_BUSINESS_GROUPS = [
 const TECH_SCHEDULE_LINKS = [
   { id: "scheduleTruck", path: "/admin/dispatch?tab=truck", label: "Truck", icon: Truck },
   { id: "scheduleScoreboard", path: "/admin/dispatch?tab=scoreboard", label: "Scoreboard", icon: Star },
+  { id: "scheduleProgram", path: "/admin/dispatch?tab=program", label: "Program", icon: Calendar },
   { id: "scheduleProtocols", path: "/admin/dispatch?tab=protocols", label: "SOPs", icon: ClipboardList },
   { id: "scheduleReports", path: "/admin/dispatch?tab=reports", label: "Reports", icon: FileText },
 ];

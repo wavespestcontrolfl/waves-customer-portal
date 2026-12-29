@@ -96,6 +96,10 @@ function wholeOf(primary) {
     return { name, way: rate.unit === 'lb' ? 'Spread' : 'Spray', picture: productThumb(name), rate, dial: rate.unit === 'lb' ? spreaderForLine({ productName: name, raw }) : null, stains: /micronutrient|manganese|\biron\b/i.test(name) };
   });
 }
+/** What a month of the program puts on a grass, with no job behind it: the whole lawn, the weed mix and what treats each spot. */
+const monthProducts = ({ grass, month, primary, secondary }) => ({
+  whole: wholeOf(primary), weeds: weedsOf(secondary, []), spots: spotsOf({ lines: secondary, month, grass }, null),
+});
 // A plan can add a bag to a hose month, or a hose product to a spreader month: then both steps are there.
 const waysOf = (whole) => ['Spray', 'Spread'].filter((way) => whole.some((row) => row.way === way));
 
@@ -190,4 +194,4 @@ async function withLawnCard(sop, conn, visitId = null) {
   return { ...sop, lawn: lawnCard({ grass, month, primary: sop.primaryLines, secondary: sop.secondaryLines }, visitId ? await visitFacts(conn, visitId) : {}) };
 }
 
-module.exports = { attachLawnCard, withLawnCard };
+module.exports = { attachLawnCard, withLawnCard, monthProducts };

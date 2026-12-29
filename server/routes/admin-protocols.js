@@ -2549,6 +2549,14 @@ async function handleServiceLibraryQuery(req, res, protocols) {
   return true;
 }
 
+// GET /api/admin/protocols/by-month — what goes down, by service and month: the Program tab of Schedule. No home and no price.
+router.get('/by-month', (_req, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json(require('../services/program-by-month').programByMonth());
+  } catch (err) { next(err); }
+});
+
 // GET /api/admin/protocols/programs — WaveGuard lawn + service-line protocols
 router.get('/programs', async (req, res, next) => {
   try {

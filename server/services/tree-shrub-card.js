@@ -98,6 +98,16 @@ function findsOf(keys, labels) {
   });
 }
 
+/** What a month of the program puts on beds and palms when due, and on what is found, with no job behind it. Named as the guide names them. */
+function monthPlan({ fieldGuide }) {
+  const keys = [...fieldGuide.routine, ...fieldGuide.conditional].map(({ key }) => key);
+  const row = (key, note) => ({ name: named(key).name, picture: pictureOf(key), note, rates: named(key).mixRates, how: HOW[key] || [], stop: STOP[key] || [] });
+  return {
+    spread: keys.filter((key) => SPREAD[key]).map((key) => row(key, SPREAD[key])),
+    finds: findsOf(keys, new Map()).map(({ see, key, rates, how, stop }) => ({ ...row(key, see), rates, how, stop })),
+  };
+}
+
 // The month's spread products and labels, from the catalog. Not read: no amounts for the home, and no label opens.
 async function catalogRows(conn) {
   try {
@@ -172,4 +182,4 @@ async function withTreeShrubCard(sop, conn, visitId = null) {
   return step ? { ...sop, treeShrub: await treeShrubCard(conn, step, visitId) } : sop;
 }
 
-module.exports = { attachTreeShrubCards, withTreeShrubCard, FINDS, STOP, MOST };
+module.exports = { attachTreeShrubCards, withTreeShrubCard, monthPlan, FINDS, STOP, MOST };
