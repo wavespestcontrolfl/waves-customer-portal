@@ -99,7 +99,7 @@ Cloud sessions cannot read the rules on Adam's Mac, so the shared ones are writt
 | --- | --- | --- |
 | **Fable** | Claude Fable 5.2 | Every session, cloud included: the Agent tool with `model: "fable"`. This is Adam's standing yes to use that model for advice. |
 | **Astra** | OpenAI's GPT-6.3 Astra | Adam's login on his Mac, through the Codex command line: `codex exec --sandbox read-only`. |
-| **Neon** | Google's Gemini 4 Neon | Adam's login on his Mac. The command is not written down yet: the first session that uses it adds it here. |
+| **Neon** | Google's Gemini 4 Neon | Adam's login on his Mac, through the `/agy` command there. Cloud sessions do not have that command. |
 
 - **Fable first.** In a cloud session, connect to the Mac for Astra or Neon when Adam asks for them, or when the call is big enough that a second company's view could change it. A helper agent never connects by itself.
 - **Ask well.** Send the question, the evidence and the files to read, not your own answer. Advice is read-only: an advisor edits, pushes and sends nothing.
