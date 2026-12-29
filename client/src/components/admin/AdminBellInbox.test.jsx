@@ -165,3 +165,30 @@ it('an SOS that says where the phone was has a Map button, and no other alert ha
   expect(map).toHaveAttribute('href', 'https://www.google.com/maps/search/?api=1&query=27.3364,-82.5307');
   expect(map).toHaveAttribute('target', '_blank');
 });
+
+it('opens again on the alerts it had, locked until they are read again', async () => {
+  await show();
+  fireEvent.click(screen.getByRole('button', { name: 'Close notifications' }));
+  let settle;
+  const quick = global.fetch;
+  global.fetch = vi.fn((url, options) => (/notifications\?limit=30$/.test(String(url)) ? new Promise((resolve) => { settle = resolve; }) : quick(url, options)));
+  fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
+  const old = screen.getByText('Alert one');
+  expect(old.closest('fieldset')).toBeDisabled();
+  expect(screen.queryByText(/^Loading/)).toBeNull();
+  await act(async () => settle(answer({ notifications: [row('a', 'Alert one'), row('n', 'Alert new')], next: null })));
+  expect(screen.getByText('Alert one')).toBe(old);
+  expect(old.closest('fieldset')).toBeEnabled();
+  expect(screen.getByText('Alert new')).toBeInTheDocument();
+  expect(screen.queryByText('Alert two')).toBeNull();
+});
+
+it('does not show the alerts it had when they cannot be read again', async () => {
+  await show();
+  fireEvent.click(screen.getByRole('button', { name: 'Close notifications' }));
+  const quick = global.fetch;
+  global.fetch = vi.fn((url, options) => (/notifications\?limit=30$/.test(String(url)) ? Promise.resolve(answer({ error: 'x' }, 500)) : quick(url, options)));
+  fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
+  expect(await screen.findByText("Notifications couldn't be loaded.")).toBeInTheDocument();
+  expect(screen.queryByText('Alert one')).toBeNull();
+});

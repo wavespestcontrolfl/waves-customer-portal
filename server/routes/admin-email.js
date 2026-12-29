@@ -21,7 +21,7 @@ const { unansweredIds, WAIT_DAYS } = require('../services/email/no-reply');
 const { DRAFT_READY_SQL, readyDraft } = require('../services/email/agent-drafts');
 const logger = require('../services/logger');
 const { publicPortalUrl } = require('../utils/portal-url');
-const { parseETDateTime, etParts, etDateString, etWallClockOccurrences } = require('../utils/datetime-et');
+const { parseETDateTime, etParts, etDateString, etWallClockOccurrences, startOfETDay, addETDays } = require('../utils/datetime-et');
 const { countProcessedInvoices } = require('../services/email/invoice-outcome');
 const {
   createStaffOAuthState,
