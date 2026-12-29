@@ -86,7 +86,7 @@ it('a bank we know shows its logo', () => {
   expect(container.querySelector('img')).toHaveAttribute('src', '/brands/chase.svg');
 });
 
-it.each([['SUNCOAST CREDIT UNION', 'Suncoast Credit Union'], [null, 'ACH']])('a bank with no logo (%s) is written out, except where there is no room', (name, words) => {
+it.each([['PRESIDENTIAL BANK, FSB', 'Presidential Bank, FSB'], [null, 'ACH']])('a bank with no logo (%s) is written out, except where there is no room', (name, words) => {
   bank(name);
   expect(screen.getByText(words)).toBeInTheDocument();
   cleanup();

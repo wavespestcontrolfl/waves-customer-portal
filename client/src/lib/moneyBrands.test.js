@@ -31,12 +31,19 @@ describe("payeeLogo", () => {
     ["Debit Card Purchase - SPEEDWAY 1234 BRADENTON, FL US", "/brands/speedway.ico"],
     ["Sprayer Depot", "/brands/sprayer-depot.png"],
     ["PADDLE.NET* EXAMPLE", "/brands/paddle.png"],
+    ["PUBLIX #1234 BRADENTON FL", "/brands/publix.png"],
+    ["PUBLIX EMPLOYEES FED CU", "/brands/publix-credit-union.png"],
+    ["TD BANK PAYMENT", "/brands/td-bank.png"],
   ])("knows the brand in %s", (text, logo) => expect(payeeLogo(text)).toBe(logo));
 
   it.each([
     ["Zelle money sent to Chase Walmart"], ["VENMO PAYMENT target 123"], ["Chase Miller"], ["Shell Point Rd Landscaping"],
     ["On target consulting"], ["Follow ups LLC"], ["Railway Heights HOA"], ["Zoom Example"], ["Ewing Family"], ["Pat Example"],
-    ["Speedway Blvd Dental"], ["Spectrum Painting"], ["Pat Culver"], ["Jiffy Lube"], ["Manatee County Landscaping"], ["Ally Example"], ["Aldi Example"], [""], [null],
+    ["Speedway Blvd Dental"], ["Spectrum Painting"], ["Pat Culver"], ["Jiffy Lube"], ["Manatee County Landscaping"], ["Ally Example"], ["Aldi Example"],
+    ["Pat Schwab"], ["Charles Schwab"], ["TD Example"], ["Example LTD Bank Supply"], ["Truist Park"], ["PNC Park"], ["PNC Bank Arts Center"],
+    ["All Regions Landscaping"], ["Fifth Third Bank Stadium"], ["Fifth Third Ave Cafe"], ["Suncoast Plumbing"], ["Suncoast Credit Union Arena"],
+    ["Old Navy Federal Hwy"], ["Sofi Example"], ["SoFi Stadium"], ["Huntington Beach Hotel"], ["Pat Huntington"], ["Clearview Windows"],
+    ["Presidential Towing"], ["Commercial Savings Supply"], ["First Commercial & Savings Bank"], [""], [null],
   ])("leaves %s as text", (text) => expect(payeeLogo(text)).toBe(null));
 
   it("names only files that exist", () => {
@@ -52,7 +59,16 @@ describe("a customer's bank", () => {
   it.each([
     ["JPMORGAN CHASE BANK, NA", "/brands/chase.svg"], ["BANK OF AMERICA, N.A.", "/brands/bank-of-america.svg"],
     ["WELLS FARGO BANK, N.A.", "/brands/wells-fargo.svg"], ["CAPITAL ONE, N.A.", "/brands/capital-one.png"],
-    ["ALLY BANK", "/brands/ally.png"], ["HELENA COMMUNITY CREDIT UNION", null], ["", null], [null, null],
+    ["ALLY BANK", "/brands/ally.png"], ["HELENA COMMUNITY CREDIT UNION", null],
+    ["CHARLES SCHWAB BANK", "/brands/charles-schwab.png"], ["TD BANK, NA", "/brands/td-bank.png"], ["TRUIST BANK", "/brands/truist.png"],
+    ["PNC BANK, OHIO", "/brands/pnc.png"], ["PNC BANK, NATIONAL ASSOCIATION", "/brands/pnc.png"], ["REGIONS BANK", "/brands/regions.png"],
+    ["FIFTH THIRD BANK", "/brands/fifth-third.png"], ["SUNCOAST CREDIT UNION", "/brands/suncoast.png"],
+    ["USAA FEDERAL SAVINGS BANK", "/brands/usaa.png"], ["NAVY FEDERAL CREDIT UNION", "/brands/navy-federal.png"],
+    ["SOFI BANK, NATIONAL ASSOCIATION", "/brands/sofi.png"], ["HUNTINGTON NATIONAL BANK", "/brands/huntington.png"],
+    ["PUBLIX EMPLOYEES FED CU", "/brands/publix-credit-union.png"], ["CLEARVIEW FEDERAL CREDIT UNION", "/brands/clearview.png"],
+    ["COMMERCIAL & SAVINGS BANK", "/brands/commercial-savings-bank.png"],
+    // No official logo we could use: the outline and the name.
+    ["UNIFY FINANCIAL FEDERAL CREDIT UNION", null], ["PRESIDENTIAL BANK, FSB", null], ["COMMERCIAL SAVINGS BANK", null], ["", null], [null, null],
   ])("%s has the logo %s", (name, logo) => expect(bankLogo(name)).toBe(logo));
 
   it.each([
