@@ -46,6 +46,13 @@ import ReturnTab from "./tax/ReturnTab";
 import SalesTaxTab from "./tax/SalesTaxTab";
 import Form1099Tab from "./tax/Form1099Tab";
 import { holdReloadWhileSending } from "../../lib/reloadHolds";
+import KeptRows from "../../components/admin/KeptRows";
+import KeptRoom from "../../components/KeptRoom";
+import useKeptRead from "../../hooks/useKeptRead";
+import { HoldUntilFresh } from "../../hooks/usePhoneListReturn";
+
+const ANY_WIDTH = { anyWidth: true };
+
 function useTaxRead(path, setData, field) {
   const [attempt, setAttempt] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -75,6 +82,15 @@ function useTaxRead(path, setData, field) {
     retry,
   };
 }
+// A tab's rows, kept for the next time it opens (contract rule 28). `field` names the list in the answer.
+const NO_ROWS = [];
+function useTaxRows(path, field) {
+  const read = useKeptRead(`tax:${path}`, () => adminFetch(path).then((data) => data[field] || NO_ROWS), ANY_WIDTH);
+  return { ...read, rows: read.value || NO_ROWS };
+}
+const TaxRows = (props) => (
+  <KeptRows {...props} failed={(error, retry) => <TaxReadFeedback read={{ error, retry }} label={props.what} />} />
+);
 function TaxReadFeedback({ read, label }) {
   return (
     <div className="min-h-60 py-6">
@@ -109,7 +125,7 @@ function adminFetch(path, options = {}) {
       } catch {
         /* non-JSON error body */
       }
-      throw new Error(detail || `HTTP ${r.status}`);
+      throw Object.assign(new Error(detail || `HTTP ${r.status}`), { status: r.status });
     }
     return r.json();
   });
@@ -305,10 +321,8 @@ function tabFromAddress() {
 // TAX RATES TAB
 // ═══════════════════════════════════════════════════════════════
 export function TaxRatesTab() {
-  const [rates, setRates] = useState([]);
-  const read = useTaxRead("/admin/tax/rates", setRates, "rates");
-  if (read.loading || read.error)
-    return <TaxReadFeedback read={read} label="tax rates" />;
+  const read = useTaxRows("/admin/tax/rates", "rates");
+  const rates = read.rows;
   const list = (status, title, row) => {
     const shown = rates.filter((r) => r.status === status);
     return shown.length > 0 && (
@@ -318,7 +332,7 @@ export function TaxRatesTab() {
     );
   };
   return (
-    <>
+    <TaxRows read={read} what="tax rates">
       {list("current", "Sales tax rates", (r) => ({
         label: `${r.county} County`,
         facts: [
@@ -329,7 +343,7 @@ export function TaxRatesTab() {
       }))}
       {list("staged", "Coming rates", (r) => ({ label: r.county, facts: [`From ${fmtD(r.effectiveDate)}`] }))}
       {list("superseded", "Past rates", (r) => ({ label: r.county, facts: [`${fmtD(r.effectiveDate)} to ${fmtD(r.expiryDate)}`] }))}
-    </>
+    </TaxRows>
   );
 }
 
@@ -341,12 +355,8 @@ function ServiceTaxabilityTab() {
   const actionRef = useRef(false);
   const [pendingAction, setPendingAction] = useState("");
   const [actionError, setActionError] = useState("");
-  const [services, setServices] = useState([]);
-  const read = useTaxRead(
-    "/admin/tax/service-taxability",
-    setServices,
-    "services",
-  );
+  const read = useTaxRows("/admin/tax/service-taxability", "services");
+  const services = read.rows;
   const [toggling, setToggling] = useState(null);
   const toggleTaxable = async (s) => {
     if (actionRef.current) return;
@@ -368,7 +378,7 @@ function ServiceTaxabilityTab() {
             isTaxable: !s.isTaxable,
           }),
         });
-        setServices((prev) =>
+        read.change((prev) =>
           prev.map((svc) =>
             svc.id === s.id
               ? {
@@ -387,8 +397,6 @@ function ServiceTaxabilityTab() {
       setPendingAction("");
     }
   };
-  if (read.loading || read.error)
-    return <TaxReadFeedback read={read} label="service taxability" />;
   return (
     <div>
       {dialog}
@@ -397,6 +405,7 @@ function ServiceTaxabilityTab() {
           {actionError}
         </ActionFeedback>
       )}{" "}
+      <TaxRows read={read} what="service taxability">
       {[["Taxable", true], ["Exempt", false]].map(([title, taxable]) => {
         const group = services.filter((s) => !!s.isTaxable === taxable);
         if (!group.length) return null;
@@ -420,6 +429,7 @@ function ServiceTaxabilityTab() {
           </MoneySectionCard>
         );
       })}
+      </TaxRows>
     </div>
   );
 }
@@ -482,9 +492,8 @@ export function EquipmentTab() {
   const actionRef = useRef(false);
   const [pendingAction, setPendingAction] = useState("");
   const [actionError, setActionError] = useState("");
-  const [equipment, setEquipment] = useState([]);
-  const read = useTaxRead("/admin/tax/equipment", setEquipment, "equipment");
-  const reload = read.retry;
+  const read = useTaxRows("/admin/tax/equipment", "equipment");
+  const { rows: equipment, reread: reload } = read;
   const [showAdd, setShowAdd] = useState(false);
   const [draft, setForm] = useState(blankEquipment);
   const form = startsToday(draft, "purchaseDate");
@@ -545,8 +554,7 @@ export function EquipmentTab() {
         });
         setShowAdd(false);
         setForm(blankEquipment());
-        const d = await adminFetch("/admin/tax/equipment");
-        setEquipment(d.equipment || []);
+        await reload();
       } catch (e) {
         setActionError("Failed: " + e.message);
       }
@@ -564,8 +572,6 @@ export function EquipmentTab() {
   const totalDepr = equipment
     .filter((e) => e.active)
     .reduce((s, e) => s + e.accumulatedDepreciation, 0);
-  if (read.loading || read.error)
-    return <TaxReadFeedback read={read} label="equipment" />;
   return (
     <div>
       {vehicle && (
@@ -583,14 +589,6 @@ export function EquipmentTab() {
           + Equipment
         </MobileCreateAction>
       </div>
-      {/* Summary */}
-      {equipment.some((e) => e.active) && (
-        <MoneySummaryGrid items={[
-          { label: "Cost", value: fmtM(totalCost) },
-          { label: "Book value", value: fmtM(totalBookVal) },
-          { label: "Depreciated", value: fmtM(totalDepr) },
-        ]} />
-      )}
       {showAdd && (
         <MobileInlineFormReveal><div
           style={{
@@ -826,6 +824,14 @@ export function EquipmentTab() {
           </Button>{" "}
         </div></MobileInlineFormReveal>
       )}
+      <TaxRows read={read} what="equipment">
+      {equipment.some((e) => e.active) && (
+        <MoneySummaryGrid items={[
+          { label: "Cost", value: fmtM(totalCost) },
+          { label: "Book value", value: fmtM(totalBookVal) },
+          { label: "Depreciated", value: fmtM(totalDepr) },
+        ]} />
+      )}
       {equipment.some((e) => e.active) && (
         <MoneySectionCard title="Book value">
           {equipment.filter((e) => e.active).map((e) => (
@@ -856,6 +862,7 @@ export function EquipmentTab() {
           ))}
         </MoneySectionCard>
       )}
+      </TaxRows>
     </div>
   );
 }
@@ -882,65 +889,54 @@ function ExpenseListFooter({ shown, total, loading, error, onMore }) {
 }
 
 // The Expenses tab's reads: the year's first page with its summary, then more pages of the same year.
+const NO_EXPENSES = { expenses: [], expenseTotal: 0, categories: [], summary: [] };
+async function readExpenses(year) {
+  const [exp, cats] = await Promise.all([
+    adminFetch(`/admin/tax/expenses?year=${year}`),
+    adminFetch("/admin/tax/expense-categories"),
+  ]);
+  const expenses = exp.expenses || [];
+  return { expenses, expenseTotal: exp.total ?? expenses.length, categories: cats.categories || [], summary: exp.summary || [] };
+}
 function useExpenseReads(yearFilter) {
+  const read = useKeptRead(`tax:expenses:${yearFilter}`, () => readExpenses(yearFilter), ANY_WIDTH);
+  const { change, reread } = read;
+  const { expenses, expenseTotal, categories, summary } = read.value || NO_EXPENSES;
   const readSeq = useRef(0);
-  const pageRef = useRef(1);
-  const [readLoading, setReadLoading] = useState(true);
-  const [readError, setReadError] = useState("");
-  const [expenses, setExpenses] = useState([]);
-  const [expenseTotal, setExpenseTotal] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState("");
-  const [categories, setCategories] = useState([]);
-  const [summary, setSummary] = useState([]);
-  const load = useCallback(async () => {
-    const seq = ++readSeq.current;
-    setReadLoading(true);
-    setReadError("");
-    setMoreError("");
+  // A year change or a reload starts over at the first page, so a late page never lands on it.
+  const startOver = useCallback(() => {
+    readSeq.current += 1;
     setLoadingMore(false);
-    try {
-      const [exp, cats] = await Promise.all([
-        adminFetch(`/admin/tax/expenses?year=${yearFilter}`),
-        adminFetch("/admin/tax/expense-categories"),
-      ]);
-      if (seq !== readSeq.current) return;
-      setExpenses(exp.expenses || []);
-      setExpenseTotal(exp.total ?? (exp.expenses || []).length);
-      pageRef.current = 1;
-      setSummary(exp.summary || []);
-      setCategories(cats.categories || []);
-    } catch (error) {
-      if (seq === readSeq.current) setReadError(error.message);
-    } finally {
-      if (seq === readSeq.current) setReadLoading(false);
-    }
-  }, [yearFilter]);
-  // The next page of the same year. A year change or a reload bumps readSeq, so a late page never lands on it.
+    setMoreError("");
+  }, []);
+  useEffect(() => startOver, [yearFilter, startOver]);
+  const load = useCallback(() => { startOver(); return reread(); }, [startOver, reread]);
+  // The next page of the same year.
   const loadMore = async () => {
     const seq = readSeq.current;
     setLoadingMore(true);
     setMoreError("");
     try {
-      const page = pageRef.current + 1;
+      const page = Math.ceil(expenses.length / EXPENSE_PAGE) + 1;
       const next = await adminFetch(`/admin/tax/expenses?year=${yearFilter}&page=${page}&limit=${EXPENSE_PAGE}`);
       if (seq !== readSeq.current) return;
-      pageRef.current = page;
-      setExpenses((shown) => {
-        const seen = new Set(shown.map((e) => e.id));
-        return [...shown, ...(next.expenses || []).filter((e) => !seen.has(e.id))];
+      change((now) => {
+        const seen = new Set(now.expenses.map((e) => e.id));
+        return {
+          ...now,
+          expenses: [...now.expenses, ...(next.expenses || []).filter((e) => !seen.has(e.id))],
+          expenseTotal: next.total ?? now.expenseTotal,
+        };
       });
-      setExpenseTotal(next.total ?? expenseTotal);
     } catch (error) {
       if (seq === readSeq.current) setMoreError(`Could not load more expenses: ${error.message}`);
     } finally {
       if (seq === readSeq.current) setLoadingMore(false);
     }
   };
-  useEffect(() => {
-    load();
-  }, [load]);
-  return { readLoading, readError, expenses, expenseTotal, categories, summary, load, loadMore, loadingMore, moreError };
+  return { read, expenses, expenseTotal, categories, summary, load, loadMore, loadingMore, moreError };
 }
 
 const blankExpense = () => ({
@@ -964,7 +960,7 @@ export function ExpensesTab() {
     String(new Date().getFullYear()),
   );
   const {
-    readLoading, readError, expenses, expenseTotal, categories, summary, load, loadMore, loadingMore, moreError,
+    read, expenses, expenseTotal, categories, summary, load, loadMore, loadingMore, moreError,
   } = useExpenseReads(yearFilter);
   const [categorizing, setCategorizing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -1044,10 +1040,6 @@ export function ExpensesTab() {
   };
   const totalExpenses = summary.reduce((s, c) => s + c.total, 0);
   const totalDeductible = summary.reduce((s, c) => s + c.deductible, 0);
-  if (readLoading || readError)
-    return (
-      <TaxReadFeedback read={{ loading: readLoading, error: readError, retry: load }} label="expenses" />
-    );
   return (
     <div>
       {dialog}
@@ -1097,7 +1089,7 @@ export function ExpensesTab() {
         {uncategorizedCount > 0 && (
           <Button
             onClick={runAutoCategorize}
-            disabled={!!pendingAction || categorizing}
+            disabled={!!pendingAction || categorizing || !read.fresh}
             type="button"
             loading={categorizing}
             className="min-w-11"
@@ -1115,12 +1107,6 @@ export function ExpensesTab() {
           + Expense
         </MobileCreateAction>{" "}
       </div>{" "}
-      {expenseTotal > 0 && (
-        <MoneySummaryGrid items={[
-          { label: "Expenses", value: fmtM(totalExpenses) },
-          { label: "Deductible", value: fmtM(totalDeductible) },
-        ]} />
-      )}
       {showAdd && (
         <MobileInlineFormReveal><div
           style={{
@@ -1256,6 +1242,13 @@ export function ExpensesTab() {
           </Button>{" "}
         </div></MobileInlineFormReveal>
       )}
+      <TaxRows read={read} what="expenses">
+      {expenseTotal > 0 && (
+        <MoneySummaryGrid items={[
+          { label: "Expenses", value: fmtM(totalExpenses) },
+          { label: "Deductible", value: fmtM(totalDeductible) },
+        ]} />
+      )}
       {expenses.length > 0 && (
         <>
         <MoneySectionCard title="Schedule C categories">
@@ -1281,6 +1274,7 @@ export function ExpensesTab() {
         </>
       )}
       <ExpenseListFooter shown={expenses.length} total={expenseTotal} loading={loadingMore} error={moreError} onMore={loadMore} />
+      </TaxRows>
     </div>
   );
 }
@@ -1328,10 +1322,10 @@ export function FilingCalendarTab({ onSaved }) {
   const actionRef = useRef(false);
   const [pendingAction, setPendingAction] = useState("");
   const [actionError, setActionError] = useState("");
-  const [filings, setFilings] = useState([]);
+  const read = useTaxRows("/admin/tax/filings", "filings");
+  const filings = read.rows;
   const { ask, dialog, inform } = useAdminDialogs(filings);
-  const read = useTaxRead("/admin/tax/filings", setFilings, "filings");
-  const load = () => { read.retry(); onSaved?.(); };
+  const load = () => { read.reread(); onSaved?.(); };
   const handleStatusChange = async (id, status) => {
     if (actionRef.current) return;
     actionRef.current = true;
@@ -1399,8 +1393,6 @@ export function FilingCalendarTab({ onSaved }) {
   const isDone = (f) => f.status === "filed" || f.status === "paid" || f.status === "skipped";
   const upcoming = filings.filter((f) => !isDone(f));
   const completed = filings.filter(isDone);
-  if (read.loading || read.error)
-    return <TaxReadFeedback read={read} label="filings" />;
   return (
     <div>
       {dialog}
@@ -1409,6 +1401,7 @@ export function FilingCalendarTab({ onSaved }) {
           {actionError}
         </ActionFeedback>
       )}{" "}
+      <TaxRows read={read} what="filings">
       {upcoming.length > 0 && (
         <MoneySectionCard title="Deadlines">
           {upcoming.map((f) => (
@@ -1435,6 +1428,7 @@ export function FilingCalendarTab({ onSaved }) {
           ))}
         </MoneySectionCard>
       )}
+      </TaxRows>
     </div>
   );
 }
@@ -1574,12 +1568,6 @@ export function AdvisorTab() {
   const r = selectedReport;
   return (
     <div>
-      {(reportsRead.loading || reportsRead.error) && (
-        <TaxReadFeedback read={reportsRead} label="advisor reports" />
-      )}
-      {(alertsRead.loading || alertsRead.error) && (
-        <TaxReadFeedback read={alertsRead} label="advisor alerts" />
-      )}
       {actionError && (
         <ActionFeedback error className="mb-4 whitespace-pre-wrap">
           {actionError}
@@ -1596,6 +1584,12 @@ export function AdvisorTab() {
           {"Run AI review"}
         </Button>{" "}
       </div>
+      {(reportsRead.loading || reportsRead.error) && (
+        <TaxReadFeedback read={reportsRead} label="advisor reports" />
+      )}
+      {(alertsRead.loading || alertsRead.error) && (
+        <TaxReadFeedback read={alertsRead} label="advisor alerts" />
+      )}
       {r && <AdvisorReportHeader report={r} />}
       <AdvisorSnapshotCard report={r} />
       {/* Alerts */}
@@ -2059,12 +2053,10 @@ export function AdvisorTab() {
 // EXEMPTIONS TAB
 // ═══════════════════════════════════════════════════════════════
 function ExemptionsTab() {
-  const [exemptions, setExemptions] = useState([]);
-  const read = useTaxRead("/admin/tax/exemptions", setExemptions, "exemptions");
-  if (read.loading || read.error)
-    return <TaxReadFeedback read={read} label="exemptions" />;
+  const read = useTaxRows("/admin/tax/exemptions", "exemptions");
+  const exemptions = read.rows;
   return (
-    <MoneySectionCard title="DR-14 certificates">
+    <MoneySectionCard title="DR-14 certificates"><TaxRows read={read} what="exemptions">
       {exemptions.map((e) => (
         <ListRow
           key={e.id}
@@ -2073,7 +2065,7 @@ function ExemptionsTab() {
           right={!e.verified && <span className="money-subline">Unverified</span>}
         />
       ))}
-    </MoneySectionCard>
+    </TaxRows></MoneySectionCard>
   );
 }
 
@@ -2083,20 +2075,21 @@ function ExemptionsTab() {
 // ═══════════════════════════════════════════════════════════════
 // MILEAGE TAB
 // ═══════════════════════════════════════════════════════════════
+const readTrips = (purpose) => adminFetch(purpose === "all" ? "/admin/tax/mileage?limit=200" : `/admin/tax/mileage?limit=200&purpose=${purpose}`)
+  .then((data) => data.entries || data || NO_ROWS);
+const readMileageStats = () => adminFetch("/admin/tax/mileage/stats");
 export function MileageTab() {
   const actionRef = useRef(false);
   const [pendingAction, setPendingAction] = useState("");
   const [actionError, setActionError] = useState("");
-  const readSeq = useRef(0);
-  const [listError, setListError] = useState("");
-  const [entries, setEntries] = useState([]);
-  const [stats, setStats] = useState(null);
-  const [statsError, setStatsError] = useState(null);
-  const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   // Classification review: the geofence classifier is retired, so synced
   // trips sit 'unclassified' at $0 deduction until reviewed here.
   const [purposeFilter, setPurposeFilter] = useState("all");
+  const list = useKeptRead(`tax:mileage:${purposeFilter}`, () => readTrips(purposeFilter), ANY_WIDTH);
+  const entries = list.value || NO_ROWS;
+  const totals = useKeptRead("tax:mileage-stats", readMileageStats, ANY_WIDTH);
+  const stats = totals.value;
   const [selected, setSelected] = useState(() => new Set());
   const { ask, dialog, inform } = useAdminDialogs(selected);
   const [classifying, setClassifying] = useState(false);
@@ -2109,41 +2102,7 @@ export function MileageTab() {
     purpose: "business",
     notes: "",
   });
-  const load = (filter = purposeFilter) => {
-    const seq = ++readSeq.current;
-    setLoading(true);
-    setListError("");
-    const listUrl =
-      filter === "all"
-        ? "/admin/tax/mileage?limit=200"
-        : `/admin/tax/mileage?limit=200&purpose=${filter}`;
-    Promise.all([
-      adminFetch(listUrl).catch((err) => {
-        return { entries: [], error: err.message };
-      }),
-      adminFetch("/admin/tax/mileage/stats").catch((err) => {
-        return {
-          error: err?.message || "Failed to load",
-        };
-      }),
-    ]).then(([m, s]) => {
-      if (seq !== readSeq.current) return;
-      setListError(m?.error || "");
-      setEntries((m && (m.entries || m)) || []);
-      // A stats failure renders as unknown, never as a confident $0 YTD
-      // deduction at a made-up rate.
-      if (s && s.error) {
-        setStats(null);
-        setStatsError(s.error);
-      } else {
-        setStats(s);
-        setStatsError(null);
-      }
-      setSelected(new Set());
-      setLoading(false);
-    });
-  };
-  useEffect(() => load(purposeFilter), [purposeFilter]);
+  const load = () => { setSelected(new Set()); list.reread(); totals.reread(); };
   const bulkClassify = async (purpose) => {
     if (actionRef.current) return;
     actionRef.current = true;
@@ -2242,28 +2201,11 @@ export function MileageTab() {
       setPendingAction("");
     }
   };
-  if (loading)
-    return (
-      <div
-        style={{
-          color: "var(--text-secondary)",
-          padding: 40,
-          textAlign: "center",
-        }}
-      >
-        Loading mileage...
-      </div>
-    );
   return (
     <div>
       {dialog}
-      {listError && (
-        <ActionFeedback error onRetry={() => load()}>
-          Could not load mileage entries: {listError}
-        </ActionFeedback>
-      )}
       {/* Stats */}
-      {statsError && (
+      {totals.error && (
         <div
           style={{
             background: "var(--waves-tint-alert-bg)",
@@ -2275,16 +2217,20 @@ export function MileageTab() {
             fontSize: 14,
           }}
         >
-          Couldn't load mileage totals ({statsError}). YTD figures are unknown,
+          Couldn't load mileage totals ({totals.error.message}). YTD figures are unknown,
           not zero.
         </div>
       )}
-      {stats?.totalTrips > 0 && (
+      <KeptRoom id="tax|mileage" waiting={!stats && !totals.error}>
+      {!totals.error && stats?.totalTrips > 0 && (
+        <HoldUntilFresh noted held={!totals.fresh}>
         <MoneySummaryGrid items={[
           { label: "Miles this year", value: (stats.totalMiles || 0).toLocaleString() },
           { label: "Deduction", value: fmtM(stats.totalDeduction), sub: stats.irsRate != null ? `$${stats.irsRate} a mile` : undefined },
         ]} />
+        </HoldUntilFresh>
       )}
+      </KeptRoom>
       {/* Classification review bar */}
       <div
         style={{
@@ -2298,7 +2244,7 @@ export function MileageTab() {
         <Field label="Show" className="min-w-0">
           <Select data-swipe-free
             value={purposeFilter}
-            onChange={(e) => setPurposeFilter(e.target.value)}
+            onChange={(e) => { setSelected(new Set()); setPurposeFilter(e.target.value); }}
             disabled={!!pendingAction}
           >
             <option value="all">All trips</option>
@@ -2308,12 +2254,12 @@ export function MileageTab() {
           </Select>
         </Field>
         {/* out of the table header: the header row is hidden on a phone */}
-        {entries.length > 0 && (
+        {entries.length > 0 && !list.error && (
           <Checkbox
             label="Select all"
             checked={selected.size === entries.length}
             onChange={(ev) => setSelected(ev.target.checked ? new Set(entries.map((e) => e.id)) : new Set())}
-            disabled={!!pendingAction}
+            disabled={!!pendingAction || !list.fresh}
           />
         )}
         {selected.size > 0 && (
@@ -2468,6 +2414,7 @@ export function MileageTab() {
         </div>{" "}
       </div>
       {/* Entries */}
+      <TaxRows read={list} what="mileage entries">
       {entries.length === 0 ? (
         purposeFilter !== "all" && <p className="m-0 text-ink-secondary">No trips match.</p>
       ) : (
@@ -2568,6 +2515,7 @@ export function MileageTab() {
           </Table>{" "}
         </Card>
       )}
+      </TaxRows>
     </div>
   );
 }
@@ -2583,17 +2531,24 @@ export function estimateQuarter(today) {
   if (day <= 15 && month === 4) return { quarter: 1, year };
   return { quarter: Math.ceil(month / 3), year };
 }
-function QuarterlyEstimateCard() {
-  const [quarterly, setQuarterly] = useState(null);
+// Above the filings: it keeps its place while it is read, so the filing under a finger does not move.
+function QuarterlyEstimate() {
   const { quarter, year } = estimateQuarter(etDateString());
-  const read = useTaxRead(`/admin/tax/revenue/quarterly-estimate?quarter=Q${quarter}&year=${year}`, setQuarterly);
+  const path = `/admin/tax/revenue/quarterly-estimate?quarter=Q${quarter}&year=${year}`;
+  const read = useKeptRead(`tax:${path}`, () => adminFetch(path), ANY_WIDTH);
   if (read.error)
     return (
-      <ActionFeedback error onRetry={read.retry}>
+      <ActionFeedback error onRetry={read.reread}>
         Could not load the quarterly estimate.
       </ActionFeedback>
     );
-  if (!quarterly) return null;
+  return (
+    <KeptRoom id="tax|quarter" waiting={!read.value}>
+      {read.value && <HoldUntilFresh noted held={!read.fresh}><QuarterlyEstimateCard quarterly={read.value} /></HoldUntilFresh>}
+    </KeptRoom>
+  );
+}
+function QuarterlyEstimateCard({ quarterly }) {
   return (
     <Card className="mb-4 p-5 text-14 text-[var(--text-secondary)]">
       <div className="mb-3 font-medium text-[var(--text-primary)]">
@@ -4766,7 +4721,7 @@ function FilingsTab() {
   const [saves, setSaves] = useState(0);
   return (
     <>
-      <QuarterlyEstimateCard key={saves} />
+      <QuarterlyEstimate key={saves} />
       <FilingCalendarTab onSaved={() => setSaves((count) => count + 1)} />
     </>
   );
