@@ -27,7 +27,7 @@ const NEAR_DAY = '2097-06-12';
 const HQ = { lat: 27.4330885, lng: -82.4056801 };
 const EAST = { lat: HQ.lat, lng: HQ.lng + 0.16 };
 const NORTH = { lat: HQ.lat + 0.12, lng: HQ.lng };
-const GATES = { GATE_AUTO_DISPATCH_FLEX_TIER: 'true', GATE_ADMIN_ARRIVAL_WINDOWS: 'true', GATE_SCHEDULING_CAPACITY: undefined, GATE_TECH_SHIFT_HOURS: undefined, GATE_TECH_START_POINTS: undefined };
+const GATES = { GATE_SLOT_TRAVEL_GAP: undefined, SLOT_TRAVEL_BUFFER_MINUTES: undefined, GATE_AUTO_DISPATCH_FLEX_TIER: 'true', GATE_ADMIN_ARRIVAL_WINDOWS: 'true', GATE_SCHEDULING_CAPACITY: undefined, GATE_TECH_SHIFT_HOURS: undefined, GATE_TECH_START_POINTS: undefined };
 const words = { label: (r) => `${r.first_name} (${r.city})`, day: (d) => d, time: (t) => String(t).slice(0, 5) };
 
 maybeDescribe('nightly picker check on real PostgreSQL', () => {
@@ -142,6 +142,26 @@ maybeDescribe('nightly picker check on real PostgreSQL', () => {
       expect(byName.Today.picked).toMatchObject({ date: '2097-06-05' });
     } finally {
       process.env.GATE_ADMIN_ARRIVAL_WINDOWS = 'true';
+    }
+  });
+
+  test.each(['true', 'false'])('a time without the gap customers are given is not a better time, with arrival windows %s', async (arrivalWindows) => {
+    process.env.GATE_ADMIN_ARRIVAL_WINDOWS = arrivalWindows;
+    try {
+      // No catalog length for this service, so each stop takes its whole hour.
+      const whole = { service_type: 'Synthetic zq work' };
+      await visit('North', PICKED_DAY, 9, NORTH, whole);
+      await estimatePick('Pat', PICKED_DAY, 13, EAST, hoursAgo(5));
+      // The near day has one open hour, with a stop right before and right after it.
+      for (const hour of [8, 9, 11, 12, 13, 14, 15, 16, 17]) await visit(`East${hour}`, NEAR_DAY, hour, EAST, whole);
+      expect((await runPickerCheck(mockConn, NOW)).picks[0].best).toMatchObject({ date: NEAR_DAY });
+      process.env.GATE_SLOT_TRAVEL_GAP = 'true';
+      const gapped = (await runPickerCheck(mockConn, NOW)).picks[0];
+      expect(gapped.picked).not.toBeNull();
+      expect(gapped.best?.date).not.toBe(NEAR_DAY);
+    } finally {
+      process.env.GATE_ADMIN_ARRIVAL_WINDOWS = 'true';
+      delete process.env.GATE_SLOT_TRAVEL_GAP;
     }
   });
 });
