@@ -17,7 +17,8 @@ import { X } from 'lucide-react';
 import { adminFetch } from '../../utils/admin-fetch';
 import { etDateString, TIMEZONE } from '../../lib/timezone';
 import { useIntelligenceBarActions } from '../../hooks/useIntelligenceBarPageData';
-import { Button, cn, SearchInput } from '../ui';
+import MoreMatches from '../admin/MoreMatches';
+import { cn, SearchInput } from '../ui';
 import AskBarTools from '../admin/AskBarTools';
 import DictationButton from '../tech/DictationButton';
 import DidYouMean, { isApproximateRow } from '../admin/DidYouMean';
@@ -116,21 +117,6 @@ function useUpcomingVisits(query) {
       });
   };
   return { ...state, loadMore };
-}
-
-// The server pages the results; this says how many are showing and gets the rest.
-function MoreVisits({ page, total, more, onMore }) {
-  if (page * PAGE_SIZE >= total) return null;
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-      <span role={more === 'failed' ? 'alert' : 'status'} className={cn('text-14', more === 'failed' ? 'text-alert-fg' : 'text-ink-secondary')}>
-        {more === 'failed' ? 'Could not load more. Try again.' : `Showing ${page * PAGE_SIZE} of ${total}`}
-      </span>
-      <Button type="button" density="comfortable" disabled={more === 'loading'} onClick={onMore}>
-        {more === 'loading' ? 'Loading…' : 'Load'}
-      </Button>
-    </div>
-  );
 }
 
 // The same box as Waves AI above the page. It shows its mic before it is tapped (owner 2026-12-24). The plus joins once it is in use.
@@ -276,7 +262,7 @@ export default function ScheduleClientSearch({ onSelect, className }) {
                 ))}
               </div>
             ))}
-          <MoreVisits {...{ page, total, more }} onMore={loadMore} />
+          <MoreMatches shown={page * PAGE_SIZE} total={total} more={more} onMore={loadMore} />
         </div>
       )}
     </div>

@@ -31,7 +31,7 @@ it.each(['Jamie', 'Fixture', '  Jamie Fixture  '])('passes %s to the shared name
   fireEvent.change(input(), { target: { value: term } });
   expect(screen.getByText('Searching customers…')).toBeInTheDocument();
   await screen.findByRole('button', { name: /Jamie Fixture/ });
-  expect(search.mock.calls[0][0]).toBe(`/api/admin/customers?search=${encodeURIComponent(term.trim())}`);
+  expect(search.mock.calls[0][0]).toBe(`/api/admin/customers?search=${encodeURIComponent(term.trim())}&suggest=1&view=compact&limit=100&page=1`);
 });
 
 it('distinguishes no matches from a failed request and recovers on the next search', async () => {
@@ -73,7 +73,7 @@ it('lists an open lead that has no customer record, and picking it fills the con
   mount();
   fireEvent.change(input(), { target: { value: 'Dana' } });
   fireEvent.click(await screen.findByRole('button', { name: /Dana Sample.*Lead/ }));
-  expect(leadSearch.mock.calls[0][0]).toBe('/api/admin/leads?status=open&estimate_attachable=1&limit=8&search=Dana');
+  expect(leadSearch.mock.calls[0][0]).toBe('/api/admin/leads?status=open&estimate_attachable=1&limit=100&page=1&search=Dana');
   // A lead that already has a customer record is found through the customer.
   expect(screen.queryByRole('button', { name: /Linked Sample/ })).not.toBeInTheDocument();
   expect(document.getElementById('estimate-customerName')).toHaveValue('Dana Sample');
@@ -228,4 +228,30 @@ it('a person who is in no list can still be entered by hand', async () => {
   fireEvent.change(screen.getByLabelText('Customer name'), { target: { value: 'Pat Example' } });
   fireEvent.click(screen.getByRole('button', { name: 'Hide contact details' }));
   expect(screen.getByTestId('estimate-contact-summary')).toHaveTextContent('Estimate goes to: Pat Example');
+});
+
+// A common first name used to stop at 8 rows with no sign that there were more.
+it('lists every match, and Load brings the rest', async () => {
+  const people = Array.from({ length: 130 }, (_, n) => ({ ...customer, id: `c-${n}`, firstName: 'Richard', lastName: `Sample${n}` }));
+  const page = (rows) => ({ ok: true, json: async () => ({ customers: rows, total: 130 }) });
+  search.mockResolvedValueOnce(page(people.slice(0, 100))).mockResolvedValueOnce({ ok: false }).mockResolvedValueOnce(page(people.slice(100)));
+  mount();
+  fireEvent.change(input(), { target: { value: 'Richard' } });
+  await screen.findByText('Showing 100 of 130');
+  expect(screen.getByText('Richard Sample99')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Load' }));
+  expect(await screen.findByText('Could not load more. Try again.')).toBeInTheDocument();
+  expect(screen.getByText('Richard Sample99')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Load' }));
+  expect(await screen.findByText('Richard Sample129')).toBeInTheDocument();
+  expect(search.mock.calls[2][0]).toContain('&page=2');
+  expect(screen.queryByRole('button', { name: 'Load' })).not.toBeInTheDocument();
+});
+
+it('puts a sound-alike name under Did you mean', async () => {
+  search.mockResolvedValue(response([{ ...customer, approximate: true }]));
+  mount();
+  fireEvent.change(input(), { target: { value: 'Jaymee' } });
+  expect(await screen.findByRole('button', { name: /Jamie Fixture/ })).toBeInTheDocument();
+  expect(screen.getByRole('separator', { name: 'Did you mean' })).toBeInTheDocument();
 });
