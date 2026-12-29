@@ -24,10 +24,14 @@
 const logger = require('../logger');
 const { DAY_OPEN, DAY_CLOSE } = require('../auto-dispatch/candidate-slots');
 const { etDateString, addETDays, parseETDateTime } = require('../../utils/datetime-et');
+const { fetchFailureReason, retryDroppedConnection } = require('../../utils/fetch-failure');
 
 const MEASURABLE_IN = 0.01;
 const FETCH_MS = 8000;
 const CACHE_MS = 10 * 60 * 1000;
+// A dropped connection is asked again after these waits, each time through the pacing below. A refusal (429) or a
+// timeout is not asked again.
+const RETRY_DELAYS_MS = [2000, 6000];
 const ASOS_URL = 'https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py';
 
 // Station points from IEM's FL_ASOS network.
@@ -95,10 +99,11 @@ const cache = new Map(); // day -> { at, promise }
 const PACE_MS = 1100;
 let paceChain = Promise.resolve();
 let lastStartAt = 0;
-function paced(task, { now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), paceMs = PACE_MS } = {}) {
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+function paced(task, { now = Date.now, sleep = wait, paceMs = PACE_MS } = {}) {
   const run = paceChain.then(async () => {
-    const wait = lastStartAt + paceMs - now();
-    if (wait > 0) await sleep(wait);
+    const gap = lastStartAt + paceMs - now();
+    if (gap > 0) await sleep(gap);
     lastStartAt = now();
     return task();
   });
@@ -121,7 +126,7 @@ function fetchHourlyObs(day, { fetchFn = fetch, timeoutMs = FETCH_MS, now = Date
   const reportTypes = includeSpeci ? 'report_type=3&report_type=4' : 'report_type=3';
   const url = `${ASOS_URL}?${stations}&data=p01i&data=wxcodes&year1=${y1}&month1=${Number(m1)}&day1=${Number(d1)}`
     + `&year2=${y2}&month2=${Number(m2)}&day2=${Number(d2)}&hour2=0&minute2=30&tz=America%2FNew_York&format=onlycomma&latlon=no&missing=M&trace=T&${reportTypes}`;
-  const promise = paced(async () => {
+  const request = async () => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -131,13 +136,18 @@ function fetchHourlyObs(day, { fetchFn = fetch, timeoutMs = FETCH_MS, now = Date
         return null;
       }
       return parseObs(await res.text(), day);
-    } catch (err) {
-      logger.warn(`[work-hour-rain] ${day} read failed: ${err.message}`);
-      return null;
     } finally {
       clearTimeout(timer);
     }
-  }, { now, sleep, paceMs }).catch(() => null);
+  };
+  const promise = retryDroppedConnection(() => paced(request, { now, sleep, paceMs }), {
+    delays: RETRY_DELAYS_MS,
+    sleep: sleep || wait,
+    onRetry: (err) => logger.info(`[work-hour-rain] ${day} connection dropped, asking again: ${fetchFailureReason(err)}`),
+  }).catch((err) => {
+    logger.warn(`[work-hour-rain] ${day} read failed: ${fetchFailureReason(err)}`);
+    return null;
+  });
   cache.set(cacheKey, { at: now(), promise });
   promise.then((obs) => { if (!obs && cache.get(cacheKey)?.promise === promise) cache.delete(cacheKey); });
   return promise;
