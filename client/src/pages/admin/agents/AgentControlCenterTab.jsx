@@ -1,7 +1,9 @@
 // admin-ui-standard: v1
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { adminFetch } from "../../../utils/admin-fetch";
+import { PhoneListLoading } from "../../../hooks/usePhoneListReturn";
 import useVisiblePageRefresh from "../../../hooks/useVisiblePageRefresh";
+import { keepLastList, readLastList } from "../../../lib/adminReadCache";
 import { Badge, Button, Card, SearchInput, UiSurface } from "../../../components/ui";
 import useModelChanges from "../AgentModelsTab";
 import { AreaFigures, MeasureFigures, ModelFigures, ModelName } from "./AgentFigures";
@@ -20,9 +22,10 @@ import { MONTH, TODAY, WEEK, count, groupBy, total, usageIn } from "./usage";
 const WINDOW_PERIODS = { today: TODAY, "7d": WEEK, "30d": MONTH };
 
 // Lanes and usage land together, so a lane and its chart never come from different reads. Today's hourly rows are
-// read only once someone asks for today.
+// read only once someone asks for today. The last numbers show at once while new ones are read; nothing here acts on them.
+const OVERVIEW_KEY = "agents:overview";
 function useOverviewRead(wantsToday) {
-  const [read, setRead] = useState(null); // { lanes, month, today }
+  const [read, setRead] = useState(() => readLastList(OVERVIEW_KEY, { anyWidth: true })); // { lanes, month, today }
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const requestSeq = useRef(0);
@@ -36,7 +39,10 @@ function useOverviewRead(wantsToday) {
         adminFetch("/admin/agents/control/usage?window=30d"),
         wantsToday ? adminFetch("/admin/agents/control/usage?window=today") : null,
       ]);
-      if (seq === requestSeq.current) setRead({ lanes: lanes.lanes, month, today });
+      if (seq !== requestSeq.current) return;
+      const next = { lanes: lanes.lanes, month, today };
+      setRead(next);
+      keepLastList(OVERVIEW_KEY, next, { anyWidth: true });
     } catch (e) {
       if (seq === requestSeq.current) setError(e?.message || "Failed to load Agents");
     } finally {
@@ -281,7 +287,8 @@ function Overview({ areas, areaKey, view, model, ask, lanes, areaOf, usage, cost
   return <View ctx={ctx} ask={ask} view={view} area={area} model={model} />;
 }
 
-export default function AgentControlCenterTab({ areas = [], view = "areas" }) {
+// `areas` is null until the page knows them.
+export default function AgentControlCenterTab({ areas, view = "areas" }) {
   const { area: areaKey, model, window: windowKey, set: setHubParams } = useHubParams();
   const [query, setQuery] = useState("");
   const [openLaneId, setOpenLaneId] = useState(null);
@@ -292,10 +299,10 @@ export default function AgentControlCenterTab({ areas = [], view = "areas" }) {
   const lanes = useLanes(read, changes);
   const areaOf = useMemo(() => new Map(lanes.map((l) => [l.id, l.area])), [lanes]);
   const usage = useMemo(() => {
-    const found = read && usageIn(read, period);
+    const found = areas && read && usageIn(read, period);
     // A lane that is gone from the list has no area to count under.
     return found && usageOf(found, (id) => areaOf.has(id));
-  }, [read, period, areaOf]);
+  }, [areas, read, period, areaOf]);
   const go = (patch) => { keepPeriod(); setQuery(""); setHubParams(patch); toTop(); };
   const openLane = openLaneId && lanes.find((l) => l.id === openLaneId);
   const costed = read?.month.costed;
@@ -307,7 +314,7 @@ export default function AgentControlCenterTab({ areas = [], view = "areas" }) {
       <SearchInput value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Search lanes, models and usage" />
       {read && !read.month.recording && <p className="m-0 text-14 text-ink-secondary">New calls are not being counted.</p>}
       {usage && <Overview {...{ areas, areaKey, view, model, ask, lanes, areaOf, usage, costed, changes, go }} openLane={setOpenLaneId} />}
-      {!usage && loading && <div className="py-6 text-14 text-ink-secondary" role="status">Loading…</div>}
+      {!usage && (loading || !areas) && <PhoneListLoading>Loading…</PhoneListLoading>}
       {changes.overlays}
       {usage && openLane && <LaneDetailSheet lane={openLane} usage={usage} costed={costed} areaOf={areaOf} changes={changes} onClose={() => setOpenLaneId(null)} />}
     </UiSurface>

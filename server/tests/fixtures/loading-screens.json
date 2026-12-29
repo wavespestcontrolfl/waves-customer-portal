@@ -42,7 +42,7 @@
   "client/src/pages/admin/EquipmentMaintenancePage.jsx": 1,
   "client/src/pages/admin/EquipmentPage.jsx": 3,
   "client/src/pages/admin/InventoryMissedStock.jsx": 1,
-  "client/src/pages/admin/InventoryPage.jsx": 6,
+  "client/src/pages/admin/InventoryPage.jsx": 5,
   "client/src/pages/admin/InventoryVendorsSection.jsx": 1,
   "client/src/pages/admin/LeadsTabs.jsx": 1,
   "client/src/pages/admin/ProjectsPage.jsx": 1,

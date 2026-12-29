@@ -138,6 +138,8 @@ import { sendWithNoticedAmountConfirm } from "../../lib/noticedRenewalAmount";
 import useDictationPending from "../../hooks/dictationPending";
 import BoxWithTools from "../../components/admin/BoxWithTools";
 import useIsMobile from "../../hooks/useIsMobile";
+import { HoldUntilFresh, PhoneListLoading } from "../../hooks/usePhoneListReturn";
+import useLastCopy from "../../hooks/useLastCopy";
 import PageSwipe from "../../components/admin/PageSwipe";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const INVOICE_PAGE_SIZE = 100;
@@ -1722,6 +1724,27 @@ function InvoiceRowFacts({ inv, lineItems, cardOnFile }) {
   );
 }
 
+const invoiceListKey = (params) => `invoices:${params}`;
+const invoiceCount = (data, rows) => Number(data.total ?? rows.length) || 0;
+
+function NoInvoices({ error, loading, query, onRetry, onClear }) {
+  const box = "min-h-[240px] box-border p-12 text-center text-ui-field";
+  if (error) {
+    return (
+      <div className={cn(box, "text-alert-fg")}>
+        <div role="alert">Could not load invoices</div>
+        <TapButton type="button" onClick={onRetry} style={{ marginTop: 12 }}>Retry</TapButton>
+      </div>
+    );
+  }
+  return loading ? <PhoneListLoading>Loading invoices…</PhoneListLoading> : (
+    <div className={cn(box, "text-ink-secondary")}>
+      <div>{query ? "No invoices match" : "No invoices here"}</div>
+      {query && <Button className="mt-3" onClick={onClear}>Clear</Button>}
+    </div>
+  );
+}
+
 function InvoiceList({
   section,
   showToast,
@@ -1742,8 +1765,9 @@ function InvoiceList({
   // renders for admin-role users, failing closed on missing/unknown role.
   // The "card on file" info badge stays visible to all staff.
   const isAdminUser = getAdminUser()?.role === "admin";
-  const [invoices, setInvoices] = useState([]);
-  const [total, setTotal] = useState(0);
+  // `held`: these are last time's rows, and their buttons charge, refund and send, so they wait for the server's answer.
+  const { list: { rows: invoices, total, held }, open: openList, show: showList, add: addToList, clear: clearList } =
+    useLastCopy(invoiceListKey(buildInvoiceListParams({ section, customerFilterId })));
   const [page, setPage] = useState(1);
   const [loadingMore, setLoadingMore] = useState(false);
   const [query, setQuery] = useState("");
@@ -1760,6 +1784,7 @@ function InvoiceList({
   const [deepLinkAttempt, setDeepLinkAttempt] = useState(0);
   const listReqIdRef = useRef(0);
   const [expanded, setExpanded] = useState(null);
+  const openId = held ? null : expanded; // an open record keeps what it was drawn with
   // A deep-linked invoice fetched ahead of its page lives OUTSIDE the
   // paginated collection (Codex PR r9 P2): merging it into `invoices`
   // inflated the length and hid Load More before the real pages were
@@ -1798,63 +1823,42 @@ function InvoiceList({
   const [applyCreditInvoice, setApplyCreditInvoice] = useState(null);
   const [cardOnFileInvoice, setCardOnFileInvoice] = useState(null);
   const sendReceiptEnabled = useFeatureFlag("ff_invoice_send_receipt", true);
-  const load = useCallback(
-    async ({ append = false, pageNo = 1 } = {}) => {
-      const params = buildInvoiceListParams({
-        pageNo,
-        section,
-        query: debouncedQuery,
-        customerFilterId,
-      });
-
-      // Only a replacement load takes a new id; an append rides on the
-      // current one, so it can never invalidate a section or search reload
-      // and is itself discarded if such a reload started meanwhile.
-      const reqId = append ? listReqIdRef.current : ++listReqIdRef.current;
-      setMoreError(false);
-      if (!append) {
-        setListLoading(true);
-        setListError(false);
-      }
-      const data = await adminFetch(`/admin/invoices?${params}`).catch(
-        () => null,
-      );
-      // A newer request has been issued since — let it paint instead.
-      if (reqId !== listReqIdRef.current) return;
-      if (!append) {
-        setListLoading(false);
-      }
-      if (!data) {
-        if (!append) {
-          setListError(true);
-          setInvoices([]);
-          setTotal(0);
-        } else {
-          setMoreError(true);
-        }
-        return;
-      }
-      const rows = data.invoices || [];
-      // Dedupe by id: a deep-linked invoice fetched ahead of its page
-      // (?invoice=) must not appear twice once pagination reaches it
-      // (Codex PR r6 P2 — duplicate keys, doubled expanded rows).
-      setInvoices((prev) =>
-        append
-          ? [
-              ...prev,
-              ...rows.filter(
-                (r) => !prev.some((p) => String(p.id) === String(r.id)),
-              ),
-            ]
-          : rows,
-      );
-      setTotal(Number(data.total ?? rows.length) || 0);
-      setPage(Number(data.page || pageNo));
-      setUndoPaymentEnabled(data.undoPaymentEnabled === true);
-      setPartialPaymentsEnabled(data.partialPaymentsEnabled === true);
-    },
-    [customerFilterId, debouncedQuery, section],
-  );
+  const load = useCallback(async () => {
+    const params = buildInvoiceListParams({ section, query: debouncedQuery, customerFilterId });
+    const key = invoiceListKey(params);
+    const reqId = ++listReqIdRef.current;
+    setMoreError(false);
+    setListLoading(true);
+    setListError(false);
+    openList(key);
+    const data = await adminFetch(`/admin/invoices?${params}`).catch(() => null);
+    // A newer request has been issued since — let it paint instead.
+    if (reqId !== listReqIdRef.current) return;
+    setListLoading(false);
+    setListError(!data);
+    if (!data) { clearList(key); return; }
+    const rows = data.invoices || [];
+    showList(key, rows, invoiceCount(data, rows));
+    setPage(Number(data.page || 1));
+    setUndoPaymentEnabled(data.undoPaymentEnabled === true);
+    setPartialPaymentsEnabled(data.partialPaymentsEnabled === true);
+  }, [customerFilterId, debouncedQuery, section, openList, showList, clearList]);
+  // The next page rides on the current request id, so it can never
+  // invalidate a section or search reload and is itself discarded if such a
+  // reload started meanwhile. add() drops a row already shown: a deep-linked
+  // invoice fetched ahead of its page must not appear twice (Codex PR r6 P2).
+  const loadNextPage = async () => {
+    const reqId = listReqIdRef.current;
+    const pageNo = page + 1;
+    setMoreError(false);
+    const params = buildInvoiceListParams({ pageNo, section, query: debouncedQuery, customerFilterId });
+    const data = await adminFetch(`/admin/invoices?${params}`).catch(() => null);
+    if (reqId !== listReqIdRef.current) return;
+    if (!data) { setMoreError(true); return; }
+    const rows = data.invoices || [];
+    addToList(rows, invoiceCount(data, rows));
+    setPage(Number(data.page || pageNo));
+  };
   useEffect(() => {
     load();
   }, [load, refreshKey, listReloadKey]);
@@ -2355,46 +2359,14 @@ function InvoiceList({
         </ActionFeedback>
       )}
       {rows.length === 0 ? (
-        <div
-          style={{
-            padding: 48,
-            textAlign: "center",
-          }}
-          className={cn(
-            listError ? "text-alert-fg" : "text-ink-secondary",
-            "text-ui-field min-h-[240px] box-border",
-          )}
-        >
-          {listError ? (
-            <>
-              <div role="alert">Could not load invoices</div>
-              <TapButton
-                type="button"
-                onClick={reload}
-                style={{ marginTop: 12 }}
-              >
-                Retry
-              </TapButton>
-            </>
-          ) : listLoading ? (
-            "Loading invoices…"
-          ) : (
-            <>
-              <div>{query ? "No invoices match" : "No invoices here"}</div>
-              {query && (
-                <Button className="mt-3" onClick={() => setQuery("")}>
-                  Clear
-                </Button>
-              )}
-            </>
-          )}
-        </div>
+        <NoInvoices error={listError} loading={listLoading} query={query} onRetry={reload} onClear={() => setQuery("")} />
       ) : (
+        <HoldUntilFresh held={held}>
         <div
           aria-busy={listLoading}
           className={cn(
             "overflow-hidden rounded-md border-hairline border-zinc-200 bg-white transition-opacity",
-            listLoading && "opacity-60",
+            listLoading && !held && "opacity-60",
           )}
         >
           {groups.map((g) => (
@@ -2408,7 +2380,7 @@ function InvoiceList({
                     ? JSON.parse(inv.line_items)
                     : inv.line_items || [];
                 const display = getDisplayStatus(inv);
-                const isOpen = expanded === inv.id;
+                const isOpen = openId === inv.id;
                 const cardOnFile =
                   inv.card_on_file && inv.card_on_file.last_four
                     ? inv.card_on_file
@@ -2504,6 +2476,7 @@ function InvoiceList({
             </div>
           ))}
         </div>
+        </HoldUntilFresh>
       )}
 
       {moreError && (
@@ -2520,10 +2493,7 @@ function InvoiceList({
             onClick={async () => {
               setLoadingMore(true);
               try {
-                await load({
-                  append: true,
-                  pageNo: page + 1,
-                });
+                await loadNextPage();
               } finally {
                 setLoadingMore(false);
               }
