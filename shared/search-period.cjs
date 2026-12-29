@@ -135,14 +135,15 @@ function readSearchPeriod(raw, today, { ahead = false } = {}) {
   const text = typed.replace(/"[^"]*"/g, (quoted) => '\u0000'.repeat(quoted.length));
   const first = firstRun(text, when);
   if (!first) return { from: null, to: null, words: typed };
-  const lead = LEAD.exec(text.slice(0, first.at)) || START.exec(text.slice(first.at, first.end));
+  const before = LEAD.exec(text.slice(0, first.at));
+  const lead = before || START.exec(text.slice(first.at, first.end));
   let { run, end } = first;
   const second = firstRun(text.slice(end), when);
   if (second && THROUGH.test(text.slice(end, end + second.at)) && second.run.to >= run.from) {
     run = { from: run.from, to: second.run.to };
     end += second.end;
   }
-  const start = lead?.input.length === first.at ? lead.index : first.at;
+  const start = before ? before.index : first.at;
   const words = `${typed.slice(0, start)} ${typed.slice(end)}`.trim().replace(/\s+/g, ' ');
   return { ...bounded(lead?.[1].toLowerCase(), run), words };
 }

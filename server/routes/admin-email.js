@@ -62,12 +62,12 @@ function applyView(query, { category, is_read: isRead }) {
 // Archived mail in it is sent mail with no answer: it stands where its wait ended.
 const SNOOZED_SQL = 'COALESCE(emails.snoozed_until > now(), false)';
 const INBOX_ORDER_SQL = `${SNOOZED_SQL}, GREATEST(emails.received_at, emails.snoozed_until, CASE WHEN emails.is_archived THEN emails.received_at + interval '${WAIT_DAYS} days' END) DESC`;
-function snoozeView({ inInbox, search, snoozed }) {
+function snoozeView({ inInbox, narrowed, snoozed }) {
   // What waits, the next to come back first.
   if (snoozed) return { where: SNOOZED_SQL, order: 'emails.snoozed_until, emails.received_at DESC' };
   if (!inInbox) return { order: 'emails.received_at DESC' };
   // Words find a snoozed email too, as in Gmail.
-  return { where: search ? null : `NOT ${SNOOZED_SQL}`, order: INBOX_ORDER_SQL };
+  return { where: narrowed ? null : `NOT ${SNOOZED_SQL}`, order: INBOX_ORDER_SQL };
 }
 // The states typed in the search. Important is Gmail's own mark, kept in step by the mail sync.
 function applyTypedStates(query, { unread, starred, important, sent }) {
@@ -301,7 +301,7 @@ router.get('/inbox', async (req, res) => {
     let query = applyScope(db('emails').whereRaw(NOT_A_DRAFT_SQL), scope, { narrowed: typed.narrowed, waiting });
     query = applyView(query, { category, is_read });
     query = applyTypedFields(applyTypedStates(query, typed), typed);
-    const snooze = snoozeView({ inInbox: scope === 'inbox', search, snoozed: typed.snoozed });
+    const snooze = snoozeView({ inInbox: scope === 'inbox', narrowed: typed.narrowed, snoozed: typed.snoozed });
     if (snooze.where) query = query.whereRaw(snooze.where);
     if (search) {
       query = applyListSearch(query, search, {
