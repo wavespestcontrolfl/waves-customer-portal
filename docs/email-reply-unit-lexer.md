@@ -1,5 +1,7 @@
 # Inactive email pricing unit lexer
 
+**Removed 2026-11-29 (#8915).** The module and its test are gone. This page is a record only; its commands no longer run.
+
 `matchEmailReplyUnitAt(source, at = 0)` returns the longest supported unit
 starting exactly at a UTF-16 offset, or `null`. Matches contain
 `{ kind, text, start, end }`; `text` preserves the source substring and `end`

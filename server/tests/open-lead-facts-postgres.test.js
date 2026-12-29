@@ -1,5 +1,5 @@
 // CI's DB-gated pass runs this against PostgreSQL, in a throwaway schema with the columns the facts read.
-// A draft must never carry someone else's estimate, a price, or an estimate for mail that is not provably the lead's.
+// A draft must never carry someone else's estimate, a price that is not theirs, or an estimate for mail that is not provably the lead's.
 const SKIP = !process.env.DATABASE_URL;
 const knex = require('knex');
 const { randomUUID } = require('crypto');
@@ -7,6 +7,7 @@ jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
 const logger = require('../services/logger');
+const staffFacts = require('../services/sms-staff-facts');
 const { loadOpenLeadFacts, withOpenLeadFacts } = require('../services/email/open-lead-facts');
 
 const NOW = new Date('2026-12-28T17:00:00Z');
@@ -32,10 +33,11 @@ const email = (over = {}) => ({
       t.timestamp('archived_at'); t.string('pricing_authority'); t.uuid('estimate_group_id');
     });
   });
-  beforeEach(async () => { await conn('leads').insert({ id: LEAD, email: 'sam@example.com', status: 'estimate_sent' }); });
+  // How a price is worked out has its own tests (sms-staff-facts); here an estimate has none unless a test gives one.
+  beforeEach(async () => { jest.spyOn(staffFacts, 'loadEstimateFacts').mockResolvedValue(null); await conn('leads').insert({ id: LEAD, email: 'sam@example.com', status: 'estimate_sent' }); });
   afterEach(async () => {
     expect(logger.warn).not.toHaveBeenCalled();
-    await conn('estimates').del(); await conn('leads').del();
+    await conn('estimates').del(); await conn('leads').del(); jest.restoreAllMocks();
   });
   afterAll(async () => { await conn.raw('DROP SCHEMA ?? CASCADE', [schema]); await conn.destroy(); });
 
@@ -45,7 +47,7 @@ const email = (over = {}) => ({
   });
   const facts = (mail = email(), leadId = LEAD) => loadOpenLeadFacts(mail, { leadId, db: conn, now: NOW });
 
-  test('names the services and the day it was sent, never a price or what the lead typed', async () => {
+  test('names the services and the day it was sent, never what the lead typed', async () => {
     await sent();
     const text = await facts();
     expect(text).toMatch(/includes .*Pest Control/);
@@ -53,6 +55,41 @@ const email = (over = {}) => ({
     expect(text).toMatch(/Dec(ember)? 21/);
     expect(text).toContain('open:');
     expect(text).not.toMatch(/\$|99|Palm St/);
+  });
+
+  const PRICE = { perApplication: [{ label: 'Lawn Care', cents: 6500, applications: 9 }], terms: { setupFee: { cents: 9900, prepayWaives: false }, prepayTotal: null } };
+
+  test('one open estimate gives its own price and setup fee, in the page\'s words', async () => {
+    const read = jest.spyOn(staffFacts, 'loadEstimateFacts').mockResolvedValue(PRICE);
+    await sent();
+    const text = await facts();
+    expect(text).toContain('Your estimate lists Lawn Care at $65.00 per application, 9 applications a year.');
+    expect(text).toContain('Your estimate lists a one-time setup fee of $99.00.');
+    expect(read.mock.calls[0][1]).toMatchObject({ soleOpen: true });
+  });
+
+  test.each([
+    ['two open estimates', {}],
+    ['a price that cannot be read', null],
+  ])('%s give no price', async (_label, second) => {
+    const read = jest.spyOn(staffFacts, 'loadEstimateFacts').mockResolvedValue(second ? PRICE : null);
+    await sent();
+    if (second) await sent(second);
+    const text = await facts();
+    expect(text).toContain('never state or guess one');
+    expect(text).not.toContain('$');
+    expect(read).toHaveBeenCalledTimes(second ? 0 : 1);
+  });
+
+  test('an older open estimate behind three newer ones still stops the price', async () => {
+    const read = jest.spyOn(staffFacts, 'loadEstimateFacts').mockResolvedValue(PRICE);
+    await sent();
+    for (const day of [18, 19]) await sent({ status: 'expired', sent_at: `2026-12-${day}T17:00:00Z` });
+    await sent({ sent_at: '2026-12-10T17:00:00Z' });
+    const text = await facts();
+    expect(text).not.toContain('$');
+    expect(text.match(/^- /gm)).toHaveLength(3);
+    expect(read).not.toHaveBeenCalled();
   });
 
   test('an estimate past its date is marked expired', async () => {

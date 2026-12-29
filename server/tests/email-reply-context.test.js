@@ -54,6 +54,7 @@ function queryFor(rows) {
       });
       return query;
     },
+    whereIn(column, values) { result = result.filter((row) => values.includes(row[column])); return query; },
     limit(limit) { result = result.slice(0, limit); return query; },
     select(...selected) { columns = selected.length === 1 && selected[0] === '*' ? null : selected; return query; },
     then(resolve, reject) {
@@ -64,8 +65,9 @@ function queryFor(rows) {
   return query;
 }
 
-function fakeDatabase({ customers = [CUSTOMER], properties = [{ id: 'property-1', customer_id: CUSTOMER.id, active: true }], emails = [EMAIL], failEmails = false } = {}) {
+function fakeDatabase({ customers = [CUSTOMER], properties = [{ id: 'property-1', customer_id: CUSTOMER.id, active: true }], emails = [EMAIL], visits = [], failEmails = false } = {}) {
   return jest.fn((table) => {
+    if (table === 'scheduled_services') return queryFor(visits);
     if (table === 'customers') return queryFor(customers);
     if (table === 'customer_properties') return queryFor(properties);
     if (table === 'emails') {
@@ -166,18 +168,34 @@ describe('assembleEmailReplyContext', () => {
     expect(aggregator.getContextForCustomer).not.toHaveBeenCalled();
   });
 
-  test('withholds context when active property ownership is ambiguous', async () => {
-    const aggregator = { getContextForCustomer: jest.fn() };
+  test('an account with two homes names the home of each coming visit, and says when one is not recorded', async () => {
+    const visit = { type: 'Pest control', date: '2026-09-15', window: '9–11 AM', status: 'confirmed' };
+    const aggregator = { getContextForCustomer: jest.fn(async () => aggregatorContext({
+      upcomingServices: [{ ...visit, scheduledServiceId: 'v1' }, { ...visit, scheduledServiceId: 'v2' }],
+    })) };
     const result = await assembleEmailReplyContext(EMAIL, {
-      database: fakeDatabase({ properties: [
-        { id: 'property-1', customer_id: CUSTOMER.id, active: true },
-        { id: 'property-2', customer_id: CUSTOMER.id, active: true },
-      ] }),
+      database: fakeDatabase({
+        properties: [
+          { id: 'property-1', customer_id: CUSTOMER.id, active: true, address_line1: '1 Palm St', city: 'Venice' },
+          { id: 'property-2', customer_id: CUSTOMER.id, active: true, address_line1: '2 Oak Ave', city: 'Osprey' },
+        ],
+        visits: [{ id: 'v1', property_id: 'property-2' }, { id: 'v2', property_id: null }],
+      }),
       aggregator,
       mailboxAddress: MAILBOX,
     });
-    expect(result).toMatchObject({ ok: false, reason: 'property_ambiguous' });
-    expect(aggregator.getContextForCustomer).not.toHaveBeenCalled();
+    expect(result.ok).toBe(true);
+    expect(result.facts.find((item) => item.key === 'homes_on_account').value.homes).toEqual(['1 Palm St, Venice', '2 Oak Ave, Osprey']);
+    expect(result.facts.filter((item) => item.key === 'upcoming_visit').map((item) => item.value.home))
+      .toEqual(['2 Oak Ave, Osprey', expect.stringContaining('not recorded')]);
+  });
+
+  test('asks for the same records the texting agent reads', async () => {
+    const aggregator = { getContextForCustomer: jest.fn(async () => aggregatorContext()) };
+    await assembleEmailReplyContext(EMAIL, { database: fakeDatabase(), aggregator, mailboxAddress: MAILBOX });
+    expect(aggregator.getContextForCustomer).toHaveBeenCalledWith(CUSTOMER, {
+      includeVisitLoops: true, includeSmsStaffFacts: { estimate: true, prepaid: true, reports: true, findings: true },
+    });
   });
 
   test('uses HTML-only bodies without flattening quoted history', async () => {

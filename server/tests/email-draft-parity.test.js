@@ -189,6 +189,12 @@ describe('loadEmailDraftParity', () => {
     expect(out.block).not.toContain('for this booked visit');
   });
 
+  test('an account with several homes gets no open times: they are worked out for one address', async () => {
+    const args = { email: { subject: 'Reschedule', body_text: 'Can we reschedule our pest control visit?' }, customer: { id: 'cust-1' }, db: makeParityDb({ upcomingRows: [{ service_type: 'Pest Control' }] }) };
+    expect((await loadEmailDraftParity(args)).block).toContain('OPEN APPOINTMENT TIMES');
+    expect((await loadEmailDraftParity({ ...args, severalHomes: true })).block).not.toContain('OPEN APPOINTMENT TIMES');
+  });
+
   test('loads family-scoped prep guide with completed last-visit records, 2-hour arrival open times, and local knowledge', async () => {
     const completedRows = [
       { id: 'sr-1', scheduled_service_id: 'ss-1', service_type: 'Pest Control', service_date: '2026-11-20' },
@@ -231,7 +237,7 @@ describe('loadEmailDraftParity', () => {
 
     expect(out.block).toContain('PREP GUIDE (Interior Pest Treatment');
     expect(out.block).toContain('Unlock side gates before our arrival window.');
-    expect(out.block).toContain('OPEN APPOINTMENT TIMES');
+    expect(out.block).toContain('OPEN APPOINTMENT TIMES for pest control only');
     expect(out.block).toContain('Tuesday, Dec 1 (9:00 AM - 11:00 AM arrival window)');
     expect(out.block).toContain('Tuesday, Dec 1 (1:00 PM - 3:00 PM arrival window)');
     expect(out.block).toContain('Wednesday, Dec 2 (8:00 AM - 10:00 AM arrival window)');

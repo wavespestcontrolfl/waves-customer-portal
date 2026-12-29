@@ -1,5 +1,7 @@
 # Bounded email copy normalization
 
+**Removed 2026-11-29 (#8915).** The module and its test are gone. This page is a record only; its commands no longer run.
+
 `normalizeEmailReplyCopy(text)` is the inactive normalization prerequisite for
 the monetary and amountless pricing-policy recut of #4546. Success returns
 `{ ok: true, text }`; failure returns `{ ok: false, text: null, reason }`.

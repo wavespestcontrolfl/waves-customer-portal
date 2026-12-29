@@ -195,3 +195,14 @@ compliant shapes are: (a) hold, not skip — defer the ask while an unresolved
 service issue is open (a booked re-service, an open commitment) and send it once
 the issue is closed; (b) the owner's manual Stop on a specific customer for a
 stated non-sentiment reason. Not built; decision pending.
+
+## Changed since this page
+
+- The Day-0 text no longer ends with "Reply if anything's off" (#5524, 2026-10-02),
+  under the owner rulings of 2026-09-30 and 2026-10-01 for neutral review texts. They are newer than
+  the 2026-09-07 decision above.
+- Review requests go by text only (#10104, 2026-12-21).
+- The sender's cron runs every 5 minutes (#6469, 2026-10-22); `reviewCadenceTickMinutes()` in
+  `server/services/review-request.js` names the minutes it acts on.
+- The open question above has a built answer, behind `GATE_REVIEW_ASK_EVERYONE_SINCE` (#11746,
+  2026-12-28): the ask waits while a complaint is open and goes once it is resolved.

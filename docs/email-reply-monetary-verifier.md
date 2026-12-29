@@ -1,5 +1,7 @@
 # Inactive monetary pricing findings
 
+**Removed 2026-11-29 (#8915).** The module and its test are gone. This page is a record only; its commands no longer run.
+
 `inspectEmailReplyMonetaryPricing({ text = '', commercialProposal = false } = {})`
 consumes the shared price-evidence recognizer once. It returns only
 `{ disposition: 'needs_review', violations }`. It has no approval flag:

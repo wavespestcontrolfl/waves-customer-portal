@@ -61,6 +61,7 @@ import { customerMessageHref } from './customerMessageHref';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import { ScheduleAccessSection } from './ScheduleAccess';
 import EmailBouncedNote from './EmailBouncedNote';
+import NoCardMark from '../admin/NoCardMark';
 import { VisitAddressAsk } from './AddressAskBox';
 import { useUiDensity } from '../ui';
 
@@ -893,8 +894,8 @@ export default function MobileAppointmentDetailSheet({
               className="w-full flex items-start justify-between gap-3 py-3 border-b border-hairline border-solid border-zinc-200 text-left bg-transparent hover:bg-zinc-50 -mx-1 px-1 rounded-sm disabled:opacity-50"
             >
               <div className="flex-1 min-w-0">
-                <div className="text-zinc-900 font-bold truncate" style={{ fontSize: 16 }}>
-                  {service.customerName || 'Unknown'}
+                <div className="flex items-center gap-2 text-zinc-900 font-bold" style={{ fontSize: 16 }}>
+                  <span className="truncate">{service.customerName || 'Unknown'}</span> <NoCardMark show={service.noCardOnFile} />
                 </div>
                 <div className="text-ink-secondary truncate" style={{ fontSize: 14, marginTop: 2 }}>
                   {service.customerPhone || ''}

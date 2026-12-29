@@ -1,5 +1,7 @@
 # Inactive email period phrase candidates
 
+**Removed 2026-11-29 (#8915).** The module and its test are gone. This page is a record only; its commands no longer run.
+
 `recognizeEmailReplyPeriodPhrases(text = '')` extends the shared
 `recognizeEmailReplyPriceEvidence` chain with typed month/year period
 candidates. It has no runtime caller and does not authorize a reply, send a

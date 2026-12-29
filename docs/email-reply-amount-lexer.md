@@ -1,5 +1,7 @@
 # Email reply amount lexer
 
+**Removed 2026-11-29 (#8915).** The module and its test are gone. This page is a record only; its commands no longer run.
+
 `server/services/email/email-reply-amount-lexer.js` exports
 `matchEmailReplyAmountAt(source, at = 0)`. It returns `null` or an anchored
 `{ kind, text, start, end }` match. `kind` is `money`, `measurement`, or

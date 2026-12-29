@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import { Suspense, useCallback, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { ActionFeedback, Card, CardBody, UiSurface } from "../../components/ui";
+import { ActionFeedback, Card, CardBody, UiSurface, cn } from "../../components/ui";
 import { lazyPanel } from "../../components/LazyPanel";
 import useIsMobile from "../../hooks/useIsMobile";
 import useDashboardData from "./dashboard/useDashboardData";
@@ -48,12 +48,15 @@ function DashboardAccessState({ forbidden, children }) {
   );
 }
 
+// Numbers from an earlier visit are faded until the server has answered, as in a section's Dashboard tab (ChartGrid).
+const LastNumbers = ({ old, children }) => <div aria-busy={old || undefined} className={cn(old && "opacity-60")}>{children}</div>;
+
 function KeyNumbersView() {
-  const { values, errors, refreshing, refresh } = useDashboardData("key", "");
+  const { values, errors, refreshing, refresh, old } = useDashboardData("key", "");
   const rateLimited = Object.values(errors).some(isRateLimitError);
   return (
     <DashboardAccessState forbidden={isShut(errors)}>
-      <KeyNumbers values={values} errors={errors} onRetry={rateLimited || refreshing ? undefined : refresh} />
+      <LastNumbers old={old}><KeyNumbers values={values} errors={errors} onRetry={rateLimited || refreshing ? undefined : refresh} /></LastNumbers>
     </DashboardAccessState>
   );
 }
@@ -103,9 +106,7 @@ function DashboardPageV2({ isMobile, mobileTab }) {
   }, []);
   const periodQS = period === "custom" && customRange
     ? `period=custom&from=${customRange.from}` : `period=${period}`;
-  const { values, errors, pending, refreshing, refresh } = useDashboardData(
-    isMobile ? mobileTab : "all", periodQS,
-  );
+  const { values, errors, pending, refreshing, refresh, old } = useDashboardData(isMobile ? mobileTab : "all", periodQS);
   const {
     data, kpis, compare, mrrTrend, cohort, capAlloc,
     callsBySource, leadsBySource, channelMix, leadFunnel, serviceLines,
@@ -192,6 +193,7 @@ function DashboardPageV2({ isMobile, mobileTab }) {
         Too many requests. The dashboard will retry automatically.
       </ActionFeedback>}
 
+      <LastNumbers old={old}>
       {sectionVisible("today") && (
         <TodaySection today={today}
           buyerView={buyerView} opsScoreboard={opsScoreboard} paidCallbacks={paidCallbacks} recurringPlansBridge={recurringPlansBridge} capAlloc={capAlloc} opsMetrics={opsMetrics} compare={compare}
@@ -259,6 +261,7 @@ function DashboardPageV2({ isMobile, mobileTab }) {
         />
       )}
       </Suspense>
+      </LastNumbers>
     </DashboardAccessState>
   );
 }

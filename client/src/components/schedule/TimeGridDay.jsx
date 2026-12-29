@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import { statusBlockClasses, statusBlockFill } from './visitBlockColors';
 import VisitDetailsButton from './VisitDetailsButton';
+import NoCardMark from '../admin/NoCardMark';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 // Day-view time grid for Dispatch.
 // Tech columns × 30-min time rows from 6 AM → 8 PM. Drag a block to a new (tech, time)
@@ -703,7 +704,7 @@ function AppointmentBlock({ service, top, height, planned = null, durationMin, l
       >
         {service.customerName || 'Unassigned'}
       </button>
-      <VisitDetailsButton service={service} />
+      <VisitDetailsButton service={service} /> <NoCardMark show={service.noCardOnFile} size={18} onFill />
       {owesCompletion?.(service) && <CloseoutOwedChip />}
       {service.prepaidAmount != null && Number(service.prepaidAmount) > 0 && effectiveHeight >= SLOT_HEIGHT * 2 && (
         <span
@@ -1353,7 +1354,7 @@ function RailItem({ service, onEdit, onProtocol, onTreatmentPlan, onViewAudit, o
       >
         {service.customerName || 'Unassigned'}
       </button>
-      {owesCompletion?.(service) && <div className="mt-0.5"><CloseoutOwedChip /></div>}
+      <NoCardMark show={service.noCardOnFile} size={18} onFill /> {owesCompletion?.(service) && <div className="mt-0.5"><CloseoutOwedChip /></div>}
       <DispatchReadinessStrip readiness={service.readiness} onOpen={onProtocol ? () => onProtocol(service) : null} compact className="my-1" />
       {serviceDisplayName(service) && (
         <div className="truncate">{serviceDisplayName(service)}</div>

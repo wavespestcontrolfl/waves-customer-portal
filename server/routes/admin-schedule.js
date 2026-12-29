@@ -67,6 +67,8 @@ const {
 } = require('../services/scheduling/schedule-notes-and-alerts');
 const {
   loadWalletMethodsForGap,
+  walletCanBeCharged,
+  noCardOnFile,
   startDayViewBatches,
   resolveBatchStopAutopay,
   resolveBatchStopOpenInvoices,
@@ -156,7 +158,7 @@ const {
   formatETDay, formatETDate, formatETTime, dateOnlyString,
 } = require('../utils/datetime-et');
 const { calculateBoundedTrackingEta } = require('../services/customer-tracking-eta');
-const { customerOnAutopay, isBankMethodType, isExpiredCardMethod } = require('../services/autopay-eligibility');
+const { customerOnAutopay } = require('../services/autopay-eligibility');
 const { resolveBillingLane, duesCoverNewSeries, isMembershipDuesShapedVisit, membershipDuesCoverVisit, predictCompletionBilling, completionInvoiceAmount, hasAuthoritativeZeroPrice, attachedInvoiceAutoChargeLikely, unbilledCompletionGap, UNBILLED_MONEY_GAP_REASONS, siblingCoverageForSchedule, siblingInvoiceCoverageVerdict, isSiblingCoverageEligibleVisit, sameTripFirstApplicationBreakdown, collectionStateForCoveredInvoice } = require('../services/billing-lane');
 const { billByInvoiceDemotedPrediction } = require('../services/completion-charge-verdict');
 const { billByInvoiceProposalAwaitingWin } = require('../services/bill-by-invoice');
@@ -6689,7 +6691,6 @@ async function enrichBillingLaneWithWalletGap({
   billingLane, svc, alerts, completionContext = null, checkoutInvoice = null, preloadedPaymentMethodsPromise,
 }) {
   const customerId = svc?.customer_id;
-  const achStatus = svc?.ach_status;
   // Auto Pay never collects a visit from a won Bill-by-invoice proposal
   // (owner 2026-10-30, bill-by-invoice.js): a promised charge reads as an
   // invoice on both feeds, before anything below reads the prediction.
@@ -6753,21 +6754,7 @@ async function enrichBillingLaneWithWalletGap({
   if (!needsWallet) return billingLane;
   let hasChargeableMethod = true;
   try {
-    const methods = await loadWalletMethodsForGap(db, customerId, preloadedPaymentMethodsPromise);
-    hasChargeableMethod = methods.some((m) => {
-      if (isBankMethodType(m.method_type)) {
-        if (achStatus && achStatus !== 'active') return false;
-        return !['pending_verification', 'verification_failed'].includes(m.ach_status);
-      }
-      // Legacy rows carry 2-digit years — normalize BEFORE the expiry check,
-      // as the default-swap route does, or a valid '12/32' card reads as
-      // year 32 and isExpiredCardMethod fails closed.
-      const rawYear = parseInt(m.exp_year, 10);
-      return !isExpiredCardMethod({
-        ...m,
-        exp_year: Number.isFinite(rawYear) && rawYear < 100 ? rawYear + 2000 : m.exp_year,
-      });
-    });
+    hasChargeableMethod = walletCanBeCharged(await loadWalletMethodsForGap(db, customerId, preloadedPaymentMethodsPromise), svc?.ach_status);
   } catch { hasChargeableMethod = true; }
   // Will an invoice actually EXIST? The prediction answers what the visit
   // would bill; only shouldAutoInvoiceCompletion answers whether anything
@@ -7898,9 +7885,9 @@ router.get('/', async (req, res, next) => {
         // mirrors the server's completion billing on this flag.
         followupIncluded: s.followup_included === true,
         billingLane,
-        payerId: s.payer_id || null,
-        poNumber: s.po_number || null,
+        payerId: s.payer_id || null, poNumber: s.po_number || null,
         selfPayOverride: s.self_pay_override === true, payerUnconfirmed: s.payer_unconfirmed,
+        noCardOnFile: await noCardOnFile(db, s, paymentMethodsBatchPromise),
         // Resolved ACTIVE Bill-To (or null = self-pay) — see the join above.
         billedToPayer: s.billed_to_payer_id
           ? {
@@ -8544,9 +8531,9 @@ router.get('/week', async (req, res, next) => {
           createInvoiceOnComplete: !!s.create_invoice_on_complete,
           followupIncluded: s.followup_included === true,
           billingLane,
-        payerId: s.payer_id || null,
-        poNumber: s.po_number || null,
+        payerId: s.payer_id || null, poNumber: s.po_number || null,
         selfPayOverride: s.self_pay_override === true, payerUnconfirmed: s.payer_unconfirmed,
+          noCardOnFile: await noCardOnFile(db, s, paymentMethodsLoaderForGap),
           // Resolved ACTIVE Bill-To (or null = self-pay) — same shape as the
           // day payload so the sheets' payer guards work from either view.
           billedToPayer: s.billed_to_payer_id

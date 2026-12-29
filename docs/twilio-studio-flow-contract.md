@@ -9,8 +9,8 @@ owner: Adam (operator) + repo (verifier)
 
 ## Current Production Routing
 
-Production inbound voice is app-owned as of 2026-05-25. All 25 configured
-Waves Twilio numbers in `server/config/twilio-numbers.js` point their voice URL
+Production inbound voice is app-owned as of 2026-05-25. The Waves
+Twilio numbers in `server/config/twilio-numbers.js` point their voice URL
 at:
 
 ```text
@@ -23,13 +23,13 @@ The production app route:
 2. Simul-rings `WAVES_FALLBACK_FORWARD_NUMBERS`.
 3. Requires the staff leg to press `1` before the caller is bridged.
 4. Routes no-answer, busy, failed, or completed-without-press-1 legs to the
-   Waves-owned voicemail recorder.
+   Waves-owned voicemail recorder, unless an optional AI step answers first.
 5. Writes `call_log` and unified conversation records through the portal.
 
 Use `npm run twilio:inbound:audit -- --mode=app --expected-drift=0 --days=1`
 to verify production routing. The expected production result is:
 
-- 25 configured numbers matched in Twilio.
+- Every number in `allNumbers` (`server/config/twilio-numbers.js`) matched in Twilio.
 - `driftCount=0`.
 - No configured Waves number points at the Studio Flow.
 
@@ -60,7 +60,7 @@ Trigger incomingCall
 That design had an operational flaw: carrier voicemail on a forwarded staff
 cell could answer the leg, causing Twilio to treat the call as answered before
 the caller reached Waves voicemail. The app-owned route fixes that by requiring
-`Press 1 to accept`.
+the staff member to press `1`.
 
 ## Rollback Procedure
 
