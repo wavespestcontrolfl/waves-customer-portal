@@ -2,7 +2,7 @@
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/tree-shrub-dose-plan', () => ({ ...jest.requireActual('../services/tree-shrub-dose-plan'), dosePlanForCard: jest.fn() }));
 const { dosePlanForCard } = require('../services/tree-shrub-dose-plan');
-const { withTreeShrubCard, FINDS, STOP, MOST } = require('../services/tree-shrub-card');
+const { attachTreeShrubCards, withTreeShrubCard, FINDS, STOP, MOST } = require('../services/tree-shrub-card');
 const { SNAPSHOT_PROGRAM_LB_PER_1000, treeShrubDueReason } = require('../services/tree-shrub-completion-defaults');
 const { tree_shrub: program } = require('../config/protocols.json');
 const YEAR = require('../../shared/tree-shrub-year.json');
@@ -45,6 +45,23 @@ test('a visit has the pounds of the dose plan, or why a product is skipped today
   expect(card.spread.map(({ lb, skip }) => [lb, skip])).toEqual([[6.9, null], [6, 'Too soon.']]);
   // The visit's own dates were not read: the card still opens.
   expect(card.nextDay).toBeUndefined();
+});
+
+test('a stop gets the same card as its SOP, on the booked service and on an added one, and no other service does', async () => {
+  dosePlanForCard.mockResolvedValue({ treeShrubPlan: { beds: { sqft: 2000, confirmed: true }, palms: null, palmsOnFile: null, doses: [{ productId: 'snap', lb: 6.9, scoops: 6.5, skip: null }] } });
+  const [booked, added, pest] = [{ programKey: 'tree_shrub', visitMonth: 'Jan' }, { programKey: 'tree_shrub', visitMonth: 'Jan' }, { programKey: 'pest', visitMonth: 'Jan' }];
+  await attachTreeShrubCards([pest, null, booked, added], 'v1', conn);
+  expect(booked.treeShrub).toEqual(await cardOf('Jan', 'v1'));
+  expect(booked.treeShrub.spread[0]).toMatchObject({ key: 'snapshot', lb: 6.9 });
+  expect(added.treeShrub).toEqual(booked.treeShrub);
+  expect(pest).toEqual({ programKey: 'pest', visitMonth: 'Jan' });
+});
+
+test('the card names what its Bring step lists, so the Brief can leave it out', async () => {
+  dosePlanForCard.mockResolvedValue({ treeShrubPlan: { beds: { sqft: 2000 }, palms: null, doses: [{ productId: 'snap', lb: 6.9, scoops: 6.5, skip: 'Too soon.' }] } });
+  expect((await cardOf('Jan')).gear).toEqual(['bg_sprayer', 'backpack_sprayer', 'gloves', 'safety_glasses', 'nitrile_gloves_14', 'hand_spreader']);
+  // No beds to spread today: the hand spreader is not on the card.
+  expect((await cardOf('Jan', 'v1')).gear).not.toContain('hand_spreader');
 });
 
 test('every month has a card whose finds are its own products, each with a picture, an amount and when not to use it', async () => {

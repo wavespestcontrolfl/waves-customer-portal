@@ -302,14 +302,14 @@ const CARD_GEAR = {
   termite: { 4: ['foam_drill_kit'], 5: ['bg_sprayer', 'nitrile_gloves_14'] },
 };
 
-/** A visit's gear for its Brief: all of it on a cockroach visit (owner 2026-12-27), and on every other what has steps to open, ON_BRIEF and the gloves its products need (owner 2026-12-28); the rest is on Truck. What a step card lists is left out (CARD_GEAR, and a lawn card's own by its month). */
+/** A visit's gear for its Brief: all of it on a cockroach visit (owner 2026-12-27), and on every other what has steps to open, ON_BRIEF and the gloves its products need (owner 2026-12-28); the rest is on Truck. What a step card lists is left out (CARD_GEAR, and a lawn or tree & shrub card's own by its month). */
 async function gearForCard({ facts, procedure, products, conn = db }) {
   const roach = procedure?.programKey === 'cockroach';
   const gear = await gearForVisit({ facts: roach ? { ...facts, protocolVisit: `cockroach/${procedure.visitNumber}` } : facts, products, conn });
   if (!gear) return null;
   const shown = withGearPhotos(withLawnRig(gear));
   const pictured = new Set([...ON_BRIEF, ...products.map(({ product }) => labelGloves(product))]);
-  const onCard = (procedure?.lawn && Object.keys(procedure.lawn.gear)) || CARD_GEAR[procedure?.programKey]?.[procedure.visitNumber] || [];
+  const onCard = (procedure?.lawn && Object.keys(procedure.lawn.gear)) || procedure?.treeShrub?.gear || CARD_GEAR[procedure?.programKey]?.[procedure.visitNumber] || [];
   return roach ? shown : shown.filter(({ key, steps }) => (steps || pictured.has(key)) && !onCard.includes(key));
 }
 

@@ -130,6 +130,8 @@ async function treeShrubCard(conn, step, visitId) {
     return { lb, scoops, skip };
   };
   const finds = findsOf(keys, labels).map((find) => (find.key === 'f13013' ? { ...find, ...doseOf('f13013') } : find));
+  const spread = spreadKeys.map((key) => ({ key, kind: key === 'snapshot' ? 'beds' : 'palms', name: named(key).name, use: SPREAD[key], picture: pictureOf(key),
+    ...(BED_CUPS[key] && { cups: BED_CUPS[key] }), ...doseOf(key) }));
   return {
     // What "This step is wrong" can name (sop-step-reports.js).
     parts: ['Bring', 'Check', ...spreadKeys.map((key) => `Spread: ${named(key).name}`), 'Spread: keep off and clean up', ...finds.map(({ see, name }) => `Treat: ${see}, ${name}`), 'Finish'],
@@ -137,20 +139,33 @@ async function treeShrubCard(conn, step, visitId) {
     ...(visitId && await visitFacts(conn, visitId)),
     home: plan && { beds: plan.beds, palms: plan.palms, palmsOnFile: plan.palmsOnFile },
     palmSizes,
-    spread: spreadKeys.map((key) => ({ key, kind: key === 'snapshot' ? 'beds' : 'palms', name: named(key).name, use: SPREAD[key], picture: pictureOf(key),
-      ...(BED_CUPS[key] && { cups: BED_CUPS[key] }), ...doseOf(key) })),
+    spread,
     finds,
     pictures: Object.fromEntries(Object.entries(PICTURES).map(([key, name]) => [key, productThumb(name)])),
+    // What Bring lists, by its key in visit-gear.js: the Brief's equipment leaves it out.
+    gear: ['bg_sprayer', 'backpack_sprayer', 'gloves', 'safety_glasses', finds.some(({ gloves }) => gloves === 'nitrile14') && 'nitrile_gloves_14',
+      spread.some(({ kind, skip }) => kind === 'beds' && !skip) && 'hand_spreader'].filter(Boolean),
     // How to run its sprayers and hand spreader, by the picture's key.
     steps: { bg: EQUIPMENT_STEPS.bg_sprayer, flowzone: EQUIPMENT_STEPS.backpack_sprayer, handSpreader: EQUIPMENT_STEPS.hand_spreader },
   };
 }
 
+// The month's own page of the program. A month without a field guide has no card.
+const monthOf = (month) => require('../config/protocols.json').tree_shrub.visits.find((visit) => visit.month === month && visit.fieldGuide);
+
+/** Puts the card on each tree & shrub procedure of a stop. */
+async function attachTreeShrubCards(procedures, visitId, conn) {
+  await Promise.all(procedures.filter((procedure) => procedure && isTreeShrub(procedure)).map(async (procedure) => {
+    const step = monthOf(procedure.visitMonth);
+    if (step) procedure.treeShrub = await treeShrubCard(conn, step, visitId);
+  }));
+}
+
 /** An SOP with the card in place of its steps: the visit's own amounts, or the month's in the library. */
 async function withTreeShrubCard(sop, conn, visitId = null) {
   if (!sop?.available || !isTreeShrub(sop.service)) return sop;
-  const step = require('../config/protocols.json').tree_shrub.visits.find(({ month }) => month === sop.service.month);
-  return step?.fieldGuide ? { ...sop, treeShrub: await treeShrubCard(conn, step, visitId) } : sop;
+  const step = monthOf(sop.service.month);
+  return step ? { ...sop, treeShrub: await treeShrubCard(conn, step, visitId) } : sop;
 }
 
-module.exports = { withTreeShrubCard, FINDS, STOP, MOST };
+module.exports = { attachTreeShrubCards, withTreeShrubCard, FINDS, STOP, MOST };

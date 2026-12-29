@@ -2,7 +2,6 @@
 import React from 'react';
 import { ChevronDown } from 'lucide-react';
 import ProtocolMixTable from './ProtocolMixTable';
-import TreeShrubFieldGuide from './TreeShrubFieldGuide';
 import { useProductWarnings } from '../ProductWarnings';
 import { VisitRatesContext } from './useVisitRate';
 import SheetRows from '../protocols/SheetRows';
@@ -57,7 +56,7 @@ function Part({ title, count = null, open = false, first = false, D, children })
 // The step card of a service that has one, in place of its written steps. The lawn card keeps the notes for the visit under it.
 function CardSteps({ procedure, products, lawnGrass }) {
   return <UiSurface density="comfortable" className="space-y-5">
-    <StepCard of={procedure} note={procedure.rotationNote} products={products} grass={lawnGrass?.grassLabel} lawnSqft={lawnGrass?.lawnSqft} layer={OVER_VISIT} />
+    <StepCard of={procedure} note={procedure.rotationNote} products={products} grass={lawnGrass?.grassLabel} lawnSqft={lawnGrass?.lawnSqft} guide={procedure.fieldGuide} layer={OVER_VISIT} />
     {procedure.lawn && <SheetRows title="Notes" lines={[...procedure.visitNotes.filter((note) => !note.startsWith(FERTILIZER)), ...procedure.notes]} />}
   </UiSurface>;
 }
@@ -66,13 +65,9 @@ function CardSteps({ procedure, products, lawnGrass }) {
 // open with a tap. Amounts are above, with their product. Only a product with none there keeps its amount and warnings here (`mixRates`).
 function Steps({ procedure, products, lawnGrass, onJobTab, D }) {
   if (stepCardKey(procedure)) return <CardSteps procedure={procedure} products={products} lawnGrass={lawnGrass} />;
-  const guide = procedure.fieldGuide;
-  const mixRates = guide ? [] : (procedure.mixRates || []).filter((row) => !onJobTab(row));
+  const mixRates = (procedure.mixRates || []).filter((row) => !onJobTab(row));
   return <div style={cardStyle(D)}>
-    {guide && <Part title="This month" open first D={D}>
-      <TreeShrubFieldGuide guide={{ ...guide, mixRates: (guide.mixRates || []).map((row) => ({ ...row, onJobTab: onJobTab(row) })) }} mode="tech" products={products} />
-    </Part>}
-    <Part title={guide ? 'All steps' : procedure.name} open={!guide} first={!guide} D={D}>
+    <Part title={procedure.name} open first D={D}>
       {procedure.title && <p style={{ margin: '0 0 8px', fontSize: 14, color: D.muted }}>{procedure.title}</p>}
       {procedure.objective && <p style={{ margin: '0 0 8px' }}>{procedure.objective}</p>}
       {procedure.visitNotes.filter((note) => !note.startsWith(FERTILIZER)).map((note, i) => <p key={i} style={{ margin: '0 0 8px' }}>{note}</p>)}
@@ -88,8 +83,8 @@ function Steps({ procedure, products, lawnGrass, onJobTab, D }) {
 const withoutRotation = (procedure) => (procedure?.rotationNote ? { ...procedure, rotationNote: null, safety: procedure.safety.filter((rule) => rule !== procedure.rotationNote) } : procedure);
 
 const FERTILIZER = 'Fertilizer safety: ';
-// Every service's safety lines, each once. A step card has its own, on the step they belong to, but the lawn's.
-const safetyLines = (procedures) => [...new Set(procedures.filter((procedure) => procedure?.lawn || !stepCardKey(procedure)).flatMap((procedure) => [
+// Every service's safety lines, each once. A step card has its own, on the step they belong to, but the lawn's and the tree & shrub one's.
+const safetyLines = (procedures) => [...new Set(procedures.filter((procedure) => procedure?.lawn || procedure?.treeShrub || !stepCardKey(procedure)).flatMap((procedure) => [
   ...(procedure?.fieldGuide?.dont || []), ...(procedure?.safetyRules || []), ...(procedure?.safety || []),
   ...(procedure?.visitNotes || []).filter((note) => note.startsWith(FERTILIZER)).flatMap((note) => note.slice(FERTILIZER.length).split(/(?<=\.) (?=[A-Z])/)),
 ]))];

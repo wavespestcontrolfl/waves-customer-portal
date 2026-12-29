@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-// A tree & shrub visit, step by step (owner 2026-12-28): Bring, Check, Spread, Treat and Finish, on a visit's SOP and in the SOP library,
+// A tree & shrub visit, step by step (owner 2026-12-28): Bring, Check, Spread, Treat and Finish, on a stop, on a visit's SOP and in the SOP library,
 // where the year of each plan opens a month. The products, amounts and finds come from server/services/tree-shrub-card.js.
 import React, { useState } from "react";
 import { Package } from "lucide-react";
@@ -8,9 +8,11 @@ import { formatMeasuredRange } from "../../lib/mix-amount";
 import { formatETDateOnly } from "../../lib/timezone";
 import ProductPhoto from "../ProductPhoto";
 import { useEquipmentSteps } from "../schedule/EquipmentSection";
-import { ProductWarning } from "../ProductWarnings";
+import { ProductWarning, useProductWarnings, useQuiet } from "../ProductWarnings";
 import { scoopText } from "../admin/MixParts";
 import { sentences } from "../admin/SeenProducts";
+import { rowWarningInfo } from "../admin/ProtocolMixTable";
+import { unreadOnly } from "../../lib/quiet-notes";
 import { Button, Tab, TabList, Tabs } from "../ui";
 import SheetRows, { OpenRow, RowCard } from "./SheetRows";
 
@@ -127,7 +129,19 @@ function amountRows({ perGallon, smallSprayer }, gallons) {
   return ends.length > 1 ? [["A few", ends[0]], ["Many", ends[1]]] : [["Add", ends[0]]];
 }
 
-function Find({ find, pictures, onBack }) {
+// On a stop, what its label, weather and sprayer checks say about a find's product, each once. `guide` is the stop's field guide.
+function useFindWarnings({ key }, guide, products) {
+  const shown = useProductWarnings();
+  const quiet = useQuiet(unreadOnly);
+  const product = guide?.products[key];
+  if (!product) return [];
+  const rows = (guide.mixRates || []).filter((row) => row.product === product.name);
+  const lines = [quiet(product.mixWarning), ...rows.map((row) => rowWarningInfo(row, products, shown)?.text)].filter(Boolean);
+  return lines.filter((line, i) => !lines.some((other, j) => j !== i && other.includes(line) && (other !== line || j < i)));
+}
+
+function Find({ find, pictures, guide, products, onBack }) {
+  const warnings = useFindWarnings(find, guide, products);
   const spray = find.rates.find((rate) => rate.perGallon);
   // Two rates are two kinds of plant: each amount then says which it is for.
   const forPlants = find.rates.length > 1;
@@ -138,6 +152,7 @@ function Find({ find, pictures, onBack }) {
       <Item url={pictures[gloves.picture]} name={gloves.name} note={gloves.note} />
       {find.labelUrl && <OpenRow name={find.labelName} href={find.labelUrl} />}
     </RowCard>
+    {warnings.map((text) => <p key={text} role="alert" className="m-0 font-medium text-alert-fg">{text}</p>)}
     {find.skip && <RowCard title="Skip today"><OpenRow name={find.name} note={<ProductWarning of={find.skip}>{find.skip}</ProductWarning>} /></RowCard>}
     {spray && SPRAYERS.map(([name, gallons]) => <RowCard key={name} title={name}>{amountRows(spray, gallons).map(([label, value]) => <OpenRow key={label} name={label} note={forPlants && spray.where} value={value} />)}</RowCard>)}
     {find.rates.filter((rate) => rate.dose).map(({ where, dose }) => <SheetRows key={where} title={forPlants ? where : "Amount"} lines={sentences([dose])} />)}
@@ -170,7 +185,7 @@ function Finish({ card }) {
 
 const BODY = { Bring, Check, Spread, Treat, Finish };
 
-export default function TreeShrubCard({ card, layer }) {
+export default function TreeShrubCard({ card, layer, guide, products }) {
   const [step, setStep] = useState("Bring");
   const [see, setSee] = useState(null);
   const go = (to) => { setSee(null); setStep(to); };
@@ -179,7 +194,7 @@ export default function TreeShrubCard({ card, layer }) {
   const next = STEPS[STEPS.indexOf(step) + 1];
   return <>
     <Tabs value={step} onValueChange={go}><TabList aria-label="Steps" className="flex justify-between sm:justify-center sm:gap-8">{STEPS.map((each) => <Tab key={each} value={each}>{each}</Tab>)}</TabList></Tabs>
-    {find ? <Find find={find} pictures={card.pictures} onBack={() => setSee(null)} /> : <Body card={card} layer={layer} onStep={go} onFind={setSee} />}
+    {find ? <Find find={find} pictures={card.pictures} guide={guide} products={products} onBack={() => setSee(null)} /> : <Body card={card} layer={layer} onStep={go} onFind={setSee} />}
     {next && !find && <Button variant="primary" density="touch" className="w-full" onClick={() => go(next)}>{next}</Button>}
   </>;
 }

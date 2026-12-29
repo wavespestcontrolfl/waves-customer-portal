@@ -14,14 +14,25 @@ beforeEach(() => { vi.stubGlobal('scrollTo', vi.fn()); });
 const steps = (which = 0) => within(screen.getAllByRole('region', { name: /^Steps/ })[which]);
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-it('keeps safety rules visible beside the field guide, and the protocol notes one tap away', () => {
-  const guide = { ...protocols.tree_shrub.visits[0].fieldGuide, ...reference, month: 'Jan' };
-  const guided = { ...procedure, fieldGuide: guide, safetyRules: protocols.tree_shrub.safety_rules };
-  render(<VisitProtocol card={{ ...card, protocol: { procedure: guided, addons: [] } }} D={D} />);
-  for (const rule of guided.safetyRules) expect(screen.getByText(rule)).toBeVisible();
-  expect(steps().getByText(procedure.notes[0])).not.toBeVisible();
-  steps().getByText('Protocol notes').closest('details').open = true;
-  expect(steps().getByText(procedure.notes[0])).toBeVisible();
+// A tree & shrub stop: the month's guide with its card (server/services/tree-shrub-card.js).
+const shrubFind = { see: 'Caterpillars', key: 'acelepryn', name: 'Atticus Asenra SC (or Acelepryn Insecticide)', gloves: 'nitrile', stop: ['Fixture stop'], most: [], how: [], rates: [{ where: 'Leaf-feeding caterpillars', perGallon: { amount: 0.02, amountMax: 0.16, unit: 'fl oz' } }] };
+const shrub = (month, guide = {}) => ({
+  ...procedure, programKey: 'tree_shrub', safetyRules: protocols.tree_shrub.safety_rules,
+  fieldGuide: { ...protocols.tree_shrub.visits.find((visit) => visit.month === month).fieldGuide, ...reference, month, ...guide },
+  treeShrub: { month, home: null, nextDay: null, palmSizes: [], pictures: {}, steps: {}, spread: [], finds: [shrubFind] },
+});
+
+it('shows a tree & shrub visit as its card, with the month\'s own prohibitions and the program\'s safety rules above it', () => {
+  for (const { month, fieldGuide } of protocols.tree_shrub.visits) {
+    const guided = shrub(month);
+    render(<VisitProtocol card={{ ...card, products: [], protocol: { procedure: guided, addons: [] } }} D={D} />);
+    // The card's Bring step has its own Safety box, for what to wear.
+    const safety = within(screen.getAllByRole('region', { name: 'Safety' })[0]);
+    for (const line of [...fieldGuide.dont, ...guided.safetyRules]) expect(safety.getByText(line)).toBeVisible();
+    expect(steps().getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Bring', 'Check', 'Spread', 'Treat', 'Finish']);
+    for (const written of [procedure.steps[0], procedure.notes[0], 'This month', 'All steps']) expect(screen.queryByText(written)).toBeNull();
+    cleanup();
+  }
 });
 
 it('shows the steps in place, folds what is only if needed, and leaves the blocks to the top of the screen', () => {
@@ -227,30 +238,20 @@ it('a procedure without safety rules renders no Safety section', () => {
   expect(screen.queryByText('Safety')).not.toBeInTheDocument();
 });
 
-it('shows assigned-sprayer calibration and spray warnings on Tree & Shrub field-guide mix rows', () => {
-  const guide = {
-    ...protocols.tree_shrub.visits[2].fieldGuide,
-    ...reference,
-    month: 'Mar',
-    mixRates: [{
-      product: 'Acelepryn Insecticide',
-      productId: 'p-ace',
-      where: 'Leaf-feeding caterpillars',
-      perGallon: { amount: 0.02, unit: 'fl oz', amountMax: 0.16 },
-      sprayers: ['bg', 'flowzone', 'rig'],
-      calibrationWarnings: ['Truck Rig #1 sprays 3 gal per 1,000 sq ft, exceeding the 0.37 fl oz per 1,000 sq ft one-spray limit.'],
-    }],
+it('says beside a tree & shrub mix what its label, sprayer and weather checks say, each once', () => {
+  const calibration = 'Truck Rig #1 sprays 3 gal per 1,000 sq ft, exceeding the 0.37 fl oz per 1,000 sq ft one-spray limit.';
+  const row = { product: reference.products.acelepryn.name, productId: 'p-ace', where: 'Leaf-feeding caterpillars', perGallon: { amount: 0.02, unit: 'fl oz', amountMax: 0.16 }, calibrationWarnings: [calibration] };
+  const guided = shrub('Mar', { mixRates: [row], products: { ...reference.products, acelepryn: { ...reference.products.acelepryn, mixWarning: `Label rate not yet verified · ${calibration}` } } });
+  const show = (products) => {
+    render(<VisitProtocol card={{ ...card, products, protocol: { procedure: guided, addons: [] } }} D={D} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Treat' }));
+    fireEvent.click(screen.getByRole('button', { name: /Caterpillars/ }));
+    return screen.getAllByRole('alert').map((line) => line.textContent).join('\n');
   };
-  const guided = { ...procedure, fieldGuide: guide, safetyRules: protocols.tree_shrub.safety_rules };
-  const liveCard = {
-    ...card,
-    planBlocks: [],
-    products: [{ id: 'p-ace', name: 'Acelepryn Insecticide', verdict: 'caution', verdictReason: 'Rain forecast within 48 hours.' }],
-    protocol: { procedure: guided, addons: [] },
-  };
-  render(<VisitProtocol card={liveCard} D={D} />);
-  expect(screen.getByText(/exceeding the 0\.37 fl oz per 1,000 sq ft one-spray limit/)).toBeVisible();
-  expect(screen.getByText(/Rain forecast within 48 hours/)).toBeVisible();
+  const said = show([{ id: 'p-ace', name: row.product, verdict: 'caution', verdictReason: 'Rain forecast within 48 hours.' }]);
+  for (const text of ['Label rate not yet verified', 'one-spray limit', 'Rain forecast within 48 hours']) expect(said).toContain(text);
+  cleanup();
+  expect(show([])).toContain('Product check unavailable on this Job Card');
 });
 
 const mixRow = (product, productId, extra) => ({ product, productId, where: `${product} place`, perGallon: { amount: 0.4, unit: 'fl oz' }, sprayers: ['bg_1_gal', 'flowzone_4_gal'], ...extra });
@@ -268,33 +269,6 @@ it('leaves amounts to the Job tab, and keeps the amount and warnings of a produc
   expect(screen.queryByText('Mix Amounts')).not.toBeInTheDocument();
 });
 
-it('lists a tree & shrub product by name and place, with its warning but not its amount, when the Job tab has it', () => {
-  const guide = { ...reference, month: 'Mar', title: 'Visit', routine: [], conditional: [{ key: 'acelepryn', where: 'Leaf-feeding caterpillars' }], dont: ['Do not spray blooms.'], palmChart: [] };
-  const product = reference.products.acelepryn;
-  const row = mixRow(product.name, 'ace', { labelWarning: 'Label rate not yet verified', sprayers: ['bg', 'flowzone'] });
-  const show = (products) => render(<VisitProtocol card={{ ...card, products, protocol: { procedure: { ...procedure, fieldGuide: { ...guide, mixRates: [row] }, safetyRules: ['Wear gloves.'] }, addons: [] } }} D={D} />);
-  show([{ id: 'ace', name: product.name, verdict: 'ok' }]);
-  expect(screen.getByText('Leaf-feeding caterpillars')).toBeVisible();
-  expect(screen.getByText(/Label rate not yet verified/)).toBeVisible();
-  expect(within(screen.getByRole('region', { name: 'Safety' })).getByText('Do not spray blooms.')).toBeVisible();
-  expect(within(screen.getByRole('region', { name: 'Safety' })).getByText('Wear gloves.')).toBeVisible();
-  expect(screen.queryByText(/fl oz|tsp/)).not.toBeInTheDocument();
-  expect(screen.queryByLabelText('Mix size')).not.toBeInTheDocument();
-  cleanup();
-  show([]);
-  expect(screen.getByText(/fl oz|tsp/)).toBeVisible();
-});
-
-it('keeps the mix size picker for a per-gallon product left on the tab', () => {
-  const product = reference.products.dipel;
-  expect(product.mix).toBeUndefined();
-  const guide = { ...reference, month: 'Mar', title: 'Visit', routine: [], conditional: [{ key: 'dipel', where: 'Young caterpillars' }], dont: [], palmChart: [], mixRates: [mixRow(product.name, null, { sprayers: ['bg', 'flowzone'] })] };
-  render(<VisitProtocol card={{ ...card, products: [], protocol: { procedure: { ...procedure, fieldGuide: guide }, addons: [] } }} D={D} />);
-  expect(screen.getByText('1.6 fl oz')).toBeVisible();
-  fireEvent.change(screen.getByLabelText('Mix size'), { target: { value: 'bg' } });
-  expect(screen.getByText('2⅜ tsp')).toBeVisible();
-});
-
 it('keeps every service\'s safety lines on the stop itself, each once', () => {
   const sign = 'Post the notice sign.';
   const flea = { ...procedure, safety: ['Cover fish tanks.', sign] };
@@ -302,17 +276,6 @@ it('keeps every service\'s safety lines on the stop itself, each once', () => {
   render(<VisitProtocol card={{ ...card, protocol: { procedure: flea, addons: [{ name: 'Lawn', procedure: lawn }, { name: 'Shrubs', procedure: { ...procedure, safetyRules: [sign] } }] } }} D={D} />);
   const lines = within(screen.getByRole('region', { name: 'Safety' })).getAllByRole('listitem').map((line) => line.textContent);
   expect(lines).toEqual(['Cover fish tanks.', sign, 'Use the deflector shield.', 'Keep a 10 ft band from water.']);
-});
-
-it("shows the month's own prohibitions of a tree & shrub visit in Safety", () => {
-  const months = protocols.tree_shrub.visits.filter((visit) => visit.fieldGuide?.dont?.length);
-  expect(months.length).toBeGreaterThan(5);
-  for (const { fieldGuide } of months) {
-    render(<VisitProtocol card={{ ...card, products: [], protocol: { procedure: { ...procedure, fieldGuide: { ...fieldGuide, ...reference } }, addons: [] } }} D={D} />);
-    const safety = screen.getByRole('region', { name: 'Safety' });
-    for (const line of fieldGuide.dont) expect(within(safety).getByText(line)).toBeInTheDocument();
-    cleanup();
-  }
 });
 
 it('gives a general pest visit its card in place of the plain steps and safety list', () => {
