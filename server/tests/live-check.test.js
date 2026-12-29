@@ -57,8 +57,12 @@ test('a switch set to a mode is never called off or on', async () => {
 });
 
 test('a switch that turns something off says what on means', async () => {
-  const inverted = async (name, { about }) => ({ switches: [{ switch: about, is_on: true, caution: 'on means the thing is off.' }] });
-  expect((await check(['GATE_NEW_THING'], { root, ask: inverted })).join('\n')).toMatch(/SAY: .*On means the thing is off/);
+  const inverted = (isOn) => async (name, { about }) => ({ switches: [{ switch: about, is_on: isOn, caution: 'on means the thing is off.' }] });
+  expect((await check(['GATE_NEW_THING'], { root, ask: inverted(true) })).join('\n')).toMatch(/SAY: .*On means the thing is off/);
+  const files = [{ filename: 'server/a.js', patch: '+GATE_NEW_THING' }];
+  const said = await ask(github({ files, inside: ['running'] }), inverted(false));
+  expect(said).toMatch(/SAY: the code is live; GATE_NEW_THING is off, and on means the thing is off/);
+  expect(said).not.toContain('not working yet');
 });
 
 test('a change that a later one may have undone is not called live', async () => {

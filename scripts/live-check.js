@@ -101,15 +101,17 @@ async function whereIsIt(gh, sha) {
   return { found: `${running} This change is not in it. It waits for the full tests on main and a release.`, say: 'merged, not live yet' };
 }
 
+/** A switch that turns something off is only reported: off there means the thing runs. */
 function sayLive(switches) {
-  const off = switches.filter((entry) => entry.state === 'off').map((entry) => entry.name);
-  const unknown = switches.filter((entry) => !['on', 'off'].includes(entry.state)).map((entry) => entry.name);
-  const inverted = switches.filter((entry) => entry.caution).map((entry) => entry.name);
-  const parts = ['the code is live'];
-  if (off.length) parts.push(`it names a switch that is off (${off.join(', ')}), so say which part is not working yet`);
-  if (unknown.length) parts.push(`not known if fully on: ${unknown.join(', ')}`);
-  if (inverted.length) parts.push(`on means the thing is off for ${inverted.join(', ')}`);
-  return `${parts.join('; ')}. Name what you tried on it, or say you have not tried it`;
+  const named = (keep) => switches.filter((entry) => !entry.caution && keep(entry.state)).map((entry) => entry.name).join(', ');
+  const off = named((state) => state === 'off');
+  const unknown = named((state) => !['on', 'off'].includes(state));
+  return [
+    'the code is live',
+    off && `it names a switch that is off (${off}), so say which part is not working yet`,
+    unknown && `not known if fully on: ${unknown}`,
+    ...switches.filter((entry) => entry.caution).map((entry) => `${entry.name} is ${entry.state}, and on means the thing is off`),
+  ].filter(Boolean).join('; ').concat('. Name what you tried on it, or say you have not tried it');
 }
 
 /** What a later revert does to the answer: a line to show, and the words that replace or follow the others. */
