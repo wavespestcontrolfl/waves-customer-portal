@@ -62,6 +62,7 @@ import WebsiteCallbackButton from '../components/estimate/WebsiteCallbackButton'
 import WebsiteEstimateFlow, { WebsiteEstimateFrame } from '../components/estimate/WebsiteEstimateFlow';
 import WhatYouPayBox, { whatYouPayForSelection } from '../components/estimate/WhatYouPayBox';
 import PaymentPreferenceButtons, { CARD_SURCHARGE_DISCLOSURE, confirmStepFirstVisitAmount, firstVisitTotalPreview, setupFeeBilledWithFirstVisit, standardInvoiceShape } from '../components/estimate/PaymentPreferenceButtons';
+import ConfirmNeedsNote, { confirmNeeds } from '../components/estimate/ConfirmNeedsNote';
 import InlineAutoPayCapture from '../components/estimate/InlineAutoPayCapture';
 import { EXPRESS_WALLET_OPTIONS, runDepositExpressConfirm } from '../lib/expressCheckout';
 import { FUNNEL_EVENTS, track } from '../lib/analytics/events';
@@ -3684,7 +3685,7 @@ function AcceptanceRecordCard({ acceptance }) {
 // Missing-contact capture (owner ruling 2026-09-27): rendered in the same
 // card as the Accept button, right above it, only for whichever field(s)
 // contactGaps actually says are missing. Last name is required — the
-// caller gates confirmDisabled on it and this shows the inline error once
+// caller's confirmNeeds stops the tap on it and this shows the inline error once
 // the field has been touched; email is optional/skippable (format is only
 // validated when something was typed, which is the caller's job via the
 // server's own 400 — this component just collects the value).
@@ -3841,7 +3842,7 @@ function ConfirmFirstVisitAmount({ amount }) {
   );
 }
 
-export function ReviewPhase({ website = false, firstVisitAmount, slotId, slotMeta = null, existingAppointment, paymentPreference, secondsRemaining, onConfirm, onCancel, invoiceMode, invoiceOnly = false, siteConfirmationHold = false, manualScheduling = false, serviceMode, depositNote, submitting = false, autoPaySlot = null, acceptanceTermsSlot = null, contactSlot = null, confirmLabelOverride = null, confirmDisabled = false, submittingLabel = null, prefSwitch = null, prepayInLane = false, prepayAfterVisit = false, prepayCardCapture = false, captureMethodType = 'card', paymentTiming = null, holdExpiresAt = null, holdChecking = false, holdLimitReached = false, extendingHold = false, onExtendHold = null, onPickNewTime = null }) {
+export function ReviewPhase({ website = false, firstVisitAmount, slotId, slotMeta = null, existingAppointment, paymentPreference, secondsRemaining, onConfirm, onCancel, invoiceMode, invoiceOnly = false, siteConfirmationHold = false, manualScheduling = false, serviceMode, depositNote, submitting = false, autoPaySlot = null, acceptanceTermsSlot = null, contactSlot = null, confirmLabelOverride = null, confirmDisabled = false, submittingLabel = null, prefSwitch = null, prepayInLane = false, prepayAfterVisit = false, prepayCardCapture = false, captureMethodType = 'card', paymentTiming = null, holdExpiresAt = null, holdChecking = false, holdLimitReached = false, extendingHold = false, onExtendHold = null, onPickNewTime = null, confirmNeedsText = null }) {
   const usingExistingAppointment = !!existingAppointment;
   const recurringPayPerApplication = serviceMode !== 'one_time' && paymentPreference === 'pay_at_visit';
   // A held (site-confirmation) recurring accept mints NO invoice whatever the
@@ -3957,6 +3958,7 @@ export function ReviewPhase({ website = false, firstVisitAmount, slotId, slotMet
       {acceptanceTermsSlot}
       {contactSlot}
       <div style={{ display: 'grid', gap: 12, marginTop: 16 }}>
+        <ConfirmNeedsNote needs={confirmNeedsText} />
         <button
           type="button"
           data-website-confirm=""
@@ -6144,6 +6146,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // 9:00 AM") — SlotPicker reports it alongside the id; cleared with it.
   const [selectedSlotMeta, setSelectedSlotMeta] = useState(null);
   const [pickTimePrompt, setPickTimePrompt] = useState(0);
+  const [confirmAskedFor, setConfirmAskedFor] = useState(null);
   useEffect(() => { if (selectedSlotId) setPickTimePrompt(0); }, [selectedSlotId]);
   const promptPickTime = useCallback(() => { if (!selectedSlotId) setPickTimePrompt((n) => n + 1); scrollToBookingSection(); }, [selectedSlotId]);
   // serviceMode: 'recurring' | 'one_time'. Most estimates default to
@@ -8020,7 +8023,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   }, [services, comboAxisKeys, comboModeActive, selected]);
 
   // contactGaps is booleans-only (server never sends the linked customer's
-  // real name/email) — lastName is REQUIRED (Accept stays disabled and shows
+  // real name/email) — lastName is REQUIRED (Accept books nothing and shows
   // an inline error until filled); email is optional/skippable, so a blank
   // field never blocks the confirm.
   const contactFirstNameGap = !!data?.contactGaps?.firstName;
@@ -8075,9 +8078,9 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     // A refused plan quote accepts nothing, also from a card or deposit
     // step that finishes later (codex pre-push P1).
     if (staleQuoteNote) return;
-    // Required-field guard mirrors confirmDisabled below (defense in depth —
-    // the button is disabled while this is true, but a stale disabled-state
-    // read should never let a request through with a required field blank).
+    // Required-field guard mirrors confirmNeeds (defense in depth — the review
+    // tap stops while this is true, but no path may send a request with a
+    // required field blank).
     if (contactPhoneGap) {
       setError('Please save your mobile number to continue.');
       return;
@@ -10333,6 +10336,25 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     />
   );
 
+  // A tap with something missing books nothing and says what is missing, for
+  // this hold only (a new pick starts clean).
+  const reviewHoldKey = reservation?.scheduledServiceId || 'no-hold';
+  const reviewNeeds = confirmNeeds({
+    capture: inlineAutoPayActive && inlineCardIntent
+      ? { agreed: inlineCardState.agreed, bank: inlineCardState.methodType === 'us_bank_account', saved: !!inlineCardIntent.capturedMethodType }
+      : null,
+    phoneMissing: contactPhoneGap,
+    firstNameMissing: contactFirstNameMissing,
+    lastNameMissing: contactLastNameMissing,
+    emailInvalid: contactEmailInvalid,
+  });
+  const handleReviewConfirm = () => {
+    if (!reviewNeeds) { handleConfirm(); return; }
+    setConfirmAskedFor(reviewHoldKey);
+    setContactFirstNameTouched(true);
+    setContactLastNameTouched(true);
+    setContactEmailTouched(true);
+  };
   const reviewContent = (
     <>
           {/* The booking step (with the notice card) is hidden during review: a notice asked for after the customer
@@ -10511,7 +10533,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
             extendingHold={extendingHold}
             onExtendHold={extendHoldAndSettle}
             onPickNewTime={() => recoverFromDeadHold('reservation_expired')}
-            onConfirm={handleConfirm}
+            onConfirm={handleReviewConfirm}
             onCancel={handleReviewCancel}
             submitting={ctaPhase === 'submitting' || inlineConfirmBusy || replacingPaymentMethod}
             invoiceMode={!!estimate.billByInvoice}
@@ -10628,13 +10650,11 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
               // only confirm — the underlying review CTA stays disabled so
               // a plain confirm can't race the payment authorization
               // (pre-push Codex P0 r2).
-              || contactPhoneGap
-              || contactFirstNameMissing
-              || contactLastNameMissing
-              || contactEmailInvalid
-              || (inlineAutoPayActive && inlineCardIntent
-                ? !(inlineCardState.ready && inlineCardState.agreed)
-                : false)}
+              // Only while the card form loads: a missing card, tick or
+              // contact field keeps the button live and handleReviewConfirm
+              // says which.
+              || (inlineAutoPayActive && inlineCardIntent ? !inlineCardState.ready : false)}
+            confirmNeedsText={confirmAskedFor === reviewHoldKey ? reviewNeeds : null}
             submittingLabel={seamlessAutoPay && !invoiceOnlyAccept ? 'Booking your visit…' : null}
             prefSwitch={seamlessAutoPay && !existingAppointment && serviceMode !== 'one_time'
               && !estimate.billByInvoice && !estimate.siteConfirmationHold
@@ -11056,6 +11076,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
           // One-Time choice is on screen so the bar never covers those controls.
           show={stickyBarPriced && !stickyBlockedByModeChoice && !((optOut.phase === 'preview' || optOut.phase === 'submitting') && optOut.quote)}
           slotMeta={selectedSlotMeta}
+          pickTimeAsked={pickTimePrompt > 0}
           onApprove={selectedSlotMeta ? scrollToPaymentSection : promptPickTime}
         />
       ) : null}
