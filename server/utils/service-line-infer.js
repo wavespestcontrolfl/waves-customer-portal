@@ -5,6 +5,8 @@
  * specific_service / service_bucket identically — otherwise /admin/ads
  * service-line ROI buckets phone leads differently from web leads.
  */
+const { primaryServiceInterest } = require('./lead-service-interest');
+
 // 'palmetto bugs' is the everyday SWFL word for roaches — a bare
 // includes('palm') would bucket those pest leads under tree_shrub /
 // palm_injection. Negative lookahead keeps palm/palms/palm tree matching
@@ -89,7 +91,8 @@ function inferSpecificService(interest) {
   if (PALM_NOT_PALMETTO_RE.test(t)) return 'palm_injection';
   if (/tree|shrub/.test(t)) return 'tree_shrub_spray';
   if (/one[- ]time/.test(t)) return 'one_time_pest';
-  return LINE_SERVICES[inferServiceLine(t)] || 'quarterly_pest';
+  // A request for two services ('Quarterly Pest Control Service + Lawn Care Service') is the first one.
+  return LINE_SERVICES[inferServiceLine(primaryServiceInterest(interest))] || 'quarterly_pest';
 }
 
 function inferServiceBucket(interest) {

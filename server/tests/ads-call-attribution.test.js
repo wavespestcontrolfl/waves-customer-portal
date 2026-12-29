@@ -82,6 +82,9 @@ describe('shared service-line inference (utils/service-line-infer)', () => {
     expect(asked.map(inferSpecificService)).toEqual(['termite_bond', 'termite_other', 'lawn_program', 'rodent_control', 'quarterly_pest']);
     expect(asked.map(inferServiceBucket)).toEqual(Array(5).fill('recurring'));
     expect(inferSpecificService('Termite Trenching')).toBe('termite_trenching');
+    // Two services asked for: the first one, also for callers that pass the whole stored label.
+    expect(inferSpecificService('Quarterly Pest Control Service + Lawn Care Service')).toBe('quarterly_pest');
+    expect(inferSpecificService('Lawn Care Service + Pest Control Service')).toBe('lawn_program');
   });
 
   test('an old row stored as quarterly pest is reported as what its lead asked for', () => {
