@@ -357,7 +357,7 @@ describe('GET /:serviceId/tech-tips', () => {
     const retake = await invoke({ serviceId: 'svc-1' });
     expect(lawnIds(retake)).toEqual(lawnIds(plain));
     const routeSource = require('fs').readFileSync(require('path').join(__dirname, '../routes/admin-dispatch.js'), 'utf8');
-    const read = routeSource.slice(routeSource.indexOf("? await db('lawn_assessments')"), routeSource.indexOf('const lawnRun ='));
+    const read = routeSource.slice(routeSource.indexOf("await db('lawn_assessments')"), routeSource.indexOf('const lawnRun ='));
     expect(read).toContain(".orderBy('created_at', 'desc')");
     expect(read).not.toMatch(/where\([^)]*confirmed_by_tech/);
 
