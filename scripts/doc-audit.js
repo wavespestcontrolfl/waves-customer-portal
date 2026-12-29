@@ -176,23 +176,30 @@ function alteredSentences(passage, now) {
 const FILE_NAME = /([\w@./-]*[\w-]\.[A-Za-z]\w*)/;
 const endsAs = (file, name) => file === name || file.endsWith(`/${name}`);
 
-/** Files main moved or renamed: old path -> the path that exists now. A file deleted with no successor is not here. */
-function movedFiles(root, live) {
-  const next = new Map();
-  const log = git(root, 'log', '--first-parent', '-m', '-M', '--diff-filter=R', '--name-status', '--format=', MAIN);
+/** Where each path that left main went: the path it has now, or null when the file was deleted. */
+function leftFiles(root) {
+  const fate = new Map(); // what became of a path, read from the newest commit back
+  const last = new Map(); // the same for the last file that had that path
+  const log = git(root, 'log', '--first-parent', '-m', '-M', '--diff-filter=RD', '--name-status', '--format=', MAIN);
   for (const line of log.split('\n').filter(Boolean)) {
     const [, from, to] = line.split('\t');
-    if (!live.has(from) && !next.has(from)) next.set(from, next.get(to) || to); // newest first, so a later move is known
+    const now = to && fate.has(to) ? fate.get(to) : to || null;
+    fate.set(from, now);
+    if (!last.has(from)) last.set(from, now);
   }
-  return new Map([...next].filter(([, to]) => live.has(to)));
+  return last;
 }
 
-/** Is one passage the other with nothing changed but names of moved files (owner 2026-12-28)? */
-function onlyMovedNames(before, after, moved, live) {
+/** Is one passage the other with nothing changed but names of moved files (owner 2026-12-28)? A link is read from its doc's folder. */
+function onlyMovedNames(before, after, { doc, left, live }) {
+  const full = (name) => (/^\.\.?\//.test(name) ? path.posix.join(path.posix.dirname(doc), name) : name);
+  const swapped = (from, to) => {
+    const were = [...left].filter(([was]) => endsAs(was, full(from)));
+    return were.length > 0 && were.every(([, is]) => is && live.has(is) && endsAs(is, full(to)))
+      && ![...live].some((file) => endsAs(file, full(from)));
+  };
   const old = before.split(FILE_NAME);
   const now = after.split(FILE_NAME);
-  const swapped = (from, to) => ![...live].some((file) => endsAs(file, from))
-    && [...moved].some(([was, is]) => endsAs(was, from) && endsAs(is, to));
   return old.length === now.length && old.every((part, at) => part === now[at] || (at % 2 === 1 && swapped(part, now[at])));
 }
 
@@ -201,7 +208,7 @@ function onlyMovedNames(before, after, moved, live) {
  * not a doc, or alter a passage that cites a ruling. The whole passage must
  * still stand as it was, so an exception added at its end counts too. Moved
  * whole to another doc is fine, but not to the archive, which agents ignore.
- * The one edit allowed inside it is the name of a file main moved or renamed.
+ * The one edit allowed inside it, in the same doc, is the name of a file main moved or renamed.
  */
 function checkBranch(root) {
   const base = git(root, 'merge-base', MAIN, 'HEAD').trim();
@@ -212,10 +219,11 @@ function checkBranch(root) {
   const now = current.map(oneLine).join('\n');
   const standing = new Set(current.flatMap(passages));
   const live = new Set(git(root, 'ls-tree', '-r', '--name-only', 'HEAD').split('\n'));
-  const moved = movedFiles(root, live);
-  const stands = (passage) => standing.has(passage) || [...standing].some((other) => onlyMovedNames(passage, other, moved, live));
+  const left = leftFiles(root);
+  const stands = (passage, doc) => standing.has(passage)
+    || passages(at('HEAD', doc)).some((other) => onlyMovedNames(passage, other, { doc, left, live }));
   const rulings = docs.filter((doc) => !doc.startsWith('docs/archive/')).flatMap((doc) => passages(at(base, doc))
-    .filter((passage) => RULING.test(passage) && !stands(passage))
+    .filter((passage) => RULING.test(passage) && !stands(passage, doc))
     .flatMap((passage) => alteredSentences(passage, now).map((sentence) => `${doc} :: ${sentence}`)));
   return { notDocs: names.filter((file) => !MAY_CHANGE.test(file)), rulings };
 }

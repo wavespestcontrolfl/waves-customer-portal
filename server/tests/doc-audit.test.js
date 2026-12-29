@@ -154,6 +154,27 @@ describe('what a doc job may change', () => {
       expect(branch(page(edit(CITED))).rulings).not.toEqual([]);
     });
 
+    test('may be corrected in a link, read from the folder of its doc', () => {
+      const cited = '- Tips are split by [the code](../server/pay/tips-split.js) (owner 2026-10-12).';
+      merge('Link', page(cited), 1);
+      expect(branch(page(cited.replace('pay/tips-split.js', 'wages/tip-shares.js'))).rulings).toEqual([]);
+      expect(branch(page(cited.replace('../server/pay/tips-split.js', '../../server/wages/tip-shares.js'))).rulings).not.toEqual([]);
+    });
+
+    test('stays when the moved file was deleted and its name went to another file', () => {
+      fs.rmSync(path.join(root, 'server/wages/tip-shares.js'));
+      merge('Drop', {}, 2);
+      merge('Reuse', { 'server/wages/tip-shares.js': 'somethingElse();' }, 1);
+      expect(branch(page(CITED.replace('server/pay/tips-split.js', 'server/wages/tip-shares.js'))).rulings).not.toEqual([]);
+    });
+
+    test('stays when a short name could mean a deleted file too', () => {
+      merge('Twin', { 'client/tips-split.js': 'twin();', ...page(CITED.replace('server/pay/', '')) }, 2);
+      fs.rmSync(path.join(root, 'client/tips-split.js'));
+      merge('Drop', {}, 1);
+      expect(branch(page(CITED.replace('server/pay/tips-split.js', 'tip-shares.js'))).rulings).not.toEqual([]);
+    });
+
     test.each(['gone.js', 'live.js'])('stays when the file was deleted or is still there: %s', (name) => {
       const cited = CITED.replace('tips-split.js', name);
       merge('Cite', page(cited), 1);
