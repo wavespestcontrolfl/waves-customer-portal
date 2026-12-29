@@ -104,6 +104,19 @@ it("shows the three bed bug prices side by side after pricing", async () => {
   expect(await screen.findByText("Chemical $449 · Heat $1,150 · Hybrid by quote")).toBeInTheDocument();
 });
 
+it("a new address drops the room size, the owner's review and the heated area", () => {
+  open();
+  type("beetleItem", "finished_trim");
+  type("beetleAreaSqFt", "180");
+  fireEvent.click(review());
+  expect(review()).toBeChecked();
+  fireEvent.change(screen.getByRole("textbox", { name: "Service address" }), { target: { value: "77 Sample Road, Venice, FL 34285" } });
+  expect(field("beetleItem")).toHaveValue("");
+  type("beetleItem", "finished_trim");
+  expect(field("beetleAreaSqFt")).toHaveValue(null);
+  expect(review()).not.toBeChecked();
+});
+
 it("the quick estimate keeps a beetle job and a separate Bora-Care job apart", () => {
   const rows = (form, items) => Object.fromEntries(priceRows({ oneTime: { items }, recurring: {}, results: {} }, selectedServices({ svcBeetle: true, ...form })).rows
     .map((row) => [row.service.key, row.price]));

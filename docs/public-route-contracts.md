@@ -10594,7 +10594,7 @@ false; texted requests are never marked). For a marked request that is `ready` o
 the owner's in hand-off mode; no query param, no sign-in), `terms: { estimateRef,
 version, scope, lines }` (`scope` = `'plan' | 'base'`; `lines` = the current terms for
 the estimate's scope, verbatim) until they are recorded, and `consumerNotice: { text }`
-when the accepted estimate needs the Florida consumer notice (a termite/WDO line, no signed notice on file; informational, the form is signed
+when the accepted estimate needs the Florida consumer notice (a termite/WDO line, powderpost beetles included, no signed notice on file; informational, the form is signed
 separately, no tick; independent of `terms`, which exclude termite/WDO estimates).
 While `terms` rides a `prepay_selected` payload, its `payUrl` is `null` (the customer may
 have chosen prepay before the request was marked; the pay link returns once the terms are
