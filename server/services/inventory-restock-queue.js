@@ -309,6 +309,7 @@ async function searchProductsForOrder({ search = '', isAdmin = false, actorId = 
 }
 
 module.exports = {
+  whereActiveRestock,
   countActiveRestockRequests,
   listRestockRequests,
   listUsualForOrder,

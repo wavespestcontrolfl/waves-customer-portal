@@ -9,7 +9,7 @@ const productPhotos = require('../services/product-photos');
 const { largeProductPicture, productThumb } = require('../services/product-thumbs');
 const { eligibleVendorPricing } = require('../services/vendor-pricing-eligibility');
 const inventoryOperations = require('../services/inventory-operations');
-const { countActiveRestockRequests, restockMeta } = require('../services/inventory-restock-queue');
+const { countActiveRestockRequests, restockMeta, whereActiveRestock } = require('../services/inventory-restock-queue');
 const itemAsks = require('../services/item-asks');
 const itemLookups = require('../services/item-lookups');
 const itemFinds = require('../services/item-lookup-finds');
@@ -4040,7 +4040,9 @@ router.delete('/:id', async (req, res, next) => {
 
 // What still needs a product in use: archiving it would take it out of a plan or an order without a word.
 const PRODUCT_IN_USE = [
-  ['product_restock_requests', 'an open order', (q) => q.whereIn('status', ['open', 'ordered'])],
+  ['product_restock_requests', 'an open order', (q) => q.whereIn('id', (active) => whereActiveRestock(
+    active.select('prr.id').from('product_restock_requests as prr').leftJoin('vendor_orders as vo', 'vo.restock_request_id', 'prr.id'), true,
+  ))],
   ['service_product_usage', 'a service that uses it'],
   ['protocol_template_products', 'a protocol that uses it'],
   ['lawn_protocol_products', 'a protocol that uses it'],

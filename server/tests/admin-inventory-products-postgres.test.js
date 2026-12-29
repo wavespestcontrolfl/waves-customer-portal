@@ -202,10 +202,18 @@ postgres('Inventory products (live Postgres)', () => {
       expect(await row(product)).toMatchObject({ active: true, archived_at: null });
     });
 
-    test('a finished order does not hold a product back', async () => {
+    test.each([
+      ['received, with a second shipment still due', 'received', { landedAfterReceive: '2026-01-02T12:00:00Z' }, 409],
+      ['cancelled, with the vendor order still out', 'cancelled', {}, 409],
+      ['received in full', 'received', {}, 200],
+      ['cancelled, with the vendor order cancelled too', 'cancelled', { revokedAt: '2026-01-02T12:00:00Z' }, 200],
+    ])('a request %s: archive follows the Restock list', async (_name, status, evidence, expected) => {
       const product = await addProduct(empty);
-      await trx('product_restock_requests').insert({ product_id: product.id, status: 'received' });
-      expect((await post('archive', product)).statusCode).toBe(200);
+      const [request] = await trx('product_restock_requests').insert({ product_id: product.id, status }).returning('id');
+      await trx('vendor_orders').insert({ restock_request_id: request.id, adapter: 'synthetic', status: 'placed', placed_at: new Date('2026-01-02T12:00:00Z'), evidence: JSON.stringify(evidence) });
+      const res = await post('archive', product);
+      expect(res.statusCode).toBe(expected);
+      if (expected === 409) expect(res.body.error).toBe('Zqarchive Herbicide still has an open order, so it was not archived.');
     });
 
     test('a name taken since is not doubled by a restore', async () => {
