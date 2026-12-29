@@ -3067,17 +3067,15 @@ function ApprovalsTab({ showToast, onUpdate, hideEmpty }) {
         </Card>
       ) : (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,340px),1fr))] gap-3">
-          {approvals.map((a) => {
-            return (
-              <PriceChangeCard key={a.id} disabled={deciding} onDecide={(action) => handleAction(a.id, action)}
-                select={<Checkbox aria-label={`Select ${a.product_name} from ${a.vendor_name}`} checked={selected.has(a.id)} onChange={() => toggleSel(a.id)} />}
-                change={{
-                  productId: a.product_id, productName: a.product_name, vendorName: a.vendor_name, category: a.category, notes: a.notes, sourceUrl: a.source_url,
-                  newPrice: a.new_price, pack: a.new_quantity, savedPrice: a.savedPrice, savedPack: a.savedPack, unitChange: a.unitChange,
-                  unitPrices: a.unitPrices, savedUnitPrices: a.savedUnitPrices,
-                }} />
-            );
-          })}
+          {approvals.map((a) => (
+            <PriceChangeCard key={a.id} disabled={deciding} onDecide={(action) => handleAction(a.id, action)}
+              select={<Checkbox aria-label={`Select ${a.product_name} from ${a.vendor_name}`} checked={selected.has(a.id)} onChange={() => toggleSel(a.id)} />}
+              change={{
+                productId: a.product_id, productName: a.product_name, vendorName: a.vendor_name, category: a.category, notes: a.notes, sourceUrl: a.source_url,
+                newPrice: a.new_price, pack: a.new_quantity, savedPrice: a.savedPrice, savedPack: a.savedPack, unitChange: a.unitChange,
+                unitPrices: a.unitPrices, savedUnitPrices: a.savedUnitPrices,
+              }} />
+          ))}
         </div>
       )}
       {total > APPROVALS_PER_PAGE && (
