@@ -32,7 +32,7 @@ import { TIMEZONE, etDateString } from '../../lib/timezone';
 import CancelVisitDialog from './CancelVisitDialog';
 import NoTreatmentOption from './NoTreatmentOption';
 import VisitHoldControls, { OnHoldChip } from './VisitHoldControls';
-import ArrivalAlertHeader, { CustomerCallAction } from './ArrivalAlertHeader';
+import ArrivalAlertHeader from './ArrivalAlertHeader';
 import { ScheduleAppointmentNoteField, useSyncedAppointmentNote } from './ScheduleAppointmentNoteField';
 import { OnSiteContactSection } from './OnSiteContactRow';
 import MobileCustomerDetailSheet from './MobileCustomerDetailSheet';
@@ -368,9 +368,9 @@ export default function MobileAppointmentDetailSheet({
   onHoldChanged,
   // The phone stop menu's Cancel row (owner 2026-12-03): open on this visit's cancel panel; a person still confirms.
   openCancelPanel,
-  // Actionable arrival-alert header + Waves press-1 call bridge + stored-group hold guard (owner 2026-12-19).
+  // Actionable arrival-alert header + stored-group hold guard (owner 2026-12-19).
   arrivalAlert = null,
-  callAction = null, beforeLeaving, // "Leave now" and not en route: finishing the visit waits
+  beforeLeaving, // "Leave now" and not en route: finishing the visit waits
   isStoredVisitGroup = false,
   notesEditable = true,
   onActiveFlowChange = null,
@@ -900,7 +900,6 @@ export default function MobileAppointmentDetailSheet({
                 onMessage?.(serviceWithNote());
               })}
             />
-            <CustomerCallAction callAction={callAction} hidden={Boolean(arrivalAlert)} />
             {(() => {
               const state = cardLinkNotice || describeCardRequestState(cardRequestInfo);
               const showSend = adminActions && !cardLinkNotice && canSendCardRequest(cardRequestInfo);

@@ -14,8 +14,7 @@ import { TierMark } from '../admin/TierShield';
 import NoCardMark from '../admin/NoCardMark';
 import { serviceColor } from '../../lib/service-colors';
 import { isETToday } from '../../lib/timezone';
-import { callViaBridge } from '../admin/CallBridgeLink';
-import { callFromTechLine } from './techLineCall';
+import { visitCall } from './visitCall';
 import InlineTechPicker from './InlineTechPicker';
 import DriveLine, { lateMessageVisit } from './DriveLine';
 import StockOrderRow from './StockOrderRow';
@@ -156,12 +155,10 @@ function MessageStopButton({ compact, service, onMessage, requireCustomerId, cla
   );
 }
 
-// Waves rings the office's or the technician's own phone first; each asks before it dials.
 function CallStopButton({ service, office, className, style }) {
-  const phone = stopPhone(service);
-  if (!phone) return null;
+  const call = visitCall(service, office);
+  if (!call) return null;
   const name = String(service.customerName || '').trim();
-  const call = () => (office ? callViaBridge(phone, name, undefined, service.customerId) : callFromTechLine(service, phone, name));
   return (
     <button type="button" className={className} style={style} aria-label={name ? `Call ${name}` : 'Call customer'} onClick={call}>
       <ButtonLabel>Call</ButtonLabel>
