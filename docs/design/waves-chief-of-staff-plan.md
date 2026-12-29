@@ -1,5 +1,9 @@
 # Waves Chief of Staff: commitments, code, and operations
 
+> Update 2026-12-28 (#11696): Hermes is not in use, and its routes and keys into
+> the portal are removed, apart from the outside uptime check. The rest of this
+> page records the 2026-09 setup.
+
 Status: Hermes team installed on the Hostinger instance; Chief of Staff and
 Code Watcher and Operations Watcher schedules enabled. Promise Keeper remains
 paused pending release/activation of its new scoped integration. See installation evidence below.
@@ -30,7 +34,7 @@ production database access from Codex, and new-code merges remain outside scope.
 | Change correlation | `server/services/intelligence-bar/github-ops-tools.js` | Existing merged-PR and commit reads; CI failures require an additional GitHub read capability. A recent merge is correlation, not proof of causation. |
 | Estimate preparation | `server/services/intelligence-bar/estimate-tools.js` | Engine owns prices. Existing draft/revision writes retain operator confirmation and account eligibility checks. |
 | Knowledge | `server/routes/mcp.js` | Knowledge-only MCP; no customer PII or write tools. Do not silently widen this credential. |
-| Machine authentication | `server/middleware/link-worker-auth.js` | Fixed, server-derived capabilities. Existing watchdog/backlink keys do not authorize customer work. |
+| Machine authentication | `server/middleware/link-worker-auth.js` | Fixed, server-derived capabilities. The one key left, the watchdog's, does not authorize customer work. |
 
 ## Watchers and case routing
 
