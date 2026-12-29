@@ -1,6 +1,7 @@
 // Real migrated PostgreSQL, synthetic records, rolled back after every test. New Appointment locks the card ask on for a
 // new customer with no card on file who pays their own bill (owner 2026-12-29).
-const postgres = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const postgres = SKIP ? describe.skip : describe;
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const { randomUUID } = require('node:crypto');
