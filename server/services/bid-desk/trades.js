@@ -33,9 +33,8 @@ function namedTrades(text) {
  */
 function tradesOf({ package_name: packageName, project_title: title, first_subject: subject } = {}) {
   const [pkg, project, mail] = [packageName, title, subject].map((value) => String(value || '').replace(OUR_NAMES, ' '));
-  const work = `${project} ${pkg}`;
-  if (AERIAL_SPRAYING.test(work) || notOurWork(work)) return ['other'];
   for (const text of [pkg, project]) {
+    if (AERIAL_SPRAYING.test(text) || notOurWork(text)) return ['other'];
     const found = namedTrades(text);
     if (found.length) return found;
     if (OTHER_WORK.test(text)) return ['other'];
