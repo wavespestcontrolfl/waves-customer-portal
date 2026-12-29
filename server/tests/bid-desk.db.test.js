@@ -169,6 +169,18 @@ describeDb('Bid Desk (PostgreSQL)', () => {
   });
 
   describe('addendum rule', () => {
+    test('a later message naming the same day keeps the hour the operator typed; another day still flags', async () => {
+      const { bidId } = await service.ingestEmail(await storeEmail());
+      const typed = new Date('2026-10-20T18:00:00.000Z'); // 2:00 PM ET
+      await mockPg('bid_opportunities').where({ id: bidId }).update({ due_at: typed, due_confirmed: true });
+      await service.ingestEmail(await storeEmail());
+      expect(await bidRow(bidId)).toMatchObject({ due_at: typed, needs_date_confirmation: false });
+      expect(rung('addendum')).toHaveLength(0);
+      await service.ingestEmail(await storeEmail({ body_text: BC_BODY('Sample Ridge Residences', 'October 27, 2026') }));
+      expect(await bidRow(bidId)).toMatchObject({ due_at: typed, needs_date_confirmation: true });
+      expect(rung('addendum')).toHaveLength(1);
+    });
+
     test('an addendum never overwrites a confirmed date, flags it, and rings once', async () => {
       const { bidId, } = await service.ingestEmail(await storeEmail());
       await mockPg('bid_opportunities').where({ id: bidId }).update({ due_confirmed: true });
@@ -1075,6 +1087,18 @@ describeDb('Bid Desk (PostgreSQL)', () => {
         `Addendum Notification for Bid ${number}`,
         `An addendum has been added to Charlotte County Purchasing Request for Bid: 20260601 - ${project}`,
       ].join('\n'),
+    });
+    test('a new county bid is filed from its subject, and its addendum joins it and names the project', async () => {
+      const request = await storeEmail({
+        from_address: 'bcc-purchasing@charlottecountyfl.gov', authentication_results: CC_AUTH,
+        subject: 'Charlotte County Purchasing Request for Bid 26-601', body_text: 'Unread wording',
+      });
+      const first = await service.ingestEmail(request);
+      expect(await bidRow(first.bidId)).toMatchObject({ status: 'new', solicitation_number: '26-601', project_title: null });
+      expect(rung('new')).toHaveLength(1);
+      const second = await service.ingestEmail(await ccNotice('26-601', 'Sample Park Pest Control'));
+      expect(second).toMatchObject({ created: false, bidId: first.bidId, kind: 'addendum' });
+      expect(await bidRow(first.bidId)).toMatchObject({ project_title: 'Sample Park Pest Control' });
     });
     // A BuildingConnected invite that names no package, so the title is the project alone.
     const bcInvite = (project) => storeEmail({
