@@ -87,10 +87,12 @@ export default function useQuotePeople({ search, token, off, askLeads }) {
     }
   };
 
+  // Both lists share one page number, so Load waits for both first pages.
+  const settling = [customers, leads].some((list) => list.status === 'loading');
   const total = customers.total + leads.total;
   const shown = Math.min(page * PAGE_SIZE, customers.total) + Math.min(page * PAGE_SIZE, leads.total);
   return {
     customers: customers.rows, status: customers.status, leads: leads.rows, leadStatus: leads.status,
-    paging: { shown, total, more, onMore: loadMore },
+    paging: { shown, total, more: settling ? 'loading' : more, onMore: loadMore },
   };
 }
