@@ -13,6 +13,7 @@
  */
 
 const logger = require('./logger');
+const { noteMiss } = require('./read-misses');
 const { grassTypeLabel, normalizeGrassType, recordedGrassNamesBahia } = require('./lawn-grass-context');
 const { speedzoneOnStAugustine } = require('../config/speedzone-varieties');
 const { isLawnTreatmentServiceType } = require('./lawn-treatment-visit');
@@ -531,6 +532,7 @@ async function loadVisitGrassProfile(svc, knex, { strict = false } = {}) {
     return await readVisitGrassProfile(svc, knex, strict);
   } catch (err) {
     if (strict) throw err;
+    noteMiss();
     logger.warn?.(`[lawn-product-grass-warnings] profile load skipped for visit ${svc?.id}: ${err.message}`);
     return { grassType: null, otherGrasses: [] };
   }
@@ -542,6 +544,7 @@ async function grassBriefWarningsForVisit(svc, knex) {
     const profile = await loadVisitGrassProfile(svc, knex);
     return grassBriefWarnings(profile);
   } catch (err) {
+    noteMiss();
     logger.warn?.(`[lawn-product-grass-warnings] brief warnings skipped for visit ${svc?.id}: ${err.message}`);
     return null;
   }

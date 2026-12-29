@@ -6,6 +6,7 @@ import AmountTile, { useAmountTap } from './AmountTile';
 import { ProductSlides, useSlide } from './ProductList';
 import { Chip } from './FastCompleteParts';
 import SlideRow from './SlideRow';
+import { useDraftState } from '../../hooks/useSheetDraft';
 
 export const BORA_CARE_DILUTION_OPTIONS = Object.freeze([
   { value: '1:1 mix', label: '1:1', waterParts: 1, totalParts: 2, ratePerGalWater: 1 },
@@ -237,7 +238,7 @@ function applyConcentrateToProducts(rawVal, products, ctxProducts, makeRow) {
 
 export function useBoraCareSheetState(service, ctx, products, makeRow = null) {
   const enabled = isBoraCareSheetService(service);
-  const [state, setState] = useState(() => createInitialBoraCareState(service?.restoredFromUndo || null));
+  const [state, setState] = useDraftState('boraCare', () => createInitialBoraCareState(service?.restoredFromUndo || null));
   const hints = enabled ? (ctx?.dosageHints?.boraCare || null) : null;
   const bcRow = enabled ? findBoraCareRow(products) : null;
 

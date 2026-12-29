@@ -77,6 +77,38 @@ it("mixes weeds for 4 gallons, with Celsius in ounces for its cup", () => {
   expect(screen.getByRole("region", { name: "Check these first" })).toBeInTheDocument();
 });
 
+it("sets a one-time weed visit's add-on apart from its mix, at the same tank", () => {
+  const mix = WEEDS.mix.map((each) => (each.name === "Certainty Turf Herbicide" ? { ...each, addOn: true } : each));
+  show({ ...JAN, ways: [], whole: [], spots: [], seen: {}, weeds: { ...WEEDS, mix } });
+  tab("Spots");
+  fireEvent.click(screen.getByRole("button", { name: /Weeds/ }));
+  expect(card("FlowZone #1, 4 gal, 2,000 sq ft").getAllByRole("listitem")).toHaveLength(2);
+  expect(card("Add-on, same tank").getByText(/Certainty/)).toBeInTheDocument();
+});
+
+it("mixes a one-time weed visit for the whole lawn from the truck, and for the backpack under Spots", () => {
+  const card110 = { ...JAN, ways: ["Spray"], whole: [], spots: [], seen: {}, weeds: { ...WEEDS, onLawn: true } };
+  show(card110, { products: [], lawnSqft: 4800 });
+  tab("Spray");
+  expect(card("This lawn").getByText("0.408 oz")).toBeInTheDocument();
+  expect(card("This lawn").getByText("9.6 gal")).toBeInTheDocument();
+  expect(card("Full tank").getByText("4.68 oz")).toBeInTheDocument();
+  expect(card("Do not spray").getByText("Rain in the next 24 hours")).toBeInTheDocument();
+  tab("Spots");
+  fireEvent.click(screen.getByRole("button", { name: /Weeds/ }));
+  expect(card("FlowZone #1, 4 gal, 2,000 sq ft").getByText("0.17 oz")).toBeInTheDocument();
+  cleanup();
+  show(card110, { products: [] });
+  tab("Spray");
+  expect(screen.getByText("No lawn size on file")).toBeInTheDocument();
+});
+
+it("has no Spots step or spot sprayers on a one-time feeding", () => {
+  show({ ...JAN, weeds: null, spots: [], gear: { gloves: GEAR.gloves } });
+  expect(screen.getAllByRole("tab").map((each) => each.textContent)).toEqual(["Bring", "Check", "Spray", "Finish"]);
+  expect(screen.queryByRole("region", { name: "Spots" })).toBeNull();
+});
+
 it("puts what is on file first, gives a spot its 1 gallon amount, and keeps a held amount off", () => {
   show(JAN, { products: [{ name: "Velista", lawnDose: { rate: { ratePer1000: 0.5, unit: "oz", galPer1000: 2 } } }] });
   tab("Spots");

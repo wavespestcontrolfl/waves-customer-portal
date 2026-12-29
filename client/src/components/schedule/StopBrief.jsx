@@ -260,7 +260,7 @@ function SopRows({ services }) {
   );
 }
 
-function More({ services, memberBits, byService, loaded, failed, onSaved, onOpenDetails }) {
+function More({ services, memberBits, byService, loaded, onSaved, onOpenDetails }) {
   const past = memberBits.map((m) => m.facts?.past_visits).find(Array.isArray) || [];
   const sent = customerPhotoSets(memberBits);
   const sections = infoSections(services);
@@ -269,7 +269,6 @@ function More({ services, memberBits, byService, loaded, failed, onSaved, onOpen
       <h3 className="stop-brief-title">More</h3>
       <div className="stop-brief-card stop-brief-more">
         {!loaded && <p role="status" className="stop-brief-status">Loading the rest…</p>}
-        {failed && <p role="status" className="stop-brief-status">Some of this visit could not load.</p>}
         <HomeNoteSection request={adminFetch} stopKey={services.map((s) => s.id).join()} services={services} byService={byService} onSaved={onSaved} />
         <CustomerAskedSection memberBits={memberBits} />
         {services.map((s) => <VisitTextsSection key={s.id} service={s} byService={byService} request={adminFetch} />)}
@@ -295,6 +294,8 @@ export function StopBrief({ services, card = null, access = null, onOpenDetails,
     const { facts, accessFlags, brief } = byService[service.id]?.brief || {};
     return { service, facts, accessFlags, wdo: brief?.type === 'wdo_inspection' ? brief.brief : null };
   });
+  // A read behind the answer failed (`incomplete`), or no answer came: a missing line here is not proof there is nothing to know.
+  const missing = failed || services.some(({ id }) => byService[id]?.brief?.incomplete);
   const prices = services.map(({ id }) => ({ id, ...byService[id]?.brief?.price })).filter((price) => price.groups);
   const rows = briefRows([withCardNotes(services[0], card), ...services.slice(1)], memberBits, byService, useProductWarnings());
   return (
@@ -302,9 +303,10 @@ export function StopBrief({ services, card = null, access = null, onOpenDetails,
       {access}
       <div className="stop-brief" data-testid="stop-brief">
         <DoOnSiteSection memberBits={memberBits} style={{ marginBottom: 18 }} />
-        {rows.length > 0 && <section aria-label="Know">
+        {(rows.length > 0 || missing) && <section aria-label="Know">
           <h3 className="stop-brief-title">Know</h3>
-          <dl className="stop-brief-card">
+          {missing && <p role="alert" className="stop-brief-missing">Some of this visit could not load.</p>}
+          {rows.length > 0 && <dl className="stop-brief-card">
             {rows.map(({ key, label, text, source, warn, clamp }) => (
               <div key={key} className={warn ? 'stop-brief-row stop-brief-row--warn' : 'stop-brief-row'}>
                 {/* A long label breaks after its slash, never inside a word. */}
@@ -315,12 +317,12 @@ export function StopBrief({ services, card = null, access = null, onOpenDetails,
                 </dd>
               </div>
             ))}
-          </dl>
+          </dl>}
         </section>}
       </div>
       <div className="stop-brief"><StopPrice prices={prices} collect={moneyRow(services)} /></div>
       {children}
-      <More services={services} memberBits={memberBits} byService={byService} loaded={loaded} failed={failed} onSaved={reload} onOpenDetails={onOpenDetails} />
+      <More services={services} memberBits={memberBits} byService={byService} loaded={loaded} onSaved={reload} onOpenDetails={onOpenDetails} />
     </UiSurface>
   );
 }

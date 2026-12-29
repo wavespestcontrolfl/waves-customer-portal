@@ -28,6 +28,7 @@
  */
 
 const logger = require('./logger');
+const { noteMiss } = require('./read-misses');
 const { parseETDateTime, etCalendarDayOf, addETDays, etDateString, validCalendarDate } = require('../utils/datetime-et');
 
 const MAX_ITEMS = 8;
@@ -120,6 +121,7 @@ async function safely(name, read) {
   try {
     return await read();
   } catch (err) {
+    noteMiss();
     logger.warn(`[visit-customer-asked] ${name} unreadable: ${err?.code || err?.name || 'Error'}`);
     return [];
   }
@@ -450,7 +452,7 @@ async function customerAskedFacts(svc, dbh) {
   // The customer's stored access codes, read once for every screen below (the texts feature's own reader: every property's
   // codes and every filed code). A failed read returns no free-text item at all.
   const codes = await safeCodes(svc, dbh);
-  if (codes === false) return null;
+  if (codes === false) { noteMiss(); return null; }
   // The premises proof is read once for both portal sources; it never rejects (a failed read is "not single").
   const single = singlePremises(svc, dbh);
   const [lastDay, ...lists] = await Promise.all([

@@ -25808,6 +25808,7 @@ router.get(['/:id/visit-brief', '/:id/wdo-brief'], async (req, res, next) => {
           : facts;
         return { ...payload, facts: safeFacts };
       } catch (err) {
+        noteMiss();
         logger.warn(`[admin-schedule] visit-brief facts failed for ${svc.id}: ${err.message}`);
         return payload;
       }
@@ -25828,6 +25829,7 @@ router.get(['/:id/visit-brief', '/:id/wdo-brief'], async (req, res, next) => {
       try {
         awayWatch = await AwayWatch.awayWatchCardLines(db, svc.id);
       } catch (err) {
+        noteMiss();
         logger.warn(`[admin-schedule] visit-brief Away Watch lines failed for ${svc.id}: ${err.message}`);
       }
       return awayWatch ? { ...payload, awayWatch } : payload;
@@ -25837,6 +25839,7 @@ router.get(['/:id/visit-brief', '/:id/wdo-brief'], async (req, res, next) => {
     const withAccessFlags = async (payload) => {
       if (!require('../config/feature-gates').visitAccessCardsLive()) return payload;
       const accessFlags = await require('../services/visit-access-flags').accessFlagsFor(db, svc);
+      if (!accessFlags) noteMiss();
       return accessFlags && accessFlags.length ? { ...payload, accessFlags } : payload;
     };
     // GATE_TECH_VISIT_TEXTS: tells the Visit Brief to ask GET /:id/visit-texts. A flag only (no read), so gate off adds nothing.
@@ -25851,6 +25854,7 @@ router.get(['/:id/visit-brief', '/:id/wdo-brief'], async (req, res, next) => {
       try {
         out = await require('../services/home-note-photos').withPhotos(await require('../services/home-note').readHomeNote(svc));
       } catch (err) {
+        noteMiss();
         logger.warn(`[admin-schedule] visit-brief home note failed for ${svc.id}: ${err.message}`);
       }
       // No customer: no note and nothing more to check, the answer as before. Otherwise finalRecheck below runs, even with
@@ -25896,10 +25900,15 @@ router.get(['/:id/visit-brief', '/:id/wdo-brief'], async (req, res, next) => {
     const withPrice = async (payload) => {
       if (!priceAsked) return payload;
       const price = await require('../services/visit-price').visitPrice(svc).catch((err) => {
+        noteMiss();
         logger.warn(`[admin-schedule] visit-brief price failed for ${svc.id}: ${err.message}`);
       });
       return price ? { ...payload, price } : payload;
     };
+    // `incomplete`: a read above failed, so what it would have told is not on the answer and the Brief says so. Never on an answer
+    // withheld because the visit is another technician's now.
+    const { collectMisses, noteMiss, anyMissed } = require('../services/read-misses');
+    const saysMissing = (payload) => (anyMissed() ? { ...payload, incomplete: true } : payload);
     const finalRecheck = async (payload) => {
       const techHoldingCodes = isTechnicianRequest(req) && allowTechBriefAccessCodes;
       if (!(techHoldingCodes || priceAsked || homeNoteLooked || PrevisitBrief.visitFactsGateEnabled() || require('../services/away-watch').awayWatchLive() || require('../config/feature-gates').visitAccessCardsLive())) return payload;
@@ -25919,15 +25928,15 @@ router.get(['/:id/visit-brief', '/:id/wdo-brief'], async (req, res, next) => {
           : await recheckQ.first('scheduled_services.id');
         if (!stillOwned) return { brief: null };
         if (techHoldingCodes && !(await checkTechBriefCodeEligibility(stillOwned))) {
-          return stripCodesFromBriefPayload(payload);
+          return saysMissing(stripCodesFromBriefPayload(payload));
         }
-        return payload;
+        return saysMissing(payload);
       } catch (err) {
         logger.warn(`[admin-schedule] visit-brief final recheck failed for ${svc.id}: ${err.message}`);
-        return { brief: null };
+        return { brief: null, incomplete: true };
       }
     };
-    const answer = async (payload) => res.json(await finalRecheck(withVisitTexts(await withPrice(await withHomeNote(await withAwayWatch(await withAccessFlags(await withFacts(payload))))))));
+    const answer = async (payload) => res.json(await collectMisses(async () => finalRecheck(withVisitTexts(await withPrice(await withHomeNote(await withAwayWatch(await withAccessFlags(await withFacts(payload)))))))));
     if (!svc.pre_service_brief) return answer({ brief: null });
     // The kill switch outranks persisted state: with GATE_PREVISIT_BRIEF
     // off, generic visit briefs cached while the gate was on are WITHDRAWN

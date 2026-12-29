@@ -55,6 +55,7 @@ import { Button, Checkbox, Input, Select, buttonStyles, useUiDensity } from '../
 import useBackdate from '../../hooks/useBackdate';
 import useLockedConfirm from '../../hooks/useLockedConfirm';
 import '../../styles/tech-workflow.css';
+import { useDraftState } from '../../hooks/useSheetDraft';
 
 // The steppers' step, the full form's.
 const REENTRY_STEPS = { exterior: 5, interior: 15 };
@@ -205,7 +206,7 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
   requestRef.current = request;
   const isAdmin = enabled && getAdminUser()?.role === 'admin';
   const { spotFlagOn, viewFields: spotFlagView } = spotFlagConfig({ spotFlagEnabled, reviewMarker, fieldFindingContext, service, requestRef, isAdmin });
-  const [choice, setChoice] = useState(() => initialWrapUpChoice(service)); useClearOwnedSpotFlag(choice, fieldFindingContext, setChoice);
+  const [choice, setChoice] = useDraftState('wrapUp', () => initialWrapUpChoice(service)); useClearOwnedSpotFlag(choice, fieldFindingContext, setChoice);
   const composer = useVisitFollowUpComposerState(); useRestoreComposerDraft(composer, service);
   const { notice, setNotice, checking, aliveRef, runChecked } = useSubmitCheck(onChecking);
   const [, confirmDialog, confirm, runLocked] = useLockedConfirm();

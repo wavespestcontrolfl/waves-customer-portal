@@ -34,6 +34,7 @@
  */
 
 const logger = require('./logger');
+const { noteMiss } = require('./read-misses');
 
 const GRAZING = 'Labels say no grazing on the treated lawn and no clippings as feed: Stonewall, Prodiamine 65 WG, Merit 2F, Advion, Heritage G, Heritage WDG, Strobe 50WG, Headway, Strobe Pro SC, Headway G, T-Storm Flowable, T-Storm 2G. T-Storm names poultry.';
 const BIRDS = 'Toxic to birds: Topchoice (spread evenly to reduce the risk to birds) and Dylox.';
@@ -112,6 +113,7 @@ async function labelAnimalWarningsForVisit(svc, prefs, dbh) {
     }
     return warnings;
   } catch (err) {
+    noteMiss();
     logger.warn(`[lawn-label-animal-lines] warnings skipped for visit ${svc?.id}: ${err.message}`);
     return [];
   }

@@ -13,6 +13,7 @@
 .stop-brief-source { display: block; font-size: 14px; font-weight: 400; color: var(--text-secondary); }
 /* A warning is red words on the plain card: yellow is for buttons (owner 2026-12-24). */
 .stop-brief-row--warn dd { color: var(--waves-ring-alert); }
+.stop-brief-missing { margin: 0 0 8px; color: var(--waves-ring-alert); }
 .stop-brief-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .stop-brief-long {
   display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; width: 100%; min-height: 44px; padding: 0;

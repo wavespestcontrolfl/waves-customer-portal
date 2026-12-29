@@ -19,6 +19,7 @@ import PestProductLines from './PestProductLines';
 import ProductsHead from './ProductsHead';
 import { TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
 import { Input } from '../ui';
+import { useDraftRows, useDraftState } from '../../hooks/useSheetDraft';
 
 // The barrier tank is sized from the yard, never from the feet around the home.
 const NO_HOUSE_MIX = {};
@@ -43,8 +44,8 @@ function addedRow(product) {
 }
 
 function useProductRows(ctx) {
-  const [rows, setRows] = useState(() => protocolRows(ctx.products, ctx.mix, ctx.yardSqft));
-  const [yard, setYard] = useState(() => String(ctx.yardSqft || ''));
+  const [rows, setRows] = useDraftRows('rows', () => protocolRows(ctx.products, ctx.mix, ctx.yardSqft), { products: ctx.products, build: addedRow });
+  const [yard, setYard] = useDraftState('yard', () => String(ctx.yardSqft || ''));
   const [editingId, setEditingId] = useState(null);
   const scaleRows = useCallback((patches) => setRows((prev) => prev.map((row) => ({ ...row, ...patches[row.productId] }))), []);
   // A typed amount still leaves the tank's gallons there to tap.

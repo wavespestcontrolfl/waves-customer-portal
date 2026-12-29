@@ -11,6 +11,7 @@
 
 const db = require('../models/db');
 const logger = require('./logger');
+const { noteMiss } = require('./read-misses');
 const { etCalendarDayOf, etDateString } = require('../utils/datetime-et');
 const { validDateOnly, addDateOnlyDays } = require('../utils/date-only');
 const { savepointRead } = require('../utils/savepoint-read');
@@ -194,6 +195,7 @@ async function loadFungicideAlerts(knex, svc, visitDay) {
     const alerts = [group11Alert, ...(reached || []).map(formatSuccessiveAlert)].filter(Boolean);
     return { alerts, propertyId: propertyId || null };
   } catch (err) {
+    noteMiss();
     logger.warn?.(`[lawn-prespray-brief] fungicide check skipped for ${svc?.id}: ${err?.code || err?.name || 'Error'}`);
     return { alerts: [], propertyId: svc.property_id || null };
   }
@@ -230,6 +232,7 @@ async function loadCelsiusCapAlert(knex, svc, { propertyId, visitDay }) {
       text: `Celsius WG is at ${count}/${CELSIUS_ANNUAL_CAP} applications in the last 365 days. ${guidance}`,
     };
   } catch (err) {
+    noteMiss();
     logger.warn?.(`[lawn-prespray-brief] Celsius cap check skipped for ${svc?.id}: ${err?.code || err?.name || 'Error'}`);
     return null;
   }
@@ -386,6 +389,7 @@ async function loadRecentBlindSpotAlerts(knex, svc, { propertyId, visitDay }) {
     }
     return buildBlindSpotAlerts(lawnVisits, summarizeRecordProducts(productRows));
   } catch (err) {
+    noteMiss();
     logger.warn?.(`[lawn-prespray-brief] blind-spot check skipped for ${svc?.id}: ${err?.code || err?.name || 'Error'}`);
     return [];
   }
@@ -397,6 +401,7 @@ async function loadOptionalBaseMix(svc, knex, loadWindowGuidance) {
     const guidance = await loadWindowGuidance(knex, svc);
     return formatBaseMixSummary(guidance);
   } catch {
+    noteMiss();
     return { summary: null, holdAlerts: [] };
   }
 }
@@ -494,7 +499,7 @@ async function loadVisitPhotoBrief(knex, svc) {
     if (!assessment?.id) return null;
     const run = await savepointRead(knex, (k) => k('lawn_assessment_runs').where({ assessment_id: assessment.id }).orderBy('created_at', 'desc').first());
     return buildPreSprayPhotoBrief(run, assessment);
-  } catch { return null; }
+  } catch { noteMiss(); return null; }
 }
 
 function assemblePreSprayBrief(summary, alerts, photoBrief = null) {
@@ -513,6 +518,7 @@ async function loadEffectivePrefs(knex, customerId, propertyId, fallbackPrefs) {
     const res = await savepointRead(knex, (k) => readEffectivePreferences(k, customerId, propertyId));
     return res && !res.error && res.prefs ? res.prefs : fallbackPrefs;
   } catch {
+    noteMiss();
     return fallbackPrefs;
   }
 }
@@ -541,6 +547,7 @@ async function lawnPreSprayBriefForVisit(svc, opts) {
     ].filter(Boolean);
     return assemblePreSprayBrief(baseMix.summary, alerts, photoBrief);
   } catch (err) {
+    noteMiss();
     logger.warn?.(`[lawn-prespray-brief] brief skipped for ${svc.id}: ${err?.code || 'Error'}`);
     return null;
   }

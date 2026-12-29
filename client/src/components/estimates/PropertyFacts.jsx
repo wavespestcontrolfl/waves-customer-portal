@@ -23,6 +23,14 @@ function poolText({ hasPool, hasPoolCage, poolCageSize }) {
   return hasPool === 'YES' ? 'Yes, no cage' : 'No';
 }
 
+const BUILD_WORDS = { CBS: 'concrete block', MIXED: 'mixed walls' };
+// What the records or the pictures say the home is built of. A wood frame is what makes termites likelier.
+function buildRow({ constructionMaterial: walls, foundationType: base } = {}) {
+  const known = [walls, base && base !== 'UNKNOWN' && `${base} foundation`].filter((word) => word && word !== 'UNKNOWN');
+  const text = known.map((word) => BUILD_WORDS[word] || word.toLowerCase().replace(/_/g, ' ')).join(', ');
+  return text && { name: 'Built', facts: text[0].toUpperCase() + text.slice(1), problem: ['WOOD_FRAME', 'MIXED'].includes(walls) && 'Higher termite risk' };
+}
+
 // `number` and `options` are the two kinds of box. A box that no picked service reads is left out.
 function propertyRows(tool) {
   const { form } = tool;
@@ -45,7 +53,19 @@ function propertyRows(tool) {
       pickedServiceCanReadTreeDensity(form) && { field: 'treeDensity', label: 'Tree density', options: DENSITY },
       { field: 'landscapeComplexity', label: 'Complexity', options: COMPLEXITY }, { field: 'nearWater', label: 'Near water', options: YES_NO },
     ].filter(Boolean) },
-  ];
+    buildRow(tool.profile || undefined),
+  ].filter(Boolean);
+}
+
+// The satellite pictures the lookup already took, the whole home first, then closer, then the street around it.
+function HomePictures({ satellite }) {
+  const urls = ['closeUrl', 'superCloseUrl', 'ultraCloseUrl', 'microCloseUrl', 'wideUrl'].map((key) => satellite?.[key]).filter(Boolean);
+  if (!urls.length) return null;
+  return (
+    <div role="group" aria-label="Satellite pictures" tabIndex={0} className="u-scroll-strip flex gap-2 u-focus-ring">
+      {urls.map((url, index) => <img key={url} src={url} alt={`The home from above, ${index + 1} of ${urls.length}`} className="aspect-square w-44 shrink-0 rounded-[14px] border-hairline border-[var(--border-default)] object-cover md:w-auto md:min-w-0 md:flex-1" />)}
+    </div>
+  );
 }
 
 // Saved when the person leaves the box, so a half-typed size is never priced.
@@ -62,17 +82,24 @@ function NumberBox({ id, value, onSave, ...rest }) {
     onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); } }} {...rest} />;
 }
 
+const RowText = ({ row, open }) => (
+  <>
+    <span className="w-20 shrink-0 text-14 text-ink-secondary">{row.name}</span>
+    <span className="u-nums min-w-0 flex-1 text-16 text-ink-primary">
+      {!open && row.facts}
+      {row.problem && <span className="block text-14 text-alert-fg">{row.problem}</span>}
+    </span>
+  </>
+);
+
 function PropertyRow({ row, tool }) {
   const [open, setOpen] = useState(false);
+  if (!row.boxes) return <div className="flex min-h-12 items-center gap-2 px-4 py-2"><RowText row={row} /></div>;
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
     <div>
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex min-h-12 w-full items-center gap-2 px-4 py-2 text-left hover:bg-[var(--surface-hover)] u-focus-ring">
-        <span className="w-20 shrink-0 text-14 text-ink-secondary">{row.name}</span>
-        <span className="u-nums min-w-0 flex-1 text-16 text-ink-primary">
-          {!open && row.facts}
-          {row.problem && <span className="block text-14 text-alert-fg">{row.problem}</span>}
-        </span>
+        <RowText row={row} open={open} />
         <Chevron size={20} strokeWidth={1.8} aria-hidden className="shrink-0 text-ink-secondary" />
       </button>
       {open && (
@@ -103,6 +130,7 @@ export default function PropertyFacts({ tool }) {
         <h2 id="quick-property" className="m-0 text-18 font-medium text-ink-primary">Property</h2>
         {!known && <Button variant="primary" disabled={tool.busy} onClick={() => tool.lookup()}>Look up</Button>}
       </div>
+      {known && <HomePictures satellite={tool.satellite} />}
       {known && <Card className={RULES}>{propertyRows(tool).map((row) => <PropertyRow key={row.name} row={row} tool={tool} />)}</Card>}
     </section>
   );
