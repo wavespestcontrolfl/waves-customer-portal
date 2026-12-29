@@ -118,9 +118,16 @@ describe('a review request the server keeps', () => {
 test.each([[true, true], [false, false]])('an undone send with backfill %s opens as it was', async (backfill, checked) => {
   await open({ days: 10, service: { restoredFromUndo: { autoGenerateReport: true, requestReview: !backfill, ...(backfill ? { backfill } : {}) } } });
   expect(box().checked).toBe(checked);
-  if (!checked) return;
+  expect(wrapUp.fields().requestReview).toBe(!backfill);
+});
+
+test('a late review request turned off, then undone, stays off', async () => {
+  await open({ days: 7, preview: { ...PREVIEW, lateCloseAskKept: true }, service: { restoredFromUndo: { backfill: true, requestReview: false, autoGenerateReport: true } } });
+  expect(box().checked).toBe(true);
+  expect(wrapUp.fields().requestReview).toBe(false);
   fireEvent.click(box());
-  expect(wrapUp.fields().requestReview).toBe(true);
+  await act(async () => {});
+  expect(wrapUp.fields().requestReview).toBe(false);
 });
 
 test('the bait station visit finished with the pest visit is backdated too', () => {

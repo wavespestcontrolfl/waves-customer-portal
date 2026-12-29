@@ -100,8 +100,7 @@ function initialWrapUpChoice(service) {
     ...base,
     ...(typeof draft.includePayLink === 'boolean' ? { includePayLink: draft.includePayLink } : {}),
     ...(typeof draft.skipCardCharge === 'string' ? { skipCardCharge: draft.skipCardCharge } : {}),
-    // A backdated closeout has the ask off by itself: unchecked again, the ask is back on.
-    ...(typeof draft.requestReview === 'boolean' && draft.backfill !== true ? { requestReview: draft.requestReview } : {}),
+    ...(typeof draft.requestReview === 'boolean' ? { requestReview: draft.requestReview } : {}),
     ...(draft.reviewOptOutReason ? { reviewOptOutReason: draft.reviewOptOutReason } : {}),
     ...(draft.reviewTiming ? { reviewTiming: draft.reviewTiming } : {}),
     ...(note !== null ? { nextVisitNote: note } : {}),
