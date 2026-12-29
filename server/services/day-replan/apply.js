@@ -302,7 +302,7 @@ async function assertCustomerCommsFree(trx, row) {
  * `toStart` is checked as well as the current start: a visit may not be moved INTO the 24-hour reach either.
  */
 async function recheckVisit(trx, deps, {
-  id, dateStr, toStart, allowSameTechSameCustomer = false, lockSameNightAutoDispatch = false, sent24: preloadedSent24, manualSmsLocked: preloadedManualSms, proofreaderHeld: preloadedProofreaderHeld, movedByAutoDispatchToday: preloadedSameNight,
+  id, dateStr, toStart, makeRoomToldWindow = false, allowSameTechSameCustomer = false, lockSameNightAutoDispatch = false, sent24: preloadedSent24, manualSmsLocked: preloadedManualSms, proofreaderHeld: preloadedProofreaderHeld, movedByAutoDispatchToday: preloadedSameNight,
 }) {
   const visitHold = require('../visit-hold');
   const row = await trx('scheduled_services').where({ id }).first(
@@ -331,6 +331,7 @@ async function recheckVisit(trx, deps, {
     visitCounts: new Map(row.visit_id != null ? [[row.visit_id, mate ? 2 : 1]] : []),
     customerCounts: new Map(row.customer_id != null ? [[row.customer_id, sameCustomerRows.length > 0 ? 2 : 1]] : []),
     allowSameTechSameCustomer,
+    ...(makeRoomToldWindow ? { makeRoomToldWindow } : {}),
     otherTechSameCustomer: new Set(otherTechSameCustomer ? [id] : []),
     sent24,
     manualSmsLocked,

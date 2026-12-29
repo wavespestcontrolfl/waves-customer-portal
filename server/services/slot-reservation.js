@@ -63,6 +63,7 @@ const {
 } = require('./scheduling/customer-windows');
 const { lockTechDays } = require('./scheduling/tech-day-lock');
 const { capacityError, prepareArrivalCapacity, verifyArrivalCapacity, persistArrivalOrder } = require('./scheduling/arrival-route');
+const { proveRouteHour, keepProvenOrder } = require('./scheduling/booking-route-offers');
 const { serviceDurationMinutes } = require('./service-library');
 const { ONE_TIME_LAWN_KEYS, UNPICKED_KEY, LAWN_PEST_KEY, lawnTreatmentKey, mentionsLawnPest } = require('../config/one-time-lawn-names');
 const { bookedLawnName } = require('./scheduling/onetime-lawn-profile');
@@ -1894,6 +1895,13 @@ async function reserveSlot({
         });
       }
 
+      // GATE_BOOKING_ROUTE_OFFERS: this technician's own booked stops the clock-only probes below leave out, because the
+      // whole route was just driven with the new visit in it, under the same locks (no ids when it was not proven).
+      const probeSkipIds = makeRoom ? makeRoom.moveIds : (await proveRouteHour(trx, {
+        date, windowStart, techId, durationMinutes: effectiveDurationMinutes, point: holdPin, estimateId,
+        prospectiveService: reserveProspectiveService(serviceProfile, serviceType),
+      })).ids;
+
       // (service profile / duration / day-end / signature were all resolved
       // and verified ABOVE, right after the estimate row's state checks.)
 
@@ -1951,7 +1959,7 @@ async function reserveSlot({
           date,
           windowStart,
           windowEnd,
-          excludeServiceIds: [sameSlotHold.id, ...(makeRoom?.moveIds || [])],
+          excludeServiceIds: [sameSlotHold.id, ...probeSkipIds],
           includeHolds: false,
           technicianId: hourProbeTechnicianId(techId),
           // Travel gap (GATE_SLOT_TRAVEL_GAP): the same pin the fresh reserve
@@ -2069,7 +2077,7 @@ async function reserveSlot({
         .modify((q) => { if (techId) q.where('technician_id', techId); })
         .whereNotIn('status', NOT_A_ROUTE_STOP_STATUSES), 'scheduled_services')
         .andWhere(bookedVisitOrLiveHold)
-        .modify((q) => { if (makeRoom) q.whereNotIn('id', makeRoom.moveIds); })
+        .modify((q) => { if (probeSkipIds.length) q.whereNotIn('id', probeSkipIds); })
         .modify((q) => applyWindowOverlapFilter(q, windowStart, windowEnd))
         .first('id');
 
@@ -2145,7 +2153,7 @@ async function reserveSlot({
         windowEnd,
         includeHolds: false,
         technicianId: hourProbeTechnicianId(techId),
-        ...(makeRoom ? { excludeServiceIds: makeRoom.moveIds } : {}),
+        ...(probeSkipIds.length ? { excludeServiceIds: probeSkipIds } : {}),
         // Travel gap (GATE_SLOT_TRAVEL_GAP): the hold's own pin, resolved
         // above; null → buffer-only, never a skipped check. Same
         // expected-minutes credit and prospective service identity
@@ -2661,11 +2669,19 @@ async function commitReservation({
     // GATE_BOOKING_MAKE_ROOM: a make-room hold moves its chain now, so the probes below see the stops at their new hours.
     const makeRoomWritten = await moveMakeRoomStops(client, { row, estimate, serviceProfile, effectiveDurationMinutes, scheduledDate, useCapacity });
 
+    // GATE_BOOKING_ROUTE_OFFERS: the reserve's own route proof again, under this transaction's locks (reserveSlot).
+    const heldBlock = rowBlockMinutes(row, effectiveDurationMinutes);
+    const routeProof = await proveRouteHour(client, {
+      date: scheduledDate, windowStart, techId: useCapacity ? null : row.technician_id, point: row,
+      estimateId: row.source_estimate_id, durationMinutes: heldBlock.endMin - heldBlock.startMin,
+      prospectiveService: serviceProfile ? reserveProspectiveService(serviceProfile, row.service_type) : heldProspectiveService(row, estimate),
+    });
+
     if (windowEnd && !useCapacity) {
       const conflict = await require('./visit-hold').excludeHeld(client('scheduled_services')
         .where({ scheduled_date: scheduledDate })
         .modify((q) => { if (row.technician_id) q.where('technician_id', row.technician_id); })
-        .whereNot('id', scheduledServiceId)
+        .whereNotIn('id', [scheduledServiceId, ...routeProof.ids])
         .whereNotIn('status', NOT_A_ROUTE_STOP_STATUSES), 'scheduled_services')
         .andWhere((q) => {
           q.whereNull('reservation_expires_at')
@@ -2721,7 +2737,7 @@ async function commitReservation({
         date: scheduledDate,
         windowStart,
         windowEnd: probeWindowEnd,
-        excludeServiceIds: [scheduledServiceId],
+        excludeServiceIds: [scheduledServiceId, ...routeProof.ids],
         includeHolds: !!row._lapsed,
         technicianId: hourProbeTechnicianId(row.technician_id),
         // Travel gap: the pin reserveSlot stamped on the hold row, plus the
@@ -2815,7 +2831,10 @@ async function commitReservation({
     // Route check on saves: a hold nothing numbered gets its stop
     // number in this same save (the dispatcher's placement, inside `client`,
     // a transaction here). Arrival-window routing off: touches nothing. Never throws.
-    else await require('./scheduling/staff-save-route-check').placeAcceptedVisit(client, { serviceId: scheduledServiceId });
+    else {
+      await require('./scheduling/staff-save-route-check').placeAcceptedVisit(client, { serviceId: scheduledServiceId });
+      await keepProvenOrder(client, routeProof, scheduledServiceId);
+    }
     // Two-treatment package (cockroach / flea): graduating the hold IS the
     // booking, so visit 2 books here for both estimate-accept branches and
     // one-tap — gate-dark, savepoint-isolated, no-op for every other
@@ -3413,13 +3432,18 @@ async function extendReservation({ estimateId, scheduledServiceId, holdMinutes =
     // below (fails closed). An extend is how a customer keeps a hold while paying, so refusing every extend would drop
     // the hold at the page's first refresh.
     const { makeRoom, refused: makeRoomRefused } = await extendMakeRoomState(trx, { row, estimate, rowUnderCapacity, scheduledDate, windowStart, windowEnd });
+    // GATE_BOOKING_ROUTE_OFFERS: the reserve's own route proof again, as at the accept.
+    const probeSkipIds = makeRoom ? makeRoom.moveIds : (await proveRouteHour(trx, {
+      date: scheduledDate, windowStart, techId: rowUnderCapacity ? null : row.technician_id, durationMinutes: extendWindowMinutes,
+      point: row, estimateId, prospectiveService: heldProspectiveService(row, estimate),
+    })).ids;
     const clash = rowUnderCapacity ? [] : await findConflictingVisits({
       db: trx,
         includeInterviews: true,
       date: scheduledDate,
       windowStart,
       windowEnd,
-      excludeServiceIds: [row.id, ...(makeRoom?.moveIds || [])],
+      excludeServiceIds: [row.id, ...probeSkipIds],
       includeHolds: alreadyLapsed,
       technicianId: hourProbeTechnicianId(row.technician_id),
       // Same expected-minutes credit find-time/filterCollidingSlots

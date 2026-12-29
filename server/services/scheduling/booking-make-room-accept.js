@@ -44,6 +44,17 @@ async function lockMakeRoomStops(trx, payload) {
 }
 
 /**
+ * GATE_BOOKING_ROUTE_OFFERS: a moved stop whose 24-hour text already went out keeps it as sent. The reminder row follows the
+ * visit through a database trigger that also arms the text again, and the owner wants no second text. Written in the
+ * move's own transaction; `sent` was read under the customer locks recheckVisit took, so no text goes out in between.
+ */
+async function keepSentTexts(trx, sent) {
+  for (const row of sent) {
+    await trx('appointment_reminders').where({ id: row.id }).update({ reminder_24h_sent: true, reminder_24h_sent_at: row.reminder_24h_sent_at });
+  }
+}
+
+/**
  * The chain's moves, written inside the caller's transaction: every moved stop is re-checked, then written with its
  * reschedule_log row, then the final state must pass the occupancy predicate. Throws the apply.js codes untouched
  * (isRefusalCode); the caller turns them into the ordinary slot-taken answer, and its rollback undoes every write.
@@ -56,7 +67,11 @@ async function writeMakeRoomMoves(trx, { dateStr, techId, payload, deps = null, 
   const preloaded = typeof apply._internals.preloadRecheckSets === 'function'
     ? await apply._internals.preloadRecheckSets(trx, writerDeps, { moveIds: moves.map((m) => m.id), dateStr })
     : {};
-  for (const move of moves) await apply._internals.recheckVisit(trx, writerDeps, { id: move.id, dateStr, toStart: move.toStart, ...preloaded });
+  const makeRoomToldWindow = require('./booking-route-offers').bookingRouteOffersOn();
+  for (const move of moves) await apply._internals.recheckVisit(trx, writerDeps, { id: move.id, dateStr, toStart: move.toStart, makeRoomToldWindow, ...preloaded });
+  const sent = makeRoomToldWindow
+    ? await trx('appointment_reminders').whereIn('scheduled_service_id', moves.map((m) => m.id)).where({ reminder_24h_sent: true }).select('id', 'reminder_24h_sent_at')
+    : [];
   const rows = await trx('scheduled_services').whereIn('id', moves.map((move) => move.id)).select('id', 'window_end');
   const openEnd = new Map(rows.map((row) => [String(row.id), row.window_end == null]));
   const written = await apply._internals.writeMoves(trx, writerDeps, {
@@ -65,6 +80,7 @@ async function writeMakeRoomMoves(trx, { dateStr, techId, payload, deps = null, 
     initiator: MOVED_BY,
     reasonCode: MOVED_BY,
   });
+  await keepSentTexts(trx, sent);
   const extraExclude = Array.isArray(excludeServiceIds) && excludeServiceIds.length ? { excludeServiceIds } : {};
   await apply._internals.assertNoClash(trx, writerDeps, { dateStr, techId, written, ...extraExclude });
   return written;

@@ -2468,6 +2468,23 @@ shape, `slotId` format, signature policy (`MAKE_ROOM_OFFER_POLICY`) and the
 client. `/reserve`, `/extend` and the accept do not read the day rule: their
 proof, locks, writes and refusals are the same, so turning the gate off never
 strands a hold. No text, email or call goes out.
+**Estimate picker, route-proven hours (`GATE_BOOKING_ROUTE_OFFERS=true`, owner
+2026-12-28 "Yes"; ships dark: off leaves every route byte-identical; hour mode
+only).** `GET /api/public/estimates/:token/available-slots` and `/find-slots`
+(and the 409 refresh on `/reserve`) may also list an hour that already holds
+one nearby stop, or that is too close to a neighbour by the clock, when the
+driven route keeps every told arrival window; and they leave out an hour that
+adds 20 or more drive minutes over the best hour of the same day. A day never
+leaves the list. The slot's payload shape, `slotId` format and signature are
+the ordinary ones, and nothing about the other stop reaches the client.
+`/reserve`, `/extend` and the accept drive the route again under their locks;
+an hour that no longer proves gets the ordinary slot-taken answer, and so does
+a hold on a shared hour after the gate goes off. The counts in
+`metadata.firstDayAvailability` follow the list. With the gate on, the
+make-room move of the entries above may also slide a stop whose 24-hour text
+is due or sent, later only and within 2 hours of the first told hour, and move
+a stop not told an hour earlier. Auth, token rules, rate limits and error
+codes are unchanged. No text, email or call goes out.
 **Estimate picker, service-line map live (`GATE_SERVICE_LINE_MAP=live`, roadmap
 build 4, owner 2026-10-30; ships dark: `shadow`, the prod value, and every other
 value leave these routes byte-identical, with no extra query).**
