@@ -106,12 +106,14 @@ function groupRows(rows, campaigns) {
 
 // Google mixes Performance Max calls into the Local Services leads, so their cost per lead cannot be told apart. The
 // sync marks that for the days it reads again each night only: `localKnown` is whether the period is inside them.
+const costKnown = (campaign, localKnown) => campaign.platform !== 'google_lsa' || (localKnown && campaign.metadata?.performance_max_present !== true);
+
 function byCampaign(groups, campaigns, localKnown) {
   return [...groups].map(([key, list]) => {
     const campaign = campaigns.find((c) => c.id === key);
     return {
       key, name: campaign?.campaign_name || null, platform: campaign?.platform || key, spend: cents(add(list, 'spend')), leads: add(list, 'leads'),
-      costKnown: Boolean(campaign) && (campaign.platform !== 'google_lsa' || (localKnown && campaign.metadata?.performance_max_present !== true)),
+      costKnown: Boolean(campaign) && costKnown(campaign, localKnown),
     };
   }).filter(({ spend, leads }) => spend > 0 || leads > 0);
 }
@@ -124,15 +126,17 @@ async function ppcCharts(period, now = new Date()) {
   if (!buckets.length) return { ...feed, buckets, campaigns: [], steps: { leads: 0, booked: 0, paid: 0 }, services: [], each: {} };
   const [since, until] = [buckets[0].start, buckets.at(-1).end];
   const [{ rows, totals, services, leads_booked: booked }, campaigns] = await Promise.all([
-    adResults({ since, until }), db('ad_campaigns').select('id', 'campaign_name', 'platform', 'daily_budget_current', 'metadata'),
+    adResults({ since, until, listMax: Infinity }), db('ad_campaigns').select('id', 'campaign_name', 'platform', 'campaign_type', 'daily_budget_current', 'metadata'),
   ]);
   const budgets = await budgetDays(campaigns, since, until);
   const groups = groupRows(rows, campaigns);
+  const localKnown = since >= rebuildWindow(now).since;
   const rowsOf = (id) => groups.get(id) || [];
   const bucketsOf = (id) => spendByBucket(buckets, rowsOf(id), budgets.filter(({ campaign }) => campaign === id));
   return {
-    ...feed, buckets: spendByBucket(buckets, rows, budgets), each: await campaignCharts({ campaigns, since, until, rowsOf, bucketsOf }),
-    campaigns: byCampaign(groups, campaigns, since >= rebuildWindow(now).since),
+    ...feed, buckets: spendByBucket(buckets, rows, budgets),
+    each: await campaignCharts({ campaigns, since, until, now, rowsOf, bucketsOf, knownFor: (campaign) => costKnown(campaign, localKnown) }),
+    campaigns: byCampaign(groups, campaigns, localKnown),
     steps: { leads: totals.leads, booked, paid: totals.paid_customers },
     services: services.map(({ line, leads }) => ({ name: serviceName(line), leads })).sort((a, b) => b.leads - a.leads),
   };

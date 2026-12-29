@@ -8,6 +8,9 @@ const { parseETDateTime } = require('../../utils/datetime-et');
 const { addStaffWorkDays } = require('../../utils/staff-time-work-date');
 const { inferServiceLine } = require('../../utils/service-line-infer');
 
+// As in budget-manager.js: only a Search campaign has searches, and showings it missed.
+const SEARCH_TYPES = new Set(['2', 'SEARCH', 'google_search']);
+const FRESH_MS = 48 * 60 * 60 * 1000; // as in campaign-advisor.js
 const SEARCHES = 4; // searches named one by one; the rest are one row
 const OWN_NAME = /\bwaves\b/i;
 const add = (rows, of) => rows.reduce((all, row) => all + (Number(row[of]) || 0), 0);
@@ -57,6 +60,13 @@ function sold(customers) {
   return [...kinds.values()].sort((a, b) => b.customers - a.customers);
 }
 
+// null when no complete sync ran in the last two days: old searches are not the last 30 days.
+async function loadTerms(now) {
+  const mark = await db('system_settings').where({ key: 'ads.search_terms.last_synced_at' }).first();
+  if (!mark?.value || new Date(mark.value) < new Date(now - FRESH_MS)) return null;
+  return db('ad_search_terms').where('updated_at', '>=', new Date(mark.value)).where('cost', '>', 0).select('campaign_id', 'search_term', 'cost', 'clicks');
+}
+
 const lsaLeads = (since, until) => db('lsa_leads')
   .where('lead_created_at', '>=', parseETDateTime(`${since}T00:00`)).where('lead_created_at', '<', parseETDateTime(`${addStaffWorkDays(until, 1)}T00:00`))
   .select(
@@ -64,22 +74,24 @@ const lsaLeads = (since, until) => db('lsa_leads')
     ...['calls', 'messages', 'bookings'].map((type) => db.raw(`COUNT(*) FILTER (WHERE lead_type = '${type}')::int AS ${type}`)),
   ).first();
 
-/** `rowsOf(id)` is a campaign's ad results and `bucketsOf(id)` its spend and budget over time. */
-async function campaignCharts({ campaigns, since, until, rowsOf, bucketsOf }) {
+/** `rowsOf(id)` is a campaign's ad results, `bucketsOf(id)` its spend and budget over time, `knownFor(campaign)` whether its spend and leads are for the same ads. */
+async function campaignCharts({ campaigns, since, until, now, rowsOf, bucketsOf, knownFor }) {
   const local = campaigns.filter((c) => c.platform === 'google_lsa');
   const [days, terms, google] = await Promise.all([
     db('ad_performance_daily').whereBetween('date', [since, until]).select('campaign_id', 'impressions', 'impression_share', 'lost_is_budget', 'lost_is_rank'),
-    db('ad_search_terms').where('cost', '>', 0).select('campaign_id', 'search_term', 'cost', 'clicks'),
+    loadTerms(now),
     local.length === 1 ? lsaLeads(since, until) : null,
   ]);
   const own = (list, id) => list.filter((row) => row.campaign_id === id);
-  return Object.fromEntries(campaigns.map(({ id, platform }) => {
+  return Object.fromEntries(campaigns.map((campaign) => {
+    const { id, platform } = campaign;
+    const isSearch = platform === 'google_ads' && SEARCH_TYPES.has(String(campaign.campaign_type ?? ''));
     const rows = rowsOf(id);
     return [id, {
-      buckets: bucketsOf(id), spend: cents(add(rows, 'spend')), collected: cents(add(rows, 'paid90')),
+      buckets: bucketsOf(id), known: knownFor(campaign), spend: cents(add(rows, 'spend')), collected: cents(add(rows, 'paid90')),
       shown: add(own(days, id), 'impressions'), clicks: add(rows, 'clicks'), leads: add(rows, 'leads'), booked: add(rows, 'booked'),
       sold: sold(rows.flatMap((row) => row.customers)),
-      ...(platform === 'google_ads' && { missed: missed(own(days, id)), searches: searches(own(terms, id)) }),
+      ...(isSearch && { missed: missed(own(days, id)), searches: terms && searches(own(terms, id)) }),
       ...(platform === 'google_lsa' && { google }),
     }];
   }));

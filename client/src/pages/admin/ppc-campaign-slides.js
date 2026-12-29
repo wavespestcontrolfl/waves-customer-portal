@@ -31,6 +31,7 @@ function clicks(own) {
 
 // The sync keeps the last 30 days of searches, whatever time is picked, so the headline says so. Google leaves out rare ones.
 function searches({ searches: list }) {
+  if (!list) return { say: "The searches from Google are out of date" };
   const all = sum(list, (s) => s.spend);
   if (!all) return { say: "No searches cost you money in the last 30 days" };
   const [own, top] = [list.find((s) => s.own), list.find((s) => !s.own && !s.rest)];
@@ -80,22 +81,24 @@ function sold({ sold: list }) {
   };
 }
 
-function collected({ spend: spent, collected: paid }) {
+// Google mixes Performance Max calls into the Local Services leads, so what that spend alone brought in is not known.
+function collected({ spend: spent, collected: paid, known }) {
   if (!spent && !paid) return { say: "Nothing spent or collected yet" };
   const rows = [row("Spent", "Spent", spent, CHART_BAR_SOFT, money(spent)), row("Collected", "Collected", paid, CHART_BAR, money(paid))];
   if (!paid) return { say: `Nothing collected yet from ${money(spent)} in ads`, rows };
-  return { say: spent ? `Each $1 spent brought in $${(paid / spent).toFixed(2)}` : `${money(paid)} collected`, rows };
+  return { say: spent && known ? `Each $1 spent brought in $${(paid / spent).toFixed(2)}` : `${money(paid)} collected`, rows };
 }
 
-const TABS = {
-  google_ads: [["Clicks", clicks], ["Searches", searches], ["Missed", missed]],
-  google_lsa: [["Leads", googleLeads]],
-};
+// Only a Search campaign has `searches` in its feed.
+function tabs(own, platform) {
+  if (platform === "google_lsa") return [["Leads", googleLeads]];
+  return [["Clicks", clicks], ...("searches" in own ? [["Searches", searches], ["Missed", missed]] : [])];
+}
 
 /** A campaign's charts: Spend first, Money last, and between them what its kind of ad can tell. */
 export function campaignSlides(feed, { id, platform }) {
   const own = feed?.each?.[id];
   if (!own) return null;
-  return [["Spend", () => spendSlide(feed, own)], ...(TABS[platform] || [["Clicks", clicks]]), ["Sold", sold], ["Money", collected]]
+  return [["Spend", () => spendSlide(feed, own)], ...tabs(own, platform), ["Sold", sold], ["Money", collected]]
     .map(([name, build]) => ({ name, ...build(own) }));
 }

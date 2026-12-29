@@ -3,7 +3,7 @@ import { campaignSlides } from "./ppc-campaign-slides";
 
 const EACH = {
   buckets: [{ start: "2026-12-12", end: "2026-12-18", spend: 22, budget: 35 }, { start: "2026-12-19", end: "2026-12-25", spend: 26, budget: 35 }],
-  spend: 48, collected: 120, shown: 160, clicks: 32, leads: 4, booked: 2,
+  known: true, spend: 48, collected: 120, shown: 160, clicks: 32, leads: 4, booked: 2,
   sold: [{ name: "Pest plan", recurring: true, customers: 2 }, { name: "Termite bond", recurring: true, customers: 1 }, { name: "Lawn one-time", recurring: false, customers: 1 }],
   missed: { shown: 0.6, budget: 0.1, rank: 0.3 },
   searches: [{ term: "Your own name", spend: 30, clicks: 9, own: true }, { term: "pest control venice", spend: 8, clicks: 1 }, { term: "All other searches", spend: 2, clicks: 3, rest: true }],
@@ -22,7 +22,9 @@ it("opens each chart with its point, and gives each kind of ad its own tabs", ()
     ["Sold", "3 of 4 ad customers bought recurring service"], ["Money", "Each $1 spent brought in $2.50"],
   ]);
   expect(Object.keys(slides({}, "google_lsa"))).toEqual(["Spend", "Leads", "Sold", "Money"]);
-  expect(Object.keys(slides({}, "facebook"))).toEqual(["Spend", "Clicks", "Sold", "Money"]);
+  const { searches, missed, ...display } = EACH;
+  const feed = { unit: "week", unfinished: false, buckets: [], each: { c: display } };
+  expect([searches, missed].every(Boolean) && campaignSlides(feed, { id: "c", platform: "google_ads" }).map((s) => s.name)).toEqual(["Spend", "Clicks", "Sold", "Money"]);
   expect(campaignSlides(undefined, { id: "c" })).toBeNull();
 });
 
@@ -36,6 +38,11 @@ it("names the search that cost the most when it is not mostly the company's own 
   expect(lines(slides({ searches: list }).Searches)).toEqual([["Your own name", "$2, 1 click"], ["pest control venice", "$8, 1 click"]]);
   expect(says("Searches", { searches: [] })).toBe("No searches cost you money in the last 30 days");
   expect(says("Searches", { searches: [{ term: "All other searches", spend: 2, clicks: 3, rest: true }] })).not.toContain("own name");
+});
+
+it("gives no return on spend that Google mixes with other ads, and no old searches", () => {
+  expect(says("Money", { known: false }, "google_lsa")).toBe("$120 collected");
+  expect(slides({ searches: null }).Searches).toEqual({ name: "Searches", say: "The searches from Google are out of date" });
 });
 
 it("shows what Local Services charged for", () => {
