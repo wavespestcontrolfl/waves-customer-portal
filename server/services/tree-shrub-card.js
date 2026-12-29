@@ -12,6 +12,7 @@ const { labelGloves } = require('../config/label-gloves');
 const { EQUIPMENT_STEPS } = require('../config/equipment-steps');
 const reference = require('../config/tree-shrub-field-guide.json');
 const palmSizes = require('../../shared/palm-feed-sizes.json');
+const { genericFirst } = require('../../shared/generic-first.cjs');
 
 // What a technician sees, and what treats it: the first of the month's own products in this order. `row` picks the rate for that find.
 const FINDS = [
@@ -34,7 +35,7 @@ const STOP = {
   tristar: ['Bees on the plant', WEEK, '4 sprays already this year', 'Hard (armored) scale', 'Fruit trees with fruit'],
   mainspring: ['Plants in flower, or bees on them', 'In the rain', WEEK, 'Mixed with a sticker'],
   tritek: ['Hotter than 90°F', 'Cold snap in the next 7 days', 'Thirsty plants', 'Plants the label lists as sensitive to oil', 'Mixed with fertilizer, sulfur, captan, carbaryl or dimethoate'],
-  floramite: ['Bees in the area', '2 sprays already this year', 'Used in either of the last 2 mite sprays here', 'Broad, rust or flat mites'],
+  floramite: ['Bees in the area', '2 sprays already this year, either product', 'Used in either of the last 2 mite sprays here', 'Broad, rust or flat mites'],
   acelepryn: [WEEK, 'Rain in the next 48 hours'],
   conserve: ['Flowers bees may visit in the next 3 hours', WEEK, 'Used here the last 2 times'],
   dipel: ['Rain in the next 24 hours', 'Onto water'],
@@ -83,10 +84,12 @@ function findsOf(keys, labels) {
   return FINDS.flatMap(({ see, use, row }) => {
     const key = use.find((each) => keys.includes(each));
     if (!key) return [];
-    const { name, mixRates } = named(key);
+    const { name: brand, generic, mixRates } = named(key);
+    const { name, tag, swapped } = genericFirst(brand, generic);
     const rates = row ? mixRates.filter(({ where }) => row.test(where)) : mixRates;
     const { epa } = mixRates[0];
-    return [{ see, key, name, picture: pictureOf(key), labelUrl: labels.get(epa) || null, gloves: GLOVES[labelGloves({ epa_reg_number: epa })] || 'nitrile', stop: STOP[key], most: MOST[key] || [], how: HOW[key] || [],
+    return [{ see, key, name: name + tag, picture: pictureOf(key), labelUrl: labels.get(epa) || null, labelName: swapped ? `${brand} label` : 'Label', // the link is the brand's
+       gloves: GLOVES[labelGloves({ epa_reg_number: epa })] || 'nitrile', stop: STOP[key], most: MOST[key] || [], how: HOW[key] || [],
       rates: (rates.length ? rates : mixRates).map(({ where, dose, perGallon, smallSprayer }) => ({ where, dose, perGallon, smallSprayer })) }];
   });
 }
