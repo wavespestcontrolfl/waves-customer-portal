@@ -7,6 +7,7 @@ import YEAR from "../../../../shared/tree-shrub-year.json";
 import { formatMeasuredRange } from "../../lib/mix-amount";
 import { formatETDateOnly } from "../../lib/timezone";
 import ProductPhoto from "../ProductPhoto";
+import { PestPhotoStrip, PestPhotoThumb } from "../tech/PestPhotos";
 import { useEquipmentSteps } from "../schedule/EquipmentSection";
 import { ProductWarning, useProductWarnings, useQuiet } from "../ProductWarnings";
 import { scoopText } from "../admin/MixParts";
@@ -39,24 +40,25 @@ function Bring({ card, layer }) {
   const [opens, page] = useEquipmentSteps(steps, layer);
   const spread = due(card);
   const special = [...new Set(finds.map((find) => find.gloves))].filter((key) => key !== "nitrile");
+  const eyewear = finds.filter((find) => find.eyewear);
   const usedFor = (key) => `For ${[...new Set(finds.filter((find) => find.gloves === key).map((find) => find.name))].join(", ")}`;
   return <>
     {spread.length > 0 && <RowCard title={home ? "Spread" : "Spread, if due"}>
-      {spread.map((product) => <Item key={product.key} url={product.picture} name={product.name} note={product.use} value={pounds(product)} />)}
+      {spread.map((product) => <Item key={product.key} url={product.picture} name={product.name} value={pounds(product)} />)}
       {spread.some(({ kind }) => kind === "beds") && <Item url={pictures.handSpreader} name="Hand spreader" onOpen={opens("handSpreader", "Hand spreader")} />}
       <Item name="1 lb scoop" />
+      <Item url={pictures.blower} name="Leaf blower" />
     </RowCard>}
     <RowCard title="Spray">
-      <Item url={pictures.bg} name="B&G" note="1 or 2 plants" onOpen={opens("bg", "B&G")} />
-      <Item url={pictures.flowzone} name="FlowZone #2 or #3" note="3 plants or more" onOpen={opens("flowzone", "FlowZone #2 or #3")} />
+      <Item url={pictures.bg} name="B&G" onOpen={opens("bg", "B&G")} />
+      <Item url={pictures.flowzone} name="FlowZone #2 or #3" onOpen={opens("flowzone", "FlowZone #2 or #3")} />
     </RowCard>
     <RowCard title="Safety">
       <Item url={pictures.gloves} name="Nitrile gloves" />
       {special.map((key) => <Item key={key} url={pictures[GLOVES[key].picture]} name={GLOVES[key].name} note={usedFor(key)} />)}
-      <Item url={pictures.glasses} name="Safety glasses" />
+      {eyewear.length > 0 && <Item url={pictures.glasses} name="Safety glasses" note={`Only for ${eyewear.map((find) => find.name).join(", ")}`} />}
     </RowCard>
     <RowCard title="Site">
-      <Item url={pictures.blower} name="Leaf blower" />
       <Item url={pictures.sign} name="Yard sign" />
     </RowCard>
     {page}
@@ -147,9 +149,11 @@ function Find({ find, pictures, guide, products, onBack }) {
   const forPlants = find.rates.length > 1;
   const gloves = GLOVES[find.gloves];
   return <>
+    <PestPhotoStrip photos={find.photos} name={find.see} />
     <RowCard title={find.see}>
       <Item url={find.picture} name={find.name} value={pounds(find)} />
       <Item url={pictures[gloves.picture]} name={gloves.name} note={gloves.note} />
+      {find.eyewear && <Item url={pictures.glasses} name="Safety glasses" />}
       {find.labelUrl && <OpenRow name={find.labelName} href={find.labelUrl} />}
     </RowCard>
     {warnings.map((text) => <p key={text} role="alert" className="m-0 font-medium text-alert-fg">{text}</p>)}
@@ -167,7 +171,7 @@ function Find({ find, pictures, guide, products, onBack }) {
 const Treat = ({ card, onStep, onFind }) => (
   <RowCard title="What do you see?">
     <OpenRow name="Nothing" note="No spray today" onOpen={() => onStep("Finish")} />
-    {card.finds.map((find) => <Item key={find.see} url={find.picture} name={find.see} note={find.name} onOpen={() => onFind(find.see)} />)}
+    {card.finds.map((find) => <OpenRow key={find.see} picture={find.photos?.length ? <PestPhotoThumb photo={find.photos[0]} /> : <Picture url={find.picture} />} name={find.see} note={find.name} onOpen={() => onFind(find.see)} />)}
     <OpenRow name="Something else" note="Photo and call the office" />
   </RowCard>
 );

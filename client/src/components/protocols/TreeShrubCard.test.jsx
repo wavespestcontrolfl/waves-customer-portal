@@ -37,6 +37,29 @@ it("walks the home's own amounts from Bring to the next visit", () => {
   expect(part("Next visit").getByText("March 4")).toBeInTheDocument();
 });
 
+it("brings the blower only to spread granules, and safety glasses only for a product whose label asks for them", () => {
+  show();
+  expect(part("Spread").getByText("Leaf blower")).toBeInTheDocument();
+  expect(part("Site").getByText("Yard sign")).toBeInTheDocument();
+  expect(screen.queryByText("Safety glasses")).toBeNull();
+  cleanup();
+  show({ spread: [], finds: [find("Whitefly"), find("Root rot on file", { name: "Reliant", eyewear: true })] });
+  expect(screen.queryByText("Leaf blower")).toBeNull();
+  expect(part("Safety").getByText("Only for Reliant")).toBeInTheDocument();
+  step("Treat");
+  fireEvent.click(screen.getByRole("button", { name: /Root rot/ }));
+  expect(part("Root rot on file").getByText("Safety glasses")).toBeInTheDocument();
+});
+
+it("shows the pest, not the product, in the list and on its page", () => {
+  show({ finds: [find("Whitefly", { photos: [{ id: "ficus-whitefly-1", photoUrl: "/whitefly.webp", caption: "Pale, flat young ones" }] })] });
+  step("Treat");
+  const row = screen.getByRole("button", { name: /Whitefly/ });
+  expect(within(row).getByTestId("pest-photo-thumb")).toBeInTheDocument();
+  fireEvent.click(row);
+  expect(screen.getByRole("button", { name: /Enlarge photo: Whitefly/ })).toBeInTheDocument();
+});
+
 it("opens how to run each sprayer and the hand spreader", () => {
   const steps = (line) => [{ title: "Start", lines: [line], ordered: true }];
   show({ steps: { bg: steps("Tighten the cap."), flowzone: steps("Put in a charged battery."), handSpreader: steps("Weigh the product.") } });

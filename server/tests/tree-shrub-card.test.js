@@ -37,6 +37,14 @@ test('January in the library: what goes down, what treats each find, and no amou
   expect(card.finds.find(({ key }) => key === 'tritek').gloves).toBe('nitrile');
 });
 
+test('each find shows pictures of what to look for, and only root rot needs eyewear', async () => {
+  const finds = (await Promise.all(program.visits.map(({ month }) => cardOf(month)))).flatMap((card) => card.finds);
+  const without = [...new Set(finds.filter(({ photos }) => !photos.length).map(({ see }) => see))];
+  expect(without.sort()).toEqual(['Beds that need feeding, on file', 'Borers']);
+  expect(finds.find(({ see }) => see === 'Whitefly').photos.map(({ id }) => id)).toEqual(['ficus-whitefly-1', 'spiraling-whitefly-1']);
+  expect([...new Set(finds.filter(({ eyewear }) => eyewear).map(({ key }) => key))]).toEqual(['reliant']);
+});
+
 test('a visit has the pounds of the dose plan, or why a product is skipped today', async () => {
   dosePlanForCard.mockResolvedValue({ treeShrubPlan: { beds: { sqft: 2000, confirmed: true }, palms: { small: 2, medium: 3, large: 1 }, palmsOnFile: null,
     doses: [{ productId: 'snap', lb: 6.9, scoops: 6.5, skip: null }, { productId: 'palm', lb: 6, scoops: 6, skip: 'Too soon.' }] } });

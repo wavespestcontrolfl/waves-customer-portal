@@ -9,24 +9,26 @@ const { documentLink } = require('./protocol-product-documents');
 const { dosePlanForCard, BED_CUPS } = require('./tree-shrub-dose-plan');
 const { dueKeyFor } = require('./tree-shrub-fast-context');
 const { labelGloves } = require('../config/label-gloves');
+const { photosForSpecies } = require('./species-library-photos');
 const { EQUIPMENT_STEPS } = require('../config/equipment-steps');
 const reference = require('../config/tree-shrub-field-guide.json');
 const palmSizes = require('../../shared/palm-feed-sizes.json');
 const { genericFirst } = require('../../shared/generic-first.cjs');
 
 // What a technician sees, and what treats it: the first of the month's own products in this order. `row` picks the rate for that find.
+// `looks`: the Pest ID entries whose pictures show it. With none, its row has the product's picture.
 const FINDS = [
-  { see: 'Whitefly', use: ['tristar', 'mainspring'], row: /whitefl/i },
-  { see: 'Mealybugs', use: ['tristar'], row: /mealybug/i },
-  { see: 'Aphids', use: ['tristar', 'mainspring'], row: /aphid/i },
-  { see: 'Soft scale', use: ['tristar'], row: /soft scale/i },
-  { see: 'Scale crawlers', use: ['tritek'] },
-  { see: 'Mites', use: ['floramite', 'tritek'] },
-  { see: 'Caterpillars', use: ['acelepryn', 'conserve', 'dipel'] },
+  { see: 'Whitefly', use: ['tristar', 'mainspring'], row: /whitefl/i, looks: ['ficus-whitefly', 'spiraling-whitefly'] },
+  { see: 'Mealybugs', use: ['tristar'], row: /mealybug/i, looks: ['mealybug', 'pink-hibiscus-mealybug'] },
+  { see: 'Aphids', use: ['tristar', 'mainspring'], row: /aphid/i, looks: ['aphid', 'crapemyrtle-aphid'] },
+  { see: 'Soft scale', use: ['tristar'], row: /soft scale/i, looks: ['florida-wax-scale'] },
+  { see: 'Scale crawlers', use: ['tritek'], looks: ['tea-scale'] },
+  { see: 'Mites', use: ['floramite', 'tritek'], looks: ['spider-mites'] },
+  { see: 'Caterpillars', use: ['acelepryn', 'conserve', 'dipel'], looks: ['oleander-caterpillar'] },
   { see: 'Borers', use: ['merit'] },
-  { see: 'Yellow new leaves, green veins', use: ['sequestar'] },
-  { see: 'New palm fronds small or frizzled', use: ['mnsulfate'] },
-  { see: 'Root rot on file', use: ['reliant'] },
+  { see: 'Yellow new leaves, green veins', use: ['sequestar'], looks: ['micronutrient-chlorosis-shrubs'] },
+  { see: 'New palm fronds small or frizzled', use: ['mnsulfate'], looks: ['manganese-deficiency-palm'] },
+  { see: 'Root rot on file', use: ['reliant'], looks: ['phytophthora-root-rot'] },
   { see: 'Beds that need feeding, on file', use: ['f13013'] },
 ];
 // When not to use each, in a few words, from the label limits in tree-shrub-field-guide.json.
@@ -68,9 +70,11 @@ const HOW = {
 const SPREAD = { snapshot: 'Weed barrier', f8012: 'Palm food', f0016: 'Palm food, no nitrogen' };
 const PICTURES = {
   handSpreader: 'LESCO 5 lb handheld spreader', bg: 'B&G 1 gal sprayer N124-S', flowzone: 'FlowZone Typhoon 3.0', gloves: 'Vulcan blue nitrile gloves',
-  chemicalGloves: 'flocked nitrile gloves', glasses: 'safety goggles', blower: 'Milwaukee M18 leaf blower', sign: 'pesticide application sign 4x5 yard sign card',
+  chemicalGloves: 'flocked nitrile gloves', glasses: 'safety goggles', blower: 'Milwaukee M18 leaf blower', sign: 'Waves yard sign',
 };
 const GLOVES = { nitrile_gloves_14: 'nitrile14' };
+// The one product here whose label asks for eyewear (owner 2026-12-29: no goggles for TriStar, whose label has none). Read from each EPA label.
+const EYEWEAR = new Set(['reliant']);
 const PLAN = { bimonthly: 6, quarterly: 4 };
 
 const isTreeShrub = ({ programKey }) => programKey === 'tree_shrub';
@@ -81,7 +85,7 @@ const PHOTO_NAMES = { f8012: 'LESCO 8-0-12 Palm & Tropical Ornamental Fertilizer
 const pictureOf = (key) => productThumb(PHOTO_NAMES[key] || named(key).name);
 
 function findsOf(keys, labels) {
-  return FINDS.flatMap(({ see, use, row }) => {
+  return FINDS.flatMap(({ see, use, row, looks = [] }) => {
     const key = use.find((each) => keys.includes(each));
     if (!key) return [];
     const { name: brand, generic, mixRates } = named(key);
@@ -89,7 +93,7 @@ function findsOf(keys, labels) {
     const rates = row ? mixRates.filter(({ where }) => row.test(where)) : mixRates;
     const { epa } = mixRates[0];
     return [{ see, key, name: name + tag, picture: pictureOf(key), labelUrl: labels.get(epa) || null, labelName: swapped ? `${brand} label` : 'Label', // the link is the brand's
-       gloves: GLOVES[labelGloves({ epa_reg_number: epa })] || 'nitrile', stop: STOP[key], most: MOST[key] || [], how: HOW[key] || [],
+       gloves: GLOVES[labelGloves({ epa_reg_number: epa })] || 'nitrile', eyewear: EYEWEAR.has(key), photos: looks.flatMap(photosForSpecies), stop: STOP[key], most: MOST[key] || [], how: HOW[key] || [],
       rates: (rates.length ? rates : mixRates).map(({ where, dose, perGallon, smallSprayer }) => ({ where, dose, perGallon, smallSprayer })) }];
   });
 }
@@ -142,7 +146,7 @@ async function treeShrubCard(conn, step, visitId) {
     spread,
     finds,
     pictures: Object.fromEntries(Object.entries(PICTURES).map(([key, name]) => [key, productThumb(name)])),
-    // What Bring lists, by its key in visit-gear.js: the Brief's equipment leaves it out.
+    // What this card answers for, by its key in visit-gear.js: the Brief's equipment leaves it out.
     gear: ['bg_sprayer', 'backpack_sprayer', 'gloves', 'safety_glasses', finds.some(({ gloves }) => gloves === 'nitrile14') && 'nitrile_gloves_14',
       spread.some(({ kind, skip }) => kind === 'beds' && !skip) && 'hand_spreader'].filter(Boolean),
     // How to run its sprayers and hand spreader, by the picture's key.

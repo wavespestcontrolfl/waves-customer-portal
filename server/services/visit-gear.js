@@ -74,7 +74,7 @@ const GEAR = {
   // The labels of the dunks and the In2Mix refill take either one (mosquito-card.js).
   particle_mask: { name: 'N95 or P100 mask', machine: '3m-half-face-respirator-pink-yellow-cartridges' },
   trufuel: { name: 'TruFuel 50:1', machine: 'trufuel-50-1-pre-mixed-fuel-oil-2-cycle' },
-  yard_sign: { name: 'Yard sign', machine: 'pesticide-application-sign-4x5-yard-sign-card' },
+  yard_sign: { name: 'Yard sign', machine: 'waves-yard-sign' },
   handheld_sprayer: { name: 'Pro-Trade 1 gal sprayer', machine: 'pro-trade-1-gal-handheld-sprayer' },
   fan: { name: 'AlorAir fan', machine: 'alorair-600-cfm-air-mover' },
   // The cup the Antapex jar comes with, marked at 10, 20 and 30 g. No shop shows it, so the picture is the owner's own (2026-12-27).

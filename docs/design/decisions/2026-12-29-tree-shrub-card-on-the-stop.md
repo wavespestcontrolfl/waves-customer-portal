@@ -9,4 +9,13 @@
 - A find's page shows its product's label, sprayer and weather warnings beside the amount, as the field guide did.
 - Equipment leaves out what the card's Bring step lists.
 
+**Changed after the owner saw every step side by side (2026-12-29):** "I don't know why we have palm food, weed barrier, 1 or 2 plants, 3 plants or more", no goggles for TriStar, the blower "only for the granule spreader", "the updated yard sign", and "does it show a picture of the mealybugs".
+
+- Bring has no small print under the spread products and the sprayers. The Spread step still says which is which.
+- Safety glasses show only for Reliant, for root rot: of this card's products, only its EPA label requires eyewear.
+- The leaf blower is with the spreader, on visits that spread granules.
+- The yard sign's picture is the Waves sign, here, on the lawn card and in Equipment.
+- The Treat list and each find's page show the Pest ID library's pictures of the problem. Borers and beds that need feeding have none, so they keep the product's.
+- TriStar's 14 mil gloves are still listed. Its label requires them, and the owner has been asked about that.
+
 **Revisit if:** the owner wants the safety rules on the step they belong to, as on the other cards.
