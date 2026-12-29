@@ -1,5 +1,6 @@
 // Real PostgreSQL only (DATABASE_URL), in a schema of its own.
-const describeDb = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const describeDb = SKIP ? describe.skip : describe;
 
 describeDb('the index behind the Email search', () => {
   const knexFactory = require('knex');
