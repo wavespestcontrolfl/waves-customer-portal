@@ -537,20 +537,20 @@ function useDirectoryState(options, {
     };
   }, [query]);
 
-  const unanswered = settledQuery !== query;
-  const pending = isMobile && options.active && unanswered;
-  const ready = !pending && options.ready;
-  useTabReady("customers", options.active, ready);
-  const place = savedList?.options.query === query ? savedList : null;
   // Until the server answers, the rows on screen belong to the query before: never keep them as this one's.
-  useKeepLastList(lastListKey(query), list, options.active && ready && !unanswered, ANY_WIDTH);
-  const last = options.active && unanswered ? readLastList(lastListKey(query), ANY_WIDTH) : null;
-  useAdminTableScroll({ ...options, ready: ready || Boolean(last) });
-  usePhoneListPosition(outlet, "customers", place, options.active && (ready || Boolean(last)), { query, tableState });
+  const waiting = options.active && settledQuery !== query;
+  const ready = !waiting && options.ready;
+  useKeepLastList(lastListKey(query), list, options.active && ready, ANY_WIDTH);
+  const last = waiting ? readLastList(lastListKey(query), ANY_WIDTH) : null;
+  const held = Boolean(last);
+  useTabReady("customers", options.active, ready);
+  useAdminTableScroll({ ...options, ready: ready || held });
+  const place = savedList?.options.query === query ? savedList : null;
+  usePhoneListPosition(outlet, "customers", place, options.active && (ready || held), { query, tableState });
   return {
-    held: Boolean(last),
+    held,
     list: last || list,
-    preview: (pending || loading) && !last && <DirectoryPreview onOpen={onOpen}
+    preview: !held && (loading || (isMobile && waiting)) && <DirectoryPreview onOpen={onOpen}
       customers={sameDirectory(settledQuery, query) ? list.customers : []} search={tableState.search} />,
   };
 }
