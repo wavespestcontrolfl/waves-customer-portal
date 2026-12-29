@@ -4,7 +4,8 @@
 > fine print 11.5, blueprint radii 26–28) were the July prototype. The live sheet is the one
 > in `client/src/glass/glass-theme.css` (h1 32–40, h2 26, h3 20, eyebrow 14/600/.06em, 14px
 > floor, radii 12/10/999) — see `docs/design/DECISIONS.md` 2026-09-04 and
-> `customer-doc-style-guide.md`. Kept for the history of the scene, extras and copy work.
+> `customer-doc-style-guide.md`. The `?glass=1` link switch below was retired 2026-07-07; every
+> estimate now uses the glass look (`client/src/lib/estimate-glass-copy.js`). Kept for the history of the scene, extras and copy work.
 
 Owner-approved 2026-07-04 (live preview session against a real estimate; customer anonymized here).
 The complete approved behavior is codified in `estimate-glass-blueprint.js` (DOM-injection

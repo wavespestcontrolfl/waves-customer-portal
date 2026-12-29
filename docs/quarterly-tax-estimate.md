@@ -8,4 +8,4 @@ Taxes, Reports, Filings shows an estimated quarterly payment. The screen says on
 - Net income is revenue so far this year without the sales tax collected, less deductible expenses. It is scaled up to a full year by the calendar months elapsed.
 - The yearly tax is spread evenly: one quarter of it is due by Q1, two by Q2, three by Q3 and all of it by Q4.
 - Federal estimated payments (1040-ES) marked Paid on the filing calendar, up to that quarter, are taken off.
-- Card processing fees and equipment depreciation are not subtracted, though the P&L deducts them. The estimate can therefore be too high.
+- Card processing fees so far this year are subtracted with the other expenses. Equipment depreciation is a whole-year figure, so it comes off after the income is scaled up to a full year.

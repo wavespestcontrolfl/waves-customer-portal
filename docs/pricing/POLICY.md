@@ -72,7 +72,8 @@ the annual admin allocation. Sent quotes replay their stamped
 | Tier | Visits/yr | Monthly floor | Status |
 |---|---|---|---|
 | **Standard** | **6** | **$35** | **mandated default** |
-| Enhanced | 9 | $48 | live upsell (un-retired 2026-07-23), never auto-recommended |
+| Four visits (`four_x`) | 4 | $22 | staff quotes only |
+| ~~Enhanced~~ | ~~9~~ | ~~$48~~ | retired for new sales 2026-12-24 (saved plans only) |
 | ~~Light~~ | ~~4~~ | ~~$22~~ | retired for new sales 2026-09-24 (grandfathered quarterly plans only) |
 | ~~Premium~~ | ~~12~~ | — | retired (→ Standard) |
 
@@ -271,6 +272,8 @@ moves materially:
 
 ### `DRIVE_TIME = 20 (minutes/visit)` and `ADMIN_ANNUAL = 51 ($/service/yr)`
 
+Margin reports use 12 minutes instead (`GLOBAL.REPORTING_DRIVE_MINUTES`); prices keep 20.
+
 **`DRIVE_TIME`**: average drive time per route stop, measured across the
 operator's actual SWFL routes (Manatee + Sarasota + Charlotte). Used to
 compute the labor cost contribution from drive in
@@ -333,8 +336,9 @@ first-visit line.
   one-time service discount target. It is not waived by annual prepay and
   is excluded from recurring-customer one-time percentage discounts.
 - Standalone regular roach is the same one price for homes as the cleanout.
-- Standalone German roach is the separate German Roach Cleanout program,
-  one price for homes (see German Roach Cleanout below).
+- Homes buy one Cockroach Treatment for any roach. German Roach Cleanout left
+  new home sales on 2026-12-27; quotes already sent keep it (see German Roach
+  Cleanout below).
 
 **Brackets.**
 - Recurring native roach initial: `$119` under 1,500 sqft, `$139` from
@@ -440,7 +444,7 @@ never a price.
 
 ### `pricing_version` column on `estimates`
 Every estimate row stamps the engine version it was priced under
-(currently `v4.2`, with v4.3 mid-rollout). When pricing changes, existing
+(currently `v4.2`). When pricing changes, existing
 estimates keep their stamped version — they aren't re-priced
 retroactively. Customers and admins can always look up "what was
 quoted on date X under what rules" by joining `estimates.pricing_version`
@@ -478,5 +482,5 @@ benefit from deeper write-ups:
 - Initial fees / setup fees: `PEST.initialFee = $99`, rodent setup $99
   (non-WaveGuard members only, 2026-08-29).
   (German Roach Cleanout no longer carries a separate setup charge — its
-  severity-tier price is all-in.) Are these calibrated against acquisition
+  one flat price is all-in.) Are these calibrated against acquisition
   cost recovery or against a typical CAC payback target?
