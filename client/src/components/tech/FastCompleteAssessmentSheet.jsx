@@ -66,6 +66,7 @@ import { VisitCustomerMessages } from './CustomerMessages';
 import TechServicePhotosModal from './TechServicePhotosModal';
 import { ActionFeedback, Button, buttonStyles, useUiDensity } from '../ui';
 import '../../styles/tech-workflow.css';
+import { useDraftState } from '../../hooks/useSheetDraft';
 
 // The visit the tech tapped, in the keys the server compares under its row
 // lock (pest-recap.js recapVisitIdentityChanged). A key the row does not carry
@@ -341,6 +342,7 @@ export default function FastCompleteAssessmentSheet({ service, request, operator
       onDismiss={close}
       hiddenProps={photoManager.hiddenProps}
       {...frameProps}
+      draft={{ service, operatorId, submission }}
       overlay={photoManager.isOpen && (
         <TechServicePhotosModal serviceId={service?.id} customerName={service?.customerName} onClose={photoManager.close} />
       )}
@@ -404,11 +406,11 @@ function SheetBody({ service, request, submission, locked, photos, dictationPend
 function AssessmentForm({ service, request, submission, locked, photos, assessment, dictationPending, onDictationPending }) {
   const serviceId = service?.id;
   const estimate = useAssessmentEstimate(serviceId, request);
-  const [note, setNote] = useState('');
+  const [note, setNote] = useDraftState('note', '');
   // The credit toggle: shown exactly where the full form shows it (an
   // inspection profile, the credit lane live, the profile read answered).
   const creditShown = offersInspectionCredit(service) && service?.completionProfileLookupFailed !== true;
-  const [offerCredit, setOfferCredit] = useState(true);
+  const [offerCredit, setOfferCredit] = useDraftState('credit', true);
   const backdate = useBackdate(service);
   const [photoReloads, setPhotoReloads] = useState(0);
   const [photoHold, setPhotoHold] = useState('');

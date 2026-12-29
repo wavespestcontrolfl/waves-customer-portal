@@ -5,18 +5,19 @@
 // context carries `pestCheck` (gate on). Unanswered is allowed and never
 // blocks Complete. The one block: Yes with armored scale and no soft scale or
 // whitefly, while Merit is on the visit. Rules live in lib/tree-shrub-pest-check.js.
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo } from 'react';
 import { Button } from '../ui';
 import { Chip, ChoiceSection, toggleInSet } from './FastCompleteParts';
 import { INSECT_TYPES, LIFE_STAGES, evaluatePestCheck, pestCheckPayload } from '../../lib/tree-shrub-pest-check';
+import { useDraftState } from '../../hooks/useSheetDraft';
 
 // state: { enabled, found, types, evaluation, payload, setFound, toggleType }.
 // `types` is the lib's list of { key, label }; the server's list wins when it sends one.
 export function usePestCheck({ context, rows }) {
   const enabled = !!context && typeof context === 'object';
-  const [found, setFoundState] = useState(null);
-  const [picked, setPicked] = useState(() => new Set());
-  const [lifeStage, setLifeStage] = useState('');
+  const [found, setFoundState] = useDraftState('insectsFound', null);
+  const [picked, setPicked] = useDraftState('insects', () => new Set());
+  const [lifeStage, setLifeStage] = useDraftState('insectStage', '');
   const types = useMemo(() => {
     const sent = Array.isArray(context?.insectTypes) ? context.insectTypes : [];
     const known = new Map(INSECT_TYPES.map((type) => [type.key, type]));

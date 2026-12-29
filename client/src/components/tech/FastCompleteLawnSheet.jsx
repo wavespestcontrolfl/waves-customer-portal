@@ -131,7 +131,7 @@ import {
 import { submittedAmount } from '../../lib/measure-units';
 import {
   AmountEntry, CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, MethodSection, OtherProductButton, SheetHeader, useFastCompleteCloseGuard,
-  RecoveredCompletion, RecoveryOnlyView, SavedView, VisitBody, TimeOnSite, TipSection, VisitNote, fittingChoices, methodChoicesOf, rateUnitForRecord, refusalWithoutContext, startMethodFor, submissionHolds,
+  DraftStatusNote, RecoveredCompletion, RecoveryOnlyView, SavedView, VisitBody, TimeOnSite, TipSection, VisitNote, fittingChoices, methodChoicesOf, rateUnitForRecord, refusalWithoutContext, startMethodFor, submissionHolds,
   techTipsOf, unitLabel, useDictationSources, useProductPicker, useTipLibrary, visitChangedSinceSchedule, withFreshStock,
   SEND_LABEL,
 } from './FastCompleteParts';
@@ -1854,15 +1854,6 @@ function TetrinoScoutSection({ value, onChange, onSave, busy, error, saved, lock
   );
 }
 
-function DraftStatusNote({ restored, saved }) {
-  if (!restored && !saved) return null;
-  return (
-    <div role="status" data-testid="lawn-draft-status" className="tech-visit-muted" style={{ fontSize: 14, marginTop: 4 }}>
-      {saved ? 'Draft saved on this device' : 'Draft restored'}
-    </div>
-  );
-}
-
 function useLawnOneBreath({ ctx, serviceId, request, catalog, sheetCtx, products, rows, form, setForm, setField, dictating, newSod, tetrinoScoutOnly, wrapUp, dictationPending, service, locked, initialDraft }) {
   const gate = ctx.oneBreathCloseout === true;
   const noteOutcome = useContext(NoteOutcomeContext);
@@ -2083,7 +2074,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
       <VisitBody service={service} ctx={ctx} {...picker.coverProps} showFieldContact
         contact={<CustomerContact service={service} visit={ctx.visit} request={request} />}>
         <ClockHeader enabled={phase1} since={onSiteAt} service={service} standardMinutes={20}><TimeOnSite since={onSiteAt} /></ClockHeader>
-        <DraftStatusNote restored={Boolean(initialDraft)} saved={draft.hasDraft} />
+        <DraftStatusNote testId="lawn-draft-status" restored={Boolean(initialDraft)} saved={draft.hasDraft} />
         <SodBanner newSod={newSod} onRooted={confirmSodRooted} locked={locked} dictationPending={dictationPending} />
         <fieldset className="tech-visit-form" disabled={locked}>
           <HandoffAndMessages enabled={phase1} ctx={ctx} />

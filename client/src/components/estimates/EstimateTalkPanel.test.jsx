@@ -139,6 +139,16 @@ describe('EstimateTalkPanel', () => {
     expect(calls.generate.mock.calls[1][0].homeSqFt).toBe('2600');
   });
 
+  it('shows the satellite pictures and how the home is built, and nothing for what the lookup did not find', async () => {
+    const { rerender } = render(<Screen over={{ satellite: { closeUrl: 'https://maps.example/a', superCloseUrl: 'https://maps.example/b' }, profile: { constructionMaterial: 'WOOD_FRAME', foundationType: 'SLAB' } }} />);
+    expect(screen.getAllByRole('img', { name: /^The home from above/ })).toHaveLength(2);
+    expect(screen.getByText('Wood frame, slab foundation')).toBeInTheDocument();
+    expect(screen.getByText('Higher termite risk')).toBeInTheDocument();
+    rerender(<Screen over={{ satellite: null, profile: { constructionMaterial: 'UNKNOWN', foundationType: 'UNKNOWN' } }} />);
+    expect(screen.queryByRole('img', { name: /^The home from above/ })).toBeNull();
+    expect(screen.queryByText('Built')).toBeNull();
+  });
+
   it('shows no property fact before the lookup, which starts on a tap', () => {
     render(<Screen over={{ hasProfile: false, lookupStatus: { type: '' } }} />);
     expect(screen.queryByText('Landscape')).toBeNull();

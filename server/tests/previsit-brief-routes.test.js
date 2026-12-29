@@ -347,7 +347,7 @@ describe('GET /:id/visit-brief (+ /wdo-brief alias)', () => {
       await withServer(async (base) => {
         const res = await fetch(`${base}/admin/schedule/svc-1/visit-brief`);
         expect(res.status).toBe(200);
-        expect(await res.json()).toEqual({ brief: null });
+        expect(await res.json()).toEqual({ brief: null, incomplete: true });
       });
     } finally { delete process.env.GATE_AWAY_WATCH; mockAwayWatchCardLines.mockReset(); mockAwayWatchCardLines.mockResolvedValue(null); }
   });
@@ -584,14 +584,26 @@ describe('GET /:id/visit-brief (+ /wdo-brief alias)', () => {
     });
   });
 
-  test('a facts computation failure still answers { brief: null } — never a 500, key omitted', async () => {
+  test('a facts computation failure still answers — never a 500, no facts key, and it says something is missing', async () => {
     mockFactsGateEnabled.mockReturnValue(true);
     mockDeterministicVisitFacts.mockRejectedValue(new Error('property_preferences outage'));
     stubTables({ scheduled_services: { ...VISIT_BRIEF_ROW, pre_service_brief: null, pre_service_brief_type: null } });
     await withServer(async (base) => {
       const res = await fetch(`${base}/admin/schedule/svc-1/visit-brief`);
       expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ brief: null });
+      expect(await res.json()).toEqual({ brief: null, incomplete: true });
+    });
+  });
+
+  test('facts that came without one of their reads say so, and complete facts do not', async () => {
+    mockFactsGateEnabled.mockReturnValue(true);
+    stubTables({ scheduled_services: { ...VISIT_BRIEF_ROW, pre_service_brief: null, pre_service_brief_type: null } });
+    await withServer(async (base) => {
+      const read = async () => (await fetch(`${base}/admin/schedule/svc-1/visit-brief`)).json();
+      mockDeterministicVisitFacts.mockImplementationOnce(async () => { require('../services/read-misses').noteMiss(); return { access: null, last_visit: null }; });
+      expect(await read()).toMatchObject({ facts: { access: null }, incomplete: true });
+      // The next answer has its own count.
+      expect(await read()).not.toHaveProperty('incomplete');
     });
   });
 

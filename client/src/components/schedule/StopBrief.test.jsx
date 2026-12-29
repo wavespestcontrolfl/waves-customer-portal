@@ -2,7 +2,7 @@
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
 const adminFetch = vi.hoisted(() => vi.fn());
@@ -60,6 +60,21 @@ it('shows a request sent since on the way back to the app, and keeps it when a l
   await act(async () => { window.dispatchEvent(new Event('focus')); });
   expect(adminFetch).toHaveBeenCalledTimes(3);
   expect(screen.getByText('Wasps by the garage')).toBeVisible();
+});
+
+it('says in Know that something did not load, whether no answer came or a read behind it failed', async () => {
+  adminFetch.mockRejectedValueOnce(new Error('offline'));
+  const { unmount } = render(show(VISIT));
+  const know = await screen.findByRole('region', { name: 'Know' });
+  expect(within(know).getByRole('alert')).toHaveTextContent('Some of this visit could not load.');
+  unmount();
+  adminFetch.mockResolvedValueOnce({ brief: null, incomplete: true }).mockResolvedValueOnce({ brief: null });
+  render(show(VISIT));
+  expect(await screen.findByRole('alert')).toBeVisible();
+  // It goes with the next answer that has everything.
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Know' })).toBeNull();
 });
 
 it('opens cut-off notes from the last visit in place with a tap, and leaves short ones plain', async () => {

@@ -4,11 +4,12 @@
 // What a visit used that is not a product on its report, so it comes off stock (owner 2026-12-28, "everything to come off stock").
 // Tapped, never typed (same day): −1 and +1 for what is counted, the size of a piece of wire mesh, and a slide for how much sealant went. The server lists the items
 // (services/visit-stock-usage.js). All optional: none is on the report or holds Complete.
-import React, { useId, useState } from 'react';
+import React, { useId } from 'react';
 import { Button } from '../ui';
 import { RateSlider } from '../admin/MixParts';
 import { BesideProductPhoto } from '../ProductPhoto';
 import { Chip } from './FastCompleteParts';
+import { useDraftState } from '../../hooks/useSheetDraft';
 
 const MOST = 999;
 const SEALANT_STEPS = [[0, '0'], [0.25, '¼'], [0.5, '½'], [0.75, '¾'], [1, '1'], [2, '2'], [3, '3'], [4, '4']].map(([amount, label]) => ({ amount, label }));
@@ -17,7 +18,7 @@ const restoredAmounts = (saved) => Object.fromEntries((Array.isArray(saved) ? sa
 
 /** `items`: [{ label, productIds, step, slide, choices }]. `card(locked)` draws them, `field()` is what the completion sends (nothing when none was used). */
 export function useVisitMaterials({ items = [], restored }) {
-  const [amounts, setAmounts] = useState(() => restoredAmounts(restored?.materialsUsed));
+  const [amounts, setAmounts] = useDraftState('materials', () => restoredAmounts(restored?.materialsUsed));
   const field = () => materialsField(items, amounts);
   const card = (locked) => <VisitMaterialsCard items={items} amounts={amounts} locked={locked} onChange={setAmounts} />;
   return { field, card };

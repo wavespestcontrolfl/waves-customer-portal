@@ -1,7 +1,8 @@
 // client/src/components/tech/TreatmentAddonsCheck.jsx
 // Combined-visit treatment add-on confirmation + office-only skip tracking (Same-Driveway PR 1C).
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect } from 'react';
 import { adminFetch } from '../../lib/adminFetch';
+import { useDraftState } from '../../hooks/useSheetDraft';
 
 const NON_TREATMENT_ONE_TIME_ADDON_KEYS = new Set(['waveguard_membership', 'waveguard_initial_setup']);
 const NON_TREATMENT_ADDON_RE = /(termite_bond|\bbond\b|waveguard_membership|waveguard_initial_setup|waveguard\s+(?:membership|initial\s+setup|plan|tier|enrollment|fee)|membership|setup_fee|setup fee|enrollment|onboarding|annual_prepay|^area_addon_|wdo_inspection|assessment|consultation)/i;
@@ -72,9 +73,14 @@ export function appendTreatmentAddonsToNote(baseNote, addons, answers) {
   return prefix ? `${prefix}\n${doneLines.join(' ')}` : doneLines.join(' ');
 }
 
+// Kept answers for today's add-ons. A nest count comes back only when the visit already has it: opening a sheet never sets a price.
+const addonAnswersFrom = (saved, list) => Object.fromEntries(list
+  .filter((addon) => saved[addonKeyOf(addon)] && (!addon.nests || saved[addonKeyOf(addon)].count === addon.nests.count))
+  .map((addon) => [addonKeyOf(addon), { ...saved[addonKeyOf(addon)], saving: false, saved: undefined, saveError: false }]));
+
 export function useTreatmentAddonsCheck(addons, unavailable = false) {
   const list = Array.isArray(addons) ? addons : [];
-  const [answers, setAnswers] = useState({});
+  const [answers, setAnswers] = useDraftState('addons', {}, (saved) => addonAnswersFrom(saved, list));
   const setAnswer = useCallback((key, patch) => setAnswers((prev) => ({ ...prev, [key]: { ...(prev[key] || {}), ...patch } })), []);
   useEffect(() => {
     for (const addon of list) {

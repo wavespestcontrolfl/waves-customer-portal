@@ -23,6 +23,7 @@ import {
 import { Button, Input } from '../ui';
 import { Chip } from './FastCompleteParts';
 import '../../styles/tech-workflow.css';
+import { useDraftState } from '../../hooks/useSheetDraft';
 
 const NO_ITEMS = [];
 export const ASKS_READ_TIMEOUT_MS = 12000;
@@ -35,7 +36,7 @@ export function useReserviceAsks({ service, request, rows, readTimeoutMs = ASKS_
   const base = `/admin/dispatch/${service?.id}`;
   const [load, setLoad] = useState({ status: on ? 'loading' : 'off', items: NO_ITEMS });
   const [attempt, setAttempt] = useState(0);
-  const [answers, setAnswers] = useState({});
+  const [answers, setAnswers] = useDraftState('asks', {});
 
   useEffect(() => {
     if (!on) return undefined;
