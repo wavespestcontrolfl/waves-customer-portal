@@ -1760,7 +1760,7 @@ export function ProductsTab({
                     <>
                       <TD nums className="inv-cell-unit-cost" data-label="Unit Cost">
                         <div>
-                          {p.bestPrice != null && <div>{unitCostText({ ...p, price: p.bestPrice })}</div>}
+                          <div>{unitCostText({ ...p, price: p.bestPrice })}</div>
                           {(p.needsPricing || p.bestPrice == null) && <div className="font-medium text-warn-fg">Needs price</div>}
                         </div>
                       </TD>
@@ -2524,11 +2524,13 @@ function AddPriceForm({ vendors, onSave }) {
     </div>
   );
 }
-// Cheapest per ounce first; a pack whose size cannot be read goes last.
-const perOunce = (vp) => vp.unitPrices?.find(({ unit }) => unit === "oz" || unit === "fl-oz")?.pricePerUnit ?? Infinity;
-function byUnitCost(a, b) {
-  const [left, right] = [perOunce(a), perOunce(b)];
-  return left === right ? 0 : left - right;
+// Cheapest per ounce or per item first, in the unit the best price is in. A pack with no readable size, or one that
+// cannot be compared in that unit (a case against single items), goes last.
+function cheapestPerUnitFirst(vendorPricing) {
+  const base = (vp) => vp?.unitPrices?.find(({ unit }) => ["oz", "fl-oz", "each"].includes(unit));
+  const unit = (base(vendorPricing.find((vp) => vp.isBest)) || base(vendorPricing.find(base)))?.unit;
+  const cost = (vp) => (base(vp)?.unit === unit ? base(vp)?.pricePerUnit : null) ?? Number.MAX_VALUE;
+  return [...vendorPricing].sort((a, b) => cost(a) - cost(b));
 }
 
 function VendorPriceRow({ vp }) {
@@ -2613,7 +2615,7 @@ function ExpandedProduct({
           <DetailSection title="Vendor prices">
             {product.vendorPricing.length > 0 && (
               <ul className="m-0 list-none p-0">
-                {[...product.vendorPricing].sort(byUnitCost).map((vp, i) => <VendorPriceRow key={i} vp={vp} />)}
+                {cheapestPerUnitFirst(product.vendorPricing).map((vp, i) => <VendorPriceRow key={i} vp={vp} />)}
               </ul>
             )}
             <AddPriceForm vendors={vendors} onSave={(...values) => onSave(product.id, ...values)} />

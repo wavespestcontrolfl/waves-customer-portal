@@ -249,7 +249,9 @@ function packUnitPrices(price, quantity, opts = {}) {
   const measured = unitPriceBreakdown(price, quantity, opts);
   if (measured) return measured.units;
   const pack = parsePackSize(quantity) ? null : parsePackCount(quantity);
-  return pack && Number(price) > 0 ? [{ unit: pack.unit, pricePerUnit: round6(Number(price) / pack.count) }] : null;
+  if (!pack || !(Number(price) > 0)) return null;
+  // 25 traps and 25 count are both priced each; a case or box keeps its own word.
+  return [{ unit: countUnitsCompatible(pack.unit, 'each') ? 'each' : pack.unit, pricePerUnit: round6(Number(price) / pack.count) }];
 }
 
 const UNIT_WORD = { gal: 'gallon', gallon: 'gallon', qt: 'quart', quart: 'quart', lb: 'pound', lbs: 'pound', g: 'gram', ml: 'milliliter' };

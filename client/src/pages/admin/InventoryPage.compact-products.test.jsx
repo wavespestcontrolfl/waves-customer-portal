@@ -170,6 +170,7 @@ describe('Inventory compact layout and products controls', () => {
     PRODUCTS.push(
       { ...own, id: 'p-none', name: 'No price', bestPrice: null, costPerUnit: null, costUnit: null },
       { ...own, id: 'p-list', name: 'Priced list', unitPrices: [{ unit: 'fl-oz', pricePerUnit: 6.44 }, { unit: 'ml', pricePerUnit: 0.0042 }] },
+      { ...own, id: 'p-cost-only', name: 'Cost only', bestPrice: null, costPerUnit: 2.5, costUnit: 'lb' },
       { ...own, id: 'p-pack', name: 'Pack only', bestPrice: 18, costPerUnit: null, costUnit: null },
       { ...own, id: 'p-cost', name: 'Priced cost', costPerUnit: 1.03, costUnit: 'fl_oz' },
     );
@@ -180,9 +181,10 @@ describe('Inventory compact layout and products controls', () => {
       expect(cells('No price')).toEqual(['', '', '0 lbLow stock', 'Needs price', '']);
       expect(cells('Priced list')).toEqual(['', '', '0 lbLow stock', '$6.44/fl oz · $0.0042/ml', '']);
       expect(cells('Priced cost')[3]).toBe('$1.03/fl oz');
+      expect(cells('Cost only')[3]).toBe('$2.50/lbNeeds price');
       expect(cells('Pack only')[3]).toBe('$18.00');
     } finally {
-      PRODUCTS.splice(-4);
+      PRODUCTS.splice(-5);
     }
   });
 
@@ -198,6 +200,19 @@ describe('Inventory compact layout and products controls', () => {
         expect.stringMatching(/Small pack.*\$5\.63\/fl oz.*\$90\.00 for 16 fl oz/),
         expect.stringMatching(/No size.*\$5\.00/),
       ]);
+    } finally {
+      PRODUCTS.splice(-1);
+    }
+  });
+
+  it('sorts counted packs by cost each, with a case it cannot compare last', async () => {
+    const at = (vendorName, price, quantity, unit, each) => ({ vendorName, price, quantity, unitPrices: [{ unit, pricePerUnit: each }] });
+    PRODUCTS.push({ ...PRODUCTS[1], id: 'p-count', name: 'Counted traps', vendorPricing: [at('One case', 1, '1 case', 'case', 1), at('Two pack', 10, '2 count', 'each', 5), { ...at('Ten pack', 20, '10 count', 'each', 2), isBest: true }] });
+    try {
+      mount('tab=products', 'admin');
+      fireEvent.click(await screen.findByRole('button', { name: 'Counted traps' }));
+      const rows = [...screen.getByText('Vendor prices').parentElement.querySelectorAll('.inv-line')].map((row) => row.textContent);
+      expect(rows).toEqual([expect.stringContaining('$2.00/each'), expect.stringContaining('$5.00/each'), expect.stringContaining('$1.00/case')]);
     } finally {
       PRODUCTS.splice(-1);
     }
