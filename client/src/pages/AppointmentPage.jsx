@@ -177,6 +177,21 @@ function SkeletonCard() {
   );
 }
 
+// The hour under the visit's date: the time first, its label on the line below (owner 2026-12-28).
+function ArrivalWindowLines({ appt }) {
+  const small = { display: 'block', fontSize: 14, fontWeight: 500, color: S.body };
+  if (appt.arrivalWindow) {
+    return (
+      <>
+        <span style={{ display: 'block' }}>{appt.arrivalWindow}</span>
+        <small style={small}>2-hour arrival window</small>
+      </>
+    );
+  }
+  // GATE_DAY_ONLY_PROMISE: the customer was told only the day, so the server sends no hour.
+  return appt.day_only ? <small data-testid="appointment-day-only-note" style={small}>Arrival window: texted the day before</small> : null;
+}
+
 function MessageCard({ title, body, action }) {
   return (
     <Card>
@@ -598,18 +613,7 @@ function AppointmentPageInner({ token }) {
         }}>
           <span style={{ flex: 1, fontSize: 16, fontWeight: 600, color: S.text, lineHeight: 1.3 }}>
             {formatDateLabel(appt.date)}
-            {appt.arrivalWindow ? (
-              <>
-                <span style={{ display: 'block' }}>{appt.arrivalWindow}</span>
-                <small style={{ display: 'block', fontSize: 14, fontWeight: 500, color: S.body }}>2-hour arrival window</small>
-              </>
-            ) : null}
-            {/* GATE_DAY_ONLY_PROMISE: the customer was told only the day, so the server sends no hour. */}
-            {!appt.arrivalWindow && appt.day_only ? (
-              <small data-testid="appointment-day-only-note" style={{ display: 'block', fontSize: 14, fontWeight: 500, color: S.body }}>
-                Arrival window: texted the day before
-              </small>
-            ) : null}
+            <ArrivalWindowLines appt={appt} />
           </span>
           <WeatherChip weather={data.weather} />
         </div>
