@@ -46,13 +46,15 @@ function applyBusinessBillingFilter(query) {
   }
   return q;
 }
-// The `category` views of the list; Spam Hold is a list of its own.
-const LIST_VIEWS = {
-  unread: (query) => query.where('is_read', false),
-  starred: (query) => query.where('is_starred', true),
-  business: applyBusinessBillingFilter,
-  ...Object.fromEntries(Object.entries(LABEL_FILTERS).map(([view, classes]) => [view, (query) => query.whereIn('classification', classes)])),
-};
+// One view of the list: `category`, or read and unread mail. Spam Hold is a list of its own.
+function applyView(query, { category, is_read: isRead }) {
+  if (category === 'unread') return query.where('is_read', false);
+  if (category === 'starred') return query.where('is_starred', true);
+  if (category === 'business') return applyBusinessBillingFilter(query);
+  if (Object.hasOwn(LABEL_FILTERS, category)) return query.whereIn('classification', LABEL_FILTERS[category]);
+  if (category !== 'quarantine' && ['true', 'false'].includes(isRead)) return query.where('is_read', isRead === 'true');
+  return query;
+}
 // A word that stands for several labels: "customer" is scheduling mail too, and "billing" is the Business & Billing view.
 const inClasses = (classes) => `emails.classification IN (${classes.map((name) => `'${name}'`).join(', ')})`;
 const LABEL_GROUP_SEARCH_SQL = `CASE lower(btrim(?::text, '%'))
@@ -246,9 +248,7 @@ router.get('/inbox', async (req, res) => {
     query = query.whereRaw(NOT_A_DRAFT_SQL);
     if (!held && inArchive && !search) query = query.whereRaw(PUT_AWAY_SQL);
 
-    if (Object.hasOwn(LIST_VIEWS, category)) query = LIST_VIEWS[category](query);
-    else if (!held && ['true', 'false'].includes(is_read)) query = query.where('is_read', is_read === 'true');
-
+    query = applyView(query, { category, is_read });
     if (unread) query = query.where('is_read', false);
     if (starred) query = query.where('is_starred', true);
     if (search) {
