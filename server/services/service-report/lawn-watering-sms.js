@@ -641,5 +641,6 @@ module.exports = {
   EVERY_VISIT_STATES,
   lawnWateringSmsPlan,
   lawnWateringSmsAlreadyHandled,
+  frozenVisitInstruction,
   sendLawnWateringSms,
 };

@@ -137,6 +137,32 @@ const SKIP = !process.env.DATABASE_URL;
     expect(await loadCustomerWateringPlan(customerId, { now: new Date('2026-09-14T14:05:00Z') })).toBeNull();
   }, 30000);
 
+  test('a completed lawn visit\'s texted steps are read with the customer, and only for this home', async () => {
+    const by = new Date(Date.now() + 2 * 86400000).toISOString();
+    const completed = new Date(Date.now() - 86400000);
+    const addVisit = async (address) => {
+      const [{ id }] = await mockTransaction('scheduled_services').insert({ customer_id: customerId, scheduled_date: '2026-09-05',
+        service_type: 'Lawn Care Program', status: 'completed', completed_at: completed, ...address }).returning('id');
+      await mockTransaction('service_records').insert({ customer_id: customerId, scheduled_service_id: id, service_date: '2026-09-05', service_type: 'Lawn Care Program',
+        structured_notes: JSON.stringify({ lawnWateringSmsStatus: 'sent', lawnWateringFreeze: { wateringInstruction: { state: 'water_in', waterInInches: 0.25, waterInBy: by, completedAt: completed.toISOString() } } }) });
+    };
+    const inputs = async () => {
+      const [customer] = await findEligibleCustomers({ now, customerId });
+      return weeklyInputsForCustomer(customer, { weekEnding: '2026-09-06', weekWeather: { rainInches: 0.6, et0Inches: 1.6 }, weekPlanEnabled: true, planWeekEnd: '2026-09-13', now: new Date() });
+    };
+    process.env.GATE_LAWN_WATERING_IN_EMAILS = 'true';
+    try {
+      await addVisit({});
+      expect(await inputs()).toMatchObject({ recentWaterInVisit: false, treatmentWatering: { open: { inches: 0.25, soak: false } } });
+      await addVisit({ service_address_line1: '900 Elsewhere Road', service_address_city: 'Bradenton', service_address_zip: '34205' });
+      const other = await inputs();
+      expect(other.recentWaterInVisit).toBe(true);
+      expect(other.treatmentWatering).toBeUndefined();
+    } finally {
+      delete process.env.GATE_LAWN_WATERING_IN_EMAILS;
+    }
+  }, 30000);
+
   test('an irrigation_email tag adds a customer without lawn service; the seasonal-tips opt-out still wins', async () => {
     const pestOnly = randomUUID();
     mockOwnIds.push(pestOnly);

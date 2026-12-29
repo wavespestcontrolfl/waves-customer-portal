@@ -467,6 +467,7 @@
   "GATE_LAWN_VISIT_SUMMARY_V2": ["Lawn report visit summary", "Adds a short summary of fixed sentences to the lawn report when the visit is completed."],
   "GATE_LAWN_WATERING_EVERY_VISIT": ["Lawn watering text for all products", "Makes the customer watering text accurate for every mix of lawn products applied."],
   "GATE_LAWN_WATERING_FORECAST": ["Watering advice uses rain forecast", "Uses the rain forecast to adjust water-in instructions after lawn visits."],
+  "GATE_LAWN_WATERING_IN_EMAILS": ["Watering steps in emails", "Shows the lawn visit's watering steps in the report email and counts them in the Monday watering email."],
   "GATE_LAWN_WATERING_NO_PHOTOS": ["Watering text without lawn photos", "Texts watering instructions after lawn visits that have no confirmed photo reading."],
   "GATE_LAWN_WATERING_RULE": ["Lawn report watering instructions", "Shows watering instructions on the lawn report based on the products applied."],
   "GATE_LAWN_WATERING_SMS": ["Lawn watering text after visit", "Sends customers a separate text with watering instructions after a lawn visit."],
