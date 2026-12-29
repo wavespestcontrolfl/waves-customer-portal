@@ -467,7 +467,8 @@ describe('createSelfBooking commit-path wiring (source guards)', () => {
     // previous-side clashes (booking-arrival-grace.test.js). The tech-aware
     // scope option (GATE_MULTI_TECH_CONFIRM) also lives in this window.
     const probeBlock = src.slice(probeIdx, probeIdx + 1600);
-    expect(probeBlock).toMatch(/code: 'SLOT_TAKEN',/);
+    expect(probeBlock).toMatch(/throw slotJustTaken\(\);/);
+    expect(src).toMatch(/const slotJustTaken = \(\) => Object\.assign\([^;]*code: 'SLOT_TAKEN'/);
     expect(probeBlock).toMatch(/statusCode: 409/);
     // Shared module import rides the same lazy require as the lock helper.
     expect(src.slice(txIdx, dateLockIdx)).toContain('findConflictingVisits');
