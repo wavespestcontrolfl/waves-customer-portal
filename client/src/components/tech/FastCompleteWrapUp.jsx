@@ -169,6 +169,37 @@ function spotFlagConfig({ spotFlagEnabled, reviewMarker, fieldFindingContext, se
   };
 }
 
+// What a submit check shares with its sheet: why it stopped (`notice`), that it is running, and whether the sheet is still open.
+function useSubmitCheck(onChecking) {
+  const [notice, setNotice] = useState('');
+  const [checking, setChecking] = useState(false);
+  const aliveRef = useRef(true);
+  const checkingRef = useRef(false);
+  const onCheckingRef = useRef(onChecking);
+  onCheckingRef.current = onChecking;
+  useEffect(() => { aliveRef.current = true; return () => { aliveRef.current = false; onCheckingRef.current?.(false); }; }, []);
+  // Resolves true to go on; false after saying why in `notice`, or when the sheet is gone by the
+  // time the answer lands. While it runs the sheet is locked like a submit (`checking`).
+  const runChecked = async (findProblem) => {
+    if (checkingRef.current) return false;
+    checkingRef.current = true;
+    setNotice('');
+    setChecking(true);
+    onCheckingRef.current?.(true);
+    try {
+      const problem = await findProblem();
+      if (!aliveRef.current) return false;
+      setNotice(problem || '');
+      return !problem;
+    } finally {
+      checkingRef.current = false;
+      if (aliveRef.current) setChecking(false);
+      onCheckingRef.current?.(false);
+    }
+  };
+  return { notice, setNotice, checking, aliveRef, runChecked };
+}
+
 export function useWrapUp({ gate, submission, service, request, base, applicationsRecorded, reentryProducts, customerConcern, omitAutoTiming, noPayLink, notBilled, visitOutcome, reviewMarker, spotFlagEnabled, fieldFindingContext, onChecking }) {
   const enabled = gate === true;
   const requestRef = useRef(request);
@@ -177,12 +208,8 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
   const { spotFlagOn, viewFields: spotFlagView } = spotFlagConfig({ spotFlagEnabled, reviewMarker, fieldFindingContext, service, requestRef, isAdmin });
   const [choice, setChoice] = useState(() => initialWrapUpChoice(service)); useClearOwnedSpotFlag(choice, fieldFindingContext, setChoice);
   const composer = useVisitFollowUpComposerState(); useRestoreComposerDraft(composer, service);
-  const [notice, setNotice] = useState('');
-  const [checking, setChecking] = useState(false);
-  const aliveRef = useRef(true); const checkingRef = useRef(false);
+  const { notice, setNotice, checking, aliveRef, runChecked } = useSubmitCheck(onChecking);
   const [, confirmDialog, confirm, runLocked] = useLockedConfirm();
-  const onCheckingRef = useRef(onChecking); onCheckingRef.current = onChecking;
-  useEffect(() => { aliveRef.current = true; return () => { aliveRef.current = false; onCheckingRef.current?.(false); }; }, []);
 
   const backdate = useBackdate(service);
   const backdated = backdate.on;
@@ -212,7 +239,7 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
     }));
   const hint = completionReviewHint({ willReview, effectiveSendSms: sendSms, reviewTiming: choice.reviewTiming, reviewCustomAt: choice.reviewCustomAt, preview: review.preview, previewStatus: review.previewStatus, reviewAwaitsPayment: billing.reviewAwaitsPayment }).text;
 
-  const state = { ...choice, sendSms, backdated, allowFollowups: !backdated, lateCloseShown: askable ? review.lateClose : null, spotFlag: spotFlagOn ? choice.spotFlag : null, firstAsk, omitAutoTiming, noPayLink, reviewMarker, adjusted: isAdmin ? choice.adjusted : '', nextVisitNote: choice.nextVisitNote, nextVisit, isAdmin, willReview, willInvoice: billing.willInvoice, canSkipCardCharge: billing.canSkipCardCharge, ext: stepper.ext, int: stepper.int, seeds: stepper.seeds, composerMeta: review.composerMeta, reviewCustomNote: composer.reviewCustomNote, reviewDelayDays: composer.reviewDelayDays, reviewFollowupCount: composer.reviewFollowupCount, aiSkipReason: composer.aiSkipReason, aiBusy: composer.aiBusy, followups: composer.followups };
+  const state = { ...choice, sendSms, backdated, allowFollowups: !backdated, lateCloseShown: review.lateClose, spotFlag: spotFlagOn ? choice.spotFlag : null, firstAsk, omitAutoTiming, noPayLink, reviewMarker, adjusted: isAdmin ? choice.adjusted : '', nextVisitNote: choice.nextVisitNote, nextVisit, isAdmin, willReview, willInvoice: billing.willInvoice, canSkipCardCharge: billing.canSkipCardCharge, ext: stepper.ext, int: stepper.int, seeds: stepper.seeds, composerMeta: review.composerMeta, reviewCustomNote: composer.reviewCustomNote, reviewDelayDays: composer.reviewDelayDays, reviewFollowupCount: composer.reviewFollowupCount, aiSkipReason: composer.aiSkipReason, aiBusy: composer.aiBusy, followups: composer.followups };
   const latest = useRef(state);
   latest.current = state;
   useEffect(() => { setNotice(''); }, [backdated, choice.reviewTiming, choice.reviewCustomAt, choice.adjusted, choice.requestReview, composer.reviewCustomNote, composer.reviewDelayDays, composer.aiSkipReason, composer.aiBusy, composer.followups]);
@@ -228,25 +255,7 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
     }
     return customTimeProblem(latest.current);
   };
-  // Resolves true to go on; false after saying why in `notice`, or when the sheet is gone by the
-  // time the answer lands. While it runs the sheet is locked like a submit (`checking`).
-  const check = async () => {
-    if (checkingRef.current) return false;
-    checkingRef.current = true;
-    setNotice('');
-    setChecking(true);
-    onCheckingRef.current?.(true);
-    try {
-      const problem = await runCheck();
-      if (!aliveRef.current) return false;
-      setNotice(problem || '');
-      return !problem;
-    } finally {
-      checkingRef.current = false;
-      if (aliveRef.current) setChecking(false);
-      onCheckingRef.current?.(false);
-    }
-  };
+  const check = () => runChecked(runCheck);
 
   return {
     enabled,

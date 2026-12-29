@@ -252,9 +252,10 @@ export function wrapUpEarlyProblem(state) {
 // "Automatic" is a server decision bucketed by time of day, so it is read again at submit. Every
 // other timing is read again only while the scheduler's state is unknown, so a submit never
 // silently accepts an ask that may never send.
-// A backdated closeout reads it again whenever the server said it can keep a review ask (`lateCloseShown` is a boolean).
-export const previewRecheckWanted = ({ lateCloseShown = null, willReview, reviewTiming, schedulerStateKnown, composerMeta, reviewDelayDays }) => (
-  lateCloseShown !== null
+// A backdated closeout reads it again whenever the server said whether it keeps the review ask (`lateCloseShown` is a boolean)
+// and the ask is wanted.
+export const previewRecheckWanted = ({ lateCloseShown = null, requestReview, willReview, reviewTiming, schedulerStateKnown, composerMeta, reviewDelayDays }) => (
+  (lateCloseShown !== null && requestReview)
   || (willReview && !composerHasCustomReviewDays(composerMeta, reviewDelayDays) && (reviewTiming === REVIEW_TIMING_DEFAULT || !schedulerStateKnown))
 );
 
