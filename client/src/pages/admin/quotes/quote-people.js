@@ -100,9 +100,9 @@ export function groupPeople({ leads, openLeads = [], found, estimates }) {
   });
   return [...people.values()].filter((p) => p.shown).map(({ shown, ...person }) => {
     const estimate = mainEstimate(person.estimates, foundIds);
-    // The row speaks for the lead its estimate belongs to, or for the newest one.
+    // The row speaks for the lead its estimate belongs to, then one with a full name, then the newest.
     const quoted = estimate && leadOf(estimate);
-    const own = (lead) => (lead.id === quoted?.id ? 1 : 0);
+    const own = (lead) => (lead.id === quoted?.id ? 2 : 0) + (lead.last_name ? 1 : 0);
     const mine = [...person.leads].sort((a, b) => own(b) - own(a) || time(b.first_contact_at) - time(a.first_contact_at));
     return { ...person, leads: mine, lead: mine[0] || null, estimate, last: lastEvent(mine, person.estimates) };
   });

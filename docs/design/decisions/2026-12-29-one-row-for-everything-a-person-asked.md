@@ -1,6 +1,6 @@
 # 2026-12-29 — One row for everything a person asked
 
-**Decision:** Someone with several open leads is one row in Quotes. The row speaks for the lead whose estimate is showing, or the newest lead. Opening it shows every request, with what they asked for, its calls and its history.
+**Decision:** Someone with several open leads is one row in Quotes. The row speaks for the lead whose estimate is showing, then one with a full name, then the newest. Opening it shows every request, with what they asked for, its calls and its history.
 
 **Context:** Quotes became one list of people on 2026-12-25, but each open lead still drew its own row, so a person who asked twice was listed twice, with two stages.
 

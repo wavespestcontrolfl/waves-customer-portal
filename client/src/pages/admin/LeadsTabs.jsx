@@ -717,7 +717,9 @@ function LeadHistory({ activities, loading, error, evidence }) {
 const seenOf = (lead) => ({ seen_status: lead.status, seen_updated_at: lead.updated_at });
 
 // Another open request from the same person, with what they asked for, its calls and its history.
-function OtherRequest({ lead, address, evidence }) {
+function OtherRequest({ lead, main, evidence }) {
+  const address = formatLeadAddress(lead);
+  const name = leadName(lead) !== leadName(main) && leadName(lead);
   const [read, setRead] = useState({ loading: true });
   useEffect(() => {
     let on = true;
@@ -726,8 +728,8 @@ function OtherRequest({ lead, address, evidence }) {
   }, [lead.id]);
   return (
     <section className="mb-4 space-y-2 text-ui-body text-ink-secondary">
-      <h4 className="m-0 mb-1 text-zinc-900 text-ui-body">{leadServiceName(lead) || "Request"}</h4>
-      {formatLeadAddress(lead) !== address && <div>{formatLeadAddress(lead)}</div>}
+      <h4 className="m-0 mb-1 text-zinc-900 text-ui-body">{[name, leadServiceName(lead) || "Request"].filter(Boolean).join(", ")}</h4>
+      {address !== formatLeadAddress(main) && <div>{address}</div>}
       <LeadRequest lead={lead} />
       <LeadOwedPromises leadId={lead.id} />
       <LeadCalls calls={read.calls || NONE} />
@@ -1477,7 +1479,7 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
             onRetry={() => loadLeadActivities(lead.id, { silent: true })} />
         )}
         <SuggestedReply lead={lead} activities={leadActivities} onReview={messageLead} />
-        {person.leads.filter((each) => each !== lead).map((each) => <OtherRequest key={each.id} lead={each} address={formatLeadAddress(lead)} evidence={leadReviewEnabled} />)}
+        {person.leads.filter((each) => each !== lead).map((each) => <OtherRequest key={each.id} lead={each} main={lead} evidence={leadReviewEnabled} />)}
         {/* Last and quiet: no other screen removes a lead. It opens its own confirm step. */}
         <Button variant="ghost" className="-ml-4" onClick={() => deleteLead(person.leads)}>Delete lead</Button>
     </div>

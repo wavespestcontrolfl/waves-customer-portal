@@ -41,6 +41,9 @@ describe("who is one person", () => {
     expect(rest).toEqual([]);
     expect([person.lead.id, person.leads.map((l) => l.id)]).toEqual(["quoted", ["quoted", "new"]]);
     expect(group({ leads })[0].lead.id).toBe("new");
+    // One customer whose name was misheard on a later call keeps the full name.
+    const heard = [lead("l1", { customer_id: "c1", first_name: "Bob", first_contact_at: "2026-12-23T15:00:00Z" }), lead("l2", { ...ann, customer_id: "c1" })];
+    expect(group({ leads: heard }).map((p) => p.lead.id)).toEqual(["l2"]);
     // Finding one of their leads finds the person, with the others.
     expect(group({ leads: [leads[0]], openLeads: leads })[0].leads).toHaveLength(2);
   });
