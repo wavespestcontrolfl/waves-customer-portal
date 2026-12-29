@@ -294,6 +294,8 @@ const TECHNICIAN_ALLOW_LIST = [
   // (services/procurement/tech-cart.js). Approve and Decline (/decide) are the office's.
   { bucket: 'own-cart', methods: READ, pattern: /^\/api\/admin\/inventory\/tech-cart$/ },
   { bucket: 'own-cart', methods: ['POST'], pattern: /^\/api\/admin\/inventory\/tech-cart\/(lines|order|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\/count)$/i },
+  // Order on a product of the Complete service sheets (services/procurement/quick-order.js, owner 2026-12-28): the same cart, in two taps.
+  { bucket: 'own-cart', methods: ['GET', 'HEAD', 'POST'], pattern: /^\/api\/admin\/inventory\/quick-order$/ },
   // Truck check (docs/tool-inventory-tracker-scope.md): a
   // technician reads their own truck's kit and records a check of it. The
   // route resolves the truck from the login (the equipment row with category

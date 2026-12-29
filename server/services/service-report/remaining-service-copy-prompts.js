@@ -323,6 +323,7 @@ const SERVICE_KEY_BINDINGS = Object.freeze({
   flea_tick: ['flea', 'flea'],
   tick_control: ['tick', null],
   bed_bug_treatment: ['bed_bug', null],
+  bed_bug_heat_treatment: ['bed_bug', null],
   bee_wasp_removal: ['stinging_insects', null],
   honey_bee_removal: ['stinging_insects', null],
   mud_dauber_removal: ['stinging_insects', null],

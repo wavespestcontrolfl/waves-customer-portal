@@ -4,7 +4,7 @@
  * booking window: gate off keeps today's checkbox; gate on shows the "Card for Auto Pay"
  * radio group (default "Don't ask"). "Text the link" is today's sendCardOnFileLink;
  * "Show the code" sends no link with the booking and, once it saves, shows the
- * Booked sheet instead of closing (callers close on a non-background report).
+ * code screen instead of closing (callers close on a non-background report).
  */
 import "@testing-library/jest-dom/vitest";
 import React from "react";
@@ -216,13 +216,13 @@ describe("card choice in the booking window", () => {
     await waitFor(() => expect(schedulePosts(fetcher)).toHaveLength(1));
     expect(JSON.parse(schedulePosts(fetcher)[0][1].body)).not.toHaveProperty("sendCardOnFileLink");
     expect(fetcher.mock.calls.some(([u]) => String(u).endsWith("/card-request/in-person"))).toBe(false);
-    expect(screen.queryByRole("heading", { name: "Booked" })).toBeNull();
+    expect(screen.queryByText("Scan to save a card")).toBeNull();
   });
 
-  it("Show the code: no link in the booking, then the Booked sheet stays open and the callers hear a background save", async () => {
+  it("Show the code: no link in the booking, then the code screen stays open and the callers hear a background save", async () => {
     const fetcher = installFetch({
       availability: { enabled: true, inPerson: true },
-      inPersonResult: { requested: true, action: "link_created", reason: "created", secureUrl: "https://portal.example.test/secure/tok123" },
+      inPersonResult: { requested: true, action: "link_created", reason: "created", canText: true, requestId: "req-1", secureUrl: "https://portal.example.test/secure/tok123" },
     });
     const h = handlers();
     await mountWithService(h);
@@ -231,11 +231,7 @@ describe("card choice in the booking window", () => {
     await waitFor(() => expect(schedulePosts(fetcher)).toHaveLength(1));
     expect(JSON.parse(schedulePosts(fetcher)[0][1].body)).not.toHaveProperty("sendCardOnFileLink");
 
-    expect(await screen.findByRole("heading", { name: "Booked" })).toBeInTheDocument();
-    expect(screen.getByText("Quarterly Pest Control Service")).toBeInTheDocument();
-    expect(screen.getByText("Confirmation text going out")).toBeInTheDocument();
-    expect(await screen.findByRole("button", { name: "Show a QR code" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Hand the phone/ })).toBeNull();
+    expect(await screen.findByText("Scan to save a card")).toBeInTheDocument();
     expect(fetcher).toHaveBeenCalledWith(expect.stringContaining("/admin/schedule/appt-1/card-request/in-person"), expect.objectContaining({ method: "POST" }));
 
     // Callers close on a non-background report: both reports say background, so they stay mounted.
@@ -244,8 +240,8 @@ describe("card choice in the booking window", () => {
     for (const [, outcome] of [...h.onCreated.mock.calls, ...h.onChange.mock.calls]) expect(outcome?.background).toBe(true);
     expect(h.onClose).not.toHaveBeenCalled();
 
-    // Not now closes through the caller's own onClose.
-    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    // The X closes through the caller's own onClose.
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(h.onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -274,14 +270,14 @@ describe("card choice in the booking window", () => {
     expect(body).not.toHaveProperty("prepaid");
   });
 
-  it("partial save then retry: the sheet keeps the FIRST group's appointment id and lines", async () => {
+  it("partial save then retry: the screen is for the FIRST group's visit", async () => {
     const catalog = [
       { id: "svc-q", service_key: "pest_control_quarterly", name: "Quarterly Pest Control Service", billing_type: "recurring", frequency: "quarterly", base_price: 100, default_duration_minutes: 30 },
       { id: "svc-m", service_key: "mosquito_seasonal", name: "Seasonal Mosquito Control Service", billing_type: "recurring", frequency: "seasonal_feb_oct", visits_per_year: 9, base_price: 80, default_duration_minutes: 30 },
     ];
     const fetcher = installFetch({
       availability: { enabled: true, inPerson: true },
-      inPersonResult: { requested: true, action: "link_created", reason: "created", secureUrl: "https://portal.example.test/secure/tok123" },
+      inPersonResult: { requested: true, action: "link_created", reason: "created", canText: true, requestId: "req-1", secureUrl: "https://portal.example.test/secure/tok123" },
       catalog,
       postReplies: [{ id: "appt-g1" }, { error: "Group two failed" }, { id: "appt-g2" }],
     });
@@ -301,17 +297,15 @@ describe("card choice in the booking window", () => {
 
     await submit();
     await waitFor(() => expect(schedulePosts(fetcher)).toHaveLength(2));
-    expect(screen.queryByRole("heading", { name: "Booked" })).toBeNull();
+    expect(screen.queryByText("Scan to save a card")).toBeNull();
     expect(screen.getByLabelText("Who pays?")).toBeDisabled(); // half is booked: the rest bills the same
 
     await submit();
-    expect(await screen.findByRole("heading", { name: "Booked" })).toBeInTheDocument();
+    expect(await screen.findByText("Scan to save a card")).toBeInTheDocument();
     expect(schedulePosts(fetcher)).toHaveLength(3);
-    // Group 1's visit and group 1's service, never the retry's group 2.
+    // Group 1's visit, never the retry's group 2.
     expect(fetcher).toHaveBeenCalledWith(expect.stringContaining("/admin/schedule/appt-g1/card-request/in-person"), expect.objectContaining({ method: "POST" }));
     expect(fetcher.mock.calls.some(([u]) => String(u).includes("appt-g2/card-request"))).toBe(false);
-    expect(screen.getByText("Quarterly Pest Control Service")).toBeInTheDocument();
-    expect(screen.queryByText(/Mosquito/)).toBeNull();
     expect(h.onChange).toHaveBeenCalledWith({ id: "appt-g1", scheduledDate: expect.any(String) }, { background: true });
   });
 });

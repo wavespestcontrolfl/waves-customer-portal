@@ -5,6 +5,7 @@ jest.mock('../models/db', () => jest.fn());
 
 const { technicianMayReach } = require('../middleware/technician-scope');
 const { census } = require('../../scripts/staff-route-census');
+const { technicianMayUse } = require('../routes/admin-inventory');
 
 const ID = '11111111-2222-4333-8444-555555555555';
 const CART = '/api/admin/inventory/tech-cart';
@@ -15,6 +16,8 @@ test.each([
   ['POST', `${CART}/lines`],
   ['POST', `${CART}/order`],
   ['POST', `${CART}/${ID}/count`],
+  ['GET', '/api/admin/inventory/quick-order'],
+  ['POST', '/api/admin/inventory/quick-order'],
   ['POST', '/api/tech/truck-day/count'],
   ['GET', '/api/tech/walkup-estimates/discounts'],
   ['GET', CAPTURES],
@@ -55,4 +58,19 @@ test('every route built for technicians, or about one visit, is on the allow-lis
     .map((row) => `${row.method} ${row.path}`);
   expect(refused).toEqual(REFUSED_ON_PURPOSE);
   expect(technicianMayReach('GET', '/api/tech/walkup-estimates/pricing-config/rodent_trapping')).toBe(true);
+});
+
+// Stock counts and unit fixes are the office's (technician-scope.js), though the inventory router would let a technician through.
+const OFFICE_ONLY = [
+  'GET /api/admin/inventory/unit-review',
+  'POST /api/admin/inventory/:productId/adjust',
+  'POST /api/admin/inventory/unit-review/:productId/fix',
+];
+
+test('every inventory route its router opens to a technician is on the allow-list', () => {
+  const mount = '/api/admin/inventory';
+  const refused = census()
+    .filter((row) => row.path.startsWith(mount) && !row.after && technicianMayUse({ method: row.method, path: row.path.slice(mount.length) || '/' }))
+    .map((row) => `${row.method} ${row.path}`);
+  expect(refused.sort()).toEqual([...OFFICE_ONLY].sort());
 });

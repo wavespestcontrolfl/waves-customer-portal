@@ -136,7 +136,7 @@ describe('protocol matcher specialty routing', () => {
       visit: 2,
       reason: 'bed_bug_treatment',
     });
-    // Waves does not sell heat: a heat or hybrid name gets the inspection / scope card (no spray prefill).
+    // No heat card yet: a heat or hybrid name gets the inspection / scope card (no spray prefill).
     expect(match('Bed Bug Heat Treatment')).toEqual({
       programKey: 'bed_bug',
       visit: 1,

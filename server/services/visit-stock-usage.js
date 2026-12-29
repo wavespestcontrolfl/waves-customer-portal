@@ -37,6 +37,11 @@ const SEALING = [
   ...FASTENERS, // no zip ties: we do not use them (owner 2026-12-29)
 ];
 const GLUE_BOARDS = [count('Glue boards', [/glue board/i])];
+const BED_BUG_COVERS = [
+  count('Interceptor cups', [/bed bug interceptor/i]),
+  count('King encasements', [/encasement, king/i]),
+  count('Queen encasements', [/encasement, queen/i]),
+];
 const REGULAR_PEST = ['pest_general_monthly', 'pest_general_bimonthly', 'pest_general_quarterly', 'pest_general_semiannual', 'one_time_pest_control', 'pest_initial_cleanout', 'pest_re_service'];
 // By the visit's service key, else its form (project-types.js). No glue boards on rodent work (owner 2026-12-28).
 const MATERIALS = {
@@ -48,11 +53,8 @@ const MATERIALS = {
   palmetto_roach_knockdown: GLUE_BOARDS,
   cockroach: GLUE_BOARDS,
   ...Object.fromEntries(REGULAR_PEST.map((key) => [key, GLUE_BOARDS])), // boards in a garage (owner 2026-12-29)
-  bed_bug_treatment: [
-    count('Interceptor cups', [/bed bug interceptor/i]),
-    count('King encasements', [/encasement, king/i]),
-    count('Queen encasements', [/encasement, queen/i]),
-  ],
+  bed_bug_treatment: BED_BUG_COVERS,
+  bed_bug_heat_treatment: BED_BUG_COVERS,
 };
 const MOST_USED = 999;
 

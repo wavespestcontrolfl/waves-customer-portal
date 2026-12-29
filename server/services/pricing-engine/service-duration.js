@@ -494,6 +494,7 @@ const SERVICE_DURATION_HANDLERS = Object.freeze({
   rodent_exclusion: (line, ctx) => rodentExclusionOnSiteMinutes(line, ctx),
   exclusion: (line, ctx) => rodentExclusionOnSiteMinutes(line, ctx),
   rodent_sanitation: (line) => sanitationOnSiteMinutes(line),
+  bed_bug_heat_treatment: (line) => bedBugOnSiteMinutes({ ...line, method: line.method || 'HEAT' }),
   bed_bug: (line) => bedBugOnSiteMinutes(line),
   bed_bug_treatment: (line) => bedBugOnSiteMinutes(line),
   powderpost_beetle: fixedOrExplicitMinutes(600),
