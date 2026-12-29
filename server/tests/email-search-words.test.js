@@ -15,7 +15,7 @@ test.each([
   ['from november@example.com', { from: 'november@example.com' }],
   ['subject:"hello from:pat"', { subject: 'hello from:pat' }],
   ['subject:"notes cc sam" from:pat', { subject: 'notes cc sam', from: 'pat' }],
-  ['"unread mail from pat with attachment here"', { text: '"unread mail from pat with attachment here"' }],
+  ['"unread mail from pat with attachment here"', { text: 'unread mail from pat with attachment here' }],
   ['from:pat subject:gate', { from: 'pat', subject: 'gate' }],
   ['from "may smith"', { from: 'may smith' }],
   ['sent to pat', { to: 'pat', sent: true }],
