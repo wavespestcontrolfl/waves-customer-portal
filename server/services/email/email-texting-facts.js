@@ -72,9 +72,12 @@ function pastLines(page) {
     .filter(safeLine).map((line) => `- ${line}`);
 }
 
-// What each recent bill was for. What is owed stays with the MONEY sentences. A bill someone else pays is not theirs to be told about.
+// What each recent bill was for. What is owed stays with the MONEY sentences. A bill someone else pays is not theirs to be told about:
+// the shared payer verdict decides, and when it cannot tell, no bill is shown.
 async function loadBills(customerId) {
-  return db('invoices').where({ customer_id: customerId }).whereNull('payer_id').whereNull('archived_at')
+  const payer = await require('../payer-linkage').loadLivePayerLinkage(customerId);
+  if (payer.failed) throw new Error('who pays the bills could not be checked');
+  return db('invoices').where({ customer_id: customerId }).whereNotIn('id', [...payer.payerInvoiceIds]).whereNull('archived_at')
     .whereIn('status', ['sent', 'viewed', 'overdue', 'paid']).orderBy('created_at', 'desc').limit(BILLS)
     .select('invoice_number', 'created_at', 'service_date', 'status', 'line_items', 'total');
 }
