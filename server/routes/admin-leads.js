@@ -27,6 +27,7 @@ const { HEARD_ABOUT_OPTIONS, heardAboutHistory, sanitizeHeardAbout, staffHeardAb
 const { DIALED_PHONE_SQL, joinFirstContactLine, sourceEvidenceLabelSql, withSourceEvidence } = require('../services/lead-source-evidence');
 const { projectRelatedVisits } = require('../services/related-visit-links');
 const { withQuotePath } = require('../services/lead-quote-paths');
+const { withLastCalled } = require('../services/estimate-call-list');
 const { leadServiceDisplayLive } = require('../config/feature-gates');
 
 const { leadRelatedVisitQuery, RELATED_VISITS_LIMIT } = require('../services/lead-related-visits');
@@ -1005,7 +1006,7 @@ router.get('/', async (req, res, next) => {
 
     leads = withEstimatePreview(leads);
     res.json({
-      leads: withSourceEvidence(await withQuotePath(await withServiceDisplay(leads))),
+      leads: withSourceEvidence(await withQuotePath(await withServiceDisplay(await withLastCalled(db, leads)))),
       total: parseInt(count, 10),
       page: pg,
       limit: lim,

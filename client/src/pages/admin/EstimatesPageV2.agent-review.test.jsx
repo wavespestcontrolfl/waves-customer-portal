@@ -43,6 +43,8 @@ it("asks for a look at an AI draft it was unsure of, priced under target or coul
   expect(draftNeedsReview({ lane: "yellow" })).toBe(true);
   expect(draftNeedsReview(null, sure)).toBe(false);
   expect(draftNeedsReview()).toBe(false);
+  // What sending leaves behind on an estimate staff made by hand.
+  expect(draftNeedsReview({ lane: null, reviewNotes: null })).toBe(false);
 });
 
 describe("agent draft review modal", () => {

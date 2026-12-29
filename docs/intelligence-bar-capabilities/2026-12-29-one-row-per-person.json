@@ -1,0 +1,3 @@
+[
+  {"id":"77aeb43988095bdc29e57e5c","module":"LeadsTabs.jsx","ui":{"file":"client/src/pages/admin/LeadsTabs.jsx","line":726,"handler":"OtherRequest"},"operation":{"method":"GET","endpoint":"/admin/leads/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"00WGOHYLS_huoLpil4or4lyw8c5P5NKPRJLcuxEjGQw","exception":{"review":"client/src/pages/admin/LeadsTabs.queue.test.jsx; docs/design/decisions/2026-12-29-one-row-for-everything-a-person-asked.md","reason":"Read-only: opens another request the same person made, inside their row. Changes nothing."}}
+]
