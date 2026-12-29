@@ -110,11 +110,11 @@ describe('an earlier attempt that may have reached the customer', () => {
     expect(sendEstimateAcceptedOnboarding).not.toHaveBeenCalled();
   });
 
-  test('still unsettled after a week → the office is told once', async () => {
+  test('still unsettled after a week → still held; the office was told by its own bell, not again here', async () => {
     emailRows.wedged = [cutOff];
     acceptanceRows = [{ ...ACCEPTANCE, accepted_at: new Date(Date.now() - 8 * 86400000).toISOString() }];
-    expect(await runAcceptanceCopySweep()).toEqual({ sent: 0, checked: 1, escalated: 1 });
-    expect(notifyAdmin.mock.calls[0][2]).toContain('may or may not have arrived');
+    expect(await runAcceptanceCopySweep()).toEqual({ sent: 0, checked: 1, escalated: 0 });
+    expect(notifyAdmin).not.toHaveBeenCalled();
     expect(sendEstimateAcceptedOnboarding).not.toHaveBeenCalled();
   });
 

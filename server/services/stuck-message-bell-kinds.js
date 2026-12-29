@@ -101,6 +101,18 @@ const SENDERS = [
     link: (row) => `/admin/estimates?estimateId=${row.estimate_id}`, subject: (row) => ({ type: 'estimate', id: String(row.estimate_id) }),
   },
   {
+    // lifecycle-email-sweeps.js holds a copy that may have gone out. One the office was already told about does not ring.
+    prefix: 'stuck-accepted-copy:', category: 'estimate', area: 'Estimates', what: 'acceptance email', id: 'k.id', mark: 'k.queued_at',
+    rows: (conn) => noEmail(conn('estimate_acceptances as a').join('estimates as e', 'e.id', 'a.estimate_id')
+      .joinRaw("JOIN email_messages k ON starts_with(k.idempotency_key, 'estimate.accepted_onboarding:' || e.id::text || ':acc:' || a.id::text)"),
+    "starts_with(m.idempotency_key, 'estimate.accepted_onboarding:' || e.id::text || ':acc:' || a.id::text)")
+      .whereIn('k.status', ['queued', 'failed']).whereNull('a.copy_emailed_at').whereNull('a.copy_escalated_at')
+      .select('k.status', 'k.queued_at', 'k.error_message', 'k.send_attempt_token', 'k.provider_handoff_phase', 'k.provider_handoff_attempt_token',
+        'k.provider_retry_count', 'k.provider_retry_next_at', 'k.provider_retry_exhausted_at', 'e.id as estimate_id', 'e.customer_name as first_name'),
+    needed: (conn, row) => require('./lifecycle-email-sweeps').heldCopySend([row])?.retryable === false,
+    link: (row) => `/admin/estimates?estimateId=${row.estimate_id}`, subject: (row) => ({ type: 'estimate', id: String(row.estimate_id) }),
+  },
+  {
     prefix: 'stuck-lead-email:', category: 'lead', area: 'Leads', what: 'follow-up email', id: 'k.id', mark: 'k.updated_at',
     rows: (conn) => noEmail(conn('lead_followup_winback_sends as k').join('leads as l', 'l.id', 'k.lead_id').where('k.status', 'claimed'),
       "m.idempotency_key = 'lead_followup_winback:' || k.batch_key || ':' || l.id::text")

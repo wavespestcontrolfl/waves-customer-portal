@@ -9,6 +9,7 @@ jest.mock('../services/messaging/send-customer-message', () => ({ sendCustomerMe
 
 const { randomUUID } = require('crypto');
 const { etDateString, addETDays } = require('../utils/datetime-et');
+const { acceptedOnboardingKey } = require('../services/estimate-accepted-email');
 const { CONSENT_VERSION } = require('../services/payment-method-consent-text');
 
 const ago = (minutes) => new Date(Date.now() - minutes * 60 * 1000);
@@ -49,6 +50,14 @@ maybeDescribe('bells for messages that were cut off (live Postgres)', () => {
     return insert('invoices', { token: randomUUID(), invoice_number: `T-${randomUUID().slice(0, 8)}`, customer_id: customer.id, scheduled_service_id: past.id, total: 80, status: 'sent', due_date: etDateString(addETDays(new Date(), -20)) });
   };
 
+  const cutOffCopy = async (at, patch = {}, acceptancePatch = {}) => {
+    const estimate = await insert('estimates', { customer_id: customer.id, customer_name: 'Pat Fixture', address: '1 Test Way', status: 'accepted' });
+    const acceptance = await insert('estimate_acceptances', { estimate_id: estimate.id, customer_id: customer.id, terms_version: 'test', terms_text: 'test', accepted_at: at, ...acceptancePatch });
+    const key = acceptedOnboardingKey(estimate.id, acceptance.id);
+    const row = await emailWentOut({ idempotency_key: key, status: 'queued', sent_at: null, queued_at: at, send_attempt_token: 't1', provider_handoff_phase: 'started', provider_handoff_attempt_token: 't1', ...patch });
+    return { row, acceptance, key };
+  };
+
   // Each sender: a record marked at `at`, what settles it, and (for the ones that text) proof the text did go out.
   const SENDERS = [
     ['stuck-invoice-reminder:', "Pat Fixture's bill reminder may not have sent", async (at) => {
@@ -81,6 +90,10 @@ maybeDescribe('bells for messages that were cut off (live Postgres)', () => {
       const estimate = await insert('estimates', { customer_id: customer.id, customer_name: 'Pat Fixture', address: '1 Test Way', status: 'sent' });
       const row = await insert('estimate_second_look_sends', { estimate_id: estimate.id, customer_email: 'pat@example.com', batch_key: randomUUID(), status: 'claimed', updated_at: at });
       return { row, emailed: () => emailWentOut({ idempotency_key: `estimate_second_look:${row.batch_key}:${estimate.id}` }), settle: () => db('estimates').where({ id: estimate.id }).update({ status: 'declined' }) };
+    }],
+    ['stuck-accepted-copy:', "Pat Fixture's acceptance email may not have sent", async (at) => {
+      const { row, acceptance, key } = await cutOffCopy(at);
+      return { row, emailed: () => emailWentOut({ idempotency_key: `${key}:2026-01-02` }), settle: () => db('estimate_acceptances').where({ id: acceptance.id }).update({ copy_emailed_at: new Date() }) };
     }],
     ['stuck-lead-email:', "Pat Fixture's follow-up email may not have sent", async (at) => {
       const lead = await insert('leads', { first_name: 'Pat', last_name: 'Fixture', status: 'new' });
@@ -147,14 +160,14 @@ maybeDescribe('bells for messages that were cut off (live Postgres)', () => {
     expect(await bell(`${prefix}${row.id}`)).toBeUndefined();
   });
 
-  test.each(SENDERS.filter(([prefix]) => !/estimate-email|lead-email|payment-call|renewal-text/.test(prefix)))('%s stays quiet when the message did go out', async (prefix, _words, make) => {
+  test.each(SENDERS.filter(([prefix]) => !/estimate-email|accepted-copy|lead-email|payment-call|renewal-text/.test(prefix)))('%s stays quiet when the message did go out', async (prefix, _words, make) => {
     const { row, wentOut } = await make(ago(HOURS_AGO));
     await wentOut();
     await run(prefix);
     expect(await bell(`${prefix}${row.id}`)).toBeUndefined();
   });
 
-  const BY_EMAIL = /invoice-reminder|balance-reminder|estimate-email|lead-email|document-reminder/;
+  const BY_EMAIL = /invoice-reminder|balance-reminder|estimate-email|accepted-copy|lead-email|document-reminder/;
   test.each(SENDERS.filter(([prefix]) => BY_EMAIL.test(prefix)))('%s stays quiet when it did go out by email', async (prefix, _words, make) => {
     const { row, emailed } = await make(ago(HOURS_AGO));
     await emailed();
@@ -183,6 +196,16 @@ maybeDescribe('bells for messages that were cut off (live Postgres)', () => {
     await change(row);
     await run(prefix);
     expect(await bell(`${prefix}${row.id}`)).toBeUndefined();
+  });
+
+  test.each([
+    ['never reached the email provider (the daily run sends it)', { provider_handoff_phase: 'pending' }, {}],
+    ['is still being retried', { status: 'failed', provider_retry_count: 1, provider_retry_next_at: new Date() }, {}],
+    ['was already raised with the office', {}, { copy_escalated_at: new Date() }],
+  ])('an accepted terms email stays quiet when it %s', async (_what, patch, acceptancePatch) => {
+    const { row } = await cutOffCopy(ago(HOURS_AGO), patch, acceptancePatch);
+    await run('stuck-accepted-copy:');
+    expect(await bell(`stuck-accepted-copy:${row.id}`)).toBeUndefined();
   });
 
   test('a bell still standing after the look-back closes only when its record is settled', async () => {
