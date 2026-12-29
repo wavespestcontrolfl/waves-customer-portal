@@ -1,0 +1,341 @@
+#!/usr/bin/env node
+/**
+ * Look it up before you ask Adam or start building.
+ *
+ *   node scripts/ask-first.js deposit refund
+ *   node scripts/ask-first.js server/services/estimate-deposits.js
+ *
+ * Give it a few words about the topic, or one file. It prints what is already settled, newest ruling
+ * first: What's true now, the decision notes, dated rulings in other docs and in code comments, then the
+ * files with what their top comment says and who uses them, matching switches, open PRs and recent merges.
+ *
+ * It reads a fresh origin/main, not this checkout, and changes nothing. A search part that failed says so:
+ * silence never means "nothing found". The words go to GitHub's search, so never type a customer's name.
+ */
+const { execFile, execFileSync } = require('child_process');
+const path = require('path');
+
+const MAIN = 'refs/remotes/origin/main';
+const TRUE_NOW = 'docs/whats-true-now.md';
+const DECISIONS = 'docs/design/decisions/';
+const OLD_DECISIONS = 'docs/design/DECISIONS.md';
+const GATES = 'server/config/feature-gates.js';
+// Generated, or one line per switch: the SWITCHES part covers them.
+const LISTS = [':!docs/gate-index.md', `:!${GATES}`, `:!${TRUE_NOW}`];
+const NOT_SEARCHED = [':!docs/archive', ':!docs/audits', ':!*.csv', ':!*.json', ':!*.lock', ':!*/migrations/*', ':!*/fixtures/*', ':!*.test.*'];
+const DATE = /\b20\d\d-[01]\d-[0-3]\d\b/g;
+const GONE = /\b(retired?|removed|no longer|never|dead|replace[sd]?|off the list|not sold)\b/i;
+const SETTLES = /\b(owner|adam|virginia|rulings?|retired?|removed|no longer)\b/i;
+const CODE = /\.(js|jsx|cjs|mjs|ts|css|sql|sh|yml|swift)$/;
+const FILLER = new Set(['the', 'and', 'for', 'with', 'from', 'that', 'this', 'are', 'was', 'does', 'did', 'how', 'why', 'what', 'when', 'should', 'can', 'our', 'any', 'still', 'about', 'not']);
+const SHOWN = 8;
+const NEAR = 300; // words further apart than this are two subjects in one long paragraph
+const FILES_SHOWN = 5;
+const LINE = 320;
+
+// A git hook sets GIT_DIR, which would aim these commands at the wrong tree.
+const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
+const oneLine = (text) => text.replace(/\s+/g, ' ').trim();
+const short = (text, max = LINE) => (text.length > max ? `${text.slice(0, max).trimEnd()}…` : text);
+
+function git(root, args, input) {
+  return execFileSync('git', args, { cwd: root, env, input, encoding: 'utf8', maxBuffer: 1 << 29, stdio: ['pipe', 'pipe', 'pipe'] });
+}
+
+/** Paths on main that git grep finds. Exit code 1 only means that nothing matched. */
+function grepFiles(root, args) {
+  try {
+    return git(root, ['grep', '-l', '-I', ...args]).split('\n').filter(Boolean).map((line) => line.slice(MAIN.length + 1));
+  } catch (error) {
+    if (error.status === 1) return [];
+    throw error;
+  }
+}
+
+/** Many files from main in one git call: path -> text. */
+function readAll(root, files) {
+  const texts = new Map();
+  if (!files.length) return texts;
+  const out = execFileSync('git', ['cat-file', '--batch'], { cwd: root, env, input: files.map((file) => `${MAIN}:${file}\n`).join(''), maxBuffer: 1 << 29 });
+  let at = 0;
+  for (const file of files) {
+    const end = out.indexOf(10, at);
+    const size = Number(out.toString('utf8', at, end).split(' ')[2]);
+    texts.set(file, out.toString('utf8', end + 1, end + 1 + size));
+    at = end + 1 + size + 1;
+  }
+  return texts;
+}
+
+// ── words ───────────────────────────────────────────────────────────────
+
+/** Plain stems: "Deposits" finds deposit, estimateDeposits and estimate-deposits. */
+function stems(text) {
+  const words = text.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().match(/[a-z0-9]+/g) || [];
+  const kept = words.filter((word) => word.length > 2 && !FILLER.has(word));
+  return [...new Set(kept.map((word) => (word.length > 4 ? word.replace(/(ies|ing|ed|es|s|y|e)$/, '') : word)))];
+}
+
+// A short word must start a word ("ach" is not in "each"); a longer one may sit inside a name.
+const wordRx = (word) => new RegExp(word.length < 5 ? `(?<![a-z])${word}` : word, 'i');
+const hits = (text, words) => words.filter((word) => wordRx(word).test(text)).length;
+
+// ── rulings ─────────────────────────────────────────────────────────────
+
+const newestDate = (text, today) => (text.match(DATE) || []).filter((date) => date <= today).sort().at(-1);
+
+/** Paragraphs, list items and table rows of a doc, each with the heading above it. */
+function docPassages(text) {
+  let heading = '';
+  return text.split(/\n\s*\n|\n(?=\s*(?:[-*]|\d+\.|\||#+)\s)/).flatMap((part) => {
+    if (/^\s*#/.test(part)) heading = oneLine(part.split('\n')[0].replace(/^\s*#+/, ''));
+    return part.trim() ? [{ heading, text: oneLine(part) }] : [];
+  });
+}
+
+const COMMENT_LINE = /^\s*(\/\/|\/?\*|#|--)/;
+const uncomment = (line) => line.replace(/^\s*(\/\/+|\/\*+|\*+\/?|#+|--)\s?/, '').replace(/\*\/\s*$/, '');
+
+/** Blocks of comment lines in code. */
+function commentPassages(text) {
+  const blocks = [];
+  let block = [];
+  for (const line of [...text.split('\n'), '']) {
+    if (COMMENT_LINE.test(line)) block.push(uncomment(line));
+    else if (block.length) {
+      blocks.push({ heading: '', text: oneLine(block.join(' ')) });
+      block = [];
+    }
+  }
+  return blocks;
+}
+
+/** One decision per `## ` section, dated like its heading. */
+function oldDecisions(text) {
+  return text.split(/\n(?=## )/).slice(1).map((section) => ({ heading: oneLine(section.split('\n')[0].slice(3)), text: oneLine(section) }));
+}
+
+/** The shortest stretch of the text that holds every word it can, as [from, to]. */
+function closest(text, words) {
+  const found = words.flatMap((word) => [...text.matchAll(new RegExp(wordRx(word), 'gi'))].map((match) => ({ word, at: match.index })));
+  found.sort((a, b) => a.at - b.at);
+  const need = new Set(found.map((hit) => hit.word)).size;
+  const last = new Map();
+  let best = [0, text.length];
+  for (const { word, at } of found) {
+    last.set(word, at);
+    const from = Math.min(...last.values());
+    if (last.size === need && at - from < best[1] - best[0]) best = [from, at];
+  }
+  return best;
+}
+
+/** What to show of a passage: all of it when short, else the stretch that holds the words. */
+function excerpt(text, words) {
+  if (text.length <= LINE) return text;
+  const [from, to] = closest(text, words);
+  const start = from < LINE / 2 ? 0 : text.lastIndexOf(' ', from - LINE / 4) + 1;
+  const end = to - from <= NEAR ? Math.max(start + LINE, to + LINE / 4) : start + LINE;
+  return `${start ? '…' : ''}${short(text.slice(start), end - start)}`;
+}
+
+function rulingsIn(file, text, today) {
+  if (file.startsWith(DECISIONS)) {
+    const title = oneLine(text.split('\n')[0].replace(/^#+/, ''));
+    return [{ file, date: path.basename(file).slice(0, 10), title, text: oneLine(text.split('\n').slice(1).join('\n')) }];
+  }
+  if (file === OLD_DECISIONS) {
+    return oldDecisions(text).map((section) => ({
+      file, title: section.heading, text: section.text, date: section.heading.match(/^20\d\d-\d\d(-\d\d)?/)?.[0] || newestDate(section.text, today) || '',
+    }));
+  }
+  const passages = CODE.test(file) ? commentPassages(text) : docPassages(text);
+  return passages.filter((passage) => SETTLES.test(passage.text)).map((passage) => ({ file, title: passage.heading, text: passage.text, today }));
+}
+
+/** How well one ruling fits the words, and the part of it to show. A long paragraph is dated, and judged, by that part. */
+function fit(ruling, words) {
+  const name = `${ruling.title} ${path.basename(ruling.file)}`;
+  const text = excerpt(ruling.text, words);
+  const whole = ruling.date !== undefined; // a decision note or section is about one thing, so its words may be far apart
+  const date = whole ? ruling.date : newestDate(text, ruling.today);
+  return { file: ruling.file, title: ruling.title, text, date, hits: date === undefined ? 0 : hits(`${name} ${whole ? ruling.text : text}`, words), about: hits(name, words) };
+}
+
+/**
+ * Every dated ruling that holds the words, newest first. `about` has the words in its title or its file's
+ * name, `gone` says that something was retired or replaced, and the rest only mention them.
+ * When nothing holds all the words, the closest ones are given.
+ */
+function findRulings(root, words, today) {
+  const patterns = words.flatMap((word) => ['-e', word]);
+  const files = grepFiles(root, ['-i', ...patterns, MAIN, '--', '.', ...NOT_SEARCHED, ...LISTS]);
+  const named = git(root, ['ls-tree', '-r', '--name-only', MAIN, '--', DECISIONS]).split('\n').filter((file) => hits(file, words));
+  const texts = readAll(root, [...new Set([...files, ...named])].filter((file) => file !== `${DECISIONS}README.md`));
+  const all = [...texts].flatMap(([file, text]) => rulingsIn(file, text, today)).map((ruling) => fit(ruling, words));
+  const best = Math.max(0, ...all.map((ruling) => ruling.hits));
+  const found = best ? all.filter((ruling) => ruling.hits === best) : [];
+  found.sort((a, b) => b.date.localeCompare(a.date));
+  const kind = (ruling) => (ruling.about === words.length && 'about') || (GONE.test(ruling.text) && 'gone') || 'mention';
+  const of = (name) => found.filter((ruling) => kind(ruling) === name);
+  return { all: best === words.length, about: of('about'), gone: of('gone'), mention: of('mention') };
+}
+
+function trueNow(root, words) {
+  const text = readAll(root, [TRUE_NOW]).get(TRUE_NOW);
+  return text.split('\n').filter((line) => /^\| (?!---|True now)/.test(line) && hits(line, words) === words.length)
+    .map((line) => line.replace(/^\| | \|$/g, ''));
+}
+
+// ── files and switches ──────────────────────────────────────────────────
+
+/** What a file says about itself, before its code starts. */
+function topComment(text) {
+  const start = text.split('\n').slice(0, 60).filter((line) => !/^\s*(#!|['"]use strict)/.test(line));
+  const from = start.findIndex((line) => line.trim());
+  if (from < 0 || !COMMENT_LINE.test(start[from])) return '';
+  const end = start.findIndex((line, at) => at > from && !COMMENT_LINE.test(line));
+  return oneLine(start.slice(from, end < 0 ? undefined : end).map(uncomment).join(' '));
+}
+
+/** Files, not tests, that name this one. A name like `index` says nothing, so it is not counted. */
+function usedBy(root, file) {
+  const name = path.basename(file).replace(/\.\w+$/, '');
+  if (/^(index|README|main|constants|config|utils)$/i.test(name)) return null;
+  const mention = `(^|[^[:alnum:]_-])${name.replace(/\./g, '\\.')}([^[:alnum:]_-]|$)`;
+  return grepFiles(root, ['-E', '-e', mention, MAIN, '--', '.', ...NOT_SEARCHED, ':!docs', ':!*.md']).filter((user) => user !== file);
+}
+
+function aboutFiles(root, files) {
+  const texts = readAll(root, files);
+  return files.map((file) => ({ file, says: topComment(texts.get(file)), users: CODE.test(file) ? usedBy(root, file) : null }));
+}
+
+function switches(root, words) {
+  const names = readAll(root, [GATES]).get(GATES)?.match(/\bGATE_[A-Z0-9_]+/g) || [];
+  return [...new Set(names)].filter((name) => hits(name, words) === words.length);
+}
+
+// ── GitHub ──────────────────────────────────────────────────────────────
+
+function ghJson(args) {
+  return new Promise((resolve, reject) => {
+    execFile('gh', ['api', '-X', 'GET', ...args], { env, encoding: 'utf8', maxBuffer: 1 << 27, timeout: 30000 }, (error, out) => (error ? reject(error) : resolve(JSON.parse(out))));
+  });
+}
+
+async function openPrs(gh, repo, words, files) {
+  const prs = await gh([`repos/${repo}/pulls?state=open&per_page=100`]);
+  const checked = await Promise.all(prs.map(async (pr) => {
+    const changed = (await gh([`repos/${repo}/pulls/${pr.number}/files?per_page=100`])).map((entry) => entry.filename);
+    const same = changed.filter((file) => files.includes(file));
+    const titled = words.length > 0 && hits(`${pr.title} ${pr.head.ref}`, words) === words.length;
+    return titled || same.length ? { number: pr.number, title: pr.title, same } : null;
+  }));
+  return checked.filter(Boolean);
+}
+
+/** The last merges: of the file, or the ones with the words in their title. */
+async function merges(gh, repo, words, file) {
+  if (file) {
+    const commits = await gh([`repos/${repo}/commits`, '-f', `path=${file}`, '-f', `per_page=${SHOWN}`]);
+    return commits.map((commit) => `${commit.commit.committer.date.slice(0, 10)} ${commit.commit.message.split('\n')[0]}`);
+  }
+  const found = await gh(['search/issues', '-f', `q=repo:${repo} is:pr is:merged in:title ${words.join(' ')}`, '-f', 'sort=created', '-f', `per_page=${SHOWN}`]);
+  return found.items.map((pr) => `${pr.closed_at.slice(0, 10)} ${pr.title} (#${pr.number})`);
+}
+
+// ── the answer ──────────────────────────────────────────────────────────
+
+/** The file the question names, when it names one. It may be gone from main already. */
+function askedFile(tracked, query) {
+  if (/\s/.test(query) || !/\.\w+$/.test(query)) return null;
+  const matches = tracked.filter((file) => file === query || file.endsWith(`/${query}`));
+  return { file: matches.length === 1 ? matches[0] : query, live: matches.length === 1, matches };
+}
+
+function rulingLines(found) {
+  const show = (ruling) => `- ${ruling.date || 'no date'}  ${ruling.title ? `${short(ruling.title, 120)}: ` : ''}${ruling.text}\n  ${ruling.file}`;
+  const part = (title, rulings, most = SHOWN) => (rulings.length
+    ? [`${title} (${rulings.length}${rulings.length > most ? `, newest ${most} shown` : ''}):`, ...rulings.slice(0, most).map(show)] : []);
+  const out = [];
+  if (!found.all) out.push('No ruling holds all your words. The closest ones:');
+  const parts = [...part('About it', found.about), ...part('Say something was retired or replaced', found.gone), ...part('Mention it', found.mention, 4)];
+  if (!parts.length) return ['None found. Try other words before you conclude that nothing is settled.'];
+  out.push(...parts);
+  if (found.about.length > 1) out.push('More than one ruling: a newer one may change only part of an older one. Say what they mean together.');
+  return out;
+}
+
+function fileLines({ file, says, users }) {
+  const use = users && (users.length ? `Named by ${users.length}: ${users.slice(0, 4).join(', ')}${users.length > 4 ? ', …' : ''}` : 'Named by no other file: it may not be in use.');
+  return [`- ${file}`, says && `  Says: ${short(says, 600)}`, use && `  ${use}`].filter(Boolean);
+}
+
+/** A GitHub part: its lines, or that it could not be read. Never an empty answer for a failed look. */
+async function fromGitHub(title, look) {
+  try {
+    const lines = await look();
+    return [`\n${title}`, ...(lines.length ? lines.map((line) => `- ${line}`) : ['None.'])];
+  } catch (error) {
+    return [`\n${title}`, `COULD NOT READ GITHUB, so check this yourself: ${oneLine(String(error.message)).slice(0, 160)}`];
+  }
+}
+
+function matchingFiles(tracked, words) {
+  const named = tracked.filter((file) => CODE.test(file) && !/\.test\.|\/(tests?|migrations|fixtures)\//.test(file) && hits(file, words) === words.length);
+  return named.sort((a, b) => a.length - b.length);
+}
+
+async function look(root, query, { gh = ghJson, repo, fetched, today }) {
+  const tracked = git(root, ['ls-tree', '-r', '--name-only', MAIN]).split('\n').filter(Boolean);
+  const asked = askedFile(tracked, query);
+  const words = stems(asked ? path.basename(asked.file).replace(/\.\w+$/, '') : query);
+  if (!words.length) return 'Give a few words about the topic, or one file.';
+  const files = asked ? asked.matches : matchingFiles(tracked, words);
+  const gates = switches(root, words);
+  const settled = trueNow(root, words);
+  const when = git(root, ['log', '-1', '--format=%h, %cr', MAIN]).trim();
+  const out = [
+    fetched ? `Read from main (${when}).` : `COULD NOT FETCH main. This is what this checkout last saw (${when}); newer rulings may be missing.`,
+    `Searched for: ${words.join(' + ')}`,
+    `\nWHAT'S TRUE NOW (${TRUE_NOW})`, ...(settled.length ? settled.map((line) => `- ${line}`) : ['No line holds all your words. Not listed does not mean live.']),
+    '\nRULINGS, NEWEST FIRST', ...rulingLines(findRulings(root, words, today)),
+    `\nFILES${files.length > FILES_SHOWN ? ` (${FILES_SHOWN} of ${files.length})` : ''}`,
+    ...(asked && !files.length ? [`${asked.file} is not on main. The merges below may say when it left.`] : []),
+    ...(!asked && !files.length ? ['No code file has all your words in its name.'] : []),
+    ...aboutFiles(root, files.slice(0, FILES_SHOWN)).flatMap(fileLines),
+    ...(gates.length ? [`\nSWITCHES (${GATES}; on or off is only known in production)`, ...gates.slice(0, SHOWN).map((name) => `- ${name}`)] : []),
+  ];
+  const prLine = (pr) => `#${pr.number} ${pr.title}${pr.same.length ? ` (changes ${pr.same.slice(0, 3).join(', ')})` : ''}`;
+  const github = await Promise.all([
+    fromGitHub('OPEN PRS ON THIS', async () => (await openPrs(gh, repo, asked ? [] : words, files.slice(0, FILES_SHOWN))).map(prLine)),
+    fromGitHub('LAST MERGES', () => merges(gh, repo, words, asked?.file)),
+  ]);
+  return [...out, ...github.flat()].join('\n');
+}
+
+function fetchMain(root) {
+  try {
+    execFileSync('git', ['fetch', '--quiet', '--no-tags', 'origin', `+refs/heads/main:${MAIN}`], { cwd: root, env: { ...env, GIT_TERMINAL_PROMPT: '0' }, timeout: 30000, stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+module.exports = { look, stems };
+
+if (require.main === module) {
+  const query = process.argv.slice(2).join(' ').trim();
+  const root = path.join(__dirname, '..');
+  if (!query) {
+    console.error('Usage: node scripts/ask-first.js <a few words, or one file>');
+    process.exit(1);
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  look(root, query, { repo: 'wavespestcontrolfl/waves-customer-portal', fetched: fetchMain(root), today }).then(console.log, (error) => {
+    console.error(`Look-up failed: ${error.message}`);
+    process.exit(1);
+  });
+}
