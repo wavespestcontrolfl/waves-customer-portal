@@ -101,6 +101,36 @@ describe('staff\'s own booking words', () => {
   });
 });
 
+describe('a refusal is never a yes', () => {
+  const offer = "Agent: I'll put you in for Monday.";
+  test.each([
+    'Caller: No, Monday is no good for me.',
+    "Caller: That's not good for me.",
+    "Caller: Okay, but Monday doesn't work.",
+    'Caller: Thanks, but no.',
+    "Caller: Good, except I can't be there.",
+    "Caller: Sure, or could we do Tuesday instead?",
+  ])('in the answer: %s', (answer) => {
+    expect(said(offer, answer)).toBe(false);
+  });
+
+  test.each([
+    "Caller: Actually, Monday doesn't work for me.",
+    "Caller: Oh, I can't do Monday.",
+    "Caller: I won't be home Monday.",
+    'Caller: Monday is no good after all.',
+    'Caller: Tuesday would be better.',
+    'Caller: Can we pick a different day?',
+    'Agent: Sorry, Monday is full, so we need another day.',
+  ])('after an okay: %s', (later) => {
+    expect(said(offer, 'Caller: Okay.', 'Agent: Great.', later)).toBe(false);
+  });
+
+  test.each(['Caller: No problem, thank you.', 'Caller: Yeah, no worries. Sounds good.'])('a friendly "no" still agrees: %s', (answer) => {
+    expect(said(offer, answer)).toBe(true);
+  });
+});
+
 const CUSTOMER = {
   id: 'cust-1', pipeline_stage: 'new_lead', address_line1: '100 Palm Test Blvd', city: 'Bradenton', state: 'FL', zip: '34205',
 };
