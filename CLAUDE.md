@@ -67,7 +67,7 @@ Three interfaces:
 22. **Money code calls the module that computes it.** Call `billing-lane.js` (`completionInvoiceAmount`, `membershipDuesCoverVisit`, `siblingInvoiceCoverageVerdict`), `open-balance.js` (`applyOpenSelfPayPredicates`), `payer.js` (`resolveForInvoice`), and `date-only.js` (`dateOnlyString`) (`billing-rule-home-ratchet.test.js`). Stop and ask if copies disagree.
 23. **Spending money needs the owner's yes, every time** (see "Always ask Adam" below — unit price, $/day, $/mo, free option; never propose or enable Twilio RCS).
 24. **AI code fences (owner 2026-12-06 "fence now"):** Keep new/rewritten functions under complexity `15`, nesting `3`, and `80` lines (`check-changed-complexity.js`), do not grow `>=1,000`-LOC prod files by `>75` net lines (`check-ai-fences.js`), and do not add new polling crons or `_internals` exports (`check:domain-rules` shrink-only `server/tests/fixtures/ai-fence-baselines.json`).
-25. **Findings expire after 14 days.** Check an older finding again in current code, docs and gates before you build it or ask Adam about it, and say in the question how you checked ([the rule](docs/sweep-notes.md#findings-expire-after-14-days)).
+25. **Findings expire after 14 days.** Check an older finding again in current code, docs and gates before you build it or ask Adam about it. Old or new, count who it affects now and say in the question how you checked ([the rule](docs/sweep-notes.md#findings-expire-after-14-days)).
 
 ## Always ask Adam (every session, including phone and cloud)
 
