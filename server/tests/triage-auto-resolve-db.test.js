@@ -857,4 +857,15 @@ maybeDescribe('triage auto-resolve sweep (live Postgres)', () => {
     expect((await cardRow(late.cardId)).status).toBe('open');
     expect((await db('call_log').where({ id: late.callId }).first('review_status')).review_status).toBe('open');
   });
+
+  test('customer_left: a visit card closes once its customer cancels, and says why', async () => {
+    const { callId, cardId } = await seedCall('CA' + '8'.repeat(30) + 'l1', { cardAgeMin: 3 * 24 * 60, bookingAgeMin: 5 * 24 * 60 });
+    await sweep.runTriageAutoResolve({});
+    expect((await db('triage_items').where({ id: cardId }).first('status')).status).toBe('open');
+    const call = await db('call_log').where({ id: callId }).first('customer_id');
+    await db('customers').where({ id: call.customer_id }).update({ pipeline_stage: 'churned', churned_at: new Date(Date.now() - 86400000).toISOString().slice(0, 10), pipeline_stage_changed_at: new Date() });
+    await sweep.runTriageAutoResolve({});
+    expect(await db('triage_items').where({ id: cardId }).first('status', 'resolution_rule', 'resolution_source')).toEqual({ status: 'resolved', resolution_rule: 'customer_left', resolution_source: 'auto' });
+    expect((await db('call_log').where({ id: callId }).first('review_status')).review_status).toBe('resolved');
+  });
 });

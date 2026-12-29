@@ -1087,6 +1087,14 @@
     "approval": null,
     "scope": "none"
   },
+  "quote_margin": {
+    "module": "procurement-tools.js",
+    "domain": "procurement",
+    "kind": "read",
+    "role": "admin",
+    "approval": null,
+    "scope": "none"
+  },
   "get_product_info": {
     "module": "tech-tools.js",
     "domain": "tech",
@@ -2456,7 +2464,8 @@
     "kind": "external_action",
     "role": "admin",
     "approval": "ui_confirm",
-    "scope": "record"
+    "scope": "record",
+    "press_with_own_gate": true
   },
   "split_visit": {
     "module": "split-visit-tools.js",

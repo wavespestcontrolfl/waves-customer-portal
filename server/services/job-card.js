@@ -73,6 +73,7 @@ const { resolveProductIn, noProductSentence, governedRateFor, addOnKeyOfVisit } 
 const { coveredByBackup, planOnHand } = require('../utils/protocol-backup-product');
 const { labelUseRate, labelRateCarrier, labelRateHoldText, perGallonRate, normalizeEpa } = require('../utils/protocol-label-rate');
 const { previewText } = require('../utils/visit-notes');
+const { onceFor } = require('../utils/read-once');
 const { isConsultation } = require('./truck-kit');
 const { ACTIVE_SPRAYER_PRESETS } = require('./product-use-rates');
 const { loadLawnGrass, visitGrassProfile } = require('./job-card-lawn-grass');
@@ -623,6 +624,46 @@ function programLine(svc, oneTimeLawn) {
   return clean(svc.waveguard_tier ? `${name} · WaveGuard ${svc.waveguard_tier}` : name, 80);
 }
 
+// What only the full card shows: preferences, codes on file, history, open requests, calls, rain, texts and prep photos.
+async function loadDisplayContext(dbh, svc, serviceLine, deps) {
+  const visitDay = etCalendarDayOf(svc.scheduled_date);
+  const [prefsBundle, lastVisit, { issues, recentComplaints }] = await Promise.all([
+    // A failed preferences read is NOT an empty safety profile: the card
+    // fails (503) rather than render without sensitivities, pet plan, codes.
+    loadVisitPrefs(dbh, svc).catch((err) => { throw unavailable('Property preferences unavailable', err); }),
+    loadLastVisit(dbh, svc.customer_id, serviceLine, visitDay),
+    loadOpenIssues(dbh, svc.customer_id),
+  ]);
+  const visitStart = svc.scheduled_date ? serviceStartInstant(visitDay, svc.window_start) : null;
+  const [calls, rain7d, texts, prepPhotos] = await Promise.all([
+    loadCallsSince(svc.customer_id, lastVisit?.startedAt || null, deps, visitStart),
+    serviceLine === 'lawn' ? loadRain7d(dbh, svc, visitDay, deps) : null,
+    loadTextsSince(dbh, svc.customer_id, svc.scheduled_date),
+    loadPrepPhotos(dbh, svc),
+  ]);
+  return { ...prefsBundle, lastVisit, issues, recentComplaints, calls, rain7d, texts, prepPhotos };
+}
+
+// The dispatch board's readiness poll (every visit, every minute) and the SOP lookup never read any of it.
+const NO_DISPLAY_CONTEXT = Object.freeze({ prefs: null, effective: null, allCodeSources: [], lastVisit: null, issues: [], recentComplaints: [], calls: [], rain7d: null });
+
+async function loadVisitPrefs(dbh, svc) {
+  const PropertyPrefsStore = require('./property-preferences-store');
+  const allCodeSourcesPromise = PropertyPrefsStore.readAllCustomerAccessCodeSources(dbh, svc.customer_id);
+  if (!svc.property_id) {
+    const [primary, allCodeSources] = await Promise.all([
+      dbh('property_preferences').where({ customer_id: svc.customer_id }).first(),
+      allCodeSourcesPromise,
+    ]);
+    return { prefs: await loadPrefsForVisit(dbh, primary || null), effective: null, allCodeSources };
+  }
+  const [effective, allCodeSources] = await Promise.all([
+    PropertyPrefsStore.readEffectivePreferences(dbh, svc.customer_id, svc.property_id),
+    allCodeSourcesPromise,
+  ]);
+  return { prefs: await loadPrefsForVisit(dbh, effective && !effective.error ? effective.prefs : null), effective, allCodeSources };
+}
+
 async function loadJobCardFacts(serviceId, dbh = db, deps = {}, { displayContext = true } = {}) {
   const svc = await dbh('scheduled_services as ss')
     .join('customers as c', 'ss.customer_id', 'c.id')
@@ -652,41 +693,11 @@ async function loadJobCardFacts(serviceId, dbh = db, deps = {}, { displayContext
   if (!svc) return null;
 
   const serviceLine = detectServiceLine(svc.service_type);
-  const PropertyPrefsStore = require('./property-preferences-store');
-  const loadVisitPrefs = async () => {
-    const allCodeSourcesPromise = PropertyPrefsStore.readAllCustomerAccessCodeSources(dbh, svc.customer_id);
-    if (!svc.property_id) {
-      const [primary, allCodeSources] = await Promise.all([
-        dbh('property_preferences').where({ customer_id: svc.customer_id }).first(),
-        allCodeSourcesPromise,
-      ]);
-      return { prefs: await loadPrefsForVisit(dbh, primary || null), effective: null, allCodeSources };
-    }
-    const [effective, allCodeSources] = await Promise.all([
-      PropertyPrefsStore.readEffectivePreferences(dbh, svc.customer_id, svc.property_id),
-      allCodeSourcesPromise,
-    ]);
-    return { prefs: await loadPrefsForVisit(dbh, effective && !effective.error ? effective.prefs : null), effective, allCodeSources };
-  };
-  const [prefsBundle, lastVisit, { issues, recentComplaints }, addons, oneTimeLawn] = await Promise.all([
-    // A failed preferences read is NOT an empty safety profile: the card
-    // fails (503) rather than render without sensitivities, pet plan, codes.
-    loadVisitPrefs().catch((err) => { throw unavailable('Property preferences unavailable', err); }),
-    loadLastVisit(dbh, svc.customer_id, serviceLine, etCalendarDayOf(svc.scheduled_date)),
-    loadOpenIssues(dbh, svc.customer_id),
+  const [display, addons, oneTimeLawn] = await Promise.all([
+    displayContext ? loadDisplayContext(dbh, svc, serviceLine, deps) : NO_DISPLAY_CONTEXT,
     loadAddons(dbh, svc.id), oneTimeLawnVisit(svc, dbh),
   ]);
-  const { prefs, effective: effectivePrefs, allCodeSources } = prefsBundle;
-  const visitStart = svc.scheduled_date ? serviceStartInstant(etCalendarDayOf(svc.scheduled_date), svc.window_start) : null;
-  // Display-only context is for the full card: the dispatch board's
-  // readiness poll (every visit, every minute) never reads it.
-  const customerContext = Boolean(displayContext);
-  const [calls, rain7d, texts, prepPhotos] = await Promise.all([
-    loadCallsSince(svc.customer_id, lastVisit?.startedAt || null, deps, visitStart),
-    serviceLine === 'lawn' ? loadRain7d(dbh, svc, etCalendarDayOf(svc.scheduled_date), deps) : Promise.resolve(null),
-    customerContext ? loadTextsSince(dbh, svc.customer_id, svc.scheduled_date) : Promise.resolve(undefined),
-    customerContext ? loadPrepPhotos(dbh, svc) : Promise.resolve(undefined),
-  ]);
+  const { prefs, effective: effectivePrefs, allCodeSources, lastVisit, issues, recentComplaints, calls, rain7d, texts, prepPhotos } = display;
 
   const alternateAddress = Boolean(svc.address_diverges);
   const hasSecondaryOverrides = Boolean(effectivePrefs?.isSecondary && effectivePrefs?.explicitOverrides);
@@ -732,11 +743,11 @@ async function loadJobCardFacts(serviceId, dbh = db, deps = {}, { displayContext
         visitNotes: clean(svc.notes, 2000) || null,
         chemicalSensitivity: propertyPrefs?.chemical_sensitivities ? (clean(propertyPrefs.chemical_sensitivity_details, 2000) || 'yes') : null,
         pets: petLine(propertyPrefs), petsSecured: clean(propertyPrefs?.pets_secured_plan, 2000) || null,
-        ...(customerContext ? { customerRequest: customerRequestNote(svc) } : {}),
+        ...(displayContext ? { customerRequest: customerRequestNote(svc) } : {}),
       }, knownCodes),
       // Texts and photos carry dates and photo ids; only their words are
       // scrubbed, so a code that happens to be digits never mangles an id.
-      ...(customerContext ? {
+      ...(displayContext ? {
         customerTexts: texts && texts.map((t) => ({ ...t, text: scrubKnownCodes(t.text, knownCodes) })),
         ...(prepPhotos !== undefined ? { prepPhotos: prepPhotos && prepPhotos.map((p) => ({ ...p, note: scrubKnownCodes(p.note, knownCodes) })) } : {}),
       } : {}),
@@ -1517,7 +1528,7 @@ async function loadLawnPlan(serviceId, { dbh = db, deps = {}, now = new Date(), 
   // as an empty catalog, so an outage is a visible plan block, never
   // "no products matched". The "Use" ticks on "if needed" lines ride in as
   // selectedConditionalProductIds, as on the plan route; none = the base plan.
-  const build = (ids) => (deps.buildPlan || buildPlanForService)(serviceId, { db: dbh, now, strict: true, ...(ids.length ? { selectedConditionalProductIds: ids } : {}) });
+  const build = (ids) => (deps.buildPlan || buildPlanForService)(serviceId, { db: dbh, now, strict: true, once: deps.once, ...(ids.length ? { selectedConditionalProductIds: ids } : {}) });
   try {
     const plan = await build(selectedConditionalProductIds);
     const branchIds = selectedConditionalProductIds.length ? branchOverrideIds(plan) : null;
@@ -2659,6 +2670,10 @@ function visitProtocolSummary(primaryKey, { visit, note, addons, procedure }) {
   };
 }
 
+// The company-wide tables every card reads.
+// `deps.once`: a batch of cards reads them, and the lawn plan's own tables, one time (utils/read-once.js).
+const readTables = (dbh, deps) => onceFor(deps)('tables', () => Promise.all([loadCatalog(dbh), loadRigCalibrations(dbh), loadRigSystems(dbh)]));
+
 async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), includePricing = false, readinessOnly = false, selectedConditionalProductIds = [], stockOutlook } = {}) {
   const facts = await loadJobCardFacts(serviceId, dbh, deps, { displayContext: !readinessOnly });
   if (!facts) return null;
@@ -2666,11 +2681,9 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
 
   // The spray-check limits are judged from the appointment start.
   const serviceInstant = serviceDayInstant(facts.scheduledDate, now, facts.windowStart);
-  const [paragraph, catalog, calibrations, systems, { isToday, hourly }, pestSizing] = await Promise.all([
+  const [paragraph, [catalog, calibrations, systems], { isToday, hourly }, pestSizing] = await Promise.all([
     readinessOnly ? null : paragraphForVisit(facts),
-    loadCatalog(dbh),
-    loadRigCalibrations(dbh),
-    loadRigSystems(dbh),
+    readTables(dbh, deps),
     forecastAt({ coords: facts.coords, scheduledDate: facts.scheduledDate, now, deps }),
     require('./pest-tank-sizing').pestSizingForCard(facts, dbh, { skip: readinessOnly }),
   ]);

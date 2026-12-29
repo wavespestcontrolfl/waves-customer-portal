@@ -73,7 +73,7 @@ import {
 } from "../../lib/discountCatalog";
 import { humanizeQuoteReason, quoteRequiredReasonNote } from "../../lib/quoteDisplay";
 import { etDateString, formatETDateOnly } from "../../lib/timezone";
-import { largePalmHelpText, sentWithOneShrubProgram, shownTreeShrubRows, shrubProgramOffer, TREE_SHRUB_PROGRAM_LABELS, treeShrubFactsText, treeShrubPalmAddText } from "../../lib/treeShrubResult";
+import { largePalmHelpText, sentWithOneShrubProgram, shownTreeShrubRows, offersBothShrubPrograms, TREE_SHRUB_PROGRAM_LABELS, treeShrubFactsText, treeShrubPalmAddText } from "../../lib/treeShrubResult";
 import { EMPTY_PROPERTY_MEASUREMENTS, palmPrefillAllowed, pricedPalmFields, withProfilePalmCount, lookupHomeSqFtPrefill, homeSqFtIsUnverifiedPlatMedian, lookupLotIsUnitParcel, scopeUnitParcelProfile, scrubReopenedEstimateForm } from "../../lib/lookupPrefill";
 import { COMMERCIAL_SUITE_SOURCE_LABELS, sizedSuite } from "../../lib/commercialSuiteSize";
 import PropertyLookupResult from "../../components/admin/PropertyLookupResult";
@@ -2303,6 +2303,8 @@ function buildTermiteGenerateOptions(form, termiteRentalAvailable) {
     ...(plan ? { termitePlan: plan } : {}),
     termiteBondTerm: plan === "annual_monitoring" ? "none" : (form.termiteBondTerm || "none"),
     termiteOwnership: (plan !== "annual_monitoring" && termiteRentalAvailable && form.termiteOwnership === "rent") ? "rent" : "own",
+    // The Perimeter LF (trenching) box holds the lookup's own estimate, so bait does not count on it.
+    trenchingPerimeterEstimated: form._trenchingPerimeterAuto === true,
   };
 }
 
@@ -3710,7 +3712,7 @@ function EstimateToolViewV2({
   const moveSeedPending = !!moveId && !editEstimateId && !editMode?.id && !(moveSeed.moveId === moveId && moveSeed.status === "ready");
   // Sent with calculate and create only after the move's data seeded the form.
   const moveRequestId = moveMode && moveSeed.status === "ready" ? moveId : "";
-  const shrubOffer = shrubProgramOffer({ form, isAdminOperator, commercial: isCommercialEstimateInput(form), moves: [moveId, editMoveEstimate], editMode });
+  const bothShrubPrograms = offersBothShrubPrograms({ form, isAdminOperator, commercial: isCommercialEstimateInput(form), moves: [moveId, editMoveEstimate], editMode });
   const previousAddressRef = useRef(form.address); const savedSizes = useSavedSizes({ form, setForm, saved: [editEstimateId, editMode], lookingUp: lookupStatus.type === "loading", lookup: () => doLookup() });
   useEffect(() => {
     if (previousAddressRef.current === form.address) return;
@@ -5792,7 +5794,7 @@ function EstimateToolViewV2({
         // 6x in the Program picker, so it submits 6x too instead of a tier
         // the builder now rejects.
         treeShrubTier: form.svcTs ? sellableTreeShrubTier({ ...form, ...overrides }.tsTier) : undefined,
-        treeShrubOfferFourAndSix: shrubOffer.both, treeShrubAccess: form.svcTs ? form.tsAccess || "easy" : undefined,
+        treeShrubOfferFourAndSix: bothShrubPrograms, treeShrubAccess: form.svcTs ? form.tsAccess || "easy" : undefined,
         mosquitoPressure: formIsCommercial ? form.mosquitoPressure || "" : "",
         fleaOfferKey: "flea_elimination_two_visit",
         fleaComplexity: form.fleaComplexity || "light",
@@ -7636,12 +7638,10 @@ function EstimateToolViewV2({
                       <InputV2 k="treeCount" type="number" placeholder="Auto" />
                     </Field>
                   )}{" "}
-                  {form.svcTs && !commercialDetected && (
+                  {form.svcTs && !commercialDetected && (<>
                     <Field label="Shrub / hedge line (linear ft)" id="estimate-hedgeLinearFt" className="mb-4">
                       <InputV2 k="hedgeLinearFt" type="number" placeholder="Aerial estimate" />
                     </Field>
-                  )}{" "}
-                  {form.svcTs && !commercialDetected && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       {/* Residential only: the commercial ornamental pricer
                           has a fixed cadence and no access term, so these
@@ -7651,10 +7651,13 @@ function EstimateToolViewV2({
                           (light, or 9x since 2026-12-24) displays 6x here
                           and the payload builder submits 6x to match. 4x
                           (four_x, owner 2026-12-22) is a full-product
-                          program, listed last and only for the office. */}
-                      <Field label={shrubOffer.label} id="estimate-tsTier" className="mb-4">
-                        <SelectV2 k="tsTier" options={treeShrubProgramOptions({ walkup: isWalkupScope })} />
-                      </Field>
+                          program, listed last and only for the office. No Program
+                          field when the customer gets both to pick from. */}
+                      {!bothShrubPrograms && (
+                        <Field label="Program" id="estimate-tsTier" className="mb-4">
+                          <SelectV2 k="tsTier" options={treeShrubProgramOptions({ walkup: isWalkupScope })} />
+                        </Field>
+                      )}
                       <Field label="Access" id="estimate-tsAccess" className="mb-4">
                         <SelectV2
                           k="tsAccess"
@@ -7666,7 +7669,7 @@ function EstimateToolViewV2({
                         />
                       </Field>
                     </div>
-                  )}{" "}
+                  </>)}{" "}
                 </>
               )}
             </div>

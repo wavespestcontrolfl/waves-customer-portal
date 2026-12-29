@@ -67,10 +67,10 @@ function SideBySideZoomModal({ photo, onClose }) {
 
 function SideBySidePair({ shot, prior, today, addDisabled, disabled, confirming, onAdd, onRemoveToday, onZoom }) {
   if (!prior && !today) return null;
+  // One photo fills the slide; two stand side by side to compare.
   return (
-    <div className="grid grid-cols-2 gap-2" data-testid={`lawn-side-by-side-${shot.key}`}>
-      <div className="flex flex-col overflow-hidden rounded-[10px] border border-[#E5E5E5] bg-[#F5F5F5]">
-        {prior ? (
+    <div className={`grid gap-2 ${prior && today ? "grid-cols-2" : ""}`} data-testid={`lawn-side-by-side-${shot.key}`}>
+      {prior && <div className="flex flex-col overflow-hidden rounded-[10px] border border-[#E5E5E5] bg-[#F5F5F5]">
           <button
             type="button"
             data-testid={prior.isBaseline ? "lawn-baseline-front-thumb" : `lawn-prior-${shot.key}-thumb`}
@@ -80,34 +80,27 @@ function SideBySidePair({ shot, prior, today, addDisabled, disabled, confirming,
               : { url: prior.url, title: `${shot.label} — ${prior.caption}` })}
             className="block w-full border-0 bg-transparent p-0 text-left"
           >
-            <img src={prior.url} alt={`${shot.label} ${prior.caption}`} className="block h-28 w-full object-cover" />
+            <img src={prior.url} alt={`${shot.label} ${prior.caption}`} className="block h-48 w-full object-cover" />
             <span className="block truncate px-2 py-1 text-14 font-medium text-zinc-700">{prior.caption}</span>
           </button>
-        ) : (
-          <div className="flex h-28 items-center justify-center px-2 text-center text-14 text-zinc-500">No prior {shot.label.toLowerCase()} photo</div>
-        )}
-      </div>
-      <div className="relative flex flex-col overflow-hidden rounded-[10px] border border-[#E5E5E5] bg-white">
-        {today ? (
-          <>
-            <img src={today.photo.preview} alt={`Today ${shot.label}`} className="block h-28 w-full object-cover" />
-            <span className="block truncate px-2 py-1 text-14 font-medium text-zinc-900">Today</span>
-            <button
-              type="button"
-              disabled={disabled || confirming}
-              onClick={() => onRemoveToday(today.index)}
-              aria-label={`Remove ${shot.label} photo`}
-              className="absolute right-0 top-0 flex h-12 w-12 items-start justify-end border-0 bg-transparent p-1 disabled:opacity-50"
-            >
-              <span aria-hidden="true" className="flex h-7 w-7 items-center justify-center rounded-full bg-zinc-900 text-14 leading-none text-white">×</span>
-            </button>
-          </>
-        ) : (
-          <div className="flex h-full min-h-[112px] items-center justify-center p-2">
-            <Button type="button" variant="primary" className="tech-visit-action w-full" disabled={addDisabled} onClick={onAdd} aria-label={`Add today ${shot.label} photo`}>Add</Button>
-          </div>
-        )}
-      </div>
+      </div>}
+      {today ? (
+        <div className="relative flex flex-col overflow-hidden rounded-[10px] border border-[#E5E5E5] bg-white">
+          <img src={today.photo.preview} alt={`Today ${shot.label}`} className="block h-48 w-full object-cover" />
+          <span className="block truncate px-2 py-1 text-14 font-medium text-zinc-900">Today</span>
+          <button
+            type="button"
+            disabled={disabled || confirming}
+            onClick={() => onRemoveToday(today.index)}
+            aria-label={`Remove ${shot.label} photo`}
+            className="absolute right-0 top-0 flex h-12 w-12 items-start justify-end border-0 bg-transparent p-1 disabled:opacity-50"
+          >
+            <span aria-hidden="true" className="flex h-7 w-7 items-center justify-center rounded-full bg-zinc-900 text-14 leading-none text-white">×</span>
+          </button>
+        </div>
+      ) : (
+        <Button type="button" variant="primary" className="tech-visit-action w-full" disabled={addDisabled} onClick={onAdd} aria-label={`Add today ${shot.label} photo`}>Add</Button>
+      )}
     </div>
   );
 }
@@ -145,7 +138,7 @@ export default function LawnSideBySideSlots({
                   </div>
                   <div className="sr-only">{shot.key === "front" && prior ? SAME_SPOT_HINT : shot.instruction}</div>
                 </div>
-                {/* Beside last visit's photo, its own Add is the button. A full slot has none. */}
+                {/* Under last visit's photo, its own Add is the button. A full slot has none. */}
                 {(today ? !shotIsFull(photos, shot.key) : !prior) && <Button
                   className="lawn-assessment-action w-full"
                   aria-label={`Add photo for ${shot.label}`}

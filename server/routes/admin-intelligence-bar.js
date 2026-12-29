@@ -95,6 +95,7 @@ const OwnerDirect = require('../services/intelligence-bar/owner-direct');
 const LateWords = require('../services/glasses-late-words');
 const PendingActions = require('../services/intelligence-bar/pending-actions');
 const VoiceWaiting = require('../services/intelligence-bar/voice-waiting');
+const ApprovalsBell = require('../services/intelligence-bar/approvals-bell');
 const { isToolFailure, recordToolOutcome, executionOutcome, TRANSIENT_FROZEN_REASONS } = require('../services/intelligence-bar/outcomes');
 const ActionRegistry = require('../services/intelligence-bar/action-registry');
 const IbTasks = require('../services/intelligence-bar/tasks');
@@ -4072,22 +4073,40 @@ async function answerOnShortPath({ req, res, context, activeTask, taskContext, r
   return true;
 }
 
+// The change is made (or not) by the time the task is saved, so a task that fails to save never hides the outcome.
+async function commitForClaude(req, { task, actorId, taskContext, card }) {
+  const done = await OwnerDirect.runDirectCommit(card, {
+    commit: (id, contractHash) => commitPendingAction(req, { id, contractHash }),
+    cancel: (id) => PendingActions.cancelPendingAction(id, actorId),
+  });
+  const state = done.uncertain || done.partial ? 'outcome_unknown' : done.failed ? 'failed' : 'responded';
+  await IbTasks.checkpoint(task.id, actorId, { runnerToken: task.runner_token, target: taskContext, state,
+    response: { response: done.failed ? 'This change did not complete.' : 'Claude made this change.', pendingActions: [] } })
+    .catch((err) => logger.error(`[intelligence-bar] a change Claude made could not save its task (code=${err.code || err.name || 'unknown'})`));
+  return done.result;
+}
+
 // A change Claude asks for with the owner's key (services/claude-changes.js): one request, one card, no model. It waits in
-// "Waiting for you" (voice-waiting.js) and only the owner's own tap on it commits. `req` is his login, read fresh there.
-async function proposeForClaude(req, { tool, input, why, context }) {
+// Approvals (voice-waiting.js) and only the owner's own tap on it commits. `req` is his login, read fresh there.
+// `direct`: he turned "Ask me first" off, so the card is committed at once through the same commit path (its pins, receipt
+// and action row stay) and the answer carries `direct`, what happened.
+async function proposeForClaude(req, { tool, input, why, context, direct = false }) {
   const actorId = getAdminActorId(req);
   const taskContext = TaskContext.ownerDirectContext({});
   const { task, error } = await IbTasks.begin({ actorId, sessionId: crypto.randomUUID(), requestKey: crypto.randomUUID(), request: { prompt: why, context, asked_by: 'claude' }, pageContext: {} });
   if (error) return { failed: true, modelResult: { error } };
   const proposed = await proposePendingWrite({ req, context, task, taskContext, requestStartedAt: Date.now(),
+    ownerDirectVerdict: direct ? () => ({ direct: true }) : null,
     toolUse: { type: 'tool_use', id: `toolu_claude_${task.id.replace(/-/g, '')}`, name: tool, input } })
     .catch((err) => {
       logger.error(`[intelligence-bar] a change Claude asked for failed (${tool}, code=${err.code || err.name || 'unknown'})`);
       return { failed: true, modelResult: null };
     });
   const waiting = !proposed.failed && Boolean(proposed.clientPayload);
+  if (waiting && direct) return { ...proposed, direct: await commitForClaude(req, { task, actorId, taskContext, card: proposed.clientPayload }) };
   await IbTasks.checkpoint(task.id, actorId, { runnerToken: task.runner_token, target: taskContext, state: waiting ? 'awaiting_approval' : 'failed',
     response: { response: waiting ? 'Claude asked for this change.' : 'This change could not be prepared.', pendingActions: waiting ? [proposed.clientPayload] : [] } });
+  if (waiting) await ApprovalsBell.ring(actorId, proposed.clientPayload.id);
   return proposed;
 }
 
@@ -5878,7 +5897,7 @@ router.post('/confirm-action', async (req, res, next) => {
     const committed = await commitPendingAction(req, {
       id: String(req.body?.pending_action_id || '').trim(),
       contractHash: req.body?.contract_hash ? String(req.body.contract_hash).trim() : null,
-    });
+    }).finally(() => ApprovalsBell.settle(getAdminActorId(req))); // A refusal or an error can use up the card too.
     res.status(committed.status).json(committed.body);
   } catch (err) {
     logger.error(`[intelligence-bar] confirm-action failed (code=${err.code || 'unknown'})`);
@@ -5938,14 +5957,14 @@ router.post('/show-again', async (req, res, next) => {
   }
 });
 
-// "Waiting for you": today's spoken requests, and what Claude asked for, with no decision yet. A live card
-// comes along; an ended one is asked for again through /show-again.
+// Requests with no decision yet: today's spoken ones ("Waiting for you"), or with ?from=claude what Claude asked for
+// (the Approvals page). A live card comes along; an ended one is asked for again through /show-again.
 router.get('/waiting', async (req, res, next) => {
   if (!VoiceWaiting.live()) return res.status(404).json({ error: 'Not found' });
   if (req.techRole !== 'admin') return res.status(403).json({ error: 'Admin access required' });
   try {
     res.set('Cache-Control', 'private, no-store');
-    const waiting = await VoiceWaiting.list(getAdminActorId(req));
+    const waiting = await VoiceWaiting.list(getAdminActorId(req), { from: req.query.from === 'claude' ? 'claude' : 'spoken' });
     return res.json({ waiting: waiting.map(({ row, ...item }) => ({ ...item, card: item.expiresInMs > 0 ? cardPayload(row) : null })) });
   } catch (err) { return next(err); }
 });
@@ -5990,6 +6009,7 @@ router.post('/cancel-action', async (req, res, next) => {
     if (!cancelled) return res.status(409).json({ error: 'Pending action not cancellable (missing, expired, consumed, or not yours)' });
 
     logger.info(`[intelligence-bar:pending] Cancelled action ${id}`);
+    await ApprovalsBell.settle(getAdminActorId(req));
     res.json({ success: true, cancelled: true, outcome: 'canceled' });
   } catch (err) {
     logger.error('[intelligence-bar] cancel-action failed:', err);

@@ -38,7 +38,7 @@ const BLOCKED_BODY_RE = /robot or human|perimeterx|px-captcha|verify you are hum
 const BLOCKED_STATUSES = new Set([403, 412, 429, 503]);
 
 // Per-process throttle + 1-strike circuit breaker (resets automatically after cooldown
-// between weekly runs; resetState() exported for unit tests).
+// between daily runs; resetState() exported for unit tests).
 let nextAllowedAt = 0;
 let blockedUntil = 0;
 function resetState() {

@@ -80,6 +80,6 @@ describe('invoice public-token view', () => {
     expect(data).toMatchObject({ status: 'prepaid', total: 101 });
     expect(db).not.toHaveBeenCalled();
     expect(require('../services/invoice-prepay').loadInvoiceAnnualPrepay)
-      .toHaveBeenCalledWith(expect.objectContaining({ id: 'inv-1' }), transaction);
+      .toHaveBeenCalledWith(expect.objectContaining({ id: 'inv-1' }), transaction, { customerDocument: true });
   });
 });

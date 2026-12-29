@@ -492,12 +492,13 @@
       "limits": [
         "Not effective against broad, rust, or flat mites.",
         "Do not spray while bees are foraging the area.",
-        "Maximum two applications per crop per year and 32 fl oz/acre/year.",
-        "Rotate after one application: at least two other products before Floramite again."
+        "Maximum two applications per crop per year and 32 fl oz/acre/year, Bifenamite and Floramite counted together.",
+        "Rotate after one application: at least two other products before Bifenamite or Floramite again."
       ],
       "source": "Manufacturer specimen label · use rates pp. 6–8",
       "url": "https://bynder.envu.com/m/146955d9ada95ff9/original/Digital_FMC_Floramite_label_NA_US_EN.pdf",
       "name": "Floramite SC",
+      "generic": "Bifenamite 2SC",
       "equipment": [
         "bg",
         "flowzone"
@@ -510,6 +511,7 @@
       "mixRates": [
         {
           "product": "Floramite SC",
+          "generic": "Bifenamite 2SC",
           "where": "Mites (low rate light or preventive, high rate heavy)",
           "perGallon": {
             "amount": 0.04,

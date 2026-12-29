@@ -53,6 +53,15 @@ function renderMore(role = "admin", navigation = true, name, extra = {}) {
 afterEach(() => { cleanup(); clearEmailDrafts(); localStorage.clear(); warmFieldViewLanding.mockClear(); reloadAdmin.mockClear(); readinessStore.value = null; });
 
 describe("MorePage — the compact phone Menu", () => {
+  it("lists Approvals for the owner's login and not for another admin", () => {
+    renderMore("admin", true, "Owner", { ownerLogin: true });
+    expect(screen.getByRole("link", { name: "Approvals" })).toHaveAttribute("href", "/admin/approvals");
+    cleanup();
+    renderMore("admin", true, "Office");
+    expect(screen.queryByRole("link", { name: "Approvals" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Agents" })).toBeInTheDocument();
+  });
+
   it('shows 5 business groups, Agents, and Settings with no Quick access section, raw settings leaves, or UI flags', () => {
     renderMore('admin');
     expect(screen.getByRole('heading', { level: 1, name: 'Menu' })).toBeInTheDocument();

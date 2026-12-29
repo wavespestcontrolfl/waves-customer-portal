@@ -38,6 +38,33 @@ describe('customer publication', () => {
     expect(copy.customerObservations(text)).toBe(copy.NO_OBSERVATIONS);
   });
 
+  test.each([
+    'Atrazine was applied to the front lawn.',
+    'We saw velista residue on the blades.',
+    'Zorbex was applied to the front lawn.',
+    'Zorbex herbicide has recently been sprayed along the fence.',
+    'The technician applied Zorbex to the weeds.',
+    'The strip was treated with a Zorbex granule.',
+    'We applied the Zorbex along the edge.',
+    'An application of Zorbex went down in the shade.',
+    'Zorbex was used near the driveway.',
+  ])('holds back only the sentence that names another product: %s', (named) => {
+    const kept = 'The front lawn is dense and green.';
+    expect(copy.customerObservations(`${kept} ${named} The edge looks even.`)).toBe(`${kept} The edge looks even.`);
+    expect(copy.customerObservations(named)).toBe(copy.NO_OBSERVATIONS);
+    expect(copy.safeConfirmationStep(named)).toBe('');
+  });
+
+  test.each([
+    'The treatment product was applied to the front lawn.',
+    "Water in today's application as the product label directs.",
+    'A preventive fungicide application was made last month.',
+    'The back yard was sprayed evenly and treated with a slow-release granular fertilizer.',
+    'Celsius was applied to the front lawn.',
+  ])('keeps a sentence that names no other product: %s', (text) => {
+    expect(copy.customerObservations(text)).toBe(text.replace('Celsius', 'the treatment product'));
+  });
+
   test('scrubs contact, product and address details while retaining permissible observations', () => {
     const text = copy.customerObservations('Dense turf; call 941-555-0100 or see https://x.test — Celsius applied at 123 Main Street.');
     expect(text).toMatch(/Dense turf/);

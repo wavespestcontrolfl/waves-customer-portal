@@ -7,8 +7,8 @@
  * Eastern on the day it was said, its undecided card can be asked for again (/show-again), each time a new preview of
  * the records as they are now. Nothing here writes, confirms or keeps a card alive.
  *
- * A change Claude asked for with the owner's key (claude-changes.js, owner 2026-12-28) waits here the same way, for a day
- * from when it was asked, whatever the spoken switch says.
+ * A change Claude asked for with the owner's key (claude-changes.js) waits the same way, on the Approvals page and until
+ * the owner decides it (owner 2026-12-28), whatever the spoken switch says.
  */
 const db = require('../../models/db');
 const { gateEnvValue } = require('../../config/feature-gates');
@@ -16,26 +16,25 @@ const { etParts, etDateString, startOfETDay } = require('../../utils/datetime-et
 const PendingActions = require('./pending-actions');
 
 const WAITS_UNTIL_HOUR = 21;
-const MAX_ROWS = 20;
+const MAX_ROWS = 100;
 const MAX_WORDS = 140;
-
-const CLAUDE_WAITS_HOURS = 24;
+const MAX_FACT = 40;
 
 const live = () => gateEnvValue('GATE_IB_PLATFORM');
 const spokenLive = () => gateEnvValue('GATE_IB_VOICE_WAITING');
+const spokenNow = (now) => spokenLive() && etParts(now).hour < WAITS_UNTIL_HOUR;
 const fromClaude = (task) => task?.request?.asked_by === 'claude';
-const claudeSince = (now) => new Date(now.getTime() - CLAUDE_WAITS_HOURS * 3600 * 1000);
 
 function stillWaiting(task, now = new Date()) {
-  if (fromClaude(task)) return new Date(task.created_at) > claudeSince(now);
-  return spokenLive() && task?.request?.dictation_used === true && etParts(now).hour < WAITS_UNTIL_HOUR
+  if (fromClaude(task)) return true;
+  return task?.request?.dictation_used === true && spokenNow(now) && new Date(task.expires_at) > now
     && etDateString(new Date(task.created_at)) === etDateString(now);
 }
 
 /** The spoken request, or Claude's, that a card belongs to while it waits, or null: then every earlier card rule applies unchanged. */
 async function requestFor(row, actorId, now = new Date()) {
   if (!live() || !row?.task_id) return null;
-  const task = await db('ib_tasks').where({ id: row.task_id, actor_id: String(actorId) }).where('expires_at', '>', db.fn.now()).first();
+  const task = await db('ib_tasks').where({ id: row.task_id, actor_id: String(actorId) }).first();
   return stillWaiting(task, now) ? task : null;
 }
 
@@ -50,25 +49,31 @@ function words(prompt) {
   return said.length > MAX_WORDS ? `${said.slice(0, MAX_WORDS - 1).trimEnd()}…` : said;
 }
 
-/** This person's requests that still wait: today's spoken ones until the evening, and Claude's for a day. */
-const waitsStill = (now) => (q) => {
-  q.where((claude) => claude.whereRaw("task.request->>'asked_by' = 'claude'").where('task.created_at', '>', claudeSince(now)));
-  if (spokenLive() && etParts(now).hour < WAITS_UNTIL_HOUR) {
-    q.orWhere((spoken) => spoken.whereRaw("task.request->>'dictation_used' = 'true'").where('task.created_at', '>=', startOfETDay(now)));
-  }
+// Whose requests wait: today's spoken ones, or every one Claude asked for.
+const WAITS = {
+  spoken: (q, now) => q.whereRaw("task.request->>'dictation_used' = 'true'").where('task.created_at', '>=', startOfETDay(now)),
+  claude: (q) => q.whereRaw("task.request->>'asked_by' = 'claude'"),
 };
 
-/** The waiting requests with a card nobody confirmed or cancelled, newest first. */
-async function list(actorId, now = new Date()) {
-  if (!live()) return [];
-  const rows = await db('ib_pending_actions as card').join('ib_tasks as task', 'task.id', 'card.task_id')
+/** One row in Approvals: what the change is, and the fact that tells it apart, from the card's own words (plain-card.js). */
+function rowWords(plain, said) {
+  if (!plain?.title) return { title: words(said), fact: null };
+  const row = (plain.rows || []).find(({ value }) => String(value).length <= MAX_FACT);
+  const facts = [plain.quote, [plain.from, plain.to].filter(Boolean).join(' to '), row && `${row.label} ${row.value}`, plain.place, plain.lines?.[0]];
+  return { title: plain.title.replace(/\?$/, ''), fact: words(facts.find(Boolean)) || null };
+}
+
+/** The requests from someone ('spoken' or 'claude') with a card nobody confirmed or cancelled, newest first. */
+async function list(actorId, { from = 'spoken', now = new Date(), conn = db } = {}) {
+  if (!live() || (from === 'spoken' && !spokenNow(now))) return [];
+  const rows = await conn('ib_pending_actions as card').join('ib_tasks as task', 'task.id', 'card.task_id')
     .where({ 'card.requested_by': String(actorId), 'task.actor_id': String(actorId), 'card.status': 'pending' })
-    .where(waitsStill(now))
+    .where((q) => { WAITS[from](q, now); })
     .orderBy('task.created_at', 'desc').orderBy('card.created_at', 'desc')
-    .select('card.*', 'task.created_at as said_at', db.raw("task.request->>'prompt' as said"), db.raw("task.request->>'asked_by' = 'claude' as by_claude"));
+    .select('card.*', 'task.created_at as said_at', conn.raw("task.request->>'prompt' as said"));
   // A continued request leaves its replaced cards in the table: they are dropped before the limit counts.
   return PendingActions.taskSteps(rows).slice(0, MAX_ROWS).map((row) => ({
-    id: row.id, taskId: row.task_id, said: words(row.said), saidAt: row.said_at, byClaude: row.by_claude === true, tool: row.tool_name,
+    id: row.id, taskId: row.task_id, said: words(row.said), saidAt: row.said_at, ...rowWords(row.contract?.plain, row.said), tool: row.tool_name,
     label: row.contract?.action_label || null,
     expiresInMs: Math.max(0, new Date(row.expires_at).getTime() - Date.now()),
     row,

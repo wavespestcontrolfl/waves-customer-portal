@@ -315,7 +315,7 @@ describe('a pest visit reads the same drawing (owner 2026-12-24)', () => {
 describe('a Sarasota home (owner 2026-12-28)', () => {
   const LOT_ID = '9999990001';
   const TYPED = '1 Test St, Sarasota, FL 34237';
-  const sarasota = (record = {}) => home({ _parcel: { ...PARCEL, county: 'Sarasota', paoParcelId: LOT_ID, situsZip: '34237' }, ...record }, { pool: 'NO' });
+  const sarasota = (record = {}) => home({ _parcel: { ...PARCEL, county: 'Sarasota', paoParcelId: LOT_ID, situsAddress: '1 TEST ST SARASOTA FL, 34237', situsCity: 'SARASOTA', situsZip: '34237' }, ...record }, { pool: 'NO' });
   const page = `<img data-src="/sketches/9999/99/0001/_BLD/${LOT_ID}_001-1.GIF" /><table>
     <tr class="gridrow"><td>1</td><td>Main Living Area Res/Condo</td><td>1,800</td></tr></table>`;
   let picture;
@@ -332,7 +332,7 @@ describe('a Sarasota home (owner 2026-12-28)', () => {
   const ask = (result = sarasota()) => withTermiteBaitWalls(TYPED, result, { termiteBaitWalls: true });
 
   test('is measured from the county picture, checked against the county roof outline, and kept', async () => {
-    expect((await ask()).enriched.termiteBaitWalls).toEqual({ ...STAMP, cageSeen: false });
+    expect((await ask()).enriched.termiteBaitWalls).toEqual({ ...STAMP, cageSeen: false, roofConfirmed: true });
     expect(global.fetch.mock.calls.map(([url]) => String(url))).toEqual([
       `https://www.sarasotapropertyappraiser.gov/propertysearch/Building/Show?strap=${LOT_ID}&num=1`,
       `https://www.sarasotapropertyappraiser.gov/sketches/9999/99/0001/_BLD/${LOT_ID}_001-1.GIF`,
@@ -350,10 +350,33 @@ describe('a Sarasota home (owner 2026-12-28)', () => {
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
+  // 180 ft of wall is 10 stations; the roof counts 12 ft less than its outline.
+  test.each([['none', null, false], ['3 stations more', 252, false], ['1 station more', 212, true], ['2 fewer', 158, false]])(
+    'never waits for the office: with a roof outline that shows %s', async (_name, perimeterFt, measured) => {
+      const { points } = await fetchStarterFootprint();
+      fetchStarterFootprint.mockResolvedValue(perimeterFt && { points, perimeterFt });
+      const result = sarasota();
+      const answer = await ask(result);
+      if (measured) expect(answer.enriched.termiteBaitWalls).toMatchObject({ wallsFt: 180, roofConfirmed: true });
+      else expect(answer).toBe(result);
+    },
+  );
+
   test('keeps the formula, with no request, when its gate is false', async () => {
     process.env.GATE_TERMITE_SARASOTA_WALLS = 'false';
     process.env.GATE_TERMITE_COUNTY_WALLS = 'true';
     const result = sarasota();
+    expect(await ask(result)).toBe(result);
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['another house number', '2 TEST ST SARASOTA FL, 34237'],
+    ['another street', '1 OTHER ST SARASOTA FL, 34237'],
+    ['a unit', '1 TEST ST UNIT 2 SARASOTA FL, 34237'],
+    ['another ZIP in its line', '1 TEST ST SARASOTA FL, 34231'],
+  ])('keeps the formula, with no request, when the lot has %s', async (_name, situsAddress) => {
+    const result = sarasota({ _parcel: { ...sarasota().propertyRecord._parcel, situsAddress } });
     expect(await ask(result)).toBe(result);
     expect(global.fetch).not.toHaveBeenCalled();
   });

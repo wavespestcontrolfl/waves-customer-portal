@@ -9,7 +9,7 @@
  * `auto` is gone after either, and a stopped order comes back without it, so one tap is approved here at most once. `since`
  * is when the setting was turned on: off and on again, an order from before is not bought.
  *
- * Runs after each run of the order Mac, and every 15 minutes on the server for when the Mac died.
+ * Quick orders (quick-order.js) are decided here too. Runs after each run of the order Mac, and every 15 minutes on the server for when the Mac died.
  */
 const db = require('../../models/db');
 const logger = require('../logger');
@@ -35,13 +35,18 @@ async function buyingAllowedBy(conn, techId, since = null) {
 }
 
 /** Why a technician's own order may not be bought without the office now, or null. `rows`: its requests, one technician's. */
+// What an invoice already brought in is not bought with nobody looking.
+async function cameInStop(conn, ids) {
+  const here = await conn('product_restock_requests').whereIn('id', ids).whereRaw("metadata->'cameIn'->>'enough' = 'true'").first('id');
+  return here ? 'came_in' : null;
+}
+
 async function aloneStop(conn, rows, since) {
   if (!(await buyingAllowedBy(conn, rows[0].created_by, since))) return 'buying_off';
   // Nobody looks again, so a product taken off the technicians' list since the tap, or already here, is the office's to decide.
   const hidden = await conn('products_catalog').whereIn('id', rows.map((row) => row.product_id)).whereRaw('(tech_selectable IS NOT TRUE OR active IS FALSE)').first('id');
   if (hidden) return 'not_for_techs';
-  const here = await conn('product_restock_requests').whereIn('id', rows.map((row) => row.id)).whereRaw("metadata->'cameIn'->>'enough' = 'true'").first('id');
-  return here ? 'came_in' : null;
+  return cameInStop(conn, rows.map((row) => row.id));
 }
 
 /** The taps still to be decided here: the store answered, or will not any more (`quote` null). `{ rows, quote }` each. */
@@ -116,15 +121,17 @@ async function decideTap(tap, now) {
   if (why) await handToOffice(tap, why, now);
 }
 
-/** Decides every answered tap, then tells the office what was bought. One that fails holds up no other, and is tried again. */
+/** Decides every answered tap and quick order, then tells the office what was bought. One that fails holds up no other, and is tried again. */
 async function settleTechBuys({ now = new Date() } = {}) {
   const failed = [];
   const attempt = async (work) => { try { await work(); } catch (err) { failed.push(err.message); } };
   for (const tap of await answeredTaps(db, now)) await attempt(() => decideTap(tap, now));
+  const { answeredQuickOrders, settleQuickOrder } = require('./quick-order');
+  for (const tap of await answeredQuickOrders(db, now)) await attempt(() => settleQuickOrder(tap, now));
   for (const orderId of await untoldOrders()) await attempt(() => tellOrder(orderId));
   if (!failed.length) return;
   logger.error(`[tech-auto-buy] not settled, tried again next time: ${failed.join('; ')}`);
   throw new Error(`technician orders not settled: ${failed.join('; ')}`);
 }
 
-module.exports = { buyingAllowedBy, aloneStop, onTheirOwn, answeredTaps, settleTechBuys };
+module.exports = { buyingAllowedBy, aloneStop, cameInStop, onTheirOwn, answeredTaps, settleTechBuys };

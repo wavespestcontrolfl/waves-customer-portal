@@ -50,6 +50,7 @@ jest.mock('../services/newsletter-proof', () => ({
   extractTopReplyText: (text) => text,
 }));
 jest.mock('../services/staff-oauth-state', () => ({}));
+jest.mock('../services/context-aggregator', () => ({ getContextForCustomer: jest.fn(async () => null) }));
 
 const mockAnthropicCreate = jest.fn(async () => ({ content: [{ type: 'text', text: 'Thanks for reaching out!' }] }));
 jest.mock('@anthropic-ai/sdk', () => jest.fn().mockImplementation(() => ({
@@ -239,6 +240,8 @@ describe('C2-03: display-name attribution & draftEmailReply senderOwnsCustomerFa
     const forgedPrompt = mockAnthropicCreate.mock.calls[0][0].system;
     expect(forgedPrompt).not.toContain('123 Secret Ln');
     expect(forgedPrompt).not.toContain('CUSTOMER:');
+    const { getContextForCustomer } = require('../services/context-aggregator');
+    expect(getContextForCustomer).not.toHaveBeenCalled();
 
     mockAnthropicCreate.mockClear();
     const realEmail = {
@@ -252,6 +255,7 @@ describe('C2-03: display-name attribution & draftEmailReply senderOwnsCustomerFa
     const realPrompt = mockAnthropicCreate.mock.calls[0][0].system;
     expect(realPrompt).toContain('123 Secret Ln');
     expect(realPrompt).toContain('Gold');
+    expect(getContextForCustomer).toHaveBeenCalledWith(expect.objectContaining({ id: 'cust-victim' }), expect.anything());
   });
 });
 

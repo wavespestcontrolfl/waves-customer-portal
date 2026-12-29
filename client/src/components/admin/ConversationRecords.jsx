@@ -5,6 +5,7 @@ import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, bu
 import { adminFetch } from '../../utils/admin-fetch';
 import { etDateString, formatETDate, formatETDateOnly } from '../../lib/timezone';
 import { formatArrivalWindow2h } from '../../lib/arrivalWindowDisplay';
+import { toldEarlierText } from '../schedule/dayOnlyPromise';
 import { appointmentUrl, scheduleDayUrl } from '../schedule/visitActions';
 import { SmsCustomerContextStrip } from './SmsThreadAssistPanels';
 
@@ -16,12 +17,14 @@ async function readVisit(id, customerId, day, options) {
   const job = await adminFetch(`/admin/dispatch/jobs/${encodeURIComponent(id)}`, options);
   if (job?.id !== id || job.customer_id !== customerId || !['pending', 'confirmed'].includes(job.status)) return null;
   if (String(job.scheduled_date).slice(0, 10) !== day || day < etDateString()) return null;
+  const list = await adminFetch(`/admin/schedule/list?ids=${id}`, options).catch(() => null);
+  const told = toldEarlierText({ told: list?.services?.[0]?.told, windowStart: job.window_start, scheduledDate: day });
   return {
     name: [job.customer_first_name, job.customer_last_name].filter(Boolean).join(' '),
     service: job.service_type, address: job.address, href: appointmentUrl(id, day),
     fields: [
       ['Date', formatETDateOnly(day, fullDate)],
-      ['Arrival window', formatArrivalWindow2h(job.window_start, job.window_end)],
+      ['Arrival window', [formatArrivalWindow2h(job.window_start, job.window_end), told].filter(Boolean).join(' · ')],
       ['Technician', job.tech_full_name || 'Unassigned'],
       ['Status', job.status === 'confirmed' ? 'Confirmed' : 'Pending'],
     ],

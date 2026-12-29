@@ -1,11 +1,11 @@
 // admin-ui-standard: v1
 // Inventory > Planning > Missed: products logged on finished visits that did not come off stock, and why.
 // A product leaves the list once it is counted, because the count already includes those visits.
-import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { ActionFeedback, Card } from "../../components/ui";
+import { Card } from "../../components/ui";
 import { BesideProductPhoto } from "../../components/ProductPhoto";
-import { LoadRetry, adminFetch, unitText } from "./inventoryCompactHelpers";
+import useKeptRead from "../../hooks/useKeptRead";
+import { KeptRows, adminFetch, unitText } from "./inventoryCompactHelpers";
 
 const REASONS = {
   never_counted: () => "Never counted",
@@ -41,25 +41,15 @@ function MissedProduct({ product }) {
   );
 }
 
-export default function MissedStockTab() {
-  const [state, setState] = useState({ loading: true, error: null, data: null });
-  const load = useCallback(async () => {
-    setState({ loading: true, error: null, data: null });
-    try {
-      setState({ loading: false, error: null, data: await adminFetch("/admin/inventory/missed-stock") });
-    } catch (err) {
-      setState({ loading: false, error: err.message, data: null });
-    }
-  }, []);
-  useEffect(() => { load(); }, [load]);
+const readMissed = () => adminFetch("/admin/inventory/missed-stock");
 
-  if (state.loading) return <ActionFeedback>Loading missed stock...</ActionFeedback>;
-  if (state.error) return <LoadRetry what="missed stock" error={state.error} onRetry={load} />;
-  const { products = [], days, truncated } = state.data;
+export default function MissedStockTab() {
+  const read = useKeptRead("inventory:missed", readMissed, { anyWidth: true });
+  const { products = [], days, truncated } = read.value || {};
   return (
     <Card className="p-4 mb-3">
       <h2 className="inv-detail-title">{"Didn't come off stock"}</h2>
-      {products.length === 0 ? (
+      <KeptRows read={read} what="missed stock">{products.length === 0 ? (
         <div className="text-zinc-900 text-ui-body">Every product logged in the last {days} days came off stock.</div>
       ) : (
         <>
@@ -70,7 +60,7 @@ export default function MissedStockTab() {
             {products.map((product) => <MissedProduct key={product.productId} product={product} />)}
           </ul>
         </>
-      )}
+      )}</KeptRows>
     </Card>
   );
 }

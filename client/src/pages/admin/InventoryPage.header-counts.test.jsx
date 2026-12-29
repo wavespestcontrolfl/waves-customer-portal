@@ -125,7 +125,7 @@ test('an older approvals reply never overwrites a newer page, and old rows hide 
   fireEvent.click(screen.getAllByRole('button', { name: 'Approve' })[0]);
   await waitFor(() => expect(fetch.mock.calls.filter(([url]) => String(url).includes('page=1')).length).toBe(2));
   fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
-  expect(await screen.findByText('Loading approvals...')).toBeInTheDocument();
+  expect(await screen.findByText('Loading approvals…')).toBeInTheDocument();
   expect(screen.queryByText('Synthetic product 1')).not.toBeInTheDocument();
 
   nextPage.resolve();

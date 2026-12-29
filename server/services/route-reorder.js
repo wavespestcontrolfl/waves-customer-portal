@@ -55,7 +55,7 @@ const { effectiveServiceAddress } = require('./stamped-address');
 const {
   loadReminderFreeze, freezeHoursFor, TIER2_MIN_DAYS_OUT,
 } = require('./auto-dispatch/route-tiers');
-const { computeWindowFitOrder, effectiveWindowRange, currentOrder, computeChronologicalRepair, baseWorkDuration, workDuration,
+const { computeWindowFitOrder, effectiveWindowRange, promisedRange, currentOrder, computeChronologicalRepair, baseWorkDuration, workDuration,
   visitStepTiming, simulateArrivalRoute, isCoVisitPair, advanceCoVisit, startCoVisitChain,
   staleOrderReasons, promisedWindowOrder } = require('./route-reorder-window-fit');
 
@@ -169,9 +169,7 @@ function violatesWindowFeasibility(RouteOptimizer, orderedStops, sourceStops, le
   // legs[0] = HQ→stop1, legs[i] = stop(i)→stop(i+1) over the GEOCODED
   // sequence (coordless stops are appended with no legs); usable only when
   // every arrival leg is present and numeric.
-  const useLegs = Array.isArray(legs)
-    && legs.length >= geocodedCount
-    && legs.slice(0, geocodedCount).every((l) => Number.isFinite(l?.durationMinutes));
+  const useLegs = (legs || []).slice(0, geocodedCount).filter((l) => Number.isFinite(l?.durationMinutes)).length === geocodedCount;
   let clock = startMin; // minute-of-day, caller-supplied day open
   let prev = origin; // HQ, or the truck's real position on a day in progress
   let prevStop = null; // for the co-visit check below (route-reorder-window-fit.js)
@@ -209,7 +207,11 @@ function violatesWindowFeasibility(RouteOptimizer, orderedStops, sourceStops, le
     // coVisitWork in route-reorder-window-fit.js for why neither the plain
     // sum (the phantom hour) nor the plain max (under-counted real work) is
     // the honest number.
-    if (prevStop && isCoVisitPair(effectiveWindowRange, prevStop, s)) {
+    const range = promisedRange(s) || { startMin: 0, endMin: Infinity };
+    const paired = prevStop && isCoVisitPair(effectiveWindowRange, prevStop, s);
+    // Provably misses the promise. A paired row may have been told an earlier window than its sibling.
+    if ((paired ? prevArrivalMin : clock + travelMin) > range.endMin) return true;
+    if (paired) {
       // One shared arithmetic, not a second copy of it — this loop walks
       // Google's legs itself so it cannot call advanceSim wholesale, but the
       // merge's timing comes from the same function advanceSim uses.
@@ -218,12 +220,7 @@ function violatesWindowFeasibility(RouteOptimizer, orderedStops, sourceStops, le
       prevStop = s;
       continue; // prevArrivalMin stays pinned to the sibling's arrival
     }
-    let startMin = clock + travelMin;
-    const range = effectiveWindowRange(s);
-    if (range) {
-      if (startMin > range.endMin) return true; // provably misses the promise
-      startMin = Math.max(startMin, range.startMin); // waiting for open is fine
-    }
+    const startMin = Math.max(clock + travelMin, range.startMin); // waiting for open is fine
     const { duration: stepDur, visitRamp: nextVisitRamp } = visitStepTiming(prevStop, s, visitRamp);
     ({ coFloor, coEstimates, coRamp, coMerged } = startCoVisitChain(s));
     visitRamp = nextVisitRamp;
@@ -372,7 +369,7 @@ function isLiveStop(stop) {
 function relaxElapsedWindows(sourceStops, startMin) {
   if (startMin == null) return sourceStops;
   return sourceStops.map((s) => {
-    const range = effectiveWindowRange(s);
+    const range = promisedRange(s);
     // STRICTLY past: the feasibility rule lets a stop START at endMin, so a
     // promise is still keepable at its deadline minute itself (codex round 5
     // P2) — relaxing it there would let another stop take its place.
@@ -398,7 +395,7 @@ function relaxElapsedWindows(sourceStops, startMin) {
       // an overdue pest+lawn pair is charged two hours again (#4435's
       // isCoVisitPair; codex #4430 r5 P1).
       co_visit_window_key: `${range.startMin}-${range.endMin}`,
-      window_start: null, window_end: null, time_window: null };
+      window_start: null, window_end: null, time_window: null, arrivalRange: null };
   });
 }
 
@@ -542,7 +539,8 @@ function chooseWindowSafeOrder({
   // (round-0 fallback audit P1).
   const relaxedById = new Map(guardStops.map((s) => [s.id, s]));
   const sourceById = new Map(sourceStops.map((s) => [s.id, s]));
-  const guardRange = (s) => effectiveWindowRange(relaxedById.get(s.id) || s);
+  // A stop moved later after its customer was told carries its told window (told-window.js withToldRanges).
+  const guardRange = (s) => promisedRange(relaxedById.get(s.id) || s);
   const relaxed = (order) => order.map((stop) => relaxedById.get(stop.id) || stop);
   const chronoConflict = violatesWindowChronology(googleOrder, guardStops);
   const fitConflict = !chronoConflict && violatesWindowFeasibility(RouteOptimizer, googleOrder, guardStops, legs, simStart, from);
@@ -1492,7 +1490,7 @@ async function runRouteReorder(opts = {}, conn = db) {
     for (const dateStr of dates) {
       let stops;
       try {
-        stops = await dayStopsQuery(conn, {
+        stops = await require('./scheduling/told-window').withToldRanges(conn, await dayStopsQuery(conn, {
           dateStr,
           excludeStatuses: EXCLUDE_STATUSES,
           includeTechRamp: true,
@@ -1531,7 +1529,7 @@ async function runRouteReorder(opts = {}, conn = db) {
             'scheduled_services.zone', 'scheduled_services.created_at',
             ...guardedCoordSelects(conn),
           ],
-        }).whereRaw(LIVE_HOLD_SQL);
+        }).whereRaw(LIVE_HOLD_SQL), now);
       } catch (loadErr) {
         status = 'completed_with_errors';
         summary.failed.push({ date: dateStr, reason: 'LOAD_FAILED', error: loadErr.message });

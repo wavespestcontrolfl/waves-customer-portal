@@ -96,6 +96,7 @@ final class GlassesCommandsTests: XCTestCase {
         bridge.commands.showOnPhone = { log.phone += 1 }
         bridge.commands.showSos = { log.sos.append($0) }
         bridge.commands.send = door.send
+        bridge.commands.pageIsOpen = { true }
         bridge.commands.yesCounts = 0.8
         bridge.setActiveStop(id: stop, label: stop.map { _ in "Test Home" }, staffId: "staff-1", customerId: "home-1")
         return Rig(bridge: bridge, ears: ears, mouth: mouth, door: door, log: log)
@@ -138,6 +139,68 @@ final class GlassesCommandsTests: XCTestCase {
         _ = try? rig.bridge.offlineQueue.enqueue(data: Data([0xFF, 0xD8, 0xFF]), kind: "service_photo", contentType: "image/jpeg", stopId: stop)
     }
 
+    // MARK: - The next visit with the page asleep
+
+    private static func here(_ id: String, lat: Double? = nil, lng: Double? = nil) -> [String: Any] {
+        var visit: [String: Any] = ["id": id, "staffId": "staff-1", "customerId": "home-2", "customerName": "Next Home"]
+        if let lat, let lng { visit["lat"] = lat; visit["lng"] = lng }
+        return ["at": "visit", "visit": visit]
+    }
+
+    func testAPhotoAndANoteGoToTheVisitWavesSaysHeIsAt() async {
+        let (rig, _) = photoRig()
+        rig.bridge.capturePressPhoto = { check in try check(); return Data([0xFF, 0xD8, 0xFF]) }
+        rig.door.answers = ["here": Self.here("svc-2")]
+        rig.bridge.handleCapturePress("shortPress")
+        await until { !rig.bridge.offlineQueue.list().isEmpty || rig.bridge.activeStopId == "svc-2" && !rig.log.failures.isEmpty }
+        XCTAssertEqual(rig.bridge.activeStopId, "svc-2")
+        XCTAssertEqual(rig.door.asked.first?.body["visitId"] as? String, "svc-1", "Waves hears which visit the app has now.")
+        XCTAssertNil(rig.door.asked.first?.body["place"], "His position is not sent.")
+        await hold(rig, "Note, the dog is out back.")
+        let note = rig.bridge.offlineQueue.list().first { $0.kind == HouseNotes.kind }
+        XCTAssertEqual(note?.stopId, "svc-2")
+        XCTAssertEqual(note?.toPayload()["customerId"] as? String, "home-2")
+    }
+
+    func testAFinishedVisitTakesNoPhotoAndNoNoteAndGoesWithNoCommand() async {
+        let (rig, _) = photoRig()
+        rig.door.answers = ["here": ["at": "none"], "command": ["say": "Fine."]]
+        rig.bridge.handleCapturePress("shortPress")
+        await until { !rig.log.failures.isEmpty }
+        XCTAssertTrue(rig.log.failures.last?.contains("No visit is started") == true)
+        await hold(rig, "Note, the dog is out back.")
+        XCTAssertTrue(rig.bridge.offlineQueue.list().isEmpty)
+        await hold(rig, "What is my next stop")
+        await finished(rig)
+        XCTAssertEqual(commandsAsked(rig).count, 1)
+        XCTAssertNil(commandsAsked(rig).first?["visitId"])
+    }
+
+    func testWithoutAnAnswerOrWithTwoHomesOnSiteTheVisitOfThePageStands() async {
+        for answer in [["at": "unsure"], ["at": "visit"], [:]] as [[String: Any]] {
+            let (rig, _) = photoRig()
+            rig.door.answers = ["here": answer]
+            await hold(rig, "Note, the dog is out back.")
+            XCTAssertEqual(rig.bridge.offlineQueue.list().map(\.stopId), ["svc-1"])
+        }
+        let (rig, _) = photoRig()
+        rig.door.trouble = .noSignal
+        await hold(rig, "Note, the dog is out back.")
+        XCTAssertEqual(rig.bridge.offlineQueue.list().map(\.stopId), ["svc-1"])
+    }
+
+    func testAnotherHomeFarFromWhereHeIsIsNotTakenOver() {
+        let visit = GlassesCommands.Here.Visit(id: "svc-2", staffId: "s", customerId: "c", customerName: "n", lat: 27.40, lng: -82.40)
+        func spot(_ lat: Double, accuracy: Double = 10, ago: TimeInterval = 5) -> CLLocation {
+            CLLocation(coordinate: .init(latitude: lat, longitude: -82.40), altitude: 0, horizontalAccuracy: accuracy, verticalAccuracy: 10, timestamp: Date().addingTimeInterval(-ago))
+        }
+        XCTAssertTrue(GlassesGuardrails.isFar(from: visit, spot: spot(27.41)))
+        XCTAssertFalse(GlassesGuardrails.isFar(from: visit, spot: spot(27.401)))
+        XCTAssertFalse(GlassesGuardrails.isFar(from: visit, spot: spot(27.41, ago: 600)), "An old position says nothing.")
+        XCTAssertFalse(GlassesGuardrails.isFar(from: visit, spot: spot(27.41, accuracy: 900)))
+        XCTAssertFalse(GlassesGuardrails.isFar(from: visit, spot: nil))
+    }
+
     // MARK: - Words with no signal
 
     private func commandsAsked(_ rig: Rig) -> [[String: Any]] { rig.door.asked.filter { $0.door == "command" }.map(\.body) }
@@ -160,6 +223,7 @@ final class GlassesCommandsTests: XCTestCase {
         XCTAssertEqual(first["at"] as? Int, last["at"] as? Int)
         XCTAssertFalse(rig.door.asked.contains { $0.door == "press" }, "It never says yes by itself.")
         XCTAssertTrue(rig.bridge.commands.kept.list.isEmpty)
+        try? await Task.sleep(nanoseconds: 150_000_000) // the card is said to its end, as in heardTheCard
         rig.bridge.handleCapturePress("doublePress")
         await until { rig.mouth.said.last == "Done." }
         XCTAssertEqual(rig.door.asked.last?.door, "press")

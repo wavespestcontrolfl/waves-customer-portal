@@ -395,6 +395,7 @@ describe('yearly-chemical-sum-warnings (strictly warn-only, never blocking)', ()
     ['Fusilade II Post Emergent Liquid Herbicide', '100-1084', 'Vendra II Herbicide', '91234-309', 0.9, 'fl_oz'],
     ['Dismiss 64 oz', '101563-284', 'Sulfentrazone 4SC Select', '89442-36', 0.18, 'fl_oz'],
     ['Merit 2F', '101563-60', 'LESCO Bandit 2F', '432-1312', 0.42, 'fl_oz'],
+    ['Floramite Miticide 1 qt', '70506-537', 'Bifenamite 2SC', '42750-320', 0.4, 'fl_oz'],
     ['LESCO Bandit 2F', '432-1312', 'Merit 2F', '101563-60', 0.42, 'fl_oz'],
     ['Merit 2F', '101563-60', 'Quali-Pro Imidacloprid 2F T&O', '53883-514', 0.42, 'fl_oz'],
   ])('%s and its generic share one yearly total', async (brand, brandEpa, generic, genericEpa, rate, unit, genericRate = rate) => {

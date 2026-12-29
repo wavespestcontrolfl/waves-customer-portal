@@ -4,7 +4,8 @@
 import React from "react";
 import { ActionFeedback, Badge, Button, Card, CardBody, Table, TBody, TD, TH, THead, TR, useConfirmDialog } from "../../../components/ui";
 import { formatETDate } from "../../../lib/timezone";
-import { API, ErrorState, useFetch, useRecordSender } from "./complianceShared";
+import { HoldUntilFresh, PhoneListLoading } from "../../../hooks/usePhoneListReturn";
+import { API, ErrorState, useKeptFetch, useRecordSender } from "./complianceShared";
 
 const STATE_WORDS = { on_file: "On file", expired: "Expired", no_expiry: "No expiry entered", not_entered: "Not entered" };
 const STATE_TONES = { on_file: "neutral", expired: "alert", no_expiry: "warn", not_entered: "warn" };
@@ -50,7 +51,7 @@ function PersonTable({ person, canDecide, saving, onDecide }) {
 }
 
 export default function SoloClearanceTab({ token }) {
-  const { data, error, reload } = useFetch(`${API}/solo-clearances`, token);
+  const { data, fresh, error, reload } = useKeptFetch(`${API}/solo-clearances`, token);
   const { send, saving, saveError } = useRecordSender(token, reload);
   const [confirm, confirmDialog] = useConfirmDialog();
   const decide = async (person, service) => {
@@ -66,10 +67,10 @@ export default function SoloClearanceTab({ token }) {
     while (note && !(await save(note))) note = await confirm(`It was not saved. Try again.\n\n${question}`, { ...labels, value: note });
   };
   if (error) return <ErrorState onRetry={reload} className="min-h-20">Couldn't load the list: {error}</ErrorState>;
-  if (!data) return <ActionFeedback className="min-h-20">Loading…</ActionFeedback>;
+  if (!data) return <PhoneListLoading>Loading clearances…</PhoneListLoading>;
   return <div className="space-y-4">
     {saveError && <ActionFeedback error>{saveError}</ActionFeedback>}
-    {data.people.map((person) => <PersonTable key={person.id} person={person} canDecide={data.canDecide} saving={saving} onDecide={decide} />)}
+    <HoldUntilFresh held={!fresh}><div className="space-y-4">{data.people.map((person) => <PersonTable key={person.id} person={person} canDecide={data.canDecide} saving={saving} onDecide={decide} />)}</div></HoldUntilFresh>
     {confirmDialog}
   </div>;
 }

@@ -4,7 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { interleaveWithReminders, selectInlineReminders } from './inlineReminders';
-import CalendarRemindersStrip from './CalendarRemindersStrip';
+import CalendarRemindersStrip, { useReminders } from './CalendarRemindersStrip';
 import RouteListDay from './RouteListDay';
 import MobileDispatchList from './MobileDispatchList';
 import TimeGridDay from './TimeGridDay';
@@ -122,8 +122,9 @@ describe('Inline reminder rendering across schedule views', () => {
   it('hides inlined active reminders from CalendarRemindersStrip when hideWhenEmpty is set', async () => {
     const request = vi.fn().mockResolvedValue({ reminders: [REMINDER_TIMED] });
     const onRemindersChange = vi.fn();
+    const Strip = (props) => <CalendarRemindersStrip {...props} read={useReminders({ date: props.date, request: props.request })} />;
     const { container } = render(
-      <CalendarRemindersStrip
+      <Strip
         date="2026-12-09"
         isAdmin
         hideWhenEmpty

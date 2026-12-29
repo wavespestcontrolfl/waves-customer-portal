@@ -23,6 +23,9 @@ vi.mock('../../components/schedule/MobileDayStrip', () => ({ default: () => <div
 vi.mock('../../components/schedule/RecurringAlertsBannerV2', () => ({ default: () => null }));
 vi.mock('../../components/schedule/CalendarRemindersStrip', () => ({ default: () => null, ReminderModal: () => null, patchCalendarReminder: vi.fn() }));
 vi.mock('./HeldVisitsStrip', () => ({ default: () => null, heldVisitFormDefaults: () => ({}) }));
+vi.mock('./useDayStrips', () => ({
+  default: () => ({ callers: [], unassigned: [], alerts: { alerts: [] }, reminders: {}, answered: true }), useSettledDay: (date, { reading }) => !reading, warmStrips: vi.fn(),
+}));
 vi.mock('../../components/schedule/BatchRainOutSheet', () => ({ default: () => null }));
 vi.mock('./SchedulePage', () => ({
   CompletionPanel: ({ service, onViewDetails }) => (

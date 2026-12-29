@@ -50,6 +50,8 @@ it("mixes enough Arbor-OTC for the palms counted, and no more batches than they 
 it("lists what to bring, and the injector opens how to run it once it has its page", () => {
   show(4, { steps: { injector: [{ title: "Start", lines: ["Fill the tank with air"], ordered: true }] } });
   expect(card("Drill").getByText("3/16 in bit")).toBeInTheDocument();
+  for (const name of ["3/8 in bit and #4 plugs", "9/32 in bit and #3 plugs"]) expect(card("Drill").getByText(name)).toBeInTheDocument();
+  expect(card("Safety").getByText("Rubbing alcohol")).toBeInTheDocument();
   expect(screen.queryByText("14 mil nitrile gloves")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: /QUIK-jet Air/ }));
   expect(screen.getByText("Fill the tank with air")).toBeInTheDocument();
@@ -145,4 +147,15 @@ it("tests before the first dose, and a follow-up injects nothing", () => {
   expect(screen.queryByRole("tab", { name: "Inject" })).not.toBeInTheDocument();
   tab("Check");
   expect(card("New bronzing symptoms").getByText("Remove it only if its own test is positive")).toBeInTheDocument();
+});
+
+it("never drills past a third of the trunk, takes the smaller plug on a thin palm, and wipes with alcohol between palms", () => {
+  for (const visit of [2, 4]) {
+    show(visit);
+    tab("Inject");
+    expect(card("New hole").getByText("4 in deep, or a third of the trunk if that is less")).toBeInTheDocument();
+    expect(screen.getByText("9/32 in bit, #3 plug")).toBeInTheDocument();
+    expect(card("Next palm").getByText("Wipe the bit and the needle with rubbing alcohol")).toBeInTheDocument();
+    cleanup();
+  }
 });

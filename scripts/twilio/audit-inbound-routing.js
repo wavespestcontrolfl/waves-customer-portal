@@ -76,7 +76,7 @@ async function auditTwilio() {
     .sort((a, b) => a.phoneNumber.localeCompare(b.phoneNumber));
 
   const numberDrift = matchedNumbers
-    .filter((item) => !voiceUrlMatches(item.voiceUrl, MODE))
+    .filter((item) => !voiceUrlMatches(item.voiceUrl, TWILIO_NUMBERS.isTechVoiceLine(item.phoneNumber) ? 'tech-voice' : MODE))
     .map((item) => ({
       number: maskPhone(item.phoneNumber),
       voiceUrl: item.voiceUrl,
@@ -248,7 +248,11 @@ async function main() {
   if (evaluation.failures.length) process.exit(1);
 }
 
-main().catch((err) => {
-  console.error(`audit-inbound-routing failed: ${err.message}`);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((err) => {
+    console.error(`audit-inbound-routing failed: ${err.message}`);
+    process.exit(1);
+  });
+}
+
+module.exports = { auditTwilio };

@@ -73,6 +73,11 @@ async function readCartLines(query, { now = new Date(), viewer = OFFICE } = {}) 
     .orderBy('prr.created_at')
     .select('prr.id', 'prr.product_id', 'prr.requested_quantity', 'prr.unit', 'pc.inventory_unit', 'pc.container_size',
       db.raw("coalesce(nullif(pc.display_name, ''), pc.name) as name"));
+  return linesFor(rows, { now, viewer });
+}
+
+/** The lines for `rows` ({ id, product_id, requested_quantity, unit, name }), one that is not saved yet too (quick-order.js). */
+async function linesFor(rows, { now = new Date(), viewer = OFFICE } = {}) {
   const ids = [...new Set(rows.map((row) => String(row.product_id)))];
   if (!ids.length) return [];
   const [products, orders] = await Promise.all([readPlanProducts({ ids, now }), orderStateFor(ids, viewer)]);
@@ -86,6 +91,7 @@ async function readCartLines(query, { now = new Date(), viewer = OFFICE } = {}) 
 /** The office's own open lines (`query`: product_restock_requests as prr). */
 const officeOpen = (query) => query
   .where('prr.status', 'open')
+  .whereRaw("prr.metadata->'quick' IS NULL") // on its way already (quick-order.js)
   // A technician's cart is theirs until they ask, and then it waits under its own Approve.
   .where((q) => q.whereNull('prr.source').orWhereNotIn('prr.source', [...DISPATCHABLE_SOURCES, 'tech_cart']))
   .whereNotExists(db('vendor_orders as vo').whereRaw('vo.restock_request_id = prr.id').select(db.raw('1')));
@@ -198,4 +204,4 @@ async function currentCartSuggestions({ now = new Date() } = {}) {
   return { readAt, refreshing: Boolean((value && running) || extras.running), low: low.sort((a, b) => Number(b.out) - Number(a.out) || a.name.localeCompare(b.name)) };
 }
 
-module.exports = { counterStoresFor, isCounterStore, readCartLines, siteLink, officeOpen, buildOrderCart, currentCartSuggestions, suggestedItems, withExtras, forVisits, noteOf };
+module.exports = { counterStoresFor, isCounterStore, readCartLines, linesFor, siteLink, officeOpen, buildOrderCart, currentCartSuggestions, suggestedItems, withExtras, forVisits, noteOf };

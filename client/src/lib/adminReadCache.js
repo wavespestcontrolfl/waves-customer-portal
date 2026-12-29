@@ -160,12 +160,13 @@ export function deleteAdminCacheEntry(key) {
   entries.delete(key);
 }
 
-// The phone tabs' last lists. A list here may be old: the screen that shows it
+// The last lists. A list here may be old: the screen that shows it
 // says "Updating…" and holds its actions (HoldUntilFresh) until the server
 // answers, so unlike `entries` a write or a push does not clear it. Kept in
 // memory only, for one login and role, and never cloned: treat it as read-only.
+// The bottom tabs keep theirs on a phone alone; a screen that holds its rows at every width asks with `anyWidth`.
 const LAST_LIST_MS = 60 * 60_000;
-const MAX_LAST_LISTS = 20;
+const MAX_LAST_LISTS = 60;
 const lastLists = new Map();
 
 function lastListScope() {
@@ -177,8 +178,10 @@ export function forgetLastLists() {
   lastLists.clear();
 }
 
-export function readLastList(key) {
-  if (window.innerWidth >= 768) return null;
+const keptAtThisWidth = (anyWidth) => anyWidth || window.innerWidth < 768;
+
+export function readLastList(key, { anyWidth = false } = {}) {
+  if (!keptAtThisWidth(anyWidth)) return null;
   const list = lastLists.get(key);
   if (!list) return null;
   if (list.scope === lastListScope() && Date.now() - list.keptAt < LAST_LIST_MS) return list.value;
@@ -186,12 +189,19 @@ export function readLastList(key) {
   return null;
 }
 
-export function keepLastList(key, value) {
+export function keepLastList(key, value, { anyWidth = false } = {}) {
   const scope = lastListScope();
-  if (!scope || window.innerWidth >= 768) return;
+  if (!scope || !keptAtThisWidth(anyWidth)) return;
   lastLists.delete(key);
   lastLists.set(key, { scope, value, keptAt: Date.now() });
   if (lastLists.size > MAX_LAST_LISTS) lastLists.delete(lastLists.keys().next().value);
+}
+
+// Call when a read starts; it returns the function that keeps the answer. An answer that lands after another person signed
+// in is not kept: it belongs to the login that asked.
+export function startLastList(key, options) {
+  const asked = lastListScope();
+  return (value) => { if (asked && asked === lastListScope()) keepLastList(key, value, options); };
 }
 
 // Loads a list before its tab is opened. A list the screen itself kept is newer, so it stays.

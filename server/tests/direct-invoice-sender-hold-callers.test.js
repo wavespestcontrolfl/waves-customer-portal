@@ -15,11 +15,10 @@ const CALLER = /\.sendViaSMS(?:AndEmail)?\(/g;
 
 // file -> classification
 const CLASSIFIED = {
-  // operator-initiated (admin send / resend routes, the assistant + repair tools)
+  // operator-initiated (admin send / resend routes, the repair tools)
   'routes/admin-invoices.js': 'operator',
   'routes/admin-customers.js': 'operator',
   'services/intelligence-bar/closeout-repair-tools.js': 'operator',
-  'services/ai-assistant/tools-expanded.js': 'operator',
   // customer-initiated (estimate accept, "text me the link")
   'services/estimate-converter.js': 'customer',
   'routes/estimate-public.js': 'customer',
@@ -68,10 +67,7 @@ describe('direct invoice sender callers are all classified for the dispute-hold 
     '%s passes holdExempt: %s at every call',
     (file, kind) => {
       for (const site of callSites(file)) {
-        // The assistant tool is autonomous unless a staff actor confirmed the write:
-        // its exemption is derived from that trusted context, never unconditional.
-        if (file === 'services/ai-assistant/tools-expanded.js') expect(site).toContain(`holdExempt: actorTechnicianId ? '${kind}' : null`);
-        else expect(site).toContain(`holdExempt: '${kind}'`);
+        expect(site).toContain(`holdExempt: '${kind}'`);
       }
     },
   );

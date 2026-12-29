@@ -161,6 +161,9 @@ function moneyRow(services) {
   return text ? { key: 'money', label: 'Collect', text } : null;
 }
 
+// Someone else pays, and the office has no invoice email for them yet.
+const payerRow = (services) => (services.some((s) => s.payerUnconfirmed) ? { key: 'payer', label: 'Bill', text: 'Payer not confirmed', warn: true } : null);
+
 // A plan to offer that this home does not have. Flag, under More, sends it to the office.
 function addonRow(memberBits) {
   const prompt = memberBits.map((m) => m.facts?.addon_prompt).find(Boolean);
@@ -177,6 +180,7 @@ function briefRows(services, memberBits, byService, productWarnings) {
   const primary = services[0];
   const notes = visitNoteRows(primary);
   return [
+    payerRow(services),
     ...notes.filter((row) => row.warn),
     ...carefulRows(memberBits, { productWarnings }),
     ...contextRows(memberBits),

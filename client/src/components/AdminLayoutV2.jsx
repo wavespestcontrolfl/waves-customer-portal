@@ -371,7 +371,7 @@ export default function AdminLayoutV2({ pageBoundary }) {
   // Staff-session state machine (verify, offline pass, cross-tab sign-in,
   // 401 handling): see useStaffSession.
   const { user, userId, authStatus, sessionReady } = useStaffSession();
-  // Per verified account, like the field-workspace read below: an account
+  // Per verified account: an account
   // switch in another tab refetches flags (Codex #5573 r8).
   const agentEstimateEnabled = useFeatureFlag("agent_estimate", false, userId);
   const paletteRef = useRef(null);

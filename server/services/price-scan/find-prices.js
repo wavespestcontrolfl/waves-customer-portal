@@ -1,6 +1,6 @@
 // "Find a better price" on the Price Match page (owner plan 2026-12-23): every price we hold for one product and its approved
 // generics, side by side per ounce with delivery counted. Read-only, and it asks no store: what it shows is the approved price
-// list, SiteOne's own price of today when it was read later (price-watch.js), the prices the weekly check kept (keep-prices.js)
+// list, SiteOne's own price of today when it was read later (price-watch.js), the prices the daily check kept (keep-prices.js)
 // and what our SiteOne invoices say we pay. Live deal emails are shown beside them and change no price.
 //
 // The best one is never a guess: not a price whose delivery cost is estimated, not one from another seller on a marketplace,
@@ -54,7 +54,7 @@ async function matchProducts({ products, aliasRows }, q, { conn }) {
     .map(({ product, close }) => ({ product, exact: close === 0 }));
 }
 
-// The prices the weekly check kept, in the shape of price list rows.
+// The prices the daily check kept, in the shape of price list rows.
 async function loadKept(conn, now) {
   const rows = await conn('price_snapshots').join('vendors', 'vendors.id', 'price_snapshots.vendor_id')
     .where('price_snapshots.source_type', SOURCE).where('price_snapshots.captured_at', '>=', addETDays(now, -PRICE_MAX_AGE_DAYS))
@@ -153,7 +153,7 @@ function newestOfEach(offers) {
 
 // A price we can compare: a rate, with a delivery cost that is known, from the store itself.
 const isProven = (offer) => offer.rate != null && offer.deliveryKnown && !offer.shipping?.estimated && !offer.seller;
-// The listing's own words: the name the weekly check verified, and the page's address without the store's name.
+// The listing's own words: the name the daily check verified, and the page's address without the store's name.
 const listingWords = ({ title, url }) => `${title || ''} ${String(url || '').replace(/^https?:\/\/[^/]+/i, '')}`;
 const isBrandOffer = (offer, brand) => !offer.generic && offer.name === brand && namesBrand({ vendor_product_url: listingWords(offer) }, { name: brand });
 

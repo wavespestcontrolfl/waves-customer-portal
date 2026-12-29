@@ -1018,14 +1018,14 @@ describe('chinch bug trigger wording (owner 2026-10-08: the edge of a damaged pa
   test('no chinch line in the recipe states a count per square foot; the staged trigger key keeps its name', () => {
     expect(JSON.stringify(v13)).not.toMatch(/20 to 25|20-25/);
     for (const grass of V13_GRASSES) {
-      expect(v13[grass].notes.join('\n')).toMatch(/Where chinch bugs are found at the edge of a damaged patch \(into the thatch: Tetrino in 2 gal per 1,000 sq ft, the sprays after it in 4 gal\): Tetrino in May/);
+      expect(v13[grass].notes.join('\n')).toContain('Where chinch bugs are found at the edge of a damaged patch, in any month: Arena first, into the thatch in 4 gal per 1,000 sq ft. Tetrino is the backup, once the lawn has had its Arena for the year');
       expect(v13[grass].notes.join('\n')).not.toMatch(/float test/);
     }
     const chinch = ['Apr', 'May', 'Jun'].map((m) => lines(v13.st_augustine.visits.find((v) => v.month === m).secondary).find((l) => l.startsWith('Arena 50 WDG')));
     const tail = ', 6.2 g per 1,000 sq ft in 4 gal per 1,000 sq ft into the thatch, recheck at 5 and 12 days; one application per lawn per year (SiteOne: Arena S.E., Florida only)';
     expect(chinch).toEqual([
       `Arena 50 WDG — chinch bugs found at the edge of a damaged patch (count first)${tail}`,
-      `Arena 50 WDG — chinch bugs outside the sunny turf, found at the edge of a damaged patch (count first)${tail}`,
+      `Arena 50 WDG — chinch bugs found at the edge of a damaged patch (count first)${tail}`,
       `Arena 50 WDG — chinch bugs found at the edge of a damaged patch (count first)${tail}`,
     ]);
     expect(JSON.stringify(migration.PRODUCTS)).toContain('chinch_20_to_25_per_sqft');
@@ -1050,7 +1050,7 @@ describe('chinch count line and sugarcane mosaic virus line (owner 2026-10-22)',
     expect(chinch[0]).toContain('Arena: 6.2 g per 1,000 sq ft (up to 8.3 g for heavy bugs)');
     // The recheck sits on the Arena chinch lines the way the caterpillar line carries "recheck in 7 days".
     const arenaLines = v13[grass].visits.flatMap((visit) => lines(visit.secondary)).filter((l) => l.startsWith('Arena 50 WDG \u2014 chinch'));
-    expect(arenaLines).toHaveLength(3);
+    expect(arenaLines).toHaveLength(7);
     for (const line of arenaLines) expect(line).toContain('into the thatch, recheck at 5 and 12 days; one application per lawn per year');
     expect(notes.filter((n) => n === VIRUS)).toHaveLength(1);
     expect(notes.indexOf(VIRUS)).toBe(notes.indexOf(chinch[0]) + 1);
@@ -1092,11 +1092,11 @@ describe('nematode lab note (owner 2026-11-01, YouTube lawn-problems read, chang
 describe('Arena once a year at 6.2 g (owner 2026-12-26)', () => {
   test('every Arena line states 6.2 g and once a year, and so does the program note, with the yearly limit in grams', () => {
     const arena = Array.from(new Set([4, 5, 6].flatMap((m) => lines(visitFor(m).secondary).filter((l) => l.startsWith('Arena 50 WDG')))));
-    expect(arena).toHaveLength(2);
+    expect(arena).toHaveLength(1);
     for (const line of arena) expect(line).toContain('6.2 g per 1,000 sq ft in 4 gal per 1,000 sq ft into the thatch, recheck at 5 and 12 days; one application per lawn per year');
     for (const grass of V13_GRASSES) {
       const note = v13[grass].notes.find((n) => n.startsWith('Chinch bugs'));
-      expect(note).toContain('Tetrino in May, then Arena, then bifenthrin, then Dylox 6.2 G. Arena: 6.2 g per 1,000 sq ft (up to 8.3 g for heavy bugs), 1 application per lawn per year (app-enforced)');
+      expect(note).toContain('at least 4 weeks apart. Arena: 6.2 g per 1,000 sq ft (up to 8.3 g for heavy bugs), 1 application per lawn per year (app-enforced)');
       expect(note).toContain('yearly limit of 8.3 g per 1,000 sq ft (12.8 oz per acre)');
       expect(note).not.toContain('2(ee)');
       expect(note).not.toMatch(/never treat the same area twice/);

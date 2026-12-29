@@ -40,7 +40,9 @@ import {
   CountTab,
   DetailSection,
   InventorySectionHeader,
+  KeptRows,
   LoadRetry,
+  ProductRowActions,
   ProductsSearchToolbar,
   ProductForm,
   ProductNameButton,
@@ -48,6 +50,8 @@ import {
   formatStockText,
   UnitSelect,
   adminFetch,
+  unitCostText,
+  packText,
   safeExternalHref,
   unitText,
 } from "./inventoryCompactHelpers";
@@ -82,28 +86,11 @@ import {
   useConfirmDialog,
 } from "../../components/ui";
 import useIsMobile from "../../hooks/useIsMobile";
+import { HoldUntilFresh, PhoneListLoading } from "../../hooks/usePhoneListReturn";
+import useKeptRead from "../../hooks/useKeptRead";
+import useLastCopy from "../../hooks/useLastCopy";
 import { formatETDate, formatETDateOnly } from "../../lib/timezone";
 import { moaText } from "../../lib/moa-text";
-function formatMoney(value, decimals = 2) {
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric)) return "—";
-  return `$${numeric.toFixed(decimals)}`;
-}
-// "$6.44/fl oz"; only a price under a cent gets more decimals. Null when there is no price or unit.
-function formatUnitCost(value, unit) {
-  if (value == null || !unit || !Number.isFinite(Number(value))) return null;
-  const abs = Math.abs(Number(value));
-  let decimals = 2;
-  if (abs > 0 && abs < 0.01) decimals = abs < 0.001 ? 6 : 4;
-  return `${formatMoney(value, decimals)}/${unitText(unit)}`;
-}
-
-// Render a server-provided unitPrices array as "$/g · $/oz · $/lb".
-function formatUnitPriceList(unitPrices) {
-  if (!Array.isArray(unitPrices) || unitPrices.length === 0) return null;
-  const parts = unitPrices.map((u) => formatUnitCost(u?.pricePerUnit, u?.unit)).filter(Boolean);
-  return parts.length ? parts.join(" · ") : null;
-}
 
 // The flat 13-tab bar is organized into parent groups, each revealing its leaf
 // tabs in a sub-row. `tab` state still holds the LEAF key, so every
@@ -443,28 +430,15 @@ function useEditorForm(closeEditor) {
   return { form, setForm, openForm, close, confirmDialog, saving, setSaving };
 }
 
+const readLawnFacts = () => adminFetch("/admin/inventory/lawn-outline-facts");
+
 function LawnFactsTab({ showToast }) {
-  const [facts, setFacts] = useState([]);
-  const [summary, setSummary] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const read = useKeptRead("inventory:lawn-facts", readLawnFacts, { anyWidth: true });
+  const { facts = [], summary } = read.value || {};
   const [editing, setEditing] = useState(null);
   const { form, setForm, openForm, close, confirmDialog, saving, setSaving } = useEditorForm(() => setEditing(null));
   const [statusFilter, setStatusFilter] = useState("all");
-  const [loadError, setLoadError] = useState(null);
-  const load = useCallback(() => {
-    setLoading(true);
-    adminFetch("/admin/inventory/lawn-outline-facts")
-      .then((data) => {
-        setFacts(data.facts || []);
-        setSummary(data.summary || null);
-        setLoadError(null);
-      })
-      .catch((err) => setLoadError(err.message))
-      .finally(() => setLoading(false));
-  }, []);
-  useEffect(() => {
-    load();
-  }, [load]);
+  const load = read.reread;
   const startEdit = (row) => {
     const p = row.product || {};
     const suggestion = row.suggestedCopy || {};
@@ -543,9 +517,6 @@ function LawnFactsTab({ showToast }) {
       </Badge>
     );
   };
-  if (loading)
-    return <ActionFeedback>Loading lawn product facts...</ActionFeedback>;
-  if (loadError) return <LoadRetry what="lawn product facts" error={loadError} onRetry={load} />;
   const visibleFacts =
     statusFilter === "all"
       ? facts
@@ -558,10 +529,10 @@ function LawnFactsTab({ showToast }) {
           ["all", "All", "total"], ["needs_facts", "Needs facts", "needs_facts"], ["ready_to_approve", "Ready to approve", "ready_to_approve"],
           ["approved", "Approved", "approved"], ["missing_product", "No product match", "missing_product"],
         ].map(([key, label, count]) => (
-          <CountTab key={key} label={label} showCount value={summary?.[count] || 0} active={statusFilter === key} onClick={() => setStatusFilter(key)} />
+          <CountTab key={key} label={label} showCount={Boolean(read.value)} value={summary?.[count] || 0} active={statusFilter === key} onClick={() => setStatusFilter(key)} />
         ))}
       </div>
-      <Card>
+      <KeptRows read={read} what="lawn product facts"><Card>
           <Table layout="records" aria-label="Lawn product facts">
             <THead>
               <TR>
@@ -635,7 +606,7 @@ function LawnFactsTab({ showToast }) {
             </TBody>
           </Table>
           {visibleFacts.length === 0 && <div className="p-4 text-ui-body text-ink-secondary">No products match this status.</div>}
-      </Card>
+      </Card></KeptRows>
 
       {editing && (
         <Dialog open size="lg" onClose={close} aria-label="Edit product fact">
@@ -707,25 +678,14 @@ function LawnFactsTab({ showToast }) {
     </div>
   );
 }
+const readLawnContent = () => adminFetch("/admin/service-outlines/content-modules");
+
 function LawnContentModulesTab({ showToast }) {
-  const [modules, setModules] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const read = useKeptRead("inventory:lawn-content", readLawnContent, { anyWidth: true });
+  const { modules = [] } = read.value || {};
   const [editing, setEditing] = useState(null);
   const { form, setForm, openForm, close, confirmDialog, saving, setSaving } = useEditorForm(() => setEditing(null));
-  const [loadError, setLoadError] = useState(null);
-  const load = useCallback(() => {
-    setLoading(true);
-    adminFetch("/admin/service-outlines/content-modules")
-      .then((data) => {
-        setModules(data.modules || []);
-        setLoadError(null);
-      })
-      .catch((err) => setLoadError(err.message))
-      .finally(() => setLoading(false));
-  }, []);
-  useEffect(() => {
-    load();
-  }, [load]);
+  const load = read.reread;
   const latest = [];
   const seen = new Set();
   for (const module of modules) {
@@ -764,13 +724,10 @@ function LawnContentModulesTab({ showToast }) {
       setSaving(false);
     }
   };
-  if (loading)
-    return <ActionFeedback>Loading lawn content modules...</ActionFeedback>;
-  if (loadError) return <LoadRetry what="lawn content" error={loadError} onRetry={load} />;
   return (
     <div>
       {confirmDialog}
-      <Card>
+      <KeptRows read={read} what="lawn content"><Card>
           <Table layout="records" aria-label="Lawn content modules">
             <THead>
               <TR>
@@ -806,7 +763,7 @@ function LawnContentModulesTab({ showToast }) {
               ))}
             </TBody>
           </Table>
-      </Card>
+      </Card></KeptRows>
 
       {editing && (
         <Dialog open size="lg" onClose={close} aria-label="Edit content module">
@@ -1511,10 +1468,22 @@ function UnitReviewTab({ showToast }) {
   );
 }
 
+const PER_PAGE = 50;
+function productsQuery({ query, page, filter, linkedId }) {
+  const linked = linkedId && !query ? `&productId=${encodeURIComponent(linkedId)}` : "";
+  return `search=${encodeURIComponent(query)}&limit=${PER_PAGE}&page=${page}&photos=1&listed=1${LIST_FILTERS[filter] || ""}${linked}`;
+}
+
+// A list's place on the page: why it failed, a placeholder of its size, or its rows, locked while they are last time's.
+function LoadedRows({ what, error, onRetry, loading, held, children }) {
+  if (error) return <LoadRetry what={what} error={error} onRetry={onRetry} />;
+  return loading ? <PhoneListLoading>Loading {what}…</PhoneListLoading> : <HoldUntilFresh held={held}>{children}</HoldUntilFresh>;
+}
+
 // ══════════════════════════════════════════════════════════════
 // PRODUCTS TAB
 // ══════════════════════════════════════════════════════════════
-const LIST_FILTERS = { needs_price: "&needsPricing=true", priced: "&needsPricing=false", in_stock: "&stock=in", low_stock: "&stock=low", missing_documents: "&stock=missing_documents" };
+const LIST_FILTERS = { needs_price: "&needsPricing=true", priced: "&needsPricing=false", in_stock: "&stock=in", low_stock: "&stock=low", missing_documents: "&stock=missing_documents", archived: "&stock=archived" };
 const EDIT_FIELDS = ["name", "displayName", "category", "activeIngredient", "moaGroup", "containerSize", "formulation", "sku",
   "inventoryOnHand", "inventoryUnit", "lowStockThreshold", "labelUrl", "sdsUrl"];
 const STOCK_AMOUNTS = ["inventoryOnHand", "lowStockThreshold"];
@@ -1557,7 +1526,6 @@ export function ProductsTab({
       cancelled = true;
     };
   }, [canAuthor]);
-  const [products, setProducts] = useState([]);
   const [search, setSearch] = useState(initialSearch);
   // The list waits for a pause in typing: one request per search, not per letter.
   const [query, setQuery] = useState(initialSearch);
@@ -1566,7 +1534,6 @@ export function ProductsTab({
     const timer = setTimeout(() => setQuery(search), 250);
     return () => clearTimeout(timer);
   }, [search]);
-  const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [expanded, setExpanded] = useState(initialProductId);
   const loadSequence = useRef(0);
@@ -1597,21 +1564,18 @@ export function ProductsTab({
       setSaving(false);
     }
   };
-  const [deleting, setDeleting] = useState(null);
   const [page, setPage] = useState(1);
-  const [totalProducts, setTotalProducts] = useState(0);
-  const PER_PAGE = 50;
+  const params = productsQuery({ query, page, filter, linkedId: initialProductId });
+  const { list: { rows: products, total: totalProducts, held }, read } = useLastCopy(`products:${params}`); // held: last time's counts
+  const [loading, setLoading] = useState(!held);
   const load = useCallback(async () => {
     const sequence = ++loadSequence.current;
+    const show = read(`products:${params}`);
     try {
-      const linked = initialProductId && !query ? `&productId=${encodeURIComponent(initialProductId)}` : "";
-      const pData = await adminFetch(
-        `/admin/inventory?search=${encodeURIComponent(query)}&limit=${PER_PAGE}&page=${page}&photos=1${LIST_FILTERS[filter] || ""}${linked}`,
-      );
+      const pData = await adminFetch(`/admin/inventory?${params}`);
       if (sequence !== loadSequence.current) return;
       const rows = pData.products || [];
-      setProducts(rows);
-      setTotalProducts(pData.total || 0);
+      show(rows, pData.total || 0);
       setLoadError(null);
       // The last row of the last page is gone: step back instead of showing an empty page.
       if (!rows.length && page > 1) setPage(page - 1);
@@ -1623,7 +1587,7 @@ export function ProductsTab({
     } finally {
       if (sequence === loadSequence.current) setLoading(false);
     }
-  }, [query, page, filter, initialProductId]);
+  }, [params, page, read]);
   useEffect(() => {
     let current = true;
     void load().catch(() => { if (current) setLoading(false); });
@@ -1664,12 +1628,6 @@ export function ProductsTab({
       showToast(`Failed: ${e.message}`);
       return false;
     }
-  };
-  const deleteProduct = async (product) => {
-    await adminFetch(`/admin/inventory/${product.id}`, { method: "DELETE" });
-    showToast(`Deleted ${product.name}`);
-    setDeleting(null);
-    reload();
   };
   const startEdit = (p, e) => {
     e && e.stopPropagation();
@@ -1720,25 +1678,17 @@ export function ProductsTab({
       setSaving(false);
     }
   };
-  if (loadError)
-    return (
-      <LoadRetry
-        what="products"
-        error={loadError}
-        onRetry={() => {
-          // Clear the error first so the loading branch renders during the
-          // retry; leaving it up allowed repeated clicks and overlapping loads.
-          setLoadError(null);
-          setLoading(true);
-          load();
-        }}
-      />
-    );
+  const retry = () => {
+    // Clear the error first so the loading branch renders during the
+    // retry; leaving it up allowed repeated clicks and overlapping loads.
+    setLoadError(null);
+    setLoading(true);
+    load();
+  };
   const changeCriteria = (update) => (value) => {
     update?.(value);
     setPage(1);
   };
-  if (loading) return <ActionFeedback>Loading products...</ActionFeedback>;
   return (
     <div>
       <ProductsSearchToolbar
@@ -1756,6 +1706,7 @@ export function ProductsTab({
             onCancel={() => { setShowAddForm(false); ask.backToList(); }} onSave={addProduct}><ItemLookup form={newProduct} setForm={setNewProduct} /></ProductForm>
         </Card>
       )}
+      <LoadedRows what="products" error={loadError} onRetry={retry} loading={loading} held={held}>
       <div className="inv-products-table-wrap">
         {" "}
         <Table overflow={stacked ? "visible" : "auto"} className="w-full inv-products-table">
@@ -1769,7 +1720,7 @@ export function ProductsTab({
                 // Prices and the vendor are the owner's: the
                 // server sends a technician none of them (owner 2026-10-03,
                 // audit A17 / C27), so the columns go too.
-                ...(canAuthor ? ["Price", "Unit Cost", "Vendor", ""] : []),
+                ...(canAuthor ? ["Unit Cost", "Vendor", ""] : []),
               ].map((h) => (
                 <TH key={h}>{h}</TH>
               ))}
@@ -1779,13 +1730,13 @@ export function ProductsTab({
             {products.map((p) => {
               if (editing === p.id) return (
                 <TR key={p.id} className="inv-expanded-row">
-                  <TD colSpan={8}>
+                  <TD colSpan={7}>
                     <ProductForm title={p.name} form={editForm} setForm={setEditForm} saving={saving}
                       onCancel={() => setEditing(null)} onSave={() => saveEdit(p)} />
                   </TD>
                 </TR>
               );
-              const isExpanded = expanded === p.id;
+              const isExpanded = !held && expanded === p.id; // its form keeps the values it opens with, so it opens on fresh ones
               return [
                 <TR
                   key={p.id}
@@ -1807,29 +1758,24 @@ export function ProductsTab({
                   </TD>
                   {canAuthor && (
                     <>
-                      <TD nums className="inv-cell-price" data-label="Price">
-                        {p.bestPrice != null && <div>{formatMoney(p.bestPrice)}</div>}
-                        {(p.needsPricing || p.bestPrice == null) && <div className="font-medium text-warn-fg">Needs price</div>}
-                      </TD>
                       <TD nums className="inv-cell-unit-cost" data-label="Unit Cost">
-                        {formatUnitPriceList(p.unitPrices) ||
-                          formatUnitCost(p.costPerUnit, p.costUnit)}
+                        <div>
+                          <div>{unitCostText({ ...p, price: p.bestPrice })}</div>
+                          {(p.needsPricing || p.bestPrice == null) && <div className="font-medium text-warn-fg">Needs price</div>}
+                        </div>
                       </TD>
                       <TD className="inv-cell-vendor" data-label="Vendor">{p.bestVendor && <BrandName name={p.bestVendor} />}</TD>
                     </>
                   )}
                   {canAuthor && (
                     <TD className="inv-cell-actions min-w-[128px]">
-                      <div onClick={(e) => e.stopPropagation()} className="grid grid-cols-2 gap-2 xl:flex xl:justify-end xl:gap-1">
-                        {isExpanded && <Button variant="ghost" onClick={() => setDeleting(p)}>Delete</Button>}
-                        <Button variant="row" onClick={(e) => startEdit(p, e)}>Edit</Button>
-                      </div>
+                      <ProductRowActions product={p} expanded={isExpanded} onEdit={(e) => startEdit(p, e)} onChanged={reload} showToast={showToast} />
                     </TD>
                   )}
                 </TR>,
                 isExpanded && (
                   <TR key={`${p.id}-exp`} className="inv-expanded-row">
-                    <TD colSpan={canAuthor ? 8 : 4}>
+                    <TD colSpan={canAuthor ? 7 : 4}>
                       {" "}
                       <ExpandedProduct
                         product={p}
@@ -1850,16 +1796,6 @@ export function ProductsTab({
           </TBody>
         </Table>{" "}
       </div>
-      {deleting && (
-        <ConfirmDeleteDialog
-          title={`Delete ${deleting.name}?`}
-          action="Delete product"
-          onCancel={() => setDeleting(null)}
-          onConfirm={() => deleteProduct(deleting)}
-        >
-          This also deletes its vendor prices and price history. It cannot be undone.
-        </ConfirmDeleteDialog>
-      )}
       {products.length === 0 && (
         <Card className="p-5 mb-3 text-center p-[40px] text-ink-secondary">
           No products found
@@ -1869,6 +1805,7 @@ export function ProductsTab({
         <TablePagination label="Products" page={page} totalPages={Math.ceil(totalProducts / PER_PAGE)} total={totalProducts}
           pageSize={PER_PAGE} itemLabel="products" onPageChange={setPage} />
       )}
+      </LoadedRows>
     </div>
   );
 }
@@ -2587,19 +2524,25 @@ function AddPriceForm({ vendors, onSave }) {
     </div>
   );
 }
+// Cheapest per ounce or per item first, in the unit the best price is in. A pack with no readable size, or one that
+// cannot be compared in that unit (a case against single items), goes last.
+function cheapestPerUnitFirst(vendorPricing) {
+  const base = (vp) => vp?.unitPrices?.find(({ unit }) => ["oz", "fl-oz", "each"].includes(unit));
+  const unit = (base(vendorPricing.find((vp) => vp.isBest)) || base(vendorPricing.find(base)))?.unit;
+  const cost = (vp) => (base(vp)?.unit === unit ? base(vp)?.pricePerUnit : null) ?? Number.MAX_VALUE;
+  return [...vendorPricing].sort((a, b) => cost(a) - cost(b));
+}
+
 function VendorPriceRow({ vp }) {
-  const unitCost =
-    formatUnitPriceList(vp.unitPrices) ||
-    formatUnitCost(vp.normalizedUnitPrice, vp.normalizedUnit);
+  const cost = unitCostText({ unitPrices: vp.unitPrices, costPerUnit: vp.normalizedUnitPrice, costUnit: vp.normalizedUnit, price: vp.price });
   const href = safeExternalHref(vp.url);
   return (
     <li className="inv-line">
-      <span className="font-medium"><BrandName name={vp.vendorName} />{vp.isBest && <span className="text-[var(--waves-ocean)]"> · Best</span>}</span>
-      <span className="u-nums font-medium">{formatMoney(vp.price)}</span>
+      <span className="col-span-full font-medium"><BrandName name={vp.vendorName} />{vp.isBest && <span className="text-[var(--waves-ocean)]"> · Best</span>}</span>
+      <span className="col-span-full u-nums font-medium">{cost}</span>
       <span className="inv-line-meta u-nums">
         {[
-          vp.quantity,
-          unitCost,
+          packText(vp.price, vp.quantity),
           vp.sourceType && String(vp.sourceType).replace(/_/g, " "),
           vp.availability,
           vp.branchLocation,
@@ -2666,13 +2609,13 @@ function ExpandedProduct({
     <div className="p-3">
       <ProductFacts product={product} />
       <ProductPhoto url={product.photoUrl} size={72} enlarge={product.name} />
-      {canAuthor && (
+      {canAuthor && !product.archivedAt && (
         <div className="xl:columns-2 xl:gap-8 [&>*]:break-inside-avoid">
           <ProductStockPanel {...shared} />
           <DetailSection title="Vendor prices">
             {product.vendorPricing.length > 0 && (
               <ul className="m-0 list-none p-0">
-                {product.vendorPricing.map((vp, i) => <VendorPriceRow key={i} vp={vp} />)}
+                {cheapestPerUnitFirst(product.vendorPricing).map((vp, i) => <VendorPriceRow key={i} vp={vp} />)}
               </ul>
             )}
             <AddPriceForm vendors={vendors} onSave={(...values) => onSave(product.id, ...values)} />
@@ -2730,29 +2673,15 @@ const REGISTRY_VIEWS = [
   ["needs_content", "Incomplete", (p) => p.customerVisibility !== "internal_only" && !p.publicSummary],
 ];
 
+const readRegistry = () => adminFetch("/admin/inventory?limit=500");
+
 function RegistryTab({ showToast }) {
-  const [products, setProducts] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
+  const read = useKeptRead("inventory:registry", readRegistry, { anyWidth: true });
+  const { products = [] } = read.value || {};
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState({});
   const [filter, setFilter] = useState("all");
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const data = await adminFetch("/admin/inventory?limit=500");
-      setProducts(data.products || []);
-      setLoadError(null);
-    } catch (e) {
-      // A failed read is a failure, not an empty registry.
-      setLoadError(e?.message || "Request failed");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-  useEffect(() => {
-    load();
-  }, [load]);
+  const load = read.reread;
   const startEdit = (p) => {
     setEditing(p.id);
     setForm({
@@ -2796,18 +2725,15 @@ function RegistryTab({ showToast }) {
     }
   };
   const filtered = products.filter(REGISTRY_VIEWS.find(([key]) => key === filter)[2]);
-  if (loadError) return <LoadRetry what="the registry" error={loadError} onRetry={() => { setLoadError(null); load(); }} />;
-  if (loading)
-    return <ActionFeedback>Loading...</ActionFeedback>;
   return (
     <div>
       <div role="group" aria-label="Registry view" className="inv-tabs-row u-scroll-strip mb-3">
         {REGISTRY_VIEWS.map(([key, label, matches]) => (
-          <CountTab key={key} label={label} showCount value={products.filter(matches).length} active={filter === key} onClick={() => setFilter(key)} />
+          <CountTab key={key} label={label} showCount={Boolean(read.value)} value={products.filter(matches).length} active={filter === key} onClick={() => setFilter(key)} />
         ))}
       </div>
 
-      <div className="grid gap-[8px]">
+      <KeptRows read={read} what="the registry"><div className="grid gap-[8px]">
         {filtered.map((p) => {
           const isEditing = editing === p.id;
           const vis = VISIBILITY_OPTIONS.find(
@@ -2987,7 +2913,7 @@ function RegistryTab({ showToast }) {
             </Card>
           );
         })}
-      </div>
+      </div></KeptRows>
     </div>
   );
 }
@@ -3127,7 +3053,6 @@ function ApprovalsTab({ showToast, onUpdate, hideEmpty }) {
       return n;
     });
   if (loadError) return <LoadRetry what="approvals" error={loadError} onRetry={() => { setLoadError(null); setLoading(true); load(); }} />;
-  if (loading) return <ActionFeedback>Loading approvals...</ActionFeedback>;
   return (
     <div>
       {selected.size > 0 && (
@@ -3138,22 +3063,21 @@ function ApprovalsTab({ showToast, onUpdate, hideEmpty }) {
           <Button variant="primary" className="w-full" disabled={deciding} onClick={() => handleBulk("approve")}>Approve selected</Button>
         </Card>
       )}
-      {approvals.length === 0 ? !hideEmpty && (
+      {loading ? <PhoneListLoading>Loading approvals…</PhoneListLoading> : approvals.length === 0 ? !hideEmpty && (
         <Card className="mb-3 p-4 text-ui-body text-ink-secondary">
           No pending approvals
         </Card>
       ) : (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,340px),1fr))] gap-3">
-          {approvals.map((a) => {
-            return (
-              <PriceChangeCard key={a.id} disabled={deciding} onDecide={(action) => handleAction(a.id, action)}
-                select={<Checkbox aria-label={`Select ${a.product_name} from ${a.vendor_name}`} checked={selected.has(a.id)} onChange={() => toggleSel(a.id)} />}
-                change={{
-                  productId: a.product_id, productName: a.product_name, vendorName: a.vendor_name, category: a.category, notes: a.notes, sourceUrl: a.source_url,
-                  newPrice: a.new_price, pack: a.new_quantity, savedPrice: a.savedPrice, savedPack: a.savedPack, unitChange: a.unitChange,
-                }} />
-            );
-          })}
+          {approvals.map((a) => (
+            <PriceChangeCard key={a.id} disabled={deciding} onDecide={(action) => handleAction(a.id, action)}
+              select={<Checkbox aria-label={`Select ${a.product_name} from ${a.vendor_name}`} checked={selected.has(a.id)} onChange={() => toggleSel(a.id)} />}
+              change={{
+                productId: a.product_id, productName: a.product_name, vendorName: a.vendor_name, category: a.category, notes: a.notes, sourceUrl: a.source_url,
+                newPrice: a.new_price, pack: a.new_quantity, savedPrice: a.savedPrice, savedPack: a.savedPack, unitChange: a.unitChange,
+                unitPrices: a.unitPrices, savedUnitPrices: a.savedUnitPrices,
+              }} />
+          ))}
         </div>
       )}
       {total > APPROVALS_PER_PAGE && (
@@ -3225,17 +3149,25 @@ function byServiceLine(services) {
   return [...services].sort((a, b) => order(a) - order(b));
 }
 
+const NO_USAGE = { services: [], products: [], health: null };
+async function readUsage() {
+  const [sData, pData, hData] = await Promise.all([
+    adminFetch("/admin/inventory/service-usage"),
+    adminFetch("/admin/inventory?limit=1000"),
+    adminFetch("/admin/inventory/protocol-health").catch(() => null),
+  ]);
+  return { services: sData.services || [], products: pData.products || [], health: hData };
+}
+
 function ProtocolsTab({
   showToast,
   initialServiceLine = "all",
   initialAction = "",
 }) {
   const navigate = useNavigate();
-  const [services, setServices] = useState([]);
-  const [products, setProducts] = useState([]);
-  const [health, setHealth] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
+  const read = useKeptRead("inventory:usage", readUsage, { anyWidth: true });
+  const { services, products, health } = read.value || NO_USAGE;
+  const load = read.reread;
   const normalizedInitialLine = PROTOCOL_FILTERS.some(
     (f) => f.key === initialServiceLine,
   )
@@ -3260,29 +3192,9 @@ function ProtocolsTab({
   const [newServiceType, setNewServiceType] = useState("");
   const [showNewService, setShowNewService] = useState(false);
   const [appliedDeepLink, setAppliedDeepLink] = useState(false);
-  const load = async () => {
-    try {
-      const [sData, pData, hData] = await Promise.all([
-        adminFetch("/admin/inventory/service-usage"),
-        adminFetch("/admin/inventory?limit=1000"),
-        adminFetch("/admin/inventory/protocol-health").catch(() => null),
-      ]);
-      setServices(sData.services || []);
-      setProducts(pData.products || []);
-      setHealth(hData);
-      setLoadError(null);
-    } catch (e) {
-      setLoadError(e?.message || "Request failed");
-    } finally {
-      setLoading(false);
-    }
-  };
-  useEffect(() => {
-    load();
-  }, []);
   useEffect(() => {
     // A failed read must not open the deep-linked "add" form over an empty list.
-    if (loading || loadError || appliedDeepLink || normalizedInitialLine === "all") return;
+    if (!read.known || appliedDeepLink || normalizedInitialLine === "all") return;
     setAppliedDeepLink(true);
     if (initialAction === "add") {
       const existingService = services.find(
@@ -3301,8 +3213,7 @@ function ProtocolsTab({
       );
     }
   }, [
-    loading,
-    loadError,
+    read.known,
     appliedDeepLink,
     normalizedInitialLine,
     initialAction,
@@ -3378,8 +3289,6 @@ function ProtocolsTab({
       setSaving(false);
     }
   };
-  if (loadError) return <LoadRetry what="product usage" error={loadError} onRetry={() => { setLoadError(null); setLoading(true); load(); }} />;
-  if (loading) return <ActionFeedback>Loading product usage...</ActionFeedback>;
   // Units already stored stay choosable, so a form never shows a different one. Most liquids are in fl_oz.
   const unitOpts = [...new Set([
     "fl_oz", "oz", "ml", "gal", "lb", "g", "packets", "tube", "station", "blocks", "traps", "each",
@@ -3422,9 +3331,6 @@ function ProtocolsTab({
           <CountTab key={key} label={label} active={serviceFilter === key} onClick={() => selectLine(key)} />
         ))}
       </div>
-      <UsageLines lines={health?.lines || []} selected={serviceFilter} lineLabel={lineLabel} addOpen={Boolean(showAdd)}
-        onSelect={selectLine} onAdd={openAddForLine} onShowMissing={highlightMissingCosts}
-        onOpenSops={(lineKey) => navigate(protocolLibraryHref(lineKey))} />
       {!showNewService && (
         <MobileCreateAction aria-label="New service type" variant="primary" className="mb-3 w-full md:w-auto" onClick={() => setShowNewService(true)}>+ Service</MobileCreateAction>
       )}
@@ -3447,6 +3353,10 @@ function ProtocolsTab({
           </Button>
         </Card></MobileInlineFormReveal>
       )}
+      <KeptRows read={read} what="product usage" held={!read.known}>
+      <UsageLines lines={health?.lines || []} selected={serviceFilter} lineLabel={lineLabel} addOpen={Boolean(showAdd)}
+        onSelect={selectLine} onAdd={openAddForLine} onShowMissing={highlightMissingCosts}
+        onOpenSops={(lineKey) => navigate(protocolLibraryHref(lineKey))} />
       {showAdd && !services.find((s) => s.serviceType === showAdd) && (
         <Card className="mb-3 p-4">
           <h2 className="inv-detail-title">{showAdd}</h2>
@@ -3478,6 +3388,7 @@ function ProtocolsTab({
           onAdd={() => { setCostHighlightLine(null); setShowAdd(svc.serviceType); }}
         />
       ))}
+      </KeptRows>
       {removing && (
         <ConfirmDeleteDialog
           title={`Remove ${removing.productName} from ${removing.serviceType}?`}

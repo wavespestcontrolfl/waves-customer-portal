@@ -18,7 +18,7 @@ vi.mock("./PendingDraftsTab", () => ({
   default: () => <div>Drafts workspace</div>,
 }));
 vi.mock("./agents/AgentControlCenterTab", () => ({
-  default: ({ view }) => <div>{view === "models" ? "Models" : "Areas"} overview</div>,
+  default: ({ areas, view }) => <div>{areas ? `${view === "models" ? "Models" : "Areas"} overview` : "Reading"}</div>,
 }));
 vi.mock("./AgentActivityTab", () => ({
   default: () => <div>Activity workspace</div>,
@@ -82,18 +82,28 @@ describe("AgentsHubPage Overview views", () => {
     expect(screen.queryByRole("button", { name: "Models" })).toBeNull();
   });
 
-  it("holds Overview on Loading until the hub probe answers, whatever feature flags it sends", async () => {
+  it("starts Overview reading beside the hub probe and gives it the areas when they arrive, whatever feature flags it sends", async () => {
     let answer;
     adminFetch.mockImplementation((path) => {
       if (path === "/admin/agents/control/hub") return new Promise((resolve) => { answer = resolve; });
       throw new Error(`unexpected fetch ${path}`);
     });
     renderHub();
-    expect(screen.getByText("Loading…")).toBeInTheDocument();
-    expect(screen.queryByText("Areas overview")).toBeNull();
+    expect(screen.getByText("Reading")).toBeInTheDocument();
     answer({ features: {}, areas: HUB.areas });
     expect(await screen.findByText("Areas overview")).toBeInTheDocument();
-    expect(screen.queryByText("Loading…")).toBeNull();
+  });
+
+  it("opens again on the areas it last saw, and keeps them when the new probe fails", async () => {
+    localStorage.setItem("waves_admin_token", "synthetic-token");
+    renderHub();
+    await screen.findByText("Areas overview");
+    cleanup();
+    adminFetch.mockRejectedValue(new Error("offline"));
+    renderHub();
+    expect(screen.getByText("Areas overview")).toBeInTheDocument();
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("offers Retry when the hub probe fails, then opens the Control center", async () => {

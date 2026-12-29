@@ -411,6 +411,19 @@ describe('Stripe-charge double-record guard', () => {
     expect(db.__state.payments).toHaveLength(1); // untouched
   });
 
+  test('a charge matched days later is dated the day Stripe took the money; cash is dated today', async () => {
+    mockChargesRetrieve.mockResolvedValue(succeededCharge({ balance_transaction: { created: Date.parse('2026-02-01T04:30:00Z') / 1000 } }));
+    const card = await post('/api/admin/payments-reconcile/reconcile', { invoiceId: 'inv-1', collectedVia: 'tap_to_pay', stripeChargeId: 'ch_1' });
+    expect(card.status).toBe(200);
+    expect(db.__state.payments[0].payment_date).toBe('2026-01-31');
+
+    db.__state.invoice = freshInvoice();
+    db.__state.payments = [];
+    const cash = await post('/api/admin/payments-reconcile/reconcile', { invoiceId: 'inv-1', collectedVia: 'cash', amount: 100 });
+    expect(cash.status).toBe(200);
+    expect(db.__state.payments[0].payment_date).toBe(require('../utils/datetime-et').etDateString());
+  });
+
   test('rejects a charge whose metadata pins a different customer', async () => {
     mockChargesRetrieve.mockResolvedValue(succeededCharge({
       metadata: { waves_customer_id: 'cust-OTHER' },

@@ -1,0 +1,266 @@
+[
+  {
+    "id": "02a9d126b4b7fc3d0c70f2cd",
+    "module": "SEOPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/SEOPage.jsx",
+      "line": 4478,
+      "handler": "readAgent"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/backlink-agent/queue",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "a91mpbpbFV50nw1vIVK9cEo21e51XIpYNIQOE_mJ_Sc",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/SEOPage.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its tab into a function of its own so the tab can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one SEO view. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "2a82cc06255279e634b9ec44",
+    "module": "SEOPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/SEOPage.jsx",
+      "line": 4480,
+      "handler": "readAgent"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/backlink-agent/targets",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "qbtIpbJGBlIwafhFk-5t9KiY05WxerTF59YoemzetRw",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/SEOPage.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its tab into a function of its own so the tab can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one SEO view. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "579660b8c1f9ab739fb17658",
+    "module": "SEOPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/SEOPage.jsx",
+      "line": 5385,
+      "handler": "readAnalytics"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/analytics/data-manager/readiness",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "ugeWyBX_5evxK3QBV276wGJ3wt-KUgOmTaACHSf7JpY",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/SEOPage.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its tab into a function of its own so the tab can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one SEO view. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "59813d0a59d8203337545fdd",
+    "module": "SEOPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/SEOPage.jsx",
+      "line": 5381,
+      "handler": "readAnalytics"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/analytics/overview",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "UlSIHDCm9aFJFmkoHIJm5Fdlf7oxF4opWtdlINFUq8Y",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/SEOPage.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its tab into a function of its own so the tab can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one SEO view. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "7b840c869bcb349469333896",
+    "module": "SEOPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/SEOPage.jsx",
+      "line": 4479,
+      "handler": "readAgent"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/backlink-agent/profiles",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "96I8bvGMufcoQ6c_ntMyW4Jiv9CJwdd_KQLWgOITqU4",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/SEOPage.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its tab into a function of its own so the tab can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one SEO view. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "800f519203f6c346b1a26b69",
+    "module": "SEOPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/SEOPage.jsx",
+      "line": 1843,
+      "handler": "readBacklinks"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/seo/backlinks",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "iPd3D4c2W9Z0buPT5KQ7ayLcxuBseIcAYX6gpKtl8HM",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/SEOPage.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its tab into a function of its own so the tab can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one SEO view. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "80a41af35b6f4a4bbce01da1",
+    "module": "SEOPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/SEOPage.jsx",
+      "line": 5383,
+      "handler": "readAnalytics"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/analytics/landing-pages",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "NYdPluFWZxNWk2xFFL60Ua8Ap3HSBn0sWLdFHDXMNsY",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/SEOPage.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its tab into a function of its own so the tab can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one SEO view. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "ab9339fa480e0968f60df876",
+    "module": "SEOPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/SEOPage.jsx",
+      "line": 4477,
+      "handler": "readAgent"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/backlink-agent/stats",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "WXQJVbfbv26GeVcayte9-yHN7gKK_2JYl6cecN_lBa4",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/SEOPage.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its tab into a function of its own so the tab can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one SEO view. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "cfff14efdff68c182768445d",
+    "module": "SEOPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/SEOPage.jsx",
+      "line": 5382,
+      "handler": "readAnalytics"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/analytics/sources",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "D8HF-8yQDGsqZXMeXYp6rDPNBalciCtmuUUQEfvlTl8",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/SEOPage.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its tab into a function of its own so the tab can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one SEO view. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "e00162b6e5c9113aaa6e9ecb",
+    "module": "SEOPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/SEOPage.jsx",
+      "line": 5384,
+      "handler": "readAnalytics"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/analytics/local-performance",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "KkM5eVO3IcMU2QM9sz4YMMNnhQ6lmZZOAJ5lE_bnjMs",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/SEOPage.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its tab into a function of its own so the tab can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one SEO view. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "2f4c165da9ff34207ef7805d",
+    "module": "seo",
+    "ui": {
+      "file": "client/src/pages/admin/seo/SeoExhibits.jsx",
+      "line": 102,
+      "handler": "readVisits"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/analytics/trends",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "jnGbRANJZpUKB7RBJt3YCITs_2t1WTTeX5cBRdWHyaI",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/SEOPage.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its tab into a function of its own so the tab can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one SEO view. No Intelligence Bar capability is claimed for it."
+    }
+  }
+]

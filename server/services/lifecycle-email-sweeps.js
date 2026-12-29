@@ -220,7 +220,8 @@ async function syncTermiteBonds() {
 // unfulfilled acceptance is re-attempted daily with no time limit — the
 // stable key first (a sent-but-unstamped race dedupes harmlessly and gets
 // stamped), then a day-scoped retry key when the stable key is wedged on a
-// failed/blocked row (the bond-renewal pattern above). An acceptance with
+// failed/blocked row (the bond-renewal pattern above). A row that may have
+// reached the provider is held, never re-sent (heldCopySend). An acceptance with
 // no usable email at all cannot be fulfilled by mail: after
 // ACCEPTANCE_COPY_ESCALATE_DAYS the office is notified ONCE
 // (copy_escalated_at) so a person can hand over the copy — the accepted
@@ -244,6 +245,25 @@ async function activeOnboardingTemplateCarriesNote() {
     logger.warn(`[lifecycle-sweeps] could not inspect the active onboarding template: ${err.message}`);
     return false;
   }
+}
+
+// A copy handed to the email provider with no answer recorded (the run was cut off, or the request timed out), or one the
+// retry worker still owns. It may have reached the customer, so no new key is minted for it. One that nothing retries
+// rings the office the same day (stuck-message-bell-kinds.js).
+function heldCopySend(attempts) {
+  const { providerRetryHoldErrorForExistingMessage, queuedRowInFlight } = require('./email-template-library');
+  for (const attempt of attempts) {
+    const hold = providerRetryHoldErrorForExistingMessage(attempt);
+    if (hold) return { retryable: hold.retryable };
+    if (queuedRowInFlight(attempt)) return { retryable: true };
+  }
+  return null;
+}
+
+function copyAttempts(baseKey) {
+  return db('email_messages').where('idempotency_key', 'like', `${baseKey}%`)
+    .select('id', 'status', 'queued_at', 'error_message', 'send_attempt_token', 'provider_handoff_phase',
+      'provider_handoff_attempt_token', 'provider_retry_count', 'provider_retry_next_at', 'provider_retry_exhausted_at');
 }
 
 async function runAcceptanceCopySweep() {
@@ -312,9 +332,9 @@ async function runAcceptanceCopySweep() {
         if (!templateCarriesNote) continue;
         // fall through: corrective resend under the day-scoped copy key
       }
-      const wedged = delivered ? { id: delivered.id } : await db('email_messages').where({ idempotency_key: baseKey }).first('id', 'status');
+      const attempts = await copyAttempts(baseKey);
       const estimate = await db('estimates').where({ id: row.estimate_id }).first('id', 'customer_id', 'customer_name', 'address', 'estimate_data', 'updated_at');
-      if (!estimate) continue;
+      if (!estimate || heldCopySend(attempts)) continue;
       // Already escalated (no address / suppressed): the office owns it. Retry
       // only when contact data changed since — a customer or estimate row
       // updated after the escalation — so a permanently suppressed recipient
@@ -339,7 +359,7 @@ async function runAcceptanceCopySweep() {
         serviceLabel: firstService?.name || firstService?.label || 'service',
         appointment: null,
         acceptanceId: row.id,
-        idempotencyKey: delivered ? `${baseKey}:copy:${etDateString()}` : (wedged ? `${baseKey}:${etDateString()}` : baseKey),
+        idempotencyKey: delivered ? `${baseKey}:copy:${etDateString()}` : (attempts.length ? `${baseKey}:${etDateString()}` : baseKey),
       });
       if (result?.sent && !result?.copyMissing) { sent += 1; continue; }
       if (result?.copyMissing) {
@@ -466,4 +486,4 @@ async function runDailySweeps() {
   };
 }
 
-module.exports = { runDailySweeps, runAcceptanceCopySweep, runAcceptanceOwnershipSweep, syncTermiteBonds, _private: { termYearsFrom, termYearsForVisit } };
+module.exports = { runDailySweeps, runAcceptanceCopySweep, heldCopySend, runAcceptanceOwnershipSweep, syncTermiteBonds, _private: { termYearsFrom, termYearsForVisit } };

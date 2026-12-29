@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import { statusBlockClasses, statusBlockFill } from './visitBlockColors';
 import VisitDetailsButton from './VisitDetailsButton';
+import NoCardMark from '../admin/NoCardMark';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 // Day-view time grid for Dispatch.
 // Tech columns × 30-min time rows from 6 AM → 8 PM. Drag a block to a new (tech, time)
@@ -302,8 +303,8 @@ function clockWithAp(min) {
 //  - source 'told': the promise the customer was told (feed `told`, hour
 //    level, for this day); a planned arrival outside it is the alert;
 //  - a day-only promise has no hour: null (no chip, no alert);
-//  - source 'booked': no recorded promise (none, unreadable, another day, a
-//    technician's feed): the booked start plus 2 hours as a chip only, never
+//  - source 'booked': no recorded promise (none, unreadable, another day,
+//    not on this feed): the booked start plus 2 hours as a chip only, never
 //    the red edge.
 function plannedWindow(svc, plannedStart) {
   const told = svc.told;
@@ -328,8 +329,8 @@ function plannedWindow(svc, plannedStart) {
     outside: false,
     at: plannedStart,
     source: 'booked',
-    // Why no promise is held against: nothing on this feed (no `told`: the
-    // technician's feed, a day past the 14-day read, a gate off), none made,
+    // Why no promise is held against: nothing on this feed (no `told`: a
+    // day past the 14-day read, a gate off, a failed read), none made,
     // a promise whose time cannot be read, or one made for another date.
     reason: !told ? 'not-shown' : told.level !== 'hour' ? 'none' : !recorded ? 'unreadable' : 'other-date',
   };
@@ -703,7 +704,7 @@ function AppointmentBlock({ service, top, height, planned = null, durationMin, l
       >
         {service.customerName || 'Unassigned'}
       </button>
-      <VisitDetailsButton service={service} />
+      <VisitDetailsButton service={service} /> <NoCardMark show={service.noCardOnFile} size={18} onFill />
       {owesCompletion?.(service) && <CloseoutOwedChip />}
       {service.prepaidAmount != null && Number(service.prepaidAmount) > 0 && effectiveHeight >= SLOT_HEIGHT * 2 && (
         <span
@@ -1353,7 +1354,7 @@ function RailItem({ service, onEdit, onProtocol, onTreatmentPlan, onViewAudit, o
       >
         {service.customerName || 'Unassigned'}
       </button>
-      {owesCompletion?.(service) && <div className="mt-0.5"><CloseoutOwedChip /></div>}
+      <NoCardMark show={service.noCardOnFile} size={18} onFill /> {owesCompletion?.(service) && <div className="mt-0.5"><CloseoutOwedChip /></div>}
       <DispatchReadinessStrip readiness={service.readiness} onOpen={onProtocol ? () => onProtocol(service) : null} compact className="my-1" />
       {serviceDisplayName(service) && (
         <div className="truncate">{serviceDisplayName(service)}</div>
@@ -1535,7 +1536,7 @@ export default function TimeGridDay({
   onViewAudit,
   owesCompletion,
   onViewCustomer,
-  onChange,
+  onChange, refreshing,
   onCreateSlot,
   onDateChange,
   hideUnassignedRail = false,
@@ -1564,6 +1565,9 @@ export default function TimeGridDay({
     setPending(null);
     setDragging(null);
   }, [date]);
+
+  // A saved change stands where it was dropped until the day is read again (`refreshing`): the visit never goes back first.
+  useEffect(() => { if (!refreshing) setOptimistic(null); }, [refreshing]);
 
   const allServices = optimistic || services;
 
@@ -1737,7 +1741,6 @@ export default function TimeGridDay({
           return result;
         });
       }
-      setOptimistic(null);
       setPending(null);
       onChange?.();
     } catch (err) {
@@ -1790,7 +1793,6 @@ export default function TimeGridDay({
       if (Array.isArray(resizeResult?.warnings) && resizeResult.warnings.length) {
         showScheduleSaveNotice(`Resized.\n\n${resizeResult.warnings.join('\n\n')}`);
       }
-      setOptimistic(null);
       onChange?.();
     } catch (err) {
       showScheduleSaveNotice('Resize failed: ' + err.message);

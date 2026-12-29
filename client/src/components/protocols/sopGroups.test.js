@@ -17,6 +17,7 @@ const SERVICES = [
   service("Mosquito Misting System Service", "mosquito", "field_checklist"),
   service("Bi-Monthly Tree & Shrub Care Service", "tree_shrub", "tree_shrub"),
   service("Palm Injection Service", "tree_shrub", "palm_injection"),
+  service("Bird and rodent mites", "pest_control", "specialty_pest"),
 ];
 const titles = (view) => groupSops(SERVICES, view).map((group) => group.title);
 const found = (query) => searchSops(SERVICES, searchWords(query)).map(({ name }) => name);
@@ -26,7 +27,7 @@ describe("groupSops", () => {
     expect(groupSops(SERVICES).flatMap((group) => group.services)).toHaveLength(SERVICES.length);
     expect(titles("lawn")).toEqual(["Lawn care", "Lawn projects"]);
     expect(titles("tree-shrub")).toEqual(["Tree & shrub", "Palm"]);
-    expect(titles("pest")).toEqual(["General pest", "Cockroach", "Termite", "Rodent", "Mosquito", "Flea, bed bug, bee and wasp"]);
+    expect(titles("pest")).toEqual(["General pest", "Cockroach", "Termite", "Rodent", "Mosquito", "Flea, bed bug, bee and wasp", "Specialty pests"]);
     expect(titles("all")).toEqual([...titles("lawn"), ...titles("tree-shrub"), ...titles("pest"), "General"]);
     expect(groupSops(SERVICES).at(-1).services.map(({ name }) => name)).toEqual(["Waves Assessment"]);
   });

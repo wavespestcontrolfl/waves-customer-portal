@@ -90,25 +90,19 @@ truck that lacks the tool for it.
 | Operational asset register `equipment`: `name`, `category`, `asset_tag` (unique), `serial_number`, `purchase_price`, `assigned_to` (FK `technicians`), `assigned_vehicle_id` (self FK), `location` (free text, default `van`), `status` (`active`, `maintenance`, `retired`, `sold`, `lost` in the UI), `condition_rating`, `photo_url` | Built, live at `/admin/equipment` Assets tab, Tier 1 UI | migrations `20260401000073`, `20260401000097`; `client/src/pages/admin/EquipmentPage.jsx` |
 | Trucks are `equipment` rows (`category='vehicle'`); a tech's truck is the row with `assigned_to = tech`, the rule Bouncie mileage attribution already uses | Built | `server/services/bouncie-mileage.js:353-362`; seed VEH-001 (Ford Transit 250 AWD) in `20260401000098` |
 | Hand equipment already entered as rows (LESCO 50 lb and 5 lb spreaders, B&G 1 gal sprayer, FlowZone soil injector kit), one row per model, no truck link | Built (seed) | `20260927020000_tree_shrub_owned_equipment.js` |
-| Per-service "what to grab" checklists for lawn, quarterly pest, tree and shrub, termite and mosquito; items carry `required` | Built, read-only display, no check-off state | `equipment_checklists`; `GET /api/admin/protocols/equipment`; `TechProtocolsPage.jsx` Equipment tab; job card Protocol panel |
+| Per-service "what to grab" checklists for lawn, quarterly pest, tree and shrub, termite and mosquito; items carry `required` | Built, read-only display, no check-off state | `equipment_checklists`; `GET /api/admin/protocols/equipment`; Checklists on SOPs (`client/src/components/protocols/FieldSheets.jsx`) |
 | Tech issue report backend: `POST /api/admin/equipment-maintenance/issue` writes a `maintenance_alerts` row and drops `condition_rating` on high severity | Built, **no client caller** | `routes/admin-equipment-maintenance.js:712`; `services/equipment-maintenance.js:526` |
 | Maintenance alerts list on the Fleet tab (`maintenance_alerts`: `alert_type`, `severity`, `status` new, acknowledged, resolved) | Built; DB rows only, no bell or push | `EquipmentMaintenancePage.jsx` |
 | Admin bell contract `raiseAdminAlert` (area `Inventory` exists; subject types are customer, visit, invoice, estimate, lead, call, check) | Built | `server/services/admin-alert-compose.js`; `docs/admin-notifications.md` |
 | Receipt inventory agent flags a purchased sprayer or tool as `agent_equipment` and rings "add it to the equipment list if you're keeping it" | Built, dark (`GATE_INVENTORY_AGENT`); no auto-create of an `equipment` row | `services/purchase-receipts/inventory-agent.js:1220` |
 | Tax register reconciliation (`equipment` against `equipment_register`), with a serial match and an "active asset with a price and no tax link" finding | Built, read-only panel | `services/equipment-reconciliation.js:276`; Calibrations tab |
 | Technician allow-list: equipment and inventory are GET-only for techs; two field writes kept (owner 2026-10-03, "narrow") | Built, enforced only when `GATE_STAFF_DEFAULT_DENY` is on | `server/middleware/technician-scope.js:163-177`; `docs/technician-reachable-routes.md` |
-| Tech field workspace at `/admin/today` (the `/tech/*` paths redirect there) with a Tools tab grid and a Today column that carries the Time Clock card | Built | `client/src/pages/tech/TechHomePage.jsx:806-812`; `TechFieldHome.jsx` |
 | Staff document starters `vehicle-use-commuting-agreement` ("Assigned vehicle" as free text) and `vehicle-inspection-record` with `[DECISION: confirm inspection items and cadence]` | Starters only, unissued | `server/services/staff-document-starters.js:103-121` |
-| Quick Move reason "Equipment trouble" (`equipment_issue`): reschedules and texts the customer | Built, dark (`GATE_QUICKMOVE_EXTRA_REASONS`); writes no equipment record | `services/rain-out.js:55`; `TechHomePage.jsx:1511` |
+| Quick Move reason "Equipment trouble" (`equipment_issue`): reschedules and texts the customer | Built, dark (`GATE_QUICKMOVE_EXTRA_REASONS`); writes no equipment record | `services/rain-out.js:64`; `client/src/components/schedule/RainOutSheet.jsx:46` |
 | Company stock (`products_catalog.inventory_on_hand`) is one global pool with no truck or holder dimension: "Stock means company inventory, not a truck count" | Built, by design | `docs/dispatch-readiness-strips.md`; `services/inventory-operations.js` |
 
-Two findings from the survey are defects regardless of this scope:
+One finding from the survey is a defect regardless of this scope:
 
-- The tech Protocols page's Equipment tab renders each checklist group as raw
-  JSON. The seeded shape is `[{category, items:[{item, required}]}]`; the
-  renderer looks for `label` or `name` on each top-level entry and falls back
-  to `JSON.stringify` (`TechProtocolsPage.jsx:325`). The job card version
-  renders the same rows correctly.
 - The Assets add/edit form cannot set `asset_tag`, `location`,
   `assigned_vehicle_id` or `condition_rating`: the create destructure and
   `ALLOWED_FIELDS` in `routes/admin-equipment.js:66-112` exclude them, and
@@ -228,8 +222,9 @@ number. Gloves, glue boards and baits stay consumables in `products_catalog`.
   (hands-off by default, rule 14). Marking an item `lost` stays an office action
   on the Assets dialog.
 - **Tech UI.** A "Truck check" tile on the Tools tab (`fieldTools` plus an icon
-  key in `TechFieldHome.jsx`) and a Today-column card when the truck's last
-  check is older than the cadence, beside the Time Clock card. The sheet uses
+  key) and a Today-column card when the truck's last check is older than the
+  cadence, beside the Time Clock card. Both went with the Today page (#11262,
+  2026-12-26); the check is on Schedule's Truck tab. The sheet uses
   the field-workspace tokens (`tech-field.css`, `--tfx-*`) like the other
   workspace pages, one component on one style system (rule 4). Target under
   sixty seconds: "Everything's here" is one tap.

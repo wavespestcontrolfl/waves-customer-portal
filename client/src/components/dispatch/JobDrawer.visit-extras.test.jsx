@@ -95,6 +95,19 @@ describe('JobDrawer visit extras', () => {
     expect(urls.some((u) => u.includes('/admin/dispatch/planned-arrivals'))).toBe(false);
   });
 
+  it('names the window the customer was told when the visit now starts at another time', async () => {
+    const day = '2026-12-19';
+    const told = { level: 'hour', dayOnly: false, date: day, window: '8:00 AM - 10:00 AM' };
+    global.fetch = vi.fn(async (url) => {
+      const u = String(url);
+      if (u.includes('/admin/dispatch/jobs/')) return { ok: true, json: async () => ({ ...JOB, scheduled_date: day }) };
+      if (u.includes('/admin/schedule/list?ids=svc-1')) return { ok: true, json: async () => ({ services: [{ id: 'svc-1', told }] }) };
+      return { ok: true, json: async () => ({}) };
+    });
+    render(<JobDrawer jobId="svc-1" onClose={() => {}} />);
+    expect(await screen.findByText('9:00–10:00 AM · Told: 8:00 AM - 10:00 AM')).toBeInTheDocument();
+  });
+
   it('shows only the booked window even when planned_arrival_min is present on the job', async () => {
     global.fetch = vi.fn(async (url) => {
       const u = String(url);

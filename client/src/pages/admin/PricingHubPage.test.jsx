@@ -21,6 +21,8 @@ vi.mock("./PricingLogicPage", () => ({
   ),
 }));
 vi.mock("./RealMargins", () => ({ default: () => <div>Real margins workspace</div> }));
+vi.mock("./MarginFindings", () => ({ default: () => <div>Margin findings</div> }));
+vi.mock("./CustomerMargins", () => ({ default: () => <div>Customer margins workspace</div> }));
 vi.mock("./AdminPriceChangePage", () => ({
   default: () => <div>Price notices workspace</div>,
 }));
@@ -119,6 +121,16 @@ describe("PricingHubPage tabs", () => {
     await screen.findByText(WORKSPACES.Notices);
     expectOnly("Notices");
     expect(screen.getByTestId("location-search")).toHaveTextContent("?source=alert&area=notices");
+  });
+
+  it("opens the margins by customer from the second row, and drops the view on another tab", () => {
+    renderHub("/admin/pricing-logic?area=margins");
+    fireEvent.click(screen.getByRole("button", { name: "Customers" }));
+    expect(screen.getByText("Customer margins workspace")).toBeInTheDocument();
+    expect(screen.queryByText("Real margins workspace")).not.toBeInTheDocument();
+    expect(screen.getByTestId("location-search")).toHaveTextContent("?area=margins&view=customers");
+    fireEvent.click(screen.getByRole("button", { name: "Notices" }));
+    expect(screen.getByTestId("location-search")).toHaveTextContent("?area=notices");
   });
 
   it("keeps the margin sample when a price is checked on another tab and back", async () => {

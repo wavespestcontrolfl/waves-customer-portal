@@ -86,6 +86,10 @@ describe('the office checks first', () => {
   test('when the length is far from the formula', () => {
     expect(reasons({ wallsFt: 380, aroundCageFt: null, cageSeen: false, photoFt: 392 })).toEqual([REASONS.FORMULA]);
   });
+  test('but not for a length the lookup settled itself (Sarasota)', () => {
+    const settled = { wallsFt: 380, aroundCageFt: null, cageSeen: false, photoFt: 392, roofConfirmed: true };
+    expect(bait({ termiteBaitWalls: { ...WALLS, ...settled } })).toMatchObject({ perimeter: 380, perimeterSource: 'county_walls', manualReviewReasons: [] });
+  });
   test('and the website gives no instant price for it', () => {
     const { isManualQuoteLine } = require('../routes/public-quote')._internals;
     expect(isManualQuoteLine(bait({ termiteBaitWalls: { ...WALLS, photoFt: null } }))).toBe(true);

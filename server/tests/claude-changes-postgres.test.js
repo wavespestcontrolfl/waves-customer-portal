@@ -1,5 +1,5 @@
-/** Changes Claude asks for with the owner's key (services/claude-changes.js): the real key, card store, "Waiting for you"
- * list and confirm route on real Postgres. No model runs. Needs DATABASE_URL. Made-up people only. */
+/** Changes Claude asks for with the owner's key (services/claude-changes.js): the real key, card store, Approvals list,
+ * its bell and the confirm route on real Postgres. No model runs. Needs DATABASE_URL. Made-up people only. */
 const crypto = require('crypto');
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
@@ -22,7 +22,8 @@ suite('a change Claude asks for', () => {
   const use = async (name, args) => JSON.parse((await rpc('tools/call', { name, arguments: args })).content[0].text);
   const access = (body) => send('PUT', '/api/admin/claude-access', staff(), body);
   const rename = (city = 'Nokomis') => use('suggest_change', { change: 'update_customer', input: { customer_id: customer, updates: { city } }, why: 'Fix the city for Test Customer' });
-  const waiting = async (as = staff()) => (await send('GET', `${IB}/waiting`, as)).body.waiting;
+  const waiting = async (as = staff()) => (await send('GET', `${IB}/waiting?from=claude`, as)).body.waiting;
+  const bells = () => db('notifications').whereRaw("metadata->>'dedupeKey' = ?", [`approvals:${owner}`]).select('id', 'link', 'metadata', 'read_at', 'done_at');
   const confirm = (card, token = staff()) => send('POST', `${IB}/confirm-action`, token, { pending_action_id: card.id, contract_hash: card.contract_hash });
   const cityNow = async () => (await db('customers').where({ id: customer }).first('city')).city;
 
@@ -44,12 +45,14 @@ suite('a change Claude asks for', () => {
     app.use(express.json());
     app.use('/api/mcp-admin', mcpAdmin);
     app.use('/api/admin/claude-access', require('../routes/admin-claude-access'));
+    app.use('/api/admin/equipment', require('../routes/admin-equipment'));
     app.use(IB, require('../middleware/admin-auth').adminAuthenticate, require('../routes/admin-intelligence-bar'));
     server = await new Promise((resolve) => { const running = app.listen(0, '127.0.0.1', () => resolve(running)); });
     origin = `http://127.0.0.1:${server.address().port}`;
   }, 60000);
   beforeEach(async () => {
     delete process.env.IB_WRITES_DISABLED;
+    await db('notifications').whereIn('id', (await bells()).map(({ id }) => id)).del();
     await db('ib_pending_actions').where({ requested_by: owner }).del();
     await db('ib_tasks').where({ actor_id: owner }).del();
     await db('claude_access').where({ technician_id: owner }).del();
@@ -59,6 +62,7 @@ suite('a change Claude asks for', () => {
   afterAll(async () => {
     if (server) await new Promise((resolve) => { server.close(resolve); });
     if (db) {
+      await db('notifications').whereIn('id', (await bells()).map(({ id }) => id)).del();
       await db('ib_pending_actions').where({ requested_by: owner }).del();
       await db('ib_tasks').where({ actor_id: owner }).del();
       await db('audit_log').where({ actor_id: owner }).del().catch(() => {});
@@ -74,7 +78,8 @@ suite('a change Claude asks for', () => {
     expect(asked.data).toMatchObject({ waiting_for_owner: true });
     expect(await cityNow()).toBe('Venice');
     const [item] = await waiting();
-    expect(item).toMatchObject({ said: 'Fix the city for Test Customer', byClaude: true, tool: 'update_customer' });
+    expect(item).toMatchObject({ said: 'Fix the city for Test Customer', title: expect.stringMatching(/^Change .*record$/), fact: expect.any(String), tool: 'update_customer' });
+    expect((await send('GET', `${IB}/waiting`, staff())).body.waiting).toEqual([]);
     expect((await confirm(item.card)).body).toMatchObject({ success: true });
     expect(await cityNow()).toBe('Nokomis');
     expect(await waiting()).toEqual([]);
@@ -91,7 +96,57 @@ suite('a change Claude asks for', () => {
     expect(await cityNow()).toBe('Venice');
   });
 
-  test('a card that ran out is made again for a day, then it is gone', async () => {
+  test('one bell rings for each new request and closes itself only when the last one is decided', async () => {
+    await rename();
+    const [first] = await bells();
+    expect(first).toMatchObject({ link: '/admin/approvals', read_at: null, done_at: null, metadata: { ownerOnly: true } });
+    await db('notifications').where({ id: first.id }).update({ read_at: new Date() });
+    await rename('Osprey');
+    expect(await bells()).toEqual([expect.objectContaining({ id: first.id, read_at: null, done_at: null })]);
+    const [newest] = await waiting();
+    const drop = ({ id }) => send('POST', `${IB}/cancel-action`, staff(), { pending_action_id: id });
+    expect((await drop(newest)).status).toBe(200);
+    for (const left of await waiting()) {
+      expect((await bells())[0].done_at).toBeNull();
+      expect((await drop(left)).status).toBe(200);
+    }
+    expect((await bells())[0].done_at).not.toBeNull();
+    await rename('Laurel');
+    expect(await bells()).toEqual([expect.objectContaining({ id: first.id, read_at: null, done_at: null })]);
+    await confirm((await waiting())[0].card);
+    expect((await bells())[0].done_at).not.toBeNull();
+  });
+
+  test('a request decided before its bell rang leaves no bell behind', async () => {
+    await rename();
+    const [item] = await waiting();
+    await db('notifications').whereIn('id', (await bells()).map(({ id }) => id)).del();
+    await confirm(item.card);
+    await require('../services/intelligence-bar/approvals-bell').ring(owner, item.id);
+    expect(await bells()).toEqual([expect.objectContaining({ done_at: expect.any(Date) })]);
+  });
+
+  test('a tap refused because the record changed uses up the request, and its bell closes', async () => {
+    await rename();
+    const [item] = await waiting();
+    await db('customers').where({ id: customer }).update({ city: 'Englewood' });
+    expect((await confirm(item.card)).status).toBe(409);
+    expect(await cityNow()).toBe('Englewood');
+    expect(await waiting()).toEqual([]);
+    expect((await bells())[0].done_at).not.toBeNull();
+  });
+
+  test('an old request whose record is gone cannot open but can be dropped, and its bell closes', async () => {
+    await rename();
+    const [item] = await waiting();
+    await db('ib_pending_actions').where({ id: item.id }).update({ expires_at: new Date(Date.now() - 1000), params: db.raw("jsonb_set(params::jsonb, '{customer_id}', to_jsonb(?::text))", [crypto.randomUUID()]) });
+    expect((await send('POST', `${IB}/show-again`, staff(), { pending_action_id: item.id })).status).toBeGreaterThanOrEqual(400);
+    expect((await send('POST', `${IB}/cancel-action`, staff(), { pending_action_id: item.id })).status).toBe(200);
+    expect(await waiting()).toEqual([]);
+    expect((await bells())[0].done_at).not.toBeNull();
+  });
+
+  test('a card that ran out is made again, however long the request waited', async () => {
     await rename();
     const [item] = await waiting();
     await db('ib_pending_actions').where({ id: item.id }).update({ expires_at: new Date(Date.now() - 1000) });
@@ -100,8 +155,16 @@ suite('a change Claude asks for', () => {
     expect((await confirm(again.body.pendingAction)).body).toMatchObject({ success: true });
     expect(await cityNow()).toBe('Nokomis');
     await rename('Osprey');
-    await db('ib_tasks').where({ actor_id: owner }).update({ created_at: new Date(Date.now() - 25 * 3600 * 1000) });
-    expect(await waiting()).toEqual([]);
+    const long = new Date(Date.now() - 40 * 86400 * 1000);
+    await db('ib_pending_actions').where({ requested_by: owner, status: 'pending' }).update({ expires_at: long });
+    await db('ib_tasks').where({ actor_id: owner }).update({ created_at: long, expires_at: long, lease_expires_at: long });
+    await require('../services/intelligence-bar/tasks').purgeExpiredTasks();
+    const [old, ...rest] = await waiting();
+    expect(rest).toEqual([]);
+    expect(await db('ib_tasks').where({ actor_id: owner })).toHaveLength(1);
+    const late = await send('POST', `${IB}/show-again`, staff(), { pending_action_id: old.id });
+    expect((await confirm(late.body.pendingAction)).body).toMatchObject({ success: true });
+    expect(await cityNow()).toBe('Osprey');
   });
 
   test('a request that waited through the nightly cleanup still opens as a fresh card', async () => {
@@ -135,6 +198,8 @@ suite('a change Claude asks for', () => {
     expect((await rpc('initialize', {})).instructions).toContain('look-ups only');
     expect((await send('POST', '/api/admin/claude-access/key', staff())).body.access.changes).toBe(false);
     expect((await access({ changes: 'yes' })).status).toBe(400);
+    expect((await access({ asksFirst: 'no' })).status).toBe(400);
+    expect((await access({})).body.asksFirst).toBe(true);
   });
 
   test('an area that is off, the write pause, an unknown name and a wrong input each refuse with no card', async () => {
@@ -204,6 +269,103 @@ suite('a change Claude asks for', () => {
       await db('document_template_versions').insert({ template_id: paper, version_number: 2, title, body: `${first.body} Edited.`, staff_metadata: JSON.stringify(first.staff_metadata) });
       await confirm(item.card);
       expect(await versions()).toHaveLength(2);
+    });
+  });
+
+  describe('with "Ask me first" off', () => {
+    const make = (city = 'Nokomis', extra = {}) => use('make_change', { change: 'update_customer', input: { customer_id: customer, updates: { city } }, why: 'Fix the city for Test Customer', ...extra });
+    const actions = () => db('ib_pending_actions').where({ requested_by: owner });
+    beforeEach(async () => { expect((await access({ asksFirst: false })).body.asksFirst).toBe(false); });
+
+    test('one change happens at once, once, with its action row, and nothing waits or rings', async () => {
+      const made = await make();
+      expect(made.data).toMatchObject({ changed: true, outcome: 'completed' });
+      expect(await cityNow()).toBe('Nokomis');
+      const [row, ...rest] = await actions();
+      expect(rest).toEqual([]);
+      expect(row).toMatchObject({ status: 'confirmed', tool_name: 'update_customer', consumed_at: expect.any(Date) });
+      expect(await waiting()).toEqual([]);
+      expect(await bells()).toEqual([]);
+      expect((await db('ib_tasks').where({ actor_id: owner }))[0]).toMatchObject({ state: 'responded' });
+    });
+
+    test('the two ways never show together, and the instructions say which one it is', async () => {
+      const names = async () => (await rpc('tools/list')).tools.map((tool) => tool.name);
+      expect(await names()).toEqual(expect.arrayContaining(['find_changes', 'make_change', 'find_screen_changes', 'make_screen_change']));
+      expect(await names()).not.toContain('suggest_change');
+      expect(await rename()).toEqual({ error: 'unknown tool: suggest_change' });
+      expect((await rpc('initialize', {})).instructions).toContain('change the live portal at once');
+      await access({ asksFirst: true });
+      expect(await names()).toContain('suggest_change');
+      expect(await names()).not.toEqual(expect.arrayContaining(['make_change']));
+      expect(await names()).not.toEqual(expect.arrayContaining(['make_screen_change']));
+      expect(await make()).toEqual({ error: 'unknown tool: make_change' });
+      expect(await cityNow()).toBe('Venice');
+    });
+
+    test('a refused change says so, changes nothing and leaves nothing waiting', async () => {
+      await access({ areasOff: ['money'] });
+      expect((await make()).code).toBe('area_off');
+      await access({ areasOff: [] });
+      process.env.IB_WRITES_DISABLED = 'true';
+      expect((await make()).code).toBe('writes_disabled');
+      delete process.env.IB_WRITES_DISABLED;
+      expect((await make('Osprey', { input: { customer_id: crypto.randomUUID(), updates: { city: 'Osprey' } } })).error).toBeTruthy();
+      expect((await use('make_change', { change: 'request_instant_payout', input: {}, why: 'x' })).code).toBe('unknown_change');
+      expect(await cityNow()).toBe('Venice');
+      expect((await actions()).filter((row) => row.status === 'pending')).toEqual([]);
+    });
+
+    test('"Make changes" off takes this away too, and a new key keeps the choice', async () => {
+      await access({ changes: false });
+      expect(await make()).toEqual({ error: 'unknown tool: make_change' });
+      expect((await send('POST', '/api/admin/claude-access/key', staff())).body.access).toMatchObject({ changes: false, asksFirst: false });
+    });
+
+    describe('on a screen with no named change', () => {
+      const name = `Synthetic sprayer ${owner.slice(0, 8)}`;
+      const onScreen = (method, endpoint, more = {}) => use('make_screen_change', { method, endpoint, why: 'Update the sprayer', ...more });
+      const audits = () => db('audit_log').where({ actor_id: owner, resource_type: 'claude_screen_change' }).orderBy('created_at').select('action', 'metadata');
+      beforeAll(() => { require('../config').port = server.address().port; });
+      afterEach(async () => {
+        await db('maintenance_records').whereIn('equipment_id', db('equipment').where({ name }).select('id')).del();
+        await db('equipment').where({ name }).del();
+        await db('audit_log').where({ actor_id: owner }).del();
+      });
+
+      test('a machine is added, edited and serviced through its own screen, and each is written down', async () => {
+        const found = (await use('find_screen_changes', { words: 'equipment maintenance' })).data.changes;
+        expect(found).toContainEqual(expect.objectContaining({ method: 'POST', endpoint: '/admin/equipment/equipment/:id/maintenance', fields: expect.arrayContaining(['service_type', 'cost']) }));
+        const added = (await onScreen('POST', '/admin/equipment/equipment', { body: { name, category: 'tool' } })).data;
+        expect(added).toMatchObject({ changed: true, answer: { equipment: { name } } });
+        const params = { id: added.answer.equipment.id };
+        expect((await onScreen('PUT', '/admin/equipment/equipment/:id', { params, body: { make: 'Synthetic' } })).data.changed).toBe(true);
+        expect((await onScreen('POST', '/admin/equipment/equipment/:id/maintenance', { params, body: { service_type: 'Oil change' } })).data.changed).toBe(true);
+        expect(await db('equipment').where(params).first('make')).toEqual({ make: 'Synthetic' });
+        expect(await db('maintenance_records').where({ equipment_id: params.id }).select('task_name')).toEqual([{ task_name: 'Oil change' }]);
+        const rows = await audits();
+        expect(rows.map((row) => row.action)).toEqual(['sent', 'answered', 'sent', 'answered', 'sent', 'answered'].map((step) => `claude.screen_change.${step}`));
+        expect(rows[3].metadata).toMatchObject({ method: 'PUT', params, fields: ['make'], status: 200, outcome: 'saved' });
+      });
+
+      test('the screen\'s own refusal comes back, and nothing is claimed', async () => {
+        expect(await onScreen('POST', '/admin/equipment/equipment', { body: { category: 'tool' } })).toEqual({ error: 'Equipment name is required', code: 'screen_refused' });
+        expect((await audits())[1].metadata).toMatchObject({ status: 400, outcome: 'refused' });
+      });
+
+      test('Claude cannot reach its own access, a sign-in, a gate or a screen that is not listed', async () => {
+        for (const endpoint of ['/admin/claude-access', '/admin/settings/gates/:name/commit', '/admin/auth/register', '/admin/intelligence-bar/confirm-action', '/admin/nothing']) {
+          for (const method of ['POST', 'PUT']) expect((await onScreen(method, endpoint, { body: {} })).code).toBe('unknown_change');
+        }
+        await access({ areasOff: ['equipment'] });
+        expect((await onScreen('POST', '/admin/equipment/equipment', { body: { name } })).code).toBe('area_off');
+        await access({ areasOff: ['money'] });
+        expect((await onScreen('POST', '/admin/invoices/:id/void', { params: { id: crypto.randomUUID() } })).code).toBe('area_off');
+        process.env.IB_WRITES_DISABLED = 'true';
+        expect((await onScreen('POST', '/admin/equipment/equipment', { body: { name } })).code).toBe('writes_disabled');
+        expect(await db('equipment').where({ name })).toEqual([]);
+        expect(await audits()).toEqual([]);
+      });
     });
   });
 

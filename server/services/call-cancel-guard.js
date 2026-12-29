@@ -30,11 +30,17 @@ const realConversation = (call) => isRealConversation(call, parseExtraction(call
  * The customer's latest real conversation in the last 14 days, when the newest cancel card on that call was not
  * dismissed; else null. Voicemails and spam are skipped, even ones marked processed. A later real conversation
  * (inbound or outbound) hides it: the cancel is no longer the customer's latest word.
+ * `phone` also reads the calls with that number: a caller may be linked to no customer (call-contact-since.js).
  * @returns {Promise<null|{callId:string, at:string, summary:string|null}>}
  */
-async function latestCancelCall(customerId, { now = new Date() } = {}) {
+async function latestCancelCall(customerId, { now = new Date(), phone = null } = {}) {
+  if (!customerId && !phone) return null;
   const recent = await db('call_log')
-    .where({ customer_id: customerId, processing_status: 'processed' })
+    .where({ processing_status: 'processed' })
+    .where((q) => {
+      if (customerId) q.where({ customer_id: customerId });
+      if (phone) q.orWhere({ from_phone: phone }).orWhere({ to_phone: phone });
+    })
     .where('created_at', '>=', new Date(now.getTime() - NOTICE_WINDOW_DAYS * DAY_MS))
     .modify((qb) => whereNotSandboxCall(qb))
     .orderBy('created_at', 'desc')

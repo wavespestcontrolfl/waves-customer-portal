@@ -377,6 +377,51 @@ export async function handleExpiredStaffToken(expiredToken) {
   }
 }
 
+// The login this device signed out of but the server has not confirmed as ended.
+// Only its session id is kept: that id cannot sign anyone in. The sign-in page
+// finishes the job (finishPendingSignOut) once the server can be reached.
+export const PENDING_SIGN_OUT_KEY = 'waves_admin_pending_sign_out';
+
+export function rememberPendingSignOut(token = getAdminAuthToken()) {
+  const sid = parseTokenPayload(token)?.sid;
+  if (typeof sid !== 'string' || !sid) return null;
+  try { localStorage.setItem(PENDING_SIGN_OUT_KEY, sid); } catch { /* storage unavailable */ }
+  return sid;
+}
+
+function confirmSignOut(sid, response) {
+  if (!response?.ok) return;
+  try {
+    if (localStorage.getItem(PENDING_SIGN_OUT_KEY) === sid) localStorage.removeItem(PENDING_SIGN_OUT_KEY);
+  } catch { /* storage unavailable */ }
+}
+
+// Ends a login whose sign-out never reached the server, from its HttpOnly cookie.
+// Names the login, so it can never end a newer one. Never rejects.
+export async function finishPendingSignOut() {
+  try {
+    const sid = localStorage.getItem(PENDING_SIGN_OUT_KEY);
+    if (!sid) return;
+    confirmSignOut(sid, await fetch(`${API_BASE}/admin/auth/logout`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', 'X-Waves-Refresh': '1' },
+      body: JSON.stringify({ sid }),
+    }));
+  } catch { /* no signal: the sign-in page tries again */ }
+}
+
+// Tries now, when the signal returns and once a minute; returns its own cleanup.
+export function watchPendingSignOut() {
+  void finishPendingSignOut();
+  const retry = setInterval(finishPendingSignOut, 60 * 1000);
+  window.addEventListener('online', finishPendingSignOut);
+  return () => {
+    clearInterval(retry);
+    window.removeEventListener('online', finishPendingSignOut);
+  };
+}
+
 // Best-effort server logout (revokes access + refresh token jtis, clears
 // HttpOnly cookies, and disconnects live sockets). Must be called BEFORE
 // removing waves_admin_token from localStorage. Never rejects.
@@ -384,13 +429,14 @@ export function notifyServerLogout(token) {
   lastFailedRefreshToken = null;
   const authToken = token || getAdminAuthToken();
   if (!authToken || typeof fetch !== 'function') return Promise.resolve();
+  const sid = rememberPendingSignOut(authToken);
   try {
     return Promise.resolve(fetch(`${API_BASE}/admin/auth/logout`, {
       method: 'POST',
       credentials: 'include',
       keepalive: true,
       headers: { Authorization: `Bearer ${authToken}` },
-    })).catch(() => {});
+    })).then((response) => confirmSignOut(sid, response)).catch(() => {});
   } catch {
     return Promise.resolve();
   }
@@ -444,6 +490,7 @@ export function handleAdminUnauthorized(sentToken) {
   lastFailedRefreshToken = null;
   const current = getAdminAuthToken();
   if (!sentToken || !current || current === sentToken) {
+    rememberPendingSignOut(current);
     clearStaffDeviceData();
     for (const key of ['waves_admin_token', 'adminToken', 'waves_admin_user']) {
       try { localStorage.removeItem(key); } catch { /* storage unavailable */ }

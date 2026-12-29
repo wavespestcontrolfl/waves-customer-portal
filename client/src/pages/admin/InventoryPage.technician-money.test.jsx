@@ -89,7 +89,7 @@ describe('Inventory Products tab', () => {
     product = ADMIN_PRODUCT;
     mount('tab=products', 'admin');
     await screen.findByText('Synthetic stock product');
-    for (const heading of ['Price', 'Unit Cost', 'Vendor']) {
+    for (const heading of ['Unit Cost', 'Vendor']) {
       expect(screen.getByRole('columnheader', { name: heading })).toBeInTheDocument();
     }
     expect(screen.queryByRole('button', { name: /^Filters/ })).not.toBeInTheDocument();

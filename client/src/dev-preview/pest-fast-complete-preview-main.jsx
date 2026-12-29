@@ -52,6 +52,8 @@ const LAWN_VISIT = {
   scheduledDate: '2026-10-05T13:00:00.000Z', propertyId: 'prop-preview', catalogServiceId: null, address: ADDRESS, hasPhone: true,
   category: 'lawn_care', serviceKey: 'lawn_care_recurring', isCallback: false, technicianId: null,
 };
+// ?date=2026-12-18 dates the pest visit (with &role=admin, a past day offers the backdated closeout).
+const PREVIEW_DATE = new URLSearchParams(window.location.search).get('date') || '2026-10-05';
 // ?visit=reservice opens the free re-service instead.
 // ?visit=german | palmetto | followup | vehicle opens a cockroach visit; fireant | wasp | wasp2 those (&topchoice=used: applied this year).
 const ROACH_VISIT = ROACH_VISITS[new URLSearchParams(window.location.search).get('visit')] || null;
@@ -64,7 +66,7 @@ const BORA_HINTS = {
 const RESERVICE = new URLSearchParams(window.location.search).get('visit') === 'reservice';
 const PEST_VISIT = {
   id: PEST_ID, customerName: 'Jordan Sample', customerId: 'cust-preview', propertyId: 'prop-preview', catalogServiceId: 'cat-1',
-  serviceType: 'Quarterly Pest Control', scheduledDate: '2026-10-05', address: ADDRESS, serviceKey: 'pest_general_quarterly', status: 'confirmed',
+  serviceType: 'Quarterly Pest Control', scheduledDate: PREVIEW_DATE, address: ADDRESS, serviceKey: 'pest_general_quarterly', status: 'confirmed',
   ...(RESERVICE && { serviceType: 'Pest Control Re-Service', serviceKey: 'pest_re_service', isCallback: true }),
   ...(ROACH_VISIT && { serviceType: ROACH_VISIT.serviceType, serviceKey: ROACH_VISIT.serviceKey }),
   ...(BORA && { serviceType: 'Bora-Care Wood Treatment Service', serviceKey: 'bora_care' }),
@@ -210,7 +212,7 @@ function Preview() {
   }
   return (
     <FastCompleteSheet
-      service={{ id: PEST_ID, customerName: 'Jordan Sample', serviceType: ROACH_VISIT ? ROACH_VISIT.serviceType : RESERVICE ? 'Pest Control Re-Service' : 'Quarterly Pest Control Service', address: '100 Sample Street, Bradenton', timeLabel: '9:00 AM', reportFlow: true, traceEligible: true, routedCustomerId: 'cust-preview', routedScheduledDate: '2026-10-05', routedPropertyId: 'prop-preview', routedAddress: '100 Sample Street, Bradenton', routedServiceType: null, routedServiceKey: PEST_VISIT.serviceKey, noteBoxPhotosEnabled: true, ...(ROACH_VISIT && (ROACH_VISIT.laneKey ? { laneFlow: true, laneKey: ROACH_VISIT.laneKey, traceEligible: false } : { typedFlow: true, typedType: ROACH_VISIT.typedType, typedSchema: ROACH_VISIT.schema, traceEligible: false })), ...(BORA && { serviceType: PEST_VISIT.serviceType, boraCareFlow: true, traceEligible: false }) }}
+      service={{ id: PEST_ID, customerName: 'Jordan Sample', serviceType: ROACH_VISIT ? ROACH_VISIT.serviceType : RESERVICE ? 'Pest Control Re-Service' : 'Quarterly Pest Control Service', address: '100 Sample Street, Bradenton', timeLabel: '9:00 AM', reportFlow: true, traceEligible: true, routedCustomerId: 'cust-preview', routedScheduledDate: PREVIEW_DATE, routedPropertyId: 'prop-preview', routedAddress: '100 Sample Street, Bradenton', routedServiceType: null, routedServiceKey: PEST_VISIT.serviceKey, noteBoxPhotosEnabled: true, ...(ROACH_VISIT && (ROACH_VISIT.laneKey ? { laneFlow: true, laneKey: ROACH_VISIT.laneKey, traceEligible: false } : { typedFlow: true, typedType: ROACH_VISIT.typedType, typedSchema: ROACH_VISIT.schema, traceEligible: false })), ...(BORA && { serviceType: PEST_VISIT.serviceType, boraCareFlow: true, traceEligible: false }) }}
       request={previewRequest}
       operatorId="preview-op"
       voiceFillEnabled

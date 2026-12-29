@@ -10,6 +10,7 @@ import {
   loadStaffOfflinePass,
   notifyAdminTokenRefreshed,
   refreshAdminSession,
+  rememberPendingSignOut,
   saveStaffOfflinePass,
   subscribeAdminTokenRefresh,
   tokenExpiresWithin,
@@ -58,7 +59,7 @@ export default function useStaffSession() {
   // (including iOS push unregistration) BEFORE deleting the token.
   const endSession = (to, state) => {
     verifiedTokenRef.current = null;
-    clearStaffDeviceData();
+    rememberPendingSignOut(); clearStaffDeviceData();
     SESSION_KEYS.forEach((key) => localStorage.removeItem(key));
     patch({ user: null, status: "checking" });
     refetchFlags().catch(() => {});

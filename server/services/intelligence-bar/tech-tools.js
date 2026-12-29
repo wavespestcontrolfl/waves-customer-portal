@@ -11,6 +11,7 @@ const db = require('../../models/db');
 const { matchingTotals } = require('./matching-totals');
 const logger = require('../logger');
 const { etDateString, addETDays } = require('../../utils/datetime-et');
+const { arrivalWindowRange } = require('../../utils/sms-time-format');
 const { dateOnlyString } = require('../../utils/date-only');
 const { effectiveServiceAddress, stampedDivergesSql } = require('../stamped-address');
 const { TERMINAL_APPOINTMENT_STATUSES } = require('./proposal-pins');
@@ -93,7 +94,7 @@ Use for: "what's the protocol for quarterly pest?", "lawn care protocol for St. 
     input_schema: {
       type: 'object',
       properties: {
-        service_type: { type: 'string', description: 'pest, lawn, mosquito, mosquito_misting (automatic misting system), termite, tree_shrub, rodent, palm_injection, cockroach, bed_bug, flea, bee_wasp, area_addon (one-time add-on treatment), field_nonchemical (work with no product), or assessment' },
+        service_type: { type: 'string', description: 'pest, lawn, mosquito, mosquito_misting (automatic misting system), termite, tree_shrub, rodent, palm_injection, cockroach, bed_bug, flea, bee_wasp, area_addon (one-time add-on treatment), field_nonchemical (work with no product), specialty_pest (pests with no service: powderpost beetles, bird mites, drain flies, pantry pests, scorpions), or assessment' },
         lawn_track: { type: 'string', description: 'For lawn: st_augustine, bermuda, zoysia, or bahia while the v13 lawn program is off (legacy A/B, C1, C2, D are accepted). Under v13 bahia has no program; the result says so.' },
       },
       required: ['service_type'],
@@ -406,6 +407,9 @@ async function getMyRoute(techId, techName, date, { technician = false } = {}) {
   const completed = stops.filter(s => s.status === 'completed').length;
   const remainingStops = stops.filter(s => !TERMINAL_APPOINTMENT_STATUSES.includes(s.status));
   const nextStop = remainingStops[0];
+  // A stop moved later after its customer was told: the window that customer still has.
+  const told = await require('../scheduling/told-window').toldStarts(db, stops.map(s => ({ ...s, scheduled_date: d })));
+  const toldWindow = (s) => (told.has(String(s.id)) ? { customer_told_window: arrivalWindowRange(told.get(String(s.id))) } : {});
 
   return {
     date: d,
@@ -418,6 +422,7 @@ async function getMyRoute(techId, techName, date, { technician = false } = {}) {
       address: formatAddress(effectiveServiceAddress(nextStop, nextStop)),
       service_type: nextStop.service_type,
       time_window: nextStop.window_start || null,
+      ...toldWindow(nextStop),
       notes: routeStopNotes(nextStop),
       tier: nextStop.waveguard_tier,
       phone: nextStop.phone,
@@ -431,6 +436,7 @@ async function getMyRoute(techId, techName, date, { technician = false } = {}) {
       service_type: s.service_type,
       status: s.status,
       time_window: s.window_start || null,
+      ...toldWindow(s),
       tier: s.waveguard_tier,
       notes: routeStopNotes(s),
     })),

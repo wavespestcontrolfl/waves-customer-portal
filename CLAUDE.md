@@ -4,7 +4,9 @@ Context for Claude Code sessions working on the waves-customer-portal monorepo.
 
 ## Dev Workflow
 
-- Work directly in the main session for routine lookups; follow global model-routing rules for any delegated subagents (no retired Claude build workers or `xhigh`/`max` defaults).
+- **Read [What's true now](docs/whats-true-now.md) first, whole.** It lists what is retired, what replaced it and the newest rulings, with sources. Before you act on an old doc, issue or code comment, or ask Adam about one, check it there and in current code. Then run `node scripts/ask-first.js <topic or file>`: it finds the rulings (newest first), merges and open PRs on it.
+- Work directly in the main session for routine lookups; follow global model-routing rules for any delegated subagents (no retired Claude build workers or `xhigh`/`max` defaults). For advice, see [Advisors and Adam's Mac](#advisors-and-adams-mac-owner-2026-12-28).
+- **Before you say "live", "on" or "fixed"**, run `node scripts/live-check.js <PR number or GATE_NAME>` and use the words after SAY. Never name a release time.
 - Start the app only when the authorized task needs runtime verification.
   Read-only audits and explanations do not require startup.
 - Before startup, verify the selected checkout, command hooks, database
@@ -16,6 +18,7 @@ Context for Claude Code sessions working on the waves-customer-portal monorepo.
   Managed `dev` checks readiness without migrating; `dev:migrate` is explicit.
 - Diagnose task-relevant startup failures. Report unrelated failures and
   continue independent authorized work; do not expand the task to fix them.
+- **Starting another chat:** give it this repository, or put [Adam's rules for any chat](docs/rules-for-any-chat.md) in its brief. A check stops one with neither.
 
 ## Project Overview
 
@@ -50,7 +53,7 @@ Three interfaces:
 8. **Stripe only — Square is retired.** Never reference Square in new code (`check:domain-rules`).
 9. **Native infra only.** Never reference Zapier, Make, Elementor, NitroPack, or RankMath in new code (`check:domain-rules`).
 10. **Plan first for non-trivial work.** Present a plan and get sign-off before coding; an approved plan needs no re-approval unless scope/risk/effect shifts. For authorized shipping tasks, own review follow-through, clean merges (`waves-ship` §§4–5), and explicit stop conditions.
-11. **When a mistake is caught, diagnose the cause.** Follow `.claude/commands/lesson.md` to strengthen a rule, skill, or regression check plus a scheduled read-only live check (or state `no check yet: <reason>`).
+11. **When a mistake is caught, diagnose the cause.** Follow `.claude/commands/lesson.md` to strengthen a rule, skill, or regression check plus a scheduled read-only live check (or state `no check yet: <reason>`). If what you brought was out of date, also log it and correct the doc (`docs/doc-upkeep.md`).
 12. **No unasked customer comms** (SMS, email, calls) — see "Always ask Adam" below. Before any prod DB action, check `scheduled_services` triggers so edits/completions do not fire texts.
 13. **Never test on real customers' live records** (slot holds block real bookings). Use `adminDraftPreview` or owner-created test records; read-only inspection is fine.
 14. **Hands-off + exception-based by default.** Deterministic green checks auto-apply with an audit trail; exceptions park and keep an env kill switch. Warn instead of hard-blocking field/tech workflows unless safety, compliance, or billing integrity requires a hard stop (owner 2026-11-27). Human approvals use the at-most-once tokenized email-reply pattern (`newsletter-proof.js`, `content/email-approvals.js`), never for customer comms, money, or gate flips.
@@ -64,6 +67,7 @@ Three interfaces:
 22. **Money code calls the module that computes it.** Call `billing-lane.js` (`completionInvoiceAmount`, `membershipDuesCoverVisit`, `siblingInvoiceCoverageVerdict`), `open-balance.js` (`applyOpenSelfPayPredicates`), `payer.js` (`resolveForInvoice`), and `date-only.js` (`dateOnlyString`) (`billing-rule-home-ratchet.test.js`). Stop and ask if copies disagree.
 23. **Spending money needs the owner's yes, every time** (see "Always ask Adam" below — unit price, $/day, $/mo, free option; never propose or enable Twilio RCS).
 24. **AI code fences (owner 2026-12-06 "fence now"):** Keep new/rewritten functions under complexity `15`, nesting `3`, and `80` lines (`check-changed-complexity.js`), do not grow `>=1,000`-LOC prod files by `>75` net lines (`check-ai-fences.js`), and do not add new polling crons or `_internals` exports (`check:domain-rules` shrink-only `server/tests/fixtures/ai-fence-baselines.json`).
+25. **Findings expire after 14 days.** Check an older finding again in current code, docs and gates before you build it or ask Adam about it, and say in the question how you checked ([the rule](docs/sweep-notes.md#findings-expire-after-14-days)).
 
 ## Always ask Adam (every session, including phone and cloud)
 
@@ -71,6 +75,13 @@ Cloud sessions cannot read the rules on Adam's Mac, so the shared ones are writt
 
 - **Settle small things yourself.** If it costs nothing, touches only staff or our own tools, and can be undone, do it and say so in one line.
 - **One yes covers the whole job** (build, merge, switch on), except anything below that the yes did not name. If the result differs from the yes, ask only about the difference.
+- **Say it back first.** Before you change stock, a price, what we sell or a customer's record because of something Adam said, repeat it in one line, with names and numbers, and wait for his yes. He often dictates, so a word can be wrong. If he already said yes to that exact line, go on. When it meets an earlier ruling, say what the two mean together. His yes stands until he clearly cancels it. A passing remark does not cancel it.
+- **Get access before you ask or guess (owner 2026-12-28).** Never ask Adam for something our systems hold (stock, prices, customers, schedules, settings), and never work around it with a guess or "I can't see it". Look it up. If you are locked out, ask for the access in that same turn, at the start of the job:
+  - Use the request that puts a yes/no or a secure form on his screen: move to the saved environment that has the key, request a credential, allow a host, add a repository, connect a connector or his computer. For live portal data, follow `docs/claude-portal-access.md`.
+  - Say in one line what you need, why, and what it will make better. Ask for everything the job needs together, and only what it needs.
+  - Keep working on the rest while you wait. If he says no, do not ask again for that job; say what you could not check.
+  - Asking is your job; granting is his. Never go around a block, take a key in chat, or widen access without his yes.
+- **Look at the shared list first.** Before you ask Adam something or start a job, check [the list of questions and work](docs/questions-for-adam.md). Ask each question once. Record his answer only in his own words, with the message it came from.
 - **Always Adam's decision, even partway through a job:**
   - money or anything paid; prices and bills
   - staff pay, hiring and new duties
@@ -83,6 +94,30 @@ Cloud sessions cannot read the rules on Adam's Mac, so the shared ones are writt
   - facts only Adam knows; Adam's standing rules and what agents may do
 - If one of these waits on Adam, say so and finish the rest.
 - **Full tests before every merge.** The `tests` workflow must finish green on the PR's final commit, and Codex must have passed it (`waves-ship` §4). After a conflict-free merge of `main`, both carry over: comment `/ready`, start no new run. A green `related tests` check (`push-tests`) is not enough. A push does not start `tests`: once Codex passes, add the `run-ci` label, or remove it if it is already there (either one starts a run), and wait for the result. If you cannot start or read that run, do not merge; say so on the PR. GitHub shows the result as the `ready to merge` check, whose text says what is missing; comment `/ready` to check again. The `owner-exception` label skips the Codex half: add it only when Adam says so for that PR, and quote him there. See [the merge lock](docs/merge-lock.md).
+
+## Advisors and Adam's Mac (owner 2026-12-28)
+
+**You have three advisors. Use them on hard calls:** a plan with more than one good answer, a risk to money, records or the schedule, math that must be right, evidence that conflicts, or a problem you failed at twice. Skip them for routine work.
+
+| Advisor | What it is | How to reach it |
+| --- | --- | --- |
+| **Fable** | Claude Fable 5.2 | Every session, cloud included: the Agent tool with `model: "fable"`. This is Adam's standing yes to use that model for advice. |
+| **Astra** | OpenAI's GPT-6.3 Astra | Adam's login on his Mac, through the Codex command line: `codex exec --sandbox read-only -m <model>`. The model is `OPENAI_FRONTIER` in `server/config/models.js`. |
+| **Neon** | Google's Gemini 4 Neon | Adam's login on his Mac, through the `/agy` command there, with the model set to Gemini 4 Neon. Cloud sessions do not have that command. |
+
+- **Fable first.** In a cloud session, connect to the Mac for Astra or Neon when Adam asks for them, or when the call is big enough that a second company's view could change it. A helper agent never connects by itself.
+- **Pick the right model before you ask.** Opening the tool is not enough: it can start on another model. Choose Astra or Neon by name and check that the tool shows it. If you cannot choose it or cannot tell, do not say Astra or Neon advised.
+- **Ask well.** Send the question, the evidence and the files to read, not your own answer. Advice is read-only: an advisor edits, pushes and sends nothing.
+- **Astra and Neon are outside companies.** Never send them customer details, staff details, keys or passwords.
+- **You still decide.** Check what they say in current code. Their yes is never Adam's yes, and never the Codex review. Name who advised in the PR body.
+- **No paid keys.** Never call Astra or Neon through a paid API key without Adam's yes (rule 23).
+- **Cannot reach one?** Ask Fable, say which one you could not reach, and carry on. Never say one advised when it did not.
+
+**The Mac holds only so many cloud sessions at once, so take a place only when you need it.**
+
+- Work in the cloud by default. Connect (`list_computer_folders`, then `request_computer_folder`) only for something that exists only there, such as the Astra and Neon logins, and do the other work first.
+- If it is full or does not answer, say so once, finish everything else and do not keep asking.
+- When you are done with it, tell Adam he can disconnect this session from the Mac. Only he can.
 
 ## Admin UI & Design Systems
 

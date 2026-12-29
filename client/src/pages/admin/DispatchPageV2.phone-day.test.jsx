@@ -27,6 +27,9 @@ vi.mock('../../components/schedule/CalendarRemindersStrip', () => ({
   ReminderModal: () => null, patchCalendarReminder: vi.fn(),
 }));
 vi.mock('./HeldVisitsStrip', () => ({ default: () => null, heldVisitFormDefaults: () => ({}) }));
+vi.mock('./useDayStrips', () => ({
+  default: () => ({ callers: [], unassigned: [], alerts: { alerts: [] }, reminders: {}, answered: true }), useSettledDay: (date, { reading }) => !reading, warmStrips: vi.fn(),
+}));
 vi.mock('../../components/schedule/BatchRainOutSheet', () => ({ default: () => null }));
 vi.mock('../../components/schedule/TimeGridDay', () => ({ default: ({ onReassignReminder }) => <button type="button" data-testid="day-grid" onClick={() => onReassignReminder?.('r1', 'tech-1')}>Day grid</button> }));
 vi.mock('./SchedulePage', () => ({
@@ -134,6 +137,19 @@ it("reports today's visits for the time clock, and never another day's", async (
   await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/schedule?date=2020-01-02', expect.anything()));
   await screen.findByText('Day strip');
   expect(onToday).not.toHaveBeenCalled();
+});
+
+it('reads the day once when the page comes back on screen, however many events that brings', async () => {
+  renderPage();
+  await screen.findAllByText('Jordan Brooks');
+  const dayReads = () => adminFetch.mock.calls.filter(([url]) => url === `/admin/schedule?date=${TODAY}`).length;
+  const before = dayReads();
+  // The events come a moment apart, while the read is on its way.
+  adminFetch.mockImplementation((url) => (String(url).startsWith('/admin/schedule?date=') ? new Promise(() => {}) : answer(url)));
+  for (const back of [() => document.dispatchEvent(new Event('visibilitychange')), () => window.dispatchEvent(new Event('focus')), () => window.dispatchEvent(new Event('focus'))]) {
+    await act(async () => { back(); await new Promise((resolve) => { setTimeout(resolve, 5); }); });
+  }
+  expect(dayReads()).toBe(before + 1);
 });
 
 const row = async (id) => {

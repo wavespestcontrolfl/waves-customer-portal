@@ -24,6 +24,7 @@ const {
   alertBlockedDocumentEmail,
   suppressionReason,
 } = require('./document-email-suppression');
+const { recordDocumentEmail } = require('./document-email-ledger');
 
 function firstName(customer = {}) {
   return String(customer.first_name || '').trim() || 'there';
@@ -154,7 +155,9 @@ async function sendSignedContractCopy(contractId) {
       // sanitized status + contract id below — never the recipient address.
       suppressErrorLog: true,
     });
-    return { ok: true, providerMessageId: result?.messageId || null };
+    const messageId = result?.messageId || null;
+    await recordDocumentEmail({ template: DOCUMENT_SIGNED_COPY_EMAIL, contract, to, subject: payload.subject, messageId, hasAttachments: true });
+    return { ok: true, providerMessageId: messageId };
   } catch (err) {
     logger.warn(`[contract-signed-email] SendGrid send failed for contract ${contractId} (status ${err.status || 'unknown'})`);
     return { ok: false, error: 'send_failed', status: err.status || null };

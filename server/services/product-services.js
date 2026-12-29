@@ -9,6 +9,7 @@ const protocols = require('../config/protocols.json');
 const { lawnProtocols } = require('./lawn-program');
 const { protocolVisitProductIds, loadCatalog } = require('./job-card');
 const { GEAR, VISIT_GEAR } = require('./visit-gear');
+const { yieldToLoop } = require('../utils/yield-to-loop');
 
 // The words staff say. A program with no name here treats nothing (an assessment, a mechanical job).
 const PROGRAM_NAMES = {
@@ -19,11 +20,16 @@ const PROGRAM_NAMES = {
 
 const visitsOf = (key) => (key === 'lawn' ? Object.values(lawnProtocols() || {}).flatMap((track) => track.visits || []) : protocols[key]?.visits || []);
 
-/** Product id -> the names of the programs whose protocol names it. Every product read has an entry, empty when none does. */
-function protocolServices(catalog) {
+/** Product id -> the names of the programs whose protocol names it. Every product read has an entry, empty when none does.
+ * Reads every visit of every program, so it pauses between visits for the requests that wait. */
+async function protocolServices(catalog) {
   const found = new Map(catalog.map((product) => [String(product.id), []]));
   for (const [key, name] of Object.entries(PROGRAM_NAMES)) {
-    const ids = new Set(visitsOf(key).flatMap((visit) => [...protocolVisitProductIds(visit, catalog)]));
+    const ids = new Set();
+    for (const visit of visitsOf(key)) {
+      for (const id of protocolVisitProductIds(visit, catalog)) ids.add(id);
+      await yieldToLoop();
+    }
     for (const id of ids) found.get(id)?.push(name);
   }
   // A stocked item a visit brings as gear (visit-gear.js: rat traps, the attractant) belongs to that service too.
@@ -54,11 +60,11 @@ async function recordedServices(ids, conn) {
  * visit leaves (a yard sign).
  */
 async function servicesForProducts(productIds, { conn = db } = {}) {
-  const named = protocolServices(await loadCatalog(conn));
+  const named = await protocolServices(await loadCatalog(conn));
   const supplies = new Set(await conn('products_catalog').whereIn('id', productIds).where('per_completion_usage', '>', 0).pluck('id'));
   const ids = productIds.map(String).filter((id) => named.has(id) && !supplies.has(id));
   const recorded = await recordedServices(ids.filter((id) => !named.get(id).length), conn);
   return new Map(ids.map((id) => [id, { protocol: named.get(id), recorded: recorded.get(id) || [] }]));
 }
 
-module.exports = { servicesForProducts, protocolServices };
+module.exports = { servicesForProducts };

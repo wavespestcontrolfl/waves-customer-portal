@@ -4,6 +4,9 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AdsLsaSimulationPanel from "./AdsLsaSimulationPanel";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
+
+beforeEach(_resetAdminReadCacheForTests);
 
 const json = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
 const band = (low, high) => ({ low, mid: low, high });
@@ -53,6 +56,21 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("AdsLsaSimulationPanel", () => {
+  it("opens again on its last numbers with their time, and stays gone once the server ended it", async () => {
+    render(<AdsLsaSimulationPanel pool={pool} />);
+    const readAt = (await screen.findByText(/^Read at /)).textContent;
+    cleanup();
+    let send;
+    answer = () => new Promise((resolve) => { send = () => resolve(json(null)); });
+    render(<AdsLsaSimulationPanel pool={pool} />);
+    expect(screen.getByText(/^Read at /)).toHaveTextContent(readAt);
+    await act(async () => send());
+    expect(screen.queryByTestId("lsa-simulation")).not.toBeInTheDocument();
+    cleanup();
+    render(<AdsLsaSimulationPanel pool={pool} />);
+    expect(screen.queryByText("Loading the LSA simulation...")).not.toBeInTheDocument();
+  });
+
   it("shows the practice ad: today, each day with its calls, the totals and what 14 days may give", async () => {
     render(<AdsLsaSimulationPanel pool={pool} />);
     const panel = await screen.findByTestId("lsa-simulation");

@@ -61,6 +61,15 @@ describe('Amazon in the cart', () => {
     mount([cart(state)]);
     expect(names().some((name) => name.startsWith('Buy'))).toBe(false);
   });
+  it('says when a sent order was a test', () => {
+    mount([cart('sent', { testMode: true })]);
+    expect(screen.getByRole('region', { name: 'Amazon, Test sent' })).toBeTruthy();
+    expect(screen.getByText('Test sent')).toBeTruthy();
+    cleanup();
+    mount([cart('sent')]);
+    expect(screen.getByRole('region', { name: 'Amazon, Sent' })).toBeTruthy();
+    expect(screen.queryByText('Test sent')).toBeNull();
+  });
   it('asks once more before it says an order is not on Amazon', async () => {
     mount([cart('check')]);
     tap('No');
@@ -72,7 +81,7 @@ describe('Amazon in the cart', () => {
   it('takes a sent order off when Amazon refused it by email, after one more question', async () => {
     mount([cart('sent')]);
     expect(screen.getByText('Order WAVES-1. Amazon confirms by email')).toBeTruthy();
-    tap('Amazon refused it');
+    tap('Did Amazon refuse it?');
     expect((await screen.findByRole('dialog')).textContent).toContain('order WAVES-1');
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Amazon refused it' }));
     await waitFor(() => expect(sent()).toEqual([['c1/answer', { answer: 'refused', version: 'v1' }]]));

@@ -138,10 +138,9 @@ describe('runPending stale routing (the branch condition)', () => {
     const result = await runPending();
 
     // The fire path engages (fireStep's claim transaction runs; with the stub
-    // transaction claiming nothing, the touch is a no-op "sent" attempt).
+    // transaction claiming nothing, nothing is sent and it counts as skipped).
     expect(transaction).toHaveBeenCalledTimes(1);
-    expect(result.sent).toBe(1);
-    expect(result.skipped).toBe(0);
+    expect(result).toEqual({ sent: 0, skipped: 1 });
   });
 
   test('a weekend/Monday-anchored touch fires on its first eligible Tuesday (Codex r1 P1)', async () => {
@@ -154,7 +153,7 @@ describe('runPending stale routing (the branch condition)', () => {
     const result = await runPending();
 
     expect(transaction).toHaveBeenCalledTimes(1);
-    expect(result).toEqual({ sent: 1, skipped: 0 });
+    expect(result).toEqual({ sent: 0, skipped: 1 });
   });
 
   test('a stale skip landing on a step due today fires it in the same run (Codex r1 P2)', async () => {
@@ -177,7 +176,7 @@ describe('runPending stale routing (the branch condition)', () => {
       status: 'active',
     }));
     expect(transaction).toHaveBeenCalledTimes(1); // the landing d7 fires now
-    expect(result).toEqual({ sent: 1, skipped: 1 });
+    expect(result).toEqual({ sent: 0, skipped: 1 });
   });
 });
 

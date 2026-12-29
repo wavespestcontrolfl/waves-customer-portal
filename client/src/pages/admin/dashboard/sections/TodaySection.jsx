@@ -65,7 +65,7 @@ export default function TodaySection({
       <PaceCard data={compare} pending={pending.compare} onRetry={onRetry} />
       <WorkdayOverview today={today} kpis={kpis} errors={errors} />
       <div className="mb-4">
-        <KpiStrip loading={kpisLoading} error={kpisError} ready={!!kpis}>
+        <KpiStrip section="today" loading={kpisLoading} error={kpisError} ready={!!kpis}>
           {kpis && (
             <>
               <KnownTile

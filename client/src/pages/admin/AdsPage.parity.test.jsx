@@ -10,7 +10,10 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
 import AdsPage from "./AdsPage";
+
+beforeEach(_resetAdminReadCacheForTests);
 
 vi.mock("../../lib/adminUsage", () => ({ trackAdminPageView: vi.fn() }));
 vi.mock("./PPCDashboardPage", () => ({

@@ -8,6 +8,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CSRCoachTabV2, SmsTemplatesTabV2 } from "./CommunicationsTabsV2";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
+
+beforeEach(_resetAdminReadCacheForTests);
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status });
 const pathOf = (url) => new URL(String(url), "http://localhost").pathname;

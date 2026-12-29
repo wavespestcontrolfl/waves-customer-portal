@@ -4,6 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { _resetAdminReadCacheForTests } from '../../lib/adminReadCache';
 
 vi.mock('../../components/admin/AdminCommandHeader', () => ({
   default: ({ sections, activeKey, onSectionChange, ariaLabel, variant }) => (
@@ -28,6 +29,8 @@ vi.mock('./CredentialsPage', () => ({
 
 import CompliancePage from './CompliancePage';
 import { etDateString } from '../../lib/timezone';
+
+beforeEach(_resetAdminReadCacheForTests);
 
 function LocationProbe() {
   const location = useLocation();

@@ -28,9 +28,22 @@ test('the section names what is off, counts what agrees, and a check that broke 
 test('one check that throws takes no other down', async () => {
   const seen = [];
   const runCheck = async (key, label, fn) => { seen.push(key); return fn().then((out) => ({ key, ok: true, ...out }), () => ({ key, ok: false, meta: {} })); };
-  const ran = await runNumberChecks({ raw: async () => { throw new Error('down'); } }, new Date(), runCheck);
+  const ran = await runNumberChecks({ raw: async () => { throw new Error('down'); } }, new Date('2026-12-29T10:30:00Z'), runCheck); // a Tuesday
   expect(ran).toHaveLength(CHECKS.length);
   expect(ran.filter((check) => !check.ok).length).toBeGreaterThan(5);
+});
+
+test('the weekly records are looked at on Mondays, and counted only then', async () => {
+  const runCheck = async (key) => ({ key, ok: true, meta: { number: { off: false, line: 'Fine.' } } });
+  const weekly = ['number_free', 'number_rates', 'number_prepaid', 'number_tax'];
+  const lineOn = async (day) => {
+    const ran = await runNumberChecks({}, new Date(day), runCheck);
+    return [ran.filter(({ key }) => weekly.includes(key)).length, numberSection(ran)[0].lines[0]];
+  };
+  const both = CHECKS.length + weekly.length;
+  expect(await lineOn('2026-12-28T10:30:00Z')).toEqual([4, `${both} of ${both} numbers agree.`]);
+  expect(await lineOn('2026-12-29T03:30:00Z')).toEqual([4, `${both} of ${both} numbers agree.`]); // still Monday evening here
+  expect(await lineOn('2026-12-29T10:30:00Z')).toEqual([0, `${CHECKS.length} of ${CHECKS.length} numbers agree.`]);
 });
 
 postgres('The numbers against migrated PostgreSQL', () => {

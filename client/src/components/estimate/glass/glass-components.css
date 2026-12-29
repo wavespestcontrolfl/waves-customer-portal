@@ -13,10 +13,6 @@
   flex-wrap: wrap;
   margin-top: 18px;
 }
-/* Room for the RECOMMENDED badge, which rises 16px above its pill. */
-[data-glass-theme] .gc-freq:has(.gc-freq-rec) {
-  margin-top: 26px;
-}
 [data-glass-theme] .gc-freq-btn {
   position: relative;
   flex: 1;
@@ -51,24 +47,6 @@
 [data-glass-theme] .gc-freq-btn:disabled {
   cursor: default;
   opacity: 0.68;
-}
-[data-glass-theme] .gc-freq-rec {
-  position: absolute;
-  /* Sits on the pill's top edge with ~9px clear above the label (it touched
-     the label at -10px). */
-  top: -16px;
-  left: 50%;
-  transform: translateX(-50%);
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: #04395e;
-  color: #fff;
-  white-space: nowrap;
-  box-shadow: 0 4px 10px rgba(4, 57, 94, 0.3);
 }
 @media (max-width: 640px) {
   [data-glass-theme] .gc-freq {

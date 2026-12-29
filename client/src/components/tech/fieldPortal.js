@@ -22,12 +22,9 @@ export function useAdminPortalShellClass() {
 }
 
 // Shared across FastCompleteFrame, TechServicePhotosModal, and TechPhotoMarksModal:
-// combines the portal shell classes and inspection-mode dark surface attributes.
-export function useTechSurfacePortal(darkSurface = false) {
+// the portal shell classes. Light or dark is always the admin theme's, never the visit's (owner 2026-12-28).
+export function useTechSurfacePortal() {
   const fieldClass = useContext(FieldPortalClassContext);
   const adminClass = useContext(AdminPortalShellContext);
-  return {
-    portalClasses: [darkSurface && 'tech-visit-surface--dark', adminClass, fieldClass],
-    inspectionAttr: darkSurface ? 'true' : undefined,
-  };
+  return [adminClass, fieldClass];
 }

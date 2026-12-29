@@ -5,8 +5,9 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { openLine } from './productLinesTestKit';
+import { openLine, tapCard } from './productLinesTestKit';
 import FastCompleteLawnSheet from './FastCompleteLawnSheet';
+import { ProductWarningsProvider } from '../ProductWarnings';
 
 vi.mock('./TechTreatmentZoneModal', () => ({
   default: ({ onClose, onSaved, lawnMode, serviceId, openVisitOnly }) => (
@@ -187,10 +188,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function openSheet({ request = makeRequest(), props = {} } = {}) {
+async function openSheet({ request = makeRequest(), props = {}, warnings = true } = {}) {
   const onFullForm = props.onFullForm || vi.fn();
   const onCompleted = props.onCompleted || vi.fn();
-  render(<FastCompleteLawnSheet service={SERVICE} request={request} catalog={CATALOG} onClose={() => {}} onCompleted={onCompleted} onFullForm={onFullForm} {...props} />);
+  render(<ProductWarningsProvider value={warnings}><FastCompleteLawnSheet service={SERVICE} request={request} catalog={CATALOG} onClose={() => {}} onCompleted={onCompleted} onFullForm={onFullForm} {...props} /></ProductWarningsProvider>);
   await screen.findByRole('heading', { name: 'Lawn photos' });
   return { request, onFullForm, onCompleted };
 }
@@ -256,7 +257,6 @@ const ADD_ONS = [
 ];
 const MIX = { mode: 'lead', productIds: [P_LEAD, P_CERT, P_SURF], note: null, surfactant: { productId: P_SURF, included: true, note: null }, tempF: 82, groupProductIds: [P_LEAD, P_CERT, P_SURF, P_BLIND], replacementProductId: P_BLIND, noAreaProductIds: [P_SURF] };
 const areasBlock = (extra = {}) => ({ v: 1, places: [], known: [], knownUnavailable: false, limitWarned: {}, ...extra });
-const KNOWN_FUNGUS_BACK = { id: 'area-1', place: 'back', placeLabel: 'Back', type: 'fungus', typeLabel: 'Fungus', lastTreatedOn: '2026-09-12' };
 
 const placeContext = ({ troubleAreas = areasBlock(), weedMix = null, planned = [], chinch, treatmentGuide = false, addOns = ADD_ONS } = {}) => context({
   spotRules: true,
@@ -264,10 +264,9 @@ const placeContext = ({ troubleAreas = areasBlock(), weedMix = null, planned = [
   ...(treatmentGuide ? { treatmentGuide: true } : {}),
   plannedProducts: { source: 'plan', items: planned, addOns, month: 10, ...(weedMix ? { weedMix } : {}), ...(chinch ? { chinch } : {}) },
 });
-const open = (ctx) => openSheet({ request: makeRequest({ ctx }), props: { catalog: CAT } });
-const addons = () => screen.getByRole('group', { name: 'Spot treatments' });
+const open = (ctx, more) => openSheet({ request: makeRequest({ ctx }), props: { catalog: CAT }, ...more });
 const sent = (id) => completeCalls()[0].body.products.find((p) => p.productId === id);
-const addFungicide = () => fireEvent.click(within(addons()).getByRole('button', { name: 'Add Spot Fungicide' }));
+const addFungicide = () => tapCard('Spot Fungicide');
 const NO_SIDE = /^(All|Front|Back|Left|Right|Left side|Right side)$/;
 
 describe('a spray names no side of the lawn and no target (owner 2026-12-26)', () => {
@@ -287,35 +286,23 @@ describe('a spray names no side of the lawn and no target (owner 2026-12-26)', (
     for (const gone of ['areaPlaces', 'troubleType', 'troubleSource', 'areaValue']) expect(sent(P_FUNG)).not.toHaveProperty(gone);
   });
 
-  test('the weed card asks for the gallons only', async () => {
+  test('a weed product asks for the gallons only', async () => {
     await open(placeContext({ weedMix: MIX }));
-    fireEvent.click(within(addons()).getByRole('button', { name: 'Add weed spots' }));
-    const weeds = screen.getAllByRole('group', { name: 'Weed spots' }).find((group) => within(group).queryByRole('group', { name: 'Gallons sprayed' }));
-    expect(within(weeds).queryByRole('button', { name: NO_SIDE })).toBeNull();
+    tapCard('Lead WG');
+    expect(screen.queryByRole('button', { name: NO_SIDE })).toBeNull();
     await analyzeAndComplete();
     expect(sent(P_LEAD)).toMatchObject({ sprayedGallons: 10 });
     expect(sent(P_LEAD)).not.toHaveProperty('areaPlaces');
   });
 
-  test('the chinch entry still names its find to the server, with nothing to pick', async () => {
+  test('a chinch product the tech taps names no find: only the photo card records one', async () => {
     const BIF_ITEM = addOn(P_BIF, 'Atticus Talak 7.9 F', { ratePer1000: 0.2, rateUnit: 'fl_oz', carrierGalPer1000: 2 });
     guideAnswer = { enabled: true, v: 1, assessmentId: 'assessment-1', cards: [] };
     await open({ ...placeContext({ treatmentGuide: true, chinch: { item: BIF_ITEM, note: null, rungIds: [P_ARENA, P_BIF], unreadableIds: [] } }), spotTargets });
-    fireEvent.click(within(addons()).getByRole('button', { name: 'Add chinch bug treatment' }));
+    tapCard('Atticus Talak 7.9 F');
     await analyzeAndComplete();
-    expect(sent(P_BIF)).toMatchObject({ targets: [], targetFind: 'chinch', sprayedGallons: 10 });
-  });
-});
-
-describe('a known trouble area', () => {
-  test('a line not added yet says when that problem was last treated here, the latest day of its sides', async () => {
-    await open(placeContext({ weedMix: MIX, troubleAreas: areasBlock({ known: [KNOWN_FUNGUS_BACK, { ...KNOWN_FUNGUS_BACK, id: 'area-2', place: 'front', placeLabel: 'Front', lastTreatedOn: '2026-10-02' }] }) }));
-    expect(within(addons()).getByRole('button', { name: 'Add Spot Fungicide' }).textContent).toContain('Last Oct 2');
-    expect(within(addons()).getByRole('button', { name: 'Add weed spots' }).textContent).not.toContain('Last');
-    expect(screen.queryByText('Could not load when each problem was last treated.')).toBeNull();
-    cleanup();
-    await open(placeContext({ troubleAreas: areasBlock({ knownUnavailable: true }) }));
-    expect(screen.getByText('Could not load when each problem was last treated.')).toBeTruthy();
+    expect(sent(P_BIF)).toMatchObject({ targets: [], sprayedGallons: 10 });
+    expect(sent(P_BIF)).not.toHaveProperty('targetFind');
   });
 });
 
@@ -327,5 +314,17 @@ describe('a yearly limit warns for the whole lawn (never blocks)', () => {
     expect(screen.getAllByText('Spot Fungicide: 2/2 applications this year — LIMIT REACHED. You can still complete. The office gets an alert.', { exact: false })).toHaveLength(1);
     await analyzeAndComplete();
     expect(sent(P_FUNG)).toMatchObject({ sprayedGallons: 10 });
+  });
+});
+
+describe('the summer fertilizer ban warns and never blocks (owner 2026-12-29)', () => {
+  test('it shows once its product is on, with product warnings off, and the visit completes', async () => {
+    const message = 'Fertilizer ban June 1 to September 30: no nitrogen or phosphorus on lawns.';
+    await open({ ...placeContext(), nitrogenBan: { pattern: '\\bspot fungicide\\b', message } }, { warnings: false });
+    expect(screen.queryByText(message, { exact: false })).toBeNull();
+    addFungicide();
+    expect(screen.getAllByText(`Spot Fungicide: ${message}`)).toHaveLength(1);
+    await analyzeAndComplete();
+    expect(sent(P_FUNG)).toBeTruthy();
   });
 });

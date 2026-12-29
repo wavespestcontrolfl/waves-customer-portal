@@ -63,6 +63,7 @@ const {
 } = require('./scheduling/customer-windows');
 const { lockTechDays } = require('./scheduling/tech-day-lock');
 const { capacityError, prepareArrivalCapacity, verifyArrivalCapacity, persistArrivalOrder } = require('./scheduling/arrival-route');
+const { proveRouteHour, keepProvenOrder } = require('./scheduling/booking-route-offers');
 const { serviceDurationMinutes } = require('./service-library');
 const { ONE_TIME_LAWN_KEYS, UNPICKED_KEY, LAWN_PEST_KEY, lawnTreatmentKey, mentionsLawnPest } = require('../config/one-time-lawn-names');
 const { bookedLawnName } = require('./scheduling/onetime-lawn-profile');
@@ -963,6 +964,10 @@ function slotTaken(slotId) {
   return err;
 }
 
+function reservationNotFound() {
+  return Object.assign(new Error('reservation not found'), { code: 'RESERVATION_NOT_FOUND' });
+}
+
 // Owner rule B per truck (GATE_MULTI_TECH_CONFIRM, owner 2026-11-19; zone-day-funnel.js truckMayTakeDate): may a write
 // that keeps an estimate hold (a re-tap, an extend, an accept) keep technician `techId` on `date`? Another truck may
 // have taken this far-south day while the hold was lapsed, or after it ran out while its writer waited on the date
@@ -1100,6 +1105,16 @@ async function proveHoldOrRefuse(trx, slotId, args) {
     throw slotTaken(slotId);
   }
   return { payload: proof.payload, moveIds: proof.moves.map((move) => move.id) };
+}
+
+// GATE_BOOKING_ROUTE_OFFERS, extend and accept: the reserve's own route proof again, for a hold already on the books. An
+// accept that knows the services being booked passes them; an extend reads them from the hold.
+function proveHeldHour(conn, { row, estimate, serviceProfile = null, underCapacity, date, windowStart, durationMinutes }) {
+  return proveRouteHour(conn, {
+    date, windowStart, durationMinutes, point: row, estimateId: row.source_estimate_id,
+    techId: underCapacity ? null : row.technician_id,
+    prospectiveService: serviceProfile ? reserveProspectiveService(serviceProfile, row.service_type) : heldProspectiveService(row, estimate),
+  });
 }
 
 // extendReservation: { makeRoom, refused }. A make-room hold is kept only while its hour proves again, which needs the
@@ -1894,6 +1909,13 @@ async function reserveSlot({
         });
       }
 
+      // GATE_BOOKING_ROUTE_OFFERS: this technician's own booked stops the clock-only probes below leave out, because the
+      // whole route was just driven with the new visit in it, under the same locks (no ids when it was not proven).
+      const probeSkipIds = makeRoom ? makeRoom.moveIds : (await proveRouteHour(trx, {
+        date, windowStart, techId, durationMinutes: effectiveDurationMinutes, point: holdPin, estimateId,
+        prospectiveService: reserveProspectiveService(serviceProfile, serviceType),
+      })).ids;
+
       // (service profile / duration / day-end / signature were all resolved
       // and verified ABOVE, right after the estimate row's state checks.)
 
@@ -1951,7 +1973,7 @@ async function reserveSlot({
           date,
           windowStart,
           windowEnd,
-          excludeServiceIds: [sameSlotHold.id, ...(makeRoom?.moveIds || [])],
+          excludeServiceIds: [sameSlotHold.id, ...probeSkipIds],
           includeHolds: false,
           technicianId: hourProbeTechnicianId(techId),
           // Travel gap (GATE_SLOT_TRAVEL_GAP): the same pin the fresh reserve
@@ -2069,15 +2091,12 @@ async function reserveSlot({
         .modify((q) => { if (techId) q.where('technician_id', techId); })
         .whereNotIn('status', NOT_A_ROUTE_STOP_STATUSES), 'scheduled_services')
         .andWhere(bookedVisitOrLiveHold)
-        .modify((q) => { if (makeRoom) q.whereNotIn('id', makeRoom.moveIds); })
+        .modify((q) => { if (probeSkipIds.length) q.whereNotIn('id', probeSkipIds); })
         .modify((q) => applyWindowOverlapFilter(q, windowStart, windowEnd))
         .first('id');
 
       if (conflict) {
-        const err = new Error('slot no longer available');
-        err.code = 'SLOT_UNAVAILABLE';
-        err.slotId = slotId;
-        throw err;
+        throw slotTaken(slotId);
       }
 
       // Zone-capacity check: the tech-scoped conflict above misses
@@ -2111,10 +2130,7 @@ async function reserveSlot({
           .modify((q) => applyWindowOverlapFilter(q, windowStart, windowEnd))
           .first('scheduled_services.id');
         if (zoneConflict) {
-          const err = new Error('slot no longer available');
-          err.code = 'SLOT_UNAVAILABLE';
-          err.slotId = slotId;
-          throw err;
+          throw slotTaken(slotId);
         }
       }
 
@@ -2145,7 +2161,7 @@ async function reserveSlot({
         windowEnd,
         includeHolds: false,
         technicianId: hourProbeTechnicianId(techId),
-        ...(makeRoom ? { excludeServiceIds: makeRoom.moveIds } : {}),
+        ...(probeSkipIds.length ? { excludeServiceIds: probeSkipIds } : {}),
         // Travel gap (GATE_SLOT_TRAVEL_GAP): the hold's own pin, resolved
         // above; null → buffer-only, never a skipped check. Same
         // expected-minutes credit and prospective service identity
@@ -2159,10 +2175,7 @@ async function reserveSlot({
         }),
       });
       if (committedClash.length) {
-        const err = new Error('slot no longer available');
-        err.code = 'SLOT_UNAVAILABLE';
-        err.slotId = slotId;
-        throw err;
+        throw slotTaken(slotId);
       }
       // Mode on: another customer's live make-room hold keeps its moved stops' destinations (see the helper).
       // The gate is read again here, right before the hold row is written.
@@ -2661,11 +2674,16 @@ async function commitReservation({
     // GATE_BOOKING_MAKE_ROOM: a make-room hold moves its chain now, so the probes below see the stops at their new hours.
     const makeRoomWritten = await moveMakeRoomStops(client, { row, estimate, serviceProfile, effectiveDurationMinutes, scheduledDate, useCapacity });
 
+    // GATE_BOOKING_ROUTE_OFFERS: the reserve's own route proof again, under this transaction's locks (reserveSlot).
+    const heldBlock = rowBlockMinutes(row, effectiveDurationMinutes);
+    const routeProof = await proveHeldHour(client, { row, estimate, serviceProfile, underCapacity: useCapacity, date: scheduledDate, windowStart, durationMinutes: heldBlock.endMin - heldBlock.startMin });
+
     if (windowEnd && !useCapacity) {
       const conflict = await require('./visit-hold').excludeHeld(client('scheduled_services')
         .where({ scheduled_date: scheduledDate })
         .modify((q) => { if (row.technician_id) q.where('technician_id', row.technician_id); })
         .whereNot('id', scheduledServiceId)
+        .whereNotIn('id', routeProof.ids)
         .whereNotIn('status', NOT_A_ROUTE_STOP_STATUSES), 'scheduled_services')
         .andWhere((q) => {
           q.whereNull('reservation_expires_at')
@@ -2675,10 +2693,7 @@ async function commitReservation({
         .first('id');
 
       if (conflict) {
-        const err = new Error('slot no longer available');
-        err.code = 'SLOT_UNAVAILABLE';
-        err.slotId = `${scheduledDate}_${String(windowStart).slice(0, 5).replace(':', '-')}_${row.technician_id || 'unassigned'}`;
-        throw err;
+        throw slotTaken(`${scheduledDate}_${String(windowStart).slice(0, 5).replace(':', '-')}_${row.technician_id || 'unassigned'}`);
       }
     }
 
@@ -2721,7 +2736,7 @@ async function commitReservation({
         date: scheduledDate,
         windowStart,
         windowEnd: probeWindowEnd,
-        excludeServiceIds: [scheduledServiceId],
+        excludeServiceIds: [scheduledServiceId].concat(routeProof.ids),
         includeHolds: !!row._lapsed,
         technicianId: hourProbeTechnicianId(row.technician_id),
         // Travel gap: the pin reserveSlot stamped on the hold row, plus the
@@ -2749,10 +2764,7 @@ async function commitReservation({
       const destinationClash = !committedClash.length && !interviewClash.length
         && await acceptedWindowOnMakeRoomDestination(client, { row, date: scheduledDate, windowStart, windowEnd: probeWindowEnd });
       if (committedClash.length || interviewClash.length || destinationClash) {
-        const err = new Error('slot no longer available');
-        err.code = 'SLOT_UNAVAILABLE';
-        err.slotId = `${scheduledDate}_${String(windowStart).slice(0, 5).replace(':', '-')}_${row.technician_id || 'unassigned'}`;
-        throw err;
+        throw slotTaken(`${scheduledDate}_${String(windowStart).slice(0, 5).replace(':', '-')}_${row.technician_id || 'unassigned'}`);
       }
     }
 
@@ -2816,6 +2828,7 @@ async function commitReservation({
     // number in this same save (the dispatcher's placement, inside `client`,
     // a transaction here). Arrival-window routing off: touches nothing. Never throws.
     else await require('./scheduling/staff-save-route-check').placeAcceptedVisit(client, { serviceId: scheduledServiceId });
+    await keepProvenOrder(client, routeProof, scheduledServiceId);
     // Two-treatment package (cockroach / flea): graduating the hold IS the
     // booking, so visit 2 books here for both estimate-accept branches and
     // one-tap — gate-dark, savepoint-isolated, no-op for every other
@@ -3139,9 +3152,7 @@ async function extendReservation({ estimateId, scheduledServiceId, holdMinutes =
       .whereNotNull('reservation_expires_at')
       .first('id', 'scheduled_date');
     if (!preRow) {
-      const err = new Error('reservation not found');
-      err.code = 'RESERVATION_NOT_FOUND';
-      throw err;
+      throw reservationNotFound();
     }
     const scheduledDate = dateOnly(preRow.scheduled_date);
     await acquireOccupancyLock(trx, scheduledDate);
@@ -3256,9 +3267,7 @@ async function extendReservation({ estimateId, scheduledServiceId, holdMinutes =
       // Not found under the full predicate (expired beyond grace, superseded,
       // or committed between the two reads), or the row moved dates and this
       // txn is holding the wrong rung-1 key — either way, re-pick a time.
-      const err = new Error('reservation not found');
-      err.code = 'RESERVATION_NOT_FOUND';
-      throw err;
+      throw reservationNotFound();
     }
 
     if (revalidateHold) refuseNoBooking(revalidateHold(estimate, row));
@@ -3337,9 +3346,7 @@ async function extendReservation({ estimateId, scheduledServiceId, holdMinutes =
     // grace-only fix into re-verifying every capacity hold's fitness on every
     // extend, gate-0 included.
     if (alreadyLapsed && rowUnderCapacity) {
-      const err = new Error('reservation not found');
-      err.code = 'RESERVATION_NOT_FOUND';
-      throw err;
+      throw reservationNotFound();
     }
     // One live hold per estimate (codex r4 P2). If this hold lapsed and the
     // customer re-picked in another tab, reserveSlot legitimately minted a
@@ -3413,13 +3420,15 @@ async function extendReservation({ estimateId, scheduledServiceId, holdMinutes =
     // below (fails closed). An extend is how a customer keeps a hold while paying, so refusing every extend would drop
     // the hold at the page's first refresh.
     const { makeRoom, refused: makeRoomRefused } = await extendMakeRoomState(trx, { row, estimate, rowUnderCapacity, scheduledDate, windowStart, windowEnd });
+    // GATE_BOOKING_ROUTE_OFFERS: the reserve's own route proof again, as at the accept.
+    const probeSkipIds = makeRoom ? makeRoom.moveIds : (await proveHeldHour(trx, { row, estimate, underCapacity: rowUnderCapacity, date: scheduledDate, windowStart, durationMinutes: extendWindowMinutes })).ids;
     const clash = rowUnderCapacity ? [] : await findConflictingVisits({
       db: trx,
         includeInterviews: true,
       date: scheduledDate,
       windowStart,
       windowEnd,
-      excludeServiceIds: [row.id, ...(makeRoom?.moveIds || [])],
+      excludeServiceIds: [row.id, ...probeSkipIds],
       includeHolds: alreadyLapsed,
       technicianId: hourProbeTechnicianId(row.technician_id),
       // Same expected-minutes credit find-time/filterCollidingSlots

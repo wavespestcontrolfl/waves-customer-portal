@@ -15,7 +15,7 @@ const CARD = {
   month: "Jan", perYear: 6, nextDay: "2027-03-04", palmSizes, pictures: {},
   home: { beds: { sqft: 2000, confirmed: true }, palms: { small: 2, medium: 0, large: 2 }, palmsOnFile: null },
   spread: [snapshot, palm],
-  finds: [find("Whitefly"), find("Borers", { name: "Merit 2F", gloves: "nitrile", rates: [{ dose: "0.2 fl oz per inch of trunk. Trunks 15 in or larger: 0.4 fl oz." }], stop: ["Plants in bloom"], most: [["A year", "0.59 fl oz", "Lawn imidacloprid counts"]], how: ["Never a tank"] })],
+  finds: [find("Whitefly"), find("Borers", { name: "LESCO Bandit 2F (or Merit 2F)", labelUrl: "/labels/merit.pdf", labelName: "Merit 2F label", gloves: "nitrile", rates: [{ dose: "0.2 fl oz per inch of trunk. Trunks 15 in or larger: 0.4 fl oz." }], stop: ["Plants in bloom"], most: [["A year", "0.59 fl oz", "Lawn imidacloprid counts"]], how: ["Never a tank"] })],
 };
 const show = (fields) => render(<TreeShrubCard card={{ ...CARD, ...fields }} />);
 const step = (name) => fireEvent.click(screen.getByRole("tab", { name }));
@@ -59,6 +59,7 @@ it("mixes a find for each sprayer inside the label's range, and goes back to the
   expect(part("No more than").getByText("3.5 gal")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
   fireEvent.click(screen.getByRole("button", { name: /Borers/ }));
+  expect(screen.getByRole("link", { name: /Merit 2F label/ })).toHaveAttribute("href", "/labels/merit.pdf");
   expect(part("Amount").getByText("0.2 fl oz per inch of trunk")).toBeInTheDocument();
   expect(part("No more than").getByText("Lawn imidacloprid counts")).toBeInTheDocument();
   expect(part("How").getByText("Never a tank")).toBeInTheDocument();

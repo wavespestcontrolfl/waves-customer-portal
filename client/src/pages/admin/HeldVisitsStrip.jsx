@@ -27,7 +27,7 @@ import { Button, buttonStyles, cn } from '../../components/ui';
 import '../../components/schedule/phoneSchedule.css';
 import { callViaBridge } from '../../components/admin/CallBridgeLink';
 import HeldBestTime from './HeldBestTime';
-import { SlideHead, UnassignedVisit, shortTime, useUnassignedVisits } from './UnassignedVisits';
+import { SlideHead, UnassignedVisit, shortTime } from './UnassignedVisits';
 import { etDateString, formatETDate, formatETDateOnly, formatETTime } from '../../lib/timezone';
 
 // Same deep link the notification triggers and the Follow-through cards use.
@@ -80,6 +80,14 @@ function fromCall(row) {
   return `Call from ${formatETDate(row.call_at, { weekday: 'short', month: 'short', day: 'numeric' })}, ${formatETTime(row.call_at)}`;
 }
 
+// What the caller did after that call, a cancel first and in red: "Texted since, Mon, Dec 28, 2:10 PM" (owner 2026-12-28).
+const SINCE_CALL = { canceled: 'Canceled on a call', asked_to_cancel: 'Asked to cancel', texted: 'Texted since', called: 'Called since', emailed: 'Emailed since' };
+const CANCELS = ['canceled', 'asked_to_cancel'];
+function sinceCall({ since_call: since }) {
+  if (!SINCE_CALL[since?.kind]) return null;
+  return `${SINCE_CALL[since.kind]}, ${formatETDate(since.at, { weekday: 'short', month: 'short', day: 'numeric' })}, ${formatETTime(since.at)}`;
+}
+
 // What Book opens the New appointment form on, from the row alone:
 //  - the time only when it is a whole hour (visits start on the hour; 2:00 for an agreed
 //    2:30 would book earlier than agreed). Otherwise the form must make the person pick one.
@@ -107,6 +115,8 @@ export function heldVisitFormDefaults(row) {
     requireTimeChoice: !bookable,
     // The service named on the call: the form adds it only when it is exactly one catalog service.
     ...(row.service_name ? { serviceName: row.service_name } : {}),
+    // Who the caller said will pay: it opens as a new payer, and nothing is saved until "+ Payer".
+    ...(row.payer ? { payer: row.payer } : {}),
     // The caller chose annual prepay: the form preselects it once the customer's linked estimate is prepay-eligible. The server
     // still enforces eligibility and pricing on save.
     ...(row.billing_choice === 'annual_prepay' ? { annualPrepay: true } : {}),
@@ -179,13 +189,13 @@ function Caller({ row, ...actions }) {
       <HeldBestTime row={row}>
         <span className={cn('block u-nums', row.overdue ? 'text-alert-fg' : 'text-ink-secondary')}>{heldWhen(row)}</span>
       </HeldBestTime>
+      {sinceCall(row) && <span className={cn('u-nums', CANCELS.includes(row.since_call.kind) ? 'text-alert-fg' : 'text-ink-primary')}>{sinceCall(row)}</span>}
       <RowActions row={row} {...actions} />
     </li>
   );
 }
 
-export default function HeldVisitsStrip({ heldVisits, onBook, onDismiss, page = {} }) {
-  const { unassigned, onAssign } = useUnassignedVisits(page);
+export default function HeldVisitsStrip({ heldVisits, onBook, onDismiss, unassigned = [], onAssign }) {
   // The row whose Book is loading its customer. A newer press on another row takes over
   // (the page opens the form only for the newest press), so only the newest press clears it.
   const [opening, setOpening] = useState(null);

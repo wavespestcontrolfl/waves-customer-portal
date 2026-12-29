@@ -1,0 +1,50 @@
+[
+  {
+    "id": "09f8d28b3f4c6a7c6507046f",
+    "module": "CommunicationsTabsV2.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/CommunicationsTabsV2.jsx",
+      "line": 105,
+      "handler": "readTemplates"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/sms-templates",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "wNHvVYXQTykKNc_zfT2z47NMWdCgFYMTWJXnAGeeAOk",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/Messages.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its tab into a function of its own so the tab can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one Messages view. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "d9a230dccf63688ec2d41b5b",
+    "module": "CommunicationsTabsV2.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/CommunicationsTabsV2.jsx",
+      "line": 106,
+      "handler": "readIssues"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/sms-templates/issues",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "mG3ca1tiVZE_gZpCJmYmoO8TEjQc293AhBv7Qd6rnvQ",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/Messages.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its tab into a function of its own so the tab can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one Messages view. No Intelligence Bar capability is claimed for it."
+    }
+  }
+]

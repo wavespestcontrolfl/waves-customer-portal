@@ -198,6 +198,40 @@ describe('estimates never become authoritative pricing measurements (Codex P2s, 
   });
 });
 
+// What the estimate page posts after a lookup filled the hidden Perimeter LF (trenching) box: the box rides profile.perimeterLF.
+describe('termite bait does not count on a lookup\'s own perimeter estimate', () => {
+  const { generateEstimate } = require('../services/pricing-engine');
+  const line = (service, options = {}, profile = {}) => generateEstimate(translateV2CallToV1Input(
+    { homeSqFt: 1677, stories: 1, lotSqFt: 9000, propertyType: 'Single Family', footprint: 1677, perimeterLF: 205, ...profile },
+    ['TERMITE_BAIT', 'TRENCHING', 'PEST'],
+    { termiteBaitSystem: 'trelona', trenchingPerimeterLF: 205, trenchingPerimeterEstimated: true, ...options },
+  )).lineItems.find((l) => l.service === service);
+  const bait = (options, profile) => line('termite_bait', options, profile);
+
+  test('the footprint and layout on the quote set the length', () => {
+    expect(bait()).toMatchObject({ perimeter: 205, perimeterSource: 'computed_from_footprint' });
+    expect(bait({ termiteFootprintSqFt: 2600 })).toMatchObject({ perimeter: 255, stations: 14 });
+    expect(bait({ termiteFootprintSqFt: 2600, termiteBaitComplexity: 'complex' })).toMatchObject({ perimeter: 275, stations: 15 });
+  });
+
+  test('a box staff typed still counts, and so does a quote saved before this', () => {
+    for (const trenchingPerimeterEstimated of [false, undefined]) {
+      expect(bait({ termiteFootprintSqFt: 2600, trenchingPerimeterEstimated })).toMatchObject({ perimeter: 205, perimeterSource: 'property_perimeter' });
+    }
+  });
+
+  test('a length typed for the bait still wins', () => {
+    expect(bait({ termitePerimeterLF: 180 })).toMatchObject({ perimeter: 180, perimeterSource: 'manual_override' });
+  });
+
+  test('trenching and pest price the same either way', () => {
+    for (const service of ['trenching', 'pest_control']) {
+      expect(line(service)).toBeTruthy();
+      expect(line(service, { termiteFootprintSqFt: 2600 })).toEqual(line(service, { termiteFootprintSqFt: 2600, trenchingPerimeterEstimated: false }));
+    }
+  });
+});
+
 describe('_observed propertyType provenance (codex #3367 PR r10)', () => {
   test('a provider UNKNOWN placeholder is not an observation', () => {
     const observedBit = (rc) => buildEnrichedProfile(rc, {}, 27.4, -82.4)._observed.propertyType;

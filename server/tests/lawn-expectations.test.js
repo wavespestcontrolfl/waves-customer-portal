@@ -1009,10 +1009,9 @@ describe('buildLawnExpectations', () => {
       walk(root);
       expect(hits.sort()).toEqual([
         'scripts/audit-lawn-expectation-products.js',
-        // Lawn photo cards: product NAMES only (PRODUCT_CLASS keys), so customer text that says one is refused. No row or timing is read.
-        'services/lawn-cards/checks.js',
         // P16: the prospect diagnostic prompt generates RESULT TIMING from the sourced rows; the prospect report's weed expectation reads the weed row.
         'services/lawn-diagnostic-prompt.js',
+        // Also reads the product NAMES (PRODUCT_CLASS keys), so customer text that says one is refused.
         'services/lawn-diagnostic-report.js',
         // GATE_LAWN_SPOT_TARGET: the lawn sheet's spot target lists come from the engine's own target vocabulary (TARGET_CLASS_BY_NAME), so no target name exists outside it.
         'services/lawn-spot-target.js',

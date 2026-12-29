@@ -295,7 +295,7 @@ describe('an owned customer\'s invoice waiting on micro-deposit verification kee
     ];
     waiting.add('inv-md');
     mockDb.results.customer_dunning_schedules = [{ customer_id: CUST }];
-    await expect(runPendingT()).resolves.toEqual({ sent: 2, skipped: 0 });
+    await expect(runPendingT()).resolves.toEqual({ sent: 0, skipped: 2 });
     // the ownership read names only the PaymentIntent rows' customers, open statuses only
     const [, ownersRead] = mockDb.chains.find(([t]) => t === 'customer_dunning_schedules');
     expect(ownersRead.calls).toEqual(expect.arrayContaining([['whereIn', 'customer_id', [CUST, CUST2]], ['whereIn', 'status', [...OPEN_STATUSES]]]));

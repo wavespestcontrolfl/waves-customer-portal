@@ -9,6 +9,7 @@ const BRANDS = [
   ["costco.svg", ["costco.com"], ["Costco", "Costco Business"]],
   ["domyown.jpg", ["domyown.com"], ["DoMyOwn", "Do My Own"]],
   ["ewing.ico", ["ewingirrigation.com", "ewingoutdoorsupply.com"], ["Ewing", "Ewing Outdoor Supply", "Ewing Irrigation"]],
+  ["foremost-hat.png", ["foremosthat.com"], ["Foremost Hat"]],
   ["forestry-distributing.ico", ["forestrydistributing.com"], ["Forestry Distributing"]],
   ["gci-turf-academy.png", ["gciturfacademy.com"], ["GCI Turf Academy"]],
   ["gemplers.png", ["gemplers.com"], ["Gemplers"]],
@@ -32,6 +33,7 @@ const BRANDS = [
   ["target-specialty.png", ["target-specialty.com"], ["Target Specialty Products"]],
   ["veseris.png", ["veseris.com"], ["Veseris"]],
   ["walmart.ico", ["walmart.com"], ["Walmart", "Walmart Business"]],
+  ["webstaurantstore.png", ["webstaurantstore.com"], ["WebstaurantStore", "Webstaurant Store"]],
 ];
 
 const nameKey = (name) => String(name || "").toLowerCase().replace(/[^a-z0-9]/g, "");

@@ -1,5 +1,7 @@
 # Property workflow replacement stack
 
+> **Finished 2026-09-11.** All four parts are merged: #4363 (which replaced #4246), #4247, #4254 and #4260. Kept as the record of the split.
+
 The owner approved this four-part replacement for #4021. The original review
 history remains on that PR, including the tenant-account P1 that prompted the
 split. The corrected implementation is carried through these branches from

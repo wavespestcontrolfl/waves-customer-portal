@@ -360,33 +360,36 @@ describe('fetch-failure classification', () => {
   });
 });
 
-test('every Monday checks the ten biggest products; four Mondays check all of them, at most 25 at a time', () => {
-  const { mondayShare } = require('../services/price-scan/weekly-scan');
+test('every day checks the ten biggest products; four days check all of them, at most 25 at a time', () => {
+  const { dayShare } = require('../services/price-scan/weekly-scan');
   const ranked = Array.from({ length: 47 }, (_, i) => i + 1);
-  const mondays = ['2027-01-04', '2027-01-11', '2027-01-18', '2027-01-25'].map((day) => mondayShare(ranked, new Date(`${day}T11:00:00Z`)));
-  for (const run of mondays) expect(run.slice(0, 10)).toEqual(ranked.slice(0, 10));
-  expect(mondays.map((run) => run.length).sort()).toEqual([19, 19, 19, 20]);
-  expect(new Set(mondays.flat()).size).toBe(47);
-  // More than fit in four Mondays: none is left out, it takes more Mondays.
-  const many = Array.from({ length: 13 }, (_, week) => mondayShare(Array.from({ length: 200 }, (_x, i) => i), new Date(Date.parse('2027-01-04T17:00:00Z') + week * 7 * 86400000)));
+  const days = ['2027-01-04', '2027-01-05', '2027-01-06', '2027-01-07'].map((day) => dayShare(ranked, new Date(`${day}T11:00:00Z`)));
+  for (const run of days) expect(run.slice(0, 10)).toEqual(ranked.slice(0, 10));
+  expect(days.map((run) => run.length).sort()).toEqual([19, 19, 19, 20]);
+  expect(new Set(days.flat()).size).toBe(47);
+  // More than fit in four days: none is left out, it takes more days.
+  const many = Array.from({ length: 13 }, (_, day) => dayShare(Array.from({ length: 200 }, (_x, i) => i), new Date(Date.parse('2027-01-04T17:00:00Z') + day * 86400000)));
   expect(Math.max(...many.map((run) => run.length))).toBe(25);
   expect(new Set(many.flat()).size).toBe(200);
-  expect(mondayShare([1, 2, 3])).toEqual([1, 2, 3]);
+  expect(dayShare([1, 2, 3])).toEqual([1, 2, 3]);
   // The scheduled run picks this way; a check by hand takes the top of the list.
   const rows = Array.from({ length: 47 }, (_, i) => baselineRow({ id: `p${i}`, name: `P${i}` }));
   const spendByProduct = new Map(rows.map((row, i) => [row.id, 1000 - i]));
-  expect(assembleScanSpecs(rows, new Map(), { vendors: VENDORS, spendByProduct, monday: new Date('2027-01-11T11:00:00Z') })).toHaveLength(mondays[1].length);
+  expect(assembleScanSpecs(rows, new Map(), { vendors: VENDORS, spendByProduct, day: new Date('2027-01-05T11:00:00Z') })).toHaveLength(days[1].length);
   expect(assembleScanSpecs(rows, new Map(), { vendors: VENDORS, spendByProduct })).toHaveLength(25);
 });
 
-test('the Monday run and its rerun on Tuesday check the same products; a rerun on another day is not a Monday run', () => {
-  const { mondayRun, mondayShare } = require('../services/price-scan/weekly-scan');
+test('a rerun after midnight still belongs to the day before; only Monday\'s run carries the note', () => {
+  const { scheduledRun, dayShare } = require('../services/price-scan/weekly-scan');
   const ranked = Array.from({ length: 47 }, (_, i) => i);
-  const share = (iso) => mondayShare(ranked, mondayRun(new Date(iso)));
-  expect(share('2027-03-08T14:00:00Z')).not.toEqual(share('2027-03-01T14:00:00Z'));
-  expect(share('2027-02-02T14:00:00Z')).toEqual(share('2027-02-01T14:00:00Z'));
-  expect(share('2026-12-08T14:00:00Z')).toEqual(share('2026-12-07T14:00:00Z'));
-  expect(['2027-01-06T04:00:00Z', '2027-01-06T11:00:00Z', '2027-01-04T03:00:00Z'].map((iso) => Boolean(mondayRun(new Date(iso))))).toEqual([true, false, false]); // Eastern time
+  const share = (iso) => dayShare(ranked, scheduledRun(new Date(iso)).day);
+  // Eastern time: 6am is 11:00Z in winter, 10:00Z in summer.
+  expect(share('2027-02-02T10:20:00Z')).toEqual(share('2027-02-01T11:00:00Z')); // 5:20am Tuesday, Monday's rerun
+  expect(share('2027-02-02T11:00:00Z')).not.toEqual(share('2027-02-01T11:00:00Z'));
+  expect(share('2027-03-14T10:00:00Z')).not.toEqual(share('2027-03-13T11:00:00Z')); // the clocks go forward at 2am that day
+  const note = (iso) => scheduledRun(new Date(iso)).monday;
+  expect(['2027-01-04T11:00:00Z', '2027-01-05T10:20:00Z', '2027-07-05T10:00:00Z'].map(note)).toEqual([true, true, true]);
+  expect(['2027-01-04T10:20:00Z', '2027-01-05T11:00:00Z', '2027-01-06T11:00:00Z'].map(note)).toEqual([false, false, false]);
 });
 
 describe('the Monday note', () => {
@@ -395,7 +398,7 @@ describe('the Monday note', () => {
   const cheaper = { verified: [{ vendor: 'DoMyOwn' }], skipped: [], opportunity: { isOpportunity: true, baseline: { vendor: 'SiteOne', price: 95, quantity: '78 oz' }, best: { vendor: 'DoMyOwn', price: 60, quantity: '78 oz', source_url: 'https://d/a' } } };
   const nothing = { verified: [{ vendor: 'DoMyOwn' }], skipped: [], opportunity: { isOpportunity: false, best: { price: 200 }, baseline: {} } };
   const failed = { verified: [], skipped: [{ vendor: 'DoMyOwn', reason: 'fetch_error' }, { vendor: 'Solutions Pest & Lawn', reason: 'fetch_error' }] };
-  async function scan(result, { mondayNote = async () => ['A line'], monday = new Date('2027-01-04T11:00:00Z') } = {}) {
+  async function scan(result, { mondayNote = async () => ['A line'], monday = true } = {}) {
     const emailNote = jest.fn(async () => {});
     const createDraft = jest.fn(async (_db, matches) => ({ id: 7, included_count: matches.length }));
     const r = await runWeeklyScan({
@@ -421,13 +424,13 @@ describe('the Monday note', () => {
       expect(r).toMatchObject({ ok: true, evaluated: 0 });
       return emailNote.mock.calls[0][0];
     };
-    expect(await run(new Date('2027-01-04T11:00:00Z'))).toEqual(['A line']);
-    expect(await run(undefined)).toEqual([]);
+    expect(await run(true)).toEqual(['A line']);
+    expect(await run(false)).toEqual([]);
   });
 
   test('a check started by hand sends no Monday note', async () => {
     const mondayNote = jest.fn();
-    expect((await scan(cheaper, { mondayNote, monday: null })).createDraft.mock.calls[0][2].note).toEqual([]);
+    expect((await scan(cheaper, { mondayNote, monday: false })).createDraft.mock.calls[0][2].note).toEqual([]);
     expect(mondayNote).not.toHaveBeenCalled();
   });
 

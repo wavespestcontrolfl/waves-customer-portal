@@ -1,4 +1,4 @@
-// The weekly price scan's ranking input through PostgreSQL (owner 2026-11-20, *scan*): each product's material cost that
+// The price scan's ranking input through PostgreSQL (owner 2026-11-20, *scan*): each product's material cost that
 // job costing booked over the last 12 months, read from the product lines on job_costs.products_used. Synthetic rows only.
 // Skips without DATABASE_URL; CI runs it.
 //

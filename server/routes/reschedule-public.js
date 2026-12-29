@@ -1088,7 +1088,8 @@ router.get('/:token', async (req, res, next) => {
       missed: !!elig.missed,
       current: {
         date: apptDateStr(svc.scheduled_date),
-        windowStart: hhmm(svc.window_start),
+        // The page prints it as the arrival window the customer has.
+        windowStart: hhmm((await require('../services/scheduling/told-window').atToldStart(db, [svc]))[0].window_start),
         windowEnd: hhmm(svc.window_end),
       },
     };

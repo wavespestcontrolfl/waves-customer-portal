@@ -17,6 +17,10 @@
  */
 
 module.exports = {
+  // Reminder runs that may fail to send the same reminder (an email outage, a refused request)
+  // before the reminders pause for the office. One run a day, so three tries over three send days.
+  maxFailedAttempts: 3,
+
   sendWindow: {
     daysOfWeek: [2, 3, 4, 5], // Tue, Wed, Thu, Fri
     hour: 10,                  // fires at 10 AM America/New_York (DST-safe)

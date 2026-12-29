@@ -69,7 +69,9 @@ it("mixes weeds for 4 gallons, with Celsius in ounces for its cup", () => {
   tab("Spots");
   fireEvent.click(screen.getByRole("button", { name: /^Weeds/ }));
   const mix = card("FlowZone #1, 4 gal, 2,000 sq ft");
-  for (const amount of ["0.17 oz", "1.6 g", "Celsius cup", "Certainty measure"]) expect(mix.getByText(amount)).toBeInTheDocument();
+  for (const amount of ["0.17 oz", "1.6 g", "Celsius cup"]) expect(mix.getByText(amount)).toBeInTheDocument();
+  // Certainty's own measure is not Sertay's.
+  expect(mix.queryByText("Certainty measure")).not.toBeInTheDocument();
   expect(card("Celsius used up this year").getByText("8.4 g")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
   expect(screen.getByRole("region", { name: "Check these first" })).toBeInTheDocument();
@@ -202,4 +204,18 @@ it("never gives one use's rate to another when they differ or the program names 
   expect(screen.queryByText(/\d fl oz/)).not.toBeInTheDocument();
   openSpot(/^Chinch bugs/, two(null, null), products, kept);
   expect(card("1 gal, 500 sq ft").getByText("0.5 fl oz")).toBeInTheDocument();
+});
+
+it("names the cheaper generic first and its brand as the backup, and leaves a brand that stays first alone", () => {
+  const rate = { low: 0.092, unit: "fl oz", gal: 2 };
+  show({ ...JAN, seen: {}, spots: [{ see: "Caterpillars", look: "Chewed grass", uses: [use("Acelepryn Insecticide", { rate })] }, { see: "Take-all", look: "Take-all", uses: [use("Headway Fungicide", { rate })] }] });
+  tab("Spots");
+  expect(screen.getByText("Atticus Asenra SC")).toBeInTheDocument();
+  expect(screen.getByText("Headway")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /^Caterpillars/ }));
+  expect(card("1 gal, 500 sq ft").getByText("Atticus Asenra SC (or Acelepryn)")).toBeInTheDocument();
+  expect(card("1 gal, 500 sq ft").getByText("0.04 fl oz")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Weeds/ }));
+  for (const name of ["Atticus Sertay (or Certainty)", "Surf-AC 910 (or 90/10 Surfactant)", "Celsius"]) expect(screen.getByText(name)).toBeInTheDocument();
 });

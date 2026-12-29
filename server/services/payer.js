@@ -176,6 +176,25 @@ async function findOrCreatePayerByEmail(body = {}) {
   }
 }
 
+// A payer a caller named without an invoice email: their name and phone together find them or save them. A name alone could be
+// somebody else, so it does neither. A switched-off payer stays off.
+async function findOrCreatePayerByNameAndPhone({ name, phone } = {}) {
+  const displayName = cleanOrNull(name, 160);
+  const digits = String(phone || '').replace(/\D/g, '').slice(-10);
+  if (!displayName || digits.length !== 10) return { payer: null };
+  return db.transaction(async (trx) => {
+    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`payer:${digits}`]);
+    const matches = await trx('payers')
+      .whereRaw('LOWER(TRIM(display_name)) = LOWER(?)', [displayName])
+      .whereRaw("RIGHT(REGEXP_REPLACE(COALESCE(ap_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [digits])
+      .orderBy('id', 'asc');
+    const active = matches.filter((p) => p.active !== false);
+    if (matches.length) return { payer: active.length === 1 ? active[0] : null };
+    const [payer] = await trx('payers').insert({ display_name: displayName, ap_phone: `+1${digits}` }).returning('*');
+    return { payer, created: true };
+  });
+}
+
 async function updatePayer(id, body) {
   const pid = Number(id);
   if (!Number.isInteger(pid) || pid <= 0) return { error: 'Invalid payer id' };
@@ -607,6 +626,7 @@ module.exports = {
   getPayer,
   createPayer,
   findOrCreatePayerByEmail,
+  findOrCreatePayerByNameAndPhone,
   updatePayer,
   resolveForInvoice,
   attachToInvoice,

@@ -8,6 +8,7 @@ import { adminFetch } from '../../utils/admin-fetch';
 
 const AMAZON = { name: 'Amazon', website: 'https://www.amazon.com' };
 const WORDS = { ordering: 'Ordering', sent: 'Sent', check: 'Check on Amazon', stopped: 'Not ordered' };
+const wordOf = ({ state, testMode }) => (state === 'sent' && testMode ? 'Test sent' : WORDS[state]);
 
 // Of a cart read (none yet: nothing): what waits to be bought, as cart lines that count in its total, and how many were sent.
 const cartsOf = (data) => data?.amazon?.carts || [];
@@ -35,8 +36,8 @@ function OneCart({ cart, busy, send, confirm }) {
   const waiting = cart.state === 'waiting';
   const facts = factsOf(cart);
   return (
-    <section aria-label={`Amazon, ${WORDS[cart.state] || 'waiting'}`} className="order-cart-store">
-      <StoreHead store={AMAZON} right={WORDS[cart.state] || usd(cart.totalCents)} />
+    <section aria-label={`Amazon, ${wordOf(cart) || 'waiting'}`} className="order-cart-store">
+      <StoreHead store={AMAZON} right={wordOf(cart) || usd(cart.totalCents)} />
       <ul className="m-0 list-none p-0">{cart.lines.map((line, index) => <CartRow key={index} name={line.name} url={`https://www.amazon.com/dp/${line.itemId}`} note={`${line.quantity} \u00d7 ${usd(line.unitCents)}`} />)}</ul>
       {facts.length > 0 && <div className="order-cart-quote">{facts.map((fact) => <div key={fact}>{fact}</div>)}</div>}
       {cart.why && <ActionFeedback error>{cart.why}</ActionFeedback>}
@@ -44,7 +45,7 @@ function OneCart({ cart, busy, send, confirm }) {
         {button('remove', 'Remove cart', remove, 'ghost')}
         {!cart.why && button('buy', `Buy for ${usd(cart.totalCents)}${cart.taxCents == null ? ' + tax' : ''}`, () => act('buy', { totalCents: cart.totalCents, maxCents: cart.maxCents }))}
       </div>}
-      {cart.state === 'sent' && <div className="flex">{button('answer', 'Amazon refused it', refused, 'ghost')}</div>}
+      {cart.state === 'sent' && <div className="flex">{button('answer', 'Did Amazon refuse it?', refused, 'ghost')}</div>}
       {cart.state === 'check' && <div className="flex gap-2">
         {button('answer', 'No', notThere, 'ghost')}
         {button('answer', 'Yes', () => act('answer', { answer: 'there', version: cart.version }))}

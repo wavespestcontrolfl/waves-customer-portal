@@ -234,7 +234,9 @@ async function loadUnkeptPromises(conn, { limit = MAX_ROWS, includeAskedSource =
   // a clear conflict rejects, so custom/unclassifiable estimates still clear).
   // The page, its total, oldest age and full-set identity are computed AFTER
   // this, so a still-owed promise is never lost to the page limit.
-  const owed = rows.filter((r) => {
+  // Nor is a quote still owed to a customer who has left since the call (owner 2026-12-28).
+  const owed = (await require('./customer-stages').loadCustomerLeft(q, rows)).filter((r) => {
+    if (r.customer_left_at) return false;
     const candidates = Array.isArray(r.candidate_estimates)
       ? r.candidate_estimates
       : (Array.isArray(r.duplicate_owner_estimates) ? r.duplicate_owner_estimates : []);

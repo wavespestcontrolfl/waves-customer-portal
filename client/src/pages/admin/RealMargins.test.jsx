@@ -57,11 +57,51 @@ it("opens a service to its costs, months and products, each linked to its own it
   expect(screen.getByText("10 hours on the job")).toBeInTheDocument();
   expect(screen.getByText("15 of 20 trips tracked")).toBeInTheDocument();
   expect(screen.getByText("$30.00 for 50 lb, was $28.50")).toBeInTheDocument();
-  expect(screen.getByText("No price")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: /Sample spray/ })).toHaveTextContent("No price");
   expect(screen.getByText("4 of 10 uses cost $0")).toHaveClass("text-alert-fg");
   expect(screen.getByRole("link", { name: /Sample spray/ })).toHaveAttribute("href", "/admin/inventory?tab=products&productId=sample-spray");
   expect(screen.getByRole("link", { name: "SOP" })).toHaveAttribute("href", "/admin/dispatch?tab=protocols&view=lawn");
   expect(screen.getByRole("link", { name: "Price match" })).toHaveAttribute("href", "/admin/inventory?tab=price-match");
+});
+
+it("puts what the program and a 10-minute drive would cost beside what the visits did", async () => {
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: /^Lawn/ }));
+  const plan = screen.getAllByText("Against today's plan")[0].closest("div").parentElement;
+  expect(plan).toHaveTextContent("Against today's planPlanRealWhole lawn18 of 20 visits$250$300Per 1,000 sq ft$2.50$3.00Only if foundWeeds, disease, insects$70Not in the plan$15All per 1,000 sq ft$3.85Driving10 minutes a trip planned$117$175");
+  fireEvent.click(screen.getByRole("button", { name: /^November ?10 visits/ }));
+  const month = screen.getAllByText("Against today's plan").at(-1).closest("div").parentElement;
+  expect(month).toHaveTextContent("9 of 10 visitsNo price$180");
+  expect(within(month).getByText("No price: Sample spray")).toHaveClass("text-alert-fg");
+  expect(within(month).queryByText("Not in the plan")).not.toBeInTheDocument();
+});
+
+it("says how much of the cost is measured, and what is missing", async () => {
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: /^Pest/ }));
+  const basis = screen.getAllByText("Where the costs come from")[0].closest("div").parentElement;
+  expect(basis).toHaveTextContent("MeasuredTracked drives, logged products, bills62%62%EstimatedStandard minutes, untracked drives38%38%Missing products6 of 40 visitsMissing time2 of 40 visits");
+});
+
+it("names nothing missing where every visit has its products and time", async () => {
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: /^Lawn/ }));
+  expect(screen.getAllByText("Where the costs come from")[0].closest("div").parentElement).not.toHaveTextContent("Missing");
+});
+
+it("holds pest to its list of amounts from the day the list began, with no lawn lines", async () => {
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: /^Pest/ }));
+  const plan = screen.getAllByText("Against today's plan")[0].closest("div").parentElement;
+  expect(plan).toHaveTextContent(/Planned products12 of 40 visits, since .*10\$24\$30Not in the plan\$5Driving/);
+  expect(plan).not.toHaveTextContent("1,000 sq ft");
+});
+
+it("holds a service with no stored amounts against the drive only", async () => {
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: /^Mosquito/ }));
+  expect(screen.getAllByText("Against today's plan").length).toBeGreaterThan(0);
+  expect(screen.queryByText("Planned products")).not.toBeInTheDocument();
 });
 
 it("says when the services do not add up to the job costs", async () => {
