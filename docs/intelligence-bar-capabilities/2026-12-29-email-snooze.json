@@ -1,0 +1,26 @@
+[
+  {
+    "id": "afc7dac34ddd0810844f4c60",
+    "module": "email",
+    "ui": {
+      "file": "client/src/pages/admin/email/useEmailInbox.js",
+      "line": 120,
+      "handler": "handleSnooze"
+    },
+    "operation": {
+      "method": "POST",
+      "endpoint": "/admin/email/message/:param/snooze",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "LAAngAOsr9Okxn6L3GB6MCiB39q9cI7ZuQ4i_cJ0vkA",
+    "tools": [],
+    "evidence": [
+      "server/tests/admin-email-search-postgres.test.js"
+    ],
+    "exception": {
+      "review": "2026-12-29: new button on an open email.",
+      "reason": "Staff-only time on one email in the portal list, undone by the same button. No Intelligence Bar capability is claimed for it."
+    }
+  }
+]

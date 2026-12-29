@@ -4,6 +4,7 @@ import { savePdfBlob as downloadBlob } from "../../../lib/savePdfBlob";
 import { readLastList, startLastList } from "../../../lib/adminReadCache";
 import { adminFetch } from "./emailApi";
 import useEmailResource from "./useEmailResource";
+import { formatSendAt } from "./scheduleSend";
 
 const EMPTY_INBOX = { emails: [], total: 0 };
 const EMPTY_BLOCKED = { blocked: [] };
@@ -82,8 +83,8 @@ function useListQuery() {
   return { search, setSearch, searchQuery, page, setPage, tab, setTab, list, showList, inboxPath: `/api/admin/email/inbox?${params}` };
 }
 
-// The two marks on an email: our star, and Gmail's Important.
-function emailMarks({ beginAction, finishAction, setActionFeedback, patchEmail }) {
+// The marks on an email: our star, Gmail's Important, and our snooze.
+function emailMarks({ beginAction, finishAction, setActionFeedback, patchEmail, afterSnooze }) {
   const handleStar = async (event, email) => {
     event.stopPropagation();
     if (!beginAction(`star:${email.id}`)) return;
@@ -112,7 +113,20 @@ function emailMarks({ beginAction, finishAction, setActionFeedback, patchEmail }
       setActionFeedback({ error: true, message: "Could not change Important. Try again." });
     } finally { finishAction(); }
   };
-  return { handleStar, handleImportant };
+  // `until` is Eastern wall clock; null takes the snooze back.
+  const handleSnooze = async (email, until) => {
+    if (!beginAction(`snooze:${email.id}`)) return;
+    try {
+      const response = await adminFetch(`/api/admin/email/message/${email.id}/snooze`, { method: "POST", body: JSON.stringify({ until }) });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      patchEmail(email.id, await response.json());
+      afterSnooze(email.id, until);
+      setActionFeedback({ message: until ? `Snoozed until ${formatSendAt(until)}.` : "Back in the inbox." });
+    } catch {
+      setActionFeedback({ error: true, message: "Could not snooze the email. Try again." });
+    } finally { finishAction(); }
+  };
+  return { handleStar, handleImportant, handleSnooze };
 }
 
 export default function useEmailInbox(active, clearDraftResult) {
@@ -368,7 +382,12 @@ export default function useEmailInbox(active, clearDraftResult) {
     showList(next);
   };
 
-  const { handleStar, handleImportant } = emailMarks({ beginAction, finishAction, setActionFeedback, patchEmail });
+  const afterSnooze = (emailId, until) => {
+    if (until && isSelected(emailId)) closeEmail(emailId);
+    loadEmails();
+    loadStats();
+  };
+  const { handleStar, handleImportant, handleSnooze } = emailMarks({ beginAction, finishAction, setActionFeedback, patchEmail, afterSnooze });
 
   const removeEmail = async (emailId, action) => {
     if (!beginAction(`${action}:${emailId}`)) return;
@@ -583,6 +602,7 @@ export default function useEmailInbox(active, clearDraftResult) {
     closeEmail,
     handleStar,
     handleImportant,
+    handleSnooze,
     removeEmail,
     handleReclassify,
     reclassifyLabels,

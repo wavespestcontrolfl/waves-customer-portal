@@ -15,6 +15,12 @@ export function schedulePresets(now = new Date()) {
   return presets;
 }
 
+// Snooze has the same times, and the end of today while that is still a while off.
+export function snoozePresets(now = new Date()) {
+  const later = { key: "later_today", label: "Later today", sendAt: `${etDateString(now)}T17:00` };
+  return etParts(now).hour < 16 ? [later, ...schedulePresets(now)] : schedulePresets(now);
+}
+
 // "Thu, Oct 23, 9:00 AM" for an Eastern wall-clock string or a stored instant.
 export function formatSendAt(value) {
   const iso = /T\d{2}:\d{2}$/.test(String(value)) ? etDatetimeLocalToISO(value) : value;

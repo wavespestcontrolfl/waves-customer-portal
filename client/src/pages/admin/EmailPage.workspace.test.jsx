@@ -180,6 +180,35 @@ describe("Email workspace feedback and request ownership", () => {
     expect(button).toHaveAttribute("aria-pressed", "false");
   });
 
+  it("snoozes an open email until the time picked, and takes a snooze back", async () => {
+    const path = `/api/admin/email/message/${a.id}/snooze`;
+    overrides.set(path, () => response({ snoozed_until: "2099-01-05T13:00:00.000Z" }));
+    mount();
+    await open(a);
+    fireEvent.click(screen.getByRole("button", { name: "Snooze" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Snooze until" })).getByRole("button", { name: /Tomorrow morning/ }));
+    expect(await screen.findByText(/^Snoozed until .*8:00 AM\.$/)).toBeInTheDocument();
+    expect(JSON.parse(calls("/snooze").at(-1)[1].body).until).toMatch(/^\d{4}-\d{2}-\d{2}T08:00$/);
+    expect(screen.queryByRole("region", { name: "Selected email" })).not.toBeInTheDocument();
+    await open(a);
+    overrides.set(path, () => response({}, 500));
+    fireEvent.click(screen.getByRole("button", { name: "Snooze" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Snooze until" })).getByRole("button", { name: /Tomorrow morning/ }));
+    expect(await screen.findByText("Could not snooze the email. Try again.")).toBeInTheDocument();
+  });
+
+  it("says when a snoozed email comes back, and that one is back", async () => {
+    overrides.set("/api/admin/email/inbox", () => response({ total: 2, emails: [{ ...a, snoozed_until: "2099-01-05T13:00:00.000Z" }, { ...b, snoozed_until: "2020-01-06T13:00:00.000Z" }] }));
+    overrides.set(`/api/admin/email/message/${a.id}/snooze`, () => response({ snoozed_until: null }));
+    mount();
+    expect(await screen.findByText("Snoozed until Mon, Jan 5, 8:00 AM")).toBeInTheDocument();
+    expect(screen.getByText("Back from snooze")).toBeInTheDocument();
+    await open(a);
+    fireEvent.click(screen.getByRole("button", { name: "Unsnooze" }));
+    expect(await screen.findByText("Back in the inbox.")).toBeInTheDocument();
+    expect(JSON.parse(calls("/snooze").at(-1)[1].body)).toEqual({ until: null });
+  });
+
   it("shows the time an email came, and its first two files by name", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-29T18:10:00Z") });
     const mail = (id, received_at, attachment_names) => ({ ...a, id, subject: id, received_at, attachment_names });

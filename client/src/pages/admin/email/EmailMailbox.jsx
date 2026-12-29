@@ -2,7 +2,7 @@
 import { PayeeName } from "../../../components/admin/BrandLogo";
 import { HoldUntilFresh, PhoneListLoading } from "../../../hooks/usePhoneListReturn";
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, Check, Flag, Paperclip, Star } from "lucide-react";
+import { AlertTriangle, Check, Clock, Flag, Paperclip, Star } from "lucide-react";
 import { Button, buttonStyles } from "../../../components/ui/Button";
 import { CloseButton } from "../../../components/ui/CloseButton";
 import { SearchInput } from "../../../components/ui/SearchInput";
@@ -19,6 +19,8 @@ import MessageBody from "./MessageBody";
 import EmailReply from "./EmailReply";
 import { autoActionNote } from "./emailAutoAction";
 import { draftNote, wentOut } from "./replyAddress";
+import { formatSendAt, snoozePresets } from "./scheduleSend";
+import TimeChoices from "./TimeChoices";
 
 const CATEGORY_LABELS = {
   lead_inquiry: "Lead", customer_request: "Customer", complaint: "Complaint", vendor_invoice: "Invoice",
@@ -118,6 +120,14 @@ function ImportantFlag({ email }) {
   return isImportant(email) && <Flag size={14} fill="currentColor" className="mr-1.5 inline-block align-[-1px] text-[var(--waves-gold)]" role="img" aria-label="Important" />;
 }
 
+const isSnoozed = (email) => Boolean(email.snoozed_until) && new Date(email.snoozed_until) > new Date();
+
+// Why an older email stands on top, or when a snoozed one comes back.
+function SnoozeNote({ email }) {
+  return email.snoozed_until && <span className="mt-1 flex items-center gap-1 text-ui-caption text-ink-secondary"><Clock size={14} aria-hidden />
+    {isSnoozed(email) ? `Snoozed until ${formatSendAt(email.snoozed_until)}` : "Back from snooze"}</span>;
+}
+
 function StarButton({ email, mailbox, className }) {
   const { handleStar, pendingAction } = mailbox;
   return <Button variant="ghost" onClick={(event) => handleStar(event, email)} disabled={Boolean(pendingAction)} loading={pendingAction === `star:${email.id}`} aria-label={`${email.is_starred ? "Unstar" : "Star"} ${email.subject || "email"}`} aria-pressed={Boolean(email.is_starred)} className={cn("min-w-11 shrink-0 px-2", className)}>
@@ -147,6 +157,7 @@ function EmailMessageRow({ email, mailbox, editor, onOpen, conversationOpen }) {
           </span>
           <span className={cn("block truncate pr-8", !email.is_read && "font-bold")}>{email.subject || "(no subject)"}</span>
           <span className="block truncate pr-8 text-ink-secondary">{waiting && <span className="mr-2 font-medium text-ink-primary">{waiting}</span>}{decodeHtmlEntities(email.snippet)}</span>
+          <SnoozeNote email={email} />
           <FileChips names={email.attachment_names} />
           {(categoryLabel || extractedData?.vendor_name) && <span className="mt-1 flex flex-wrap items-center gap-2 text-ui-caption text-ink-secondary">
             {categoryLabel && <span className="rounded-sm border-hairline border-zinc-300 px-2">{categoryLabel}</span>}
@@ -210,11 +221,27 @@ function LabelSheet({ email, labels, onClose, onPick }) {
   </Sheet>;
 }
 
+function SnoozeButton({ active, email, mailbox }) {
+  const { handleSnooze, pendingAction } = mailbox;
+  const [openFor, setOpenFor] = useState(null);
+  const close = () => setOpenFor(null);
+  if (email.is_archived) return null;
+  const snoozed = isSnoozed(email);
+  return <>
+    <Button aria-haspopup={snoozed ? undefined : "dialog"} onClick={() => (snoozed ? handleSnooze(email, null) : setOpenFor(email.id))} disabled={Boolean(pendingAction)} loading={pendingAction === `snooze:${email.id}`}>{snoozed ? "Unsnooze" : "Snooze"}</Button>
+    {active && openFor === email.id && <Sheet open onClose={close} ariaLabel="Snooze until" width="sm" swipeToClose>
+      <SheetHeader><h2 className="m-0 text-18 font-medium leading-[1.35]">Snooze until</h2><CloseButton onClick={close} /></SheetHeader>
+      <SheetBody><TimeChoices presets={snoozePresets()} action="Snooze" onChoose={(until) => { close(); handleSnooze(email, until); }} /></SheetBody>
+    </Sheet>}
+  </>;
+}
+
 function EmailActions({ active, email, mailbox }) {
   const { removeEmail, handleReclassify, handleImportant, reclassifyLabels, pendingAction } = mailbox;
   const [labelsFor, setLabelsFor] = useState(null);
   return <div className="u-scroll-strip -m-1 flex items-center gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
     {!email.is_archived && <Button onClick={() => removeEmail(email.id, "archive")} disabled={Boolean(pendingAction)} loading={pendingAction === `archive:${email.id}`}>Archive</Button>}
+    <SnoozeButton active={active} email={email} mailbox={mailbox} />
     <Button aria-pressed={isImportant(email)} onClick={() => handleImportant(email, !isImportant(email))} disabled={Boolean(pendingAction)} loading={pendingAction === `important:${email.id}`}>Important</Button>
     {active && <AskFirstEmailActions key={email.id} email={email} mailbox={mailbox} />}
     <Button aria-haspopup="dialog" onClick={() => setLabelsFor(email.id)} disabled={Boolean(pendingAction)} loading={pendingAction === `reclassify:${email.id}`}>Label</Button>
