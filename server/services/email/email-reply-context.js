@@ -101,15 +101,17 @@ async function loadHomes(customerId, database) {
   }
 }
 
-// The upcoming visits with `home` set, when the account has several. A visit whose home cannot be read says so.
-async function visitsWithHomes(upcoming = [], homes, database) {
+// Sets `home` on each upcoming visit, when the account has several. A visit whose home cannot be read says so. The visit itself is
+// marked, never a copy: the context and its visits carry hidden fields (visitLoops, scheduledServiceId) that a copy loses.
+async function labelHomes(upcoming = [], homes, database) {
   if (!homes.length || !upcoming.length) return upcoming;
   const ids = upcoming.map((visit) => visit.scheduledServiceId || visit.id).filter(Boolean);
   const rows = await savepointRead(database, (connection) => connection('scheduled_services')
     .whereIn('id', ids).select('id', 'property_id', 'service_address_line1', 'service_address_line2')).catch(() => []);
   const homeById = new Map(homes.map((home) => [String(home.id), homeLabel(home.address_line1, home.address_line2, home.city)]));
   const homeOf = new Map(rows.map((row) => [String(row.id), homeById.get(String(row.property_id)) || homeLabel(row.service_address_line1, row.service_address_line2)]));
-  return upcoming.map((visit) => ({ ...visit, home: homeOf.get(String(visit.scheduledServiceId || visit.id)) || 'home not recorded: ask which one before naming it' }));
+  for (const visit of upcoming) visit.home = homeOf.get(String(visit.scheduledServiceId || visit.id)) || 'home not recorded: ask which one before naming it';
+  return upcoming;
 }
 
 function homesFacts(homes, assembledAt) {
@@ -496,12 +498,12 @@ async function assembleEmailReplyContext(email, options = {}) {
   let context;
   try { context = await aggregator.getContextForCustomer(resolved.customer, TEXTING_CONTEXT_OPTIONS); } catch { return failure('context_unavailable'); }
   if (!context?.known) return failure('context_unavailable');
-  context = { ...context, upcomingServices: await visitsWithHomes(context.upcomingServices, account.homes, database) };
+  const upcoming = await labelHomes(context.upcomingServices, account.homes, database);
 
   const assembledAt = iso(options.now || new Date());
   const [emailThread, sharedWindows, sms, callSummaries] = await Promise.all([
     loadThread(email, database, mailboxAddress, resolved.customer.id),
-    resolveCombinedArrivalWindows(context.upcomingServices.slice(0, 3), database),
+    resolveCombinedArrivalWindows(upcoming.slice(0, 3), database),
     Promise.resolve(shapeSms(context)),
     Promise.resolve(shapeCalls(context)),
   ]);

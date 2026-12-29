@@ -112,6 +112,27 @@ suite('email reply context PostgreSQL contract', () => {
       .toEqual(['9 Synthetic Street, Unit 100, Venice', '9 Synthetic Street, Unit 200, Venice']);
   });
 
+  test('the real customer record keeps its missed visit and its visits\' own ids through to the writer', async () => {
+    const { etDateString, addETDays } = require('../utils/datetime-et');
+    const { loadTextingFacts } = require('../services/email/email-texting-facts');
+    const day = (days) => etDateString(addETDays(new Date(), days));
+    process.env.GATE_SMS_REAL_ANSWERS = 'true';
+    try {
+      await mockDb('customer_properties').insert([100, 200].map((number) => ({ customer_id: customer.id, active: true, address_line1: `${number} Synthetic Street`, city: 'Venice' })));
+      const [missed, coming] = await mockDb('scheduled_services').insert([
+        { customer_id: customer.id, scheduled_date: day(-2), service_type: 'Lawn Care', status: 'confirmed', window_start: '09:00', window_end: '10:00' },
+        { customer_id: customer.id, scheduled_date: day(5), service_type: 'Pest Control', status: 'confirmed', window_start: '09:00', window_end: '10:00' },
+      ]).returning('*');
+      await mockDb('reschedule_log').insert({ customer_id: customer.id, scheduled_service_id: missed.id, reason_code: 'customer_noshow', original_date: day(-2),
+        original_window: '09:00:00-10:00:00', occurrence_service_type: 'Lawn Care', miss_confirmed_at: new Date(), miss_confirmed_by: 'office' });
+      const result = await assemble(inbound, { aggregator: canonicalAggregator });
+      expect(result.context.visitLoops.missedVisit).toMatchObject({ type: 'Lawn Care' });
+      expect(await loadTextingFacts(result.context)).toMatch(/MISSED VISIT: the Lawn Care visit/);
+      const visit = result.context.upcomingServices.find((row) => row.type === 'Pest Control');
+      expect(visit).toMatchObject({ scheduledServiceId: coming.id, home: expect.any(String) });
+    } finally { delete process.env.GATE_SMS_REAL_ANSWERS; }
+  });
+
   test('thread selection excludes other participants, drafts, and future replies before limiting', async () => {
     const base = { gmail_thread_id: inbound.gmail_thread_id, received_at: new Date(now - 60000),
       from_address: customer.email, to_address: mailboxAddress, cc_address: '', bcc_address: '', reply_to_invalid: false, customer_id: customer.id,
